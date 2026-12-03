@@ -1,3 +1,6 @@
+#[path = "packed_prepare_law.rs"]
+mod packed_prepare_law;
+
 /// A stand-in pack host (launch.md "Serving executor"). It answers its first Start with
 /// Started under the child the launcher named, sends the Place's open report on the
 /// lifecycle stream that came with the order, reports a clean end when ordered to stop,

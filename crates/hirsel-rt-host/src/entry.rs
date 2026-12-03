@@ -14,7 +14,7 @@ pub mod grants;
 #[path = "entry_launch.rs"]
 mod launch_options;
 pub use crate::stop_signals::StopRequest;
-pub use grants::{ExecutionGrants, ExecutionRefusal, ExecutionScope, ServingScope};
+pub use grants::{ExecutionGrants, ExecutionRefusal, ExecutionScope, PrepareScope, ServingScope};
 #[path = "entry_foreign.rs"]
 mod foreign;
 pub use foreign::{hirsel_core_os_run_foreign_with_sources, hirsel_core_os_run_foreign_with_units};

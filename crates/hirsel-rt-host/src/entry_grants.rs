@@ -43,6 +43,18 @@ pub struct ServingScope {
     pub scratch: PathBuf,
 }
 
+/// The candidate's one-shot scope while OLD owns the live Store.
+pub struct PrepareScope {
+    pub args: Vec<Vec<u8>>,
+    pub launch: Metadata,
+    pub stdout: OwnedFd,
+    pub stderr: OwnedFd,
+    pub control: UnixStream,
+    pub places: Option<UnixStream>,
+    /// The absolute path of the attempt's export.
+    pub export: PathBuf,
+}
+
 #[derive(Debug)]
 pub enum ExecutionRefusal {
     /// The plan grants a kind that only a dedicated process holds.
@@ -104,6 +116,32 @@ impl ExecutionGrants {
         Self::open_scoped(plan, scope, None, Default::default(), Some(store))
     }
 
+    /// Open the candidate's grants against the exported snapshot, without a
+    /// live Store, resolver, listener or Front.
+    pub fn open_prepare(
+        plan: &LaunchPlan,
+        prepare: PrepareScope,
+    ) -> Result<Self, ExecutionRefusal> {
+        if plan.directories.is_empty() || !prepare.export.is_absolute() {
+            return Err(ExecutionRefusal::Startup(
+                io::ErrorKind::InvalidInput.into(),
+            ));
+        }
+        Self::open_bound(
+            plan,
+            Scope {
+                args: prepare.args,
+                isolated_store: Some(prepare.export.clone()),
+                control: Some(prepare.control.into()),
+                scratch: Some(prepare.export),
+                stdout: Some(prepare.stdout),
+                stderr: Some(prepare.stderr),
+                places: prepare.places.map(OwnedFd::from),
+                ..empty_scope(Box::new(prepare.launch))
+            },
+        )
+    }
+
     fn open_scoped(
         plan: &LaunchPlan,
         scope: ExecutionScope,
@@ -111,6 +149,35 @@ impl ExecutionGrants {
         resolver: crate::host::resolver::Resolver,
         inherited_store: Option<OwnedFd>,
     ) -> Result<Self, ExecutionRefusal> {
+        let (control, front, places, scratch) = match scope.serving {
+            Some(serving) => (
+                Some(serving.control.into()),
+                Some(serving.front.into()),
+                serving.places.map(OwnedFd::from),
+                Some(serving.scratch),
+            ),
+            None => (None, None, None, None),
+        };
+        Self::open_bound(
+            plan,
+            Scope {
+                args: scope.args,
+                inherited_store,
+                resolver,
+                seat: seat.map(|seat| hirsel_rt_kernel::installed::Installed::new(Box::new(seat))),
+                control,
+                front,
+                scratch,
+                stdout: scope.stdout,
+                stderr: scope.stderr,
+                places,
+                workdir: Some(scope.workdir),
+                ..empty_scope(Box::new(scope.launch))
+            },
+        )
+    }
+
+    fn open_bound(plan: &LaunchPlan, mut scope: Scope<'_>) -> Result<Self, ExecutionRefusal> {
         const DEDICATED: [u8; 8] = [STDIN, ENV, SECRET, FOREIGN, EXEC, CRED, COMPILER, LOADER];
         let granted = |kind: u8| {
             plan.grant_mask & (1 << kind) != 0 || plan.parameters.iter().any(|p| p.kind == kind)
@@ -119,7 +186,7 @@ impl ExecutionGrants {
             return Err(ExecutionRefusal::Kind(kind));
         }
         // As for a dedicated child, a `places` stream comes only with a grant that uses it.
-        let places = scope.serving.as_ref().is_some_and(|s| s.places.is_some());
+        let places = scope.places.is_some();
         if places && !granted(PLACES) && !granted(SEED) {
             return Err(ExecutionRefusal::Startup(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -164,7 +231,7 @@ impl ExecutionGrants {
             target: view(&plan.target),
             directory_ops: &crate::os::hirsel_core_os_directory_ops,
             process_ops: &crate::stop_signals::EXECUTION_PROCESS_OPS,
-            socket_activation: if granted(NET) || seat.is_some() {
+            socket_activation: if granted(NET) || scope.seat.is_some() {
                 &crate::os_net::hirsel_core_os_socket_activation
             } else {
                 std::ptr::null()
@@ -177,56 +244,26 @@ impl ExecutionGrants {
             ..OsConfig::default()
         };
         let startup = |error: io::Error| ExecutionRefusal::Startup(error);
+        for (endpoint, nonblocking) in [
+            (&mut scope.front, true),
+            (&mut scope.control, true),
+            (&mut scope.places, false),
+        ] {
+            if let Some(fd) = endpoint.take() {
+                let stream = UnixStream::from(fd);
+                stream.peer_addr().map_err(startup)?;
+                if nonblocking {
+                    stream.set_nonblocking(true).map_err(startup)?;
+                }
+                *endpoint = Some(stream.into());
+            }
+        }
         let report = scope
             .stderr
             .as_ref()
             .map(OwnedFd::try_clone)
             .transpose()
             .map_err(startup)?;
-        let (control, front, places, scratch) = match scope.serving {
-            Some(serving) => {
-                for stream in [&serving.front, &serving.control] {
-                    stream.peer_addr().map_err(startup)?;
-                    stream.set_nonblocking(true).map_err(startup)?;
-                }
-                if let Some(stream) = &serving.places {
-                    stream.peer_addr().map_err(startup)?;
-                }
-                (
-                    Some(serving.control.into()),
-                    Some(serving.front.into()),
-                    serving.places.map(OwnedFd::from),
-                    Some(serving.scratch),
-                )
-            }
-            None => (None, None, None, None),
-        };
-        let scope = Scope {
-            args: scope.args,
-            skip: 0,
-            describe: false,
-            install: false,
-            isolated_store: None,
-            inherited_store,
-            env: None,
-            launch: Box::new(scope.launch),
-            listener: None,
-            operator: None,
-            resolver,
-            seat: seat.map(|seat| hirsel_rt_kernel::installed::Installed::new(Box::new(seat))),
-            control,
-            front,
-            scratch,
-            exec: None,
-            terminal: [false; 3],
-            stdin: None,
-            stdout: scope.stdout,
-            stderr: scope.stderr,
-            describe_out: None,
-            compiler: None,
-            places,
-            workdir: Some(scope.workdir),
-        };
         // SAFETY: `record` and the plan pin every table the launch record names.
         match unsafe { OsProcess::open(&input, scope, OsProvider::probe_directory) } {
             Ok(process) => Ok(Self {
@@ -260,5 +297,34 @@ impl ExecutionGrants {
     /// Present when the entry takes a Process grant.
     pub fn stop_request(&self) -> Option<StopRequest> {
         self.process._stop.as_ref()?.request()
+    }
+}
+
+fn empty_scope(launch: Box<Metadata>) -> Scope<'static> {
+    Scope {
+        args: Vec::new(),
+        skip: 0,
+        describe: false,
+        install: false,
+        isolated_store: None,
+        inherited_store: None,
+        env: None,
+        launch,
+        listener: None,
+        operator: None,
+        resolver: Default::default(),
+        seat: None,
+        control: None,
+        front: None,
+        scratch: None,
+        exec: None,
+        terminal: [false; 3],
+        stdin: None,
+        stdout: None,
+        stderr: None,
+        describe_out: None,
+        compiler: None,
+        places: None,
+        workdir: None,
     }
 }

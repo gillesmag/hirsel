@@ -22,6 +22,9 @@ pub(crate) const IMAGE_FD: RawFd = Application::Image as RawFd;
 pub(crate) mod layout;
 use layout::{Application, Destination, FdTable, Stdio, StoreControl};
 
+#[path = "spawn/packed_prepare.rs"]
+mod packed_prepare;
+
 pub(super) fn move_envelope(command: &mut Command, envelope: &[u8]) {
     if !envelope.is_empty() {
         command.arg(format!(
@@ -310,6 +313,20 @@ pub(super) fn spawn_child(
     };
     let (path, file) = match &image.artifact {
         Artifact::Executable { path, file } => (path, file),
+        Artifact::Packed(packed) if matches!(launch.mode, Mode::Prepare(..)) => {
+            return packed_prepare::spawn(
+                poll,
+                cgroup_root,
+                &workdir,
+                scratch,
+                launch,
+                image,
+                packed,
+                pack_host,
+                #[cfg(test)]
+                stderr,
+            );
+        }
         Artifact::Packed(packed)
             if matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..)) =>
         {
@@ -496,14 +513,7 @@ pub(super) fn spawn_child(
             }
         }
         Mode::Prepare(attempt, export, fates) => {
-            if export.is_empty()
-                || !export
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-            {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "export name"));
-            }
-            let path = scratch.join(export);
+            let path = prepare_export(scratch, export)?;
             let (ours, theirs) = UnixStream::pair()?;
             slots.push((
                 above_launch_slots(theirs.as_raw_fd())?,
@@ -662,6 +672,17 @@ pub(super) fn spawn_child(
             Err(error)
         }
     }
+}
+
+fn prepare_export(scratch: &Path, export: &str) -> io::Result<PathBuf> {
+    if export.is_empty()
+        || !export
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "export name"));
+    }
+    Ok(scratch.join(export))
 }
 
 /// Run a Packed Place's grant-free Describe or Preview in a one-shot helper.

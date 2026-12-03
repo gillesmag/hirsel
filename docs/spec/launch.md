@@ -3273,8 +3273,13 @@ this operation. A Place whose recipe has a `Places` or `places.Seed` parameter a
 own `places` stream from either executor ("The `places` service"): a dedicated child at
 descriptor 8, and a packed one with its start, after its lifecycle and Front streams.
 Describe, preview, prepare and install use their process modes. For a Packed
-cold class Install the launcher starts its pack-host helper on the selected
-module. Only a serving start can enter that module's factory.
+root Prepare or cold class Install the launcher starts its pack-host helper
+on the selected module. Only a serving start can enter that module's factory.
+The Prepare helper checks the recipe and module digest before entering the
+private Prepare root. Each declared Dir resolves to the named predecessor
+export with its original read-only flag. The helper receives the attempt,
+candidate module digest, factory revision and fates, and uses the private
+lifecycle stream for row catch-up. OLD keeps custody of the live Store.
 
 The packed endpoint keys starts, commands, stops and end reports by the same child
 identity as a process launch. A repeated start of a live child returns its existing

@@ -19,6 +19,14 @@ fn main() {
     hirsel_cli::enable_wake_phases_from_env();
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if let Some((first, rest)) = args.split_first() {
+        if first == "--prepare" {
+            let _generation = generation_lease().unwrap_or_else(|error| {
+                eprintln!("hirsel pack host: {error}");
+                std::process::exit(1);
+            });
+            let status = hirsel_cli::run_packed_prepare(hirsel_compiler_id::IDENTITY, rest);
+            std::process::exit(status);
+        }
         if first == "--describe" || first == "--preview" {
             let status = hirsel_cli::inspect_packed_place(
                 hirsel_compiler_id::IDENTITY,

@@ -92,38 +92,40 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
         include_str!("../../testdata/hosted_open_place/main.hirsel"),
     )
     .unwrap();
-    let build = Command::new(&compiler)
-        .arg("build")
-        .arg(&sources)
-        .arg("--libraries")
-        .arg(&libraries)
-        .args([
-            "--source-core",
-            "--backend",
-            backend,
-            "--emit",
-            "recipe",
-            "--set",
-            "place.n_place=16777216",
-        ])
-        .arg("--code-store")
-        .arg(&code)
-        .arg("--store")
-        .arg(&compiler_store)
-        .env("XDG_CACHE_HOME", work.path().join("cache"))
-        .env("XDG_DATA_HOME", work.path().join("data"))
-        .env("HIRSEL_MEMORY_LIMIT", "2G")
-        .env("HIRSEL_JOBS", "1")
-        .output()
-        .unwrap();
-    assert!(
-        build.status.success(),
-        "{}: {}",
-        build.status,
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let root = parse_root(std::str::from_utf8(&build.stdout).unwrap().trim()).unwrap();
-    fs::remove_dir_all(compiler_store).unwrap();
+    let build_recipe = |code: &Path| {
+        let build = Command::new(&compiler)
+            .arg("build")
+            .arg(&sources)
+            .arg("--libraries")
+            .arg(&libraries)
+            .args([
+                "--source-core",
+                "--backend",
+                backend,
+                "--emit",
+                "recipe",
+                "--set",
+                "place.n_place=16777216",
+            ])
+            .arg("--code-store")
+            .arg(code)
+            .arg("--store")
+            .arg(&compiler_store)
+            .env("XDG_CACHE_HOME", work.path().join("cache"))
+            .env("XDG_DATA_HOME", work.path().join("data"))
+            .env("HIRSEL_MEMORY_LIMIT", "2G")
+            .env("HIRSEL_JOBS", "1")
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}: {}",
+            build.status,
+            String::from_utf8_lossy(&build.stderr)
+        );
+        parse_root(std::str::from_utf8(&build.stdout).unwrap().trim()).unwrap()
+    };
+    let root = build_recipe(&code);
     let compiler = hirsel_compiler_id::IDENTITY;
     let n_place = {
         let (release, plan) = admit_packed(compiler, &code, root).unwrap();
@@ -162,6 +164,35 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
     )
     .unwrap()
     .expect("an open-class Place must assemble a packed module");
+    let refused = if backend == "cranelift" {
+        use super::prepare_law::Candidate;
+        let broken = dir.join("migration-fault");
+        fs::create_dir(&broken).unwrap();
+        let original = fs::read_to_string(sources.join("main.hirsel")).unwrap();
+        let schema = "fn schema(mut _declaration: store.Declare) -> Result[(), store.Error] {\n";
+        let broken_source = original.replace(
+            &format!("{schema}    Ok(())"),
+            &format!("{schema}    Error(MigrationFault)"),
+        );
+        assert_ne!(broken_source, original);
+        fs::write(sources.join("main.hirsel"), broken_source).unwrap();
+        let root = build_recipe(&broken);
+        fs::write(sources.join("main.hirsel"), original).unwrap();
+        let mut options = options.clone();
+        options.output = dir.join("refused.mod");
+        let product = packed_module(
+            &CodeStore::new(&broken),
+            root,
+            &local_admission_limits(),
+            &options,
+        )
+        .unwrap()
+        .expect("an admitted candidate can refuse its migration");
+        Some(Candidate::read(broken, root, product.executable))
+    } else {
+        None
+    };
+    fs::remove_dir_all(compiler_store).unwrap();
     let module = first.executable;
     let first_bytes = fs::read(&module).unwrap();
     let parsed = hirsel_mod::Module::parse(&first_bytes).unwrap();
@@ -282,6 +313,14 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
                 Notice::Refused(refused, reason)
                     if refused == child && reason == "install: NotAdmitted"
             ));
+            let retry = refused.as_ref().map(|_| {
+                super::prepare_law::Candidate::read(
+                    start.code.clone(),
+                    start.root,
+                    start.module.clone(),
+                )
+            });
+            let scratch = start.scratch.clone();
             order(
                 &mut host,
                 runtime,
@@ -307,6 +346,17 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
             write_message(&mut life, &HostCommand::StoreAccepted.encode(), &[]).unwrap();
             let route = status_route(&mut ingress);
             check_status(&mut ingress, route, 1, &opened.release);
+            if let Some((refused, retry)) = refused.zip(retry) {
+                super::prepare_law::migration_failure_and_retry(
+                    &mut life,
+                    &scratch,
+                    n_place,
+                    opened.version,
+                    refused,
+                    retry,
+                );
+                check_status(&mut ingress, route, 2, &opened.release);
+            }
 
             order(&mut host, runtime, Order::Stop(child.clone()), &[]);
             assert_eq!(notice(&mut launcher), Notice::Drain(child.clone()));

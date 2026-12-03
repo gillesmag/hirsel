@@ -199,12 +199,15 @@ An entry record is 80 bytes: `identity: [u8; 32]`, `signature: [u8; 32]`, `text:
 ([PROG-5](programs.md#prog-5-code-identity)), `signature` the digest of its lowered
 signature, `text` its code offset, `descriptor` the `data` offset of its PROG-9 descriptor
 (past the import slots) or `0xFFFFFFFF`, and `flags` bit 0 is set when the entry waits. The requested roots come first, sorted by unique identity. Their roles are callable (0),
-activation (1), program entry (3), serving factory (4), and class install (5). A callable names its PACK-15 adapter.
+activation (1), program entry (3), serving factory (4), class install (5), and root Prepare (6).
+A callable names its PACK-15 adapter.
 An activation records the registration descriptor and its code offset. The loader locates
 the private activator by its separate span.
 A program entry uses the program-root ABI. A serving factory belongs to the packed
 Place identified by the activation in the same module. Only the launcher's cold
-class Install can enter role 5 (PACK-17).
+class Install can enter role 5 (PACK-17). Only the launcher's one-shot root Prepare
+helper can enter role 6 after checking its recipe and exact Packed assembly
+digest ([launch.md](launch.md#preparing-the-pending-trigger-report)).
 
 Local callable records (role 2) follow the roots, sorted by unique adapter identity.
 Each records the descriptor and text offset for a reachable, checked `code.bind` adapter.

@@ -11,8 +11,12 @@
 //! was opened with is refused at Stage; the launcher replaces that Place cold.
 mod describe;
 pub use describe::inspect_packed_place;
+mod prepare;
+pub use prepare::run_packed_prepare;
 #[cfg(test)]
 mod open_place_law;
+#[cfg(test)]
+mod prepare_law;
 #[cfg(test)]
 pub(super) mod retirement_law;
 

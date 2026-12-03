@@ -1,0 +1,110 @@
+use super::layout::PackedPrepare;
+use super::*;
+use crate::launcher::supervision::PlacesStream;
+
+#[expect(clippy::too_many_arguments, reason = "resources for a launcher child")]
+pub(super) fn spawn(
+    poll: &Readiness,
+    cgroup_root: Option<&Path>,
+    workdir: &Path,
+    scratch: &Path,
+    launch: &Launch,
+    image: &Image,
+    packed: &super::super::PackedRelease,
+    pack_host: Option<&Path>,
+    #[cfg(test)] stderr: Option<&File>,
+) -> io::Result<(StartOutcome, PreparedChild)> {
+    let Mode::Prepare(attempt, export, fates) = &launch.mode else {
+        unreachable!("Packed Prepare is a Prepare launch");
+    };
+    let path = prepare_export(scratch, export)?;
+    std::fs::create_dir_all(workdir)?;
+    let program = match pack_host {
+        Some(path) => path.to_path_buf(),
+        None => crate::operator_cli::installed("pack_host")
+            .map_err(|why| io::Error::other(format!("pack host helper: {why}")))?,
+    };
+    let mut command = Command::new(program);
+    for (name, _) in std::env::vars_os() {
+        command.env_remove(name);
+    }
+    command
+        .arg("--prepare")
+        .arg(&packed.code)
+        .arg(packed.root.to_string())
+        .arg(&packed.module)
+        .arg(hex::encode(&image.digest))
+        .arg(image.n_place.to_string())
+        .arg(&path)
+        .arg(hex::encode(&attempt.bytes()))
+        .arg(if image.services.places.is_some() {
+            "1"
+        } else {
+            "0"
+        });
+
+    let (ours, theirs) = UnixStream::pair()?;
+    let control = Conn::new(poll, ours)?;
+    let mut input = tempfile::tempfile()?;
+    input.write_all(fates)?;
+    input.rewind()?;
+    let null = File::options().write(true).open("/dev/null")?;
+    #[cfg(test)]
+    let stderr = stderr.unwrap_or(&null);
+    #[cfg(not(test))]
+    let stderr = &null;
+    let mut slots = vec![
+        (above_launch_slots(input.as_raw_fd())?, PackedPrepare::Stdin),
+        (above_launch_slots(null.as_raw_fd())?, PackedPrepare::Stdout),
+        (
+            above_launch_slots(stderr.as_raw_fd())?,
+            PackedPrepare::Stderr,
+        ),
+        (
+            above_launch_slots(theirs.as_raw_fd())?,
+            PackedPrepare::Control,
+        ),
+    ];
+    let places = if let Some(params) = &image.services.places {
+        let (ours, theirs) = UnixStream::pair()?;
+        slots.push((
+            above_launch_slots(theirs.as_raw_fd())?,
+            PackedPrepare::Places,
+        ));
+        Some(PlacesStream::new(Conn::new(poll, ours)?, params.clone()))
+    } else {
+        None
+    };
+    let prepared = prepare(&command, FdTable::program(slots)?)?;
+    let group = cgroup_root
+        .map(|root| cgroup::Group::create(root, &launch.child()))
+        .transpose()?;
+    let outcome = (|| {
+        let directory = group.as_ref().map(cgroup::Group::directory).transpose()?;
+        platform::begin(&prepared, workdir, directory.as_ref(), false)
+    })();
+    match outcome {
+        Ok(outcome) => Ok((
+            outcome,
+            PreparedChild {
+                secret_delivery: None,
+                reattach_front: false,
+                opening: None,
+                endpoint: Some(control),
+                front: None,
+                answer: None,
+                install_target: None,
+                triggers: Some((path.join("TRIGGERS"), image.n_place)),
+                cgroup: group,
+                places,
+                telemetry: None,
+            },
+        )),
+        Err(error) => {
+            if let Some(group) = group {
+                cleanup_cgroup(group)?;
+            }
+            Err(error)
+        }
+    }
+}
