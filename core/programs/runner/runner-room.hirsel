@@ -27,6 +27,7 @@ type RoomCodecs: send {
 type RoomEntry: send {
     bounds: RoomBounds,
     arg_limit: u64,
+    roster_bytes: u64,
     state_schema: Bytes,
     message_schema: Bytes,
     codecs: own[send] fn() -> RoomCodecs,
@@ -94,6 +95,10 @@ pub fn room_via[G: send, H: shareable + inert + send, F, Env: inert + send, A: c
         LIVE_MAX) {
         return Error(RoomBounds)
     }
+    let Some(roster_bytes) = room_roster_bytes(arg_limit, int.widen(bounds.peers),
+        int.widen(bounds.spokes)) else {
+        return Error(RoomBounds)
+    }
     let mut state_schema: Bytes = list.new()
     std.codec.schema(state, mut state_schema) ?=> |_| Bounds
     let mut message_schema: Bytes = list.new()
@@ -108,7 +113,7 @@ pub fn room_via[G: send, H: shareable + inert + send, F, Env: inert + send, A: c
         }
         RoomCodecs(state: take check_s, message: take check_m)
     }
-    let entry = RoomEntry(bounds, arg_limit, state_schema: take state_schema,
+    let entry = RoomEntry(bounds, arg_limit, roster_bytes, state_schema: take state_schema,
         message_schema: take message_schema, codecs: take make, hooks: room_hooks, index)
     register_query(mut r, definition, descriptor, run, true, take declarations, store.copy_env, n,
         steps, Primary, Some(take entry))
@@ -273,8 +278,7 @@ fn fold_room_plan(mut plan: RoomPlan, registered: RoomEntry) {
     plan.decode = order.max(plan.decode, int.widen(order.max(bounds.state, bounds.message)))
     plan.message = order.max(plan.message, int.widen(bounds.message))
     plan.min_frame = order.max(plan.min_frame, room_live_minimum(bounds.state, bounds.message))
-    plan.roster = order.max(plan.roster,
-        room_roster_bytes(registered.arg_limit, int.widen(bounds.peers), int.widen(bounds.spokes)))
+    plan.roster = order.max(plan.roster, registered.roster_bytes)
 }
 
 fn close_room_plan(mut plan: RoomPlan, c: WireConfig) {
@@ -417,8 +421,8 @@ pub fn room_relay_bytes[G: send, H: shareable + inert + send, S: send, A: send](
     if config.max_sessions > WIRE_OWNER_LIMIT || local > WIRE_OWNER_LIMIT || args > ROOM_ARGS_MAX {
         return None
     }
-    let rosters = int.checked_mul(rooms,
-        room_roster_bytes(args, int.widen(peers), int.widen(spokes)))?
+    let roster = room_roster_bytes(args, int.widen(peers), int.widen(spokes))?
+    let rosters = int.checked_mul(rooms, roster)?
     int.checked_add(room_relay_fixed_bytes(config.max_sessions + local, config.session.room_policy),
         rosters)
 }

@@ -376,16 +376,26 @@ fn room_desk_seats(relay: RoomRelay, id: RoomSession) -> u64 {
     occupied
 }
 
-fn room_roster_bytes(args: u64, peers: u64, spokes: u64) -> u64 {
-    let seats = peers + spokes
-    let strips = peers * spokes
+fn room_roster_bytes(args: u64, peers: u64, spokes: u64) -> Option[u64] {
+    let seats = int.checked_add(peers, spokes)?
+    let strips = int.checked_mul(peers, spokes)?
     // List and map growth may hold both old and new roster slots and `room_at` entries while
     // they move them. A `room_at` entry holds a copy of the roster's key.
-    3u64 * bytes[RoomRoster] + option.unwrap(charge.map(bytes[RoomKey], bytes[u64], 3u64)) +
-        option.unwrap(charge.seq(bytes[u8], args)) + option.unwrap(charge.seq(bytes[Option[
-        RoomPeer]], seats)) + option.unwrap(charge.seq(bytes[Option[u32]], seats)) + option.unwrap(
-        charge.seq(bytes[u8], args)) + option.unwrap(charge.seq(bytes[u32], strips)) +
-        option.unwrap(charge.seq(bytes[u8], strips))
+    let mut total = int.checked_mul(3u64, bytes[RoomRoster])?
+    for term in [charge.map(bytes[RoomKey], bytes[u64], 3u64)?, charge.seq(bytes[u8], args)?,
+        charge.seq(bytes[Option[RoomPeer]], seats)?, charge.seq(bytes[Option[u32]], seats)?,
+        charge.seq(bytes[u8], args)?, charge.seq(bytes[u32], strips)?, charge.seq(bytes[u8],
+        strips)?] {
+        total = int.checked_add(total, term)?
+    }
+    Some(total)
+}
+
+fn room_roster_fits(relay: RoomRelay, args: u64, peers: u64, spokes: u64) -> bool {
+    match room_roster_bytes(args, peers, spokes) {
+        Some(needed) => needed <= relay.room_bytes - relay.used_room_bytes,
+        None => false,
+    }
 }
 
 fn draw_room_incarnation(random: Random) -> Inline[u8, 16] {
@@ -400,7 +410,7 @@ fn draw_room_incarnation(random: Random) -> Inline[u8, 16] {
 
 fn make_room_roster(mut relay: RoomRelay, take key: RoomKey, peers: u64, spokes: u64) -> Option[
     u64] {
-    let charge = room_roster_bytes(list.len(key.arg), peers, spokes)
+    let charge = room_roster_bytes(list.len(key.arg), peers, spokes)?
     if charge > relay.room_bytes - relay.used_room_bytes {
         return None
     }
@@ -603,8 +613,7 @@ fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u8) -> bool {
         let peers = list.len(room_seat.member.told)
         let spokes: u64 = int.widen(room_seat.member.spokes)
         let alloc_key: Option[RoomKey] = if let None = found {
-            if room_roster_bytes(list.len(room_seat.key.arg), peers, spokes) > relay.room_bytes -
-                relay.used_room_bytes {
+            if !room_roster_fits(relay, list.len(room_seat.key.arg), peers, spokes) {
                 return false
             }
             Some(clone(room_seat.key))
@@ -918,8 +927,8 @@ fn room_wait_reason(relay: RoomRelay, room_seat: RoomSeat, roster: Option[u64]) 
                 return Some(RoomSeats)
             }
         }
-    } else if room_roster_bytes(list.len(room_seat.key.arg), list.len(room_seat.member.told),
-        int.widen(room_seat.member.spokes)) > relay.room_bytes - relay.used_room_bytes {
+    } else if !room_roster_fits(relay, list.len(room_seat.key.arg), list.len(room_seat.member.told),
+        int.widen(room_seat.member.spokes)) {
         return Some(RosterBytes)
     }
     None
@@ -936,8 +945,8 @@ fn room_free(mut relay: RoomRelay, index: u64) {
             at = index
         })
     }
-    relay.used_room_bytes -= room_roster_bytes(list.len(freed.key.arg), freed.public,
-        room_spokes(freed))
+    relay.used_room_bytes -= option.unwrap(
+        room_roster_bytes(list.len(freed.key.arg), freed.public, room_spokes(freed)))
 }
 
 // Frees the rosters with no member and no waiter. An empty roster kept for a waiter

@@ -131,6 +131,19 @@ fn room_law_ring_burst(ring: Option[u64], trace_sink: Telemetry) -> Result[(u64,
 @test
 fn room_admits_300_funded_peers(clock: Clock, random: Random, tasks: Tasks, net: Net,
     trace_sink: Telemetry) -> Result[(), u64] waits {
+    let place = budget_config(memory_backing(), clock, random, tasks, net, trace_sink)
+    if option.is_some(room_relay_bytes(place, 1u64, int.U32_MAX, int.U32_MAX, ROOM_ARGS_MAX)) ||
+        option.is_some(room_relay_bytes(place, int.U64_MAX, 1u32, 0u32, ROOM_ARGS_MAX)) {
+        return Error(20u64)
+    }
+    let mut reg: Registry[(), ()] = registry()
+    let oversized = RoomBounds(peers: int.U32_MAX, spokes: int.U32_MAX, state: STATE_MAX,
+        message: MESSAGE_MAX)
+    let Error(RoomBounds) = room(mut reg, code.describe(room_law_admit), slots(),
+        std.codec.of_bytes(), std.codec.of_bytes(), oversized, 4096u64, ROOM_ARGS_MAX,
+        DEFAULT_STEPS) else {
+        return Error(21u64)
+    }
     room_law_funded(clock, random, tasks, net, 300u32, 0u32, trace_sink)?
     room_law_funded(clock, random, tasks, net, 1u32, 299u32, trace_sink) ?=> |why| {
         10u64 + why
