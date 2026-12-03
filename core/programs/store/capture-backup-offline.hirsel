@@ -24,7 +24,7 @@ pub fn copy_backup_journal(mut p: PreparedState, target: Dir) -> Result[(), type
     if !prepared_locked(p) {
         return Error(Unsupported(0))
     }
-    manifest.disk_write_synced(target, "MANIFEST", p.raw)?
+    manifest.write_manifest_slots_synced(target, p.raw)?
     for i in 0u64 .. list.len(p.segments) {
         let path = manifest.journal_path(p.segments[i].seq, "")?
         let end = p.segments[i].end

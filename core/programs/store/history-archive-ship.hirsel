@@ -100,11 +100,14 @@ fn check_archive_authority(existing: format.ArchiveHeadRep, binding_id: u64, hol
 // =============================================================================
 fn read_dir_manifest_candidate(d: Dir, store: types.StoreKey, gen_opt: Option[u64]) -> Result[(
     Bytes, manifest.PageManifest, String), types.Failure] waits {
-    let path = match gen_opt {
-        Some(g) => manifest.archive_manifest_path(g, "")?,
-        None => string.from("MANIFEST"),
+    let (take path, take raw) = match gen_opt {
+        Some(g) => {
+            let p = manifest.archive_manifest_path(g, "")?
+            let raw_bytes = manifest.disk_read_file(d, p, manifest.PAGE_MANIFEST_FILE_LIMIT)?
+            (take p, take raw_bytes)
+        },
+        None => (string.from("MANIFEST"), manifest.read_page_manifest_bytes(d)?),
     }
-    let raw = manifest.disk_read_file(d, path, manifest.PAGE_MANIFEST_FILE_LIMIT)?
     let (owner, take parsed) = manifest.disk_allocation(scoped fn() -> Result[(types.StoreKey,
         manifest.PageManifest), types.Failure] {
         manifest.disk_read_page_manifest(path, raw)
@@ -200,11 +203,11 @@ fn archive_incarnation(r: Random) -> Result[Inline[u8, 16], types.Failure] {
     let mut raw: Bytes = list.new()
     types.capacity(list.try_reserve(mut raw, 16))?
     host.random(r, mut raw)
-    let mut id: Inline[u8, 16] =[0; 16]
+    let mut id: Inline[u8, 16] = [0; 16]
     for i in 0u64 .. 16 {
         id[i] = raw[i]
     }
-    if id ==[0u8; 16] {
+    if id == [0u8; 16] {
         return Error(Undecided)
     }
     Ok(id)
@@ -252,8 +255,8 @@ fn archive_publish_dir_base(d: Dir, store: types.StoreKey, binding_id: u64, mut 
         let size = manifest.disk_io(host.stat_file(mut f))?.size
         let p_raw = manifest.read_disk_bytes(mut f, p_path, 0, size)?
         manifest.disk_io(host.close(take f))?
-        let _ = manifest.disk_read_header(p_path, list.slice(p_raw, 0, 72), 3, Some(seq), Some(
-            store))?
+        let _ = manifest.disk_read_header(p_path, list.slice(p_raw, 0, 72), 3, Some(seq),
+            Some(store))?
         let p_digest = std.check.xxh3(p_raw, 0, size)
         let p_key = format.archive_key(store, inc, format.archive_log_pack_rel(seq, p_digest))
         match archive_put_immutable(mut sink, p_key, take p_raw, deadline)? {
@@ -261,16 +264,16 @@ fn archive_publish_dir_base(d: Dir, store: types.StoreKey, binding_id: u64, mut 
             UnitDiverged(_) => return Error(Diverged(0)),
         }
         push_trace(mut trace, TraceStage(trace_cursor, string.from("pack"), seq))
-        list.push(mut pack_refs, format.ArchivePackRefRep(seq, epoch: 0, len: size,
-            digest: p_digest))
+        list.push(mut pack_refs,
+            format.ArchivePackRefRep(seq, epoch: 0, len: size, digest: p_digest))
         if seq > max_pack {
             max_pack = seq
         }
     }
     let m_len = list.len(m_raw)
     let m_digest = std.check.xxh3(m_raw, 0, m_len)
-    let m_key = format.archive_key(store, inc, format.archive_log_manifest_rel(m_rec.generation,
-        m_digest))
+    let m_key = format.archive_key(store, inc,
+        format.archive_log_manifest_rel(m_rec.generation, m_digest))
     match archive_put_immutable(mut sink, m_key, clone(m_raw), deadline)? {
         UnitStored => (),
         UnitDiverged(_) => return Error(Diverged(0)),
@@ -371,9 +374,10 @@ fn archive_commit_gap(mut sink: s3.Client, store: types.StoreKey, source_kind: u
         None => 0u64,
     }
     let candidate = format.ArchiveHeadRep(store, source_kind, binding_id, holder_epoch,
-        rev: prev_head.rev + 1, open_gap: true, through: prev_head.through, floor_base: clone(
-        prev_head.floor_base), index_tail: prev_head.index_tail, intervals: take closed_ivs,
-        incarnation: prev_head.incarnation, holds: clone(prev_head.holds))
+        rev: prev_head.rev + 1, open_gap: true, through: prev_head.through,
+        floor_base: clone(prev_head.floor_base), index_tail: prev_head.index_tail,
+        intervals: take closed_ivs, incarnation: prev_head.incarnation,
+        holds: clone(prev_head.holds))
     match archive_head_cas(mut sink, store, Match(tag), candidate, deadline)? {
         ArchiveCasApplied(_) => {
             push_trace(mut trace, TraceGap(after_cursor))
@@ -471,8 +475,8 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
     let seg_present = dir_segment_exists(d, cur.ordinal)?
     if !seg_present {
         // Check if already staged at sink before declaring a budget Gap.
-        let staged_key = format.archive_key(store, inc, format.archive_log_journal_rel(cur.ordinal,
-            cur.sub))
+        let staged_key = format.archive_key(store, inc,
+            format.archive_log_journal_rel(cur.ordinal, cur.sub))
         match archive_read_staged(mut sink, staged_key, 18446744073709551615u64, deadline) {
             Ok(take staged_raw) => {
                 let (new_ver, new_at) = archive_verify_journal_chunk(staged_key, store, cur.ordinal,
@@ -538,8 +542,8 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
                 ChunkAdoptedPrefix(prefix_end, p_ver, p_at) => (prefix_end, p_ver, p_at),
                 ChunkDiverged(_) => return Error(Diverged(0)),
             }
-            archive_secure_direct(DirectoryPacks(d), mut sink, prev_head, seg_path, list.slice(
-                chunk_raw, 0, new_sub - cur.sub), if cur.sub == 0 {
+            archive_secure_direct(DirectoryPacks(d), mut sink, prev_head, seg_path,
+                list.slice(chunk_raw, 0, new_sub - cur.sub), if cur.sub == 0 {
                 72u64
             } else {
                 0u64
@@ -549,8 +553,8 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
                 main_version: fin_ver, main_at: fin_at)
             let next_ivs = extend_head_interval(prev_head.intervals, next_cur)?
             let cand = format.ArchiveHeadRep(store, source_kind: format.ARCHIVE_SOURCE_LOG,
-                binding_id, holder_epoch: 0, rev: prev_head.rev + 1, open_gap: false, through: Some(
-                next_cur), floor_base: clone(prev_head.floor_base),
+                binding_id, holder_epoch: 0, rev: prev_head.rev + 1, open_gap: false,
+                through: Some(next_cur), floor_base: clone(prev_head.floor_base),
                 index_tail: prev_head.index_tail, intervals: take next_ivs,
                 incarnation: prev_head.incarnation, holds: clone(prev_head.holds))
             return match archive_head_cas(mut sink, store, Match(tag), cand, deadline)? {
@@ -601,8 +605,8 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
         let cand = format.ArchiveHeadRep(store, source_kind: format.ARCHIVE_SOURCE_LOG, binding_id,
             holder_epoch: 0, rev: prev_head.rev + 1, open_gap: false, through: Some(next_cur),
             floor_base: clone(prev_head.floor_base), index_tail: prev_head.index_tail,
-            intervals: take next_ivs, incarnation: prev_head.incarnation, holds: clone(
-            prev_head.holds))
+            intervals: take next_ivs, incarnation: prev_head.incarnation,
+            holds: clone(prev_head.holds))
         return match archive_head_cas(mut sink, store, Match(tag), cand, deadline)? {
             ArchiveCasApplied(_) => Ok(ArchiveStepResult(advanced: true, gap_committed: false,
                 head: Some(take cand), acked_gen: cur.gen, acked_digest: cur.digest,
@@ -645,9 +649,9 @@ fn opener_fetch_locator_deps(source: Sender[ArchiveFetchReq], mut sink: s3.Clien
     types.Failure] waits {
     let row_count = list.len(raw) / 32
     for i in 0u64 .. row_count {
-        let item = pages.HistoryRef(seq: format.read_le(raw, i * 32, 8), epoch: format.read_le(raw,
-            i * 32 + 8, 8), len: format.read_le(raw, i * 32 + 16, 8), digest: format.read_le(raw,
-            i * 32 + 24, 8))
+        let item = pages.HistoryRef(seq: format.read_le(raw, i * 32, 8),
+            epoch: format.read_le(raw, i * 32 + 8, 8), len: format.read_le(raw, i * 32 + 16, 8),
+            digest: format.read_le(raw, i * 32 + 24, 8))
         if depth == 0 {
             let rel = history_read_key("p-", item)?
             let p_raw = opener_fetch_object(source, rel, item, deadline)?

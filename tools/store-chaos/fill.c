@@ -74,6 +74,6 @@ VECTOR_WRAPPER(pwritev64, off64_t)
 
 int renameat(int from, const char *a, int to, const char *b) {
     int (*real)(int, const char *, int, const char *) = dlsym(RTLD_NEXT, "renameat");
-    if (!strcmp(b, "MANIFEST")) fill("rename");
+    if (!strcmp(b, "MANIFEST.a") || !strcmp(b, "MANIFEST.b")) fill("rename");
     return real(from, a, to, b);
 }

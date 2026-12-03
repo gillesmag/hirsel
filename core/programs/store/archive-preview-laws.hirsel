@@ -599,7 +599,7 @@ fn la14_crash_cut(d: Dir, mounted: Dir, opener: s3.Opener, c: Clock, r: Random, 
     close(take writer)?
     archive_hold_copy_dir(before, after)?
     failure_result_from_rep(manifest.disk_write_synced(before, "MANIFEST.tmp", sealed_cut))?
-    failure_result_from_rep(manifest.disk_write_synced(after, "MANIFEST", sealed_cut))?
+    failure_result_from_rep(manifest.write_manifest_slots_synced(after, sealed_cut))?
     for i in 0u64 .. 2 {
         let directory = if i == 0 {
             before
@@ -643,7 +643,7 @@ fn preview_publish_image(tasks: Tasks, c: Clock) -> Result[std.sim.fs.Fs, Error]
             let path = failure_result_from_rep(manifest.paged_pack_path(seq))?
             failure_result_from_rep(manifest.disk_write_synced(child, path, b"pack"))?
         }
-        failure_result_from_rep(manifest.disk_write_synced(child, "MANIFEST", b"manifest"))?
+        failure_result_from_rep(manifest.write_manifest_slots_synced(child, b"manifest"))?
         failure_result_from_rep(manifest.disk_io(host.sync_dir(child)))?
         failure_result_from_rep(manifest.disk_io(host.sync_dir(to)))?
         failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
@@ -692,7 +692,8 @@ fn test_preview_publish_manifest_after_packs(c: Clock, tasks: Tasks) -> Result[(
         let pending = std.sim.fs.name_changes(whole)
         let mut manifest_change: Option[u64] = None
         for i in 0u64 .. list.len(pending) {
-            if pending[i].to == Some(string.from("MANIFEST")) {
+            if pending[i].to == Some(string.from(manifest.MANIFEST_A)) || pending[i].to == Some(
+                string.from(manifest.MANIFEST_B)) {
                 manifest_change = Some(i)
             }
         }
@@ -703,7 +704,7 @@ fn test_preview_publish_manifest_after_packs(c: Clock, tasks: Tasks) -> Result[(
         let mut cut = nc_cut(Some(only), list.len(pending))
         std.sim.fs.crash(mut crashed, mut cut)
         let names = preview_publish_names(tasks, c, take crashed)
-        if !map.contains(names, "MANIFEST") {
+        if !map.contains(names, manifest.MANIFEST_A) && !map.contains(names, manifest.MANIFEST_B) {
             return Error("preview publish: the cut dropped the one rename it was told to keep")
         }
         for seq in 1u64 .. PUBLISH_LAW_PACKS + 1 {

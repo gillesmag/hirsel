@@ -50,7 +50,7 @@ fn check_paged_inventory(d: Dir) -> Result[(), Error] waits {
     // HEADER is the extension containing it, so the offset cannot be live.
     failure_result_from_rep(manifest.disk_write_synced(path, "p-2", page_planted_pack_vector()))?
     failure_result_from_rep(
-        manifest.disk_write_synced(path, "MANIFEST", page_planted_manifest_vector()))?
+        manifest.write_manifest_slots_synced(path, page_planted_manifest_vector()))?
     failure_result_from_rep(
         manifest.disk_write_synced(path, "MANIFEST.tmp", string.as_bytes("tmp")))?
     failure_result_from_rep(manifest.disk_write_synced(path, "p-3", string.as_bytes("leftover")))?
@@ -62,7 +62,7 @@ fn check_paged_inventory(d: Dir) -> Result[(), Error] waits {
         !failure_result_from_rep(journal.disk_exists(path, "p-3"))? {
         return Error(Foreign)
     }
-    failure_result_from_rep(manifest.disk_write_synced(path, "MANIFEST", page_manifest_vector()))?
+    failure_result_from_rep(manifest.write_manifest_slots_synced(path, page_manifest_vector()))?
     failure_result_from_rep(manifest.disk_write_synced(path, "p-2", page_list_pack_vector()))?
     let _ = read_selected_page_manifest(path)?
     if failure_result_from_rep(journal.disk_exists(path, "MANIFEST.tmp"))? ||
@@ -102,7 +102,7 @@ fn refuse_directory_format(d: Dir, c: Clock, r: Random, tasks: Tasks, id: StoreI
     let mut page_record = format_header(ctx, current, word)?
     list.append(mut page_record, list.slice(current, 72, list.len(current)))
     let scratch = string.as_bytes("unselected")
-    failure_result_from_rep(manifest.disk_write_synced(directory, "MANIFEST", page_record))?
+    failure_result_from_rep(manifest.write_manifest_slots_synced(directory, page_record))?
     failure_result_from_rep(manifest.disk_write_synced(directory, "MANIFEST.tmp", scratch))?
     let lock = failure_result_from_rep(journal.disk_lock(directory, c, 0, DEFAULT_LOCK_POLL_NS))?
     let observed: u64 = int.widen(word)
@@ -112,7 +112,9 @@ fn refuse_directory_format(d: Dir, c: Clock, r: Random, tasks: Tasks, id: StoreI
     }
     failure_result_from_rep(manifest.disk_io(host.close(take lock)))?
     if failure_result_from_rep(
-        manifest.disk_read_paged_file(directory, "MANIFEST", list.len(page_record)))? !=
+        manifest.disk_read_paged_file(directory, manifest.MANIFEST_A, list.len(page_record)))? !=
+        page_record || failure_result_from_rep(
+        manifest.disk_read_paged_file(directory, manifest.MANIFEST_B, list.len(page_record)))? !=
         page_record || failure_result_from_rep(
         manifest.disk_read_paged_file(directory, "MANIFEST.tmp", list.len(scratch)))? != scratch ||
         failure_result_from_rep(journal.disk_exists(directory, "j-1"))? {

@@ -61,11 +61,12 @@ fn archive_probe_retry_deadline(c: Clock, tasks: Tasks) -> Result[(), Error] wai
     let store = types.StoreKey(hi: 1, lo: 2)
     let deadline = host.mono_ns(c) + 10000000000u64
     for _ in 0u64 .. 2 {
-        let _ = failure_result_from_rep(history.archive_head_fetch_channel(sender, store, c,
-            deadline, 18446744073709551615u64))?
+        let _ = failure_result_from_rep(
+            history.archive_head_fetch_channel(sender, store, c, deadline,
+            18446744073709551615u64))?
     }
-    let _ = failure_result_from_rep(history.archive_head_fetch_channel(sender, store, c, 0,
-        18446744073709551615u64))?
+    let _ = failure_result_from_rep(
+        history.archive_head_fetch_channel(sender, store, c, 0, 18446744073709551615u64))?
     let _ = take sender
     let observed = result.unwrap(task.join(take sink))
     if list.len(observed) != 2 || observed[0] != deadline || observed[1] != deadline {
@@ -125,8 +126,8 @@ fn la1_run(d: Dir, sim: s3.bucket.Bucket, place_endpoint: s3.sim.Endpoint, tasks
         _ => fail("L-A1: archived accepted binding_id == 0"),
     }
     let auth = archived(log_authority(dir1), take sink_dir, 1)?
-    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(opts,
-        a_opts)) {
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r,
+        archive_law_plan(opts, a_opts)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -135,9 +136,9 @@ fn la1_run(d: Dir, sim: s3.bucket.Bucket, place_endpoint: s3.sim.Endpoint, tasks
     // Plant misleading garbage keys in the sink under the store's prefix (A1: LIST has zero authority).
     let mut probe_sink = arch_law_sink_client(sim, tasks, 103, string.from("arch-dir/"))?
     // No head exists yet, so these sit in a directory no head will name.
-    arch_law_put_garbage(mut probe_sink, format.archive_key(store_key_to_rep(store_id),[0xEE; 16],
+    arch_law_put_garbage(mut probe_sink, format.archive_key(store_key_to_rep(store_id), [0xEE; 16],
         string.from("p-00000000000000000099-deadbeefdeadbeef")), 0xAA, 128, DF_OP_MS)?
-    arch_law_put_garbage(mut probe_sink, format.archive_key(store_key_to_rep(store_id),[0xEE; 16],
+    arch_law_put_garbage(mut probe_sink, format.archive_key(store_key_to_rep(store_id), [0xEE; 16],
         string.from("index-00000000000000000099-deadbeefdeadbeef")), 0xBB, 128, DF_OP_MS)?
     // A3: foreground commits do ZERO archive network I/O.
     let _ = archive_hold_put(mut db, t, 1, 0x11, 200)?
@@ -177,8 +178,8 @@ fn la1_run(d: Dir, sim: s3.bucket.Bucket, place_endpoint: s3.sim.Endpoint, tasks
     // (c) divergent bytes -> ChunkDiverged.
     let seg_path = failure_result_from_rep(manifest.journal_path(cur2.ordinal, ""))?
     let mut seg_f = host.open(dir1, seg_path, Read) ?=> Io
-    let seg_raw = failure_result_from_rep(manifest.read_disk_bytes(mut seg_f, seg_path, 0,
-        cur2.sub))?
+    let seg_raw = failure_result_from_rep(
+        manifest.read_disk_bytes(mut seg_f, seg_path, 0, cur2.sub))?
     host.close(take seg_f) ?=> Io
     let due_j = s3.deadline_after_ms(probe_sink, DF_OP_MS)
     // (a) Identical chunk re-PUT at existing key -> ChunkStored.
@@ -195,8 +196,8 @@ fn la1_run(d: Dir, sim: s3.bucket.Bucket, place_endpoint: s3.sim.Endpoint, tasks
     let mut syn_longer: Bytes = clone(syn_hdr)
     let mut commit_payload: Bytes = list.with_capacity(28)
     list.fill(mut commit_payload, 28, 0u8)
-    let syn_frame = failure_result_from_rep(types.capacity(format.disk_seal(syn_ctx, 72, 0x0011, 1,
-        commit_payload)))?
+    let syn_frame = failure_result_from_rep(
+        types.capacity(format.disk_seal(syn_ctx, 72, 0x0011, 1, commit_payload)))?
     list.append(mut syn_longer, syn_frame)
     let _ = failure_result_from_rep(history.archive_put_journal_chunk(mut probe_sink,
         store_key_to_rep(store_id), h2.incarnation, synthetic_seq, 0, clone(syn_hdr), 0, 0, due_j))?
@@ -246,29 +247,29 @@ fn la1_run(d: Dir, sim: s3.bucket.Bucket, place_endpoint: s3.sim.Endpoint, tasks
             next_pack: 10, next_gen: 3, next_unit: 2, next_offset: 0, first_index_ordinal: 1),
             pack_continuation: false, packs: list.new())
         let mut synth_map: Map[u64, format.ArchivePackRefRep] = map.new()
-        map.insert(mut synth_map, 5u64, format.ArchivePackRefRep(seq: 5, epoch: 0, len: 100,
-            digest: 0x55))
+        map.insert(mut synth_map, 5u64,
+            format.ArchivePackRefRep(seq: 5, epoch: 0, len: 100, digest: 0x55))
         list.push(mut bad_packs, format.ArchivePackRefRep(seq: 3, epoch: 0, len: 100, digest: 0x33))
         let bad_cand = format.ArchiveBaseRowRep(base_ordinal: 3, epoch: 0, digest: 0x22, len: 100,
             first_unit: 3, main_version: 3, main_at: 2, frontier: format.ArchiveFrontierRep(
             next_pack: 11, next_gen: 4, next_unit: 3, next_offset: 0, first_index_ordinal: 2),
             pack_continuation: false, packs: take bad_packs)
-        match failure_result_from_rep(history.archive_check_no_relisting(synth_prev, synth_map,
-            bad_cand)) {
+        match failure_result_from_rep(
+            history.archive_check_no_relisting(synth_prev, synth_map, bad_cand)) {
             Error(Corrupt(Fault(why: Order, ..))) => (),
             _ => fail("L-A1 (A2): relisted old pack ordinal was not refused"),
         }
     } else {
-        list.push(mut bad_packs, format.ArchivePackRefRep(seq: bad_ord, epoch: 0, len: 100,
-            digest: 0x33))
+        list.push(mut bad_packs,
+            format.ArchivePackRefRep(seq: bad_ord, epoch: 0, len: 100, digest: 0x33))
         let mut bad_frontier = prev_base.frontier
         bad_frontier.next_gen = prev_base.base_ordinal + 2
         let bad_cand = format.ArchiveBaseRowRep(base_ordinal: prev_base.base_ordinal + 1, epoch: 0,
             digest: 0x22, len: 100, first_unit: prev_base.first_unit + 1,
             main_version: prev_base.main_version + 1, main_at: prev_base.main_at + 1,
             frontier: bad_frontier, pack_continuation: false, packs: take bad_packs)
-        match failure_result_from_rep(history.archive_check_no_relisting(prev_base, prev_packs,
-            bad_cand)) {
+        match failure_result_from_rep(
+            history.archive_check_no_relisting(prev_base, prev_packs, bad_cand)) {
             Error(Corrupt(Fault(why: Order, ..))) => (),
             _ => fail("L-A1 (A2): relisted old pack ordinal was not refused"),
         }
@@ -298,8 +299,8 @@ fn la1_run(d: Dir, sim: s3.bucket.Bucket, place_endpoint: s3.sim.Endpoint, tasks
     // A3: archiver never takes the export/deploy lease — begin_backup succeeds while bound!
     let backup_dir = disk_test_directory(d)
     let att = exit_attempt(9u8)
-    let job = match begin_backup(mut obj_db, backup_dir, failure_result_from_rep(types.copied(
-        att))?) {
+    let job = match begin_backup(mut obj_db, backup_dir,
+        failure_result_from_rep(types.copied(att))?) {
         Ok(take j) => take j,
         Error(_) => fail("L-A1 (A3): bound archiver blocked begin_backup export lease"),
     }
@@ -351,8 +352,8 @@ fn la3_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
         DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let auth1 = archived(log_authority(dir1), take sink1, 1)?
-    let mut db = match open_authority_funded(tasks, take auth1, sim.time, r, archive_law_plan(opts,
-        a_opts)) {
+    let mut db = match open_authority_funded(tasks, take auth1, sim.time, r,
+        archive_law_plan(opts, a_opts)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -373,8 +374,8 @@ fn la3_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     // Simulate sink disconnect: stop archiving while primary continues cutting past tiny hold_bytes = 1024.
     close(take db)?
     let mut opts_reopen = archive_hold_options(false)
-    let mut db_offline = open_directory_bound_funded(tasks, dir1, sim.time, r, opts_reopen, 1, Some(
-        1024u64))?
+    let mut db_offline = open_directory_bound_funded(tasks, dir1, sim.time, r, opts_reopen, 1,
+        Some(1024u64))?
     let t_off = table(mut db_offline, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = archive_hold_put(mut db_offline, t_off, 2, 0x22, 1600)?
     let c2 = checkpoint(mut db_offline)?
@@ -409,8 +410,8 @@ fn la3_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     // Save committed manifest bytes, then corrupt it on sink.
     let due_p = s3.deadline_after_ms(probe, DF_OP_MS)
     let mut saved_m: Bytes = list.with_capacity(before_cur.len)
-    let _ = failure_result_from_rep(history.history_fetch(mut probe, committed_m_key, mut saved_m,
-        due_p))?
+    let _ = failure_result_from_rep(
+        history.history_fetch(mut probe, committed_m_key, mut saved_m, due_p))?
     arch_law_put_garbage(mut probe, committed_m_key, 0xFF, before_cur.len, DF_OP_MS)?
     let sink_dmg = arch_law_sink_client(sim, tasks, 303, string.from("la3-dir/"))?
     let auth_dmg = archived(log_authority(dir1), take sink_dmg, 1)?
@@ -433,8 +434,8 @@ fn la3_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     }
     close(take db_dmg)?
     // Restore committed manifest bytes so genuine budget release commits mandatory typed Gap.
-    let (take put_res, _) = s3.store(mut probe, committed_m_key, take saved_m, s3.deadline_after_ms(
-        probe, DF_OP_MS))
+    let (take put_res, _) = s3.store(mut probe, committed_m_key, take saved_m,
+        s3.deadline_after_ms(probe, DF_OP_MS))
     let _ = put_res ?=> Remote
     let sink_rec = arch_law_sink_client(sim, tasks, 304, string.from("la3-dir/"))?
     let auth_rec = archived(log_authority(dir1), take sink_rec, 1)?
@@ -474,11 +475,12 @@ fn la3_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     // --- Sub-check: Bucket (`objects@1`) source-side reclaim hold (exact-GET archive-head + hold_bytes) ---
     let obj_p = arch_law_sink_client(sim, tasks, 305, string.from("la3-obj-place/"))?
     let obj_s = arch_law_sink_client(sim, tasks, 306, string.from("la3-obj-sink/"))?
-    let obj_aopts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
-        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
-    let mut obj_db = match open_authority_funded(tasks, archived(object_authority(take obj_p,
-        "bucket", DF_OP_MS), take obj_s, 1)?, sim.time, r, archive_law_plan(exit_open_opts(true, 1),
-        obj_aopts)) {
+    let obj_aopts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64),
+        op_ms: Some(DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64),
+        task_bytes: None)
+    let mut obj_db = match open_authority_funded(tasks,
+        archived(object_authority(take obj_p, "bucket", DF_OP_MS), take obj_s, 1)?, sim.time, r,
+        archive_law_plan(exit_open_opts(true, 1), obj_aopts)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -528,8 +530,9 @@ fn la6_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     let dir1 = disk_test_directory(d)
     let opts = archive_hold_options(true)
     let sink1 = arch_law_sink_client(sim, tasks, 601, string.from("la6-dir/"))?
-    let a_opts1 = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
-        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let a_opts1 = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64),
+        op_ms: Some(DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64),
+        task_bytes: None)
     let mut db = match open_authority_funded(tasks, archived(log_authority(dir1), take sink1, 1)?,
         sim.time, r, archive_law_plan(opts, a_opts1)) {
         Ok(take opened) => take opened,
@@ -548,8 +551,9 @@ fn la6_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     let d_tick = detach_archive(mut db)?
     durable(mut db, d_tick)?
     let sink2 = arch_law_sink_client(sim, tasks, 602, string.from("la6-dir/"))?
-    let a_opts2 = ArchiveSettings(probe_deadline_ns: None, binding: Some(2u64), op_ms: Some(
-        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let a_opts2 = ArchiveSettings(probe_deadline_ns: None, binding: Some(2u64),
+        op_ms: Some(DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64),
+        task_bytes: None)
     let b2_tick = bind_archive(mut db, take sink2, 2, a_opts2)?
     durable(mut db, b2_tick)?
     let _ = archive_hold_put(mut db, t, 2, 0x22, 200)?
@@ -598,9 +602,9 @@ fn la6_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     // --- Part 2: objects@1 stale holder epoch & stale binding CAS fenced ---
     let obj_c1 = arch_law_sink_client(sim, tasks, 605, string.from("la6-obj/"))?
     let obj_s1 = arch_law_sink_client(sim, tasks, 606, string.from("la6-obj-sink/"))?
-    let mut obj_db1 = match open_authority_funded(tasks, archived(object_authority(take obj_c1,
-        "bucket", DF_OP_MS), take obj_s1, 1)?, sim.time, r, archive_law_plan(exit_open_opts(true,
-        4), a_opts1)) {
+    let mut obj_db1 = match open_authority_funded(tasks,
+        archived(object_authority(take obj_c1, "bucket", DF_OP_MS), take obj_s1, 1)?, sim.time, r,
+        archive_law_plan(exit_open_opts(true, 4), a_opts1)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -614,9 +618,9 @@ fn la6_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     // Depose holder epoch 1 by opening holder epoch 2 without closing epoch 1 first.
     let obj_c2 = arch_law_sink_client(sim, tasks, 607, string.from("la6-obj/"))?
     let obj_s2 = arch_law_sink_client(sim, tasks, 608, string.from("la6-obj-sink/"))?
-    let mut obj_db2 = match open_authority_funded(tasks, archived(object_authority(take obj_c2,
-        "bucket", DF_OP_MS), take obj_s2, 1)?, sim.time, r, archive_law_plan(exit_open_opts(false,
-        4), a_opts1)) {
+    let mut obj_db2 = match open_authority_funded(tasks,
+        archived(object_authority(take obj_c2, "bucket", DF_OP_MS), take obj_s2, 1)?, sim.time, r,
+        archive_law_plan(exit_open_opts(false, 4), a_opts1)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -693,8 +697,8 @@ fn archive_trace_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: R
     close(take db)?
     // Disconnect sink, perform two cuts past tiny hold_bytes = 1024, then reopen.
     let opts_reopen = archive_hold_options(false)
-    let mut db_off = open_directory_bound_funded(tasks, dir1, sim.time, r, opts_reopen, 1, Some(
-        1024u64))?
+    let mut db_off = open_directory_bound_funded(tasks, dir1, sim.time, r, opts_reopen, 1,
+        Some(1024u64))?
     let t_off = table(mut db_off, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = archive_hold_put(mut db_off, t_off, 2, 0x22, 1600)?
     let cut2 = checkpoint(mut db_off)?
@@ -707,8 +711,9 @@ fn archive_trace_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: R
     close(take db_off)?
     // Reopen + reconnect sink: unified cleanup runs, then Gap CAS, then fresh independent base!
     let sink2 = arch_law_sink_client(sim, tasks, 902, string.from("trace-sink/"))?
-    let mut db_rec = match open_authority_funded(tasks, archived(log_authority(dir1), take sink2,
-        1)?, sim.time, r, archive_law_plan(opts_reopen, a_opts)) {
+    let mut db_rec = match open_authority_funded(tasks,
+        archived(log_authority(dir1), take sink2, 1)?, sim.time, r,
+        archive_law_plan(opts_reopen, a_opts)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -734,10 +739,11 @@ fn archive_trace_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: R
     }
     let keep = option.unwrap(survivor.through).gen
     let scratch = disk_test_directory(d)
-    let expiry_plan = archive_expire(mut expired, db_rec.store, ArchiveExpirySettings(
-        keep_from: KeepFromBase(keep)), None, None, scratch, DF_OP_MS)?
-    let expiry = archive_expire(mut expired, db_rec.store, ArchiveExpirySettings(
-        keep_from: KeepFromBase(keep)), None, Some(expiry_plan.plan), scratch, DF_OP_MS)?
+    let expiry_plan = archive_expire(mut expired, db_rec.store,
+        ArchiveExpirySettings(keep_from: KeepFromBase(keep)), None, None, scratch, DF_OP_MS)?
+    let expiry = archive_expire(mut expired, db_rec.store,
+        ArchiveExpirySettings(keep_from: KeepFromBase(keep)), None, Some(expiry_plan.plan), scratch,
+        DF_OP_MS)?
     if expiry.plan.floor.boundary.base_ordinal != keep ||
         expiry.plan.previous.boundary.base_ordinal >= keep || expiry.deleted == 0 {
         fail("trace: floor CAS did not move")
@@ -776,8 +782,8 @@ fn la1_inside_cut_settle(r: Random, src: Dir, id: StoreId, mut sink: s3.Client) 
     let mut steps = 0u64
     while steps < 16 limit 16 {
         let due = s3.deadline_after_ms(sink, DF_OP_MS)
-        let step = failure_result_from_rep(history.archive_step_directory(r, src, store_key_to_rep(
-            id), 42, false, mut sink, due))?
+        let step = failure_result_from_rep(
+            history.archive_step_directory(r, src, store_key_to_rep(id), 42, false, mut sink, due))?
         if !step.advanced {
             return Ok(())
         }
@@ -809,8 +815,9 @@ fn la1_inside_cut_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random) ->
     // segment exists and MANIFEST is still the preceding generation.
     let inside = disk_test_directory(d)
     archive_hold_copy_dir(src, inside)?
-    let _ = failure_result_from_rep(manifest.disk_remove_optional(inside, "MANIFEST"))?
-    failure_result_from_rep(manifest.disk_write_synced(inside, "MANIFEST", before_cut))?
+    let _ = failure_result_from_rep(manifest.disk_remove_optional(inside, manifest.MANIFEST_A))?
+    let _ = failure_result_from_rep(manifest.disk_remove_optional(inside, manifest.MANIFEST_B))?
+    failure_result_from_rep(manifest.write_manifest_slots_synced(inside, before_cut))?
     la1_inside_cut_settle(r, inside, id, mut sink)?
     // The cut has published. The drain owes its base.
     la1_inside_cut_settle(r, src, id, mut sink)?
@@ -833,7 +840,7 @@ fn la1_inside_cut_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random) ->
         8)?
     let opts = archive_hold_options(false)
     let Ok(restored) = restore_from_archive_funded(tasks, take client, id, dest, sim.time, r, opts,
-        Boundary(point.token),[30; 16], DF_OP_MS) else {
+        Boundary(point.token), [30; 16], DF_OP_MS) else {
         fail("L-A1 unit order: restore to the cut's version failed")
     }
     let mut child = open_funded(tasks, dest, sim.time, r, opts)?

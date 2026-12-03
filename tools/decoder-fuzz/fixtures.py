@@ -35,7 +35,7 @@ def number(value, low, high):
 def frozen_input(reference):
     keys(reference, "path")
     path = reference["path"]
-    if not re.fullmatch(r"directory/(?:MANIFEST|p-[1-9][0-9]*)", path):
+    if not re.fullmatch(r"directory/(?:MANIFEST\.[ab]|p-[1-9][0-9]*)", path):
         raise ValueError(f"invalid Format 21 reference {path!r}")
     raw = (FORMAT21 / path).read_bytes()
     name = Path(path).name

@@ -150,8 +150,8 @@ fn random_scan(read_handle: Reader, s: Snapshot, rows: Table[u64, Bytes], model:
             continue
         }
         if let Some(edit) = map.get(model, key) {
-            if next(read_handle, mut scanned)? != Some((key, compact_value_of(key, edit,
-                random_width(edit)))) {
+            if next(read_handle, mut scanned)? != Some(
+                (key, compact_value_of(key, edit, random_width(edit)))) {
                 fail(
                     "L69 random: a scan of every head and pin yields its commits' rows in key order")
             }
@@ -175,8 +175,8 @@ fn random_reads_both(read_handle: Reader, s: Snapshot, rows: Table[u64, Bytes], 
 
 fn random_walk_root(d: Dir, db: Db, s: Snapshot, rows: Table[u64, Bytes], mut walk: CompactWalk) ->
     Result[(), Error] waits {
-    match page_layout.collection_slot(s.roots.collections.root, failure_result_from_rep(
-        catalog.prefix(rows.id))?) {
+    match page_layout.collection_slot(s.roots.collections.root,
+        failure_result_from_rep(catalog.prefix(rows.id))?) {
         Some((ColdPage(root), _)) => compact_walk_frame(d, db, root, mut walk),
         _ => fail("L69 random: a cut leaves every published root Cold"),
     }
@@ -194,8 +194,8 @@ fn random_check(d: Dir, db: Db, rows: Table[u64, Bytes], marks: Option[Table[u64
         let Some(expected) = map.get(model.heads, pages.holder_heads(db.holders)[slot].id) else {
             fail("L69 random: every branch is one the model forked")
         }
-        let s = snapshot_of(db, Branch(store: db.store, id: pages.holder_heads(
-            db.holders)[slot].id))?
+        let s = snapshot_of(db,
+            Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id))?
         random_walk_root(d, db, s, rows, mut walk)?
         random_reads_both(read_handle, s, rows, marks, expected)?
         drop(take s)
@@ -210,8 +210,8 @@ fn random_check(d: Dir, db: Db, rows: Table[u64, Bytes], marks: Option[Table[u64
     }
     drop(take read_handle)
     for (seq, _) in walk.live {
-        if !compact_listed(db, seq) || !failure_result_from_rep(journal.disk_exists(d,
-            failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+        if !compact_listed(db, seq) || !failure_result_from_rep(
+            journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
             fail("L69 random: every reached frame sits in a listed pack on disk")
         }
     }
@@ -286,8 +286,8 @@ fn random_tables(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) -
         let Some((here, before)) = page_layout.collection_entry(tree.root, id) else {
             fail("L69 random: the fixture has no rows table")
         }
-        (arc.share(here), failure_result_from_rep(pages.rooted_collection_record(here,
-            before[52u64], ResidentTiered))?)
+        (arc.share(here), failure_result_from_rep(
+            pages.rooted_collection_record(here, before[52u64], ResidentTiered))?)
     }
     if page_layout.level(page_layout.image_of(root)) == 0 {
         fail("L69 random: the rows table spans more than one leaf")
@@ -296,8 +296,8 @@ fn random_tables(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) -
     let first = draw
     failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor,
         Some(arc.share(root)), tree.inline, first, mut draw)))?
-    failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, id,
-        HotPage(take root), mut draw)))?
+    failure_result_from_rep(pages.page_result(
+        page_layout.install_tiered_root(mut tree.root, id, HotPage(take root), mut draw)))?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
     pages.set_next_node(mut db.holders, draw - 1)
     let _ = checkpoint(mut db)?
@@ -334,8 +334,8 @@ fn random_tx_range(tx: Tx, env: RandomTxEnv, reverse: bool) -> Result[bool, Erro
             continue
         }
         if let Some(edit) = map.get(env.expected, key) {
-            if next_in(tx, mut rows)? != Some((key, compact_value_of(key, edit, random_width(
-                edit)))) {
+            if next_in(tx, mut rows)? != Some(
+                (key, compact_value_of(key, edit, random_width(edit)))) {
                 return Ok(false)
             }
         }
@@ -461,8 +461,8 @@ fn random_paged(read_handle: Reader, a: Option[Snapshot], b: Snapshot, per_page:
     let mut paged: List[Change] = list.new()
     // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
-        let page = changes_page(read_handle, clone(a), b, low, hi, Limits(rows: per_page,
-            byte_limit: VALUE_LIMIT + 1048576))?
+        let page = changes_page(read_handle, clone(a), b, low, hi,
+            Limits(rows: per_page, byte_limit: VALUE_LIMIT + 1048576))?
         if list.len(page.trimmed) != 0 || list.len(page.bounds) != 0 {
             fail("L69 random: a diff of tables has no trims or bounds")
         }
@@ -509,8 +509,8 @@ fn random_diff(read_handle: Reader, a: Snapshot, b: Snapshot, a_model: Map[u64, 
     random_check_diff(whole.rows, rows, marks, wanted)?
     random_check_diff(random_paged(read_handle, Some(clone(a)), b, per_page)?, rows, marks, wanted)?
     let nothing: Map[u64, u8] = map.new()
-    random_check_diff(random_paged(read_handle, None, b, per_page)?, rows, marks, random_wanted(
-        rows, marks, nothing, b_model)?)
+    random_check_diff(random_paged(read_handle, None, b, per_page)?, rows, marks,
+        random_wanted(rows, marks, nothing, b_model)?)
 }
 
 // span_changes of [lo, hi) of one table, whole and stepped, against the model.
@@ -532,7 +532,7 @@ fn random_span(read_handle: Reader, s: Snapshot, t: Table[u64, Bytes], model: Ma
     while let Some(take change) = next_span_change(read_handle, mut cursor)? forever {
         list.push(mut stepped, take change)
     }
-    for seen in[whole, stepped] {
+    for seen in [whole, stepped] {
         if list.len(seen) != list.len(wanted) {
             fail("L69 random: a span of every head and pin yields its commits' rows in key order")
         }
@@ -581,11 +581,11 @@ fn random_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, take db: Db, relabell
     let mut crashing = take db
     let sealed = random_refused_cut(mut crashing)?
     close(take crashing)?
-    failure_result_from_rep(manifest.disk_write_synced(d, if relabelled {
-        "MANIFEST"
+    if relabelled {
+        failure_result_from_rep(manifest.write_manifest_slots_synced(d, sealed))?
     } else {
-        "MANIFEST.tmp"
-    }, sealed))?
+        failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.tmp", sealed))?
+    }
     let reopened = open_funded(tasks, d, c, r, options)?
     if failure_result_from_rep(journal.disk_exists(d, "MANIFEST.tmp"))? {
         fail("L69 random: open removes an unpublished MANIFEST.tmp")
@@ -773,8 +773,8 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             map.insert(mut model.heads, id, take changed)
         } else if op == SWARM_FORK && list.len(pages.holder_heads(db.holders)) < 4 {
             let slot = std.rand.below(mut g, list.len(pages.holder_heads(db.holders)))
-            let from = snapshot_of(db, Branch(store: db.store, id: pages.holder_heads(
-                db.holders)[slot].id))?
+            let from = snapshot_of(db,
+                Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id))?
             let snap_model: Map[u64, u8] = {
                 let Some(parent) = map.get(model.heads, pages.holder_heads(
                     db.holders)[slot].id) else {
@@ -791,8 +791,8 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             let name = random_pin_name(model.pinned_count)
             if !map.contains(model.pins, name) {
                 let slot = std.rand.below(mut g, list.len(pages.holder_heads(db.holders)))
-                let s = snapshot_of(db, Branch(store: db.store, id: pages.holder_heads(
-                    db.holders)[slot].id))?
+                let s = snapshot_of(db,
+                    Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id))?
                 let snap_model: Map[u64, u8] = {
                     let Some(held) = map.get(model.heads, pages.holder_heads(
                         db.holders)[slot].id) else {
@@ -812,8 +812,8 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             match take history {
                 None => {
                     let snap_model: Map[u64, u8] = {
-                        let Some(main_model) = map.get(model.heads, pages.holder_heads(
-                            db.holders)[0u64].id) else {
+                        let Some(main_model) = map.get(model.heads,
+                            pages.holder_heads(db.holders)[0u64].id) else {
                             fail("L69 random: main is in the model")
                         }
                         clone(main_model)
@@ -928,8 +928,8 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             let (take a, take a_model) = random_side(db, model, std.rand.below(mut g, sides))?
             let (take b, take b_model) = random_side(db, model, std.rand.below(mut g, sides))?
             let read_handle = reader(db, VALUE_LIMIT + 1048576)?
-            random_diff(read_handle, a, b, a_model, b_model, rows, marks, 1 + std.rand.below(mut g,
-                8))?
+            random_diff(read_handle, a, b, a_model, b_model, rows, marks,
+                1 + std.rand.below(mut g, 8))?
             drop(take a)
             drop(take b)
             drop(take read_handle)
@@ -1083,8 +1083,8 @@ fn test_l69_pin_after_its_pack_retires(d: Dir, c: Clock, r: Random, tasks: Tasks
         }
     }
     let _ = checkpoint(mut db)?
-    if !failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(probed))?))? {
+    if !failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
         fail("L69 random: the Snapshot's lease keeps the retired pack's file")
     }
     let mut initial: Map[u64, u8] = map.new()
@@ -1148,10 +1148,10 @@ const SWARM_MARKS: u64 = 15
 const SWARM_TAP: u64 = 65536
 
 fn swarm_draw(mut src: std.prop.Source) -> StoreSwarm {
-    let group_commits: Inline[u32, 3] =[1, 4, 64]
-    let group_bytes: Inline[u64, 3] =[65536, 262144, 4194304]
-    let pack_bytes: Inline[u64, 3] =[8192, 65536, 1048576]
-    let checkpoint_bytes: Inline[u64, 3] =[32768, 131072, 1048576]
+    let group_commits: Inline[u32, 3] = [1, 4, 64]
+    let group_bytes: Inline[u64, 3] = [65536, 262144, 4194304]
+    let pack_bytes: Inline[u64, 3] = [8192, 65536, 1048576]
+    let checkpoint_bytes: Inline[u64, 3] = [32768, 131072, 1048576]
     let pin_extra = 1048576 * std.prop.below(mut src, 5)
     let cache_extra = 1048576 * std.prop.below(mut src, 5)
     let mut overrides = default_settings()
@@ -1167,7 +1167,7 @@ fn swarm_draw(mut src: std.prop.Source) -> StoreSwarm {
     let mut options = result.unwrap(bind_settings(Directory, 2147483648, overrides))
     options.probe_budget = 4
     options.compact_permille = 1001
-    let mut weights: Inline[u64, 16] =[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut weights: Inline[u64, 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for op in 0u64 .. 16 {
         let enabled = std.prop.weighted(mut src, 1, 2)
         let weight = 1u64 << std.prop.below(mut src, 3)
@@ -1190,7 +1190,7 @@ fn swarm_draw(mut src: std.prop.Source) -> StoreSwarm {
 
 fn swarm_show(s: StoreSwarm, mut out: String) {
     let o = view s.options
-    let settings: Inline[(String, u64), 11] =[
+    let settings: Inline[(String, u64), 11] = [
         ("group_commits", int.widen(o.group_commits)),
         ("group_bytes", int.widen(o.group_bytes)),
         ("pack_bytes", o.pack_bytes),
@@ -1209,7 +1209,7 @@ fn swarm_show(s: StoreSwarm, mut out: String) {
         string.push_u64(mut out, value)
         string.push(mut out, " ")
     }
-    let names: Inline[String, 16] =["put", "delete", "fork", "pin", "history", "unpin", "drop",
+    let names: Inline[String, 16] = ["put", "delete", "fork", "pin", "history", "unpin", "drop",
         "cut", "crash_before", "crash_after", "residency", "tx", "diff", "span", "scan", "marks"]
     std.sim.world.show_swarm(s.faults, mut out)
     string.push(mut out, " weights[")
@@ -1246,13 +1246,13 @@ fn swarm_twin_arm(tasks: Tasks, world_seed: u64, swarm: StoreSwarm, beside: bool
     TwinTrace, u64), String] waits {
     let (c, _hand) = provide.clock(0, 0)
     let r = provide.random(world_seed)
-    let (clean, init_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(
-        world_seed), 33554432)
+    let (clean, init_server) = sim_disk_mount(tasks, c, std.sim.fs.new(),
+        std.sim.world.plan(world_seed), 33554432)
     let fixture = random_tables(clean, c, r, tasks,
         swarm.options) ?=> |_| "L69 swarm: comparison setup failed"
     let image = sim_disk_unmount(take clean, take init_server)
-    let (disk, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(
-        std.prop.world_seed(world_seed, 2)), 33554432)
+    let (disk, server) = sim_disk_mount(tasks, c, take image,
+        std.sim.world.plan(std.prop.world_seed(world_seed, 2)), 33554432)
     let mut twin = random_twin(world_seed, true, beside)
     match random_arm(disk, c, r, tasks, world_seed, take fixture, swarm, mut twin) {
         Ok(()) => (),
@@ -1285,8 +1285,8 @@ fn swarm_case(take case: std.prop.Case[StoreSwarm]) -> Result[(), String] waits 
     let std.prop.Case(value: take swarm, world_seed, tasks, ..) = take case
     let (c, _hand) = provide.clock(0, 0)
     let r = provide.random(world_seed)
-    let (clean, init_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(
-        world_seed), 33554432)
+    let (clean, init_server) = sim_disk_mount(tasks, c, std.sim.fs.new(),
+        std.sim.world.plan(world_seed), 33554432)
     let fixture = random_tables(clean, c, r, tasks,
         swarm.options) ?=> |_| "L69 swarm: clean setup failed"
     let image = sim_disk_unmount(take clean, take init_server)

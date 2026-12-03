@@ -185,8 +185,8 @@ fn follower_deadline_apply(take fixture: FollowerDeadlineApply) -> bool waits {
     let mut progress = object_writer.LogCaptureProgress(next_id: 1, last: None)
     let mut source: object_writer.FollowerSource = DirectorySource(directory, time,
         DEFAULT_LOCK_POLL_NS)
-    let previous = option.unwrap(result.unwrap(initial_follow_capture(mut source, mut progress,
-        None, 1048576)))
+    let previous = option.unwrap(
+        result.unwrap(initial_follow_capture(mut source, mut progress, None, 1048576)))
     result.unwrap(channel.send(bound_reply, arc.share(previous)))
     let key: object_writer.LogCaptureKey = {
         let Some(prior) = view progress.last else {
@@ -195,8 +195,8 @@ fn follower_deadline_apply(take fixture: FollowerDeadlineApply) -> bool waits {
         clone(prior.key)
     }
     source = DirectorySource(observed, time, DEFAULT_LOCK_POLL_NS)
-    let FollowerCommand(request: take first, reply: take expired) = result.unwrap(channel.receive(
-        commands))
+    let FollowerCommand(request: take first, reply: take expired) = result.unwrap(
+        channel.receive(commands))
     let outcome = follower_step(mut source, mut progress, 1048576, box.unbox(take first))
     let kept_key = if let Some(attempt) = progress.last {
         progress.next_id == previous.log_id + 1 && attempt.capture_id == previous.log_id &&
@@ -206,10 +206,10 @@ fn follower_deadline_apply(take fixture: FollowerDeadlineApply) -> bool waits {
     }
     result.unwrap(channel.send(expired, take outcome))
     let _ = take expired
-    let FollowerCommand(request: take retry, reply: take retried) = result.unwrap(channel.receive(
-        commands))
-    result.unwrap(channel.send(retried, follower_step(mut source, mut progress, 1048576, box.unbox(
-        take retry))))
+    let FollowerCommand(request: take retry, reply: take retried) = result.unwrap(
+        channel.receive(commands))
+    result.unwrap(channel.send(retried,
+        follower_step(mut source, mut progress, 1048576, box.unbox(take retry))))
     kept_key
 }
 
@@ -425,8 +425,8 @@ fn follower_converges(mut f: Follower, mut marker: s3.Client, time: Clock, wante
     let observed = at_least(mut f, wanted, clock.deadline_after_ms(healed_ns, BUCKET_LAW_OP_MS))
     match take observed {
         Ok(take snap) => {
-            follower_heal_end(mut marker, time, healed_ns, wanted, law, follower_snapshot_position(
-                snap))
+            follower_heal_end(mut marker, time, healed_ns, wanted, law,
+                follower_snapshot_position(snap))
             take snap
         },
         Error(_) => follower_heal_failed(time, healed_ns, wanted, law, applied(f, follower_main(
@@ -498,7 +498,7 @@ fn follower_pause_serve(take fixture: FollowerPausePort) -> bool waits {
                 let name = result.unwrap(string.from_utf8(take name_bytes))
                 if !paused && name == pause {
                     paused = true
-                    result.unwrap(host.rename(directory, staged, "MANIFEST"))
+                    result.unwrap(host.rename(directory, staged, manifest.MANIFEST_A))
                     result.unwrap(host.sync_dir(directory))
                     result.unwrap(host.remove(directory, pause))
                 }

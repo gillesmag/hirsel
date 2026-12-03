@@ -26,8 +26,8 @@ fn compact_walk_frame(d: Dir, db: Db, ptr: page_layout.PagePtr, mut walk: Compac
     let path = failure_result_from_rep(manifest.paged_pack_path(ptr.pack))?
     let wire = failure_result_from_rep(manifest.disk_read_file(d, path, 4194304))?
     let frame = failure_result_from_rep(manifest.read_tiered_frame(path, store_key_to_rep(db.store),
-        TieredPage(ptr), wire, 0, failure_result_from_rep(catalog.stamp_after(
-        pages.holder_next_node(db.holders)))?))?
+        TieredPage(ptr), wire, 0,
+        failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?))?
     let page = manifest.fold_page(frame)
     let image = page_layout.image_of(page)
     for slot in 0u64 .. page_layout.count(image) {
@@ -57,15 +57,15 @@ fn compact_walk_blob(d: Dir, db: Db, body: page_layout.BlobRef, mut walk: Compac
     let path = failure_result_from_rep(manifest.paged_pack_path(body.pack))?
     let wire = failure_result_from_rep(manifest.disk_read_file(d, path, 4194304))?
     let _ = failure_result_from_rep(manifest.read_tiered_frame(path, store_key_to_rep(db.store),
-        TieredBlob(body), wire, 0, failure_result_from_rep(catalog.stamp_after(
-        pages.holder_next_node(db.holders)))?))?
+        TieredBlob(body), wire, 0,
+        failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?))?
     Ok(())
 }
 
 fn compact_walk(d: Dir, db: Db, collection: u32) -> Result[CompactWalk, Error] waits {
     let id = failure_result_from_rep(catalog.prefix(collection))?
-    let Some((ColdPage(root), _)) = page_layout.collection_slot(pages.holder_heads(
-        db.holders)[0u64].roots.collections.root, id) else {
+    let Some((ColdPage(root), _)) = page_layout.collection_slot(
+        pages.holder_heads(db.holders)[0u64].roots.collections.root, id) else {
         fail("L88 (h): each cut leaves the Log root Cold")
     }
     compact_walk_from(d, db, root)
@@ -140,8 +140,8 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
         fail("L88 (h): the trim commits")
     }
     let _ = checkpoint(mut db)?
-    let frames: u64 = match manifest.disk_index_get(manifest.pack_locations(disk_state(
-        db).packs).packs, probed) {
+    let frames: u64 = match manifest.disk_index_get(
+        manifest.pack_locations(disk_state(db).packs).packs, probed) {
         Some(pack) => int.widen(pack.frames),
         None => fail("L88 (h): the probed pack is still listed after the trim"),
     }
@@ -158,8 +158,8 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
         // pack the inventory no longer lists.
         let walk = compact_walk(d, db, events.binding.id)?
         for (seq, _) in walk.live {
-            if !compact_listed(db, seq) || !failure_result_from_rep(journal.disk_exists(d,
-                failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+            if !compact_listed(db, seq) || !failure_result_from_rep(
+                journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
                 fail("L88 (h): a reachable frame lives in a listed pack on disk")
             }
         }
@@ -193,8 +193,8 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
         }
         let _ = checkpoint(mut db)?
         idle += 1
-        if !failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-            manifest.paged_pack_path(probed))?))? {
+        if !failure_result_from_rep(
+            journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
             fail("L88 (h): a Snapshot that lists the retired pack keeps its file")
         }
     }
@@ -215,8 +215,8 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
     }
     drop(take before)
     let _ = checkpoint(mut db)?
-    if failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(probed))?))? {
+    if failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
         fail("L88 (h): the cut after the last reader removes the retired file")
     }
     close(take db)?
@@ -310,8 +310,8 @@ fn test_l87_probe_across_a_fork(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     // Two more cuts let the retired file go once no inventory lists it.
     let _ = checkpoint(mut db)?
     let _ = checkpoint(mut db)?
-    if failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(probed))?))? {
+    if failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
         fail("L87 (b): the retired pack's file is removed")
     }
     for slot in 0u64 .. list.len(pages.holder_heads(db.holders)) {
@@ -377,8 +377,8 @@ fn compact_blob_pack(db: Db) -> Result[u64, Error] {
 fn compact_check_published(d: Dir, db: Db, collection: u32) -> Result[(), Error] waits {
     let walk = compact_walk_from(d, db, compact_branch_root(db, 0, collection)?)?
     for (seq, _) in walk.live {
-        if !compact_listed(db, seq) || !failure_result_from_rep(journal.disk_exists(d,
-            failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+        if !compact_listed(db, seq) || !failure_result_from_rep(
+            journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
             fail("L88 (h): a reachable frame lives in a listed pack on disk")
         }
     }
@@ -452,8 +452,8 @@ fn test_l88_compaction_relocates_blobs(d: Dir, c: Clock, r: Random, tasks: Tasks
     }
     let mut moved_blobs = false
     for (seq, _) in walk.live {
-        if let Some(listed) = manifest.disk_index_get(manifest.pack_locations(disk_state(
-            db).packs).packs, seq) {
+        if let Some(listed) = manifest.disk_index_get(
+            manifest.pack_locations(disk_state(db).packs).packs, seq) {
             moved_blobs = moved_blobs || listed.class == 4
         }
     }
@@ -476,15 +476,15 @@ fn test_l88_compaction_relocates_blobs(d: Dir, c: Clock, r: Random, tasks: Tasks
         }
         drop(take read_handle)
     }
-    if !failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(probed))?))? {
+    if !failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
         fail("L88 (h): a Snapshot that lists the retired pack keeps its file")
     }
     drop(take before)
     let _ = checkpoint(mut db)?
     let _ = checkpoint(mut db)?
-    if failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(probed))?))? {
+    if failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
         fail("L88 (h): the cut after the last reader removes the retired class-4 file")
     }
     close(take db)?
@@ -498,8 +498,9 @@ fn compact_head_roots(db: Db) -> List[pages.Roots] {
     for head in pages.holder_heads(db.holders) {
         let held = head.roots
         list.push(mut shares, pages.PageRoots(collections: pages.share_page_tree(held.collections),
-            streams: pages.share_page_tree(held.streams), catalog: pages.share_page_tree(
-            held.catalog), keyed: pages.share_keyed_pages(held.keyed)))
+            streams: pages.share_page_tree(held.streams),
+            catalog: pages.share_page_tree(held.catalog),
+            keyed: pages.share_keyed_pages(held.keyed)))
     }
     take shares
 }
@@ -659,8 +660,8 @@ fn test_l88_crash_before_publication_keeps_the_probed_pack(d: Dir, c: Clock, r: 
     let probed = compact_branch_root(db, 0, rows.id)?.pack
     let first_output = manifest.pack_next(disk_state(db).packs)
     let sealed = compact_refused_retiring_cut(mut db)?
-    if !failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(first_output))?))? {
+    if !failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
         fail("§13.6 crash: the retiring cut wrote its packs before the rename")
     }
     failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.tmp", sealed))?
@@ -670,8 +671,8 @@ fn test_l88_crash_before_publication_keeps_the_probed_pack(d: Dir, c: Clock, r: 
         journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
         fail("§13.6 crash: open removes an unpublished cut's outputs")
     }
-    if !compact_listed(reopened, probed) || !failure_result_from_rep(journal.disk_exists(d,
-        failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
+    if !compact_listed(reopened, probed) || !failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
         fail("§13.6 crash: the previous generation recovers with P listed and on disk")
     }
     compact_check_published(d, reopened, rows.id)?
@@ -702,17 +703,17 @@ fn test_l88_crash_after_publication_resumes_remove(d: Dir, c: Clock, r: Random, 
     let probed = compact_branch_root(db, 0, rows.id)?.pack
     let sealed = compact_refused_retiring_cut(mut db)?
     close(take db)?
-    failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST", sealed))?
-    if !failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(probed))?))? {
+    failure_result_from_rep(manifest.write_manifest_slots_synced(d, sealed))?
+    if !failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
         fail("§13.6 crash: P's file is still on disk when Remove has not run")
     }
     let reopened = open_funded(tasks, d, c, r, compact_crash_options(floor)?)?
     if compact_listed(reopened, probed) {
         fail("§13.6 crash: reopen selects the new generation, which retired P")
     }
-    if failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(probed))?))? {
+    if failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
         fail("§13.6 crash: Remove resumes at open and unlinks P")
     }
     compact_check_published(d, reopened, rows.id)?
@@ -830,15 +831,15 @@ fn l100_a_run(d: Dir, c: Clock, r: Random, tasks: Tasks, demote_main: bool) -> R
     // After-rename crash of the retiring cut retires P and moves A to A'.
     let sealed_after = compact_refused_retiring_cut(mut reopened)?
     close(take reopened)?
-    failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST", sealed_after))?
+    failure_result_from_rep(manifest.write_manifest_slots_synced(d, sealed_after))?
     let settled = open_funded(tasks, d, c, r, clone(active))?
     if compact_listed(settled, pack_p) {
         fail("L100 (a): the probe retires P")
     }
     l100_pin_check_reads(settled, clone(rows), clone(v1), clone(v2))?
-    let pin_root = match page_layout.collection_slot(pages.holder_pins(
-        settled.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
-        rows.id))?) {
+    let pin_root = match page_layout.collection_slot(
+        pages.holder_pins(settled.holders)[0u64].roots.collections.root,
+        failure_result_from_rep(catalog.prefix(rows.id))?) {
         Some((ColdPage(located), _)) => located,
         _ => fail("L100 (a): pin's collection root stays Cold"),
     }
@@ -929,14 +930,14 @@ fn test_l100_tiered_idle_retires_without_pager(d: Dir, c: Clock, r: Random, task
     if let Some(_) = pager.pager_requests(after_before.pager) {
         fail("L100 (b): reopen after before-rename crash still starts no pager")
     }
-    if !compact_listed(after_before, pack_p) || !failure_result_from_rep(journal.disk_exists(d,
-        failure_result_from_rep(manifest.paged_pack_path(pack_p))?))? {
+    if !compact_listed(after_before, pack_p) || !failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(pack_p))?))? {
         fail("L100 (b): before-rename crash keeps P listed and on disk")
     }
     // No-crash cut retires P whole with no pager and removes its file.
     let _ = checkpoint(mut after_before)?
-    if compact_listed(after_before, pack_p) || failure_result_from_rep(journal.disk_exists(d,
-        failure_result_from_rep(manifest.paged_pack_path(pack_p))?))? {
+    if compact_listed(after_before, pack_p) || failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(pack_p))?))? {
         fail("L100 (b): Tiered-idle cut retires P whole and removes its file")
     }
     l100_b_check_row(after_before, clone(rows), clone(v1))?
@@ -964,10 +965,10 @@ fn test_l100_tiered_idle_retires_without_pager_crash_after_rename(d: Dir, c: Clo
     }
     let sealed = compact_refused_retiring_cut(mut db)?
     close(take db)?
-    failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST", sealed))?
+    failure_result_from_rep(manifest.write_manifest_slots_synced(d, sealed))?
     let reopened = open_funded(tasks, d, c, r, active)?
-    if compact_listed(reopened, pack_p) || failure_result_from_rep(journal.disk_exists(d,
-        failure_result_from_rep(manifest.paged_pack_path(pack_p))?))? {
+    if compact_listed(reopened, pack_p) || failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(pack_p))?))? {
         fail("L100 (b): after-rename crash retires P and open removes its file")
     }
     l100_b_check_row(reopened, rows, v1)?
@@ -976,12 +977,12 @@ fn test_l100_tiered_idle_retires_without_pager_crash_after_rename(d: Dir, c: Clo
 
 @test
 fn test_l88_cohort_two_packs_share_two_rows(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
-    with_cohort_packs(d, tasks,[1, 2, 1, 1], scoped fn(source: pager.TieredPageSource,
+    with_cohort_packs(d, tasks, [1, 2, 1, 1], scoped fn(source: pager.TieredPageSource,
         mut state: CohortFixture) -> Result[(), Error] waits {
         cohort_eligible(mut state, 1)?
         cohort_eligible(mut state, 2)?
-        if !cohort_only_pack(cohort_cut(source, mut state, 2)?, 1) || option.unwrap(map.get(
-            state.running, 2u64)).rows != 1 {
+        if !cohort_only_pack(cohort_cut(source, mut state, 2)?, 1) || option.unwrap(
+            map.get(state.running, 2u64)).rows != 1 {
             fail("one plus two rows: cut one retires pack one and reads one row of pack two")
         }
         cohort_eligible(mut state, 3)?
@@ -998,14 +999,14 @@ fn test_l88_cohort_two_packs_share_two_rows(d: Dir, tasks: Tasks) -> Result[(), 
 
 @test
 fn test_l88_cohort_continuous_arrivals(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
-    with_cohort_packs(d, tasks,[4u64, 1, 1, 1], scoped fn(source: pager.TieredPageSource,
+    with_cohort_packs(d, tasks, [4u64, 1, 1, 1], scoped fn(source: pager.TieredPageSource,
         mut state: CohortFixture) -> Result[(), Error] waits {
         for cut in 1u64 .. 5 {
             cohort_eligible(mut state, cut)?
             let retired = cohort_cut(source, mut state, 1)?
             if cut < 4 {
-                if list.len(retired) != 0 || map.len(state.running) != 1 || option.unwrap(map.get(
-                    state.running, 1u64)).rows != cut {
+                if list.len(retired) != 0 || map.len(state.running) != 1 || option.unwrap(
+                    map.get(state.running, 1u64)).rows != cut {
                     fail(
                         "later arrivals wait while the single-pack cohort advances one row per cut")
                 }
@@ -1023,20 +1024,20 @@ fn test_l88_cohort_continuous_arrivals(d: Dir, tasks: Tasks) -> Result[(), Error
 
 @test
 fn test_l88_cohort_late_older_pack(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
-    with_cohort_packs(d, tasks,[1, 2, 1, 1], scoped fn(source: pager.TieredPageSource,
+    with_cohort_packs(d, tasks, [1, 2, 1, 1], scoped fn(source: pager.TieredPageSource,
         mut state: CohortFixture) -> Result[(), Error] waits {
         cohort_eligible(mut state, 2)?
         cohort_eligible(mut state, 3)?
-        if list.len(cohort_cut(source, mut state, 1)?) != 0 || option.unwrap(map.get(state.running,
-            2u64)).rows != 1 {
+        if list.len(cohort_cut(source, mut state, 1)?) != 0 || option.unwrap(
+            map.get(state.running, 2u64)).rows != 1 {
             fail("the first cut starts the two-row pack")
         }
         cohort_eligible(mut state, 1)?
         if !cohort_only_pack(cohort_cut(source, mut state, 1)?, 2) {
             fail("the late older pack preempted a started probe")
         }
-        if !cohort_only_pack(cohort_cut(source, mut state, 1)?, 3) || !cohort_only_pack(cohort_cut(
-            source, mut state, 1)?, 1) {
+        if !cohort_only_pack(cohort_cut(source, mut state, 1)?, 3) || !cohort_only_pack(
+            cohort_cut(source, mut state, 1)?, 1) {
             fail("even an untouched member drains before the late older pack")
         }
         Ok(())
@@ -1047,32 +1048,33 @@ fn test_l88_cohort_late_older_pack(d: Dir, tasks: Tasks) -> Result[(), Error] wa
 // position in the cohort. Exercise that scheduler input and both idle edges.
 @test
 fn test_l88_cohort_cursor_reset_and_idle_resume(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
-    with_cohort_packs(d, tasks,[1u64, 3, 1, 1], scoped fn(source: pager.TieredPageSource,
+    with_cohort_packs(d, tasks, [1u64, 3, 1, 1], scoped fn(source: pager.TieredPageSource,
         mut state: CohortFixture) -> Result[(), Error] waits {
         cohort_eligible(mut state, 2)?
         cohort_eligible(mut state, 3)?
-        if list.len(cohort_cut(source, mut state, 1)?) != 0 || option.unwrap(map.get(state.running,
-            2u64)).rows != 1 {
+        if list.len(cohort_cut(source, mut state, 1)?) != 0 || option.unwrap(
+            map.get(state.running, 2u64)).rows != 1 {
             fail("the first reading cut spends one row on pack two")
         }
         cohort_eligible(mut state, 1)?
         let before: pager.TieredProbeCursor = clone(option.unwrap(map.get(state.running, 2u64)))
-        let (take kept, take retired) = failure_result_from_rep(pager.compact_idle_probes(
-            state.installed, state.running, 1))?
+        let (take kept, take retired) = failure_result_from_rep(
+            pager.compact_idle_probes(state.installed, state.running, 1))?
         let after: pager.TieredProbeCursor = clone(option.unwrap(map.get(kept, 2u64)))
         if !cohort_only_pack(retired, 1) || !cohort_same_cursor(before, after) {
             fail(
                 "the idle cut retires the first listed pack whole and preserves the unreached cursor")
         }
-        let _ = failure_result_from_rep(types.capacity(manifest.disk_index_remove(
-            mut state.installed.packs, 1u64, manifest.pack_edge_charge)))?
+        let _ = failure_result_from_rep(types.capacity(
+            manifest.disk_index_remove(mut state.installed.packs, 1u64,
+            manifest.pack_edge_charge)))?
         state.running = take kept
-        if list.len(cohort_cut(source, mut state, 1)?) != 0 || option.unwrap(map.get(state.running,
-            2u64)).rows != 2 {
+        if list.len(cohort_cut(source, mut state, 1)?) != 0 || option.unwrap(
+            map.get(state.running, 2u64)).rows != 2 {
             fail("reading resumes at the byte-exact cursor left by the idle cut")
         }
-        let pack: pages.PagePack = clone(option.unwrap(manifest.disk_index_get(
-            state.installed.packs, 2u64)))
+        let pack: pages.PagePack = clone(
+            option.unwrap(manifest.disk_index_get(state.installed.packs, 2u64)))
         map.insert(mut state.running, 2u64, pager.start_tiered_probe(pack))
         cohort_eligible(mut state, 4)?
         if list.len(cohort_cut(source, mut state, 2)?) != 0 || map.contains(state.running, 4u64) ||

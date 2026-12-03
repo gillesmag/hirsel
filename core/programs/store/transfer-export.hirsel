@@ -140,7 +140,7 @@ pub fn copy_log_export(from: Dir, raw: Bytes, to: Dir, lease: Arc[manifest.Expor
         let path = scratch_result(types.capacity(manifest.disk_path("p-", pack, "")))?
         scratch_result(copy_export_file(from, to, path, None))?
     }
-    scratch_result(manifest.disk_write_synced(to, "MANIFEST", raw))?
+    scratch_result(manifest.write_manifest_slots_synced(to, raw))?
     for seq in lease.first .. terminal {
         let path = scratch_result(types.capacity(manifest.disk_path("j-", seq, "")))?
         let following = match manifest.journal_header(from, id, seq + 1, None) {
@@ -178,7 +178,8 @@ pub fn object_export_copy(plan: ObjectExportCopy, to: Dir, id: types.StoreKey, t
         let local = scratch_result(manifest.paged_pack_path(item.seq))?
         object_export_file(plan, to, id, "p-", item, 3, local)?
     }
-    object_export_file(plan, to, id, "m-", plan.manifest, 1, "MANIFEST")?
+    object_export_file(plan, to, id, "m-", plan.manifest, 1, manifest.MANIFEST_A)?
+    object_export_file(plan, to, id, "m-", plan.manifest, 1, manifest.MANIFEST_B)?
     let local = scratch_result(types.capacity(manifest.disk_path("j-", terminal, "")))?
     let ctx = format.DiskContext(store: id, role: 2, seq: terminal)
     let mut output = scratch_result(manifest.disk_io(host.open(to, local, Write)))?
@@ -201,8 +202,8 @@ pub fn object_export_copy(plan: ObjectExportCopy, to: Dir, id: types.StoreKey, t
                 return Error(Store(format.disk_fault(key, at, Malformed)))
             }
             deploy_result(manifest.disk_check_frame_kind(key, remote, frame.kind, frame.flags, at))?
-            let check = deploy_result(types.capacity(format.disk_check(ctx, offset, list.slice(raw,
-                at, frame.payload), list.slice(raw, frame.payload, frame.end))))?
+            let check = deploy_result(types.capacity(format.disk_check(ctx, offset,
+                list.slice(raw, at, frame.payload), list.slice(raw, frame.payload, frame.end))))?
             list.set_word_le(mut raw, at + 8, check)
             offset += frame.end - at
             at = frame.end

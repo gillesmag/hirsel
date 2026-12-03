@@ -262,7 +262,7 @@ fn reserve_restore_child(to: Dir, work: String, point: RestorePoint, origin: man
         }
         return Ok((store_key_from_rep(id), false))
     }
-    if deploy_result(failure_result_from_rep(journal.disk_exists(to, "MANIFEST")))? {
+    if deploy_result(failure_result_from_rep(manifest.manifest_exists(to)))? {
         let (id, take published) = deploy_result(read_page_manifest_file(to))?
         if !restore_same_origin(published, origin) || (expected != None && expected != Some(
             store_key_to_rep(id))) {
@@ -464,7 +464,7 @@ fn restore_directory(tasks: Tasks, mut input: RestoreSource, to: Dir, c: Clock, 
     Result[Restored, DeployError] waits {
     let (_, poll_ns) = restore_lock_settings(options)?
     let fenced = deploy_result(failure_result_from_rep(journal.disk_exists(to, "EXPORT")))?
-    let published = deploy_result(failure_result_from_rep(journal.disk_exists(to, "MANIFEST")))?
+    let published = deploy_result(failure_result_from_rep(manifest.manifest_exists(to)))?
     let saved = if fenced || published {
         let check = if fenced {
             let raw = scratch_result(

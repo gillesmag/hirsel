@@ -1646,7 +1646,7 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
         take archive_plan), scoped fn(mut state: DiskState, take installation: (
         manifest.PackDiskState, pager.TieredCompaction, manifest.DirArchiveCutPlan)) -> List[u64] {
         let (take installed, take candidate, take installed_archive) = take installation
-        manifest.install_pack_cut(mut state.packs, take installed)
+        manifest.install_pack_cut_with_live(mut state.packs, take installed, seq)
         state.retention = journal.record_retention(seq)
         edit_accounting(mut state, scoped fn(mut queue: journal.QueueAccounting) {
             queue.uncovered = 0

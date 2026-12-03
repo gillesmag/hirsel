@@ -62,7 +62,7 @@ fn restore_law_archived(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random) 
             input.share => take returned,
         _ => fail("one byte short of the archive writer reservation"),
     }
-    if archive_hold_exists(dir1, "MANIFEST")? {
+    if failure_result_from_rep(manifest.manifest_exists(dir1))? {
         fail("unfunded archive open published genesis")
     }
     input.share = need
@@ -78,8 +78,8 @@ fn restore_law_archived(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random) 
     let _ = archive_step(mut db)?
     std.clock.sleep_ns(sim.time, 25000000)
     let _ = archive_drain(mut db, 8)?
-    let RestorePresent(interior) = plan_archive_restore(mut probe_sink, store_id, Version(0,
-        first_write), DF_OP_MS)? else {
+    let RestorePresent(interior) = plan_archive_restore(mut probe_sink, store_id,
+        Version(0, first_write), DF_OP_MS)? else {
         fail("L-A4: missing first commit")
     }
     let RestorePresent(tip) = plan_archive_restore(mut probe_sink, store_id, Latest,
@@ -90,8 +90,8 @@ fn restore_law_archived(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random) 
         tip.token.boundary.frame_end || tip.version != version(snapshot(db)) {
         fail("L-A4: wrong interior or latest Directory boundary")
     }
-    let RestorePresent(fixed) = plan_archive_restore(mut probe_sink, store_id, Boundary(
-        interior.token), DF_OP_MS)? else {
+    let RestorePresent(fixed) = plan_archive_restore(mut probe_sink, store_id,
+        Boundary(interior.token), DF_OP_MS)? else {
         fail("L-A4: exact token was lost")
     }
     if fixed.version != first_write || fixed.token != interior.token {
@@ -140,7 +140,7 @@ fn restore_law_archived(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random) 
     let target_dir = disk_test_directory(d)
     let granted = arch_law_sink_client(sim, tasks, 111, "restore-archive/obj/")?
     let receipt = match restore_from_archive_funded(tasks, take granted, obj_id, target_dir,
-        sim.time, r, opts_for_archive_child(), Boundary(obj_tip.token),[9; 16], DF_OP_MS) {
+        sim.time, r, opts_for_archive_child(), Boundary(obj_tip.token), [9; 16], DF_OP_MS) {
         Ok(take created) => take created,
         Error(Store(take e)) => return Error(take e),
         Error(Scratch(take e)) => return Error(take e),
@@ -180,7 +180,7 @@ fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     let job = begin_backup(mut db, exported, clone(backup_attempt))?
     let _ = export_copy(take job)?
     release_export(mut db, backup_attempt)
-    let attempt: Inline[u8, 16] =[19; 16]
+    let attempt: Inline[u8, 16] = [19; 16]
     let result_child = restore_funded(tasks, exported, child_dir, c, r, opts, Version(0, wanted),
         attempt)?
     let RestorePresent(branch_point) = plan_backup_restore(exported, branch_target)? else {
@@ -204,8 +204,8 @@ fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
         Error(Scratch(Exists(_))) => (),
         _ => fail("a different EXPORT capture resumed the reservation"),
     }
-    let independent = restore_funded(tasks, exported, disk_test_directory(d), c, r, opts, Boundary(
-        branch_point.token),[29; 16])?
+    let independent = restore_funded(tasks, exported, disk_test_directory(d), c, r, opts,
+        Boundary(branch_point.token), [29; 16])?
     if independent.point.branch != 0 || independent.child == result_child.child {
         fail("fresh boundary restore did not select main")
     }
@@ -222,8 +222,8 @@ fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
         Error(Foreign) => (),
         _ => fail("parent table worked on child"),
     }
-    let child_rows = deploy_result(table(mut child, "rows", std.codec.key_u64(),
-        std.codec.of_bytes()))?
+    let child_rows = deploy_result(
+        table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
     if let None = deploy_result(get(read_child, snapshot(child), child_rows, 1u64))? {
         fail("selected row missing")
     }
@@ -250,8 +250,8 @@ fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     let mut sources = followers()
     let owner = deploy_result(follower_owner(service))?
     let slot = deploy_result(follower_slot(owner, plan))?
-    let mut replica = deploy_result(follower(mut sources, take slot, log_authority(child_dir), c,
-        Some(result_child.child)))?
+    let mut replica = deploy_result(
+        follower(mut sources, take slot, log_authority(child_dir), c, Some(result_child.child)))?
     match at_least(mut replica, parent_position, host.mono_ns(c)) {
         Error(Foreign) => (),
         _ => fail("parent Position was accepted by the restored child"),
@@ -316,8 +316,8 @@ fn restore_law_ties(mut db: Db, rows: Table[u64, Bytes], mut sink: s3.Client, la
         std.codec.key_u64(), std.codec.of_bytes())?
     let schema_version = version(snapshot(db))
     let _ = archive_drain(mut db, 32)?
-    let RestorePresent(schema_point) = plan_archive_restore(mut sink, parent, Version(0,
-        schema_version), DF_OP_MS)? else {
+    let RestorePresent(schema_point) = plan_archive_restore(mut sink, parent,
+        Version(0, schema_version), DF_OP_MS)? else {
         fail("schema version")
     }
     if schema_point.token.boundary.base_ordinal <= end_cut.token.boundary.base_ordinal ||
@@ -331,17 +331,17 @@ fn restore_law_ties(mut db: Db, rows: Table[u64, Bytes], mut sink: s3.Client, la
 // an installed fence, a partial child pack, or a complete but fenced image.
 fn restore_law_crash_points(exported: Dir, c: Clock, r: Random, tasks: Tasks, opts: OpenPlan,
     selected: RestorePoint) -> Result[(), DeployError] waits {
-    let attempt: Inline[u8, 16] =[73; 16]
+    let attempt: Inline[u8, 16] = [73; 16]
     let origin = restore_origin_for(selected, attempt)
     let work = restore_work_name(origin)?
     for crash_step in 0u64 .. 5 {
-        let (dest, server_task) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(
-            crash_step + 91), 2097152)
+        let (dest, server_task) = sim_disk_mount(tasks, c, std.sim.fs.new(),
+            std.sim.world.plan(crash_step + 91), 2097152)
         let mut expected: Option[StoreId] = None
         {
             deploy_result(failure_result_from_rep(manifest.disk_io(host.mkdir(dest, work))))?
-            let scratch_dir = deploy_result(failure_result_from_rep(manifest.disk_io(host.open_dir(
-                dest, work))))?
+            let scratch_dir = deploy_result(
+                failure_result_from_rep(manifest.disk_io(host.open_dir(dest, work))))?
             if crash_step == 1 {
                 let chosen = types.StoreKey(hi: 73, lo: 41)
                 let mut raw: Bytes = list.with_capacity(16)
@@ -349,8 +349,8 @@ fn restore_law_crash_points(exported: Dir, c: Clock, r: Random, tasks: Tasks, op
                 list.put_word_le(mut raw, chosen.lo)
                 let mut name = string.new()
                 std.hex.encode(mut name, raw)
-                deploy_result(failure_result_from_rep(manifest.disk_write_synced(scratch_dir, name,
-                    b"torn")))?
+                deploy_result(
+                    failure_result_from_rep(manifest.disk_write_synced(scratch_dir, name, b"torn")))?
                 deploy_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(
                     scratch_dir))))?
                 expected = Some(store_key_from_rep(chosen))
@@ -359,14 +359,14 @@ fn restore_law_crash_points(exported: Dir, c: Clock, r: Random, tasks: Tasks, op
                 let (child, _) = restore_reserve_directory(dest, work, selected, origin, r)?
                 expected = Some(child)
                 if crash_step == 3 {
-                    deploy_result(failure_result_from_rep(manifest.disk_write_synced(dest, "p-1",
-                        b"partial")))?
+                    deploy_result(failure_result_from_rep(
+                        manifest.disk_write_synced(dest, "p-1", b"partial")))?
                 }
                 if crash_step == 4 {
                     let stamp = restore_copy_backup(exported, scratch_dir, selected)?
                     restore_fold(tasks, scratch_dir, c, r, opts, selected, stamp)?
-                    deploy_result(restore_write_foundation(scratch_dir, dest, child, selected,
-                        origin))?
+                    deploy_result(
+                        restore_write_foundation(scratch_dir, dest, child, selected, origin))?
                 }
             }
             deploy_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(dest))))?
@@ -374,16 +374,16 @@ fn restore_law_crash_points(exported: Dir, c: Clock, r: Random, tasks: Tasks, op
         let mut filesystem = sim_disk_unmount(take dest, take server_task)
         let mut power = std.sim.world.plan(334700 + crash_step)
         std.sim.fs.crash(mut filesystem, mut power)
-        let (rebooted, resumed) = sim_disk_mount(tasks, c, take filesystem, std.sim.world.plan(
-            crash_step + 100), 2097152)
+        let (rebooted, resumed) = sim_disk_mount(tasks, c, take filesystem,
+            std.sim.world.plan(crash_step + 100), 2097152)
         {
             match open_funded(tasks, rebooted, c, r, opts) {
                 Error(ExportDirectory) => (),
                 _ => fail("ordinary open saw a partially published child"),
             }
         }
-        let recovered = restore_funded(tasks, exported, rebooted, c, r, opts, Boundary(
-            selected.token), attempt)?
+        let recovered = restore_funded(tasks, exported, rebooted, c, r, opts,
+            Boundary(selected.token), attempt)?
         if recovered.point.branch != selected.branch || recovered.point.version !=
             selected.version || recovered.point.at != selected.at {
             fail("pinned retry lost its original branch provenance")
@@ -426,8 +426,8 @@ fn desk_timeline_mount(d: Dir, sim: s3.bucket.Bucket, r: Random, archive: s3.Ope
     let to = disk_test_directory(d)
     let opening = writer_opening(Directory, 2147483648u64, default_settings())
     mount_timeline_directory(archive, point, to, r, opening, DF_OP_MS)?
-    open_read_only_timeline(to, sim.time, opening, archive, DF_OP_MS, TimelineSelect(point: clone(
-        point), other: take other))
+    open_read_only_timeline(to, sim.time, opening, archive, DF_OP_MS,
+        TimelineSelect(point: clone(point), other: take other))
 }
 
 // Every row of "rows" as a desk client reads it through Page frames: (key bytes, payload).
@@ -435,8 +435,9 @@ fn desk_timeline_rows(session: DeskSession) -> Result[List[(Bytes, Bytes)], Erro
     let mut found: List[(Bytes, Bytes)] = list.new()
     let mut hi: Bytes = list.new()
     list.put_word_be(mut hi, 18446744073709551615u64)
-    let read = desk_law_follow(session, "rows", list.new(), hi, std.desk_frame.PageLimits(rows: 2,
-        byte_limit: 4096), None, scoped fn(n: u64, row: std.desk_frame.Row) -> bool {
+    let read = desk_law_follow(session, "rows", list.new(), hi,
+        std.desk_frame.PageLimits(rows: 2, byte_limit: 4096), None, scoped fn(n: u64,
+        row: std.desk_frame.Row) -> bool {
         let Some(take payload) = desk_timeline_payload(row.value) else {
             return false
         }
@@ -601,8 +602,8 @@ fn desk_timeline_law(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> 
     let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
         DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let auth = archived(log_authority(src), take sink, 1)?
-    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(
-        archive_hold_options(true), a_opts)) {
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r,
+        archive_law_plan(archive_hold_options(true), a_opts)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -649,7 +650,7 @@ fn desk_timeline_law(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> 
     let _ = archive_drain(mut db, 32)?
     close(take db)?
     let mut points: List[RestorePoint] = list.new()
-    for target in[Version(0, first), Version(0, second), Version(side.id, side_version), Version(0,
+    for target in [Version(0, first), Version(0, second), Version(side.id, side_version), Version(0,
         third)] {
         let RestorePresent(take point) = plan_archive_restore(mut inspect, id, target,
             DF_OP_MS)? else {
@@ -667,18 +668,19 @@ fn desk_timeline_law(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> 
     let mut scans: List[List[(Bytes, Bytes)]] = list.new()
     for point in points {
         let (capture, _) = desk_timeline_mount(d, sim, r, archive, point, None)?
-        let session = desk_session(read_only_preview_reader(capture, archive, DF_OP_MS,
-            READER_PIN_MIN)?, read_only_snapshot(capture))?
+        let session = desk_session(
+            read_only_preview_reader(capture, archive, DF_OP_MS, READER_PIN_MIN)?,
+            read_only_snapshot(capture))?
         list.push(mut scans, desk_timeline_rows(session)?)
     }
     // The shared pair: one mount at the later boundary, the earlier one marked on its way.
-    let (capture, marked) = desk_timeline_mount(d, sim, r, archive, points[1], Some(clone(
-        points[0])))?
+    let (capture, marked) = desk_timeline_mount(d, sim, r, archive, points[1],
+        Some(clone(points[0])))?
     let Some(earlier) = marked else {
         fail("L-D4: the capture did not mark the earlier boundary")
     }
     let mut shared: List[List[(Bytes, Option[Bytes], Option[Bytes])]] = list.new()
-    for forward in[true, false] {
+    for forward in [true, false] {
         let mark = desk_snapshot_copy(earlier)
         let later = read_only_snapshot(capture)
         let from_reader = read_only_preview_reader(capture, archive, DF_OP_MS, READER_PIN_MIN)?
@@ -693,7 +695,7 @@ fn desk_timeline_law(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> 
     }
     // The unshared pair: two mounts, merged.
     let mut apart: List[List[(Bytes, Option[Bytes], Option[Bytes])]] = list.new()
-    for (x, y) in[(1u64, 3u64), (3u64, 1u64)] {
+    for (x, y) in [(1u64, 3u64), (3u64, 1u64)] {
         let (left, _) = desk_timeline_mount(d, sim, r, archive, points[x], None)?
         let (right, _) = desk_timeline_mount(d, sim, r, archive, points[y], None)?
         let from = desk_session(read_only_preview_reader(left, archive, DF_OP_MS, READER_PIN_MIN)?,
@@ -704,14 +706,14 @@ fn desk_timeline_law(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> 
     }
     df_marker(sim, tasks, "spare.test", string.from("desk-timeline-end"))?
     let mut children: List[List[(Bytes, Bytes)]] = list.new()
-    list.push(mut children, desk_timeline_child(d, sim, tasks, r, id, Version(0, first), None, 911,
-        [1; 16])?)
-    list.push(mut children, desk_timeline_child(d, sim, tasks, r, id, Version(0, second), None, 912,
-        [2; 16])?)
+    list.push(mut children,
+        desk_timeline_child(d, sim, tasks, r, id, Version(0, first), None, 911, [1; 16])?)
+    list.push(mut children,
+        desk_timeline_child(d, sim, tasks, r, id, Version(0, second), None, 912, [2; 16])?)
     list.push(mut children, desk_timeline_child(d, sim, tasks, r, id, Version(side.id,
-        side_version), Some(string.from("history")), 913,[3; 16])?)
-    list.push(mut children, desk_timeline_child(d, sim, tasks, r, id, Version(0, third), None, 914,
-        [4; 16])?)
+        side_version), Some(string.from("history")), 913, [3; 16])?)
+    list.push(mut children,
+        desk_timeline_child(d, sim, tasks, r, id, Version(0, third), None, 914, [4; 16])?)
     for i in 0u64 .. 4 {
         if scans[i] != children[i] {
             fail("L-D3: timeline rows at selector \(i) differ from the restored child's scan")

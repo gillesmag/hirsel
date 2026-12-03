@@ -161,7 +161,7 @@ class Guest:
         patterns = {'space-journal': r'(?:pwritev2?|pwrite64)\(.*?/j-\d+>',
                     'space-pack': r'(?:pwrite64|write|fsync|fdatasync)\(.*?/p-\d+[^>]*>',
                     'space-manifest': r'(?:pwrite64|write|fsync|fdatasync)\(.*?/MANIFEST\.tmp>',
-                    'space-rename': r'renameat2?\(.*"MANIFEST\.tmp".*"MANIFEST"',
+                    'space-rename': r'renameat2?\(.*"MANIFEST\.tmp".*"MANIFEST\.[ab]"',
                     'flakey-eio': r'(?:fsync|fdatasync|pwrite64|pwritev2?|write)\('}
         pattern = patterns[self.fault]
         err = 'EIO' if self.fault == 'flakey-eio' else 'ENOSPC'

@@ -75,10 +75,11 @@ fn plan_dir_cut_archive(d: Dir, db: Db, layout: manifest.PagedCutLayout,
             }
         }
     }
-    let export_first: Option[u64] = match transfer.active_lease(state.transfer) {
+    let export_first: Option[u64] = manifest.scrub_segment_first(match transfer.active_lease(
+        state.transfer) {
         Some(held) => Some(held.first),
         None => None,
-    }
+    }, manifest.pack_scrubs(state.packs))
     failure_result_from_rep(manifest.plan_directory_archive_cut(d, store_key_to_rep(db.store),
         state.archive_hold, state.pending_binding, db.accounting.checkpointed,
         journal.first_live(state.retention), seq, ordinary_prev_first, export_first, old_packs,
@@ -293,11 +294,8 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
 
 fn selected_directory_lock(d: Dir, clock: Clock, wait_ms: u64, poll_ns: u64,
     require_existing: bool) -> Result[HostFile, Error] waits {
-    if failure_result_from_rep(journal.disk_exists(d, "MANIFEST"))? {
-        let mut manifest_file = failure_result_from_rep(
-            manifest.disk_io(host.open(d, "MANIFEST", Read)))?
-        failure_result_from_rep(manifest.check_page_manifest_header(mut manifest_file))?
-        failure_result_from_rep(manifest.disk_io(host.close(take manifest_file)))?
+    if failure_result_from_rep(manifest.manifest_exists(d))? {
+        failure_result_from_rep(manifest.check_page_manifest_headers(d))?
     } else if require_existing {
         return Error(NotFound)
     }

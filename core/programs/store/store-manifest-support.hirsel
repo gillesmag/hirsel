@@ -493,9 +493,7 @@ pub fn disk_publish_manifest(d: Dir, id: types.StoreKey, m: PageManifest) -> Res
     let raw = disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
         disk_page_manifest_bytes(id, m)
     })?
-    disk_write_synced(d, "MANIFEST.tmp", raw)?
-    disk_io(host.rename(d, "MANIFEST.tmp", "MANIFEST"))?
-    disk_io(host.sync_dir(d))
+    publish_manifest_slots(d, raw)
 }
 
 pub fn pack_leased(lease: Option[Arc[ExportLease]], seq: u64) -> bool {
@@ -533,11 +531,13 @@ pub opaque type PackDiskState: send {
     deferred: Option[u64],
     forked: List[LineageFork],
     scrubs: List[Arc[ScrubLease]],
-    // §11.17 repair. Each tour sends the sequence of a pack it found damaged
-    // on its own feed; a cut drains the feeds into `damaged` first. A pack
-    // leaves `damaged` when an installed cut no longer lists it.
-    feeds: List[Receiver[u64]],
+    // §11.17 repair. Each tour sends damaged packs and live journal segments
+    // on its own feed; a cut drains the feeds into `damaged` / `damaged_segments`
+    // first. A pack leaves `damaged` when an installed cut no longer lists it;
+    // a segment leaves `damaged_segments` when `first_live` advances past it.
+    feeds: List[Receiver[ScrubDamage]],
     damaged: Map[u64, ()],
+    damaged_segments: Map[u64, ()],
     repaired: u64,
     // §11.17 Budget: what is left of this round's repair account. Beginning
     // a tour sets it; a published cut charges the live bytes of each damaged
@@ -557,7 +557,8 @@ pub fn genesis_pack_disk() -> PackDiskState {
     PackDiskState(origin: None, next_pack: 1, allocation_next: 1, direct: empty_direct_packs(),
         locations: new_page_locations(), lists: empty_paged_lists(), owners: map.new(),
         carried: list.new(), deferred: None, forked: list.new(), scrubs: list.new(),
-        feeds: list.new(), damaged: map.new(), repaired: 0, left_bytes: 0, left_ops: 0, left_ms: 0)
+        feeds: list.new(), damaged: map.new(), damaged_segments: map.new(), repaired: 0,
+        left_bytes: 0, left_ops: 0, left_ms: 0)
 }
 
 pub fn recovered_pack_disk(m: PageManifest, take locations: PageLocations, take lists: PagedLists,
@@ -565,8 +566,8 @@ pub fn recovered_pack_disk(m: PageManifest, take locations: PageLocations, take 
     PackDiskState(origin: m.origin, next_pack: m.next_pack, allocation_next: m.next_pack,
         direct: empty_direct_packs(), locations: take locations, lists: take lists,
         owners: take owners, carried: list.new(), deferred: None, forked: take forked,
-        scrubs: list.new(), feeds: list.new(), damaged: map.new(), repaired: 0, left_bytes: 0,
-        left_ops: 0, left_ms: 0)
+        scrubs: list.new(), feeds: list.new(), damaged: map.new(), damaged_segments: map.new(),
+        repaired: 0, left_bytes: 0, left_ops: 0, left_ms: 0)
 }
 
 pub fn retired_pack_disk(layout: PagedCutLayout, holders: List[HeldPage],
@@ -584,15 +585,22 @@ pub fn retired_pack_disk(layout: PagedCutLayout, holders: List[HeldPage],
         allocation_next: layout.lists.run_packs.next_pack, direct: empty_direct_packs(),
         locations: take locations, lists: take installed_lists, owners: take owners,
         carried: take carried, deferred: deferred, forked: list.new(), scrubs: list.new(),
-        feeds: list.new(), damaged: map.new(), repaired: 0, left_bytes: 0, left_ops: 0, left_ms: 0)
+        feeds: list.new(), damaged: map.new(), damaged_segments: map.new(), repaired: 0,
+        left_bytes: 0, left_ops: 0, left_ms: 0)
 }
 
 pub fn install_pack_cut(mut previous: PackDiskState, take candidate: PackDiskState) {
+    install_pack_cut_with_live(mut previous, take candidate, 0u64)
+}
+
+pub fn install_pack_cut_with_live(mut previous: PackDiskState, take candidate: PackDiskState,
+    first_live: u64) {
     let mut installing = take candidate
     installing.origin = previous.origin
     installing.scrubs = replace(mut previous.scrubs, list.new())
     installing.feeds = replace(mut previous.feeds, list.new())
     installing.damaged = replace(mut previous.damaged, map.new())
+    installing.damaged_segments = replace(mut previous.damaged_segments, map.new())
     installing.repaired = previous.repaired
     installing.left_bytes = previous.left_bytes
     installing.left_ops = previous.left_ops
@@ -617,6 +625,19 @@ pub fn install_pack_cut(mut previous: PackDiskState, take candidate: PackDiskSta
         if let Some(pack) = disk_index_get(previous.locations.packs, seq) {
             installing.left_bytes = int.saturating_sub(installing.left_bytes, pack.live)
         }
+    }
+    loop limit map.len(installing.damaged_segments) + 1 {
+        let mut gone_seg: Option[u64] = None
+        for (seq, _) in installing.damaged_segments {
+            if seq < first_live {
+                gone_seg = Some(seq)
+                break
+            }
+        }
+        let Some(seq) = gone_seg else {
+            break
+        }
+        let _ = map.remove(mut installing.damaged_segments, seq)
     }
     previous = take installing
 }
@@ -668,7 +689,7 @@ pub fn append_pack_fork(mut state: PackDiskState, fork_row: LineageFork, take re
 }
 
 pub fn add_pack_scrub(mut state: PackDiskState, take lease: Arc[ScrubLease], take feed: Receiver[
-    u64]) -> Result[(), types.Failure] {
+    ScrubDamage]) -> Result[(), types.Failure] {
     types.capacity(list.try_reserve(mut state.scrubs, 1))?
     types.capacity(list.try_reserve(mut state.feeds, 1))?
     list.push(mut state.scrubs, take lease)
@@ -676,8 +697,9 @@ pub fn add_pack_scrub(mut state: PackDiskState, take lease: Arc[ScrubLease], tak
     Ok(())
 }
 
-// Drops the leases of ended tours and moves every reported damaged pack into
-// the damage set. A pack it cannot make room for stays queued on its feed.
+// Drops the leases of ended tours and moves every reported damaged pack or
+// live journal segment into the damage sets. An entry it cannot make room for
+// stays queued on its feed.
 pub fn prune_pack_scrubs(mut state: PackDiskState) {
     prune_scrubs(mut state.scrubs)
     let mut slot = 0u64
@@ -688,9 +710,15 @@ pub fn prune_pack_scrubs(mut state: PackDiskState) {
             if let Error(_) = map.try_reserve(mut state.damaged, 1) {
                 break
             }
+            if let Error(_) = map.try_reserve(mut state.damaged_segments, 1) {
+                break
+            }
             match channel.try_receive(state.feeds[slot]) {
-                Ok(seq) => {
+                Ok(DamagedPack(seq)) => {
                     let _ = map.insert(mut state.damaged, seq, ())
+                },
+                Ok(DamagedSegment(seq)) => {
+                    let _ = map.insert(mut state.damaged_segments, seq, ())
                 },
                 Error(Empty) => break,
                 Error(Closed) => {
@@ -717,6 +745,10 @@ pub fn mark_pack_damaged(mut state: PackDiskState, seq: u64) -> Result[(), types
 
 pub fn pack_damaged(state: PackDiskState) -> View[Map[u64, ()]] in state {
     view state.damaged
+}
+
+pub fn pack_damaged_segments(state: PackDiskState) -> View[Map[u64, ()]] in state {
+    view state.damaged_segments
 }
 
 pub fn pack_repaired(state: PackDiskState) -> u64 {

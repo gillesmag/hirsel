@@ -66,8 +66,8 @@ fn capture_test_page(mut raw: Bytes, ctx: format.DiskContext, source: page_layou
     page_layout.PagePtr, Error] {
     let payload = page_layout.payload(source)
     let offset = list.len(raw)
-    let frame = failure_result_from_rep(types.capacity(format.disk_seal(ctx, offset, 0x0021, 1,
-        payload)))?
+    let frame = failure_result_from_rep(
+        types.capacity(format.disk_seal(ctx, offset, 0x0021, 1, payload)))?
     list.append(mut raw, frame)
     Ok(page_layout.PagePtr(pack: ctx.seq, offset: offset, len: int.truncate(list.len(payload)),
         checksum: std.check.xxh3(payload, 0, list.len(payload)), stamp: page_layout.stamp(source)))
@@ -91,18 +91,19 @@ fn capture_test_catalog(mut m: manifest.PageManifest, id: StoreId, d: Dir) -> Re
         string.push_u64(mut name, int.widen(i + 10))
         let record = indexes.Catalog(record: CatalogTable, id: i, owner: 0, epoch: 1,
             key: list.new(), schemas: list.new(), next: 1, by: list.new(), revision: list.new())
-        list.push(mut catalog_rows, page_layout.Entry(key: failure_result_from_rep(
-            catalog.table_key(name))?, cell: InlineValue(encode_catalog(record)?)))
+        list.push(mut catalog_rows, page_layout.Entry(
+            key: failure_result_from_rep(catalog.table_key(name))?,
+            cell: InlineValue(encode_catalog(record)?)))
     }
     let mut schemas: List[catalog.ValueSchema] = list.with_capacity(32)
     for i in 1u16 .. 33 {
-        list.push(mut schemas, catalog.ValueSchema(number: i, fingerprint: 0,
-            schema: capture_test_fill(4096, 17)))
+        list.push(mut schemas,
+            catalog.ValueSchema(number: i, fingerprint: 0, schema: capture_test_fill(4096, 17)))
     }
-    let index_record = indexes.Catalog(record: CatalogIndex(indexes.IndexRecord(shape: Entries(
-        UniqueEntry), payload_schemas: list.new(), projection: None, state: Failed(
-        capture_test_fill(4096, 23), capture_test_fill(4096, 29)))), id: 16, owner: 1, epoch: 1,
-        key: list.new(), schemas: take schemas, next: 33, by: list.new(),
+    let index_record = indexes.Catalog(record: CatalogIndex(indexes.IndexRecord(
+        shape: Entries(UniqueEntry), payload_schemas: list.new(), projection: None,
+        state: Failed(capture_test_fill(4096, 23), capture_test_fill(4096, 29)))), id: 16, owner: 1,
+        epoch: 1, key: list.new(), schemas: take schemas, next: 33, by: list.new(),
         revision: capture_test_fill(capture.CATALOG_REVISION_MAX, 19))
     let large_value = encode_catalog(index_record)?
     if list.len(large_value) <= format.REPLAY_CHUNK_BYTES {
@@ -111,26 +112,27 @@ fn capture_test_catalog(mut m: manifest.PageManifest, id: StoreId, d: Dir) -> Re
     let mut payload: Bytes = list.new()
     failure_result_from_rep(pages.page_result(page_layout.encode_blob(mut payload, 1,
         large_value)))?
-    let mut blob_bytes = failure_result_from_rep(types.capacity(format.disk_header_bytes(large, 0,
-        0)))?
-    list.append(mut blob_bytes, failure_result_from_rep(types.capacity(format.disk_seal(large, 72,
-        0x0022, 1, payload)))?)
+    let mut blob_bytes = failure_result_from_rep(
+        types.capacity(format.disk_header_bytes(large, 0, 0)))?
+    list.append(mut blob_bytes,
+        failure_result_from_rep(types.capacity(format.disk_seal(large, 72, 0x0022, 1, payload)))?)
     failure_result_from_rep(manifest.disk_write_synced(d, "p-2", blob_bytes))?
     let reference = page_layout.BlobRef(stamp: 1, len: list.len(large_value),
         checksum: std.check.xxh3(large_value, 0, list.len(large_value)), pack: 2, offset: 72,
         body: 0)
-    list.push(mut catalog_rows, page_layout.Entry(key: failure_result_from_rep(
-        catalog.catalog_index_key(1, "large"))?, cell: BlobValue(reference)))
-    let leaf = failure_result_from_rep(pages.page_result(page_layout.encode(catalog_rows, 0, 2,
-        Unprefixed)))?
+    list.push(mut catalog_rows, page_layout.Entry(
+        key: failure_result_from_rep(catalog.catalog_index_key(1, "large"))?,
+        cell: BlobValue(reference)))
+    let leaf = failure_result_from_rep(
+        pages.page_result(page_layout.encode(catalog_rows, 0, 2, Unprefixed)))?
     let mut root = capture_test_page(mut raw, data, leaf)?
     for height in 1u8 .. 65 {
         let mut children: List[page_layout.Entry] = list.with_capacity(1)
-        list.push(mut children, page_layout.Entry(key: list.new(), cell: Child(page_layout.Branch(
-            child: root, rows: 16, charge: 0))))
+        list.push(mut children, page_layout.Entry(key: list.new(),
+            cell: Child(page_layout.Branch(child: root, rows: 16, charge: 0))))
         let stamp: u64 = int.widen(height)
-        let branch_image = failure_result_from_rep(pages.page_result(page_layout.encode(children,
-            height, stamp + 2, Unprefixed)))?
+        let branch_image = failure_result_from_rep(
+            pages.page_result(page_layout.encode(children, height, stamp + 2, Unprefixed)))?
         root = capture_test_page(mut raw, data, branch_image)?
     }
     failure_result_from_rep(manifest.disk_write_synced(d, "p-1", raw))?
@@ -140,12 +142,12 @@ fn capture_test_catalog(mut m: manifest.PageManifest, id: StoreId, d: Dir) -> Re
         manifest.encode_pack_row(pages.PagePack(foreign: None, class: 0, frames: 65,
         live: page_bytes, payload_bytes: page_bytes, index: 0)))))
     list.push(mut pack_rows, page_layout.Entry(key: types.key_word(2), cell: InlineValue(
-        manifest.encode_pack_row(pages.PagePack(foreign: None, class: 1, frames: 1, live: list.len(
-        payload), payload_bytes: list.len(payload), index: 0)))))
-    let listing = failure_result_from_rep(pages.page_result(page_layout.encode(pack_rows, 0, 67,
-        Unprefixed)))?
-    let mut list_bytes = failure_result_from_rep(types.capacity(format.disk_header_bytes(inventory,
-        0, 0)))?
+        manifest.encode_pack_row(pages.PagePack(foreign: None, class: 1, frames: 1,
+        live: list.len(payload), payload_bytes: list.len(payload), index: 0)))))
+    let listing = failure_result_from_rep(
+        pages.page_result(page_layout.encode(pack_rows, 0, 67, Unprefixed)))?
+    let mut list_bytes = failure_result_from_rep(
+        types.capacity(format.disk_header_bytes(inventory, 0, 0)))?
     m.pack_root = capture_test_page(mut list_bytes, inventory, listing)?
     failure_result_from_rep(manifest.disk_write_synced(d, "p-3", list_bytes))?
     m.next_stamp = 68
@@ -157,7 +159,7 @@ fn capture_test_catalog(mut m: manifest.PageManifest, id: StoreId, d: Dir) -> Re
     m.next_branch = 2
     list.push(mut m.branches, manifest.LocatedBranch(id: 1, name: "child", parent: 0, forked_at: 0,
         version: 0, at: 0, roots: take second_roots))
-    for pin_name in["a", "b", "c"] {
+    for pin_name in ["a", "b", "c"] {
         list.push(mut m.pins, manifest.LocatedPin(owner: ApplicationPin, name: clone(pin_name),
             branch: 0, version: 0, roots: clone(main_roots), watermark: 68))
     }
@@ -256,13 +258,13 @@ fn need_covers(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] w
     let mut page_record = manifest.page_manifest_empty(limits_to_rep(limits), 0)
     capture_test_catalog(mut page_record, id, d)?
     capture_test_meta_ceiling(mut page_record)?
-    failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST", failure_result_from_rep(
+    failure_result_from_rep(manifest.write_manifest_slots_synced(d, failure_result_from_rep(
         manifest.disk_page_manifest_bytes(store_key_to_rep(id), page_record))?))?
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 1)
     let mut raw = failure_result_from_rep(types.capacity(format.disk_header_bytes(ctx, 0, 0)))?
     list.append(mut raw, capture_test_commit(ctx, 72, 1, VALUE_LIMIT, 0)?)
-    failure_result_from_rep(manifest.disk_write_synced(d, failure_result_from_rep(
-        manifest.journal_path(1, ""))?, raw))?
+    failure_result_from_rep(
+        manifest.disk_write_synced(d, failure_result_from_rep(manifest.journal_path(1, ""))?, raw))?
     let _ = take raw
     let _ = take page_record
     let file = failure_result_from_rep(manifest.disk_io(host.open(d, "j-1", Read)))?
@@ -372,8 +374,8 @@ fn inspect_catalog_reads_cold_tiered_roots(d: Dir, c: Clock, r: Random, tasks: T
         256))?
     let mut schema = declare(db, Migrate)?
     let mut declared = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let by_value = index(mut schema, mut declared, "by_value", Many, code.describe(
-        inspect_cold_index_keys), std.codec.key_u64())?
+    let by_value = index(mut schema, mut declared, "by_value", Many,
+        code.describe(inspect_cold_index_keys), std.codec.key_u64())?
     let rows = finish(mut schema, take declared)?
     let _ = seal(mut db, take schema)?
     let written = run(mut db, Some(10000000), copy_env(rows), fn(mut tx: Tx, t: Table[u64, u64]) ->
@@ -393,7 +395,7 @@ fn inspect_catalog_reads_cold_tiered_roots(d: Dir, c: Clock, r: Random, tasks: T
     let cut = checkpoint(mut db)?
     durable(mut db, cut)?
     let at = snapshot(db)
-    for id in[rows.id, by_value.id] {
+    for id in [rows.id, by_value.id] {
         let Some((ColdPage(_), raw)) = page_layout.collection_slot(at.roots.collections.root,
             failure_result_from_rep(catalog.prefix(id))?) else {
             fail("inspect cold fixture did not seal a Cold Tiered root")
@@ -503,8 +505,9 @@ fn read_only_capture_reads_tiered_rows(d: Dir, c: Clock, r: Random, tasks: Tasks
     let desk = desk_session(read_only_reader(captured, READER_PIN_MIN)?, clone(seen))?
     let mut hi: Bytes = list.new()
     list.put_word_be(mut hi, INSPECT_COLD_ROWS + 1)
-    let paged = desk_law_follow(desk, "rows", list.new(), hi, std.desk_frame.PageLimits(rows: 256,
-        byte_limit: 4096), None, scoped fn(n: u64, row: std.desk_frame.Row) -> bool {
+    let paged = desk_law_follow(desk, "rows", list.new(), hi,
+        std.desk_frame.PageLimits(rows: 256, byte_limit: 4096), None, scoped fn(n: u64,
+        row: std.desk_frame.Row) -> bool {
         let value = if n == 3 {
             900u64
         } else if n == INSPECT_COLD_ROWS {

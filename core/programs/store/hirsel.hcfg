@@ -863,6 +863,8 @@ pkg_v1.Package(
             ("store@1/store/test_changes_follower", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_k7_warm_hints", TestRun(root_limit: Some(1073741824))),
             ("store@1/store/test_bucket_drain_with_warm_hint", TestRun(root_limit: Some(1073741824))),
+            ("store@1/store/disk_test_manifest_dual_slot_rot_recovery", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/disk_test_scrub_live_segment_detects_rot_and_cuts", TestRun(root_limit: Some(536870912))),
         ],
     )),
 )

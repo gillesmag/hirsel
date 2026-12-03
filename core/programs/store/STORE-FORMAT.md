@@ -95,7 +95,7 @@ All integers are little-endian unless marked BE. "str" means a u16 length follow
 **Open order (AP21, §3.4).** The steps run in this order. A failure ends the open, and nothing that comes after the failing step runs:
 0. **Options.** Apply §3.4 step 0 and AP1’s first HEADER check for an existing Directory Store before LOCK. Step 2 resolves the frame limit for the journal floor.
 1. **Lock.** Acquire the Directory writer lock (§3.4 step 1).
-2. **MANIFEST.** For genesis, check AP15's floor using AP4a's selected frame limit before writing AP14's fields. Otherwise read `MANIFEST`. A payload over `MANIFEST_LIMIT` is refused before it is decoded. Decode the HEADER, the MANIFEST and any FENCE. A requirement the opener does not support ends the open here. Resolve AP4a's recorded limits and check AP15's floor before O1 or cleanup.
+2. **MANIFEST.** For genesis, check AP15's floor using AP4a's selected frame limit before writing AP14's fields. Otherwise read both redundant manifest slots (`MANIFEST.a` and `MANIFEST.b`; there is no single-`MANIFEST` legacy fallback). Each slot over `MANIFEST_LIMIT` is refused before decoding. Validate each present slot's HEADER, MANIFEST, and any FENCE, selecting the valid slot with the highest monotonic `generation`. If one slot is corrupt or missing, fall back cleanly to the valid sibling; return `Corrupt` only when every present slot fails validation, or `Io(NotFound)` when neither slot exists. A requirement the opener does not support ends the open here. Resolve AP4a's recorded limits and check AP15's floor before O1 or cleanup.
 3. **O1.** Sync the selected directory entry (§3.4 step 2b).
 4. **Validate.** AP21 steps 0–4 over the selected MANIFEST and its files. A failure is `Corrupt`, `Dangling` or `Unsupported`, and nothing has been removed.
 5. **Rebuild.** AP21 graph step 5, from the selected MANIFEST. Keep temporary allocation and inventory private.
@@ -125,7 +125,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 
 | File | Role | Contents | Written |
 |---|---|---|---|
-| `MANIFEST` | 1 | HEADER, then exactly one MANIFEST frame; unknown kinds per §2.7 may come before or after it, within `UNKNOWN_ROOM` (V1). | `.tmp`, sync, rename, sync_dir (log@1); on objects@1 the bytes are `m-<generation>-<epoch>-<digest>`, created once and named by a CHECKPOINT entry's MARK (§12.2) |
+| `MANIFEST.a`, `MANIFEST.b` | 1 | Redundant dual-slot manifest: HEADER, then exactly one MANIFEST frame; unknown kinds per §2.7 may come before or after it, within `UNKNOWN_ROOM` (V1). Open reads both slots and selects the highest valid `generation`, falling back to the intact sibling on single-slot corruption. | Each cut writes the alternating primary slot (`generation % 2 == 0` → `MANIFEST.a`, odd → `MANIFEST.b`) via `MANIFEST.tmp`, sync, rename, `sync_dir`, then mirrors the same generation to the sibling slot via `MANIFEST.tmp`, sync, rename, `sync_dir` before retiring old packs or segments (log@1); on objects@1 the bytes are `m-<generation>-<epoch>-<digest>`, created once and named by a CHECKPOINT entry's MARK (§12.2) |
 | `j-<seq>` | 2 | HEADER, then COMMIT frames | created at open and at each cut; appended by the journal task |
 | `p-<seq>` | 3 | HEADER, then NODE frames, children first | `.tmp`, sync, rename, sync_dir |
 | `j-<seq>.end` | 4 | HEADER, END | created with its segment; rewritten whole (open `Write` truncates) and synced by the journal task |

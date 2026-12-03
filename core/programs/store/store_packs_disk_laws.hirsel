@@ -65,15 +65,15 @@ fn check_paged_generation(d: Dir) -> Result[(), Error] waits {
     let mut key: Bytes = list.with_capacity(1)
     list.push(mut key, 16u8)
     let mut next_stamp = 1u64
-    failure_result_from_rep(pages.put_page_row(mut roots.streams, key, string.as_bytes("x"), 1,
-        mut next_stamp))?
+    failure_result_from_rep(
+        pages.put_page_row(mut roots.streams, key, string.as_bytes("x"), 1, mut next_stamp))?
     let mut holders: List[manifest.HeldPage] = list.with_capacity(1)
-    list.push(mut holders, manifest.HeldPage(source: HolderSource(0, 0, 1), root: arc.share(
-        roots.streams.root)))
+    list.push(mut holders,
+        manifest.HeldPage(source: HolderSource(0, 0, 1), root: arc.share(roots.streams.root)))
     let mut all: List[pages.PageRoots] = list.with_capacity(1)
     list.push(mut all, take roots)
-    let base = failure_result_from_rep(manifest.page_retry_base(manifest.new_page_locations(),
-        map.new(), holders, all))?
+    let base = failure_result_from_rep(
+        manifest.page_retry_base(manifest.new_page_locations(), map.new(), holders, all))?
     let installed = manifest.empty_paged_lists()
     let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     let carried: List[u64] = list.new()
@@ -83,16 +83,16 @@ fn check_paged_generation(d: Dir) -> Result[(), Error] waits {
     let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(cut_plan,
         manifest.page_manifest_file_size(manifest.page_manifest_size(page_record),
         page_record.fence), manifest.page_manifest_file_size(manifest.MANIFEST_LIMIT, 1)))?
-    let layout = failure_result_from_rep(manifest.write_page_cut(directory, store_key_to_rep(id),
-        take cut_plan, mut buffers))?
+    let layout = failure_result_from_rep(
+        manifest.write_page_cut(directory, store_key_to_rep(id), take cut_plan, mut buffers))?
     page_record.generation = 2
     locate_page_cut(mut page_record, layout, all, next_stamp, base.account)
     publish_page_manifest(directory, id, page_record, None, mut buffers.out)?
     // Both pack vectors were assembled independently from AP3, AP14 and
     // the frame checksum binding. The persisted account is one 78-byte row.
     if failure_result_from_rep(manifest.disk_read_paged_file(directory, "p-1", 121))? !=
-        manifest.page_data_pack_vector() || failure_result_from_rep(manifest.disk_read_paged_file(
-        directory, "p-2", 157))? != page_list_pack_vector() {
+        manifest.page_data_pack_vector() || failure_result_from_rep(
+        manifest.disk_read_paged_file(directory, "p-2", 157))? != page_list_pack_vector() {
         return Error(Foreign)
     }
     if !law_generation_locations(layout.locations) {
@@ -126,8 +126,8 @@ fn law_pointed_payload(d: Dir, raw: Bytes, ptr: u64, limit: u64) -> Result[Bytes
     let seq = format.read_le(raw, ptr, 8)
     let at = format.read_le(raw, ptr + 8, 8)
     let width = format.read_le(raw, ptr + 16, 4)
-    let pack = failure_result_from_rep(manifest.disk_read_paged_file(d, failure_result_from_rep(
-        manifest.paged_pack_path(seq))?, limit))?
+    let pack = failure_result_from_rep(manifest.disk_read_paged_file(d,
+        failure_result_from_rep(manifest.paged_pack_path(seq))?, limit))?
     if at < 72 || at + 16 + width > list.len(pack) || format.read_le(pack, at + 4, 4) != width {
         return Error(Foreign)
     }
@@ -165,12 +165,12 @@ fn check_pack_membership_selection() -> Result[(), Error] {
             live_bytes, payload_bytes: 16 * frames, index: 0), manifest.pack_edge_charge)))?
         for slot in 0u64 .. live_bytes {
             let stamp = law_pack_stamp(seed, seq, slot)
-            let ptr = page_layout.PagePtr(pack: seq, offset: 72 + 32 * slot, len: 16, checksum: stamp,
-                stamp: stamp)
+            let ptr = page_layout.PagePtr(pack: seq, offset: 72 + 32 * slot, len: 16,
+                checksum: stamp, stamp: stamp)
             failure_result_from_rep(manifest.add_location(mut installed, ptr, class, 0,
                 list.new()))?
-            failure_result_from_rep(manifest.add_page_source(mut installed, stamp, HolderSource(0,
-                stamp, 0)))?
+            failure_result_from_rep(
+                manifest.add_page_source(mut installed, stamp, HolderSource(0, stamp, 0)))?
         }
     }
     let data = manifest.law_full_frame_selection(installed, false)
@@ -184,15 +184,15 @@ fn check_pack_membership_selection() -> Result[(), Error] {
     let first = law_pack_stamp(seed, 55, 0)
     let second = law_pack_stamp(seed, 55, 1)
     let mut layout_frames: List[manifest.PackFrame] = list.with_capacity(3)
-    for stamp in[moved, first, second] {
-        list.push(mut layout_frames, manifest.PackFrame(stamp: stamp, size: 16, body: BlobBody(
-            arc.new(list.new()))))
+    for stamp in [moved, first, second] {
+        list.push(mut layout_frames,
+            manifest.PackFrame(stamp: stamp, size: 16, body: BlobBody(arc.new(list.new()))))
     }
     let layout = failure_result_from_rep(manifest.layout_packs(take layout_frames, 1, 65, 4096))?
     failure_result_from_rep(manifest.apply_pack_layout(mut candidate, layout))?
-    for stamp in[first, second, law_pack_stamp(seed, 11, 0)] {
-        failure_result_from_rep(manifest.remove_page_source(mut candidate, stamp, HolderSource(0,
-            stamp, 0)))?
+    for stamp in [first, second, law_pack_stamp(seed, 11, 0)] {
+        failure_result_from_rep(
+            manifest.remove_page_source(mut candidate, stamp, HolderSource(0, stamp, 0)))?
     }
     if manifest.moved_frames(candidate, false, map.new()) != manifest.law_full_frame_selection(
         candidate, false) || manifest.moved_frames(candidate, true, map.new()) !=
@@ -252,8 +252,8 @@ fn disk_test_relocation_late_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let refused_watermarks: core.Log[u64] = log.new()
     let _ = disk_cut_state(mut db, NoHolderChange, scoped fn(mut raw: Bytes,
         context: format.DiskContext, fence: u32) -> Result[(), Error] waits {
-        let first = failure_result_from_rep(manifest.disk_read_paged_file(directory, first_path,
-            4096))?
+        let first = failure_result_from_rep(
+            manifest.disk_read_paged_file(directory, first_path, 4096))?
         if format.read_le(first, 72, 2) == 0x0022 {
             // The optional blob has already been renamed. Cap the real
             // MANIFEST checksum allocation for this layout only.
@@ -273,8 +273,7 @@ fn disk_test_relocation_late_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) 
         return Error(Foreign)
     }
     close(take db)?
-    let raw = failure_result_from_rep(manifest.disk_read_paged_file(directory, "MANIFEST",
-        manifest.PAGE_MANIFEST_FILE_LIMIT))?
+    let raw = failure_result_from_rep(manifest.read_page_manifest_bytes(directory))?
     let (id, take published) = read_page_manifest_file(directory)?
     if published.generation != old.generation + 1 || published.first_live != old.first_live + 1 ||
         published.branches[0u64].version != old.branches[0u64].version + 1 ||
@@ -282,8 +281,8 @@ fn disk_test_relocation_late_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) 
         published.pack_root.stamp {
         return Error(Foreign)
     }
-    let replacement = failure_result_from_rep(manifest.disk_read_paged_file(directory, first_path,
-        4096))?
+    let replacement = failure_result_from_rep(
+        manifest.disk_read_paged_file(directory, first_path, 4096))?
     if format.read_le(replacement, 72, 2) != 0x0021 || failure_result_from_rep(
         manifest.disk_read_paged_file(directory, old_name, 4096))? != original {
         return Error(Foreign)
@@ -337,15 +336,15 @@ fn check_blob_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks, cutoff: u64) 
     if cutoff != 1024 {
         // AP14 places inline 16 bytes into the MANIFEST payload. Bind the
         // hand-edited genesis payload to the same frame at byte 72.
-        let mut genesis = failure_result_from_rep(manifest.disk_read_paged_file(d, "MANIFEST",
-            manifest.PAGE_MANIFEST_FILE_LIMIT))?
+        let mut genesis = failure_result_from_rep(manifest.read_page_manifest_bytes(d))?
         let width: u32 = int.truncate(cutoff)
         list.set_word_le(mut genesis, 104, width)
-        let digest = failure_result_from_rep(types.capacity(format.disk_check(format.DiskContext(
-            store: store_key_to_rep(id), role: 1, seq: 1), 72, list.slice(genesis, 72, 80),
+        let digest = failure_result_from_rep(types.capacity(format.disk_check(
+            format.DiskContext(store: store_key_to_rep(id), role: 1, seq: 1), 72,
+            list.slice(genesis, 72, 80),
             list.slice(genesis, 88, 88 + format.read_le(genesis, 76, 4)))))?
         list.set_word_le(mut genesis, 80, digest)
-        failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST", genesis))?
+        failure_result_from_rep(manifest.write_manifest_slots_synced(d, genesis))?
     }
     options.create = false
     let codec = std.codec.of_bytes()
@@ -356,8 +355,9 @@ fn check_blob_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks, cutoff: u64) 
     list.fill(mut inline_value, cutoff - 6, 13u8)
     let mut blob_value: Bytes = list.with_capacity(cutoff - 5)
     list.fill(mut blob_value, cutoff - 5, 23u8)
-    let finished = run(mut db, None, (copy_env(shape_table), copy_env(inline_value), copy_env(
-        blob_value)), fn(mut tx, call_env) -> Result[(), Error] {
+    let finished = run(mut db, None,
+        (copy_env(shape_table), copy_env(inline_value), copy_env(blob_value)), fn(mut tx,
+        call_env) -> Result[(), Error] {
         put(mut tx, call_env.0, 1, call_env.1)?
         put(mut tx, call_env.0, 2, call_env.2)
     })?
@@ -366,8 +366,7 @@ fn check_blob_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks, cutoff: u64) 
     }
     let _ = checkpoint(mut db)?
     close(take db)?
-    let page_record = failure_result_from_rep(manifest.disk_read_paged_file(d, "MANIFEST",
-        manifest.PAGE_MANIFEST_FILE_LIMIT))?
+    let page_record = failure_result_from_rep(manifest.read_page_manifest_bytes(d))?
     if format.read_le(page_record, 104, 4) != cutoff {
         return Error(Foreign)
     }
@@ -384,8 +383,8 @@ fn check_blob_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks, cutoff: u64) 
     // BlobRef names the value after an eight-byte stamp in a BLOB frame.
     let blob_pack = format.read_le(values, b + 25, 8)
     let offset = format.read_le(values, b + 33, 8)
-    let pack = failure_result_from_rep(manifest.disk_read_paged_file(d, failure_result_from_rep(
-        manifest.paged_pack_path(blob_pack))?, 4096))?
+    let pack = failure_result_from_rep(manifest.disk_read_paged_file(d,
+        failure_result_from_rep(manifest.paged_pack_path(blob_pack))?, 4096))?
     if offset != 72 || format.read_le(pack, offset, 2) != 0x0022 || format.read_le(pack, offset + 4,
         4) != cutoff + 9 || format.read_le(pack, offset + 16, 8) != format.read_le(values, b + 1,
         8) || list.len(pack) != 72 + 16 + cutoff + 9 {
@@ -414,9 +413,9 @@ fn check_blob_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks, cutoff: u64) 
     let again = open_funded(tasks, d, c, r, options)?
     let held = snapshot(again)
     let sh = view shape_table
-    let values_match = get(result.unwrap(reader(again, 0u64)), held, sh, 1)? == Some(clone(
-        inline_value)) && get(result.unwrap(reader(again, 0u64)), held, sh, 2)? == Some(clone(
-        blob_value))
+    let values_match = get(result.unwrap(reader(again, 0u64)), held, sh, 1)? == Some(
+        clone(inline_value)) && get(result.unwrap(reader(again, 0u64)), held, sh, 2)? == Some(
+        clone(blob_value))
     close(take again)?
     if values_match {
         Ok(())

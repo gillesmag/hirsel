@@ -8,6 +8,11 @@ pub opaque type Scrub {
     packs: List[manifest.ScrubPack],
     position: u64,
     remaining: u64,
+    // Live journal segments captured at tour begin: (seq, min_acked_end).
+    segments: List[(u64, u64)],
+    seg_position: u64,
+    seg_at: u64,
+    seg_open: Option[manifest.ScrubSegmentInput],
     mode: ScrubMode,
     provenance: Option[ScrubRead],
     at: u64,
@@ -17,10 +22,10 @@ pub opaque type Scrub {
     // match. A persistent share, so taking it copies nothing.
     known: manifest.PageLocations,
     lease: Arc[manifest.ScrubLease],
-    // §11.17: each faulted pack's sequence, for the Db's damage set. One
-    // slot per listed pack, and a fault ends that pack's tour, so a send
-    // never finds the queue full.
-    damage: Sender[u64]
+    // §11.17: each faulted pack or live journal segment, for the Db's damage
+    // sets. One slot per listed pack or segment, and a fault ends that unit's
+    // tour, so a send never finds the queue full.
+    damage: Sender[manifest.ScrubDamage]
 }
 
 pub type ScrubMode: key + send = Device | Buffered
@@ -87,15 +92,51 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
             objects = take revised
         }
     }
-    let lease = arc.new(manifest.ScrubLease(objects: take objects, packs: take seqs))
+    let (take segments, segment_lease) = if let Some(_) = disk_directory(disk_state(db)) {
+        let first_live = journal.first_live(disk_state(db).retention)
+        let last_live = file_seq(db)
+        let active_acked = order.max(72u64,
+            int.saturating_sub(file_end(db), queue_accounting(disk_state(db)).inflight))
+        let mut captured_segments: List[(u64, u64)] = list.new()
+        if first_live <= last_live {
+            let seg_count = (last_live - first_live) + 1u64
+            let mut seq = first_live
+            while seq <= last_live limit seg_count {
+                let min_end = if seq == last_live {
+                    active_acked
+                } else {
+                    72u64
+                }
+                failure_result_from_rep(
+                    types.capacity(list.try_reserve(mut captured_segments, 1u64)))?
+                list.push(mut captured_segments, (seq, min_end))
+                if seq == last_live {
+                    break
+                }
+                seq += 1u64
+            }
+        }
+        let span = if list.len(captured_segments) > 0u64 {
+            Some((first_live, last_live))
+        } else {
+            None
+        }
+        (take captured_segments, span)
+    } else {
+        (list.new(), None)
+    }
+    let lease = arc.new(
+        manifest.ScrubLease(objects: take objects, packs: take seqs, segments: segment_lease))
     let remaining = list.len(packs)
-    let (damage, feed): (Sender[u64], Receiver[u64]) = channel.new(order.max(1u64, remaining))
+    let unit_count = int.saturating_add(remaining, list.len(segments))
+    let (damage, feed): (Sender[manifest.ScrubDamage], Receiver[manifest.ScrubDamage]) =
+        channel.new(order.max(1u64, unit_count))
     // §11.17 Budget: beginning a tour sets the repair account; it never adds.
     let round_bytes = disk_state(db).options.repair_bytes
     let round_ops = disk_state(db).options.repair_ops
     let round_ms = disk_state(db).options.repair_ms
     write_disk(mut db.disk, take feed, scoped fn(mut state: DiskState, take queued: Receiver[
-        u64]) -> Result[(), Error] {
+        manifest.ScrubDamage]) -> Result[(), Error] {
         failure_result_from_rep(
             manifest.add_pack_scrub(mut state.packs, arc.share(lease), take queued))?
         manifest.set_repair_account(mut state.packs,
@@ -112,7 +153,8 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
     }
     Ok(Scrub(d: disk_directory(disk_state(db)), bucket_reader: take bucket_reader,
         preview: take preview, store: db.store, generation: db.accounting.checkpointed,
-        next_stamp: next_stamp, packs: take packs, position: 0, remaining: remaining, mode: mode,
+        next_stamp: next_stamp, packs: take packs, position: 0, remaining: remaining,
+        segments: take segments, seg_position: 0, seg_at: 0, seg_open: None, mode: mode,
         provenance: None, at: 0, open: None, checked: 0,
         known: manifest.share_page_locations(manifest.pack_locations(disk_state(db).packs)),
         lease: take lease, damage: take damage))
@@ -160,7 +202,8 @@ pub fn repair_status(mut db: Db) -> RepairStatus {
         ops_left: left.ops_left, ms_left: left.ms_left)
 }
 
-// Runs the one cut that repairs (§11.17) when a damaged pack is still listed
+// Runs the one cut that repairs (§11.17) when a damaged live journal segment
+// exists (immediately rotating past it) or when a damaged pack is still listed
 // with a live frame and the round's account has bytes left, and returns its
 // ticket. Otherwise it cuts nothing. A damaged Tiered pack is probed by that
 // cut (§13.6 "Damaged packs").
@@ -174,6 +217,19 @@ pub fn scrub_repair(mut db: Db) -> Result[Option[Ticket], Error] waits {
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         manifest.prune_pack_scrubs(mut state.packs)
     })
+    let mut segment_due = false
+    {
+        let first_live = journal.first_live(disk_state(db).retention)
+        for (seq, _) in manifest.pack_damaged_segments(disk_state(db).packs) {
+            if seq >= first_live {
+                segment_due = true
+                break
+            }
+        }
+    }
+    if segment_due {
+        return Ok(Some(checkpoint(mut db)?))
+    }
     let mut due = false
     {
         let packs = disk_state(db).packs
@@ -199,46 +255,71 @@ pub fn scrub_repair(mut db: Db) -> Result[Option[Ticket], Error] waits {
 pub fn scrub_step(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] waits {
     let mut faults: List[Fault] = list.new()
     let mut spent = 0u64
-    // Unbounded: steps the scrub tour until its budget or its packs run out.
-    while tour.remaining > 0 && (spent == 0 || spent < budget) forever {
-        match scrub_next(mut tour, mut spent) {
-            Ok(()) => (),
-            Error(Corrupt(take fault)) => {
-                failure_result_from_rep(types.capacity(list.try_reserve(mut faults, 1)))?
-                list.push(mut faults, take fault)
-                scrub_mark_damaged(tour)
-                scrub_finish_pack(mut tour)?
-            },
-            Error(Unsupported(kind)) => {
-                let path = failure_result_from_rep(
-                    manifest.paged_pack_path(tour.packs[tour.position].seq))?
-                failure_result_from_rep(types.capacity(list.try_reserve(mut faults, 1)))?
-                list.push(mut faults, Fault(file: take path, offset: tour.at, why: Kind(kind)))
-                scrub_mark_damaged(tour)
-                scrub_finish_pack(mut tour)?
-            },
-            Error(Remote(NotFound)) => {
-                let seq = tour.packs[tour.position].seq
-                if let Some(pack) = manifest.disk_index_get(tour.known.packs, seq) {
-                    if pack.foreign != None {
-                        let Some(source) = view tour.preview else {
-                            return Error(Missing("preview archive"))
+    // Unbounded: steps the scrub tour until its budget, packs, and live segments run out.
+    while (tour.remaining > 0 || tour.seg_position < list.len(tour.segments)) && (spent == 0 ||
+        spent < budget) forever {
+        if tour.remaining > 0 {
+            match scrub_next(mut tour, mut spent) {
+                Ok(()) => (),
+                Error(Corrupt(take fault)) => {
+                    failure_result_from_rep(types.capacity(list.try_reserve(mut faults, 1)))?
+                    list.push(mut faults, take fault)
+                    scrub_mark_damaged(tour)
+                    scrub_finish_pack(mut tour)?
+                },
+                Error(Unsupported(kind)) => {
+                    let path = failure_result_from_rep(
+                        manifest.paged_pack_path(tour.packs[tour.position].seq))?
+                    failure_result_from_rep(types.capacity(list.try_reserve(mut faults, 1)))?
+                    list.push(mut faults, Fault(file: take path, offset: tour.at, why: Kind(kind)))
+                    scrub_mark_damaged(tour)
+                    scrub_finish_pack(mut tour)?
+                },
+                Error(Remote(NotFound)) => {
+                    let seq = tour.packs[tour.position].seq
+                    if let Some(pack) = manifest.disk_index_get(tour.known.packs, seq) {
+                        if pack.foreign != None {
+                            let Some(source) = view tour.preview else {
+                                return Error(Missing("preview archive"))
+                            }
+                            failure_result_from_rep(pager.preview_recheck(source))?
                         }
-                        failure_result_from_rep(pager.preview_recheck(source))?
                     }
-                }
-                // The tour's lease keeps a listed pack object from reclaim,
-                // so a missing one is lost, and its live frames need new
-                // names as a damaged pack's do.
-                scrub_mark_damaged(tour)
-                return Error(Lost)
-            },
-            Error(take problem) => return Error(take problem),
+                    // The tour's lease keeps a listed pack object from reclaim,
+                    // so a missing one is lost, and its live frames need new
+                    // names as a damaged pack's do.
+                    scrub_mark_damaged(tour)
+                    return Error(Lost)
+                },
+                Error(take problem) => return Error(take problem),
+            }
+        } else {
+            match scrub_next_segment(mut tour, mut spent) {
+                Ok(()) => (),
+                Error(Corrupt(take fault)) => {
+                    failure_result_from_rep(types.capacity(list.try_reserve(mut faults, 1)))?
+                    list.push(mut faults, take fault)
+                    scrub_mark_segment_damaged(tour)
+                    scrub_finish_segment(mut tour)?
+                },
+                Error(Unsupported(kind)) => {
+                    let seq = tour.segments[tour.seg_position].0
+                    let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
+                    failure_result_from_rep(types.capacity(list.try_reserve(mut faults, 1)))?
+                    list.push(mut faults,
+                        Fault(file: take path, offset: tour.seg_at, why: Kind(kind)))
+                    scrub_mark_segment_damaged(tour)
+                    scrub_finish_segment(mut tour)?
+                },
+                Error(take problem) => return Error(take problem),
+            }
         }
     }
     tour.checked = int.saturating_add(tour.checked, spent)
     let pending = if tour.remaining > 0 {
         Some(tour.packs[tour.position].seq)
+    } else if tour.seg_position < list.len(tour.segments) {
+        Some(tour.segments[tour.seg_position].0)
     } else {
         None
     }
@@ -256,7 +337,12 @@ fn scrub_mark_damaged(tour: Scrub) {
             return
         }
     }
-    let _ = channel.try_send(tour.damage, seq)
+    let _ = channel.try_send(tour.damage, DamagedPack(seq))
+}
+
+fn scrub_mark_segment_damaged(tour: Scrub) {
+    let seq = tour.segments[tour.seg_position].0
+    let _ = channel.try_send(tour.damage, DamagedSegment(seq))
 }
 
 fn scrub_finish_pack(mut tour: Scrub) -> Result[(), Error] waits {
@@ -271,6 +357,103 @@ fn scrub_finish_pack(mut tour: Scrub) -> Result[(), Error] waits {
     }
     tour.at = 0
     Ok(())
+}
+
+fn scrub_finish_segment(mut tour: Scrub) -> Result[(), Error] waits {
+    if let Some(take reading) = replace(mut tour.seg_open, None) {
+        let manifest.ScrubSegmentInput(input: take input, ..) = take reading
+        failure_result_from_rep(format.close_scrub_input(take input))?
+    }
+    tour.seg_position += 1u64
+    tour.seg_at = 0u64
+    Ok(())
+}
+
+fn scrub_segment_end(dir: Dir, store: StoreId, seq: u64, min_end: u64, has_successor: bool) ->
+    Result[u64, Error] waits {
+    if has_successor {
+        if let Ok(Some(next_header)) = journal.journal_following(dir, store_key_to_rep(store), seq,
+            None) {
+            if next_header.prev_end >= 72u64 {
+                return Ok(order.max(next_header.prev_end, min_end))
+            }
+        }
+    }
+    let disk_end = match failure_result_from_rep(
+        journal.disk_end(dir, store_key_to_rep(store), seq))? {
+        Some(value) => value,
+        None => 72u64,
+    }
+    Ok(order.max(disk_end, min_end))
+}
+
+// Checks one unit of the current live journal segment: its HEADER or one
+// journal frame up to its durable END boundary.
+fn scrub_next_segment(mut tour: Scrub, mut spent: u64) -> Result[(), Error] waits {
+    let (seq, min_end) = tour.segments[tour.seg_position]
+    let unopened = match tour.seg_open {
+        Some(_) => false,
+        None => true,
+    }
+    if unopened {
+        let Some(dir) = tour.d else {
+            return Error(Lost)
+        }
+        let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
+        let (take opened, source) = scrub_open(dir, path, tour.mode)?
+        let mut input = if source == Direct {
+            failure_result_from_rep(format.open_device_input(take opened, fn() -> Result[Bytes,
+                types.Failure] {
+                manifest.disk_allocation(fn() -> Result[Bytes, types.Failure] {
+                    Ok(list.with_capacity_aligned(65536, 65536))
+                })
+            }))?
+        } else {
+            failure_result_from_rep(journal.journal_input(take opened, false))?
+        }
+        let header_raw = match manifest.scrub_prefix(mut input, path, 0u64, 72u64, mut spent) {
+            Ok(take raw) => take raw,
+            Error(take problem) => {
+                let _ = format.close_scrub_input(take input)
+                return Error(failure_from_rep(take problem))
+            },
+        }
+        let header = match manifest.disk_read_header(path, header_raw, 2u8, Some(seq),
+            optional_store_key_to_rep(Some(tour.store))) {
+            Ok(h) => h,
+            Error(take problem) => {
+                let _ = format.close_scrub_input(take input)
+                return Error(failure_from_rep(take problem))
+            },
+        }
+        let has_successor = tour.seg_position + 1u64 < list.len(tour.segments)
+        let end = match scrub_segment_end(dir, tour.store, seq, min_end, has_successor) {
+            Ok(value) => value,
+            Error(take problem) => {
+                let _ = format.close_scrub_input(take input)
+                return Error(take problem)
+            },
+        }
+        if tour.provenance != Some(BufferedFallback) {
+            tour.provenance = Some(source)
+        }
+        tour.seg_open = Some(
+            manifest.scrub_segment_input(take input, take path, header.context, end))
+        tour.seg_at = 72u64
+        return Ok(())
+    }
+    let at = tour.seg_at
+    let checked = match tour.seg_open {
+        Some(mut reading) => failure_result_from_rep(
+            manifest.scrub_segment_frame(mut reading, at, mut spent)),
+        None => fail("store: scrub has no open segment"),
+    }
+    if let Some(end) = checked? {
+        tour.seg_at = end
+        Ok(())
+    } else {
+        scrub_finish_segment(mut tour)
+    }
 }
 
 // Checks one unit of the current pack: its HEADER, one frame, or its end

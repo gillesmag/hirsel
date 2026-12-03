@@ -157,8 +157,8 @@ pub fn put_collection_with_residency(mut tree: pages.PageTree, key: Bytes, take 
             let record = pages.collection_header(ptr.stamp, rows, charge, kind, ResidentTiered)?
             pages.page_result(page_layout.insert(mut tree.root, key, record, Some(take stand_in),
                 tree.inline, private_from, mut ids))?
-            pages.page_result(page_layout.install_tiered_root(mut tree.root, key, ColdPage(ptr),
-                mut ids))
+            pages.page_result(
+                page_layout.install_tiered_root(mut tree.root, key, ColdPage(ptr), mut ids))
         },
     }
 }
@@ -352,16 +352,10 @@ pub fn table_is_tiered(tree: pages.PageTree, table_id: u32) -> Result[bool, type
 pub fn read_export_base_descriptors(d: Dir, id: types.StoreKey) -> Result[Map[u32, (
     page_descriptor.CollectionKind, page_descriptor.Residency)], types.Failure] waits {
     let mut out: Map[u32, (page_descriptor.CollectionKind, page_descriptor.Residency)] = map.new()
-    let manifest_raw = match host.open(d, "MANIFEST", Read) {
-        Ok(take fd) => {
-            let mut file = take fd
-            let limit = manifest.PAGE_MANIFEST_FILE_LIMIT
-            let read_res = read_disk_file_bounded(mut file, "MANIFEST", limit)
-            manifest.disk_io(host.close(take file))?
-            read_res?
-        },
-        Error(NotFound) => return Ok(take out),
-        Error(problem) => return Error(Io(problem)),
+    let manifest_raw = match manifest.read_page_manifest_bytes(d) {
+        Ok(take raw) => take raw,
+        Error(Io(NotFound)) => return Ok(take out),
+        Error(take problem) => return Error(take problem),
     }
     let (owner, take page_record) = manifest.disk_allocation(scoped fn() -> Result[(types.StoreKey,
         manifest.PageManifest), types.Failure] {

@@ -97,8 +97,8 @@ pub fn capture_check_scratch(p: PreparedState) -> u64 {
 pub fn capture_check_need(p: PreparedState, copying: bool) -> u64 {
     let tables = capture_add(capture_mul(CAPTURE_LIST_ROW, capture_list_slots(p)), 2 *
         capture_bitmap_bytes(p))
-    let total = capture_add(capture_add(capture_check_scratch(p), tables), capture_mul(SEG,
-        list.len(p.segments)))
+    let total = capture_add(capture_add(capture_check_scratch(p), tables),
+        capture_mul(SEG, list.len(p.segments)))
     if copying {
         return capture_add(total, format.REPLAY_CHUNK_CHARGE)
     }
@@ -117,16 +117,11 @@ type CaptureSelection {
 }
 
 pub fn capture_same_manifest(d: Dir, raw: Bytes) -> Result[bool, types.Failure] waits {
-    let mut file = match host.open(d, "MANIFEST", Read) {
-        Ok(take opened) => take opened,
-        Error(NotFound) => return Ok(false),
-        Error(problem) => return Error(Io(problem)),
+    match manifest.read_page_manifest_bytes(d) {
+        Ok(take current) => Ok(current == raw),
+        Error(Io(NotFound)) => Ok(false),
+        Error(take problem) => Error(take problem),
     }
-    let size = manifest.disk_io(host.stat_file(mut file))?.size
-    if size != list.len(raw) {
-        return Ok(false)
-    }
-    Ok(manifest.read_disk_bytes(mut file, "MANIFEST", 0, size)? == raw)
 }
 
 fn capture_measure_pages(mut packs: CapturePacks, page_record: manifest.PageManifest) -> Result[(

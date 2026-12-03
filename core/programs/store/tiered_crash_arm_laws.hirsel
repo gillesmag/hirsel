@@ -54,16 +54,16 @@ fn crash_arm_check(d: Dir, db: Db, rows: Table[u64, Bytes], row_count: u64, widt
     for slot in 0u64 .. list.len(pages.holder_heads(db.holders)) {
         let walk = compact_walk_from(d, db, compact_branch_root(db, slot, rows.id)?)?
         for (seq, _) in walk.live {
-            if !compact_listed(db, seq) || !failure_result_from_rep(journal.disk_exists(d,
-                failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+            if !compact_listed(db, seq) || !failure_result_from_rep(
+                journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
                 fail("§13.6 crash: every branch reaches its frames in listed packs on disk")
             }
         }
         if unlisted && map.contains(walk.live, retired) {
             fail("§13.6 crash: no branch reaches the retired pack")
         }
-        let s = snapshot_of(db, Branch(store: db.store, id: pages.holder_heads(
-            db.holders)[slot].id))?
+        let s = snapshot_of(db,
+            Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id))?
         for key in 0u64 .. row_count {
             if get(read_handle, s, rows, key)? != Some(compact_value_of(key, 0, width)) {
                 fail("§13.6 crash: every branch reads every row")
@@ -105,8 +105,8 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, relabelle
         },
         MidProbe => {
             let _ = checkpoint(mut db)?
-            if !compact_listed(db, probed) || map.len(pager.disk_compaction(disk_state(
-                db).tiered).probes) == 0 {
+            if !compact_listed(db, probed) || map.len(
+                pager.disk_compaction(disk_state(db).tiered).probes) == 0 {
                 fail("§13.6 crash: the probe is still running after its first cut")
             }
         },
@@ -119,35 +119,35 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, relabelle
     let first_output = manifest.pack_next(disk_state(db).packs)
     let sealed = compact_refused_retiring_cut(mut db)?
     if let MidProbe = arm {
-        if gate_probe_rows(db, probed) != 1 || map.len(pager.disk_compaction(disk_state(
-            db).tiered).probes) != 1 {
+        if gate_probe_rows(db, probed) != 1 || map.len(
+            pager.disk_compaction(disk_state(db).tiered).probes) != 1 {
             fail("a refused publication preserves the installed cohort and its cursor")
         }
     }
-    if !failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(first_output))?))? {
+    if !failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
         fail("§13.6 crash: the cut wrote its packs before the rename")
     }
     if let Some(take reading) = take held {
         drop(take reading)
     }
     close(take db)?
-    failure_result_from_rep(manifest.disk_write_synced(d, if relabelled {
-        "MANIFEST"
+    if relabelled {
+        failure_result_from_rep(manifest.write_manifest_slots_synced(d, sealed))?
     } else {
-        "MANIFEST.tmp"
-    }, sealed))?
+        failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.tmp", sealed))?
+    }
     let mut reopened = open_funded(tasks, d, c, r, crash_arm_options(arm, floor)?)?
     if failure_result_from_rep(journal.disk_exists(d, "MANIFEST.tmp"))? {
         fail("§13.6 crash: open removes an unpublished MANIFEST.tmp")
     }
     if !relabelled {
-        if failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-            manifest.paged_pack_path(first_output))?))? {
+        if failure_result_from_rep(journal.disk_exists(d,
+            failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
             fail("§13.6 crash: open removes an unpublished cut's packs")
         }
-        if !compact_listed(reopened, probed) || !failure_result_from_rep(journal.disk_exists(d,
-            failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
+        if !compact_listed(reopened, probed) || !failure_result_from_rep(
+            journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
             fail(
                 "§13.6 crash: the previous generation recovers with the probed pack listed and on disk")
         }
@@ -157,8 +157,9 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, relabelle
                 fail("§13.6 crash: a mid-probe cut does not retire the pack")
             }
         } else {
-            if compact_listed(reopened, probed) || failure_result_from_rep(journal.disk_exists(d,
-                failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
+            if compact_listed(reopened, probed) || failure_result_from_rep(
+                journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(
+                probed))?))? {
                 fail("§13.6 crash: the new generation retired the pack, and Remove resumes at open")
             }
         }
@@ -185,8 +186,8 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, relabelle
     }
     let _ = checkpoint(mut reopened)?
     let _ = checkpoint(mut reopened)?
-    if failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(probed))?))? {
+    if failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(probed))?))? {
         fail("§13.6 crash: the retired pack's file is removed")
     }
     crash_arm_check(d, reopened, rows, row_count, width, probed, !lost_cursors)?
@@ -315,7 +316,7 @@ fn residency_checkpoint_walk(report: s3.sim.Report, store: Bytes, d: Dir, entry:
     let mark = 128u64
     let record = residency_wire_object(report, store, residency_wire_ref(entry, mark, true), prefix,
         "m-", 1)
-    failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST", record))?
+    failure_result_from_rep(manifest.write_manifest_slots_synced(d, record))?
     let mark_width = format.read_le(entry, 116, 4)
     if mark_width != 85 + 32 * format.read_le(entry, mark + 41, 4) || entry[mark + 40] > 3 {
         fail("invalid retained MARK or locator depth")
@@ -451,8 +452,8 @@ fn residency_overtake(take claim: ResidencyClaim) -> Result[(), Error] waits {
         1)?
     let mut buffers = failure_result_from_rep(history.history_buffers(1024))?
     let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    let _ = failure_result_from_rep(history.history_fetch(mut client, "head", mut buffers.witness,
-        due))?
+    let _ = failure_result_from_rep(
+        history.history_fetch(mut client, "head", mut buffers.witness, due))?
     let captured = failure_result_from_rep(history.history_decode_head(buffers.witness))?
     let HistoryClaimed(_) = history_replace_claim(mut client, captured.head, StoreId(hi: 13,
         lo: 14), bucket_law_adopt_auth(), mut buffers, due, None)? else {
@@ -471,8 +472,8 @@ fn residency_crash_bind(mut db: Db, mode: Mode) -> Result[(SeqTable[Bytes], Inde
     ()]), Error] waits {
     let mut schema = declare(db, mode)?
     let mut builder = declare_seq_table(mut schema, "rows", std.codec.of_bytes())?
-    let by_size = index(mut schema, mut builder, "by_size", Unique, code.describe(
-        residency_crash_index), std.codec.key_u64())?
+    let by_size = index(mut schema, mut builder, "by_size", Unique,
+        code.describe(residency_crash_index), std.codec.key_u64())?
     let rows = finish_seq(mut schema, take builder)?
     let _ = seal(mut db, take schema)?
     Ok((rows, by_size))
@@ -591,8 +592,9 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
     df_marker(sim, tasks, "s3.test", "before-change") ?=> |e| residency_cut_error("start marker ",
         after, e)
     let contender = match overtake {
-        Some(nth) => Some(task.spawn(tasks, bytes 8388608, ResidencyClaim(tasks, time: sim.time,
-            endpoint: sim.endpoint, nth), residency_overtake)),
+        Some(nth) => Some(task.spawn(tasks, bytes 8388608,
+            ResidencyClaim(tasks, time: sim.time, endpoint: sim.endpoint, nth),
+            residency_overtake)),
         None => None,
     }
     let desired: Residency = if promote {
@@ -636,8 +638,8 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
         if let Some(take deferred) = take report_pause {
             host_stream.finish_law_report(take deferred, store_key_to_rep(db.store), after_local)
         }
-        failure_result_from_rep(object_writer.residency_cache_eviction(object_state(db),
-            after_local))?
+        failure_result_from_rep(
+            object_writer.residency_cache_eviction(object_state(db), after_local))?
     }
     if ack && local_boundary == None {
         let _ = reclaim_barrier(db)
@@ -763,13 +765,13 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
 fn tiered_residency_object_crash(d: Dir, c: Clock, tasks: Tasks, out: Stdout) -> Result[(),
     Error] waits {
     csim_index_conversion_scenario(tasks) ?=> |why| Missing(take why)
-    for attached in[false, true] {
-        for promote in[true, false] {
+    for attached in [false, true] {
+        for promote in [true, false] {
             let trace = residency_crash_case(c, tasks, promote, 0xffffffffffffffffu64, list.new(),
                 None, attached, None)?
             // Both runs lose the process after install. Interrupt the real cache evictor
             // and the attached service's receipt of the cut report on opposite sides.
-            for delivered in[false, true] {
+            for delivered in [false, true] {
                 let local = residency_crash_case(c, tasks, promote, 0xffffffffffffffffu64,
                     list.new(), None, attached, Some(delivered))?
                 let mut local_witness = string.new()
@@ -812,7 +814,7 @@ fn tiered_residency_object_crash(d: Dir, c: Clock, tasks: Tasks, out: Stdout) ->
                     }
                 }
                 if !attached && expected.key == "head" && expected.method == "PUT" {
-                    for race in[false, true] {
+                    for race in [false, true] {
                         let mut holds: List[s3.sim.Hold] = list.new()
                         list.push(mut holds, s3.sim.Hold(method: "PUT", key: "head", from: nth,
                             count: 1, until: if race {
@@ -837,10 +839,11 @@ fn tiered_residency_object_crash(d: Dir, c: Clock, tasks: Tasks, out: Stdout) ->
                         residency_history_walk(result, d, false, mut witness)?
                     }
                 }
-                for apply in[false, true] {
+                for apply in [false, true] {
                     let mut holds: List[s3.sim.Hold] = list.new()
-                    list.push(mut holds, s3.sim.Hold(method: clone(expected.method), key: clone(
-                        expected.key), from: nth, count: 1, until: At(0), then: CutWire(apply)))
+                    list.push(mut holds, s3.sim.Hold(method: clone(expected.method),
+                        key: clone(expected.key), from: nth, count: 1, until: At(0),
+                        then: CutWire(apply)))
                     let cut = residency_crash_case(c, tasks, promote, at, take holds, None,
                         attached, None)?
                     let mut occurrences = 0u64

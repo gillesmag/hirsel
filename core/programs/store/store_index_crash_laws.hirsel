@@ -137,8 +137,8 @@ fn index_build_write(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
 // Fold the table independently of the extractor and aggregate read path.
 // Compare the exact collection, including its size, so extra groups fail.
 fn index_build_sums_match(db: Db, schema: IndexBuildSchema) -> Result[bool, Error] waits {
-    let mut members: Inline[u64, 8] =[0; 8]
-    let mut sums: Inline[u64, 8] =[0; 8]
+    let mut members: Inline[u64, 8] = [0; 8]
+    let mut sums: Inline[u64, 8] = [0; 8]
     let image = snapshot(db)
     let reading = reader(db, 0)?
     for k in 0u64 .. 96 {
@@ -153,8 +153,9 @@ fn index_build_sums_match(db: Db, schema: IndexBuildSchema) -> Result[bool, Erro
         }
     }
     let id = schema.by_sum.groups.id
-    let mut stored = byte_cursor(image.roots.collections, Included(failure_result_from_rep(
-        catalog.prefix(id))?), failure_result_from_rep(catalog.prefix(id + 1))?)?
+    let mut stored = byte_cursor(image.roots.collections,
+        Included(failure_result_from_rep(catalog.prefix(id))?),
+        failure_result_from_rep(catalog.prefix(id + 1))?)?
     for group in 0u64 .. 8 {
         let Some((key, raw)) = failure_result_from_rep(catalog.next_bytes(mut stored))? else {
             return Ok(false)
@@ -257,8 +258,8 @@ fn d7_demote_input(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: D7Seed) -> R
     let mut db = open_funded(tasks, d, c, r, source)?
     let schema = index_build_schema_kind(mut db, Open, d7_seed_kind(seed))?
     // The fixture skips only set_residency's public kind check.
-    residency_to_tiered(mut db, schema.by_v.id, failure_result_from_rep(catalog.prefix(
-        schema.by_v.id))?)?
+    residency_to_tiered(mut db, schema.by_v.id,
+        failure_result_from_rep(catalog.prefix(schema.by_v.id))?)?
     {
         let base = pages.holder_heads(db.holders)[0].roots.collections
         let Some((ColdPage(_), descriptor)) = page_layout.collection_slot(base.root,
@@ -320,8 +321,8 @@ fn d7_check_demoted(db: Db, schema: IndexBuildSchema, primary: u64) -> Result[()
         0 || page_layout.totals(root) != (0u64, 0u64) {
         fail("L68: superseded entries must not reappear in the rebuilt root")
     }
-    if let Some(_) = pager.tiered_replayed_row(tree, law_read_key(schema.by_v.id, 20u64, Some(
-        primary))) {
+    if let Some(_) = pager.tiered_replayed_row(tree,
+        law_read_key(schema.by_v.id, 20u64, Some(primary))) {
         fail("L68: the new root must not retain the old overlay")
     }
     let logical = law_read_key(schema.rows.id, primary, None)
@@ -344,10 +345,10 @@ fn d7_demote_seal(mut db: Db, schema: IndexBuildSchema) -> Result[Bytes, Error] 
     let SchemaPlan(schema: catalog.SchemaPlan(roots: take roots, next_node: ids, next_table: tables,
         superseded: take superseded, ..), ..) = take plan
     pages.set_next_node(mut db.holders, ids)
-    let replacement = ProposedMain(residency: Stay, roots: take roots, head: pages.holder_heads(
-        db.holders)[0].head + 1, at: pages.holder_heads(db.holders)[0].at, tables: tables,
-        activation: None, drop_pin: None, superseded: take superseded, chunk_freed: None,
-        step_rows: list.new(), step_drift: false)
+    let replacement = ProposedMain(residency: Stay, roots: take roots,
+        head: pages.holder_heads(db.holders)[0].head + 1, at: pages.holder_heads(db.holders)[0].at,
+        tables: tables, activation: None, drop_pin: None, superseded: take superseded,
+        chunk_freed: None, step_rows: list.new(), step_drift: false)
     refused_cut_bytes(mut db, ReplaceMain(take replacement, None))
 }
 
@@ -362,12 +363,11 @@ fn d7_demote_law(d: Dir, c: Clock, r: Random, tasks: Tasks, overwrite: bool, dri
     let primary = if overwrite {
         let sealed = d7_demote_seal(mut db, schema)?
         close(take db)?
-        let name = if drift {
-            "MANIFEST.tmp"
+        if drift {
+            failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.tmp", sealed))?
         } else {
-            "MANIFEST"
+            failure_result_from_rep(manifest.write_manifest_slots_synced(d, sealed))?
         }
-        failure_result_from_rep(manifest.disk_write_synced(d, name, sealed))?
         1u64
     } else {
         rebuild_index(mut db, schema.by_v)?
@@ -382,8 +382,8 @@ fn d7_demote_law(d: Dir, c: Clock, r: Random, tasks: Tasks, overwrite: bool, dri
             fail("L68(f): the previous catalog survives a refused schema cut")
         }
         let inserted = law_read_key(rebound.by_v.id, 20u64, Some(1u64))
-        if let None = pager.tiered_replayed_row(pages.holder_heads(
-            recovered.holders)[0].roots.collections, inserted) {
+        if let None = pager.tiered_replayed_row(
+            pages.holder_heads(recovered.holders)[0].roots.collections, inserted) {
             fail("L68(f): the previous overlay survives a refused schema cut")
         }
         let mut evidence: List[(u32, u32)] = list.new()
@@ -463,8 +463,8 @@ fn d7_check_chunk_capacity(mut db: Db) -> Result[(), Error] waits {
 
 fn d7_check_tiered_sums(mut db: Db, schema: IndexBuildSchema) -> Result[(), Error] waits {
     d7_index_write(mut db, schema.rows, 6u64, 40u64)?
-    residency_to_tiered(mut db, schema.by_sum.groups.id, failure_result_from_rep(catalog.prefix(
-        schema.by_sum.groups.id))?)?
+    residency_to_tiered(mut db, schema.by_sum.groups.id,
+        failure_result_from_rep(catalog.prefix(schema.by_sum.groups.id))?)?
     rebuild_aggregate(mut db, schema.by_sum)?
     d7_finish_index(mut db)?
     let Seen(Seen(value: Ok(Totals(count: 2, sum: 72)), ..)) = look(reader(db, READER_PIN_MIN)?,

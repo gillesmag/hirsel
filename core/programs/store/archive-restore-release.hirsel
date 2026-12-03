@@ -110,7 +110,7 @@ fn verified_point_release(db: Db, point: RestorePoint, verify: fn(Db) -> Result[
 pub fn published_restore(dir: Dir, token: RestoreToken, branch_id: u32, selected_version: u64,
     at: u64, attempt: Inline[u8, 16]) -> Result[Option[StoreId], Error] waits {
     if failure_result_from_rep(journal.disk_exists(dir, "EXPORT"))? || !failure_result_from_rep(
-        journal.disk_exists(dir, "MANIFEST"))? {
+        manifest.manifest_exists(dir))? {
         return Ok(None)
     }
     let (id, take m) = read_page_manifest_file(dir)?

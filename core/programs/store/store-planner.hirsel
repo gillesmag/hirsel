@@ -361,7 +361,7 @@ pub fn directory_place_need(d: Dir, clock: Clock, o: Settings) -> Result[u64, Er
     }
     // A directory that holds no Store yet has no MANIFEST to read under LOCK, so its quote
     // creates no file: a refused admission leaves the directory as it found it.
-    let lock = if failure_result_from_rep(journal.disk_exists(d, "MANIFEST"))? {
+    let lock = if failure_result_from_rep(manifest.manifest_exists(d))? {
         Some(selected_directory_lock(d, clock, history.size_or(o.lock_wait_ms, 0),
             lock_poll(o.journal), true)?)
     } else if failure_result_from_rep(journal.disk_exists(d, "EXPORT"))? {

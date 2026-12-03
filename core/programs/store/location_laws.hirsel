@@ -27,8 +27,8 @@ type LawLocationGraph {
 
 fn law_read_location_ptr(raw: Bytes, at: u64) -> page_layout.PagePtr {
     page_layout.PagePtr(pack: list.word_le(raw, at), offset: list.word_le(raw, at + 8),
-        len: list.word_le(raw, at + 16), checksum: list.word_le(raw, at + 20), stamp: list.word_le(
-        raw, at + 28))
+        len: list.word_le(raw, at + 16), checksum: list.word_le(raw, at + 20),
+        stamp: list.word_le(raw, at + 28))
 }
 
 fn law_scan_location_pack(mut graph: LawLocationGraph, seq: u64, class: u8, raw: Bytes) {
@@ -143,8 +143,8 @@ fn law_check_location_indexes(raw: Bytes, first: u64, frames: u32) {
 
 fn law_location_blob(page: Bytes, body: u64) -> page_layout.PagePtr {
     page_layout.PagePtr(pack: list.word_le(page, body + 24), offset: list.word_le(page, body + 32),
-        len: int.truncate(8 + format.read_le(page, body + 8, 8)), checksum: list.word_le(page,
-        body + 16), stamp: list.word_le(page, body))
+        len: int.truncate(8 + format.read_le(page, body + 8, 8)),
+        checksum: list.word_le(page, body + 16), stamp: list.word_le(page, body))
 }
 
 fn law_location_key(raw: Bytes, row: u64, cell: u64) -> u64 {
@@ -238,8 +238,8 @@ fn law_follow_bounded(d: Dir, mut graph: LawLocationGraph, ptr: page_layout.Page
         }
         return Ok(())
     }
-    let raw = failure_result_from_rep(manifest.disk_read_paged_file(d, failure_result_from_rep(
-        manifest.paged_pack_path(ptr.pack))?, 67108864))?
+    let raw = failure_result_from_rep(manifest.disk_read_paged_file(d,
+        failure_result_from_rep(manifest.paged_pack_path(ptr.pack))?, 67108864))?
     law_scan_location_pack(mut graph, ptr.pack, class, raw)
     if let Some(physical) = map.get(graph.physical, (ptr.pack, ptr.offset)) {
         if physical != ptr {
@@ -361,8 +361,8 @@ fn law_follow_bounded(d: Dir, mut graph: LawLocationGraph, ptr: page_layout.Page
                 law_follow_bounded(d, mut graph, child, child_class, child_tree, LawPage(ptr.stamp),
                     child_lo, child_hi)?
             } else {
-                law_follow_location(d, mut graph, child, child_class, child_tree, LawPage(
-                    ptr.stamp))?
+                law_follow_location(d, mut graph, child, child_class, child_tree,
+                    LawPage(ptr.stamp))?
             }
         }
     }
@@ -377,7 +377,7 @@ fn law_same_pack(a: pages.PagePack, b: pages.PagePack) -> bool {
 
 fn law_parse_locations(d: Dir, expected_fence: Option[u32]) -> Result[LawLocationGraph,
     Error] waits {
-    let raw = failure_result_from_rep(manifest.disk_read_paged_file(d, "MANIFEST", 16384))?
+    let raw = failure_result_from_rep(manifest.read_page_manifest_bytes(d))?
     let manifest_kind: u16 = list.word_le(raw, 72)
     let payload_end = format.read_le(raw, 76, 4) + 88
     if manifest_kind != 0x0031 || payload_end > list.len(raw) {
@@ -402,9 +402,9 @@ fn law_parse_locations(d: Dir, expected_fence: Option[u32]) -> Result[LawLocatio
             fail("location law: wrong FENCE level")
         }
     }
-    let mut graph = LawLocationGraph(next_pack: list.word_le(raw, 128), next_stamp: list.word_le(
-        raw, 112), physical: map.new(), packs: map.new(), listed: map.new(), frames: map.new(),
-        incoming: map.new())
+    let mut graph = LawLocationGraph(next_pack: list.word_le(raw, 128),
+        next_stamp: list.word_le(raw, 112), physical: map.new(), packs: map.new(),
+        listed: map.new(), frames: map.new(), incoming: map.new())
     law_follow_location(d, mut graph, law_read_location_ptr(raw, 280), 2, LawPacks, LawList(0))?
     // `lineage` at 168 and `deferred_frees` at 204: class-2 trees whose rows
     // name no pack the inventory counts.
@@ -439,8 +439,8 @@ fn law_parse_locations(d: Dir, expected_fence: Option[u32]) -> Result[LawLocatio
             _ => fail("location law: pin owner"),
         }
         let name_bytes: u64 = int.widen(raw[at + 1])
-        let name = result.unwrap(string.from_utf8(failure_result_from_rep(types.copied(list.slice(
-            raw, at + 2, at + 2 + name_bytes)))?))
+        let name = result.unwrap(string.from_utf8(
+            failure_result_from_rep(types.copied(list.slice(raw, at + 2, at + 2 + name_bytes)))?))
         let roots = at + 14 + name_bytes
         for tree in 0u8 .. 3 {
             let tree_slot: u64 = int.widen(tree)
@@ -824,8 +824,8 @@ fn walk_all(mut db: Db, rows: Table[u64, u64], mode: WalkMode, limit: u64, betwe
         let report = verify_step(mut db, mut walk, limit)?
         slices += 1
         for f in report.findings {
-            list.push(mut found, WalkFinding(index: clone(f.index), entry: failure_result_from_rep(
-                types.copied(f.entry))?, fault: f.fault))
+            list.push(mut found, WalkFinding(index: clone(f.index),
+                entry: failure_result_from_rep(types.copied(f.entry))?, fault: f.fault))
         }
         if report.done {
             return Ok((take found, report.checked))
@@ -916,8 +916,8 @@ fn walk_corrupt_case(c: Clock, which: u64, edited: Bytes, val: Option[Bytes], fa
     if list.len(found) != 1 {
         fail("§1.2 walker: a corrupted index must give exactly one finding")
     }
-    if found[0].index != name || found[0].entry != failure_result_from_rep(catalog.logical_key(id,
-        edited))? || !walk_fault_is(found[0].fault, fault) {
+    if found[0].index != name || found[0].entry != failure_result_from_rep(
+        catalog.logical_key(id, edited))? || !walk_fault_is(found[0].fault, fault) {
         fail("§1.2 walker: the finding names the wrong index, entry or fault")
     }
     let sums_serves = if let Public = lix_state(fx.db, "totals")? {
@@ -925,7 +925,7 @@ fn walk_corrupt_case(c: Clock, which: u64, edited: Bytes, val: Option[Bytes], fa
     } else {
         false
     }
-    let serving =[walk_serves(fx.db, fx.bucket)?, walk_serves(fx.db, fx.uniq)?, walk_serves(fx.db,
+    let serving = [walk_serves(fx.db, fx.bucket)?, walk_serves(fx.db, fx.uniq)?, walk_serves(fx.db,
         fx.cover)?, sums_serves]
     for i in 0u64 .. 4 {
         if serving[i] != (i != which) {
@@ -1042,23 +1042,23 @@ fn test_index_walker_corruptions(c: Clock, d: Dir, r: Random, tasks: Tasks) -> R
     walk_corrupt_case(c, 0, walk_entry(3, Some(3)), None, Missing, None)?
     walk_corrupt_case(c, 0, walk_entry(121, Some(10)), None, Missing, None)?
     // Extra: an entry for row 99, which does not exist.
-    walk_corrupt_case(c, 0, walk_entry(5, Some(99)), Some(failure_result_from_rep(types.copied(
-        any_bucket))?), Extra, None)?
+    walk_corrupt_case(c, 0, walk_entry(5, Some(99)),
+        Some(failure_result_from_rep(types.copied(any_bucket))?), Extra, None)?
     // Extra: row 12 (55) exists but produces bucket 5, not 2.
-    walk_corrupt_case(c, 0, walk_entry(2, Some(12)), Some(failure_result_from_rep(types.copied(
-        any_bucket))?), Extra, None)?
+    walk_corrupt_case(c, 0, walk_entry(2, Some(12)),
+        Some(failure_result_from_rep(types.copied(any_bucket))?), Extra, None)?
     // Payload: uniq 26 names row 3 as its owner. The rows phase reads row 2
     // first, which produces 26, and a Unique entry's owner is in its payload.
     // A report walk goes on to the entries phase: row 3 produces 39, not 26, so Extra.
-    walk_corrupt_case(c, 1, walk_entry(26, None), Some(failure_result_from_rep(types.copied(
-        owner_3))?), Payload, Some(Extra))?
+    walk_corrupt_case(c, 1, walk_entry(26, None),
+        Some(failure_result_from_rep(types.copied(owner_3))?), Payload, Some(Extra))?
     // Extra: uniq 999, which no row produces, names row 3, which produces 39.
-    walk_corrupt_case(c, 1, walk_entry(999, None), Some(failure_result_from_rep(types.copied(
-        owner_3))?), Extra, None)?
+    walk_corrupt_case(c, 1, walk_entry(999, None),
+        Some(failure_result_from_rep(types.copied(owner_3))?), Extra, None)?
     // Payload: row 4's cover entry carries row 2's projection, 26 for 52,
     // seen from row 4 and again from the entry.
-    walk_corrupt_case(c, 2, walk_entry(2, Some(4)), Some(failure_result_from_rep(types.copied(
-        payload_2))?), Payload, Some(Payload))?
+    walk_corrupt_case(c, 2, walk_entry(2, Some(4)),
+        Some(failure_result_from_rep(types.copied(payload_2))?), Payload, Some(Payload))?
     // Group 0 has rows. Group 3 has none. The zero payload is wrong for group 1.
     let mut wrong: Bytes = list.with_capacity(16)
     list.fill(mut wrong, 16, 0u8)

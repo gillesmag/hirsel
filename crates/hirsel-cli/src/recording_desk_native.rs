@@ -586,8 +586,11 @@ fn telemetry_export_preserves_journal_and_checkpoint_bytes() {
             .map(|entry| entry.unwrap())
             .filter_map(|entry| {
                 let name = entry.file_name().into_string().unwrap();
-                (name == "MANIFEST" || name.starts_with("j-") || name.starts_with("p-"))
-                    .then(|| (name, std::fs::read(entry.path()).unwrap()))
+                (name == "MANIFEST.a"
+                    || name == "MANIFEST.b"
+                    || name.starts_with("j-")
+                    || name.starts_with("p-"))
+                .then(|| (name, std::fs::read(entry.path()).unwrap()))
             })
             .collect()
     };
@@ -662,7 +665,7 @@ fn telemetry_export_preserves_journal_and_checkpoint_bytes() {
         assert_eq!(line, "checkpointed\n");
         assert!(guest.wait().unwrap().success());
         let after = files();
-        assert_ne!(before["MANIFEST"], after["MANIFEST"]);
+        assert_ne!(before["MANIFEST.a"], after["MANIFEST.a"]);
         assert!(
             after
                 .iter()

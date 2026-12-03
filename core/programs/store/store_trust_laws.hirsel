@@ -51,8 +51,8 @@ fn trust_bucket_sim(tasks: Tasks, sim: s3.bucket.Bucket, host_name: String) -> R
         Error(take problem) => return Error(take problem),
     }
     let captured = failure_result_from_rep(history.history_decode_head(raw))?
-    failure_result_from_rep(object_writer.teardown_validate_bucket_checkpoint(mut client,
-        captured.head, deadline))
+    failure_result_from_rep(
+        object_writer.teardown_validate_bucket_checkpoint(mut client, captured.head, deadline))
 }
 
 fn trust_bucket_then[T](tasks: Tasks, sim: s3.bucket.Bucket, host_name: String,
@@ -78,8 +78,8 @@ fn trust_bucket_report(report: s3.sim.Report) -> Result[(), Error] {
         return Error(Corrupt(Fault(file: cp_key, offset: 0, why: Absent)))
     }
     failure_result_from_rep(history.history_object_digest(cp_key, head.checkpoint, stored_cp.data))?
-    let mark = failure_result_from_rep(history.history_read_mark(cp_key, head.store,
-        head.checkpoint, stored_cp.data))?
+    let mark = failure_result_from_rep(
+        history.history_read_mark(cp_key, head.store, head.checkpoint, stored_cp.data))?
     let manifest_key = history.history_key("m-", mark.manifest)
     let Some(stored_manifest) = map.get(report.objects, manifest_key) else {
         return Error(Corrupt(Fault(file: manifest_key, offset: 0, why: Absent)))
@@ -90,8 +90,9 @@ fn trust_bucket_report(report: s3.sim.Report) -> Result[(), Error] {
         let mut at = mark.locate_at
         while at < mark.locate_end limit mark.locate_end {
             let item = pages.HistoryRef(seq: format.read_le(stored_cp.data, at, 8),
-                epoch: format.read_le(stored_cp.data, at + 8, 8), len: format.read_le(
-                stored_cp.data, at + 16, 8), digest: format.read_le(stored_cp.data, at + 24, 8))
+                epoch: format.read_le(stored_cp.data, at + 8, 8),
+                len: format.read_le(stored_cp.data, at + 16, 8),
+                digest: format.read_le(stored_cp.data, at + 24, 8))
             let pack_key = history.history_key("p-", item)
             let Some(stored_pack) = map.get(report.objects, pack_key) else {
                 return Error(Corrupt(Fault(file: pack_key, offset: 0, why: Absent)))
@@ -109,7 +110,7 @@ fn trust_bucket_report(report: s3.sim.Report) -> Result[(), Error] {
 fn trust_expected_fault(case: String, problem: Error) -> bool {
     match problem {
         Corrupt(Fault(file: file, why: Truncated, ..)) if case == "read-only/torn-manifest" =>
-            file == "MANIFEST",
+            file == "MANIFEST" || file == manifest.MANIFEST_A || file == manifest.MANIFEST_B,
         Corrupt(Fault(why: Absent, ..)) => case == "bucket_test_m2_retention_witness",
         Corrupt(_) => case == "L69/seeded-write" || case == "scrub/misdirected" || case ==
             "scrub/damage-budget" || case == "scrub/pack-index" || case == "scrub/tiered-repair" ||
@@ -218,8 +219,8 @@ fn trust_causes_contain(causes: Causes, needle: String) -> bool {
 fn trust_bucket_indexed_fixture(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[(Db,
     Table[u64, u64], Index[u64, u64, u64, ()]), Error] waits {
     let authority = bucket_law_authority(sim, tasks, "s3.test", 41)?
-    let mut db = open_authority_funded(tasks, take authority, sim.time, r, bucket_order_options(
-        true)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut db = open_authority_funded(tasks, take authority, sim.time, r,
+        bucket_order_options(true)) ?=> |Refusal(error: take problem, ..)| take problem
     let mut d = declare(db, Migrate)?
     let mut items = declare_table(mut d, "items", std.codec.key_u64(), std.codec.of_u64())?
     let by_v = index(mut d, mut items, "by_v", Many, code.describe(crash_value),
@@ -354,8 +355,9 @@ fn test_teardown_catches_corrupt_live_db(c: Clock, d: Dir, r: Random, tasks: Tas
     let pack = failure_result_from_rep(manifest.paged_pack_path(root.pack))?
     let mut raw = failure_result_from_rep(manifest.disk_read_paged_file(child, pack, 67108864))?
     raw[root.offset + 16] = raw[root.offset + 16] ^ 1u8
-    let dir_task = task.spawn(tasks, bytes 33554432, TeardownDirCase(d: child, c, r, tasks,
-        pack: clone(pack), raw: take raw), trust_teardown_dir_case)
+    let dir_task = task.spawn(tasks, bytes 33554432,
+        TeardownDirCase(d: child, c, r, tasks, pack: clone(pack), raw: take raw),
+        trust_teardown_dir_case)
     match task.join(take dir_task) {
         Error(Failed(causes)) if trust_causes_contain(causes, "Corrupt") && trust_causes_contain(
             causes, pack) => (),
@@ -367,8 +369,9 @@ fn test_teardown_catches_corrupt_live_db(c: Clock, d: Dir, r: Random, tasks: Tas
     close(take clean_bucket)?
     let _ = bucket_law_finish(take sim)
     let sim_bad = s3.bucket.start(tasks, c, s3.bucket.spec(702u64))
-    let bucket_task = task.spawn(tasks, bytes 16777216, TeardownBucketCase(tasks, r,
-        time: sim_bad.time, endpoint: sim_bad.endpoint), trust_teardown_bucket_case)
+    let bucket_task = task.spawn(tasks, bytes 16777216,
+        TeardownBucketCase(tasks, r, time: sim_bad.time, endpoint: sim_bad.endpoint),
+        trust_teardown_bucket_case)
     let caught_bucket = task.join(take bucket_task)
     let _ = bucket_law_finish(take sim_bad)
     match caught_bucket {
@@ -414,8 +417,8 @@ fn test_teardown_session_opt_out_does_not_leak(d: Dir, c: Clock, r: Random, task
         Error(Poisoned(Closed)) => (),
         _ => fail("store trust: session A close did not report its poison"),
     }
-    let reopened_case = task.spawn(tasks, bytes 33554432, TeardownSessionCase(d: directory, c, r,
-        tasks, id), trust_teardown_session_reopen_case)
+    let reopened_case = task.spawn(tasks, bytes 33554432,
+        TeardownSessionCase(d: directory, c, r, tasks, id), trust_teardown_session_reopen_case)
     match task.join(take reopened_case) {
         Error(Failed(causes)) if trust_causes_contain(causes, "index by_v fault Missing") => (),
         Error(Failed(_)) => fail("store trust: reopened session B failed without its index fault"),
@@ -456,10 +459,11 @@ fn bucket_m2_link_recovery_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Resul
     let test_id = StoreId(hi: 9, lo: 10)
     let mut raw: Bytes = list.with_capacity(1024)
     let largest = pages.HistoryRef(seq: 1, epoch: 1, len: wire_limit, digest: 3)
-    let fitted = failure_result_from_rep(history.history_genesis_packet(mut raw, store_key_to_rep(
-        test_id), 1, largest, history.HistoryLocateRoot(depth: 0, rows: list.new())))?
-    let admitted = failure_result_from_rep(history.history_read_mark("max MANIFEST",
-        store_key_to_rep(test_id), fitted, raw))?
+    let fitted = failure_result_from_rep(history.history_genesis_packet(mut raw,
+        store_key_to_rep(test_id), 1, largest,
+        history.HistoryLocateRoot(depth: 0, rows: list.new())))?
+    let admitted = failure_result_from_rep(
+        history.history_read_mark("max MANIFEST", store_key_to_rep(test_id), fitted, raw))?
     if admitted.manifest.len != wire_limit {
         fail("the max legal MANIFEST wire length was refused")
     }
@@ -530,8 +534,8 @@ fn bucket_m2_admitted_claim_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_
     bucket_m2_seed_checkpoint(directory, c, r, tasks)?
     trust_directory(directory)?
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(bucket_law_seed(seed_grant, 42)))
-    let checked = trust_bucket_then(tasks, sim, "s3.test", bucket_m2_law_admit(directory, tasks, r,
-        sim))
+    let checked = trust_bucket_then(tasks, sim, "s3.test",
+        bucket_m2_law_admit(directory, tasks, r, sim))
     let report = bucket_law_finish(take sim)
     checked?
     let visible = option.unwrap(map.get(report.objects, "head"))
@@ -553,7 +557,7 @@ fn bucket_m2_fresh_order_run(c: Clock, r: Random, tasks: Tasks, seed_grant: Env)
 fn bucket_m2_ack_history_run(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
     Error] waits {
     let seed = bucket_law_seed(seed_grant, 581)
-    for (replaced, acks) in[(false, 8u64), (true, 4u64)] {
+    for (replaced, acks) in [(false, 8u64), (true, 4u64)] {
         let sim = bucket_ack_fixture(tasks, c, seed)
         let tested = bucket_ack_commits(tasks, r, sim, replaced)
         let report = bucket_law_finish(take sim)

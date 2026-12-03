@@ -91,21 +91,22 @@ fn export_binding_bytes(digest: Inline[u8, 32]) -> Bytes {
 
 fn export_bytes(stamp: ExportStamp) -> Result[Bytes, Error] {
     let codec: std.codec.Codec[ExportStamp] = std.codec.of()
-    let ctx = format.DiskContext(store: store_key_to_rep(StoreId(hi: stamp.store_hi,
-        lo: stamp.store_lo)), role: 5, seq: stamp.opened)
+    let ctx = format.DiskContext(
+        store: store_key_to_rep(StoreId(hi: stamp.store_hi, lo: stamp.store_lo)), role: 5,
+        seq: stamp.opened)
     let mut raw = failure_result_from_rep(types.capacity(format.disk_header_bytes(ctx, 0, 0)))?
     let mut body: Bytes = list.new()
     std.codec.encode(codec, mut body, stamp) ?=> |_| Limit(Value)
-    list.append(mut raw, failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72, 0x0080, 1,
-        body)))?)
+    list.append(mut raw,
+        failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72, 0x0080, 1, body)))?)
     Ok(take raw)
 }
 
 pub fn export_copy(take job: ExportCopy) -> Result[Exported, DeployError] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let to = match job.into {
-        Scratch(scratch) => scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdtemp(
-            scratch, mut name))))?,
+        Scratch(scratch) => scratch_result(
+            failure_result_from_rep(manifest.disk_io(host.mkdtemp(scratch, mut name))))?,
         Target(target) => target,
     }
     let raw_stamp = scratch_result(export_bytes(job.stamp))?
@@ -115,14 +116,14 @@ pub fn export_copy(take job: ExportCopy) -> Result[Exported, DeployError] waits 
             job.stamp.end))?,
         ExportObject(plan) => {
             let id = types.StoreKey(hi: job.stamp.store_hi, lo: job.stamp.store_lo)
-            transfer_result(transfer.object_export_copy(plan, to, id, job.stamp.terminal,
-                job.stamp.end))?
+            transfer_result(
+                transfer.object_export_copy(plan, to, id, job.stamp.terminal, job.stamp.end))?
             if plan.direct_suffix {
                 deploy_result(restore_direct_prefix(to, id, job.stamp.terminal, job.stamp.terminal,
                     job.stamp.end, true, scoped fn(place: format.DirectBlob) -> Result[Bytes,
                     Error] waits {
-                    failure_result_from_rep(transfer.object_export_fetch(plan, "p-",
-                        history.direct_history_ref(place)))
+                    failure_result_from_rep(
+                        transfer.object_export_fetch(plan, "p-", history.direct_history_ref(place)))
                 }))?
             }
         },
@@ -165,8 +166,8 @@ fn begin_copy(mut db: Db, take into: transfer.ExportInto, take attempt: Bytes, a
     if !is_disk(db) || list.len(attempt) != 16 {
         return Error(ExportMismatch)
     }
-    failure_result_from_rep(manifest.independent_source(manifest.pack_restore_origin(disk_state(
-        db).packs))) ?=> Store
+    failure_result_from_rep(
+        manifest.independent_source(manifest.pack_restore_origin(disk_state(db).packs))) ?=> Store
     if let Some(_) = transfer.active_lease(disk_state(db).transfer) {
         return Error(AttemptBusy)
     }
@@ -182,12 +183,11 @@ fn begin_copy(mut db: Db, take into: transfer.ExportInto, take attempt: Bytes, a
     if list.len(orphan_owner3_pins(db)) != 0 {
         let _ = deploy_result(checkpoint(mut db))?
     }
-    let final_item = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,
-        0))
+    let final_item = Ticket(store: db.store, open: open_number(db),
+        mark: Journal(db.frame_seq, 0, 0))
     deploy_result(durable(mut db, final_item))?
     let from = deploy_result(log_directory(db))?
-    let raw = deploy_result(failure_result_from_rep(manifest.disk_read_paged_file(from, "MANIFEST",
-        manifest.PAGE_MANIFEST_FILE_LIMIT)))?
+    let raw = deploy_result(failure_result_from_rep(manifest.read_page_manifest_bytes(from)))?
     let lease_attempt = deploy_result(failure_result_from_rep(types.copied(attempt)))?
     let stamp = ExportStamp(attempt: take attempt, store_hi: db.store.hi, store_lo: db.store.lo,
         opened: open_number(db), branch: 0, head: pages.holder_heads(db.holders)[0].head,
@@ -268,8 +268,8 @@ pub fn advance_export(mut db: Db, scratch: Dir, attempt: Bytes) -> Result[Export
         }
         return Error(ExportMismatch)
     }
-    let final_item = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,
-        0))
+    let final_item = Ticket(store: db.store, open: open_number(db),
+        mark: Journal(db.frame_seq, 0, 0))
     deploy_result(durable(mut db, final_item))?
     if catalog.next_table_id(db.schema) != lease.next_table {
         return Error(Drift)
@@ -293,8 +293,8 @@ pub fn advance_export(mut db: Db, scratch: Dir, attempt: Bytes) -> Result[Export
     // replaying costs more than copying again (§3.5a).
     if tail > int.saturating_add(db.accounting.resident, db.accounting.tiered) / 100 {
         release_export(mut db, attempt)
-        let renewed = begin_copy(mut db, Scratch(scratch), deploy_result(failure_result_from_rep(
-            types.copied(attempt)))?, Some(lease.activation))?
+        let renewed = begin_copy(mut db, Scratch(scratch),
+            deploy_result(failure_result_from_rep(types.copied(attempt)))?, Some(lease.activation))?
         return Ok(Full(take renewed))
     }
     let stamp = ExportStamp(attempt: deploy_result(failure_result_from_rep(types.copied(attempt)))?,
@@ -303,11 +303,11 @@ pub fn advance_export(mut db: Db, scratch: Dir, attempt: Bytes) -> Result[Export
         activation: lease.activation, binding: export_binding_bytes([0; 32]), terminal: file_seq(
         db), end: file_end(db))
     let packs: List[u64] = clone(lease.packs)
-    let kept = manifest.ExportLease(attempt: deploy_result(failure_result_from_rep(types.copied(
-        attempt)))?, packs: take packs, collections: pages.share_page_tree(pages.holder_heads(
-        db.holders)[0].roots.collections), first: lease.first, terminal: stamp.terminal,
-        end: stamp.end, head: stamp.head, next_table: stamp.next_table,
-        activation: stamp.activation)
+    let kept = manifest.ExportLease(
+        attempt: deploy_result(failure_result_from_rep(types.copied(attempt)))?, packs: take packs,
+        collections: pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections),
+        first: lease.first, terminal: stamp.terminal, end: stamp.end, head: stamp.head,
+        next_table: stamp.next_table, activation: stamp.activation)
     write_disk(mut db.disk, arc.new(take kept), scoped fn(mut state: DiskState, take advanced: Arc[
         manifest.ExportLease]) {
         transfer.move_lease(mut state.transfer, take advanced, steps)
@@ -326,8 +326,8 @@ pub fn copy_export_tail(take tail: ExportTail, to: Dir) -> Result[u64, DeployErr
     let id = StoreId(hi: stamp.store_hi, lo: stamp.store_lo)
     let total = transfer_result(transfer.copy_tail(from, to, store_key_to_rep(id), terminal, end,
         stamp.terminal, stamp.end))?
-    scratch_result(failure_result_from_rep(transfer.write_steps(to, frame_batch, store_key_to_rep(
-        id), stamp.head, stamp.terminal, stamp.end, steps)))?
+    scratch_result(failure_result_from_rep(transfer.write_steps(to, frame_batch,
+        store_key_to_rep(id), stamp.head, stamp.terminal, stamp.end, steps)))?
     let raw_stamp = scratch_result(export_bytes(stamp))?
     scratch_result(failure_result_from_rep(manifest.disk_write_synced(to, "EXPORT", raw_stamp)))?
     scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(to))))?
@@ -403,8 +403,8 @@ fn open_selected_copy(d: Dir, c: Clock, attempt: Bytes, deploy: bool, fund: scop
         Error] {
         Ok(page_layout.empty(0, 0, Collection))
     }))?
-    let page_nodes = deploy_result(failure_result_from_rep(manifest.attach_page_graph(mut graph,
-        empty_collection)))?
+    let page_nodes = deploy_result(
+        failure_result_from_rep(manifest.attach_page_graph(mut graph, empty_collection)))?
     let (take initial, has_tiered) = deploy_result(disk_allocation(scoped fn() -> Result[(
         pages.State, bool), Error] {
         let mut holders = manifest.attach_manifest_holders(selected, page_nodes, empty_collection)
@@ -421,17 +421,17 @@ fn open_selected_copy(d: Dir, c: Clock, attempt: Bytes, deploy: bool, fund: scop
                 }
             }
         }
-        let state = failure_result_from_rep(types.capacity(manifest.manifest_state(selected,
-            holders)))?
+        let state = failure_result_from_rep(
+            types.capacity(manifest.manifest_state(selected, holders)))?
         Ok((take state, tiered))
     }))?
-    let mut replay = deploy_result(failure_result_from_rep(pager.journal_replay_manifest(
-        take initial, selected)))?
+    let mut replay = deploy_result(
+        failure_result_from_rep(pager.journal_replay_manifest(take initial, selected)))?
     let (stamp_high, pack_high) = deploy_result(export_direct_frontier(d, id, selected.first_live,
         stamp.terminal, stamp.end, replay.limits))?
     replay.next_node = order.max(replay.next_node, stamp_high)
-    let next_pack = order.max(selected.next_pack, deploy_result(failure_result_from_rep(
-        history.history_next_id(pack_high)))?)
+    let next_pack = order.max(selected.next_pack,
+        deploy_result(failure_result_from_rep(history.history_next_id(pack_high)))?)
     let replayed = deploy_result(replay_export(d, id, selected.first_live, 72, stamp.terminal,
         stamp.end, list.new(), take replay))?
     if replayed.state.tips[0].head != stamp.head {
@@ -462,16 +462,16 @@ fn open_selected_copy(d: Dir, c: Clock, attempt: Bytes, deploy: bool, fund: scop
 
 fn read_export_stamp(d: Dir) -> Result[ExportStamp, DeployError] waits {
     let raw = scratch_result(failure_result_from_rep(manifest.disk_read_file(d, "EXPORT", 252)))?
-    let head = deploy_result(failure_result_from_rep(manifest.disk_read_header("EXPORT", raw, 5,
-        None, optional_store_key_to_rep(None))))?
-    let frame = deploy_result(failure_result_from_rep(manifest.disk_read_frame("EXPORT",
-        head.context, raw, 72)))?
+    let head = deploy_result(failure_result_from_rep(
+        manifest.disk_read_header("EXPORT", raw, 5, None, optional_store_key_to_rep(None))))?
+    let frame = deploy_result(
+        failure_result_from_rep(manifest.disk_read_frame("EXPORT", head.context, raw, 72)))?
     if frame.kind != 0x0080 || frame.flags != 1 || frame.end != list.len(raw) {
         return Error(ExportMismatch)
     }
     let codec: std.codec.Codec[ExportStamp] = std.codec.of()
-    let stamp = deploy_result(failure_result_from_rep(catalog.decoded(std.codec.decode(codec,
-        list.slice(raw, frame.payload, frame.end)))))?
+    let stamp = deploy_result(failure_result_from_rep(
+        catalog.decoded(std.codec.decode(codec, list.slice(raw, frame.payload, frame.end)))))?
     if list.len(stamp.attempt) != 16 || list.len(stamp.binding) != 32 || stamp.store_hi !=
         head.context.store.hi || stamp.store_lo != head.context.store.lo || stamp.opened !=
         head.context.seq || stamp.branch != 0 || stamp.terminal == 0 || stamp.end < 72 ||
@@ -498,15 +498,15 @@ fn replay_export(d: Dir, id: StoreId, first: u64, from: u64, terminal: u64, limi
         let boundary = if seq == terminal {
             limit
         } else {
-            let following = failure_result_from_rep(manifest.journal_header(d, store_key_to_rep(id),
-                seq + 1u64, None))?
+            let following = failure_result_from_rep(
+                manifest.journal_header(d, store_key_to_rep(id), seq + 1u64, None))?
             match following {
                 Some(head) => head.prev_end,
                 None => return Error(failure_from_rep(format.disk_fault(path, 0u64, Header)))
             }
         }
-        let mut source = failure_result_from_rep(journal.journal_input(failure_result_from_rep(
-            manifest.disk_io(host.open(d, path, Read)))?, false))?
+        let mut source = failure_result_from_rep(journal.journal_input(
+            failure_result_from_rep(manifest.disk_io(host.open(d, path, Read)))?, false))?
         if seq == terminal && format.journal_input_size(source) > boundary {
             return Error(failure_from_rep(format.disk_fault(path, boundary, Malformed)))
         }
@@ -525,16 +525,16 @@ fn replay_export(d: Dir, id: StoreId, first: u64, from: u64, terminal: u64, limi
                     0u64
                 },
             }
-            failure_result_from_rep(transfer.apply_steps(path, mut recovered_state, steps,
-                mut stepped, through))?
-            journal_apply(path, mut recovered_state, capture_directory_event(d, id, None,
-                take event)?)
+            failure_result_from_rep(
+                transfer.apply_steps(path, mut recovered_state, steps, mut stepped, through))?
+            journal_apply(path, mut recovered_state,
+                capture_directory_event(d, id, None, take event)?)
         })?
         let file = format.take_journal_file(take source)
         failure_result_from_rep(manifest.disk_io(host.close(take file)))?
         if seq == terminal {
-            failure_result_from_rep(transfer.apply_steps(path, mut replay, steps, mut stepped,
-                18446744073709551615u64))?
+            failure_result_from_rep(
+                transfer.apply_steps(path, mut replay, steps, mut stepped, 18446744073709551615u64))?
             return Ok(take replay)
         }
         seq += 1

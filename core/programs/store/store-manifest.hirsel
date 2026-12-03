@@ -311,33 +311,169 @@ pub fn read_disk_bytes(mut handle: HostFile, path: String, offset: u64, size: u6
     Ok(take raw)
 }
 
+pub const MANIFEST_A: String = "MANIFEST.a"
+
+pub const MANIFEST_B: String = "MANIFEST.b"
+
+pub fn manifest_slot_name(generation: u64) -> String {
+    if generation % 2u64 == 0u64 {
+        MANIFEST_A
+    } else {
+        MANIFEST_B
+    }
+}
+
+pub fn manifest_sibling_name(generation: u64) -> String {
+    if generation % 2u64 == 0u64 {
+        MANIFEST_B
+    } else {
+        MANIFEST_A
+    }
+}
+
+pub fn manifest_exists(d: Dir) -> Result[bool, types.Failure] waits {
+    match host.open(d, MANIFEST_A, Read) {
+        Ok(take f) => {
+            disk_io(host.close(take f))?
+            return Ok(true)
+        },
+        Error(NotFound) => (),
+        Error(e) => return Error(Io(e)),
+    }
+    match host.open(d, MANIFEST_B, Read) {
+        Ok(take f) => {
+            disk_io(host.close(take f))?
+            Ok(true)
+        },
+        Error(NotFound) => Ok(false),
+        Error(e) => Error(Io(e)),
+    }
+}
+
 pub fn check_page_manifest_header(mut handle: HostFile) -> Result[(), types.Failure] waits {
-    let header = read_disk_bytes(mut handle, "MANIFEST", 0, 72)?
+    check_page_manifest_header_at(mut handle, MANIFEST_A)
+}
+
+fn check_page_manifest_header_at(mut handle: HostFile, path: String) -> Result[(),
+    types.Failure] waits {
+    let header = read_disk_bytes(mut handle, path, 0, 72)?
     let _ = disk_allocation(scoped fn() -> Result[format.DiskHeader, types.Failure] {
-        disk_read_header("MANIFEST", header, 1, None, None)
+        disk_read_header(path, header, 1, None, None)
     })?
     Ok(())
 }
 
-pub fn read_page_manifest_bytes(d: Dir) -> Result[Bytes, types.Failure] waits {
-    let path = "MANIFEST"
-    let mut handle = disk_io(host.open(d, path, Read))?
-    check_page_manifest_header(mut handle)?
-    let size = disk_io(host.stat_file(mut handle))?.size
-    if size > PAGE_MANIFEST_FILE_LIMIT {
-        return Error(format.disk_fault(path, PAGE_MANIFEST_FILE_LIMIT, Malformed))
+fn check_manifest_slot_header(d: Dir, slot: String) -> Result[Option[Result[(), types.Failure]],
+    types.Failure] waits {
+    let mut handle = match host.open(d, slot, Read) {
+        Ok(take opened) => take opened,
+        Error(NotFound) => return Ok(None),
+        Error(e) => return Error(Io(e)),
     }
-    let raw = read_disk_bytes(mut handle, path, 0, size)?
+    let checked = check_page_manifest_header_at(mut handle, slot)
+    let closed = disk_io(host.close(take handle))
+    match take checked {
+        Ok(()) => {
+            closed?
+            Ok(Some(Ok(())))
+        },
+        Error(Corrupt(take fault)) => {
+            let _ = closed
+            Ok(Some(Error(Corrupt(take fault))))
+        },
+        Error(take hard) => {
+            let _ = closed
+            Error(take hard)
+        },
+    }
+}
+
+pub fn check_page_manifest_headers(d: Dir) -> Result[(), types.Failure] waits {
+    let a = check_manifest_slot_header(d, MANIFEST_A)?
+    let b = check_manifest_slot_header(d, MANIFEST_B)?
+    match (take a, take b) {
+        (Some(Ok(())), _) => Ok(()),
+        (_, Some(Ok(()))) => Ok(()),
+        (Some(Error(take err)), _) => Error(take err),
+        (None, Some(Error(take err))) => Error(take err),
+        (None, None) => Error(Io(NotFound)),
+    }
+}
+
+type ManifestSlotRead =
+    SlotAbsent
+    | SlotCorrupt(types.Failure)
+    | SlotValid(Bytes, types.StoreKey, PageManifest)
+
+fn read_manifest_slot(d: Dir, slot: String) -> Result[ManifestSlotRead, types.Failure] waits {
+    let mut handle = match host.open(d, slot, Read) {
+        Ok(take opened) => take opened,
+        Error(NotFound) => return Ok(SlotAbsent),
+        Error(e) => return Error(Io(e)),
+    }
+    let size = match host.stat_file(mut handle) {
+        Ok(s) => s.size,
+        Error(e) => {
+            let _ = host.close(take handle)
+            return Error(Io(e))
+        },
+    }
+    if size > PAGE_MANIFEST_FILE_LIMIT {
+        let _ = host.close(take handle)
+        return Ok(SlotCorrupt(format.disk_fault(slot, PAGE_MANIFEST_FILE_LIMIT, Malformed)))
+    }
+    let raw = match read_disk_bytes(mut handle, slot, 0, size) {
+        Ok(take bytes_read) => take bytes_read,
+        Error(Corrupt(take fault)) => {
+            let _ = host.close(take handle)
+            return Ok(SlotCorrupt(Corrupt(take fault)))
+        },
+        Error(take hard) => {
+            let _ = host.close(take handle)
+            return Error(take hard)
+        },
+    }
     disk_io(host.close(take handle))?
+    let decoded = disk_allocation(scoped fn() -> Result[(types.StoreKey, PageManifest),
+        types.Failure] {
+        disk_read_page_manifest(slot, raw)
+    })
+    match take decoded {
+        Ok((id, take parsed)) => Ok(SlotValid(take raw, id, take parsed)),
+        Error(Corrupt(take fault)) => Ok(SlotCorrupt(Corrupt(take fault))),
+        Error(take hard) => Error(take hard),
+    }
+}
+
+fn select_manifest_slot(d: Dir) -> Result[(Bytes, types.StoreKey, PageManifest),
+    types.Failure] waits {
+    let a = read_manifest_slot(d, MANIFEST_A)?
+    let b = read_manifest_slot(d, MANIFEST_B)?
+    match (take a, take b) {
+        (SlotValid(take raw_a, id_a, take m_a), SlotValid(take raw_b, id_b, take m_b)) => {
+            if m_b.generation > m_a.generation {
+                Ok((take raw_b, id_b, take m_b))
+            } else {
+                Ok((take raw_a, id_a, take m_a))
+            }
+        },
+        (SlotValid(take raw_a, id_a, take m_a), _) => Ok((take raw_a, id_a, take m_a)),
+        (_, SlotValid(take raw_b, id_b, take m_b)) => Ok((take raw_b, id_b, take m_b)),
+        (SlotCorrupt(take err_a), _) => Error(take err_a),
+        (SlotAbsent, SlotCorrupt(take err_b)) => Error(take err_b),
+        (SlotAbsent, SlotAbsent) => Error(Io(NotFound)),
+    }
+}
+
+pub fn read_page_manifest_bytes(d: Dir) -> Result[Bytes, types.Failure] waits {
+    let (take raw, _, _) = select_manifest_slot(d)?
     Ok(take raw)
 }
 
 pub fn read_page_manifest_file(d: Dir) -> Result[(types.StoreKey, PageManifest),
     types.Failure] waits {
-    let raw = read_page_manifest_bytes(d)?
-    disk_allocation(scoped fn() -> Result[(types.StoreKey, PageManifest), types.Failure] {
-        disk_read_page_manifest("MANIFEST", raw)
-    })
+    let (_, id, take parsed) = select_manifest_slot(d)?
+    Ok((id, take parsed))
 }
 
 fn disk_check_stamp(path: String, at: u64, raw: Bytes, slot_order: u64, next_stamp: u64) -> Result[
@@ -883,13 +1019,37 @@ pub fn cleanup_page_manifest(d: Dir, validated: ValidatedPageManifest) -> Result
     Ok(())
 }
 
-pub fn publish_page_manifest_bytes(d: Dir, raw: Bytes) -> Result[(), types.Failure] waits {
-    // This is the pack directory's barrier. The MANIFEST has its own file
-    // sync and its rename has its own directory barrier below.
+fn manifest_raw_generation(raw: Bytes) -> u64 {
+    if list.len(raw) >= 64u64 {
+        format.read_le(raw, 56u64, 8u64)
+    } else {
+        0u64
+    }
+}
+
+pub fn write_manifest_slots_synced(d: Dir, raw: Bytes) -> Result[(), types.Failure] waits {
+    let gen = manifest_raw_generation(raw)
+    disk_write_synced(d, manifest_slot_name(gen), raw)?
+    disk_write_synced(d, manifest_sibling_name(gen), raw)
+}
+
+pub fn publish_manifest_slots(d: Dir, raw: Bytes) -> Result[(), types.Failure] waits {
+    let gen = manifest_raw_generation(raw)
+    let primary = manifest_slot_name(gen)
+    let sibling = manifest_sibling_name(gen)
+    disk_write_synced(d, "MANIFEST.tmp", raw)?
+    disk_io(host.rename(d, "MANIFEST.tmp", primary))?
     disk_io(host.sync_dir(d))?
     disk_write_synced(d, "MANIFEST.tmp", raw)?
-    disk_io(host.rename(d, "MANIFEST.tmp", "MANIFEST"))?
+    disk_io(host.rename(d, "MANIFEST.tmp", sibling))?
     disk_io(host.sync_dir(d))
+}
+
+pub fn publish_page_manifest_bytes(d: Dir, raw: Bytes) -> Result[(), types.Failure] waits {
+    // This is the pack directory's barrier. Each MANIFEST slot has its own
+    // file sync and rename directory barrier below.
+    disk_io(host.sync_dir(d))?
+    publish_manifest_slots(d, raw)
 }
 
 pub fn journal_path(seq: u64, suffix: String) -> Result[String, types.Failure] {

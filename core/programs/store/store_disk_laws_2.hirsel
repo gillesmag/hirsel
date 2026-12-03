@@ -32,8 +32,8 @@ fn journaled_branch_drop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
     let after = manifest.pack_next(disk_state(db).packs)
     let mut stamps: Map[u64, ()] = map.new()
     for seq in first .. after {
-        let raw = failure_result_from_rep(manifest.disk_read_file(d, failure_result_from_rep(
-            types.capacity(manifest.disk_path("p-", seq, "")))?, 8500))?
+        let raw = failure_result_from_rep(manifest.disk_read_file(d,
+            failure_result_from_rep(types.capacity(manifest.disk_path("p-", seq, "")))?, 8500))?
         let mut at = 72u64
         while at < list.len(raw) limit list.len(raw) {
             let kind = format.read_le(raw, at, 2)
@@ -49,7 +49,7 @@ fn journaled_branch_drop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
             at += 16 + format.read_le(raw, at + 4, 4)
         }
     }
-    let page_record = failure_result_from_rep(manifest.disk_read_file(d, "MANIFEST", 4096))?
+    let page_record = failure_result_from_rep(manifest.read_page_manifest_bytes(d))?
     // The index catalog key is 1 + 4 + 2 bytes. The value's 44 fixed bytes
     // include the index kind, payload count and two empty projection fields.
     // A disk value holds the composite identity: the extractor's 32-byte code
@@ -81,8 +81,8 @@ fn journaled_branch_drop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
         Included(11u64))?
     let mut in_child = find(result.unwrap(reader(reopened, 0u64)), sibling, ix, Included(13u64),
         Included(13u64))?
-    if next(law_reader(in_pin.capture), mut in_pin)? != Some((1u64, 11u64)) || next(law_reader(
-        in_pin.capture), mut in_pin)? != None || next(law_reader(in_child.capture),
+    if next(law_reader(in_pin.capture), mut in_pin)? != Some((1u64, 11u64)) || next(
+        law_reader(in_pin.capture), mut in_pin)? != None || next(law_reader(in_child.capture),
         mut in_child)? != Some((1u64, 13u64)) || next(law_reader(in_child.capture),
         mut in_child)? != None {
         return Error(Foreign)
@@ -115,8 +115,8 @@ pub fn disk_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
         Error(Held) => {},
         _ => return false
     }
-    let schema_ticket = result.unwrap(law_table(mut db, "rows", std.codec.key_u64(),
-        std.codec.of_u64()))
+    let schema_ticket = result.unwrap(
+        law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     if version(snapshot(db)) != 1 || schema_ticket.open != open_id {
         return false
     }
@@ -179,8 +179,8 @@ pub fn disk_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     result.unwrap(checkpoint(mut replayed))
     result.unwrap(close(take replayed))
     let final_open = result.unwrap(open_funded(tasks, d, c, r, options))
-    let row = result.unwrap(get(result.unwrap(reader(final_open, 0u64)), snapshot(final_open), sh,
-        1))
+    let row = result.unwrap(
+        get(result.unwrap(reader(final_open, 0u64)), snapshot(final_open), sh, 1))
     result.unwrap(close(take final_open))
     row == Some(40u64)
 }
@@ -240,12 +240,11 @@ fn disk_watermark_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, torn: bool) -> 
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let sh = view t
-    let (_, take page_record) = disk_read_page_manifest("MANIFEST", failure_result_from_rep(
-        manifest.disk_read_file(d, "MANIFEST", 4096))?)?
-    let segment = failure_result_from_rep(types.capacity(manifest.disk_path("j-", file_seq(db),
-        "")))?
-    let end = failure_result_from_rep(types.capacity(manifest.disk_path("j-", file_seq(db),
-        ".end")))?
+    let (_, take page_record) = read_page_manifest_file(d)?
+    let segment = failure_result_from_rep(
+        types.capacity(manifest.disk_path("j-", file_seq(db), "")))?
+    let end = failure_result_from_rep(
+        types.capacity(manifest.disk_path("j-", file_seq(db), ".end")))?
     let durable_prefix = read_journal_prefix(d, segment, file_end(db))?
     let boundary = failure_result_from_rep(manifest.disk_read_file(d, end, 4096))?
     if !typed_put(mut db, t, 1, 10) {
@@ -294,9 +293,9 @@ fn disk_watermark_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, torn: bool) -> 
         20)))? {
         fail("watermark: snapshots alias after node id reissue")
     }
-    if !is_foreign(changes(law_reader(old), old, new)) || !is_foreign(changes(law_reader(new), new,
-        old)) || !is_foreign(fork(mut reopened, "stale", old)) || !is_foreign(pin(mut reopened,
-        "stale", old)) {
+    if !is_foreign(changes(law_reader(old), old, new)) || !is_foreign(
+        changes(law_reader(new), new, old)) || !is_foreign(fork(mut reopened, "stale", old)) ||
+        !is_foreign(pin(mut reopened, "stale", old)) {
         fail("watermark: accepted an old-open snapshot with a reissued node id")
     }
     let (b, _) = fork(mut reopened, "fresh", new)?
@@ -383,7 +382,7 @@ pub fn disk_law_db_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
     // generation3 and releases LOCK, so the next open goes ahead.
     let mut load_refused: u64 = 0
     let mut load_opened: u64 = 0
-    let rooms: Inline[u64, 4] =[128, 1024, 20971520, 33554432]
+    let rooms: Inline[u64, 4] = [128, 1024, 20971520, 33554432]
     for room in rooms {
         match (bound bytes room {
             open_funded(tasks, d, c, r, options)
@@ -431,7 +430,7 @@ fn schema_refusal_tables(mut db: Db) -> Result[Ticket, Error] waits {
 // Q1/K1: sweep task allowances through open and schema-cut refusal. A refused
 // A table declaration leaves the base reader roots and durable generation unchanged.
 pub fn disk_law_schema_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let limits: Inline[u64, 4] =[8192, 32768, 131072, 1048576]
+    let limits: Inline[u64, 4] = [8192, 32768, 131072, 1048576]
     let mut refusals: u64 = 0
     let mut successes: u64 = 0
     for allowance in limits {
@@ -469,9 +468,9 @@ pub fn disk_law_schema_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
                 refusals += 1
                 if pages.holder_heads(db.holders)[0].head != 513 || db.accounting.resident != 260 +
                     512 * 94 || db.accounting.checkpointed != 2 || catalog.next_table_id(
-                    db.schema) != 2 || page_row_count(pages.holder_heads(
-                    db.holders)[0].roots.catalog) != 1 || page_row_count(pages.holder_heads(
-                    db.holders)[0].roots.collections) != 512 {
+                    db.schema) != 2 || page_row_count(
+                    pages.holder_heads(db.holders)[0].roots.catalog) != 1 || page_row_count(
+                    pages.holder_heads(db.holders)[0].roots.collections) != 512 {
                     return false
                 }
                 let persisted = result.unwrap(disk_load(child, 1048576))
@@ -528,12 +527,12 @@ fn check_publish_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
     result.unwrap(std.dir.list(directory, mut listed_entries, None))
     let mut original: List[Bytes] = list.with_capacity(list.len(listed_entries))
     for file in listed_entries {
-        list.push(mut original, failure_result_from_rep(manifest.disk_read_paged_file(directory,
-            file.name, 4096))?)
+        list.push(mut original,
+            failure_result_from_rep(manifest.disk_read_paged_file(directory, file.name, 4096))?)
     }
     let pack_size = 72u64 + 16 + 8 + 6 + 1024
-    let pack = failure_result_from_rep(manifest.paged_pack_path(manifest.pack_next(disk_state(
-        db).packs)))?
+    let pack = failure_result_from_rep(
+        manifest.paged_pack_path(manifest.pack_next(disk_state(db).packs)))?
     let mut timing: Option[CutTiming] = None
     match disk_cut_with_limit(mut db, NoHolderChange, seal_page_manifest_file, None,
         options.pack_bytes, pack_size - 1, mut timing) {
@@ -610,8 +609,8 @@ pub fn disk_law_pack_bound(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
             continue
         }
         let path = result.unwrap(failure_result_from_rep(manifest.paged_pack_path(seq)))
-        let bytes_in_pack = result.unwrap(failure_result_from_rep(manifest.disk_read_paged_file(d,
-            path, 41943040)))
+        let bytes_in_pack = result.unwrap(
+            failure_result_from_rep(manifest.disk_read_paged_file(d, path, 41943040)))
         if list.len(bytes_in_pack) == 72 + 36 * (16 + 8 + 1048572) {
             large_pack = true
         }
@@ -651,8 +650,8 @@ fn disk_pack_bound(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] 
 // page image reachable from the heads, the pins and the two list roots,
 // each distinct blob body, and the location table's charges.
 fn law_resident_scan(db: Db) -> bool {
-    let mut roots: List[pages.PageRoots] = list.with_capacity(list.len(pages.holder_heads(
-        db.holders)) + list.len(pages.holder_pins(db.holders)))
+    let mut roots: List[pages.PageRoots] = list.with_capacity(
+        list.len(pages.holder_heads(db.holders)) + list.len(pages.holder_pins(db.holders)))
     for head in pages.holder_heads(db.holders) {
         list.push(mut roots, pages.share_roots(head.roots))
     }
@@ -660,8 +659,8 @@ fn law_resident_scan(db: Db) -> bool {
         list.push(mut roots, pages.share_roots(held.roots))
     }
     let images = manifest.resident_images(roots, Some(manifest.pack_lists(disk_state(db).packs)))
-    accounts(db).resident == int.saturating_add(images, manifest.scan_location_storage_charge(
-        manifest.pack_locations(disk_state(db).packs)))
+    accounts(db).resident == int.saturating_add(images,
+        manifest.scan_location_storage_charge(manifest.pack_locations(disk_state(db).packs)))
 }
 
 fn law_empty_collection_pages() -> Result[List[Arc[page_layout.Page]], Error] {
@@ -669,14 +668,15 @@ fn law_empty_collection_pages() -> Result[List[Arc[page_layout.Page]], Error] {
     let mut stamps = 1u64
     for id in 1u32 .. 5 {
         failure_result_from_rep(catalog.define_collection(mut tree, id, 1, 1, mut stamps))?
-        failure_result_from_rep(pages.put_page_row(mut tree, failure_result_from_rep(
-            catalog.logical_key(id, types.key_word(1)))?, string.as_bytes("x"), 1, mut stamps))?
+        failure_result_from_rep(pages.put_page_row(mut tree,
+            failure_result_from_rep(catalog.logical_key(id, types.key_word(1)))?,
+            string.as_bytes("x"), 1, mut stamps))?
     }
     failure_result_from_rep(catalog.define_collection(mut tree, 5, 1, 1, mut stamps))?
     failure_result_from_rep(catalog.bulk_collection(mut tree, 6, 1, list.new(), 1, mut stamps))?
     for id in 1u32 .. 5 {
-        if !failure_result_from_rep(pages.remove_page_row(mut tree, failure_result_from_rep(
-            catalog.logical_key(id, types.key_word(1)))?, 1, mut stamps))? {
+        if !failure_result_from_rep(pages.remove_page_row(mut tree,
+            failure_result_from_rep(catalog.logical_key(id, types.key_word(1)))?, 1, mut stamps))? {
             return Error(Foreign)
         }
     }
@@ -741,8 +741,8 @@ fn law_resident_name(lead: String, slot: u64) -> String {
 fn law_location_cow_charge() -> Result[bool, Error] {
     let mut installed = manifest.new_page_locations()
     for stamp in 1u64 .. 3 {
-        failure_result_from_rep(manifest.add_location(mut installed, page_layout.unlocated(stamp),
-            0, 0, list.new()))?
+        failure_result_from_rep(
+            manifest.add_location(mut installed, page_layout.unlocated(stamp), 0, 0, list.new()))?
     }
     let mut candidate = manifest.share_page_locations(installed)
     failure_result_from_rep(manifest.add_page_source(mut candidate, 1, HolderSource(0, 0, 0)))?
@@ -814,8 +814,9 @@ pub fn disk_law_resident_charge(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
         } else if choice == 8 && forked & bit != 0 {
             let b = option.unwrap(branch(db, law_resident_name("b", slot)))
             let text = law_resident_text(splitmix64(state))
-            let out = result.unwrap(run_on(mut db, b, None, (copy_env(t), copy_env(k), copy_env(
-                text)), fn(mut tx, call_env) -> Result[(), Error] {
+            let out = result.unwrap(run_on(mut db, b, None,
+                (copy_env(t), copy_env(k), copy_env(text)), fn(mut tx, call_env) -> Result[(),
+                Error] {
                 put(mut tx, call_env.0, call_env.1, call_env.2)
             }))
             if let Committed(_) = out {} else {
@@ -919,8 +920,8 @@ fn disk_crash_init(d: Dir, c: Clock, r: Random, tasks: Tasks, scenario: String) 
         let loaded = disk_load(d, options.resident_limit)?
         let seq = loaded.manifest.next_pack
         let first_name = failure_result_from_rep(types.capacity(manifest.disk_path("p-", seq, "")))?
-        let second_name = failure_result_from_rep(types.capacity(manifest.disk_path("p-", seq + 1,
-            "")))?
+        let second_name = failure_result_from_rep(
+            types.capacity(manifest.disk_path("p-", seq + 1, "")))?
         let first = failure_result_from_rep(types.capacity(format.disk_header_bytes(
             format.DiskContext(store: store_key_to_rep(db.store), role: 3, seq: seq), 0, 0)))?
         let second = failure_result_from_rep(types.capacity(format.disk_header_bytes(
@@ -941,8 +942,8 @@ fn disk_crash_init(d: Dir, c: Clock, r: Random, tasks: Tasks, scenario: String) 
                 fail("checkpoint input")
             }
         }
-        let final_item = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq,
-            0, 0))
+        let final_item = Ticket(store: db.store, open: open_number(db),
+            mark: Journal(db.frame_seq, 0, 0))
         durable(mut db, final_item)?
     }
     close(take db)

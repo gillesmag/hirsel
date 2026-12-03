@@ -30,7 +30,7 @@ def check_preview(hirsel, probe, server, work, descriptor):
     created = run("preview", "create", "@" + str(source), "--at", "version:main,3", "--ttl", "5m")
     child = created["child"]
     mount = Path(created["mount"])
-    assert (mount / "MANIFEST").is_file()
+    assert (mount / "MANIFEST.a").is_file() and (mount / "MANIFEST.b").is_file()
     assert created["version"] == "3" and child != descriptor["parent"]
     def check_rows(directory, mode):
         subprocess.run([probe, descriptor["endpoint"], mode], cwd=directory,

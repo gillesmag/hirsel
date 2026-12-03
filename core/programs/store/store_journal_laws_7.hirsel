@@ -149,8 +149,8 @@ pub fn journal_law_replay_over_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let (id, take page_record) = result.unwrap(read_page_manifest_file(dir))
     let mut lowered = take page_record
     lowered.limits = limits_to_rep(small_place_limits())
-    result.unwrap(failure_result_from_rep(manifest.disk_publish_manifest(dir, store_key_to_rep(id),
-        lowered)))
+    result.unwrap(
+        failure_result_from_rep(manifest.disk_publish_manifest(dir, store_key_to_rep(id), lowered)))
     match open_funded(tasks, dir, c, r, options) {
         Error(Corrupt(_)) => true,
         _ => false,
@@ -618,8 +618,8 @@ fn cadence_failed_write(tasks: Tasks, c: Clock, fault: CadenceFailure) -> Result
         _ => fail("L94: the worker did not return its write failure"),
     }
     drop(take send)
-    let mut segment_check = failure_result_from_rep(manifest.disk_io(host.open(d,
-        failure_result_from_rep(manifest.journal_path(7, ""))?, Read)))?
+    let mut segment_check = failure_result_from_rep(manifest.disk_io(
+        host.open(d, failure_result_from_rep(manifest.journal_path(7, ""))?, Read)))?
     if !failure_result_from_rep(manifest.disk_io(host.try_lock_shared(mut segment_check)))? {
         fail("L94: a failed write kept the segment fence")
     }
@@ -725,13 +725,13 @@ fn writer_genesis_stream_quota_before_first_call(d: Dir, c: Clock, tasks: Tasks)
     close(take first)?
     let twin = disk_test_directory(d)
     supplied.streams_max = Some(8u64)
-    let second = open(tasks, twin, c, provide.random(3679u64), writer_opening(Directory, 67108864,
-        supplied))?
+    let second = open(tasks, twin, c, provide.random(3679u64),
+        writer_opening(Directory, 67108864, supplied))?
     close(take second)?
     let segment = failure_result_from_rep(manifest.journal_path(1, ""))?
     let end_file = failure_result_from_rep(manifest.journal_path(1, ".end"))?
-    let mut identical = genesis_file_count(dir)? == 4 && genesis_file_count(twin)? == 4
-    for name in["LOCK", "MANIFEST", segment, end_file] {
+    let mut identical = genesis_file_count(dir)? == 5 && genesis_file_count(twin)? == 5
+    for name in ["LOCK", manifest.MANIFEST_A, manifest.MANIFEST_B, segment, end_file] {
         let a = failure_result_from_rep(manifest.disk_read_file(dir, name, 65536))?
         let b = failure_result_from_rep(manifest.disk_read_file(twin, name, 65536))?
         if a != b {
@@ -782,15 +782,15 @@ fn journal_end_cadence_follows_group_commits(tasks: Tasks, r: Random) -> Result[
     durable(mut db, created)?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     journal_law_await_end(db)?
-    let before = failure_result_from_rep(journal.disk_end(d, store_key_to_rep(db.store), file_seq(
-        db)))?
+    let before = failure_result_from_rep(
+        journal.disk_end(d, store_key_to_rep(db.store), file_seq(db)))?
     for key in 0u64 .. 4 {
         let saved = journal_put_ticket(mut db, rows, key)?
         durable(mut db, saved)?
     }
     journal_law_await_end(db)?
-    let after = failure_result_from_rep(journal.disk_end(d, store_key_to_rep(db.store), file_seq(
-        db)))?
+    let after = failure_result_from_rep(
+        journal.disk_end(d, store_key_to_rep(db.store), file_seq(db)))?
     if after == before {
         fail("four durable groups did not advance END at group_commits = 2")
     }

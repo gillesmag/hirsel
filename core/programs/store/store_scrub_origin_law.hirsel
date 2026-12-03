@@ -18,8 +18,8 @@ fn disk_test_scrub_restart_origins(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     Error] waits {
     let path = disk_test_directory(d)
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
-    options.scrub_pace = Some(ScrubConfig(target_ms: 1000, max_rate_bps: 1000000, slice_bytes: 1,
-        min_rate_bps: 1000000))
+    options.scrub_pace = Some(
+        ScrubConfig(target_ms: 1000, max_rate_bps: 1000000, slice_bytes: 1, min_rate_bps: 1000000))
     options.pack_bytes = 512
     let mut db = open_funded(tasks, path, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -53,7 +53,8 @@ fn disk_test_scrub_restart_origins(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
                 fail("clean fixture reported a fault")
             }
             if let Some(round) = step.completed {
-                if seen != n || round.examined != total || step.status.last_clean_ms != Some(now) {
+                if seen != n || round.examined != total + 72u64 || step.status.last_clean_ms !=
+                    Some(now) {
                     fail("clean completion requires exactly one visit to every pack")
                 }
                 clean = Some(now)

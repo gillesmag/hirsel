@@ -4,9 +4,80 @@
 // relocates that pack's live frames from their resident bodies.
 // The packs a tour may still read. The Db keeps one share; the tour keeps the
 // other. A cut that finds its share unique drops it: the tour has ended.
+pub type ScrubDamage: send = DamagedPack(u64) | DamagedSegment(u64)
+
 pub type ScrubLease: shareable + send {
     objects: std.omap.OMap[u64, pages.TieredPagerPack],
-    packs: List[u64]
+    packs: List[u64],
+    segments: Option[(u64, u64)]
+}
+
+pub type ScrubSegmentInput {
+    input: format.JournalInput,
+    path: String,
+    context: format.DiskContext,
+    end: u64,
+    unknown_room: u64
+}
+
+pub fn scrub_segment_input(take input: format.JournalInput, take path: String,
+    context: format.DiskContext, end: u64) -> ScrubSegmentInput {
+    ScrubSegmentInput(input: take input, path: take path, context, end, unknown_room: 0u64)
+}
+
+// Checks one journal frame in a live segment up to `reading.end`. None means
+// the segment reached `reading.end` cleanly.
+pub fn scrub_segment_frame(mut reading: ScrubSegmentInput, at: u64, mut spent: u64) -> Result[
+    Option[u64], types.Failure] waits {
+    if at >= reading.end {
+        return Ok(None)
+    }
+    if reading.end - at < 16u64 {
+        return Error(format.disk_fault(reading.path, at, Truncated))
+    }
+    let head = scrub_prefix(mut reading.input, reading.path, at, 16u64, mut spent)?
+    let frame = disk_read_frame_head(reading.path, head, at)?
+    disk_check_frame_kind(reading.path, reading.context, frame.kind, frame.flags, at)?
+    if frame.size > reading.end - at - 16u64 {
+        return Error(format.disk_fault(reading.path, at, Truncated))
+    }
+    let _ = disk_stream_payload_counted(mut reading.input, reading.path, reading.context, at, head,
+        frame, 0u64, mut spent)?
+    if frame.kind != 0x0011u16 && frame.kind != 0x0013u16 {
+        reading.unknown_room = int.saturating_add(reading.unknown_room, 16u64 + frame.size)
+        if reading.unknown_room > UNKNOWN_ROOM {
+            return Error(format.disk_fault(reading.path, at, Malformed))
+        }
+    }
+    Ok(Some(at + 16u64 + frame.size))
+}
+
+pub fn combine_scrub_segment_lease(export_span: Option[(u64, u64)], scrubs: List[Arc[
+    ScrubLease]]) -> Option[(u64, u64)] {
+    let mut combined = export_span
+    for held in scrubs {
+        if let Some((from, through)) = held.segments {
+            combined = match combined {
+                Some((a, b)) => Some((order.min(a, from), order.max(b, through))),
+                None => Some((from, through)),
+            }
+        }
+    }
+    combined
+}
+
+pub fn scrub_segment_first(export_first: Option[u64], scrubs: List[Arc[ScrubLease]]) -> Option[
+    u64] {
+    let mut first = export_first
+    for held in scrubs {
+        if let Some((from, _)) = held.segments {
+            first = match first {
+                Some(existing) => Some(order.min(existing, from)),
+                None => Some(from),
+            }
+        }
+    }
+    first
 }
 
 pub type ScrubPack: send {
@@ -135,8 +206,8 @@ pub fn scrub_frame(mut reading: ScrubInput, frames: u64, payload_bytes: u64, at:
     let has_pointer = reading.slot < list.len(reading.expected)
     if at >= format.journal_input_size(reading.input) {
         if has_pointer {
-            return Error(format.disk_fault(reading.path, reading.expected[reading.slot].offset,
-                Checksum))
+            return Error(
+                format.disk_fault(reading.path, reading.expected[reading.slot].offset, Checksum))
         }
         if !pack_scan_finished(reading.checked_pack, frames, payload_bytes, at) {
             return Error(format.disk_fault(reading.path, at, Malformed))
@@ -149,8 +220,8 @@ pub fn scrub_frame(mut reading: ScrubInput, frames: u64, payload_bytes: u64, at:
     }
     if reading.checked_pack.class >= 3 && at >= reading.checked_pack.index {
         if has_pointer {
-            return Error(format.disk_fault(reading.path, reading.expected[reading.slot].offset,
-                Checksum))
+            return Error(
+                format.disk_fault(reading.path, reading.expected[reading.slot].offset, Checksum))
         }
         return Ok(Some(scrub_index_frame(mut reading, at, mut spent)?))
     }
@@ -174,8 +245,8 @@ pub fn scrub_frame(mut reading: ScrubInput, frames: u64, payload_bytes: u64, at:
         }
     }
     if reading.slot < list.len(reading.expected) && reading.expected[reading.slot].offset < end {
-        return Error(format.disk_fault(reading.path, reading.expected[reading.slot].offset,
-            Checksum))
+        return Error(
+            format.disk_fault(reading.path, reading.expected[reading.slot].offset, Checksum))
     }
     Ok(Some(end))
 }

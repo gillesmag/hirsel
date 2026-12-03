@@ -200,11 +200,19 @@ pub fn record_scrub_round(db: Db, generation: u64, start_version: u64, end_versi
     Ok(scrub_row)
 }
 
-fn scrub_estimated_bytes(tour: Scrub) -> u64 {
+fn scrub_pack_estimated_bytes(tour: Scrub) -> u64 {
     let mut total = 0u64
     for pack in tour.packs {
         total = int.saturating_add(total,
             pages.sealed_pack_bytes(pack.class, pack.frames, pack.payload_bytes))
+    }
+    total
+}
+
+fn scrub_estimated_bytes(tour: Scrub) -> u64 {
+    let mut total = scrub_pack_estimated_bytes(tour)
+    for (_, min_end) in tour.segments {
+        total = int.saturating_add(total, min_end)
     }
     total
 }
@@ -218,7 +226,7 @@ pub fn begin_maintenance_scrub(mut db: Db, started_ms: u64) -> Result[Scrub, Err
 pub fn begin_maintenance_scrub_with_mode(mut db: Db, started_ms: u64, mode: ScrubMode) -> Result[
     Scrub, Error] {
     let mut tour = begin_scrub_with_mode(mut db, mode)?
-    let total = scrub_estimated_bytes(tour)
+    let total = scrub_pack_estimated_bytes(tour)
     if total > 0 {
         let mut rng = std.rand.new(started_ms, tour.generation)
         let mut byte = std.rand.below(mut rng, total)

@@ -65,11 +65,15 @@ fn cut_input(db: Db, delta: HolderDelta) -> manifest.CutInput[in db, in delta] {
         ReplaceMain(main, removed) => CutReplaceMain(view main.roots, main.head, main.at,
             main.tables, removed, main.drop_pin),
     }
-    // A catch-up round copies every segment OLD wrote from the lease's first.
+    // A catch-up round copies every segment OLD wrote from the lease's first;
+    // an active scrub tour also leases the live segments it captured.
     let lease_span = match view db.disk {
-        Some(state) => match transfer.active_lease(state.transfer) {
-            Some(held) => Some((held.first, 18446744073709551615u64)),
-            None => None,
+        Some(state) => {
+            let export_span = match transfer.active_lease(state.transfer) {
+                Some(held) => Some((held.first, 18446744073709551615u64)),
+                None => None,
+            }
+            manifest.combine_scrub_segment_lease(export_span, manifest.pack_scrubs(state.packs))
         },
         None => None,
     }

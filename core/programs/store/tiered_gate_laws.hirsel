@@ -13,8 +13,8 @@
 // at exactly one (pack, offset), in a listed pack on disk (L88).
 fn gate_walk_roots(d: Dir, db: Db, roots: pages.Roots, collection: u32, mut walk: CompactWalk) ->
     Result[(), Error] waits {
-    match page_layout.collection_slot(roots.collections.root, failure_result_from_rep(
-        catalog.prefix(collection))?) {
+    match page_layout.collection_slot(roots.collections.root,
+        failure_result_from_rep(catalog.prefix(collection))?) {
         Some((ColdPage(root), _)) => compact_walk_frame(d, db, root, mut walk),
         _ => fail("L88: a cut leaves every published holder's Tiered root Cold"),
     }
@@ -39,8 +39,8 @@ fn gate_walk_all(d: Dir, db: Db, collection: u32) -> Result[CompactWalk, Error] 
         }
     }
     for (seq, _) in walk.live {
-        if !compact_listed(db, seq) || !failure_result_from_rep(journal.disk_exists(d,
-            failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+        if !compact_listed(db, seq) || !failure_result_from_rep(
+            journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
             fail("L88: every published root reaches its frames in listed packs on disk")
         }
     }
@@ -84,17 +84,17 @@ fn gate_crash_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPla
         },
     }
     close(take db)?
-    failure_result_from_rep(manifest.disk_write_synced(d, if relabelled {
-        "MANIFEST"
+    if relabelled {
+        failure_result_from_rep(manifest.write_manifest_slots_synced(d, sealed))?
     } else {
-        "MANIFEST.tmp"
-    }, sealed))?
+        failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.tmp", sealed))?
+    }
     let reopened = open_funded(tasks, d, c, r, options)?
     if failure_result_from_rep(journal.disk_exists(d, "MANIFEST.tmp"))? {
         fail("§13.6 crash: open removes an unpublished MANIFEST.tmp")
     }
-    if !relabelled && failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(first_output))?))? {
+    if !relabelled && failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
         fail("§13.6 crash: open removes an unpublished cut's packs")
     }
     Ok(take reopened)
@@ -172,8 +172,8 @@ fn gate_pin_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) -
     drop(take s)
     let first_output = manifest.pack_next(disk_state(db).packs)
     let sealed = refused_cut_bytes(mut db, take delta)?
-    if !failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(first_output))?))? {
+    if !failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
         fail("§13.6 crash: the pin's cut wrote its materialization before the rename")
     }
     if let Some(_) = pinned(db, "history") {
@@ -234,8 +234,8 @@ fn gate_fork_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     drop(take s)
     let first_output = manifest.pack_next(disk_state(db).packs)
     let sealed = refused_cut_bytes(mut db, take delta)?
-    if !failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
-        manifest.paged_pack_path(first_output))?))? {
+    if !failure_result_from_rep(
+        journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
         fail("§13.6 crash: the fork's cut wrote its materialization before the rename")
     }
     if let Some(_) = gate_head(db, "beta") {
@@ -308,8 +308,8 @@ fn gate_page(d: Dir, db: Db, ptr: page_layout.PagePtr) -> Result[Arc[page_layout
     let path = failure_result_from_rep(manifest.paged_pack_path(ptr.pack))?
     let wire = failure_result_from_rep(manifest.disk_read_file(d, path, 4194304))?
     let frame = failure_result_from_rep(manifest.read_tiered_frame(path, store_key_to_rep(db.store),
-        TieredPage(ptr), wire, 0, failure_result_from_rep(catalog.stamp_after(
-        pages.holder_next_node(db.holders)))?))?
+        TieredPage(ptr), wire, 0,
+        failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?))?
     Ok(arc.share(manifest.fold_page(frame)))
 }
 
@@ -645,8 +645,8 @@ fn gate_queue_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     }
     let reached = gate_walk_queue(d, probing)?
     let mut old: List[u64] = list.new()
-    let mut inventory = std.omap.range(manifest.pack_locations(disk_state(
-        probing).packs).packs.values, Unbounded, Unbounded)
+    let mut inventory = std.omap.range(
+        manifest.pack_locations(disk_state(probing).packs).packs.values, Unbounded, Unbounded)
     // Unbounded: walks a cursor until its rows run out.
     while let Some((seq, pack)) = std.omap.next(mut inventory) forever {
         if pack.class == 3 || pack.class == 4 {
@@ -727,8 +727,9 @@ fn gate_queue_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     let mut db_drained = open_funded(tasks, d, c, r, draining)?
     let mut rounds = 0u64
     // Unbounded: follows a linked chain until its zero end.
-    while page_layout.count(page_layout.image_of(manifest.pack_lists(disk_state(
-        db_drained).packs).deferred)) != 0 forever {
+    while page_layout.count(
+        page_layout.image_of(manifest.pack_lists(disk_state(db_drained).packs).deferred)) !=
+        0 forever {
         if rounds == 16 {
             fail("L87 (c): the drain consumes every moved row")
         }
@@ -760,8 +761,8 @@ fn gate_walk_queue(d: Dir, db: Db) -> Result[CompactWalk, Error] waits {
         }
     }
     for (seq, _) in walk.live {
-        if !compact_listed(db, seq) || !failure_result_from_rep(journal.disk_exists(d,
-            failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
+        if !compact_listed(db, seq) || !failure_result_from_rep(
+            journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
             fail("L87 (c): every queue row reaches its frames in listed packs on disk")
         }
     }

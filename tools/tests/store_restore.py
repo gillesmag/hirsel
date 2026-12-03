@@ -149,7 +149,7 @@ def drill(hirsel, work):
     run("store", "restore", export, dest, code=2)
     assert plan("latest")["result"]["point"]["version"] == "4"
     # The format-21 MANIFEST records branch 1 at this time before j-5.
-    assert plan("at:1,1796206880496")["result"]["point"]["version"] == "3"
+    assert plan("at:1,1796272168793")["result"]["point"]["version"] == "3"
     review = plan("version:1,3")
     cut = review["result"]["point"]
     assert (cut["parent"], cut["branch"], cut["version"]) == (stamp[1], "1", "3")
@@ -159,16 +159,17 @@ def drill(hirsel, work):
     plan("latest", to=export / "nested", code=2)
     vote(review, digest="00" * 32, code=2)
     assert not dest.exists()
-    for name, remove in (("MANIFEST", False), ("p-1", False), ("p-1", True)):
-        damaged = work / ("damaged-" + name + str(remove))
+    for names, remove in ((("MANIFEST.a", "MANIFEST.b"), False), (("p-1",), False), (("p-1",), True)):
+        damaged = work / ("damaged-" + names[0] + str(remove))
         shutil.copytree(export, damaged)
-        path = damaged / name
-        if remove:
-            path.unlink()
-        else:
-            data = bytearray(path.read_bytes())
-            data[len(data) // 2] ^= 1
-            path.write_bytes(data)
+        for name in names:
+            path = damaged / name
+            if remove:
+                path.unlink()
+            else:
+                data = bytearray(path.read_bytes())
+                data[len(data) // 2] ^= 1
+                path.write_bytes(data)
         before = contents(damaged)
         plan("latest", image=damaged, code=1)
         assert contents(damaged) == before and not dest.exists()

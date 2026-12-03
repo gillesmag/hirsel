@@ -82,8 +82,8 @@ fn disk_test_scrub_misdirected(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     let mut clean: List[Fault] = list.new()
     let control = begin_scrub(mut db)?
     let mut tour = take control
-    if scrub_to_end(mut tour, 4096, mut clean)? != total || list.len(clean) != 0 || list.len(data) <
-        4 {
+    if scrub_to_end(mut tour, 4096, mut clean)? != total + 72u64 || list.len(clean) != 0 ||
+        list.len(data) < 4 {
         return Error(MigrationFault)
     }
     // A is the first data pack whose first frame fits inside B, the second.
@@ -558,7 +558,7 @@ fn check_test_damage(d: Dir, c: Clock, damage: CheckDamage) -> Result[(), Error]
         _ => check_test_packs(d, id, mut m, damage)?,
     }
     failure_result_from_rep(manifest.disk_write_synced(d, "LOCK", b""))?
-    failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST",
+    failure_result_from_rep(manifest.write_manifest_slots_synced(d,
         failure_result_from_rep(manifest.disk_page_manifest_bytes(store_key_to_rep(id), m))?))?
     failure_result_from_rep(manifest.disk_write_synced(d, "j-1", journal))?
     let empty: List[Fault] = list.new()
@@ -618,11 +618,11 @@ fn disk_test_scrub_paced_mixed_pack_bytes(d: Dir, c: Clock, r: Random, tasks: Ta
     l96_put_bytes(mut db, rows, 1, l96_blob_value(2, 2000))?
     set_residency(mut db, rows.id, Tiered)?
     let tour = begin_scrub(mut db)?
-    let mut total = 0u64
+    let mut pack_total = 0u64
     let mut classes: List[u8] = list.new()
     for pack in tour.packs {
         let name = failure_result_from_rep(manifest.paged_pack_path(pack.seq))?
-        total += failure_result_from_rep(manifest.disk_io(host.stat(path, name)))?.size
+        pack_total += failure_result_from_rep(manifest.disk_io(host.stat(path, name)))?.size
         list.push(mut classes, pack.class)
     }
     if !list.contains(classes, 0u8) || !list.contains(classes, 3u8) || !list.contains(classes,
@@ -633,8 +633,16 @@ fn disk_test_scrub_paced_mixed_pack_bytes(d: Dir, c: Clock, r: Random, tasks: Ta
     drop(take tour)
     close(take db)?
     // At a one-second target the unclamped rate equals the sealed byte count.
-    for (min_rate, max_rate, expected_rate) in [(1u64, 2 * total, total), (total + 1, 2 * total,
-        total + 1), (1u64, total - 1, total - 1)] {
+    // Each reopen rotates the live journal segment, adding one 72-byte HEADER.
+    for case in 0u64 .. 3u64 {
+        let mut live_total = pack_total + (case + 2u64) * 72u64
+        let (min_rate, max_rate, expected_rate) = if case == 0u64 {
+            (1u64, 2 * live_total, live_total)
+        } else if case == 1u64 {
+            (live_total + 1, 2 * live_total, live_total + 1)
+        } else {
+            (1u64, live_total - 1, live_total - 1)
+        }
         options.scrub_pace = Some(ScrubConfig(target_ms: 1000u64, max_rate_bps: max_rate,
             slice_bytes: 1u64, min_rate_bps: min_rate))
         let mut reopened = open_funded(tasks, path, c, r, options)?
@@ -645,10 +653,10 @@ fn disk_test_scrub_paced_mixed_pack_bytes(d: Dir, c: Clock, r: Random, tasks: Ta
             step.faults) != 0 {
             fail("paced scrub must start a clean slice of the leased generation")
         }
-        if status.estimated_bytes != total || status.rate_bps != expected_rate {
+        if status.estimated_bytes != live_total || status.rate_bps != expected_rate {
             let mut msg = string.with_capacity(128)
             string.push(mut msg,
-                "paced scrub expected bytes/rate \(total)/\(expected_rate), got \(status.estimated_bytes)/\(status.rate_bps)")
+                "paced scrub expected bytes/rate \(live_total)/\(expected_rate), got \(status.estimated_bytes)/\(status.rate_bps)")
             fail(take msg)
         }
         drop(take pacer)
@@ -799,8 +807,10 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
     let Some(clean_round) = done_round else {
         fail("expected completed clean round")
     }
-    if !clean_round.complete || clean_round.faults != 0u64 || clean_round.examined != live_total ||
-        clean_round.ended_ms - clean_round.started_ms > feasible.target_ms {
+    let live_segs = ((file_seq(reopened) - journal.first_live(disk_state(reopened).retention)) +
+        1u64) * 72u64
+    if !clean_round.complete || clean_round.faults != 0u64 || clean_round.examined != live_total +
+        live_segs || clean_round.ended_ms - clean_round.started_ms > feasible.target_ms {
         fail("feasible tour must complete clean within target_ms and match actual pack bytes")
     }
     let clean_status = scrub_pacer_status(pacer, now)
@@ -979,7 +989,7 @@ fn disk_test_scrub_repairs_from_resident(d: Dir, c: Clock, r: Random, tasks: Tas
     let (_, total) = repair_listing(db, path)?
     let mut clean: List[Fault] = list.new()
     let mut second = begin_scrub(mut db)?
-    if scrub_to_end(mut second, 4096, mut clean)? != total || list.len(clean) != 0 {
+    if scrub_to_end(mut second, 4096, mut clean)? != total + 72u64 || list.len(clean) != 0 {
         fail("after repair a tour must read every listed byte clean")
     }
     drop(take second)
@@ -1632,5 +1642,200 @@ fn disk_test_scrub_history_provenance_and_v1_refusal(d: Dir, c: Clock, r: Random
         _ => fail("version-1 0x008C SCRUB sidecar must be refused with Unsupported(1)"),
     }
     let _ = failure_result_from_rep(manifest.disk_remove_optional(path, "SCRUB"))?
+    close(take reopened)
+}
+
+// P2-3(a): Dual-slot MANIFEST.a / MANIFEST.b rot recovery, monotonic generation
+// selection, both-corrupt failure, and refusal of legacy single-MANIFEST files.
+@test
+fn disk_test_manifest_dual_slot_rot_recovery(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
+    (), Error] waits {
+    let path = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 512
+    let mut db = open_funded(tasks, path, c, r, options)?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    scrub_fill(mut db, t, 40, 0)?
+    let _ = checkpoint(mut db)?
+    let gen_after = db.accounting.checkpointed
+    close(take db)?
+    if failure_result_from_rep(journal.disk_exists(path, "MANIFEST"))? {
+        fail("dual-slot store must not write legacy single MANIFEST")
+    }
+    let slot_a = failure_result_from_rep(
+        manifest.disk_read_paged_file(path, manifest.MANIFEST_A, manifest.PAGE_MANIFEST_FILE_LIMIT))?
+    let slot_b = failure_result_from_rep(
+        manifest.disk_read_paged_file(path, manifest.MANIFEST_B, manifest.PAGE_MANIFEST_FILE_LIMIT))?
+    if slot_a != slot_b {
+        fail("MANIFEST.a and MANIFEST.b must both mirror the committed generation")
+    }
+    // 1. Corrupt 1 byte of MANIFEST.a -> reopen recovers cleanly from MANIFEST.b.
+    let mut rot_a = failure_result_from_rep(types.copied(slot_a))?
+    rot_a[80] = rot_a[80] ^ 1u8
+    failure_result_from_rep(manifest.disk_write_synced(path, manifest.MANIFEST_A, rot_a))?
+    options.create = false
+    let mut from_b = open_funded(tasks, path, c, r, options)?
+    if from_b.accounting.checkpointed != gen_after || !repair_rows_are(from_b, t, 40, 0)? {
+        fail("reopen with corrupt MANIFEST.a must recover cleanly from MANIFEST.b")
+    }
+    // Next cut heals both slots to gen_after + 1.
+    let _ = checkpoint(mut from_b)?
+    let gen_healed = from_b.accounting.checkpointed
+    close(take from_b)?
+    let healed_a = failure_result_from_rep(
+        manifest.disk_read_paged_file(path, manifest.MANIFEST_A, manifest.PAGE_MANIFEST_FILE_LIMIT))?
+    let healed_b = failure_result_from_rep(
+        manifest.disk_read_paged_file(path, manifest.MANIFEST_B, manifest.PAGE_MANIFEST_FILE_LIMIT))?
+    if healed_a != healed_b || gen_healed != gen_after + 1u64 {
+        fail("cut after single-slot rot must heal both MANIFEST slots")
+    }
+    // 2. Corrupt 1 byte of MANIFEST.b -> reopen recovers cleanly from MANIFEST.a.
+    let mut rot_b = failure_result_from_rep(types.copied(healed_b))?
+    rot_b[80] = rot_b[80] ^ 1u8
+    failure_result_from_rep(manifest.disk_write_synced(path, manifest.MANIFEST_B, rot_b))?
+    let mut from_a = open_funded(tasks, path, c, r, options)?
+    if from_a.accounting.checkpointed != gen_healed || !repair_rows_are(from_a, t, 40, 0)? {
+        fail("reopen with corrupt MANIFEST.b must recover cleanly from MANIFEST.a")
+    }
+    // 3. Monotonic generation selection: advance to gen_healed + 1 with row 40.
+    let done = run(mut from_a, None, t, fn(mut tx, call_env) -> Result[(), Error] {
+        put(mut tx, call_env, 40u64, 400u64)
+    })?
+    if let Committed(_) = done {} else {
+        fail("commit for generation selection failed")
+    }
+    let _ = checkpoint(mut from_a)?
+    let gen_newer = from_a.accounting.checkpointed
+    close(take from_a)?
+    let newer_raw = failure_result_from_rep(
+        manifest.disk_read_paged_file(path, manifest.MANIFEST_A, manifest.PAGE_MANIFEST_FILE_LIMIT))?
+    // Put older generation in .a and newer in .b, then swap.
+    failure_result_from_rep(manifest.disk_write_synced(path, manifest.MANIFEST_A, healed_a))?
+    failure_result_from_rep(manifest.disk_write_synced(path, manifest.MANIFEST_B, newer_raw))?
+    let pick_b = open_funded(tasks, path, c, r, options)?
+    if pick_b.accounting.checkpointed != gen_newer || get(result.unwrap(reader(pick_b, 0u64)),
+        snapshot(pick_b), t, 40u64)? != Some(400u64) {
+        fail("open must select higher valid generation in MANIFEST.b over older MANIFEST.a")
+    }
+    close(take pick_b)?
+    failure_result_from_rep(manifest.disk_write_synced(path, manifest.MANIFEST_A, newer_raw))?
+    failure_result_from_rep(manifest.disk_write_synced(path, manifest.MANIFEST_B, healed_a))?
+    let pick_a = open_funded(tasks, path, c, r, options)?
+    if pick_a.accounting.checkpointed != gen_newer || get(result.unwrap(reader(pick_a, 0u64)),
+        snapshot(pick_a), t, 40u64)? != Some(400u64) {
+        fail("open must select higher valid generation in MANIFEST.a over older MANIFEST.b")
+    }
+    close(take pick_a)?
+    // 4. Corrupt BOTH MANIFEST.a and MANIFEST.b -> open must return Corrupt.
+    let mut bad_a = failure_result_from_rep(types.copied(newer_raw))?
+    let mut bad_b = failure_result_from_rep(types.copied(newer_raw))?
+    bad_a[80] = bad_a[80] ^ 1u8
+    bad_b[80] = bad_b[80] ^ 1u8
+    failure_result_from_rep(manifest.disk_write_synced(path, manifest.MANIFEST_A, bad_a))?
+    failure_result_from_rep(manifest.disk_write_synced(path, manifest.MANIFEST_B, bad_b))?
+    match open_funded(tasks, path, c, r, options) {
+        Error(Corrupt(_)) => (),
+        _ => fail("corrupting both MANIFEST.a and MANIFEST.b must fail with Corrupt"),
+    }
+    // 5. Zero legacy dual reader: single MANIFEST without .a/.b is refused.
+    let _ = failure_result_from_rep(manifest.disk_remove_optional(path, manifest.MANIFEST_A))?
+    let _ = failure_result_from_rep(manifest.disk_remove_optional(path, manifest.MANIFEST_B))?
+    failure_result_from_rep(manifest.disk_write_synced(path, "MANIFEST", newer_raw))?
+    match open_funded(tasks, path, c, r, options) {
+        Error(NotFound) => Ok(()),
+        _ => fail("legacy single MANIFEST without MANIFEST.a/MANIFEST.b must be refused"),
+    }
+}
+
+// P2-3(b)+(c): Live journal segment scrub up to END detects rot in an active
+// journal segment and triggers an immediate checkpoint/segment cut via
+// scrub_repair even when no pack is damaged.
+@test
+fn disk_test_scrub_live_segment_detects_rot_and_cuts(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
+    Result[(), Error] waits {
+    let path = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 512
+    let mut db = open_funded(tasks, path, c, r, options)?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    scrub_fill(mut db, t, 20, 0)?
+    let _ = checkpoint(mut db)?
+    // Write rows 20..60 into the active live journal segment without cutting.
+    let committed = run(mut db, None, t, fn(mut tx, call_env) -> Result[(), Error] {
+        for k in 20u64 .. 60u64 {
+            put(mut tx, call_env, k, k)?
+        }
+        Ok(())
+    })?
+    let Committed(done) = committed else {
+        fail("commit into live journal segment failed")
+    }
+    durable(mut db, done.ticket)?
+    let live_seq = file_seq(db)
+    let live_end = file_end(db)
+    if live_end <= 72u64 {
+        fail("live journal segment must contain committed frames past HEADER")
+    }
+    let (_, pack_bytes) = repair_listing(db, path)?
+    // Control: undamaged packs + live segment read clean and examine live_end bytes.
+    let mut clean: List[Fault] = list.new()
+    let mut control = begin_scrub(mut db)?
+    let checked = scrub_to_end(mut control, 4096, mut clean)?
+    drop(take control)
+    if list.len(clean) != 0 || checked != pack_bytes + live_end {
+        fail("clean scrub must examine listed packs plus live journal segment up to END")
+    }
+    if let Some(_) = scrub_repair(mut db)? {
+        fail("clean store must not cut in scrub_repair")
+    }
+    // Corrupt 1 byte of the committed frame in the live journal segment j-<live_seq>.
+    let seg_name = failure_result_from_rep(manifest.journal_path(live_seq, ""))?
+    let mut seg_raw = failure_result_from_rep(
+        manifest.disk_read_paged_file(path, seg_name, 67108864))?
+    seg_raw[92] = seg_raw[92] ^ 1u8
+    failure_result_from_rep(manifest.disk_write_synced(path, seg_name, seg_raw))?
+    // Scrub detects the live segment fault at offset 72.
+    let mut faults: List[Fault] = list.new()
+    let mut tour = begin_scrub(mut db)?
+    let _ = scrub_to_end(mut tour, 4096, mut faults)?
+    drop(take tour)
+    if list.len(faults) != 1 || faults[0u64].file != seg_name || faults[0u64].offset != 72u64 {
+        fail("scrub must detect rot in the live journal segment")
+    }
+    match faults[0u64].why {
+        Checksum => (),
+        _ => fail("live journal segment byte flip must report Checksum fault"),
+    }
+    // scrub_repair triggers an immediate checkpoint/segment cut even with 0 damaged packs.
+    let Some(cut_ticket) = scrub_repair(mut db)? else {
+        fail("scrub_repair must trigger an immediate cut on a damaged live journal segment")
+    }
+    durable(mut db, cut_ticket)?
+    if journal.first_live(disk_state(db).retention) <= live_seq {
+        fail("immediate cut must advance first_live past the damaged segment")
+    }
+    if failure_result_from_rep(journal.disk_exists(path, seg_name))? {
+        fail("immediate cut must remove the damaged live journal segment once unleased")
+    }
+    if let Some(_) = scrub_repair(mut db)? {
+        fail("scrub_repair must not cut again after rotating past the damaged segment")
+    }
+    // Second tour is clean and reopen preserves all 60 rows.
+    let mut after: List[Fault] = list.new()
+    let mut second = begin_scrub(mut db)?
+    let _ = scrub_to_end(mut second, 4096, mut after)?
+    drop(take second)
+    if list.len(after) != 0 {
+        fail("tour after immediate segment cut must be clean")
+    }
+    close(take db)?
+    options.create = false
+    let mut reopened = open_funded(tasks, path, c, r, options)?
+    let back = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    if !repair_rows_are(reopened, back, 60, 0)? {
+        fail("reopen after live-segment rot cut lost or altered a row")
+    }
     close(take reopened)
 }

@@ -600,7 +600,10 @@ impl Bridge {
                     return Self::error(1);
                 }
                 if self.apply(Op::Rename(from, to)) {
-                    if self.checkpoint_reopen && self.phase == 1 && to == "MANIFEST" {
+                    if self.checkpoint_reopen
+                        && self.phase == 1
+                        && (to == "MANIFEST.a" || to == "MANIFEST.b")
+                    {
                         self.crashed = true;
                     }
                     Outcome::default()
@@ -715,8 +718,9 @@ pub unsafe extern "C" fn store_crash_manifest_inode(p: *mut c_void) -> u64 {
     let bridge = unsafe { &mut *p.cast::<Bridge>() };
     bridge
         .fs
-        .inode("MANIFEST")
-        .expect("read-only fixture has a MANIFEST")
+        .inode("MANIFEST.a")
+        .or_else(|| bridge.fs.inode("MANIFEST.b"))
+        .expect("read-only fixture has a MANIFEST slot")
 }
 
 /// # Safety
