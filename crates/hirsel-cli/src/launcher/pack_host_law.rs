@@ -263,3 +263,253 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
         Some(Refusal::Spawn("the pack host was lost".into()))
     );
 }
+
+/// Stand-in pack host that mirrors `pack_host.rs`: opens `launch.workdir` directly and
+/// exchanges `places.Seed` on the inherited `places` stream *before* sending `Notice::Started`,
+/// then sends a second `places` request after `Started` to prove seamless promotion with zero
+/// double-watch, and finally refuses a second child mid-start to verify clean teardown.
+const SEED_PACK_HOST: &str = r#"#!/usr/bin/env python3
+import os, socket, struct
+orders = socket.socket(fileno=3)
+child1 = open("child1", "rb").read()
+child2 = open("child2", "rb").read()
+workdir1 = open("workdir1", "r").read()
+workdir2 = open("workdir2", "r").read()
+def order():
+    head, fds, _, _ = socket.recv_fds(orders, 4, 8)
+    size = struct.unpack("<I", head)[0]
+    body = b""
+    while len(body) < size:
+        body += orders.recv(size - len(body))
+    return struct.unpack("<I", body[:4])[0], body, fds
+def tell(body):
+    orders.sendall(struct.pack("<I", len(body)) + body)
+def seed_exchange(places):
+    places.sendall(struct.pack("<Q", 1) + b"\x04")
+    head = places.recv(8, socket.MSG_WAITALL)
+    size = struct.unpack("<Q", head)[0]
+    return places.recv(size, socket.MSG_WAITALL)
+
+# 1. Missing absolute nested workdir + places.Seed before Started, then post-Started places request.
+tag, body, fds = order()
+assert tag == 1 and len(fds) == 3, (tag, len(fds))
+assert workdir1.encode() in body
+fd = os.open(workdir1, os.O_RDONLY | os.O_DIRECTORY)
+os.close(fd)
+life = socket.socket(fileno=fds[0])
+front = socket.socket(fileno=fds[1])
+places = socket.socket(fileno=fds[2])
+reply0 = seed_exchange(places)
+assert reply0 == b"\x00seed-before-started", reply0
+tell(struct.pack("<I", 1) + child1)
+life.sendall(open("opened", "rb").read())
+reply1 = seed_exchange(places)
+assert reply1 == b"\x00seed-after-started", reply1
+tag, body, _ = order()
+assert tag == 2 and body[4:] == child1
+tell(struct.pack("<I", 3) + child1 + struct.pack("<Ii", 0, 0))
+life.close()
+front.close()
+places.close()
+
+# 2. Missing relative nested workdir + Refused before Started (teardown of pre-watched places).
+tag, body, fds = order()
+assert tag == 1 and len(fds) == 3, (tag, len(fds))
+assert workdir2.encode() in body
+fd = os.open(workdir2, os.O_RDONLY | os.O_DIRECTORY)
+os.close(fd)
+places2 = socket.socket(fileno=fds[2])
+places2.sendall(struct.pack("<Q", 1) + b"\x04")
+why = b"seed start refused"
+tell(struct.pack("<I", 2) + child2 + struct.pack("<I", len(why)) + why)
+for raw in fds[:2]:
+    os.close(raw)
+places2.close()
+"#;
+
+/// Packed image with a `places` stream (`places.Seed`), plus a dedicated executable image.
+struct SeedModules(Scripts);
+
+impl Images for SeedModules {
+    fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
+        let mut image = self.0.resolve(assembly)?;
+        if assembly[0] == 0 {
+            let super::Artifact::Executable { path, place, .. } = &mut image.artifact else {
+                unreachable!("a script is a linked image")
+            };
+            *place = Some(super::PackedRelease {
+                code: PathBuf::new(),
+                root: hirsel_core_ids::ContentHash(assembly),
+                module: path.clone(),
+            });
+            image.services.places = Some(Vec::new());
+        }
+        Ok(image)
+    }
+
+    fn for_image(&self, digest: [u8; 32]) -> Result<Image, String> {
+        self.resolve(digest)
+    }
+
+    fn collect(
+        &self,
+        keep: &BTreeSet<[u8; 32]>,
+        reserved: &dyn Fn(hirsel_core_driver::code_admission::ObjectKey) -> bool,
+    ) -> std::io::Result<u64> {
+        self.0.collect(keep, reserved)
+    }
+}
+
+/// A packed class child whose `launch.workdir` does not exist yet has its directory created
+/// before `Order::Start`, completes `places.Seed` before `Notice::Started` without deadlocking,
+/// preserves the live `places` stream across `promote_started`, tears it down cleanly on
+/// `Notice::Refused`, and dedicated children also create missing `launch.workdir`.
+#[test]
+fn packed_child_creates_missing_workdir_and_serves_seed_before_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = super::private_dir(dir.path().join("state")).unwrap();
+    let scripts = [
+        "touch ran-packed-as-process\nexec sleep 30",
+        "pwd > ran-in-workdir\nexec sleep 30",
+    ];
+    let launcher = Launcher::new(&state, Leader, || {
+        Ok(SeedModules(images(dir.path(), &scripts)))
+    })
+    .unwrap();
+    let mut rig = Rig { dir, launcher };
+    let work = rig.work();
+    rig.bind();
+
+    let mut opened = Vec::new();
+    let ready = PlaceReady {
+        version: 0,
+        store_hi: 0,
+        store_lo: 0,
+        release: vec![4; 32],
+        ready_ns: 1,
+        ingress_sockets: 2,
+        read: Vec::new(),
+        describe: Vec::new(),
+    };
+    write_frame(&mut opened, &HostReply::Opened(ready)).unwrap();
+    fs::write(work.join("opened"), opened).unwrap();
+
+    let child1 = serving(10);
+    let child2 = serving(11);
+    let workdir1 = work.join("nested/class-child-1");
+    let workdir2_rel = PathBuf::from("rel-nested/class-child-2");
+    let workdir2_abs = work.join(&workdir2_rel);
+    assert!(!workdir1.exists());
+    assert!(!workdir2_abs.exists());
+
+    fs::write(work.join("child1"), child1.encode()).unwrap();
+    fs::write(work.join("child2"), child2.encode()).unwrap();
+    fs::write(work.join("workdir1"), workdir1.to_str().unwrap()).unwrap();
+    fs::write(work.join("workdir2"), workdir2_rel.to_str().unwrap()).unwrap();
+
+    let host = work.join("seed-pack-host");
+    fs::write(&host, SEED_PACK_HOST).unwrap();
+    fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
+    rig.launcher.supervise_pack_host(host, work.clone());
+
+    // 1. Packed child with missing absolute nested workdir + places.Seed before Notice::Started.
+    rig.launcher
+        .handle(launch(0, &workdir1, Mode::Serving(10, serve(0, None))));
+    assert!(
+        workdir1.is_dir(),
+        "Order::Start must create missing launch.workdir"
+    );
+    let asked0 = rig.until(|events| {
+        events
+            .iter()
+            .any(|e| matches!(e, Event::PlacesAsked(c, 0, p, b) if c == &child1 && p.is_empty() && b == &[4]))
+    });
+    assert!(
+        !asked0
+            .iter()
+            .any(|e| matches!(e, Event::Launched(c, _) if c == &child1)),
+        "SEED exchange must be serviced before Launched/Started"
+    );
+    rig.launcher.handle(Request::PlacesAnswered(
+        child1.clone(),
+        0,
+        b"\x00seed-before-started".to_vec(),
+    ));
+    let mut after_seed0 = rig.until(|events| {
+        events
+            .iter()
+            .any(|e| matches!(e, Event::PlacesAsked(c, 1, p, b) if c == &child1 && p.is_empty() && b == &[4]))
+    });
+    assert!(
+        after_seed0
+            .iter()
+            .any(|e| matches!(e, Event::Launched(c, Phase::Started) if c == &child1)),
+        "packed child must reach Started after SEED reply: {after_seed0:?}"
+    );
+    if !after_seed0
+        .iter()
+        .any(|e| matches!(e, Event::Placed(c, HostReply::Opened(_)) if c == &child1))
+    {
+        after_seed0.extend(rig.until(|events| {
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Placed(c, HostReply::Opened(_)) if c == &child1))
+        }));
+    }
+    rig.launcher.handle(Request::PlacesAnswered(
+        child1.clone(),
+        1,
+        b"\x00seed-after-started".to_vec(),
+    ));
+    rig.ask(Request::Stop(child1.clone()));
+    rig.until(|e| ended(e, &child1));
+    assert!(!workdir1.join("ran-packed-as-process").exists());
+
+    // 2. Packed child with missing relative nested workdir refused mid-start cleans up places watch.
+    rig.launcher
+        .handle(launch(0, &workdir2_rel, Mode::Serving(11, serve(0, None))));
+    assert!(
+        workdir2_abs.is_dir(),
+        "Order::Start must create missing relative launch.workdir under pack host cwd"
+    );
+    let refused = rig.until(|events| {
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Refused(c, _) if c == &child2))
+    });
+    assert!(
+        refused.iter().any(
+            |e| matches!(e, Event::Refused(c, Refusal::Spawn(why)) if c == &child2 && why == "seed start refused")
+        ),
+        "expected Refused(Spawn(\"seed start refused\")), got {refused:?}"
+    );
+    // Stale PlacesAnswered for the refused child must be ignored cleanly.
+    rig.launcher
+        .handle(Request::PlacesAnswered(child2, 0, b"\x00stale".to_vec()));
+
+    // 3. Dedicated child with missing nested launch.workdir also creates it and starts cleanly.
+    let dedicated = serving(12);
+    let dedicated_workdir = work.join("nested/dedicated-child");
+    assert!(!dedicated_workdir.exists());
+    rig.ask(launch(
+        1,
+        &dedicated_workdir,
+        Mode::Serving(12, serve(0, None)),
+    ));
+    assert!(dedicated_workdir.is_dir());
+    let marker = dedicated_workdir.join("ran-in-workdir");
+    let end = Instant::now() + Duration::from_secs(10);
+    while !marker.exists() {
+        assert!(
+            Instant::now() < end,
+            "dedicated child never ran in created workdir"
+        );
+        rig.launcher.turn(Duration::from_millis(20)).unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(&marker).unwrap().trim(),
+        dedicated_workdir.canonicalize().unwrap().to_str().unwrap()
+    );
+    rig.ask(Request::Kill(dedicated.clone()));
+    rig.until(|e| ended(e, &dedicated));
+}

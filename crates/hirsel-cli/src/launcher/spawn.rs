@@ -243,7 +243,7 @@ pub(super) struct PreparedChild {
     pub(super) triggers: Option<(PathBuf, u64)>,
     pub(super) cgroup: Option<cgroup::Group>,
     /// A Hub's `places` stream, with each `Places` parameter's position and name.
-    pub(super) places: Option<(Conn, Vec<(u64, String)>)>,
+    pub(super) places: Option<super::supervision::PlacesStream>,
     /// A dedicated serving child's sink region.
     pub(super) telemetry: Option<super::telemetry::Lease>,
 }
@@ -338,14 +338,15 @@ pub(super) fn spawn_child(
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
     let workdir = match &image.edge {
-        Some(edge) => edge.state.as_path(),
-        None => Path::new(&launch.workdir),
+        Some(edge) => edge.state.clone(),
+        None => state.join(&launch.workdir),
     };
     let Artifact::Executable { path, file, .. } = &image.artifact else {
         return Err(io::Error::other(
             "the release has no executable: only a pack host serves it",
         ));
     };
+    std::fs::create_dir_all(&workdir)?;
     let n_place = format!("--hirsel-n-place={}", image.n_place);
     let mut command = Command::new(path);
     crate::operator_cli::store_process::hide_credentials(&mut command);
@@ -380,7 +381,10 @@ pub(super) fn spawn_child(
         let slot = hirsel_core_ids::launch::FIRST_INHERITED_FD;
         slots.push((above_launch_slots(theirs.as_raw_fd())?, slot));
         command.env(hirsel_core_ids::launch::PLACES_ENV, slot.to_string());
-        places = Some((Conn::new(poll, ours)?, params.clone()));
+        places = Some(super::supervision::PlacesStream::new(
+            Conn::new(poll, ours)?,
+            params.clone(),
+        ));
     }
     let mut rights = Vec::new();
     if !image.sealed.is_empty() && !matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..)) {
@@ -585,7 +589,7 @@ pub(super) fn spawn_child(
         .transpose()?;
     let outcome = (|| {
         let directory = group.as_ref().map(cgroup::Group::directory).transpose()?;
-        platform::begin(&prepared, workdir, raw, directory.as_ref(), false)
+        platform::begin(&prepared, &workdir, raw, directory.as_ref(), false)
     })();
     match outcome {
         Ok(outcome) => Ok((

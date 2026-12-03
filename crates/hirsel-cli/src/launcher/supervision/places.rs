@@ -17,7 +17,7 @@ const DENIED: u8 = 4;
 
 const UNAVAILABLE: u8 = 5;
 
-pub(super) struct PlacesStream {
+pub(in crate::launcher) struct PlacesStream {
     conn: Conn,
     /// Each `Places` parameter's position and name, from the image's launch plan.
     params: Vec<(u64, String)>,
@@ -28,13 +28,17 @@ pub(super) struct PlacesStream {
 }
 
 impl PlacesStream {
-    pub(super) fn new(conn: Conn, params: Vec<(u64, String)>) -> Self {
+    pub(in crate::launcher) fn new(conn: Conn, params: Vec<(u64, String)>) -> Self {
         Self {
             conn,
             params,
             next: 0,
             asked: None,
         }
+    }
+
+    pub(super) fn watch(&mut self) -> io::Result<()> {
+        self.conn.watch()
     }
 
     pub(super) fn token(&self) -> u64 {
@@ -189,6 +193,14 @@ impl ChildSupervisor {
 
     /// Hello: every request a host had is answered `Unavailable`.
     pub(super) fn abandon_places(&mut self) {
+        if let Some(pack) = self.pack.as_mut() {
+            for prepared in pack.starting.values_mut() {
+                if let Some(stream) = prepared.places.as_mut() {
+                    stream.abandon();
+                    let _ = stream.conn.watch();
+                }
+            }
+        }
         for kept in self.children.values_mut() {
             if let Some(stream) = kept.process.as_mut().and_then(|p| p.places.as_mut()) {
                 stream.abandon();
@@ -220,6 +232,14 @@ impl ChildSupervisor {
     }
 
     fn places_of(&mut self, child: &Child) -> Option<&mut PlacesStream> {
+        if let Some(stream) = self
+            .pack
+            .as_mut()
+            .and_then(|pack| pack.starting.get_mut(child))
+            .and_then(|prepared| prepared.places.as_mut())
+        {
+            return Some(stream);
+        }
         self.children
             .get_mut(child)
             .and_then(|kept| kept.process.as_mut())

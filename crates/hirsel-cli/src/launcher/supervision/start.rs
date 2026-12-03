@@ -177,9 +177,10 @@ impl ChildSupervisor {
                 .insert(conn.watch.token(), WatchTarget::Endpoint(child.clone()));
         }
         let places = match prepared.places.take() {
-            Some((conn, params)) => {
-                let mut stream = super::places::PlacesStream::new(conn, params);
-                if let Err(error) = self.watch_places(&child, &mut stream) {
+            Some(mut stream) => {
+                if !self.tokens.contains_key(&stream.token())
+                    && let Err(error) = self.watch_places(&child, &mut stream)
+                {
                     if let Some(running) = running
                         && running.signal(libc::SIGKILL).is_ok()
                     {

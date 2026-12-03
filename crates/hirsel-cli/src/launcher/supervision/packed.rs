@@ -16,7 +16,7 @@ use super::super::telemetry::{self, Kind, Lease, Sinks};
 use super::super::{above_launch_slots, wait_pid};
 use super::{
     Child, ChildNotice, ChildSupervisor, Conn, HostCommand, HostReply, Image, Launch, Mode,
-    PreparedChild, Readiness, ReadyEvent, Refusal, Status, Watch, WatchTarget, spawn,
+    PlacesStream, PreparedChild, Readiness, ReadyEvent, Refusal, Status, Watch, WatchTarget, spawn,
 };
 use crate::launcher::session::{Selection, Wire};
 use crate::resident::wire::write_message;
@@ -61,6 +61,11 @@ struct Relay {
     command: HostCommand,
     /// For a Stage, the launch that replaces the Place cold.
     cold: Option<Launch>,
+}
+
+struct StartTokens {
+    secret: Option<u64>,
+    places: Option<u64>,
 }
 
 impl PackHost {
@@ -165,19 +170,24 @@ impl PackHost {
         image: &Image,
         scratch: PathBuf,
         bucket: Option<&super::super::seat::Credentials>,
-    ) -> io::Result<Option<u64>> {
+    ) -> io::Result<StartTokens> {
         let Mode::Serving(_, serve) = &launch.mode else {
             unreachable!("a packed start is a serving launch")
         };
         let packed = image.place().expect("a packed image");
         std::fs::create_dir_all(&scratch)?;
+        std::fs::create_dir_all(self.cwd.join(&launch.workdir))?;
         let (ours, theirs) = UnixStream::pair()?;
         let (front, place) = UnixStream::pair()?;
         // A Hub's `places` stream follows its lifecycle and Front streams.
-        let (mut places, mut hub) = (None, None);
+        // The pack host exchanges `places.Seed` before it sends Started.
+        let (mut places, mut hub, mut places_token) = (None, None, None);
         if let Some(params) = &image.services.places {
             let (ours, theirs) = UnixStream::pair()?;
-            places = Some((Conn::new(poll, ours)?, params.clone()));
+            let mut stream = PlacesStream::new(Conn::new(poll, ours)?, params.clone());
+            stream.watch()?;
+            places_token = Some(stream.token());
+            places = Some(stream);
             hub = Some(theirs);
         }
         let mut ceiling = hirsel_launch::resolver::Ceiling::default();
@@ -240,7 +250,10 @@ impl PackHost {
         self.order(poll, &order, &rights)?;
         self.launches.insert(child.clone(), kept);
         self.starting.insert(child, prepared);
-        Ok(secret_token)
+        Ok(StartTokens {
+            secret: secret_token,
+            places: places_token,
+        })
     }
 }
 
@@ -293,10 +306,14 @@ impl ChildSupervisor {
         };
         let child = launch.child();
         match pack.order_start(poll, launch, &image, scratch, self.bucket.as_ref()) {
-            Ok(secret_token) => {
-                if let Some(token) = secret_token {
+            Ok(tokens) => {
+                if let Some(token) = tokens.secret {
                     self.tokens
                         .insert(token, WatchTarget::SecretDelivery(child.clone()));
+                }
+                if let Some(token) = tokens.places {
+                    self.tokens
+                        .insert(token, WatchTarget::Places(child.clone()));
                 }
                 if let Some(signal) = pending_signal {
                     self.signal_packed(&child, signal);
@@ -439,6 +456,9 @@ impl ChildSupervisor {
                         if let Some(delivery) = prepared.secret_delivery {
                             self.tokens.remove(&delivery.watch.token());
                         }
+                        if let Some(stream) = prepared.places {
+                            self.tokens.remove(&stream.token());
+                        }
                         self.fail_active_start(&child, Refusal::Spawn(why), notices);
                     }
                 }
@@ -499,6 +519,9 @@ impl ChildSupervisor {
             for (child, prepared) in starting {
                 if let Some(delivery) = prepared.secret_delivery {
                     self.tokens.remove(&delivery.watch.token());
+                }
+                if let Some(stream) = prepared.places {
+                    self.tokens.remove(&stream.token());
                 }
                 let why = Refusal::Spawn("the pack host was lost".into());
                 self.fail_active_start(&child, why, notices);

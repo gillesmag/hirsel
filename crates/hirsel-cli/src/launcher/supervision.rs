@@ -35,6 +35,7 @@ mod listening;
 mod packed;
 mod places;
 mod start;
+pub(super) use places::PlacesStream;
 pub(super) use start::StartCheck;
 
 /// Notices emitted by [`ChildSupervisor`] for request orchestration and object lifecycle.
