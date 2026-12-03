@@ -17,7 +17,13 @@ first. A client that sent no name, or an IP literal, gets the first.
 
 `edge(take keks)` is the host's edge set: it starts empty, `install` adds a
 proven certificate row, `remove` drops a name, and `accept` declines a name no
-certificate holds. `version(server)` returns the certificate set's monotonic
+certificate holds. `ticket_keys(server, rows)` unwraps each wrapped `TicketRow`
+under the edge KEK matching its `kek_gen` for `tls_ticket`, preserving `rows`'s
+order and omitting entries whose KEK is absent or fail to unwrap.
+`accept_with_tickets(take hello, server, alpn, tickets, until)` runs the
+TLS 1.3 server handshake (TLS-9) using `tickets` for stateless session
+resumption with early data disabled, falling back to a full handshake with no
+tickets issued when `tickets` is empty. `version(server)` returns the certificate set's monotonic
 revision (incremented on every `install` and `remove`), and `serving_identities(server)`
 snapshots the installed certificates with each key confined to `tls_serve` for
 transports such as QUIC / HTTP/3 that select SNI identities dynamically.

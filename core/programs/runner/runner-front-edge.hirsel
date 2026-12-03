@@ -523,6 +523,28 @@ pub fn edge_tickets(e: Edge) -> List[EdgeTicket] {
     clone(latest.read(e.tickets))
 }
 
+/// Unwrap the edge's current fleet TLS 1.3 ticket keys (newest first) under `e`'s
+/// edge KEKs, omitting any row whose KEK is absent or cannot unwrap for `tls_ticket`.
+pub fn edge_ticket_keys(e: Edge) -> List[tls.TicketKey] {
+    let tickets = edge_tickets(e)
+    let mut rows: List[std.https.TicketRow] = list.with_capacity(list.len(tickets))
+    for take ticket in take tickets {
+        let EdgeTicket(key_wrap: take key_wrap, kek_gen, issued_at) = take ticket
+        list.push(mut rows, std.https.TicketRow(key_wrap: take key_wrap, kek_gen, issued_at))
+    }
+    std.https.ticket_keys(e.certs, rows)
+}
+
+/// Completes a TLS 1.3 server handshake on `e` using its certificate set and current
+/// fleet ticket keys (`edge_tickets(e)`). Preserves newest-first active+retiring
+/// rotation order, keeps early data disabled, and falls back cleanly to a full
+/// handshake when no usable fleet ticket keys are provisioned.
+pub fn edge_accept(take hello: tls.Hello, e: Edge, alpn: List[String], until: Until) -> Result[(
+    ReadHalf, WriteHalf, Option[u64]), NetError] waits {
+    let keys = edge_ticket_keys(e)
+    std.https.accept_with_tickets(take hello, e.certs, alpn, keys, until)
+}
+
 fn edge_alt_svc_handle(e: Edge) -> EdgeAltSvc {
     EdgeAltSvc(value: latest.handle(e.h3_alt_svc))
 }
@@ -923,8 +945,7 @@ fn serve_https_handshake(take job: EdgeHttpsHandshake) waits {
         list.push(mut alpn, string.from("h2"))
         list.push(mut alpn, string.from("http/1.1"))
     }
-    let Ok((take reader, take writer, selected)) = std.https.accept(take hello, e.certs, alpn,
-        until) else {
+    let Ok((take reader, take writer, selected)) = edge_accept(take hello, e, alpn, until) else {
         let _ = channel.send(events, EdgeHandshakeEnded(id))
         return
     }

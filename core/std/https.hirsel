@@ -32,6 +32,14 @@ pub type Row: send {
     not_after_ns: u64
 }
 
+/// A wrapped fleet TLS 1.3 ticket key row: the key as a wrap blob under the
+/// edge KEK of kek_gen, and its issuance time in Unix milliseconds.
+pub type TicketRow: send {
+    key_wrap: Bytes,
+    kek_gen: u32,
+    issued_at: u64
+}
+
 type CertificateSet: shareable + send {
     version: u64,
     items: List[Certificate]
@@ -74,8 +82,8 @@ pub fn server(take identities: List[Identity]) -> Option[Server] {
             }
         }
         let held = list.len(keys)
-        list.push(mut certificates, Certificate(names: take names, chain: take chain, key: Held(
-            held)))
+        list.push(mut certificates,
+            Certificate(names: take names, chain: take chain, key: Held(held)))
         list.push(mut keys, take key)
     }
     Some(Server(set: latest.new(arc.new(CertificateSet(version: 1, items: take certificates))),
@@ -186,32 +194,63 @@ fn kek_of(s: Server, generation: u32) -> Option[u64] noalloc {
     None
 }
 
+/// Unwraps the fleet TLS 1.3 ticket keys in `rows` under `s`'s edge KEKs,
+/// preserving `rows`'s order. Entries whose KEK generation is absent or that
+/// fail to unwrap for `tls_ticket` are omitted.
+pub fn ticket_keys(s: Server, rows: List[TicketRow]) -> List[tls.TicketKey] {
+    let mut keys: List[tls.TicketKey] = list.with_capacity(list.len(rows))
+    for row in rows {
+        if let Some(at) = kek_of(s, row.kek_gen) {
+            if let Ok(take key) = secret.unwrap(s.keks[at].key, row.key_wrap, "tls_ticket") {
+                list.push(mut keys, tls.TicketKey(key: take key, issued_at: row.issued_at))
+            }
+        }
+    }
+    take keys
+}
+
 /// Completes a TLS 1.3 server handshake (TLS-9) on a read Hello with the
-/// certificate chosen by its server name, offering alpn. The handshake keeps
-/// the set it read. A Hello whose name no certificate holds is dropped, which
-/// declines it with unrecognized_name, and gives Tls(Name).
-pub fn accept(take hello: tls.Hello, s: Server, alpn: List[String], until: Until) -> Result[(
-    ReadHalf, WriteHalf, Option[u64]), NetError] waits {
+/// certificate chosen by its server name, offering alpn and using `tickets`
+/// for stateless TLS 1.3 resumption. An empty `tickets` list issues no
+/// tickets and runs a full handshake. Early data (0-RTT) is disabled.
+/// A Hello whose name no certificate holds is dropped, which declines it
+/// with unrecognized_name, and gives Tls(Name).
+pub fn accept_with_tickets(take hello: tls.Hello, s: Server, alpn: List[String], tickets: List[
+    tls.TicketKey], until: Until) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits {
     let snapshot = latest.read(s.set)
     let set = view snapshot.items
     let index = match chosen(s, set, tls.server_name(hello)) {
         Some(i) => i,
         None => return Error(Tls(Name)),
     }
-    match set[index].key {
-        Held(k) => tls.accept(take hello, set[index].chain, s.keys[k], alpn, until),
+    let key = match set[index].key {
+        Held(k) => secret.share(s.keys[k]),
         Wrapped(generation, blob) => {
             let at = match kek_of(s, generation) {
                 Some(i) => i,
                 None => return Error(Tls(Key)),
             }
-            let key = match secret.unwrap(s.keks[at].key, blob, "tls_serve") {
+            match secret.unwrap(s.keks[at].key, blob, "tls_serve") {
                 Ok(take k) => take k,
                 Error(_) => return Error(Tls(Key)),
             }
-            tls.accept(take hello, set[index].chain, key, alpn, until)
         },
     }
+    if list.len(tickets) == 0 {
+        tls.accept(take hello, set[index].chain, key, alpn, until)
+    } else {
+        tls.accept_with_tickets(take hello, set[index].chain, key, alpn, tickets, until)
+    }
+}
+
+/// Completes a TLS 1.3 server handshake (TLS-9) on a read Hello with the
+/// certificate chosen by its server name, offering alpn. The handshake keeps
+/// the set it read. A Hello whose name no certificate holds is dropped, which
+/// declines it with unrecognized_name, and gives Tls(Name).
+pub fn accept(take hello: tls.Hello, s: Server, alpn: List[String], until: Until) -> Result[(
+    ReadHalf, WriteHalf, Option[u64]), NetError] waits {
+    let empty: List[tls.TicketKey] = list.new()
+    accept_with_tickets(take hello, s, alpn, empty, until)
 }
 
 /// Runs a TLS 1.3 server handshake on an accepted socket (TLS-9), offering
@@ -315,8 +354,8 @@ pub fn install(s: Server, take row: Row, r: Random, now_ns: u64) -> Result[(), r
     let mut next = without(current.items, proven)
     let mut names: List[String] = list.with_capacity(1)
     list.push(mut names, take proven)
-    list.push(mut next, Certificate(names: take names, chain: take served, key: Wrapped(generation,
-        take wrapped)))
+    list.push(mut next,
+        Certificate(names: take names, chain: take served, key: Wrapped(generation, take wrapped)))
     latest.publish(s.set, arc.new(CertificateSet(version: current.version + 1, items: take next)))
     Ok(())
 }
@@ -373,8 +412,8 @@ pub fn serving_identities(s: Server) -> List[Identity] {
             },
         }
         if let Some(take key) = take key_opt {
-            list.push(mut out, Identity(names: clone(cert.names), chain: clone(cert.chain),
-                key: take key))
+            list.push(mut out,
+                Identity(names: clone(cert.names), chain: clone(cert.chain), key: take key))
         }
     }
     take out
@@ -383,8 +422,8 @@ pub fn serving_identities(s: Server) -> List[Identity] {
 /// Removes the certificate of name, publishing the set without it.
 pub fn remove(s: Server, name: String) {
     let current = latest.read(s.set)
-    latest.publish(s.set, arc.new(CertificateSet(version: current.version + 1, items: without(
-        current.items, name))))
+    latest.publish(s.set,
+        arc.new(CertificateSet(version: current.version + 1, items: without(current.items, name))))
 }
 
 /// A certificate authority minted inside one run. Its key signs certificates
@@ -406,8 +445,8 @@ pub fn run_ca(r: Random, common_name: String, not_before: time.Timestamp,
         Ok(take k) => take k,
         Error(e) => return Error(Sign(e)),
     }
-    let issuer = x509_build.Issuer(key: take key, public: take public, common_name: string.from(
-        common_name))
+    let issuer = x509_build.Issuer(key: take key, public: take public,
+        common_name: string.from(common_name))
     let mut der: Bytes = list.new()
     x509_build.ca_p256(mut der, issuer, r, 1, not_before, not_after)?
     Ok(RunCa(issuer: take issuer, der: take der, serial: 1, not_before, not_after))

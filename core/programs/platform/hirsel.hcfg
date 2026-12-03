@@ -224,6 +224,32 @@ pkg_v1.Package(
             ("platform@1/store_desk/export_incremental_since", TestRun(root_limit: Some(1073741824))),
             ("platform@1/platform/test_la11_host_adopts_restored_child", TestRun(root_limit: Some(536870912))),
             ("platform@1/store_tool/test_la9_adoption_checks_restore_origin", TestRun(root_limit: Some(536870912))),
+            ("platform@1/platform/edge_cross_front_tls_resumption", TestRun(
+                root_limit: Some(134217728),
+                grant_change: Some(ReplaceAll([
+                    Clock,
+                    Random,
+                    Telemetry,
+                    Tasks,
+                    Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Tls("edge.test,nobody.test 0-65535 Roots=sha256:2bd658bb5fe4e87bf309b5a49e04b42a99db7afd0b98d5c8ab827f19b107b8a3")),
+                    Secret(parameter: "kek", source: File("fixtures/edge-ticket-kek.bin"), policy: "wrap"),
+                ])),
+            )),
+            ("platform@1/platform/edge_ticket_key_rotation_and_expiry", TestRun(
+                root_limit: Some(134217728),
+                grant_change: Some(ReplaceAll([
+                    Clock,
+                    Random,
+                    Telemetry,
+                    Tasks,
+                    Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Tls("edge.test,nobody.test 0-65535 Roots=sha256:2bd658bb5fe4e87bf309b5a49e04b42a99db7afd0b98d5c8ab827f19b107b8a3")),
+                    Secret(parameter: "kek", source: File("fixtures/edge-ticket-kek.bin"), policy: "wrap"),
+                ])),
+            )),
         ],
     )),
 )
