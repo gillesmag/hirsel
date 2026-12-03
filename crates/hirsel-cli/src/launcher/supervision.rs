@@ -134,7 +134,25 @@ pub(super) struct ChildSupervisor {
     pub(super) sinks: Option<super::telemetry::Sinks>,
 }
 
+pub(in crate::launcher) use control::{Collection, CollectionDecision};
+
 impl ChildSupervisor {
+    pub(in crate::launcher) fn collection(
+        &mut self,
+        action: Collection,
+    ) -> Option<CollectionDecision> {
+        match self
+            .control
+            .dispatch(0, control::Input::Collection(action))?
+        {
+            control::Effect::CollectionStep(decision) => Some(decision),
+            _ => {
+                self.control.invalid("unexpected collection result");
+                None
+            }
+        }
+    }
+
     pub(super) fn new(
         poll: &Readiness,
         cgroup_root: Option<PathBuf>,

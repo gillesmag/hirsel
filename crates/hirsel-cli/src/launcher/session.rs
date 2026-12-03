@@ -39,16 +39,6 @@ pub(crate) enum Role {
     StoreControl(u64),
 }
 
-impl Role {
-    /// The store-holding roles: each takes the group's next `gen` (§14.1).
-    pub(crate) fn holds_store(self) -> bool {
-        matches!(
-            self,
-            Self::Install(_) | Self::Serving(_) | Self::StoreControl(_)
-        )
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Child {
     pub(crate) group: Group,

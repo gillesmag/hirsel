@@ -76,6 +76,21 @@ impl Change<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::launcher) enum Collection {
+    Begin,
+    Release(crate::launcher::session::Attempt),
+    Query,
+    End,
+    Reset,
+}
+
+pub(in crate::launcher) enum CollectionDecision {
+    Fenced(bool),
+    Drop(Vec<crate::launcher::session::Attempt>, bool),
+    DropAll,
+}
+
 pub(super) enum Input<'a> {
     Pending(Signal, bool),
     Signalled(Signal),
@@ -94,6 +109,9 @@ pub(super) enum Input<'a> {
     ClearFront(&'a Group),
     SelectedFront(&'a Group),
     Open(Open<'a>),
+    Claim(&'a Child, Option<u64>),
+    ReleaseClaim(&'a Child),
+    Collection(Collection),
 }
 
 pub(super) enum Open<'a> {
@@ -147,6 +165,8 @@ pub(super) enum Effect {
     OpenChecked(Result<(), String>),
     AcceptStore(Option<u64>),
     Replay(Option<PlaceReady>),
+    Claimed(bool),
+    CollectionStep(CollectionDecision),
 }
 
 pub(super) struct Control {
@@ -341,6 +361,18 @@ impl Control {
                     } else {
                         None
                     }),
+                    12 => Effect::Claimed(r.bool()?),
+                    13 => Effect::CollectionStep(match r.u32()? {
+                        0 => CollectionDecision::Fenced(r.bool()?),
+                        1 => CollectionDecision::Drop(
+                            (0..r.count(16)?)
+                                .map(|_| crate::launcher::session::Attempt::get(&mut r))
+                                .collect::<io::Result<_>>()?,
+                            r.bool()?,
+                        ),
+                        2 => CollectionDecision::DropAll,
+                        _ => return Err(malformed("supervision collection decision")),
+                    }),
                     _ => return Err(malformed("supervision effect")),
                 }
             }
@@ -390,6 +422,9 @@ impl Control {
             Input::ClearFront(_) => 14,
             Input::SelectedFront(_) => 15,
             Input::Open(_) => 16,
+            Input::Claim(..) => 17,
+            Input::ReleaseClaim(_) => 18,
+            Input::Collection(_) => 19,
         };
         w.u32(tag);
         if !matches!(input, Input::Hello) {
@@ -404,6 +439,21 @@ impl Control {
             Input::PipeClosed(early) => w.bool(early),
             Input::Record(change) => change.put(w),
             Input::Open(action) => action.put(w),
+            Input::Claim(child, old) => {
+                child.put(w);
+                w.option(&old, |w, v| w.u64(*v));
+            }
+            Input::ReleaseClaim(child) => child.put(w),
+            Input::Collection(action) => match action {
+                Collection::Begin => w.u32(0),
+                Collection::Release(attempt) => {
+                    w.u32(1);
+                    attempt.put(w);
+                }
+                Collection::Query => w.u32(2),
+                Collection::End => w.u32(3),
+                Collection::Reset => w.u32(4),
+            },
             Input::Inspect(child) | Input::SuspendFront(child) => child.put(w),
             Input::SelectFront(child, cut) => {
                 child.put(w);

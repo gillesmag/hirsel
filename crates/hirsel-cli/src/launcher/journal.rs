@@ -592,7 +592,10 @@ impl<I: super::Images> super::Launcher<I> {
         if self.journal.is_pending(&child) {
             return;
         }
-        let program = match self.supervisor.check_start(&launch, &mut self.objects) {
+        let program = match self
+            .supervisor
+            .check_start(&launch, &mut self.objects.images)
+        {
             StartCheck::Existing(phase, install_reply) => {
                 self.emit(Event::Launched(child.clone(), phase));
                 if let Some(reply) = install_reply {
@@ -627,7 +630,7 @@ impl<I: super::Images> super::Launcher<I> {
         match self.journal.offer(launch, program) {
             Ok(events) => self.session.extend(events),
             Err(why) => {
-                self.objects.release_claim(&child);
+                self.supervisor.release_claim(&child);
                 self.emit(Event::Refused(child, Refusal::Spawn(why)));
             }
         }
@@ -636,7 +639,7 @@ impl<I: super::Images> super::Launcher<I> {
 
     pub(super) fn hello_journal(&mut self) {
         for child in self.journal.on_hello() {
-            self.objects.release_claim(&child);
+            self.supervisor.release_claim(&child);
         }
     }
 
@@ -661,7 +664,7 @@ impl<I: super::Images> super::Launcher<I> {
             self.supervisor.bucket.as_ref(),
         );
         for child in released {
-            self.objects.release_claim(&child);
+            self.supervisor.release_claim(&child);
         }
         self.session.extend(events);
     }
@@ -681,7 +684,7 @@ impl<I: super::Images> super::Launcher<I> {
                 self.apply_notices(notices);
             }
             DecisionOutcome::Refused(child, why) => {
-                self.objects.release_claim(&child);
+                self.supervisor.release_claim(&child);
                 self.emit(Event::Refused(child, Refusal::Spawn(why)));
             }
             DecisionOutcome::Missing => {}
@@ -691,7 +694,7 @@ impl<I: super::Images> super::Launcher<I> {
     pub(super) fn turn_journal(&mut self, events: &[ReadyEvent]) -> io::Result<()> {
         let (journal_events, journal_released) = self.journal.turn(events)?;
         for child in journal_released {
-            self.objects.release_claim(&child);
+            self.supervisor.release_claim(&child);
         }
         self.session.extend(journal_events);
         Ok(())

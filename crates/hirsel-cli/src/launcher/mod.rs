@@ -96,6 +96,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
+use supervision::Collection;
 use supervision::{ChildNotice, ChildSupervisor, GroupAdmitState};
 
 pub(crate) use admit::{Admission, Compiler, deploy_foreign_lines};
@@ -485,7 +486,7 @@ impl<I: Images> Launcher<I> {
                     }
                     self.session.emit(event);
                 }
-                ChildNotice::ClaimReleased(child) => self.objects.release_claim(&child),
+                ChildNotice::ClaimReleased(child) => self.supervisor.release_claim(&child),
                 ChildNotice::Reply(child, reply) => {
                     if let HostReply::Opened(ready) = &reply
                         && let Some(assembly) = self.supervisor.serving_assembly(&child)
@@ -575,11 +576,12 @@ impl<I: Images> Launcher<I> {
                     admitting.cancel(attempt);
                 }
                 self.assets.cancel(attempt);
-                self.objects.release(attempt);
+                self.collection(Collection::Release(attempt));
             }
             Request::CollectBegin => {
-                self.objects.fence();
-                self.emit(Event::Fenced);
+                if self.collection(Collection::Begin) {
+                    self.emit(Event::Fenced);
+                }
             }
             Request::Collect(roots) => self.collect(&roots),
             Request::Admit(group, attempt, input, approvals, deadline_ms) => {
@@ -590,7 +592,7 @@ impl<I: Images> Launcher<I> {
             Request::Assemble(attempt) => self.assemble(attempt),
             Request::CutoverAck(child, attempt) => self.cutovers.ack(child, attempt),
             Request::CollectAbort => {
-                self.objects.unfence();
+                self.collection(Collection::End);
                 self.emit(Event::Collected(0));
             }
             Request::EraseSeat(place, generation, seat, claim) => {
@@ -735,7 +737,7 @@ impl<I: Images> Launcher<I> {
         // without removing anything.
         self.session.clear_out();
         // A new session ends every reservation and admission of the old one (§14.5).
-        self.objects.new_session();
+        self.collection(Collection::Reset);
         if let Some(admitting) = &mut self.admitting {
             admitting.clear();
         }
@@ -809,7 +811,7 @@ impl<I: Images> Launcher<I> {
     }
 
     fn collect(&mut self, roots: &[Vec<u8>]) {
-        if !self.objects.is_fenced() {
+        if !self.collection(Collection::Query) {
             return self.emit(Event::Collected(0));
         }
         // No worker writes a record while the roots are read and removed, and every
@@ -820,6 +822,7 @@ impl<I: Images> Launcher<I> {
             .map(|a| a.publish.lock().unwrap_or_else(|e| e.into_inner()));
         self.notes();
         let removed = self.objects.collect(roots, admission.as_deref());
+        self.collection(Collection::End);
         self.emit(Event::Collected(removed));
     }
 
@@ -930,7 +933,7 @@ impl<I: Images> Launcher<I> {
             .as_ref()
             .map_or(PeerPolicy::Any, |b| PeerPolicy::Only(b.pid()));
         if self.session.accept_if_ready(&self.poll, events, policy) {
-            self.objects.unfence();
+            self.collection(Collection::End);
             self.restoring.new_session();
             if let Some(remote) = &mut self.remote_operator {
                 remote.session(self.bootstrap.as_ref().and_then(bootstrap::Bootstrap::pid));

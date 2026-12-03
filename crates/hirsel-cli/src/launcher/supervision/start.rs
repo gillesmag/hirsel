@@ -5,7 +5,6 @@ use super::{
 };
 use crate::launcher::{
     Images,
-    lifecycle::ObjectLifecycle,
     ready::WRITE,
     session::{HostReply, InstallKind, Launch, Phase},
 };
@@ -25,7 +24,7 @@ impl ChildSupervisor {
     pub(in crate::launcher) fn check_start(
         &mut self,
         launch: &Launch,
-        objects: &mut ObjectLifecycle<impl Images>,
+        images: &mut impl Images,
     ) -> StartCheck {
         let child = launch.child();
         match self.control.inspect(&child) {
@@ -65,18 +64,32 @@ impl ChildSupervisor {
             if selected.activation == 0 || !launch.args.is_empty() {
                 return StartCheck::Refused(Refusal::Mismatch);
             }
-            return if objects.claim_control(launch) {
-                StartCheck::Ready(ChildProgram::StoreControl)
-            } else {
-                StartCheck::Refused(Refusal::Held)
-            };
         }
-        match objects.claim_image(launch) {
-            Some(Ok(image))
+        let candidate = match &launch.mode {
+            Mode::Serving(_, serve) => serve.candidate,
+            _ => None,
+        };
+        match self
+            .control
+            .dispatch(0, control::Input::Claim(&child, candidate))
+        {
+            Some(control::Effect::Claimed(true)) => {}
+            Some(control::Effect::Claimed(false)) => return StartCheck::Refused(Refusal::Held),
+            None => return StartCheck::Pending,
+            _ => {
+                self.control.invalid("unexpected Store claim decision");
+                return StartCheck::Pending;
+            }
+        }
+        if matches!(launch.mode, Mode::StoreControl(..)) {
+            return StartCheck::Ready(ChildProgram::StoreControl);
+        }
+        match images.resolve(launch.assembly.as_slice().try_into().unwrap()) {
+            Ok(image)
                 if matches!(launch.mode, Mode::Serving(..))
                     && image.recording != launch.recording.is_some() =>
             {
-                objects.release_claim(&child);
+                self.release_claim(&child);
                 let assembly = ContentHash(launch.assembly.as_slice().try_into().unwrap());
                 let why = if image.recording {
                     "a recording image serves only while recording"
@@ -85,10 +98,17 @@ impl ChildSupervisor {
                 };
                 StartCheck::Refused(Refusal::Image(format!("assembly {assembly}: {why}")))
             }
-            None => StartCheck::Refused(Refusal::Held),
-            Some(Err(why)) => StartCheck::Refused(Refusal::Image(why)),
-            Some(Ok(image)) => StartCheck::Ready(ChildProgram::Application(image)),
+            Err(why) => {
+                self.release_claim(&child);
+                StartCheck::Refused(Refusal::Image(why))
+            }
+            Ok(image) => StartCheck::Ready(ChildProgram::Application(image)),
         }
+    }
+
+    pub(in crate::launcher) fn release_claim(&mut self, child: &Child) {
+        self.control
+            .dispatch(0, control::Input::ReleaseClaim(child));
     }
 
     pub(super) fn start_program(

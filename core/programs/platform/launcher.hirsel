@@ -581,15 +581,6 @@ pub fn same_child(a: Child, b: Child) -> bool noalloc {
     }
 }
 
-fn holds_store(r: Role) -> bool noalloc {
-    match r {
-        Install(_) => true,
-        Serving(_) => true,
-        StoreControl(_) => true,
-        _ => false,
-    }
-}
-
 // The fake launcher. Children never run: a test ends them with `end`, and makes a listener
 // readable with `connect` (a client waits in the backlog) or not with `accept`. It runs no
 // verifier: a test answers an admission's requests with `Need`, `Admitted`, `Assembled`
@@ -616,14 +607,12 @@ pub opaque type Fake {
     envelopes: Map[Child, Bytes],
     listeners: List[Listener],
     cutovers: List[Held],
-    forwards: u64,
-    fenced: bool
+    forwards: u64
 }
 
 pub fn fake() -> Fake {
     Fake(supervisor: supervision.initial(), next_spawn: 1u64, image_places: map.new(),
-        envelopes: map.new(), listeners: list.new(), cutovers: list.new(), forwards: 0u64,
-        fenced: false)
+        envelopes: map.new(), listeners: list.new(), cutovers: list.new(), forwards: 0u64)
 }
 
 fn find_held(f: Fake, old: Child) -> Option[u64] noalloc {
@@ -776,35 +765,6 @@ fn group_live(f: Fake, g: Group) -> bool noalloc {
     false
 }
 
-// The one-launch rule of §14.3: a store-holding launch is refused while another lives,
-// unless it is the one candidate that names the live serving child's gen.
-fn one_launch(f: Fake, launch: Launch) -> bool noalloc {
-    let role = role_of(launch.mode)
-    if !holds_store(role) {
-        return true
-    }
-    let candidate = match launch.mode {
-        ServingMode(_, serve) => serve.candidate,
-        _ => None,
-    }
-    let mut holders = 0u64
-    let mut named = false
-    for (_, kept) in supervision.children(f.supervisor) {
-        if same_group(kept.child.group, launch.group) && live(kept.phase) && holds_store(
-            kept.child.role) {
-            holders += 1u64
-            if let Some(old) = candidate {
-                if let Serving(g) = kept.child.role {
-                    named = g == old
-                } else if let StoreControl(g) = kept.child.role {
-                    named = g == old
-                }
-            }
-        }
-    }
-    holders == 0u64 || (holders == 1u64 && named)
-}
-
 fn push_event(mut out: List[Event], take e: Event) {
     list.push(mut out, take e)
 }
@@ -896,7 +856,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
     let mut out: List[Event] = list.new()
     match take r {
         Hello => {
-            f.fenced = false
+            let _ = supervision.collection(mut f.supervisor, Reset)
             let states = supervision.inventory(f.supervisor)
             let mut readable: List[Group] = list.new()
             for i in 0u64 .. list.len(f.listeners) {
@@ -942,12 +902,19 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                 push_event(mut out, Launched(take child, clone(row.phase)))
                 return take out
             }
+            let old = match launch.mode {
+                ServingMode(_, serve) => serve.candidate,
+                _ => None,
+            }
             let refusal = match find_listener(f, launch.group) {
                 None => Some(UnknownGroup),
                 Some(i) if f.listeners[i].retiring => Some(Retiring),
                 Some(_) if list.len(launch.assembly) != 32u64 => Some(Mismatch),
-                Some(_) if !one_launch(f, launch) => Some(Held),
-                Some(_) => None,
+                Some(_) => if supervision.claim_store(mut f.supervisor, child, old) {
+                    None
+                } else {
+                    Some(Held)
+                },
             }
             match take refusal {
                 Some(take why) => push_event(mut out, Refused(take child, take why)),
@@ -1012,17 +979,19 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                 push_event(mut out, Retired(take g))
             }
         },
-        Release(_) => (),
+        Release(a) => {
+            let _ = supervision.collection(mut f.supervisor, Release(a))
+        },
         CollectBegin => {
-            f.fenced = true
+            let _ = supervision.collection(mut f.supervisor, Begin)
             push_event(mut out, Fenced)
         },
         Collect(_) => {
-            f.fenced = false
+            finish_collection(mut f)
             push_event(mut out, Collected(0u64))
         },
         CollectAbort => {
-            f.fenced = false
+            finish_collection(mut f)
             push_event(mut out, Collected(0u64))
         },
         Admit(_, _, _, _, _) => (),
@@ -1093,6 +1062,7 @@ pub fn end(mut f: Fake, c: Child, status: Status, report: Option[Option[u64]]) -
         f.listeners[l].reported = readable
     }
     let ended = End(status: status, report: report, readable: readable)
+    supervision.release_claim(mut f.supervisor, c)
     supervision.record(mut f.supervisor, EndedChild(clone(c), clone(ended)))
     push_event(mut out, Ended(clone(c), take ended))
     if let Some(k) = find_held(f, c) {
@@ -1133,9 +1103,17 @@ pub fn accept(mut f: Fake, g: Group) {
     }
 }
 
+fn finish_collection(mut f: Fake) {
+    loop {
+        if let Drop(_, true) = supervision.collection(mut f.supervisor, End) {} else {
+            return
+        }
+    }
+}
+
 // Whether a collection fence is held.
 pub fn fenced(f: Fake) -> bool noalloc {
-    f.fenced
+    supervision.fenced(f.supervisor)
 }
 
 // Read one launcher-control frame.

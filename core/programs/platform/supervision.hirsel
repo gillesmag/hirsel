@@ -20,6 +20,16 @@ pub type Input: codec + send =
     | ClearFront(u64, launcher.Group)
     | SelectedFront(u64, launcher.Group)
     | Open(u64, OpenInput)
+    | Claim(u64, launcher.Child, Option[u64])
+    | ReleaseClaim(u64, launcher.Child)
+    | Collection(u64, CollectionInput)
+
+pub type CollectionInput: codec + send = Begin | Release(launcher.Attempt) | Query | End | Reset
+
+pub type CollectionDecision: codec + send =
+    Fenced(bool)
+    | Drop(List[launcher.Attempt], bool)
+    | DropAll
 
 pub type OpenInput: codec + send =
     Expect(launcher.Child, Opening)
@@ -50,6 +60,8 @@ pub type Effect: codec + send =
     | OpenChecked(u64, Result[(), String])
     | AcceptStore(u64, Option[u64])
     | ReplayOpen(u64, bool)
+    | Claimed(u64, bool)
+    | CollectionStep(u64, CollectionDecision)
 
 type PendingExec {
     signal: Signal,
@@ -60,13 +72,16 @@ pub opaque type State {
     selected: Map[launcher.Group, u64],
     opens: Openings,
     children: Map[launcher.Child, launcher.ChildState],
+    claims: Map[launcher.Group, List[launcher.Role]],
+    fenced: bool,
+    deferred: Map[launcher.Attempt, bool],
     queue: Map[launcher.Child, Signal],
     pending: Map[u64, PendingExec]
 }
 
 pub fn initial() -> State {
-    State(selected: map.new(), opens: no_openings(), children: map.new(), queue: map.new(),
-        pending: map.new())
+    State(selected: map.new(), opens: no_openings(), children: map.new(), claims: map.new(),
+        fenced: false, deferred: map.new(), queue: map.new(), pending: map.new())
 }
 
 pub fn children(s: State) -> View[Map[launcher.Child, launcher.ChildState]] in s noalloc {
@@ -175,6 +190,9 @@ pub fn turn(take state: State, input: Input, now: u64) -> (State, List[Effect]) 
     let mut out: List[Effect] = list.new()
     match input {
         Hello => (),
+        Collection(op, action) => list.push(mut out, CollectionStep(op, collection(mut s, action))),
+        Claim(op, child, old) => list.push(mut out, Claimed(op, claim_store(mut s, child, old))),
+        ReleaseClaim(_, child) => release_claim(mut s, child),
         Open(op, action) => {
             match action {
                 Expect(c, expected) => expect_open(mut s.opens, clone(c), clone(expected)),
@@ -437,4 +455,93 @@ pub fn open_proof(opens: Openings, c: launcher.Child) -> Option[View[
 
 pub fn retained_ready(s: State, c: launcher.Child) -> Option[View[runner.PlaceReady]] in s noalloc {
     open_proof(s.opens, c)
+}
+
+// The second Store holder must be a serving candidate naming the only holder.
+pub fn claim_store(mut s: State, child: launcher.Child, old: Option[u64]) -> bool {
+    match child.role {
+        Serving(_) => (),
+        StoreControl(_) => (),
+        Install(_) => (),
+        _ => return true,
+    }
+    let allowed = match map.get(s.claims, child.group) {
+        None => true,
+        Some(roles) if list.len(roles) == 1u64 => match (child.role, old, roles[0u64]) {
+            (Serving(_), Some(gen), Serving(g)) => g == gen,
+            (Serving(_), Some(gen), StoreControl(g)) => g == gen,
+            _ => false,
+        },
+        _ => false,
+    }
+    if allowed {
+        let mut roles = match map.remove(mut s.claims, child.group) {
+            Some(take previous) => take previous,
+            None => list.new(),
+        }
+        list.push(mut roles, clone(child.role))
+        map.insert(mut s.claims, clone(child.group), take roles)
+    }
+    allowed
+}
+
+pub fn release_claim(mut s: State, child: launcher.Child) {
+    let Some(take held) = map.remove(mut s.claims, child.group) else {
+        return
+    }
+    let mut roles = take held
+    for i in 0u64 .. list.len(roles) {
+        if roles[i] == child.role {
+            let last = list.len(roles) - 1u64
+            list.swap(mut roles, i, last)
+            let _ = list.pop(mut roles)
+            break
+        }
+    }
+    if list.len(roles) != 0u64 {
+        map.insert(mut s.claims, clone(child.group), take roles)
+    }
+}
+
+pub fn fenced(s: State) -> bool noalloc {
+    s.fenced
+}
+
+// The actuator owns the object sets. Each End releases a bounded batch of
+// reservation handles after the collection under the publisher lock.
+pub fn collection(mut s: State, action: CollectionInput) -> CollectionDecision {
+    match action {
+        Begin => {
+            s.fenced = true;
+            Fenced(true)
+        },
+        Query => Fenced(s.fenced),
+        Release(a) => {
+            if s.fenced {
+                map.insert(mut s.deferred, a, true)
+                Drop(list.new(), false)
+            } else {
+                Drop([a], false)
+            }
+        },
+        End => {
+            s.fenced = false
+            let mut freed: List[launcher.Attempt] = list.new()
+            for (a, _) in s.deferred {
+                list.push(mut freed, a)
+                if list.len(freed) == 256u64 {
+                    break
+                }
+            }
+            for a in freed {
+                let _ = map.remove(mut s.deferred, a)
+            }
+            Drop(take freed, map.len(s.deferred) != 0u64)
+        },
+        Reset => {
+            s.fenced = false
+            s.deferred = map.new()
+            DropAll
+        },
+    }
 }

@@ -397,7 +397,7 @@ impl<I: super::Images> super::Launcher<I> {
             }
             // The session is lost: the children keep running, the fence ends without
             // removing anything, and the next host learns the rest from Hello.
-            self.objects.unfence();
+            self.collection(super::supervision::Collection::End);
         }
     }
 }
