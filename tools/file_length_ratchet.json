@@ -9,11 +9,6 @@
     "raise_revision": 3,
     "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },
-  "core/programs/runner/runner.hirsel": {
-    "lines": 2358,
-    "raise_revision": 15,
-    "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
-  },
   "core/programs/store/page_layout.hirsel": {
     "lines": 4161,
     "raise_revision": 29,
@@ -35,7 +30,7 @@
     "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },
   "core/std/json.hirsel": {
-    "lines": 3852,
+    "lines": 3844,
     "raise_revision": 11,
     "reason": "6389-decoder-dos: S10-F3 write_walked container depth and S10-F4 write_wire UTF-8 checks"
   },
@@ -45,7 +40,7 @@
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "core/std/tests/http_connection.hirsel": {
-    "lines": 2231,
+    "lines": 2229,
     "raise_revision": 7,
     "reason": "run-https-ingress-4218: the CONNECT over TLS lease law shares the server harness helpers"
   },
@@ -53,7 +48,7 @@
     "lines": 1263
   },
   "crates/hirsel-cli/src/request.rs": {
-    "lines": 1128,
+    "lines": 1126,
     "raise_revision": 18,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
@@ -63,7 +58,7 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-driver/src/native.rs": {
-    "lines": 1581,
+    "lines": 1559,
     "raise_revision": 16,
     "reason": "atom-linker-slab-6370"
   },
@@ -71,7 +66,7 @@
     "lines": 1103
   },
   "crates/hirsel-core-driver/src/recording_build_native.rs": {
-    "lines": 2200,
+    "lines": 2199,
     "raise_revision": 5,
     "reason": "coverage-c3-2578"
   },
@@ -86,7 +81,7 @@
     "reason": "runner-place-provenance-2819"
   },
   "crates/hirsel-core-driver/src/std_release.rs": {
-    "lines": 1028,
+    "lines": 1027,
     "raise_revision": 9,
     "reason": "tape-debugger-ff-a-6301: capture switch in the std generator and its kin key"
   },
@@ -119,7 +114,7 @@
     "lines": 1092
   },
   "crates/hirsel-core-front/src/body/core_ops.rs": {
-    "lines": 2502,
+    "lines": 2487,
     "raise_revision": 14,
     "reason": "tls9-mtls-build-9086"
   },
@@ -142,7 +137,7 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-front/src/body/patterns.rs": {
-    "lines": 2101,
+    "lines": 2096,
     "raise_revision": 2,
     "reason": "tigerstyle-n1-noalloc-6221"
   },
@@ -152,7 +147,7 @@
     "reason": "dod-columns-soa-2533"
   },
   "crates/hirsel-core-front/src/body/templates.rs": {
-    "lines": 1206,
+    "lines": 1204,
     "raise_revision": 6,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
@@ -223,7 +218,7 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-program-tests/tests/llvm_source.rs": {
-    "lines": 4589,
+    "lines": 4560,
     "raise_revision": 2,
     "reason": "coverage-c3-2578"
   },
@@ -268,7 +263,7 @@
     "reason": "run-crate-split-r4-9041: host owner import line"
   },
   "crates/hirsel-core-rt/src/tape/mod.rs": {
-    "lines": 1644,
+    "lines": 1628,
     "raise_revision": 7,
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
@@ -299,7 +294,7 @@
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-core-syntax/src/tests.rs": {
-    "lines": 1098,
+    "lines": 1056,
     "raise_revision": 1,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
@@ -307,12 +302,12 @@
     "lines": 1487
   },
   "crates/hirsel-cranelift/tests/support/native.rs": {
-    "lines": 1137,
+    "lines": 1133,
     "raise_revision": 1,
     "reason": "macos-s2-target-2570"
   },
   "crates/hirsel-llvm/bridge/counter_range.h": {
-    "lines": 1897
+    "lines": 1896
   },
   "crates/hirsel-llvm/src/core/cleanup.rs": {
     "lines": 1359,
@@ -340,7 +335,7 @@
     "reason": "packing-p2-hot-abi-3281"
   },
   "crates/hirsel-llvm/src/core/tests.rs": {
-    "lines": 2696,
+    "lines": 2664,
     "raise_revision": 2,
     "reason": "comptime-eval-split-2612"
   },
@@ -353,6 +348,6 @@
     "lines": 2936
   },
   "crates/hirsel-rt-kernel/src/units_check.rs": {
-    "lines": 1257
+    "lines": 1256
   }
 }

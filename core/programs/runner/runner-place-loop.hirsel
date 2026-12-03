@@ -1,0 +1,512 @@
+// Non-generic serving loop for `serve_place_until_end`.
+type PlaceLoopSeed {
+    report_wake: bool,
+    front_generation: u64,
+    wire_config: WireConfig,
+    limit: u64,
+    listen: PlaceListen,
+    net: Option[Net],
+    tasks: Tasks,
+    clock: Clock,
+    telemetry: Option[Telemetry],
+    stop_config: Stop,
+    idle: Option[u64],
+    status: Latest[Status],
+    watch: Option[Sender[Phase]],
+    observer: Option[StatusObserver],
+    current: Status,
+    to: Sender[LifeEvent],
+    inbox: Receiver[LifeEvent],
+    head_to: Sender[HeadInput],
+    connected: Option[Socket],
+    routes_to_readers: bool,
+    hosting: Option[HostControl],
+    finish_to: Sender[()],
+    serve_to: Sender[ServeInput],
+    drain: Latest[Option[DrainWindow]],
+    app_sockets: u64,
+    app_drain_ms: u64,
+    sockets_max: u64,
+    app_stop: Option[Sender[u64]],
+    shared_routes: Option[(u64, u64)],
+    cut: Latest[CutStatus],
+    heading: Option[Task[()]],
+    probe: Option[Sender[PlaceChargeProbe]],
+}
+
+fn serve_place_publish(take pub_to: PublisherPost, mut connected: Option[Socket],
+    mut listening: Option[PlaceListen], net: Option[Net], limit: u64, app_sockets: u64,
+    sockets_max: u64, front_generation: u64, wire_config: WireConfig, tasks: Tasks, clock: Clock,
+    shared_routes: Option[(u64, u64)], head_to: Sender[HeadInput], status: Latest[Status],
+    watch: Option[Sender[Phase]], observer: Option[StatusObserver], mut current: Status,
+    mut attached_sessions: Option[FrontTasks], mut front_owner: Option[LocalHttpFront],
+    mut pending_app_front: Option[std.http_front.Front], mut ready: Option[(PlaceFront,
+    PublisherPost)], mut start_failure: Option[StartError]) -> Result[(), StartError] waits {
+    if let Some(take attached) = replace(mut connected, None) {
+        let funding = place_front_funding(limit, app_sockets,
+            wire_config.socket.max_frame) ?=> hosting_shortage
+        match start_place_front(Connected(take attached), tasks, front_generation, sockets_max,
+            funding, shared_routes) {
+            Ok((take intake, take owners, take app_front)) => {
+                attached_sessions = Some(take owners)
+                pending_app_front = take app_front
+                ready = Some((take intake, take pub_to))
+            },
+            Error(take problem) => {
+                start_failure = Some(take problem)
+                let _ = channel.try_send(head_to, HeadClose)
+            },
+        }
+        return Ok(())
+    }
+    let made: Result[(core.Client[Result[Addr, NetError]], Inbox[Result[Addr, NetError]]),
+        Capacity] = conn.new(1u64, bytes 0u64)
+    let Ok((take address_to, take addressed)) = take made else {
+        start_failure = Some(Missing("Front start answer"))
+        let _ = channel.try_send(head_to, HeadClose)
+        return Ok(())
+    }
+    let (source, binds): (FrontSource, bool) = match replace(mut listening, None) {
+        Some(Configured(Network(at))) => {
+            let Some(network) = net else {
+                return Error(Listen(Denied))
+            }
+            (BindAddress(network, at, take address_to), true)
+        },
+        Some(Configured(Local(take dialing))) => (LocalOpens(limit + 1u64 + app_sockets,
+            local_socket(wire_config.socket), Some(take dialing)), false),
+        Some(Embedded) => (LocalOpens(limit + 1u64 + app_sockets, local_socket(wire_config.socket),
+            None), false),
+        _ => {
+            let _ = channel.try_send(head_to, HeadClose)
+            return Ok(())
+        },
+    }
+    match start_shared_front(take source, limit, wire_config, tasks, clock, shared_routes) {
+        Ok((take intake, take owner, take app_front)) => {
+            if binds {
+                match conn.receive(addressed) {
+                    Ok(Ok(address)) => {
+                        current.addr = Some(address)
+                        publish_phase(status, watch, observer, mut current,
+                            Starting(Listening(address)))?
+                    },
+                    take refused => {
+                        start_failure = Some(match take refused {
+                            Ok(Error(problem)) => Listen(problem),
+                            _ => Missing("Front Unit"),
+                        })
+                        let _ = channel.try_send(head_to, HeadClose)
+                        return Ok(())
+                    },
+                }
+            }
+            front_owner = Some(take owner)
+            pending_app_front = take app_front
+            ready = Some((take intake, take pub_to))
+        },
+        Error(take problem) => {
+            start_failure = Some(take problem)
+            let _ = channel.try_send(head_to, HeadClose)
+        },
+    }
+    Ok(())
+}
+
+fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_serving: scoped fn(
+    take PlaceFront, take PublisherPost, take Option[std.http_front.Front], take String, take Bytes,
+    bool, bool) -> Task[()], start_staging: scoped fn(take Box[StageRequest]) -> Option[Task[
+    ()]]) -> Result[Ended, StartError] waits {
+    let PlaceLoopSeed(report_wake, front_generation, wire_config: take wire_config, limit,
+        listen: take listen, net, tasks, clock, telemetry, stop_config, idle, status: take status,
+        watch: take watch, observer: take observer, current: take initial_current, to: take to,
+        inbox: take inbox, head_to: take head_to, connected: take initial_connected,
+        routes_to_readers, hosting: take hosting, finish_to: take finish_to,
+        serve_to: take serve_to, drain: take drain, app_sockets, app_drain_ms, sockets_max,
+        app_stop: take app_stop, shared_routes, cut: take cut, heading: take initial_heading,
+        probe: take probe) = take seed
+    let mut current = take initial_current
+    let mut connected = take initial_connected
+    let mut heading = take initial_heading
+    let mut serving: Option[Task[()]] = None
+    let mut drain_waiter: Option[Task[()]] = None
+    let mut ready: Option[(PlaceFront, PublisherPost)] = None
+    let mut charge_probe = take probe
+    let mut hint_front: Option[Sender[Bytes]] = None
+    let mut _front_owner: Option[LocalHttpFront] = None
+    let mut _attached_sessions: Option[FrontTasks] = None
+    let mut pending_app_front: Option[std.http_front.Front] = None
+    let mut listening = Some(take listen)
+    let mut staging: Option[Task[()]] = None
+    let mut phase: PlacePhase = OpeningPlace
+    let mut awaiting_store = false
+    let mut replace_front = false
+    let mut accept_answer: Option[Sender[()]] = None
+    let mut finishing: PlaceFinish = WaitingToFinish
+    let mut serve_done: Option[u64] = None
+    let mut fenced_drain = false
+    let mut next_due: Option[u64] = None
+    let mut start_failure: Option[StartError] = None
+    let mut idle_state: IdleState = IdleWaiting
+    let mut head_idle = false
+    let mut serve_idle = false
+    loop {
+        if place_online(phase) && !place_stopping(phase) && !place_retiring(finishing) &&
+            head_idle && serve_idle {
+            if let Some(ms) = idle {
+                if let IdleWaiting = idle_state {
+                    let at = std.clock.deadline_after_ms(host.mono_ns(clock), ms)
+                    idle_state = IdleArmed(at,
+                        std.clock.alarm(tasks, clock, at, to, IdleDeadline(at)))
+                }
+            }
+        }
+        if let DrainingPlace(was_online) = phase {
+            if !latest.read(cut).started {
+                if let Some(window) = drain_window(latest.read(drain)) {
+                    if host.mono_ns(clock) >= window.deadline {
+                        phase = ExpiredPlace(was_online)
+                        let _ = channel.try_send(serve_to, ServeWake)
+                    }
+                }
+            }
+        }
+        if place_expired(phase) && !latest.read(cut).started && (match serving {
+            None => true,
+            _ => false
+        }) {
+            if let Some(take handle) = replace(mut heading, None) {
+                let mut active_head = take handle
+                task.cancel(mut active_head)
+                let _ = task.join(take active_head)
+            }
+            if let Some(StopLost) = start_failure {
+                return Error(StopLost)
+            }
+            return Ok(Forced(match serve_done {
+                Some(count) => count,
+                None => 0u64
+            }))
+        } else if !place_expired(phase) {
+            if none(heading) && none(serving) && (!place_retiring(finishing) || serve_done !=
+                None) {
+                if let Some(take problem) = replace(mut start_failure, None) {
+                    return Error(take problem)
+                }
+                if !place_online(phase) {
+                    return Ok(Unstarted)
+                }
+                if report_wake && fenced_drain {
+                    let Some(take control) = take hosting else {
+                        return Error(Missing("wake lifecycle"))
+                    }
+                    finish_wake(take control, next_due)?
+                }
+                return Ok(Stopped(next_due))
+            }
+            if serve_done != None {
+                let can_finish = match finishing {
+                    SettledPlace => true,
+                    RetiringPlace => true,
+                    _ => false
+                }
+                if can_finish {
+                    let _ = channel.try_send(finish_to, ())
+                    let _ = channel.try_send(head_to, HeadFinish)
+                    finishing = if place_retiring(finishing) {
+                        FinishingRetired
+                    } else {
+                        FinishSent
+                    }
+                }
+            }
+        }
+        let next = match channel.try_receive(inbox) {
+            Ok(take received_event) => Some(take received_event),
+            _ => None
+        }
+        let received_event = match take next {
+            Some(take received_event) => take received_event,
+            None => {
+                if let Some((take listener, take pub_to)) = replace(mut ready, None) {
+                    let measure_charge = !none(charge_probe)
+                    if let Some(take announce_probe) = replace(mut charge_probe, None) {
+                        let _ = channel.try_send(announce_probe, PlaceChargeProbe(
+                            serve: channel.sender(serve_to), publisher: share_post(pub_to)))
+                    }
+                    if routes_to_readers {
+                        hint_front = Some(channel.sender(listener.fence.responses))
+                    }
+                    serving = Some(start_serving(take listener, take pub_to,
+                        replace(mut pending_app_front, None), string.from(current.target),
+                        clone(current.digest), replace_front, measure_charge))
+                }
+                match channel.receive(inbox) {
+                    Ok(take incoming_event) => take incoming_event,
+                    Error(_) => return Error(Missing("lifecycle"))
+                }
+            },
+        }
+        let (life_input, hold_head) = match take received_event {
+            HeadIdleChecked(Some(take held)) if !place_stopping(phase) && !place_retiring(
+                finishing) && head_idle && serve_idle && idle_pending(idle_state) => (StopRequested(
+                true), Some(take held)),
+            take other => (take other, None),
+        }
+        match take life_input {
+            StopRequested(sent) => {
+                // A stop channel closed with no stop sent drains as a stop, then ends StopLost.
+                if !sent && none(start_failure) {
+                    start_failure = Some(StopLost)
+                }
+                if place_stopping(phase) {
+                    continue
+                }
+                let was_online = place_online(phase)
+                if latest.read(cut).started {
+                    phase = DeferredStop(was_online)
+                    continue
+                }
+                let started = host.mono_ns(clock)
+                phase = DrainingPlace(was_online)
+                let idle_stop = !none(hold_head)
+                fenced_drain = note_idle_stop(telemetry, idle, idle_stop)
+                let bounds = if idle_stop {
+                    Stop(lag_ms: 0u64, grace_ms: stop_config.grace_ms)
+                } else {
+                    stop_config
+                }
+                drain_waiter = Some(start_drain(bounds, started, clock, tasks, to, drain)?)
+                if let Some(app_to) = app_stop {
+                    let _ = channel.try_send(app_to, order.min(
+                        std.clock.deadline_after_ms(started, bounds.grace_ms),
+                        std.clock.deadline_after_ms(started, app_drain_ms)))
+                }
+                publish_phase(status, watch, observer, mut current, Draining)?
+                idle_state = IdleWaiting
+                if idle_stop || awaiting_store {
+                    awaiting_store = false
+                    let _ = channel.try_send(head_to, HeadClose)
+                } else {
+                    let _ = channel.try_send(head_to, PauseDeadline(0u64))
+                    if let Some(_) = replace(mut ready, None) {
+                        let _ = channel.try_send(head_to, HeadClose)
+                    }
+                }
+                let _ = take hold_head
+                if !was_online {
+                    let _ = channel.try_send(serve_to, ServeWake)
+                }
+            },
+            Recovered => if place_stopping(phase) {
+                let _ = channel.try_send(head_to, HeadClose)
+            } else {
+                publish_phase(status, watch, observer, mut current, Starting(Activating))?
+                let _ = channel.try_send(head_to, HeadContinue)
+            },
+            Activated(take release, version, identity, take read, take reported) => {
+                current.read = take read
+                current.release = take release
+                current.activation = version
+                current.store_id = identity
+                if place_stopping(phase) {
+                    publish_phase(status, None, observer, mut current, Draining)?
+                    let _ = channel.try_send(head_to, HeadClose)
+                } else {
+                    publish_phase(status, watch, observer, mut current, Starting(Publishing))?
+                    if let Some(control) = hosting {
+                        awaiting_store = true
+                        let opened = host_place_opened(current, host.mono_ns(clock), sockets_max,
+                            take reported)
+                        if let Error(_) = channel.send(control.answer, take opened) {
+                            return Error(Missing("host control"))
+                        }
+                    } else {
+                        let _ = channel.try_send(head_to, HeadContinue)
+                    }
+                }
+            },
+            StoreAttention(take seen, counts) => publish_store(status, observer, mut current,
+                take seen, counts)?,
+            Published(take pub_to) => if place_stopping(phase) {
+                let _ = channel.try_send(head_to, HeadClose)
+            } else {
+                serve_place_publish(take pub_to, mut connected, mut listening, net, limit,
+                    app_sockets, sockets_max, front_generation, wire_config, tasks, clock,
+                    shared_routes, head_to, status, watch, observer, mut current,
+                    mut _attached_sessions, mut _front_owner, mut pending_app_front, mut ready,
+                    mut start_failure)?
+            },
+            ServePrepared if !place_stopping(phase) => {
+                let start_message = match replace(mut hint_front, None) {
+                    Some(take front) => HintFront(take front),
+                    None => HeadContinue,
+                }
+                let _ = channel.send(head_to, take start_message)
+                publish_ready(status, watch, observer, mut current, head_to)?
+                on_ready(wire_config.socket.max_frame)
+                phase = match phase {
+                    DeferredStop(_) => DeferredStop(true),
+                    _ => OnlinePlace
+                }
+                let _ = channel.try_send(serve_to, ServeStart)
+                if let Some(take done) = replace(mut accept_answer, None) {
+                    let _ = channel.try_send(done, ())
+                }
+            },
+            ServePrepared => {
+                let _ = channel.try_send(serve_to, ServeWake)
+                let _ = channel.try_send(head_to, HeadClose)
+            },
+            ReplacementFront(take socket) => if replace_front && !place_stopping(phase) {
+                if let Some(take old) = replace(mut _attached_sessions, None) {
+                    finish_front_sessions(take old)
+                }
+                let funding = place_front_funding(limit, 0u64,
+                    wire_config.socket.max_frame) ?=> hosting_shortage
+                let (take front, take owners) = start_front_sessions(Connected(take socket), tasks,
+                    front_generation, sockets_max, funding)?
+                _attached_sessions = Some(take owners)
+                let _ = channel.send(serve_to, ReplaceFront(box.new(take front)))
+            },
+            StoreAccepted(take done, reattach) => if awaiting_store {
+                replace_front = reattach && routes_to_readers && none(shared_routes)
+                awaiting_store = false
+                accept_answer = Some(take done)
+                let _ = channel.try_send(head_to, HeadContinue)
+            },
+            StageRequested(take asked) => {
+                staging = start_staging(take asked)
+            },
+            AdmissionClose => {
+                if let Some(_) = serving {
+                    let _ = channel.try_send(head_to, HeadClose);
+                    let _ = channel.try_send(serve_to, ServeWake)
+                }
+            },
+            DrainExpired => {
+                if !latest.read(cut).started {
+                    phase = ExpiredPlace(place_online(phase))
+                    let _ = channel.try_send(serve_to, ServeWake)
+                }
+            },
+            IdleDeadline(at) => if !place_stopping(phase) && !place_retiring(finishing) {
+                if let IdleArmed(due, _) = idle_state {
+                    if at == due {
+                        idle_state = match channel.try_send(serve_to, CheckServeIdle) {
+                            Ok(()) => CheckingServe(Some(due)),
+                            Error(_) => IdleWaiting,
+                        }
+                    }
+                }
+            },
+            HeadIdle(value) => {
+                head_idle = value
+                if !value {
+                    invalidate_idle(mut idle_state)
+                }
+            },
+            ServeIdle(value) => {
+                serve_idle = value
+                if !value {
+                    invalidate_idle(mut idle_state)
+                }
+            },
+            ServeIdleChecked(take held) => {
+                if !place_stopping(phase) && !place_retiring(finishing) && head_idle {
+                    if let CheckingServe(Some(due)) = idle_state {
+                        if let Some(take permit) = take held {
+                            if let Ok(()) = channel.try_send(head_to, CheckHeadIdle) {
+                                idle_state = CheckingHead(Some(due), take permit)
+                                continue
+                            }
+                        }
+                    }
+                }
+                idle_state = IdleWaiting
+            },
+            HeadIdleChecked(_) => {
+                idle_state = IdleWaiting
+            },
+            Settled => if let WaitingToFinish = finishing {
+                finishing = SettledPlace
+            },
+            WritesPaused => if !place_stopping(phase) {
+                publish_phase(status, watch, observer, mut current, Paused)?
+            },
+            WritesResumed => match phase {
+                DeferredStop(was_online) => {
+                    phase = if was_online {
+                        OnlinePlace
+                    } else {
+                        OpeningPlace
+                    }
+                    let _ = channel.try_send(to, StopRequested(true))
+                },
+                DrainingPlace(_) => (),
+                ExpiredPlace(_) => (),
+                _ => publish_phase(status, watch, observer, mut current, Ready)?,
+            },
+            RetirePlace => {
+                finishing = match finishing {
+                    FinishSent => FinishingRetired,
+                    FinishingRetired => FinishingRetired,
+                    _ => RetiringPlace
+                }
+                idle_state = IdleWaiting
+                if let Error(_) = channel.send(serve_to, ServeRetire) {
+                    serve_done = Some(0u64)
+                }
+            },
+            HeadEnded(take ending) => {
+                if let Some(take handle) = replace(mut heading, None) {
+                    let _ = task.join(take handle)
+                }
+                match take ending {
+                    Ok(due) => {
+                        next_due = due
+                    },
+                    Error(take problem) => {
+                        if let Some((take actual, take origin)) = open_deposed(problem) {
+                            depose(mut serving, hosting, actual, origin)
+                            return Ok(Deposed(take actual, take origin))
+                        }
+                        if place_online(phase) {
+                            // A failed head cannot settle calls or participate in a drain.
+                            if let Some(take handle) = replace(mut serving, None) {
+                                let _ = task.cancel_join(take handle)
+                            }
+                            return Error(take problem)
+                        }
+                        if let Some(host) = hosting {
+                            let response = place_open_refusal(problem)
+                            let _ = channel.send(host.answer, take response)
+                            if let Ok(()) = channel.receive(host.sent) {}
+                        }
+                        if !place_stopping(phase) {
+                            if let None = start_failure {
+                                start_failure = Some(take problem)
+                            }
+                        }
+                    },
+                }
+            },
+            ServeEnded(take ending) => {
+                if let Some(take handle) = replace(mut serving, None) {
+                    let _ = task.join(take handle)
+                }
+                match take ending {
+                    Ok(count) => {
+                        serve_done = Some(count)
+                    },
+                    Error(take problem) => if place_online(phase) {
+                        return Error(take problem)
+                    } else {
+                        start_failure = Some(take problem)
+                        let _ = channel.try_send(head_to, HeadClose)
+                    },
+                }
+            },
+        }
+    }
+}
