@@ -4,8 +4,9 @@
 #   build-static-lld DIR [package]   build and package DIR/ld.lld, or package an
 #                                   already-built linker, and print its lock record
 #
-# The result is ld.lld only: the ELF, Mach-O and WebAssembly ports (lld-ports.patch;
-# `ld.lld -flavor darwin` is ld64.lld), X86 and AArch64, Release without assertions, linked -static-pie and stripped. A static PIE
+# The result is ld.lld only: the ELF, Mach-O and WebAssembly ports (lld-ports.patch),
+# with X86, AArch64 and WebAssembly backends. It is built in Release without
+# assertions, linked -static-pie and stripped. A static PIE
 # finds unwind tables through PT_GNU_EH_FRAME; a plain -static binary's crtbeginT
 # registers .eh_frame instead and libgcc then classifies every FDE at start-up
 # (about 10 M instructions per run). A static PIE also refuses DT_RUNPATH, so the
@@ -83,24 +84,26 @@ PYARM
 fi
 strip --strip-all -o "$dir/ld.lld" "$dir/build/bin/lld"
 
-[[ "$(readelf -h "$dir/ld.lld" | awk '$1 == "Type:" { print $2 }')" == DYN ]] || fail "ld.lld is not a static PIE"
-! readelf -d "$dir/ld.lld" | grep -q '(NEEDED)\|(RUNPATH)' || fail "ld.lld loads a library"
-! readelf -l "$dir/ld.lld" | grep -q INTERP || fail "ld.lld needs an interpreter"
-[[ "$("$dir/ld.lld" --version)" == *" $version "* ]] || fail "ld.lld does not report $version"
+elf_header=$(LC_ALL=C readelf -h "$dir/ld.lld")
+elf_dynamic=$(LC_ALL=C readelf -d "$dir/ld.lld")
+elf_segments=$(LC_ALL=C readelf -l "$dir/ld.lld")
+[[ "$(awk '$1 == "Type:" { print $2 }' <<< "$elf_header")" == DYN ]] || fail "ld.lld is not a static PIE"
+! grep -Eq '\((NEEDED|RPATH|RUNPATH)\)' <<< "$elf_dynamic" || fail "ld.lld declares dynamic library inputs"
+! grep -qw INTERP <<< "$elf_segments" || fail "ld.lld needs an interpreter"
+[[ "$("$dir/ld.lld" -flavor gnu --version)" == *" $version "* ]] || fail "ld.lld does not report $version"
 [[ "$("$dir/ld.lld" -flavor darwin --version)" == *" $version"* ]] || fail "ld.lld has no Mach-O port"
 [[ "$("$dir/ld.lld" -flavor wasm --version)" == *" $version"* ]] || fail "ld.lld has no WebAssembly port"
 # Version output does not exercise LLD's thread pool or input object readers.
 smoke=$(mktemp -d "$dir/link-smoke.XXXXXXXX")
 trap 'rm -rf "$smoke"' EXIT
-ln -s "$dir/ld.lld" "$smoke/wasm-ld"
 printf '.globl answer\nanswer:\n.functype answer () -> (i32)\ni32.const 42\nend_function\n' |
   "$dir/build/bin/llvm-mc" -triple=wasm32 -filetype=obj -o "$smoke/answer.o"
-"$smoke/wasm-ld" --no-entry --export=answer "$smoke/answer.o" -o "$smoke/answer.wasm"
+"$dir/ld.lld" -flavor wasm --no-entry --export=answer "$smoke/answer.o" -o "$smoke/answer.wasm"
 [[ "$(od -An -tx1 -N8 "$smoke/answer.wasm" | xargs)" == "00 61 73 6d 01 00 00 00" ]] || fail "invalid Wasm module"
 printf '.globl _main\n_main:\nret\n' | "$dir/build/bin/llvm-mc" -triple=arm64-apple-macos -filetype=obj -o "$smoke/main.o"
 "$dir/ld.lld" -flavor darwin -arch arm64 -platform_version macos 26.0 26.0 -e _main "$smoke/main.o" -o "$smoke/app"
 printf '.globl _start\n_start:\nret\n' | "$dir/build/bin/llvm-mc" -triple="$arch-linux-gnu" -filetype=obj -o "$smoke/start.o"
-"$dir/ld.lld" "$smoke/start.o" -o "$smoke/elf"
+"$dir/ld.lld" -flavor gnu "$smoke/start.o" -o "$smoke/elf"
 readelf -h "$smoke/elf"
 variant=$arch
 [[ "$arch" != aarch64 ]] || variant=$arch-armgnu14
