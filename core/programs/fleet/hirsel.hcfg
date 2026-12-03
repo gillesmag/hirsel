@@ -36,9 +36,9 @@ pkg_v1.Package(
     ],
     dependencies: [
         ("s3", Published(package: "hirsel.ai/s3", major: 1,
-        root: "sha256:d28143523c578e613d1db7f6815b1108861d7dec119a9806fd61cb231569487e",
+        root: "sha256:54f3929a4170d1c1dcb5749d110c2343ceb7b1189b69d2d53e17ab8a746114bb",
         locator: Git(url: "https://github.com/hirsel-lang/s3",
-        rev: "3bb11c00c7bffabc5771460741bb9e8ab2154ae5", reference: None, dir: None),
+        rev: "59a7c1f005c4bcdaf5fadbb92f42155e7f770459", reference: None, dir: None),
         authority: [Net, Clock, Random, Tasks, Secret, Cred])),
         ("quic", Published(package: "hirsel.ai/quic", major: 1,
             root: "sha256:867cecb88a269fa23518eccd210e664dd8b4a27ac8ec6731a55644300b85d0b4",
@@ -50,10 +50,10 @@ pkg_v1.Package(
         ("certs", Published(
             package: "hirsel.ai/certs",
             major: 1,
-            root: "sha256:984126a135201543c0dbb5a76680612e5937be6d1652d73d7c438481c994b7bc",
+            root: "sha256:5e7e2f472656c3205260475d6f1cbfbe7ef46ebaf471e2d35fdde41fe8fe7b5e",
             locator: Git(
                 url: "https://github.com/hirsel-lang/certs",
-                rev: "fc4862c8bad90e1c58f9d35d4166980f678e707d",
+                rev: "ed00b13b016bfbdfcb278042627e2937adbfb86a",
                 reference: None,
                 dir: Some("certs"),
             ),

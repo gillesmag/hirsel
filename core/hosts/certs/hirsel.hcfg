@@ -35,10 +35,10 @@ pkg_v1.Package(
         ("certs", Published(
             package: "hirsel.ai/certs",
             major: 1,
-            root: "sha256:984126a135201543c0dbb5a76680612e5937be6d1652d73d7c438481c994b7bc",
+            root: "sha256:5e7e2f472656c3205260475d6f1cbfbe7ef46ebaf471e2d35fdde41fe8fe7b5e",
             locator: Git(
                 url: "https://github.com/hirsel-lang/certs",
-                rev: "fc4862c8bad90e1c58f9d35d4166980f678e707d",
+                rev: "ed00b13b016bfbdfcb278042627e2937adbfb86a",
                 reference: None,
                 dir: Some("certs"),
             ),
