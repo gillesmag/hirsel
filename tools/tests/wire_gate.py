@@ -40,14 +40,25 @@ def main():
         if args.case:
             report = out / 'case.json'
             command = admission + ['--case', args.case, '--report', str(report)]
-            if args.case == 'resend_same_p':
-                subprocess.run(build + ['--admission-only'], cwd=ROOT, check=True)
-                command += ['--server', fixture('admission')]
-            subprocess.run(command, cwd=ROOT, check=True)
-            rows = json.loads(report.read_text())
-            if rows != [{'law': args.case, 'passed': True}]:
-                raise ValueError(f'expected exactly one executed {args.case} case: {rows}')
-            return 0
+            receipt = dict(case=args.case, verdict='fail', checkpoint='build the selected fixture',
+                           backend=args.backend)
+            try:
+                if args.case == 'resend_same_p':
+                    subprocess.run(build + ['--admission-only'], cwd=ROOT, check=True)
+                    command += ['--server', fixture('admission')]
+                receipt['checkpoint'] = 'admission assertions'
+                result = subprocess.run(command, cwd=ROOT)
+                rows = json.loads(report.read_text()) if report.exists() else None
+                receipt['expected'] = [{'law': args.case, 'passed': True}]
+                receipt['observed'] = rows
+                if result.returncode:
+                    return result.returncode
+                if rows != receipt['expected']:
+                    raise ValueError(f'expected exactly one executed {args.case} case: {rows}')
+                receipt.update(verdict='pass', checkpoint='assertions complete')
+                return 0
+            finally:
+                print('HIRSEL_SCENARIO ' + json.dumps(receipt), flush=True)
         steps = [
             ('build echo/finish', build),
             ('build session', build + ['--session-only']),

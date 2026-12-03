@@ -238,6 +238,7 @@ def trace_receipt(stdout: str) -> tuple[str, str]:
 def run_gate(argv: list[str] | None = None, env: dict[str, str] | None = None) -> int:
     active_env = os.environ if env is None else env
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", choices=[TEST_DEFINITION])
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--runtime", type=Path, default=active_env.get("HIRSEL_CORE_RT_ARCHIVE"))
     parser.add_argument("--seed", help=f"explicit u64 seed (overrides {SEED_ENV} and CI derivation)")
@@ -312,6 +313,13 @@ def run_gate(argv: list[str] | None = None, env: dict[str, str] | None = None) -
             reason=None if passed else reason,
         )
 
+    if args.case:
+        print("HIRSEL_SCENARIO " + json.dumps(dict(
+            case=TEST_DEFINITION, verdict="pass" if passed else "fail", seed=seed,
+            checkpoint=reached_fault or "crash trace comparison", backend=args.backend or "cranelift",
+            expected="one freshly executed body per run and two identical traces",
+            observed="two identical traces" if passed else reason,
+        )), flush=True)
     if passed:
         exec_note = f", test_wall_ms={test_wall_ms:.1f}" if test_wall_ms is not None else ""
         print(f"STORE CRASH SIM: PASS (seed={seed}, identical_traces=2, reached_fault={reached_fault}, "

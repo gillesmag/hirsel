@@ -1,4 +1,5 @@
 """FLT-10 s5. A drain moves an acknowledged cell between two installed hosts."""
+import argparse
 from contextlib import ExitStack
 from dataclasses import dataclass
 import json
@@ -118,7 +119,7 @@ def serving_pids(host):
     return [pid for pid, argv in descendants(host.pid) if argv[0].endswith("/pack_host")]
 
 
-def move(hirsel, work):
+def move(hirsel, work, receipt):
     started = time.monotonic()
     env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"),
                XDG_CONFIG_HOME=str(work / "config"), TMPDIR=str(work))
@@ -199,6 +200,7 @@ def move(hirsel, work):
         epoch = int.from_bytes(bucket.objects[HEAD][48:56], "little")
         bucket.stop_epoch = epoch + 1
         started_ns = time.monotonic_ns()
+        receipt["checkpoint"] = "drain and held claim reply"
         assert run("fleet", "drain", "2", "--state", control)["record"]["accepted"]
         assert bucket.claimed.wait(60), "the destination never claimed the source's Store"
         assert head_frames(bucket.claimed_head)[0x00E0][24] == 0, "handoff requires a Permit"
@@ -207,6 +209,7 @@ def move(hirsel, work):
         kill_child(target.launcher, child)
         released_ns = time.monotonic_ns()
         bucket.release.set()
+        receipt["checkpoint"] = "recover the destination after the lost claim reply"
         recovered = until("the destination did not recover its lost open",
                           lambda: (s := status(target))["health"] == "Serving" and s)
         assert recovered["store_id"] == opened["store_id"] and opened["store_id"]
@@ -218,6 +221,7 @@ def move(hirsel, work):
         acknowledged_ns = time.monotonic_ns()
         # A stale serving process must lose its next durable write. A source
         # that already observed the fence may have parked the group first.
+        receipt["checkpoint"] = "depose the source and verify the destination writes"
         stale_attempted = status(source)["health"] == "Serving"
         if stale_attempted:
             stale = subprocess.run([hirsel, "call", image, "--url", f"ws://{source.listen}/hirsel",
@@ -229,11 +233,27 @@ def move(hirsel, work):
         assert swap(hirsel, env, target.state, target.listen, 175) == 174
         assert run("fleet", "drain", "2", "--wait=60s", "--state", control)["record"]["completed"]
         assert not bucket.denied
+        receipt["checkpoint"] = "verify the recovery I/O budget"
         recovery_io_budget(bucket, started_ns, released_ns, acknowledged_ns, stale_attempted)
+        receipt["checkpoint"] = "assertions complete"
+
+
+def main():
+    name = "fleet_move_deposes_previous_holder"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", choices=[name])
+    args = parser.parse_args()
+    receipt = dict(case=name, verdict="fail", checkpoint="provision the source and destination")
+    hirsel = (Path(os.environ["HIRSEL_TOOLCHAIN_BUNDLE"]) / "hirsel").resolve()
+    try:
+        with tempfile.TemporaryDirectory(prefix="fleet-move-", dir=os.environ.get("HIRSEL_OPERATOR_TEST_ROOT")) as temp:
+            move(hirsel, Path(temp), receipt)
+        receipt["verdict"] = "pass"
+    finally:
+        if args.case:
+            print("HIRSEL_SCENARIO " + json.dumps(receipt), flush=True)
+    print(name)
 
 
 if __name__ == "__main__":
-    hirsel = (Path(os.environ["HIRSEL_TOOLCHAIN_BUNDLE"]) / "hirsel").resolve()
-    with tempfile.TemporaryDirectory(prefix="fleet-move-", dir=os.environ.get("HIRSEL_OPERATOR_TEST_ROOT")) as temp:
-        move(hirsel, Path(temp))
-    print("fleet_move_deposes_previous_holder")
+    main()

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Filtered gates follow live case identities through cost and width ownership."""
 from pathlib import Path
+from io import StringIO
+import json
 from contextlib import contextmanager
 from types import SimpleNamespace
 import runpy
@@ -91,6 +93,56 @@ class FilterOwners(unittest.TestCase):
             ), patch.object(self.globals['subprocess'], 'run', return_value=SimpleNamespace(returncode=0)) as run:
                 self.assertEqual(self.tool['main'](['suite', '--', name, '--exact', '--nocapture']), code)
                 self.assertIn(f'HIRSEL_TEST_FILTER_CASES=root//:{target} {name}', run.call_args.args[0])
+
+    def test_scenario_listing_uses_canonical_selectors(self):
+        target = 'root//:scenario-gate'
+        names = ['ordered_move', 'pkg@1/leaf/seeded_case']
+        graph = {target: dict(labels=['gate'])}
+        with patch.dict(self.globals, graph_for=lambda *_: graph, print_execution_route=lambda _: None,
+                        SCENARIOS={'scenario-gate': dict.fromkeys(names, ())}), \
+                patch('sys.stdout', new_callable=StringIO) as output:
+            self.assertEqual(self.tool['main'](['--list', 'scenario-gate', '--']), 0)
+            self.assertEqual(json.loads(output.getvalue())['cases'], {'scenario-gate': names})
+
+    def test_scenario_replay_requires_fresh_matching_evidence(self):
+        case, target = 'pkg@1/leaf/seeded_case', 'scenario-gate'
+        label = 'root//:' + target
+        graph = {label: dict(labels=['gate'])}
+        events = self.globals['event_logs']
+
+        @contextmanager
+        def recorded(_):
+            yield self.root / 'events.pb.zst'
+
+        for result_case, execution, status, code in (
+            (case, 'fresh', events.PASS, 0), (case, 'cached', events.PASS, 2),
+            ('other_case', 'fresh', events.PASS, 2), (case, 'fresh', events.SKIP, 2),
+            (None, 'fresh', events.PASS, 2),
+        ):
+            marker = dict(case=result_case, verdict='pass', checkpoint='assertions complete', seed=41)
+            row = dict(status=status, details='HIRSEL_SCENARIO ' + json.dumps(marker),
+                       provenance=dict(execution=execution, command_succeeded=True))
+
+            def reports(_log, *, all_results, invocation):
+                self.assertTrue(all_results)
+                invocation.update(git_revision='a' * 40, has_local_changes=False)
+                return [(target, row)] if result_case else []
+
+            with self.subTest(case=result_case, execution=execution, status=status), patch.dict(
+                self.globals, graph_for=lambda *_: graph, print_execution_route=lambda _: None,
+                SCENARIOS={target: {case: ('seeded',)}},
+            ), patch.object(events, 'recorded', recorded), patch.object(events, 'test_results', reports), \
+                    patch.object(self.globals['subprocess'], 'run', return_value=SimpleNamespace(returncode=0)) as run, \
+                    patch('sys.stdout', new_callable=StringIO) as output:
+                self.assertEqual(self.tool['main'](['--seed', '41', target, '--', case, '--exact']), code)
+                command = run.call_args.args[0]
+                self.assertIn('--test-arg=' + case, command)
+                self.assertIn('--test-arg=41', command)
+                receipt = json.loads(output.getvalue().splitlines()[-1])
+                self.assertEqual(receipt['sha'], 'a' * 40)
+                self.assertEqual(receipt['replay'], f'tools/test-filter --seed 41 //:{target} -- {case} --exact')
+                self.assertEqual(receipt['verdict'], 'pass' if code == 0 else 'incomplete')
+
 
 
 if __name__ == '__main__':

@@ -3,6 +3,8 @@
 
     tools/test-filter [-c hirsel.tests=host] BINARY... -- FILTER --ignored
     tools/test-filter --list BINARY... -- FILTER --include-ignored
+    tools/test-filter --list GATE --
+    tools/test-filter [--seed N] GATE -- SCENARIO --exact
     tools/test-filter GATE -- GATE --exact
 
 BINARY is the suite name without a shard suffix. Listings execute no bodies. The run retains the caller's libtest arguments and requires a body.
@@ -16,12 +18,19 @@ import runpy
 import shlex
 import subprocess
 import sys
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/buck2'))
 import event_logs
 
 CONSUMERS = runpy.run_path(str(ROOT / 'tools/consumers'))
+# Each selector is the exact name accepted and reported by the owning script.
+SCENARIOS = {
+    'core-store-crash-sim': {'store@1/store/test_store_crash_sim': ('seeded',)},
+    'core-wire-fixtures': {'resend_same_p': ('host',)},
+    'fleet-host-move': {'fleet_move_deposes_previous_holder': ('host',)},
+}
 
 
 def family(label):
@@ -170,6 +179,67 @@ def run_gate(label, config, args):
     return status
 
 
+def scenario_marker(details, case):
+    prefix = 'HIRSEL_SCENARIO '
+    rows = [json.loads(line[len(prefix):]) for line in details.splitlines() if line.startswith(prefix)]
+    if len(rows) == 1 and isinstance(rows[0], dict) and rows[0].get('case') == case:
+        return rows[0]
+    return None
+
+
+def run_scenario(label, case, features, config, args):
+    seeded = 'seeded' in features
+    if args.seed is not None and not seeded:
+        raise ValueError(f'{case} does not take a seed')
+    if args.env:
+        raise ValueError('scenario replay accepts --seed for seeded scenarios')
+    seed = (0 if args.seed is None else args.seed) if seeded else None
+    if seed is not None and not 0 <= seed < 2**64:
+        raise ValueError('scenario seed must be an unsigned 64-bit integer')
+
+    invocation = {}
+    requirements = ('prepared Linux checkout with host loopback isolation'
+                    if 'host' in features else 'prepared checkout with the configured Buck2 execution route')
+    target = label.removeprefix('root')
+    replay = ['tools/test-filter', *config]
+    if seed is not None:
+        replay += ['--seed', str(seed)]
+    replay += [target, '--', case, '--exact']
+    command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config,
+               '-c', f'hirsel.qualification_run={uuid.uuid4().hex}', label, '--',
+               '--test-arg=--case', f'--test-arg={case}']
+    if seed is not None:
+        command += ['--test-arg=--seed', f'--test-arg={seed}']
+    with event_logs.recorded('test-filter-scenario') as log:
+        print(f'test-filter: replay {shlex.join(replay)}', flush=True)
+        status = subprocess.run([*command[:2], '--event-log', str(log), *command[2:]], cwd=ROOT).returncode
+    try:
+        records = event_logs.test_results(log, all_results=True, invocation=invocation)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f'test-filter: scenario log could not be decoded: {error}', file=sys.stderr)
+        records = []
+    result = records[0][1] if len(records) == 1 and records[0][0] == target.removeprefix('//:') else {}
+    provenance = result.get('provenance', {})
+    marker = None
+    try:
+        if provenance.get('execution') == 'fresh':
+            marker = scenario_marker(result['details'], case)
+    except ValueError:
+        pass
+    fresh_pass = (status == 0 and result.get('status') == event_logs.PASS
+                  and provenance.get('command_succeeded') and invocation.get('git_revision')
+                  and not invocation.get('command_error'))
+    passed = (fresh_pass and marker and marker.get('verdict') == 'pass'
+              and marker.get('checkpoint') and type(marker.get('seed')) is type(seed)
+              and marker.get('seed') == seed)
+    outcome = 'pass' if passed else 'fail' if result.get('status') == event_logs.FAIL else 'incomplete'
+    receipt = dict(sha=invocation.get('git_revision'), local_changes=invocation.get('has_local_changes'),
+                   target=target, case=case, seed=seed, verdict=outcome, scenario=marker,
+                   replay=shlex.join(replay), requirements=requirements, event_log=str(log))
+    print(json.dumps(receipt), flush=True)
+    return 0 if passed else status or 2
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if '--' not in argv:
@@ -180,9 +250,12 @@ def main(argv=None):
     parser.add_argument('-j', '--num-threads', type=int)
     parser.add_argument('--target-platforms')
     parser.add_argument('--env', action='append', default=[])
+    parser.add_argument('--seed', type=int, help='seed for a seeded scenario')
     parser.add_argument('--list', action='store_true', help='show owners and cases without running bodies')
     parser.add_argument('binaries', nargs='+')
     args = parser.parse_args(argv[:split])
+    if args.list and args.seed is not None:
+        parser.error('--seed applies to scenario execution')
     arguments = argv[split + 1:]
     config = shlex.split(os.environ.get('HIRSEL_BUCK2_CONFIG', ''))
     config += [a for value in args.c for a in ('-c', value)]
@@ -193,12 +266,24 @@ def main(argv=None):
     print_execution_route(config)
     binaries = sorted({family(b) for b in args.binaries})
     graph = None
-    if len(binaries) == 1 and arguments == [binaries[0], '--exact']:
+    if len(binaries) == 1 and (arguments[-1:] == ['--exact'] and len(arguments) == 2
+                               or (args.list and not arguments)):
         graph = graph_for(binaries, config)
         label = 'root//:' + binaries[0]
         gate = graph.get(label)
         if gate and 'gate' in gate.get('labels', ()) and not gate.get('test_binary'):
-            return run_gate(label, config, args)
+            scenarios = SCENARIOS.get(binaries[0], {})
+            if scenarios and (not arguments or arguments[0] in scenarios):
+                if args.list:
+                    cases = arguments[:1] or sorted(scenarios)
+                    print(json.dumps(dict(targets=[label], cases={binaries[0]: cases})))
+                    return 0
+                return run_scenario(label, arguments[0], scenarios[arguments[0]], config, args)
+            if arguments == [binaries[0], '--exact'] and args.seed is None:
+                return run_gate(label, config, args)
+            raise ValueError(f'no scenario {arguments[:1]!r} in {binaries[0]}; available: {sorted(scenarios)}')
+    if args.seed is not None:
+        raise ValueError('--seed requires an exact scenario selection')
     targets, inventories = plan(binaries, config, arguments, graph)
     count = sum(map(len, targets.values()))
     print(f'test-filter: {count} cases on {len(targets)} owning targets; selector {arguments!r}', flush=True)
