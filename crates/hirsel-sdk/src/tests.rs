@@ -761,12 +761,26 @@ fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
     // Second module entry sharing leaf name `board` to test collision-free disambiguation
     let other_compute = entry("extra", "board");
 
+    // Room entry to prove `live.hirsel` maps every entry kind in slot order (including Room).
+    let mut room = entry("main", "lounge");
+    room.kind = EntryKind::Room;
+    room.args = scalar(0);
+    room.value = scalar(0);
+    room.result.clear();
+    blob(&mut room.result, &room.value);
+    blob(&mut room.result, &0u32.to_le_bytes());
+    blob(&mut room.result, &scalar(3));
+    blob(&mut room.result, &scalar(13));
+    for limit in [4u32, 0, 16, 64] {
+        room.result.extend_from_slice(&limit.to_le_bytes());
+    }
+
     let description = Describe {
         digest: vec![1, 2, 3],
         target: "x86_64-unknown-linux-gnu".into(),
         n_place: 16_777_216,
         revision: vec![9; 32],
-        exported: vec![tx, granted, query, event, other_compute],
+        exported: vec![tx, granted, query, event, other_compute, room],
         tables: vec![],
         bindings: vec![],
         hooks: vec![],
@@ -778,23 +792,28 @@ fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
 
     let manifest = &files["hirsel.hcfg"];
     assert!(manifest.contains("name: \"local/board_sdk\""));
+    assert!(manifest.contains("(\"place.hirsel\", \"place\")"));
+    assert!(manifest.contains("(\"live.hirsel\", \"live\")"));
     assert!(manifest.contains("Toolchain(package: \"std\", major: 1, authority: [])"));
     assert!(manifest.contains("Toolchain(package: \"runner\", major: 1, authority: [])"));
     assert!(!manifest.contains("store"));
 
     let source = &files["place.hirsel"];
-    // Must never link server selectors, registries, or store tables.
-    for forbidden in [
-        "runner.table_slot",
-        "runner.Slots",
-        "runner.feed(",
-        "code.describe",
-        "store.",
-    ] {
-        assert!(
-            !source.contains(forbidden),
-            "unexpected {forbidden} in:\n{source}"
-        );
+    let live = &files["live.hirsel"];
+    // Must never link server selectors, registries, or store tables in either module.
+    for (name, body) in [("place.hirsel", source), ("live.hirsel", live)] {
+        for forbidden in [
+            "runner.table_slot",
+            "runner.Slots",
+            "runner.feed(",
+            "code.describe",
+            "store.",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "unexpected {forbidden} in {name}:\n{body}"
+            );
+        }
     }
     // Disambiguated entry names (`main_board` vs `extra_board`), typed APIs, pending & acknowledge.
     assert!(source.contains("pub fn subscribe_main_board("));
@@ -806,6 +825,9 @@ fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
     assert!(source.contains("pub fn decode_updates_event("));
     assert!(source.contains("pub fn pending(api: Api)"));
     assert!(source.contains("pub fn acknowledge(mut api: Api,"));
+    assert!(source.contains("pub fn main_board_decode_raw("));
+    assert!(source.contains("pub fn main_board_apply_raw_delta("));
+    assert!(source.contains("pub fn lounge_room_entry("));
     // Desc composite key uses KeyedSlot + Arc[Row[K, V]]
     assert!(source.contains("pub type MainBoardSlot0Key = (u32, std.codec.Desc[String])"));
     assert!(source.contains("pub fn ranked_rows(i: MainBoardImage) -> View[List[Arc[runner.client.Row[MainBoardSlot0Key,"));
@@ -819,11 +841,62 @@ fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
     assert!(source.contains("encode_key_e2_s1(key)"));
     assert!(source.contains("runner.client.decode_cell_slot(rows, 2u16)?"));
 
+    // Typed live-actor facade (`live.hirsel`) backed by `runner@1/live` and LANG-14 safe wake.
+    assert!(live.contains("pub opaque type Live {"));
+    assert!(live.contains("pub fn open_live("));
+    assert!(live.contains("pub fn open_live_notifying("));
+    assert!(live.contains("pub fn posted_wake() -> runner.live.Wake"));
+    assert!(live.contains("runner.live.open_notifying("));
+    assert!(live.contains("pub fn status(live: Live) -> View[runner.live.ConnectionState]"));
+    assert!(live.contains("pub fn pending(live: Live) -> View[List[runner.live.PendingIntent]]"));
+    assert!(live.contains("pub fn acknowledge(mut live: Live, intent: runner.live.IntentId)"));
+    assert!(live.contains("pub fn close(take live: Live) -> runner.live.CloseReport waits"));
+    assert!(live.contains("pub fn subscribe_main_board(mut live: Live,"));
+    assert!(live.contains("pub fn subscribe_updates(mut live: Live,"));
+    assert!(live.contains("pub fn subscribe_lounge(mut live: Live,"));
+    assert!(live.contains("pub fn rows_ranked(live: Live, handle: MainBoardHandle)"));
+    assert!(live.contains("pub fn map_ranked(live: Live, handle: MainBoardHandle)"));
+    assert!(live.contains(
+        "pub fn get_ranked(live: Live, handle: MainBoardHandle, key: place.MainBoardSlot0Key)"
+    ));
+    assert!(live.contains("pub fn rows_scores(live: Live, handle: MainBoardHandle)"));
+    assert!(live.contains(
+        "pub fn map_scores(live: Live, handle: MainBoardHandle) -> Option[View[Map[Bytes,"
+    ));
+    assert!(live.contains(
+        "pub fn get_scores(live: Live, handle: MainBoardHandle, key: place.MainBoardSlot1Key)"
+    ));
+    assert!(live.contains("pub fn rows_counter(live: Live, handle: MainBoardHandle)"));
+    assert!(live.contains(
+        "pub fn get_counter(live: Live, handle: MainBoardHandle, key: place.MainBoardSlot2Key)"
+    ));
+    assert!(live.contains("pub fn write_note(mut live: Live,"));
+    assert!(live.contains("pub fn start_write_note(mut live: Live,"));
+    assert!(live.contains("pub fn settle_write_note(mut live: Live,"));
+    assert!(live.contains("pub fn decode_write_note_fate("));
+    assert!(live.contains("pub fn secret_ping(mut live: Live,"));
+    assert!(live.contains("pub fn extra_board(mut live: Live,"));
+    assert!(live.contains(
+        "runner.live.transact_entry_meta(place.write_note_entry(), (Recovered : runner.Recovery))"
+    ));
+    assert!(live.contains("runner.live.granted_entry_meta(place.secret_ping_entry())"));
+    assert!(live.contains(
+        "runner.live.query_entry_meta(place.main_board_entry(), place.main_board_row_checks())"
+    ));
+    assert!(live.contains(
+        "runner.live.event_entry_meta(place.updates_entry(), place.updates_row_checks())"
+    ));
+    assert!(live.contains("runner.live.compute_entry_meta(place.extra_board_entry())"));
+    assert!(live.contains(
+        "runner.live.room_entry_meta(place.lounge_room_entry(), place.lounge_row_checks())"
+    ));
+
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("board-sdk");
     write_hirsel(&description, &out).unwrap();
     assert!(out.join("hirsel.hcfg").is_file());
     assert!(out.join("place.hirsel").is_file());
+    assert!(out.join("live.hirsel").is_file());
     // Atomic republish overwrites cleanly, while invalid package names are refused.
     write_hirsel(&description, &out).unwrap();
     assert!(write_hirsel(&description, &dir.path().join("runner")).is_err());

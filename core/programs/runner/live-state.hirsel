@@ -190,6 +190,16 @@ pub fn query_entry_meta[A: codec, R: codec](entry: client.ViewEntry[A, R], take 
     }, validate_payload: None, is_returned_error: None)
 }
 
+pub fn room_entry_meta[A: codec, R: codec](entry: client.ViewEntry[A, R], take row_checks: List[
+    runner.RowCheck]) -> EntryMeta {
+    let reply_codec: std.codec.Codec[R] = std.codec.of()
+    EntryMeta(key: client.view_entry_key(entry), kind: Room, recovery: None,
+        row_checks: take row_checks, validate_reply: fn(raw: Bytes) -> Result[(),
+        std.codec.DecodeError] {
+        std.codec.validate(reply_codec, raw)
+    }, validate_payload: None, is_returned_error: None)
+}
+
 pub fn event_entry_meta[K: codec, R: codec, P: codec](entry: client.EventEntry[K, R, P],
     take row_checks: List[runner.RowCheck]) -> EntryMeta {
     let reply_codec: std.codec.Codec[R] = std.codec.of()
@@ -217,6 +227,16 @@ pub fn transact_entry_meta[A: codec, R: codec, E: codec](entry: client.Callee[A,
             _ => false,
         }
     }))
+}
+
+pub fn transact_raw_entry_meta[A: codec, R: codec](entry: client.Callee[A, R],
+    recovery: runner.Recovery) -> EntryMeta {
+    let reply_codec: std.codec.Codec[R] = std.codec.of()
+    EntryMeta(key: client.entry_key(entry), kind: Transact, recovery: Some(recovery),
+        row_checks: list.new(), validate_reply: fn(raw: Bytes) -> Result[(),
+        std.codec.DecodeError] {
+        std.codec.validate(reply_codec, raw)
+    }, validate_payload: None, is_returned_error: None)
 }
 
 pub fn compute_entry_meta[A: codec, R: codec](entry: client.Callee[A, R]) -> EntryMeta {

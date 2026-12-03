@@ -28,7 +28,7 @@ pub type LocalDone: codec + send {
     outcome: Outcome,
 }
 
-pub type Refusal: codec + send =
+pub type Refusal: codec + shareable + send =
     NoEntry
     | Malformed(Bad)
     | Overloaded

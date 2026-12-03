@@ -4,38 +4,17 @@
 //! (authority `[]`), never linking server table selectors, registry construction, or granted
 //! entry bodies.
 use crate::binding::{BindingEntry, BindingIr, EntryBinding, QueryBinding, SlotKeyIndex};
-use crate::{Describe, Error, QuerySlot, Recovery, SlotKind};
+use crate::{Describe, Error, Recovery, SlotKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
 
+mod live;
+mod names;
 mod ordered_key;
 mod schema;
-use schema::{
-    TypePool, hirsel_bytes_literal, hirsel_string_literal, sanitize_lower_ident,
-    sanitize_upper_ident,
-};
-
-const RESERVED_FUNCS: &[&str] = &[
-    "acknowledge",
-    "close",
-    "entry_keys",
-    "last_close_code",
-    "notify",
-    "open_dial",
-    "open_route",
-    "pending",
-    "place_digest",
-    "place_target",
-    "poll_finished",
-    "poll_finished_visiting",
-    "raw_client",
-    "reopen",
-    "resume_at",
-    "wait_for",
-    "wait_visiting",
-    "wrap_client",
-];
+use names::{PlannedEntry, plan_names};
+use schema::{TypePool, hirsel_bytes_literal, hirsel_string_literal};
 
 /// Generate the files of a native Hirsel Place binding package in memory.
 pub fn generate(
@@ -81,101 +60,6 @@ fn validate_package_name(raw: &str) -> Result<String, Error> {
     Ok(name)
 }
 
-struct PlannedEntry {
-    fn_name: String,
-    type_prefix: String,
-    slot_stems: Vec<String>,
-}
-
-fn plan_names(entries: &[BindingEntry<'_>]) -> Vec<PlannedEntry> {
-    let mut leaf_counts: BTreeMap<String, usize> = BTreeMap::new();
-    let mut slot_counts: BTreeMap<String, usize> = BTreeMap::new();
-    for entry in entries {
-        *leaf_counts
-            .entry(sanitize_lower_ident(entry.entry_name()))
-            .or_default() += 1;
-        for slot in entry.slots() {
-            *slot_counts
-                .entry(sanitize_lower_ident(&slot.name))
-                .or_default() += 1;
-        }
-    }
-
-    let mut used_fns: BTreeSet<String> = RESERVED_FUNCS.iter().map(|s| (*s).to_owned()).collect();
-    let mut used_types: BTreeSet<String> = BTreeSet::new();
-    let mut planned = Vec::with_capacity(entries.len());
-
-    for (i, entry) in entries.iter().enumerate() {
-        let leaf = sanitize_lower_ident(entry.entry_name());
-        let base_fn = if leaf_counts[&leaf] == 1 && !used_fns.contains(&leaf) {
-            leaf
-        } else {
-            let mut parts: Vec<String> = entry
-                .module_path()
-                .iter()
-                .map(|m| sanitize_lower_ident(m))
-                .collect();
-            parts.push(leaf);
-            parts.join("_")
-        };
-        let mut fn_name = base_fn.clone();
-        if !used_fns.insert(fn_name.clone()) {
-            fn_name = format!("{base_fn}_{i}");
-            let mut suffix = i;
-            while !used_fns.insert(fn_name.clone()) {
-                suffix += 1;
-                fn_name = format!("{base_fn}_{suffix}");
-            }
-        }
-
-        let base_ty = sanitize_upper_ident(&fn_name);
-        let mut type_prefix = base_ty.clone();
-        if !used_types.insert(type_prefix.clone()) {
-            type_prefix = format!("{base_ty}{i}");
-            let mut suffix = i;
-            while !used_types.insert(type_prefix.clone()) {
-                suffix += 1;
-                type_prefix = format!("{base_ty}{suffix}");
-            }
-        }
-
-        let mut used_slot_stems: BTreeSet<String> = BTreeSet::new();
-        let mut slot_stems = Vec::with_capacity(entry.slots().len());
-        for (s, slot) in entry.slots().iter().enumerate() {
-            let slot_leaf = sanitize_lower_ident(&slot.name);
-            let candidate = if slot_counts[&slot_leaf] == 1
-                && !used_slot_stems.contains(&slot_leaf)
-                && !used_fns.contains(&format!("{slot_leaf}_rows"))
-                && !used_fns.contains(&format!("{slot_leaf}_map"))
-                && !used_fns.contains(&format!("get_{slot_leaf}"))
-            {
-                slot_leaf
-            } else {
-                format!("{fn_name}_{slot_leaf}")
-            };
-            let mut stem = candidate.clone();
-            if !used_slot_stems.insert(stem.clone())
-                || used_fns.contains(&format!("{stem}_rows"))
-                || used_fns.contains(&format!("{stem}_map"))
-                || used_fns.contains(&format!("get_{stem}"))
-            {
-                stem = format!("{candidate}_{s}");
-            }
-            used_fns.insert(format!("{stem}_rows"));
-            used_fns.insert(format!("{stem}_map"));
-            used_fns.insert(format!("get_{stem}"));
-            slot_stems.push(stem);
-        }
-
-        planned.push(PlannedEntry {
-            fn_name,
-            type_prefix,
-            slot_stems,
-        });
-    }
-    planned
-}
-
 fn generate_ir(ir: &BindingIr<'_>, package_name: &str) -> Result<BTreeMap<String, String>, Error> {
     let manifest = format!(
         "pkg_v1.Package(\n\
@@ -183,24 +67,29 @@ fn generate_ir(ir: &BindingIr<'_>, package_name: &str) -> Result<BTreeMap<String
          \x20   version: \"1.0.0\",\n\
          \x20   min_hirsel: \"0.4.4\",\n\
          \x20   charge: ChargeV1,\n\
-         \x20   sources: [(\"place.hirsel\", \"place\")],\n\
+         \x20   sources: [\n\
+         \x20       (\"place.hirsel\", \"place\"),\n\
+         \x20       (\"live.hirsel\", \"live\"),\n\
+         \x20   ],\n\
          \x20   dependencies: [\n\
          \x20       (\"std\", Toolchain(package: \"std\", major: 1, authority: [])),\n\
          \x20       (\"runner\", Toolchain(package: \"runner\", major: 1, authority: [])),\n\
          \x20   ],\n\
          )\n"
     );
-    let place = render_place(ir)?;
+    let planned = plan_names(&ir.entries);
+    let place = render_place(ir, &planned)?;
+    let live = live::render_live(ir, &planned)?;
     Ok(BTreeMap::from([
         ("hirsel.hcfg".to_owned(), manifest),
         ("place.hirsel".to_owned(), place),
+        ("live.hirsel".to_owned(), live),
     ]))
 }
 
-fn render_place(ir: &BindingIr<'_>) -> Result<String, Error> {
-    let planned = plan_names(&ir.entries);
+fn render_place(ir: &BindingIr<'_>, planned: &[PlannedEntry]) -> Result<String, Error> {
     let mut reserved_types = BTreeSet::new();
-    for (entry, plan) in ir.entries.iter().zip(&planned) {
+    for (entry, plan) in ir.entries.iter().zip(planned) {
         let p = &plan.type_prefix;
         reserved_types.insert(format!("{p}Args"));
         reserved_types.insert(format!("{p}Result"));
@@ -221,7 +110,7 @@ fn render_place(ir: &BindingIr<'_>) -> Result<String, Error> {
     let mut custom_key_code = String::new();
     let mut entry_code = String::new();
 
-    for (i, (entry, plan)) in ir.entries.iter().zip(&planned).enumerate() {
+    for (i, (entry, plan)) in ir.entries.iter().zip(planned).enumerate() {
         let p = &plan.type_prefix;
         let f = &plan.fn_name;
         let args_ty = format!("{p}Args");
@@ -444,7 +333,7 @@ fn recovery_expr(recovery: Option<Recovery>) -> String {
     }
 }
 
-fn param_mode(name: &str, ty: &str, moving: bool) -> String {
+pub(super) fn param_mode(name: &str, ty: &str, moving: bool) -> String {
     if moving {
         format!("take {name}: {ty}")
     } else {
@@ -680,6 +569,71 @@ fn emit_subscribable_entry(
 
     writeln!(
         out,
+        "pub fn {f}_decode_raw(raw_value: Bytes, rows: List[runner.Row],\n\
+         \x20   version: Option[u64]) -> Result[{image_ty}, std.codec.DecodeError] {{\n\
+         \x20   let codec: std.codec.Codec[{val_ty}] = std.codec.of()\n\
+         \x20   let value = std.codec.decode(codec, raw_value)?\n\
+         \x20   {f}_decode_rows({val_fwd}, rows, version)\n\
+         }}\n"
+    )?;
+
+    let prev_val_expr = if val_moving {
+        "clone(prev.value)"
+    } else {
+        "prev.value"
+    };
+    let next_val_fwd = arg_pass("next_value", val_moving);
+    writeln!(
+        out,
+        "pub fn {f}_apply_raw_delta(prev: {image_ty}, maybe_value: Option[Bytes],\n\
+         \x20   rows: List[runner.Row], version: Option[u64]) -> Result[{image_ty},\n\
+         \x20   std.codec.DecodeError] {{\n\
+         \x20   let next_value: {val_ty} = match maybe_value {{\n\
+         \x20       Some(raw) => {{\n\
+         \x20           let codec: std.codec.Codec[{val_ty}] = std.codec.of()\n\
+         \x20           std.codec.decode(codec, raw)?\n\
+         \x20       }},\n\
+         \x20       None => {prev_val_expr},\n\
+         \x20   }}"
+    )?;
+    for sp in &slots {
+        if sp.is_cell {
+            writeln!(
+                out,
+                "    let slot_{0}: runner.client.KeyedSlot[(), {1}] = runner.client.apply_cell_slot_delta(prev.slot_{0}, rows, {0}u16)?",
+                sp.ordinal, sp.row_ty
+            )?;
+        } else if sp.uses_key_of && sp.index_kind == SlotKeyIndex::TypedKey {
+            writeln!(
+                out,
+                "    let slot_{0}: runner.client.KeyedSlot[{1}, {2}] = runner.client.apply_keyed_slot_delta(prev.slot_{0}, rows, {0}u16)?",
+                sp.ordinal, sp.key_ty, sp.row_ty
+            )?;
+        } else if sp.index_kind == SlotKeyIndex::TypedKey {
+            writeln!(
+                out,
+                "    let slot_{0}: runner.client.KeyedSlot[{1}, {2}] = runner.client.apply_keyed_slot_delta_with(prev.slot_{0}, rows, {0}u16, decode_key_{3})?",
+                sp.ordinal, sp.key_ty, sp.row_ty, sp.custom_stem
+            )?;
+        } else {
+            writeln!(
+                out,
+                "    let slot_{0}: runner.client.SuffixSlot[{1}, {2}] = runner.client.apply_suffix_slot_delta(prev.slot_{0}, rows, {0}u16, decode_key_{3})?",
+                sp.ordinal, sp.key_ty, sp.row_ty, sp.custom_stem
+            )?;
+        }
+    }
+    write!(
+        out,
+        "    Ok({image_ty}(version: version, value: {next_val_fwd}"
+    )?;
+    for sp in &slots {
+        write!(out, ", slot_{0}: take slot_{0}", sp.ordinal)?;
+    }
+    writeln!(out, "))\n}}\n")?;
+
+    writeln!(
+        out,
         "pub fn {f}_version(i: {image_ty}) -> Option[u64] noalloc {{\n    i.version\n}}\n"
     )?;
     writeln!(
@@ -741,22 +695,7 @@ fn emit_subscribable_entry(
         }
     }
 
-    if matches!(kind, SubscribableKind::Room) {
-        return Ok(());
-    }
-
-    // Handle + row checks + live subscription helpers for Query and Event entries
     let identity_lit = hirsel_bytes_literal(entry.identity);
-    writeln!(
-        out,
-        "pub opaque type {handle_ty}: shareable + send {{\n\
-         \x20   sub: runner.client.Subscription[{val_ty}]\n\
-         }}\n\n\
-         pub fn {f}_subscription_id(handle: {handle_ty}) -> u32 {{\n\
-         \x20   runner.client.subscription_id(handle.sub)\n\
-         }}\n"
-    )?;
-
     let mut checks_body = String::new();
     writeln!(
         checks_body,
@@ -784,14 +723,39 @@ fn emit_subscribable_entry(
             )?;
         }
     }
+    writeln!(
+        out,
+        "pub fn {f}_row_checks() -> List[runner.RowCheck] {{\n{checks_body}    take checks\n}}\n"
+    )?;
+
+    if matches!(kind, SubscribableKind::Room) {
+        writeln!(
+            out,
+            "pub fn {f}_room_entry() -> runner.client.ViewEntry[{args_ty}, {val_ty}] {{\n\
+             \x20   runner.client.remote_view_entry({identity_lit}, {}u64, {}u64, {f}_row_checks())\n\
+             }}\n",
+            entry.args_fp, entry.result_fp
+        )?;
+        return Ok(());
+    }
+
+    // Handle + live subscription helpers for Query and Event entries
+    writeln!(
+        out,
+        "pub opaque type {handle_ty}: shareable + send {{\n\
+         \x20   sub: runner.client.Subscription[{val_ty}]\n\
+         }}\n\n\
+         pub fn {f}_subscription_id(handle: {handle_ty}) -> u32 {{\n\
+         \x20   runner.client.subscription_id(handle.sub)\n\
+         }}\n"
+    )?;
 
     match kind {
         SubscribableKind::Query => {
             writeln!(
                 out,
                 "pub fn {f}_entry() -> runner.client.ViewEntry[{args_ty}, {val_ty}] {{\n\
-                 {checks_body}\
-                 \x20   runner.client.remote_view_entry({identity_lit}, {}u64, {}u64, take checks)\n\
+                 \x20   runner.client.remote_view_entry({identity_lit}, {}u64, {}u64, {f}_row_checks())\n\
                  }}\n",
                 entry.args_fp, entry.result_fp
             )?;
@@ -827,8 +791,7 @@ fn emit_subscribable_entry(
             writeln!(
                 out,
                 "pub fn {f}_entry() -> runner.client.EventEntry[{args_ty}, {val_ty}, {payload_ty}] {{\n\
-                 {checks_body}\
-                 \x20   runner.client.remote_event_entry({identity_lit}, {}u64, {}u64, take checks)\n\
+                 \x20   runner.client.remote_event_entry({identity_lit}, {}u64, {}u64, {f}_row_checks())\n\
                  }}\n",
                 entry.args_fp, entry.result_fp
             )?;

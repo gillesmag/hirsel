@@ -143,6 +143,7 @@ fn is_reserved_type_name(name: &str) -> bool {
         "Api"
             | "Arc"
             | "Args"
+            | "Book"
             | "Box"
             | "Bytes"
             | "Capacity"
@@ -150,14 +151,17 @@ fn is_reserved_type_name(name: &str) -> bool {
             | "Deque"
             | "Dir"
             | "Exit"
+            | "FateAnswer"
             | "Inline"
             | "List"
+            | "Live"
             | "Map"
             | "Net"
             | "Never"
             | "Option"
             | "Order"
             | "Process"
+            | "Publication"
             | "Random"
             | "Receiver"
             | "Result"
@@ -173,6 +177,7 @@ fn is_reserved_type_name(name: &str) -> bool {
             | "Telemetry"
             | "Until"
             | "View"
+            | "WaitError"
     )
 }
 

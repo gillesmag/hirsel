@@ -58,30 +58,30 @@ pub type RecoveryIdentity: codec + key + shareable + send {
     p: u64,
 }
 
-pub type CapacityEnd: codec + send {
+pub type CapacityEnd: codec + shareable + send {
     required: Budget,
     hard: Budget,
     owed: List[RecoveryIdentity],
 }
 
-pub type FateOutcome: codec + send =
+pub type FateOutcome: codec + shareable + send =
     FateRunner(runner.Outcome, u64)
     | FateLocallyUnknown
     | FateLocalRefusal(String)
 
-pub type Fate: codec + send {
+pub type Fate: codec + shareable + send {
     intent: IntentId,
     outcome: FateOutcome,
 }
 
-pub type IntentPhase: codec + send =
+pub type IntentPhase: codec + shareable + send =
     PhaseQueued
     | PhasePreparing
     | PhasePersisted(u64)
     | PhaseSent(u64)
     | PhaseRetained(FateOutcome)
 
-pub type PendingIntent: codec + send {
+pub type PendingIntent: codec + shareable + send {
     intent: IntentId,
     queue: Bytes,
     order: u64,
@@ -90,7 +90,7 @@ pub type PendingIntent: codec + send {
     phase: IntentPhase,
 }
 
-pub type EndReason: codec + send =
+pub type EndReason: codec + shareable + send =
     SubEnded(u32, runner.Outcome)
     | SessionClosed
     | CapacityExceeded(CapacityEnd)
@@ -104,7 +104,7 @@ pub type EndReason: codec + send =
     | SubjectLimit(u64, u64)
     | Denied
 
-pub type ConnectionState: send =
+pub type ConnectionState: shareable + send =
     StateOpening
     | StateOpen
     | StateConnecting
@@ -112,7 +112,7 @@ pub type ConnectionState: send =
     | StateReconnecting
     | StateClosed(EndReason)
 
-pub type RefusalReason: codec + send =
+pub type RefusalReason: codec + shareable + send =
     RefusedQueueFull(u64, u64)
     | RefusedUnknownIntent
     | RefusedNotRetained
@@ -134,7 +134,7 @@ pub type OpenError: send =
     | InvalidLimits(String)
     | OpenAllocation(Capacity)
 
-pub type SubmitError: codec + key + send =
+pub type SubmitError: codec + key + shareable + send =
     SubmitFullSlots(u64)
     | SubmitFullBytes(u64, u64)
     | SubmitClosed
@@ -142,6 +142,7 @@ pub type SubmitError: codec + key + send =
 
 pub type ImageUpdate: send {
     handle: u32,
+    slot: u32,
     replace: bool,
     currency: Currency,
     value: Option[Bytes],
@@ -150,6 +151,7 @@ pub type ImageUpdate: send {
 
 pub type EventDelivery: send {
     handle: u32,
+    slot: u32,
     order: u32,
     payload: Bytes,
 }

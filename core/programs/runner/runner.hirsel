@@ -1,18 +1,18 @@
 // Module runner (package store): the entries of a place (RUNNER-SPEC v2.10).
 // Room and Bad mirror Capacity and DecodeError, which are not codec (OWN-4).
-pub type Room: codec + send {
+pub type Room: codec + shareable + send {
     requested: u64,
     available: u64
 }
 
-pub type Bad: codec + send {
+pub type Bad: codec + shareable + send {
     kind: u32,
     at: u64
 }
 
-pub type Kind: codec + key + send = Compute | Transact | Query | Granted | Room | Event
+pub type Kind: codec + key + shareable + send = Compute | Transact | Query | Granted | Room | Event
 
-pub type Fault: codec + send =
+pub type Fault: codec + shareable + send =
     Raised(u32)
     | OutOfBytes(Room)
     | OutOfTime(u64)
@@ -22,12 +22,12 @@ pub type Fault: codec + send =
 
 // A reply over its entry's reply_max, not a body out of memory (OutOfBytes);
 // size counts the Done position, outcome prefix and result, as reply_max does.
-pub type ReplyOver: codec + send {
+pub type ReplyOver: codec + shareable + send {
     reply_max: u64,
     size: u64
 }
 
-pub type Outcome: codec + send =
+pub type Outcome: codec + shareable + send =
     Returned(Bytes)
     | Failed(Fault)
     | Refused(Refusal)

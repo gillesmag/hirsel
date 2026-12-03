@@ -31,8 +31,8 @@ fn validate_and_extract_groups[B: shareable + send, P: send](a: ActorState[B, P]
                 validate_meta_rows(meta.row_checks, rows)?
                 (meta.validate_reply)(raw) ?=> |_| string.from("invalid complete value")
                 map.insert(mut completed, handle, ())
-                list.push(mut updates, ImageUpdate(handle, replace: true, currency: Current,
-                    value: Some(clone(raw)), rows: clone(rows)))
+                list.push(mut updates, ImageUpdate(handle, slot: sub.slot, replace: true,
+                    currency: Current, value: Some(clone(raw)), rows: clone(rows)))
             },
             Delta(_, value, rows, occurrences) => {
                 validate_meta_rows(meta.row_checks, rows)?
@@ -53,11 +53,11 @@ fn validate_and_extract_groups[B: shareable + send, P: send](a: ActorState[B, P]
                         }
                     }
                     map.insert(mut last_order, handle, occ.order)
-                    list.push(mut wire_events, (wire_id, EventDelivery(handle, order: occ.order,
-                        payload: clone(occ.payload))))
+                    list.push(mut wire_events, (wire_id, EventDelivery(handle, slot: sub.slot,
+                        order: occ.order, payload: clone(occ.payload))))
                 }
-                list.push(mut updates, ImageUpdate(handle, replace: false, currency: Current,
-                    value: clone(value), rows: clone(rows)))
+                list.push(mut updates, ImageUpdate(handle, slot: sub.slot, replace: false,
+                    currency: Current, value: clone(value), rows: clone(rows)))
             },
         }
     }
@@ -554,7 +554,7 @@ fn drain_commands[B: shareable + send, P: send](mut a: ActorState[B, P]) waits {
                 let entry_kind = a.entries[slot_idx].kind
                 let entry_recovery = a.entries[slot_idx].recovery
                 let entry_key: Bytes = clone(a.entries[slot_idx].key)
-                if entry_kind == Query || entry_kind == Event {
+                if entry_kind == Query || entry_kind == Event || entry_kind == Room {
                     emit_notice(mut a, CommandRefused(ticket,
                         RefusedMalformed(string.from("call requires non-query entry"))), false)
                     continue

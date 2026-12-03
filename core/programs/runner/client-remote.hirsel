@@ -13,7 +13,8 @@ pub type SubscriptionState[I] = Pending | Ready(Currency, I) | Ended(runner.Outc
 
 type KeyedSlotData[K: key + shareable + send, V: shareable + send]: shareable + send {
     rows: List[Arc[Row[K, V]]],
-    by_key: Map[K, Arc[Row[K, V]]]
+    by_key: Map[K, Arc[Row[K, V]]],
+    by_suffix: Map[Bytes, Arc[Row[K, V]]]
 }
 
 /// An immutable decoded slot indexed by typed Hirsel key `K`.
@@ -33,7 +34,8 @@ pub opaque type SuffixSlot[K: shareable + send, V: shareable + send]: shareable 
 }
 
 pub fn empty_keyed_slot[K: key + shareable + send, V: shareable + send]() -> KeyedSlot[K, V] {
-    KeyedSlot(data: arc.new(KeyedSlotData(rows: list.new(), by_key: map.new())))
+    KeyedSlot(
+        data: arc.new(KeyedSlotData(rows: list.new(), by_key: map.new(), by_suffix: map.new())))
 }
 
 pub fn share_keyed_slot[K: key + shareable + send, V: shareable + send](slot: KeyedSlot[K, V]) ->
@@ -207,11 +209,24 @@ pub fn decode_outcome[R: codec](codec: std.codec.Codec[R], outcome: runner.Outco
     }
 }
 
-fn collect_slot_rows[K: shareable + send, V: codec + shareable + send](rows: List[runner.Row],
-    slot_ordinal: u16, exact_prefix: bool, decode_key: scoped fn(Bytes) -> Result[K,
-    std.codec.DecodeError]) -> Result[List[(Bytes, Arc[Row[K, V]])], std.codec.DecodeError] {
+fn slot_has_rows(rows: List[runner.Row], slot_ordinal: u16) -> bool noalloc {
+    for row in rows {
+        if row.slot == slot_ordinal {
+            return true
+        }
+    }
+    false
+}
+
+fn apply_slot_rows[K: shareable + send, V: codec + shareable + send](base: Map[Bytes, Arc[Row[K,
+    V]]], rows: List[runner.Row], slot_ordinal: u16, exact_prefix: bool, decode_key: scoped fn(
+    Bytes) -> Result[K, std.codec.DecodeError]) -> Result[List[(Bytes, Arc[Row[K, V]])],
+    std.codec.DecodeError] {
     let value_codec: std.codec.Codec[V] = std.codec.of()
     let mut staged: Map[Bytes, Arc[Row[K, V]]] = map.new()
+    for (suffix, entry) in base {
+        map.insert(mut staged, clone(suffix), arc.share(entry))
+    }
     for row in rows {
         if row.slot != slot_ordinal {
             continue
@@ -247,6 +262,34 @@ fn collect_slot_rows[K: shareable + send, V: codec + shareable + send](rows: Lis
     Ok(take pairs)
 }
 
+fn build_keyed_slot[K: key + shareable + send, V: shareable + send](take pairs: List[(Bytes, Arc[
+    Row[K, V]])]) -> KeyedSlot[K, V] {
+    let mut ordered_list: List[Arc[Row[K, V]]] = list.with_capacity(list.len(pairs))
+    let mut by_key: Map[K, Arc[Row[K, V]]] = map.new()
+    let mut by_suffix: Map[Bytes, Arc[Row[K, V]]] = map.new()
+    for take pair in take pairs {
+        let (take suffix, take entry) = take pair
+        let key: K = clone(entry.key)
+        list.push(mut ordered_list, arc.share(entry))
+        map.insert(mut by_key, take key, arc.share(entry))
+        map.insert(mut by_suffix, take suffix, take entry)
+    }
+    KeyedSlot(data: arc.new(
+        KeyedSlotData(rows: take ordered_list, by_key: take by_key, by_suffix: take by_suffix)))
+}
+
+fn build_suffix_slot[K: shareable + send, V: shareable + send](take pairs: List[(Bytes, Arc[Row[K,
+    V]])]) -> SuffixSlot[K, V] {
+    let mut ordered_list: List[Arc[Row[K, V]]] = list.with_capacity(list.len(pairs))
+    let mut by_suffix: Map[Bytes, Arc[Row[K, V]]] = map.new()
+    for take pair in take pairs {
+        let (take suffix, take entry) = take pair
+        list.push(mut ordered_list, arc.share(entry))
+        map.insert(mut by_suffix, take suffix, take entry)
+    }
+    SuffixSlot(data: arc.new(SuffixSlotData(rows: take ordered_list, by_suffix: take by_suffix)))
+}
+
 pub fn decode_keyed_slot[K: key + shareable + send, V: codec + shareable + send](rows: List[
     runner.Row], slot_ordinal: u16) -> Result[KeyedSlot[K, V], std.codec.DecodeError] {
     let ordered: std.codec.Key[K] = std.codec.key_of()
@@ -259,49 +302,72 @@ pub fn decode_keyed_slot[K: key + shareable + send, V: codec + shareable + send]
 pub fn decode_keyed_slot_with[K: key + shareable + send, V: codec + shareable + send](rows: List[
     runner.Row], slot_ordinal: u16, decode_key: scoped fn(Bytes) -> Result[K,
     std.codec.DecodeError]) -> Result[KeyedSlot[K, V], std.codec.DecodeError] {
-    let pairs: List[(Bytes, Arc[Row[K, V]])] = collect_slot_rows(rows, slot_ordinal, false,
-        decode_key)?
-    let mut ordered_list: List[Arc[Row[K, V]]] = list.with_capacity(list.len(pairs))
-    let mut by_key: Map[K, Arc[Row[K, V]]] = map.new()
-    for take pair in take pairs {
-        let (_, take entry) = take pair
-        let key: K = clone(entry.key)
-        list.push(mut ordered_list, arc.share(entry))
-        map.insert(mut by_key, take key, take entry)
+    let empty: Map[Bytes, Arc[Row[K, V]]] = map.new()
+    let pairs = apply_slot_rows(empty, rows, slot_ordinal, false, decode_key)?
+    Ok(build_keyed_slot(take pairs))
+}
+
+pub fn apply_keyed_slot_delta[K: key + shareable + send, V: codec + shareable + send](
+    prev: KeyedSlot[K, V], rows: List[runner.Row], slot_ordinal: u16) -> Result[KeyedSlot[K, V],
+    std.codec.DecodeError] {
+    if !slot_has_rows(rows, slot_ordinal) {
+        return Ok(share_keyed_slot(prev))
     }
-    Ok(KeyedSlot(data: arc.new(KeyedSlotData(rows: take ordered_list, by_key: take by_key))))
+    let ordered: std.codec.Key[K] = std.codec.key_of()
+    apply_keyed_slot_delta_with(prev, rows, slot_ordinal, scoped fn(suffix: Bytes) -> Result[K,
+        std.codec.DecodeError] {
+        std.codec.decode_key(ordered, suffix)
+    })
+}
+
+pub fn apply_keyed_slot_delta_with[K: key + shareable + send, V: codec + shareable + send](
+    prev: KeyedSlot[K, V], rows: List[runner.Row], slot_ordinal: u16, decode_key: scoped fn(
+    Bytes) -> Result[K, std.codec.DecodeError]) -> Result[KeyedSlot[K, V], std.codec.DecodeError] {
+    if !slot_has_rows(rows, slot_ordinal) {
+        return Ok(share_keyed_slot(prev))
+    }
+    let pairs = apply_slot_rows(prev.data.by_suffix, rows, slot_ordinal, false, decode_key)?
+    Ok(build_keyed_slot(take pairs))
 }
 
 pub fn decode_cell_slot[V: codec + shareable + send](rows: List[runner.Row], slot_ordinal: u16) ->
     Result[KeyedSlot[(), V], std.codec.DecodeError] {
-    let pairs: List[(Bytes, Arc[Row[(), V]])] = collect_slot_rows(rows, slot_ordinal, true,
-        scoped fn(_suffix: Bytes) -> Result[(), std.codec.DecodeError] {
+    let empty: Map[Bytes, Arc[Row[(), V]]] = map.new()
+    let pairs = apply_slot_rows(empty, rows, slot_ordinal, true, scoped fn(_suffix: Bytes) ->
+        Result[(), std.codec.DecodeError] {
         Ok(())
     })?
-    let mut ordered_list: List[Arc[Row[(), V]]] = list.with_capacity(list.len(pairs))
-    let mut by_key: Map[(), Arc[Row[(), V]]] = map.new()
-    for take pair in take pairs {
-        let (_, take entry) = take pair
-        list.push(mut ordered_list, arc.share(entry))
-        map.insert(mut by_key, (), take entry)
+    Ok(build_keyed_slot(take pairs))
+}
+
+pub fn apply_cell_slot_delta[V: codec + shareable + send](prev: KeyedSlot[(), V], rows: List[
+    runner.Row], slot_ordinal: u16) -> Result[KeyedSlot[(), V], std.codec.DecodeError] {
+    if !slot_has_rows(rows, slot_ordinal) {
+        return Ok(share_keyed_slot(prev))
     }
-    Ok(KeyedSlot(data: arc.new(KeyedSlotData(rows: take ordered_list, by_key: take by_key))))
+    let pairs = apply_slot_rows(prev.data.by_suffix, rows, slot_ordinal, true, scoped fn(
+        _suffix: Bytes) -> Result[(), std.codec.DecodeError] {
+        Ok(())
+    })?
+    Ok(build_keyed_slot(take pairs))
 }
 
 pub fn decode_suffix_slot[K: shareable + send, V: codec + shareable + send](rows: List[runner.Row],
     slot_ordinal: u16, decode_key: scoped fn(Bytes) -> Result[K, std.codec.DecodeError]) -> Result[
     SuffixSlot[K, V], std.codec.DecodeError] {
-    let pairs: List[(Bytes, Arc[Row[K, V]])] = collect_slot_rows(rows, slot_ordinal, false,
-        decode_key)?
-    let mut ordered_list: List[Arc[Row[K, V]]] = list.with_capacity(list.len(pairs))
-    let mut by_suffix: Map[Bytes, Arc[Row[K, V]]] = map.new()
-    for take pair in take pairs {
-        let (take suffix, take entry) = take pair
-        list.push(mut ordered_list, arc.share(entry))
-        map.insert(mut by_suffix, take suffix, take entry)
+    let empty: Map[Bytes, Arc[Row[K, V]]] = map.new()
+    let pairs = apply_slot_rows(empty, rows, slot_ordinal, false, decode_key)?
+    Ok(build_suffix_slot(take pairs))
+}
+
+pub fn apply_suffix_slot_delta[K: shareable + send, V: codec + shareable + send](prev: SuffixSlot[K,
+    V], rows: List[runner.Row], slot_ordinal: u16, decode_key: scoped fn(Bytes) -> Result[K,
+    std.codec.DecodeError]) -> Result[SuffixSlot[K, V], std.codec.DecodeError] {
+    if !slot_has_rows(rows, slot_ordinal) {
+        return Ok(share_suffix_slot(prev))
     }
-    Ok(SuffixSlot(data: arc.new(SuffixSlotData(rows: take ordered_list,
-        by_suffix: take by_suffix))))
+    let pairs = apply_slot_rows(prev.data.by_suffix, rows, slot_ordinal, false, decode_key)?
+    Ok(build_suffix_slot(take pairs))
 }
 
 // Ordered-key primitive encoders and decoders matching SEM-10 and sdk_codec.js for keys outside
