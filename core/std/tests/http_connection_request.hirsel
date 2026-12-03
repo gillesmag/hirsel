@@ -207,7 +207,7 @@ fn route_body_limits(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     result.unwrap(router.add(mut routes, "POST", "/tight", take tight))
     let (_server, addr) = listen_requests(n, c, tasks, discard_diagnostics(), take cfg, take routes,
         ())
-    for (path, length, status) in[("/up", 5u64, 200u16), ("/up", 6u64, 413u16), ("/default", 3u64,
+    for (path, length, status) in [("/up", 5u64, 200u16), ("/up", 6u64, 413u16), ("/default", 3u64,
         204u16), ("/default", 4u64, 413u16), ("/absent", 4u64, 413u16), ("/tight", 1u64, 204u16), (
         "/tight", 2u64, 413u16)] {
         let mut head = string.from("POST ")
@@ -267,6 +267,42 @@ fn http_stream_allowance_message(tasks: Tasks) -> bool waits {
     coalesced_wire(tasks, stream_allowance_message)
 }
 
+fn default_heartbeat_stream_route(req: http.Request, _scratch: Region, mut _out: http.Responder,
+    _state: ()) -> Result[http.Outcome, http.HandlerError] {
+    let room = stream.Bounds(event_max: 128, producer_bytes: 4096, producer_steps: 256)
+    Ok(Stream(stream.spec(req, 200, room, 0u64, decode_stream_state)?))
+}
+
+fn stream_defaults_heartbeat(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let mut cfg = http.defaults()
+    cfg.sockets_max = 2
+    cfg.http_max = 2
+    cfg.conns_max = 2
+    cfg.ip_sockets_max = 2
+    cfg.refuse_max = 0
+    cfg.out_cap = 256
+    cfg.handler_bytes = 4096
+    cfg.streams_max = 1
+    cfg.state_max = 64
+    let mut routes: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut routes, "GET", "/stream", router.Route(
+        handler: default_heartbeat_stream_route, body_max: None, upgrade_bytes: None,
+        stream_bytes: Some(32768), steps: None)))
+    let (_server, addr) = listen_requests(n, c, tasks, discard_diagnostics(), take cfg, take routes,
+        ())
+    let wire = exchange(n, c, addr, b"GET /stream HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+        b"")
+    let mut head = http1.head()
+    http1.response(wire, mut head) == Complete && head.status == 200 && list.slice(wire, head.end,
+        list.len(wire)) == b"4\r\nitem\r\n0\r\n\r\n"
+}
+
+// Regression: enabling streams_max on http.defaults() works without overriding heartbeat_ms.
+// expect: run http_stream_defaults_heartbeat(tasks) = true
+fn http_stream_defaults_heartbeat(tasks: Tasks) -> bool waits {
+    coalesced_wire(tasks, stream_defaults_heartbeat)
+}
+
 fn stream_decode_failure_incomplete(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut cfg = request_config()
     cfg.streams_max = 1
@@ -276,8 +312,8 @@ fn stream_decode_failure_incomplete(n: Net, c: Clock, tasks: Tasks) -> bool wait
     cfg.lease = result.unwrap(stream.lease(40))
     let mut routes: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/broken", router.Route(
-        handler: undecodable_stream_route, body_max: None, upgrade_bytes: None, stream_bytes: Some(
-        32768), steps: None)))
+        handler: undecodable_stream_route, body_max: None, upgrade_bytes: None,
+        stream_bytes: Some(32768), steps: None)))
     let (_server, addr) = listen_requests(n, c, tasks, discard_diagnostics(), take cfg, take routes,
         ())
     let request = b"GET /broken HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
@@ -344,8 +380,8 @@ fn receive_asset(n: Net, c: Clock, address: Addr, ranged: bool) -> bool waits {
     let mut headers: List[http_client.Header] = list.new()
     list.push(mut headers, http_client.Header(name: "Connection", value: Public(b"close")))
     if ranged {
-        list.push(mut headers, http_client.Header(name: "Range", value: Public(
-            b"bytes=32773-92000")))
+        list.push(mut headers,
+            http_client.Header(name: "Range", value: Public(b"bytes=32773-92000")))
     }
     let req = http_client.Request(method: "GET", target: "/vm/assets/r1/film.mp4",
         headers: take headers, body: Fixed(0))
@@ -532,7 +568,7 @@ fn http_request_helpers(tasks: Tasks) -> bool waits {
         result.unwrap(router.add(mut routes, "POST", "/", take route))
         let (_server, addr) = listen_requests(n, c, group, discard_diagnostics(), request_config(),
             take routes, ())
-        for (headers, body, status) in[(
+        for (headers, body, status) in [(
             "Origin: https://a\r\nAuthorization: bEaReR  ab+/==\r\nContent-Length: 3", "abc",
             200u16), (
             "Origin: https://a\r\nAuthorization: Bearer ab+/==\r\nTransfer-Encoding: chunked",
@@ -594,8 +630,8 @@ fn budget_route(req: http.Request, _scratch: Region, mut _body: http.Responder, 
         return Ok(Upgrade(upgrade.spec(req, "game", 64, take argument)?))
     }
     if path == b"/held" {
-        return Ok(Stream(stream.spec_contextual(req, 200, stream.Bounds(event_max: 16,
-            producer_bytes: 10, producer_steps: 100))?))
+        return Ok(Stream(stream.spec_contextual(req, 200,
+            stream.Bounds(event_max: 16, producer_bytes: 10, producer_steps: 100))?))
     }
     if path == b"/stream" || path == b"/producer" {
         let room = stream.Bounds(event_max: 16, producer_bytes: if path == b"/producer" {
@@ -619,7 +655,7 @@ fn budget_route(req: http.Request, _scratch: Region, mut _body: http.Responder, 
 
 fn budget_routes() -> router.Builder[()] {
     let mut builder: router.Builder[()] = router.builder()
-    for path in["/returned", "/head", "/late", "/upgrade", "/state", "/stream", "/producer",
+    for path in ["/returned", "/head", "/late", "/upgrade", "/state", "/stream", "/producer",
         "/held", "/steps", "/ok"] {
         let mut route = router.raw(budget_route)
         route.steps = if path == "/steps" {
@@ -703,7 +739,7 @@ fn http_handler_budget_refusals(tasks: Tasks) -> bool waits {
         for _i in 0u64 .. 100 {
             string.push(mut nested, "/a")
         }
-        for (path, name, limit, status) in[("/returned", "handler_bytes", 4096u64, 500u16), (
+        for (path, name, limit, status) in [("/returned", "handler_bytes", 4096u64, 500u16), (
             "/head", "out_cap", 256u64, 500u16), ("/upgrade", "upgrade_bytes", 64u64, 500u16), (
             "/state", "state_max", 32u64, 500u16), ("/producer", "producer_bytes", 10u64, 500u16), (
             "/held", "producer_bytes", 10u64, 500u16), ("/stream", "stream_bytes", 1u64, 500u16), (
@@ -956,8 +992,8 @@ fn http_waiting_handler_trap(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     }
     let (err, capture) = sim.io.capture_stderr(bytes 4096, None)
     let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
-    let server = task.spawn(tasks, bytes 524288, TrapServer(listener: take listener, clock: c,
-        tasks, diagnostic: err), trap_server)
+    let server = task.spawn(tasks, bytes 524288,
+        TrapServer(listener: take listener, clock: c, tasks, diagnostic: err), trap_server)
     if !trap_exchange(n, c, addr, b"x") || !trap_exchange(n, c, addr, b"f") || !trap_exchange(n, c,
         addr, b"a") || !trap_exchange(n, c, addr, b"r") {
         return false
@@ -1042,8 +1078,8 @@ fn switch_wire(n: Net, c: Clock, addr: Addr, request: Bytes) -> Bytes waits {
 fn http_promoted_trap(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (err, capture) = sim.io.capture_stderr(bytes 2048, None)
     let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
-    let server = task.spawn(tasks, bytes 524288, TrapServer(listener: take listener, clock: c,
-        tasks, diagnostic: err), trap_server)
+    let server = task.spawn(tasks, bytes 524288,
+        TrapServer(listener: take listener, clock: c, tasks, diagnostic: err), trap_server)
     let Ok(Error(take chain)) = isolate(explicit_failure) else {
         return false
     }
@@ -1183,8 +1219,8 @@ fn http_managed_start_failure(tasks: Tasks) -> bool waits {
 fn http_partial_continue_and_cancel(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (err, capture) = sim.io.capture_stderr(bytes 4096, None)
     let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
-    let server = task.spawn(tasks, bytes 524288, TrapServer(listener: take listener, clock: c,
-        tasks, diagnostic: err), trap_server)
+    let server = task.spawn(tasks, bytes 524288,
+        TrapServer(listener: take listener, clock: c, tasks, diagnostic: err), trap_server)
     let request =
         b"POST /upload/name HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n"
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
@@ -1271,9 +1307,9 @@ fn ingress_keepalive_and_mapped_prefix(n: Net, c: Clock, tasks: Tasks) -> bool w
     }
     let mut mapped_net: List[net.Prefix] = list.with_capacity(1)
     list.push(mut mapped_net, option.unwrap(p_slash8))
-    if !ingress_policy.trusted(V4(10, 1, 2, 3), mapped_net) || !ingress_policy.trusted(V6(0, 0, 0,
-        0, 0, 0xffff, 0x0a01, 0x0203), mapped_net) || ingress_policy.trusted(V4(11, 0, 0, 1),
-        mapped_net) {
+    if !ingress_policy.trusted(V4(10, 1, 2, 3), mapped_net) || !ingress_policy.trusted(
+        V6(0, 0, 0, 0, 0, 0xffff, 0x0a01, 0x0203), mapped_net) || ingress_policy.trusted(
+        V4(11, 0, 0, 1), mapped_net) {
         return false
     }
     // Keep-alive requests from a trusted proxy must re-run ingress_policy on every head.
@@ -1312,7 +1348,7 @@ fn ingress_keepalive_and_mapped_prefix(n: Net, c: Clock, tasks: Tasks) -> bool w
         }
     }
     // (b) Duplicate and list-valued XFF on keep-alive request #2 -> 400 and close.
-    for (seed, bad) in[(b"GET /ok HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.11\r\n\r\n",
+    for (seed, bad) in [(b"GET /ok HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.11\r\n\r\n",
         req_dup), (b"GET /ok HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.12\r\n\r\n",
         req_list)] {
         let (take r, take w) = net.split(result.unwrap(host.connect(n, addr, until)))

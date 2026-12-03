@@ -41,11 +41,11 @@ pub fn static_head(mut out: Bytes, ready: bool, content_type: String, size: u64)
     } else {
         HEAD_UNAVAILABLE
     }
-    let mut digits: Inline[u8, 64] =[0; 64]
+    let mut digits: Inline[u8, 64] = [0; 64]
     let start = int.radix_digits(size, 10, mut digits)
     list.reserve(mut out, list.len(string.as_bytes(status)) + list.len(string.as_bytes(
-        HEAD_FIELDS)) + list.len(string.as_bytes(content_type)) + list.len(string.as_bytes(
-        HEAD_LENGTH)) + (64 - start) + 4)
+        HEAD_FIELDS)) + list.len(string.as_bytes(content_type)) + list.len(
+        string.as_bytes(HEAD_LENGTH)) + (64 - start) + 4)
     list.append(mut out, string.as_bytes(status))
     list.append(mut out, string.as_bytes(HEAD_FIELDS))
     list.append(mut out, string.as_bytes(content_type))
@@ -78,7 +78,24 @@ pub fn serve(mut writer: WriteHalf, deadline: Until, site: wsock.Site, path: Byt
 }
 
 fn asset_path(directory: String, name: String) -> String {
-    let mut path = string.from(directory)
+    if directory == "" || directory == "." {
+        return string.from(name)
+    }
+    let raw = string.as_bytes(directory)
+    let mut end = list.len(raw)
+    while end > 0 && raw[end - 1] == b'/' {
+        end -= 1
+    }
+    if end == 0 {
+        let mut path = string.from(directory)
+        string.push(mut path, name)
+        return take path
+    }
+    let dir = string.slice(directory, 0, end)
+    if dir == "." {
+        return string.from(name)
+    }
+    let mut path = string.from(dir)
     string.push(mut path, "/")
     string.push(mut path, name)
     take path
@@ -231,8 +248,8 @@ fn serve_asset(mut writer: WriteHalf, deadline: Until, site: wsock.Site, asset: 
         } else {
             0u64
         })
-        if let Error(problem) = send_response(mut writer, prefix, list.slice(chunk_bytes, 0u64,
-            count), deadline) {
+        if let Error(problem) = send_response(mut writer, prefix,
+            list.slice(chunk_bytes, 0u64, count), deadline) {
             asset_diagnostic(report, "wsock: could not send site response\n")
             return Error(problem)
         }

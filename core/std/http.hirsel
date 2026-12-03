@@ -163,6 +163,11 @@ pub fn guard_read(mut reply: Response, take check: Option[stream_watch.Guard], e
     reply.auth_end = end
 }
 
+/// Returns the HTTP status code of a built response.
+pub fn response_status(r: Response) -> u16 noalloc {
+    r.status
+}
+
 fn response_with(status: u16, take body: ResponseBody, close: bool) -> Result[Response,
     ResponseError] noalloc {
     if status < 200 || status > 599 {
@@ -304,7 +309,7 @@ pub fn defaults() -> Config noalloc {
         body_max: 1048576, out_cap: 8192, handler_bytes: 262144, first_head_ms: 5000,
         idle_ms: 60000, head_ms: 10000, body_ms: 30000, handler_ms: 30000, write_ms: 30000,
         drain_ms: 2000, linger_ms: 2000, drain_max: 65536, streams_max: 0, state_max: 0,
-        reads_max: 0, heartbeat_ms: 0, lease: stream.DEFAULT_LEASE)
+        reads_max: 0, heartbeat_ms: 15000, lease: stream.DEFAULT_LEASE)
 }
 
 pub opaque scoped type Request {
@@ -2409,9 +2414,7 @@ fn bytes_for_connection(cfg: Config) -> u64 noalloc {
     read_bytes + write_bytes + 8192 + 1024 + order.max(exchange, 248u64) + cfg.handler_bytes
 }
 
-/// HTTP-15 reservation for a supervisor with stop, connection and stream factories,
-/// and retirement slots. Router entries, ingress prefixes and listeners already belong
-/// to the caller when it transfers them. Kernel socket memory has its own account.
+/// HTTP-15 supervisor reservation (caller owns routes/ingress/listeners; kernel buffers outside).
 pub fn supervisor_bytes(cfg: Config, router_size: u64, retirement_slot: u64, listeners: u64,
     state_bytes: u64, state_size: u64, stream_context: u64, upgrade_retained: u64,
     upgrade_limit: Option[u64], stream_group: Option[u64]) -> Option[u64] noalloc {
@@ -2469,7 +2472,6 @@ fn valid_config(cfg: Config) -> bool noalloc {
     let valid_head = cfg.head_max > 0 && cfg.head_max <= http1.HEAD_MAX && cfg.fields_max <= 64 &&
         cfg.inbox_cap > 0
     let valid_stream = cfg.streams_max == 0 || cfg.heartbeat_ms > 0
-    // Check arithmetic room here. Storage and tasks still use checked Capacity.
     let input_size = int.saturating_add(cfg.head_max,
         int.saturating_add(cfg.pipeline_max, cfg.body_inline))
     let with_output = int.saturating_add(input_size, cfg.out_cap)
@@ -3437,9 +3439,7 @@ pub fn decode(mut d: Decoder, b: Bytes) -> BodyProgress noalloc {
     http1.decode_body(mut d, b)
 }
 
-/// End of input finishes a close-delimited body. A short Content-Length
-/// body or unfinished chunk framing permanently closes the connection.
-/// Ex: `http.body_eof(mut d)`.
+/// End of input finishes a close-delimited body; unfinished framing closes permanently.
 pub fn body_eof(mut d: Decoder) -> Result[(), BodyError] noalloc {
     if d.state == Finished || d.state == UntilEof {
         d.state = Finished

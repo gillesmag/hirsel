@@ -167,3 +167,53 @@ fn test_site_serves_replaced_directory(d: Dir, tasks: Tasks, clock: Clock, netwo
     }
     Ok(())
 }
+
+@test
+fn test_site_root_and_trailing_slash_paths(d: Dir, tasks: Tasks, clock: Clock, network: Net) ->
+    Result[(), String] waits {
+    let mut temp = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let root = result.unwrap(std.dir.create_temp(d, mut temp))
+    result.unwrap(std.file.write(root, "app.js", b"root build"))
+    result.unwrap(std.dir.create_dir(root, "sdk"))
+    result.unwrap(std.dir.create_dir(root, "sdk/app"))
+    result.unwrap(std.file.write(root, "sdk/app/modules.json", b"[\"client.js\"]"))
+    result.unwrap(std.file.write(root, "sdk/app/client.js", b"export const ok = 1"))
+    result.unwrap(std.dir.create_dir(root, "web"))
+    result.unwrap(std.file.write(root, "web/app.js", b"web build"))
+    let (take server, address) = result.unwrap(host.listen(network, std.net.localhost(0u16), 1u16))
+    let mut listener = take server
+    let ro = host.read_only(root)
+    let req = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    let sdk_req = "GET /sdk/app/client.js HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    for dir_path in [".", "", "./"] {
+        let site = std.wsock.Site(dir: ro, path: string.from(dir_path), find: find_asset, sdk: true)
+        let resp = request_site(site, mut listener, address, tasks, clock, network, req, 1024u64)
+        let text = result.unwrap(string.from_utf8(take resp))
+        if !string.starts_with(text, "HTTP/1.1 200 OK\r\n") || !string.ends_with(text,
+            "\r\n\r\nroot build") {
+            result.unwrap(std.dir.remove_all(d, temp))
+            return Error("root Site path failed to serve asset")
+        }
+        let sdk_resp = request_site(site, mut listener, address, tasks, clock, network, sdk_req,
+            1024u64)
+        let sdk_text = result.unwrap(string.from_utf8(take sdk_resp))
+        if !string.starts_with(sdk_text, "HTTP/1.1 200 OK\r\n") || !string.ends_with(sdk_text,
+            "\r\n\r\nexport const ok = 1") {
+            result.unwrap(std.dir.remove_all(d, temp))
+            return Error("root Site path failed to serve sdk asset")
+        }
+    }
+    for dir_path in ["web", "web/"] {
+        let site = std.wsock.Site(dir: ro, path: string.from(dir_path), find: find_asset,
+            sdk: false)
+        let resp = request_site(site, mut listener, address, tasks, clock, network, req, 1024u64)
+        let text = result.unwrap(string.from_utf8(take resp))
+        if !string.starts_with(text, "HTTP/1.1 200 OK\r\n") || !string.ends_with(text,
+            "\r\n\r\nweb build") {
+            result.unwrap(std.dir.remove_all(d, temp))
+            return Error("prefixed Site path failed to serve asset")
+        }
+    }
+    result.unwrap(std.dir.remove_all(d, temp))
+    Ok(())
+}

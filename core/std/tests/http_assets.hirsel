@@ -156,3 +156,96 @@ fn http_dir_asset_edit(d: Dir) -> bool waits {
     first != grown && grown != shrunk && first != shrunk && dir_asset(files, b"/app-2cf24dba.js",
         b"").status == 404
 }
+
+fn dir_asset_mount(files: assets.Manifest, asset_path: Bytes, fields: Bytes) -> Response waits {
+    let mut input = b"GET "
+    list.extend(mut input, asset_path)
+    list.extend(mut input, b" HTTP/1.1\r\nHost: a\r\n")
+    list.extend(mut input, fields)
+    list.extend(mut input, b"\r\n")
+    let mut h = http1.head()
+    if http1.request(input, mut h) != Complete {
+        core.fail("invalid asset law request")
+    }
+    let (meta, _) = result.unwrap(http_connection_fields.request_policy(input, view h))
+    let mut names: List[String] = list.new()
+    result.unwrap(router.request_segments(mut names, asset_path))
+    let mut builder: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut builder, "GET", "/", router.raw(unused_asset_handler)))
+    result.unwrap(router.add(mut builder, "GET", "/{path...}", router.raw(unused_asset_handler)))
+    let routes = result.unwrap(router.build(take builder))
+    let entry = option.unwrap(router.select(routes, b"GET", names))
+    let req = Request(input: view input, head: view h, meta, segments: take names,
+        route: view entry.pattern, route_tag: 0, peer: net.UNSPECIFIED_V4, inline_body: None,
+        deadline: 0, stop: None, state_max: 0, out_cap: 512)
+    result.unwrap(assets.respond(req, files))
+}
+
+fn response_bytes(r: Response) -> Option[Bytes] waits {
+    match r.body {
+        FileBody(span) => Some(disk_bytes(span)),
+        OwnedBody(data) => Some(copy_bytes(bytebuf.as_bytes(data))),
+        _ => None,
+    }
+}
+
+// HTTP-14 SPA fallback & response_status visibility: root serves index.html then 200.html;
+// extensionless non-dotfile routes fall back to 200.html then index.html with no-cache;
+// missing extensioned assets, dotfiles, and paths outside mount return 404.
+// expect: run http_assets_spa_fallback_and_status(dir) = true
+fn http_assets_spa_fallback_and_status(d: Dir) -> bool waits {
+    result.unwrap(dir.create_dir(d, "both"))
+    result.unwrap(file.write(d, "both/index.html", b"<h1>root</h1>"))
+    result.unwrap(file.write(d, "both/200.html", b"<h1>spa</h1>"))
+    result.unwrap(file.write(d, "both/app.js", b"console.log(1)"))
+    let both_dir = result.unwrap(host.open_dir(d, "both"))
+    let both = result.unwrap(assets.from_dir(both_dir, list.new()))
+    let root = dir_asset_mount(both, b"/", b"")
+    let spa = dir_asset_mount(both, b"/docs/intro", b"")
+    let js = dir_asset_mount(both, b"/app.js", b"")
+    let missing_ext = dir_asset_mount(both, b"/missing.js", b"")
+    let dotfile = dir_asset_mount(both, b"/.env", b"")
+    if response_status(root) != 200 || response_bytes(root) != Some(b"<h1>root</h1>") || !asset_has(
+        root, b"Cache-Control", b"no-cache") || !asset_has(root, b"Content-Type", b"text/html") {
+        return false
+    }
+    if response_status(spa) != 200 || response_bytes(spa) != Some(b"<h1>spa</h1>") || !asset_has(
+        spa, b"Cache-Control", b"no-cache") {
+        return false
+    }
+    if response_status(js) != 200 || response_bytes(js) != Some(b"console.log(1)") {
+        return false
+    }
+    if response_status(missing_ext) != 404 || response_status(dotfile) != 404 {
+        return false
+    }
+    // Only 200.html present: both / and extensionless routes serve 200.html.
+    result.unwrap(dir.create_dir(d, "spa_only"))
+    result.unwrap(file.write(d, "spa_only/200.html", b"shell"))
+    let spa_dir = result.unwrap(host.open_dir(d, "spa_only"))
+    let spa_only = result.unwrap(assets.from_dir(spa_dir, list.new()))
+    let s_root = dir_asset_mount(spa_only, b"/", b"")
+    let s_sub = dir_asset_mount(spa_only, b"/workspace/42", b"")
+    if response_status(s_root) != 200 || response_bytes(s_root) != Some(b"shell") ||
+        response_status(s_sub) != 200 || response_bytes(s_sub) != Some(b"shell") {
+        return false
+    }
+    // Only index.html present under a non-root mount: /sub and /sub/page serve index.html,
+    // while / and /other stay 404.
+    result.unwrap(dir.create_dir(d, "idx_only"))
+    result.unwrap(file.write(d, "idx_only/index.html", b"idx"))
+    let idx_dir = result.unwrap(host.open_dir(d, "idx_only"))
+    let mut mount: List[String] = list.with_capacity(1)
+    list.push(mut mount, "sub")
+    let idx_only = result.unwrap(assets.from_dir(idx_dir, take mount))
+    let m_root = dir_asset_mount(idx_only, b"/sub", b"")
+    let m_slash = dir_asset_mount(idx_only, b"/sub/", b"")
+    let m_route = dir_asset_mount(idx_only, b"/sub/settings/profile", b"")
+    let m_ext = dir_asset_mount(idx_only, b"/sub/missing.css", b"")
+    let m_outside = dir_asset_mount(idx_only, b"/other", b"")
+    let m_top = dir_asset_mount(idx_only, b"/", b"")
+    response_status(m_root) == 200 && response_bytes(m_root) == Some(b"idx") && response_status(
+        m_slash) == 200 && response_bytes(m_slash) == Some(b"idx") && response_status(m_route) ==
+        200 && response_bytes(m_route) == Some(b"idx") && response_status(m_ext) == 404 &&
+        response_status(m_outside) == 404 && response_status(m_top) == 404
+}

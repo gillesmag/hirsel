@@ -19,8 +19,8 @@ value applies. SameSite accepts `Lax`, `Strict` and `None`. The parser leaves
 domain matching, default-path selection and cookie storage to the caller.
 
 `write_set_cookie` emits attributes in this order: Expires, Max-Age, Domain,
-Path, Secure, HttpOnly, SameSite. The writer requires a positive Max-Age
-and uses IMF-fixdate for Expires.
+Path, Secure, HttpOnly, SameSite. The writer requires a non-negative Max-Age
+(allowing `Max-Age=0` to clear a cookie) and uses IMF-fixdate for Expires.
 
 Values remain exactly as received when parsing, including surrounding quotes when
 present. Serializers validate cookie names as HTTP tokens and values as RFC 6265

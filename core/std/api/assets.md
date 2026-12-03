@@ -23,7 +23,11 @@ handler can then return `Ok(Reply(assets.respond(req, files)?))` using only that
 manifest.
 
 `respond` matches whole decoded segments and looks up the suffix relative to
-`dist`. A request outside the mount gets the same empty 404 as an unknown asset.
+`dist`. A request at the mount root serves `index.html` (or `200.html` if absent),
+and an unmatched extensionless non-dotfile route under the mount falls back to
+`200.html` (or `index.html` if absent) with `no-cache`. A request outside the
+mount or for an unknown asset with an extension gets an empty 404; callers can
+inspect the status with `http.response_status`.
 HTTP rejects raw and percent-encoded dot segments before the handler runs.
 
 The builder walks subdirectories and assigns a media type by file extension,

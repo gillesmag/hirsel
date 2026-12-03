@@ -151,8 +151,9 @@ fn disk_representation(root: Dir, name: String, coding: Coding) -> Result[Repres
         let after = file.stat(mut source)?
         file.close(take source)?
         if size == before.size && size == after.size && before.modified_ns == after.modified_ns {
-            return Ok(Representation(coding, source: Disk(root, string.from(name),
-                after.modified_ns), size, etag: entity_tag(sha256.finish(digest))))
+            return Ok(Representation(coding,
+                source: Disk(root, string.from(name), after.modified_ns), size,
+                etag: entity_tag(sha256.finish(digest))))
         }
     }
 }
@@ -205,20 +206,20 @@ pub fn from_dir(directory: Dir, take mount: List[String]) -> Result[Manifest, Bu
             File => {},
             _ => continue,
         }
-        let sidecar_file = gzip_sidecar(root, name) ?=> |e| AssetRead(dir.WalkError(
-            path: string.from(name), error: Io(e)))
+        let sidecar_file = gzip_sidecar(root, name) ?=> |e| AssetRead(
+            dir.WalkError(path: string.from(name), error: Io(e)))
         if sidecar_file {
             continue
         }
-        let identity = disk_representation(root, name, Identity) ?=> |e| AssetRead(dir.WalkError(
-            path: string.from(name), error: Io(e)))
+        let identity = disk_representation(root, name, Identity) ?=> |e| AssetRead(
+            dir.WalkError(path: string.from(name), error: Io(e)))
         let alias = fingerprint(name, identity.etag)
         if !set.insert(mut urls, string.from(name)) {
             return Error(UrlCollision(take name))
         }
         if alias != path.name(name) {
-            let mut url = string.from(string.slice(name, 0, string.byte_len(name) - string.byte_len(
-                path.name(name))))
+            let mut url = string.from(
+                string.slice(name, 0, string.byte_len(name) - string.byte_len(path.name(name))))
             string.push(mut url, alias)
             if set.contains(urls, url) {
                 return Error(UrlCollision(take url))
@@ -475,7 +476,37 @@ fn version_reply(req: http.Request, item: Entry, selected: Representation, immut
     Ok(take reply)
 }
 
-/// Serves assets under the manifest's mount. Unknown assets and paths outside the mount
+fn find_root_entry(files: Manifest, name: String) -> Option[View[Entry]] in files noalloc {
+    let n = list.len(files.entries)
+    for i in 0u64 .. n {
+        if list.len(files.entries[i].path) == 1 && files.entries[i].path[0] == name {
+            return list.get(files.entries, i)
+        }
+    }
+    None
+}
+
+fn spa_fallback(files: Manifest, relative: List[String]) -> Option[View[Entry]] in files noalloc {
+    let n = list.len(relative)
+    if n == 0 {
+        if let Some(entry) = find_root_entry(files, "index.html") {
+            return Some(entry)
+        }
+        return find_root_entry(files, "200.html")
+    }
+    let last = relative[n - 1]
+    if path.extension(last) != None || string.starts_with(last, ".") {
+        return None
+    }
+    if let Some(entry) = find_root_entry(files, "200.html") {
+        return Some(entry)
+    }
+    find_root_entry(files, "index.html")
+}
+
+/// Serves assets under the manifest's mount. Root requests fall back to `index.html` then
+/// `200.html`, and unmatched extensionless routes under the mount fall back to `200.html` then
+/// `index.html` (served with `no-cache`). Unknown extensioned assets and paths outside the mount
 /// receive 404. GET accepts a single byte range of the negotiated representation.
 /// Multi-range requests receive the full 200. If-Range must match the selected strong ETag.
 /// A file that changed since it was hashed is served as its new version under its
@@ -485,13 +516,18 @@ pub fn respond(req: http.Request, files: Manifest) -> Result[http.Response,
     let path = http.segments(req)
     let prefix_len = list.len(files.mount)
     let end = list.len(path)
-    if prefix_len < end && list.slice(path, 0, prefix_len) == files.mount {
+    if prefix_len <= end && list.slice(path, 0, prefix_len) == files.mount {
         let relative = list.slice(path, prefix_len, end)
-        for item in files.entries {
-            let kind = name_kind(item, relative)
-            if kind != 0 {
-                return file_reply(req, item, kind == 2)
+        if list.len(relative) > 0 {
+            for item in files.entries {
+                let kind = name_kind(item, relative)
+                if kind != 0 {
+                    return file_reply(req, item, kind == 2)
+                }
             }
+        }
+        if let Some(fallback) = spa_fallback(files, relative) {
+            return file_reply(req, fallback, false)
         }
     }
     http.response(404, list.new(), false)

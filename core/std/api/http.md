@@ -175,7 +175,7 @@ the head before its first send. If the head exceeds the buffer, the connection
 can send a bounded error without sending part of the original head.
 
 `response(status, take body, close)` builds a final response for status 200
-through 599. `response_shared(status, take body, close)` sends a whole
+through 599, and `response_status(response)` returns its status code. `response_shared(status, take body, close)` sends a whole
 `Arc[Bytes]`. `response_slice(status, take body, close)` sends a fixed-length
 `stream.Slice` directly from its `Shared[Bytes]` backing. Use
 `stream.slice(take backing, offset, length)` to select a range and set

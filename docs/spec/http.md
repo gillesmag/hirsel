@@ -69,7 +69,7 @@ bounds or policies.
 | `drain_ms`, `linger_ms`, `drain_max` | 2000, 2000, 65536 B | = | Unread body and close |
 | `streams_max`, `state_max` | 256, 16384 B | 0, 0 | Stream groups and encoded state |
 | `reads_max` | 64 | 0 | Concurrent one-shot reads |
-| `heartbeat_ms`, `lease` | 15000, 300000 ms | 0, 300000 ms | Stream heartbeat and positive lifetime for streams without an explicit length |
+| `heartbeat_ms`, `lease` | 15000, 300000 ms | = | Stream heartbeat and positive lifetime for streams without an explicit length |
 | [`host.udp.backend`](../operator-settings.md#host-udp-backend) | Auto | = | Socket backend (NET-17) |
 | `HIRSEL_NET_SEND_ZC` | auto | = | io_uring TLS transmit policy |
 | Accept queue order | accept order | = | Order among accepted sockets |
@@ -523,7 +523,10 @@ send `Vary: Accept-Encoding` and use its quoted SHA-256 hex digest as a strong E
 
 A directory manifest has a mount prefix of decoded path segments. Match the prefix segment by
 segment after HTTP-4 target validation, then look up the remaining segments relative to the
-directory. A path outside the mount or without an asset match receives an empty 404.
+directory. At the mount root, serve `index.html` (or `200.html` if absent); for unmatched
+extensionless non-dotfile routes under the mount, serve `200.html` (or `index.html` if absent)
+with `no-cache`. A path outside the mount or without an asset or fallback match receives an empty
+404.
 
 A matching `If-None-Match` gives 304 before range processing. Advertise `Accept-Ranges: bytes`.
 For GET, resolve a single byte range against the selected representation. A satisfiable range

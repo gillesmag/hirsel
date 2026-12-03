@@ -273,7 +273,8 @@ fn date_month(data: Bytes, token: http1.Span) -> Option[u8] noalloc {
     if width(token) < 3 {
         return None
     }
-    let months =["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov",
+        "dec"]
     let prefix = span(token.start, token.start + 3)
     for i in 0u64 .. 12 {
         if text_at(data, prefix, string.as_bytes(months[i])) {
@@ -472,7 +473,7 @@ pub fn write_set_cookie(mut out: Bytes, name: Bytes, value: Bytes, domain: Optio
         }
     }
     if let Some(seconds) = max_age {
-        if seconds <= 0 {
+        if seconds < 0 {
             return Error(Invalid(0))
         }
     }
@@ -492,7 +493,7 @@ pub fn write_set_cookie(mut out: Bytes, name: Bytes, value: Bytes, domain: Optio
     if expires != None {
         size += 10 + http_date.DATE_BYTES
     }
-    let mut digits: Inline[u8, 64] =[0; 64]
+    let mut digits: Inline[u8, 64] = [0; 64]
     let mut age_start: u64 = 64
     if let Some(v) = max_age {
         let age: u64 = int.narrow(v)
