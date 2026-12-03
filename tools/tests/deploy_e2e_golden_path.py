@@ -5,7 +5,7 @@ Exercises the real `hirsel` CLI end-to-end through public commands:
   2. Validate and offline-plan a Stack, then boot and pair with a local host.
   3. Observe pending Creation under --approve held, then refuse both roots.
   4. Approve both roots with public op decisions and call the live Places.
-  5. Check Store identity and data across restart and a Hub upgrade.
+  5. Check Store identity and data after restart, both upgrades, and Stack rollback.
   6. Retire both roots with public op decisions.
 """
 
@@ -222,7 +222,18 @@ def running_launcher(hirsel, state, env, log_path):
 
 def build_recipe(hirsel, env, work, fixture_name, entry, grants):
     pkg = work / f"src-{fixture_name}"
-    shutil.copytree(FIXTURE_ROOT / fixture_name, pkg)
+    if fixture_name == "sidecar-v2":
+        shutil.copytree(FIXTURE_ROOT / "sidecar", pkg)
+        for file, before, after in (
+            ("main.hirsel", '"sidecar-v1"', '"sidecar-v2"'),
+            ("hirsel.hcfg", '"1.0.0"', '"1.1.0"'),
+        ):
+            path = pkg / file
+            source = path.read_text()
+            assert source.count(before) == 1, (file, before)
+            path.write_text(source.replace(before, after))
+    else:
+        shutil.copytree(FIXTURE_ROOT / fixture_name, pkg)
     local_code = work / f"code-{fixture_name}"
     args = [
         "build",
@@ -260,7 +271,7 @@ def merge_code_stores(dest, sources):
         shutil.rmtree(src, ignore_errors=True)
 
 
-def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, item_recipe, item_version):
+def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, sidecar_version, item_recipe, item_version):
     return f"""pkg_v1.Stack(
     members: [
         ("hub", StackMember(
@@ -312,7 +323,7 @@ def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, item_recipe, 
             trusted: Some(true),
             package: Package(
                 name: "local/golden_sidecar",
-                version: "1.0.0",
+                version: "{sidecar_version}",
                 min_hirsel: "0.4.4",
                 charge: ChargeV1,
                 sources: [("main.hirsel", "main")],
@@ -529,6 +540,7 @@ def run_golden_path(hirsel, work):
         ("hub-v2", "local/golden_hub@1/main/main", hub_grants),
         ("item", "local/golden_item@1/main/main", item_grants),
         ("sidecar", "local/golden_sidecar@1/main/main", sidecar_grants),
+        ("sidecar-v2", "local/golden_sidecar@1/main/main", sidecar_grants),
     ]
     recipes = {}
     partial_stores = []
@@ -544,17 +556,22 @@ def run_golden_path(hirsel, work):
     merge_code_stores(code_store, partial_stores)
     hub_v1, hub_v2 = recipes["hub"], recipes["hub-v2"]
     item_v1 = recipes["item"]
-    sidecar_v1 = recipes["sidecar"]
-    mark("built 4 recipes")
+    sidecar_v1, sidecar_v2 = recipes["sidecar"], recipes["sidecar-v2"]
+    assert hub_v1 != hub_v2 and sidecar_v1 != sidecar_v2
+    mark("built 5 recipes")
 
     manifest_v1 = work / "stack-v1.hcfg"
+    manifest_hub_v2 = work / "stack-hub-v2.hcfg"
     manifest_v2 = work / "stack-v2.hcfg"
-    manifest_v1.write_text(render_stack_manifest(hub_v1, "1.0.0", sidecar_v1, item_v1, "1.0.0"))
-    manifest_v2.write_text(render_stack_manifest(hub_v2, "1.1.0", sidecar_v1, item_v1, "1.0.0"))
-
-    # 1. Offline schema validation via `hirsel data check`.
-    run_cli(hirsel, env, "data", "check", manifest_v1)
-    run_cli(hirsel, env, "data", "check", manifest_v2)
+    for manifest, hub_recipe, hub_version, sidecar_recipe, sidecar_version in (
+        (manifest_v1, hub_v1, "1.0.0", sidecar_v1, "1.0.0"),
+        (manifest_hub_v2, hub_v2, "1.1.0", sidecar_v1, "1.0.0"),
+        (manifest_v2, hub_v2, "1.1.0", sidecar_v2, "1.1.0"),
+    ):
+        manifest.write_text(render_stack_manifest(
+            hub_recipe, hub_version, sidecar_recipe, sidecar_version, item_v1, "1.0.0",
+        ))
+        run_cli(hirsel, env, "data", "check", manifest)
 
     hub_addr = free_address()
     sidecar_addr = free_address()
@@ -716,6 +733,7 @@ def run_golden_path(hirsel, work):
 
         assert ws_call(hirsel, env, sidecar_module, sidecar_url, "main/bump", "7") == 7
         assert ws_query(hirsel, env, sidecar_module, sidecar_url, "main/total") == 7
+        assert ws_query(hirsel, env, sidecar_module, sidecar_url, "main/version") == "sidecar-v1"
 
         spawned = http_json(
             f"http://{hub_addr}/spawn",
@@ -779,6 +797,7 @@ def run_golden_path(hirsel, work):
             "value": "hello-v1",
         }
         assert ws_query(hirsel, env, sidecar_module, sidecar_url, "main/total") == 7
+        assert ws_query(hirsel, env, sidecar_module, sidecar_url, "main/version") == "sidecar-v1"
         wait_ready(hub_addr, prefix=child_prefix, on_fail=diag)
         seed_after_restart = ws_granted(hirsel, env, child_module, child_url, "main/get_seed")
         assert seed_after_restart == ["v1", ITEM_KEY, ITEM_SEED], seed_after_restart
@@ -797,7 +816,7 @@ def run_golden_path(hirsel, work):
             hirsel,
             env,
             "deploy",
-            manifest_v2,
+            manifest_hub_v2,
             "--code-store",
             code_store,
             "--set",
@@ -828,7 +847,7 @@ def run_golden_path(hirsel, work):
             limit=60.0,
         )
         hub_image = state / "objects/images" / hub_v2_status["digest"]
-        verify_root("hub", hub_v2, hub["activation"])
+        hub_updated = verify_root("hub", hub_v2, hub["activation"])
         verify_root("sidecar", sidecar_v1)
 
         info_v2 = http_json(f"http://{hub_addr}/info")
@@ -879,7 +898,55 @@ def run_golden_path(hirsel, work):
             )
             == "item-v1:packed-v2-val"
         )
-        mark("verified v2 upgrade + Store survival")
+        updated = run_json(
+            hirsel, env, "deploy", manifest_v2, "--code-store", code_store, *member_settings,
+            "--set", f"deploy.stack.previous={deployed_v2['result']['revision']}",
+            "--approve", "held", "--wait", "--json",
+        )
+        updated_roots = {row["group"]: row for row in updated["result"]["roots"]}
+        assert updated_roots["hub"]["outcome"]["kind"] == "AlreadyAt", updated_roots
+        assert updated_roots["sidecar"]["outcome"]["kind"] == "Completed", updated_roots
+        assert updated_roots["sidecar"]["result"]["phase"] == "installed", updated_roots
+        sidecar_updated = verify_root("sidecar", sidecar_v2, sidecar["activation"])
+        wait_ready(sidecar_addr, on_fail=diag)
+        sidecar_module = state / "objects/modules" / sidecar_updated["assembly"]
+        assert ws_query(hirsel, env, sidecar_module, sidecar_url, "main/version") == "sidecar-v2"
+        assert ws_query(hirsel, env, sidecar_module, sidecar_url, "main/total") == 10
+        assert ws_call(hirsel, env, sidecar_module, sidecar_url, "main/bump", "5") == 15
+        assert ws_query(hirsel, env, hub_image, hub_url, "main/get_note", "k2") == {
+            "tag": "Some", "value": "hello-v2",
+        }
+        mark("verified both v2 releases and retained Store values")
+
+        rolled_back = run_json(
+            hirsel, env, "rollback", "--revision", v1_revision, "--approve", "held", "--wait", "--json",
+        )
+        rolled_roots = {row["group"]: row for row in rolled_back["result"]["roots"]}
+        assert set(rolled_roots) == {"hub", "sidecar"}, rolled_roots
+        for group, initial in (("hub", hub), ("sidecar", sidecar)):
+            row = rolled_roots[group]
+            assert row["action"] == "rollback" and row["result"]["phase"] == "installed", row
+            assert int(row["target_activation"]) == int(initial["activation"]), row
+
+        verify_root("hub", hub_v1, hub_updated["activation"])
+        sidecar_rolled_back = verify_root("sidecar", sidecar_v1, sidecar_updated["activation"])
+        rolled_ready = until(
+            "hub did not return to v1",
+            lambda: wait_ready(hub_addr) if http_json(f"http://{hub_addr}/info")["version"] == "v1" else None,
+            limit=60.0,
+        )
+        hub_image = state / "objects/images" / rolled_ready["digest"]
+        assert http_json(f"http://{hub_addr}/info") == info_v1
+        for key, value in (("k1", "hello-v1"), ("k2", "hello-v2")):
+            assert ws_query(hirsel, env, hub_image, hub_url, "main/get_note", key) == {
+                "tag": "Some", "value": value,
+            }
+
+        wait_ready(sidecar_addr, on_fail=diag)
+        sidecar_module = state / "objects/modules" / sidecar_rolled_back["assembly"]
+        assert ws_query(hirsel, env, sidecar_module, sidecar_url, "main/version") == "sidecar-v1"
+        assert ws_query(hirsel, env, sidecar_module, sidecar_url, "main/total") == 15
+        mark("verified both rolled back releases and retained v1/v2 data")
 
         # 9. Clean retirement via real CLI (`host retire` + `op decide --approve @PLAN`).
         retire_group(hirsel, env, work, "hub")

@@ -22,8 +22,14 @@ fn total(tx: store.Tx, cell: store.Cell[u64], take _arg: ()) -> Result[runner.An
     Ok(runner.Answer(value, covers: runner.covers()))
 }
 
+fn version(_tx: store.Tx, _cell: store.Cell[u64], take _arg: ()) -> Result[runner.Answer[String],
+    Capacity] {
+    Ok(runner.Answer(value: "sidecar-v1", covers: runner.covers()))
+}
+
 fn place(mut reg: runner.Registry[(), store.Cell[u64]]) -> Result[(), runner.RegisterError] {
     runner.query(mut reg, code.describe(total), runner.slots(), 65536u64, runner.DEFAULT_STEPS)?
+    runner.query(mut reg, code.describe(version), runner.slots(), 65536u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut reg, code.describe(bump), 65536u64, runner.DEFAULT_STEPS)
 }
 
