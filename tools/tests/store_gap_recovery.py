@@ -58,4 +58,4 @@ def check_archive_gap(hirsel, release, root, fixture):
         checked = subprocess.run([hirsel, "store", "verify", child, "--release", release], capture_output=True, text=True)
         assert checked.returncode == 0 and "0 problems" in checked.stdout, (checked.stdout, checked.stderr)
         assert server.objects == original and all(req[:2] == ("reader", "GET") for req in server.requests)
-    print("R7: version 3 remained in the gap, loss above the gap refused, and the independent version 4 base restored", flush=True)
+    print("archive_gap: PASS (version 3 remained in the gap, loss above the gap was refused, and version 4 restored)", flush=True)

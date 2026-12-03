@@ -19,7 +19,7 @@ pkg_v1.Package(
         rev: "3bb11c00c7bffabc5771460741bb9e8ab2154ae5", reference: None, dir: None),
         authority: [Net, Clock, Random, Tasks, Secret, Cred])),
         ("runner_fixtures", Path(package: "hirsel.ai/runner_fixtures", major: 1,
-            path: "../runner/fixtures", authority: [Dir, Net, Clock, Random, Stderr, Tasks])),
+            path: "../runner/fixtures", authority: [Dir, Net, Clock, Random, Stderr, Tasks, Telemetry])),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Telemetry, Tasks])),
         ("runner", Path(

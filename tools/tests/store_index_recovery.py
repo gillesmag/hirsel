@@ -47,4 +47,4 @@ def check_index_repair(hirsel, release, root):
     run("verify", physical, code=1)
     run("verify", physical, "--release", release, code=1)
     assert all((damaged / key).read_bytes() == data for key, data in saved.items())
-    print("R4: physical check passed; release found Missing, Extra and two Payload findings; repaired rows matched; combined damage refused", flush=True)
+    print("index_repair: PASS (Missing, Extra and two Payload findings repaired, source bytes preserved, combined damage refused)", flush=True)

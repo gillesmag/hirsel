@@ -3,6 +3,7 @@
 checks: echo, client, idle, session Close, half-close and the migration dry-run
 conflict. The first failing step ends the gate."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -18,10 +19,12 @@ def main():
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_ARCHIVE'))
     parser.add_argument('--backend', choices=['cranelift', 'llvm'], default='cranelift')
+    parser.add_argument('--case', choices=['resend_same_p'])
     args = parser.parse_args()
     if args.runtime is None:
         parser.error('pass --runtime or set HIRSEL_CORE_RT_ARCHIVE')
-    compiler, runtime = args.compiler.resolve(), args.runtime.resolve()
+    compiler = args.compiler.resolve()
+    runtime = str(args.runtime.resolve())
     with tempfile.TemporaryDirectory(prefix='wire-gate-') as tmp:
         out = Path(tmp)
 
@@ -29,7 +32,19 @@ def main():
             return str(out / f'{name}-{args.backend}')
 
         build = [sys.executable, str(TESTS / 'wire_build.py'), '--compiler', str(compiler),
-                 '--runtime', str(runtime), '--backend', args.backend, '--output', str(out)]
+                 '--runtime', runtime, '--backend', args.backend, '--output', str(out)]
+        admission = [sys.executable, str(TESTS / 'wire_admission.py'), '--compiler', str(compiler)]
+        admission += ['--runtime', runtime]
+        if args.case:
+            report = out / 'case.json'
+            command = admission + ['--case', args.case, '--report', str(report)]
+            subprocess.run(build + ['--admission-only'], cwd=ROOT, check=True)
+            command += ['--server', fixture('admission')]
+            subprocess.run(command, cwd=ROOT, check=True)
+            rows = json.loads(report.read_text())
+            if rows != [{'law': args.case, 'passed': True}]:
+                raise ValueError(f'expected exactly one executed {args.case} case: {rows}')
+            return 0
         steps = [
             ('build echo/finish', build),
             ('build session', build + ['--session-only']),
@@ -39,9 +54,7 @@ def main():
             ('wsock session', [sys.executable, str(TESTS / 'wire_wsock.py'), '--session', fixture('session'),
                                '--idle-session', fixture('session-idle')]),
             ('finish', [sys.executable, str(TESTS / 'wire_finish.py'), '--probe', fixture('finish')]),
-            ('migration dry-run', [sys.executable, str(TESTS / 'wire_admission.py'), '--case', 'cli_dry_run_conflict',
-                                   '--server', fixture('migration'), '--compiler', str(compiler),
-                                   '--runtime', str(runtime)]),
+            ('migration dry-run', admission + ['--case', 'cli_dry_run_conflict', '--server', fixture('migration')]),
         ]
         for name, command in steps:
             print(f'WIRE GATE {name}', flush=True)

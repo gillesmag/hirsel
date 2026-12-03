@@ -6,12 +6,12 @@ Capture with store.archive.hold_bytes = 65536 so each cut retains the
 preceding journal until the archiver copies its COMMIT. The drill runs
 with only the frozen objects and no source Store.
 """
+import argparse
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 from store_index_recovery import check_index_repair
 from store_gap_recovery import check_archive_gap
@@ -23,7 +23,7 @@ FIXTURE = Path("tools/tests/fixtures/store-archive-format21.json")
 PARENT = "f9ed047faede2d2d253e58049ff75a3d"
 
 
-def drill(hirsel, server, work, release):
+def drill(hirsel, server, work, release, *, publish_only=False):
     env = dict(os.environ, TMPDIR=str(work), XDG_STATE_HOME=str(work / "state"))
     for key in list(env):
         if key.startswith(("HIRSEL_ARCHIVE_", "HIRSEL_RESTORE_BUCKET_")):
@@ -35,7 +35,6 @@ def drill(hirsel, server, work, release):
     path = work / "archive.json"
     path.write_text(json.dumps(descriptor))
     source = "@" + str(path)
-    original = server.objects.copy()
 
     def run(*args, code=0, stdin=None):
         return run_hirsel_json(hirsel, *args, cwd=work, env=env, stdin=stdin, code=code,
@@ -53,6 +52,14 @@ def drill(hirsel, server, work, release):
         return run("op", "decide", plan["operation"]["id"], "--decision", "-", "--json",
                    code=code, stdin=vote)
 
+    receipt = None
+    if not publish_only:
+        receipt = archive_controls(run, verify, expire, decide, server, source, work, release, env)
+    lost_publish_reply(run, decide, server, source, work, descriptor, path, env, receipt)
+
+
+def archive_controls(run, verify, expire, decide, server, source, work, release, env):
+    original = server.objects.copy()
     info = run("store", "archive", "describe", source, "--json")["result"]
     assert info["parent"] == PARENT and info["floor_base"] == "4" and not info["open_gap"]
     hold, = info["holds"]
@@ -114,6 +121,12 @@ def drill(hirsel, server, work, release):
     refused = run("store", "restore", "--from", source, "--target", "boundary:" + receipt["boundary"],
                   "--to", "expired-child", "--plan", "--json", code=1)
     assert "BelowFloor" in refused["error"]["detail"]
+    print("L-A9 archive: signed read-only selection, missing/corrupt references, offline fresh child, expiry CAS and BelowFloor")
+    return receipt
+
+
+def lost_publish_reply(run, decide, server, source, work, descriptor, path, env, receipt):
+    surviving = server.objects.copy()
     env["HIRSEL_RESTORE_BUCKET_ACCESS_KEY_ID"] = "child"
     env["HIRSEL_RESTORE_BUCKET_SECRET_ACCESS_KEY"] = KEYS["child"].decode()
     location = {k: v for k, v in descriptor.items() if k != "parent"}
@@ -152,31 +165,51 @@ def drill(hirsel, server, work, release):
     del env["HIRSEL_ARCHIVE_READ_SECRET_ACCESS_KEY"]
     observed = run("op", "get", review["operation"]["id"], "--json")
     assert observed["result"] == answer["result"]
-    profile["location"]["prefix"] = "children/backup/"
-    backup = bucket_plan(work / "second")
-    assert decide(backup)["result"]["parent"] == receipt["child"]
+    if receipt is not None:
+        profile["location"]["prefix"] = "children/backup/"
+        backup = bucket_plan(work / "second")
+        assert decide(backup)["result"]["parent"] == receipt["child"]
     assert {k:v for k,v in server.objects.items() if not k.startswith("children/")} == surviving
-    print("L-A9 archive: signed read-only selection, missing/corrupt references, offline fresh child, expiry CAS and BelowFloor")
+    print("lost_publish_reply: PASS", flush=True)
 
 
-if __name__ == "__main__":
-    compiler = (Path(sys.argv[1]) if len(sys.argv) > 1 else
-                Path(os.environ["HIRSEL_TOOLCHAIN_BUNDLE"]) / "hirsel").resolve()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compiler", nargs="?", type=Path)
+    parser.add_argument("release", nargs="?", type=Path)
+    parser.add_argument("indexed", nargs="?", type=Path)
+    parser.add_argument("--case", choices=["lost_publish_reply", "archive_gap", "index_repair"])
+    args = parser.parse_args()
+    if args.indexed and not args.release:
+        parser.error("pass the recovery release before the indexed release")
+    compiler = (args.compiler or Path(os.environ["HIRSEL_TOOLCHAIN_BUNDLE"]) / "hirsel").resolve()
     with tempfile.TemporaryDirectory(prefix="archive-drill-", dir=os.environ.get("HIRSEL_OPERATOR_TEST_ROOT")) as temp:
         root = Path(temp)
-        if len(sys.argv) == 4:
-            release, indexed = [Path(p).resolve() for p in sys.argv[2:]]
-        else:
+        cases = {args.case} if args.case else {"index_repair", "archive_gap", "lost_publish_reply"}
+        builds = []
+        if "index_repair" in cases and args.indexed is None:
+            builds.append((root / "indexed-release", "indexed"))
+        if ("archive_gap" in cases or not args.case) and args.release is None:
+            builds.append((root / "recovery-release", "main"))
+        if builds:
             package = root / "verifier"
             shutil.copytree(FIXTURE.parent / "store-recovery-release", package)
-            release, indexed = root / "recovery-release", root / "indexed-release"
-            for artifact, entry in [(release, "main"), (indexed, "indexed")]:
+            for artifact, entry in builds:
                 subprocess.run([compiler, "build", package, "--backend", "llvm", "--entry", f"hirsel.ai/recovery_drill@1/main/{entry}",
                                 "--grant", "Net=Listen 127.0.0.1/32 0-65535", "--dir", "/proc/self/cwd",
                                 "--grant", "Clock", "--grant", "Random", "--grant", "Telemetry", "--grant", "Tasks",
                                 "--grant", "Process", "--grant", "Stderr", '--set', 'build.root_limit=2147483648',
                                 "-o", artifact], cwd=root, check=True)
-        check_index_repair(compiler, indexed, root)
-        check_archive_gap(compiler, release, root, FIXTURE.parent / "store-archive-gap-format21.json")
-        with ArchiveServer(FIXTURE) as archive:
-            drill(compiler, archive, root, release)
+        if "index_repair" in cases:
+            indexed = args.indexed.resolve() if args.indexed else root / "indexed-release"
+            check_index_repair(compiler, indexed, root)
+        release = args.release.resolve() if args.release else root / "recovery-release"
+        if "archive_gap" in cases:
+            check_archive_gap(compiler, release, root, FIXTURE.parent / "store-archive-gap-format21.json")
+        if "lost_publish_reply" in cases:
+            with ArchiveServer(FIXTURE) as archive:
+                drill(compiler, archive, root, release, publish_only=args.case is not None)
+
+
+if __name__ == "__main__":
+    main()
