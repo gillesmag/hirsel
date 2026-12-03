@@ -39,13 +39,12 @@ pub(super) struct Fronts {
     accepting: FxHashMap<Group, Accepting>,
 }
 
+use super::control::Input;
+
 impl ChildSupervisor {
     pub(in crate::launcher) fn suspend_serving(&mut self, child: &Child) {
-        if let Role::Serving(generation) = child.role {
-            if let Some(listener) = self.listener_mut(&child.group)
-                && listener.selected() == Some(generation)
-            {
-                listener.clear_selection();
+        if let Role::Serving(_) = child.role {
+            if self.control.change_front(Input::SuspendFront(child)) {
                 self.withdraw_front(&child.group);
             }
             self.signal(child, libc::SIGTERM);
@@ -53,12 +52,11 @@ impl ChildSupervisor {
     }
 
     pub(in crate::launcher) fn select_serving(&mut self, child: &Child, cut: u64) {
-        if child.role == Role::Serving(cut)
-            && let Some(listener) = self.listener_mut(&child.group)
-            && !listener.retiring
-            && listener.selected().is_none_or(|held| held <= cut)
+        if self
+            .listener(&child.group)
+            .is_some_and(|listener| !listener.retiring)
+            && self.control.change_front(Input::SelectFront(child, cut))
         {
-            listener.set_selected(cut);
             self.sync_front(&child.group);
         }
     }
@@ -89,14 +87,13 @@ impl ChildSupervisor {
 
     /// Move the group's Front toward its selected child.
     pub(super) fn sync_front(&mut self, group: &Group) {
-        let Some(listener) = self
-            .listeners
-            .get(group.name.as_str())
-            .filter(|l| l.incarnation == group.incarnation && !l.retiring)
-        else {
+        if self
+            .listener(group)
+            .is_none_or(|listener| listener.retiring)
+        {
             return;
-        };
-        let Some(cut) = listener.selected() else {
+        }
+        let Some(cut) = self.control.selected(group) else {
             return;
         };
         let wanted = Child {
@@ -217,9 +214,10 @@ impl ChildSupervisor {
         let Role::Serving(cut) = child.role else {
             return false;
         };
-        if !self
-            .listener_mut(&child.group)
-            .is_some_and(|listener| !listener.retiring && listener.selected() == Some(cut))
+        if self
+            .listener(&child.group)
+            .is_none_or(|listener| listener.retiring)
+            || self.control.selected(&child.group) != Some(cut)
         {
             return false;
         }
@@ -239,10 +237,7 @@ impl ChildSupervisor {
     }
 
     fn reattach_certs(&mut self, group: &Group) -> io::Result<()> {
-        let Some(cut) = self
-            .listener_mut(group)
-            .and_then(|listener| listener.selected())
-        else {
+        let Some(cut) = self.control.selected(group) else {
             return Ok(());
         };
         let child = Child {
@@ -345,7 +340,7 @@ impl ChildSupervisor {
             let groups: Vec<Group> = self
                 .listeners
                 .iter()
-                .filter(|(_, l)| !l.retiring && l.selected().is_some())
+                .filter(|(_, l)| !l.retiring)
                 .map(|(name, l)| Group {
                     name: name.to_string(),
                     incarnation: l.incarnation,

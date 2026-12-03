@@ -3192,8 +3192,9 @@ cut. It repeats its committed selection on each reconciliation with that live
 child. The launcher holds the latest selection in memory per group incarnation
 and refuses an older cut. Only the selected, authenticated live child with its
 own accepted Store and published route table receives new Front sessions.
-Existing sessions keep their owner. Store acceptance acknowledges the child's
-open. Cutover acknowledgement releases OLD's saved result, including on abort.
+Existing sessions keep their owner. The supervisor marks a Store accepted after
+the launcher writes the complete acknowledgement to that child's control stream.
+Until then, Hello replays the child's opening proof after the inventory. Cutover acknowledgement releases OLD's saved result, including on abort.
 Before transferring the listener to a new generation, the supervisor withdraws
 the old generation through its private Front control endpoint. The Front
 interrupts any pending accept and hands back the listener only after it has

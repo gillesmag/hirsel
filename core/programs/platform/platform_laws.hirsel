@@ -73,13 +73,14 @@ fn pump(mut r: Rig, take reqs: List[launcher.Request]) waits {
         i += 1u64
         list.push(mut r.asked, clone(req))
         if let Start(l) = req {
+            launcher.installed_image(mut r.f, clone(l.assembly), describe_of(l.assembly).n_place)
             list.push(mut r.starts,
                 launcher.Child(group: clone(l.group), role: launcher.role_of(l.mode)))
             list.push(mut r.sent, clone(l))
         }
         let events = launcher.handle(mut r.f, take req)
         for e in events {
-            let more = apply(mut r, Got(clone(e)))
+            let more = apply_from_launcher(mut r, Got(clone(e)))
             for m in more {
                 list.push(mut queue, clone(m))
             }
@@ -89,17 +90,25 @@ fn pump(mut r: Rig, take reqs: List[launcher.Request]) waits {
 
 // One input: through the rig's driver when it has one, as the host's main loop does.
 fn apply(mut r: Rig, take input: Input) -> List[launcher.Request] waits {
+    let observed = match take input {
+        Got(Placed(take c, take reply)) => Got(launcher.place_reply(mut r.f, c, take reply)),
+        take other => take other,
+    }
+    apply_from_launcher(mut r, take observed)
+}
+
+fn apply_from_launcher(mut r: Rig, take observed: Input) -> List[launcher.Request] waits {
     let held = replace(mut r.d, None)
     match take held {
         Some(take driven) => {
             let mut d = take driven
-            let mut out = step(mut r.h, mut d, take input, r.now)
+            let mut out = step(mut r.h, mut d, take observed, r.now)
             r.d = Some(take d)
             hang_ups(mut r, mut out)
             take out
         },
         None => {
-            let mut out = match take input {
+            let mut out = match take observed {
                 Got(take e) => event(mut r.h, take e, r.now),
                 _ => tick(mut r.h, r.now),
             }
@@ -718,10 +727,15 @@ fn answer_current(mut r: Rig, name: String, store_at: u64) waits {
 // The group's last serving start opened the store at `version` and reached Ready.
 fn answer_opened(mut r: Rig, name: String, version: u64) waits {
     let ch = last(r, name)
+    let read = if version == 0u64 {
+        list.new()
+    } else {
+        cutover_read(version)
+    }
     let mut events: List[launcher.Event] = list.new()
     list.push(mut events, Placed(take ch, PlaceOpened(runner.PlaceReady(version: version,
         store_hi: 1u64, store_lo: 2u64, release: release_at(version), ready_ns: 0u64,
-        ingress_sockets: 0u64, read: list.new(), describe: list.new(), archive: None))))
+        ingress_sockets: 0u64, read: take read, describe: list.new(), archive: None))))
     feed(mut r, take events)
 }
 

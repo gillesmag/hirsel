@@ -15,6 +15,19 @@ pub type Input: codec + send =
     | Schedule(u64, launcher.Child, Signal)
     | SignalQueued(u64, launcher.Child, Signal)
     | NextStart(u64)
+    | SelectFront(u64, launcher.Child, u64)
+    | SuspendFront(u64, launcher.Child)
+    | ClearFront(u64, launcher.Group)
+    | SelectedFront(u64, launcher.Group)
+    | Open(u64, OpenInput)
+
+pub type OpenInput: codec + send =
+    Expect(launcher.Child, Opening)
+    | Ready(launcher.Child, runner.PlaceReady)
+    | Invalidate(launcher.Child)
+    | CatalogAccepted(launcher.Child)
+    | Delivered(launcher.Child)
+    | Reopen(launcher.Child)
 
 pub type Change: codec + send =
     Reserved(launcher.Child, Option[launcher.Selection])
@@ -22,7 +35,6 @@ pub type Change: codec + send =
     | EndedChild(launcher.Child, launcher.End)
     | RefusedChild(launcher.Child)
     | Acknowledged(launcher.Child)
-    | StoreAccepted(launcher.Child, bool)
     | Answered(launcher.Child, runner.HostReply)
 
 pub type Effect: codec + send =
@@ -33,6 +45,11 @@ pub type Effect: codec + send =
     | Inspected(u64, Option[launcher.ChildState])
     | Inventoried(u64, List[launcher.ChildState])
     | SpawnChild(u64, launcher.Child, Signal)
+    | ChangedFront(u64, bool)
+    | Selected(u64, Option[u64])
+    | OpenChecked(u64, Result[(), String])
+    | AcceptStore(u64, Option[u64])
+    | ReplayOpen(u64, bool)
 
 type PendingExec {
     signal: Signal,
@@ -40,13 +57,16 @@ type PendingExec {
 }
 
 pub opaque type State {
+    selected: Map[launcher.Group, u64],
+    opens: Openings,
     children: Map[launcher.Child, launcher.ChildState],
     queue: Map[launcher.Child, Signal],
     pending: Map[u64, PendingExec]
 }
 
 pub fn initial() -> State {
-    State(children: map.new(), queue: map.new(), pending: map.new())
+    State(selected: map.new(), opens: no_openings(), children: map.new(), queue: map.new(),
+        pending: map.new())
 }
 
 pub fn children(s: State) -> View[Map[launcher.Child, launcher.ChildState]] in s noalloc {
@@ -72,8 +92,21 @@ pub fn record(mut s: State, take change: Change) {
         EndedChild(c, _) => clone(c),
         RefusedChild(c) => clone(c),
         Acknowledged(c) => clone(c),
-        StoreAccepted(c, _) => clone(c),
         Answered(c, _) => clone(c),
+    }
+    let forget = match change {
+        EndedChild(_, _) => true,
+        RefusedChild(_) => match inspect(s, child) {
+            Some(row) => match row.phase {
+                Pending => true,
+                _ => false
+            },
+            None => false,
+        },
+        _ => false,
+    }
+    if forget {
+        forget_open(mut s.opens, child)
     }
     let previous = map.remove(mut s.children, child)
     let mut row = match take previous {
@@ -101,11 +134,10 @@ pub fn record(mut s: State, take change: Change) {
         Acknowledged(_) => if let Exited(_) = row.phase {
             return
         },
-        StoreAccepted(_, accepted) => if let Started = row.phase {
-            row.store_accepted = accepted
-        },
         Answered(_, take reply) => {
-            row.answer = Some(take reply)
+            if let None = open_proof(s.opens, child) {
+                row.answer = Some(take reply)
+            }
         },
     }
     map.insert(mut s.children, take child, take row)
@@ -130,11 +162,57 @@ fn next_start(mut s: State, op: u64, mut out: List[Effect]) {
     }
 }
 
+fn mark_store(mut s: State, child: launcher.Child, accepted: bool) {
+    let _ = map.update(mut s.children, child, scoped fn(mut row: launcher.ChildState) {
+        if let Started = row.phase {
+            row.store_accepted = accepted
+        }
+    })
+}
+
 pub fn turn(take state: State, input: Input, now: u64) -> (State, List[Effect]) {
     let mut s = take state
     let mut out: List[Effect] = list.new()
     match input {
         Hello => (),
+        Open(op, action) => {
+            match action {
+                Expect(c, expected) => expect_open(mut s.opens, clone(c), clone(expected)),
+                Ready(c, frame) => {
+                    mark_store(mut s, c, false)
+                    let checked = ready_frame(mut s.opens, c, frame)
+                    list.push(mut out, OpenChecked(op, take checked))
+                },
+                Invalidate(c) => {
+                    forget_open(mut s.opens, c)
+                    mark_store(mut s, c, false)
+                },
+                CatalogAccepted(c) => {
+                    let allowed: Option[u64] = match open_proof(s.opens, c) {
+                        Some(frame) => Some(frame.ingress_sockets),
+                        None => None,
+                    }
+                    list.push(mut out, AcceptStore(op, allowed))
+                },
+                Delivered(c) => {
+                    let allowed: Option[u64] = match map.remove(mut s.opens.proofs, c) {
+                        Some(take frame) => Some(frame.ingress_sockets),
+                        None => None,
+                    }
+                    if let Some(_) = allowed {
+                        mark_store(mut s, c, true)
+                    }
+                    list.push(mut out, AcceptStore(op, allowed))
+                },
+                Reopen(c) => list.push(mut out, ReplayOpen(op, map.contains(s.opens.proofs, c))),
+            }
+        },
+        SelectFront(op, child, cut) => list.push(mut out,
+            ChangedFront(op, select_front(mut s, child, cut))),
+        SuspendFront(op, child) => list.push(mut out, ChangedFront(op, suspend_front(mut s,
+            child))),
+        ClearFront(_, group) => clear_front(mut s, group),
+        SelectedFront(op, group) => list.push(mut out, Selected(op, selected_front(s, group))),
         Schedule(op, c, signal) => {
             if !map.contains(s.queue, c) {
                 map.insert(mut s.queue, clone(c), signal)
@@ -213,4 +291,150 @@ pub fn turn(take state: State, input: Input, now: u64) -> (State, List[Effect]) 
         },
     }
     (take s, take out)
+}
+
+pub fn selected_front(s: State, group: launcher.Group) -> Option[u64] noalloc {
+    match map.get(s.selected, group) {
+        Some(cut) => Some(cut),
+        None => None
+    }
+}
+
+pub fn select_front(mut s: State, child: launcher.Child, cut: u64) -> bool {
+    let Serving(gen) = child.role else {
+        return false
+    }
+    if gen != cut {
+        return false
+    }
+    if let Some(previous) = selected_front(s, child.group) {
+        if previous > cut {
+            return false
+        }
+    }
+    map.insert(mut s.selected, clone(child.group), cut)
+    true
+}
+
+pub fn clear_front(mut s: State, group: launcher.Group) {
+    let _ = map.remove(mut s.selected, group)
+}
+
+pub fn suspend_front(mut s: State, child: launcher.Child) -> bool {
+    let Serving(gen) = child.role else {
+        return false
+    }
+    if selected_front(s, child.group) != Some(gen) {
+        return false
+    }
+    clear_front(mut s, child.group)
+    true
+}
+
+// The actuator supplies the admission facts attached to the verified image.
+// The Ready frame comes from that child's private endpoint.
+pub type Opening: codec + send {
+    version: Option[u64],
+    store_id: Option[(u64, u64)],
+    n_place: u64,
+    archive: Option[store.ArchiveBinding]
+}
+
+pub fn validate_open(expected: Opening, ready: runner.PlaceReady) -> Result[(), String] {
+    if let Some(version) = expected.version {
+        if version != ready.version {
+            return Error("opened another activation")
+        }
+    }
+    let id = (ready.store_hi, ready.store_lo)
+    if let Some(store_id) = expected.store_id {
+        if store_id != id {
+            return Error("opened another Store")
+        }
+    }
+    if ready.version == 0u64 {
+        if list.len(ready.read) != 0u64 {
+            return Error("temporary Store reported a persistent activation")
+        }
+    } else {
+        let c: std.codec.Codec[runner.PlaceRead] = std.codec.of()
+        let read = std.codec.decode(c, ready.read) ?=> |_| string.from(
+            "invalid Store open evidence")
+        if list.len(read.binding) != 32u64 {
+            return Error("store reply has no release identity")
+        }
+        let Some(n_place) = read.n_place else {
+            return Error("store reply has no registration allowance")
+        }
+        if let Some(claim) = read.claim {
+            if list.len(claim.holder) != 16u64 {
+                return Error("invalid store claim holder")
+            }
+        }
+        if (read.store_hi, read.store_lo) != id || n_place != expected.n_place {
+            return Error("Store read disagrees with the opened identity or registration allowance")
+        }
+    }
+    match expected.archive {
+        None => match ready.archive {
+            None => Ok(()),
+            Some(_) => Error("archive activation receipt differs from the serving launch"),
+        },
+        Some(binding) => match ready.archive {
+            None => Error("archive activation receipt differs from the serving launch"),
+            Some(receipt) => {
+                if binding.id == 0u64 || ready.version == 0u64 || receipt.binding != binding ||
+                    receipt.base_ordinal == 0u64 || (receipt.store_id.hi, receipt.store_id.lo) !=
+                    id {
+                    return Error("archive activation receipt differs from the serving launch")
+                }
+                if let Existing(wanted) = binding.target {
+                    if wanted != receipt.store_id {
+                        return Error("archive activation receipt differs from the serving launch")
+                    }
+                }
+                Ok(())
+            },
+        },
+    }
+}
+
+pub opaque type Openings {
+    expected: Map[launcher.Child, Opening],
+    proofs: Map[launcher.Child, runner.PlaceReady]
+}
+
+pub fn no_openings() -> Openings {
+    Openings(expected: map.new(), proofs: map.new())
+}
+
+pub fn expect_open(mut opens: Openings, take c: launcher.Child, take expected: Opening) {
+    map.insert(mut opens.expected, take c, take expected)
+}
+
+pub fn forget_open(mut opens: Openings, c: launcher.Child) {
+    let _ = map.remove(mut opens.expected, c)
+    let _ = map.remove(mut opens.proofs, c)
+}
+
+pub fn ready_frame(mut opens: Openings, c: launcher.Child, ready: runner.PlaceReady) -> Result[(),
+    String] {
+    let _ = map.remove(mut opens.proofs, c)
+    let Some(take expected) = map.remove(mut opens.expected, c) else {
+        return Error("unexpected second PlaceOpened")
+    }
+    validate_open(expected, ready)?
+    if let Serving(_) = c.role {
+        map.insert(mut opens.proofs, clone(c), clone(ready))
+    }
+    Ok(())
+}
+
+pub fn open_proof(opens: Openings, c: launcher.Child) -> Option[View[
+    runner.PlaceReady]] in opens noalloc {
+    map.get(opens.proofs, c)
+}
+
+pub fn retained_ready(s: State, c: launcher.Child) -> Option[View[runner.PlaceReady]] in s noalloc {
+    open_proof(s.opens, c)
 }

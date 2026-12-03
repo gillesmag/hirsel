@@ -16,8 +16,6 @@ pub(super) struct Listening {
     /// end's sample; the watch stays off until a serving child has run again.
     pub(super) reported: bool,
     pub(super) retiring: bool,
-    selected_active: bool,
-    selected: u64,
 }
 
 pub(super) struct Socket {
@@ -38,22 +36,7 @@ impl Listening {
             socket,
             reported: false,
             retiring: false,
-            selected_active: false,
-            selected: 0,
         }
-    }
-
-    pub(super) fn selected(&self) -> Option<u64> {
-        self.selected_active.then_some(self.selected)
-    }
-
-    pub(super) fn set_selected(&mut self, cut: u64) {
-        self.selected_active = true;
-        self.selected = cut;
-    }
-
-    pub(super) fn clear_selection(&mut self) {
-        self.selected_active = false;
     }
 
     /// A connection waits in the backlog.

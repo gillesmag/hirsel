@@ -1,6 +1,6 @@
 //! Evidence captured under the Store lock before Runner starts serving.
 use super::session::{HostCommand, PlaceReady};
-use crate::operator::{ArchiveBinding, ArchiveTarget};
+use crate::operator::ArchiveBinding;
 use hirsel_sdk::Reader;
 
 pub(crate) type StoreId = (u64, u64);
@@ -113,32 +113,4 @@ pub(super) struct ServingOpen {
     pub store: Option<StoreId>,
     pub n_place: u64,
     pub archive: Option<ArchiveBinding>,
-}
-
-impl ServingOpen {
-    /// Consume the launch's single expected open and issue its acknowledgement.
-    pub fn accept(pending: &mut Option<Self>, ready: &PlaceReady) -> Result<HostCommand, Error> {
-        ready.accept_with(|ready| {
-            let open = pending.take().ok_or("unexpected second PlaceOpened")?;
-            ready.check_store(open.version, open.store, open.n_place)?;
-            match (&open.archive, &ready.archive) {
-                (None, None) => Ok(()),
-                (Some(binding), Some(receipt))
-                    if binding.id != 0
-                        && ready.version != 0
-                        && receipt.binding == *binding
-                        && receipt.base_ordinal != 0
-                        && (receipt.store_id.hi, receipt.store_id.lo)
-                            == (ready.store_hi, ready.store_lo)
-                        && match &binding.target {
-                            ArchiveTarget::Genesis => true,
-                            ArchiveTarget::Existing(expected) => expected == &receipt.store_id,
-                        } =>
-                {
-                    Ok(())
-                }
-                _ => Err("archive activation receipt differs from the serving launch".into()),
-            }
-        })
-    }
 }

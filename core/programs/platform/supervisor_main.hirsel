@@ -1,10 +1,14 @@
 // The private channel has one request in flight. Its version, sequence and
 // operation IDs scope every response to this launcher and its operation.
+// A runner proof occupies its own bounded frame. Its registered child and the
+// request sequence travel in the preceding frame.
+pub type Call: codec + send = Dispatch(supervision.Input) | Opened(u64, launcher.Child)
+
 pub type Request: codec + send {
     version: u32,
     sequence: u64,
     now: u64,
-    input: supervision.Input,
+    call: Call,
 }
 
 pub type Response: codec + send {
@@ -24,33 +28,64 @@ fn read_exact(input: Stdin, count: u64) -> Result[Bytes, Exit] waits {
     Ok(take body)
 }
 
+fn frame(input: Stdin) -> Result[Bytes, Exit] waits {
+    let header = read_exact(input, 4) ?=> |e| e
+    let mut at = 0u64
+    let size = std.codec.take_u32(header, mut at) ?=> |_| Exit(status: 74)
+    if size == 0 || size > 16777216u32 {
+        return Error(Exit(status: 74))
+    }
+    read_exact(input, int.widen(size))
+}
+
+fn send_frame(out: Stdout, body: Bytes) -> Result[(), Exit] waits {
+    if list.len(body) > 16777216u64 {
+        return Error(Exit(status: 74))
+    }
+    let mut prefix: Bytes = list.new()
+    std.codec.put_u32(mut prefix, int.narrow(list.len(body)))
+    stdout.write_bytes(out, prefix) ?=> |_| Exit(status: 74)
+    stdout.write_bytes(out, body) ?=> |_| Exit(status: 74)
+    Ok(())
+}
+
 pub fn main(input: Stdin, out: Stdout) -> Result[(), Exit] waits {
     let request: std.codec.Codec[Request] = std.codec.of()
     let response: std.codec.Codec[Response] = std.codec.of()
+    let proof: std.codec.Codec[runner.PlaceReady] = std.codec.of()
     let mut state = supervision.initial()
     let mut sequence = 1u64
     loop {
-        let header = read_exact(input, 4) ?=> |e| e
-        let mut at = 0u64
-        let size = std.codec.take_u32(header, mut at) ?=> |_| Exit(status: 74)
-        if size == 0 || size > 16777216u32 {
-            return Error(Exit(status: 74))
-        }
-        let body = read_exact(input, int.widen(size)) ?=> |e| e
+        let body = frame(input) ?=> |e| e
         let req = std.codec.decode(request, body) ?=> |_| Exit(status: 74)
-        if req.version != 1 || req.sequence != sequence {
+        if req.version != 2u32 || req.sequence != sequence {
             return Error(Exit(status: 74))
         }
-        let (take next, take effects) = supervision.turn(take state, req.input, req.now)
+        let Request(now: now, call: take call, ..) = take req
+        let observation: supervision.Input = match take call {
+            Dispatch(take operation) => take operation,
+            Opened(op, take child) => {
+                let raw = frame(input) ?=> |e| e
+                let ready = std.codec.decode(proof, raw) ?=> |_| Exit(status: 74)
+                Open(op, Ready(take child, take ready))
+            },
+        }
+        let (take next, take effects) = supervision.turn(take state, observation, now)
         state = take next
+        let replay = match observation {
+            Open(_, Reopen(child)) => supervision.retained_ready(state, child),
+            _ => None,
+        }
         let mut encoded: Bytes = list.new()
         std.codec.encode(response, mut encoded,
-            Response(version: 1u32, sequence: sequence, effects: take effects)) ?=> |_| Exit(
+            Response(version: 2u32, sequence: sequence, effects: take effects)) ?=> |_| Exit(
             status: 74)
-        let mut prefix: Bytes = list.new()
-        std.codec.put_u32(mut prefix, int.narrow(list.len(encoded)))
-        stdout.write_bytes(out, prefix) ?=> |_| Exit(status: 74)
-        stdout.write_bytes(out, encoded) ?=> |_| Exit(status: 74)
+        send_frame(out, encoded) ?=> |e| e
+        if let Some(ready) = replay {
+            let mut raw: Bytes = list.new()
+            std.codec.encode(proof, mut raw, ready) ?=> |_| Exit(status: 74)
+            send_frame(out, raw) ?=> |e| e
+        }
         sequence += 1u64
     }
 }

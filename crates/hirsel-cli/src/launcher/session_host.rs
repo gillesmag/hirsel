@@ -189,20 +189,40 @@ impl Wire for HostCommand {
     }
 }
 
+impl Wire for PlaceReady {
+    fn put(&self, w: &mut Writer) {
+        w.u64(self.version);
+        w.u64(self.store_hi);
+        w.u64(self.store_lo);
+        w.bytes(&self.release);
+        w.u64(self.ready_ns);
+        w.u64(self.ingress_sockets);
+        w.bytes(&self.read);
+        w.bytes(&self.describe);
+        self.archive.put(w);
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            version: r.u64()?,
+            store_hi: r.u64()?,
+            store_lo: r.u64()?,
+            release: r.bytes()?,
+            ready_ns: r.u64()?,
+            ingress_sockets: r.u64()?,
+            read: r.bytes()?,
+            describe: r.bytes()?,
+            archive: Wire::get(r)?,
+        })
+    }
+}
+
 impl Wire for HostReply {
     fn put(&self, w: &mut Writer) {
         match self {
             Self::Opened(ready) => {
                 w.u32(0);
-                w.u64(ready.version);
-                w.u64(ready.store_hi);
-                w.u64(ready.store_lo);
-                w.bytes(&ready.release);
-                w.u64(ready.ready_ns);
-                w.u64(ready.ingress_sockets);
-                w.bytes(&ready.read);
-                w.bytes(&ready.describe);
-                ready.archive.put(w);
+                ready.put(w);
             }
             Self::Current(version, release) => {
                 w.u32(1);
@@ -291,17 +311,7 @@ impl Wire for HostReply {
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
         Ok(match r.u32()? {
-            0 => Self::Opened(PlaceReady {
-                version: r.u64()?,
-                store_hi: r.u64()?,
-                store_lo: r.u64()?,
-                release: r.bytes()?,
-                ready_ns: r.u64()?,
-                ingress_sockets: r.u64()?,
-                read: r.bytes()?,
-                describe: r.bytes()?,
-                archive: Wire::get(r)?,
-            }),
+            0 => Self::Opened(PlaceReady::get(r)?),
             1 => Self::Current(r.u64()?, r.bytes()?),
             2 => Self::Refused(r.string()?),
             3 => Self::Exported(r.u64()?, r.string()?),

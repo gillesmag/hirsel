@@ -596,7 +596,6 @@ fn holds_store(r: Role) -> bool noalloc {
 // or `AdmissionFailed` itself.
 type Listener {
     group: Group,
-    selected: Option[u64],
     readable: bool,
     reported: bool,
     retiring: bool
@@ -613,6 +612,7 @@ type Held {
 pub opaque type Fake {
     supervisor: supervision.State,
     next_spawn: u64,
+    image_places: Map[Bytes, u64],
     envelopes: Map[Child, Bytes],
     listeners: List[Listener],
     cutovers: List[Held],
@@ -621,8 +621,9 @@ pub opaque type Fake {
 }
 
 pub fn fake() -> Fake {
-    Fake(supervisor: supervision.initial(), next_spawn: 1u64, envelopes: map.new(),
-        listeners: list.new(), cutovers: list.new(), forwards: 0u64, fenced: false)
+    Fake(supervisor: supervision.initial(), next_spawn: 1u64, image_places: map.new(),
+        envelopes: map.new(), listeners: list.new(), cutovers: list.new(), forwards: 0u64,
+        fenced: false)
 }
 
 fn find_held(f: Fake, old: Child) -> Option[u64] noalloc {
@@ -814,6 +815,65 @@ pub fn restore_unavailable(conn: u64) -> Event {
     RestoreResult(conn, take body)
 }
 
+// The simulated actuator supplies the allowance of its verified image before Start.
+pub fn installed_image(mut f: Fake, take assembly: Bytes, n_place: u64) {
+    map.insert(mut f.image_places, take assembly, n_place)
+}
+
+fn send_open(mut f: Fake, take action: supervision.OpenInput) -> List[supervision.Effect] {
+    let (take next, take effects) = supervision.turn(
+        replace(mut f.supervisor, supervision.initial()), Open(0u64, take action), 0u64)
+    f.supervisor = take next
+    take effects
+}
+
+fn prepare_open(mut f: Fake, child: Child, launch: Launch) {
+    let expected = match launch.mode {
+        ServingMode(_, serve) => {
+            let Some(n_place) = map.get(f.image_places, launch.assembly) else {
+                return
+            }
+            let version = if serve.activation == 0u64 {
+                None
+            } else {
+                Some(serve.activation)
+            }
+            let archive: Option[store.ArchiveBinding] = match serve.archive {
+                None => None,
+                Some(plan) => Some(clone(plan.binding)),
+            }
+            supervision.Opening(version: version, store_id: serve.store_id, n_place: n_place,
+                archive: take archive)
+        },
+        StoreControlMode(_, control) => supervision.Opening(version: Some(control.activation),
+            store_id: Some(control.store_id), n_place: control.n_place, archive: None),
+        _ => return,
+    }
+    let _ = send_open(mut f, Expect(clone(child), take expected))
+}
+
+// Deliver a reply from this child's private endpoint to the simulated host.
+pub fn place_reply(mut f: Fake, child: Child, take reply: runner.HostReply) -> Event {
+    match reply {
+        PlaceOpened(ready) => {
+            let result = send_open(mut f, Ready(clone(child), clone(ready)))
+            match result[0u64] {
+                OpenChecked(_, Error(why)) => return Placed(clone(child), PlaceRefused(clone(why))),
+                OpenChecked(_, Ok(())) => (),
+                _ => fail("unexpected Store open effect"),
+            }
+        },
+        PlaceDeposed(..) => {
+            let _ = send_open(mut f, Invalidate(clone(child)))
+        },
+        PlaceStoreMismatch(..) => {
+            let _ = send_open(mut f, Invalidate(clone(child)))
+        },
+        _ => (),
+    }
+    Placed(clone(child), take reply)
+}
+
 // A successful simulated spawn registers the operation and supplies the same
 // empty error-pipe observation as the native actuator.
 fn spawn_effects(mut f: Fake, c: Child) -> List[supervision.Effect] {
@@ -851,15 +911,21 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                 list.push(mut keys, clone(f.cutovers[i].key))
             }
             push_event(mut out, Inventory(take states, take readable, take keys))
+            for (_, row) in supervision.children(f.supervisor) {
+                if let Some(frame) = supervision.retained_ready(f.supervisor, row.child) {
+                    push_event(mut out, Placed(clone(row.child), PlaceOpened(clone(frame))))
+                }
+            }
         },
         Bind(take g, take address) => {
             if let None = find_listener(f, g) {
-                list.push(mut f.listeners, Listener(group: clone(g), selected: None,
-                    readable: false, reported: false, retiring: false))
+                list.push(mut f.listeners,
+                    Listener(group: clone(g), readable: false, reported: false, retiring: false))
             }
             push_event(mut out, Bound(take g, take address))
         },
         Close(take g) => {
+            supervision.clear_front(mut f.supervisor, g)
             if let Some(i) = find_listener(f, g) {
                 let last = list.len(f.listeners) - 1u64
                 list.swap(mut f.listeners, i, last)
@@ -893,6 +959,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                             activation: control.activation, assembly: clone(launch.assembly))),
                         _ => None,
                     }
+                    prepare_open(mut f, child, launch)
                     let Launch(mode: take mode, ..) = take launch
                     let envelope = match take mode {
                         InstallMode(_, _, take payload) => take payload,
@@ -914,25 +981,13 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         },
         SelectServing(c, cut) => {
             if let Some(i) = find_listener(f, c.group) {
-                if let Serving(gen) = c.role {
-                    let fresh = match f.listeners[i].selected {
-                        Some(previous_cut) => cut >= previous_cut,
-                        None => true,
-                    }
-                    if gen == cut && fresh && !f.listeners[i].retiring {
-                        f.listeners[i].selected = Some(cut)
-                    }
+                if !f.listeners[i].retiring {
+                    let _ = supervision.select_front(mut f.supervisor, c, cut)
                 }
             }
         },
         SuspendServing(c) => {
-            if let Some(i) = find_listener(f, c.group) {
-                if let Serving(gen) = c.role {
-                    if f.listeners[i].selected == Some(gen) {
-                        f.listeners[i].selected = None
-                    }
-                }
-            }
+            let _ = supervision.suspend_front(mut f.supervisor, c)
         },
         Stop(_) => (),
         Kill(_) => (),
@@ -942,8 +997,12 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                 let _ = map.remove(mut f.envelopes, c)
             }
         },
-        Command(take c, HostStoreAccepted) => supervision.record(mut f.supervisor,
-            StoreAccepted(take c, true)),
+        Command(take c, HostStoreAccepted) => {
+            let effects = send_open(mut f, CatalogAccepted(clone(c)))
+            if let AcceptStore(_, Some(_)) = effects[0u64] {
+                let _ = send_open(mut f, Delivered(take c))
+            }
+        },
         Command(take c, take command) => cutover(mut f, take c, take command, mut out),
         Retire(take g) => {
             if let Some(i) = find_listener(f, g) {
@@ -1008,8 +1067,8 @@ pub fn routes_to(f: Fake, c: Child) -> bool noalloc {
     let Some(row) = supervision.inspect(f.supervisor, c) else {
         return false
     }
-    !f.listeners[l].retiring && f.listeners[l].selected == Some(gen) && live(row.phase) &&
-        row.store_accepted
+    !f.listeners[l].retiring && supervision.selected_front(f.supervisor, c.group) == Some(gen) &&
+        live(row.phase) && row.store_accepted
 }
 
 // The fake can keep a startup reply while the host has no session.

@@ -1,28 +1,7 @@
 /// A stand-in ingress Execution (launch.md "Ingress rights"): it answers the challenge,
 /// takes one transfer, serves one client of the listener it was given through the Place
 /// stream it was given, and exits when that client leaves.
-pub(super) const INGRESS: &str = r#"#!/usr/bin/env python3
-import os, socket, struct
-_, rights, control = os.environ["HIRSEL_INGRESS"].split(":")
-rights = socket.socket(fileno=int(rights))
-control = socket.socket(fileno=int(control))
-challenge = rights.recv(64)
-assert challenge[:2] == b"\x01\x02" and len(challenge) == 22
-assert struct.unpack("<I", challenge[2:6])[0] == os.getpid()
-rights.send(b"\x01\x03" + challenge[2:])
-record, fds, _, _ = socket.recv_fds(rights, 64, 4)
-assert record[:2] == b"\x01\x01" and record[2:18] == challenge[6:] and len(fds) == 2
-size = struct.unpack("<I", control.recv(4, socket.MSG_WAITALL))[0]
-order = control.recv(size, socket.MSG_WAITALL)
-assert order[:1] == b"\x01" and order[1:9] == record[18:] and len(order) >= 25
-generation, sockets = struct.unpack("<QQ", order[9:25])
-listener = socket.socket(fileno=fds[0])
-place = socket.socket(fileno=fds[1])
-control.sendall(struct.pack("<IB", 9, 1) + order[1:9])
-client, _ = listener.accept()
-place.sendall(b"generation %d, sockets %d: " % (generation, sockets) + client.recv(5, socket.MSG_WAITALL))
-client.recv(1)
-"#;
+pub(super) const INGRESS: &str = include_str!("../testdata/launcher_ingress.py");
 
 /// The serving child holds no listener. Its Front end and a duplicate of the group's
 /// listener reach the ingress only after the child is selected with an accepted Store,
@@ -31,7 +10,17 @@ client.recv(1)
 fn selected_accepted_child_is_served_through_the_ingress() {
     use std::io::Write as _;
     // The child outlives its Front stream, so only the launcher's signal ends it.
-    let mut rig = rig(&["cat opened >&4\ncat <&7 > front\nexec sleep 60"]);
+    let mut rig = rig(&[r#"cat opened >&4
+while [ ! -f read-commands ]; do sleep 0.01; done
+python3 -c '
+import os, struct
+with os.fdopen(4, "rb", closefd=False) as frames:
+    for _ in range(2):
+        size, = struct.unpack("<I", frames.read(4))
+        assert len(frames.read(size)) == size
+'
+cat <&7 > front
+exec sleep 60"#]);
     let work = rig.work();
     let address = rig.bind();
     let mut opened = Vec::new();
@@ -46,7 +35,7 @@ fn selected_accepted_child_is_served_through_the_ingress() {
         read: Vec::new(),
         describe: Vec::new(),
     };
-    write_frame(&mut opened, &HostReply::Opened(ready)).unwrap();
+    write_frame(&mut opened, &HostReply::Opened(ready.clone())).unwrap();
     fs::write(work.join("opened"), opened).unwrap();
     let ingress = work.join("ingress");
     fs::write(&ingress, INGRESS).unwrap();
@@ -75,7 +64,21 @@ fn selected_accepted_child_is_served_through_the_ingress() {
         served(&mut rig).is_empty(),
         "served before its Store was accepted"
     );
+    // The child holds its control stream unread. A frame ahead of StoreAccepted
+    // fills the socket, so queuing the acknowledgement cannot complete delivery.
+    rig.ask(Request::Command(
+        child.clone(),
+        HostCommand::Rows(vec![0; 4 << 20]),
+    ));
     rig.ask(Request::Command(child.clone(), HostCommand::StoreAccepted));
+    let hello = rig.ask(Request::Hello);
+    assert!(
+        matches!(&hello[..], [Event::Inventory(rows, _, _), ..]
+        if rows.iter().any(|row| row.child == child && !row.store_accepted)),
+        "inventory accepted a buffered Store acknowledgement"
+    );
+    assert!(hello.contains(&Event::Placed(child.clone(), HostReply::Opened(ready))));
+    fs::write(work.join("read-commands"), []).unwrap();
     let end = Instant::now() + Duration::from_secs(10);
     while served(&mut rig) != b"generation 3, sockets 413: hello" {
         assert!(Instant::now() < end, "the Front never reached the ingress");

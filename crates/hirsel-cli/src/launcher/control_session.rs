@@ -27,6 +27,8 @@ pub(super) struct Conn {
     pub(super) input: Vec<u8>,
     pub(super) output: Vec<u8>,
     front_offer: Option<FrontOffer>,
+    /// Bytes through the end of one frame whose delivery the sender must observe.
+    through_frame: Option<usize>,
     pub(super) closed: bool,
     /// Reading is held back while an admission's input waits for its worker.
     pub(super) paused: bool,
@@ -41,6 +43,7 @@ impl Conn {
             input: Vec::new(),
             output: Vec::new(),
             front_offer: None,
+            through_frame: None,
             closed: false,
             paused: false,
         })
@@ -87,6 +90,21 @@ impl Conn {
         self.closed |= session::write_frame(&mut self.output, value).is_err();
     }
 
+    pub(super) fn queue_tracked(&mut self, value: &impl Wire) {
+        if self.through_frame.is_none() {
+            self.queue(value);
+            self.through_frame = Some(self.output.len());
+        }
+    }
+
+    pub(super) fn take_delivery(&mut self) -> bool {
+        if !self.closed && self.through_frame == Some(0) {
+            self.through_frame = None;
+            return true;
+        }
+        false
+    }
+
     pub(super) fn offering_front(&self) -> bool {
         self.front_offer.is_some()
     }
@@ -131,6 +149,9 @@ impl Conn {
                 Ok(0) => self.closed = true,
                 Ok(n) => {
                     drop(self.output.drain(..n));
+                    if let Some(remaining) = &mut self.through_frame {
+                        *remaining = remaining.saturating_sub(n);
+                    }
                     if let Some(offer) = &mut self.front_offer {
                         offer.before -= n;
                     }

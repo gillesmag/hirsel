@@ -220,6 +220,10 @@ impl ChildSupervisor {
         {
             listener.reported = false;
         }
+        if let Some(expected) = &prepared.opening {
+            self.control
+                .opening(control::Open::Expect(&child, expected));
+        }
         let process = Process {
             secret_delivery: prepared.secret_delivery.take(),
             watch,
@@ -230,8 +234,6 @@ impl ChildSupervisor {
                 Some(stream) => front::FrontEnd::Held(stream),
                 None => front::FrontEnd::Absent,
             },
-            opened: None,
-            opening: prepared.opening.take(),
             report: ChildReport::default(),
             answer: prepared.answer.take(),
             install_target: prepared.install_target.take(),

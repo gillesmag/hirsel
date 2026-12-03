@@ -65,9 +65,6 @@ struct Process {
     endpoint: Option<Conn>,
     front: front::FrontEnd,
     reattach_front: bool,
-    /// A serving open awaiting the host's durable acceptance. Replay it after Hello.
-    opened: Option<(HostReply, HostCommand)>,
-    opening: Option<super::store_open::ServingOpen>,
     report: ChildReport,
     /// Standard output of a child with a bounded answer.
     answer: Option<(File, u64)>,
@@ -286,6 +283,7 @@ impl ChildSupervisor {
         if self.listener(&group).is_some()
             && let Some(listener) = self.listeners.remove(group.name.as_str())
         {
+            self.control.dispatch(0, control::Input::ClearFront(&group));
             if let Some(socket) = &listener.socket {
                 self.tokens.remove(&socket.watch.token());
             }
@@ -558,46 +556,74 @@ impl ChildSupervisor {
             return false;
         };
         let accepting = *command == HostCommand::StoreAccepted;
-        let command = match &process.opened {
-            None if accepting => return false,
-            Some((_, HostCommand::StoreAccepted)) if accepting && process.reattach_front => {
-                &HostCommand::StoreAcceptedFront
+        if accepting {
+            match self.control.opening(control::Open::CatalogAccepted(child)) {
+                Some(control::Effect::AcceptStore(Some(_))) => {}
+                Some(control::Effect::AcceptStore(None)) | None => return false,
+                _ => {
+                    self.control.invalid("unexpected Store decision");
+                    return false;
+                }
             }
-            Some((_, accepted)) if accepting => accepted,
-            _ => command,
+        }
+        let command = if accepting && process.reattach_front {
+            &HostCommand::StoreAcceptedFront
+        } else {
+            command
         };
         let Some(conn) = process.endpoint.as_mut() else {
             return false;
         };
         let front_pending = conn.offering_front();
-        conn.queue(command);
+        if accepting {
+            conn.queue_tracked(command);
+        } else {
+            conn.queue(command);
+        }
         conn.flush();
         let _ = conn.watch();
         if conn.closed {
             return false;
         }
-        if accepting {
-            if let Some((HostReply::Opened(ready), _)) = process.opened.take()
-                && let front::FrontEnd::Held(stream) =
-                    std::mem::replace(&mut process.front, front::FrontEnd::Absent)
-            {
-                process.front = front::FrontEnd::Accepted(stream, ready.ingress_sockets);
-            }
-            self.control
-                .record(control::Change::StoreAccepted(child, true));
-        }
-        if accepting || (front_pending && !conn.offering_front()) {
+        let front_delivered = front_pending && !conn.offering_front();
+        if self.finish_open(child) || front_delivered {
             self.sync_front(&child.group);
         }
         true
     }
 
+    fn finish_open(&mut self, child: &Child) -> bool {
+        let Some(process) = self
+            .children
+            .get_mut(child)
+            .and_then(|kept| kept.process.as_mut())
+        else {
+            return false;
+        };
+        if !process.endpoint.as_mut().is_some_and(Conn::take_delivery) {
+            return false;
+        }
+        let sockets = match self.control.opening(control::Open::Delivered(child)) {
+            Some(control::Effect::AcceptStore(Some(n))) => n,
+            Some(control::Effect::AcceptStore(None)) | None => return false,
+            _ => {
+                self.control.invalid("unexpected Store delivery");
+                return false;
+            }
+        };
+        let front = std::mem::replace(&mut process.front, front::FrontEnd::Absent);
+        process.front = match front {
+            front::FrontEnd::Held(stream) => front::FrontEnd::Accepted(stream, sockets),
+            other => other,
+        };
+        true
+    }
+
     pub(super) fn record_answer(&mut self, child: &Child, reply: &HostReply) {
-        if let Some(kept) = self.children.get_mut(child)
-            && kept
-                .process
-                .as_ref()
-                .is_some_and(|process| process.opened.is_none())
+        if self
+            .children
+            .get(child)
+            .is_some_and(|kept| kept.process.is_some())
         {
             self.control.record(control::Change::Answered(child, reply));
         }
@@ -635,12 +661,26 @@ impl ChildSupervisor {
             }
         }
         let mut replayed = Vec::new();
+        for row in &children {
+            if row.phase != super::session::Phase::Started
+                || row.store_accepted
+                || !matches!(row.child.role, Role::Serving(_))
+            {
+                continue;
+            }
+            match self.control.opening(control::Open::Reopen(&row.child))? {
+                control::Effect::Replay(Some(ready)) => {
+                    replayed.push((row.child.clone(), HostReply::Opened(ready)))
+                }
+                control::Effect::Replay(None) => {}
+                _ => {
+                    self.control.invalid("unexpected Store replay");
+                    return None;
+                }
+            }
+        }
         for (child, kept) in &self.children {
-            let serving_open = kept
-                .process
-                .as_ref()
-                .and_then(|p| p.opened.as_ref().map(|(reply, _)| reply));
-            if let Some(reply) = serving_open.or(kept.install_reply.as_ref()) {
+            if let Some(reply) = &kept.install_reply {
                 replayed.push((child.clone(), reply.clone()));
             }
         }
@@ -757,7 +797,7 @@ impl ChildSupervisor {
         {
             conn.watch()?;
         }
-        if attached {
+        if self.finish_open(child) || attached {
             self.sync_front(&child.group);
         }
         Ok(())
@@ -785,29 +825,26 @@ impl ChildSupervisor {
                 _ => {}
             }
             if let HostReply::Opened(ready) = &reply {
-                self.control
-                    .record(control::Change::StoreAccepted(child, false));
-                process.opened = None;
-                match super::store_open::ServingOpen::accept(&mut process.opening, ready) {
-                    Ok(accepted) => {
-                        if matches!(child.role, Role::Serving(_)) {
-                            process.opened = Some((reply.clone(), accepted));
-                        }
-                    }
-                    Err(why) => {
+                match self.control.opening(control::Open::Ready(child, ready)) {
+                    Some(control::Effect::OpenChecked(Ok(()))) => {}
+                    Some(control::Effect::OpenChecked(Err(reason))) => {
                         process.report = ChildReport::ProtocolError;
                         refused = true;
-                        let refused = HostReply::Refused(why.to_string());
-                        notices.push(ChildNotice::Reply(child.clone(), refused));
+                        notices.push(ChildNotice::Reply(
+                            child.clone(),
+                            HostReply::Refused(reason),
+                        ));
                         break;
+                    }
+                    None => return,
+                    _ => {
+                        self.control.invalid("unexpected Store open result");
+                        return;
                     }
                 }
             }
             if matches!(reply, HostReply::Deposed(..) | HostReply::StoreMismatch(..)) {
-                self.control
-                    .record(control::Change::StoreAccepted(child, false));
-                process.opened = None;
-                process.opening = None;
+                self.control.opening(control::Open::Invalidate(child));
             }
             if let HostReply::StoreMismatch(ehi, elo, ahi, alo) = reply {
                 eprintln!(
