@@ -190,6 +190,7 @@ def native_toolchain_pins(reads, header) -> str:
         sha, size, asset = records[name]
         return {"url": f"{pool}/{asset}", "sha256": sha, "size": int(size)}
     pins = json.loads(reads.text(directory / "native.lock.json"))
+    darwin_headers = json.loads(reads.text(directory / "darwin/zig-headers.lock.json"))["archive"]
     native_arm_gcc = pins.pop("arm_aarch64")
     if arm:
         pins["arm"] = native_arm_gcc
@@ -202,6 +203,7 @@ def native_toolchain_pins(reads, header) -> str:
             + "\nLLVM_SOURCE = " + json.dumps({"url": records["source_url"][0], "sha256": records["source_sha256"][0]}, indent=4)
             + "\nVALGRIND_DEBS = " + json.dumps(valgrind_runtime, indent=4)
             + "\nLINK_KIT = " + json.dumps(link_kit, indent=4)
+            + "\nDARWIN_HEADERS = " + json.dumps(darwin_headers, indent=4)
             + "\nDIST_SYSROOT = " + json.dumps(dist_sysroot, indent=4)
             + "\nNATIVE = " + json.dumps({k: v for k, v in pins.items() if k != "schema"}, indent=4) + "\n")
 
@@ -263,6 +265,13 @@ def distribution_gates(out, call, Raw, reads, slots):
     retain_sources = Raw(f'glob({retain_patterns!r}, exclude = ["core/std/tests/**"])')
     out.append("\n" + call("hirsel_store_retain", name="store-retain", hirsel="//:hirsel-cli-bin-hirsel",
                             receiver="//:hirsel-store-retain", sources=retain_sources, visibility=["PUBLIC"]))
+    out.append("\n" + call("genrule", name="darwin-sysroot-headers",
+                            srcs=["tools/native-toolchain/darwin/prepare-inputs.py",
+                                  "tools/native-toolchain/darwin/zig-headers.lock.json"],
+                            out="headers", cmd='python3 "$SRCDIR/tools/native-toolchain/darwin/prepare-inputs.py" '
+                            '--headers "$SRCDIR/tools/native-toolchain/darwin/zig-headers.lock.json" '
+                            '$(location //tools/buck2/native-toolchain:darwin-headers-archive) "$OUT"',
+                            visibility=["//tools/buck2/native-toolchain:"]))
     out.append("\n" + call("hirsel_darwin_foreign_kit", name="darwin-foreign-kit",
                             llvm_lock="tools/native-toolchain/llvm-23.lock",
                             sources=["tools/native-toolchain/darwin/" + name for name in (

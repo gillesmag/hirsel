@@ -64,11 +64,11 @@ def llvm_tree(host, pins, version, downloads, stage):
     shutil.rmtree(stage / release)
 
 
-def install_zig(pin, downloads, stage):
+def install_headers(pin, archive, output):
     prefix = PurePosixPath('zig-' + pin['revision'])
     trees = [prefix / name for name in pin['trees']]
-    unpack = stage / 'zig-source'
-    extract(fetch(pin['archive'], downloads), unpack,
+    unpack = output / 'zig-source'
+    extract(archive, unpack,
             lambda name: any(PurePosixPath(name).is_relative_to(tree) for tree in trees))
     for tree, expected in zip(trees, pin['trees'].values(), strict=True):
         source = unpack / tree
@@ -78,8 +78,28 @@ def install_zig(pin, downloads, stage):
             digest.update(f'{name}\0{sha256(file)}\n'.encode())
         if digest.hexdigest() != expected:
             raise ValueError(f'{tree}: source tree SHA-256 differs from kit pin')
-    (unpack / prefix).replace(stage / 'zig')
-    unpack.rmdir()
+    include = output / 'usr/include'
+    include.parent.mkdir(parents=True)
+    (unpack / prefix / 'lib/libc/include/any-darwin-any').rename(include)
+    (include / 'c++').mkdir()
+    (unpack / prefix / 'lib/libcxx/include').rename(include / 'c++/v1')
+    shutil.rmtree(unpack)
+    # Zig supplies libc++'s site configuration on the command line (src/libs/libcxx.zig).
+    (output / 'libc++.cfg').write_text('''-D_LIBCPP_ABI_VERSION=1
+-D_LIBCPP_ABI_NAMESPACE=__1
+-D_LIBCPP_HAS_THREADS=1
+-D_LIBCPP_HAS_THREAD_API_PTHREAD=1
+-D_LIBCPP_HAS_MONOTONIC_CLOCK=1
+-D_LIBCPP_HAS_FILESYSTEM=1
+-D_LIBCPP_HAS_RANDOM_DEVICE=1
+-D_LIBCPP_HAS_LOCALIZATION=1
+-D_LIBCPP_HAS_UNICODE=1
+-D_LIBCPP_HAS_WIDE_CHARACTERS=1
+-D_LIBCPP_HAS_TERMINAL=1
+-D_LIBCPP_PSTL_BACKEND_SERIAL
+-D_LIBCPP_HARDENING_MODE_DEFAULT=_LIBCPP_HARDENING_MODE_NONE
+-D_LIBCPP_ASSERTION_SEMANTIC_DEFAULT=_LIBCPP_ASSERTION_SEMANTIC_IGNORE
+''')
 
 
 def prepare(work):
@@ -88,7 +108,7 @@ def prepare(work):
     host = f'{platform.system()}-{platform.machine()}'
     if host not in inputs['llvm']:
         raise ValueError(f'unsupported host for Darwin archive kit: {host}')
-    destination = work / f'darwin-inputs-{host}-{hashlib.sha256(data).hexdigest()}'
+    destination = work / f'darwin-inputs-{host}-{hashlib.sha256(data + Path(__file__).read_bytes()).hexdigest()}'
     if destination.is_dir():
         return destination
     downloads = work / 'downloads'
@@ -97,7 +117,7 @@ def prepare(work):
         stage = Path(directory) / 'inputs'
         stage.mkdir()
         llvm_tree(host, inputs['llvm'][host], inputs['llvm_version'], downloads, stage)
-        install_zig(inputs['zig'], downloads, stage)
+        install_headers(inputs['zig'], fetch(inputs['zig']['archive'], downloads), stage / 'sysroot')
         try:
             stage.rename(destination)
         except OSError:
@@ -107,4 +127,8 @@ def prepare(work):
 
 
 if __name__ == '__main__':
-    print(prepare(Path(sys.argv[1]).resolve()))
+    if sys.argv[1] == '--headers':
+        pin, archive, output = map(Path, sys.argv[2:])
+        install_headers(json.loads(pin.read_bytes()), archive, output)
+    else:
+        print(prepare(Path(sys.argv[1]).resolve()))

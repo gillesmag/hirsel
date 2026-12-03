@@ -214,26 +214,15 @@ llvm_cxx_tools(
     for arch, debian_arch in [("x86_64", "amd64"), ("aarch64", "arm64")]
 ]
 
-# Darwin C: the pinned clang for the floor, with no SDK. Its only system header
-# is darwin-include's TargetConditionals.h; libSystem's names come from the link
-# kit's stubs at link time.
-llvm_cxx_tools(
-    name = "cxx_tools_darwin",
-    tree = ":clang",
-    fixed_build_date = "fixed-build-date",
-    darwin_target = MACOS["llvm_triple"],
-    darwin_include = "darwin-include",
-)
-
 [
     llvm_cxx_tools(
-        name = "cxx_tools_" + variant,
+        name = "cxx_tools_" + ("darwin" if variant == "macos" else variant),
         tree = ":clang",
         fixed_build_date = "fixed-build-date",
-        darwin_target = APPLE_TARGETS[variant]["llvm_triple"],
-        darwin_include = "darwin-include",
+        darwin_target = row["llvm_triple"],
+        darwin_sysroot = "root//tools/buck2/native-toolchain:" + variant + "-sysroot",
     )
-    for variant in ["ios", "ios-simulator"]
+    for variant, row in APPLE_TARGETS.items()
 ]
 
 cxx_tools_info_toolchain(

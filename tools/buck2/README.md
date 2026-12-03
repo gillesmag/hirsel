@@ -427,9 +427,11 @@ reachable import off `tools/native-toolchain/darwin/*.symbols` fails the link.
   std, without its prebuilt libstd: every Darwin build is a runtime build, whose
   std is `toolchains//:trace-std`. Darwin rustc runs with
   `MACOSX_DEPLOYMENT_TARGET` at the link kit's floor (26.0).
-- Darwin C: the pinned clang with `--target=arm64-apple-macos26.0` and no SDK
-  (`cxx_tools_darwin`); its one Apple header is Hirsel's
-  `toolchains/darwin-include/TargetConditionals.h`.
+- Apple C and C++ cross-compiles use Clang with a target sysroot for macOS,
+  iOS or the iOS simulator. The foreign archive kit's
+  `tools/native-toolchain/darwin/zig-headers.lock.json` pins the public Zig
+  source archive for Darwin libc and libc++ headers. Each Buck sysroot adds
+  the matching link kit stubs. The build needs no installed Xcode SDK.
 - C and linking: clang 23.1.5 from the pinned LLVM tree
   (`tools/native-toolchain/llvm-23.lock`), built in manylinux_2_28. The tree
   contains stock libLLVM for the build tools and the optimized engine for Hirsel.

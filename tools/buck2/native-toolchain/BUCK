@@ -1,5 +1,15 @@
-load("//tools/native-toolchain:pins.bzl", "BOOTSTRAP_LLVM", "DIST_SYSROOT", "LINK_KIT", "LLVM_SOURCE", "NATIVE", "STATIC_LLD", "VALGRIND_DEBS", "WASM_LLD")
-load(":defs.bzl", "link_kit", "toolchain_proof", "unpack_toolchain")
+load("//tools/native-toolchain:pins.bzl", "BOOTSTRAP_LLVM", "DARWIN_HEADERS", "DIST_SYSROOT", "LINK_KIT", "LLVM_SOURCE", "NATIVE", "STATIC_LLD", "VALGRIND_DEBS", "WASM_LLD")
+load(":defs.bzl", "darwin_sysroots", "link_kit", "toolchain_proof", "unpack_toolchain")
+
+http_file(name = "darwin-headers-archive", urls = [DARWIN_HEADERS["url"]], sha256 = DARWIN_HEADERS["sha256"], size_bytes = DARWIN_HEADERS["size"], visibility = ["root//:"])
+darwin_sysroots()
+
+cxx_binary(
+    name = "apple-sysroot-fixture",
+    srcs = ["apple_sysroot.c", "apple_sysroot.cpp"],
+    lang_compiler_flags = {"cxx": ["-std=c++17"]},
+    link_style = "static",
+)
 
 http_file(name = "llvm-bootstrap", urls = [BOOTSTRAP_LLVM["url"]], sha256 = BOOTSTRAP_LLVM["sha256"], size_bytes = BOOTSTRAP_LLVM["size"])
 [http_file(name = name + "-archive", urls = [pin["url"]], sha256 = pin["sha256"], size_bytes = pin["size"]) for name, pin in NATIVE.items()]

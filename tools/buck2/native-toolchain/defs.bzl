@@ -9,6 +9,7 @@ only when the pool's CAS lacks it, and not at all on an action-cache hit
 (buck2 app/buck2_action_impl/src/actions/impls/download_file.rs `declare_http`,
 app/buck2_execute/src/re/uploader.rs `find_missing`)."""
 load("//tools/buck2:platforms.bzl", "budget_constraint", "test_budget_name", "test_executor", "test_request")
+load("//tools/toolchain-dist:product.bzl", "EMBED_RUNTIME_TARGETS", "RUNTIME_TARGETS")
 load("@toolchains//:apple.bzl", "APPLE_TARGETS")
 
 LIBRARIES = ["libSystem", "CoreFoundation", "Security"]
@@ -42,6 +43,37 @@ unpack_toolchain = rule(impl = _unpack, attrs = {
     "_unpack": attrs.source(default = "//tools/buck2/native-toolchain:unpack-source"),
     "_deb_unpack": attrs.source(default = DEB_UNPACK),
 })
+
+def _darwin_sysroot(ctx):
+    headers = ctx.attrs.headers[DefaultInfo].default_outputs[0]
+    kit = ctx.attrs.kit[DefaultInfo].default_outputs[0].project(ctx.attrs.triple)
+    files = {"usr/include": headers.project("usr/include"), "libc++.cfg": headers.project("libc++.cfg")}
+    for library in ctx.attrs.libraries:
+        if library == "libSystem":
+            path = "usr/lib/libSystem.tbd"
+        elif library == "objc":
+            path = "usr/lib/libobjc.tbd"
+        else:
+            path = "System/Library/Frameworks/{0}.framework/{0}.tbd".format(library)
+        files[path] = kit.project(library + ".tbd")
+    return [DefaultInfo(default_output = ctx.actions.copied_dir(ctx.label.name, files))]
+
+_sysroot = rule(impl = _darwin_sysroot, attrs = {
+    "headers": attrs.dep(default = "root//:darwin-sysroot-headers"),
+    "kit": attrs.dep(default = "root//tools/buck2/native-toolchain:kit"),
+    "triple": attrs.string(),
+    "libraries": attrs.list(attrs.string()),
+})
+
+def darwin_sysroots():
+    for name, row in APPLE_TARGETS.items():
+        _sysroot(name = name + "-sysroot", triple = row["triple"],
+                 libraries = DARWIN_LIBRARIES if name == "macos" else LIBRARIES, visibility = ["PUBLIC"])
+        native.configured_alias(
+            name = name + "-sysroot-proof",
+            actual = ":apple-sysroot-fixture",
+            platform = (RUNTIME_TARGETS | EMBED_RUNTIME_TARGETS)[row["triple"]],
+        )
 
 def _link_kit(ctx):
     output = ctx.actions.declare_output(ctx.label.name, dir = True)
@@ -97,6 +129,7 @@ def _proof(ctx):
         [ctx.attrs._ios_symbols[library] for library in LIBRARIES],
         ctx.attrs._system_proof, ctx.attrs._system_fixture, ctx.attrs._sqlite,
         ctx.attrs._glibc_symbols, ctx.attrs._xkb_symbols,
+        [[platform, dep[DefaultInfo].default_outputs[0]] for platform, dep in ctx.attrs._apple_fixtures.items()],
     )
     return [DefaultInfo(), ExternalRunnerTestInfo(
         type = "custom", command = [command], env = {"HIRSEL_PLATFORM_CAPTURE": "cold"}, labels = ["gate"],
@@ -113,6 +146,10 @@ _toolchain_proof = rule(impl = _proof, attrs = {
     "_link_kit_source": attrs.source(default = "//tools/buck2/native-toolchain:link-kit-source"),
     "_ios_runtimes": attrs.dep(default = "root//:hirsel-core-rt-ios-embed-archives"),
     "_ios_symbols": attrs.dict(attrs.string(), attrs.source(), default = IOS_SYMBOLS),
+    "_apple_fixtures": attrs.dict(attrs.string(), attrs.dep(), default = {
+        row["platform_version_name"].replace("-", ""): "//tools/buck2/native-toolchain:" + variant + "-sysroot-proof"
+        for variant, row in APPLE_TARGETS.items()
+    }),
     "_system_proof": attrs.source(default = "//tools/buck2/native-toolchain:system_proof.py"),
     "_system_fixture": attrs.source(default = "root//:ffi-system-libraries-c"),
     "_sqlite": attrs.source(default = "root//tools/buck2:sqlite-test-x86"),

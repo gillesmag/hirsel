@@ -96,17 +96,14 @@ def _tools(ctx):
         )
         clang = cmd_args(clang, flags)
         clangxx = cmd_args(clangxx, flags)
-    if ctx.attrs.darwin_target:
-        # No SDK: -nostdlibinc keeps the build host's headers out, and the one
-        # Apple header the runtime's C needs is darwin_include's.
-        flags = cmd_args(
-            "--target=" + ctx.attrs.darwin_target,
-            "-nostdlibinc",
-            cmd_args("-isystem", ctx.attrs.darwin_include),
-        )
-        clang = cmd_args(clang, flags)
-        clangxx = cmd_args(clangxx, flags)
     linker = clang
+    if ctx.attrs.darwin_sysroot:
+        sysroot = ctx.attrs.darwin_sysroot[DefaultInfo].default_outputs[0]
+        flags = cmd_args("--target=" + ctx.attrs.darwin_target, "-isysroot", sysroot)
+        clang = cmd_args(clang, flags)
+        clangxx = cmd_args(clangxx, flags, cmd_args(sysroot.project("libc++.cfg"), format = "--config={}"))
+        ld64 = ctx.actions.copy_file("ld64.lld", llvm.project("bin/ld.lld"))
+        linker = cmd_args(clang, "-fuse-ld=lld", cmd_args(ld64, format = "--ld-path={}"))
     if ctx.attrs.floor_sysroot:
         linker = cmd_args(clang, cmd_args("--ld-path=", llvm.project("bin/ld.lld"), delimiter = ""))
         if ctx.attrs.arm:
@@ -141,7 +138,7 @@ def _tools(ctx):
             # The C driver: Rust links need no libstdc++, which a minimal
             # worker image does not carry for linking.
             linker = linker,
-            linker_type = LinkerType("gnu"),
+            linker_type = LinkerType("darwin" if ctx.attrs.darwin_sysroot else "gnu"),
         ),
     ]
 
@@ -150,7 +147,7 @@ llvm_cxx_tools = rule(impl = _tools, attrs = {
     "x86_cross_sysroot": attrs.option(attrs.source(allow_directory = True), default = None),
     "arm": attrs.option(attrs.exec_dep(), default = None),
     "darwin_target": attrs.option(attrs.string(), default = None),
-    "darwin_include": attrs.option(attrs.source(allow_directory = True), default = None),
+    "darwin_sysroot": attrs.option(attrs.exec_dep(), default = None),
     "fixed_build_date": attrs.source(),
     "arm_sysroot": attrs.option(attrs.exec_dep(), default = None),
     "floor_arch": attrs.option(attrs.string(), default = None),
