@@ -1,7 +1,7 @@
 //! The controller starts from STATE/store. An atomic exchange replaces its
 //! Directory with the verified Bucket descriptor while its local writer is held.
 use super::{archive::Coordinates, installed};
-use crate::sealed_store::{FLEET_WORKER, Vault};
+use crate::sealed_store::{FLEET_CONTROL, FLEET_WORKER, Vault};
 use hirsel_core_net::secret_rights::{self, ENTRY_CRED, SecretRight};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -13,7 +13,7 @@ use std::{
 };
 
 type Error = Box<dyn std::error::Error>;
-pub(super) const CONTROL_CREDENTIAL: &str = "fleet_control_write";
+pub(super) const CONTROL_CREDENTIAL: &str = FLEET_CONTROL;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

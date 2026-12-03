@@ -169,7 +169,7 @@ fn group_name<'a>(id: &'a str, row: &serde_json::Value) -> &'a str {
     }
 }
 
-pub(super) struct Declaration {
+pub(crate) struct Declaration {
     desired: hirsel_config_schema::deployment::DesiredPlan,
     settings: hirsel_config_schema::launch::Assignments,
     trusted: bool,
@@ -177,6 +177,31 @@ pub(super) struct Declaration {
     pub stack_name: Option<String>,
     pub previous: Option<Vec<u8>>,
     manifest_digest: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SealedBinding {
+    pub name: String,
+    pub members: Vec<String>,
+    pub policies: Vec<String>,
+}
+
+pub(crate) fn resolve_manifest(path: &Path) -> Result<PathBuf, Error> {
+    let selected = std::path::absolute(path)?;
+    let direct_file = !selected.is_dir()
+        && (selected.is_file() || selected.extension().is_some_and(|e| e == "hcfg"));
+    let manifest = if direct_file {
+        selected
+    } else {
+        selected.join("hirsel.hcfg")
+    };
+    if !manifest.try_exists()? {
+        if direct_file {
+            return Err(format!("manifest not found: {}", manifest.display()).into());
+        }
+        return Err(format!("manifest requires hirsel.hcfg in {}", path.display()).into());
+    }
+    Ok(manifest)
 }
 
 pub(crate) fn group(
@@ -339,6 +364,65 @@ impl Declaration {
             .filter(|(_, row)| row["role"] != "Template")
             .map(|(id, row)| group_name(id, row))
             .collect()
+    }
+
+    pub(crate) fn sealed_bindings(&self, state: &Path) -> Result<Vec<SealedBinding>, Error> {
+        let state = std::path::absolute(state)?;
+        let mut required: std::collections::BTreeMap<
+            String,
+            (
+                std::collections::BTreeSet<String>,
+                std::collections::BTreeSet<String>,
+            ),
+        > = std::collections::BTreeMap::new();
+        let mut record = |name: &str, member: &str, policy: &str| {
+            let entry = required.entry(name.to_owned()).or_default();
+            entry.0.insert(member.to_owned());
+            entry.1.insert(policy.to_owned());
+        };
+        for member in self.members() {
+            let plan = self.group(member, &state)?;
+            for (source, policy) in plan.sealed {
+                if let Some(name) = source.strip_prefix("sealed:") {
+                    record(name, member, &policy);
+                }
+            }
+        }
+        for (id, row) in &self.desired.rows {
+            let member = group_name(id, row);
+            let is_template = row["role"] == "Template";
+            let package = h::Package::from_value(&row["package"]).expect("checked package");
+            let grants = package
+                .program
+                .expect("checked Program")
+                .grants
+                .unwrap_or_default();
+            for grant in grants {
+                match grant {
+                    G::Secret {
+                        source: h::Binding::Sealed(name),
+                        policy,
+                        ..
+                    } if is_template => record(&name, member, &policy),
+                    G::Cred { source, policy, .. } => {
+                        if let Some(hirsel_core_net::SecretSource::Sealed(name)) =
+                            hirsel_core_net::SecretSource::parse(&source)
+                        {
+                            record(name, member, &policy);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(required
+            .into_iter()
+            .map(|(name, (members, policies))| SealedBinding {
+                name,
+                members: members.into_iter().collect(),
+                policies: policies.into_iter().collect(),
+            })
+            .collect())
     }
 
     pub fn group(&self, selected: &str, state: &Path) -> Result<GroupPlan, Error> {

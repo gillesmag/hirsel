@@ -1960,8 +1960,14 @@ operator-controlled secret storage. `hirsel secret recovery-public` reads its ra
 bytes on standard input and prints the public recipient in hex. On the target, run
 `hirsel secret init --recovery-recipient HEX --state DIR`. Keep the printed host
 recipient with the target's trusted pin. `hirsel secret status` opens the host seal
-and reports the active mode, host recipient and recovery recipient. Commands that
-access host state accept either `--state DIR` or the selected local operator context.
+and reports the active mode, host recipient and recovery recipient. With `--manifest PATH`
+(either a directory containing `hirsel.hcfg` or a direct `.hcfg` manifest path),
+`hirsel secret status` compares the manifest's declared sealed secret bindings against the
+host's sealed secret inventory without exposing secret values, reporting each binding as
+`present`, `missing` or `stale` (in a human-readable table by default, or structured JSON
+with `--json`). It exits `0` when every required manifest binding is `present`, and `1`
+when any required binding is `missing`. Commands that access host state accept either
+`--state DIR` or the selected local operator context.
 
 ```sh
 hirsel secret set api_token --state DIR

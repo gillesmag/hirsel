@@ -4,6 +4,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hirsel_core_ids::hex;
 use hirsel_core_net::host_envelope::{self as envelope, Key, PrivateBytes};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -12,6 +13,23 @@ mod host_key;
 use host_key::Credential;
 
 pub(crate) const FLEET_WORKER: &str = "fleet_bucket";
+pub(crate) const FLEET_CONTROL: &str = "fleet_control_write";
+
+pub(crate) fn is_host_reserved(name: &str) -> bool {
+    matches!(name, FLEET_WORKER | FLEET_CONTROL)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HostStatus {
+    pub mode: &'static str,
+    pub recipient: String,
+    pub recovery: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SecretMeta {
+    pub generation: u64,
+}
 
 const RECOVERY: &str = "hirsel host recovery v1";
 
@@ -145,15 +163,56 @@ impl Vault {
             read::<Host>(at)?.open(self.config.as_deref()).map(drop)
         })
     }
-    pub(crate) fn status(&self) -> io::Result<String> {
+    pub(crate) fn host_status(&self) -> io::Result<HostStatus> {
         let host = self.host()?;
         host.open(self.config.as_deref())?;
+        Ok(HostStatus {
+            mode: host.credential.mode(),
+            recipient: hex::encode(&host.recipient),
+            recovery: hex::encode(&host.recovery),
+        })
+    }
+
+    pub(crate) fn status(&self) -> io::Result<String> {
+        let status = self.host_status()?;
         Ok(format!(
             "seal={} recipient={} recovery={}",
-            host.credential.mode(),
-            hex::encode(&host.recipient),
-            hex::encode(&host.recovery)
+            status.mode, status.recipient, status.recovery
         ))
+    }
+
+    /// List installed application sealed secret metadata without decrypting or exposing values.
+    pub(crate) fn inventory(&self) -> io::Result<(HostStatus, BTreeMap<String, SecretMeta>)> {
+        let status = self.host_status()?;
+        let mut secrets = BTreeMap::new();
+        let values_dir = self.dir.join("values");
+        if !values_dir.try_exists()? {
+            return Ok((status, secrets));
+        }
+        for entry in fs::read_dir(&values_dir)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if !hirsel_core_net::SecretSource::valid_sealed_name(name) {
+                continue;
+            }
+            let value: Value = read(&entry.path())?;
+            if value.generation == 0 || value.blob.is_empty() {
+                return Err(refused());
+            }
+            secrets.insert(
+                name.to_owned(),
+                SecretMeta {
+                    generation: value.generation,
+                },
+            );
+        }
+        Ok((status, secrets))
     }
 
     fn path(&self, name: &str) -> io::Result<PathBuf> {

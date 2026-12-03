@@ -278,10 +278,7 @@ pub(super) fn run(
             conclude(Outcome::Exit(0))
         }
         Invocation::Host(request) => match operator_cli::host(compiler, request)? {},
-        Invocation::Secret(request) => {
-            crate::secret_cli::run(request)?;
-            conclude(Outcome::Exit(0))
-        }
+        Invocation::Secret(request) => conclude(Outcome::Exit(crate::secret_cli::run(request)?)),
         Invocation::Fleet(request) => conclude(launch::fleet_cli::controller(request)?),
         Invocation::Observe(request) => {
             conclude(Outcome::Exit(operator_cli::observe::run(request)))

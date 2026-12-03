@@ -548,3 +548,34 @@ fn attached_short_flag_values() {
     assert!(run(&["test", "-x2"]).is_err());
     assert!(run(&["test", "-é"]).is_err());
 }
+
+#[test]
+fn secret_status_accepts_manifest_context_state_and_json() {
+    use crate::{Invocation, SecretOption};
+
+    let run = |words: &[&str]| parse(words.iter().map(|s| (*s).to_owned()));
+    let Action::Invoke(Invocation::Secret(req)) = run(&[
+        "secret",
+        "status",
+        "--manifest",
+        "deploy/stack.hcfg",
+        "--context",
+        "prod",
+        "--json",
+    ])
+    .unwrap() else {
+        panic!("expected secret invocation");
+    };
+    assert_eq!(req.command.name, "secret status");
+    assert_eq!(
+        req.options,
+        vec![
+            SecretOption::SecretManifest("deploy/stack.hcfg".into()),
+            SecretOption::Context("prod".into()),
+            SecretOption::Json,
+        ]
+    );
+    assert!(run(&["secret", "status", "--manifest", "a", "--manifest", "b"]).is_err());
+    assert!(run(&["secret", "set", "api", "--manifest", "deploy"]).is_err());
+    assert!(run(&["secret", "set", "api", "--json"]).is_err());
+}

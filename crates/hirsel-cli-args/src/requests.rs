@@ -609,6 +609,8 @@ pub enum DataCheckOption {
 pub enum SecretOption {
     HostState(String),
     Context(String),
+    SecretManifest(String),
+    Json,
     RecoveryRecipient(String),
     Recipient(String),
     SecretGeneration(String),

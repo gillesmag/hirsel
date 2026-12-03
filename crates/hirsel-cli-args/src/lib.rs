@@ -292,8 +292,8 @@ commands! {
         Simple(NoOption), Namespace: HELP;
     "secret init", "secret init --recovery-recipient HEX [--state DIR | --context NAME]", "Create a machine-sealed root and escrow it to the operator.";
         Secret(SecretOption), None: HELP, RecoveryRecipient as Once, HostState as Once, Context as Once;
-    "secret status", "secret status [--state DIR | --context NAME]", "Verify the machine seal and print its mode and public recipients.";
-        Secret(SecretOption), None: HELP, HostState as Once, Context as Once;
+    "secret status", "secret status [--manifest PATH] [--state DIR | --context NAME] [--json]", "Verify the machine seal and report host recipients or manifest sealed-secret status.";
+        Secret(SecretOption), None: HELP, SecretManifest as Once, HostState as Once, Context as Once, Json as Once;
     "secret set", "secret set NAME [--encrypted] [--state DIR | --context NAME]", "Set a new sealed secret from standard input.";
         Secret(SecretOption), One: HELP, Encrypted as Once, HostState as Once, Context as Once;
     "secret rotate", "secret rotate NAME [--encrypted] [--state DIR | --context NAME]", "Verify the next generation and replace the active sealed value.";

@@ -359,3 +359,297 @@ fn check_rights(state: &Path, phase: &str) {
     );
     assert_eq!(plain, material);
 }
+
+#[test]
+fn secret_status_manifest_reconciliation() {
+    use serde_json::Value;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
+    let temp = tempfile::tempdir_in(parent).unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let host = root.join("host");
+    fs::create_dir_all(&host).unwrap();
+    fs::set_permissions(&host, fs::Permissions::from_mode(0o700)).unwrap();
+    let state = root.join("state");
+
+    let run_ok = |args: &[&str], input: &[u8]| -> String {
+        let out = invoke(&host, &state, args, input);
+        assert!(
+            out.status.success(),
+            "{:?} failed ({:?}): {}\n{}",
+            args,
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    let recovery = [0x42; 32];
+    let recovery_pub = run_ok(&["recovery-public"], &recovery);
+    let init_out = run_ok(&["init", "--recovery-recipient", recovery_pub.trim()], b"");
+    let host_recipient = init_out
+        .split_whitespace()
+        .find_map(|s| s.strip_prefix("recipient="))
+        .unwrap()
+        .to_owned();
+
+    // Install an edge key and a host-reserved fleet credential; neither should show up as stale.
+    let edge_blob = run_ok(&["edge-key", "4", "--recipient", &host_recipient], b"");
+    run_ok(&["set", "edge.4", "--encrypted"], edge_blob.as_bytes());
+    run_ok(&["set", "fleet_bucket"], FIRST);
+
+    // Prepare both a directory manifest (hirsel.hcfg) and a direct *.hcfg manifest file.
+    let recipe = "b".repeat(64);
+    let manifest_text = format!(
+        r#"pkg_v1.Stack(
+    members: [
+        ("web", StackMember(
+            role: Root,
+            recipe: "{recipe}",
+            package: Package(
+                name: "local/web",
+                version: "1.0.0",
+                min_hirsel: "0.4.4",
+                charge: ChargeV1,
+                sources: [("main.hirsel", "main")],
+                dependencies: [],
+                program: Some(Program(grants: Some([
+                    Clock,
+                    Secret(parameter: "api", source: Sealed("api_token"), policy: "mac"),
+                    Secret(parameter: "signing", source: Sealed("signing_key"), policy: "kdf"),
+                    Secret(parameter: "env_only", source: Environment("IGNORED_ENV"), policy: "mac"),
+                ]))),
+                deploy: Some(Deploy(
+                    places: [],
+                )),
+            ),
+        )),
+        ("worker", StackMember(
+            role: Root,
+            recipe: "{recipe}",
+            package: Package(
+                name: "local/worker",
+                version: "1.0.0",
+                min_hirsel: "0.4.4",
+                charge: ChargeV1,
+                sources: [("main.hirsel", "main")],
+                dependencies: [],
+                program: Some(Program(grants: Some([
+                    Secret(parameter: "api", source: Sealed("api_token"), policy: "mac"),
+                ]))),
+                deploy: Some(Deploy(
+                    places: [],
+                )),
+            ),
+        )),
+    ],
+)"#
+    );
+    let stack_dir = root.join("deploy-dir");
+    fs::create_dir_all(&stack_dir).unwrap();
+    fs::write(stack_dir.join("hirsel.hcfg"), &manifest_text).unwrap();
+    let direct_manifest = root.join("deploy.hcfg");
+    fs::write(&direct_manifest, &manifest_text).unwrap();
+
+    // 1. Only api_token installed -> api_token present, signing_key missing -> exit 1.
+    run_ok(&["set", "api_token"], FIRST);
+    let missing_out = invoke(
+        &host,
+        &state,
+        &["status", "--manifest", stack_dir.to_str().unwrap()],
+        b"",
+    );
+    assert_eq!(missing_out.status.code(), Some(1));
+    let missing_text = String::from_utf8(missing_out.stdout).unwrap();
+    assert!(
+        missing_text.contains("api_token") && missing_text.contains("present"),
+        "{missing_text}"
+    );
+    assert!(
+        missing_text.contains("signing_key") && missing_text.contains("missing"),
+        "{missing_text}"
+    );
+    assert!(!missing_text.contains("edge.4"), "{missing_text}");
+    assert!(!missing_text.contains("fleet_bucket"), "{missing_text}");
+
+    let missing_json_out = invoke(
+        &host,
+        &state,
+        &[
+            "status",
+            "--manifest",
+            direct_manifest.to_str().unwrap(),
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(missing_json_out.status.code(), Some(1));
+    let missing_doc: Value = serde_json::from_slice(&missing_json_out.stdout).unwrap();
+    assert_eq!(missing_doc["ok"], false);
+    assert_eq!(missing_doc["summary"]["present"], 1);
+    assert_eq!(missing_doc["summary"]["missing"], 1);
+    assert_eq!(missing_doc["summary"]["stale"], 0);
+    assert_eq!(missing_doc["bindings"][0]["name"], "api_token");
+    assert_eq!(missing_doc["bindings"][0]["status"], "present");
+    assert_eq!(missing_doc["bindings"][0]["generation"], 1);
+    assert_eq!(
+        missing_doc["bindings"][0]["members"],
+        serde_json::json!(["web", "worker"])
+    );
+    assert_eq!(missing_doc["bindings"][1]["name"], "signing_key");
+    assert_eq!(missing_doc["bindings"][1]["status"], "missing");
+    assert_eq!(missing_doc["bindings"][1]["generation"], Value::Null);
+
+    // 2. Install signing_key (and rotate api_token to generation 2) -> all present -> exit 0
+    //    for both directory and direct .hcfg manifest paths.
+    run_ok(&["set", "signing_key"], SECOND);
+    run_ok(&["rotate", "api_token"], SECOND);
+    for target in [
+        stack_dir.to_str().unwrap(),
+        direct_manifest.to_str().unwrap(),
+    ] {
+        let ok_json = run_ok(&["status", "--manifest", target, "--json"], b"");
+        let doc: Value = serde_json::from_str(&ok_json).unwrap();
+        assert_eq!(doc["ok"], true, "{target}: {doc}");
+        assert_eq!(doc["summary"]["present"], 2, "{target}: {doc}");
+        assert_eq!(doc["summary"]["missing"], 0, "{target}: {doc}");
+        assert_eq!(doc["summary"]["stale"], 0, "{target}: {doc}");
+        assert_eq!(doc["bindings"][0]["generation"], 2);
+        assert_eq!(doc["bindings"][1]["generation"], 1);
+    }
+
+    // 3. Extra unused host secret -> reported as stale, exit 0 since all required are present.
+    run_ok(&["set", "unused_legacy"], FIRST);
+    let stale_text = run_ok(
+        &["status", "--manifest", direct_manifest.to_str().unwrap()],
+        b"",
+    );
+    assert!(
+        stale_text.contains("unused_legacy") && stale_text.contains("stale"),
+        "{stale_text}"
+    );
+    let stale_json = run_ok(
+        &[
+            "status",
+            "--manifest",
+            direct_manifest.to_str().unwrap(),
+            "--json",
+        ],
+        b"",
+    );
+    let stale_doc: Value = serde_json::from_str(&stale_json).unwrap();
+    assert_eq!(stale_doc["ok"], true);
+    assert_eq!(stale_doc["summary"]["present"], 2);
+    assert_eq!(stale_doc["summary"]["missing"], 0);
+    assert_eq!(stale_doc["summary"]["stale"], 1);
+    assert_eq!(stale_doc["bindings"][2]["name"], "unused_legacy");
+    assert_eq!(stale_doc["bindings"][2]["status"], "stale");
+    assert_eq!(stale_doc["bindings"][2]["generation"], 1);
+    assert_eq!(stale_doc["bindings"][2]["members"], serde_json::json!([]));
+
+    // 4. Works via --context NAME (pinned local operator context) without --state.
+    let hirsel_cfg = host.join("hirsel");
+    fs::create_dir_all(&hirsel_cfg).unwrap();
+    fs::set_permissions(&hirsel_cfg, fs::Permissions::from_mode(0o700)).unwrap();
+    let contexts_path = hirsel_cfg.join("contexts.json");
+    fs::write(
+        &contexts_path,
+        serde_json::json!({
+            "active": "local-test",
+            "entries": {
+                "local-test": {
+                    "kind": "local",
+                    "state": state,
+                    "authority": "0102030405060708090a0b0c0d0e0f10",
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::set_permissions(&contexts_path, fs::Permissions::from_mode(0o600)).unwrap();
+    let binary = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap())
+        .canonicalize()
+        .unwrap();
+    let ctx_out = Command::new(&binary)
+        .env("XDG_CONFIG_HOME", &host)
+        .args([
+            "secret",
+            "status",
+            "--context",
+            "local-test",
+            "--manifest",
+            direct_manifest.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_no_plaintext(&ctx_out.stdout);
+    assert_no_plaintext(&ctx_out.stderr);
+    assert_eq!(
+        ctx_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ctx_out.stderr)
+    );
+    let ctx_doc: Value = serde_json::from_slice(&ctx_out.stdout).unwrap();
+    assert_eq!(ctx_doc["ok"], true);
+    assert_eq!(ctx_doc["summary"]["present"], 2);
+    assert_eq!(ctx_doc["summary"]["stale"], 1);
+
+    // 5. Standalone pkg_v1.Package manifest (direct .hcfg) and missing manifest path.
+    let standalone_manifest = root.join("standalone.hcfg");
+    fs::write(
+        &standalone_manifest,
+        r#"pkg_v1.Package(
+    name: "local/solo",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [],
+    program: Some(Program(grants: Some([
+        Secret(parameter: "api", source: Sealed("api_token"), policy: "mac"),
+    ]))),
+    deploy: Some(Deploy(places: [])),
+)"#,
+    )
+    .unwrap();
+    let solo_json = run_ok(
+        &[
+            "status",
+            "--manifest",
+            standalone_manifest.to_str().unwrap(),
+            "--json",
+        ],
+        b"",
+    );
+    let solo_doc: Value = serde_json::from_str(&solo_json).unwrap();
+    assert_eq!(solo_doc["ok"], true);
+    assert_eq!(solo_doc["summary"]["present"], 1);
+    assert_eq!(solo_doc["summary"]["missing"], 0);
+    assert_eq!(solo_doc["summary"]["stale"], 2);
+
+    // 6. Plain `secret status --json` without --manifest reports host seal + installed names/generations.
+    let host_json = run_ok(&["status", "--json"], b"");
+    let host_doc: Value = serde_json::from_str(&host_json).unwrap();
+    assert_eq!(host_doc["recipient"], host_recipient);
+    assert_eq!(host_doc["secrets"].as_array().unwrap().len(), 3);
+
+    // 7. Missing manifest path fails cleanly with non-zero exit.
+    let bad_manifest = root.join("does-not-exist.hcfg");
+    let bad_out = invoke(
+        &host,
+        &state,
+        &["status", "--manifest", bad_manifest.to_str().unwrap()],
+        b"",
+    );
+    assert!(!bad_out.status.success());
+}
