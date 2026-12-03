@@ -345,6 +345,12 @@ pub fn open(take opened: store.Db, random: Random, input: Settings) -> Result[(H
     open_reserved(take db, random, take t, first, take events)
 }
 
+fn fail_catalog(mut h: Host) {
+    h.failed = true
+    list.clear(mut h.outbox)
+    list.clear(mut h.later)
+}
+
 // Ends a host turn: one sync covers every decision of the turn, since the journal is a
 // FIFO prefix. A failed sync fails the host: nothing that turn or any later one decided
 // leaves, and the restart recovers the durable catalog.
@@ -358,15 +364,17 @@ fn synced(mut h: Host) -> Result[(), Refused] waits {
     match store.durable(mut h.db, ticket) {
         Ok(()) => Ok(()),
         Error(take e) => {
-            h.failed = true
-            list.clear(mut h.outbox)
-            list.clear(mut h.later)
+            fail_catalog(mut h)
             Error(Store(take e))
         },
     }
 }
 
 fn turned_result[T](mut h: Host, take r: Result[T, Refused]) -> Result[T, Refused] waits {
+    if let Error(Store(Poisoned(_))) = r {
+        fail_catalog(mut h)
+        return take r
+    }
     synced(mut h)?
     take r
 }
