@@ -697,7 +697,7 @@ fn run_compiler_request(
     let variant = (source_core, source_std, core_product.is_some());
     let recordable = sizing_check.is_none()
         && command != "image"
-        && !pack_check
+        && !(pack_check || output_kind == OutputKind::Module)
         && !test_command
         && (!recipe_command || dev.is_some())
         && grants.foreign.is_empty()

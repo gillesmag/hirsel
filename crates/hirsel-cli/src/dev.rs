@@ -782,7 +782,10 @@ impl Supervisor<'_> {
                     }
                     Ok(mut candidate) => {
                         let _phase = trace::span("activate");
-                        candidate.build = build;
+                        // A dedicated Place came from a separate executable build.
+                        if candidate.packed.is_some() || !candidate.is_place() {
+                            candidate.build = build;
+                        }
                         Ok(if self.activate(candidate)? {
                             Cycle::Unchanged
                         } else {

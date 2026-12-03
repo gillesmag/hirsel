@@ -66,11 +66,11 @@ impl Request {
         let workers = native.as_ref().and_then(|options| options.workers);
         let native = match native {
             Some(options) => {
-                let observed = crate::tool_inputs::toolchain(
-                    &options.link,
-                    &options.target,
-                    &options.runtime,
-                )?;
+                let observed = if options.output_kind == OutputKind::Module {
+                    crate::tool_inputs::module_toolchain(&options.target)
+                } else {
+                    crate::tool_inputs::toolchain(&options.link, &options.target, &options.runtime)?
+                };
                 options.observed = Some(Arc::new(observed));
                 Some((
                     options.cas.clone(),
