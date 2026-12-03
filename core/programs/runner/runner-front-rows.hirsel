@@ -19,14 +19,8 @@ fn front_dismiss(mut group: FrontGroup, session: u64, mut row: FrontRow, take ca
     let Some(sent) = code else {
         return Some(false)
     }
-    let queued = match map.get(group.connections, row.connection) {
-        Some(client) => match send_write_order(client.writes,
-            CloseFrame(front_close_frame(sent), last)) {
-            Ok(()) => true,
-            Error(_) => false,
-        },
-        None => false,
-    }
+    let queued = front_conn_write(mut group, row.connection,
+        CloseFrame(front_close_frame(sent), last))
     if queued && !last {
         deque.push_back(mut group.closing,
             (std.clock.deadline_after_ms(host.mono_ns(group.clock), row.close_ms), session))
@@ -37,11 +31,11 @@ fn front_dismiss(mut group: FrontGroup, session: u64, mut row: FrontRow, take ca
 // The connection writer has stopped serving application data.
 fn front_binding_ended(mut group: FrontGroup, session: u64, take cause: FrontCause, out: Sender[
     FrontIn]) -> bool waits {
+    let _ = map.remove(mut group.relayed_probes, session)
     let Some(take held) = map.remove(mut group.rows, session) else {
         return true
     }
     let mut row = take held
-    row.probe = None
     let told = front_dismiss(mut group, session, mut row, take cause, None, false, out)
     map.insert(mut group.rows, session, take row)
     !none(told)
@@ -69,14 +63,8 @@ fn front_echoing(mut group: FrontGroup, session: u64, mut row: FrontRow, code: u
 }
 
 // The writer ends once what is queued is written.
-fn front_drain(group: FrontGroup, connection: u64) -> bool {
-    match map.get(group.connections, connection) {
-        Some(client) => match send_write_order(client.writes, Drain) {
-            Ok(()) => true,
-            Error(_) => false,
-        },
-        None => false,
-    }
+fn front_drain(mut group: FrontGroup, connection: u64) -> bool {
+    front_conn_write(mut group, connection, Drain)
 }
 
 // Whole messages of framed sessions gather in one batch. Everything else the
@@ -326,7 +314,7 @@ fn front_row_end(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> b
     let mut row = take held
     let kept = match row.state {
         Echoing => Some(true),
-        Dismissed => Some(front_drain(group, id)),
+        Dismissed => Some(front_drain(mut group, id)),
         Live => if std.websocket.incomplete(row.decoder) {
             front_dismiss(mut group, session, mut row, Lost, Some(1001u16), true, out)
         } else {
@@ -341,146 +329,19 @@ fn front_row_end(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> b
     }
 }
 
-type FrontSink: send = Stream(WriteHalf) | Local(core.Client[Bytes], u64, Sender[FrontEvent])
-
-type FrontLocalWrite: send {
-    connection: u64,
-    client: core.Client[Bytes],
-    bytes_out: Bytes,
-    deadline: Until,
-    reply: Sender[Result[u64, NetError]],
-}
-
-fn front_put(mut sink: FrontSink, data: Bytes, deadline: Until) -> Result[u64, NetError] waits {
-    match sink {
-        Stream(mut writer) => host.send_pair(mut writer, data, b"", deadline),
-        Local(client, connection, events) => {
-            if front_write_expired(deadline) {
-                return Error(TimedOut)
-            }
-            let count = order.min(list.len(data), std.wsock.LOCAL_CHUNK)
-            let mut item: Bytes = list.new()
-            if let Error(_) = list.try_reserve(mut item, count) {
-                return Error(Exhausted)
-            }
-            list.append(mut item, list.slice(data, 0u64, count))
-            let queued = match conn.try_send(client, take item) {
-                Ok(()) => return Ok(count),
-                Error(Closed(_)) => return Error(Reset),
-                Error(Full(take waiting)) => take waiting,
-            }
-            let (reply, result_in): (Sender[Result[u64, NetError]], Receiver[Result[u64,
-                NetError]]) = channel.new(1u64)
-            if let Error(_) = channel.send(events, LocalWrite(FrontLocalWrite(connection,
-                client: conn.client(client), bytes_out: take queued, deadline,
-                reply: take reply))) {
-                return Error(Reset)
-            }
-            match channel.receive(result_in) {
-                Ok(result_out) => result_out,
-                Error(_) => Error(Reset),
-            }
-        },
-    }
-}
-
-// Writable keys distinguish local sends from local inbox watches and h2 sockets.
-const FRONT_LOCAL_WRITE_BIT: u64 = 0x4000000000000000u64
-
-fn front_write_expired(deadline: Until) -> bool noalloc {
-    match deadline {
-        At(clock, end) => host.mono_ns(clock) >= end,
-        Never => false,
-    }
-}
-
-fn front_start_local_write(mut group: FrontGroup, take request: FrontLocalWrite) {
-    let connection = request.connection
-    if !map.contains(group.connections, connection) {
-        let _ = channel.try_send(request.reply, Error(Reset))
-        return
-    }
-    if front_write_expired(request.deadline) {
-        let _ = channel.try_send(request.reply, Error(TimedOut))
-        return
-    }
-    let reserved = option.unwrap(charge.round(list.len(request.bytes_out)))
-    let armed = match group.shared {
-        Some(mut shared) => host.shared_reserve(mut shared, request.client, reserved, connection |
-            FRONT_LOCAL_WRITE_BIT),
-        None => Error(Denied),
-    }
-    if let Error(problem) = armed {
-        let _ = channel.try_send(request.reply, Error(problem))
-        return
-    }
-    map.insert(mut group.local_writes, connection, take request)
-}
-
-fn front_take_local_write(mut group: FrontGroup, connection: u64) -> Option[FrontLocalWrite] {
-    let request = map.remove(mut group.local_writes, connection)
-    if !none(request) {
-        if let Some(mut shared) = group.shared {
-            let _ = host.shared_forget(mut shared, connection | FRONT_LOCAL_WRITE_BIT)
-        }
-    }
-    take request
-}
-
-fn front_cancel_local_write(mut group: FrontGroup, connection: u64) {
-    let _ = front_take_local_write(mut group, connection)
-}
-
-fn front_local_write_ready(mut group: FrontGroup, key: u64) {
-    let connection = key & (FRONT_LOCAL_WRITE_BIT - 1u64)
-    let Some(take request) = map.remove(mut group.local_writes, connection) else {
-        return
-    }
-    let FrontLocalWrite(client: take client, bytes_out: take data, deadline, reply: take reply,
-        ..) = take request
-    let count = list.len(data)
-    let result_out: Result[u64, NetError] = if front_write_expired(deadline) {
-        Error(TimedOut)
-    } else {
-        match conn.try_send(client, take data) {
-            Ok(()) => Ok(count),
-            Error(_) => Error(Reset),
-        }
-    }
-    if let Some(mut shared) = group.shared {
-        let _ = host.shared_forget(mut shared, key)
-    }
-    let _ = channel.try_send(reply, result_out)
-}
-
-fn front_local_write_deadlines(mut group: FrontGroup, now: u64) -> u64 {
-    let mut earliest = 18446744073709551615u64
-    let mut expired: List[u64] = list.new()
-    for (connection, request) in group.local_writes {
-        if let At(_, end) = request.deadline {
-            if end <= now {
-                list.push(mut expired, connection)
-            } else {
-                earliest = order.min(earliest, end)
-            }
-        }
-    }
-    for connection in expired {
-        if let Some(take request) = front_take_local_write(mut group, connection) {
-            let _ = channel.try_send(request.reply, Error(TimedOut))
-        }
-    }
-    earliest
-}
-
 fn front_on_writable(mut group: FrontGroup, key: u64, committed: u64, out: Option[Sender[
     FrontIn]]) -> bool waits {
     if h2_is_shared_key(key) {
         h2_shared_writable(mut group, h2_conn_id_from_key(key), committed)
     } else if (key & FRONT_LOCAL_WRITE_BIT) != 0u64 {
-        front_local_write_ready(mut group, key)
+        return front_writer_local_writable(mut group, key & (FRONT_LOCAL_WRITE_BIT - 1u64), out)
+    } else if h1_is_shared_key(key) {
+        return front_writer_stream_writable(mut group, h1_conn_id_from_key(key), committed, out)
     } else if let Some(place) = out {
-        return front_local_ready(mut group, key, place)
+        if map.contains(group.local_inputs, key) {
+            return front_local_ready(mut group, key, place)
+        }
+        return front_local_upgraded_ready(mut group, key, place)
     }
     true
 }
@@ -509,8 +370,8 @@ fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bo
             taken = 0u64
         }
         taken += 1u64
-        let writable = if map.len(group.local_inputs) == 0u64 && map.len(group.local_writes) ==
-            0u64 {
+        let writable = if map.len(group.local_inputs) == 0u64 && map.len(group.local_dials) ==
+            0u64 && group.blocked_writers == 0u64 {
             Error(TimedOut)
         } else {
             match group.shared {
@@ -665,9 +526,12 @@ fn front_framed(mut group: FrontGroup, session: u64, maximum: u64, close_ms: u64
         decoder: std.websocket.decoder(Server, maximum), maximum, close_ms, granted: NO_CREDIT,
         spent: NO_CREDIT, credit: 0u64, backlog: deque.new(), uncovered: 0u64, scratch: false,
         shared: false, shared_key: 0u64, assembling: false, serial: 0u64, state: Live, told: false,
-        cause: None, probe: None, stated: false, hello: false))
+        cause: None, stated: false, hello: false))
     if map.contains(group.h1_readers, id) {
         return h1_on_direct_frame(mut group, id, session, out)
+    }
+    if map.contains(group.local_dials, id) {
+        return front_local_dial_accept(mut group, id, session, true, out)
     }
     front_read_order(mut group, session, FrameClient, out)
 }
@@ -767,7 +631,7 @@ fn front_place_close(mut group: FrontGroup, session: u64, code: u16, out: Sender
                 kept = true
             } else if row.state == Echoing && code == 0u16 {
                 row.state = Dismissed
-                kept = front_drain(group, id)
+                kept = front_drain(mut group, id)
             } else if code != 0u16 {
                 let last = row.state == Echoing
                 row.state = Dismissed
@@ -790,16 +654,20 @@ fn front_place_close(mut group: FrontGroup, session: u64, code: u16, out: Sender
     }
     if none(front_row_state(group, session)) {
         if code == 0u16 {
-            let finishing = match map.get(group.connections, id) {
-                Some(client) => match client.writes {
-                    Http1Write(tx) => match channel.try_send(tx, FinishHttp1) {
-                        Ok(()) => true,
-                        Error(_) => false,
+            let finishing = if map.contains(group.h1_writers, id) {
+                front_writer_order(mut group, id, FinishHttp1)
+            } else {
+                match map.get(group.connections, id) {
+                    Some(client) => match client.writes {
+                        H1Write(conn, serial, tx) => match channel.try_send(tx,
+                            H1WriteOrder(conn, serial, FinishHttp1)) {
+                            Ok(()) => true,
+                            Error(_) => false,
+                        },
+                        _ => false,
                     },
-                    H2Write(..) => false,
-                    H3Write(..) => false,
-                },
-                None => false,
+                    None => false,
+                }
             }
             if finishing && !front_leg_session(group, session) {
                 retire_front_exchange(mut group, id, session)
@@ -876,7 +744,10 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
     if let Some(entry) = deque.front(group.slow) {
         earliest = order.min(earliest, entry.0)
     }
-    earliest = order.min(earliest, front_local_write_deadlines(mut group, now))
+    let Some(writer_due) = front_writer_deadlines(mut group, Some(channel.sender(out))) else {
+        return None
+    }
+    earliest = order.min(earliest, writer_due)
     earliest = order.min(earliest, h2_deadlines(mut group))
     earliest = order.min(earliest, h1_deadlines(mut group, Some(channel.sender(out))))
     Some(earliest)
@@ -886,8 +757,10 @@ fn new_front_group(tasks: Tasks, clock: Clock, take cfg: std.http.Config, limits
     take index: std.router.RouteIndex, take routing: Option[FrontRouting], take shared: Option[
     SharedReceive], take events: Sender[FrontEvent]) -> Result[FrontGroup, NetError] {
     let h2_pool = h2_front_pool_new(cfg.sockets_max)?
-    Ok(FrontGroup(connections: map.new(), h1_readers: map.new(), sessions: map.new(),
-        rows: map.new(), local_inputs: map.new(), local_writes: map.new(), shared: take shared,
+    Ok(FrontGroup(connections: map.new(), h1_readers: map.new(), h1_writers: map.new(),
+        local_dials: map.new(), write_ready: deque.new(), active_writers: 0u64,
+        blocked_writers: 0u64, relayed_probes: map.new(), sessions: map.new(), rows: map.new(),
+        local_inputs: map.new(), shared: take shared,
         piece: list.with_capacity(std.wsock.RECEIVE_LOAN_BYTES), scratch_left: limits.scratch,
         spans: list.new(), batch: list.new(), closing: deque.new(), slow: deque.new(),
         last_connection: 0u64, last_session: 0u64, cfg: take cfg, limits, index: arc.new(

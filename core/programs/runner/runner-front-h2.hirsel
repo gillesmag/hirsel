@@ -982,7 +982,7 @@ fn h2_has_gzip(conn: H2FrontConn) -> bool noalloc {
     false
 }
 
-fn h2_finish_gzip(mut s: H2Stream) -> bool waits {
+fn h2_finish_gzip(mut s: H2Stream) -> bool {
     if let Some(take gzip) = replace(mut s.gzip, None) {
         let mut active = take gzip
         return front_gzip_to_buffer(mut active, b"", true, mut s.send_buf)
@@ -991,7 +991,7 @@ fn h2_finish_gzip(mut s: H2Stream) -> bool waits {
 }
 
 fn h2_consume_place_response(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
-    mut scratch: h2.engine.Scratch, mut s: H2Stream, data: Bytes) -> bool waits {
+    mut scratch: h2.engine.Scratch, mut s: H2Stream, data: Bytes) -> bool {
     list.append(mut s.resp_buf, data)
     while !s.resp_head_done {
         let H2RespHead(head: take h0, cursor: take c0) = match replace(mut s.resp_head, None) {
@@ -1234,7 +1234,7 @@ fn h2_pump_conn(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool) -> bool {
 }
 
 fn h2_finish_place_stream(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
-    mut scratch: h2.engine.Scratch, sid: u32, clean_reuse: bool) waits {
+    mut scratch: h2.engine.Scratch, sid: u32, clean_reuse: bool) {
     let Some(take held) = map.remove(mut conn.streams, sid) else {
         return
     }
@@ -1522,7 +1522,7 @@ fn h2_shared_read(mut group: FrontGroup, id: u64, chunk: Bytes, eof: bool) waits
     h2_enqueue_ready(mut group.h2, id)
 }
 
-fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd) waits {
+fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd) {
     let Some(take held) = map.remove(mut group.h2.conns, id) else {
         return
     }

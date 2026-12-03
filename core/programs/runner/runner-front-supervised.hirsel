@@ -324,17 +324,20 @@ fn on_ingress_h2(mut edge: IngressH2, take ev: FrontEvent) waits {
         H1Order(id, serial, take ord) => {
             let _ = h1_on_order(mut edge.group, id, serial, take ord, None)
         },
+        H1WriteOrder(id, serial, take ord) => {
+            front_writer_leg_order(mut edge.group, id, serial, take ord)
+        },
+        H1LegClosed(id, serial) => {
+            front_writer_leg_closed(mut edge.group, id, serial)
+        },
+        H1GuardVerdict(id, serial, verdict) => {
+            let _ = front_writer_guard_reply(mut edge.group, id, Some(serial), verdict, None)
+        },
         H1PlaceFound(id, serial, origin, take answer) => {
             let _ = h1_on_place_found(mut edge.group, id, serial, origin, take answer, None)
         },
         H1LegDone(id, serial) => {
             let _ = h1_on_leg_done(mut edge.group, id, serial, None)
-        },
-        BeginRelay(id, leg, take port) => {
-            let _ = begin_front_relay(mut edge.group, id, leg, take port)
-        },
-        ClientFinished(id) => {
-            let _ = stop_front_client(mut edge.group, id)
         },
         RefusalDone(position) => {
             edge.group.refusals[position].busy = false
@@ -346,7 +349,12 @@ fn on_ingress_h2(mut edge: IngressH2, take ev: FrontEvent) waits {
 
 fn ingress_h2_deadline(mut edge: IngressH2) -> u64 waits {
     h2_group_pump(mut edge.group)
-    order.min(h2_deadlines(mut edge.group), h1_deadlines(mut edge.group, None))
+    let _ = front_writer_pump(mut edge.group, None)
+    let w_dead = match front_writer_deadlines(mut edge.group, None) {
+        Some(at) => at,
+        None => H2_NEVER_NS,
+    }
+    order.min(order.min(h2_deadlines(mut edge.group), h1_deadlines(mut edge.group, None)), w_dead)
 }
 
 fn drain_ingress_h2(take edge: IngressH2, from: Receiver[IngressEvent], deadline: u64) waits {

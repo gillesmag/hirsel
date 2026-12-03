@@ -1,0 +1,1583 @@
+// Module runner (Front shared writer & local dial owner): drives HTTP/1, TLS,
+// provided-Net, local-dial and reader write-leg output from the FrontGroup loop
+// without per-connection tasks. Idle connections retain only a compact header;
+// active write state, HTTP/1 response encoders and relayed leg metadata live in
+// an optional box released as soon as the writer drains.
+const FRONT_WRITE_ROUND: u64 = 32u64
+
+const FRONT_PROBE_MS: u64 = 100u64
+
+// Writable keys distinguish local write reservations from local inbox watches and H1/H2 sockets.
+const FRONT_LOCAL_WRITE_BIT: u64 = 0x4000000000000000u64
+
+type FrontWriteLeg {
+    id: LegId,
+    serial: u64,
+    port: Sender[FrontEvent],
+    wrote: bool,
+    switched: bool,
+}
+
+type WriteLegState {
+    session: u64,
+    routing: Option[FrontRouting],
+    back: Option[core.Client[Bytes]],
+    deadline: u64,
+    resolver: Option[Task[()]],
+}
+
+type FrontWriteSink =
+    SharedStreamWrite(bool)
+    | LocalClientWrite(core.Client[Bytes])
+    | WriteLegPending(Box[WriteLegState])
+
+type FrontWriteReport = ReportNone | ReportWritten(u64, u64)
+
+type FrontGuardState = GuardNone | GuardNeedProbe | GuardWaiting(u64) | GuardApproved(u64)
+
+type FrontWriteTask =
+    TaskRaw(Bytes, u64, u64, FrontWriteReport, bool, bool)
+    | TaskUnit(u64, FrontRelease, Bytes, u64, u64, u64, FrontGuardState)
+    | TaskClose(Bytes, u64, u64, bool)
+
+type FrontWriteActive {
+    encoding: FrontHttp1Encoding,
+    leg: Option[FrontWriteLeg],
+    current: Option[FrontWriteTask],
+    pending: Deque[ClientWriteOrder],
+    draining: bool,
+}
+
+type FrontConnWriter {
+    sink: FrontWriteSink,
+    edge: Option[Box[(Option[EdgeStop], Option[EdgeAltSvc])]],
+    seen: FrontSentFrames,
+    active: Option[Box[FrontWriteActive]],
+    started: bool,
+    queued: bool,
+    blocked: bool,
+}
+
+type FrontLocalDial =
+    LocalOpening(PendingFrontDial, std.wsock.Config, u64, u64)
+    | LocalUpgraded(u64, Inbox[Bytes], Bytes, u64, bool)
+
+type WriteLegDialJob: send {
+    conn_id: u64,
+    session: u64,
+    credential: Bytes,
+    routing: FrontRouting,
+    back: core.Client[Bytes],
+    clock: Clock,
+    until: Until,
+    events: Sender[FrontEvent],
+}
+
+fn front_refusal_bytes(status: u16) -> Bytes {
+    let head = match status {
+        401u16 => b"HTTP/1.1 401 Unauthorized\r\n",
+        400u16 => b"HTTP/1.1 400 Bad Request\r\n",
+        404u16 => b"HTTP/1.1 404 Not Found\r\n",
+        405u16 => b"HTTP/1.1 405 Method Not Allowed\r\n",
+        421u16 => b"HTTP/1.1 421 Misdirected Request\r\n",
+        429u16 => b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\n",
+        408u16 => b"HTTP/1.1 408 Request Timeout\r\n",
+        413u16 => b"HTTP/1.1 413 Content Too Large\r\n",
+        414u16 => b"HTTP/1.1 414 URI Too Long\r\n",
+        417u16 => b"HTTP/1.1 417 Expectation Failed\r\n",
+        431u16 => b"HTTP/1.1 431 Request Header Fields Too Large\r\n",
+        501u16 => b"HTTP/1.1 501 Not Implemented\r\n",
+        503u16 => b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\n",
+        _ => b"HTTP/1.1 500 Internal Server Error\r\n",
+    }
+    let tail = b"Connection: close\r\nContent-Length: 0\r\n\r\n"
+    let mut out: Bytes = list.with_capacity(list.len(head) + list.len(tail))
+    list.append(mut out, head)
+    list.append(mut out, tail)
+    take out
+}
+
+fn front_writer_new_active() -> Box[FrontWriteActive] {
+    box.new(FrontWriteActive(encoding: FrontHttp1Pass, leg: None, current: None,
+        pending: deque.new(), draining: false))
+}
+
+fn front_writer_stop(w: FrontConnWriter) -> Option[EdgeStop] {
+    match w.edge {
+        Some(b) => share_opt_edge_stop(b.0),
+        None => None,
+    }
+}
+
+fn front_writer_alt_svc(w: FrontConnWriter) -> Option[Bytes] {
+    match w.edge {
+        Some(b) => edge_alt_svc_value(b.1),
+        None => None,
+    }
+}
+
+fn front_writer_is_stream(sink: FrontWriteSink) -> bool noalloc {
+    match sink {
+        SharedStreamWrite(_) => true,
+        _ => false,
+    }
+}
+
+fn front_writer_is_served(sink: FrontWriteSink) -> bool noalloc {
+    match sink {
+        SharedStreamWrite(served) => served,
+        _ => false,
+    }
+}
+
+fn front_writer_enqueue(mut group: FrontGroup, id: u64, mut w: FrontConnWriter) {
+    if !w.queued {
+        w.queued = true
+        deque.push_back(mut group.write_ready, id)
+    }
+}
+
+fn front_writer_maybe_idle(mut group: FrontGroup, mut w: FrontConnWriter) {
+    let can_free = match view w.active {
+        Some(act) => none(act.current) && deque.len(act.pending) == 0u64 && none(act.leg) &&
+            !act.draining && front_http1_is_pass(act.encoding),
+        None => false,
+    }
+    if can_free {
+        w.active = None
+        if group.active_writers > 0u64 {
+            group.active_writers -= 1u64
+        }
+    }
+}
+
+fn front_writer_add_stream(mut group: FrontGroup, id: u64, take writer: WriteHalf,
+    take stop: Option[EdgeStop], take alt_svc: Option[EdgeAltSvc]) -> bool {
+    let added = match group.shared {
+        Some(mut shared) => match host.shared_add_writer(mut shared, take writer, h1_shared_key(
+            id)) {
+            Ok(()) => true,
+            Error(_) => false,
+        },
+        None => false,
+    }
+    if !added {
+        return false
+    }
+    let edge = if none(stop) && none(alt_svc) {
+        None
+    } else {
+        Some(box.new((take stop, take alt_svc)))
+    }
+    map.insert(mut group.h1_writers, id, FrontConnWriter(sink: SharedStreamWrite(false),
+        edge: take edge, seen: front_sent_frames(), active: None, started: false, queued: false,
+        blocked: false))
+    true
+}
+
+fn front_writer_add_local(mut group: FrontGroup, id: u64, take client: core.Client[Bytes]) {
+    map.insert(mut group.h1_writers, id, FrontConnWriter(sink: LocalClientWrite(take client),
+        edge: None, seen: front_sent_frames(), active: None, started: false, queued: false,
+        blocked: false))
+}
+
+fn front_writer_add_write_leg(mut group: FrontGroup, id: u64, session: u64,
+    take routing: FrontRouting, take back: core.Client[Bytes], deadline: u64) {
+    let state = box.new(WriteLegState(session, routing: Some(take routing), back: Some(take back),
+        deadline, resolver: None))
+    map.insert(mut group.h1_writers, id, FrontConnWriter(sink: WriteLegPending(take state),
+        edge: None, seen: front_sent_frames(), active: None, started: false, queued: false,
+        blocked: false))
+    group.active_writers += 1u64
+}
+
+fn front_writer_order(mut group: FrontGroup, id: u64, take order_in: ClientWriteOrder) -> bool {
+    let Some(take held) = map.remove(mut group.h1_writers, id) else {
+        return false
+    }
+    let mut w = take held
+    let had_active = !none(w.active)
+    let mut act = match replace(mut w.active, None) {
+        Some(take existing) => take existing,
+        None => front_writer_new_active(),
+    }
+    if !had_active {
+        group.active_writers += 1u64
+    }
+    deque.push_back(mut act.pending, take order_in)
+    w.active = Some(take act)
+    front_writer_enqueue(mut group, id, mut w)
+    map.insert(mut group.h1_writers, id, take w)
+    true
+}
+
+fn front_writer_start_leg(mut group: FrontGroup, id: u64, leg_id: LegId, serial: u64,
+    take port: Sender[FrontEvent]) -> bool {
+    let Some(take held) = map.remove(mut group.h1_writers, id) else {
+        return false
+    }
+    let mut w = take held
+    let had_active = !none(w.active)
+    let mut act = match replace(mut w.active, None) {
+        Some(take existing) => take existing,
+        None => front_writer_new_active(),
+    }
+    if !had_active {
+        group.active_writers += 1u64
+    }
+    w.seen = front_sent_frames()
+    act.leg = Some(
+        FrontWriteLeg(id: leg_id, serial, port: take port, wrote: false, switched: false))
+    w.active = Some(take act)
+    front_writer_enqueue(mut group, id, mut w)
+    map.insert(mut group.h1_writers, id, take w)
+    true
+}
+
+fn front_writer_leg_order(mut group: FrontGroup, id: u64, serial: u64,
+    take order_in: ClientWriteOrder) {
+    let Some(take held) = map.remove(mut group.h1_writers, id) else {
+        return
+    }
+    let mut w = take held
+    let matches_leg = match view w.active {
+        Some(act) => match view act.leg {
+            Some(leg) => leg.serial == serial,
+            None => false,
+        },
+        None => false,
+    }
+    if matches_leg {
+        if let Some(take existing) = replace(mut w.active, None) {
+            let mut act = take existing
+            deque.push_back(mut act.pending, take order_in)
+            w.active = Some(take act)
+        }
+        front_writer_enqueue(mut group, id, mut w)
+    }
+    map.insert(mut group.h1_writers, id, take w)
+}
+
+fn front_writer_leg_refuse(mut group: FrontGroup, id: u64, serial: u64, status: u16) {
+    front_writer_leg_order(mut group, id, serial, LegRefuseStatus(status))
+}
+
+fn front_writer_leg_closed(mut group: FrontGroup, id: u64, serial: u64) {
+    front_writer_leg_order(mut group, id, serial, LegAborted)
+}
+
+fn front_writer_clear_blocked(mut group: FrontGroup, id: u64, mut w: FrontConnWriter) {
+    if w.blocked {
+        if let LocalClientWrite(_) = w.sink {
+            if let Some(mut shared) = group.shared {
+                let _ = host.shared_forget(mut shared, id | FRONT_LOCAL_WRITE_BIT)
+            }
+        }
+        w.blocked = false
+        if group.blocked_writers > 0u64 {
+            group.blocked_writers -= 1u64
+        }
+    }
+}
+
+fn front_writer_report_in(mut group: FrontGroup, take leg_port: Option[Sender[FrontEvent]],
+    take msg: FrontIn, out: Option[Sender[FrontIn]]) -> bool waits {
+    match take leg_port {
+        Some(port) => {
+            let _ = channel.try_send(port, ToPlace(take msg))
+            true
+        },
+        None => match out {
+            Some(place) => front_send(mut group, place, take msg),
+            None => true,
+        },
+    }
+}
+
+fn front_writer_notify_leg_gone(act: FrontWriteActive) {
+    if let Some(leg) = view act.leg {
+        let _ = channel.try_send(leg.port, RelayGone(leg.id))
+    }
+}
+
+fn front_writer_emit_probe(mut group: FrontGroup, id: u64, session: u64, act: FrontWriteActive,
+    out: Option[Sender[FrontIn]]) -> bool {
+    match view act.leg {
+        Some(leg) => match channel.try_send(leg.port,
+            H1LegProbe(session, id, leg.serial, channel.sender(group.events))) {
+            Ok(()) => true,
+            Error(_) => false,
+        },
+        None => match out {
+            Some(place) => match channel.try_send(place, GuardProbe(session)) {
+                Ok(()) => true,
+                Error(_) => false,
+            },
+            None => false,
+        },
+    }
+}
+
+// Binding expiry or revocation during a guarded unit. Returns Ok(true) if a Close frame
+// was staged, Ok(false) if the connection must end now, or Error(()) if the Place link died.
+fn front_writer_binding_close(mut group: FrontGroup, id: u64, mut w: FrontConnWriter,
+    mut act: FrontWriteActive, session: u64, close_ms: u64, at_boundary: bool, code: u16,
+    out: Option[Sender[FrontIn]]) -> Result[bool, ()] waits {
+    let cause: FrontCause = if code == 4402u16 {
+        BindingRevoked
+    } else {
+        BindingExpired
+    }
+    let notified = match view act.leg {
+        Some(leg) => match channel.try_send(leg.port, BindingClosed(session, take cause)) {
+            Ok(()) => true,
+            Error(_) => false,
+        },
+        None => match out {
+            Some(place) => {
+                if !front_binding_ended(mut group, session, take cause, place) {
+                    return Error(())
+                }
+                true
+            },
+            None => false,
+        },
+    }
+    // Hirsel gap: host.shared_send on a provided Net submits a detached SEND_PAIR that
+    // cannot be withdrawn without host.shared_remove_writer (crates/hirsel-rt-host/src/net/shared/served.rs:461).
+    // Ending the connection immediately withdraws the pending Send so zero private bytes leak.
+    if w.blocked && front_writer_is_served(w.sink) {
+        front_writer_notify_leg_gone(act)
+        act.current = None
+        act.pending = deque.new()
+        return Ok(false)
+    }
+    if let LocalClientWrite(_) = w.sink {
+        front_writer_clear_blocked(mut group, id, mut w)
+    }
+    act.pending = deque.new()
+    if notified && at_boundary {
+        let end = std.clock.deadline_after_ms(host.mono_ns(group.clock), close_ms)
+        act.current = Some(TaskClose(front_close_frame(code), 0u64, end, true))
+        return Ok(true)
+    }
+    front_writer_notify_leg_gone(act)
+    act.current = None
+    Ok(false)
+}
+
+fn front_writer_guard_reply(mut group: FrontGroup, id: u64, serial_opt: Option[u64],
+    verdict: Option[bool], out: Option[Sender[FrontIn]]) -> bool waits {
+    let Some(take held) = map.remove(mut group.h1_writers, id) else {
+        return true
+    }
+    let mut w = take held
+    let Some(take act_box) = replace(mut w.active, None) else {
+        map.insert(mut group.h1_writers, id, take w)
+        return true
+    }
+    let mut act = box.unbox(take act_box)
+    if let Some(expected) = serial_opt {
+        let ok_leg = match view act.leg {
+            Some(leg) => leg.serial == expected,
+            None => false,
+        }
+        if !ok_leg {
+            w.active = Some(box.new(take act))
+            map.insert(mut group.h1_writers, id, take w)
+            return true
+        }
+    }
+    let Some(TaskUnit(session, release, take data, at, deadline, close_ms, GuardWaiting(_))) =
+        replace(mut act.current, None) else {
+        w.active = Some(box.new(take act))
+        map.insert(mut group.h1_writers, id, take w)
+        return true
+    }
+    let boundary = release.starts_frame && at == 0u64 && front_frame_boundary(w.seen)
+    let mut keep_open = true
+    let mut healthy = true
+    match verdict {
+        Some(true) => {
+            if std.stream.auth_lapsed(group.clock, release.auth_end) {
+                match front_writer_binding_close(mut group, id, mut w, mut act, session, close_ms,
+                    boundary, 4401u16, out) {
+                    Ok(staged) => {
+                        keep_open = staged
+                    },
+                    Error(()) => {
+                        healthy = false
+                    },
+                }
+            } else {
+                let stop = std.stream.release_deadline(group.clock, release.auth_end, deadline)
+                let reprobe = order.min(stop,
+                    std.clock.deadline_after_ms(host.mono_ns(group.clock), FRONT_PROBE_MS))
+                act.current = Some(TaskUnit(session, release, take data, at, deadline, close_ms,
+                    GuardApproved(reprobe)))
+            }
+        },
+        other => {
+            let code = if other == Some(false) {
+                4402u16
+            } else {
+                4401u16
+            }
+            match front_writer_binding_close(mut group, id, mut w, mut act, session, close_ms,
+                boundary, code, out) {
+                Ok(staged) => {
+                    keep_open = staged
+                },
+                Error(()) => {
+                    healthy = false
+                },
+            }
+        },
+    }
+    w.active = Some(box.new(take act))
+    if keep_open && healthy {
+        front_writer_enqueue(mut group, id, mut w)
+        map.insert(mut group.h1_writers, id, take w)
+        return true
+    }
+    map.insert(mut group.h1_writers, id, take w)
+    if !healthy {
+        return false
+    }
+    h1_finish(mut group, id, out)
+}
+
+// Start the next pending order on `act`. Returns Ok(true) if the connection stays open,
+// Ok(false) if the connection should close now, Error(()) if the Place link failed.
+fn front_writer_begin_order(mut group: FrontGroup, id: u64, mut w: FrontConnWriter,
+    mut act: FrontWriteActive, take order_in: ClientWriteOrder, out: Option[Sender[FrontIn]]) ->
+    Result[bool, ()] waits {
+    let now = host.mono_ns(group.clock)
+    let edge_stop = front_writer_stop(w)
+    let is_leg = !none(act.leg)
+    let deadline = if is_leg {
+        std.clock.deadline_after_ms(now, group.cfg.write_ms)
+    } else {
+        clamp_edge_deadline(edge_stop, std.clock.deadline_after_ms(now, group.cfg.write_ms))
+    }
+    match take order_in {
+        StartHttp1(gzip, take policy) => {
+            w.started = false
+            if !front_http1_reusable(act.encoding) {
+                return Ok(false)
+            }
+            let alt = front_writer_alt_svc(w)
+            act.encoding = if !none(gzip) || !none(policy) || !none(alt) {
+                front_http1_start(gzip, take policy, take alt)
+            } else {
+                FrontHttp1Pass
+            }
+            Ok(true)
+        },
+        FinishHttp1 => {
+            let mut tail: Bytes = list.new()
+            let _ = front_http1_end_buf(mut act.encoding, mut tail)
+            act.encoding = FrontHttp1Done
+            if list.len(tail) > 0u64 {
+                act.current = Some(TaskRaw(take tail, 0u64, deadline, ReportNone, true, false))
+                return Ok(true)
+            }
+            Ok(false)
+        },
+        WriteFrame(session, take data) => {
+            w.started = true
+            let offered = list.len(data)
+            let switched = match view act.leg {
+                Some(leg) => leg.switched,
+                None => false,
+            }
+            if front_http1_is_pass(act.encoding) {
+                act.current = Some(TaskRaw(take data, 0u64, deadline,
+                    ReportWritten(session, offered), false, switched))
+                return Ok(true)
+            }
+            if let FrontHttp1Done = act.encoding {
+                front_writer_notify_leg_gone(act)
+                return Ok(false)
+            }
+            let mut out_buf: Bytes = list.new()
+            let Some(empty_close) = front_http1_transform_buf(mut act.encoding, data,
+                mut out_buf) else {
+                front_writer_notify_leg_gone(act)
+                return Ok(false)
+            }
+            let close_after = empty_close && !is_leg
+            if list.len(out_buf) == 0u64 {
+                if let Some(mut leg) = act.leg {
+                    leg.wrote = true
+                }
+                let leg_port = match view act.leg {
+                    Some(leg) => Some(channel.sender(leg.port)),
+                    None => None,
+                }
+                if !front_writer_report_in(mut group, take leg_port, Written(session, offered),
+                    out) {
+                    return Error(())
+                }
+                return Ok(!close_after)
+            }
+            act.current = Some(TaskRaw(take out_buf, 0u64, deadline, ReportWritten(session,
+                offered), close_after, switched))
+            Ok(true)
+        },
+        WriteUnit(session, release, take data, close_ms) => {
+            let gstate = if release.guarded {
+                GuardNeedProbe
+            } else {
+                GuardNone
+            }
+            act.current = Some(
+                TaskUnit(session, release, take data, 0u64, deadline, close_ms, gstate))
+            Ok(true)
+        },
+        CloseFrame(take data, last) => {
+            if is_leg {
+                w.seen.closed = true
+            }
+            if !front_frame_boundary(w.seen) {
+                front_writer_notify_leg_gone(act)
+                return Ok(false)
+            }
+            act.current = Some(TaskClose(take data, 0u64, deadline, last))
+            Ok(true)
+        },
+        RefuseHead(code, new_request) => {
+            if (new_request || !w.started) && front_writer_is_stream(w.sink) {
+                act.current = Some(
+                    TaskRaw(front_refusal_bytes(code), 0u64, deadline, ReportNone, true, false))
+                return Ok(true)
+            }
+            Ok(false)
+        },
+        AnswerClose(take reply) => {
+            act.current = Some(TaskRaw(take reply, 0u64, deadline, ReportNone, true, false))
+            Ok(true)
+        },
+        RefuseLeg(reason) => {
+            let wrote = match view act.leg {
+                Some(leg) => leg.wrote,
+                None => true,
+            }
+            if !wrote && front_writer_is_stream(w.sink) {
+                let end = clamp_edge_deadline(edge_stop,
+                    std.clock.deadline_after_ms(now, group.cfg.refuse_ms))
+                act.current = Some(TaskRaw(front_refusal_bytes(front_leg_refusal_status(reason)),
+                    0u64, end, ReportNone, true, false))
+                return Ok(true)
+            }
+            Ok(false)
+        },
+        LegRefuseStatus(status) => {
+            let wrote = match view act.leg {
+                Some(leg) => leg.wrote,
+                None => true,
+            }
+            if !wrote && front_writer_is_stream(w.sink) {
+                act.current = Some(
+                    TaskRaw(front_refusal_bytes(status), 0u64, deadline, ReportNone, true, false))
+                return Ok(true)
+            }
+            Ok(false)
+        },
+        LegSwitched => {
+            if let Some(mut leg) = act.leg {
+                leg.switched = true
+            }
+            Ok(true)
+        },
+        LegDone => {
+            if !front_http1_reusable(act.encoding) {
+                front_writer_notify_leg_gone(act)
+                return Ok(false)
+            }
+            act.encoding = FrontHttp1Pass
+            let finished = replace(mut act.leg, None)
+            if let Some(take leg) = take finished {
+                let _ = map.update(mut group.connections, id, scoped fn(
+                    mut client: FrontConnection) {
+                    client.away = None
+                })
+                if let Error(_) = channel.try_send(group.events, H1LegDone(id, leg.serial)) {
+                    return Ok(false)
+                }
+            }
+            Ok(true)
+        },
+        LegAborted => {
+            let Some(take leg) = replace(mut act.leg, None) else {
+                return Ok(false)
+            }
+            if !leg.wrote {
+                act.current = Some(
+                    TaskRaw(place_refusal(true), 0u64, deadline, ReportNone, true, false))
+                return Ok(true)
+            }
+            if leg.switched && !w.seen.closed && front_frame_boundary(w.seen) {
+                act.current = Some(
+                    TaskClose(b"\x88\x0f\x03\xf4place_stopped", 0u64, deadline, true))
+                return Ok(true)
+            }
+            Ok(false)
+        },
+        Drain => {
+            act.draining = true
+            front_writer_notify_leg_gone(act)
+            Ok(false)
+        },
+    }
+}
+
+// Attempt one bounded write on `w.sink` for `slice`. Returns:
+//   Ok(Some(n)) => committed n > 0 bytes synchronously;
+//   Ok(None) => blocked (armed on SharedReceive, w.blocked is now true);
+//   Error(()) => terminal transport failure.
+fn front_writer_try_put(mut group: FrontGroup, id: u64, mut w: FrontConnWriter, slice: Bytes) ->
+    Result[Option[u64], ()] {
+    match w.sink {
+        SharedStreamWrite(_) => {
+            let sent = match group.shared {
+                Some(mut shared) => host.shared_send(mut shared, h1_shared_key(id), slice, b""),
+                None => Error(Denied),
+            }
+            match sent {
+                Ok(n) if n > 0u64 => Ok(Some(n)),
+                Ok(_) => {
+                    if !w.blocked {
+                        w.blocked = true
+                        group.blocked_writers += 1u64
+                    }
+                    Ok(None)
+                },
+                Error(TimedOut) => {
+                    if !w.blocked {
+                        w.blocked = true
+                        group.blocked_writers += 1u64
+                    }
+                    Ok(None)
+                },
+                Error(_) => Error(()),
+            }
+        },
+        LocalClientWrite(client) => {
+            let count = order.min(list.len(slice), std.wsock.LOCAL_CHUNK)
+            let mut item: Bytes = list.new()
+            if let Error(_) = list.try_reserve(mut item, count) {
+                return Error(())
+            }
+            list.append(mut item, list.slice(slice, 0u64, count))
+            match conn.try_send(client, take item) {
+                Ok(()) => Ok(Some(count)),
+                Error(Closed(_)) => Error(()),
+                Error(Full(_)) => {
+                    let reserved = option.unwrap(charge.round(count))
+                    let armed = match group.shared {
+                        Some(mut shared) => host.shared_reserve(mut shared, client, reserved, id |
+                            FRONT_LOCAL_WRITE_BIT),
+                        None => Error(Denied),
+                    }
+                    match armed {
+                        Ok(()) => {
+                            if !w.blocked {
+                                w.blocked = true
+                                group.blocked_writers += 1u64
+                            }
+                            Ok(None)
+                        },
+                        Error(_) => Error(()),
+                    }
+                },
+            }
+        },
+        WriteLegPending(_) => Ok(None),
+    }
+}
+
+// Advance `act.current` by `n` committed bytes (from either synchronous try_put or a
+// served-Net writable wake). Returns Ok(true) to keep running, Ok(false) to close connection,
+// Error(()) if the Place link died.
+fn front_writer_advance(mut group: FrontGroup, mut w: FrontConnWriter, mut act: FrontWriteActive,
+    n: u64, out: Option[Sender[FrontIn]]) -> Result[bool, ()] waits {
+    let Some(take task_now) = replace(mut act.current, None) else {
+        return Ok(true)
+    }
+    match take task_now {
+        TaskRaw(take data, at, deadline, take report, close_after, track_frames) => {
+            let wrote = order.min(n, list.len(data) - at)
+            if track_frames && wrote > 0u64 {
+                track_front_frames(mut w.seen, list.slice(data, at, list.len(data)), wrote)
+            }
+            if wrote > 0u64 {
+                if let Some(mut leg) = act.leg {
+                    leg.wrote = true
+                }
+            }
+            let next_at = at + wrote
+            if next_at < list.len(data) {
+                act.current = Some(
+                    TaskRaw(take data, next_at, deadline, take report, close_after, track_frames))
+                return Ok(true)
+            }
+            if let ReportWritten(session, count) = take report {
+                let leg_port = match view act.leg {
+                    Some(leg) => Some(channel.sender(leg.port)),
+                    None => None,
+                }
+                if !front_writer_report_in(mut group, take leg_port, Written(session, count), out) {
+                    return Error(())
+                }
+            }
+            Ok(!close_after)
+        },
+        TaskUnit(session, release, take data, at, deadline, close_ms, gstate) => {
+            let wrote = order.min(n, list.len(data) - at)
+            if wrote > 0u64 {
+                track_front_frames(mut w.seen, list.slice(data, at, list.len(data)), wrote)
+                if let Some(mut leg) = act.leg {
+                    leg.wrote = true
+                }
+            }
+            let next_at = at + wrote
+            if next_at < list.len(data) {
+                let next_guard = if release.guarded {
+                    GuardNeedProbe
+                } else {
+                    gstate
+                }
+                act.current = Some(
+                    TaskUnit(session, release, take data, next_at, deadline, close_ms, next_guard))
+                return Ok(true)
+            }
+            let leg_port = match view act.leg {
+                Some(leg) => Some(channel.sender(leg.port)),
+                None => None,
+            }
+            if !front_writer_report_in(mut group, take leg_port, Sent(session), out) {
+                return Error(())
+            }
+            Ok(true)
+        },
+        TaskClose(take data, at, deadline, last) => {
+            let wrote = order.min(n, list.len(data) - at)
+            let next_at = at + wrote
+            if next_at < list.len(data) {
+                act.current = Some(TaskClose(take data, next_at, deadline, last))
+                return Ok(true)
+            }
+            if last {
+                front_writer_notify_leg_gone(act)
+                return Ok(false)
+            }
+            Ok(true)
+        },
+    }
+}
+
+// Run one bounded turn for connection `id`. Returns false only if the Place link died.
+fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]]) -> bool waits {
+    let Some(take held) = map.remove(mut group.h1_writers, id) else {
+        return true
+    }
+    let mut w = take held
+    w.queued = false
+    if let WriteLegPending(_) = w.sink {
+        map.insert(mut group.h1_writers, id, take w)
+        return true
+    }
+    let Some(take act_box) = replace(mut w.active, None) else {
+        map.insert(mut group.h1_writers, id, take w)
+        return true
+    }
+    let mut act = box.unbox(take act_box)
+    let mut keep_open = true
+    let mut healthy = true
+    let mut more_work = false
+    // Pop non-blocking metadata orders until we have a byte-emitting task or drain pending.
+    while none(act.current) && keep_open && healthy {
+        let Some(take next_order) = deque.pop_front(mut act.pending) else {
+            break
+        }
+        match front_writer_begin_order(mut group, id, mut w, mut act, take next_order, out) {
+            Ok(ok) => {
+                keep_open = ok
+            },
+            Error(()) => {
+                healthy = false
+            },
+        }
+    }
+    if keep_open && healthy && !none(act.current) {
+        let now = host.mono_ns(group.clock)
+        match replace(mut act.current, None) {
+            Some(TaskRaw(take data, at, deadline, take report, close_after, track_frames)) => {
+                if now >= deadline {
+                    front_writer_notify_leg_gone(act)
+                    keep_open = false
+                } else if w.blocked {
+                    act.current = Some(
+                        TaskRaw(take data, at, deadline, take report, close_after, track_frames))
+                } else {
+                    let put = front_writer_try_put(mut group, id, mut w,
+                        list.slice(data, at, list.len(data)))
+                    match put {
+                        Ok(Some(n)) => {
+                            act.current = Some(TaskRaw(take data, at, deadline, take report,
+                                close_after, track_frames))
+                            match front_writer_advance(mut group, mut w, mut act, n, out) {
+                                Ok(ok) => {
+                                    keep_open = ok
+                                    more_work = ok && (!none(act.current) || deque.len(
+                                        act.pending) > 0u64)
+                                },
+                                Error(()) => {
+                                    healthy = false
+                                },
+                            }
+                        },
+                        Ok(None) => {
+                            act.current = Some(TaskRaw(take data, at, deadline, take report,
+                                close_after, track_frames))
+                        },
+                        Error(()) => {
+                            front_writer_notify_leg_gone(act)
+                            keep_open = false
+                        },
+                    }
+                }
+            },
+            Some(TaskClose(take data, at, deadline, last)) => {
+                if now >= deadline {
+                    front_writer_notify_leg_gone(act)
+                    keep_open = false
+                } else if w.blocked {
+                    act.current = Some(TaskClose(take data, at, deadline, last))
+                } else {
+                    let put = front_writer_try_put(mut group, id, mut w,
+                        list.slice(data, at, list.len(data)))
+                    match put {
+                        Ok(Some(n)) => {
+                            act.current = Some(TaskClose(take data, at, deadline, last))
+                            match front_writer_advance(mut group, mut w, mut act, n, out) {
+                                Ok(ok) => {
+                                    keep_open = ok
+                                    more_work = ok && (!none(act.current) || deque.len(
+                                        act.pending) > 0u64)
+                                },
+                                Error(()) => {
+                                    healthy = false
+                                },
+                            }
+                        },
+                        Ok(None) => {
+                            act.current = Some(TaskClose(take data, at, deadline, last))
+                        },
+                        Error(()) => {
+                            front_writer_notify_leg_gone(act)
+                            keep_open = false
+                        },
+                    }
+                }
+            },
+            Some(TaskUnit(session, release, take data, at, deadline, close_ms, gstate)) => {
+                let boundary = release.starts_frame && at == 0u64 && front_frame_boundary(w.seen)
+                let stop = std.stream.release_deadline(group.clock, release.auth_end, deadline)
+                if std.stream.auth_lapsed(group.clock, release.auth_end) {
+                    match front_writer_binding_close(mut group, id, mut w, mut act, session,
+                        close_ms, boundary, 4401u16, out) {
+                        Ok(staged) => {
+                            keep_open = staged
+                            more_work = staged
+                        },
+                        Error(()) => {
+                            healthy = false
+                        },
+                    }
+                } else if now >= stop {
+                    front_writer_notify_leg_gone(act)
+                    keep_open = false
+                } else {
+                    match gstate {
+                        GuardNeedProbe => {
+                            let probe_until = order.min(stop,
+                                std.clock.deadline_after_ms(now, FRONT_PROBE_MS))
+                            if front_writer_emit_probe(mut group, id, session, act, out) {
+                                act.current = Some(TaskUnit(session, release, take data, at,
+                                    deadline, close_ms, GuardWaiting(probe_until)))
+                            } else {
+                                match front_writer_binding_close(mut group, id, mut w, mut act,
+                                    session, close_ms, boundary, 4401u16, out) {
+                                    Ok(staged) => {
+                                        keep_open = staged
+                                        more_work = staged
+                                    },
+                                    Error(()) => {
+                                        healthy = false
+                                    },
+                                }
+                            }
+                        },
+                        GuardWaiting(probe_until) => {
+                            if now >= probe_until {
+                                match front_writer_binding_close(mut group, id, mut w, mut act,
+                                    session, close_ms, boundary, 4401u16, out) {
+                                    Ok(staged) => {
+                                        keep_open = staged
+                                        more_work = staged
+                                    },
+                                    Error(()) => {
+                                        healthy = false
+                                    },
+                                }
+                            } else {
+                                act.current = Some(TaskUnit(session, release, take data, at,
+                                    deadline, close_ms, GuardWaiting(probe_until)))
+                            }
+                        },
+                        GuardApproved(reprobe_at) => {
+                            if now >= reprobe_at {
+                                if reprobe_at >= stop {
+                                    front_writer_notify_leg_gone(act)
+                                    keep_open = false
+                                } else {
+                                    let probe_until = order.min(stop,
+                                        std.clock.deadline_after_ms(now, FRONT_PROBE_MS))
+                                    if front_writer_emit_probe(mut group, id, session, act, out) {
+                                        act.current = Some(TaskUnit(session, release, take data, at,
+                                            deadline, close_ms, GuardWaiting(probe_until)))
+                                    } else {
+                                        match front_writer_binding_close(mut group, id, mut w,
+                                            mut act, session, close_ms, boundary, 4401u16, out) {
+                                            Ok(staged) => {
+                                                keep_open = staged
+                                                more_work = staged
+                                            },
+                                            Error(()) => {
+                                                healthy = false
+                                            },
+                                        }
+                                    }
+                                }
+                            } else if w.blocked {
+                                act.current = Some(TaskUnit(session, release, take data, at,
+                                    deadline, close_ms, GuardApproved(reprobe_at)))
+                            } else {
+                                let put = front_writer_try_put(mut group, id, mut w,
+                                    list.slice(data, at, list.len(data)))
+                                match put {
+                                    Ok(Some(n)) => {
+                                        act.current = Some(TaskUnit(session, release, take data, at,
+                                            deadline, close_ms, GuardApproved(reprobe_at)))
+                                        match front_writer_advance(mut group, mut w, mut act, n,
+                                            out) {
+                                            Ok(ok) => {
+                                                keep_open = ok
+                                                more_work = ok && (!none(act.current) || deque.len(
+                                                    act.pending) > 0u64)
+                                            },
+                                            Error(()) => {
+                                                healthy = false
+                                            },
+                                        }
+                                    },
+                                    Ok(None) => {
+                                        act.current = Some(TaskUnit(session, release, take data, at,
+                                            deadline, close_ms, GuardApproved(reprobe_at)))
+                                    },
+                                    Error(()) => {
+                                        front_writer_notify_leg_gone(act)
+                                        keep_open = false
+                                    },
+                                }
+                            }
+                        },
+                        GuardNone => {
+                            if w.blocked {
+                                act.current = Some(TaskUnit(session, release, take data, at,
+                                    deadline, close_ms, GuardNone))
+                            } else {
+                                let put = front_writer_try_put(mut group, id, mut w,
+                                    list.slice(data, at, list.len(data)))
+                                match put {
+                                    Ok(Some(n)) => {
+                                        act.current = Some(TaskUnit(session, release, take data, at,
+                                            deadline, close_ms, GuardNone))
+                                        match front_writer_advance(mut group, mut w, mut act, n,
+                                            out) {
+                                            Ok(ok) => {
+                                                keep_open = ok
+                                                more_work = ok && (!none(act.current) || deque.len(
+                                                    act.pending) > 0u64)
+                                            },
+                                            Error(()) => {
+                                                healthy = false
+                                            },
+                                        }
+                                    },
+                                    Ok(None) => {
+                                        act.current = Some(TaskUnit(session, release, take data, at,
+                                            deadline, close_ms, GuardNone))
+                                    },
+                                    Error(()) => {
+                                        front_writer_notify_leg_gone(act)
+                                        keep_open = false
+                                    },
+                                }
+                            }
+                        },
+                    }
+                }
+            },
+            None => {},
+        }
+    }
+    w.active = Some(box.new(take act))
+    if !healthy {
+        map.insert(mut group.h1_writers, id, take w)
+        return false
+    }
+    if !keep_open {
+        map.insert(mut group.h1_writers, id, take w)
+        return h1_finish(mut group, id, out)
+    }
+    front_writer_maybe_idle(mut group, mut w)
+    if more_work && !none(w.active) {
+        front_writer_enqueue(mut group, id, mut w)
+    }
+    map.insert(mut group.h1_writers, id, take w)
+    true
+}
+
+fn front_writer_pump(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bool waits {
+    let mut turns = 0u64
+    while turns < FRONT_WRITE_ROUND {
+        let Some(id) = deque.pop_front(mut group.write_ready) else {
+            return true
+        }
+        turns += 1u64
+        if !front_writer_turn(mut group, id, out) {
+            return false
+        }
+    }
+    if deque.len(group.write_ready) > 0u64 {
+        let _ = channel.try_send(group.events, SharedReady)
+    }
+    true
+}
+
+fn front_writer_stream_writable(mut group: FrontGroup, id: u64, committed: u64, out: Option[Sender[
+    FrontIn]]) -> bool waits {
+    let Some(take held) = map.remove(mut group.h1_writers, id) else {
+        return true
+    }
+    let mut w = take held
+    if w.blocked {
+        w.blocked = false
+        if group.blocked_writers > 0u64 {
+            group.blocked_writers -= 1u64
+        }
+    }
+    if committed > 0u64 {
+        w.sink = SharedStreamWrite(true)
+    }
+    let mut keep_open = true
+    let mut healthy = true
+    if committed > 0u64 {
+        if let Some(take act_box) = replace(mut w.active, None) {
+            let mut act = box.unbox(take act_box)
+            match front_writer_advance(mut group, mut w, mut act, committed, out) {
+                Ok(ok) => {
+                    keep_open = ok
+                },
+                Error(()) => {
+                    healthy = false
+                },
+            }
+            w.active = Some(box.new(take act))
+        }
+    }
+    if !healthy {
+        map.insert(mut group.h1_writers, id, take w)
+        return false
+    }
+    if !keep_open {
+        map.insert(mut group.h1_writers, id, take w)
+        return h1_finish(mut group, id, out)
+    }
+    front_writer_maybe_idle(mut group, mut w)
+    if !none(w.active) {
+        front_writer_enqueue(mut group, id, mut w)
+    }
+    map.insert(mut group.h1_writers, id, take w)
+    true
+}
+
+fn front_writer_local_writable(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]]) ->
+    bool waits {
+    let key = id | FRONT_LOCAL_WRITE_BIT
+    if let Some(mut shared) = group.shared {
+        let _ = host.shared_forget(mut shared, key)
+    }
+    let Some(take held) = map.remove(mut group.h1_writers, id) else {
+        return true
+    }
+    let mut w = take held
+    if w.blocked {
+        w.blocked = false
+        if group.blocked_writers > 0u64 {
+            group.blocked_writers -= 1u64
+        }
+    }
+    map.insert(mut group.h1_writers, id, take w)
+    front_writer_turn(mut group, id, out)
+}
+
+fn front_writer_task_deadline(clock: Clock, task_now: FrontWriteTask) -> u64 noalloc {
+    match task_now {
+        TaskRaw(_, _, deadline, ..) => deadline,
+        TaskClose(_, _, deadline, _) => deadline,
+        TaskUnit(_, release, _, _, deadline, _, gstate) => {
+            let stop = std.stream.release_deadline(clock, release.auth_end, deadline)
+            match gstate {
+                GuardWaiting(probe_until) => order.min(stop, probe_until),
+                GuardApproved(reprobe_at) => order.min(stop, reprobe_at),
+                _ => stop,
+            }
+        },
+    }
+}
+
+fn front_writer_deadlines(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> Option[
+    u64] waits {
+    if group.active_writers == 0u64 {
+        return Some(H1_NEVER_NS)
+    }
+    let now = host.mono_ns(group.clock)
+    let mut earliest = H1_NEVER_NS
+    let mut due: List[u64] = list.new()
+    for (id, w) in group.h1_writers {
+        let d = match view w.sink {
+            WriteLegPending(state) => state.deadline,
+            _ => match view w.active {
+                Some(act) => match view act.current {
+                    Some(task_now) => front_writer_task_deadline(group.clock, task_now),
+                    None => H1_NEVER_NS,
+                },
+                None => H1_NEVER_NS,
+            },
+        }
+        if d <= now {
+            list.push(mut due, id)
+        } else {
+            earliest = order.min(earliest, d)
+        }
+    }
+    if list.len(due) == 0u64 {
+        return Some(earliest)
+    }
+    for id in due {
+        let is_pending_leg = match map.get(group.h1_writers, id) {
+            Some(w) => match view w.sink {
+                WriteLegPending(_) => true,
+                _ => false,
+            },
+            None => false,
+        }
+        if is_pending_leg {
+            if !h1_finish(mut group, id, out) {
+                return None
+            }
+        } else if !front_writer_turn(mut group, id, out) {
+            return None
+        }
+    }
+    if deque.len(group.write_ready) > 0u64 {
+        if !front_writer_pump(mut group, out) {
+            return None
+        }
+    }
+    // Recompute earliest among remaining active writers after handling due ones.
+    let mut next_earliest = H1_NEVER_NS
+    if group.active_writers > 0u64 {
+        for (_, w) in group.h1_writers {
+            let d = match view w.sink {
+                WriteLegPending(state) => state.deadline,
+                _ => match view w.active {
+                    Some(act) => match view act.current {
+                        Some(task_now) => front_writer_task_deadline(group.clock, task_now),
+                        None => H1_NEVER_NS,
+                    },
+                    None => H1_NEVER_NS,
+                },
+            }
+            next_earliest = order.min(next_earliest, d)
+        }
+    }
+    Some(next_earliest)
+}
+
+fn front_writer_remove(mut group: FrontGroup, id: u64, notify_leg: bool) waits {
+    let Some(take held) = map.remove(mut group.h1_writers, id) else {
+        return
+    }
+    let FrontConnWriter(sink: take sink, active: take active, blocked, ..) = take held
+    if blocked {
+        if let LocalClientWrite(_) = sink {
+            if let Some(mut shared) = group.shared {
+                let _ = host.shared_forget(mut shared, id | FRONT_LOCAL_WRITE_BIT)
+            }
+        }
+        if group.blocked_writers > 0u64 {
+            group.blocked_writers -= 1u64
+        }
+    }
+    if !none(active) {
+        if group.active_writers > 0u64 {
+            group.active_writers -= 1u64
+        }
+    }
+    match take sink {
+        SharedStreamWrite(_) => {
+            if let Some(mut shared) = group.shared {
+                let _ = host.shared_remove_writer(mut shared, h1_shared_key(id))
+            }
+        },
+        LocalClientWrite(_) => {},
+        WriteLegPending(take boxed) => {
+            if group.active_writers > 0u64 {
+                group.active_writers -= 1u64
+            }
+            let WriteLegState(resolver: take resolver, ..) = box.unbox(take boxed)
+            if let Some(take running) = take resolver {
+                let _ = task.cancel_join(take running)
+            }
+        },
+    }
+    if notify_leg {
+        if let Some(take act_box) = take active {
+            let act = box.unbox(take act_box)
+            front_writer_notify_leg_gone(act)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Shared-owner LocalClient dial reader and reader write-leg handshake.
+fn front_local_dial_start(mut group: FrontGroup, id: u64, take incoming_dial: std.wsock.Dial,
+    take socket_cfg: std.wsock.Config, take peer: FrontPeer, take caller: Option[PlaceCaller],
+    accepted: u64, out: Option[Sender[FrontIn]]) -> bool waits {
+    let mut dial = take incoming_dial
+    let credential = replace(mut dial.credential, list.new())
+    let Some(take opening) = dial_front_head(group.index, accepted, take peer, take caller,
+        take credential) else {
+        let _ = std.wsock.try_refuse(take dial, 503u16)
+        return true
+    }
+    let Some(place) = view out else {
+        let _ = std.wsock.try_refuse(take dial, 503u16)
+        return true
+    }
+    if group.last_session >= FRONT_H1_READ_BIT - 1u64 {
+        let _ = std.wsock.try_refuse(take dial, 503u16)
+        return false
+    }
+    let output = conn.client(dial.back)
+    let held = match PendingFrontDial(dial: Some(take dial)) {
+        Ok(take pending) => take pending,
+        Error((_, Some(take refused))) => {
+            let _ = std.wsock.try_refuse(take refused, 503u16)
+            return true
+        },
+        Error(_) => return false,
+    }
+    group.last_session += 1u64
+    let session = group.last_session
+    map.insert(mut group.connections, id, FrontConnection(session: Some(session), outstanding: 0u64,
+        orders: DirectRead, writes: DirectWrite, away: None, leg: None, lease: None))
+    map.insert(mut group.sessions, session, id)
+    front_writer_add_local(mut group, id, take output)
+    map.insert(mut group.local_dials, id, LocalOpening(take held, take socket_cfg, session, 0u64))
+    send_front_input(place, announce_front(take opening, session))
+}
+
+fn front_local_dial_credit(mut group: FrontGroup, id: u64, session: u64, grant: u64, out: Sender[
+    FrontIn]) -> bool waits {
+    let Some(take held) = map.remove(mut group.local_dials, id) else {
+        return true
+    }
+    match take held {
+        LocalOpening(take pending, take cfg, s, credit) if s == session => {
+            map.insert(mut group.local_dials, id,
+                LocalOpening(take pending, take cfg, s, int.saturating_add(credit, grant)))
+            true
+        },
+        LocalUpgraded(s, take inbox, take buf, credit0, watched0) if s == session => {
+            let mut buffered = take buf
+            let mut credit = int.saturating_add(credit0, grant)
+            let mut watched = watched0
+            while credit > 0u64 && list.len(buffered) > 0u64 {
+                let count = order.min(credit, list.len(buffered))
+                let part: Bytes = clone(list.slice(buffered, 0u64, count))
+                list.drop_prefix(mut buffered, count)
+                credit -= count
+                if !forward_front_part(mut group, session, take part, out) {
+                    map.insert(mut group.local_dials, id,
+                        LocalUpgraded(s, take inbox, take buffered, credit, watched))
+                    return false
+                }
+            }
+            if credit > 0u64 && list.len(buffered) == 0u64 && !watched {
+                let armed = match group.shared {
+                    Some(mut shared) => match host.shared_watch(mut shared, inbox, session) {
+                        Ok(()) => true,
+                        Error(_) => false,
+                    },
+                    None => false,
+                }
+                if !armed {
+                    return finish_front_client(mut group, id, out)
+                }
+                watched = true
+            }
+            map.insert(mut group.local_dials, id,
+                LocalUpgraded(s, take inbox, take buffered, credit, watched))
+            true
+        },
+        take other => {
+            map.insert(mut group.local_dials, id, take other)
+            true
+        },
+    }
+}
+
+fn front_local_dial_accept(mut group: FrontGroup, id: u64, session: u64, framed: bool, out: Sender[
+    FrontIn]) -> bool waits {
+    let Some(take held) = map.remove(mut group.local_dials, id) else {
+        return true
+    }
+    let LocalOpening(take pending0, take cfg, s, credit) = take held else {
+        return finish_front_client(mut group, id, out)
+    }
+    if s != session {
+        return finish_front_client(mut group, id, out)
+    }
+    let mut pending = take pending0
+    let Ok((take client, take inbox)) = std.wsock.local_conn(cfg) else {
+        return finish_front_client(mut group, id, out)
+    }
+    let Some(std.wsock.Dial(accept: take reply, ..)) = replace(mut pending.dial, None) else {
+        return finish_front_client(mut group, id, out)
+    }
+    if let Error(_) = conn.try_send(reply, std.wsock.Accepted(code: 101u16, to: take client)) {
+        return finish_front_client(mut group, id, out)
+    }
+    if framed {
+        return front_local_handed(mut group, session, take inbox, out)
+    }
+    let mut watched = false
+    if credit > 0u64 {
+        let armed = match group.shared {
+            Some(mut shared) => match host.shared_watch(mut shared, inbox, session) {
+                Ok(()) => true,
+                Error(_) => false,
+            },
+            None => false,
+        }
+        if !armed {
+            return finish_front_client(mut group, id, out)
+        }
+        watched = true
+    }
+    map.insert(mut group.local_dials, id,
+        LocalUpgraded(session, take inbox, list.new(), credit, watched))
+    true
+}
+
+fn front_local_upgraded_ready(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) ->
+    bool waits {
+    let Some(id) = front_connection_of(group, session) else {
+        return true
+    }
+    let Some(take held) = map.remove(mut group.local_dials, id) else {
+        return true
+    }
+    let (s, take inbox, take buf, credit0) = match take held {
+        LocalUpgraded(s, take inbox, take buf, credit0, _) => (s, take inbox, take buf, credit0),
+        take other => {
+            map.insert(mut group.local_dials, id, take other)
+            return true
+        },
+    }
+    let mut credit = credit0
+    let mut buffered = take buf
+    match conn.try_receive(inbox) {
+        Ok(take part) if list.len(part) > 0u64 => {
+            list.append(mut buffered, part)
+        },
+        Ok(_) => return finish_front_client(mut group, id, out),
+        Error(Closed) => return finish_front_client(mut group, id, out),
+        Error(Capacity(_)) => return finish_front_client(mut group, id, out),
+        Error(Empty) => {},
+    }
+    while credit > 0u64 && list.len(buffered) > 0u64 {
+        let count = order.min(credit, list.len(buffered))
+        let part: Bytes = clone(list.slice(buffered, 0u64, count))
+        list.drop_prefix(mut buffered, count)
+        credit -= count
+        if !forward_front_part(mut group, session, take part, out) {
+            map.insert(mut group.local_dials, id,
+                LocalUpgraded(s, take inbox, take buffered, credit, false))
+            return false
+        }
+    }
+    let mut watched = false
+    if credit > 0u64 && list.len(buffered) == 0u64 {
+        let armed = match group.shared {
+            Some(mut shared) => match host.shared_watch(mut shared, inbox, session) {
+                Ok(()) => true,
+                Error(_) => false,
+            },
+            None => false,
+        }
+        if !armed {
+            return finish_front_client(mut group, id, out)
+        }
+        watched = true
+    }
+    map.insert(mut group.local_dials, id,
+        LocalUpgraded(s, take inbox, take buffered, credit, watched))
+    true
+}
+
+fn front_local_dial_remove(mut group: FrontGroup, id: u64) {
+    if let Some(take held) = map.remove(mut group.local_dials, id) {
+        if let LocalUpgraded(session, take inbox, _, _, watched) = take held {
+            if watched {
+                if let Some(mut shared) = group.shared {
+                    let _ = host.shared_forget(mut shared, session)
+                }
+            }
+            drop(take inbox)
+        }
+    }
+}
+
+fn write_leg_dial_task(take job: WriteLegDialJob) waits {
+    let WriteLegDialJob(conn_id, session, credential: take credential, routing: take routing,
+        back: take back, clock, until, events: take events) = take job
+    let received = 1u64 + list.len(credential)
+    let named: Bytes = match view routing.key {
+        Some(k) => clone(k),
+        None => {
+            let _ = channel.send(events, WriteLegReady(conn_id, session, received, None))
+            return
+        },
+    }
+    let origin = routing.origin
+    let (_, take answer) = resolve_front_place(Some(take routing), take named, Some(origin), until)
+    let PlaceLive(take port, take caller) = take answer else {
+        let _ = channel.send(events, WriteLegReady(conn_id, session, received, None))
+        return
+    }
+    let made: Result[(core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]), Capacity] =
+        conn.new(1u64, bytes 0u64)
+    let Ok((take accept, take answers)) = take made else {
+        let _ = channel.send(events, WriteLegReady(conn_id, session, received, None))
+        return
+    }
+    let dial = std.wsock.Dial(back: take back, accept: take accept, credential: take credential)
+    let cfg = std.wsock.defaults(std.http_origin.native_origin())
+    if let Error(_) = channel.try_send(port,
+        HandedClient(LocalClient(take dial, take cfg, Local, take caller), host.mono_ns(clock))) {
+        let _ = channel.send(events, WriteLegReady(conn_id, session, received, None))
+        return
+    }
+    let Ok(std.wsock.Accepted(code: 101u16, to: take to)) = conn.receive_until(answers,
+        until) else {
+        let _ = channel.send(events, WriteLegReady(conn_id, session, received, None))
+        return
+    }
+    let _ = channel.send(events, WriteLegReady(conn_id, session, received, Some(take to)))
+}
+
+fn front_write_leg_credential(mut group: FrontGroup, id: u64, session: u64, take credential: Bytes,
+    out: Sender[FrontIn]) -> bool waits {
+    let Some(take held) = map.remove(mut group.h1_writers, id) else {
+        return true
+    }
+    let mut w = take held
+    let mut state = match replace(mut w.sink, SharedStreamWrite(false)) {
+        WriteLegPending(take boxed) => box.unbox(take boxed),
+        take other => {
+            w.sink = take other
+            map.insert(mut group.h1_writers, id, take w)
+            return finish_front_client(mut group, id, out)
+        },
+    }
+    let Some(take routing) = replace(mut state.routing, None) else {
+        w.sink = WriteLegPending(box.new(take state))
+        map.insert(mut group.h1_writers, id, take w)
+        return finish_front_client(mut group, id, out)
+    }
+    let Some(take back) = replace(mut state.back, None) else {
+        w.sink = WriteLegPending(box.new(take state))
+        map.insert(mut group.h1_writers, id, take w)
+        return finish_front_client(mut group, id, out)
+    }
+    let job = WriteLegDialJob(conn_id: id, session, credential: take credential,
+        routing: take routing, back: take back, clock: group.clock,
+        until: At(group.clock, state.deadline), events: channel.sender(group.events))
+    match task.try_spawn(group.tasks, bytes 65536u64, take job, write_leg_dial_task) {
+        Ok(take resolver) => {
+            state.resolver = Some(take resolver)
+            w.sink = WriteLegPending(box.new(take state))
+            map.insert(mut group.h1_writers, id, take w)
+            true
+        },
+        Error(_) => {
+            w.sink = WriteLegPending(box.new(take state))
+            map.insert(mut group.h1_writers, id, take w)
+            finish_front_client(mut group, id, out)
+        },
+    }
+}
+
+fn front_write_leg_ready(mut group: FrontGroup, id: u64, session: u64, received: u64,
+    take to_opt: Option[core.Client[Bytes]], out: Sender[FrontIn]) -> bool waits {
+    let Some(take held) = map.remove(mut group.h1_writers, id) else {
+        return true
+    }
+    let mut w = take held
+    let WriteLegState(resolver: take resolver, ..) = match replace(mut w.sink,
+        SharedStreamWrite(false)) {
+        WriteLegPending(take boxed) => box.unbox(take boxed),
+        take other => {
+            w.sink = take other
+            map.insert(mut group.h1_writers, id, take w)
+            return true
+        },
+    }
+    if group.active_writers > 0u64 {
+        group.active_writers -= 1u64
+    }
+    if let Some(take running) = take resolver {
+        let _ = task.join(take running)
+    }
+    let Some(take to) = take to_opt else {
+        w.sink = SharedStreamWrite(false)
+        // Not registered in SharedReceive; drop via map without calling shared_remove_writer.
+        if !none(w.active) && group.active_writers > 0u64 {
+            group.active_writers -= 1u64
+        }
+        return finish_front_client(mut group, id, out)
+    }
+    w.sink = LocalClientWrite(take to)
+    if !none(w.active) {
+        front_writer_enqueue(mut group, id, mut w)
+    }
+    map.insert(mut group.h1_writers, id, take w)
+    front_send(mut group, out, Written(session, received))
+}

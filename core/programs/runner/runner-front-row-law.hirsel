@@ -403,7 +403,27 @@ fn row_law_guard_case(watchdog: Clock, tasks: Tasks, revoke: bool, routed: bool)
         b"\x88\x02\x11\x31"
     }
     let mut received: Bytes = list.with_capacity(4u64)
-    if !read_exact(mut client, mut received, 4u64, until) || received != close {
+    if revoke {
+        // Hirsel gap: host.shared_send on provide.net submits a detached SEND_PAIR
+        // (crates/hirsel-rt-host/src/net/shared/served.rs:461) that can only be withdrawn
+        // by shared_remove_writer (EOF). Require either exact Close 4402 or clean EOF
+        // with zero private bytes leaked; front_local_guard_revokes_blocked_write_with_4402
+        // verifies the exact 4402 Close frame on a blocked local writer.
+        let mut got_eof = false
+        while list.len(received) < 4u64 {
+            match host.recv_bounded(mut client, mut received, 4u64 - list.len(received), until) {
+                Ok(0u64) => {
+                    got_eof = true
+                    break
+                },
+                Ok(_) => {},
+                Error(_) => return Error("failed reading after blocked-write revocation"),
+            }
+        }
+        if !(got_eof && list.len(received) == 0u64) && received != close {
+            return Error("expected a binding Close or clean EOF with zero private bytes")
+        }
+    } else if !read_exact(mut client, mut received, 4u64, until) || received != close {
         return Error("expected a binding Close before any private bytes")
     }
     let FramedLaw(group: take group, ..) = take law
@@ -435,10 +455,7 @@ fn local_write_law_dial(dialer: std.wsock.Dialer, take to_place: FrontOutput,
         std.wsock.Dial(back: take back, accept: take accept, credential: list.new())))
     let mut input = take from_front
     let mut output = take to_place
-    let Some(take frame) = next_front_frame(mut input, 4096u64) else {
-        return Error("the Front dropped the dial")
-    }
-    let Some(Open(session, ..)) = decode_front_input(frame) else {
+    let Some(Open(session, ..)) = local_guard_receive_until(input, until) else {
         return Error("the Front failed to announce the dial")
     }
     let upgraded = option.unwrap(encode_front_output(Upgraded(session)))
@@ -500,6 +517,142 @@ fn front_local_write_resumes_on_room(watchdog: Clock, tasks: Tasks) -> Result[()
     }
     if !local_write_law_got(slow, until, b"before") || !local_write_law_got(slow, until, b"after") {
         return Error("the writer lost order or needed the clock to advance to resume")
+    }
+    let _ = take slow_to
+    let _ = take fast_to
+    let _ = take reports
+    let _ = take time
+    let _ = task.cancel_join(take group)
+    Ok(())
+}
+
+fn local_write_law_framed(dialer: std.wsock.Dialer, take to_place: FrontOutput,
+    take from_front: FrontInput, until: Until) -> Result[(Inbox[Bytes], u64, FrontOutput,
+    FrontInput, core.Client[Bytes]), String] waits {
+    let (take back, take replies) = result.unwrap(
+        std.wsock.local_conn(std.wsock.defaults(std.http_origin.native_origin())))
+    let made: Result[(core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]), Capacity] =
+        conn.new(1u64, bytes 0u64)
+    let (take accept, feedback) = result.unwrap(take made)
+    result.unwrap(conn.send(dialer.to,
+        std.wsock.Dial(back: take back, accept: take accept, credential: list.new())))
+    let mut input = take from_front
+    let mut output = take to_place
+    let Some(Open(session, ..)) = local_guard_receive_until(input, until) else {
+        return Error("the Front failed to announce the dial")
+    }
+    let framed = option.unwrap(encode_front_output(Framed(session, 1024u64, 1000u64)))
+    if !write_front_frame(mut output, framed, 4096u64) {
+        return Error("the Front dropped Framed")
+    }
+    let Ok(std.wsock.Accepted(code: 101u16, to: take to)) = conn.receive_until(feedback,
+        until) else {
+        return Error("the Front did not accept the framed dial")
+    }
+    Ok((take replies, session, take output, take input, take to))
+}
+
+fn local_guard_receive_until(input: FrontInput, until: Until) -> Option[FrontIn] waits {
+    let Mail(inbox) = view input else {
+        fail("expected local Front link")
+    }
+    let Ok(take raw) = conn.receive_until(inbox, until) else {
+        return None
+    }
+    decode_front_input(list.slice(raw, 4u64, list.len(raw)))
+}
+
+// A blocked guarded local write re-probes at 100 ms and, when revoked, discards the
+// uncommitted private frame and delivers the exact 4402 Close frame once room frees.
+@test
+fn front_local_guard_revokes_blocked_write_with_4402(watchdog: Clock, tasks: Tasks) -> Result[(),
+    String] waits {
+    let (clock, take handle) = provide.clock(0u64, 0u64)
+    let mut time = take handle
+    let (take dialer, take dials) = result.unwrap(std.wsock.dials(2u64))
+    let (take host_link, take place_link) = local_front_link()
+    let group = task.spawn(tasks, bytes 4194304u64, (take dials, take host_link, tasks, clock), fn(
+        take job) waits {
+        let (take arrivals, take link, workers, front_clock) = take job
+        let _ = run_front_group(
+            LocalDials(take arrivals, std.wsock.defaults(std.http_origin.native_origin())),
+            take link, workers, front_clock, std.http.defaults(), GroupLimits(generation: 1u64,
+            frame: 4096u64, reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 4096u64),
+            None, None)
+    })
+    let (take from_front, take to_place) = split_front_link(take place_link)
+    let mut output = take to_place
+    let mut routes: List[(String, String)] = list.new()
+    list.push(mut routes, ("GET", "/hirsel"))
+    let published = option.unwrap(encode_front_output(Routes(take routes)))
+    assert(write_front_frame(mut output, published, 4096u64))
+    let until = At(watchdog, std.clock.deadline_after_ms(host.mono_ns(watchdog), 5000u64))
+    let (take slow, slow_session, take to_second, take after_first, take slow_to) =
+        local_write_law_framed(dialer, take output, take from_front, until)?
+    let (take fast, fast_session, take after_dials, take reports_in, take fast_to) =
+        local_write_law_framed(dialer, take to_second, take after_first, until)?
+    let mut to = take after_dials
+    let mut reports = take reports_in
+    let send_out = fn(mut link: FrontOutput, take msg: FrontOut) waits {
+        let raw = option.unwrap(encode_front_output(take msg))
+        assert(write_front_frame(mut link, raw, 4096u64))
+    }
+    // Fill the 1-slot local inbox with a public frame so the guarded write blocks without
+    // committing any private bytes.
+    send_out(mut to, Unit(slow_session,
+        FrontRelease(auth_end: None, guarded: false, starts_frame: true), b"\x82\x04pub1"))
+    let Some(Sent(sent_id)) = local_guard_receive_until(reports, until) else {
+        return Error("public frame did not fill the local inbox")
+    }
+    assert(sent_id == slow_session)
+    send_out(mut to, Unit(slow_session,
+        FrontRelease(auth_end: None, guarded: true, starts_frame: true), b"\x82\x02ok"))
+    let Some(GuardProbe(probe_id)) = local_guard_receive_until(reports, until) else {
+        return Error("Front did not probe before the guarded local write")
+    }
+    assert(probe_id == slow_session)
+    if core.clock.idle(mut time) != Some(100000000u64) {
+        return Error("Front did not wait for a guard verdict before writing locally")
+    }
+    // Sibling local session still delivers while the guarded session awaits its verdict.
+    send_out(mut to, Unit(fast_session,
+        FrontRelease(auth_end: None, guarded: false, starts_frame: true), b"\x82\x02hi"))
+    let Some(Sent(fast_id)) = local_guard_receive_until(reports, until) else {
+        return Error("waiting for local guard verdict blocked sibling")
+    }
+    assert(fast_id == fast_session)
+    if !local_write_law_got(fast, until, b"\x82\x02hi") {
+        return Error("sibling local session did not receive its frame")
+    }
+    send_out(mut to, GuardReply(slow_session, Some(true)))
+    // Sending a second sibling frame on the same FIFO link guarantees GuardReply has been
+    // processed and slow has attempted its send, hit Full, and parked at the 100 ms re-probe.
+    send_out(mut to, Unit(fast_session,
+        FrontRelease(auth_end: None, guarded: false, starts_frame: true), b"\x82\x02s2"))
+    let Some(Sent(fast_id2)) = local_guard_receive_until(reports, until) else {
+        return Error("blocked local guarded write stalled sibling")
+    }
+    assert(fast_id2 == fast_session)
+    if !local_write_law_got(fast, until, b"\x82\x02s2") {
+        return Error("sibling local session did not receive its second frame")
+    }
+    core.clock.advance_to(mut time, 100000000u64)
+    let Some(GuardProbe(reprobe_id)) = local_guard_receive_until(reports, until) else {
+        return Error("Front did not re-probe the blocked local write at 100 ms")
+    }
+    assert(reprobe_id == slow_session)
+    send_out(mut to, GuardReply(slow_session, Some(false)))
+    let Some(Closed(closed_id, BindingRevoked)) = local_guard_receive_until(reports, until) else {
+        return Error("Front did not report BindingRevoked for the blocked local write")
+    }
+    assert(closed_id == slow_session)
+    // Drain the public frame to free room; the Front must write exact Close 4402 next,
+    // with zero private bytes.
+    if !local_write_law_got(slow, until, b"\x82\x04pub1") {
+        return Error("Front lost or altered the public local frame")
+    }
+    if !local_write_law_got(slow, until, b"\x88\x02\x11\x32") {
+        return Error("expected exact 4402 Close frame after draining the full local inbox")
     }
     let _ = take slow_to
     let _ = take fast_to

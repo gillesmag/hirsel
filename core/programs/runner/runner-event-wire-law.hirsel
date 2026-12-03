@@ -224,24 +224,58 @@ type EventLawFront: send {
     seat: Sender[ServeInput],
 }
 
+fn event_law_write_all(mut writer: WriteHalf, data: Bytes, until: Until) -> bool waits {
+    let mut at = 0u64
+    while at < list.len(data) {
+        match host.send_pair(mut writer, list.slice(data, at, list.len(data)), b"", until) {
+            Ok(n) if n > 0u64 => {
+                at += n
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
 // The session's place at the Front: its units and its Close go through the Front's
-// connection writer in link order, and each unit's Sent comes back as its row's event.
+// wire boundary rules in link order, and each unit's Sent comes back as its row's event.
 fn event_law_front(take job: EventLawFront) waits {
-    let EventLawFront(sink: take sink, clock: time, tasks, output: take output,
+    let EventLawFront(sink: take sink, clock: time, tasks: _, output: take output,
         seat: take seat_notice) = take job
-    let (orders, queued): (Sender[ClientWriteOrder], Receiver[ClientWriteOrder]) = channel.new(2u64)
-    let (events, reports): (Sender[FrontEvent], Receiver[FrontEvent]) = channel.new(2u64)
-    let writing = task.spawn(tasks, bytes 65536u64, FrontWriteJob(sink: Stream(take sink),
-        clock: time, write_ms: 30000u64, refuse_ms: 1000u64, orders: take queued,
-        events: take events, stop: None, alt_svc: None), write_front_client)
+    let mut writer = take sink
+    let mut seen = front_sent_frames()
     while let Ok(take raw) = channel.receive(output) {
+        let deadline = std.clock.deadline_after_ms(host.mono_ns(time), 30000u64)
         match decode_front_output(raw) {
-            Some(Unit(session, release, take data)) => {
-                if let Error(_) = channel.send(orders,
-                    WriteUnit(session, release, take data, 1000u64)) {
-                    break
+            Some(Unit(_, release, take data)) => {
+                let mut at = 0u64
+                let mut ok = true
+                while at < list.len(data) {
+                    let boundary = release.starts_frame && at == 0u64 && front_frame_boundary(seen)
+                    if std.stream.auth_lapsed(time, release.auth_end) {
+                        if boundary {
+                            let end = std.clock.deadline_after_ms(host.mono_ns(time), 1000u64)
+                            let _ = event_law_write_all(mut writer, front_close_frame(4401u16),
+                                At(time, end))
+                        }
+                        ok = false
+                        break
+                    }
+                    let stop = std.stream.release_deadline(time, release.auth_end, deadline)
+                    let remaining = list.slice(data, at, list.len(data))
+                    match host.send_pair(mut writer, remaining, b"", At(time, stop)) {
+                        Ok(n) if n > 0u64 => {
+                            track_front_frames(mut seen, remaining, n)
+                            at += n
+                        },
+                        Error(TimedOut) if std.stream.auth_lapsed(time, release.auth_end) => (),
+                        _ => {
+                            ok = false
+                            break
+                        },
+                    }
                 }
-                let Ok(ToPlace(Sent(_))) = channel.receive(reports) else {
+                if !ok {
                     break
                 }
                 if let Error(_) = channel.send(seat_notice, RowNudge(1u64, Written)) {
@@ -249,16 +283,15 @@ fn event_law_front(take job: EventLawFront) waits {
                 }
             },
             Some(Close(_, code)) => {
-                if code != 0u16 {
-                    let _ = channel.send(orders, CloseFrame(front_close_frame(code), true))
+                if code != 0u16 && front_frame_boundary(seen) {
+                    let _ = event_law_write_all(mut writer, front_close_frame(code),
+                        At(time, deadline))
                 }
                 break
             },
             _ => {},
         }
     }
-    let _ = take orders
-    let _ = task.join(take writing)
 }
 
 // Encode the expected Batch from its domain values.

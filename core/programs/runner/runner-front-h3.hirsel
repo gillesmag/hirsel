@@ -628,7 +628,7 @@ fn h3_has_gzip(conn: H3Conn) -> bool {
     false
 }
 
-fn h3_finish_gzip(mut s: H3Stream) -> bool waits {
+fn h3_finish_gzip(mut s: H3Stream) -> bool {
     if let Some(take gzip) = replace(mut s.gzip, None) {
         let mut active = take gzip
         return front_gzip_to_buffer(mut active, b"", true, mut s.send_buf)
@@ -1150,7 +1150,7 @@ fn h3_process_events(mut m: H3FrontMachine, mut conn: H3Conn, events: List[h3.Ev
 }
 
 fn h3_consume_place_response(mut conn: H3Conn, mut ep: quic.Endpoint, mut s: H3Stream,
-    data: Bytes) -> bool waits {
+    data: Bytes) -> bool {
     list.append(mut s.resp_buf, data)
     while !s.resp_head_done {
         match std.http1.resume(s.resp_buf, mut s.resp_head, mut s.resp_cursor) {

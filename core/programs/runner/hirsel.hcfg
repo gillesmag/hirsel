@@ -76,6 +76,7 @@ pkg_v1.Package(
         ("runner-front-session.hirsel", "runner"),
         ("runner-front-ingress.hirsel", "runner"),
         ("runner-front-h1.hirsel", "runner"),
+        ("runner-front-write.hirsel", "runner"),
         ("runner-front-encode.hirsel", "runner"),
         ("runner-front-rows.hirsel", "runner"),
         ("runner-front-start.hirsel", "runner"),

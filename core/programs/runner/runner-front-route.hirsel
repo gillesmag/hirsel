@@ -13,7 +13,7 @@ type RouteLeg: send {
     id: LegId,
     opening: FrontHead,
     orders: ClientReadSink,
-    writes: Sender[ClientWriteOrder],
+    writes: ClientWriteSink,
 }
 
 type FrontLegRefusal: send = Full | InvalidTarget
@@ -23,16 +23,6 @@ fn front_leg_refusal_status(refusal: FrontLegRefusal) -> u16 noalloc {
         Full => 503u16,
         InvalidTarget => 400u16,
     }
-}
-
-type LegWriter: send {
-    id: LegId,
-    conn_id: u64,
-    serial: u64,
-    owner: Sender[FrontEvent],
-    frames: Receiver[ClientWriteOrder],
-    port: Sender[FrontEvent],
-    refused: Receiver[u16],
 }
 
 /// What a group's registration is to its key (RUNNER-SPEC §16.6). A key has at most one
@@ -583,19 +573,6 @@ fn place_refusal(stopped: bool) -> Bytes {
     }
 }
 
-fn write_front_bytes(mut output: FrontSink, data: Bytes, until: Until) -> bool waits {
-    let mut at = 0u64
-    while at < list.len(data) {
-        match front_put(mut output, list.slice(data, at, list.len(data)), until) {
-            Ok(n) if n > 0u64 => {
-                at += n
-            },
-            _ => return false,
-        }
-    }
-    true
-}
-
 // Where the frames a Place wrote to an upgraded client stand: between two frames, and
 // whether the last complete frame was a Close.
 type FrontSentFrames {
@@ -611,11 +588,6 @@ fn front_sent_frames() -> FrontSentFrames noalloc {
 
 fn front_frame_boundary(seen: FrontSentFrames) -> bool noalloc {
     seen.have == 0u64 && seen.left == 0u64
-}
-
-fn send_front_close(mut output: FrontSink, seen: FrontSentFrames, data: Bytes, until: Until) ->
-    bool waits {
-    front_frame_boundary(seen) && write_front_bytes(mut output, data, until)
 }
 
 fn track_front_frames(mut seen: FrontSentFrames, data: Bytes, count: u64) noalloc {
@@ -665,107 +637,6 @@ fn track_front_frames(mut seen: FrontSentFrames, data: Bytes, count: u64) noallo
     }
 }
 
-// Write one relayed exchange. True returns the connection to its own loop's orders.
-// When the serving loop drops the exchange without finishing it, the client gets a
-// typed refusal if no response byte was written, or a named close between two frames
-// of an upgraded session.
-fn write_front_leg(mut output: FrontSink, take leg: LegWriter, mut encoding: FrontHttp1Encoding,
-    clock: Clock, write_ms: u64, refuse_ms: u64, stop: Option[EdgeStop]) -> bool waits {
-    let LegWriter(id, conn_id, serial, owner: take owner, frames: take frames, port: take port,
-        refused: take refused) = take leg
-    let mut wrote = false
-    let mut switched = false
-    let mut seen = front_sent_frames()
-    loop {
-        let arrived = channel.receive(frames)
-        let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), write_ms)
-        match take arrived {
-            Ok(WriteFrame(session, take data)) => {
-                let count = match front_http1_write(mut encoding, mut output, data,
-                    At(clock, deadline)) {
-                    Ok(n) if n > 0u64 => n,
-                    _ => {
-                        // The reader is cancelled with this writer, so the serving loop
-                        // hears of the lost client here.
-                        let _ = channel.send(port, RelayGone(id))
-                        return false
-                    },
-                }
-                wrote = true
-                if switched {
-                    track_front_frames(mut seen, data, count)
-                }
-                let _ = channel.send(port, ToPlace(Written(session, count)))
-            },
-            Ok(WriteUnit(session, release, take data, close_ms)) => {
-                if !write_front_unit_bytes(mut output, session, release, data, clock, deadline,
-                    close_ms, port, mut seen) {
-                    let _ = channel.send(port, RelayGone(id))
-                    return false
-                }
-                wrote = true
-                let _ = channel.send(port, ToPlace(Sent(session)))
-            },
-            // The Front loop of the serving Place made this Close frame.
-            Ok(CloseFrame(take data, last)) => {
-                seen.closed = true
-                if !send_front_close(mut output, seen, data, At(clock, deadline)) || last {
-                    let _ = channel.send(port, RelayGone(id))
-                    return false
-                }
-            },
-            Ok(LegSwitched) => {
-                switched = true
-            },
-            Ok(FinishHttp1) => {
-                front_http1_end(mut encoding, mut output, At(clock, deadline))
-                return false
-            },
-            Ok(RefuseLeg(reason)) => {
-                if !wrote {
-                    if let Stream(mut half) = output {
-                        let end = clamp_edge_deadline(stop,
-                            std.clock.deadline_after_ms(host.mono_ns(clock), refuse_ms))
-                        let _ = std.http_writer.reply_error_until(mut half,
-                            front_leg_refusal_status(reason), clock, end, None)
-                    }
-                }
-                return false
-            },
-            Ok(LegDone) => {
-                if !front_http1_reusable(encoding) {
-                    let _ = channel.send(port, RelayGone(id))
-                    return false
-                }
-                let _ = channel.try_send(owner, H1LegDone(conn_id, serial))
-                return true
-            },
-            Ok(_) => {
-                let _ = channel.send(port, RelayGone(id))
-                return false
-            },
-            Error(_) => {
-                if let Ok(status) = channel.try_receive(refused) {
-                    if !wrote {
-                        if let Stream(mut half) = output {
-                            let _ = std.http_writer.reply_error_until(mut half, status, clock,
-                                deadline, None)
-                        }
-                    }
-                    return false
-                }
-                if !wrote {
-                    let _ = write_front_bytes(mut output, place_refusal(true), At(clock, deadline))
-                } else if switched && !seen.closed {
-                    let _ = send_front_close(mut output, seen, b"\x88\x0f\x03\xf4place_stopped",
-                        At(clock, deadline))
-                }
-                return false
-            },
-        }
-    }
-}
-
 // A Place the host is waking that has not registered by `until` is answered as one that
 // cannot be woken.
 fn resolve_front_place(routing: Option[FrontRouting], take key: Bytes, reader: Option[u64],
@@ -794,70 +665,10 @@ fn forward_reader_hold(routing: Option[FrontRouting], take request: store.Reader
     }
 }
 
-type WriteLegJob: send {
-    session: u64,
-    routing: FrontRouting,
-    back: core.Client[Bytes],
-    orders: Receiver[ClientWriteOrder],
-    events: Sender[FrontEvent],
-    clock: Clock,
-    until: Until,
-    write_ms: u64,
-}
-
-// Only this worker can send a dial to the selected holder. The socket on the
-// reader stream speaks the same masked WebSocket frames as a local Wire dial.
-fn write_reader_leg(connection: u64, take work: WriteLegJob) waits {
-    let WriteLegJob(session, routing: take routing, back: take back, orders: take orders,
-        events: take events, clock, until, write_ms) = take work
-    let Ok(DialHolder(take credential)) = channel.receive_until(orders, until) else {
-        return
-    }
-    let received = 1u64 + list.len(credential)
-    let named: Bytes = match routing.key {
-        Some(key) => clone(key),
-        None => return
-    }
-    let origin = routing.origin
-    let (_, take answer) = resolve_front_place(Some(take routing), take named, Some(origin), until)
-    let PlaceLive(take port, take caller) = take answer else {
-        return
-    }
-    let made: Result[(core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]), Capacity] =
-        conn.new(1u64, bytes 0u64)
-    let Ok((take accept, take answers)) = take made else {
-        return
-    }
-    let dial = std.wsock.Dial(back: take back, accept: take accept, credential: take credential)
-    let cfg = std.wsock.defaults(std.http_origin.native_origin())
-    if let Error(_) = channel.try_send(port,
-        HandedClient(LocalClient(take dial, take cfg, Local, take caller), host.mono_ns(clock))) {
-        return
-    }
-    let Ok(std.wsock.Accepted(code: 101u16, to: take to)) = conn.receive_until(answers,
-        until) else {
-        return
-    }
-    if let Error(_) = channel.send(events, ToPlace(Written(session, received))) {
-        return
-    }
-    write_front_client(FrontWriteJob(sink: Local(take to, connection, channel.sender(events)),
-        clock, write_ms, refuse_ms: write_ms, orders: take orders, events: take events, stop: None,
-        alt_svc: None))
-}
-
 fn send_write_leg_credential(mut group: FrontGroup, session: u64, take credential: Bytes,
     out: Sender[FrontIn]) -> bool waits {
     if let Some(id) = front_connection_of(group, session) {
-        let sent = {
-            let Some(client) = map.get(group.connections, id) else {
-                return false
-            }
-            send_write_order(client.writes, DialHolder(take credential))
-        }
-        if let Error(_) = sent {
-            return finish_front_client(mut group, id, out)
-        }
+        return front_write_leg_credential(mut group, id, session, take credential, out)
     }
     true
 }
@@ -877,39 +688,15 @@ fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn
     }
     let id = group.last_connection + 1u64
     let session = group.last_session + 1u64
-    let (orders, inbox): (Sender[ClientReadOrder], Receiver[ClientReadOrder]) = channel.new(3u64)
-    let (writes, frames): (Sender[ClientWriteOrder], Receiver[ClientWriteOrder]) = channel.new(2u64)
-    let read = (id, session, take replies, take inbox, channel.sender(group.events))
-    let Ok(take reading) = task.try_spawn(group.tasks, bytes group.limits.reader_bytes, take read,
-        fn(take job: (u64, u64, Inbox[Bytes], Receiver[ClientReadOrder], Sender[
-        FrontEvent])) waits {
-        let (connection, s, take data, take grants, take events) = take job
-        front_upgraded_reads(Local(take data), list.new(), 0u64, s, grants, events)
-        let _ = channel.send(events, ClientFinished(connection))
-    }) else {
-        return front_send(mut group, out, WriteLegOpened(request, None))
-    }
-    let job = WriteLegJob(session, routing: take routing, back: take back, orders: take frames,
-        events: channel.sender(group.events), clock: group.clock, until: At(group.clock,
-        std.clock.deadline_after_ms(host.mono_ns(group.clock), group.cfg.handler_ms)),
-        write_ms: group.cfg.write_ms)
-    let Ok(take writing) = task.try_spawn(group.tasks, bytes group.limits.writer_bytes, (id,
-        take job), fn(take seed: (u64, WriteLegJob)) waits {
-        let (connection, take work) = take seed
-        let events = channel.sender(work.events)
-        write_reader_leg(connection, take work)
-        let _ = channel.send(events, ClientFinished(connection))
-    }) else {
-        let _ = task.cancel_join(take reading)
-        return front_send(mut group, out, WriteLegOpened(request, None))
-    }
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(group.clock), group.cfg.handler_ms)
     group.last_connection = id
     group.last_session = session
     map.insert(mut group.connections, id, FrontConnection(session: Some(session), outstanding: 0u64,
-        orders: Http1Read(take orders), writes: Http1Write(take writes),
-        read_task: Some(take reading), write_task: Some(take writing), away: None, leg: None,
-        lease: None))
+        orders: DirectRead, writes: DirectWrite, away: None, leg: None, lease: None))
     map.insert(mut group.sessions, session, id)
+    map.insert(mut group.local_dials, id,
+        LocalUpgraded(session, take replies, list.new(), 0u64, false))
+    front_writer_add_write_leg(mut group, id, session, take routing, take back, deadline)
     front_send(mut group, out, WriteLegOpened(request, Some(session)))
 }
 
@@ -950,12 +737,12 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
         return false
     }
     let Some(route_key) = leg_route_key(group.index, opening.method, opening.uri) else {
-        let _ = channel.try_send(writes, RefuseLeg(InvalidTarget))
+        let _ = send_write_order(writes, RefuseLeg(InvalidTarget))
         return true
     }
     if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection >=
         FRONT_H1_READ_BIT - 1u64 || group.last_session >= FRONT_H1_READ_BIT - 1u64 {
-        let _ = channel.try_send(writes, RefuseLeg(Full))
+        let _ = send_write_order(writes, RefuseLeg(Full))
         return true
     }
     let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, trace,
@@ -966,8 +753,8 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
     let session = group.last_session
     let ready = send_read_order(orders, Assigned(session))
     map.insert(mut group.connections, connection, FrontConnection(session: Some(session),
-        outstanding: 0u64, orders: take orders, writes: Http1Write(take writes), read_task: None,
-        write_task: None, away: None, leg: Some(id), lease: None))
+        outstanding: 0u64, orders: take orders, writes: take writes, away: None, leg: Some(id),
+        lease: None))
     map.insert(mut group.sessions, session, connection)
     map.insert(mut group.legs, id, connection)
     if let Error(_) = ready {
@@ -1002,8 +789,7 @@ fn admit_front_h2_leg(mut group: FrontGroup, take leg: H2RouteLeg, out: Sender[F
     let ready = channel.try_send(owner, H2Cmd(conn, H2ReadOrder(stream, Assigned(session))))
     map.insert(mut group.connections, connection, FrontConnection(session: Some(session),
         outstanding: 0u64, orders: H2Read(conn, stream, channel.sender(owner)),
-        writes: H2Write(conn, stream, take owner), read_task: None, write_task: None, away: None,
-        leg: Some(id), lease: None))
+        writes: H2Write(conn, stream, take owner), away: None, leg: Some(id), lease: None))
     map.insert(mut group.sessions, session, connection)
     map.insert(mut group.legs, id, connection)
     if let Error(_) = ready {
@@ -1060,8 +846,7 @@ fn admit_front_h3_leg(mut group: FrontGroup, take leg: H3RouteLeg, out: Sender[F
     let ready = channel.try_send(inbox, H3ReadOrder(conn, stream, Assigned(session)))
     map.insert(mut group.connections, connection, FrontConnection(session: Some(session),
         outstanding: 0u64, orders: H3Read(conn, stream, channel.sender(inbox)),
-        writes: H3Write(conn, stream, take inbox), read_task: None, write_task: None, away: None,
-        leg: Some(id), lease: None))
+        writes: H3Write(conn, stream, take inbox), away: None, leg: Some(id), lease: None))
     map.insert(mut group.sessions, session, connection)
     map.insert(mut group.legs, id, connection)
     if let Error(_) = ready {
