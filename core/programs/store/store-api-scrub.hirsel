@@ -49,6 +49,7 @@ pub fn begin_scrub(mut db: Db) -> Result[Scrub, Error] {
 }
 
 pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error] {
+    poll_bg_cut(mut db)?
     healthy(db)?
     if !is_disk(db) {
         return Error(NotFound)

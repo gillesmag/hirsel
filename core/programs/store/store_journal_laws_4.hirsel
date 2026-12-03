@@ -210,8 +210,8 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
             terminal_frame + data_section && problem.available == options.journal_limit => (),
         _ => return Error(()),
     }
-    let first_name = option.unwrap(optional_stream_key_from_rep(format.parse_stream_key(
-        first_stream)))
+    let first_name = option.unwrap(
+        optional_stream_key_from_rep(format.parse_stream_key(first_stream)))
     result.unwrap(release_stream_admit(mut db, first_name, 0u64))
     let alternative = digest_for("replacement")
     let Admitted(take replacement) = result.unwrap(admit(mut db, first_name, 0u64,
@@ -330,7 +330,7 @@ fn steps_point(reads: List[Read]) -> bool {
         return false
     }
     // First collection id (u32 BE) followed by u64 key 7 (BE).
-    let expected: Inline[u8, 12] =[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7]
+    let expected: Inline[u8, 12] = [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7]
     match reads[0u64] {
         Point(key) => {
             if list.len(key) != 12 {
@@ -445,8 +445,9 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     let mut high = 65536u64
     while low < high limit int.saturating_sub(high, low) {
         let mid = (low + high) / 2
-        let drafted = draft_call(db, complete, ci, Plan(n_e: mid, s_e: s_e, reply_max: 64,
-            trace: None), None, no_pins, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+        let drafted = draft_call(db, complete, ci,
+            Plan(n_e: mid, s_e: s_e, reply_max: 64, trace: None), None, no_pins, scoped fn(
+            mut tx: Tx) -> Result[Bytes, Bytes] {
             latch_body(mut tx, k, 0)
         })
         match drafted.stage {
@@ -558,8 +559,8 @@ fn refused_reply(mut db: Db) -> bool waits {
         Error(Before(Limit(Transaction), _)) => (),
         _ => return false,
     }
-    if main_commit_version(db) != before || db.frame_seq != frames || result.unwrap(get_raw(
-        snapshot(db), 1u32, types.key_word(1u64))) != None {
+    if main_commit_version(db) != before || db.frame_seq != frames || result.unwrap(
+        get_raw(snapshot(db), 1u32, types.key_word(1u64))) != None {
         return false
     }
     result.unwrap(release_stream_admit(mut db, name, 0u64))
@@ -590,19 +591,19 @@ fn refused_reply(mut db: Db) -> bool waits {
 fn stage_refusal_rows(mut tx: Tx, complete: Completion, streams_max: u64) -> Result[(), Error] {
     let full = view complete.stream
     let caller = list.slice(full, 0, list.len(full) - 16)
-    failure_result_from_rep(txn.stream_edit(mut tx.inner, failure_result_from_rep(types.copied(
-        full))?, None, 0))?
-    failure_result_from_rep(txn.write_caller_streams(mut tx.inner, failure_result_from_rep(
-        types.copied(caller))?, txn.CallerStreams(count: 1, floor: None)))?
-    failure_result_from_rep(txn.write_stream_control(mut tx.inner, txn.StreamControl(
-        max: streams_max, count: 1, expiry_floor: None)))?
+    failure_result_from_rep(
+        txn.stream_edit(mut tx.inner, failure_result_from_rep(types.copied(full))?, None, 0))?
+    failure_result_from_rep(txn.write_caller_streams(mut tx.inner,
+        failure_result_from_rep(types.copied(caller))?, txn.CallerStreams(count: 1, floor: None)))?
+    failure_result_from_rep(txn.write_stream_control(mut tx.inner,
+        txn.StreamControl(max: streams_max, count: 1, expiry_floor: None)))?
     failure_result_from_rep(txn.stage_reply(mut tx.inner, full, complete.p, complete.request.b,
         complete.entry, complete.reply_max, b"discard"))?
     let mut edits: List[format.KeyedEdit] = list.with_capacity(1)
-    list.push(mut edits, format.KeyedEdit(tree: format.CLAIMS, key: clone(b"draft"), value: Some(
-        clone(b"discard"))))
-    txn.set_tx_keyed(mut tx.inner, Some(format.KeyedDraft(edits: take edits,
-        after: format.no_keyed_credit())))
+    list.push(mut edits,
+        format.KeyedEdit(tree: format.CLAIMS, key: clone(b"draft"), value: Some(clone(b"discard"))))
+    txn.set_tx_keyed(mut tx.inner,
+        Some(format.KeyedDraft(edits: take edits, after: format.no_keyed_credit())))
     Ok(())
 }
 
@@ -634,7 +635,7 @@ fn stage_refusal_kind(problem: Error) -> u64 {
 
 fn refuse_stream_drafts(mut db: Db, d: Dir) -> Result[(), Error] waits {
     let cap = Capacity(requested: 1, available: 0)
-    let errors: Inline[Error, 16] =[Limit(Key), Limit(Value), Limit(Transaction), Limit(Name),
+    let errors: Inline[Error, 16] = [Limit(Key), Limit(Value), Limit(Transaction), Limit(Name),
         Limit(Ids), Limit(Manifest), Limit(Triggers), Full(Journal(cap)), Full(Resident(cap)), Full(
         Allocation(cap)), Full(Cache(cap)), Full(Slots(cap)), Full(Pins(cap)), Full(Register(cap)),
         Full(OpeningShare(cap)), Corrupt(Fault(file: "streams", offset: 0, why: Malformed))]
@@ -713,8 +714,8 @@ fn window_law_commit(ctx: format.DiskContext, offset: u64, head: u64, width: u64
     list.fill(mut value, width, 119u8)
     let key = result.unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(head))))
     let mut data = pages.new_data_rows()
-    pages.push_data_row(mut data, format.DataOp(key: take key, value: Some(PageValue(take value)),
-        trim: None, prior: None))
+    pages.push_data_row(mut data,
+        format.DataOp(key: take key, value: Some(PageValue(take value)), trim: None, prior: None))
     let ci = CallInfo(id: CallId(store: store_key_from_rep(ctx.store), branch: 0, version: head),
         at: head + 100, seed: 0, trace: None)
     result.unwrap(encode_commit(ci, mut data, ctx.seq, offset))
@@ -749,14 +750,14 @@ fn journal_window_prefix(d: Dir, c: Clock) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let id = StoreId(hi: 1, lo: 2)
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7)
-    let mut acked_image = failure_result_from_rep(types.capacity(format.disk_header_bytes(ctx, 0,
-        0)))?
+    let mut acked_image = failure_result_from_rep(
+        types.capacity(format.disk_header_bytes(ctx, 0, 0)))?
     list.append(mut acked_image, journal_empty_commit(ctx, 72, 1))
     let acked_end = list.len(acked_image)
     let empty = journal_empty_commit(ctx, acked_end, 2)
     let big = window_law_commit(ctx, acked_end + 42, 3, 65300)
     let small = window_law_commit(ctx, acked_end + 42 + list.len(big), 4, 512)
-    let frames: Inline[Bytes, 3] =[take empty, take big, take small]
+    let frames: Inline[Bytes, 3] = [take empty, take big, take small]
     let mut group: Bytes = list.new()
     let mut cuts: List[u64] = list.new()
     for frame in frames {
@@ -771,7 +772,7 @@ fn journal_window_prefix(d: Dir, c: Clock) -> Result[(), Error] waits {
     let length = list.len(group)
     list.push(mut cuts, length - 1)
     list.push(mut cuts, length)
-    for cut in[38u64, 40u64, 41u64] {
+    for cut in [38u64, 40u64, 41u64] {
         list.push(mut cuts, cut)
     }
     let mut page = 4096 - acked_end % 4096
@@ -779,13 +780,13 @@ fn journal_window_prefix(d: Dir, c: Clock) -> Result[(), Error] waits {
         list.push(mut cuts, page)
         page += 4096
     }
-    for with_end in[false, true] {
+    for with_end in [false, true] {
         if with_end {
-            failure_result_from_rep(manifest.disk_write_synced(dir, "j-7.end", journal_end_bytes(id,
-                7, acked_end)))?
+            failure_result_from_rep(
+                manifest.disk_write_synced(dir, "j-7.end", journal_end_bytes(id, 7, acked_end)))?
         }
         for cut in cuts {
-            for room in[0u64, 1u64, length - 1, 4096u64, 8192u64, 4194304u64] {
+            for room in [0u64, 1u64, length - 1, 4096u64, 8192u64, 4194304u64] {
                 let mut image = failure_result_from_rep(types.copied(acked_image))?
                 list.append(mut image, list.slice(group, 0, cut))
                 if room > cut {
@@ -806,8 +807,9 @@ fn journal_window_prefix(d: Dir, c: Clock) -> Result[(), Error] waits {
 
 fn journal_main(take roots: pages.Roots, head: u64, at: u64, next_node: u64) ->
     pager.JournalReplay {
-    result.unwrap(failure_result_from_rep(pager.journal_replay(result.unwrap(pages.main_state(
-        take roots, head, at)), next_node, limits_to_rep(default_limits()))))
+    result.unwrap(failure_result_from_rep(pager.journal_replay(
+        result.unwrap(pages.main_state(take roots, head, at)), next_node,
+        limits_to_rep(default_limits()))))
 }
 
 fn disk_window_width(commit_number: u64) -> u64 {
@@ -880,8 +882,8 @@ fn disk_window_read(d: Dir, c: Clock, r: Random, tasks: Tasks, issued: u64, ackn
             return Error(Missing("window unissued row"))
         }
     }
-    let header = option.unwrap(failure_result_from_rep(manifest.journal_header(d, store_key_to_rep(
-        db.store), file_seq(db), None))?)
+    let header = option.unwrap(failure_result_from_rep(
+        manifest.journal_header(d, store_key_to_rep(db.store), file_seq(db), None))?)
     let segment = failure_result_from_rep(manifest.journal_path(file_seq(db) - 1, ""))?
     let mut previous = failure_result_from_rep(manifest.disk_io(host.open(d, segment, Read)))?
     let size = failure_result_from_rep(manifest.disk_io(host.stat_file(mut previous)))?.size
@@ -1000,8 +1002,8 @@ fn journal_test_empty_commit_at_limit_and_due_cut(d: Dir, c: Clock, r: Random, t
         fail("L91 E2: zero-mutation run was refused at journal_limit")
     }
     if !skipped_at_limit.value || db.accounting.checkpointed != gen_before || file_seq(db) !=
-        seg_before || file_end(db) != end_before || db.frame_seq != seq_before || version(snapshot(
-        db)) != v_before {
+        seg_before || file_end(db) != end_before || db.frame_seq != seq_before || version(
+        snapshot(db)) != v_before {
         fail("L91 E2/F3: skipped run at journal_limit wrote bytes or triggered a cut")
     }
     if let Some(_) = skipped_at_limit.info {
@@ -1015,8 +1017,9 @@ fn journal_test_empty_commit_at_limit_and_due_cut(d: Dir, c: Clock, r: Random, t
         sim.time, tasks, "s3.test", 1, true, 0)?
     let mut b_opts = bucket_order_options(true)
     b_opts.checkpoint_entries = 1
-    let mut bdb = open_authority_funded(tasks, object_authority(take client, "bucket",
-        BUCKET_LAW_OP_MS), sim.time, r, b_opts) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut bdb = open_authority_funded(tasks,
+        object_authority(take client, "bucket", BUCKET_LAW_OP_MS), sim.time, r,
+        b_opts) ?=> |Refusal(error: take problem, ..)| take problem
     let _ = law_table(mut bdb, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let brows = table(mut bdb, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let b_gen_0 = bdb.accounting.checkpointed
@@ -1052,8 +1055,8 @@ fn journal_test_empty_commit_at_limit_and_due_cut(d: Dir, c: Clock, r: Random, t
         fail("L91 F3: bucket skipped run failed")
     }
     if bskip.value != Some(11u64) || bdb.accounting.checkpointed != b_gen_0 || !object_cut_due(
-        bdb) || bdb.frame_seq != b_seq_before || file_end(bdb) != b_end_before || version(snapshot(
-        bdb)) != b_v_before {
+        bdb) || bdb.frame_seq != b_seq_before || file_end(bdb) != b_end_before || version(
+        snapshot(bdb)) != b_v_before {
         fail("L91 F3: skipped run performed a due cut or wrote bytes")
     }
     if let Some(_) = bskip.info {
@@ -1087,8 +1090,8 @@ fn seq_prefix_cuts(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take ro
         fail("sequence prefix fixture needs caller-sealed groups")
     }
     let start = file_end(db)
-    let first = seq_model_commit(mut db, main, fixture.other, mut model,[SeqInsert(80), SeqInsert(
-        81), SeqNoop, SeqNoop])?
+    let first = seq_model_commit(mut db, main, fixture.other, mut model,
+        [SeqInsert(80), SeqInsert(81), SeqNoop, SeqNoop])?
     durable(mut db, first)?
     journal_law_await_end(db)?
     let acked_end = file_end(db)
@@ -1100,7 +1103,7 @@ fn seq_prefix_cuts(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take ro
     let second_end = file_end(db)
     let second_version = version(snapshot(db))
     let second: SeqModel = clone(model)
-    let coalesced = seq_model_commit(mut db, main, fixture.other, mut model,[SeqInsert(83),
+    let coalesced = seq_model_commit(mut db, main, fixture.other, mut model, [SeqInsert(83),
         SeqRemove(3), SeqNoop, SeqNoop])?
     if durable_groups(mut db, coalesced)? != 1 || durable_groups(mut db, second_ticket)? != 0 {
         fail("the row/counter COMMIT and the insert-and-delete COMMIT did not sync together")
@@ -1128,7 +1131,7 @@ fn seq_prefix_cuts(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take ro
         fail("sequence frame did not coalesce its counter edits")
     }
     let mut high_water = 2u64
-    for commit in[take first_frame, take second_frame, take last_frame] {
+    for commit in [take first_frame, take second_frame, take last_frame] {
         let mut counters = 0u64
         for op in commit.data {
             if op.key == counter {
@@ -1147,19 +1150,19 @@ fn seq_prefix_cuts(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take ro
         }
         high_water += 1
     }
-    for (cut, want) in[(second_end - 1, take acknowledged), (last_end - 1, take second), (last_end,
+    for (cut, want) in [(second_end - 1, take acknowledged), (last_end - 1, take second), (last_end,
         take model)] {
         let (mounted, worker) = sim_disk_mount(tasks, c, clone(image), std.sim.world.plan(3738),
             CSIM_ROOM)
         let trial = host.open_dir(mounted, "sequence") ?=> |problem| Io(problem)
         if failure_result_from_rep(manifest.disk_remove_optional(trial, path))? {
-            failure_result_from_rep(manifest.disk_write_synced(trial, path, list.slice(wire, 0,
-                cut)))?
+            failure_result_from_rep(
+                manifest.disk_write_synced(trial, path, list.slice(wire, 0, cut)))?
         } else {
             fail("sequence journal fixture lost its segment")
         }
-        failure_result_from_rep(manifest.disk_write_synced(trial, end_path, journal_end_bytes(
-            store_id, file, acked_end)))?
+        failure_result_from_rep(manifest.disk_write_synced(trial, end_path,
+            journal_end_bytes(store_id, file, acked_end)))?
         let mut recovered = open_directory(tasks, trial, c, r, options,
             JOURNAL_LAW_NAMED_END_CADENCE)?
         let recovered_tables = seq_fixture(mut recovered, Open)?
@@ -1188,7 +1191,7 @@ fn seq_journal_boundary(tasks: Tasks, root: Dir, c: Clock, r: Random) -> Result[
     options.limits = Some(StoreLimits(frame: 69712, value: 4096, meta: 4096))
     options.checkpoint_bytes = 4096
     options.journal_limit = 73808
-    for room in[103u64, 104u64] {
+    for room in [103u64, 104u64] {
         let dir = disk_test_directory(root)
         let mut db = open_funded(tasks, dir, c, r, options)?
         let mut d = declare(db, Migrate)?
@@ -1242,8 +1245,9 @@ fn seq_journal_boundary(tasks: Tasks, root: Dir, c: Clock, r: Random) -> Result[
 // A body that puts one `size`-byte value, built inside the body's byte bound.
 fn sized_put(db: Db, complete: Completion, t: Table[u64, Bytes], size: u64, n: u64) -> bool {
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
-    let drafted = draft_call(db, complete, next_call_info(db), Plan(n_e: n, s_e: 1073741824,
-        reply_max: 64, trace: None), None, no_pins, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+    let drafted = draft_call(db, complete, next_call_info(db),
+        Plan(n_e: n, s_e: 1073741824, reply_max: 64, trace: None), None, no_pins, scoped fn(
+        mut tx: Tx) -> Result[Bytes, Bytes] {
         let mut value: Bytes = list.with_capacity(size)
         for _ in 0u64 .. size {
             list.push(mut value, 7u8)
@@ -1288,4 +1292,66 @@ fn test_put_row_presized(c: Clock) -> Result[(), ()] waits {
     } else {
         Error(())
     }
+}
+
+// S4 throughput background checkpoint cut: crossing checkpoint_bytes on a Directory
+// store starts a background cut and rotates to a new segment without blocking the
+// call path. Commits made while the cut is in flight survive install and reopen
+// with exact uncovered journal and resident accounting.
+@test
+fn journal_test_bg_cut_preserves_newer_commits(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
+    (), Error] waits {
+    let child = disk_test_directory(d)
+    let mut options = journal_crash_options()
+    options.checkpoint_bytes = 128
+    let mut db = open_funded(tasks, child, c, r, options)?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let gen0 = db.accounting.checkpointed
+    let seg0 = file_seq(db)
+    for k in 1u64 .. 8 {
+        if !typed_put(mut db, rows, k, k * 10) {
+            return Error(Foreign)
+        }
+    }
+    if file_seq(db) <= seg0 {
+        return Error(Foreign)
+    }
+    // Commit additional rows while the background cut may still be in flight.
+    for k in 8u64 .. 16 {
+        if !typed_put(mut db, rows, k, k * 10) {
+            return Error(Foreign)
+        }
+    }
+    finish_bg_cut(mut db)?
+    if db.accounting.checkpointed <= gen0 {
+        return Error(Foreign)
+    }
+    let resident_live = db.accounting.resident
+    let uncovered_live = queue_accounting(disk_state(db)).uncovered
+    close(take db)?
+    options.create = false
+    let mut reopened = open_funded(tasks, child, c, r, options)?
+    let rows2 = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    if reopened.accounting.resident != resident_live || queue_accounting(disk_state(
+        reopened)).uncovered != uncovered_live {
+        return Error(Foreign)
+    }
+    let checked = run(mut reopened, None, rows2, fn(mut tx, tbl) -> Result[bool, Error] {
+        for k in 1u64 .. 16 {
+            match fetch(tx, tbl, k)? {
+                Some(v) if v == k * 10 => (),
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    })?
+    let Committed(done) = checked else {
+        return Error(Foreign)
+    }
+    close(take reopened)?
+    if !done.value {
+        return Error(Foreign)
+    }
+    Ok(())
 }

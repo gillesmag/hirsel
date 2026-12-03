@@ -444,6 +444,7 @@ fn cut_install(mut db: Db, take delta: HolderDelta) -> Result[Ticket, Error] wai
 fn cut_install_emitted(mut db: Db, take delta: HolderDelta, mut emitted: Option[Map[u64,
     page_layout.PagePtr]]) -> Result[Ticket, Error] waits {
     if is_disk(db) {
+        finish_bg_cut(mut db)?
         let mut timing: Option[CutTiming] = None
         let target = db_target(db)
         let pack_bytes = match target {
@@ -827,6 +828,28 @@ fn handoff(mut db: Db, take frame: Option[format.DraftFrame]) -> Result[(), Erro
 }
 
 fn maybe_checkpoint(mut db: Db) -> Result[(), Error] waits {
+    poll_bg_cut(mut db)?
+    if is_disk(db) && (queue_accounting(disk_state(db)).since_cut > disk_state(
+        db).options.checkpoint_bytes || object_cut_due(db)) {
+        if bg_cut_eligible(db) {
+            match start_bg_cut(mut db) {
+                Error(Full(_)) => (),
+                Error(take problem) => return Error(take problem),
+                Ok(()) => (),
+            }
+        } else {
+            match cut_install(mut db, NoHolderChange) {
+                Error(Full(_)) => (),
+                Error(take problem) => return Error(take problem),
+                Ok(_) => (),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn maybe_checkpoint_sync(mut db: Db) -> Result[(), Error] waits {
+    finish_bg_cut(mut db)?
     if is_disk(db) && (queue_accounting(disk_state(db)).since_cut > disk_state(
         db).options.checkpoint_bytes || object_cut_due(db)) {
         match cut_install(mut db, NoHolderChange) {

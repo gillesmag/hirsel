@@ -322,6 +322,7 @@ fn journal_ack(mut db: Db, take ack: JournalAck) -> Result[(), Error] {
 }
 
 fn journal_poll(mut db: Db) -> Result[(), Error] {
+    poll_bg_cut(mut db)?
     let _ = journal_poll_groups(mut db)?
     Ok(())
 }
@@ -396,8 +397,13 @@ pub fn close(take db: Db) -> Result[(), Error] waits {
     }
     stop_archiver(mut owned)
     let mut failure: Option[Error] = None
-    if let Error(take e) = drain_close_journal(mut owned) {
+    if let Error(take e) = finish_bg_cut(mut owned) {
         failure = Some(take e)
+    }
+    if let None = failure {
+        if let Error(take e) = drain_close_journal(mut owned) {
+            failure = Some(take e)
+        }
     }
     if let None = failure {
         let (attached, has_sealed) = match owned.disk {

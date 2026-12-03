@@ -77,8 +77,8 @@ fn fork_live(mut db: Db, name: String, parent: u64) -> Result[(Branch, Ticket), 
         let frame: Option[Bytes] = if disk {
             let context = format.DiskContext(store: store_key_to_rep(db.store), role: 2,
                 seq: file_seq(db))
-            Some(failure_result_from_rep(types.capacity(pages.encode_fork(context, file_end(db),
-                head, watermark)))?)
+            Some(failure_result_from_rep(
+                types.capacity(pages.encode_fork(context, file_end(db), head, watermark)))?)
         } else {
             None
         }
@@ -121,7 +121,7 @@ fn fork_live(mut db: Db, name: String, parent: u64) -> Result[(Branch, Ticket), 
     if exact {
         db.accounting.settled = db.accounting.changes
     }
-    match maybe_checkpoint(mut db) {
+    match maybe_checkpoint_sync(mut db) {
         Ok(()) => (),
         Error(Limit(Ids)) => (),
         Error(take problem) => return Error(take problem),

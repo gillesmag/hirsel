@@ -24,8 +24,8 @@ pub type PackRun: send {
 pub fn blob_frames(cut: CutFrames) -> List[PackFrame] {
     let mut frames: List[PackFrame] = list.with_capacity(list.len(cut.blobs))
     for item in cut.blobs {
-        let frame = PackFrame(stamp: item.stamp, size: 8 + list.len(item.body), body: BlobBody(
-            arc.share(item.body)))
+        let frame = PackFrame(stamp: item.stamp, size: 8 + list.len(item.body),
+            body: BlobBody(arc.share(item.body)))
         list.push(mut frames, take frame)
     }
     take frames
@@ -35,8 +35,8 @@ pub fn page_frames(cut: CutFrames) -> List[PackFrame] {
     let mut frames: List[PackFrame] = list.with_capacity(list.len(cut.pages))
     for item in cut.pages {
         let width = page_layout.sealed_size(page_layout.image_of(item.body))
-        list.push(mut frames, PackFrame(stamp: item.stamp, size: width, body: PageBody(arc.share(
-            item.body))))
+        list.push(mut frames,
+            PackFrame(stamp: item.stamp, size: width, body: PageBody(arc.share(item.body))))
     }
     take frames
 }
@@ -51,8 +51,8 @@ pub fn layout_packs(take frames: List[PackFrame], class: u8, first_pack: u64, ca
     for slot in 0u64 .. list.len(frames) {
         let width = frames[slot].size
         if slot != first && (size > cap || 16 + width > cap - size || slot - first == 4294967295) {
-            list.push(mut packs, PlannedPack(seq: seq, first: first, end: slot, size: size,
-                payload_bytes: payload))
+            list.push(mut packs,
+                PlannedPack(seq: seq, first: first, end: slot, size: size, payload_bytes: payload))
             let Some(following) = int.checked_add(seq, 1) else {
                 return Error(Limit(Ids))
             }
@@ -66,8 +66,8 @@ pub fn layout_packs(take frames: List[PackFrame], class: u8, first_pack: u64, ca
     }
     let end = list.len(frames)
     if end != first {
-        list.push(mut packs, PlannedPack(seq: seq, first: first, end: end, size: size,
-            payload_bytes: payload))
+        list.push(mut packs,
+            PlannedPack(seq: seq, first: first, end: end, size: size, payload_bytes: payload))
         let Some(following) = int.checked_add(seq, 1) else {
             return Error(Limit(Ids))
         }
@@ -81,23 +81,23 @@ pub fn apply_pack_layout(mut known: PageLocations, layout: PackRun) -> Result[()
         let mut offset = 72u64
         for slot in pack_plan.first .. pack_plan.end {
             let frame = layout.frames[slot]
-            let place = page_layout.PagePtr(pack: pack_plan.seq, offset: offset, len: int.truncate(
-                frame.size), checksum: 0, stamp: frame.stamp)
+            let place = page_layout.PagePtr(pack: pack_plan.seq, offset: offset,
+                len: int.truncate(frame.size), checksum: 0, stamp: frame.stamp)
             let old = option.unwrap(types.capacity(disk_index_update(mut known.frames, frame.stamp,
                 frame_edge_charge, fn(mut location: FrameLocation) -> page_layout.PagePtr {
                 replace(mut location.place, place)
             }))?)
             if old.pack != 0 {
-                let _ = types.capacity(disk_index_remove(mut known.members, (old.pack, frame.stamp),
-                    member_charge))?
+                let _ = types.capacity(
+                    disk_index_remove(mut known.members, (old.pack, frame.stamp), member_charge))?
                 let _ = types.capacity(disk_index_update(mut known.packs, old.pack,
                     pack_edge_charge, fn(mut pack: pages.PagePack) {
                     let width: u64 = int.widen(old.len)
                     pack.live -= width
                 }))?
             }
-            types.capacity(disk_index_put(mut known.members, (pack_plan.seq, frame.stamp), (),
-                member_charge))?
+            types.capacity(
+                disk_index_put(mut known.members, (pack_plan.seq, frame.stamp), (), member_charge))?
             offset += 16 + frame.size
         }
         let frame_count: u32 = int.truncate(pack_plan.end - pack_plan.first)
@@ -210,7 +210,7 @@ pub fn encode_pack(id: types.StoreKey, layout: PackRun, pack: PlannedPack, mut k
     Ok(())
 }
 
-pub type PackBuffers {
+pub type PackBuffers: send {
     out: Bytes,
     destination: String,
     temporary: String

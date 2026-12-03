@@ -163,6 +163,7 @@ pub fn begin_backup(mut db: Db, target: Dir, take attempt: Bytes) -> Result[Expo
 
 fn begin_copy(mut db: Db, take into: transfer.ExportInto, take attempt: Bytes, activation: Option[
     u64]) -> Result[ExportCopy, DeployError] waits {
+    deploy_result(finish_bg_cut(mut db))?
     deploy_result(healthy(db))?
     if !is_disk(db) || list.len(attempt) != 16 {
         return Error(ExportMismatch)

@@ -335,7 +335,7 @@ fn log_unit_run(d: Dir, clock: Clock, id: types.StoreKey, initial_seq: u64, poll
                 }
             }
         }
-        let mut rotate_target: Option[(u64, u64)] = None
+        let mut rotate_target: Option[(u64, u64, Option[core.Client[WriteNotice]])] = None
         let mut group_bytes = 0u64
         let mut last_frame = 0u64
         let block_at = end - end % 4096
@@ -380,7 +380,10 @@ fn log_unit_run(d: Dir, clock: Clock, id: types.StoreKey, initial_seq: u64, poll
                 last_frame = number
             },
             Some(Rotate(new_seq, previous_end)) => {
-                rotate_target = Some((new_seq, previous_end))
+                rotate_target = Some((new_seq, previous_end, None))
+            },
+            Some(RotateBg(new_seq, previous_end, take reply)) => {
+                rotate_target = Some((new_seq, previous_end, Some(take reply)))
             },
             Some(ZeroExtension(enabled)) => {
                 window_limit = if enabled {
@@ -440,9 +443,19 @@ fn log_unit_run(d: Dir, clock: Clock, id: types.StoreKey, initial_seq: u64, poll
                 window += width
             }
         }
-        if let Some((new_seq, previous_end)) = rotate_target {
-            let (take new_file, take new_end, take new_header) = disk_new_segment(d, clock, id,
-                new_seq, previous_end, poll_ns, mut creation)?
+        if let Some((new_seq, previous_end, take reply)) = take rotate_target {
+            let opened = disk_new_segment(d, clock, id, new_seq, previous_end, poll_ns,
+                mut creation)
+            let (take new_file, take new_end, take new_header) = match take opened {
+                Ok(take ready) => take ready,
+                Error(Io(e)) => {
+                    if let Some(to) = take reply {
+                        let _ = conn.try_send(to, WriteFailed(e))
+                    }
+                    return Error(Io(e))
+                },
+                Error(take problem) => return Error(take problem),
+            }
             manifest.disk_io(host.close(take segment_file))?
             manifest.disk_io(host.close(replace(mut end_handle, take new_end)))?
             segment_file = take new_file
@@ -453,7 +466,14 @@ fn log_unit_run(d: Dir, clock: Clock, id: types.StoreKey, initial_seq: u64, poll
             list.clear(mut active)
             list.append(mut active, new_header)
             group_start = list.len(active)
-            let _ = conn.try_send(notices, Written)
+            match take reply {
+                Some(to) => {
+                    let _ = conn.try_send(to, Written)
+                },
+                None => {
+                    let _ = conn.try_send(notices, Written)
+                },
+            }
         }
         if closing {
             manifest.disk_io(host.close(take segment_file))?
