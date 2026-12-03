@@ -143,6 +143,15 @@ impl Stores {
 }
 
 impl Images for Stores {
+    fn remember_description(
+        &self,
+        assembly: [u8; 32],
+        ready: &super::session::PlaceReady,
+    ) -> io::Result<()> {
+        let record = self.records.assembly(ContentHash(assembly))?;
+        self.records.put_description(&record, &ready.describe)
+    }
+
     fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
         if let Some(edge) = self
             .edge

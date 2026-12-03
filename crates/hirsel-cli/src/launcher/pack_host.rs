@@ -22,7 +22,7 @@ use hirsel_core_driver::code_admission::{
     NativeSemantics, VerifiedRelease, admit_local_serving, limits::local_admission_limits,
 };
 use hirsel_core_driver::code_store::CodeStore;
-use hirsel_core_driver::native::recipe_build::ServingExecutor;
+use hirsel_core_driver::native::recipe_build::{ServingExecutor, read_packed_launch};
 use hirsel_core_driver::{Link, NativeOptions};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_net::{LaunchPlan, resolver};
@@ -47,12 +47,13 @@ pub(super) const ORDER_FD: RawFd = 3;
 
 /// One packed start: the launch as the host session ordered it, and where the
 /// launcher keeps the admitted release and its assembled Place module.
+#[derive(Clone)]
 pub(super) struct Start {
     pub(super) launch: Launch,
     pub(super) code: PathBuf,
     pub(super) root: ContentHash,
     pub(super) module: PathBuf,
-    /// The digest of the release's executable image, as a dedicated child reports it.
+    /// The module digest verified by the launcher.
     pub(super) digest: [u8; 32],
     pub(super) n_place: u64,
     pub(super) scratch: PathBuf,
@@ -67,6 +68,7 @@ pub(super) struct Stage {
     pub(super) code: PathBuf,
     pub(super) root: ContentHash,
     pub(super) module: PathBuf,
+    pub(super) digest: [u8; 32],
     pub(super) n_place: u64,
 }
 
@@ -157,6 +159,7 @@ impl Wire for Order {
                 w.bytes(text(&stage.code));
                 w.bytes(&stage.root.0);
                 w.bytes(text(&stage.module));
+                w.bytes(&stage.digest);
                 w.u64(stage.n_place);
             }
             Self::Publish(child) => {
@@ -193,6 +196,7 @@ impl Wire for Order {
                 code: path(r)?,
                 root: ContentHash(hash(r)?),
                 module: path(r)?,
+                digest: hash(r)?,
                 n_place: r.u64()?,
             })),
             5 => Self::Publish(Child::get(r)?),
@@ -401,21 +405,20 @@ struct AdmittedPacked {
 }
 
 impl Host<'_> {
-    /// Admit the release at `root` and install its Place module, for a release
-    /// whose launch plan a pool Execution can serve.
-    fn admit(
+    /// Install the launcher-admitted module whose exact digest the order names.
+    fn install(
         &mut self,
         code: &std::path::Path,
         root: ContentHash,
         module: &std::path::Path,
+        digest: ContentHash,
     ) -> Result<(LaunchPlan, hirsel_mod::ServingRecipe, PackedImage), Error> {
         if self
             .admitted
             .as_ref()
             .is_none_or(|admitted| admitted.code != code || admitted.recipe.root != root)
         {
-            let (release, plan) = admit_packed(self.compiler, code, root)?;
-            let recipe = release.serving_recipe()?.ok_or("the release is no Place")?;
+            let (recipe, plan) = read_packed_launch(&CodeStore::new(code), root, self.compiler)?;
             self.admitted = Some(AdmittedPacked {
                 code: code.to_owned(),
                 plan,
@@ -424,13 +427,8 @@ impl Host<'_> {
         }
         let admitted = self.admitted.as_ref().expect("admitted above");
         let bytes = std::fs::read(module)?;
-        let image = PackedImage::open(
-            self.installer,
-            &admitted.recipe,
-            &bytes,
-            hirsel_mod::digest(&bytes),
-        )
-        .map_err(|refusal| format!("install: {refusal:?}"))?;
+        let image = PackedImage::open(self.installer, &admitted.recipe, &bytes, digest)
+            .map_err(|refusal| format!("install: {refusal:?}"))?;
         Ok((admitted.plan.clone(), admitted.recipe.clone(), image))
     }
 
@@ -450,7 +448,12 @@ impl Host<'_> {
         };
         let trace_wake = hirsel_rt_kernel::wake_phases::enabled();
         let child_start_ns = trace_wake.then(hirsel_rt_kernel::wake_phases::now_ns);
-        let (plan, recipe, image) = self.admit(&start.code, start.root, &start.module)?;
+        let (plan, recipe, image) = self.install(
+            &start.code,
+            start.root,
+            &start.module,
+            ContentHash(start.digest),
+        )?;
         let pool_adopted_ns = trace_wake.then(hirsel_rt_kernel::wake_phases::now_ns);
         let loader = self.installer.loader();
         let slot = PackedSlot::new(loader);
@@ -566,7 +569,12 @@ impl Host<'_> {
             return Err(failed("the pack host does not serve this Place".into()));
         }
         let (plan, _recipe, image) = self
-            .admit(&stage.code, stage.root, &stage.module)
+            .install(
+                &stage.code,
+                stage.root,
+                &stage.module,
+                ContentHash(stage.digest),
+            )
             .map_err(failed)?;
         let held = self.places.get_mut(&stage.child).expect("checked above");
         if !same_grants(&held.plan, &plan) {

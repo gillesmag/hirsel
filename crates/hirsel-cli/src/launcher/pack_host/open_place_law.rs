@@ -214,6 +214,17 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
         role: Role::Serving(1),
     };
     let digest = hirsel_mod::digest(&fs::read(&module).unwrap()).0;
+    let records_dir = work.path().join("objects");
+    fs::create_dir(&records_dir).unwrap();
+    let records = super::super::objects::Records::open(&records_dir).unwrap();
+    let record =
+        hirsel_core_driver::AssemblyRecord::new_packed(root, ContentHash::default(), &first_bytes);
+    records
+        .put_assembly(
+            &record,
+            super::super::objects::AssembledArtifact::Packed(&first_bytes),
+        )
+        .unwrap();
     let mut serve = serve_fixture(0, None);
     serve.packed_only = true;
     serve.idle = 60_000;
@@ -256,6 +267,19 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
             admitted: None,
         };
         ContainedWorker::scope(move |runtime| {
+            let mut other = start.clone();
+            other.digest[0] ^= 1;
+            order(
+                &mut host,
+                runtime,
+                Order::Start(Box::new(other)),
+                &[control.as_raw_fd(), front.as_raw_fd()],
+            );
+            assert!(matches!(
+                notice(&mut launcher),
+                Notice::Refused(refused, reason)
+                    if refused == child && reason == "install: NotAdmitted"
+            ));
             order(
                 &mut host,
                 runtime,
@@ -268,6 +292,16 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
                 panic!("the packed Place did not open its Store");
             };
             assert!(opened.version > 0);
+            records.put_description(&record, &opened.describe).unwrap();
+            let retained = records.module_path(record.identity);
+            let read = |allowance| {
+                super::super::objects::Records::read_module_description(&retained, allowance)
+            };
+            assert_eq!(read(n_place).unwrap().digest, digest);
+            assert!(read(n_place + 1).is_none());
+            fs::remove_file(&retained).unwrap();
+            fs::write(&retained, &first_bytes[..first_bytes.len() - 1]).unwrap();
+            assert!(read(n_place).is_none());
             write_message(&mut life, &HostCommand::StoreAccepted.encode(), &[]).unwrap();
             check_status(&mut ingress, &opened.release);
 

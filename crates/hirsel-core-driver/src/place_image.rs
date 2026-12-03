@@ -11,7 +11,7 @@ use cold::{ColdBytes, ColdInput, PlaceInputs, ReadOnlyMap};
 
 #[path = "place_image/runtime.rs"]
 mod runtime;
-pub use runtime::read_serve_services;
+pub use runtime::{read_packed_launch, read_serve_services};
 #[path = "place_image/describe.rs"]
 mod describe;
 
@@ -240,7 +240,7 @@ fn serving_recipe_from_root(
         |p| recipe.toolchain.binary_search(p).is_ok(),
         &Debit::unlimited(),
     )?
-    .expect("verified Place");
+    .ok_or(AdmissionError::Binding("missing placement in Serve entry"))?;
     let pin =
         |descriptor: &crate::placement::Descriptor<'_>, address| hirsel_mod::PinnedDescriptor {
             identity: descriptor.name.to_vec(),

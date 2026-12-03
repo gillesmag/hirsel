@@ -217,6 +217,13 @@ pub(crate) trait Images {
     fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String>;
     /// The one retained assembly whose executable image has `digest`.
     fn for_image(&self, digest: [u8; 32]) -> Result<Image, String>;
+    fn remember_description(
+        &self,
+        _assembly: [u8; 32],
+        _ready: &session::PlaceReady,
+    ) -> io::Result<()> {
+        Ok(())
+    }
     /// Remove every object that no kept assembly record reaches and that `reserved` does
     /// not hold for an admission in flight; answer how many.
     fn collect(
@@ -481,6 +488,13 @@ impl<I: Images> Launcher<I> {
                 ChildNotice::Event(event) => self.session.emit(event),
                 ChildNotice::ClaimReleased(child) => self.objects.release_claim(&child),
                 ChildNotice::Reply(child, reply) => {
+                    if let HostReply::Opened(ready) = &reply
+                        && let Some(assembly) = self.supervisor.serving_assembly(&child)
+                        && let Err(error) =
+                            self.objects.images.remember_description(assembly, ready)
+                    {
+                        eprintln!("hirsel host: could not retain Packed Describe: {error}");
+                    }
                     // A round reply is framed twice. Its child identity must fit
                     // beside the reply when relaying the result to the host.
                     let reply = match reply {

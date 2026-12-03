@@ -201,6 +201,36 @@ pub fn read_serve_services(
     recipe: &Recipe,
     compiler: hirsel_core_ids::CompilerIdentity,
 ) -> Result<hirsel_launch::Services, String> {
+    let (_, annex) = read_serve_entry(code, recipe)?;
+    let plan = retained_launch_plan(recipe, &annex, compiler)?;
+    Ok(crate::native_entry::launch_config::services(&plan))
+}
+
+/// Recover launch facts for a module the launcher has already admitted and
+/// assembled. Its installer must verify the exact module digest from that
+/// assembly, and check its private descriptors against the returned recipe.
+pub fn read_packed_launch(
+    code: &CodeStore,
+    root: ContentHash,
+    compiler: hirsel_core_ids::CompilerIdentity,
+) -> Result<(hirsel_mod::ServingRecipe, hirsel_core_net::LaunchPlan), String> {
+    let recipe = crate::code_admission::read_stored_recipe(code, root, None)
+        .map_err(|error| error.to_string())?;
+    let main = recipe.serve().ok_or("recipe lacks a Serve export")?;
+    let Role::Serve(wire::Serve::Place(placement)) = &main.role else {
+        return Err("the release is no Place".into());
+    };
+    let (body, annex) = read_serve_entry(code, &recipe)?;
+    let plan = retained_launch_plan(&recipe, &annex, compiler)?;
+    if serving_executor(true, &plan) != ServingExecutor::Packed {
+        return Err("the release serves in a dedicated process".into());
+    }
+    let serving = serving_recipe_from_root(root, &recipe, placement, &body)
+        .map_err(|error| error.to_string())?;
+    Ok((serving, plan))
+}
+
+fn read_serve_entry(code: &CodeStore, recipe: &Recipe) -> Result<(Module, Annex), String> {
     let main = recipe.serve().ok_or("recipe lacks a Serve export")?;
     let body_hash = find_member_body(code, recipe, main.address)?;
     let pair = recipe
@@ -214,8 +244,14 @@ pub fn read_serve_services(
     let annex_bytes = source.read_annex(pair).map_err(|e| e.to_string())?;
     let annex = Annex::decode(&annex_bytes, &decoded.module, &Debit::unlimited())
         .map_err(|e| e.to_string())?;
-    drop(decoded);
-    drop(body_bytes);
+    Ok((decoded.module, annex))
+}
+
+fn retained_launch_plan(
+    recipe: &Recipe,
+    annex: &Annex,
+    compiler: hirsel_core_ids::CompilerIdentity,
+) -> Result<hirsel_core_net::LaunchPlan, String> {
     let options = NativeOptions::development(
         compiler,
         recipe.launch.target.clone(),
@@ -224,8 +260,7 @@ pub fn read_serve_services(
         PathBuf::new(),
         PathBuf::new(),
     );
-    let plan = launch_plan(recipe, &annex, &options).map_err(|e| e.to_string())?;
-    Ok(crate::native_entry::launch_config::services(&plan))
+    launch_plan(recipe, annex, &options).map_err(|error| error.to_string())
 }
 
 fn find_member_body(

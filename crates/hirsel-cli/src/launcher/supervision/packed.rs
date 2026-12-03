@@ -370,6 +370,21 @@ impl ChildSupervisor {
             .is_some_and(|pack| pack.serving.contains(child))
     }
 
+    pub(in crate::launcher) fn serving_assembly(&self, child: &Child) -> Option<[u8; 32]> {
+        if !self.serves_packed(child) {
+            return None;
+        }
+        self.children
+            .get(child)?
+            .state
+            .selection
+            .as_ref()?
+            .assembly
+            .as_slice()
+            .try_into()
+            .ok()
+    }
+
     /// Order the step `command` names from the pack host: for Stage, the
     /// registration of `image` on the child's Execution; for Published, its
     /// publication. The command reaches the child when the host reports the step.
@@ -390,6 +405,7 @@ impl ChildSupervisor {
                     code: packed.code.clone(),
                     root: packed.root,
                     module: packed.module.clone(),
+                    digest: image.digest,
                     n_place: image.n_place,
                 }));
                 (

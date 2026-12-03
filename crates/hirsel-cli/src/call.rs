@@ -106,8 +106,13 @@ fn run_with(
             if !server.is_file() {
                 return Err(format!("{} is not a server executable", server.display()).into());
             }
-            let description =
-                Describe::read(&describe(server, options.n_place, options.place_timeout)?)?;
+            let description = match crate::launcher::objects::Records::read_module_description(
+                server,
+                options.n_place,
+            ) {
+                Some(description) => description,
+                None => Describe::read(&describe(server, options.n_place, options.place_timeout)?)?,
+            };
             Catalog::read(hirsel_sdk::manifest_json(&description)?.as_bytes())?
         }
         None => Catalog::fetch(url.as_ref().ok_or("call requires --url")?, options.timeout)?,

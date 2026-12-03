@@ -32,7 +32,7 @@ impl Records {
             .truncate(false)
             .open(root.join("LOCK"))?;
         owner.try_lock()?;
-        for name in ["images", "assemblies", "modules"] {
+        for name in ["images", "assemblies", "modules", "descriptions"] {
             fs::create_dir_all(root.join(name))?;
         }
         sync_dir(&root)?;
@@ -174,6 +174,60 @@ impl Records {
         self.key("modules", assembly)
     }
 
+    /// Runner supplies the full Describe for the artifact and allowance it opened.
+    pub(crate) fn put_description(&self, record: &AssemblyRecord, bytes: &[u8]) -> io::Result<()> {
+        let description = hirsel_sdk::Describe::read(bytes)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+        if !record.packed
+            || description.digest != record.digest.0
+            || bytes.len() as u64 > description.n_place
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Packed Describe binding",
+            ));
+        }
+        write_record(
+            &self.key("descriptions", record.identity),
+            bytes,
+            0o400,
+            true,
+        )
+    }
+
+    pub(crate) fn read_module_description(
+        module: &Path,
+        n_place: u64,
+    ) -> Option<hirsel_sdk::Describe> {
+        let abs = std::path::absolute(module).ok()?;
+        let module_dir = abs
+            .parent()
+            .filter(|dir| dir.ends_with("objects/modules"))?;
+        let objects = Self::read_only(module_dir.parent()?).ok()?;
+        let assembly =
+            hirsel_core_driver::native::recipe_build::parse_root(abs.file_name()?.to_str()?)
+                .ok()?;
+        let record = objects.assembly(assembly).ok()?;
+        if !record.packed {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        File::open(objects.key("descriptions", assembly))
+            .ok()?
+            .take(n_place.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > n_place {
+            return None;
+        }
+        let description = hirsel_sdk::Describe::read(&bytes).ok()?;
+        if description.n_place != n_place || description.digest != record.digest.0 {
+            return None;
+        }
+        let module = fs::read(&abs).ok()?;
+        (hirsel_mod::digest(&module) == record.digest).then_some(description)
+    }
+
     /// Read and verify the Place module of a packed assembly against its recorded digest.
     pub(crate) fn open_module(
         &self,
@@ -207,6 +261,7 @@ impl Records {
         for (name, keep) in [
             ("assemblies", assemblies),
             ("modules", assemblies),
+            ("descriptions", assemblies),
             ("images", images),
         ] {
             let dir = self.root.join(name);

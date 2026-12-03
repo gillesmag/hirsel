@@ -225,6 +225,7 @@ fn switch(install: &Path, work: &Path) {
                     code: release.code.clone(),
                     root: release.root,
                     module: release.module.clone(),
+                    digest: release.digest,
                     n_place: N_PLACE,
                 }))
             };
