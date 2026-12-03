@@ -16,7 +16,7 @@ function assertCliReturned(fate, value) {
 const answered = value => ({tag: 'Returned', value});
 const historyUnavailable = {tag: 'Refused', value: {tag: 'HistoryUnavailable'}};
 const unknown = {tag: 'LocallyUnknown'};
-const within = (answer, what) => Promise.race([answer, new Promise((_, fail) => {
+export const within = (answer, what) => Promise.race([answer, new Promise((_, fail) => {
   setTimeout(() => fail(new Error(`${what}: no answer in 15 s`)), 15000).unref();
 })]);
 async function committedKey(fault) {
@@ -62,7 +62,7 @@ async function startPlace(executable, mode, directory) {
   }
 }
 
-function observedSocket(frame, sends, receives) {
+export function observedSocket(frame, sends, receives) {
   return (url, protocol) => {
     const ws = new WebSocket(url, protocol);
     ws.binaryType = 'arraybuffer';
@@ -85,7 +85,7 @@ function observedSocket(frame, sends, receives) {
   };
 }
 
-function outcomes(frame) {
+export function outcomes(frame) {
   if (frame.tag === 'Batch') return frame.values[4];
   if (frame.tag === 'Reset') return frame.values[3];
   return [];

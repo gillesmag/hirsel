@@ -5,11 +5,64 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 
 from std_native import ROOT, source_manifest
 from store_tests import place_fixture
+
+
+def dev_reload(compiler, node, tests):
+    sys.path.insert(0, str(ROOT / 'tools/tests'))
+    from wire_process import stop_process
+
+    with tempfile.TemporaryDirectory(prefix='hirsel-sdk-reload-') as tmp:
+        work = Path(tmp)
+        place = work / 'board'
+        place.mkdir()
+        (work / 'hirsel.hcfg').write_text('''pkg_v1.Workspace(
+    members: ["board"],
+    dev: Some([("board", DevPlace(sdk: Some([Ts("sdk/board")])))]),
+)
+''')
+        (place / 'hirsel.hcfg').write_text('''pkg_v1.Package(
+    name: "local/board",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main"), ("ingress_fixture.hirsel", "ingress_fixture")],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("store", Toolchain(package: "store", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+    ],
+    program: Some(Program(exports: Some([("replay", Export(role: Replay, function: "replay"))]))),
+)
+''')
+        source = place / 'main.hirsel'
+        shutil.copyfile(tests / 'client_reload_place.hirsel', source)
+        shutil.copyfile(tests.parent / 'fixtures/ingress.hirsel', place / 'ingress_fixture.hirsel')
+        command = [compiler, 'dev', '.', '--member', 'board', '--backend', 'cranelift',
+                   '--set', 'place.n_place=1048576', '--json']
+        dev = subprocess.Popen(command, cwd=work, stdout=subprocess.PIPE, text=True)
+        try:
+            for line in dev.stdout:
+                print(line, end='', flush=True)
+                data = json.loads(line).get('payload', {})
+                if data.get('state') in ('Failed', 'SdkFailed', 'RestartFailed'):
+                    raise AssertionError(data)
+                if data.get('service') == 'public':
+                    port = data['address'].rsplit(':', 1)[1]
+                    break
+            else:
+                raise AssertionError(f'dev exited before listening: {dev.wait()}')
+            subprocess.run([node, tests / 'client_reload.mjs', port, work / 'sdk/board', source],
+                           cwd=work, check=True)
+        finally:
+            stop_process(dev)
+            print(dev.stdout.read(), end='')
 
 
 def main():
@@ -17,9 +70,16 @@ def main():
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_ARCHIVE'))
     parser.add_argument('--node', type=Path, required=True)
+    parser.add_argument('--case', choices=['dev_reload'],
+                        help='run the dev reload law with an installed --compiler')
     args = parser.parse_args()
     compiler = args.compiler.resolve()
     tests = ROOT / 'core/programs/runner/tests'
+    if args.case == 'dev_reload':
+        dev_reload(compiler, args.node.resolve(), tests)
+        return
+    if args.runtime is None:
+        parser.error('pass --runtime or set HIRSEL_CORE_RT_ARCHIVE')
     with tempfile.TemporaryDirectory(prefix='hirsel-sdk-recovery-') as tmp:
         work = Path(tmp)
         corpus = source_manifest(ROOT, 'runner', ['runner'], tests / 'client_recovery_place.hirsel')
