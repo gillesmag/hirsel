@@ -802,6 +802,14 @@ fn host_writer_expect_reply(mut host_in: ReadHalf, expected: HostReply) -> Resul
 }
 
 @test
+fn test_archive_expiry_requires_launcher_rights() -> Result[(), String] {
+    match fleet_archive_expiry_rights() {
+        None => Ok(()),
+        Some(_) => Error("ordinary Runner received Fleet archive expiry rights"),
+    }
+}
+
+@test
 fn test_host_opened_archive_receipt(n: Net) -> Result[(), String] waits {
     let mut current = copy_status(latest.read(result.unwrap(status_root())))
     current.activation = 3u64
