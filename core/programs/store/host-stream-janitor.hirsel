@@ -13,6 +13,7 @@ pub type JanitorAsk: send {
     prefix: String,
     pair: history.HistoryPair,
     origin: Option[history.HistoryOrigin],
+    live_sid: Option[(u64, u64)],
     level: String
 }
 
@@ -23,14 +24,14 @@ fn stream_head_at(capture: history.HistoryCapture, store: types.StoreKey, prefix
         client).bucket
 }
 
-fn janitor_observation(cause: JanitorCause, capture: history.HistoryCapture, prefix: String) ->
-    Option[JanitorAsk] {
+fn janitor_observation(cause: JanitorCause, capture: history.HistoryCapture, prefix: String,
+    attach: Option[format.Attach]) -> Option[JanitorAsk] {
     if list.len(capture.config.levels) != 1 {
         return None
     }
     Some(JanitorAsk(cause, store: capture.head.store, prefix: string.from(prefix),
         pair: capture.head.pair, origin: clone(capture.head.origin),
-        level: string.from(capture.config.levels[0])))
+        live_sid: format.attach_live_sid(attach), level: string.from(capture.config.levels[0])))
 }
 
 // Per-foreign-stream janitor watcher (§12.11.8 "Dead and collecting streams"):

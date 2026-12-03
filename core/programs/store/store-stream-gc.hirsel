@@ -569,7 +569,8 @@ fn stream_gc_poll_pins(mut s: StreamService, deadline: u64) -> Result[(), types.
                 }
             }
             if straggler {
-                if let Some(take ask) = janitor_observation(StragglerPin, capture, place_prefix) {
+                if let Some(take ask) = janitor_observation(StragglerPin, capture, place_prefix,
+                    attach) {
                     stream_push_janitor_ask(mut s, take ask)
                 }
             }

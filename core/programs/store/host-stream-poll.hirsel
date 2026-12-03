@@ -490,7 +490,7 @@ fn stream_orphan_head_poll(mut s: StreamService, store: types.StoreKey, epoch: u
         None
     }
     if still_live && aged {
-        if let Some(take ask) = janitor_observation(OrphanHold, capture, place_prefix) {
+        if let Some(take ask) = janitor_observation(OrphanHold, capture, place_prefix, attach) {
             stream_push_janitor_ask(mut s, take ask)
         }
     }

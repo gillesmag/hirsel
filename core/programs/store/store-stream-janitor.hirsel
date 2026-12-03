@@ -31,6 +31,10 @@ pub fn janitor_ask_store(ask: JanitorAsk) -> StoreId {
     store_key_from_rep(ask.store)
 }
 
+pub fn janitor_ask_live_sid(ask: JanitorAsk) -> Option[(u64, u64)] {
+    ask.live_sid
+}
+
 pub fn janitor_ask_level(ask: JanitorAsk) -> String {
     string.from(ask.level)
 }

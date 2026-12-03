@@ -44,8 +44,8 @@ fn stream_q4_claim(take b: Q4Claimant) -> Result[(), Error] waits {
         fail("L90-Q4: the refused admission changed the acknowledged rows")
     }
     let mut observer = stream_endpoint_client(endpoint, clock, tasks, 202, "", "us-east-1")?
-    let (take marker, _) = s3.fetch(mut observer, "q4-end", list.new(), s3.deadline_after_ms(
-        observer, BUCKET_LAW_OP_MS))
+    let (take marker, _) = s3.fetch(mut observer, "q4-end", list.new(),
+        s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS))
     if let Error(NotFound) = marker {} else {
         fail("L90-Q4: the marker key was found")
     }
@@ -166,8 +166,8 @@ fn stream_q4_rows(s: s3.bucket.Bucket, tasks: Tasks, reg: String) -> Result[List
     let mut raw: Bytes = list.with_capacity(256)
     let _ = failure_result_from_rep(history.history_fetch(mut client, reg, mut raw,
         s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)))?
-    let mut body = failure_result_from_rep(manifest.stream_register_decode(raw,
-        host_stream_id_to_rep(stream_law_sid()), 0))?
+    let mut body = failure_result_from_rep(
+        manifest.stream_register_decode(raw, host_stream_id_to_rep(stream_law_sid()), 0))?
     Ok(replace(mut body.rows, list.new()))
 }
 
@@ -190,9 +190,9 @@ fn stream_q4_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random, reg: String, atte
     let mut genesis_options = bucket_order_options(true)
     genesis_options.limits = Some(small_place_limits())
     genesis_options.streams_max = Some(1)
-    let mut made = open_authority_funded(tasks, object_authority(take client_x, "bucket",
-        BUCKET_LAW_OP_MS), s.time, r, genesis_options) ?=> |Refusal(error: take problem,
-        ..)| take problem
+    let mut made = open_authority_funded(tasks,
+        object_authority(take client_x, "bucket", BUCKET_LAW_OP_MS), s.time, r,
+        genesis_options) ?=> |Refusal(error: take problem, ..)| take problem
     let _ = bucket_law_rows_table(mut made)?
     close(take made)?
     let slot_a = journal_slot(mut service)?
@@ -236,8 +236,8 @@ fn stream_q4_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random, reg: String, atte
     let client_c = stream_service_client(s, tasks, 87, "p1/", "us-east-1")?
     let attached_c = streamed(object_authority(take client_c, "bucket", BUCKET_LAW_OP_MS),
         take slot_c)?
-    let mut later = open_authority_funded(tasks, take attached_c, s.time, r, bucket_order_options(
-        false)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut later = open_authority_funded(tasks, take attached_c, s.time, r,
+        bucket_order_options(false)) ?=> |Refusal(error: take problem, ..)| take problem
     let expected_rows = if attempt == Takeover {
         3u64
     } else {
@@ -305,8 +305,8 @@ fn bucket_stream_claim_reuses_grant_after_conflict(c: Clock, r: Random, tasks: T
         seed: 241, expect_rows: Some(1), close_after: true)
     let challenger = task.spawn(tasks, bytes 33554432, take job, stream_unhold_claim_task)
     result.unwrap(s3.sim.requested(sim.endpoint, "PUT", "p1/head", 5))
-    let token = stream_q4_one(stream_q4_rows(sim, tasks, reg_key)?, false, string.from(
-        "the first claim did not have a Held token"))?
+    let token = stream_q4_one(stream_q4_rows(sim, tasks, reg_key)?, false,
+        string.from("the first claim did not have a Held token"))?
     stream_claim_advance_same_pair(sim, tasks)?
     stream_service_marker(sim, tasks, string.from("conflict-release"))?
     result.unwrap(s3.sim.requested(sim.endpoint, "PUT", reg_key, 5))
@@ -342,13 +342,13 @@ fn stream_q4_tail_grant(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error
     let deadline = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let id = StoreId(hi: 1, lo: 1)
     let sid = stream_law_sid()
-    let mut lane = failure_result_from_rep(host_stream.stream_lane(host_stream_id_to_rep(sid), 1, 4,
-        store_key_to_rep(id)))?
+    let mut lane = failure_result_from_rep(
+        host_stream.stream_lane(host_stream_id_to_rep(sid), 1, 4, store_key_to_rep(id)))?
     let mut buffers = failure_result_from_rep(host_stream.stream_tail_buffers())?
     let start = failure_result_from_rep(types.capacity(pages.main_state(pages.empty_roots(), 0,
         0)))?
-    let mut replayed = failure_result_from_rep(pager.journal_replay(take start, 0, limits_to_rep(
-        small_place_limits())))?
+    let mut replayed = failure_result_from_rep(
+        pager.journal_replay(take start, 0, limits_to_rep(small_place_limits())))?
     let floor: core.Cell[u64] = cell.new(0)
     let witness: Bytes = list.new()
     // A grant of one byte cannot allocate even the batch key.
@@ -367,8 +367,8 @@ fn stream_claim_advance_same_pair(sim: s3.bucket.Bucket, tasks: Tasks) -> Result
     let due = s3.deadline_after_ms(client, UNHOLD_OP_MS)
     let mut witness: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
     let tag = history.history_fetch_head(mut client, mut witness, due) ?=> |problem| Remote(problem)
-    let (take observed, take previous) = failure_result_from_rep(history.history_decode_head_attach(
-        witness))?
+    let (take observed, take previous) = failure_result_from_rep(
+        history.history_decode_head_attach(witness))?
     let Some(take attach) = take previous else {
         fail("the incumbent was not attached")
     }
@@ -384,4 +384,83 @@ fn stream_claim_advance_same_pair(sim: s3.bucket.Bucket, tasks: Tasks) -> Result
     } else {
         fail("the incumbent's same-pair head write did not apply")
     }
+}
+
+@test
+fn fleet_stream_observes_assigned_head(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30226))
+    let result = observe_fleet_heads(sim, tasks)
+    let report = s3.bucket.finish(take sim)
+    result?
+    let mut reads = 0u64
+    let mut writes = 0u64
+    for request in report.requests {
+        if request.key != "p1/head" {
+            fail("observation accessed an object outside the Place head")
+        }
+        match request.method {
+            "GET" => {
+                reads += 1
+            },
+            "PUT" => {
+                writes += 1
+            },
+            _ => fail("unexpected operation while observing a Place"),
+        }
+    }
+    if reads != 6 || writes != 4 {
+        fail("each observation requires one GET and only the four fixture writes")
+    }
+    Ok(())
+}
+
+fn observe_fleet_heads(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
+    let mut probe = stream_service_client(sim, tasks, 234, "p1/", "us-east-1")?
+    if let Some(_) = observe_stream_head(mut probe, None, UNHOLD_OP_MS)? {
+        fail("absent Place has a serving observation")
+    }
+    let head = stream_law_head(5)
+    let id = store_key_from_rep(head.store)
+    let payload = failure_result_from_rep(history.history_config_bytes(
+        history.object_history_config(s3.bucket_config(probe), "bucket")))?
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    failure_result_from_rep(history.history_encode_head(mut raw, head, payload))?
+    let ctx = format.DiskContext(store: head.store, role: 7, seq: head.entry.seq)
+    let sid = stream_law_sid()
+    let tails: List[Option[format.StreamRef]] = [None, Some(
+        format.StreamRef(sid: host_stream_id_to_rep(sid), inc: 3, from_seq: 40, from_frame: 2))]
+    for selected_tail in tails {
+        failure_result_from_rep(history.history_encode_head(mut raw, head, payload))?
+        failure_result_from_rep(format.stream_attach_append(mut raw, ctx,
+            format.Attach(settles: 6, live: selected_tail, sealed: list.new())))?
+        witness_law_put(mut probe, "head", clone(raw))?
+        let Some(current) = observe_stream_head(mut probe, Some(id), UNHOLD_OP_MS)? else {
+            fail("serving Place disappeared")
+        }
+        let expected = match selected_tail {
+            Some(_) => Some((sid.hi, sid.lo)),
+            None => None,
+        }
+        if current.live_sid != expected || current.claim.epoch != 1 || current.store != id ||
+            current.origin != None || format.read_le(current.claim.holder, 0, 8) != 11 ||
+            format.read_le(current.claim.holder, 8, 8) != 12 {
+            fail("observation lost the assigned Store, claim or live selector")
+        }
+    }
+    if let Error(Foreign) = observe_stream_head(mut probe, Some(StoreId(hi: 0, lo: 1)),
+        UNHOLD_OP_MS) {} else {
+        fail("observation accepted another Store")
+    }
+    let terminal = history.PlaceTombstone(store: head.store, authority_kind: 1,
+        pair: history.HistoryPair(epoch: 2, holder: head.pair.holder), attempt: [0x73; 16])
+    failure_result_from_rep(history.history_encode_place_tombstone(mut raw, terminal, payload))?
+    witness_law_put(mut probe, "head", take raw)?
+    if let Error(PlaceRemoved) = observe_stream_head(mut probe, Some(id), UNHOLD_OP_MS) {} else {
+        fail("terminal Place supplied a serving observation")
+    }
+    witness_law_put(mut probe, "head", clone(b"truncated"))?
+    if let Error(Corrupt(_)) = observe_stream_head(mut probe, Some(id), UNHOLD_OP_MS) {} else {
+        fail("malformed head was treated as absent")
+    }
+    Ok(())
 }

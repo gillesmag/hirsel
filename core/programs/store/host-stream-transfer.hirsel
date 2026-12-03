@@ -1,3 +1,5 @@
+pub type StreamPredecessor: codec + cross = NoLivePredecessor | Exact(String, u64, u64)
+
 // The Store fields that follow a private slot admission. The receiver constructs
 // process-local channels for this grant. Only the helper owns the service's channels.
 pub type SlotGrant: codec + cross {
@@ -19,9 +21,9 @@ pub fn slot_genesis(link: SlotLink) -> Option[types.StoreKey] {
 }
 
 pub fn slot_grant(slot: ServiceSlotHandle, genesis: Option[types.StoreKey]) -> SlotGrant {
-    SlotGrant(slot: slot.slot, sid_hi: slot.sid.hi, sid_lo: slot.sid.lo, endpoint: string.from(
-        slot.endpoint), aws_region: string.from(slot.aws_region), bucket: string.from(slot.bucket),
-        root: string.from(slot.root), slot_bytes: slot.slot_bytes,
+    SlotGrant(slot: slot.slot, sid_hi: slot.sid.hi, sid_lo: slot.sid.lo,
+        endpoint: string.from(slot.endpoint), aws_region: string.from(slot.aws_region),
+        bucket: string.from(slot.bucket), root: string.from(slot.root), slot_bytes: slot.slot_bytes,
         max_batch_bytes: slot.max_batch_bytes, max_rows: slot.max_rows, genesis)
 }
 
@@ -32,8 +34,8 @@ pub type SlotRelay: send {
 }
 
 pkg fn import_slot(grant: SlotGrant) -> Result[(ServiceSlotHandle, SlotRelay), types.Failure] {
-    let (take data, take frames): (Client[SlotMsg], Inbox[SlotMsg]) = types.capacity(conn.new(
-        STREAM_SLOT_CHUNKS, bytes grant.slot_bytes))?
+    let (take data, take frames): (Client[SlotMsg], Inbox[SlotMsg]) = types.capacity(
+        conn.new(STREAM_SLOT_CHUNKS, bytes grant.slot_bytes))?
     let (take bell, take bells): (Client[u32], Inbox[u32]) = types.capacity(conn.new(1, bytes 0))?
     let (take reports, take notices): (Client[SlotReport], Inbox[SlotReport]) = types.capacity(
         conn.new(grant.max_rows + 4, bytes 0))?
@@ -48,9 +50,9 @@ pkg fn import_slot(grant: SlotGrant) -> Result[(ServiceSlotHandle, SlotRelay), t
 
 pub fn share_slot(slot: ServiceSlotHandle) -> ServiceSlotHandle {
     ServiceSlotHandle(data: conn.client(slot.data), bell: conn.client(slot.bell),
-        reports: conn.client(slot.reports), slot: slot.slot, sid: slot.sid, endpoint: string.from(
-        slot.endpoint), aws_region: string.from(slot.aws_region), bucket: string.from(slot.bucket),
-        root: string.from(slot.root), slot_bytes: slot.slot_bytes,
+        reports: conn.client(slot.reports), slot: slot.slot, sid: slot.sid,
+        endpoint: string.from(slot.endpoint), aws_region: string.from(slot.aws_region),
+        bucket: string.from(slot.bucket), root: string.from(slot.root), slot_bytes: slot.slot_bytes,
         max_batch_bytes: slot.max_batch_bytes, max_rows: slot.max_rows, genesis: slot.genesis)
 }
 
@@ -58,8 +60,8 @@ pub fn transfer_attach(slot: ServiceSlotHandle, store: types.StoreKey, epoch: u6
     prefix: String) -> Result[Inbox[journal.SlotAck], types.Failure] waits {
     let (take send, take inbox): (Client[journal.SlotAck], Inbox[journal.SlotAck]) = types.capacity(
         conn.new(STREAM_SLOT_ACKS, bytes 0))?
-    if let Error(_) = conn.send(slot.data, SlotAttach(store.hi, store.lo, epoch, string.from(
-        prefix), take send)) {
+    if let Error(_) = conn.send(slot.data,
+        SlotAttach(store.hi, store.lo, epoch, string.from(prefix), take send)) {
         return Error(Io(Closed))
     }
     let _ = conn.try_send(slot.bell, slot.slot)

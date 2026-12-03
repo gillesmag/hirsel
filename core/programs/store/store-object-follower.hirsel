@@ -112,22 +112,53 @@ pub fn follower_head(f: Follower) -> Result[HeadView, Error] {
 // never opens a writer or reads tails.
 pub fn head_view(mut client: s3.Client, expect: Option[StoreId], op_ms: u64) -> Result[HeadView,
     Error] waits {
-    let deadline = s3.deadline_after_ms(client, op_ms)
-    let mut scratch = disk_allocation(fn() -> Result[Bytes, Error] {
-        Ok(list.with_capacity(history.HISTORY_HEAD_LIMIT))
-    })?
-    let outcome = failure_result_from_rep(
-        history.history_fetch_serving_head(mut client, mut scratch, deadline))
-    match take outcome {
-        Ok(_) => (),
-        Error(Remote(NotFound)) => return Error(NotFound),
-        Error(take problem) => return Error(take problem),
+    let Some((take head, _)) = checked_open_head(mut client, expect, op_ms)? else {
+        return Error(NotFound)
     }
-    let (take capture, _) = failure_result_from_rep(history.history_decode_head_attach(scratch))?
-    failure_result_from_rep(
-        manifest.check_expected_store(optional_store_key_to_rep(expect), capture.head.store))?
+    history_head_view(head)
+}
+
+pub type StreamHeadObservation {
+    store: StoreId,
+    claim: Claim,
+    origin: Option[Origin],
+    live_sid: Option[(u64, u64)]
+}
+
+pub fn observe_stream_head(mut client: s3.Client, expect: Option[StoreId], op_ms: u64) -> Result[
+    Option[StreamHeadObservation], Error] waits {
+    let Some((take head, live_sid)) = checked_open_head(mut client, expect, op_ms)? else {
+        return Ok(None)
+    }
+    let origin = match head.origin {
+        Some(o) => Some(origin_from_history(o)?),
+        None => None,
+    }
+    Ok(Some(StreamHeadObservation(store: store_key_from_rep(head.store),
+        claim: claim_from_pair(head.pair)?, origin: take origin, live_sid)))
+}
+
+fn checked_open_head(mut client: s3.Client, expect: Option[StoreId], op_ms: u64) -> Result[Option[(
+    history.HistoryHead, Option[(u64, u64)])], Error] waits {
+    let deadline = s3.deadline_after_ms(client, op_ms)
+    let mut scratch = failure_result_from_rep(manifest.disk_read_buffer(
+        history.HISTORY_HEAD_LIMIT))?
+    match history.history_fetch(mut client, "head", mut scratch, deadline) {
+        Ok(_) => (),
+        Error(Remote(NotFound)) => return Ok(None),
+        Error(take problem) => return Error(failure_from_rep(take problem)),
+    }
+    let expected = optional_store_key_to_rep(expect)
+    if let Some(removed) = failure_result_from_rep(
+        history.history_decode_place_tombstone(scratch, client))? {
+        failure_result_from_rep(manifest.check_expected_store(expected, removed.store))?
+        return Error(PlaceRemoved)
+    }
+    let (take capture, take attach) = failure_result_from_rep(
+        history.history_decode_head_attach(scratch))?
+    failure_result_from_rep(manifest.check_expected_store(expected, capture.head.store))?
     failure_result_from_rep(history.history_check_namespace(capture, client))?
-    history_head_view(capture.head)
+    Ok(Some((capture.head, format.attach_live_sid(attach))))
 }
 
 // Settles an outstanding Fleet `Permit` (STORE-SPEC §12.3 "Settlement")

@@ -565,6 +565,7 @@ pkg_v1.Package(
             ("store@1/store/bucket_stream_slot_refusals", TestRun(root_limit: Some(268435456))),
             ("store@1/store/bucket_stream_reissues_overwritten_settle", TestRun(root_limit: Some(268435456))),
             ("store@1/store/bucket_stream_claim_admission", TestRun(root_limit: Some(402653184))),
+            ("store@1/store/fleet_stream_observes_assigned_head", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_unhold_race", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_unhold_token_pinning", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_unhold_idle_settle", TestRun(root_limit: Some(402653184))),

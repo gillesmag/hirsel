@@ -92,8 +92,8 @@ pub fn stream_ref_put(mut raw: Bytes, r: StreamRef) {
 
 pub fn stream_ref_read(raw: Bytes, at: u64) -> StreamRef {
     StreamRef(sid: types.HostStreamIdRep(hi: read_le(raw, at, 8), lo: read_le(raw, at + 8, 8)),
-        inc: read_le(raw, at + 16, 8), from_seq: read_le(raw, at + 24, 8), from_frame: int.narrow(
-        read_le(raw, at + 32, 4)))
+        inc: read_le(raw, at + 16, 8), from_seq: read_le(raw, at + 24, 8),
+        from_frame: int.narrow(read_le(raw, at + 32, 4)))
 }
 
 pub fn stream_attach_bytes(a: Attach) -> u64 {
@@ -450,4 +450,14 @@ pub fn stream_slice_check(key: String, row: BatchRow, raw: Bytes) -> Result[(), 
         }
     }
     Ok(())
+}
+
+pub fn attach_live_sid(attach: Option[Attach]) -> Option[(u64, u64)] {
+    let Some(a) = attach else {
+        return None
+    }
+    let Some(tail) = a.live else {
+        return None
+    }
+    Some((tail.sid.hi, tail.sid.lo))
 }
