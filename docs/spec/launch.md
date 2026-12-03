@@ -2665,7 +2665,8 @@ refused before the catalog is read.
 name ("The operator CLI"). For a class child that generation is the tombstone: `ensure`
 of its key answers `Error(Gone)` in every later state, including after a host restart and
 a catalog recovery, and no later child opens its store location. A Hub that takes a
-tenant on again uses a new key.
+tenant on again uses a new key. If a new class incarnation creates a child with the
+same application key, Fleet must give it a fresh numeric Place and Bucket prefix.
 
 **A tombstone is a permanent catalog row.** Each removed key leaves its name generation,
 one row, and no operation removes that row. `remove` releases the child's charges, so
@@ -2721,15 +2722,18 @@ ordinary group of its executor.
    `Error(Gone)` and the Front answers 404.
 2. The host drains a live child through `Retire(group, incarnation)`
    (RUNNER-SPEC §14.5).
-3. The store's disposition is the class line's `retire`. With `Keep` the store stays,
-   detached from every group, and its pending triggers never run. With `Delete`, the
-   host records the owed Disk deletion in the transaction that removes the group rows
-   and retries until the Store is empty (RUNNER-SPEC §14.5). For a Bucket-seated
-   child with `Delete`, step 1 records the Fleet Place number and owed removal in
-   the catalog. The host can acknowledge the Hub while the controller is offline.
-   It retries the authenticated request after restart. Fleet fences that child's
-   prefix and designates the eraser. The operator's Fleet remove uses the same
-   class retirement and erase. The Hub and its other children keep their seats.
+3. The class line sets the Store disposition. With `Keep`, the detached Store stays
+   and its pending triggers never run. For a Directory with `Delete`, the host records
+   the owed Disk deletion when it removes the group rows and retries until the Store
+   is empty (RUNNER-SPEC §14.5). For a Bucket seat with `Delete`, step 1 also commits
+   the removal request under the catalog's authenticated binding of Fleet Place number
+   P to this Hub, class, key, child incarnation and approved disposition and revision.
+   The host retries the signed request until Fleet commits `Removing`, including
+   after a restart. Operator removal by P and class retirement batches use the same
+   transaction. A racing first seat records P for this retirement or is refused.
+   Fleet designates an eraser for P and the exact claim. The eraser installs the
+   terminal Bucket head. Its first authorized sweep leaves only that head, and the
+   janitor re-sweeps the prefix forever. The Hub and its other children keep serving.
    See [FLT-10](fleet.md#removing-a-bucket-seated-class-child).
 4. The row is removed. The name generation stays as the tombstone.
 

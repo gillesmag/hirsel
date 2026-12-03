@@ -1365,24 +1365,23 @@ succeed, and the restarted group serve the acknowledged value after own-claim re
 
 ### Removing a Place
 
-A Place's Store belongs to the Fleet. A host erases a Place's prefix only under a claim
-the Fleet signed for that purpose.
+Fleet removes every Bucket Place by installing a permanent `PlaceTombstone` at
+its enrolled `place/<P>/head`. The Store record, its conditional write and its
+readback are specified in [STORE-SPEC §12.3](../../core/programs/store/STORE-SPEC.md#123-claim-advance-and-the-head-poll).
+A validated terminal head makes serving operations refuse with `PlaceRemoved`.
+The removal consumes P permanently.
 
 - **The request.** `hirsel fleet remove --place P --state DIR [--wait[=DURATION]]
-  [--json]` asks the controller to remove Place P. The controller commits the Place as
-  `Removing` in `fleet@1`. From that commit it issues no deploy, move or permit for P
-  other than removal's. Only a Place for which the controller has never issued a signed
-  assignment can go straight to `Removed`. In the transaction that records a genesis
-  assignment, the controller retains its recipient (node and incarnation) and the
-  highest generation issued to that recipient. An FLT-4 refusal, redeploy, or subsequent
-  head binding preserves this record. The removal generation is strictly greater than
-  every assignment generation issued for P. A fresh controller seals a provenance
-  marker with the ledger in its first catalog declaration. Opening an older catalog
-  preserves the absence of that marker. A controller whose catalog lacks the marker
-  refuses settlement, even when its recipient table is empty. The owner can submit
-  `RemovePlace(P)` on the controller's administrative `fleet.sock`. A repeated request
-  reads the durable removal generation, phase and outstanding recipient count.
-  Only a catalog with complete genesis and stream histories may settle removal.
+  [--json]` submits `RemovePlace(P)` to the controller's administrative
+  `fleet.sock`. The controller commits `Removing` in `fleet@1` at a generation
+  above every assignment it has issued for P. It stops deploys, moves and
+  serving permits for P and withdraws its route. Repeats return the recorded
+  generation, phase and outstanding work. The genesis assignment transaction
+  retains each recipient, its incarnation and highest issued generation through
+  refusals, redeploys and head binding. Only complete histories, recorded since
+  catalog creation, can establish that a number never had a seat, assignment or
+  Bucket publication authority. Fleet can retire such an unused number directly.
+  An issued assignment with no observed genesis takes the tombstone path.
 - **Who could hold a pin.** The controller owns a ledger in `fleet@1`, outside the
   Place and its stream roots. Before the catalog can give a seated writer or janitor
   access to a stream for P, it needs a controller-signed grant for P, the assigned
@@ -1401,224 +1400,170 @@ the Fleet signed for that purpose.
   this commit is either in the frozen set or refused. Completeness starts with
   the first catalog declaration, before any grant. Missing provenance keeps final
   erase closed, even for an empty table or a Place that never moved.
-- **The genesis fence.** Before authorizing erase, the controller fences every
-  recorded genesis recipient. It sends a signed fence to each outstanding catalog.
-  The catalog durably rejects assignments below the removal generation for P
-  across restart and group re-creation. A catalog
-  `FenceReceipt(place, node, incarnation, remove_gen)` proves that its floor
-  advanced before any of its launches could issue a conditional head create.
-  For a Bucket-seated class child with `retire: Delete`, the Bucket fence below
-  also covers launched, unreachable and indeterminate recipients. For other
-  Places a possible launch requires eviction and Bucket credential revocation.
-- **Attestation.** Enrollment binds a separate Ed25519 catalog public key to the NodeId.
-  Only the platform or launcher holds the signing key, outside `STATE/fleet` and every
-  directory the link helper can read. The controller verifies each receipt against that
-  key and its pending Place, recipient, incarnation and removal generation. Fence and
-  erase receipts have distinct signature domains. The link helper only relays them.
-  Outside the class-child Bucket fence, a recipient stays outstanding until its
-  verified fence arrives or the node is evicted and its Bucket credentials are
-  revoked. For eviction the controller requires the durable roster tombstone
-  `Revoked`. After revoking that node's external Bucket credentials, the
-  administrator sends `ConfirmBucketRevoked(node)` through the local owner's
-  `fleet.sock`. The controller refuses the request until the tombstone exists.
-  It records the roster revision durably before releasing that node's outstanding
-  fences. The placement socket and Fleet link cannot submit this confirmation.
-  Credential revocation cannot recall a copy of
-  an earlier conditional create still deliverable by the object service. Deleting the
-  head while such a copy is deliverable is outside the guarantee.
-- **The erase barrier.** After all recipients are fenced, including those issued an
-  order before a different host bound the Store, the controller authorizes one eraser.
-  For an unbound genesis, the eraser drains the designated prefix and the catalog signs
-  `RemoveReceipt(place, node, incarnation, remove_gen)` only after the launcher reports
-  `StoreDeleted`. The controller verifies that receipt and independently observes an
-  absent Bucket head before settling. An unanswered fence or erase stays `Removing`.
-- **The order.** Removal is a move whose destination erases. The controller issues a
-  `Permit` over the head's pair (FLT-2) and signs `remove_message`: the context
-  `"hirsel platform remove v1"`, one zero byte, the assignment's fields, then the claim.
-  It sends the order to the Place's holder, or when that node is gone or draining to any
-  member that has the group registered. A deletable class child uses the eraser
-  designation below. Removal reserves no slot. For an ordinary group the catalog
-  verifies `RemoveAsk`, checks its incarnation and compares its generation to the
-  group's floor as for `MoveAsk`. In the retirement transaction the catalog floors the
-  Place's generation and records the group incarnation, designated node, generation,
-  and exact claim in a durable per-Place job. It retires that group with local
-  disposal `Keep`. Once the group incarnation has retired, it can dispatch the job.
-- **The eraser.** The catalog sends `EraseSeat(place, generation, seat, claim)` to
-  the launcher. The launcher starts the installed `libexec/hirsel/store_erase` helper
-  with the seat's endpoint and Bucket rights, a clock, randomness and tasks.
-  A directory retirement uses the existing `DeleteStore(name, store)` request.
-  1. The eraser reads the head. For unbound genesis, a definite absence can lead
-     to final prefix cleanup only after the genesis fence and proof for every
-     stream grant. Each entry requires retirement as below or a catalog attestation
-     that none of its grants was used. The catalog durably records first use
-     before admitting a stream operation and serializes that record with its
-     removal floor. It signs non-use only once the floor bars all those grants
-     permanently. The signature has its own domain and binds the grants and removal
-     generation. A missing head cannot establish non-use or clear a pin.
-  2. It writes the claim's `ORIGIN` frame on the head by conditional PUT, as a
-     destination's open does. A head that refuses the claim `Superseded` ends the eraser
-     with that answer and nothing is erased. A head at the pair this claim installed is
-     the eraser's own (a rerun). The new head is detached and has the predecessor's
-     epoch plus one. The eraser leaves this head readable. The controller verifies
-     the pinned StoreId, successor pair, absence of ATTACH and `ORIGIN` matching
-     its removal permit's class and attempt. It records that observation with the
-     removal generation and sends a signed clearance request to every frozen entry.
-     It resends outstanding requests after restart, including to a host that has
-     since dropped the group. The request names the enrolled prefix and StoreId.
-  3. For each entry the controller requires one of these durable proofs.
-     - For clearance, the host catalog floors stream admission for P at the removal
-       generation, including after restart. Its launcher obtains the Store helper's
-       durable clearance for the requested stream (STORE-SPEC §12.11.8). Only then
-       may the catalog attest `StreamClearReceipt` under its enrolled key, in a
-       signature domain distinct from fence and erase. Signed fields are the Fleet
-       identity, P, StoreId, node and catalog incarnation from the grant, stream
-       root and ID, removal generation, detached pair and ORIGIN attempt, and the
-       stream incarnation and register revision that committed clearance. A rebooted
-       catalog may answer for its own earlier grant incarnation under the same
-       enrolled key after its current helper clears that stream. The link relays
-       the receipt. The controller verifies the signer and every binding
-       against the pending request and records the receipt once under that entry.
-     - For retirement, the controller records the node's roster `Revoked` revision
-       and the owner's matching local `ConfirmBucketRevoked` as for the genesis
-       fence. It also permanently withdraws the stream identity from admission and
-       requires an enrolled recovery host's catalog attestation for that exact
-       entry and removal. Its Store helper must fence the old writer by a Collecting
-       election, verify the terminal batch fence and empty register rows, and observe
-       `low` past the last data batch of every fenced incarnation. Other Places'
-       pins still govern that advance. The controller records the recovery signer's
-       identity and the register revision with the retirement proof. A revoked
-       node alone cannot retire a stream whose batches still need collection.
+- **The catalog floor.** The owning catalog durably rejects stale assignments
+  for P, including on restart or group re-creation. A signed floor update lets
+  it suppress stale launches. Fleet can install the tombstone while any genesis
+  recipient is serving, offline or has a PUT in flight. It collects no
+  `FenceReceipt` as evidence for erasure. Roster eviction withdraws membership.
+  After external Bucket credential revocation the administrator may record
+  `ConfirmBucketRevoked(node)` through the local owner's socket against the
+  durable `Revoked` revision. These records govern node access and the
+  stream-retirement alternative below. Neither recalls an admitted PUT.
 
-     The controller rechecks the exact detached head, then records one signed
-     `FinishErase` order and its designated eraser durably before dispatch. The
-     same rule applies at every move count. A proven empty inventory satisfies
-     the stream barrier immediately.
+#### Designating the eraser
 
-     With any entry outstanding, `remove --wait` and its JSON result report
-     `Removing`, the removal generation and the pending node, incarnation and
-     stream ID for each entry, including on wait timeout. An offline host can
-     return and clear against the same head. Time offline never closes its entry.
-  4. The designated eraser verifies its installed removal head again. It
-     lists the prefix and erases every object but the head, repeating until a list
-     names the head alone. It erases the head last, then lists once more and erases what
-     that names.
-  Any failure ends the eraser with nothing reported.
-- **Why this is safe.** For a bound Place, the eraser must first install its claim on the head, so the
-  previous holder, wherever it runs, is `Deposed` before its Store loses a byte, and a
-  removal claim that lost the head to a later claim erases nothing. A deposed holder's
-  head write carries `If-Match` and fails on an absent head, so it cannot bring the Store
-  back. An entry it PUT late is an orphan in a prefix no Store will use again, which the
-  last list or the bucket's lifecycle policy removes. In a bucket with versioning or
-  object lock (FLT-6), an erase writes delete markers and the operator's lifecycle policy
-  expires the versions.
-- **Settlement.** A successful helper exit yields
-  `SeatStoreDeleted(place, generation, claim)`. The catalog durably marks the
-  matching job step done. It issues the designated erase receipt only for the final
-  step. A directory completion, a failed helper, and a completion for a different
-  claim leave the job pending. On redelivery the catalog resumes its recorded job.
-  The controller settles removal from the
-  head. The eraser's designated node, incarnation and removal generation must match
-  the durable final erase order. Settlement requires a definite absent-head read after
-  the genesis and stream barriers. Unbound genesis also requires the catalog's
-  domain-separated `RemoveReceipt`. A timeout, malformed response or access denial
-  leaves the removal pending. A head at another pair
-  than removal's means the order did not land, and the controller issues removal's permit
-  again over that pair.
-- **A host alone never erases a seat.** Retiring a seated group on its host with disposal
-  `Delete` removes the host's directory for the group (its cache and local rows) and
-  leaves the prefix and Place row for the Fleet to redeploy or remove. A
-  class retirement with an approved `Delete` disposition records the Fleet
-  removal request described below.
+The controller prefers the holder, then any connected Serving catalog enrolled
+for the pinned Bucket with a bound catalog attestation key, seat rights and
+the installed erase helper. Selection is by P and removal claim. It requires
+no local group row, class secret or serving slot. The controller persists the
+designation in `fleet@1` before dispatch. Its domain-separated signed order
+binds the Fleet, Bucket and exact prefix, P, removal generation, designation
+sequence, step, claim (Store binding, expected predecessor and Permit attempt),
+node and current incarnation. Fleet advances the sequence on reassignment.
 
-Rejected: an S3 client in the Rust launcher (a second implementation of signing, listing
-and the head's conditional write beside `hirsel.ai/s3`); erasing from the catalog host (it
-would hold `Net` and a bucket credential, and it speaks to the launcher alone); erasing
-on the host's own decision under the group's `Continue` (a host partitioned from the
-Fleet could erase a Place the Fleet is moving); a tombstone frame on the head (a Store
-format change that buys nothing the claim does not already give).
+The catalog verifies the signed order and its own enrollment and incarnation
+before recording a per-Place job. The order authorizes only that job. It
+cannot retire a group by name, even if a group with that name exists locally.
+The owning catalog retires the matching ordinary group incarnation with local
+disposal `Keep` and advances its generation floor. Class retirement uses the
+transaction below. A host-local disposal of a seat can discard its cache and
+local rows. Only Fleet authorizes removal of its Bucket Store.
+
+The catalog sends `EraseSeat` with that job's identity, seat and claim to the
+launcher. The launcher passes the scoped seat rights to the installed
+`libexec/hirsel/store_erase`. The Fleet link relays signed orders and replies.
+Only the catalog or launcher holds the enrolled catalog signing key, outside
+`STATE/fleet` and directories the link can read.
+
+#### Installing the terminal head
+
+1. For a bound Store, verify the namespace, pinned StoreId and predecessor
+   against the removal Permit. Recover the serving head under the Store claim
+   rules and PUT the terminal candidate with `If-Match` on its final read tag.
+   The tombstone itself contains the detached successor pair, the Permit
+   `ORIGIN` and the MUST `TOMBSTONE` frame (`0x00A1`). It has no ATTACH or
+   references to Store data. This CAS deposes the writer before any delete.
+2. For an authorized unbound removal, a definite 404 permits a conditional
+   tombstone create with `If-None-Match: *`. Use the grant's namespace and
+   Store's unfounded identity at epoch 1. If genesis wins, verify its Store,
+   obtain a Permit for its actual StoreId and pair, and take step 1. A 404 for
+   a pinned Store leaves the order pending.
+3. On conflict read the head. Concurrent erasers can propose different holders,
+   but only one conditional write wins. All retries recover that winner only for
+   the same authority, Store binding and removal Permit ORIGIN. Once Fleet has
+   pinned the terminal pair, every subsequent read must match it too. A serving
+   advance under the expected pair requires recovery and a fresh tag. A different
+   serving claim requires a new Permit. A foreign tombstone stays untouched.
+   On uncertain delivery retry the identical bytes and precondition within the
+   Store budget. Exhaustion leaves the job pending.
+
+The controller independently verifies and pins the terminal record for P and
+its removal generation. Its detached ORIGIN identifies the winning removal
+across a lost reply and gives stream holders a permanent witness for clearing
+pins. A separate intermediate head and a final head DELETE have no role.
+
+#### Clearing historical streams and sweeping
+
+The first destructive sweep requires final Fleet authority and proof for every
+frozen stream entry. The controller sends signed clearance requests naming the
+exact prefix, StoreId, stream and terminal pair and ORIGIN. It resumes outstanding
+requests across restart or removal of the local group. A proven empty inventory
+satisfies this step immediately at any move count.
+
+- For clearance, the catalog floors admission for P across restart. The Store
+  helper fences outstanding writes, checks the terminal head, clears register
+  rows and durably checkpoints the remaining pins under STORE-SPEC §12.11.8.
+  Other Places can still pin the same batch. The enrolled catalog signs a
+  `StreamClearReceipt` binding Fleet, P, StoreId, grant node and incarnation,
+  stream root and ID, removal generation, terminal pair and ORIGIN attempt,
+  and the stream incarnation and committed register revision. A rebooted
+  catalog can answer for its earlier grant after its helper clears that stream.
+- For a retired stream, Fleet requires its permanent withdrawal from admission,
+  the node's roster revocation and the matching local confirmation of external
+  credential revocation. An enrolled recovery catalog must attest its helper's
+  Collecting election, terminal batch fence, empty register rows and advance of
+  `low` past every fenced incarnation's last data batch. Record the signer and
+  committed revision against the exact entry and removal. Eviction alone cannot
+  release a shared pin.
+- For unfounded genesis with a stream grant, the catalog can attest non-use if
+  it durably recorded first use before admission and its removal floor now bars
+  every covered grant. Bind the grants and removal generation in a distinct
+  signature domain. An absent head proves neither non-use nor stream clearance.
+
+Fleet verifies each proof against the frozen entry and counts it once.
+`remove --wait`, including its JSON timeout result, identifies the removal
+generation and each outstanding node, incarnation and stream ID. An unreachable
+stream remains outstanding. The permanent head lets its holder return and clear.
+
+The controller rechecks the pinned tombstone and records the signed
+`FinishErase` designation before dispatch. The helper rechecks that tombstone,
+lists all pages under the exact Place prefix and deletes every current key
+except the exact head. It repeats from the beginning until a complete pass
+lists only the tombstone. Deletes of an already absent non-head key succeed
+idempotently, including when helpers overlap. Shared stream roots, archives
+and sibling prefixes stay outside the sweep. FLT-6 governs retained historical
+versions. No lifecycle rule may delete or expire the current tombstone.
+
+A new catalog incarnation or another eligible host can take over either step.
+Fleet persists and signs a new designation for the same removal and claim,
+including the pinned pair when known. The successor can recover the winning
+head or repeat the authorized sweep even if its predecessor is still running.
+A delayed old completion cannot acknowledge the new designation.
+
+#### Settlement and subsequent sweeps
+
+Only successful helper exit yields the matching `SeatStoreDeleted`. The
+catalog durably matches it to the job and signs `RemoveReceipt` only for
+Finish. The receipt binds the entire designation and claim in a distinct
+signature domain. Fleet verifies the signer and current designation, records the
+receipt and independently GETs the exact terminal head after the sweep. The
+settlement commit checks that the verified designation is still current. A 404,
+malformed head, wrong binding or ambiguous read leaves the removal pending.
+After restart Fleet can repeat the read. A directory completion cannot settle
+a Bucket job.
+
+`Removed` means the serving head cannot come back. A delayed genesis create
+fails its absence condition and a stale writer fails its old tag. A late
+immutable PUT can still publish an unreachable object after a clean LIST.
+Fleet keeps the prefix, removal claim and terminal identity discoverable by
+its janitor across settlement, restart and handoff. The janitor rechecks the
+tombstone and repeats the non-head sweep forever. It backs off after clean
+passes to a finite periodic LIST and resets the interval on finding debris
+(STORE-SPEC §12.3). The permanent cost is one head per removed Bucket Place.
 
 #### Removing a Bucket-seated class child
 
-A Hub's `places.remove` on a `Delete` child and an operator's removal of that
-Place use the same Fleet removal generation. When the child is seated, Fleet
-records the owning catalog, Hub, class parameter, child PlaceKey and group
-incarnation against P. The catalog authenticates the binding and approved class
-revision. Fleet serializes a change of disposition with removal against that
-revision. A stale approval cannot authorize Delete. For a Hub request, the
-transaction that retires the child records an owed request under that binding.
-The request survives deletion of the local group rows.
-The catalog signs and retries it until the controller records it. For an operator
-request, the controller directs the owning catalog to retire exactly that child
-through its class. Both paths use the class's retirement transaction and drain
-the child. Direct group retirement stays denied. A repeated order cannot release
-a second quota charge or retire a new incarnation with the same group name.
-Only P loses its route. Its Hub and siblings can continue serving.
+At or before seating a child, the owning catalog authenticates the binding of P
+to the catalog, Hub, class parameter, child PlaceKey and group incarnation, and
+to the approved disposition and class revision. Fleet indexes this binding by
+P. A group registration alone cannot authorize deletion. A disposition change
+becomes effective for a seated P only when serialized with removal acceptance
+against that revision. Class end uses the same check. A stale approval cannot
+authorize Delete.
 
-**Bucket fence.** Before admitting a deletable Bucket child, including a change
-of disposition to `Delete`, Fleet requires a Bucket that can close the child's
-exact enrolled `place/<P>/` prefix at the point where a mutation takes effect.
-This capability applies to every writer of the prefix, including the founder's
-restore writer, hosts using current or refreshed sealed seat credentials, and
-journal janitors. The object service durably orders closure with publication of
-each mutation, including an absent-only genesis PUT, an immutable PUT, a copy and
-multipart completion. A mutation that wins before closure is visible to the
-eraser. One that loses can never take effect, even if the service accepted the
-request before closure or delivers a retry after the final head DELETE.
-Closure and its revision survive service restart. P is never reused. The fence
-record lives outside the Place's object namespace.
+A Hub's `places.remove` for a `Delete` child, the corresponding class retirement
+batch, and an operator's removal by P use the same local transaction. It checks
+the exact binding and approval or a matching prior retirement, marks the child
+retiring, withdraws its route and class index, releases the tenant and class
+charges once, maintains the draining count and records the owed Fleet removal
+with its binding. A racing first seat either records P for this retirement or
+is refused. The request survives loss of the group row. The catalog signs it
+in a distinct domain and retries until Fleet records `Removing`. The Hub's
+`Ok` acknowledges the local commit even while the controller is offline.
 
-On recording `Removing`, the controller freezes issuance for P and asks the
-object service to close ordinary writes. It durably records authenticated
-confirmation from that service bound to the Fleet, Bucket, exact prefix, P,
-removal generation and fence revision. This single proof covers every recorded
-recipient of P, including a former host incarnation. The controller still needs
-complete assignment and stream provenance. A child exit, an IAM change, a
-revocation acknowledgment or a client deadline cannot prove closure at the
-object service. With unknown closure the removal stays in `Fencing`. Fleet
-refuses an unsupported Bucket before the first deletable child seat or a
-Directory cutover containing one. The launcher opens the host's sealed source
-and delivers credential rights. A seat credential gives no right to reopen the
-prefix, designate an eraser or sign a closure proof.
-
-**Erasure and takeover.** The controller prefers the holder if eligible. Any
-connected Serving catalog enrolled for this Bucket with an attestation key and
-the ability to run the erase helper can take the job. The controller durably
-designates the node and its current incarnation for a particular step before
-dispatch. Its signed order binds the pinned Bucket and P, removal generation,
-fence revision, designation revision, step and exact Store claim. The object
-service authenticates the designated helper's authority separately from the
-relayed order and admits mutations only for its current designation and step.
-Detach may conditionally replace the existing head under its Permit.
-Finish may delete child-owned objects and abort that prefix's outstanding uploads.
-An eraser needs neither a local group nor the class secret. A group name gives
-it no authority to retire or modify any local row.
-
-The controller keeps the detached head and requires every stream proof described
-above before authorizing Finish. Only a proven unbound, absent head can skip
-Detach. A failed helper or lost reply leaves the job pending. On redelivery
-the helper checks the installed StoreId, pair and ORIGIN. After an interrupted
-Finish, an absent head permits it to resume the same authorized prefix drain.
-A replacement catalog, including a new incarnation on the same node, needs a
-fresh designation. The object service fences the previous designation at
-mutation commit before admitting its successor. It accepts a designation update
-only from the current Fleet controller against the current revision. A delayed
-update cannot restore an older designation. The successor recovers the
-same removal and claim, even after the head delete. An old receipt cannot
-complete the new designation.
-
-The helper drains the closed prefix, aborts its pending multipart uploads,
-deletes the head last and verifies an empty current listing. Only the matching
-launcher completion permits the designated catalog to sign the final receipt,
-bound to its order. The controller verifies and records that receipt, closes
-the final designation at the object service, and independently reads an absent
-head and empty current prefix before recording `Removed`. It can repeat closure
-and both reads after restart. With versioning or object lock, FLT-6 governs
-retained historical versions. There is no tombstone object in P.
-Settlement also requires the owning catalog's authenticated class retirement
-or its durable roster eviction and confirmed Bucket credential revocation.
-A returning catalog reconciles its retirement and generation floor before
-advertising a route or starting the child. Stream retirement keeps its own
-clearance and recovery requirements.
+For an operator request Fleet uses the authenticated binding and directs the
+owner through that same class retirement. An evicted owner loses its routes.
+Fleet retains retirement intent for that catalog and any returning owner must
+reconcile the retirement and generation floor before readvertising or waking
+a child. An eligible eraser on another node can finish from the approved binding
+even when the evicted owner is unavailable. For a serving owner, settlement
+requires its authenticated retirement commit for that child. Both entry points
+use one removal generation for P. The class's name generation survives, the Hub
+and siblings can keep serving, and a direct group retirement remains denied.
+Within the same class `ensure` of the removed key returns `Gone`. If a new class
+incarnation creates a child under the same application key, it must receive a
+fresh P and prefix. `Keep` and unseated Directory disposal follow the class's
+approved disposition as in [Place classes](launch.md#place-classes).
 
 ### The link endpoint is a helper the host starts
 
@@ -1677,9 +1622,9 @@ Three points reach below Fleet, and each slice that depends on one names it.
    program's entry signature does not show, open to package `runner` alone. A streamed
    seat also imports one launch-scoped journal slot into that Runner's backing. The
    launcher transfers its descriptors and Store implements the slot protocol.
-2. **A head claim without an open.** The eraser writes an `ORIGIN` frame without opening
-   the Store. Package `store` exposes that step by itself for the eraser, with the proof
-   obligation that it is the step an open under `Permit` takes.
+2. **A removal claim without an open.** Store installs or recovers the terminal
+   head under the removal Permit and exposes its detached pair and ORIGIN for
+   independent verification. The eraser never opens a serving writer.
 3. **Place numbers never reused.** The Place number space is consumed by removal and the
    controller's Place table is unbounded in number, bounded in live Places.
 
@@ -1716,13 +1661,13 @@ Three points reach below Fleet, and each slice that depends on one names it.
    Depends on slices 3 and 4.
 6. **Removal.** The Place table keyed by number, `Removing` and `Removed` in the kernel
    and its abstract specification (K8), the remove command, `remove_message`,
-   `RemoveAsk`, `GroupRow.removed`, `DeleteStore` with a seat, `StoreKept`, the head
+   `RemoveAsk`, class retirement, `EraseSeat`, `SeatStoreDeleted`, the terminal head
    claim step in `store`, and `store_erase`. Law `fleet_remove_erases_only_under_claim`:
    removal of a Place held on another host deposes that holder before the first erase and
-   leaves the prefix empty; an eraser killed after any erase finishes on the rerun; a
-   removal claim that meets a later head erases nothing and answers `StoreKept`; a deploy
-   for a removed Place number is refused; a host-local retire with `Delete` leaves every
-   object of the prefix. The kernel cases join `hirsel fleet sim` (T0). Depends on slices
+   leaves only the verified tombstone after a sweep. A replacement finishes after a crash at any
+   delete. A claim that meets a later serving pair erases nothing and answers
+   `StoreKept`. Fleet refuses another deploy for P. A host-local retire with
+   `Delete` preserves every object of the prefix. The kernel cases join `hirsel fleet sim` (T0). Depends on slices
    1 and 4 and on points 2 and 3.
 
    The implementation must demonstrate each removal law red first.
@@ -1733,17 +1678,16 @@ Three points reach below Fleet, and each slice that depends on one names it.
      checkpoint/reopen preserve every granted identity. Missing provenance blocks
      final erase even when the ledger reads empty.
    - `fleet_remove_waits_for_historical_stream` moves P from its standalone
-     genesis host through stream hosts A, B and C. Satisfy the genesis fence and
-     checkpoint away A's sealed tail while A is offline with a pin. Restart
-     the controller after detach. Check that the detached head remains readable,
-     the operator's outstanding list names A, and the eraser
-     receives no final order. After A returns and clears, the same removal finishes
-     with an empty prefix. A moved standalone Place with a proven empty ledger
-     also finishes. Verify the last delete is the head and the final list is empty.
+     genesis host through stream hosts A, B and C. Checkpoint away A's sealed tail
+     while A is offline with a pin. Restart the controller after tombstone install.
+     Check that the terminal head remains readable, the operator's outstanding
+     list names A, and the eraser receives no final order. After A returns and clears, the same removal finishes
+     with only the pinned tombstone listed. A moved standalone Place with a
+     proven empty ledger also finishes. Neither history deletes the head.
    - `fleet_stream_clearance_survives_election` shares a batch with a second
      Place and delays a pre-detach hold. Crash after row removal, after durable
      pin release and before receipt delivery. Redelivery finishes once. After
-     head erase, a fresh stream election rebuilds only the second Place's pin
+     the first sweep, a fresh stream election rebuilds only the second Place's pin
      and its acknowledged data remain readable. A 404, wrong Store or unreadable
      head before clearance produces neither a release nor a receipt.
    - `fleet_finish_erase_requires_stream_proofs` delivers forged, stale,
@@ -1753,6 +1697,20 @@ Three points reach below Fleet, and each slice that depends on one names it.
      proof closes it. Change the head before final dispatch or erasure and observe
      zero deletes. With all proofs and the matching head, crash and redeliver the
      final order and observe one settlement.
+
+#### Class child removal laws
+
+| Law | Schedule | Required observations |
+| --- | --- | --- |
+| `fleet_removes_bucket_seated_class_child` | On a Serving host, seat two children of the Hub's approved `Delete` class at P1 and P2. At the object service park a copy of P2's genesis head PUT before it evaluates `If-None-Match: *`. Let another copy found P2. Remove P2 through the Hub's Places grant and, in a separate run, through `fleet remove --wait --json`. Keep serving the Hub and P1 during removal. Release the parked request after Finish. | An independent paged LIST of P2 after the sweep contains exactly `head`. GET validates the tombstone for P2's Store and removal claim. The parked PUT gets 412, a serving open returns `PlaceRemoved`, and the head bytes and tag stay identical. Fleet reports `Removed`. P2 has no route or class entry, its Front returns 404, and same-key ensure returns `Gone` after restart. The catalog retains the Hub and P1 and releases P2's charge once. Successful routed requests to both Hub and sibling during and after removal establish continued service. P1 retains its objects and acknowledged data across P2's sweep. |
+| `fleet_removal_of_evicted_hub_child_names_an_eraser` | Seat P2 as above and evict its owner. Give another connected Serving catalog the Bucket enrollment, attestation key and installed eraser, with no child registration, class secret or local group. Remove P2 using its authenticated binding. Delay the first eraser during Finish and redeliver the job to a new incarnation. In a separate run give the recovery catalog an unrelated same-name group. | Before any external credential confirmation, the signed order names the eligible eraser, its incarnation, P2 and the exact claim. Both helpers can retry deletes. The provider records one winning tombstone. An earlier incarnation's reply leaves the new job pending. Only the matching launcher completion, verified receipt and independent terminal GET settle it. A complete LIST after the sweep names exactly that tombstone. The unrelated group's rows and Store survive. |
+
+For the first law, also release an admitted immutable PUT after `Removed`.
+Read back the same terminal bytes and tag, restart the janitor and observe it
+delete the orphan. A subsequent clean pass still schedules another LIST.
+Compare the sibling's object keys and tags across the sweep before issuing a
+new sibling write. Read back an acknowledged sibling value through its route
+and exercise the Hub through its serving endpoint.
 
 ## Fleet time used for managed archive expiry
 
