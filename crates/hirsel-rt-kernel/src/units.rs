@@ -759,7 +759,7 @@ pub fn wake_slot(p: &Pool, ix: usize) {
 
 #[path = "units_poll.rs"]
 pub mod poll;
-pub(crate) use hooks::take_xready;
+pub(crate) use hooks::{has_xready, take_xready};
 use poll::{check_slot, park_slot};
 
 fn find(p: &Pool, ix: usize) -> Option<UnitPointer<Unit>> {

@@ -689,13 +689,14 @@ impl RunPtr {
                         let no_live_tapes = run.tape.is_none();
                         #[cfg(not(feature = "record"))]
                         let no_live_tapes = true;
+                        let untied = crate::units::on_unit();
                         let wait_for_net = !run.net.is_null()
                             && run.runnable.is_empty()
                             && no_live_tapes
                             && run.cancels.is_empty()
                             && !run.readies.has_pending()
+                            && !(untied && crate::units::has_xready())
                             && (run.has_outside_wait() || run.lang_waits());
-                        let untied = crate::units::on_unit();
                         if wait_for_net {
                             trim_run_heap(root);
                         }

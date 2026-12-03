@@ -23,3 +23,6 @@ mod plan;
 
 #[path = "units_check_run.rs"]
 mod check;
+
+#[path = "units_cross_slot_tests.rs"]
+mod cross_slot;

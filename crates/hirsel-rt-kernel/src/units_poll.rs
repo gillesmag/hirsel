@@ -147,6 +147,17 @@ pub fn push_arrival(u: &Unit, id: u64, flags: Ready) {
     ext.pending.store(true, Ordering::Release);
 }
 
+/// Whether another slot has already queued socket readiness for the running
+/// unit. An internal wait (`Reply::wait`, `run_beside`) may have consumed the
+/// unit's wake bit without draining its arrivals, so the scheduler checks this
+/// before parking or vacating.
+pub(super) fn has_ready() -> bool {
+    // SAFETY: called by the running unit's scheduler.
+    let u = unsafe { &*cur() };
+    u.installed_extensions()
+        .is_some_and(|ext| ext.pending.load(Ordering::Acquire))
+}
+
 /// Readiness queued for the running unit, as (reactor identity, flags), in
 /// the order it reached the unit. A push after the check wakes the unit, so
 /// it is taken at the unit's next switch. Nobody else takes the readiness of

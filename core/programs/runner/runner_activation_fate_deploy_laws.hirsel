@@ -528,25 +528,10 @@ fn deploy_law_send(mut output: WriteHalf, take command: HostCommand) waits {
     assert(send_frame(mut output, take raw, 1048576u64, Never))
 }
 
-// Hirsel gap: mc-units-untied cross-slot socket readiness can sleep until a
-// unit timer fires (crates/hirsel-rt-kernel/src/units_poll.rs:64,
-// tasks/mod.rs:655); poll readiness in 100 ms steps under the 8 s bound.
 fn deploy_law_receive(mut input: ReadHalf, c: Clock) -> Option[HostReply] waits {
     let codec: std.codec.Codec[HostReply] = std.codec.of()
     let limit = std.clock.deadline_after_ms(host.mono_ns(c), 8000u64)
     loop {
-        loop {
-            let now = host.mono_ns(c)
-            if now >= limit {
-                return None
-            }
-            let probe_until = std.order.min(limit, std.clock.deadline_after_ms(now, 100u64))
-            match host.recv_ready(mut input, At(c, probe_until)) {
-                Ok(()) => break,
-                Error(TimedOut) => continue,
-                Error(_) => return None,
-            }
-        }
         let reply = result.unwrap(
             std.codec.decode(codec, read_frame(mut input, 1048576u64, At(c, limit))?))
         if let PlaceWriteAck(_) = reply {

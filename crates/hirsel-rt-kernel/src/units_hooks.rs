@@ -30,6 +30,7 @@ pub(super) struct PoolHooks {
     pub(super) park: fn(Option<u64>),
     pub(super) maybe_yield: fn(),
     pub(super) off_slot: fn(HostCall, &mut (dyn FnMut() + Send)) -> bool,
+    pub(super) has_ready: fn() -> bool,
     pub(super) take_ready: fn(&mut dyn FnMut(u64, Ready)),
     pub(super) file_poller: fn() -> Option<Arc<hirsel_core_net::Poller>>,
     pub(super) file_request: unsafe fn(hirsel_core_net::FileEntry) -> std::io::Result<i32>,
@@ -56,6 +57,7 @@ pub fn install_pool(pool: Pool) -> Result<(), String> {
         park: park_unit,
         maybe_yield: yield_unit_if_needed,
         off_slot: run_off_slot,
+        has_ready: super::poll::has_ready,
         take_ready: super::poll::take_ready,
         file_poller: reply::current_file_poller,
         file_request: reply::file_request_pool,
@@ -83,6 +85,10 @@ pub fn install_pool(pool: Pool) -> Result<(), String> {
 // scheduler does not name the pool's records or queues through its wait path.
 pub fn pool_hooks() -> &'static PoolHooks {
     POOL_HOOKS.get().unwrap()
+}
+
+pub fn has_xready() -> bool {
+    (pool_hooks().has_ready)()
 }
 
 pub fn take_xready(mut each: impl FnMut(u64, Ready)) {

@@ -624,7 +624,11 @@ impl Scheduler {
     /// # Safety
     /// The idle dispatcher has exclusive custody of the pinned root and its heap.
     unsafe fn idle(&mut self, root: *mut Task, vacate: bool) -> Option<Option<u64>> {
-        if crate::run_stop::is_ended() || self.readies.has_pending() || !self.cancels.is_empty() {
+        if crate::run_stop::is_ended()
+            || self.readies.has_pending()
+            || !self.cancels.is_empty()
+            || (!self.net.is_null() && crate::units::on_unit() && crate::units::has_xready())
+        {
             return None;
         }
         let deadline = self.timers.deadline();
