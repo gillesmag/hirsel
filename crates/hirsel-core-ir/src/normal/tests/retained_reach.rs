@@ -154,6 +154,6 @@ fn shared_callable_retains_codec_makers_required_by_its_slots() {
         "app@1/main/maker"
     );
 
-    module.instances[3].definition.0.name = "other_maker".into();
+    module.instances[3].definition.item_mut().name = "other_maker".into();
     assert_ne!(encoded.hash(), encode_shared_callable(&module, root).hash());
 }
