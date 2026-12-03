@@ -9,11 +9,6 @@
     "raise_revision": 3,
     "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },
-  "core/programs/store/page_layout.hirsel": {
-    "lines": 4161,
-    "raise_revision": 29,
-    "reason": "std-sink-4163: key and encoding writers append to a caller buffer, with their contracts"
-  },
   "core/std/codec.hirsel": {
     "lines": 3337,
     "raise_revision": 9,

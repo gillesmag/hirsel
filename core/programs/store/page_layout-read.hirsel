@@ -1,0 +1,470 @@
+/// Whether a collection-map leaf names any Tiered collection.
+pub fn has_tiered_roots(image: Image) -> bool noalloc {
+    if image.domain != CollectionMap || level(image) != 0 {
+        return false
+    }
+    for slot in 0u64 .. count(image) {
+        if let Some(_) = tiered_root_at(image, slot) {
+            return true
+        }
+    }
+    false
+}
+
+/// Return the Tiered root pointer, including an empty root's zero pointer.
+pub fn tiered_root_at(image: Image, slot: u64) -> Option[PagePtr] noalloc {
+    if image.domain != CollectionMap || level(image) != 0 || slot >= count(image) {
+        return None
+    }
+    let at = entry_at(image, slot)
+    let descriptor = at + 5 + u16_at(image.raw, at)
+    let Ok(fields) = page_descriptor.fields(image.raw, descriptor, u16_at(image.raw, descriptor -
+        2)) else {
+        fail("unwrap of error")
+    }
+    if fields.residency == ResidentTiered {
+        Some(ptr_at(image.raw, descriptor))
+    } else {
+        None
+    }
+}
+
+/// Visit nonempty row leaves drawn at or above the watermark in key order,
+/// giving each leaf's first row rank in the tree.
+/// The caller supplies a resident tree whose fresh leaves have fresh ancestors.
+pub fn visit_recent_leaves(root: Arc[Page], first: u64, visit: scoped fn(Arc[Page], u64)) {
+    if stamp(root.image) >= first {
+        walk_recent_leaves(root, first, 0, visit)
+    }
+}
+
+fn walk_recent_leaves(root: Arc[Page], first: u64, start_rank: u64, visit: scoped fn(Arc[Page],
+    u64)) {
+    let head: u64 = list.word_le(root.image.raw, 0)
+    if head & 255 == 0 {
+        if (head >> 16) & 65535 != 0 {
+            visit(root, start_rank)
+        }
+        return ()
+    }
+    let mut position = start_rank
+    for edge in root.kids {
+        match edge {
+            HotPage(kid) => {
+                let id: u64 = list.word_le(kid.image.raw, 8)
+                if id >= first {
+                    walk_recent_leaves(kid, first, position, visit)
+                }
+                position += kid.rows
+            },
+            ColdPage(_) => fail("page: cold child in a resident tree"),
+        }
+    }
+}
+
+pub fn value_at(page: Arc[Page], slot: u64) -> Option[View[Bytes]] in page noalloc {
+    match page_inline.read_row(page, slot)? {
+        ResidentValue(data) => Some(data),
+        ExternalValue(_) => fail("page: cold blob requires a resolver"),
+    }
+}
+
+pub fn lookup(root: Arc[Page], key: Bytes) -> Option[View[Bytes]] in root noalloc {
+    if let Some(slot) = descend(root.image, key) {
+        return lookup(hot_child(root.kids[slot]), key)
+    }
+    let (slot, hit) = search(root.image, key)
+    if hit {
+        value_at(root, slot)
+    } else {
+        None
+    }
+}
+
+pub fn collection_child(root: Arc[Page], key: Bytes) -> Option[View[Arc[Page]]] in root noalloc {
+    if let Some(slot) = descend(root.image, key) {
+        return collection_child(hot_child(root.kids[slot]), key)
+    }
+    let (slot, hit) = search(root.image, key)
+    if hit && root.image.domain == CollectionMap {
+        Some(hot_child(root.kids[slot]))
+    } else {
+        None
+    }
+}
+
+/// Find a collection descriptor and its root slot without resolving it.
+pub fn collection_slot(root: Arc[Page], key: Bytes) -> Option[(View[Slot], View[
+    Bytes])] in root noalloc {
+    if let Some(slot) = descend(root.image, key) {
+        return collection_slot(hot_child(root.kids[slot]), key)
+    }
+    let (slot, hit) = search(root.image, key)
+    if hit && root.image.domain == CollectionMap {
+        let Some(descriptor) = value_at(root, slot) else {
+            return None
+        }
+        return Some((view root.kids[slot], descriptor))
+    }
+    None
+}
+
+/// Find a collection's root slot and its descriptor's residency byte (offset 53)
+/// in one map search, without building a descriptor view.
+pub fn collection_residency(root: Arc[Page], key: Bytes) -> Option[(View[Slot],
+    u8)] in root noalloc {
+    if let Some(slot) = descend(root.image, key) {
+        return collection_residency(hot_child(root.kids[slot]), key)
+    }
+    let (slot, hit) = search(root.image, key)
+    if !hit || root.image.domain != CollectionMap {
+        return None
+    }
+    // Each u16 is read as the top quarter of the u64 ending at it: every offset is at least HEADER.
+    let head: u64 = list.word_le(root.image.raw, 0)
+    let slot_word: u64 = list.word_le(root.image.raw, list.len(root.image.raw) - 2 * ((head >> 16) &
+        65535) + 2 * slot - 6)
+    let width: u64 = list.word_le(root.image.raw, (slot_word >> 48) - 6)
+    let value = (slot_word >> 48) + 2 + (width >> 48)
+    let residency = if root.image.raw[value] == 0 {
+        root.image.raw[value + 3 + 53]
+    } else {
+        hot_bytes(root.blobs[ref_at(root.image.raw, value + 1).body])[53]
+    }
+    Some((view root.kids[slot], residency))
+}
+
+pub fn collection_entry(root: Arc[Page], key: Bytes) -> Option[(View[Arc[Page]], View[
+    Bytes])] in root noalloc {
+    let Some((edge, descriptor)) = collection_slot(root, key) else {
+        return None
+    }
+    Some((hot_child(edge), descriptor))
+}
+
+pub fn rank(root: Arc[Page], key: Bytes, inclusive: bool) -> u64 noalloc {
+    if let Some(slot) = descend(root.image, key) {
+        let mut prior = 0u64
+        for i in 0u64 .. slot {
+            let (child_rows, _) = stored_totals(root.image, i)
+            prior = int.saturating_add(prior, child_rows)
+        }
+        return int.saturating_add(prior, rank(hot_child(root.kids[slot]), key, inclusive))
+    }
+    let (slot, hit) = search(root.image, key)
+    if hit && inclusive {
+        slot + 1
+    } else {
+        slot
+    }
+}
+
+/// Borrow the resident leaf containing the zero-based row rank.
+pub fn leaf_at_rank(root: Arc[Page], ordinal: u64) -> Option[View[Arc[Page]]] in root noalloc {
+    if ordinal >= root.rows {
+        return None
+    }
+    if level(root.image) == 0 {
+        return Some(view root)
+    }
+    let kids = count(root.image)
+    let forward = ordinal < root.rows / 2
+    let mut remaining = if forward {
+        ordinal
+    } else {
+        root.rows - 1 - ordinal
+    }
+    for i in 0u64 .. kids {
+        let slot = if forward {
+            i
+        } else {
+            kids - 1 - i
+        }
+        let (rows, _) = stored_totals(root.image, slot)
+        if remaining < rows {
+            let HotPage(kid) = view root.kids[slot] else {
+                return None
+            }
+            return leaf_at_rank(kid, if forward {
+                remaining
+            } else {
+                rows - 1 - remaining
+            })
+        }
+        remaining -= rows
+    }
+    None
+}
+
+// Pack up to eight bytes ending at end into a big-endian, zero-padded word.
+fn head_word(b: Bytes, end: u64, width: u64) -> u64 noalloc {
+    if width == 0 {
+        return 0
+    }
+    let padding = 64 - 8 * width
+    if end >= 8 {
+        let word: u64 = list.word_be(b, end - 8)
+        return word << padding
+    }
+    let mut at = end - width
+    if list.len(b) >= 8 {
+        let word: u64 = list.word_be(b, 0)
+        return ((word << (8 * at)) >> padding) << padding
+    }
+    let mut word = 0u64
+    if width >= 4 {
+        let part: u32 = list.word_be(b, at)
+        word = int.widen(part)
+        at += 4
+    }
+    if end - at >= 2 {
+        let part: u16 = list.word_be(b, at)
+        word = (word << 16) | int.widen(part)
+        at += 2
+    }
+    if at < end {
+        word = (word << 8) | int.widen(b[at])
+    }
+    word << padding
+}
+
+// Return the first unequal words or an equal pair. The final word may overlap.
+fn probe_words(a: Bytes, at: u64, b: Bytes, bt: u64, width: u64, matched: u64) -> (u64,
+    u64) noalloc {
+    if width <= 8 {
+        return (head_word(a, at + width, width), head_word(b, bt + width, width))
+    }
+    let mut offset = matched
+    loop forever {
+        // Unbounded: runs until an exit inside the body.
+        let i = order.min(offset, width - 8)
+        let left: u64 = list.word_be(a, at + i)
+        let right: u64 = list.word_be(b, bt + i)
+        if left != right || i == width - 8 {
+            return (left, right)
+        }
+        offset += 8
+    }
+}
+
+fn search_slots(raw: Bytes, key: Bytes, fields: u64) -> (u64, bool) noalloc {
+    let mut hi = (fields >> 16) & 65535
+    let mut lo = first_key_slot(int.truncate(fields))
+    if lo >= hi {
+        return (hi, false)
+    }
+    let p = (fields >> 32) & 65535
+    let key_width = list.len(key)
+    let (prefix, needle) = probe_words(raw, HEADER, key, 0, order.min(p, key_width), 0)
+    if prefix < needle {
+        return (hi, false)
+    }
+    if prefix > needle || key_width < p {
+        return (lo, false)
+    }
+    let start = list.len(raw) - 2 * hi
+    let tail = key_width - p
+    let query_width = order.min(tail, 8)
+    let word = head_word(key, p + query_width, query_width)
+    while lo < hi forever {
+        // Unbounded: runs until its data-dependent condition fails.
+        let mid = (lo + hi) / 2
+        let slot: u16 = list.word_le(raw, start + 2 * mid)
+        let at: u64 = int.widen(slot)
+        // The entry and its slot leave at least seven bytes from at onward.
+        let packed: u64 = list.word_le(raw, at - 1)
+        let width = (packed >> 8) & 65535
+        let cell = if width <= 5 {
+            int.swap_bytes((packed >> 24) & ((1u64 << (8 * width)) - 1))
+        } else {
+            let head_width = order.min(width, 8)
+            head_word(raw, at + 2 + head_width, head_width)
+        }
+        let (left, right) = if cell == word && width > 8 && tail > 8 {
+            probe_words(raw, at + 2, key, p, order.min(width, tail), 8)
+        } else {
+            (cell, word)
+        }
+        if left < right || (left == right && width < tail) {
+            lo = mid + 1
+        } else if left > right || (left == right && width > tail) {
+            hi = mid
+        } else {
+            return (mid, true)
+        }
+    }
+    (lo, false)
+}
+
+/// In a leaf, the first slot at or above key and whether it equals key.
+pub fn search(image: Image, key: Bytes) -> (u64, bool) noalloc {
+    search_slots(image.raw, key, list.word_le(image.raw, 0))
+}
+
+/// In a branch, the last slot at or below key. Slot zero is below every key.
+pub fn descend(image: Image, key: Bytes) -> Option[u64] noalloc {
+    let fields: u64 = list.word_le(image.raw, 0)
+    if fields & 255 == 0 {
+        return None
+    }
+    let (at, hit) = search_slots(image.raw, key, fields)
+    match (at, hit) {
+        (0, _) => None,
+        (_, true) => Some(at),
+        _ => Some(at - 1),
+    }
+}
+
+fn leaf_cells_equal(left: Arc[Page], a: u64, right: Arc[Page], b: u64) -> bool noalloc {
+    let raw_a = view left.image.raw
+    let raw_b = view right.image.raw
+    if raw_a[a] == 0 && raw_b[b] == 0 {
+        let a_end = a + 3 + u16_at(raw_a, a + 1)
+        let b_end = b + 3 + u16_at(raw_b, b + 1)
+        return list.compare_bytes(list.slice(raw_a, a + 3, a_end), list.slice(raw_b, b + 3,
+            b_end)) == Equal
+    }
+    if raw_a[a] == 1 && raw_b[b] == 1 {
+        let sa: u64 = list.word_le(raw_a, a + 1)
+        let sb: u64 = list.word_le(raw_b, b + 1)
+        if sa == sb {
+            return true
+        }
+    }
+    let va = if raw_a[a] == 0 {
+        list.slice(raw_a, a + 3, a + 3 + u16_at(raw_a, a + 1))
+    } else {
+        let slot: u16 = list.word_le(raw_a, a + 41)
+        hot_bytes(left.blobs[slot])
+    }
+    let vb = if raw_b[b] == 0 {
+        list.slice(raw_b, b + 3, b + 3 + u16_at(raw_b, b + 1))
+    } else {
+        let slot: u16 = list.word_le(raw_b, b + 41)
+        hot_bytes(right.blobs[slot])
+    }
+    list.compare_bytes(va, vb) == Equal
+}
+
+/// Skip equal rows in two resident leaves, returning the first differing slots
+/// and their key order, or None for the order when either leaf is exhausted.
+pub fn diff_leaves(left: Arc[Page], a: u64, right: Arc[Page], b: u64) -> (u64, u64, Option[
+    Order]) noalloc {
+    let raw_a = view left.image.raw
+    let raw_b = view right.image.raw
+    let na = count(left.image)
+    let nb = count(right.image)
+    let slots_a = list.len(raw_a) - 2 * na
+    let slots_b = list.len(raw_b) - 2 * nb
+    let pa = list.slice(raw_a, HEADER, HEADER + u16_at(raw_a, 4))
+    let pb = list.slice(raw_b, HEADER, HEADER + u16_at(raw_b, 4))
+    let same_prefix = list.compare_bytes(pa, pb) == Equal
+    let mut i = a
+    let mut j = b
+    while i < na && j < nb forever {
+        // Unbounded: runs until its data-dependent condition fails.
+        let at = u16_at(raw_a, slots_a + 2 * i)
+        let bt = u16_at(raw_b, slots_b + 2 * j)
+        let ac = at + 2 + u16_at(raw_a, at)
+        let bc = bt + 2 + u16_at(raw_b, bt)
+        let ak = list.slice(raw_a, at + 2, ac)
+        let bk = list.slice(raw_b, bt + 2, bc)
+        let order = if same_prefix {
+            list.compare_bytes(ak, bk)
+        } else {
+            page_inline.compare_leaf_suffixes(ak, bk, pa, pb)
+        }
+        if order != Equal || !leaf_cells_equal(left, ac, right, bc) {
+            return (i, j, Some(order))
+        }
+        i += 1
+        j += 1
+    }
+    (i, j, None)
+}
+
+fn cell_at(image: Image, at: u64) -> Cell {
+    if level(image) != 0 {
+        return Child(Branch(child: ptr_at(image.raw, at), rows: list.word_le(image.raw, at +
+            PTR_BYTES), charge: list.word_le(image.raw, at + PTR_BYTES + 8)))
+    }
+    if image.raw[at] == 0 {
+        let n = u16_at(image.raw, at + 1)
+        InlineValue(clone(list.slice(image.raw, at + 3, at + 3 + n)))
+    } else {
+        BlobValue(ref_at(image.raw, at + 1))
+    }
+}
+
+fn push_slot_key(mut out: Bytes, image: Image, slot: u64, at: u64) {
+    let n = u16_at(image.raw, at)
+    let p: u64 = if level(image) != 0 && slot == 0 {
+        0
+    } else {
+        u16_at(image.raw, 4)
+    }
+    list.reserve(mut out, p + n)
+    list.append(mut out, list.slice(image.raw, HEADER, HEADER + p))
+    list.append(mut out, list.slice(image.raw, at + 2, at + 2 + n))
+}
+
+fn slot_key(image: Image, slot: u64) -> Bytes {
+    let mut key: Bytes = list.new()
+    push_slot_key(mut key, image, slot, entry_at(image, slot))
+    take key
+}
+
+/// Append the key at `slot`; false, with `out` unchanged, when the slot is out of range.
+/// Alloc: growth of `out` by the key's length.
+pub fn key_at(mut out: Bytes, image: Image, slot: u64) -> bool {
+    if slot >= count(image) {
+        return false
+    }
+    push_slot_key(mut out, image, slot, entry_at(image, slot))
+    true
+}
+
+pub fn entry(image: Image, slot: u64) -> Option[Entry] {
+    if slot >= count(image) {
+        return None
+    }
+    let at = entry_at(image, slot)
+    Some(Entry(key: slot_key(image, slot), cell: cell_at(image, at + 2 + u16_at(image.raw, at))))
+}
+
+pub fn owning_edge(image: Image, slot: u64) -> Option[Edge] noalloc {
+    if slot >= count(image) {
+        return None
+    }
+    let at = entry_at(image, slot)
+    let cell = at + 2 + u16_at(image.raw, at)
+    if level(image) != 0 {
+        return Some(PageEdge(ptr_at(image.raw, cell)))
+    }
+    if image.domain == CollectionMap {
+        return Some(PageEdge(ptr_at(image.raw, cell + 3)))
+    }
+    if image.raw[cell] == 1 {
+        return Some(BlobEdge(ref_at(image.raw, cell + 1)))
+    }
+    None
+}
+
+/// Append the first or last key under a resident page.
+pub fn extreme_key(mut out: Bytes, root: Arc[Page], right: bool) {
+    let i = if right {
+        count(root.image) - 1
+    } else {
+        0u64
+    }
+    if level(root.image) == 0 {
+        push_slot_key(mut out, root.image, i, entry_at(root.image, i))
+        return
+    }
+    extreme_key(mut out, hot_child(root.kids[i]), right)
+}
+
+/// Stored value length plus one at a leaf row. Reads the edge for a Cold BLOB.
+pub fn slot_prior(image: Image, slot: u64) -> u32 noalloc {
+    page_inline.prior_at(image.raw, entry_at(image, slot))
+}
