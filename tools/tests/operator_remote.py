@@ -59,11 +59,11 @@ def law(driver, root):
     code_store = root / "code"
     recipe = run(local, "build", app, "--backend", "cranelift", "--emit", "recipe",
                  "--code-store", code_store)
-    (annex,) = list((code_store / "annexes").iterdir())
-    cached = state / "code" / annex.relative_to(code_store)
+    (body,) = list((code_store / "bodies").iterdir())
+    cached = state / "code" / body.relative_to(code_store)
     cached.parent.mkdir(parents=True)
-    cached.write_bytes(annex.read_bytes())
-    annex.unlink()
+    cached.write_bytes(body.read_bytes())
+    body.unlink()
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         address = f"127.0.0.1:{reservation.getsockname()[1]}"
@@ -104,10 +104,10 @@ def law(driver, root):
         assert pin_failure["outcome"]["effect"] == "none", pin_failure
         unaffiliated_query = run(unaffiliated, "ps", "--context", saved, "--json", exit_code=1)
         assert unaffiliated_query["error"]["code"] == "denied", unaffiliated_query
-        # Replay the held creation over the other transport. Approving it must sync the
-        # remaining objects and leave the exact annex the workstation cannot supply alone.
+        # Replay the held creation over the other transport with its packed body
+        # available only in the host's code store.
         for origin, replay, request in [(remote, local, "10" * 16), (local, remote, "20" * 16)]:
-            args = [*declare_release(f"group-{request[:2]}"), "--request-id", request]
+            args = [*declare_release(f"group_{request[:2]}"), "--request-id", request]
             first = run(origin, *args)
             assert first["outcome"]["kind"] == "Planned", first
             assert first["operation"]["request_id"] == request, first
@@ -126,12 +126,11 @@ def law(driver, root):
             assert terminal["result"]["class"] == "denied", terminal
             assert run(origin, *get)["result"] == run(replay, *get)["result"] == terminal["result"]
 
-        (body,) = list((code_store / "bodies").iterdir())
-        data = bytearray(body.read_bytes())
+        data = bytearray(cached.read_bytes())
+        cached.unlink()
         data[-1] ^= 1
-        body.chmod(0o600)
         body.write_bytes(data)
-        held = run(local, *declare_release("corrupt-closure"), "--request-id", "30" * 16)
+        held = run(local, *declare_release("corrupt_closure"), "--request-id", "30" * 16)
         invalid = decide(remote, held, "Approve", 1)
         assert invalid["outcome"] == {"kind": "Failed", "effect": "none", "phase": "failed"}, invalid
         assert invalid["result"]["class"] == "invalid", invalid
