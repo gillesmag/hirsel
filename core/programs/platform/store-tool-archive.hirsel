@@ -61,7 +61,16 @@ fn archive_holds(obj: std.json.Writer, mut out: String, mut fields: std.json.Ite
     })
 }
 
-fn review_text(v: store.ArchiveReview) -> String {
+fn review_text(v: store.ArchiveReview) -> Result[String, Exit] {
+    let mut bounds: List[(String, String, bool)] = list.new()
+    if let Some(intervals) = view v.verified_intervals {
+        list.try_reserve(mut bounds, list.len(intervals)) ?=> |_| Exit(status: 1u8)
+        for iv in intervals {
+            let from_token = store.encode_restore_token(iv.covered_from) ?=> |_| Exit(status: 1u8)
+            let through = store.encode_restore_token(iv.through) ?=> |_| Exit(status: 1u8)
+            list.push(mut bounds, (take from_token, take through, iv.closed_by_gap))
+        }
+    }
     let mut text = string.new()
     std.json.write(mut text, false, scoped fn(w: std.json.Writer, mut w_out: String) {
         std.json.object(w, mut w_out, 0, scoped fn(obj: std.json.Writer, mut obj_out: String,
@@ -86,6 +95,27 @@ fn review_text(v: store.ArchiveReview) -> String {
             std.json.field_bool(obj, mut obj_out, mut fields, "open_gap", v.head.open_gap)
             if let Some(floor) = view v.head.floor_base {
                 counter_field(obj, mut obj_out, mut fields, "floor_base", floor.base_ordinal)
+            }
+            if let Some(_) = view v.verified_intervals {
+                if list.len(bounds) > 0 {
+                    std.json.field_string(obj, mut obj_out, mut fields, "covered_from",
+                        bounds[0u64].0)
+                    std.json.field_string(obj, mut obj_out, mut fields, "through",
+                        bounds[list.len(bounds) - 1].1)
+                }
+                std.json.write_member(obj, mut obj_out, mut fields, "verified_intervals")
+                std.json.array(obj, mut obj_out, 1, scoped fn(a: std.json.Writer, mut a_out: String,
+                    mut items: std.json.Items) {
+                    for (begin, end_token, gap) in bounds {
+                        std.json.element(a, mut a_out, mut items)
+                        std.json.object(a, mut a_out, 2, scoped fn(row: std.json.Writer,
+                            mut row_out: String, mut f: std.json.Items) {
+                            std.json.field_string(row, mut row_out, mut f, "covered_from", begin)
+                            std.json.field_string(row, mut row_out, mut f, "through", end_token)
+                            std.json.field_bool(row, mut row_out, mut f, "closed_by_gap", gap)
+                        })
+                    }
+                })
             }
             archive_holds(obj, mut obj_out, mut fields, "holds", v.head.holds)
             std.json.write_member(obj, mut obj_out, mut fields, "intervals")
@@ -113,13 +143,13 @@ fn review_text(v: store.ArchiveReview) -> String {
             })
         })
     })
-    take text
+    Ok(take text)
 }
 
 fn archive_review(mut src: s3.Client, parent: store.StoreId, work: Dir, out: Stdout, err: Stderr,
     check: store.ArchiveCheck) -> Result[(), Exit] waits {
     match store.review_archive(mut src, parent, check, work, ARCHIVE_OP_MS) {
-        Ok(take v) => say(out, review_text(v)),
+        Ok(take v) => say(out, review_text(v)?),
         Error(e) => archive_failure(err, e),
     }
 }

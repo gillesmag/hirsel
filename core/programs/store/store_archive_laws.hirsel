@@ -508,6 +508,27 @@ fn la3_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
         !h_after.intervals[0u64].closed_by_gap || h_after.intervals[1u64].closed_by_gap {
         fail("L-A3: post-Gap independent base intervals malformed")
     }
+    let review = review_archive(mut probe, store_id, VerifyReferences, disk_test_directory(d),
+        DF_OP_MS)?
+    let Some(intervals) = view review.verified_intervals else {
+        fail("L-A3: verified archive omitted coverage evidence")
+    }
+    if list.len(intervals) != 2 || !intervals[0u64].closed_by_gap ||
+        intervals[1u64].closed_by_gap || intervals[0u64].through.boundary.base_ordinal >=
+        intervals[1u64].covered_from.boundary.base_ordinal {
+        fail("L-A3: verified coverage bridged the released history")
+    }
+    for interval in intervals {
+        for token in [interval.covered_from, interval.through] {
+            let RestorePresent(point) = plan_archive_restore(mut probe, store_id, Boundary(token),
+                DF_OP_MS)? else {
+                fail("L-A3: verified endpoint unavailable for restore")
+            }
+            if point.token != token {
+                fail("L-A3: restore selected a different verified endpoint")
+            }
+        }
+    }
     close(take db_rec)?
     // --- Sub-check: Bucket (`objects@1`) source-side reclaim hold (exact-GET archive-head + hold_bytes) ---
     let obj_p = arch_law_sink_client(sim, tasks, 305, string.from("la3-obj-place/"))?

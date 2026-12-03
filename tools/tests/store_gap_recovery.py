@@ -38,9 +38,18 @@ def check_archive_gap(hirsel, release, root, fixture):
         assert int(hold["stamp"]) > 0
         expiry = run("store", "archive", "expire", source, "--keep-from", "6")["result"]["plan"]
         assert expiry["proposed_base"] == "4" and expiry["limiting_holds"] == [hold], expiry
-        run("store", "archive", "verify", source, "--deep")
+        assert "verified_intervals" not in state
+        evidence = run("store", "archive", "verify", source, "--deep")["result"]
         def plan(target, code):
             return run("store", "restore", "--from", source, "--target", target, "--to", child, "--plan", code=code)
+        before, after = evidence["verified_intervals"]
+        assert before["closed_by_gap"] and not after["closed_by_gap"], evidence
+        assert evidence["covered_from"] == before["covered_from"] and evidence["through"] == after["through"]
+        for interval, expected_version in [(before, "2"), (after, "4")]:
+            for field in ("covered_from", "through"):
+                token = interval[field]
+                point = plan("boundary:" + token, 0)["result"]["point"]
+                assert (point["boundary"], point["main_version"]) == (token, expected_version), point
         gap = plan("version:main,3", 1)
         assert "InGap" in gap["error"]["detail"] and not child.exists(), gap
         # A missing promised manifest is loss even with a separate historical gap.

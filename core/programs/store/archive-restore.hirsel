@@ -124,19 +124,14 @@ fn restore_gap(mut walk: RestoreScan, high: Option[RestoreToken], next_branch: O
 fn restore_archive_scan(mut sink: s3.Client, head: format.ArchiveHeadRep, target: RestoreTarget,
     op_ms: u64) -> Result[RestoreResolution, Error] waits {
     let mut held: Map[String, ()] = map.new()
-    restore_archive_scan_with_packs(mut sink, head, target, op_ms, false, mut held)
-}
-
-fn restore_archive_scan_with_packs(mut sink: s3.Client, head: format.ArchiveHeadRep,
-    target: RestoreTarget, op_ms: u64, inspect: bool, mut held: Map[String, ()]) -> Result[
-    RestoreResolution, Error] waits {
     let mut window: Option[WindowQueries] = None
-    scan_archive_window(mut sink, head, target, op_ms, inspect, mut held, mut window)
+    let mut verified: Option[List[VerifiedArchiveInterval]] = None
+    scan_archive_window(mut sink, head, target, op_ms, false, mut held, mut window, mut verified)
 }
 
 fn scan_archive_window(mut sink: s3.Client, head: format.ArchiveHeadRep, target: RestoreTarget,
-    op_ms: u64, inspect: bool, mut held: Map[String, ()], mut window: Option[WindowQueries]) ->
-    Result[RestoreResolution, Error] waits {
+    op_ms: u64, inspect: bool, mut held: Map[String, ()], mut window: Option[WindowQueries],
+    mut verified: Option[List[VerifiedArchiveInterval]]) -> Result[RestoreResolution, Error] waits {
     let inc = head.incarnation
     let idx = failure_result_from_rep(
         history.archive_restore_index(mut sink, head, EachRequest(op_ms)))?
@@ -216,6 +211,12 @@ fn scan_archive_window(mut sink: s3.Client, head: format.ArchiveHeadRep, target:
         let main = option.unwrap(restore_tip(walk.tips, 0u32))
         if main.0 != iv.through.main_version || main.1 != iv.through.main_at {
             return Error(failure_from_rep(format.disk_fault("archive-head", 72, Order)))
+        }
+        if let Some(mut evidence) = verified {
+            let from_token = restore_base_token(parent, kind, iv.first_base, head.binding_id)
+            failure_result_from_rep(types.capacity(list.try_reserve(mut evidence, 1)))?
+            list.push(mut evidence, VerifiedArchiveInterval(covered_from: from_token,
+                through: walk.physical, closed_by_gap: iv.closed_by_gap))
         }
         if iv.closed_by_gap && interval_number == 0 {
             restore_gap(mut walk, None, None)
