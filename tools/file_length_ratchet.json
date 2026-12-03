@@ -208,11 +208,6 @@
     "raise_revision": 3,
     "reason": "run-crate-split-r4-9041: host owner import line"
   },
-  "crates/hirsel-core-rt/src/tape/mod.rs": {
-    "lines": 1245,
-    "raise_revision": 7,
-    "reason": "run-crate-split-r4-9041: host owner paths"
-  },
   "crates/hirsel-core-rt/src/tape/schedule_cases.rs": {
     "lines": 1230,
     "raise_revision": 1,

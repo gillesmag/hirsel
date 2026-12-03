@@ -1,6 +1,6 @@
 use super::{
     Args, CLOSE, CLOSE_ENTRIES, Divergence, Fault, Frame, FrameReader, Inner, Live, Mismatch,
-    OpenError, Out, ReplayInput, Request, Step, done, replay_out,
+    OpenError, Out, ReplayInput, Request, Step, done, replay_delivery::replay_out,
 };
 use std::collections::BTreeMap;
 

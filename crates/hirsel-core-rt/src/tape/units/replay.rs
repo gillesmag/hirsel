@@ -2,7 +2,7 @@
 //! run with helpers"): each `UNIT_SPAWN` is checked and starts nothing, and
 //! each helper end comes from the unit's own `TAKE` of it, at the take point
 //! the recording wrote it.
-use super::super::*;
+use super::super::{verdict::IssueEvidence, *};
 use super::{Group, point};
 use format::{Arrival, HelperOutcome};
 use hirsel_core_layout::cross::{ELEMENT, PADDING, SEQ, elements, live, sequences};
