@@ -366,9 +366,11 @@ pub(super) fn run(
         }
         Invocation::Simple(request) if request.command.name == "launcher run" => {
             let image = request.positional.ok_or("launcher run requires IMAGE")?;
+            let arguments =
+                crate::launch_settings::registry_readiness_arguments(request.arguments)?;
             conclude(Outcome::Exit(hirsel_launch::run(
                 Path::new(&image),
-                request.arguments.into_iter().map(Into::into),
+                arguments.into_iter().map(Into::into),
             )?))
         }
         Invocation::Simple(request) if request.command.name == "manifest show" => {

@@ -547,6 +547,34 @@ Each of the [`host.registry.http_slots`](../operator-settings.md#host-registry-h
 The supervisor counts [`host.registry.check.history_bytes`](../operator-settings.md#host-registry-check-history-bytes) separately from package bytes. Worker confinement enforces [`host.registry.check.cpu_seconds`](../operator-settings.md#host-registry-check-cpu-seconds), [`host.registry.check.wall_ms`](../operator-settings.md#host-registry-check-wall-ms) and [`host.registry.check.memory_bytes`](../operator-settings.md#host-registry-check-memory-bytes). The supervisor bounds the result and diagnostic channels with [`host.registry.check.output_bytes`](../operator-settings.md#host-registry-check-output-bytes) and [`host.registry.check.diagnostics_bytes`](../operator-settings.md#host-registry-check-diagnostics-bytes).
 
 An operator can pass the registry configuration file to a designated compiler with `hirsel run --settings FILE`. Grant settings also accept scoped `--set` assignments. The registry reads `settings.hcfg` from its configuration directory and refuses an explicit compiler limit that differs from its grant. Omitted compiler limits inherit the designation. The writer and discovery service accept their registry settings as program arguments, for example `--set host.registry.upload.frame_bytes=1048576`. An assignment that repeats a field in the settings file refuses startup.
+
+The discovery supervisor reads `registry_readiness` from `/etc/hirsel/host.hcfg`
+when the file exists. To use a different file, start the discovery image with
+`hirsel launcher run IMAGE -- --hirsel-registry-host-settings=FILE`.
+The recorder is off unless the host settings explicitly enable it.
+
+```hcfg
+host_v1.Host(registry_readiness: Some(RegistryReadiness(
+    enabled: Some(true),
+    threshold_ms: Some(1000),
+    memory_bytes: Some(65536),
+    interval_ms: Some(60000),
+)))
+```
+
+The example shows the defaults for the three limits. The threshold must be
+positive and the interval must be at least one minute. Both must fit in
+monotonic nanoseconds. The process memory allowance must be at least 8 KiB.
+
+Each summary reports elapsed nanoseconds since the readiness handler began.
+It marks dispatch, worker entry, checkpoint verification, the release head
+check, and the directory reply. A deadline miss qualifies even below the
+threshold, including when a queued request expires before entering a worker.
+Missing stages are shown as `-`. The bounded queue drops samples when full
+without delaying the readiness reply. The writer counts rate-limited summaries
+and carries losses forward as producers report them. It emits to stderr using
+the discovery process's existing grant, independently of trace sampling.
+
 The OS confines the worker before processing input. Expose only the toolchain, request bytes,
 a private scratch directory and, to a `check_library` worker, the accepted images read-only
 and its own staging directory. Clear inherited environment and file descriptors except the

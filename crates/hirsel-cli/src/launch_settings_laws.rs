@@ -3,6 +3,62 @@ use hirsel_config_schema::Config;
 use hirsel_config_schema::host_v1::{Binding, DnsEntry, DnsProviderSpec, Host};
 use std::io::ErrorKind;
 
+#[test]
+fn registry_readiness_host_settings_require_opt_in_and_keep_the_limits() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let arguments = || {
+        vec![
+            "--hirsel-compiler-settings=/etc/hirsel/registry/settings.hcfg".into(),
+            format!("{REGISTRY_HOST_SETTINGS}{}", file.path().display()),
+            "--set".into(),
+            "host.registry.http_slots=8".into(),
+        ]
+    };
+    for (fields, recording) in [
+        ("threshold_ms: Some(12)", None),
+        ("enabled: Some(false), memory_bytes: Some(8192)", None),
+        (
+            "enabled: Some(true)",
+            Some("--registry-readiness-flight=1000,65536,60000"),
+        ),
+        (
+            "enabled: Some(true), threshold_ms: Some(250), memory_bytes: Some(8192), interval_ms: Some(90000)",
+            Some("--registry-readiness-flight=250,8192,90000"),
+        ),
+    ] {
+        std::fs::write(
+            file.path(),
+            format!("host_v1.Host(registry_readiness: Some(RegistryReadiness({fields})))"),
+        )
+        .unwrap();
+        let expected = ["--hirsel-compiler-settings=/etc/hirsel/registry/settings.hcfg"]
+            .into_iter()
+            .chain(recording)
+            .chain(["--set", "host.registry.http_slots=8"])
+            .collect::<Vec<_>>();
+        assert_eq!(registry_readiness_arguments(arguments()).unwrap(), expected);
+    }
+    for (setting, value) in [
+        ("enabled", "1"),
+        ("memory_bytes", "8191"),
+        ("threshold_ms", "0"),
+        ("threshold_ms", "18446744073709551615"),
+        ("interval_ms", "59999"),
+    ] {
+        std::fs::write(
+            file.path(),
+            format!("host_v1.Host(registry_readiness: Some(RegistryReadiness({setting}: Some({value}))))"),
+        )
+        .unwrap();
+        assert!(
+            registry_readiness_arguments(arguments())
+                .unwrap_err()
+                .to_string()
+                .contains(setting)
+        );
+    }
+}
+
 fn test_edge_vault(work: &std::path::Path) -> (crate::sealed_store::Vault, [u8; 32]) {
     let vault = crate::sealed_store::Vault::at(work);
     vault

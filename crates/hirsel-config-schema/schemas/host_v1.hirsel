@@ -23,8 +23,20 @@ pub type Host {
     edge: Option[EdgeSettings],
     certs: Option[CertSettings],
     telemetry: Option[TelemetrySettings],
+    registry_readiness: Option[RegistryReadiness],
     fleet: Option[FleetSettings],
     bucket: Option[BucketCredentials],
+}
+
+pub type RegistryReadiness {
+    /// Defaults to false. Enables the registry discovery readiness flight recorder.
+    enabled: Option[bool],
+    /// Defaults to 1,000 milliseconds. Deadline misses qualify independently.
+    threshold_ms: Option[u64],
+    /// Defaults to 65,536 bytes per discovery process. Refuses less than 8,192.
+    memory_bytes: Option[u64],
+    /// Defaults to 60,000 milliseconds between stderr summaries. Refuses shorter intervals.
+    interval_ms: Option[u64],
 }
 
 pub type BucketCredentials {
