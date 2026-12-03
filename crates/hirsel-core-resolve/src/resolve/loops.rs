@@ -1,7 +1,7 @@
 //! LANG-16: `loop` and `while` with an optional `limit` or `forever` bound.
 use super::*;
 
-impl Resolver<'_, '_> {
+impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
     /// A loop bound is resolved first: it is evaluated once before the loop, outside
     /// the condition's bindings and outside the loop as an exit target.
     pub(super) fn looped(&mut self, kind: NodeKind, c: &[NodeId]) {

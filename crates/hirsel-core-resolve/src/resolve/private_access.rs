@@ -1,6 +1,6 @@
 use super::{DefinitionId, Resolver};
 
-impl Resolver<'_, '_> {
+impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
     pub(super) fn private_reference(
         &self,
         refusal: crate::Refusal,

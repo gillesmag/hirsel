@@ -177,3 +177,85 @@ pub(super) fn for_elements(
     c.start(done);
     Ok(())
 }
+
+impl Emitter {
+    /// Ensure `ty` and every nested product/structural codec inside it have
+    /// their value codec hooks installed on demand.
+    pub(in crate::body) fn ensure_product_codec(
+        &mut self,
+        p: &Program,
+        t: &mut impl TyRead,
+        mut ty: TyId,
+    ) {
+        if p.structural_codecs().rows_empty() {
+            return;
+        }
+        while let TyKind::Anchored(x, _) | TyKind::View(x) = *t.kind(ty) {
+            ty = x;
+        }
+        let parameterized = has_param(t, ty);
+        if !parameterized
+            && crate::decls::has_bounds(&p.decls, t, ty, &[]) & crate::decls::CODEC == 0
+        {
+            return;
+        }
+        match t.kind(ty).clone() {
+            TyKind::Tuple(xs) => {
+                for x in xs {
+                    self.ensure_product_codec(p, t, x);
+                }
+                if let Some(row) = self.type_row(p, t, ty) {
+                    self.product_codec(p, t, ty, row);
+                }
+            }
+            TyKind::Array(x, _) => {
+                self.ensure_product_codec(p, t, x);
+                if let Some(row) = self.type_row(p, t, ty) {
+                    self.product_codec(p, t, ty, row);
+                }
+            }
+            TyKind::Vector(_) => {
+                if let Some(row) = self.type_row(p, t, ty) {
+                    self.product_codec(p, t, ty, row);
+                }
+            }
+            TyKind::Adt(d, args)
+                if p.structural_codecs().has(d)
+                    || p.decls[d.index()].codec().and_then(|c| c.maker).is_some() =>
+            {
+                for x in args {
+                    self.ensure_product_codec(p, t, x);
+                }
+                if parameterized
+                    && p.structural_codecs().has(d)
+                    && let Some(row) = self.type_row(p, t, ty)
+                {
+                    self.structural_codec(p, t, ty, row);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(in crate::body) fn structural_codec(
+        &mut self,
+        p: &Program,
+        t: &mut impl TyRead,
+        ty: TyId,
+        row: TypeId,
+    ) {
+        if self.module.types[row.index()].codec.is_some() {
+            return;
+        }
+        let TyKind::Adt(d, args) = t.kind(ty).clone() else {
+            return;
+        };
+        let Some((maker, args)) = p.structural_codecs().maker(&*t, d, &args) else {
+            return;
+        };
+        if let Ok((func, _)) = self.instance(p, t, maker as usize, &args) {
+            std::sync::Arc::make_mut(&mut self.module.types[row.index()]).codec =
+                Some(hirsel_core_layout::FuncRef(func.0));
+        }
+    }
+}

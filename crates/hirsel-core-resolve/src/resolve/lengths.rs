@@ -1,6 +1,6 @@
 use super::*;
 
-impl Resolver<'_, '_> {
+impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
     /// SEM-9: an `Inline` length written as a name names a constant, in the value
     /// namespace; a name no value binds is looked up as a type, so the front refuses it
     /// as a length rather than as a missing name. Whether `Inline[T, n]`'s arguments

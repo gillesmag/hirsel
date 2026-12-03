@@ -1,7 +1,7 @@
 use super::*;
 
 /// Contextual constructors: a bare variant name the expected type selects.
-impl Resolver<'_, '_> {
+impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
     pub(super) fn has_variant(&self, name: Symbol) -> bool {
         self.index.variants(name).any(|id| {
             let d = self.index.get(id);

@@ -174,7 +174,8 @@ impl Types {
                             }
                             None => {}
                         }
-                    } else if decl.role.is_none() && !decl.summary.cycle {
+                    } else if decl.role.is_none() && !decl.summary.cycle && decl.summary.has_columns
+                    {
                         fields(decl, args.clone(), &mut self.pending, types);
                     }
                 }
@@ -190,5 +191,122 @@ impl Types {
             }
         }
         Ok(())
+    }
+}
+
+impl crate::Program<'_> {
+    pub(crate) fn mark_columns_summaries(&mut self) {
+        let base = self.decls.base_len();
+        let n = self.decls.len() - base;
+        let mut direct = vec![0u8; n];
+        let mut refs: Vec<Vec<usize>> = vec![vec![]; n];
+        let mut pending = Vec::new();
+        for d in base..self.decls.len() {
+            let decl = &self.decls[d];
+            if decl.role == Some(Role::Columns) {
+                direct[d - base] = 1;
+                continue;
+            }
+            if decl.role.is_some() {
+                continue;
+            }
+            pending.clear();
+            pending.extend(decl.all_fields().map(|f| f.ty));
+            while let Some(ty) = pending.pop() {
+                match self.types.kind(ty) {
+                    TyKind::Adt(other, args) => {
+                        let idx = other.index();
+                        if idx < base {
+                            if self.decls[idx].summary.has_columns {
+                                direct[d - base] = 1;
+                            }
+                        } else {
+                            refs[d - base].push(idx - base);
+                        }
+                        pending.extend(args.iter().copied());
+                    }
+                    TyKind::Tuple(xs) => pending.extend(xs.iter().copied()),
+                    TyKind::Array(x, _) | TyKind::Anchored(x, _) | TyKind::View(x) => {
+                        pending.push(*x);
+                    }
+                    TyKind::Fn(ps, r, ..) => {
+                        pending.extend(ps.iter().map(|p| p.1));
+                        pending.push(*r);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let closed = Tarjan::close(&refs, &direct);
+        for d in base..self.decls.len() {
+            self.decls[d].summary.has_columns = closed[d - base] != 0;
+        }
+    }
+}
+
+pub(crate) struct Tarjan<'a> {
+    index: Vec<u32>,
+    low: Vec<u32>,
+    on: Vec<bool>,
+    stack: Vec<usize>,
+    next: u32,
+    refs: &'a [Vec<usize>],
+    direct: &'a [u8],
+    out: Vec<u8>,
+}
+
+impl<'a> Tarjan<'a> {
+    /// Each row's facts with those of every row it reaches; a cycle shares them.
+    pub(crate) fn close(refs: &'a [Vec<usize>], direct: &'a [u8]) -> Vec<u8> {
+        let n = refs.len();
+        let mut t = Tarjan {
+            index: vec![u32::MAX; n],
+            low: vec![0; n],
+            on: vec![false; n],
+            stack: vec![],
+            next: 0,
+            refs,
+            direct,
+            out: vec![0; n],
+        };
+        for d in 0..n {
+            if t.index[d] == u32::MAX {
+                t.visit(d);
+            }
+        }
+        t.out
+    }
+
+    fn visit(&mut self, v: usize) {
+        self.index[v] = self.next;
+        self.low[v] = self.next;
+        self.next += 1;
+        self.stack.push(v);
+        self.on[v] = true;
+        for &w in &self.refs[v] {
+            if self.index[w] == u32::MAX {
+                self.visit(w);
+                self.low[v] = self.low[v].min(self.low[w]);
+            } else if self.on[w] {
+                self.low[v] = self.low[v].min(self.index[w]);
+            }
+        }
+        if self.low[v] == self.index[v] {
+            let at = self.stack.iter().rposition(|&x| x == v).unwrap();
+            let group: Vec<usize> = self.stack.drain(at..).collect();
+            let mut h = 0;
+            for &m in &group {
+                self.on[m] = false;
+                h |= self.direct[m];
+                for &w in &self.refs[m] {
+                    if !group.contains(&w) {
+                        h |= self.out[w];
+                    }
+                }
+            }
+            for &m in &group {
+                self.out[m] = h;
+            }
+        }
     }
 }

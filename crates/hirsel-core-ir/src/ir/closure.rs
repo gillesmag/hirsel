@@ -37,6 +37,76 @@ impl Closure {
         let hash = crate::normal::closure_hash(&rows);
         Self { rows, hash }
     }
+
+    /// The ABI closure hash of this closure's root (matching `Module::abi_closure_hash`):
+    /// visits only shapes and finalizer/clone hooks, ignoring codec/key_codec hooks.
+    pub fn abi_hash(&self) -> ContentHash {
+        use std::collections::hash_map::Entry;
+        let mut order = HashMap::<u32, u32>::new();
+        let mut rows: Vec<Option<ClosureRow>> = Vec::new();
+        let mut pending = Vec::new();
+        let visit = |r: u32,
+                     order: &mut HashMap<u32, u32>,
+                     rows: &mut Vec<Option<ClosureRow>>,
+                     pending: &mut Vec<u32>| {
+            if let Some(&number) = order.get(&r) {
+                return number;
+            }
+            let next = order.len() as u32;
+            let Entry::Vacant(entry) = order.entry(r) else {
+                unreachable!()
+            };
+            entry.insert(next);
+            rows.push(None);
+            pending.push(r);
+            next
+        };
+        visit(0, &mut order, &mut rows, &mut pending);
+        while let Some(t) = pending.pop() {
+            let original = &self.rows[t as usize];
+            let mut shape = original.shape.clone();
+            shape.map_refs(&mut |r| TypeRef(visit(r.0, &mut order, &mut rows, &mut pending)));
+            let mut map_hook = |h: &Option<ClosureHook>| -> Option<ClosureHook> {
+                let h = h.as_ref()?;
+                let arguments = h
+                    .arguments
+                    .iter()
+                    .map(|&a| visit(a, &mut order, &mut rows, &mut pending))
+                    .collect();
+                let mut signature = h.signature.clone();
+                for param in &mut signature.params {
+                    if let Param::Address {
+                        place: PlaceTy::Declared(id),
+                        ..
+                    } = param
+                    {
+                        *id = TypeId(visit(id.0, &mut order, &mut rows, &mut pending));
+                    }
+                }
+                if let Some(id) = &mut signature.dest {
+                    *id = TypeId(visit(id.0, &mut order, &mut rows, &mut pending));
+                }
+                Some(ClosureHook {
+                    definition: h.definition.clone(),
+                    dictionaries: h.dictionaries.clone(),
+                    arguments,
+                    signature,
+                })
+            };
+            let hooks = [
+                map_hook(&original.hooks[0]),
+                map_hook(&original.hooks[1]),
+                None,
+                None,
+            ];
+            rows[order[&t] as usize] = Some(ClosureRow { shape, hooks });
+        }
+        let rows: Vec<_> = rows
+            .into_iter()
+            .map(|r| r.expect("every visited row is filled"))
+            .collect();
+        crate::normal::closure_hash(&rows)
+    }
 }
 
 pub(crate) enum ClosureKind {
@@ -49,6 +119,13 @@ impl Module {
     pub fn closure(&self, root: TypeId) -> Closure {
         self.closure_impl(root, ClosureKind::Full, None)
             .expect("unmetered closure")
+    }
+
+    /// The ABI closure hash of row `root` (ignoring codec/key_codec hooks).
+    pub fn abi_closure_hash(&self, root: TypeId) -> ContentHash {
+        self.closure_impl(root, ClosureKind::Abi, None)
+            .expect("unmetered closure")
+            .hash
     }
 
     pub(crate) fn closure_impl(

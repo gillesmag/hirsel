@@ -176,11 +176,14 @@ type Names = crate::layout::ShapeNames;
 fn import(module: &mut Module, names: &mut Names, closure: &Closure) -> Result<TypeId, String> {
     let mut rows = Vec::with_capacity(closure.rows.len());
     let mut fresh = vec![];
+    let mut existing = vec![];
     for (position, row) in closure.rows.iter().enumerate() {
         let (id, added) = crate::layout::intern_shape(&mut module.types, names, row.shape.clone());
         let id = TypeId(id.0);
         if added {
             fresh.push((position, id));
+        } else {
+            existing.push((position, id));
         }
         rows.push(id);
     }
@@ -203,8 +206,23 @@ fn import(module: &mut Module, names: &mut Names, closure: &Closure) -> Result<T
             .map(|hook| FuncRef(import_hook(module, &rows, hook).0));
         module.types[id.index()] = hirsel_core_layout::Row::new(shape);
     }
+    for (position, id) in existing {
+        let [_, _, codec, key_codec] = &closure.rows[position].hooks;
+        if let Some(hook) = codec
+            && module.types[id.index()].codec.is_none()
+        {
+            let f = import_hook(module, &rows, hook);
+            std::sync::Arc::make_mut(&mut module.types[id.index()]).codec = Some(FuncRef(f.0));
+        }
+        if let Some(hook) = key_codec
+            && module.types[id.index()].key_codec.is_none()
+        {
+            let f = import_hook(module, &rows, hook);
+            std::sync::Arc::make_mut(&mut module.types[id.index()]).key_codec = Some(FuncRef(f.0));
+        }
+    }
     let root = rows[0];
-    if module.closure(root).hash != closure.hash {
+    if module.abi_closure_hash(root) != closure.abi_hash() {
         return Err(format!(
             "instance argument {}: this module's row of that name is another type",
             closure.rows[0].shape.name
@@ -397,6 +415,40 @@ impl Substitution<'_> {
         let row = TypeId(row.0);
         self.types.insert(old, row);
         if !added {
+            if self.module.types[row.index()].codec.is_none() {
+                let codec = shape
+                    .codec
+                    .map(|f| FuncRef(self.function(FuncId(f.0)).0))
+                    .or_else(|| {
+                        self.codecs
+                            .get(&old)
+                            .cloned()
+                            .and_then(|recipe| self.codec(recipe))
+                            .map(|f| FuncRef(f.0))
+                    });
+                if let Some(codec) = codec {
+                    std::sync::Arc::make_mut(&mut self.module.types[row.index()]).codec =
+                        Some(codec);
+                }
+            }
+            if self.module.types[row.index()].key_codec.is_none() {
+                let key_codec = shape
+                    .key_codec
+                    .map(|f| FuncRef(self.function(FuncId(f.0)).0))
+                    .or_else(|| {
+                        self.key_codecs
+                            .get(&old)
+                            .cloned()
+                            .and_then(|(of, rows)| {
+                                self.composite_codec(&of, rows, ordered_codec::available)
+                            })
+                            .map(|f| FuncRef(f.0))
+                    });
+                if let Some(key_codec) = key_codec {
+                    std::sync::Arc::make_mut(&mut self.module.types[row.index()]).key_codec =
+                        Some(key_codec);
+                }
+            }
             return row;
         }
         self.substitute_shape_fields(old, row, &mut shape);
@@ -881,135 +933,6 @@ fn fill(
     s.module.functions[target.index()].cold = s.module.functions[source.index()].cold;
     s.module.functions[target.index()].body = Some(body);
     Ok(())
-}
-
-impl Emitter {
-    /// Record semantic name parts for symbolic layout rows once, including a generic
-    /// declaration's substituted fields. Closed names remain literal text.
-    pub(super) fn remember_generic_types(
-        &mut self,
-        p: &Program,
-        t: &mut impl TyRead,
-        mut ty: TyId,
-    ) {
-        crate::cost_scope!("query", "generic type names");
-        if !has_param(t, ty) {
-            return;
-        }
-        while let TyKind::Anchored(x, _) | TyKind::View(x) = *t.kind(ty) {
-            ty = x;
-            if !has_param(t, ty) {
-                return;
-            }
-        }
-        let row = crate::decls::with_layout_name(&p.decls, t, ty, |name| {
-            self.types.get(name.as_ref()).copied()
-        });
-        let Some(row) = row else {
-            // A type with no row of its own (a `List[Slot[T]]` is a Seq field) still
-            // names rows through its arguments: without their recipes, substitution
-            // leaves them rigid under a concrete row (`Pool[A].slots` at `Slot[$0]`).
-            let arguments = match t.kind(ty).clone() {
-                TyKind::Tuple(xs) | TyKind::Adt(_, xs) => xs,
-                TyKind::Array(x, _) => vec![x],
-                _ => vec![],
-            };
-            for x in arguments {
-                self.remember_generic_types(p, t, x);
-            }
-            return;
-        };
-        let row = TypeId(row.0);
-        if self.generic_names.contains_key(&row) {
-            return;
-        }
-        self.generic_names.insert(row, NameRecipe::of(p, t, ty));
-        if let Some(recipe) = self.ordered_codec_rows(p, t, ty, row) {
-            self.generic_key_codecs.insert(row, recipe);
-        }
-        let arity = self.generic_names[&row]
-            .0
-            .iter()
-            .filter_map(|part| {
-                if let NamePart::Parameter(i) = part {
-                    Some(*i as usize + 1)
-                } else {
-                    None
-                }
-            })
-            .max()
-            .unwrap_or(0);
-        // Preserve semantic exclusions (views, callables, resource payloads) before
-        // layout erases a view to the bytes of its referent. Parameters are optimistic
-        // here; the closed recipe checks their actual codec makers during fill.
-        let possible = crate::decls::has_bounds(&p.decls, t, ty, &vec![crate::decls::CODEC; arity])
-            & crate::decls::CODEC
-            != 0;
-        if possible {
-            match t.kind(ty).clone() {
-                TyKind::Tuple(_) | TyKind::Array(..) | TyKind::Vector(_) => {
-                    if let Some((of, rows)) = self.product_codec_rows(p, t, ty) {
-                        self.generic_codecs
-                            .insert(row, CodecRecipe::Tuple { of, rows });
-                    }
-                }
-                TyKind::Adt(d, args) => {
-                    if let Some((maker, args)) = p.structural_codecs().maker(&*t, d, &args) {
-                        let arguments = args
-                            .iter()
-                            .map(|&x| self.type_row(p, t, x))
-                            .collect::<Option<Vec<_>>>();
-                        if let Some(arguments) = arguments
-                            && let Ok((sig, abi)) = self.signature_inst(p, t, maker as usize, &args)
-                        {
-                            let signature = self.sig_abi(sig, abi);
-                            let mut dictionaries = vec![];
-                            for (generic, &arg) in p.fns[maker as usize].generics.iter().zip(&args)
-                            {
-                                for bit in 0..u16::BITS {
-                                    if generic.bounds & (1 << bit) != 0 {
-                                        dictionaries.push(NameRecipe::dictionary(
-                                            &crate::decls::bound_names(1 << bit),
-                                            &NameRecipe::of(p, t, arg),
-                                        ));
-                                    }
-                                }
-                            }
-                            self.generic_codecs.insert(
-                                row,
-                                CodecRecipe::Structural {
-                                    definition: p.fns[maker as usize].path.clone(),
-                                    arguments,
-                                    signature,
-                                    dictionaries,
-                                },
-                            );
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        match t.kind(ty).clone() {
-            TyKind::Tuple(xs) => {
-                for x in xs {
-                    self.remember_generic_types(p, t, x);
-                }
-            }
-            TyKind::Array(x, _) | TyKind::View(x) => self.remember_generic_types(p, t, x),
-            TyKind::Adt(d, arguments) => {
-                for &x in &arguments {
-                    self.remember_generic_types(p, t, x);
-                }
-                for field in p.decls[d.index()].all_fields() {
-                    let ty = subst(t, field.ty, &arguments);
-                    self.remember_generic_types(p, t, ty);
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 #[cfg(test)]

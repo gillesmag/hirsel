@@ -44,7 +44,7 @@ impl Default for Path2Entry {
     }
 }
 
-impl Resolver<'_, '_> {
+impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
     pub(super) fn use_two_segment<
         const TYPE_CONTEXT: bool,
         const CONSTRUCT: bool,
@@ -431,7 +431,7 @@ impl Resolver<'_, '_> {
     }
 }
 
-impl Resolver<'_, '_> {
+impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
     pub(super) fn selected(
         &mut self,
         n: NodeId,
@@ -549,7 +549,7 @@ impl Resolver<'_, '_> {
     }
 }
 
-impl Resolver<'_, '_> {
+impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
     /// LANG-7 for a binding that has a visible name, naming what it collides
     /// with: a local reads as a typo, a function of the module (perhaps in
     /// another file) as a rename in every caller.

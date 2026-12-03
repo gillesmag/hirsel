@@ -18,6 +18,9 @@ impl Cx<'_, '_, '_> {
     /// in its parent's arena, which it holds only while it is lowered, so its
     /// rows are made when its source is lowered and not when it is finished.
     pub(super) fn debug_bindings(&mut self) {
+        if self.generated {
+            return;
+        }
         let item = self.ir_item;
         let anchor = |start, end| Anchor { item, start, end };
         let binders = &self.p.items[self.at.module as usize][self.at.item as usize]

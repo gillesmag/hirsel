@@ -161,6 +161,10 @@ impl Program<'_> {
             self.alias_cycle(decl);
             return ERROR;
         }
+        let check_columns = alias
+            || decl.index() >= self.decls.base_len()
+            || role == Some(Role::Columns)
+            || d.summary.has_columns;
         let ty = if alias {
             self.lower_decl(decl);
             if let DeclBody::Alias(t) = self.decls[decl.index()].body {
@@ -171,7 +175,9 @@ impl Program<'_> {
         } else {
             self.types.intern(TyKind::Adt(decl, arg_tys))
         };
-        self.pending.push(Pending::ColumnsType { ty, site });
+        if check_columns {
+            self.pending.push(Pending::ColumnsType { ty, site });
+        }
         ty
     }
 

@@ -1,5 +1,5 @@
 use super::*;
-impl Resolver<'_, '_> {
+impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
     pub(super) fn numeric_bound(&mut self, n: NodeId, token: TokenId) {
         if matches!(self.name(token), sym::INTEGER | sym::FLOAT)
             && !(self.numeric_declaration && self.numeric_parameter)

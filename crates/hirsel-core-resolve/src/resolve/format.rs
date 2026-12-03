@@ -63,7 +63,7 @@ impl FormatFunction {
         }
     }
 }
-impl Resolver<'_, '_> {
+impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
     pub(super) fn read_format_helpers(&mut self) {
         if self.scratch.format_helpers.is_none() {
             let mut helpers = Vec::new();
@@ -118,7 +118,7 @@ pub const FORMAT_WRITERS: &[&str] = &[
     "write_decimal",
 ];
 
-impl Resolver<'_, '_> {
+impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
     pub(super) fn read_format_writers(&mut self, n: NodeId, d: &Definition) {
         let index = self.index;
         let module = d.site.module;

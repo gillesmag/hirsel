@@ -92,7 +92,7 @@ impl Cx<'_, '_, '_> {
                 self.gap(n, "codec type layout is not built");
                 return Some(None);
             };
-            self.e.product_codec(self.p, &mut self.t, ty, row);
+            self.e.ensure_product_codec(self.p, &mut self.t, ty);
             let maker = self.e.module.types[row.index()].codec;
             return Some(match maker {
                 Some(maker) if self.codec_built(ty) => self.call_maker(FuncId(maker.0), result, n),

@@ -10,6 +10,7 @@ pub use format::{FormatFunction, is_format_write};
 mod private_access;
 mod qualified;
 mod reads;
+pub use reads::ResolutionScratch;
 use reads::{ReadSet, ReadWord, lookup_key};
 
 /// Expression nesting the resolver walks before it refuses the item as a resource
@@ -128,169 +129,7 @@ pub fn resolve(
 
 use qualified::{Path1Entry, Path2Entry};
 
-/// Request-owned work tables reused across items. Results own only their output rows.
-#[derive(Default)]
-pub struct ResolutionScratch {
-    bindings: Vec<Binding>,
-    slots: Vec<u32>,
-    labels: Vec<(Symbol, u32, NodeKind)>,
-    loops: Vec<NodeKind>,
-    seen: ReadSet,
-    recorded: Vec<[u32; 10]>,
-    module_heads: Vec<Option<ModuleId>>,
-    local_words: Vec<ReadWord>,
-    local_stride: usize,
-    local_limit: usize,
-    paths1: Vec<Path1Entry>,
-    paths2: Vec<Path2Entry>,
-    cached_index: (usize, usize, usize),
-    write_sym: Option<Symbol>,
-    format_helpers: Option<Vec<(ModuleId, Symbol, LookupResult)>>,
-}
-impl ResolutionScratch {
-    fn sync_index_cache(&mut self, index: &NameIndex) {
-        let key = (
-            index as *const NameIndex as usize,
-            index.definitions.len(),
-            index.symbols.len(),
-        );
-        if self.cached_index == key {
-            return;
-        }
-        self.cached_index = key;
-        self.write_sym = index.symbols.find("write");
-        self.format_helpers = None;
-    }
-
-    pub fn resolve(
-        &mut self,
-        index: &NameIndex,
-        module: ModuleId,
-        source: SourceId,
-        ordinal: u32,
-        item: Item<'_>,
-    ) -> Resolution {
-        self.sync_index_cache(index);
-        let write_sym = self.write_sym;
-        let size = item.range.resolution_size;
-        let queries = size.names as usize
-            + size.binders as usize
-            + size.labels as usize
-            + size.path_extra as usize
-            + size.exits as usize;
-        let read_capacity = queries * 6 + usize::from(size.format) * FormatFunction::ALL.len();
-        // Each name may be queried in lexical versions and in fixed index scopes.
-        // Use the smaller proven key bound for the dedup table, rather than one bucket
-        // per occurrence in a large body that repeats the same few names.
-        let versions = size.scopes as usize + size.binders as usize + 1;
-        let scope_keys = 5 * versions + 5 * index.modules.len() + index.packages.len() + 5;
-        let dedup_capacity = read_capacity.min(index.symbols.len().saturating_mul(scope_keys));
-        self.slots.resize(index.symbols.len() * 2, u32::MAX);
-        self.bindings.reserve(size.binders as usize);
-        self.labels.reserve(size.labels as usize);
-        self.loops.reserve(size.loops as usize);
-        self.seen.reset(dedup_capacity);
-        self.local_stride = index.symbols.len().div_ceil(64);
-        let local_limit = self.local_stride.saturating_mul(versions).saturating_mul(2);
-        self.local_limit = if local_limit <= LOCAL_READ_WORD_LIMIT {
-            local_limit
-        } else {
-            0
-        };
-        if self.local_words.len() < self.local_limit {
-            self.local_words
-                .resize(self.local_limit, ReadWord::default());
-        }
-        if self.seen.generation == 1 {
-            self.local_words.fill(ReadWord::default());
-        }
-        self.recorded.resize(index.symbols.len(), [0; 10]);
-        self.module_heads.resize(index.symbols.len(), None);
-        if self.paths1.is_empty() {
-            self.paths1.resize(32, Path1Entry::default());
-            self.paths2.resize(64, Path2Entry::default());
-        }
-        if self.seen.generation == 1 {
-            self.recorded.fill([0; 10]);
-            self.paths1.fill(Path1Entry::default());
-            self.paths2.fill(Path2Entry::default());
-        }
-        let package = index.module_package(module);
-        let initial_reads = (queries * 2).min(read_capacity).min(256)
-            + usize::from(size.format) * FormatFunction::ALL.len();
-        let mut r = Resolver {
-            index,
-            module,
-            package,
-            item,
-            source,
-            ordinal,
-            scratch: self,
-            label_base: 0,
-            loop_base: 0,
-            numeric_parameter: false,
-            numeric_declaration: matches!(
-                item.tree.node(item.root).kind,
-                NodeKind::Function
-                    | NodeKind::CloneHook
-                    | NodeKind::TypeDecl
-                    | NodeKind::ResourceType
-                    | NodeKind::ScopedType
-            ),
-            lost: false,
-            refused_bindings: Vec::new(),
-            scope_id: 0,
-            next_scope: 1,
-            depth: 0,
-            write_sym,
-
-            out: Resolution {
-                names: Vec::with_capacity(size.names as usize),
-                binders: Vec::with_capacity(size.binders as usize),
-                reads: Vec::with_capacity(initial_reads),
-                ..Resolution::default()
-            },
-        };
-        if Some(package) != index.core
-            && item.tree.node(item.root).kind == NodeKind::Function
-            && !item
-                .tree
-                .children(item.root)
-                .iter()
-                .any(|&c| item.tree.node(c).kind == NodeKind::Block)
-            && !index.module_is_foreign(module)
-        {
-            let end = item.tree.node(item.root).origin.span.end;
-            r.out.diagnostics.push(
-                Refusal::new(
-                    "LANG-5",
-                    Site {
-                        module,
-                        source: Some(source),
-                        item: ordinal,
-                        span: Span { start: end, end },
-                    },
-                    "a function outside core requires a body",
-                )
-                .with_comparison(
-                    "function without a body",
-                    "function body outside package core",
-                ),
-            );
-        }
-        if size.format {
-            r.read_format_helpers();
-        }
-        r.visit(item.root);
-        while let Some(b) = r.scratch.bindings.pop() {
-            r.scratch.slots[Resolver::slot(b.symbol, b.namespace)] = b.previous;
-        }
-        r.scratch.labels.clear();
-        r.scratch.loops.clear();
-        r.out
-    }
-}
-struct Resolver<'a, 's> {
+struct Resolver<'a, 's, const RECORD_LOCAL: bool> {
     index: &'a NameIndex,
     module: ModuleId,
     package: PackageKey,
@@ -314,7 +153,7 @@ struct Resolver<'a, 's> {
 
     out: Resolution,
 }
-impl<'a> Resolver<'a, '_> {
+impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
     fn site(&self, n: NodeId) -> Site {
         Site {
             module: self.module,
@@ -339,6 +178,14 @@ impl<'a> Resolver<'a, '_> {
         constructor: bool,
         result: LookupResult,
     ) {
+        if !RECORD_LOCAL
+            && matches!(
+                scope,
+                LookupScope::Local(_) | LookupScope::Bind(_) | LookupScope::Label(_)
+            )
+        {
+            return;
+        }
         let generation = self.scratch.seen.generation;
         let fresh = match scope {
             LookupScope::Local(id) => {
@@ -430,7 +277,11 @@ impl<'a> Resolver<'a, '_> {
         self.record_local(n, name, ns, local);
         local
     }
+    #[inline(always)]
     fn record_local(&mut self, n: NodeId, name: Symbol, ns: Namespace, target: Option<Target>) {
+        if !RECORD_LOCAL {
+            return;
+        }
         self.record(
             n,
             ns,

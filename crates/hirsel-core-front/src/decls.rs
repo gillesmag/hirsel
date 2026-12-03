@@ -238,6 +238,9 @@ pub struct Summary {
     pub cycle: bool,
     /// A handle kind of a contained module: its `foreign.Ptr` is not send (FFI-12).
     pub contained: bool,
+    /// This declaration is `Columns` or transitively contains a `Columns` field.
+    #[serde(default)]
+    pub has_columns: bool,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1389,6 +1392,7 @@ impl Program<'_> {
         self.bound_conditions();
         self.encodings();
         self.holds();
+        self.mark_columns_summaries();
         self.mark_raw_handle_summaries();
         self.check_declared_bounds();
         crate::layout::recipes(self);
@@ -2062,71 +2066,7 @@ impl Program<'_> {
     }
 }
 
-struct Tarjan<'a> {
-    index: Vec<u32>,
-    low: Vec<u32>,
-    on: Vec<bool>,
-    stack: Vec<usize>,
-    next: u32,
-    refs: &'a [Vec<usize>],
-    direct: &'a [u8],
-    out: Vec<u8>,
-}
-impl<'a> Tarjan<'a> {
-    /// Each row's facts with those of every row it reaches; a cycle shares them.
-    fn close(refs: &'a [Vec<usize>], direct: &'a [u8]) -> Vec<u8> {
-        let n = refs.len();
-        let mut t = Tarjan {
-            index: vec![u32::MAX; n],
-            low: vec![0; n],
-            on: vec![false; n],
-            stack: vec![],
-            next: 0,
-            refs,
-            direct,
-            out: vec![0; n],
-        };
-        for d in 0..n {
-            if t.index[d] == u32::MAX {
-                t.visit(d);
-            }
-        }
-        t.out
-    }
-
-    fn visit(&mut self, v: usize) {
-        self.index[v] = self.next;
-        self.low[v] = self.next;
-        self.next += 1;
-        self.stack.push(v);
-        self.on[v] = true;
-        for &w in &self.refs[v] {
-            if self.index[w] == u32::MAX {
-                self.visit(w);
-                self.low[v] = self.low[v].min(self.low[w]);
-            } else if self.on[w] {
-                self.low[v] = self.low[v].min(self.index[w]);
-            }
-        }
-        if self.low[v] == self.index[v] {
-            let at = self.stack.iter().rposition(|&x| x == v).unwrap();
-            let group: Vec<usize> = self.stack.drain(at..).collect();
-            let mut h = 0;
-            for &m in &group {
-                self.on[m] = false;
-                h |= self.direct[m];
-                for &w in &self.refs[m] {
-                    if !group.contains(&w) {
-                        h |= self.out[w];
-                    }
-                }
-            }
-            for &m in &group {
-                self.out[m] = h;
-            }
-        }
-    }
-}
+use crate::columns_check::Tarjan;
 
 fn mentions(
     decls: &crate::Rows<TypeDecl>,

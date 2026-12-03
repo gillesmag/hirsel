@@ -44,6 +44,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let ordered = ordered_codec::is_key_of(&g.path);
         if ordered && !has_param(&self.t, types[0]) {
             let ty = types[0];
+            self.e.ensure_ordered_codec(self.p, &mut self.t, ty);
             let Some(row) = self.e.type_row(self.p, &mut self.t, ty) else {
                 self.gap(n, "ordered key type layout is not built");
                 return None;
@@ -92,6 +93,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         if codec || ordered {
             // `of` at a type parameter P: the instance's P chooses the maker (9.1).
+            if ordered {
+                self.e.ensure_ordered_codec(self.p, &mut self.t, types[0]);
+            } else {
+                self.e.ensure_product_codec(self.p, &mut self.t, types[0]);
+            }
             let Some(row) = self.e.type_row(self.p, &mut self.t, types[0]) else {
                 self.gap(n, "codec type layout is not built");
                 return None;

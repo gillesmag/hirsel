@@ -141,12 +141,12 @@ struct DiskCheckRef<'a> {
     anchors: Vec<&'a DefPath>,
     key: &'a DefinitionKey,
     definition: &'a DefPath,
-    refusals: Vec<Refusal>,
-    resource_refusal: Option<hirsel_core_front::ResourceRefusal>,
-    incomplete: Vec<Incomplete>,
+    refusals: std::borrow::Cow<'a, [Refusal]>,
+    resource_refusal: Option<std::borrow::Cow<'a, hirsel_core_front::ResourceRefusal>>,
+    incomplete: std::borrow::Cow<'a, [Incomplete]>,
     counts: [u64; 6],
     template: &'a Option<hirsel_core_front::GenericTemplate>,
-    flow: hirsel_core_front::FlowFacts,
+    flow: std::borrow::Cow<'a, hirsel_core_front::FlowFacts>,
     function: Option<u32>,
     constructor_types: &'a std::collections::BTreeSet<DefPath>,
     authority: &'a Dependencies,
@@ -154,14 +154,34 @@ struct DiskCheckRef<'a> {
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     computed: &'a BTreeSet<DefPath>,
     #[serde(skip)]
-    columns: hirsel_core_front::ColumnsChecks,
+    columns: std::borrow::Cow<'a, hirsel_core_front::ColumnsChecks>,
 }
 impl<'a> DiskCheckRef<'a> {
     /// A site is a byte offset from its item's start and the key covers only
     /// the body's own item, so a body, whose refusals and gaps are reported
     /// from its record, must cite no other item.
     fn of(d: &'a DefinitionProduct) -> io::Result<Self> {
+        use std::borrow::Cow;
         let c = d.check.counts;
+        if d.anchors.is_empty() {
+            return Ok(Self {
+                anchors: Vec::new(),
+                key: &d.key,
+                definition: &d.definition,
+                refusals: Cow::Borrowed(&d.check.refusals),
+                resource_refusal: d.check.resource_refusal.as_ref().map(Cow::Borrowed),
+                incomplete: Cow::Borrowed(&d.incomplete),
+                counts: [c.nodes, c.uses, c.places, c.calls, c.types, c.bytes],
+                template: &d.check.template,
+                flow: Cow::Borrowed(&d.check.flow),
+                function: d.check.function.map(|f| f.0),
+                constructor_types: &d.check.constructor_types,
+                authority: &d.authority,
+                imports_views: d.imports_views,
+                computed: &d.check.computed,
+                columns: Cow::Borrowed(&d.check.columns),
+            });
+        }
         let mut anchors: Vec<&DefPath> = d.anchors.values().collect();
         anchors.sort_unstable();
         anchors.dedup();
@@ -210,18 +230,18 @@ impl<'a> DiskCheckRef<'a> {
             anchors,
             key: &d.key,
             definition: &d.definition,
-            refusals,
-            resource_refusal,
-            incomplete,
+            refusals: Cow::Owned(refusals),
+            resource_refusal: resource_refusal.map(Cow::Owned),
+            incomplete: Cow::Owned(incomplete),
             counts: [c.nodes, c.uses, c.places, c.calls, c.types, c.bytes],
             template: &d.check.template,
-            flow,
+            flow: Cow::Owned(flow),
             function: d.check.function.map(|f| f.0),
             constructor_types: &d.check.constructor_types,
             authority: &d.authority,
             imports_views: d.imports_views,
             computed: &d.check.computed,
-            columns,
+            columns: Cow::Owned(columns),
         })
     }
 }

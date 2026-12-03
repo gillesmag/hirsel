@@ -677,7 +677,10 @@ pub(super) fn resolve_modules(
                     .items()
                     .enumerate()
                     .map(|(i, item)| {
-                        Arc::new(resolution_scratch.resolve(index, m.id, m.source, i as u32, item))
+                        Arc::new(
+                            resolution_scratch
+                                .resolve_external(index, m.id, m.source, i as u32, item),
+                        )
                     })
                     .collect();
                 if key.is_some() && rows.iter().any(|row| !row.diagnostics.is_empty()) {
