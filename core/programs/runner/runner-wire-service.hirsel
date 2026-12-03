@@ -553,11 +553,11 @@ fn wire_plan_local[G: send, H: shareable + inert + send](s: WireSession[G], r: R
             return Ok(LocalRefusal(id, Refused(take refusal)))
         }
     }
-    Ok(PlannedLocal(id, clone(caller), clone(key), take arg, until))
+    Ok(PlannedLocal(id, clone(caller), clone(key), take arg, until, at))
 }
 
 fn wire_post_local[G: send](mut s: WireSession[G], mut work: WireWork, id: u64, take caller: Caller,
-    take key: Bytes, take arg: Bytes, deadline: u64) -> Result[(), u16] {
+    take key: Bytes, take arg: Bytes, deadline: u64, dispatch_ns: u64) -> Result[(), u16] {
     if map.contains(s.calls.local_inflight, id) {
         return Error(1008u16)
     }
@@ -572,7 +572,7 @@ fn wire_post_local[G: send](mut s: WireSession[G], mut work: WireWork, id: u64, 
         _ => fail("runner: missing head lease"),
     }
     let seed = made ?=> |_| 1013u16
-    let req = LocalRequest(id, clock: s.origin.clock, deadline: deadline,
+    let req = LocalRequest(dispatch_ns, id, clock: s.origin.clock, deadline: deadline,
         origin: Wire(take head_credit), caller: take caller, key: take key, arg: take arg,
         lease: live, identity, seed: take seed)
     map.insert(mut s.calls.local_inflight, id, take owner_credit)
@@ -838,9 +838,9 @@ pub type CallRun: send = Computed(Outcome) | Launched | Durable | Uncallable
 pub type ServicePlan: send =
     ReplySlots(List[u64])
     | PlanRefusal(StreamId, u64, Refusal)
-    | PlannedCall(Send, StreamId, Bytes, CallRun)
+    | PlannedCall(Send, StreamId, Bytes, CallRun, u64)
     | PlannedCalls(Deque[ServicePlan], bool)
-    | PlannedLocal(u64, Caller, Bytes, Bytes, u64)
+    | PlannedLocal(u64, Caller, Bytes, Bytes, u64, u64)
     | LocalRefusal(u64, Outcome)
     | PlannedUpdate(List[WireOutput], List[u64])
     | PlannedSubscribe(u32, SubscriptionInput)
@@ -897,7 +897,7 @@ fn wire_plan_call[G: send, H: shareable + inert + send](mut s: WireSession[G], r
                     _ => Uncallable,
                 },
             }
-            Ok(PlannedCall(take sent, stream, take backing, take run))
+            Ok(PlannedCall(take sent, stream, take backing, take run, at))
         },
         Error(take why) => Ok(PlanRefusal(stream, p, take why)),
     }
@@ -905,7 +905,7 @@ fn wire_plan_call[G: send, H: shareable + inert + send](mut s: WireSession[G], r
 
 fn wire_apply_plan[G: send](mut s: WireSession[G], mut work: WireWork, take plan: ServicePlan) ->
     Result[(), u16] {
-    let (take sent, stream, take reply, take run) = match take plan {
+    let (take sent, stream, take reply, take run, dispatch_ns) = match take plan {
         ReplySlots(_) => return Ok(()),
         PlanRefusal(stream, p, take why) => return wire_refused(mut s, mut work, stream, p,
             take why),
@@ -923,11 +923,11 @@ fn wire_apply_plan[G: send](mut s: WireSession[G], mut work: WireWork, take plan
         },
         LocalRefusal(id, take outcome) => return wire_local_reply(mut s, mut work, id,
             take outcome),
-        PlannedLocal(id, take caller, take key, take arg, deadline) => match s.head {
+        PlannedLocal(id, take caller, take key, take arg, deadline, at) => match s.head {
             ReaderHead(_) => return reader_queue_local(mut s, mut work, id, take key, take arg,
                 deadline),
             LifecycleHead(_) => return wire_post_local(mut s, mut work, id, take caller, take key,
-                take arg, deadline),
+                take arg, deadline, at),
         },
         PlannedUpdate(take output, take completed) => {
             work.state.writes.output = take output
@@ -954,8 +954,8 @@ fn wire_apply_plan[G: send](mut s: WireSession[G], mut work: WireWork, take plan
             return wire_reset_rows(mut s, mut work.state.writes.output, version, list.new(),
                 list.new(), list.new())
         },
-        PlannedCall(take prepared, stream, take reply, take planned) => (take prepared, stream,
-            take reply, take planned),
+        PlannedCall(take prepared, stream, take reply, take planned, at) => (take prepared, stream,
+            take reply, take planned, at),
     }
     let p = sent.p
     let stream_bytes = result.unwrap(store.stream_key_bytes(sent.stream))
@@ -1041,7 +1041,7 @@ fn wire_apply_plan[G: send](mut s: WireSession[G], mut work: WireWork, take plan
         let digest = sent.digest
         let req = match work.state.retained.head {
             PostedHead(lease) => prepared_request(lease, take seed, take sent,
-                Wire(take head_credit)),
+                Wire(take head_credit), dispatch_ns),
             _ => fail("runner: missing head lease"),
         }
         let mut sends: List[WireOwed] = list.new()
@@ -1187,7 +1187,7 @@ fn wire_service_allocate[G: send, H: shareable + inert + send](mut s: WireSessio
                     StreamCall(take pending) => wire_plan_call(mut s, r, take pending)?,
                     LocalCall(take pending, at) => wire_plan_local(s, r, take pending, at)?,
                 }
-                if let PlannedCall(_, _, _, Launched) = planned {
+                if let PlannedCall(_, _, _, Launched, _) = planned {
                     needs_owner = true
                 }
                 deque.push_back(mut plans, take planned)

@@ -417,6 +417,7 @@ pub opaque type Requests: send {
 type HeadIn: send = Requested(Request) | LocalRequested(LocalRequest)
 
 type LocalRequest: send {
+    dispatch_ns: u64,
     id: u64,
     clock: Clock,
     deadline: u64,
@@ -430,6 +431,7 @@ type LocalRequest: send {
 }
 
 type Request: send {
+    flight: FlightStages,
     caller: Caller,
     stream: Bytes,
     stream_id: StreamId,
@@ -698,7 +700,7 @@ type Head[G: send, H: shareable + inert + send] {
     session: Option[Bytes],
     desk: HeadDesk,
     upkeep: Upkeep,
-    tel: HeadTelemetry
+    tel: HeadTelemetry,
 }
 
 // H1: a request for its stream's worker position joins the waiters if its digest equals the
@@ -767,6 +769,9 @@ fn next_waiting[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
                     if host.mono_ns(control.clock) >= q.deadline {
                         if let Relayed(_) = q.origin {
                             commitless(mut hd, take q, Refused(Deadline))?
+                        } else {
+                            flight_complete(mut hd.ports.recorder, q.flight, q.deadline, false,
+                                true)
                         }
                         continue
                     }
@@ -1072,10 +1077,10 @@ pub fn head_request(take author: Caller, stream_id: StreamId, p: u64, take key: 
     let identity = latest.new(take blank)
     let seed = arc.new(OwnerNumber(number: 0u64))
     let mut items: List[HeadIn] = list.new()
-    list.push(mut items, Requested(Request(caller: take author, stream: take stream,
-        stream_id: stream_id, p: p, key: take key, arg: take arg, digest: digest,
-        deadline: 18446744073709551615u64, claim: None, origin: Wire(None), live: take live,
-        identity: take identity, seed: Some(take seed))))
+    list.push(mut items, Requested(Request(flight: flight_dispatched(None), caller: take author,
+        stream: take stream, stream_id: stream_id, p: p, key: take key, arg: take arg,
+        digest: digest, deadline: 18446744073709551615u64, claim: None, origin: Wire(None),
+        live: take live, identity: take identity, seed: Some(take seed))))
     Requests(to: Some(take reply_to), items: take items)
 }
 

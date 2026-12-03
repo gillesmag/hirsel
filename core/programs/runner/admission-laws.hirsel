@@ -607,9 +607,10 @@ pub fn law_full_head_waits(tasks: Tasks, clock: Clock, random: Random, trace_sin
         let key = w3c_retired()
         let arg: Bytes = list.new()
         let digest = store.request_digest(key, arg)
-        let request = Request(caller: store.Caller(issuer: 1, subject: list.new()),
-            stream: list.new(), stream_id: store.StreamId(t: 0u64, n: 0u64), p: p, key: take key,
-            arg: take arg, digest: digest, deadline: deadline, claim: None, origin: Wire(None),
+        let request = Request(flight: flight_dispatched(None),
+            caller: store.Caller(issuer: 1, subject: list.new()), stream: list.new(),
+            stream_id: store.StreamId(t: 0u64, n: 0u64), p: p, key: take key, arg: take arg,
+            digest: digest, deadline: deadline, claim: None, origin: Wire(None),
             live: latest.handle(filling.live), identity: latest.handle(filling.identity),
             seed: result.unwrap(owner_seed(filling)))
         let mut items: List[HeadIn] = list.new()

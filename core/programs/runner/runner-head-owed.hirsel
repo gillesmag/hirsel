@@ -37,6 +37,7 @@ type Port: send {
 }
 
 type HeadPorts: send {
+    recorder: Option[FlightRecorder],
     // The owner number the last batch item named, so a batch costs one lookup.
     seen: u64,
     // The size at which the ports of ended leases are swept.
@@ -47,7 +48,7 @@ type HeadPorts: send {
 }
 
 fn head_ports() -> HeadPorts {
-    HeadPorts(seen: 0u64, mark: 64u64, known: map.new(), front: None)
+    HeadPorts(recorder: None, seen: 0u64, mark: 64u64, known: map.new(), front: None)
 }
 
 // A lease's OwnerLeft can be lost to a full inbox, so its port is also swept here.

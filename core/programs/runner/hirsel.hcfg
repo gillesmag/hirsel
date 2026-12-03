@@ -78,6 +78,7 @@ pkg_v1.Package(
         ("runner-head-owed.hirsel", "runner"),
         ("runner-generation.hirsel", "runner"),
         ("runner-head-calls.hirsel", "runner"),
+        ("runner-flight.hirsel", "runner"),
         ("runner-delivery.hirsel", "runner"),
         ("runner-head-retirement.hirsel", "runner"),
         ("runner-head-maintenance.hirsel", "runner"),
@@ -236,6 +237,7 @@ pkg_v1.Package(
             ("runner-backup-law.hirsel", "runner"),
             ("runner-snapshot-law.hirsel", "runner"),
             ("runner-desk-law.hirsel", "runner"),
+            ("runner-flight-law.hirsel", "runner"),
             ("operate_budget_law.hirsel", "runner"),
             ("sizes_law.hirsel", "runner_laws"),
             ("runner-sizing-law.hirsel", "runner"),
@@ -495,6 +497,8 @@ pkg_v1.Package(
             ("runner@1/runner/default_disk_open", TestRun(root_limit: Some(1610612736))),
             ("runner@1/runner/wire_for_root_small_host_and_full_throughput", TestRun(
                 root_limit: Some(1610612736))),
+            ("runner@1/runner/runner_slow_request_flight_paired", TestRun(
+                root_limit: Some(134217728))),
             ("runner@1/runner/room_zero_relay_reports_n_relay", TestRun(
                 root_limit: Some(134217728))),
             ("runner@1/runner/default_disk_share_funds_executor", TestRun(root_limit: Some(

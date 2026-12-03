@@ -575,6 +575,14 @@ without delaying the readiness reply. The writer counts rate-limited summaries
 and carries losses forward as producers report them. It emits to stderr using
 the discovery process's existing grant, independently of trace sampling.
 
+The managed launcher uses the same setting for the Runner's slow Store calls.
+The Runner requires a threshold of at least 1,000 milliseconds and accepts a
+memory allowance from 8 to 64 KiB. It records dispatch, worker entry and the
+Store reply, and captures deadline misses below the threshold. Only fixed-width
+timings and counts travel over the lifecycle stream. The launcher writes at most
+one summary per interval across all its Places. Recorded launches omit these
+diagnostics.
+
 The OS confines the worker before processing input. Expose only the toolchain, request bytes,
 a private scratch directory and, to a `check_library` worker, the accepted images read-only
 and its own staging directory. Clear inherited environment and file descriptors except the

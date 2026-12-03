@@ -60,7 +60,8 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     Receiver[Phase]]], take observer: Option[StatusObserver], report: Option[Stderr],
     take probe: Option[Sender[PlaceChargeProbe]], n_place: u64, take fields: ServingFields,
     take options: store.Opening, store_bytes: u64, take follower_plan: Option[store.FollowerPlan],
-    claims: u64, rooms: RoomPlan, on_ready: scoped fn(u64)) -> Result[Ended, StartError] waits {
+    claims: u64, rooms: RoomPlan, flight: Option[FlightConfig], on_ready: scoped fn(u64)) -> Result[
+    Ended, StartError] waits {
     let ServingRegistries(head: take head_registry, publisher: take publisher_registry,
         sessions: take session_registry, handle: session_handle) = take registries
     let report_wake = fields.wake
@@ -178,15 +179,16 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let allowance = add_place_bytes(funded_head, store_bytes) ?=> hosting_shortage
     let activity = cut_activity()?
     let cut = latest.handle(activity.root)
-    let head_job = ManagedHead(backing: take backing, check_seat, options: take options,
-        follower_plan: take follower_plan, selection: selection, tasks: tasks, clock: clock,
-        random: random, telemetry: telemetry, head_registry: take head_registry,
-        publisher_registry: take publisher_registry, settings: clone(settings), schema: schema,
-        n_place: n_place, n_publisher: n_publisher, inbox: take inbox_head,
-        finish_from: take finish_from, to: channel.sender(to), drain: latest.handle(drain),
-        head_to: channel.sender(head_to), cut: take activity, triggering: take trigger_config,
-        granting: take granting, idle: idle, fields: take fields, hosted: option.is_some(hosting),
-        generations: Some(
+    let recorder = flight_recorder(flight, hosting, clock)
+    let head_job = ManagedHead(recorder: take recorder, backing: take backing, check_seat,
+        options: take options, follower_plan: take follower_plan, selection: selection,
+        tasks: tasks, clock: clock, random: random, telemetry: telemetry,
+        head_registry: take head_registry, publisher_registry: take publisher_registry,
+        settings: clone(settings), schema: schema, n_place: n_place, n_publisher: n_publisher,
+        inbox: take inbox_head, finish_from: take finish_from, to: channel.sender(to),
+        drain: latest.handle(drain), head_to: channel.sender(head_to), cut: take activity,
+        triggering: take trigger_config, granting: take granting, idle: idle, fields: take fields,
+        hosted: option.is_some(hosting), generations: Some(
         Generations(staged: take staged_from, publisher: take reads_to, serving: session_handle)),
         publishing: Some(take reads_from), http: take head_http)
     let head_run: fn(take ManagedHead[G, H, S, A]) -> () waits = head_ended

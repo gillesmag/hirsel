@@ -549,7 +549,7 @@ fn wire_apply_call_input[C: send](mut service: Box[Service[C]], mut work: WireWo
             let mut remaining = take pending
             let mut prefix: Deque[ServicePlan] = deque.new()
             while (match deque.front(remaining) {
-                Some(PlannedCall(_, _, _, Launched)) => false,
+                Some(PlannedCall(_, _, _, Launched, _)) => false,
                 None => false,
                 Some(_) => true,
             }) {

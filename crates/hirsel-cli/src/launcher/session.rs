@@ -154,6 +154,7 @@ pub(crate) enum HostReply {
     /// encoded Describe.
     Staged(u64, Vec<u8>),
     Rows(Vec<u8>),
+    Flight(super::flight::Sample),
 }
 
 pub(crate) use super::places::InstallRefusal;

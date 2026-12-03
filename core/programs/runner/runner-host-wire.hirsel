@@ -568,6 +568,10 @@ fn host_writer(take writer: HostWriter) -> bool waits {
     let HostWriter(output: take output, responses: take responses, sent: take sent) = take writer
     let mut socket = take output
     while let Ok(take host_result) = channel.receive(responses) {
+        let diagnostic = match host_result {
+            PlaceFlight(_) => true,
+            _ => false,
+        }
         let terminal = match host_result {
             WakeReport(_) => true,
             _ => false
@@ -578,7 +582,9 @@ fn host_writer(take writer: HostWriter) -> bool waits {
         if terminal {
             return true
         }
-        let _ = channel.try_send(sent, ())
+        if !diagnostic {
+            let _ = channel.try_send(sent, ())
+        }
     }
     false
 }
@@ -812,3 +818,4 @@ pub type HostReply: codec + send =
     | PlaceDesk(u64, u64, Bytes, DeskNote)
     | PlaceStaged(u64, Bytes)
     | PlaceRows(Bytes)
+    | PlaceFlight(FlightSample)

@@ -153,7 +153,12 @@ pub(super) enum ChildReport {
 }
 
 impl ChildReport {
-    pub(super) fn read(&mut self, conn: &mut Conn, name: &str) -> Vec<HostReply> {
+    pub(super) fn read(
+        &mut self,
+        conn: &mut Conn,
+        name: &str,
+        mut consume: impl FnMut(HostReply) -> Option<HostReply>,
+    ) -> Vec<HostReply> {
         let mut replies = Vec::new();
         if matches!(self, Self::ProtocolError) {
             return replies;
@@ -162,7 +167,7 @@ impl ChildReport {
         while let Some(frame) = conn.frame() {
             match (HostReply::decode(&frame), &*self) {
                 (Ok(HostReply::WakeReport(due)), Self::Awaiting) => *self = Self::Received(due),
-                (Ok(reply), Self::Awaiting) => replies.push(reply),
+                (Ok(reply), Self::Awaiting) => replies.extend(consume(reply)),
                 _ => {
                     *self = Self::ProtocolError;
                     break;

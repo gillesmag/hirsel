@@ -415,7 +415,8 @@ fn relay_ask(mut s: RelayState, take send: Send, take reply: Sender[RelayResult]
         relay_refuse(reply, NoEntry);
         return
     }
-    if host.mono_ns(s.clock) >= send.deadline {
+    let dispatched = host.mono_ns(s.clock)
+    if dispatched >= send.deadline {
         relay_refuse(reply, Deadline);
         return
     }
@@ -460,7 +461,7 @@ fn relay_ask(mut s: RelayState, take send: Send, take reply: Sender[RelayResult]
                 Some(node) => Some(node.work.id),
                 None => None,
             }
-            if !relay_forward(mut s, id, send, session) {
+            if !relay_forward(mut s, id, send, session, dispatched) {
                 relay_refuse(reply, Overloaded);
                 return
             }
@@ -476,7 +477,8 @@ fn relay_ask(mut s: RelayState, take send: Send, take reply: Sender[RelayResult]
     let _ = list.set(mut s.sends, index, Active(id, position, take reply, take alarm))
 }
 
-fn relay_forward(mut s: RelayState, id: u64, sent: Send, session: Option[SessionId]) -> bool {
+fn relay_forward(mut s: RelayState, id: u64, sent: Send, session: Option[SessionId],
+    dispatched: u64) -> bool {
     let seed = result.unwrap(owner_seed(s.owner))
     let receiver = RelayRecipient(to: channel.sender(s.inbox), position: id,
         backing: list.with_capacity(sent.reply_max), session)
@@ -485,7 +487,8 @@ fn relay_forward(mut s: RelayState, id: u64, sent: Send, session: Option[Session
         budget: sent.budget, expires_at_ms: sent.expires_at_ms, claim: clone(sent.claim),
         reply_max: sent.reply_max)
     let mut items: List[HeadIn] = list.with_capacity(1u64)
-    list.push(mut items, prepared_request(s.owner, take seed, take owned, Relayed(take receiver)))
+    list.push(mut items,
+        prepared_request(s.owner, take seed, take owned, Relayed(take receiver), dispatched))
     if let Posted = try_head(s.owner.head, Requests(to: None, items: take items)) {
         list.push(mut s.positions, RelayPosition(id: id, stream: clone(sent.stream),
             position: sent.p, digest: sent.digest, stream_join: option.is_none(sent.claim)))
@@ -500,7 +503,8 @@ fn relay_ask_local(mut s: RelayState, take send: LocalSend, take reply: Sender[R
         relay_refuse(reply, NoEntry);
         return
     }
-    if host.mono_ns(s.clock) >= send.deadline {
+    let dispatched = host.mono_ns(s.clock)
+    if dispatched >= send.deadline {
         relay_refuse(reply, Deadline);
         return
     }
@@ -532,7 +536,7 @@ fn relay_ask_local(mut s: RelayState, take send: LocalSend, take reply: Sender[R
         Some(node) => Some(node.work.id),
         None => None,
     }
-    if !relay_forward_local(mut s, id, send, session) {
+    if !relay_forward_local(mut s, id, send, session, dispatched) {
         relay_refuse(reply, Overloaded);
         return
     }
@@ -545,16 +549,16 @@ fn relay_ask_local(mut s: RelayState, take send: LocalSend, take reply: Sender[R
     let _ = list.set(mut s.sends, index, Active(id, id, take reply, take alarm))
 }
 
-fn relay_forward_local(mut s: RelayState, id: u64, sent: LocalSend, session: Option[SessionId]) ->
-    bool {
+fn relay_forward_local(mut s: RelayState, id: u64, sent: LocalSend, session: Option[SessionId],
+    dispatched: u64) -> bool {
     let seed = result.unwrap(owner_seed(s.owner))
     let receiver = RelayRecipient(to: channel.sender(s.inbox), position: id,
         backing: list.with_capacity(sent.reply_max), session)
     let owned = LocalSend(caller: clone(sent.caller), key: std.http.copy_bytes(sent.key),
         arg: std.http.copy_bytes(sent.arg), deadline: sent.deadline, reply_max: sent.reply_max)
     let mut items: List[HeadIn] = list.with_capacity(1u64)
-    list.push(mut items,
-        prepared_local_request(s.owner, s.clock, id, take seed, take owned, Relayed(take receiver)))
+    list.push(mut items, prepared_local_request(s.owner, s.clock, id, take seed, take owned,
+        Relayed(take receiver), dispatched))
     if let Posted = try_head(s.owner.head, Requests(to: None, items: take items)) {
         list.push(mut s.positions, RelayPosition(id: id, stream: store.StreamKey(
             caller: clone(sent.caller), id: store.StreamId(t: 0u64, n: 0u64)), position: 0u64,

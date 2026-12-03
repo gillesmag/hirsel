@@ -36,8 +36,8 @@ fn board_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
 
 fn board_local(mut hd: Head[(), Qh], mut peer: StagedOwner, clock: Clock, identity: Latest[
     OwnerNumber], key: Bytes, id: u64, value: u64) -> Result[(), String] waits {
-    let req = LocalRequest(id, clock, deadline: 18446744073709551615u64, origin: Wire(None),
-        caller: law_caller(1u64), key: clone(key), arg: encoded_u64(value),
+    let req = LocalRequest(dispatch_ns: 0, id, clock, deadline: 18446744073709551615u64,
+        origin: Wire(None), caller: law_caller(1u64), key: clone(key), arg: encoded_u64(value),
         lease: latest.new(arc.new(HeadLife(active: true))), identity: latest.handle(identity),
         seed: None)
     map.insert(mut peer.owner.calls.local_inflight, id, None)

@@ -562,7 +562,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: se
         mut made) ?=> |problem| Open(Place(take problem))
     serve_managed_place(take registries, settings, take p, Some(take stop), status, take watching,
         take observer, report, take probe, n_place, take supplied, take options, store_bytes,
-        take follower_plan, claims, rooms, scoped fn(frame_limit: u64) {
+        take follower_plan, claims, rooms, None, scoped fn(frame_limit: u64) {
         embed_on_ready(launch, frame_limit)
     })
 }
@@ -903,7 +903,7 @@ fn prepare_local_send(a: Admitted, reply_max: u64, take key: Bytes, take arg: By
 }
 
 fn prepared_request(lease: HeadLease, take seed: Option[Arc[OwnerNumber]], take prepared: Send,
-    take from: Origin) -> HeadIn {
+    take from: Origin, dispatch_ns: u64) -> HeadIn {
     let stream = if option.is_none(prepared.claim) {
         result.unwrap(store.stream_key_bytes(prepared.stream))
     } else {
@@ -911,19 +911,19 @@ fn prepared_request(lease: HeadLease, take seed: Option[Arc[OwnerNumber]], take 
     }
     let Send(stream: store.StreamKey(caller: take caller, id: stream_id), key: take key, p: p,
         arg: take arg, digest: digest, deadline: deadline, claim: take claim, ..) = take prepared
-    Requested(Request(caller: take caller, stream: take stream, stream_id: stream_id, p: p,
-        key: take key, arg: take arg, digest: digest, deadline: deadline, claim: take claim,
-        origin: take from, live: latest.handle(lease.live), identity: latest.handle(lease.identity),
-        seed: take seed))
+    Requested(Request(flight: flight_dispatched(Some(dispatch_ns)), caller: take caller,
+        stream: take stream, stream_id: stream_id, p: p, key: take key, arg: take arg,
+        digest: digest, deadline: deadline, claim: take claim, origin: take from,
+        live: latest.handle(lease.live), identity: latest.handle(lease.identity), seed: take seed))
 }
 
 fn prepared_local_request(lease: HeadLease, clock: Clock, id: u64, take seed: Option[Arc[
-    OwnerNumber]], take prepared: LocalSend, take from: Origin) -> HeadIn {
+    OwnerNumber]], take prepared: LocalSend, take from: Origin, dispatch_ns: u64) -> HeadIn {
     let LocalSend(caller: take caller, key: take key, arg: take arg, deadline: deadline, ..) =
         take prepared
-    LocalRequested(LocalRequest(id: id, clock: clock, deadline: deadline, origin: take from,
-        caller: take caller, key: take key, arg: take arg, lease: latest.handle(lease.live),
-        identity: latest.handle(lease.identity), seed: take seed))
+    LocalRequested(LocalRequest(dispatch_ns, id: id, clock: clock, deadline: deadline,
+        origin: take from, caller: take caller, key: take key, arg: take arg,
+        lease: latest.handle(lease.live), identity: latest.handle(lease.identity), seed: take seed))
 }
 
 fn stream_time(head: Sender[HeadInput], bookmark: Option[store.Position]) -> Option[

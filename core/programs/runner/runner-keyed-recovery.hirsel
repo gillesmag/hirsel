@@ -419,7 +419,8 @@ fn start_keyed_request[G: send, H: shareable + inert + send](mut hd: Head[G, H],
 }
 
 fn begin_keyed_request[G: send, H: shareable + inert + send](mut hd: Head[G, H],
-    take request: Request) -> Result[(), store.Error] waits {
+    take incoming: Request) -> Result[(), store.Error] waits {
+    let mut request = take incoming
     if host.mono_ns(store.claim_clock(hd.db)) >= request.deadline {
         return commitless(mut hd, take request, Refused(Deadline))
     }
@@ -428,6 +429,7 @@ fn begin_keyed_request[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     }
     close_group(mut hd)?
     let mut state = box.unbox(take boxed)
+    flight_worker(hd.ports.recorder, mut request.flight)
     let outcome = start_keyed_request(mut hd, mut state, take request)
     hd.recovery = Some(box.new(take state))
     take outcome

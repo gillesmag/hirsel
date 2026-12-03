@@ -593,7 +593,7 @@ fn l15_forward(to: Sender[HeadInput], during: Sender[RelayEvent], take msg: Head
         fail("L15 expected a relay request")
     }
     let req = only_request(take batch)
-    let Request(caller: take caller, stream: take stream_bytes, stream_id, p, key: take key,
+    let Request(flight, caller: take caller, stream: take stream_bytes, stream_id, p, key: take key,
         arg: take arg, digest, deadline, claim: take claim, origin: Relayed(RelayRecipient(
         to: take answer_to, position, backing: take backing, session)), live: take live,
         identity: take identity, seed: take seed) = take req else {
@@ -601,7 +601,7 @@ fn l15_forward(to: Sender[HeadInput], during: Sender[RelayEvent], take msg: Head
     }
     let target = Relayed(
         RelayRecipient(to: channel.sender(during), position, backing: take backing, session))
-    let request = Request(caller: take caller, stream: take stream_bytes, stream_id, p,
+    let request = Request(flight, caller: take caller, stream: take stream_bytes, stream_id, p,
         key: take key, arg: take arg, digest, deadline, claim: take claim, origin: take target,
         live: take live, identity: take identity, seed: take seed)
     let mut items: List[HeadIn] = list.new()

@@ -139,6 +139,7 @@ pub fn backing_kind(backing: Backing) -> store.Kind {
 }
 
 type ManagedHead[G: send, H: shareable + inert + send, S: send, A: send]: send {
+    recorder: Option[FlightRecorder],
     backing: Backing,
     check_seat: Option[fn(Backing) -> Result[(), StartError]],
     options: store.Opening,
@@ -187,12 +188,14 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](take job: 
     let to = channel.sender(job.to)
     let mut owned = take job
     let generations = replace(mut owned.generations, None)
+    let recorder = replace(mut owned.recorder, None)
     let ended: Result[Option[u64], StartError] = match open_managed_head(take owned) {
         Error(take problem) => Error(take problem),
         Ok(None) => Ok(None),
         Ok(Some(ServingHead(head: take hd, publishing: take publishing, inbox: take inbox,
             drain: take drain, tasks: tasks, grants: take grants, temporary: take temporary))) => {
             let mut head = take hd
+            head.ports.recorder = take recorder
             let exit = drive_started_head(mut head, take inbox, tasks, take drain, take generations)
             let ended = finish_started_head(take head, take publishing, take exit)
             stop_grants(take grants)
@@ -213,11 +216,12 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send, A: send](
     Receiver[Phase]]], take observer: Option[StatusObserver], report: Option[Stderr],
     take probe: Option[Sender[PlaceChargeProbe]], n_place: u64, take fields: ServingFields,
     take options: store.Opening, store_bytes: u64, take follower_plan: Option[store.FollowerPlan],
-    claims: u64, rooms: RoomPlan, on_ready: scoped fn(u64)) -> Result[Ended, StartError] waits {
+    claims: u64, rooms: RoomPlan, flight: Option[FlightConfig], on_ready: scoped fn(u64)) -> Result[
+    Ended, StartError] waits {
     let t = p.telemetry
     let ended = serve_place_until_end(take registries, settings, take p, take stop, status,
         take watching, take observer, report, take probe, n_place, take fields, take options,
-        store_bytes, take follower_plan, claims, rooms, on_ready)
+        store_bytes, take follower_plan, claims, rooms, flight, on_ready)
     note_place_end(t, ended)
     take ended
 }

@@ -276,6 +276,16 @@ impl Wire for HostReply {
                 w.bytes(body);
             }
             Self::Staged(version, describe) => (w.u32(17), w.u64(*version), w.bytes(describe)).2,
+            Self::Flight(sample) => {
+                w.u32(19);
+                w.bool(sample.deadline_miss);
+                w.option(&sample.worker_ns, |w, at| w.u64(*at));
+                w.option(&sample.store_reply_ns, |w, at| w.u64(*at));
+                w.u64(sample.total_ns);
+                w.u64(sample.observed);
+                w.u64(sample.suppressed);
+                w.u64(sample.lost);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -330,6 +340,15 @@ impl Wire for HostReply {
             ),
             17 => Self::Staged(r.u64()?, r.bytes()?),
             18 => Self::Rows(r.bytes()?),
+            19 => Self::Flight(super::super::flight::Sample {
+                deadline_miss: r.bool()?,
+                worker_ns: r.option(Reader::u64)?,
+                store_reply_ns: r.option(Reader::u64)?,
+                total_ns: r.u64()?,
+                observed: r.u64()?,
+                suppressed: r.u64()?,
+                lost: r.u64()?,
+            }),
             _ => return Err(malformed("host reply tag")),
         })
     }

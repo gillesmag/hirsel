@@ -82,6 +82,7 @@ fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incomi
     // An emitting entry runs out of line, so an ordinary call's frame never holds the
     // snapshot and event result.
     let mut q = take incoming
+    flight_worker(hd.ports.recorder, mut q.flight)
     let mut span: Option[CallSpan] = None
     let ordinal = registered_ordinal(hd.r, q.key)
     let facts = call_facts(ordinal, q)
@@ -237,6 +238,7 @@ fn refuse_admitted[G: send, H: shareable + inert + send](mut hd: Head[G, H], tak
 
 fn worker[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
     take o: DeliveryOutcome, t: store.Ticket, version: u64) -> Result[(), store.Error] {
+    flight_complete(mut hd.ports.recorder, q.flight, q.deadline, true, false)
     let owner = latest.read(q.identity).number
     let Request(stream: take stream, p: p, digest: d, origin: take from, ..) = take q
     let first = CallWaiter(owner: owner, origin: take from)
@@ -273,8 +275,9 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     let mut request = take q
     let owner = owner_number(mut hd, request.identity, mut request.seed)
     note_port(mut hd.ports, owner, to, request.lease)
-    let LocalRequest(id: id, clock: clock, deadline: deadline, origin: take origin,
+    let LocalRequest(dispatch_ns, id: id, clock: clock, deadline: deadline, origin: take origin,
         caller: take caller, key: take key, arg: take arg, ..) = take request
+    let mut stage = flight_dispatched(Some(dispatch_ns))
     let sent_by = reply_session(hd.r, origin)
     if !closed && host.mono_ns(clock) < deadline {
         reserve_event_turn(mut hd, key)?
@@ -285,6 +288,7 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     } else if host.mono_ns(clock) >= deadline {
         (Refused(Deadline), None)
     } else if let Some(entry) = registered_entry(hd.r, key) {
+        flight_worker(hd.ports.recorder, mut stage)
         let ran = match entry {
             Checked(Transact(_, s, _, adapters)) => {
                 let Some(run) = adapters.local else {
@@ -342,6 +346,8 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     } else {
         (Failed(Gone), None)
     }
+    flight_complete(mut hd.ports.recorder, stage, deadline, option.is_some(stage.worker),
+        flight_deadline(outcome))
     let tail = match take emitted {
         Some((take before, take surviving)) => {
             seal_before_events(mut hd, take before)
@@ -435,6 +441,9 @@ fn publish_commitless[G: send, H: shareable + inert + send](mut hd: Head[G, H], 
 fn publish_reply_with_expiry[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     take q: Request, take o: Outcome, replayed: bool, expires: Option[u64]) -> Result[(),
     store.Error] waits {
+    let deadline = flight_deadline(o)
+    flight_complete(mut hd.ports.recorder, q.flight, q.deadline,
+        !deadline && option.is_some(q.flight.worker), deadline)
     let owner = latest.read(q.identity).number
     let Request(stream: take stream, p: p, origin: take from, ..) = take q
     let answer = call_answer_with_expiry(CallWaiter(owner: owner, origin: take from), stream, p,

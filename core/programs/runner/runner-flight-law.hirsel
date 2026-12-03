@@ -1,0 +1,137 @@
+fn flight_law_empty(samples: Receiver[HostReply]) noalloc {
+    if let Error(Empty) = channel.try_receive(samples) {} else {
+        fail("the lifecycle mailbox had an unexpected diagnostic")
+    }
+}
+
+fn flight_law_recorder(to: Sender[HostReply], clock: Clock, enabled: bool) -> Option[
+    FlightRecorder] noalloc {
+    if enabled {
+        Some(flight_reports(to, clock,
+            FlightConfig(threshold_ns: 1000000000, interval_ns: 60000000000)))
+    } else {
+        flight_recorder(None, None, clock)
+    }
+}
+
+fn flight_law_arm(random: Random, enabled: bool) -> (Bytes, Option[FlightSample]) waits {
+    let (time, take control) = provide.clock(0, 100)
+    let mut ticks = take control
+    let (diagnostics, samples): (Sender[HostReply], Receiver[HostReply]) = channel.new(2)
+    let recorder = result.unwrap(bound bytes 0u64 {
+        flight_law_recorder(diagnostics, time, enabled)
+    })
+    let mut db = result.unwrap(store.memory(time, random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings())))
+    let handles = result.unwrap(install_subs_data(mut db))
+    let operation = code.describe(sim_release_tx)
+    let codec: std.codec.Codec[Result[u64, u64]] = std.codec.of()
+    let (take key, _) = result.unwrap(describe_transact(code.identity(operation),
+        code.revision(operation), Recovered, std.codec.of_u64(), codec))
+    let mut entries: Registry[(), Qh] = registry()
+    result.unwrap(transact_recovered(mut entries, operation, 65536, DEFAULT_STEPS))
+    let (to, from): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4)
+    let (out, published): (PublisherPost, PublisherInbox) = publisher_channel(8, RowsOnly)
+    let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
+        publish_images: false, anonymous: anonymous_streams(), r: take entries,
+        h: arc.new(take handles), out: take out, busy: map.new(), waiting: list.new(),
+        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0,
+        ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
+        session: None, desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
+        tel: place_telemetry(None, random, 0))
+    head.ports.recorder = take recorder
+    let (reply, _replies): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1)
+    let mut request = head_request(law_caller(1), store.StreamId(t: 100, n: 1), 0, take key, word(
+        7), wire_port(take reply))
+    if let Requested(mut sent) = request.items[0] {
+        sent.flight = flight_dispatched(Some(host.mono_ns(time)))
+    }
+    result.unwrap(channel.send(to, RunRequests(take request)))
+    clock.advance_to(mut ticks, 1300000000)
+    result.unwrap(channel.send(to, HeadFinish))
+    drop(take to)
+    let mut no_triggers: Option[triggers.Tables] = None
+    let mut cleanup: Option[(SessionId, CloseCause)] = None
+    result.unwrap(serve_head(mut head, take from, None, mut no_triggers, mut cleanup))
+    let Ok(Command(Released(Release(owed: take owed, ..)))) = channel.try_receive(
+        plain_messages(published)) else {
+        fail("the Head did not publish the Store reply")
+    }
+    let DeliveryRow(outcome: EncodedOutcome(raw), ..) = owed.outcomes[0] else {
+        fail("the Head did not publish an encoded transaction outcome")
+    }
+    let outcome_codec: std.codec.Codec[Outcome] = std.codec.of()
+    let Returned(body) = result.unwrap(std.codec.decode(outcome_codec, raw)) else {
+        fail("the transaction did not return")
+    }
+    assert(result.unwrap(std.codec.decode(codec, body)) == Ok(7u64))
+    let report = if let Ok(PlaceFlight(sample)) = channel.try_receive(samples) {
+        Some(sample)
+    } else {
+        None
+    }
+    flight_law_empty(samples)
+    (clone(raw), report)
+}
+
+@test
+fn runner_slow_request_flight_paired(random: Random) -> Result[(), String] waits {
+    let (take off, absent) = flight_law_arm(random, false)
+    let (take on, report) = flight_law_arm(random, true)
+    assert(off == on)
+    if let Some(_) = absent {
+        fail("the disabled recorder offered a diagnostic")
+    }
+    let Some(sample) = report else {
+        fail("the enabled recorder missed the slow request")
+    }
+    assert(!sample.deadline_miss && sample.worker_ns == Some(1300000000u64))
+    assert(sample.store_reply_ns == Some(1300000000u64) && sample.total_ns == 1300000000u64)
+    assert(sample.observed == 1 && sample.lost == 0)
+    Ok(())
+}
+
+@test
+fn runner_flight_deadline_and_mailbox_loss() -> Result[(), String] {
+    let (time, take control) = provide.clock(0, 0)
+    let mut ticks = take control
+    let (to, samples) = result.unwrap(bound bytes 8192u64 {
+        let diagnostic: (Sender[HostReply], Receiver[HostReply]) = channel.new(2u64)
+        take diagnostic
+    })
+    let mut off: Option[FlightRecorder] = None
+    let mut on = Some(
+        flight_reports(to, time, FlightConfig(threshold_ns: 1000000000, interval_ns: 60000000000)))
+    let mut began = flight_dispatched(Some(0u64))
+    result.unwrap(bound bytes 0u64 {
+        flight_worker(off, mut began)
+        flight_complete(mut off, began, 1, false, true)
+    })
+    flight_law_empty(samples)
+    assert(began.worker == None)
+    clock.advance_to(mut ticks, 100000000)
+    flight_complete(mut on, began, 100000000, false, true)
+    for _i in 0u64 .. 3 {
+        flight_complete(mut on, began, 100000000, false, true)
+    }
+    for i in 1u64 .. 10 {
+        clock.advance_to(mut ticks, i * 60000000000 + 100000000)
+        flight_complete(mut on, began, 100000000, false, true)
+    }
+    let Ok(PlaceFlight(first)) = channel.try_receive(samples) else {
+        fail("the lifecycle mailbox lost the first diagnostic")
+    }
+    assert(first.deadline_miss && first.total_ns == 100000000)
+    assert(first.worker_ns == None && first.store_reply_ns == None && first.lost == 0)
+    let Ok(PlaceFlight(second)) = channel.try_receive(samples) else {
+        fail("the lifecycle mailbox lost the second diagnostic")
+    }
+    assert(second.total_ns == 60100000000 && second.suppressed == 3 && second.observed == 4)
+    flight_law_empty(samples)
+    flight_complete(mut on, began, 100000000, false, true)
+    let Ok(PlaceFlight(next)) = channel.try_receive(samples) else {
+        fail("the next diagnostic did not carry the full-mailbox count")
+    }
+    assert(next.observed == 9 && next.lost == 8)
+    Ok(())
+}

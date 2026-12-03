@@ -24,10 +24,10 @@ fn group_request(rig: W3cRig, lease: HeadLease, ask: GroupCall) -> HeadIn {
     let caller = group_caller(rig)
     let stream = wire_stream(caller, id)
     let deadline = int.saturating_add(host.mono_ns(rig.owner.origin.clock), 10000000000u64)
-    Requested(Request(caller: take caller, stream: take stream, stream_id: id, p: ask.p,
-        key: take key, arg: take arg, digest: digest, deadline: deadline, claim: None,
-        origin: Wire(None), live: latest.handle(lease.live), identity: latest.handle(
-        lease.identity), seed: result.unwrap(owner_seed(lease))))
+    Requested(Request(flight: flight_dispatched(None), caller: take caller, stream: take stream,
+        stream_id: id, p: ask.p, key: take key, arg: take arg, digest: digest, deadline: deadline,
+        claim: None, origin: Wire(None), live: latest.handle(lease.live),
+        identity: latest.handle(lease.identity), seed: result.unwrap(owner_seed(lease))))
 }
 
 fn group_one(rig: W3cRig, lease: HeadLease, to: WirePort, ask: GroupCall) -> Requests {

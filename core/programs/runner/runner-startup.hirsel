@@ -161,7 +161,7 @@ fn serve_installed_with_reader[G: send, H: shareable + inert + send, S: send, A:
     let startup = serving_startup(a, read)? ?=> |_| Missing("serving startup")
     let activation: ServingActivation[G, H] = installed_activation()
     serve_registration(take activation, take startup, local_place_run(take cfg),
-        Some(InUnit(take stop)), status, Some(errors))
+        Some(InUnit(take stop)), status, Some(errors), flight_config(a)?)
 }
 
 /// Serve an installed Place over its launcher's Front and lifecycle streams.
@@ -177,7 +177,7 @@ fn hosted_run[G: send, H: shareable + inert + send, S: send, A: send](a: Args,
     let activation: ServingActivation[G, H] = installed_activation()
     let status = status_root() ?=> |cap| Start(hosting_shortage(cap))
     Ok(serve_registration(take activation, take startup, hosted_place_run(take cfg), None, status,
-        None) ?=> Start)
+        None, flight_config(a) ?=> Start) ?=> Start)
 }
 
 // A Place this Program starts itself (PACK-17 "adopted tables"): its one registration, made
@@ -322,8 +322,8 @@ fn installed_fenced_attempt[H: shareable + inert + send](handle: u64, ordinal: u
 
 fn serve_registration[G: send, H: shareable + inert + send, S: send, A: send](
     take activation: ServingActivation[G, H], take startup: ServingStartup, take cfg: PlaceRun[G, H,
-    S, A], take stop: Option[StopInput], status: Latest[Status], report: Option[Stderr]) -> Result[
-    Ended, StartError] waits {
+    S, A], take stop: Option[StopInput], status: Latest[Status], report: Option[Stderr],
+    flight: Option[FlightConfig]) -> Result[Ended, StartError] waits {
     let made = serving_shape(activation)
     let settings = operator.defaults()
     let ServingActivation(place: place, n_place: registered_under, registries: take registries,
@@ -349,7 +349,7 @@ fn serve_registration[G: send, H: shareable + inert + send, S: send, A: send](
     })?
     let result = serve_managed_place(take registries, settings, take config, take stop, status,
         None, None, report, None, n_place, take supplied, take options, store_bytes,
-        take follower_plan, claims, rooms, scoped fn(_frame_limit: u64) {})
+        take follower_plan, claims, rooms, flight, scoped fn(_frame_limit: u64) {})
     match take result {
         Error(Open(Store(Full(OpeningShare(cap))))) => Error(hosting_shortage(cap)),
         take answer => take answer,

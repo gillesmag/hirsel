@@ -1,0 +1,135 @@
+// The recorder uses the existing serving lifecycle mailbox. The Head only offers
+// scalar timings, so a busy or closed diagnostic sink cannot delay a Store reply.
+type FlightRecorder: send {
+    to: Sender[HostReply],
+    clock: Clock,
+    config: FlightConfig,
+    last: Option[u64],
+    observed: u64,
+    suppressed: u64,
+    lost: u64,
+}
+
+type FlightConfig: send {
+    threshold_ns: u64,
+    interval_ns: u64,
+}
+
+pub type FlightSample: codec + send {
+    deadline_miss: bool,
+    worker_ns: Option[u64],
+    store_reply_ns: Option[u64],
+    total_ns: u64,
+    observed: u64,
+    suppressed: u64,
+    lost: u64,
+}
+
+type FlightStages: send {
+    dispatched: Option[u64],
+    worker: Option[u64],
+}
+
+fn flight_dispatched(at: Option[u64]) -> FlightStages noalloc {
+    FlightStages(dispatched: at, worker: None)
+}
+
+fn flight_config(a: Args) -> Result[Option[FlightConfig], StartError] noalloc {
+    let mut config: Option[FlightConfig] = None
+    for index in 0u64 .. args.len(a) {
+        let argument = option.unwrap(args.get(a, index))
+        if let Some((flag, value)) = std.string.split_once(argument, "=") {
+            if flag != "--runner-slow-request-flight" {
+                continue
+            }
+            let Some((threshold, interval)) = std.string.split_once(value, ",") else {
+                return Error(InapplicableSetting("invalid Runner flight settings"))
+            }
+            let t: u64 = int.parse(threshold) ?=> |_| InapplicableSetting(
+                "invalid Runner flight settings")
+            let i: u64 = int.parse(interval) ?=> |_| InapplicableSetting(
+                "invalid Runner flight settings")
+            if option.is_some(config) || t < 1000u64 || t > 18446744073709u64 || i < 60000u64 || i >
+                18446744073709u64 {
+                return Error(InapplicableSetting("invalid Runner flight settings"))
+            }
+            config = Some(FlightConfig(threshold_ns: t * 1000000, interval_ns: i * 1000000))
+        }
+    }
+    Ok(config)
+}
+
+fn flight_recorder(config: Option[FlightConfig], host: Option[HostControl], clock: Clock) -> Option[
+    FlightRecorder] noalloc {
+    let Some(limits) = config else {
+        return None
+    }
+    if let Some(control) = host {
+        Some(flight_reports(control.answer, clock, limits))
+    } else {
+        None
+    }
+}
+
+fn flight_reports(to: Sender[HostReply], clock: Clock, config: FlightConfig) ->
+    FlightRecorder noalloc {
+    FlightRecorder(to: channel.sender(to), clock, config, last: None, observed: 0, suppressed: 0,
+        lost: 0)
+}
+
+fn flight_worker(recorder: Option[FlightRecorder], mut stages: FlightStages) noalloc {
+    if let Some(active) = recorder {
+        if option.is_some(stages.dispatched) && option.is_none(stages.worker) {
+            stages.worker = Some(host.mono_ns(active.clock))
+        }
+    }
+}
+
+fn flight_complete(mut recorder: Option[FlightRecorder], stages: FlightStages, deadline: u64,
+    store_reply: bool, refused_deadline: bool) noalloc {
+    if let Some(mut active) = recorder {
+        let Some(dispatched) = stages.dispatched else {
+            return
+        }
+        let now = host.mono_ns(active.clock)
+        let total_ns = int.saturating_sub(now, dispatched)
+        let deadline_miss = refused_deadline || now >= deadline
+        active.observed = int.saturating_add(active.observed, 1)
+        if !deadline_miss && total_ns < active.config.threshold_ns {
+            return
+        }
+        if let Some(last) = active.last {
+            if now - last < active.config.interval_ns {
+                active.suppressed = int.saturating_add(active.suppressed, 1)
+                return
+            }
+        }
+        let worker_ns = match stages.worker {
+            Some(at) => Some(int.saturating_sub(at, dispatched)),
+            None => None,
+        }
+        let store_reply_ns = if store_reply {
+            Some(total_ns)
+        } else {
+            None
+        }
+        let sample = FlightSample(deadline_miss, worker_ns, store_reply_ns, total_ns,
+            observed: active.observed, suppressed: active.suppressed, lost: active.lost)
+        if let Ok(()) = channel.try_send(active.to, PlaceFlight(sample)) {
+            active.last = Some(now)
+            active.observed = 0
+            active.suppressed = 0
+            active.lost = 0
+        } else {
+            active.lost = int.saturating_add(active.lost, 1)
+        }
+    }
+}
+
+fn flight_deadline(outcome: Outcome) -> bool noalloc {
+    if let Refused(Deadline) = outcome {
+        true
+    } else {
+        false
+    }
+}

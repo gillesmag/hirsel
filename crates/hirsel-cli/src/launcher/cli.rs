@@ -256,6 +256,10 @@ pub(crate) fn run(
         },
     )?;
     launcher.supervisor.bucket = bucket;
+    launcher.supervisor.flight = super::flight::Recorder::from_host(
+        file.as_ref()
+            .and_then(|host| host.registry_readiness.as_ref()),
+    )?;
     launcher.admit_with(admission.expect("opened with the stores"))?;
     launcher.listen(bind_control(&control)?)?;
     if let Some(addr) = remote_operator {

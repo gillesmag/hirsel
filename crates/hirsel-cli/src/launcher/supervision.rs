@@ -124,6 +124,7 @@ pub(super) struct ChildSupervisor {
     fronts: front::Fronts,
     pack: Option<packed::PackHost>,
     pub(super) bucket: Option<super::seat::Credentials>,
+    pub(super) flight: Option<super::flight::Recorder>,
     #[cfg(test)]
     pub(super) store_control: Option<PathBuf>,
     /// The host's sink regions, when it runs a Telemetry Unit.
@@ -149,6 +150,7 @@ impl ChildSupervisor {
             fronts: front::Fronts::default(),
             pack: None,
             bucket: None,
+            flight: None,
             #[cfg(test)]
             store_control: None,
             sinks: None,
@@ -340,6 +342,7 @@ impl ChildSupervisor {
                 }
             }
         }
+        super::flight::Recorder::configure(self.flight.as_ref(), &mut launch);
         let Some(started) = self.start_program(poll, launch, program, pending_signal, notices)
         else {
             return;
@@ -802,7 +805,10 @@ impl ChildSupervisor {
         };
         let mut refused = false;
         let mut staged = None;
-        for reply in process.report.read(conn, &child.group.name) {
+        let flight = &mut self.flight;
+        for reply in process.report.read(conn, &child.group.name, |reply| {
+            super::flight::consume(flight, reply)
+        }) {
             match reply {
                 HostReply::Installed(..) => staged = Some(true),
                 HostReply::InstallRefused(_) => staged = Some(false),
