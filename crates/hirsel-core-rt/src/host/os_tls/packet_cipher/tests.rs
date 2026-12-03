@@ -23,7 +23,11 @@ fn vaes_seals_and_opens_packet_buffers() {
         ),
     ] {
         let cipher = PacketCipher::new(algorithm, &key[..key_len]).unwrap();
-        assert!(cipher.writes_into());
+        // Both backends meet one vector set; only VAES writes in place.
+        assert_eq!(
+            cipher.writes_into(),
+            hirsel_rt_host::os_tls::gcm::GcmKey::supported()
+        );
         let mut output = [MaybeUninit::uninit(); 1216];
         cipher.seal_into(nonce, &aad, &plain, &mut output).unwrap();
         // SAFETY: a successful seal writes the entire ciphertext and tag.

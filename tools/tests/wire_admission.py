@@ -18,7 +18,7 @@ import traceback
 
 from wire_migration import dry_run_conflict
 from wire_process import accept_from, start_listening, stop_process
-from wire_wsock import REQUEST, connect, frame, head, read_frame, upgrade_request, upgrade_response, wait_ready
+from wire_wsock import REQUEST, connect, credential_env, frame, head, read_frame, upgrade_request, upgrade_response, wait_ready
 
 
 def u32(n):
@@ -544,7 +544,7 @@ def hirsel_call(url, *call, stream=None, credential=None, follow=False, publishe
     env = None
     if credential is not None:
         command.extend(['--credential-env', 'WIRE_CALL_CREDENTIAL'])
-        env = os.environ | {'WIRE_CALL_CREDENTIAL': credential.hex()}
+        env = os.environ | {'WIRE_CALL_CREDENTIAL': credential_env(credential)}
     if follow:
         command.append('--follow')
     return subprocess.Popen(command + ['--', *call], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -635,7 +635,7 @@ class Drive:
             command.extend(['--allow', entry])
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, text=True,
-                                        env=os.environ | {'WIRE_DRIVE_CREDENTIAL': credential.hex()})
+                                        env=os.environ | {'WIRE_DRIVE_CREDENTIAL': credential_env(credential)})
         self.next_id = 0
         self.notices = []
         assert self.request('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},

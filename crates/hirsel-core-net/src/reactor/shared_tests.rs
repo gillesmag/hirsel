@@ -336,3 +336,71 @@ fn a_lent_half_reports_its_progress_and_one_wake_on_each_backend() {
     sockets.poller = Some(Poller::new_readiness().unwrap());
     a_lent_half_reports_its_progress_and_one_wake(sockets);
 }
+
+/// When a peer sends fewer bytes than the receive buffer and immediately shuts
+/// down its write half, the readable and read-closed edges coalesce. A bounded
+/// member's short read must stay queued until `recv` observes EOF instead of
+/// waiting forever for an edge that already fired.
+fn bounded_short_read_before_eof_delivers_end(mut sockets: Sockets) {
+    use std::net::Shutdown;
+
+    let set = sockets.shared_open();
+    let payload = b"incomplete-frame-prefix";
+
+    for start_paused in [false, true] {
+        let name = if start_paused { 2 } else { 1 };
+        let (socket, mut peer) = pair();
+        let key = sockets.insert(socket.into()).unwrap();
+        let (read, _write) = sockets.split(key);
+        sockets.shared_add_bounded(set, read, name, false).unwrap();
+        if start_paused {
+            sockets.shared_pause(read, true);
+        } else {
+            // Drain the initial probe from shared_add_bounded so the next take
+            // is driven purely by the coalesced POLLIN | POLLRDHUP edge.
+            let mut probe = [0; 64];
+            assert_eq!(sockets.shared_take(set, &mut probe), SharedTaken::Empty);
+        }
+
+        peer.write_all(payload).unwrap();
+        peer.shutdown(Shutdown::Write).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        turn(&mut sockets);
+        if start_paused {
+            sockets.shared_pause(read, false);
+        }
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut received = Vec::new();
+        let mut ended = false;
+        let mut buffer = [0; 8192];
+        while !ended {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "EOF stalled after short read (paused={start_paused}, got={received:?})"
+            );
+            match sockets.shared_take_with_credit(set, &mut buffer, |_| 8192) {
+                SharedTaken::Empty => turn(&mut sockets),
+                SharedTaken::Bytes { key: taken, len } => {
+                    assert_eq!(taken, name);
+                    received.extend_from_slice(&buffer[..len]);
+                }
+                SharedTaken::Ended { key: taken } => {
+                    assert_eq!(taken, name);
+                    ended = true;
+                }
+                other => panic!("unexpected take: {other:?}"),
+            }
+        }
+        assert_eq!(received, payload);
+        sockets.shared_remove(read);
+    }
+}
+
+#[test]
+fn bounded_short_read_before_eof_delivers_end_on_each_backend() {
+    bounded_short_read_before_eof_delivers_end(Sockets::default());
+    let mut sockets = Sockets::default();
+    sockets.poller = Some(Poller::new_readiness().unwrap());
+    bounded_short_read_before_eof_delivers_end(sockets);
+}

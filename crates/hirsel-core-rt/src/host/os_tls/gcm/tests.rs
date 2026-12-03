@@ -1,8 +1,32 @@
 use super::GcmKey;
 use ring::aead::{AES_128_GCM, AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 
+/// Whether this run checks the VAES assembly. A CPU without VAES and
+/// VPCLMULQDQ checks the portable record path instead; HIRSEL_TLS_GCM_TEST_FALLBACK=1
+/// requires a non-VAES CPU, and HIRSEL_TLS_GCM_TEST_REQUIRE_VAES=1 requires VAES.
+fn vaes_selected() -> bool {
+    if std::env::var("HIRSEL_TLS_GCM_TEST_FALLBACK").as_deref() == Ok("1") {
+        assert!(
+            !GcmKey::supported(),
+            "fallback job requires a CPU without the VAES path"
+        );
+    }
+    if std::env::var("HIRSEL_TLS_GCM_TEST_REQUIRE_VAES").as_deref() == Ok("1") {
+        assert!(
+            GcmKey::supported(),
+            "fast GCM conformance requires VAES and VPCLMULQDQ"
+        );
+    }
+    GcmKey::supported()
+}
+
 #[test]
 fn drops_owned_vaes_state_in_place() {
+    if !vaes_selected() {
+        assert!(GcmKey::new(&[0x16; 16]).is_none());
+        assert!(GcmKey::new(&[0x16; 32]).is_none());
+        return;
+    }
     let key = Box::into_raw(GcmKey::new(&[0x16; 16]).unwrap());
     // Keep the allocation after the destructor, and inspect only the
     // fully initialized integer fields it owns. Padding is not read.
@@ -44,18 +68,10 @@ fn open(key: &GcmKey, nonce: [u8; 12], aad: &[u8], sealed: &[u8]) -> Vec<u8> {
 /// in-place seal over every partial-block shape, each sealed and opened.
 #[test]
 fn out_of_place_gcm_matches_ring() {
-    if std::env::var("HIRSEL_TLS_GCM_TEST_FALLBACK").as_deref() == Ok("1") {
-        assert!(
-            !GcmKey::supported(),
-            "fallback job requires a CPU without the VAES path"
-        );
+    if !vaes_selected() {
         hirsel_rt_host::os_tls::records::check_fallback_seal();
         return;
     }
-    assert!(
-        GcmKey::supported(),
-        "fast GCM conformance requires VAES and VPCLMULQDQ. Set HIRSEL_TLS_GCM_TEST_FALLBACK=1 for the fallback job"
-    );
     let plain = hex(concat!(
         "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72",
         "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39"

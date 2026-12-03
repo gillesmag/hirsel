@@ -464,8 +464,9 @@ impl Sockets {
                 unsafe { libc::recv(fd, out.as_mut_ptr().cast(), out.len(), libc::MSG_DONTWAIT) };
             if n > 0 {
                 let len = n as usize;
-                if len == out.len() {
-                    // It may hold more: after every member queued behind it.
+                if len == out.len() || record.read_terminal {
+                    // It may hold more, or EOF/error already arrived on this
+                    // edge: keep it queued behind peers until recv observes it.
                     ready.push_back(socket);
                 } else {
                     // A short read drained it; the next byte is a new edge.

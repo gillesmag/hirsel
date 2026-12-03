@@ -30,6 +30,11 @@ def upgrade_request(credential):
     return REQUEST[:-2] + b'Authorization: Bearer ' + credential.hex().encode() + b'\r\n\r\n'
 
 
+def credential_env(credential):
+    """Hex-encoded Bearer token for --credential-env matching upgrade_request."""
+    return credential.hex().encode().hex()
+
+
 def exact(s, count):
     result = b''
     while len(result) != count:
