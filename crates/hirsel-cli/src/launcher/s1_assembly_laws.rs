@@ -121,6 +121,10 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
             .is_none(),
         "corrupted packed module must not hit cache"
     );
+    records
+        .put_assembly(&packed, AssembledArtifact::Packed(mod_bytes))
+        .unwrap();
+    assert_eq!(fs::read(mod_path).unwrap(), mod_bytes);
 
     // 2. Dedicated plain vs recording records write ONLY `images/` + `assemblies/`.
     let exe_plain = b"fake-dedicated-elf-plain";
@@ -162,6 +166,29 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
             .unwrap()
             .is_none()
     );
+
+    let image = records.image_path(ded_plain.digest);
+    let assembly = objects
+        .join("assemblies")
+        .join(ded_plain.identity.to_string());
+    for path in [&image, &assembly] {
+        fs::remove_file(path).unwrap();
+        fs::write(path, b"damaged").unwrap();
+        assert!(
+            records
+                .find_cached(recipe, toolchain_a, link_a, false, false)
+                .unwrap()
+                .is_none()
+        );
+        records
+            .put_assembly(&ded_plain, AssembledArtifact::Executable(exe_plain))
+            .unwrap();
+        assert_eq!(fs::read(&image).unwrap(), exe_plain);
+        assert_eq!(
+            records.assembly(ded_plain.identity).unwrap().digest,
+            ded_plain.digest
+        );
+    }
 }
 
 struct LauncherProcess(Child);

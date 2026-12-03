@@ -291,23 +291,35 @@ impl Records {
 
 fn write_record(path: &Path, bytes: &[u8], mode: u32, immutable: bool) -> io::Result<()> {
     let parent = path.parent().unwrap();
-    if !immutable || !path.try_exists()? {
+    if !immutable || !record_matches(path, bytes)? {
         let mut file = tempfile::NamedTempFile::new_in(parent)?;
         file.write_all(bytes)?;
         file.as_file()
             .set_permissions(Permissions::from_mode(mode))?;
         file.as_file().sync_all()?;
-        if immutable {
-            match file.persist_noclobber(path) {
-                Ok(_) => (),
-                Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => (),
-                Err(error) => return Err(error.error),
-            }
-        } else {
-            file.persist(path)?;
-        }
+        file.persist(path)?;
     }
     sync_dir(parent)
+}
+
+fn record_matches(path: &Path, bytes: &[u8]) -> io::Result<bool> {
+    let mut existing = match File::open(path) {
+        Ok(existing) => existing,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if existing.metadata()?.len() != bytes.len() as u64 {
+        return Ok(false);
+    }
+    let mut buffer = [0; 8192];
+    for wanted in bytes.chunks(buffer.len()) {
+        let chunk = &mut buffer[..wanted.len()];
+        existing.read_exact(chunk)?;
+        if chunk != wanted {
+            return Ok(false);
+        }
+    }
+    Ok(existing.read(&mut buffer[..1])? == 0)
 }
 
 fn sync_dir(path: &Path) -> io::Result<()> {
