@@ -561,7 +561,7 @@ supervisor sets its stack limit before `exec`, and the worker evaluates constant
 stack. A cap or isolation failure yields a typed refusal and no registry writes.
 
 The same grant offers `compiler.read_source(c, content, path, limit) -> Result[String,
-SourceReadError] waits`. It decodes one expanded C v4 archive with the same decoder,
+SourceReadError] waits`. It decodes one expanded C v5 archive with the same decoder,
 validates a canonical relative `.hirsel` path, and returns the member's UTF-8 text.
 `InvalidPath` covers paths outside the canonical syntax, `MissingPath` covers absent
 members, and `MalformedArchive` covers undecodable archives and non-UTF-8 members.

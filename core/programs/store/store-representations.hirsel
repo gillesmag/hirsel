@@ -373,19 +373,9 @@ fn stream_key_from_rep(take value: format.StreamKeyRep) -> StreamKey {
     StreamKey(caller: caller_from_rep(take caller), id: stream_id_from_rep(id))
 }
 
-fn caller_to_rep(take value: Caller) -> format.CallerRep {
-    let Caller(issuer: issuer, subject: take subject) = take value
-    format.CallerRep(issuer: issuer, subject: take subject)
-}
-
 fn caller_from_rep(take value: format.CallerRep) -> Caller {
     let format.CallerRep(issuer: issuer, subject: take subject) = take value
     Caller(issuer: issuer, subject: take subject)
-}
-
-fn stream_id_to_rep(take value: StreamId) -> format.StreamIdRep {
-    let StreamId(t: t, n: n) = take value
-    format.StreamIdRep(t: t, n: n)
 }
 
 fn stream_id_from_rep(take value: format.StreamIdRep) -> StreamId {

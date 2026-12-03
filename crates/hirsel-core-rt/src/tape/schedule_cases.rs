@@ -1,6 +1,6 @@
 //! S1's bypass law runs both the S2 scheduling cases and the no-host laws.
 use super::{tests::*, *};
-use hirsel_rt_kernel::{abi, counted, latest, tasks};
+use hirsel_rt_kernel::{counted, latest, tasks};
 mod callback;
 pub(crate) mod channel_deadline;
 mod fifo;
@@ -12,7 +12,7 @@ use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::readiness::hirsel_core_ready;
 use hirsel_rt_kernel::schedule_script::ScheduleScript;
 use hirsel_rt_kernel::tasks::{Event, SchedulerProvider};
-use hirsel_rt_kernel::{Context, block::Block, cause, causes, object_abi, recording::group::Turn};
+use hirsel_rt_kernel::{Context, block::Block, causes, recording::group::Turn};
 use hirsel_rt_kernel::{channel::*, context, tasks::*};
 use std::{collections::BTreeSet, ptr::NonNull, sync::Arc};
 use timeline_laws::{arc_switch, clean_arc, closed_sites, latest_pair, positioned_wait};
@@ -1227,115 +1227,4 @@ fn replay_schedule_fault(bytes: &[u8], chooser: u8, case: &str, at: Option<u64>)
             "{case}"
         );
     }
-}
-
-struct PoolReplay {
-    store: Store,
-    barrier: Option<std::sync::Barrier>,
-    observations: [(u64, u64); 16],
-}
-
-#[derive(Clone, Copy)]
-struct PoolJob {
-    barrier: *const std::sync::Barrier,
-    index: u64,
-}
-
-unsafe extern "C" fn pool_replay_child(context: *mut Context, out: *mut u8, input: *mut u8) -> u8 {
-    // SAFETY: each child owns its input, bound and result. In record mode the
-    // supervisor retains the shared barrier until it has joined every child.
-    unsafe {
-        let job = input.cast::<PoolJob>().read();
-        if let Some(barrier) = job.barrier.as_ref() {
-            barrier.wait();
-        }
-        assert_eq!((*context).available(), 64);
-        assert!(!abi::hirsel_core_limit_enter(context, 32).pointer.is_null());
-        let block = Block::new(&*context, Some(24), 24, 8).unwrap();
-        assert_eq!((*context).available(), 8);
-        let failed = job.index % 2 == 1;
-        if failed {
-            let refusal = abi::hirsel_core_limit_enter(context, 9);
-            assert!(refusal.pointer.is_null());
-            assert_eq!(
-                (refusal.capacity.requested, refusal.capacity.available),
-                (9, 8)
-            );
-        }
-        drop(block);
-        object_abi::hirsel_core_limit_exit(context);
-        assert_eq!((*context).available(), 64);
-        if failed {
-            causes::record(
-                &mut *context,
-                cause::Cause::new(cause::CAPACITY, 101 + job.index),
-            );
-            return 1;
-        }
-        out.cast::<u64>().write(2 * job.index + 3);
-    }
-    0
-}
-
-unsafe extern "C" fn pool_replay_root(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
-    // SAFETY: root owns the case's tape store and writes its observations
-    // only after moving results and cause lists out of joined children.
-    unsafe {
-        let case = input.cast::<*mut PoolReplay>().read();
-        let barrier = (*case).barrier.as_ref().map_or(std::ptr::null(), |b| b);
-        let mode = if barrier.is_null() {
-            Mode::Replay
-        } else {
-            Mode::Record
-        };
-        let mut header = header(REVISION);
-        header.kind = KIND_RUN;
-        header.chooser = format::CHOOSER_COMMIT;
-        let (tape, _) = Tape::open(
-            REVISION,
-            (*case).store.dir(),
-            b"t",
-            mode,
-            &header,
-            &expect(),
-        )
-        .unwrap();
-        let before = (*context).available();
-        let mut handles = [std::ptr::null_mut(); 16];
-        for (index, task) in handles.iter_mut().enumerate() {
-            let mut job = PoolJob {
-                barrier,
-                index: index as u64,
-            };
-            *task = hirsel_core_spawn(
-                context,
-                0,
-                64,
-                (&raw mut job).cast(),
-                pool_replay_child,
-                crate::tasks_tests::layout::<PoolJob, u64>(8),
-                11,
-            )
-            .task;
-            assert!(!task.is_null());
-        }
-        for (index, task) in handles.into_iter().enumerate() {
-            let mut result = 0u64;
-            let joined = hirsel_core_join(context, task, (&raw mut result).cast(), 12);
-            assert_eq!(joined.status, 0);
-            let chain = causes::Causes::from_raw(joined.causes);
-            let refusal = if let Some(cause) = chain.iter().next() {
-                assert_eq!(joined.kind, 1);
-                assert_eq!(cause.kind(), cause::CAPACITY);
-                cause.site
-            } else {
-                assert_eq!(joined.kind, 0);
-                0
-            };
-            (*case).observations[index] = (result, refusal);
-        }
-        assert_eq!((*context).available(), before);
-        tape.end(&ending()).unwrap();
-    }
-    0
 }

@@ -48,7 +48,7 @@
     "lines": 1263
   },
   "crates/hirsel-cli/src/request.rs": {
-    "lines": 1126,
+    "lines": 1121,
     "raise_revision": 18,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
@@ -58,7 +58,7 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-driver/src/native.rs": {
-    "lines": 1559,
+    "lines": 1554,
     "raise_revision": 16,
     "reason": "atom-linker-slab-6370"
   },
@@ -66,7 +66,7 @@
     "lines": 1103
   },
   "crates/hirsel-core-driver/src/recording_build_native.rs": {
-    "lines": 2199,
+    "lines": 2184,
     "raise_revision": 5,
     "reason": "coverage-c3-2578"
   },
@@ -263,7 +263,7 @@
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/tape/schedule_cases.rs": {
-    "lines": 1341,
+    "lines": 1230,
     "raise_revision": 1,
     "reason": "run-crate-split-r4-9041: host owner paths"
   },

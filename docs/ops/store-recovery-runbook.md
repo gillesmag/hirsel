@@ -17,6 +17,8 @@ If the release panicked, preserve its raw panic log, executable and detached deb
 | R6. Missing object | Re-read the archive binding, head, intervals and floor. A target below a newly advanced floor was reclaimed. A missing object still promised by the witnessed head is loss. Preserve that head, quarantine the affected interval, correct lifecycle deletion and obtain an independent healthy backup or a new verified base. |
 | R7. Gap, lag, failed drill or ENOSPC | Record the last certified boundary and the open gap. Relieve pressure on the affected resource and restore sink access. After a poisoned write, reopen and verify a preserved copy. A new base begins a new interval. Drill it before advertising coverage. |
 
+For planning estimates when a schema change rewrites rows, see [Schema evolution cost](schema-evolution-cost.md).
+
 ## Drill a backup or archive
 
 For a stamped backup, set `SOURCE` to its directory. For an archive, use a descriptor with the parent StoreId and the exact object prefix, including its trailing slash.

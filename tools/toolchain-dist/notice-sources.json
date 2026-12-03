@@ -265,8 +265,7 @@
   },
   "adapted_source_notices": [
     "third-party/NOTICES.md",
-    "third-party/LICENSE.crc32c",
-    "docs/json-merge-patch-LICENSE-MIT.txt"
+    "third-party/LICENSE.crc32c"
   ],
   "required_texts": {
     "libmimalloc-sys-0.1.49": [

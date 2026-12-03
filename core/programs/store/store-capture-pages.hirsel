@@ -58,8 +58,8 @@ fn capture_with_pack[T](mut packs: CapturePacks, path: String, seq: u64, stamp: 
             return Error(format.disk_fault(path, at, Dangling(stamp)))
         }
         let file = capture_open_pack(packs, path, seq)?
-        list.insert(mut packs.files, lo, HeldCapturePack(seq: seq, file: take file, class: class,
-            listed: false))
+        list.insert(mut packs.files, lo,
+            HeldCapturePack(seq: seq, file: take file, class: class, listed: false))
     }
     if packs.files[lo].class != class {
         return Error(format.disk_fault(path, at, Malformed))
@@ -82,12 +82,6 @@ fn capture_page(mut packs: CapturePacks, ptr: page_layout.PagePtr, domain: page_
     })
 }
 
-fn capture_read_page(mut file: HostFile, path: String, id: types.StoreKey, ptr: page_layout.PagePtr,
-    domain: page_layout.Domain, expected_level: Option[u8]) -> Result[page_layout.Image,
-    types.Failure] waits {
-    capture_read_page_mode(mut file, path, id, ptr, domain, expected_level, false)
-}
-
 pub fn capture_read_page_mode(mut file: HostFile, path: String, id: types.StoreKey,
     ptr: page_layout.PagePtr, domain: page_layout.Domain, expected_level: Option[u8],
     allow_tiered: bool) -> Result[page_layout.Image, types.Failure] waits {
@@ -107,8 +101,8 @@ pub fn capture_read_page_mode(mut file: HostFile, path: String, id: types.StoreK
             let payload = list.slice(raw, 16, 16 + width)
             let ctx = format.DiskContext(store: id, role: 3, seq: ptr.pack)
             manifest.disk_check_frame_kind(path, ctx, frame.kind, frame.flags, ptr.offset)?
-            if frame.kind != 0x0021 || frame.size != width || types.capacity(format.disk_check(ctx,
-                ptr.offset, head, payload))? != frame.checksum {
+            if frame.kind != 0x0021 || frame.size != width || types.capacity(
+                format.disk_check(ctx, ptr.offset, head, payload))? != frame.checksum {
                 return Error(format.disk_fault(path, ptr.offset, Checksum))
             }
             manifest.check_page_pointer(path, ptr, payload)?
@@ -181,7 +175,7 @@ pub fn capture_lists(mut packs: CapturePacks, m: manifest.PageManifest) -> Resul
     let mut pages = 0u64
     let mut rows = 0u64
     let mut pack_rows = 0u64
-    for (kind, root) in[(manifest.list_kind_pack(), m.pack_root), (manifest.list_kind_deferred(),
+    for (kind, root) in [(manifest.list_kind_pack(), m.pack_root), (manifest.list_kind_deferred(),
         m.deferred_frees), (manifest.list_kind_lineage(), m.lineage)] {
         let mut tally = CaptureListWalk(previous: list.new(), rows: 0)
         capture_walk_pages(mut packs, root, 2, None, mut tally, mut pages, scoped fn(
@@ -241,8 +235,8 @@ fn capture_lookup(mut packs: CapturePacks, root: page_layout.PagePtr, domain: pa
             if !hit {
                 return Ok(None)
             }
-            let page_layout.Entry(cell: take found, ..) = option.unwrap(page_layout.entry(image,
-                slot))
+            let page_layout.Entry(cell: take found, ..) = option.unwrap(
+                page_layout.entry(image, slot))
             return match take found {
                 InlineValue(take raw) => Ok(Some(take raw)),
                 _ => Error(format.disk_fault(path, ptr.offset, Malformed)),

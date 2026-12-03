@@ -585,11 +585,6 @@ fn note_directory_archive_ack(mut db: Db, acked_gen: u64, acked_digest: u64, ack
     failure_result_from_rep(manifest.remove_archive_receipts(d, unlink_gens))
 }
 
-fn disk_start(d: Dir, c: Clock, r: Random, options: OpenPlan) -> Result[journal.DiskStartup,
-    Error] waits {
-    disk_start_with_mode(d, c, r, options, ServingDefault)
-}
-
 fn disk_session(d: Dir, clock: Clock, r: Random, options: OpenPlan) -> Result[journal.DiskSession,
     Error] waits {
     disk_session_with_mode(d, clock, r, options, ServingDefault)

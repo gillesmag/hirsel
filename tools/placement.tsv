@@ -236,7 +236,6 @@ capture_open_pack	store-capture-pages.hirsel	capture	capture	L7
 capture_pack_slot	store-capture-pages.hirsel	capture	capture	L7
 capture_with_pack	store-capture-pages.hirsel	capture	capture	L7
 capture_page	store-capture-pages.hirsel	capture	capture	L7
-capture_read_page	store-capture-pages.hirsel	capture	capture	L7
 capture_walk_pages	store-capture-pages.hirsel	capture	capture	L7
 capture_walk_list	store-capture-pages.hirsel	capture	capture	L7
 CaptureListCount	store-capture-pages.hirsel	capture	capture	L7
@@ -2484,7 +2483,6 @@ tiered_collections	store-tiered-refusals.hirsel	types	pages	L2	push-up types -> 
 holders_tiered	store-tiered-refusals.hirsel	types	pages	L2	push-up types -> pages (refs at layer 2)
 store_has_tiered	store-tiered-refusals.hirsel	store	store	-
 require_memory_collections	store-tiered-refusals.hirsel	types	types	L1
-require_tiered_storage	store-tiered-refusals.hirsel	store	store	-
 ReplayBranch	store-tiered-replay.hirsel	pager	pages	L2
 ReplayTieredAccount	store-tiered-replay.hirsel	pager	pager	L5
 journal_replay_manifest	store-tiered-replay.hirsel	pager	pager	L5
@@ -2938,7 +2936,6 @@ remember_roots	store-manifest-support.hirsel	manifest	manifest	L4
 located_owners	store-manifest-support.hirsel	manifest	manifest	L4
 manifest_state	store-manifest-support.hirsel	manifest	manifest	L4
 check_expected_store	store-manifest-support.hirsel	manifest	manifest	L4
-disk_start	store.hirsel	journal	store	-	push-up journal -> store (refs at layer 12)
 DiskSession	store.hirsel	journal	journal	L6
 disk_lock	store.hirsel	journal	journal	L6
 disk_session	store.hirsel	journal	store	-	push-up journal -> store (refs at layer 12)

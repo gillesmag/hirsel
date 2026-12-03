@@ -20,10 +20,3 @@ fn store_has_tiered(db: Db) -> bool {
     }
     false
 }
-
-fn require_tiered_storage(db: Db) -> Result[(), Error] {
-    if !is_disk(db) {
-        return Error(Tiered(Memory))
-    }
-    Ok(())
-}
