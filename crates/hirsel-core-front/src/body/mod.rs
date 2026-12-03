@@ -661,7 +661,8 @@ impl Emitter {
         r
     }
     fn runs_code_walk(&self, id: TypeId, rigid_may_run: bool) -> bool {
-        let mut seen = vec![id];
+        let mut seen = HashSet::default();
+        seen.insert(id);
         let mut work = vec![id];
         while let Some(id) = work.pop() {
             // A rigid row may acquire a finalizer at materialization. Keep its
@@ -677,8 +678,7 @@ impl Emitter {
             }
             for f in d.fields.iter().flatten() {
                 if hirsel_core_ir::failure::field_drop_can_fail(&f.ty, &mut |r| {
-                    if !seen.contains(&r) {
-                        seen.push(r);
+                    if seen.insert(r) {
                         work.push(r);
                     }
                 }) {
