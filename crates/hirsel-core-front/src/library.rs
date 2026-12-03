@@ -100,8 +100,6 @@ impl<T> IndexMut<usize> for Rows<T> {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Library {
     pub(crate) has_test_functions: bool,
-    #[serde(default)]
-    pub(crate) key_of_definitions: Vec<(hirsel_core_resolve::DefinitionId, Def)>,
     pub types: Arc<Types>,
     pub decls: Arc<Table<TypeDecl>>,
     pub fns: Arc<Table<FnDecl>>,
@@ -119,7 +117,6 @@ impl Library {
     pub fn publish(&self, writer: &mut impl Publisher, outward: &[bool]) -> std::io::Result<Self> {
         Ok(Self {
             has_test_functions: self.has_test_functions,
-            key_of_definitions: self.key_of_definitions.clone(),
             types: Arc::new(self.types.publish(writer)?),
             decls: Arc::new(writer.table(&self.decls)?),
             fns: Arc::new(writer.table(&self.fns)?),
@@ -141,7 +138,6 @@ impl Library {
     pub fn publish_own(&self, writer: &mut impl Publisher) -> std::io::Result<Self> {
         Ok(Self {
             has_test_functions: self.has_test_functions,
-            key_of_definitions: self.key_of_definitions.clone(),
             types: Arc::new(Types::default()),
             decls: Arc::new(writer.table(&self.decls)?),
             fns: Arc::new(writer.table(&self.fns)?),
@@ -178,8 +174,6 @@ impl Library {
             Arc::make_mut(rows).extend(image.iter().cloned());
         }
         self.has_test_functions |= image.has_test_functions;
-        self.key_of_definitions
-            .extend(image.key_of_definitions.iter().copied());
         extend(&mut self.decls, &image.decls);
         extend(&mut self.fns, &image.fns);
         extend(&mut self.constants, &image.constants);
@@ -249,16 +243,9 @@ impl Program<'_> {
                 self.constants[constant].targets = Some(targets);
             }
         }
-        let own_def_base = self.by_definition.base_len();
-        let paths = self.own_paths().map(|(p, d)| (p.clone(), d)).collect();
         Library {
             has_test_functions: self.has_test_functions,
-            key_of_definitions: self
-                .key_of_definitions
-                .into_iter()
-                .filter(|(id, _)| (id.0 as usize) >= own_def_base)
-                .collect(),
-            paths,
+            paths: self.own_paths().map(|(p, d)| (p.clone(), d)).collect(),
             types: Arc::new(self.types),
             decls: Arc::new(self.decls.own.into()),
             fns: Arc::new(self.fns.own.into()),
@@ -331,7 +318,6 @@ impl Program<'_> {
         }
         Library {
             has_test_functions: self.has_test_functions,
-            key_of_definitions: self.key_of_definitions,
             types: Arc::new(self.types),
             decls: self.decls.freeze(),
             fns: self.fns.freeze(),

@@ -272,17 +272,6 @@ impl Emitter {
         f: usize,
         arguments: &[TyId],
     ) -> Result<(FuncId, SigId), &'static str> {
-        self.instance_impl(p, t, f, arguments, true)
-    }
-
-    fn instance_impl(
-        &mut self,
-        p: &Program,
-        t: &mut impl TyRead,
-        f: usize,
-        arguments: &[TyId],
-        install_codecs: bool,
-    ) -> Result<(FuncId, SigId), &'static str> {
         if arguments.is_empty() {
             return self.row(p, t, f);
         }
@@ -324,17 +313,13 @@ impl Emitter {
             })
             .collect::<Result<_, &'static str>>()?;
         let mut dictionaries = vec![];
-        let needs_key_of = install_codecs && p.uses_key_of(f);
         for ((generic, &row), &ty) in fd.generics.iter().zip(&rows).zip(arguments) {
-            if install_codecs && generic.bounds & crate::decls::CODEC != 0 {
+            if generic.bounds & crate::decls::CODEC != 0 {
                 // `of` through the instance reaches the argument's maker by its row.
-                self.ensure_product_codec(p, t, ty);
+                self.product_codec(p, t, ty, row);
                 if has_param(t, ty) {
                     self.structural_codec(p, t, ty, row);
                 }
-            }
-            if needs_key_of {
-                self.ensure_ordered_codec(p, t, ty);
             }
             for bit in 0..u16::BITS {
                 if generic.bounds & (1 << bit) != 0 {
@@ -508,6 +493,8 @@ impl Emitter {
             module: true,
             hooks: vec![],
             codecs: p.structural_codecs(),
+            tuple_codecs: vec![],
+            key_codecs: vec![],
             kinds: Default::default(),
         };
         let r = f(&mut s);
@@ -517,6 +504,8 @@ impl Emitter {
             self.program_type_rows.retain(|_, row| row.index() < mark);
         }
         let hooks = std::mem::take(&mut s.hooks);
+        let tuples = std::mem::take(&mut s.tuple_codecs);
+        let keys = std::mem::take(&mut s.key_codecs);
         for (row, hook, f, arguments) in hooks {
             // A generic row's finalizer or clone body is its template's instance at the
             // row's arguments, materialized as any other generic callee.
@@ -535,8 +524,7 @@ impl Emitter {
                     self.hook_row(p, f as usize)
                 }
             } else {
-                let install_codecs = hook != crate::layout::Hook::Codec;
-                match self.instance_impl(p, t, f as usize, &arguments, install_codecs) {
+                match self.instance(p, t, f as usize, &arguments) {
                     Ok((func, _)) => func,
                     // A maker is reached only by a call of `of`, which requires the
                     // bound; a row whose maker is not built has none.
@@ -554,6 +542,12 @@ impl Emitter {
                 crate::layout::Hook::Clone => shape.clone = func,
                 crate::layout::Hook::Codec => shape.codec = func,
             }
+        }
+        for (row, ty) in tuples {
+            self.product_codec(p, t, ty, TypeId(row.0));
+        }
+        for (row, ty) in keys {
+            self.ordered_codec(p, t, ty, TypeId(row.0));
         }
         r
     }

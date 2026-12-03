@@ -100,6 +100,9 @@ pub(crate) struct Shapes<'p, T: TyRead> {
     pub hooks: Vec<(TypeRef, Hook, u32, Vec<TyId>)>,
     /// The core types whose codec maker is std's ([`crate::Program::structural_codecs`]).
     pub codecs: &'p crate::StructuralCodecs,
+    /// Closed codec tuples get their hook even when no source call requests it.
+    pub tuple_codecs: Vec<(TypeRef, TyId)>,
+    pub key_codecs: Vec<(TypeRef, TyId)>,
     pub kinds: LayoutKinds,
 }
 
@@ -163,6 +166,16 @@ impl<T: TyRead> Shapes<'_, T> {
         crate::decls::permits_send(&self.decls[d.index()])
     }
 
+    fn queue_product_codec(&mut self, row: TypeRef, ty: TyId) {
+        if self.module
+            && !self.codecs.rows_empty()
+            && !has_param(&*self.types, ty)
+            && crate::decls::has_bounds(self.decls, &*self.types, ty, &[]) & crate::decls::CODEC
+                != 0
+        {
+            self.tuple_codecs.push((row, ty));
+        }
+    }
     /// The shape of a closed type held inline, or None when the layout crate has no
     /// field type for some part of it (recorded as a gap by the caller).
     pub fn shape(&mut self, ty: TyId) -> Option<TypeRef> {
@@ -202,6 +215,12 @@ impl<T: TyRead> Shapes<'_, T> {
             },
         );
         Row::make_mut(&mut self.shapes[r.index()]).send = self.declares_send(ty);
+        if self.module
+            && !has_param(&*self.types, ty)
+            && crate::body::ordered_codec::composite(self.decls, self.types, ty)
+        {
+            self.key_codecs.push((r, ty));
+        }
         let (repr, body, finalizer, held) = match self.types.kind(ty).clone() {
             TyKind::Scalar(s) => (
                 LRepr::Own,
@@ -212,15 +231,18 @@ impl<T: TyRead> Shapes<'_, T> {
                 None,
                 Some(FieldTy::Scalar(s)),
             ),
-            TyKind::Vector(v) => (
-                LRepr::Own,
-                Body::Record(vec![Field {
-                    name: "0".into(),
-                    ty: FieldTy::Vector(v),
-                }]),
-                None,
-                Some(FieldTy::Vector(v)),
-            ),
+            TyKind::Vector(v) => {
+                self.queue_product_codec(r, ty);
+                (
+                    LRepr::Own,
+                    Body::Record(vec![Field {
+                        name: "0".into(),
+                        ty: FieldTy::Vector(v),
+                    }]),
+                    None,
+                    Some(FieldTy::Vector(v)),
+                )
+            }
             // A rigid parameter is an opaque owned place until materialization.
             // A non-plain placeholder keeps every potential owner/drop edge alive;
             // the concrete shape replaces it before any execution.
@@ -251,6 +273,7 @@ impl<T: TyRead> Shapes<'_, T> {
             // A holder writes an array of a plain or owned element as the array; of
             // any other element, nothing (`field`'s rule), so ask it.
             TyKind::Array(x, n) => {
+                self.queue_product_codec(r, ty);
                 let array = FieldTy::Array(Box::new(self.field(x)?), n);
                 let body = Body::Record(vec![Field {
                     name: "0".into(),
@@ -259,6 +282,7 @@ impl<T: TyRead> Shapes<'_, T> {
                 (LRepr::Own, body, None, self.field(ty))
             }
             TyKind::Tuple(xs) => {
+                self.queue_product_codec(r, ty);
                 let mut fields = vec![];
                 for (i, x) in xs.into_iter().enumerate() {
                     fields.push(Field {
@@ -565,6 +589,8 @@ impl<T: TyRead> Shapes<'_, T> {
         self.shapes.truncate(mark);
         self.of.retain(|_, r| (r.0 as usize) < mark);
         self.hooks.retain(|(r, ..)| (r.0 as usize) < mark);
+        self.tuple_codecs.retain(|(r, _)| (r.0 as usize) < mark);
+        self.key_codecs.retain(|(r, _)| (r.0 as usize) < mark);
     }
     /// The table block of a `SeqIndex` of `elem` (MEM-12, MEM-24): the sequence's
     /// locator at 0, the count at 16, then `count` u64 offsets of each element from
@@ -857,6 +883,8 @@ fn temporary_shapes<'a, T: TyRead>(
         module: false,
         hooks: vec![],
         codecs: &NO_CODECS,
+        tuple_codecs: vec![],
+        key_codecs: vec![],
         kinds: LayoutKinds::default(),
     }
 }

@@ -176,14 +176,11 @@ type Names = crate::layout::ShapeNames;
 fn import(module: &mut Module, names: &mut Names, closure: &Closure) -> Result<TypeId, String> {
     let mut rows = Vec::with_capacity(closure.rows.len());
     let mut fresh = vec![];
-    let mut existing = vec![];
     for (position, row) in closure.rows.iter().enumerate() {
         let (id, added) = crate::layout::intern_shape(&mut module.types, names, row.shape.clone());
         let id = TypeId(id.0);
         if added {
             fresh.push((position, id));
-        } else {
-            existing.push((position, id));
         }
         rows.push(id);
     }
@@ -206,23 +203,8 @@ fn import(module: &mut Module, names: &mut Names, closure: &Closure) -> Result<T
             .map(|hook| FuncRef(import_hook(module, &rows, hook).0));
         module.types[id.index()] = hirsel_core_layout::Row::new(shape);
     }
-    for (position, id) in existing {
-        let [_, _, codec, key_codec] = &closure.rows[position].hooks;
-        if let Some(hook) = codec
-            && module.types[id.index()].codec.is_none()
-        {
-            let f = import_hook(module, &rows, hook);
-            std::sync::Arc::make_mut(&mut module.types[id.index()]).codec = Some(FuncRef(f.0));
-        }
-        if let Some(hook) = key_codec
-            && module.types[id.index()].key_codec.is_none()
-        {
-            let f = import_hook(module, &rows, hook);
-            std::sync::Arc::make_mut(&mut module.types[id.index()]).key_codec = Some(FuncRef(f.0));
-        }
-    }
     let root = rows[0];
-    if module.abi_closure_hash(root) != closure.abi_hash() {
+    if module.closure(root).hash != closure.hash {
         return Err(format!(
             "instance argument {}: this module's row of that name is another type",
             closure.rows[0].shape.name
@@ -415,40 +397,6 @@ impl Substitution<'_> {
         let row = TypeId(row.0);
         self.types.insert(old, row);
         if !added {
-            if self.module.types[row.index()].codec.is_none() {
-                let codec = shape
-                    .codec
-                    .map(|f| FuncRef(self.function(FuncId(f.0)).0))
-                    .or_else(|| {
-                        self.codecs
-                            .get(&old)
-                            .cloned()
-                            .and_then(|recipe| self.codec(recipe))
-                            .map(|f| FuncRef(f.0))
-                    });
-                if let Some(codec) = codec {
-                    std::sync::Arc::make_mut(&mut self.module.types[row.index()]).codec =
-                        Some(codec);
-                }
-            }
-            if self.module.types[row.index()].key_codec.is_none() {
-                let key_codec = shape
-                    .key_codec
-                    .map(|f| FuncRef(self.function(FuncId(f.0)).0))
-                    .or_else(|| {
-                        self.key_codecs
-                            .get(&old)
-                            .cloned()
-                            .and_then(|(of, rows)| {
-                                self.composite_codec(&of, rows, ordered_codec::available)
-                            })
-                            .map(|f| FuncRef(f.0))
-                    });
-                if let Some(key_codec) = key_codec {
-                    std::sync::Arc::make_mut(&mut self.module.types[row.index()]).key_codec =
-                        Some(key_codec);
-                }
-            }
             return row;
         }
         self.substitute_shape_fields(old, row, &mut shape);

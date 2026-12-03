@@ -423,7 +423,6 @@ impl<'a> Program<'a> {
         p.restore_tables(record, &mut [])?;
         p.prepare_constant_branches(all_branches);
         test_functions::check(&mut p);
-        p.compute_key_of_users();
         Some(p)
     }
 

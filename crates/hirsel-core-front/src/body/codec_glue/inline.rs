@@ -179,64 +179,13 @@ pub(super) fn for_elements(
 }
 
 impl Emitter {
-    /// Ensure `ty` and every nested product/structural codec inside it have
-    /// their value codec hooks installed on demand.
-    pub(in crate::body) fn ensure_product_codec(
-        &mut self,
-        p: &Program,
-        t: &mut impl TyRead,
-        mut ty: TyId,
-    ) {
-        if p.structural_codecs().rows_empty() {
-            return;
-        }
-        while let TyKind::Anchored(x, _) | TyKind::View(x) = *t.kind(ty) {
-            ty = x;
-        }
-        let parameterized = has_param(t, ty);
-        if !parameterized
-            && crate::decls::has_bounds(&p.decls, t, ty, &[]) & crate::decls::CODEC == 0
-        {
-            return;
-        }
-        match t.kind(ty).clone() {
-            TyKind::Tuple(xs) => {
-                for x in xs {
-                    self.ensure_product_codec(p, t, x);
-                }
-                if let Some(row) = self.type_row(p, t, ty) {
-                    self.product_codec(p, t, ty, row);
-                }
-            }
-            TyKind::Array(x, _) => {
-                self.ensure_product_codec(p, t, x);
-                if let Some(row) = self.type_row(p, t, ty) {
-                    self.product_codec(p, t, ty, row);
-                }
-            }
-            TyKind::Vector(_) => {
-                if let Some(row) = self.type_row(p, t, ty) {
-                    self.product_codec(p, t, ty, row);
-                }
-            }
-            TyKind::Adt(d, args)
-                if p.structural_codecs().has(d)
-                    || p.decls[d.index()].codec().and_then(|c| c.maker).is_some() =>
-            {
-                for x in args {
-                    self.ensure_product_codec(p, t, x);
-                }
-                if parameterized
-                    && p.structural_codecs().has(d)
-                    && let Some(row) = self.type_row(p, t, ty)
-                {
-                    self.structural_codec(p, t, ty, row);
-                }
-            }
-            _ => {}
-        }
-    }
-
+    /// Gives the row of `ty`, a List, Map, Option or Result that holds a parameter, std's
+    /// maker at its arguments as its codec hook, when an instance takes the row for a
+    /// `codec`-bound parameter: `of` there reaches the maker once substitution instantiates
+    /// the hook with the row. A closed row has its hook from layout
+    /// (`layout::Shapes::structural_codec`), since a closed row's hook is part of it in the
+    /// closure hash; a generic row gets one only where it is asked for, as hooking every
+    /// generic row builds makers whose bodies lay out further generic rows without end.
     pub(in crate::body) fn structural_codec(
         &mut self,
         p: &Program,

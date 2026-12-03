@@ -73,7 +73,7 @@ pub(super) fn maker(
     Ok(templates::codec_maker_row(module, definition, signature))
 }
 
-pub(super) fn parts(
+fn parts(
     decls: &crate::Rows<TypeDecl>,
     t: &mut impl TyRead,
     ty: TyId,
@@ -120,37 +120,12 @@ pub(super) fn admitted(decls: &crate::Rows<TypeDecl>, t: &mut impl TyRead, ty: T
     }
 }
 
-impl Emitter {
-    /// Ensure `ty` and every nested composite key type inside it have their
-    /// ordered-key codec hook (for closed types) or generic recipe (for
-    /// parameterized types) installed on demand.
-    pub(super) fn ensure_ordered_codec(&mut self, p: &Program, t: &mut impl TyRead, mut ty: TyId) {
-        while let TyKind::Anchored(x, _) | TyKind::View(x) = *t.kind(ty) {
-            ty = x;
-        }
-        let Some((_, components)) = parts(&p.decls, t, ty) else {
-            return;
-        };
-        if !components.iter().all(|&part| admitted(&p.decls, t, part)) {
-            return;
-        }
-        for component in components {
-            self.ensure_ordered_codec(p, t, component);
-        }
-        let Some(row) = self.type_row(p, t, ty) else {
-            return;
-        };
-        if has_param(t, ty) {
-            if !self.generic_key_codecs.contains_key(&row)
-                && let Some(recipe) = self.ordered_codec_rows(p, t, ty, row)
-            {
-                self.generic_key_codecs.insert(row, recipe);
-            }
-        } else {
-            self.ordered_codec(p, t, ty, row);
-        }
-    }
+pub(crate) fn composite(decls: &crate::Rows<TypeDecl>, t: &mut impl TyRead, ty: TyId) -> bool {
+    parts(decls, t, ty)
+        .is_some_and(|(_, parts)| parts.into_iter().all(|part| admitted(decls, t, part)))
+}
 
+impl Emitter {
     pub(super) fn ordered_codec_rows(
         &mut self,
         p: &Program,

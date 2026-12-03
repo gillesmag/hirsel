@@ -166,8 +166,6 @@ pub struct Program<'a> {
     pub entry: Option<DefPath>,
     pub(crate) library_modules: usize,
     pub(crate) has_test_functions: bool,
-    pub(crate) key_of_users: Vec<bool>,
-    pub(crate) key_of_definitions: Vec<(DefinitionId, Def)>,
     pub(crate) pending: Vec<decls::Pending>,
     pub(crate) alias_state: Vec<u8>,
     /// Aliases being lowered, each with its reference continuing the chain.
@@ -719,7 +717,6 @@ impl<'a> Program<'a> {
             p.prepare_constant_branches(all_branches);
             test_functions::check(&mut p);
         }
-        p.compute_key_of_users();
 
         for f in p.fns.base_len()..p.fns.len() {
             let module_id = p.modules[p.fns[f].at.module as usize].id;
@@ -824,8 +821,6 @@ impl<'a> Program<'a> {
             entry: None,
             library_modules: 0,
             has_test_functions: library.is_some_and(|l| l.has_test_functions),
-            key_of_users: Vec::new(),
-            key_of_definitions: library.map_or_else(Vec::new, |l| l.key_of_definitions.clone()),
             pending: vec![],
             alias_state: vec![],
             alias_stack: vec![],
@@ -870,67 +865,6 @@ impl<'a> Program<'a> {
 
     pub(crate) fn is_core_never(&self, id: DefinitionId) -> bool {
         self.core_never == Some(id)
-    }
-    pub(crate) fn uses_key_of(&self, f: usize) -> bool {
-        self.key_of_users.get(f).copied().unwrap_or(false)
-    }
-    pub(crate) fn compute_key_of_users(&mut self) {
-        self.key_of_users.clear();
-        let mut own_generics: Vec<(DefinitionId, usize)> = Vec::new();
-        for i in self.by_definition.base_len()..self.by_definition.len() {
-            if let Some(Def::Fn(f)) = self.by_definition[i] {
-                let f_idx = f as usize;
-                if !self.fns[f_idx].generics.is_empty() {
-                    own_generics.push((DefinitionId(i as u32), f_idx));
-                }
-            }
-        }
-        let mut key_of_defs = rustc_hash::FxHashSet::default();
-        for &(def_id, _) in &self.key_of_definitions {
-            key_of_defs.insert(def_id);
-        }
-        for &(def_id, f_idx) in &own_generics {
-            if body::ordered_codec::is_key_of(&self.fns[f_idx].path) && key_of_defs.insert(def_id) {
-                self.key_of_definitions
-                    .push((def_id, Def::Fn(f_idx as u32)));
-            }
-        }
-        if key_of_defs.is_empty() {
-            return;
-        }
-        let mut users = vec![false; self.fns.len()];
-        for &(_, def) in &self.key_of_definitions {
-            if let Def::Fn(f) = def
-                && (f as usize) < users.len()
-            {
-                users[f as usize] = true;
-            }
-        }
-        if !own_generics.is_empty() {
-            let mut changed = true;
-            while changed {
-                changed = false;
-                for &(def_id, f_idx) in &own_generics {
-                    if users[f_idx] {
-                        continue;
-                    }
-                    let at = self.fns[f_idx].at;
-                    let names = &self.items[at.module as usize][at.item as usize]
-                        .resolution
-                        .names;
-                    if names.iter().any(
-                        |u| matches!(u.target, Target::Definition(id) if key_of_defs.contains(&id)),
-                    ) {
-                        users[f_idx] = true;
-                        key_of_defs.insert(def_id);
-                        self.key_of_definitions
-                            .push((def_id, Def::Fn(f_idx as u32)));
-                        changed = true;
-                    }
-                }
-            }
-        }
-        self.key_of_users = users;
     }
     pub fn decl(&self, path: &DefPath) -> Option<&TypeDecl> {
         match self.def(path)? {
