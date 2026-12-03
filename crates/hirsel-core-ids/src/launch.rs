@@ -532,6 +532,28 @@ impl Metadata {
         out
     }
 
+    /// Encode the fields available to the checked Packed Prepare entry.
+    pub fn prepare_fields(&self) -> Option<Vec<u8>> {
+        let (attempt, expected, fates) = self.preparing.as_ref()?;
+        let revision = self.revision.as_ref()?;
+        let digest = self.digest();
+        if digest != expected || !self.n_place_explicit {
+            return None;
+        }
+        let mut out = self.n_place.to_le_bytes().to_vec();
+        for field in [
+            revision.as_slice(),
+            digest,
+            self.target.as_bytes(),
+            attempt,
+            fates,
+        ] {
+            out.extend_from_slice(&u32::try_from(field.len()).ok()?.to_le_bytes());
+            out.extend_from_slice(field);
+        }
+        Some(out)
+    }
+
     pub fn word(&self, field: u64, index: u64) -> u64 {
         let byte = |bytes: &[u8]| {
             usize::try_from(index)

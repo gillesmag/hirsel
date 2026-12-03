@@ -19,6 +19,7 @@ pub use leases::{RegistrationLease, StageRefusal, StagedRegistration};
 pub(crate) struct Runner {
     pub(crate) startup: std::sync::OnceLock<std::sync::Arc<ServingStartup>>,
     install: std::sync::OnceLock<ClassInstall>,
+    prepare_fields: std::sync::OnceLock<Box<[u8]>>,
     generations: leases::Generations,
     adopted: std::sync::OnceLock<Box<adopted::Directory>>,
     own: std::sync::OnceLock<Arc<own::Table>>,
@@ -60,6 +61,41 @@ impl ServingExecution for Execution {
     fn serving_startup(&self) -> Option<&ServingStartup> {
         let runner = installed(self)?;
         runner.startup.get().map(Arc::as_ref)
+    }
+}
+
+/// Set the private fields before the one-shot Prepare entry runs.
+pub fn bind_prepare_fields(
+    execution: &Execution,
+    launch: &hirsel_core_ids::launch::Metadata,
+) -> io::Result<()> {
+    let fields = launch.prepare_fields().ok_or(io::ErrorKind::InvalidInput)?;
+    runner(execution)
+        .prepare_fields
+        .set(fields.into_boxed_slice())
+        .map_err(|_| io::ErrorKind::AlreadyExists.into())
+}
+
+/// # Safety
+/// `context` is live and `output` is writable, aligned storage for a fresh
+/// buffer carrier. The returned bytes borrow the context's Execution.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_prepare_fields(
+    context: *const Context,
+    output: *mut hirsel_rt_kernel::provider::Buffer,
+) {
+    // SAFETY: the checked caller pins the context through this call.
+    let fields = owner(unsafe { &*context })
+        .and_then(installed)
+        .and_then(|runner| runner.prepare_fields.get())
+        .map_or(&[][..], Box::as_ref);
+    // SAFETY: the caller supplied a fresh carrier for a borrowed view.
+    unsafe {
+        output.write(hirsel_rt_kernel::provider::Buffer {
+            data: fields.as_ptr().cast_mut(),
+            len: fields.len(),
+            capacity: 0,
+        });
     }
 }
 
