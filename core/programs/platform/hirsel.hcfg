@@ -13,6 +13,7 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [
         ("platform.hirsel", "platform"),
+        ("platform-deploy.hirsel", "platform"),
         ("host-settings.hirsel", "platform"),
         ("host-policy.hirsel", "platform"),
         ("platform-driver.hirsel", "platform"),

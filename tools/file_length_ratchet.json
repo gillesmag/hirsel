@@ -4,11 +4,6 @@
     "raise_revision": 4,
     "reason": "hirsel-fmt-width-wrap-3525"
   },
-  "core/programs/platform/platform.hirsel": {
-    "lines": 2219,
-    "raise_revision": 3,
-    "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
-  },
   "core/std/codec.hirsel": {
     "lines": 3337,
     "raise_revision": 9,
