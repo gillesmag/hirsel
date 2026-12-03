@@ -66,6 +66,34 @@ pub(crate) struct Launch {
 }
 
 impl Launch {
+    fn valid_archive(&self) -> bool {
+        let Mode::Serving(_, serve) = &self.mode else {
+            return true;
+        };
+        let Some(open) = &serve.archive else {
+            return true;
+        };
+        let binding = &open.binding;
+        binding.id != 0
+            && binding.fleet.len() == 32
+            && binding.attachment_epoch != 0
+            && binding.group_incarnation == self.group.incarnation
+            && open.policy.revision != 0
+            && open.policy.pitr_days != Some(0)
+            && open.op_ms != 0
+            && open.read.generation != 0
+            && open.write.generation != 0
+            && open.read.recipient.len() == 32
+            && open.read.recipient == open.write.recipient
+            && match (&binding.target, serve.store_id) {
+                (crate::operator::ArchiveTarget::Existing(id), Some(store)) => {
+                    (id.hi, id.lo) == store
+                }
+                (crate::operator::ArchiveTarget::Genesis, Some(_)) => false,
+                (_, None) => true,
+            }
+    }
+
     pub(crate) fn child(&self) -> Child {
         Child {
             group: self.group.clone(),
@@ -122,6 +150,7 @@ pub(crate) struct PlaceReady {
     pub(crate) read: Vec<u8>,
     /// The opened release's encoded Describe.
     pub(crate) describe: Vec<u8>,
+    pub(crate) archive: Option<crate::operator::ArchiveActivationReceipt>,
 }
 
 /// runner's `HostReply`, a serving child's answer or notice.
@@ -550,7 +579,7 @@ impl Wire for Launch {
         let assembly = r.bytes()?;
         let workdir = r.string()?;
         let args = r.strings()?;
-        Ok(Self {
+        let launch = Self {
             group,
             assembly,
             workdir,
@@ -562,7 +591,11 @@ impl Wire for Launch {
                     destination: r.string()?,
                 })
             })?,
-        })
+        };
+        if !launch.valid_archive() {
+            return Err(malformed("invalid archive open"));
+        }
+        Ok(launch)
     }
 }
 

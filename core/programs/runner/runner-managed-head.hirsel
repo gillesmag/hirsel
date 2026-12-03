@@ -1026,7 +1026,7 @@ fn control_ready(db: store.Db, selected: StoreControl, clock: Clock) -> Result[H
     }
     Ok(PlaceOpened(PlaceReady(version: version, store_hi: identity.0, store_lo: identity.1,
         release: clone(record.release), ready_ns: host.mono_ns(clock), ingress_sockets: 0u64,
-        read: take read, describe: take raw)))
+        read: take read, describe: take raw, archive: None)))
 }
 
 fn control_export(mut head: ControlHead, scratch: Dir, attempt: Bytes, retry: bool, now: u64) ->

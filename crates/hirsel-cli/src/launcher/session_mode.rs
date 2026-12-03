@@ -32,6 +32,7 @@ pub(crate) struct Serve {
     pub(crate) move_envelope: Vec<u8>,
     pub(crate) packed_only: bool,
     pub(crate) seat: Option<Seat>,
+    pub(crate) archive: Option<crate::operator::ArchiveOpen>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,6 +194,7 @@ impl Wire for Mode {
                 w.bytes(&serve.move_envelope);
                 w.bool(serve.packed_only);
                 w.option(&serve.seat, |w, seat| seat.put(w));
+                serve.archive.put(w);
             }
             Self::Describe(a) => (w.u32(2), a.put(w)).1,
             Self::Preview(a, old) => {
@@ -240,6 +242,7 @@ impl Wire for Mode {
                     move_envelope: decode_envelope(r)?,
                     packed_only: r.bool()?,
                     seat: r.option(Seat::get)?,
+                    archive: Wire::get(r)?,
                 },
             ),
             2 => Self::Describe(Attempt::get(r)?),

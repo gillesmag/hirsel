@@ -1,0 +1,130 @@
+// The same logical binding travels through Fleet, Runner and the archive head.
+// The Fleet ID is its 32-byte assignment key. The sink is the resolved archive
+// namespace, including the canonical prefix; Store adds its lineage beneath it.
+pub type ArchiveSink: codec + key + send {
+    endpoint: String,
+    aws_region: String,
+    bucket: String,
+    prefix: String
+}
+
+pub type ArchiveTarget: codec + key + send = Genesis | Existing(StoreId)
+
+pub type ArchiveBinding: codec + key + send {
+    id: u64,
+    fleet: Bytes,
+    group_incarnation: u64,
+    attachment_epoch: u64,
+    sink: ArchiveSink,
+    target: ArchiveTarget
+}
+
+// A policy edit keeps the binding. None releases the policy after the serving
+// cut; the archive head still retains obligations from the previous window.
+pub type ArchiveRetentionPolicy: codec + key + send {
+    revision: u64,
+    pitr_days: Option[u32]
+}
+
+// References to role-specific envelopes in the receiving launcher's vault.
+// The role comes from the field, never from a caller-selected vault name.
+pub type ArchiveGrantHandle: codec + key + send {
+    recipient: Bytes,
+    generation: u64
+}
+
+pub type ArchiveOpen: codec + send {
+    binding: ArchiveBinding,
+    policy: ArchiveRetentionPolicy,
+    read: ArchiveGrantHandle,
+    write: ArchiveGrantHandle,
+    op_ms: u64
+}
+
+// Runner emits this after verifying the writer's initial archive base.
+pub type ArchiveActivationReceipt: codec + key + send {
+    binding: ArchiveBinding,
+    store_id: StoreId,
+    base_ordinal: u64,
+    base_digest: u64
+}
+
+// C is the time of the irrevocable Catalog decision. A retry reuses this
+// record, including C, even if the Store head CAS completes much later.
+pub type ArchivePolicyDecision: codec + key + send {
+    request: Bytes,
+    binding: ArchiveBinding,
+    store_id: StoreId,
+    policy: ArchiveRetentionPolicy,
+    committed_at_ms: u64
+}
+
+// A bearer proof for the installer. Store obtains the pinned Fleet key and the
+// expected binding from its own head when authorizing the conditional write.
+pub type ArchivePolicyDecisionProof: codec + key + send {
+    decision: ArchivePolicyDecision,
+    signature: Bytes
+}
+
+pub fn archive_policy_decision_message(decision: ArchivePolicyDecision) -> Bytes {
+    let co: std.codec.Codec[ArchivePolicyDecision] = std.codec.of()
+    let mut body = string.into_bytes(string.from("hirsel fleet archive policy decision v1\x00"))
+    result.unwrap(std.codec.encode(co, mut body, decision))
+    take body
+}
+
+// Only the Store installer can turn wire bytes into an authorized decision.
+// It supplies the head's independently pinned binding, StoreId and Fleet key.
+fn authenticated_archive_decision(proof: ArchivePolicyDecisionProof, pinned_fleet: Bytes,
+    expected_binding: ArchiveBinding, actual: StoreId) -> Option[ArchivePolicyDecision] {
+    let d = view proof.decision
+    if list.len(pinned_fleet) != 32 || list.len(proof.signature) != 64 || expected_binding.fleet !=
+        pinned_fleet || expected_binding.id == 0 || expected_binding.attachment_epoch == 0 ||
+        d.binding != expected_binding || d.store_id != actual || list.len(d.request) != 16 ||
+        d.policy.revision == 0 || d.policy.pitr_days == Some(0u32) || !ed25519.verify(pinned_fleet,
+        archive_policy_decision_message(d), proof.signature) {
+        return None
+    }
+    match expected_binding.target {
+        Genesis => Some(clone(d)),
+        Existing(id) if id == actual => Some(clone(d)),
+        Existing(_) => None,
+    }
+}
+
+// The Store installer records the definite conditional head write. An
+// uncertain write has no receipt until the committed successor is identified.
+pub type ArchivePolicyReceipt: codec + key + send {
+    decision: ArchivePolicyDecision,
+    head_revision: u64,
+    head_etag: Bytes
+}
+
+pub fn valid_archive_open(requested: ArchiveOpen, group_incarnation: u64, selected: Option[(u64,
+    u64)]) -> bool {
+    requested.binding.id != 0 && list.len(requested.binding.fleet) == 32 &&
+        requested.binding.attachment_epoch != 0 && requested.binding.group_incarnation ==
+        group_incarnation && requested.policy.revision != 0 && requested.policy.pitr_days != Some(
+        0u32) && requested.op_ms != 0 && requested.read.generation != 0 &&
+        requested.write.generation != 0 && list.len(requested.read.recipient) == 32 &&
+        requested.read.recipient == requested.write.recipient && match selected {
+        None => true,
+        Some((hi, lo)) => match requested.binding.target {
+            Genesis => false,
+            Existing(id) => id.hi == hi && id.lo == lo,
+        },
+    }
+}
+
+// The Catalog compares both authenticated receipts to its pending plan before
+// publishing Installed. A genesis receipt is where it learns the StoreId.
+pub fn archive_install_matches(decision: ArchivePolicyDecision,
+    activation: ArchiveActivationReceipt, installed: ArchivePolicyReceipt) -> bool {
+    decision.binding.id != 0 && activation.binding == decision.binding && activation.store_id ==
+        decision.store_id && activation.base_ordinal != 0 && installed.decision == decision &&
+        decision.policy.revision != 0 && decision.policy.pitr_days != Some(0u32) && list.len(
+        installed.head_etag) > 0 && match decision.binding.target {
+        Genesis => true,
+        Existing(id) => activation.store_id == id,
+    }
+}

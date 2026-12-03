@@ -20,6 +20,7 @@ fn certs_child_keeps_its_store_across_ingress_restarts() {
     let address: std::net::SocketAddr = address.parse().unwrap();
     assert!(address.ip().is_loopback() && address.port() != 0);
     let ready = PlaceReady {
+        archive: None,
         version: 0,
         store_hi: 11,
         store_lo: 22,

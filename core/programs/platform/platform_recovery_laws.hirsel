@@ -176,7 +176,7 @@ fn bucket_absent_witness(c: Clock, rnd: Random) waits {
     let old = last(setup, "g")
     old_says(mut setup, old, PlaceOpened(runner.PlaceReady(version: 1u64, store_hi: 1u64,
         store_lo: 2u64, release: release_at(1u64), ready_ns: 0u64, ingress_sockets: 0u64,
-        read: claim_read(1u64, 1u8), describe: list.new())))
+        read: claim_read(1u64, 1u8), describe: list.new(), archive: None)))
     let go = prepared(mut setup, old)
     pump(mut setup, take go)
     let mut probing = restart_bare(take setup, 4u64)

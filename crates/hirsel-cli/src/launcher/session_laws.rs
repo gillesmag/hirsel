@@ -35,6 +35,23 @@ fn preparing() -> Child {
         role: Role::Prepare(attempt()),
     }
 }
+fn archive_binding() -> crate::operator::ArchiveBinding {
+    use crate::operator::{ArchiveBinding, ArchiveSink, ArchiveTarget, CatalogStore};
+    ArchiveBinding {
+        id: 9,
+        fleet: vec![10; 32],
+        group_incarnation: 3,
+        attachment_epoch: 7,
+        sink: ArchiveSink {
+            endpoint: "https://s3.test".into(),
+            aws_region: "us-east-1".into(),
+            bucket: "drill".into(),
+            prefix: "fleet/archive/".into(),
+        },
+        target: ArchiveTarget::Existing(CatalogStore { hi: 1, lo: 2 }),
+    }
+}
+
 fn launch(mode: Mode) -> Request {
     Request::Start(Launch {
         group: group(),
@@ -88,6 +105,13 @@ fn session_vectors() {
                     witness: None,
                     move_envelope: vec![0xff, 0, 0x80],
                     packed_only: false,
+                    archive: Some(crate::operator::ArchiveOpen {
+                        binding: archive_binding(),
+                        policy: crate::operator::ArchiveRetentionPolicy { revision: 12, pitr_days: Some(30) },
+                        read: crate::operator::ArchiveGrantHandle { recipient: vec![11; 32], generation: 2 },
+                        write: crate::operator::ArchiveGrantHandle { recipient: vec![11; 32], generation: 3 },
+                        op_ms: 250,
+                    }),
                     seat: Some(Seat {
                         endpoint: "http://127.0.0.1:42".into(),
                         region: "us-east-1".into(),
@@ -96,7 +120,7 @@ fn session_vectors() {
                     }),
                 },
             )),
-            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610100000007000000000000000500000000000000fa0000000000000001000000060000000000000001000000010000000000000002000000000000000000000003000000ff0080000100000013000000687474703a2f2f3132372e302e302e313a34320900000075732d656173742d31050000006472696c6c10000000666c6565742f706c6163652f3137332f00000000".into(),
+            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610100000007000000000000000500000000000000fa0000000000000001000000060000000000000001000000010000000000000002000000000000000000000003000000ff0080000100000013000000687474703a2f2f3132372e302e302e313a34320900000075732d656173742d31050000006472696c6c10000000666c6565742f706c6163652f3137332f010000000900000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a030000000000000007000000000000000f00000068747470733a2f2f73332e746573740900000075732d656173742d31050000006472696c6c0e000000666c6565742f617263686976652f01000000010000000000000002000000000000000c00000000000000010000001e000000200000000b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0200000000000000200000000b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0300000000000000fa0000000000000000000000".into(),
         ),
         (
             launch(Mode::Describe(attempt())),
@@ -212,6 +236,7 @@ fn session_vectors() {
                         witness: None,
                         move_envelope: Vec::new(),
                         packed_only: false,
+                        archive: None,
                         seat: None,
                     },
                 ),
@@ -220,7 +245,7 @@ fn session_vectors() {
                     destination: "/rec".into(),
                 }),
             }),
-            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610100000007000000000000000500000000000000fa00000000000000000000000000000000000000000000000000000000010000001000000021212121212121212121212121212121040000002f726563".into(),
+            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f770100000001000000610100000007000000000000000500000000000000fa0000000000000000000000000000000000000000000000000000000000000000010000001000000021212121212121212121212121212121040000002f726563".into(),
         ),
         (
             Request::Admit(
@@ -388,6 +413,12 @@ fn session_vectors() {
             Event::Placed(
                 serving(),
                 HostReply::Opened(PlaceReady {
+                    archive: Some(crate::operator::ArchiveActivationReceipt {
+                        binding: archive_binding(),
+                        store_id: crate::operator::CatalogStore { hi: 1, lo: 2 },
+                        base_ordinal: 8,
+                        base_digest: 19,
+                    }),
                     version: 4,
                     store_hi: 1,
                     store_lo: 2,
@@ -398,7 +429,7 @@ fn session_vectors() {
                     describe: vec![],
                 }),
             ),
-            "0900000001000000670300000000000000010000000700000000000000000000000400000000000000010000000000000002000000000000000100000005630000000000000004010000000000000000000000000000",
+            "0900000001000000670300000000000000010000000700000000000000000000000400000000000000010000000000000002000000000000000100000005630000000000000004010000000000000000000000000000010000000900000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a030000000000000007000000000000000f00000068747470733a2f2f73332e746573740900000075732d656173742d31050000006472696c6c0e000000666c6565742f617263686976652f01000000010000000000000002000000000000000100000000000000020000000000000008000000000000001300000000000000",
         ),
         (
             Event::Placed(
@@ -605,6 +636,7 @@ pub(in crate::launcher) fn serve_fixture(activation: u64, candidate: Option<u64>
         witness: None,
         move_envelope: Vec::new(),
         packed_only: false,
+        archive: None,
         seat: None,
     }
 }

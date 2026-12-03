@@ -754,7 +754,7 @@ fn serving_launch(name: String, g: GroupRow, gen: u64, activation: u64, assembly
     }
     let mode: launcher.Mode = ServingMode(gen, launcher.Serve(activation: activation, idle: idle,
         candidate: candidate, store_id: store_id, witness: witness, move_envelope: start_claim(g),
-        packed_only: option.is_some(g.class_template), seat: take seat))
+        packed_only: option.is_some(g.class_template), seat: take seat, archive: None))
     let recording: Option[launcher.Recording] = match g.record {
         Some(r) => {
             let id = recording_id(g.incarnation, gen)

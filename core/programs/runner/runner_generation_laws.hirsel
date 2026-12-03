@@ -848,7 +848,7 @@ fn runner_host_writer_streams_large_describe(d: Dir, c: Clock, r: Random, tasks:
     let mut replies: List[HostReply] = list.new()
     list.push(mut replies, PlaceOpened(PlaceReady(version: 3u64, store_hi: 11u64, store_lo: 22u64,
         release: large_describe_bytes(32u64, 3u8), ready_ns: 99u64, ingress_sockets: 7u64,
-        read: large_describe_bytes(64u64, 4u8), describe: clone(desc_bytes))))
+        read: large_describe_bytes(64u64, 4u8), describe: clone(desc_bytes), archive: None)))
     list.push(mut replies, PlaceStaged(4u64, clone(desc_bytes)))
     list.push(mut replies, PlaceDesk(17u64, 42u64, clone(big), DeskNote(collection: "rows",
         plan: PagePlan, rows: 100u64, read_bytes: 24576u64, refused: false)))

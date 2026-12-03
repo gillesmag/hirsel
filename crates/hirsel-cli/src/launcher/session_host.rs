@@ -202,6 +202,7 @@ impl Wire for HostReply {
                 w.u64(ready.ingress_sockets);
                 w.bytes(&ready.read);
                 w.bytes(&ready.describe);
+                ready.archive.put(w);
             }
             Self::Current(version, release) => {
                 w.u32(1);
@@ -299,6 +300,7 @@ impl Wire for HostReply {
                 ingress_sockets: r.u64()?,
                 read: r.bytes()?,
                 describe: r.bytes()?,
+                archive: Wire::get(r)?,
             }),
             1 => Self::Current(r.u64()?, r.bytes()?),
             2 => Self::Refused(r.string()?),

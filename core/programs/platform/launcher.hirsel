@@ -64,7 +64,8 @@ pub type Serve: codec + send {
     witness: Option[u64],
     move_envelope: Bytes,
     packed_only: bool,
-    seat: Option[Seat]
+    seat: Option[Seat],
+    archive: Option[store.ArchiveOpen]
 }
 
 // What the child runs, by mode (launch.md "Child modes"). Preview carries OLD's entry
@@ -521,6 +522,7 @@ pub type RequestDecodeError =
     MalformedRequest(std.codec.DecodeError)
     | MoveEnvelopeTooLarge(u64)
     | EdgeRoutesTooLarge(u64)
+    | InvalidArchiveOpen
 
 pub fn decode_request(body: Bytes) -> Result[Request, RequestDecodeError] {
     let codec: std.codec.Codec[Request] = std.codec.of()
@@ -528,7 +530,14 @@ pub fn decode_request(body: Bytes) -> Result[Request, RequestDecodeError] {
     if let Start(launch) = request {
         let size = match launch.mode {
             InstallMode(_, _, envelope) => list.len(envelope),
-            ServingMode(_, serve) => list.len(serve.move_envelope),
+            ServingMode(_, serve) => {
+                if let Some(open) = serve.archive {
+                    if !store.valid_archive_open(open, launch.group.incarnation, serve.store_id) {
+                        return Error(InvalidArchiveOpen)
+                    }
+                }
+                list.len(serve.move_envelope)
+            },
             _ => 0u64,
         }
         if size > MAX_MOVE_ENVELOPE {

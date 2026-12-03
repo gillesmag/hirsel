@@ -21,6 +21,7 @@ exec sleep 30"]);
     write_frame(
         &mut opened,
         &HostReply::Opened(PlaceReady {
+            archive: None,
             version: 5,
             store_hi: 11,
             store_lo: 12,

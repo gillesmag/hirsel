@@ -1248,7 +1248,7 @@ fn open_upgrade_request(key: String, recipe: u8, all: u8) -> Bytes {
 fn cold_law_opened(at: u64) -> runner.HostReply {
     PlaceOpened(runner.PlaceReady(version: at, store_hi: 1u64, store_lo: 2u64,
         release: release_at(at), ready_ns: 0u64, ingress_sockets: 0u64, read: cutover_read(at),
-        describe: describe_answer()))
+        describe: describe_answer(), archive: None))
 }
 
 fn drain_open_child(mut r: Rig, name: String) waits {

@@ -300,6 +300,7 @@ pub(super) fn spawn_store_control(
                 secret_delivery: None,
                 reattach_front: false,
                 opening: Some(super::store_open::ServingOpen {
+                    archive: None,
                     version: Some(selected.activation),
                     store: Some(selected.store),
                     n_place: selected.n_place,
@@ -653,6 +654,7 @@ pub(super) fn spawn_child(
                 reattach_front,
                 opening: match &launch.mode {
                     Mode::Serving(_, serve) => Some(super::store_open::ServingOpen {
+                        archive: serve.archive.as_ref().map(|plan| plan.binding.clone()),
                         version: (serve.activation != 0).then_some(serve.activation),
                         store: serve.store_id,
                         n_place: image.n_place,

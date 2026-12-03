@@ -150,7 +150,7 @@ fn send_control(mut output: WriteHalf, host_result: HostReply) -> bool waits {
     match host_result {
         PlaceOpened(PlaceReady(version: version, store_hi: store_hi, store_lo: store_lo,
             release: release, ready_ns: ready_ns, ingress_sockets: ingress_sockets, read: read,
-            describe: desc)) => {
+            describe: desc, archive: receipt)) => {
             let mut prefix: Bytes = list.with_capacity(32u64)
             std.codec.put_u32(mut prefix, width)
             std.codec.put_u32(mut prefix, 0u32)
@@ -163,8 +163,13 @@ fn send_control(mut output: WriteHalf, host_result: HostReply) -> bool waits {
             let mut at: Bytes = list.with_capacity(16u64)
             std.codec.put_u64(mut at, ready_ns)
             std.codec.put_u64(mut at, ingress_sockets)
+            let proof: std.codec.Codec[Option[store.ArchiveActivationReceipt]] = std.codec.of()
+            let mut trailer: Bytes = list.new()
+            if let Error(_) = std.codec.encode(proof, mut trailer, receipt) {
+                return false
+            }
             send_bytes_all(mut output, at) && send_len_bytes(mut output, read) && send_len_bytes(
-                mut output, desc)
+                mut output, desc) && send_bytes_all(mut output, trailer)
         },
         PlaceCurrent(version, read) => {
             let mut prefix: Bytes = list.with_capacity(16u64)
@@ -788,14 +793,15 @@ pub type PlaceReady: codec + send {
     ingress_sockets: u64,
     read: Bytes,
     // The opened release's encoded Describe, as describe mode reports it.
-    describe: Bytes
+    describe: Bytes,
+    archive: Option[store.ArchiveActivationReceipt]
 }
 
 fn host_place_opened(current: Status, ready_ns: u64, ingress_sockets: u64,
     take opening_describe: Bytes) -> HostReply {
     PlaceOpened(PlaceReady(version: current.activation, store_hi: current.store_id.0,
         store_lo: current.store_id.1, release: clone(current.release), ready_ns, ingress_sockets,
-        read: clone(current.read), describe: take opening_describe))
+        read: clone(current.read), describe: take opening_describe, archive: None))
 }
 
 pub type HostReply: codec + send =

@@ -3754,6 +3754,19 @@ for `HostStoreAccepted` before application takeover, orphan-session recovery, ke
 recovery or due triggers. The Runner starts serving once its publisher and Front
 are ready.
 
+A managed archive open supplies a nonzero logical binding, Fleet identity,
+group incarnation, attachment epoch, canonical sink and a genesis or existing
+Store target. The launch carries the requested policy revision, read and write
+grant handles, and a positive operation budget. Both supervisors require the
+matching activation receipt and verified base before acknowledging the open.
+For genesis the receipt supplies the actual StoreId. The separate policy
+receipt identifies the irrevocable Catalog decision by request and commit
+time, and records the installed archive head revision and strong ETag.
+The installer accepts a Fleet signature over the full codec decision in the
+"hirsel fleet archive policy decision v1" domain (NUL-terminated). It checks
+the signature against the Fleet identity pinned in the archive head. Serving
+opens and standalone archive descriptors carry neither the proof nor the expiry
+owner's clock authority.
 
 After the Front idle fence and the serving and head tasks have both joined, the
 managed drain sends one `WakeReport(Option[u64])` on its lifecycle stream and

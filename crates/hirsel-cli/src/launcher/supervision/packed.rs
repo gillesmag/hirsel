@@ -237,6 +237,7 @@ impl PackHost {
             secret_delivery,
             reattach_front: false,
             opening: Some(ServingOpen {
+                archive: serve.archive.as_ref().map(|plan| plan.binding.clone()),
                 version: (serve.activation != 0).then_some(serve.activation),
                 store: serve.store_id,
                 n_place: image.n_place,

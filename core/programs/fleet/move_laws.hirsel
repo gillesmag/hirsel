@@ -695,7 +695,7 @@ fn opened_at(pair: fleet_kernel.move_kernel.HeadPair) -> runner.PlaceReady {
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut raw, read))
     runner.PlaceReady(version: 1u64, store_hi: 1u64, store_lo: 2u64, release: list.new(),
-        ready_ns: 0u64, ingress_sockets: 0u64, read: take raw, describe: list.new())
+        ready_ns: 0u64, ingress_sockets: 0u64, read: take raw, describe: list.new(), archive: None)
 }
 
 /// bug: After a move's first start consumed its `Permit`, the destination's platform host restarts the group with no claim, or with the consumed `Permit` again, so the moved Place is served by no host once its first process ends.
