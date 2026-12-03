@@ -37,6 +37,8 @@ pub opaque type Tables {
     assignments: store.Table[String, AssignmentRow],
     // The controller's stream grants this catalog holds (fleet.md FLT-10 "Who could hold a pin").
     stream_grants: store.Table[operator.StreamEntry, StreamGrantRow],
+    // Without a predecessor-bound slot, first use can touch another SID under this root.
+    unrestricted_stream_roots: Option[store.Table[String, u8]],
     reservations: store.Table[String, ReservationRow],
     // Place classes and the index of each class's children by PlaceKey (launch.md "Place
     // classes").
@@ -56,6 +58,13 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
     let starts = if store.version(before) == 0 || store.has_table(before,
         "platform.genesis_starts")? {
         Some(declared(mut d, "platform.genesis_starts", std.codec.key_u64(), std.codec.of_u8())?)
+    } else {
+        None
+    }
+    let unrestricted = if store.version(before) == 0 || store.has_table(before,
+        "platform.unrestricted_stream_roots")? {
+        Some(declared(mut d, "platform.unrestricted_stream_roots", std.codec.key_string(),
+            std.codec.of_u8())?)
     } else {
         None
     }
@@ -108,6 +117,7 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
             std.codec.of())?,
         stream_grants: declared(mut d, "platform.stream_grants", std.codec.key_of(),
             std.codec.of())?,
+        unrestricted_stream_roots: take unrestricted,
         reservations: declared(mut d, "platform.reservations", std.codec.key_string(),
             std.codec.of())?,
         class_names: declared(mut d, "platform.class_names", class_id_key(), std.codec.of_u8())?,

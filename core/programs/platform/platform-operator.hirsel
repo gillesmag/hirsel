@@ -44,6 +44,10 @@ fn fleet_operator(mut h: Host, conn: u64, ask: operator.Ask, now: Now, mut out: 
             let observed = stream_need(h, after)
             answer_observation(mut h, conn, take observed)
         },
+        StreamNonUseAsk(coverage, sig) => {
+            let observed = stream_nonuse(mut h, coverage, sig)
+            answer_observation(mut h, conn, take observed)
+        },
         StreamGrantAsk(grant) => {
             let observed = stream_granted(mut h, grant)
             answer_observation(mut h, conn, take observed)
@@ -330,6 +334,7 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
         WorkerBucketAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         FenceGenesisAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         StreamNeedAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
+        StreamNonUseAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         StreamGrantAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         RegistrationAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
         NodeAsk => fleet_operator(mut h, conn, ask, now, mut out),

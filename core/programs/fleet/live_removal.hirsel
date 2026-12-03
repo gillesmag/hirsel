@@ -82,6 +82,9 @@ pub fn grant_stream(mut db: store.Db, control: ControlTables, orders: DeliveryTa
     from: u64, request: platform.operator.StreamGrant) -> Result[Option[
     platform.operator.StreamGrant], MoveError] waits {
     let entry = view request.entry
+    if entry.root != store.host_stream.stream_root_dir(entry.root) {
+        return Ok(None)
+    }
     if entry.place == 0 || entry.node != from || entry.incarnation == 0 || request.generation ==
         0 || list.len(request.signature) != 64 {
         return Ok(None)
@@ -126,14 +129,20 @@ pub fn grant_stream(mut db: store.Db, control: ControlTables, orders: DeliveryTa
 }
 
 /// A catalog's stream grant request from its link. Only the entry's own node is heard.
-pub fn stream_message(d: Deliveries, c: Control, mut db: store.Db, mut hub: host_links.HostLinks,
-    from: u64, data: Bytes) -> Result[(), MoveError] waits {
-    let Some(StreamAsk(take request)) = decode(data) else {
+pub fn stream_message(mut d: Deliveries, c: Control, mut db: store.Db,
+    mut hub: host_links.HostLinks, from: u64, incarnation: u64, data: Bytes) -> Result[(),
+    MoveError] waits {
+    let decoded = stream_frame(mut d.frames, from, incarnation, data)
+    if let Some(StreamUnused(coverage, sig)) = decoded {
+        let _ = record_nonuse(mut db, c.tables, d, from, coverage, sig)?
+        return Ok(())
+    }
+    let Some(StreamAsk(take request)) = take decoded else {
         return Ok(())
     }
     if let Some(take grant) = grant_stream(mut db, c.tables, d.tables, d.signer, from,
         take request)? {
-        send(mut hub, from, 0, StreamGranted(take grant))
+        send_stream(mut hub, from, StreamGranted(take grant))
     }
     Ok(())
 }
@@ -197,6 +206,99 @@ fn next_stream(db: store.Db, orders: DeliveryTables, place: u64, after: Option[
         Some((entry, _)) if entry.place == place => Ok(Some(clone(entry))),
         _ => Ok(None),
     }
+}
+
+// Non-use is evidence for an unfounded genesis. A missing head never classifies the
+// removal, and this receipt alone cannot authorize either erasure or sweep.
+pub type NonUseEvidence: codec + send {
+    coverage: platform.operator.StreamCoverage,
+    signer: Bytes,
+    signature: Bytes
+}
+
+fn record_nonuse(mut db: store.Db, control: ControlTables, d: Deliveries, from: u64,
+    coverage: platform.operator.StreamCoverage, sig: Bytes) -> Result[bool, MoveError] waits {
+    let entry = view coverage.entry
+    if entry.node != from || coverage.fleet != d.signer.public || list.len(sig) != 64 ||
+        coverage.through == 0 || coverage.through >= coverage.removal {
+        return Ok(false)
+    }
+    let message = platform.operator.stream_nonuse_message(coverage, true)
+    let ran = store.run(mut db, None, (store.copy_env(control.removals), store.copy_env(d.tables),
+        (clone(coverage) : platform.operator.StreamCoverage), store.copy_env(sig), take message),
+        fn(mut tx, e) -> Result[bool, store.Error] {
+        let item = view e.2.entry
+        let Some(removal) = store.fetch(tx, e.0, item.place)? else {
+            return Ok(false)
+        }
+        if removal.generation != e.2.removal || removal.phase == Removed || store.fetch(tx,
+            e.1.streams, clone(item))? != Some(e.2.through) {
+            return Ok(false)
+        }
+        let Some(key) = store.fetch(tx, e.1.catalog_keys, item.node)? else {
+            return Ok(false)
+        }
+        if !ed25519.verify(key, e.4, e.3) {
+            return Ok(false)
+        }
+        if let None = store.fetch(tx, e.1.nonuse, clone(item))? {
+            store.put(mut tx, e.1.nonuse, clone(item),
+                NonUseEvidence(coverage: clone(e.2), signer: clone(key), signature: clone(e.3)))?
+        }
+        Ok(true)
+    }) ?=> |_| Storage
+    let Committed(done) = ran else {
+        return Error(Storage)
+    }
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    Ok(done.value)
+}
+
+fn request_nonuse(d: Deliveries, control: ControlTables, mut db: store.Db,
+    mut hub: host_links.HostLinks, clock: Clock, place: u64, generation: u64) -> Result[(),
+    MoveError] waits {
+    let reader = store.reader(db, 1048576u64) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    if let Some(row) = store.get(reader, snap, control.places, place) ?=> |_| Storage {
+        if row.head_store != None {
+            return Ok(())
+        }
+    }
+    let mut after: Option[platform.operator.StreamEntry] = None
+    while let Some(take entry) = next_stream(db, d.tables, place, take after)? {
+        after = Some(clone(entry))
+        if let Some(_) = store.get(reader, snap, d.tables.nonuse, clone(entry)) ?=> |_| Storage {
+            continue
+        }
+        let node = entry.node
+        let local = node == host_links.local_node(hub)
+        if !local && !host_links.connected(hub, node) {
+            continue
+        }
+        let Some(through) = store.get(reader, snap, d.tables.streams, clone(
+            entry)) ?=> |_| Storage else {
+            return Error(Storage)
+        }
+        let coverage = platform.operator.StreamCoverage(fleet: fleet_key(d), entry: take entry,
+            through, removal: generation)
+        let Some(take sig) = sign_bytes(d.signer,
+            platform.operator.stream_nonuse_message(coverage, false)) else {
+            return Error(Storage)
+        }
+        if local {
+            if let Some(net) = d.local_catalog_net {
+                if let Some(StreamNonUseAnswer(take proof)) = platform.operator.exchange(net,
+                    "fleet", "operator.sock", StreamNonUseAsk(clone(coverage), take sig),
+                    REGISTRATION_FRAME,
+                    At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), HEAD_OP_MS))) {
+                    let _ = record_nonuse(mut db, control, d, node, coverage, proof)?
+                }
+            }
+        } else {
+            send_stream(mut hub, node, StreamNonUseOrder(take coverage, take sig))
+        }
+    }
+    Ok(())
 }
 
 pub type RemovalPhase: key + codec + send = Fencing | ReadyToErase | Erasing | Removed
@@ -353,6 +455,7 @@ pub fn fence_pump(mut c: Control, d: Deliveries, mut db: store.Db, mut hub: host
     let reader = store.reader(db, 1048576) ?=> |_| Storage
     let mut evicted: List[(GenesisRecipient, u64, u64)] = list.new()
     for (place, generation) in c.fencing {
+        request_nonuse(d, c.tables, mut db, mut hub, clock, place, generation)?
         let first = GenesisRecipient(place, node: 0, incarnation: 0)
         let last = GenesisRecipient(place, node: 18446744073709551615u64,
             incarnation: 18446744073709551615u64)
@@ -689,6 +792,7 @@ pub fn erase_pump(mut c: Control, d: Deliveries, mut db: store.Db, mut hub: host
         let Some(removal) = store.get(reader, snap, c.tables.removals, place) ?=> |_| Storage else {
             continue
         }
+        request_nonuse(d, c.tables, mut db, mut hub, clock, place, removal.generation)?
         let work = match removal.phase {
             ReadyToErase => record_erase_order(mut c, d, mut db, hub, place, removal)?,
             Erasing => resume_erase_order(mut c, d, mut db, place)?,

@@ -286,8 +286,8 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
                     inc, data))
                 result.unwrap(live.delivery_message(mut cl.deliveries, mut cl.control, mut cl.db,
                     from, inc, data))
-                result.unwrap(live.stream_message(cl.deliveries, cl.control, mut cl.db,
-                    mut cl.root.hub, from, data))
+                result.unwrap(live.stream_message(mut cl.deliveries, cl.control, mut cl.db,
+                    mut cl.root.hub, from, inc, data))
             },
             PlaceMessage(node: from, incarnation: inc, nonce: id, msg: msg) => {
                 if let PlaceReply(place, epoch, outcome) = msg {

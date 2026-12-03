@@ -890,9 +890,9 @@ fn law_stream_message(domain: String, place: u64, generation: u64, root: String,
 
 fn law_stream_grant(rnd: Random, lo: u64) -> operator.StreamGrant {
     operator.StreamGrant(entry: operator.StreamEntry(place: 1, node: 7, incarnation: 1,
-        root: "streams", stream_hi: 9, stream_lo: lo), generation: 1,
+        root: "streams/", stream_hi: 9, stream_lo: lo), generation: 1,
         signature: fleet_signed_by_key(rnd,
-        law_stream_message("hirsel fleet stream grant v1", 1, 1, "streams", lo)))
+        law_stream_message("hirsel fleet stream grant v1", 1, 1, "streams/", lo)))
 }
 
 // One journal helper ask on session 5, answered within the turn.
@@ -905,7 +905,7 @@ fn law_journal(mut h: Host, take ask: journal_wire.Ask) -> journal_wire.Answer w
     }
 }
 
-// A helper connected on session 5 under stream `(9, lo)` at root "streams", offered `child`.
+// A helper connected on session 5 under stream `(9, lo)` at root "streams/", offered `child`.
 fn law_journal_offer(mut h: Host, child: launcher.Child, lo: u64, now: Now) waits {
     let _ = event(mut h, JournalConnected(5u64), now)
     let Done = law_journal(mut h, Plan("streams", 9u64, lo)) else {
@@ -969,7 +969,7 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     }
     expect(request.entry == law_stream_grant(rnd, 254u64).entry && request.generation == 1u64 &&
         ed25519.verify(public,
-        law_stream_message("hirsel fleet stream request v1", 1, 1, "streams", 254),
+        law_stream_message("hirsel fleet stream request v1", 1, 1, "streams/", 254),
         request.signature),
         "the catalog's request does not bind its Place, node, incarnation, root and stream")
     // The catalog's own request signature is not the Fleet's grant.
@@ -1019,5 +1019,58 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     }
     expect(!must(journal_admit(mut resumed, "a"), "read grant floor"),
         "a cached stream grant bypassed the removal floor")
+    for lo in [254u64, 255u64, 301u64] {
+        law_stream_nonuse(mut resumed, rnd, lo, 3, false, now)
+    }
+    let (take clean_host, _) = must(open(result.unwrap(
+        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings()))), rnd, config), "fresh catalog")
+    let mut clean = take clean_host
+    must(enroll(mut clean, 7u64, join_seed()), "enroll fresh catalog")
+    law_grant(mut clean, 42u64, law_stream_grant(rnd, 255u64), now)
+    law_stream_nonuse(mut clean, rnd, 255u64, 2, true, now)
+    let (take floored, _) = must(open(close(take clean), rnd, config), "reopen floored catalog")
+    let mut restarted = take floored
+    law_grant(mut restarted, 43u64, law_stream_grant(rnd, 301u64), now)
+    let floor = result.unwrap(store.get(result.unwrap(store.reader(restarted.db, 0u64)),
+        store.snapshot(restarted.db), restarted.t.genesis_floors, 1u64))
+    expect(floor == Some(2u64), "the non-use reply preceded the durable removal floor")
+    law_stream_nonuse(mut restarted, rnd, 301u64, 2, true, now)
+    let mut old_db = result.unwrap(
+        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let mut initial = result.unwrap(store.declare(old_db, Migrate))
+    let _ = result.unwrap(
+        declared(mut initial, "platform.genesis_floors", std.codec.key_u64(), std.codec.of_u64()))
+    let _ = result.unwrap(store.seal(mut old_db, take initial))
+    let (take older, _) = must(open(take old_db, rnd, config), "open catalog without use history")
+    let mut migrated = take older
+    must(enroll(mut migrated, 7u64, join_seed()), "enroll older catalog")
+    law_stream_nonuse(mut migrated, rnd, 301u64, 2, false, now)
     Ok(())
+}
+
+fn law_stream_nonuse(mut h: Host, rnd: Random, lo: u64, removal: u64, eligible: bool,
+    now: Now) waits {
+    let public = must(catalog_public_key(h), "attestation")
+    let Some(seed) = pinned_seed(h) else {
+        fail("missing test enrollment")
+    }
+    let coverage = operator.StreamCoverage(fleet: clone(seed.fleet_key),
+        entry: clone(law_stream_grant(rnd, lo).entry), through: 1, removal)
+    let signature = fleet_signed_by_key(rnd, operator.stream_nonuse_message(coverage, false))
+    let wire: operator.Ask = StreamNonUseAsk(clone(coverage), take signature)
+    let _ = link_asked(mut h, lo, operator.ask_bytes(wire), now)
+    let mut proof_matches = false
+    for sent in outgoing(mut h, now.mono_ns) {
+        if sent.conn == lo {
+            proof_matches = match sent.answer {
+                StreamNonUseAnswer(receipt) => eligible && ed25519.verify(public,
+                    operator.stream_nonuse_message(coverage, true), receipt) && !ed25519.verify(
+                    public, operator.stream_nonuse_message(coverage, false), receipt),
+                ErrorAnswer(DeniedClass, _) => !eligible,
+                _ => false,
+            }
+        }
+    }
+    expect(proof_matches, "catalog attested a used stream or refused a durably unused stream")
 }

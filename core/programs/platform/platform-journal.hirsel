@@ -244,9 +244,9 @@ fn journal_admit(mut h: Host, group: String) -> Result[bool, Refused] waits {
     }
     let ran = {
         let grants = view h.t.stream_grants
-        store.run(mut h.db, None,
-            (store.copy_env(grants), take entry, generation, store.copy_env(h.t.genesis_floors)),
-            fn(mut tx, e) -> Result[bool, Refused] {
+        store.run(mut h.db, None, (store.copy_env(grants), take entry, generation, store.copy_env(
+            h.t.genesis_floors), store.copy_env(h.t.unrestricted_stream_roots)), fn(mut tx, e) ->
+            Result[bool, Refused] {
             if let Some(floor) = st(store.fetch(tx, e.3, e.1.place))? {
                 if e.2 < floor {
                     return Ok(false)
@@ -259,6 +259,9 @@ fn journal_admit(mut h: Host, group: String) -> Result[bool, Refused] waits {
                 return Ok(false)
             }
             if !row.used {
+                if let Some(roots) = view e.4 {
+                    st(store.put(mut tx, roots, e.1.root, 1u8))?
+                }
                 let mut next = row
                 next.used = true
                 st(store.put(mut tx, e.0, clone(e.1), next))?
@@ -348,7 +351,7 @@ fn journal_request(mut h: Host, session: u64, take request: journal_wire.Ask, ta
     }
     let response: journal_wire.Answer = match take request {
         Plan(take root, hi, lo) => {
-            h.journal.plan = Some((take root, hi, lo))
+            h.journal.plan = Some((store.host_stream.stream_root_dir(root), hi, lo))
             Done
         },
         Next => {

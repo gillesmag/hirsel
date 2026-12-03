@@ -16,7 +16,7 @@ pub type PlaceWire: codec + key + send =
     PlaceOp(u64, u64, ClientOp)
     | PlaceReply(u64, u64, OpResult)
 
-const RPC_BODY_MAX: u64 = 1024
+pub const RPC_BODY_MAX: u64 = 1024
 
 // PlaceFrame has the largest envelope: four u64 fields, the case tag and the byte count.
 const FLEET_PAYLOAD_MAX: u64 = RPC_BODY_MAX + 4 * 8 + 2 * 4

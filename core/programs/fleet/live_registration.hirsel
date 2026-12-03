@@ -61,8 +61,8 @@ pub fn offer_registration(row: platform.operator.RegistrationRow) -> Registratio
 pub fn send_registration(mut hub: host_links.HostLinks, controller: u64, offer: RegistrationOffer) {
     let size = list.len(offer.raw)
     let end = order.min(offer.next + REGISTRATION_PART, size)
-    send(mut hub, controller, 0, Registration(offer.digest, offer.next, size, clone(list.slice(
-        offer.raw, offer.next, end))))
+    send(mut hub, controller, 0,
+        Registration(offer.digest, offer.next, size, clone(list.slice(offer.raw, offer.next, end))))
 }
 
 pub fn registration_ack(mut offer: RegistrationOffer, digest: Inline[u8, 32], next: u64) -> bool {
@@ -79,16 +79,72 @@ type RegistrationInput {
     raw: Bytes
 }
 
+// A stream root alone can occupy a full RPC. Keep one partial signed frame per peer.
+// Grants and proof requests retry, so a dropped or displaced partial can start again.
+pub type StreamFrames {
+    partial: Map[u64, RegistrationInput]
+}
+
+pub fn stream_frames() -> StreamFrames {
+    StreamFrames(partial: map.new())
+}
+
+pub fn send_stream(mut hub: host_links.HostLinks, dst: u64, take msg: Wire) {
+    let co: std.codec.Codec[Wire] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(co, mut raw, msg))
+    let size = list.len(raw)
+    if size <= host_links.RPC_BODY_MAX {
+        let _ = host_links.rpc(mut hub, dst, 0, take raw)
+        return
+    }
+    let digest = std.sha256.hash(raw)
+    let mut at = 0u64
+    while at < size {
+        let end = order.min(at + REGISTRATION_PART, size)
+        send(mut hub, dst, 0, StreamPart(digest, at, size, clone(list.slice(raw, at, end))))
+        at = end
+    }
+}
+
+pub fn stream_frame(mut frames: StreamFrames, node: u64, incarnation: u64, data: Bytes) -> Option[
+    Wire] {
+    match decode(data)? {
+        StreamPart(digest, at, size, part) => match receive_part(mut frames.partial, node,
+            incarnation, digest, at, size, part) {
+            Complete(raw) => decode(raw),
+            More(_) => None,
+        },
+        take frame => Some(take frame),
+    }
+}
+
+type PartResult = More(u64) | Complete(Bytes)
+
 // The Fleet listener's maximum answer frame also bounds its one partial row per host.
 pub const REGISTRATION_FRAME: u64 = 1048576u64
 
 fn receive_registration(mut c: Control, mut db: store.Db, node: u64, incarnation: u64,
     digest: Inline[u8, 32], at: u64, size: u64, part: Bytes) -> Result[u64, MoveError] waits {
-    if size > REGISTRATION_FRAME || at >= size || list.len(part) != order.min(REGISTRATION_PART,
-        size - at) {
+    let raw = match receive_part(mut c.inventory, node, incarnation, digest, at, size, part) {
+        Complete(take payload) => take payload,
+        More(next) => return Ok(next),
+    }
+    let co: std.codec.Codec[platform.operator.RegistrationRow] = std.codec.of()
+    let Ok(take row) = std.codec.decode(co, raw) else {
         return Ok(0)
     }
-    let previous = map.remove(mut c.inventory, node)
+    register_host(mut db, c.tables, node, incarnation, row)?
+    Ok(size)
+}
+
+fn receive_part(mut partial: Map[u64, RegistrationInput], node: u64, incarnation: u64,
+    digest: Inline[u8, 32], at: u64, size: u64, part: Bytes) -> PartResult {
+    if size > REGISTRATION_FRAME || at >= size || list.len(part) != order.min(REGISTRATION_PART,
+        size - at) {
+        return More(0)
+    }
+    let previous = map.remove(mut partial, node)
     let mut input = match take previous {
         Some(take old) if old.digest == digest && old.incarnation == incarnation => take old,
         _ => RegistrationInput(incarnation, digest, raw: list.new()),
@@ -98,16 +154,12 @@ fn receive_registration(mut c: Control, mut db: store.Db, node: u64, incarnation
     }
     let next = list.len(input.raw)
     if next < size {
-        map.insert(mut c.inventory, node, take input)
-        return Ok(next)
+        map.insert(mut partial, node, take input)
+        return More(next)
     }
     if next != size || std.sha256.hash(input.raw) != digest {
-        return Ok(0)
+        return More(0)
     }
-    let co: std.codec.Codec[platform.operator.RegistrationRow] = std.codec.of()
-    let Ok(take row) = std.codec.decode(co, input.raw) else {
-        return Ok(0)
-    }
-    register_host(mut db, c.tables, node, incarnation, row)?
-    Ok(size)
+    let RegistrationInput(raw: take raw, ..) = take input
+    Complete(take raw)
 }

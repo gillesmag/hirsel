@@ -114,6 +114,7 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
     let mut grant_id: Option[Inline[u8, 32]] = None
     let mut checked = 0u64
     let mut reported = 0u64
+    let mut frames = live.stream_frames()
     let mut stream_cursor = 0u64
     loop {
         if checked == 0u64 || host.mono_ns(c) - checked >= NODE_POLL_NS {
@@ -131,7 +132,7 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
             return Error(refuse(err, "the Fleet links failed", 70u8))
         }
         for e in incoming {
-            let Message(node: from, data: data, ..) = e else {
+            let Message(node: from, incarnation: peer_inc, data: data, ..) = e else {
                 continue
             }
             if from == controller {
@@ -188,7 +189,18 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
                     }
                     continue
                 }
-                if let Some(StreamGranted(take grant)) = live.decode(data) {
+                let stream = live.stream_frame(mut frames, from, peer_inc, data)
+                if let Some(StreamNonUseOrder(coverage, take sig)) = stream {
+                    if coverage.entry.node == node {
+                        if let Some(StreamNonUseAnswer(take proof)) = ask_host(n, c,
+                            StreamNonUseAsk(clone(coverage), take sig)) {
+                            live.send_stream(mut hub, controller,
+                                StreamUnused(clone(coverage), take proof))
+                        }
+                    }
+                    continue
+                }
+                if let Some(StreamGranted(take grant)) = take stream {
                     if grant.entry.node == node {
                         let _ = ask_host(n, c, StreamGrantAsk(take grant))
                     }
@@ -276,7 +288,7 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
             stream_cursor = match ask_host(n, c, StreamNeedAsk(stream_cursor)) {
                 Some(StreamNeedAnswer(Some(take request))) => {
                     let place = request.entry.place
-                    live.send(mut hub, controller, 0u64, StreamAsk(take request))
+                    live.send_stream(mut hub, controller, StreamAsk(take request))
                     place
                 },
                 _ => 0u64,

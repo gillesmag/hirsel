@@ -48,7 +48,8 @@ pub type DeliveryTables {
     catalog_keys: store.Table[u64, Bytes],
     worker_recipients: store.Table[u64, Bytes],
     // The stream inventory: the highest assignment generation granted to each entry.
-    streams: store.Table[platform.operator.StreamEntry, u64]
+    streams: store.Table[platform.operator.StreamEntry, u64],
+    nonuse: store.Table[platform.operator.StreamEntry, NonUseEvidence]
 }
 
 /// Delivery rows keyed by Place number, as the controller's Place table is.
@@ -65,6 +66,7 @@ pub type Deliveries {
     signer: Signer,
     tables: DeliveryTables,
     // The local catalog's stream need cursor and when it was last asked.
+    frames: StreamFrames,
     stream_cursor: u64,
     stream_asked_ns: u64,
     rows: Map[u64, Delivery],
@@ -119,6 +121,11 @@ pub fn delivery_declare(mut d: store.Declare, before: store.Snapshot) -> Result[
     store.Error] {
     declare_genesis_history(mut d, before)?
     let streams = declare_streams(mut d, before)?
+    let stream_key: std.codec.Key[platform.operator.StreamEntry] = std.codec.key_of()
+    let proof_codec: std.codec.Codec[NonUseEvidence] = std.codec.of()
+    let nonuse = store.declare_table(mut d, "fleet.stream_nonuse", take stream_key,
+        take proof_codec)?
+    let nonuse_table = store.finish(mut d, take nonuse)?
     let value: std.codec.Codec[Delivery] = std.codec.of()
     let orders = store.declare_table(mut d, "fleet.deliveries", std.codec.key_u64(), take value)?
     let orders_table = store.finish(mut d, take orders)?
@@ -131,7 +138,8 @@ pub fn delivery_declare(mut d: store.Declare, before: store.Snapshot) -> Result[
     let recipients = recipient_declare(mut d)?
     Ok(DeliveryTables(orders: orders_table, genesis: store.finish(mut d, take genesis)?,
         invitations: invite_declare(mut d)?, placements: placement_declare(mut d)?,
-        catalog_keys: take catalog_keys, worker_recipients: take recipients, streams: take streams))
+        catalog_keys: take catalog_keys, worker_recipients: take recipients, streams: take streams,
+        nonuse: take nonuse_table))
 }
 
 pub fn recipient_declare(mut d: store.Declare) -> Result[store.Table[u64, Bytes], store.Error] {
@@ -156,8 +164,8 @@ pub fn delivery_open(db: store.Db, removals: store.Table[u64, Removal], take tab
         map.insert(mut rows, place, clone(row))
     }
     Ok(Deliveries(worker_seal: None, launcher_clock: None, local_catalog_net: None,
-        signer: take signs, tables: take tables, stream_cursor: 0, stream_asked_ns: 0,
-        rows: take rows, sent_at: map.new(), moved_at: map.new()))
+        signer: take signs, tables: take tables, frames: stream_frames(), stream_cursor: 0,
+        stream_asked_ns: 0, rows: take rows, sent_at: map.new(), moved_at: map.new()))
 }
 
 /// The delivery of `place`, if it was ever deployed.

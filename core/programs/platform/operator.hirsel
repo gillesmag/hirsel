@@ -385,6 +385,7 @@ pub type Ask: codec + send =
     | StreamNeedAsk(u64)
     // StreamGrant(grant): the controller's signed grant for one of this catalog's requests.
     | StreamGrantAsk(StreamGrant)
+    | StreamNonUseAsk(StreamCoverage, Bytes)
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -477,6 +478,25 @@ pub fn stream_request_message(entry: StreamEntry, generation: u64) -> Bytes {
 
 pub fn stream_grant_message(entry: StreamEntry, generation: u64) -> Bytes {
     stream_message("hirsel fleet stream grant v1\x00", entry, generation)
+}
+
+// Every grant for this exact entry through its highest recorded assignment generation.
+pub type StreamCoverage: codec + key + send {
+    fleet: Bytes,
+    entry: StreamEntry,
+    through: u64,
+    removal: u64
+}
+
+pub fn stream_nonuse_message(coverage: StreamCoverage, receipt: bool) -> Bytes {
+    let mut message = if receipt {
+        b"hirsel fleet stream non-use receipt v1\x00"
+    } else {
+        b"hirsel fleet stream non-use request v1\x00"
+    }
+    let codec: std.codec.Codec[StreamCoverage] = std.codec.of()
+    result.unwrap(std.codec.encode(codec, mut message, coverage))
+    take message
 }
 
 pub fn restored_assignment_message(order: RestoredAssignment) -> Bytes {
@@ -917,6 +937,7 @@ pub type Answer: codec + send =
     | StackRollbackAnswer(StackRollbackPlan)
     | OperatorKeysAnswer(List[Bytes])
     | StreamNeedAnswer(Option[StreamGrant])
+    | StreamNonUseAnswer(Bytes)
 
 pub fn terminal(p: Phase) -> bool {
     match p {

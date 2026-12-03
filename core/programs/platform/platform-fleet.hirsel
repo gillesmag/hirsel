@@ -783,6 +783,61 @@ fn stream_granted(mut h: Host, grant: operator.StreamGrant) -> Result[operator.A
     Ok(StreamNeedAnswer(None))
 }
 
+// Record the removal floor in the same transaction that checks the catalog's first-use
+// ledger. A delayed grant or a restarted journal cannot use the covered generations.
+fn stream_nonuse(mut h: Host, coverage: operator.StreamCoverage, sig: Bytes) -> Result[
+    operator.Answer, Refused] waits {
+    let Some(seed) = pinned_seed(h) else {
+        return Error(Denied("catalog is not enrolled"))
+    }
+    let entry = view coverage.entry
+    if coverage.fleet != seed.fleet_key || entry.place == 0 || enrolled(h) != Some(entry.node) ||
+        entry.incarnation == 0 || entry.incarnation > h.node.incarnation || coverage.through == 0 ||
+        coverage.through >= coverage.removal || !fleet_signed(h,
+        operator.stream_nonuse_message(coverage, false), sig) {
+        return Error(Denied("invalid stream non-use request"))
+    }
+    let written = store.run(mut h.db, None, (store.copy_env(h.t.genesis_floors), store.copy_env(
+        h.t.stream_grants), (clone(coverage) : operator.StreamCoverage), store.copy_env(
+        h.t.unrestricted_stream_roots)), fn(mut tx, e) -> Result[bool, Refused] {
+        let place = e.2.entry.place
+        let prior = st(store.fetch(tx, e.0, place))?
+        if (match prior {
+            Some(value) => value,
+            None => 0u64
+        }) < e.2.removal {
+            st(store.put(mut tx, e.0, place, e.2.removal))?
+        }
+        let Some(roots) = view e.3 else {
+            return Ok(false)
+        }
+        // An unrestricted slot on this deployment root could have touched this SID
+        // while claiming a different destination. Only a checked slot can narrow that proof.
+        if let Some(_) = st(
+            store.fetch(tx, roots, store.host_stream.stream_root_dir(e.2.entry.root)))? {
+            return Ok(false)
+        }
+        match st(store.fetch(tx, e.1, clone(e.2.entry)))? {
+            Some(row) => Ok(!row.used && row.generation <= e.2.through),
+            None => Ok(true),
+        }
+    })
+    let unused = decided(mut h, take written)?
+    synced(mut h)?
+    if !unused {
+        return Error(Denied("catalog cannot attest stream non-use"))
+    }
+    let mut public: Bytes = list.with_capacity(32)
+    let key = catalog_signing_key(h, mut public)?
+    let mut receipt: Bytes = list.with_capacity(64)
+    let width = secret.sign(key, Ed25519, h.random, operator.stream_nonuse_message(coverage, true),
+        mut receipt) ?=> |_| Missing("catalog signature")
+    if width != 64u64 {
+        return Error(Missing("catalog signature"))
+    }
+    Ok(StreamNonUseAnswer(take receipt))
+}
+
 fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
     let snap = store.snapshot(h.db)

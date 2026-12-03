@@ -609,16 +609,21 @@ fn fleet_finish_erase_requires_stream_proofs(network: Net, clock: Clock, random:
 // little-endian, then the stream root.
 fn law_stream_request(random: Random, key: Secret, place: u64, node: u64, incarnation: u64,
     generation: u64, lo: u64) -> platform.operator.StreamGrant {
+    law_stream_at(random, key, place, node, incarnation, generation, lo, "streams/")
+}
+
+fn law_stream_at(random: Random, key: Secret, place: u64, node: u64, incarnation: u64,
+    generation: u64, lo: u64, root: String) -> platform.operator.StreamGrant {
     let mut message = string.into_bytes(string.from("hirsel fleet stream request v1"))
     list.push(mut message, 0u8)
     for word in [place, node, incarnation, generation, 9u64, lo] {
         list.put_word_le(mut message, word)
     }
-    list.append(mut message, string.as_bytes("streams"))
+    list.append(mut message, string.as_bytes(root))
     let mut sig: Bytes = list.with_capacity(64)
     let _ = result.unwrap(secret.sign(key, Ed25519, random, message, mut sig))
     platform.operator.StreamGrant(entry: platform.operator.StreamEntry(place, node, incarnation,
-        root: "streams", stream_hi: 9, stream_lo: lo), generation, signature: take sig)
+        root: string.from(root), stream_hi: 9, stream_lo: lo), generation, signature: take sig)
 }
 
 fn law_grant(mut cl: MoveCluster, request: platform.operator.StreamGrant) -> Option[
@@ -667,7 +672,7 @@ fn fleet_stream_grant_precedes_use(network: Net, clock: Clock, random: Random, t
     for word in [2u64, 2u64, 7u64, 1u64, 9u64, 254u64] {
         list.put_word_le(mut signed, word)
     }
-    list.append(mut signed, string.as_bytes("streams"))
+    list.append(mut signed, string.as_bytes("streams/"))
     if grant.entry != genesis.entry || grant.generation != 1u64 || !ed25519.verify(
         live.fleet_key(cl.deliveries), signed, grant.signature) || law_inventory(cl) != 1u64 {
         fail("the grant is not the Fleet's signature over a recorded entry")
@@ -727,4 +732,143 @@ fn fleet_stream_grant_precedes_use(network: Net, clock: Clock, random: Random, t
         fail("the detached head was lost with a stream entry unproven")
     }
     move_done(take cl)
+}
+
+/// A retry is idempotent and only the catalog enrolled for the frozen entry can attest.
+/// Even verified non-use cannot stand in for the permanent unfounded-genesis witness.
+@test
+fn fleet_records_only_covered_stream_nonuse(network: Net, clock: Clock, random: Random,
+    tasks: Tasks) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let mut public: Bytes = list.with_capacity(32)
+    let key = law_attestation(random, mut public)
+    let committed = result.unwrap(store.run(mut cl.db, None,
+        (store.copy_env(cl.deliveries.tables.catalog_keys), store.copy_env(public)), fn(mut tx,
+        e) -> Result[(), store.Error] {
+        store.put(mut tx, e.0, 1u64, clone(e.1))
+    }))
+    let Committed(done) = committed else {
+        fail("missing catalog key")
+    }
+    let _ = result.unwrap(store.durable(mut cl.db, done.ticket))
+    let Deployed(1u64, _) = operator_ask(mut cl,
+        PlaceCommand(placement(1, 21, Some(1), "a", false))) else {
+        fail("missing unbound genesis assignment")
+    }
+    let mut root = string.new()
+    for _ in 0u64 .. 1024 {
+        string.push_char(mut root, 's')
+    }
+    let canonical = store.host_stream.stream_root_dir(root)
+    let request = law_stream_at(random, key, 21, 1, 6, 1, 254, canonical)
+    let mut frames = live.stream_frames()
+    let started = host.mono_ns(clock)
+    let grant = loop {
+        live.send_stream(mut cl.b.hub, 0, StreamAsk(clone(request)))
+        move_step(mut cl, clock, random)
+        let mut received: Option[platform.operator.StreamGrant] = None
+        for event in cl.b.incoming {
+            if let Message(node: 0u64, incarnation: inc, data: wire, ..) = event {
+                if let Some(StreamGranted(take item)) = live.stream_frame(mut frames, 0, inc,
+                    wire) {
+                    received = Some(take item)
+                }
+            }
+        }
+        if let Some(take item) = take received {
+            break take item
+        }
+        check_time(clock, started, "assigned catalog received no stream grant")
+    }
+    let RemovalRecorded(generation, Fencing, _) = operator_ask(mut cl, RemovePlace(21)) else {
+        fail("removal did not freeze the grant")
+    }
+    let coverage = platform.operator.StreamCoverage(fleet: live.fleet_key(cl.deliveries),
+        entry: clone(grant.entry), through: grant.generation, removal: generation)
+    let requested = host.mono_ns(clock)
+    loop {
+        move_step(mut cl, clock, random)
+        let mut heard = false
+        for event in cl.b.incoming {
+            if let Message(node: 0u64, incarnation: inc, data: wire, ..) = event {
+                if let Some(StreamNonUseOrder(item, signature)) = live.stream_frame(mut frames, 0,
+                    inc, wire) {
+                    heard = item == coverage && ed25519.verify(live.fleet_key(cl.deliveries),
+                        platform.operator.stream_nonuse_message(coverage, false), signature)
+                }
+            }
+        }
+        if heard {
+            break
+        }
+        check_time(clock, requested, "missing signed non-use request for the frozen entry")
+    }
+    let message = platform.operator.stream_nonuse_message(coverage, true)
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result.unwrap(secret.sign(key, Ed25519, random, message, mut sig))
+    let mut foreign: Bytes = list.with_capacity(32)
+    let wrong_key = law_attestation(random, mut foreign)
+    let mut forged: Bytes = list.with_capacity(64)
+    let _ = result.unwrap(secret.sign(wrong_key, Ed25519, random, message, mut forged))
+    relay_stream_proof(mut cl, clock, random, coverage, forged)
+    for variant in [1u64, 2u64, 3u64] {
+        let mut wrong: platform.operator.StreamCoverage = clone(coverage)
+        if variant == 1 {
+            wrong.removal += 1
+        } else if variant == 2 {
+            wrong.entry.stream_lo += 1
+        } else {
+            wrong.through += 1
+        }
+        let mut signed: Bytes = list.with_capacity(64)
+        let _ = result.unwrap(secret.sign(key, Ed25519, random,
+            platform.operator.stream_nonuse_message(wrong, true), mut signed))
+        relay_stream_proof(mut cl, clock, random, wrong, signed)
+    }
+    let before = result.unwrap(store.reader(cl.db, 0u64))
+    if let Some(_) = result.unwrap(store.get(before, store.snapshot(cl.db),
+        cl.deliveries.tables.nonuse, clone(coverage.entry))) {
+        fail("a forged, stale or wrong-stream receipt was counted")
+    }
+    for _ in 0u64 .. 2 {
+        relay_stream_proof(mut cl, clock, random, coverage, sig)
+    }
+    let _ = result.unwrap(store.checkpoint(mut cl.db))
+    let reader = result.unwrap(store.reader(cl.db, 0u64))
+    let Some(evidence) = result.unwrap(store.get(reader, store.snapshot(cl.db),
+        cl.deliveries.tables.nonuse, clone(coverage.entry))) else {
+        fail("checkpoint lost the signed receipt")
+    }
+    if evidence.coverage != coverage || evidence.signer != public || evidence.signature != sig {
+        fail("wrong catalog or covered grants in the durable receipt")
+    }
+    let PendingStream(Some(entry)) = operator_ask(mut cl, RemovalStream(21, generation,
+        None)) else {
+        fail("non-use alone cleared an unclassified removal")
+    }
+    if entry != coverage.entry {
+        fail("non-use alone changed the outstanding stream")
+    }
+    move_done(take cl)
+}
+
+fn relay_stream_proof(mut cl: MoveCluster, clock: Clock, random: Random,
+    coverage: platform.operator.StreamCoverage, sig: Bytes) waits {
+    let start = host.mono_ns(clock)
+    let mut frames = live.stream_frames()
+    loop {
+        live.send_stream(mut cl.b.hub, 0, StreamUnused(clone(coverage), clone(sig)))
+        move_step(mut cl, clock, random)
+        for event in cl.root.incoming {
+            if let Message(node: 1u64, incarnation: 6u64, data: received, ..) = event {
+                if let Some(StreamUnused(item, proof)) = live.stream_frame(mut frames, 1, 6,
+                    received) {
+                    if item == coverage && proof == sig {
+                        return
+                    }
+                }
+            }
+        }
+        check_time(clock, start, "controller never received the complete stream receipt")
+    }
 }
