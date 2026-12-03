@@ -365,6 +365,27 @@ fn store_table_and_index(clock: Clock, random: Random) -> Result[(), store.Error
 
 Include `("store", Toolchain(package: "store", major: 1, authority: []))` in `dependencies` and put `Clock` and `Random` in `tests`'s `grants` in `hirsel.hcfg`.
 
+### Read several primary keys together
+
+Pass keys for one table to `store.fetch_many` inside a `store.look` or
+`store.run` body. The result has one slot per input key in input order.
+Missing rows give `None`. Repeated keys get repeated slots.
+
+```hirsel
+fn read_quotas(r: store.Reader, snap: store.Snapshot, quotas: store.Table[u64, u64], steps: u64) ->
+    Result[store.Looked[Result[List[Option[u64]], store.Error]], store.Error] waits {
+  store.look(r, snap, Some(steps), store.copy_env(quotas), fn(tx, table) -> Result[List[Option[u64]], store.Error] {
+    let ids: List[u64] = [41u64, 7u64, 41u64]
+    store.fetch_many(tx, table, ids)
+  })
+}
+```
+
+A `Seen` outcome holds the lookup result in `value`. The Tiered store batches
+Cold misses across all keys. When the demand fits the pin partition, the body
+reruns once for that batch. The read log still records each key lookup. Choose
+an explicit step bound for a Tiered transaction. [Store specification](../core/programs/store/STORE-SPEC.md#133-execution-the-touched-page-counter-and-abort-and-rerun)
+
 Before you deploy a release that changes a stored type, run `hirsel store rehearse DIR --release EXE` on the offline store. It prints the evolution plan and changes nothing. A change Store cannot read old rows through is a `refuse` line that names the field and the fix. Adding `bonus: u64` to `Account` without a default prints:
 
 ```text
