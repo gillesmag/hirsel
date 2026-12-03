@@ -175,25 +175,15 @@ pub(super) fn submit_for_test(req: Request<O>, env: &mut Envelope<'_>) -> Result
 
 fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     let (mut context, mut name, mut request, mut wait) = (None, None, None, None);
-    let rollback = if req.command.name == "rollback" {
-        Some(
-            req.positional
-                .as_deref()
-                .and_then(|v| v.parse::<u64>().ok())
-                .ok_or_else(|| {
-                    Failure::input("activation", "select an activation as a decimal u64")
-                })?,
-        )
-    } else {
-        None
-    };
+    let mut revision: Option<String> = None;
+    let is_rollback = req.command.name == "rollback";
+    let mut plan = false;
+    let mut plan_out: Option<PathBuf> = None;
+    let mut approve: Option<DeployApprove> = None;
+    let mut offline = false;
     let mut inputs = Inputs {
-        package: if rollback.is_none() {
-            req.positional
-        } else {
-            None
-        },
-        rollback,
+        package: None,
+        rollback: None,
         source: None,
         manifest: PathBuf::new(),
         member: None,
@@ -201,10 +191,6 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         recipe: None,
         code: None,
     };
-    let mut plan = false;
-    let mut plan_out: Option<PathBuf> = None;
-    let mut approve: Option<DeployApprove> = None;
-    let mut offline = false;
     for o in req.options {
         let abs = |v: String| std::path::absolute(v).map_err(Failure::io);
         match o {
@@ -214,6 +200,7 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             O::DeployApprove(v) => approve = Some(DeployApprove::parse(&v)?),
             O::Offline => offline = true,
             O::Wait(w) => wait = Some(Wait::start(w)?),
+            O::Revision(v) => revision = Some(v),
             O::Context(v) => context = Some(v),
             O::GroupName(v) => name = Some(v),
             O::RequestId(v) => request = Some(v),
@@ -228,6 +215,91 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             "approve",
             "--approve cannot be combined with --plan",
         ));
+    }
+    if let Some(rev) = revision {
+        if !is_rollback {
+            return Err(Failure::input(
+                "revision",
+                "--revision is only accepted by rollback",
+            ));
+        }
+        if req.positional.is_some() {
+            return Err(Failure::input(
+                "revision",
+                "--revision cannot be combined with a positional ACTIVATION",
+            ));
+        }
+        if name.is_some() {
+            return Err(Failure::input(
+                "group",
+                "--revision rolls back every root of the stack and takes no --group",
+            ));
+        }
+        if offline {
+            return Err(Failure::input(
+                "offline",
+                "--revision queries the host for the saved stack revision and takes no --offline",
+            ));
+        }
+        if !inputs.settings.is_empty() {
+            return Err(Failure::input(
+                "set",
+                "--revision restores the host's saved stack state and takes no --set",
+            ));
+        }
+        if inputs.recipe.is_some() || inputs.source.is_some() || inputs.code.is_some() {
+            return Err(Failure::input(
+                "revision",
+                "--revision resolves retained releases on the host and takes no --recipe, --source or --code-store",
+            ));
+        }
+        env.contract = if plan {
+            "plan"
+        } else if wait.is_some() {
+            "wait"
+        } else {
+            "submit"
+        };
+        let d = super::request_id(request).map_err(|e| Failure::input("request-id", e))?;
+        if context.as_deref() == Some("dev") {
+            return Err(Failure::input(
+                "context",
+                "the dev session does not admit live deployments",
+            ));
+        }
+        let target = Target::resolve(context.as_deref())?;
+        super::stack::rollback(
+            &rev,
+            &target,
+            &d,
+            plan,
+            approve.as_ref(),
+            wait.as_ref(),
+            env,
+        )?;
+        if let Some(path) = &plan_out {
+            write_plan_out(path, env)?;
+        }
+        return Ok(());
+    }
+    let rollback = if is_rollback {
+        Some(
+            req.positional
+                .as_deref()
+                .and_then(|v| v.parse::<u64>().ok())
+                .ok_or_else(|| {
+                    Failure::input(
+                        "activation",
+                        "select an activation as a decimal u64 or pass --revision REV",
+                    )
+                })?,
+        )
+    } else {
+        None
+    };
+    inputs.rollback = rollback;
+    if rollback.is_none() {
+        inputs.package = req.positional;
     }
     if offline {
         if approve.is_some() {

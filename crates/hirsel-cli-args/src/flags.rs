@@ -101,6 +101,7 @@ flags! {
     ObservedRecordingRuntime ["--observed-recording-runtime"] "ARCHIVE" => "Install the combined charge observation and recording runtime archive.";
     Record ["--record"] "TAPE" => "Build with recording enabled. Run writes TAPE. Register writes owner-only recordings in TAPE as a directory.";
     Wait ["--wait"] "[=DURATION]" => "Wait for completion, a decision, or an unresolved outcome. Optional duration in ms, s, m or h.";
+    Revision ["--revision"] "REV" => "Select a saved stack revision digest to roll back across all its roots.";
     GroupName ["--group"] "NAME" => "Select a workload by name or by name and incarnation where supported.";
     RequestId ["--request-id"] "HEX" => "Resend this request instead of starting a new one; for decide, the request to decide.";
     Tape ["--tape"] "TAPE" => "Replay this tape without host grants.";

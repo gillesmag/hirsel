@@ -336,7 +336,10 @@ impl<'a> Schema<'a> {
                         match (name, written, ty.as_str()) {
                             ("Ask", "BeginAsk" | "RegisterAsk", "Registration")
                             | ("Ask", "DecideAsk", "Decision")
-                            | ("Phase", "AwaitDecision", "Decision") => format!("Box<{ty}>"),
+                            | ("Phase", "AwaitDecision", "Decision")
+                            | ("StackRollbackAction", "RollbackRelease", "Registration") => {
+                                format!("Box<{ty}>")
+                            }
                             // A fixed class template is a 32-byte recipe hash.
                             ("ClassTemplate", "FixedTemplate", "Vec<u8>") => "[u8; 32]".into(),
                             _ => ty,

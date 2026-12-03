@@ -334,8 +334,8 @@ commands! {
         Launcher(LauncherOption), None: Setting as Repeatable, Control, HostState, OperatorListen, PlatformHost, SettingsFile as Once, HELP;
     "launcher run", "launcher run IMAGE [-- arguments...]", "Run a built Hirsel executable with its declared host services.";
         Simple(NoOption), Tail: HELP;
-    "rollback", "rollback ACTIVATION --group NAME[@INCARNATION] [--context NAME|/FILE] [--plan] [--wait[=DURATION]] [--request-id D] [--json]", "Deploy a retained release to its current group.";
-        [Deploy] Deploy(DeployOption), One: HELP, Setting as Repeatable, Plan as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;
+    "rollback", "rollback (ACTIVATION --group NAME[@INCARNATION] | --revision REV) [--context NAME|/FILE] [--plan] [--plan-out FILE] [--approve held|all|@FILE] [--wait[=DURATION]] [--request-id D] [--json]", "Deploy a retained release to its current group, or roll back a saved stack revision across all its roots.";
+        [Deploy] Deploy(DeployOption), One: HELP, Setting as Repeatable, Revision as Once, Plan as Once, PlanOut as Once, DeployApprove as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;
     "ps", "ps [--context NAME|/FILE] [--group NAME[@INCARNATION]] [--after NAME] [--json]", "List observed workloads without starting them.";
         [Workloads] Observe(ObserveOption), None: HELP, Context as Once, GroupName as Once, After as Once, Json as Once;
     "status", "status [DIR] [--context NAME|/FILE|dev] [--group NAME[@INCARNATION]] [--ready] [--json]", "Read the selected workload's serving evidence.";

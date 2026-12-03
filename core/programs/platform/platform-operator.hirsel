@@ -371,6 +371,10 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             }
             stack_answer(mut h, conn, take seen)
         },
+        StackRollbackAsk(digest) => {
+            let seen = stack_rollback(h, digest)
+            stack_answer(mut h, conn, take seen)
+        },
         DeskAsk(_, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
         DeskAsk(name, incarnation, pin, read) => desk_ask(mut h, conn, name, incarnation, pin, read,

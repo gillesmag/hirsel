@@ -1,7 +1,8 @@
 //! Value codec field types used by the generated operator bindings.
 use super::{
     ClassCount, ClassLine, ClassRollout, EntryLine, FrontName, LifecycleEvent, NodeAssignment,
-    NodeReservation, StackApproval, StackDependency, StackReceipt, StackRoot, Workload,
+    NodeReservation, StackApproval, StackDependency, StackReceipt, StackRollbackRoot, StackRoot,
+    Workload,
 };
 use crate::launcher::session::{Reader, Wire, Writer, get_roots, malformed, put_roots};
 use hirsel_config_schema::pkg_v1::{EdgeField, EdgePolicy};
@@ -124,6 +125,7 @@ bounded_list!(LifecycleEvent, 64);
 bounded_list!(Workload, 64);
 bounded_list!(StackRoot, 64);
 bounded_list!(StackReceipt, 64);
+bounded_list!(StackRollbackRoot, 64);
 bounded_list!(StackApproval, 64);
 bounded_list!(StackDependency, 256);
 

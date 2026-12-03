@@ -403,3 +403,191 @@ fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()]
     unplug(mut r)
     Ok(())
 }
+
+fn stack_law_rollback_plan(mut r: Rig, digest: Bytes) -> operator.StackRollbackPlan waits {
+    r.conns += 1u64
+    let conn = r.conns
+    send(mut r, conn, StackRollbackAsk(clone(digest)))
+    for reply in got_on(r, conn) {
+        if let StackRollbackAnswer(plan) = reply {
+            return clone(plan)
+        }
+        if let ErrorAnswer(_, why) = reply {
+            fail("expected StackRollbackAnswer, got Error: \(why)")
+        }
+    }
+    fail("expected StackRollbackAnswer")
+}
+
+// B14 whole-stack rollback law:
+// 1. Invalid digest length and unknown revision are refused.
+// 2. Rolling back the current head revision reverts each non-job root to its predecessor
+//    in reverse dependency order, proposes retiring a genesis root, and marks release jobs
+//    unchanged.
+// 3. Rolling back to an earlier revision targets that revision's installed candidate
+//    releases, and rejects while a child operation of the current revision is open.
+// 4. Executing the resolved rollback plan through StackSave + Begin restores the prior
+//    activation on the host.
+@test
+fn stack_rollback_resolves_current_and_historical_revisions(c: Clock, rnd: Random) -> Result[(),
+    ()] waits {
+    let mut r = rig(c, rnd, 8u64)
+    add(mut r, "db", "t")
+    add(mut r, "api", "t")
+    add(mut r, "job", "t")
+    // Invalid digest length and unknown revision are rejected.
+    send(mut r, 300u64, StackRollbackAsk(b"short"))
+    expect(errored(r, 300u64, InvalidClass), "short rollback digest was accepted")
+    send(mut r, 301u64, StackRollbackAsk(image_three()))
+    expect(errored(r, 301u64, UnknownRequestClass), "unknown rollback revision was accepted")
+    // Revision 1: update db and api to activation 2 (image_two), plus a release job.
+    let desired_v1 = b"[\"hirsel.deploy.desired.v1\",{\"v\":1}]"
+    let db_v1 = stack_law_root_with(r, "db", 701u64, image_two(), desired_v1, list.new())
+    let mut job_v1 = stack_law_root_with(r, "job", 702u64, image_two(), desired_v1, list.new())
+    job_v1.job = true
+    let api_v1 = stack_law_root_with(r, "api", 703u64, image_two(), desired_v1,
+        [stack_law_edge("db", StackHealthy)])
+    send(mut r, 302u64, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 3u64,
+        roots: [clone(db_v1), clone(job_v1), clone(api_v1)])))
+    let rev1 = stack_law_saved(r, 302u64)
+    // Install db v1 -> activation 2.
+    let _ = stack_law_send(mut r, db_v1)
+    let db_a1 = r.a
+    stack_law_admit(mut r, db_a1, "")
+    let old_db1 = stack_law_prepare(mut r, "db", db_a1)
+    answer(mut r, old_db1, PlaceInstalled(2u64, true))
+    answer_opened(mut r, "db", 2u64)
+    // While api_v1 is open, StackRollbackAsk must return BusyClass.
+    let api_conn = stack_law_send(mut r, api_v1)
+    let api_a1 = r.a
+    send(mut r, 303u64, StackRollbackAsk(clone(rev1)))
+    expect(errored(r, 303u64, BusyClass), "rollback succeeded while a child operation was open")
+    // Finish api v1 -> activation 2.
+    stack_law_admit(mut r, api_a1, "")
+    let old_api1 = stack_law_prepare(mut r, "api", api_a1)
+    answer(mut r, old_api1, PlaceInstalled(2u64, true))
+    answer_opened(mut r, "api", 2u64)
+    finish(mut r, old_api1, Code(0i32), None)
+    hang_up(mut r, api_conn)
+    // Roll back current head rev1: reverse order [api, job, db].
+    let head_rb = stack_law_rollback_plan(mut r, rev1)
+    expect(head_rb.stack == "app" && head_rb.is_current && head_rb.current_head == rev1 && list.len(
+        head_rb.roots) == 3u64, "head rollback plan metadata mismatch")
+    expect(head_rb.roots[0u64].name == "api" && head_rb.roots[1u64].name == "job" &&
+        head_rb.roots[2u64].name == "db", "head rollback did not reverse root order")
+    expect(head_rb.roots[1u64].job, "job root was not marked as job")
+    match head_rb.roots[1u64].action {
+        RollbackUnchanged(_) => (),
+        _ => fail("release job was not RollbackUnchanged"),
+    }
+    let RollbackRelease(api_sub, api_reg, api_act, api_root, api_rec) =
+        view head_rb.roots[0u64].action else {
+        fail("api head rollback was not RollbackRelease")
+    }
+    expect(api_act == 1u64 && api_root == image() && api_sub.name == "api" && api_reg.name == "api",
+        "api head rollback did not target activation 1")
+    let RollbackRelease(db_sub, db_reg, db_act, db_root, db_rec) =
+        view head_rb.roots[2u64].action else {
+        fail("db head rollback was not RollbackRelease")
+    }
+    expect(db_act == 1u64 && db_root == image() && db_sub.name == "db" && db_reg.name == "db",
+        "db head rollback did not target activation 1")
+    // Revision 2: update api to activation 3 (image_three) + create genesis root "extra".
+    let desired_v2 = b"[\"hirsel.deploy.desired.v1\",{\"v\":2}]"
+    let api_v2 = stack_law_root_with(r, "api", 711u64, image_three(), desired_v2, list.new())
+    let extra_target = must(subject_of(r.h, "extra"), "observe absent extra")
+    let mut extra_spec = registration("extra", "t")
+    extra_spec.listen = string.from("127.0.0.1:6789")
+    extra_spec.desired = clone(desired_v2)
+    let extra_frame = operator.ask_bytes(RegisterAsk(request_id(712u64), take extra_spec,
+        AttestedInput(image_three(), b"recipe"), list.new(), list.new(), take extra_target, false))
+    let extra_v2 = operator.StackRoot(begin: clone(extra_frame),
+        intent_digest: digest_of(extra_frame), dependencies: list.new(), job: false)
+    send(mut r, 304u64, StackSaveAsk(operator.StackPlan(name: "app", previous: Some(clone(rev1)),
+        parallel: 2u64, roots: [clone(api_v2), clone(extra_v2)])))
+    let rev2 = stack_law_saved(r, 304u64)
+    // Install api v2 -> activation 3.
+    let api2_conn = stack_law_send(mut r, api_v2)
+    let api_a2 = r.a
+    let ev_api2: List[launcher.Event] = [Admitted(api_a2, image_three(),
+        summary_of(1u64, 1u64, launcher.no_grants()), "")]
+    feed(mut r, take ev_api2)
+    let old_api2 = last(r, "api")
+    let asm_api2: List[launcher.Event] = [Assembled(api_a2, image_three(), image_three(), 5u64,
+        6u64)]
+    feed(mut r, take asm_api2)
+    helper_answers(mut r, helper_child(old_api2, DescribeMode(api_a2)), describe_answer())
+    old_says(mut r, old_api2, PlaceSnapshot(list.new()))
+    helper_answers(mut r, helper_child(old_api2, PreviewMode(api_a2, list.new())),
+        preview_answer(image_three(), release_two()))
+    old_says(mut r, old_api2, PlaceExported(2u64, "export-2"))
+    helper_answers(mut r, helper_child(old_api2, PrepareMode(api_a2, "export-2", list.new())),
+        plan_bytes(operator.no_triggers()))
+    old_says(mut r, old_api2, PlaceImported(image_three(), runner.ImportedMigration(
+        digest: digest_of(list.new()), changes: list.new(), plan_digest: image_three())))
+    answer(mut r, old_api2, PlaceInstalled(3u64, true))
+    expect(is_installed(phase_on(r, api2_conn)), "api_v2 did not install")
+    answer_opened(mut r, "api", 3u64)
+    finish(mut r, old_api2, Code(0i32), None)
+    // Register genesis root "extra" directly in catalog so it exists with predecessor=None.
+    add(mut r, "extra", "t")
+    // Roll back current head rev2: extra is genesis -> RollbackRetire; api reverts to act 2 with image_two recipe!
+    let rev2_rb = stack_law_rollback_plan(mut r, rev2)
+    expect(rev2_rb.is_current && list.len(rev2_rb.roots) == 2u64, "rev2 rollback count mismatch")
+    expect(rev2_rb.roots[0u64].name == "extra" && rev2_rb.roots[1u64].name == "api",
+        "rev2 rollback order mismatch")
+    match rev2_rb.roots[0u64].action {
+        RollbackRetire(sub) => expect(sub.name == "extra", "extra retire subject mismatch"),
+        _ => fail("genesis root extra was not RollbackRetire"),
+    }
+    let RollbackRelease(api2_sub, api2_reg, api2_act, api2_root, api2_rec) =
+        view rev2_rb.roots[1u64].action else {
+        fail("api rev2 rollback was not RollbackRelease")
+    }
+    expect(api2_act == 2u64 && api2_root == image_two() && api2_rec == image_two(),
+        "api rev2 rollback did not preserve activation 2 and predecessor recipe")
+    // Roll back to historical rev1 (is_current == false):
+    // db is already at activation 2 -> RollbackUnchanged;
+    // api targets rev1's candidate (activation 2, image_two) -> RollbackRelease!
+    let hist_rb = stack_law_rollback_plan(mut r, rev1)
+    expect(!hist_rb.is_current && hist_rb.current_head == rev2 && list.len(hist_rb.roots) == 3u64,
+        "historical rev1 rollback metadata mismatch")
+    match hist_rb.roots[2u64].action {
+        RollbackUnchanged(_) => (),
+        _ => fail("db already at rev1 activation 2 was not RollbackUnchanged"),
+    }
+    let RollbackRelease(h_sub, h_reg, h_act, h_root, h_rec) = view hist_rb.roots[0u64].action else {
+        fail("api historical rev1 rollback was not RollbackRelease")
+    }
+    expect(h_act == 2u64 && h_root == image_two() && h_rec == image_two(),
+        "api historical rollback did not target rev1 candidate activation 2 + recipe")
+    // Execute the rollback of api via StackSave + Begin(PublicationBegin(h_rec))!
+    let rb_frame = operator.ask_bytes(BeginAsk(request_id(720u64), clone(h_sub),
+        PublicationBegin(clone(h_rec)), list.new(), list.new(), clone(h_reg), false))
+    let rb_root = operator.StackRoot(begin: clone(rb_frame), intent_digest: digest_of(rb_frame),
+        dependencies: list.new(), job: false)
+    send(mut r, 305u64, StackSaveAsk(operator.StackPlan(name: "app", previous: Some(clone(rev2)),
+        parallel: 1u64, roots: [clone(rb_root)])))
+    let rev3 = stack_law_saved(r, 305u64)
+    expect(rev3 != rev2, "rollback stack revision did not advance head")
+    let rb_conn = stack_law_send(mut r, rb_root)
+    let rb_a = r.a
+    stack_law_admit(mut r, rb_a, "")
+    let old_api3 = last(r, "api")
+    let asm_rb: List[launcher.Event] = [Assembled(rb_a, image_two(), image_two(), 5u64, 6u64)]
+    feed(mut r, take asm_rb)
+    helper_answers(mut r, helper_child(old_api3, DescribeMode(rb_a)), describe_answer())
+    old_says(mut r, old_api3, PlaceSnapshot(list.new()))
+    helper_answers(mut r, helper_child(old_api3, PreviewMode(rb_a, list.new())),
+        preview_answer(image_two(), release_two()))
+    old_says(mut r, old_api3, PlaceExported(3u64, "export-3"))
+    helper_answers(mut r, helper_child(old_api3, PrepareMode(rb_a, "export-3", list.new())),
+        plan_bytes(operator.no_triggers()))
+    old_says(mut r, old_api3, PlaceImported(image_two(), runner.ImportedMigration(
+        digest: digest_of(list.new()), changes: list.new(), plan_digest: image_two())))
+    answer(mut r, old_api3, PlaceInstalled(4u64, true))
+    expect(is_installed(phase_on(r, rb_conn)),
+        "rollback execution did not install restored release")
+    unplug(mut r)
+    Ok(())
+}

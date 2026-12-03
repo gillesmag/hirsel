@@ -68,6 +68,8 @@ mod scalar_law;
 mod slice2_law;
 mod source;
 #[cfg(test)]
+mod stack_rollback_law;
+#[cfg(test)]
 mod template_stream_law;
 pub(crate) mod upgrade;
 pub(crate) mod wait;

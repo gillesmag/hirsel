@@ -287,6 +287,7 @@ pub enum DeployOption {
     DeployApprove(String),
     Offline,
     Wait(Option<std::time::Duration>),
+    Revision(String),
     RequestId(String),
     Context(String),
     GroupName(String),

@@ -120,6 +120,9 @@ fn operator_vectors() -> Result[(), ()] {
         "07000000100000002121212121212121212121212121212101000000670100000074020000002f77000b0000003132372e302e302e313a39060000002f73746f726501000000001000000000000001000000060000002d2d706f727401000000060000002f74617065733c0000000000000001000000010000000c000000656467652e6578616d706c650100000001000000010000000100000020000000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee0100000001000000720000000020000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd0100000005000000436c6f636b0500000000000000000000000100000003000000726f7701000000010000000100000000000000000100000067030000000000000001000000020000000000000000000000000000000000000000") &&
         ok
     ok = vector_ask(BackupAsk("g"), "090000000100000067") && ok
+    ok = vector_ask(StackRollbackAsk(
+        hex_bytes(b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")),
+        "2d00000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc") && ok
     ok = vector_answer(StateAnswer(hex_bytes(b"21212121212121212121212121212121"), Uid(1001u32),
         group(), AttestedInput(
         hex_bytes(b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"), b"idx"),
@@ -204,6 +207,13 @@ fn operator_vectors() -> Result[(), ()] {
         hex_bytes(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
         hex_bytes(b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")),
         "1f00000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") &&
+        ok
+    ok = vector_answer(StackRollbackAnswer(StackRollbackPlan(stack: "app",
+        revision: hex_bytes(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        current_head: hex_bytes(
+        b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"), is_current: true,
+        roots: one(StackRollbackRoot(name: "api", job: false, action: RollbackUnchanged("ok"))))),
+        "200000000300000061707020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0101000000030000006170690002000000020000006f6b") &&
         ok
     if ok {
         Ok(())

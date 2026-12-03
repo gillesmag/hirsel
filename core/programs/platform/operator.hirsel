@@ -257,6 +257,25 @@ pub type StackReceipt: codec + send {
     dispatch_failure: Option[StackFailure]
 }
 
+pub type StackRollbackAction: codec + send =
+    RollbackRelease(Precondition, Registration, u64, Bytes, Bytes)
+    | RollbackRetire(Precondition)
+    | RollbackUnchanged(String)
+
+pub type StackRollbackRoot: codec + send {
+    name: String,
+    job: bool,
+    action: StackRollbackAction
+}
+
+pub type StackRollbackPlan: codec + send {
+    stack: String,
+    revision: Bytes,
+    current_head: Bytes,
+    is_current: bool,
+    roots: List[StackRollbackRoot]
+}
+
 // The identity established by the launcher or its inherited Unix listener.
 pub type Principal: codec + send = Uid(u32) | Key(Bytes) | HubClass(String, String)
 
@@ -343,6 +362,7 @@ pub type Ask: codec + send =
     | AssignRestoredAsk(RestoredAssignment, Bytes)
     | BucketOpenedAsk(String, u64, CatalogStore)
     | WorkerBucketAsk(WorkerBucket, Bytes)
+    | StackRollbackAsk(Bytes)
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -827,6 +847,7 @@ pub type Answer: codec + send =
     // AlreadyAt(recipe, desired_digest): the group is already active at this exact
     // release recipe and desired-state digest; no admission or operation was started.
     | AlreadyAtAnswer(Bytes, Bytes)
+    | StackRollbackAnswer(StackRollbackPlan)
 
 pub fn terminal(p: Phase) -> bool {
     match p {

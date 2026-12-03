@@ -1,17 +1,18 @@
 //! Save the complete revision before sending a child intent to the host.
 use super::{
+    Approvals, Upload,
     config::Declaration,
     context::Target,
     conversation::{Exchange, locate},
     decision::{self, DeployApprove},
     finite::{Envelope, Failure},
-    receipt::{Inputs, Location},
+    receipt::{Inputs, Location, Receipt, digest},
     submit::save_intent,
     wait::Wait,
 };
 use crate::{
     launcher::session::Wire,
-    operator::{Answer, Ask, StackPlan, StackRoot},
+    operator::{Answer, Ask, Disposal, Input, StackPlan, StackRollbackAction, StackRoot},
 };
 use hirsel_core_ids::hex;
 use serde_json::json;
@@ -227,6 +228,349 @@ pub(super) fn submit(
         env.outcome = json!({"kind":"AlreadyAt","effect":"none"});
     } else {
         env.outcome = json!({"kind":"StackSaved","effect":"catalog"});
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rollback(
+    revision_hex: &str,
+    target: &Target,
+    request: &[u8],
+    plan: bool,
+    approve: Option<&DeployApprove>,
+    wait: Option<&Wait>,
+    env: &mut Envelope<'_>,
+) -> Result<(), Failure> {
+    let rev_digest = hex::decode(revision_hex)
+        .filter(|b| b.len() == 32)
+        .ok_or_else(|| {
+            Failure::input(
+                "revision",
+                "stack revision must be 64 hexadecimal characters",
+            )
+        })?;
+    let authority = target.authority()?;
+    let rb_plan = match target.query(authority, &Ask::StackRollback(rev_digest), wait)? {
+        Answer::StackRollback(plan) => plan,
+        Answer::Error(c, v) => return Err(Failure::authority(c, v)),
+        _ => return Err(Failure::damaged("expected stack rollback plan")),
+    };
+    let rev_out = hex::encode(&rb_plan.revision);
+    env.target = json!(target);
+    env.operation = json!({
+        "kind": "stack_rollback",
+        "request_id": hex::encode(request),
+        "rolled_back_revision": rev_out,
+    });
+    env.outcome["effect"] = json!("possible");
+
+    let mut cached_bounds: Option<crate::operator::Bounds> = None;
+    let total = rb_plan.roots.len();
+    let mut results: Vec<Option<serde_json::Value>> = vec![None; total];
+    let mut stack_roots = Vec::new();
+    let mut release_children = Vec::new();
+    let mut retire_children = Vec::new();
+
+    for (idx, root_entry) in rb_plan.roots.into_iter().enumerate() {
+        let name = root_entry.name;
+        match root_entry.action {
+            StackRollbackAction::RollbackUnchanged(reason) => {
+                env.text.push(format!("{name}: unchanged ({reason})"));
+                results[idx] = Some(json!({
+                    "group": name,
+                    "action": "unchanged",
+                    "job": root_entry.job,
+                    "reason": reason,
+                    "outcome": {"kind": "AlreadyAt", "effect": "none"},
+                    "result": {"already_at": true},
+                }));
+            }
+            StackRollbackAction::RollbackRelease(
+                subject,
+                registration,
+                activation,
+                root_assembly,
+                recipe,
+            ) => {
+                let mut hasher = Sha256::new();
+                hasher.update(b"hirsel.stack.rollback.v1");
+                hasher.update(request);
+                hasher.update(&name);
+                let id = hasher.finalize()[..16].to_vec();
+                let loc = Location::new(authority, &id)?;
+                let (input, upload) = if recipe.len() == 32 {
+                    (Input::Publication(recipe), None)
+                } else {
+                    if cached_bounds.is_none() {
+                        cached_bounds = Some(target.bounds(authority, wait.map(|w| w.observer))?);
+                    }
+                    let bounds = cached_bounds.as_ref().expect("bounds initialized");
+                    let root_hash = hirsel_core_ids::ContentHash(
+                        root_assembly
+                            .try_into()
+                            .map_err(|_| Failure::damaged("invalid assembly identity"))?,
+                    );
+                    let state = target.state()?;
+                    let records =
+                        crate::launcher::objects::Records::read_only(&state.join("objects"))
+                            .map_err(Failure::io)?;
+                    let record = records.assembly(root_hash).map_err(|e| match e.kind() {
+                        std::io::ErrorKind::NotFound => {
+                            Failure::negative("ImageGone", "historical assembly is unavailable")
+                        }
+                        _ => Failure::io(e),
+                    })?;
+                    let upload = Upload::open(
+                        Some(&record.recipe.to_string()),
+                        Some(state.join("code")),
+                        bounds,
+                    )
+                    .map_err(|e| Failure::input("input", e))?;
+                    let input = Input::Attested(upload.root.0.to_vec(), upload.recipe.encode());
+                    (input, Some(upload))
+                };
+                let inputs = Inputs {
+                    rollback: Some(activation),
+                    member: Some(name.clone()),
+                    ..Inputs::default()
+                };
+                let ask = save_intent(
+                    &loc,
+                    &id,
+                    subject,
+                    inputs,
+                    *registration,
+                    input,
+                    Approvals {
+                        foreign: Vec::new(),
+                        exec: Vec::new(),
+                    },
+                    plan,
+                )?;
+                let begin = ask.encode();
+                stack_roots.push(StackRoot {
+                    intent_digest: Sha256::digest(&begin).to_vec(),
+                    begin,
+                    dependencies: Vec::new(),
+                    job: false,
+                });
+                release_children.push((idx, name, activation, id, loc, ask, upload));
+            }
+            StackRollbackAction::RollbackRetire(subject) => {
+                let mut hasher = Sha256::new();
+                hasher.update(b"hirsel.stack.rollback.v1");
+                hasher.update(request);
+                hasher.update(&name);
+                let id = hasher.finalize()[..16].to_vec();
+                let loc = Location::new(authority, &id)?;
+                let input_digest = digest(&Input::Publication(subject.assembly.clone()));
+                let precondition = hex::encode(&subject.encode());
+                let ask = Ask::Retire(id.clone(), subject, Disposal::Keep);
+                loc.save(&Receipt {
+                    id: loc.id.clone(),
+                    intent_digest: digest(&ask),
+                    input_digest,
+                    subject: precondition,
+                    inputs: Inputs {
+                        member: Some(name.clone()),
+                        ..Inputs::default()
+                    },
+                })?;
+                retire_children.push((idx, name, id, loc, ask));
+            }
+        }
+    }
+
+    if release_children.is_empty() && retire_children.is_empty() {
+        env.exit = 0;
+        env.outcome = json!({"kind": "AlreadyAt", "effect": "none"});
+        env.result = json!({
+            "already_at": true,
+            "stack": rb_plan.stack,
+            "rolled_back_revision": rev_out,
+            "is_current": rb_plan.is_current,
+            "roots": results.into_iter().flatten().collect::<Vec<_>>(),
+        });
+        return Ok(());
+    }
+
+    eprintln!("stack rollback request {}", hex::encode(request));
+    let mut new_revision_hex: Option<String> = None;
+
+    if !stack_roots.is_empty() {
+        let revision = StackPlan {
+            name: rb_plan.stack.clone(),
+            previous: Some(rb_plan.current_head),
+            parallel: stack_roots.len() as u64,
+            roots: stack_roots,
+        };
+        let saved = match target.query(authority, &Ask::StackSave(revision), wait)? {
+            Answer::AlreadyAt {
+                recipe,
+                desired_digest,
+            } => {
+                let desired_hex = hex::encode(&desired_digest);
+                let recipe_hex = hex::encode(&recipe);
+                for (idx, name, activation, _, loc, _, _) in &release_children {
+                    env.text.push(format!(
+                        "{name}: already at activation {activation} (desired_digest {desired_hex})"
+                    ));
+                    results[*idx] = Some(json!({
+                        "group": name,
+                        "action": "rollback",
+                        "target_activation": activation,
+                        "operation": loc.id,
+                        "outcome": {"kind": "AlreadyAt", "effect": "none"},
+                        "result": {
+                            "already_at": true,
+                            "recipe": recipe_hex,
+                            "desired_digest": desired_hex,
+                        },
+                    }));
+                }
+                None
+            }
+            Answer::StackSaved(hash) if hash.len() == 32 => Some(hash),
+            Answer::Error(c, v) => return Err(Failure::authority(c, v)),
+            _ => return Err(Failure::damaged("expected stack revision digest")),
+        };
+        if let Some(new_digest) = saved {
+            let new_hex = hex::encode(&new_digest);
+            env.operation["revision"] = json!(&new_hex);
+            new_revision_hex = Some(new_hex);
+            let status =
+                match target.query(authority, &Ask::StackStatus(new_digest.clone()), wait)? {
+                    Answer::StackStatus(hash, true, rows)
+                        if hash == new_digest && rows.len() == release_children.len() =>
+                    {
+                        rows
+                    }
+                    Answer::Error(c, v) => return Err(Failure::authority(c, v)),
+                    _ => return Err(Failure::damaged("expected the current stack revision")),
+                };
+            for ((idx, name, activation, id, loc, ask, upload), row) in
+                release_children.into_iter().zip(status)
+            {
+                if row.request != id || row.intent_digest != Sha256::digest(ask.encode()).as_slice()
+                {
+                    return Err(Failure::damaged(
+                        "stack receipt differs from the saved intent",
+                    ));
+                }
+                loc.announce()?;
+                if !row.blocked.is_empty() && row.phase.is_none() {
+                    results[idx] = Some(json!({
+                        "group": name,
+                        "action": "rollback",
+                        "target_activation": activation,
+                        "operation": loc.id,
+                        "blocked": row.blocked.iter().map(|d| &d.group).collect::<Vec<_>>(),
+                    }));
+                    if !plan {
+                        env.exit = 75;
+                    }
+                    continue;
+                }
+                let mut child = Envelope::read("rollback");
+                locate(&mut child, target, &loc, authority, &id);
+                Exchange {
+                    target,
+                    authority,
+                    d: &id,
+                    upload: upload.as_ref(),
+                    source: None,
+                    location: &loc,
+                    wait,
+                    plan,
+                }
+                .run(&ask, &mut child)?;
+                if let Some(approve) = approve {
+                    decision::auto_approve(
+                        target,
+                        authority,
+                        &id,
+                        &loc,
+                        upload.as_ref(),
+                        None,
+                        wait,
+                        approve,
+                        &mut child,
+                    )?;
+                }
+                env.exit = match (env.exit, child.exit) {
+                    (1, _) | (_, 1) => 1,
+                    (n, m) => n.max(m),
+                };
+                if child.outcome["kind"] == "AlreadyAt" {
+                    for line in &child.text {
+                        env.text.push(format!("{name}: {line}"));
+                    }
+                }
+                env.next.extend(child.next);
+                results[idx] = Some(json!({
+                    "group": name,
+                    "action": "rollback",
+                    "target_activation": activation,
+                    "operation": loc.id,
+                    "outcome": child.outcome,
+                    "result": child.result,
+                }));
+            }
+        }
+    }
+
+    for (idx, name, id, loc, ask) in retire_children {
+        loc.announce()?;
+        let mut child = Envelope::read("host retire");
+        locate(&mut child, target, &loc, authority, &id);
+        Exchange {
+            target,
+            authority,
+            d: &id,
+            upload: None,
+            source: None,
+            location: &loc,
+            wait,
+            plan,
+        }
+        .run(&ask, &mut child)?;
+        if let Some(approve) = approve {
+            decision::auto_approve(
+                target, authority, &id, &loc, None, None, wait, approve, &mut child,
+            )?;
+        }
+        env.exit = match (env.exit, child.exit) {
+            (1, _) | (_, 1) => 1,
+            (n, m) => n.max(m),
+        };
+        env.next.extend(child.next);
+        results[idx] = Some(json!({
+            "group": name,
+            "action": "retire",
+            "operation": loc.id,
+            "outcome": child.outcome,
+            "result": child.result,
+        }));
+    }
+
+    let flat_results: Vec<serde_json::Value> = results.into_iter().flatten().collect();
+    let all_already_at = !flat_results.is_empty()
+        && flat_results
+            .iter()
+            .all(|row| row["outcome"]["kind"] == "AlreadyAt");
+    env.result = json!({
+        "stack": rb_plan.stack,
+        "rolled_back_revision": rev_out,
+        "is_current": rb_plan.is_current,
+        "revision": new_revision_hex,
+        "roots": flat_results,
+    });
+    if all_already_at {
+        env.result["already_at"] = json!(true);
+        env.outcome = json!({"kind": "AlreadyAt", "effect": "none"});
+    } else {
+        env.outcome = json!({"kind": "StackSaved", "effect": "catalog"});
     }
     Ok(())
 }

@@ -326,6 +326,9 @@ fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[B
     st(store.put(mut tx, t.meta, 0u64, meta))?
     st(store.put(mut tx, t.name_generations, spec.name, g.incarnation))?
     st(store.put(mut tx, t.groups, spec.name, g))?
+    if list.len(g.assembly) > 0u64 {
+        index_release(mut tx, t, g, g.activation, g.assembly)?
+    }
     st(store.put(mut tx, t.wake, spec.name, WakeRow(wake: Clean(None), gen: 0u64)))?
     u.groups += 1u64
     st(store.put(mut tx, t.usage, spec.tenant, u))?

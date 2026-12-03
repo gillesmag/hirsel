@@ -17,7 +17,9 @@ type StackMember: codec + send {
     job: bool,
     already_at: bool,
     predecessor: Option[operator.StackSelection],
+    predecessor_recipe: Bytes,
     candidate: Option[operator.StackSelection],
+    candidate_recipe: Bytes,
     approval: Option[operator.StackApproval],
     job_result: Option[operator.StackJobResult],
     dispatch_failure: Option[operator.StackFailure]
@@ -269,7 +271,8 @@ fn stack_new_member(h: Host, name: String, root: operator.StackRoot, id: Bytes,
     if let Some(why) = class_refusal(spec.classes) {
         return Error(StackInvalid(take why))
     }
-    let predecessor = match group_row(h, subject.name) ?=> |e| StackStore(take e) {
+    let (predecessor, predecessor_recipe): (Option[operator.StackSelection], Bytes) =
+        match group_row(h, subject.name) ?=> |e| StackStore(take e) {
         Some(g) => {
             if create || !is_none(g.class) || !is_none(g.retiring) || registering(h, subject.name) {
                 return Error(StackConflict("\(subject.name) is not an available stack root"))
@@ -277,14 +280,22 @@ fn stack_new_member(h: Host, name: String, root: operator.StackRoot, id: Bytes,
             if !same_bindings(subject.name, g, spec) {
                 return Error(StackConflict("the release changes an existing group binding"))
             }
-            Some(stack_selection(h, subject.name, g)?)
+            let rec: Bytes = clone(g.recipe)
+            (Some(stack_selection(h, subject.name, g)?), take rec)
         },
         None => {
             if !create {
                 return Error(StackConflict("unknown stack root \(subject.name)"))
             }
-            None
+            (None, list.new())
         },
+    }
+    let candidate_recipe: Bytes = match operator.decode_ask(root.begin) {
+        Some(BeginAsk(_, _, AttestedBegin(r, _), _, _, _, _)) => clone(r),
+        Some(BeginAsk(_, _, PublicationBegin(r), _, _, _, _)) => clone(r),
+        Some(RegisterAsk(_, _, AttestedInput(r, _), _, _, _, _)) => clone(r),
+        Some(RegisterAsk(_, _, PublicationInput(r), _, _, _, _)) => clone(r),
+        _ => list.new(),
     }
     let mut already_at = false
     let mut candidate: Option[operator.StackSelection] = None
@@ -301,7 +312,9 @@ fn stack_new_member(h: Host, name: String, root: operator.StackRoot, id: Bytes,
     Ok(StackMember(stack: string.from(name), name: string.from(subject.name),
         intent_digest: clone(root.intent_digest), dependencies: clone(root.dependencies),
         job: root.job, already_at: already_at, predecessor: take predecessor,
-        candidate: take candidate, approval: None, job_result: None, dispatch_failure: None))
+        predecessor_recipe: take predecessor_recipe, candidate: take candidate,
+        candidate_recipe: take candidate_recipe, approval: None, job_result: None,
+        dispatch_failure: None))
 }
 
 fn stack_root_already_at(h: Host, root: operator.StackRoot) -> Result[Option[(Bytes, Bytes)],
@@ -846,6 +859,109 @@ fn stack_dispatch_result(mut h: Host, id: Bytes, since: u64) waits {
         })
     }
     let _ = decided(mut h, take made)
+}
+
+fn group_registration(h: Host, name: String, g: GroupRow) -> Result[operator.Registration,
+    StackError] waits {
+    let mut reg = installed_policy(name, g)
+    let live = live_classes(h, name) ?=> |e| StackStore(take e)
+    let mut classes: List[operator.ClassLine] = list.with_capacity(list.len(live))
+    for (param, c) in live {
+        let retire: operator.Disposal = match c.retire {
+            Keep => KeepDisposal,
+            Delete => DeleteDisposal,
+        }
+        list.push(mut classes, operator.ClassLine(param: string.from(param),
+            template: clone(c.template), grants: clone(c.grants), children: int.widen(c.children),
+            memory: c.memory, retire: retire))
+    }
+    reg.classes = take classes
+    Ok(take reg)
+}
+
+fn stack_rollback(h: Host, digest: Bytes) -> Result[operator.Answer, StackError] waits {
+    if list.len(digest) != 32u64 {
+        return Error(StackInvalid("stack revision digest must be 32 bytes"))
+    }
+    let (revision, is_current) = stack_open(h, digest)?
+    let current_head = stack_get(h, h.t.stack_heads, revision.name)? ?=> |_| StackUnknown
+    let head_revision = stack_current(h, current_head)?
+    for id in head_revision.requests {
+        if let Some(r) = stack_request(h, id)? {
+            if !operator.terminal(phase_of(h, id, r)) {
+                return Error(StackWait("a child operation of the current revision is open"))
+            }
+        }
+    }
+    let reader = st(store.reader(h.db, 0u64)) ?=> |e| StackStore(take e)
+    let snap = store.snapshot(h.db)
+    let mut roots: List[operator.StackRollbackRoot] = list.with_capacity(
+        list.len(revision.requests))
+    let mut i = list.len(revision.requests)
+    while i > 0u64 {
+        i -= 1u64
+        let id = view revision.requests[i]
+        let member = stack_member(h, id)?
+        if member.job {
+            list.push(mut roots, operator.StackRollbackRoot(name: string.from(member.name),
+                job: true, action: RollbackUnchanged("release job")))
+            continue
+        }
+        let (target, target_recipe): (Option[operator.StackSelection], Bytes) = if is_current {
+            (clone(member.predecessor), clone(member.predecessor_recipe))
+        } else {
+            (clone(member.candidate), clone(member.candidate_recipe))
+        }
+        let action: operator.StackRollbackAction = match group_row(h,
+            member.name) ?=> |e| StackStore(take e) {
+            None => match target {
+                None => RollbackUnchanged("group is already absent"),
+                Some(_) => return Error(StackConflict(
+                    "root \(member.name) is no longer registered")),
+            },
+            Some(g) => {
+                if !is_none(g.class) || !is_none(g.retiring) || registering(h, member.name) {
+                    return Error(StackConflict("\(member.name) is not an available stack root"))
+                }
+                match target {
+                    None => {
+                        let subject = subject_of(h, member.name) ?=> |e| StackStore(take e)
+                        RollbackRetire(take subject)
+                    },
+                    Some(sel) => {
+                        if g.incarnation != sel.incarnation {
+                            return Error(StackConflict("root \(member.name) changed incarnation"))
+                        }
+                        if g.activation == sel.activation && g.assembly == sel.assembly {
+                            RollbackUnchanged("already at activation \(sel.activation)")
+                        } else {
+                            let retained = st(store.get(reader, snap, h.t.activations, (
+                                g.incarnation, sel.activation))) ?=> |e| StackStore(take e)
+                            let root: Bytes = match retained {
+                                Some(found) => clone(found),
+                                None if list.len(sel.assembly) > 0u64 => clone(sel.assembly),
+                                None => return Error(StackConflict(
+                                    "root \(member.name) has no retained release at activation \(sel.activation)")),
+                            }
+                            if !roots_release(g, root) {
+                                return Error(StackConflict(
+                                    "root \(member.name) has no retained release at activation \(sel.activation)"))
+                            }
+                            let subject = subject_of(h, member.name) ?=> |e| StackStore(take e)
+                            let reg = group_registration(h, member.name, g)?
+                            RollbackRelease(take subject, take reg, sel.activation, take root,
+                                take target_recipe)
+                        }
+                    },
+                }
+            },
+        }
+        list.push(mut roots, operator.StackRollbackRoot(name: string.from(member.name), job: false,
+            action: take action))
+    }
+    Ok(StackRollbackAnswer(operator.StackRollbackPlan(stack: string.from(revision.name),
+        revision: clone(digest), current_head: take current_head, is_current: is_current,
+        roots: take roots)))
 }
 
 fn stack_answer(mut h: Host, conn: u64, take reply: Result[operator.Answer, StackError]) {

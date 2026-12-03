@@ -218,6 +218,10 @@ fn operator_vectors() {
         (Ask::Lookup("g".into()), "060000000100000067"),
         (Ask::Backup("g".into()), "090000000100000067"),
         (
+            Ask::StackRollback(vec![0xcc; 32]),
+            "2d00000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        ),
+        (
             Ask::Decide(
                 d(),
                 vec![0xaa],
@@ -371,6 +375,20 @@ fn operator_vectors() {
                 desired_digest: vec![0xbb; 32],
             },
             "1f00000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        ),
+        (
+            Answer::StackRollback(StackRollbackPlan {
+                stack: "app".into(),
+                revision: vec![0xaa; 32],
+                current_head: vec![0xbb; 32],
+                is_current: true,
+                roots: vec![StackRollbackRoot {
+                    name: "api".into(),
+                    job: false,
+                    action: StackRollbackAction::RollbackUnchanged("ok".into()),
+                }],
+            }),
+            "200000000300000061707020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0101000000030000006170690002000000020000006f6b",
         ),
     ];
     for (value, expected) in &asks {

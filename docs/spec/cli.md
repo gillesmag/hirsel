@@ -1214,6 +1214,17 @@ and remedy ([STORE-SPEC §1.2](../../core/programs/store/STORE-SPEC.md) "The evo
 plan"). Its headline, `SE101 accounts Account.bonus`, is the one the deploying release's
 rehearsal printed in its `rollback:` line.
 
+`hirsel rollback --revision REV [--plan] [--plan-out FILE] [--approve held|all|@FILE] [--wait[=DURATION]] [--context NAME|/FILE] [--request-id D] [--json]`
+rolls back an entire saved stack revision identified by its 64-character hexadecimal
+digest `REV`, without requiring `hirsel.hcfg` on disk. If `REV` is the stack's current
+head revision, each non-job root reverts to the predecessor release it held before `REV`
+(or proposes retiring a genesis root with its store kept); if `REV` is an earlier
+revision, each non-job root targets the candidate release `REV` installed. Roots are
+ordered in reverse dependency order, saved as a successor stack revision linked to the
+current head, and executed through the standard deploy and migration-refusal gates.
+Roots already at the target activation and release jobs are reported as unchanged; if
+every root is already at its target, the command exits 0 with `AlreadyAt`.
+
 ## Debug commands
 
 | Command | Result |
