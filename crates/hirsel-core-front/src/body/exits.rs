@@ -159,8 +159,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         // The carried value goes to the exit's join; the rest is cleaned (FAIL-8, 9).
         self.consume(v, n);
-        if let (Some(v), Ok(Rep::Place(id))) = (v, self.rep(ty))
-            && !self.is_view(ty)
+        if let (Some(v), Some(id)) = (v, self.drop_id(ty))
             && self.e.runs_code(id)
         {
             self.pending = Some((AddressBase::Value(v), id));

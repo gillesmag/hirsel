@@ -21,7 +21,7 @@ use hirsel_core_ir::{
     Terminator, Ty, TypeId, UnaryOp, ValueId, Vector,
 };
 use hirsel_core_layout::{
-    Carried, FieldTy, Handle, Layout, Recipe, RecipeRow, Repr as LRepr, Scalar, TypeRef,
+    Carried, FieldTy, Layout, Recipe, RecipeRow, Repr as LRepr, Scalar, TypeRef,
 };
 use hirsel_core_resolve::{CausalRole, Cause, NameScope, Refusal, RefusalDetail, Target};
 use hirsel_core_syntax::{Item, NodeId, NodeKind, Span, TokenKind, byte_value, character_value};
@@ -676,7 +676,7 @@ impl Emitter {
                 return true;
             }
             for f in d.fields.iter().flatten() {
-                if field_runs_code(&f.ty, &mut |r| {
+                if hirsel_core_ir::failure::field_drop_can_fail(&f.ty, &mut |r| {
                     if !seen.contains(&r) {
                         seen.push(r);
                         work.push(r);
@@ -807,22 +807,6 @@ fn clone_body_signature() -> Signature {
 
 fn finalizer_signature() -> Signature {
     Signature::new(vec![Param::Value(Ty::Ptr)], vec![], None)
-}
-
-/// A field whose cleanup runs code by itself; the rows it holds go to `row`.
-fn field_runs_code(t: &FieldTy, row: &mut impl FnMut(TypeId)) -> bool {
-    match t {
-        FieldTy::Inline(r) | FieldTy::Box(r) => {
-            row(TypeId(r.0));
-            false
-        }
-        FieldTy::Seq(e) | FieldTy::Columns(e) | FieldTy::Array(e, _) => field_runs_code(e, row),
-        FieldTy::Map(k, v) => field_runs_code(k, row) || field_runs_code(v, row),
-        // An abandoned task or receiver cleans results or items whose type the handle
-        // does not name, which may run finalizers (CONC-8).
-        FieldTy::Handle(Handle::Task | Handle::Receiver | Handle::Held) => true,
-        _ => false,
-    }
 }
 
 /// The CoreIR type of a scalar value of `ty`, nothing for unit and Never; an error for
@@ -1858,7 +1842,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                         self.address(AddressBase::Value(dest), &[], PlaceTy::Declared(id), n)
                     });
                     self.copy_to(to, v, id, n);
-                    if self.e.runs_code(id) && !self.is_view(self.fd.result) {
+                    if self.e.runs_code(id) && self.drop_id(self.fd.result).is_some() {
                         self.pending = Some((AddressBase::Address(to), id));
                     }
                 }

@@ -2,7 +2,56 @@
 //! may fail. Recursive components without a failure source stay infallible;
 //! bodies defined elsewhere and indirect calls are sources.
 use crate::{BinaryOp, Body, Callee, Inst, Module, RtOp, Terminator, Ty, TypeId};
-use hirsel_core_layout::{FieldTy, RecipeRow, Repr};
+use hirsel_core_layout::{FieldTy, Handle, RecipeRow, Repr};
+
+/// Whether dropping a field of `ty` can execute user code or unwind, queueing
+/// any nested declared rows whose definitions must also be checked.
+pub fn field_drop_can_fail(ty: &FieldTy, row: &mut impl FnMut(TypeId)) -> bool {
+    match ty {
+        FieldTy::Inline(r)
+        | FieldTy::Box(r)
+        | FieldTy::Rc(r)
+        | FieldTy::Arc(r)
+        | FieldTy::Shared(r) => {
+            row(TypeId(r.0));
+            false
+        }
+        FieldTy::Seq(item) | FieldTy::Columns(item) => field_drop_can_fail(item, row),
+        FieldTy::Array(item, n) => *n != 0 && field_drop_can_fail(item, row),
+        FieldTy::Map(key, value) => {
+            field_drop_can_fail(key, row) || field_drop_can_fail(value, row)
+        }
+        FieldTy::OwnFn | FieldTy::Handle(Handle::Task | Handle::Receiver | Handle::Held) => true,
+        FieldTy::Scalar(_)
+        | FieldTy::Vector(_)
+        | FieldTy::RegionRef(_)
+        | FieldTy::Fn
+        | FieldTy::Borrow
+        | FieldTy::View(_)
+        | FieldTy::Handle(
+            Handle::Sender
+            | Handle::Latest
+            | Handle::Client
+            | Handle::Inbox
+            | Handle::Capability
+            | Handle::Causes
+            | Handle::HostFile
+            | Handle::Socket
+            | Handle::Flow
+            | Handle::Secret
+            | Handle::Media
+            | Handle::Code
+            | Handle::CodeSlot,
+        )
+        | FieldTy::Text
+        | FieldTy::FixedSpan(_)
+        | FieldTy::SeqSpan(_)
+        | FieldTy::IndexedSpan(_)
+        | FieldTy::Link(_)
+        | FieldTy::Locator(_)
+        | FieldTy::FrozenBytes => false,
+    }
+}
 
 pub struct Failures {
     /// By function: whether a call of it may fail.

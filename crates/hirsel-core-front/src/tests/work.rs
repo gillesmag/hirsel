@@ -146,3 +146,39 @@ pub(super) fn work(shape: &str, n: usize) -> (u64, u64, usize) {
         probe_clones,
     )
 }
+
+/// Dropping an owning closure (or a container of them) while a local frame list
+/// holds an active admission must emit an explicit failure edge so the frame
+/// charge is refunded if the erased environment's finalizer unwinds.
+#[test]
+fn own_fn_drop_under_live_frame_list_emits_refund_edge() {
+    let source = r#"
+type Hop {
+    step: own[send] fn(u64) -> u64,
+}
+fn run(take hops: List[Hop], n: u64) -> u64 {
+    let mut scratch: List[u64] = list.new()
+    list.push(mut scratch, n)
+    if list.len(hops) > 0u64 {
+        let total = (hops[0u64].step)(scratch[0u64])
+        return total
+    }
+    scratch[0u64]
+}
+"#;
+    let (index, modules) = program_inputs(source);
+    let p = Program::declare(&index, &modules);
+    assert!(p.refusals.is_empty(), "{:?}", p.refusals);
+    let f = p
+        .fns
+        .iter()
+        .position(|fd| fd.path.0.package == package("app") && fd.path.0.name == "run")
+        .unwrap();
+    let mut emitter = Emitter::new();
+    let checked = p.check_lower(f, &mut emitter);
+    assert!(
+        checked.refusals.is_empty() && checked.gaps.is_empty(),
+        "{checked:?}"
+    );
+    wf::module(&emitter.module).expect("lowered module satisfies frame obligations");
+}

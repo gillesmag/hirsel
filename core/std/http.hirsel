@@ -781,7 +781,7 @@ pub opaque resource type ReadPermit: send {
     control: ReadControl,
     armed: bool,
     mark: Option[Sender[()]]
-} drop(permit) {
+} drop(permit) noalloc {
     permit.mark = None
     if permit.armed {
         let _ = channel.try_send(permit.control.inbox, ReadDone(permit.control.slot))

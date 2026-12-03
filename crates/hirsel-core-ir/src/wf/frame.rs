@@ -1,4 +1,5 @@
 use super::*;
+use crate::failure::field_drop_can_fail;
 
 // A join can carry both states. Only FrameActive can refine that union,
 // and a replacement or refund requires an obligation on every incoming path.
@@ -203,22 +204,7 @@ pub(super) fn obligations(
 }
 
 fn drop_can_fail(rows: &[Row], ty: TypeId) -> bool {
-    use hirsel_core_layout::{Body, FieldTy, Handle};
-
-    fn field(ty: &FieldTy, work: &mut Vec<TypeId>) -> bool {
-        match ty {
-            FieldTy::Inline(row) | FieldTy::Box(row) => {
-                work.push(TypeId(row.0));
-                false
-            }
-            FieldTy::Seq(item) | FieldTy::Columns(item) | FieldTy::Array(item, _) => {
-                field(item, work)
-            }
-            FieldTy::Map(key, value) => field(key, work) || field(value, work),
-            FieldTy::Handle(Handle::Task | Handle::Receiver) => true,
-            _ => false,
-        }
-    }
+    use hirsel_core_layout::Body;
 
     let mut seen = std::collections::HashSet::new();
     let mut work = vec![ty];
@@ -229,7 +215,8 @@ fn drop_can_fail(rows: &[Row], ty: TypeId) -> bool {
         let Some(row) = rows.get(ty.index()) else {
             return true;
         };
-        let mut calls = |f: &hirsel_core_layout::Field| field(&f.ty, &mut work);
+        let mut calls =
+            |f: &hirsel_core_layout::Field| field_drop_can_fail(&f.ty, &mut |r| work.push(r));
         if row.finalizer.is_some()
             || match &row.body {
                 Body::Record(fields) => fields.iter().any(calls),
