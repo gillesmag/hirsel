@@ -2,8 +2,10 @@
 """Audit test files against generated Buck targets and the other repo runners.
 
 Run tools/buck2/sync.py --if-stale before invoking this directly. The land
-formatter already synchronizes Buck before calling check().
+formatter already synchronizes Buck before calling check(). Use --execution
+with retained Buck event logs to check fresh ignored-body evidence for HEAD.
 """
+import argparse
 import ast
 from collections import defaultdict
 from dataclasses import dataclass
@@ -19,6 +21,8 @@ try:
     from tools.lib import hcfg
 except ModuleNotFoundError:
     from lib import hcfg
+sys.path.insert(0, str(ROOT / 'tools/buck2'))
+import event_logs
 
 IGNORED = {'--ignored', '--include-ignored'}
 # Directories whose runner selects every @test in them by module, not by name.
@@ -197,17 +201,22 @@ def ignored_buck_runners(root, rules):
             if literal(attrs, 'delegated_cgroup', False):
                 args.append('--exact')
             owner = literal(attrs, 'owner', 'hirsel-core-driver')
-            runners[literal(attrs, 'harness', f'{owner}-unittest')].append(args)
+            runners[literal(attrs, 'harness', f'{owner}-unittest')].append((literal(attrs, 'name'), args))
         if rule == 'hirsel_core_llvm_native_test':
-            runners[literal(attrs, 'binary', 'hirsel-llvm-unittest')].append(literal(attrs, 'selection') or [])
+            runners[literal(attrs, 'binary', 'hirsel-llvm-unittest')].append(
+                (literal(attrs, 'name'), literal(attrs, 'selection') or []))
         if rule == 'hirsel_driver_archive_test':
             harness = literal(attrs, 'harness')
             args = literal(attrs, 'selection')
             if installed := literal(attrs, 'installed_case'):
                 args = [*args, '--exact', installed]
-            runners[harness].append(args)
+            name = literal(attrs, 'name')
             if companion := literal(attrs, 'driver_companion'):
-                runners['hirsel-core-driver-unittest'].append(['--include-ignored', '--exact', companion])
+                runners[harness].append((f'{name}-embed', args))
+                runners['hirsel-core-driver-unittest'].append(
+                    (f'{name}-driver', ['--include-ignored', '--exact', companion]))
+            else:
+                runners[harness].append((name, args))
     return runners
 
 
@@ -335,7 +344,7 @@ def standalone_rust_roots(root, files):
         yield from directory.glob('tests/*.rs')
 
 
-def rust_problems(root, files, rules):
+def rust_problems(root, files, rules, registrations=None):
     cache = {}
 
     def read(path):
@@ -351,32 +360,37 @@ def rust_problems(root, files, rules):
     entries = [(literal(attrs, 'name'), root / literal(attrs, 'crate_root'))
                for rule, attrs in rules if rule == 'hirsel_test']
     entries.extend((None, path) for path in standalone_rust_roots(root, files))
-    fixtures = {label.removeprefix('//:').removesuffix('-harness'): root / literal(attrs, 'script')
-                for rule, attrs in rules if rule == 'hirsel_script_test'
-                for label in (literal(attrs, 'files_env', {}) or {}).values()
-                if label.endswith('-harness')}
+    fixtures = defaultdict(list)
+    for rule, attrs in rules:
+        if rule == 'hirsel_script_test':
+            for label in (literal(attrs, 'files_env', {}) or {}).values():
+                if label.endswith('-harness'):
+                    harness = label.removeprefix('//:').removesuffix('-harness')
+                    fixtures[harness].append((literal(attrs, 'name'), root / literal(attrs, 'script')))
     for harness, entry in entries:
         if not entry.is_file():
             continue
         paths, cases = rust_inventory(entry, read)
         reached.update(paths)
         child_runners = {p: read(p)[0] for p in paths if any(flag in read(p)[0] for flag in IGNORED)}
-        fixture = fixtures.get(harness)
+        fixture_owners = {target for target, fixture in fixtures[harness]
+                          if fixture.is_file() and any(flag in fixture.read_text() for flag in IGNORED)}
         for path, name, body in cases:
             case = path, name
             ignored.add(case)
-            if fixture and fixture.is_file() and any(flag in fixture.read_text() for flag in IGNORED):
-                covered.add(case)
-                continue
-            if any(selected(args, name) for args in runners[harness]):
-                covered.add(case)
-                continue
-            quote = '"' + name + '"'
-            _, syntax = read(path)
-            end = closing(syntax, body)
-            if any(spawns(source[:body] + source[end:] if candidate == path else source, quote)
-                   for candidate, source in child_runners.items()):
-                covered.add(case)
+            owners = fixture_owners | {target for target, args in runners[harness] if selected(args, name)}
+            if not owners:
+                quote = '"' + name + '"'
+                _, syntax = read(path)
+                end = closing(syntax, body)
+                if not any(spawns(source[:body] + source[end:] if candidate == path else source, quote)
+                           for candidate, source in child_runners.items()):
+                    continue
+            covered.add(case)
+            if registrations is not None:
+                # A child can return early when run outside its parent setup.
+                # A direct harness pass cannot attest to the registered spawn.
+                registrations[case].update(owners)
     for path, name in sorted(ignored - covered):
         yield f'{path.relative_to(root)}::{name} (ignored, no runner passes --ignored)'
     for path in sorted(files - reached):
@@ -390,7 +404,7 @@ def spawns(source, quoted_name):
             and re.search(r'\b(?:Command::new|hirsel_test_platform::process::command)\s*\(', blank_rust(source)))
 
 
-def problems(root):
+def problems(root, registrations=None):
     files = workspace_files(root)
     if not (root / 'BUCK').is_file():
         return ['BUCK is missing. Run python3 tools/buck2/sync.py --if-stale.']
@@ -401,7 +415,7 @@ def problems(root):
     runners = python_runners(root, rules)
     findings = [f'{path.relative_to(root)} (Python tests without a runner)'
                 for path in sorted(files - runners) if path.suffix == '.py' and python_tests(path)]
-    findings.extend(rust_problems(root, files, rules))
+    findings.extend(rust_problems(root, files, rules, registrations))
     findings.extend(hirsel_problems(root, files))
     return sorted(findings)
 
@@ -417,5 +431,125 @@ def check(root):
     return not missing
 
 
+BODY_RESULT = re.compile(r'^test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored|skipped|refused)\b')
+SUITE_RESULT = re.compile(r'^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed;')
+UNEXECUTED = {
+    event_logs.SKIP: 'skipped',
+    event_logs.OMITTED: 'omitted',
+    event_logs.FATAL: 'fatal',
+    event_logs.TIMED_OUT: 'timed out',
+    event_logs.INFRA_FAILURE: 'infrastructure failure',
+}
+
+
+def result_bodies(details):
+    """Match completed libtest bodies, retaining the non-execution verdicts."""
+    bodies = defaultdict(set)
+    passed, failed = 0, 0
+    for line in details.splitlines():
+        if match := BODY_RESULT.match(line):
+            bodies[match[1]].add(match[2])
+            passed += match[2] == 'ok'
+            failed += match[2] == 'FAILED'
+        elif match := SUITE_RESULT.match(line):
+            passed -= int(match[1])
+            failed -= int(match[2])
+    if passed or failed:
+        # A partial transcript, a zero-body summary, or a duplicate body line
+        # cannot certify the purported result.
+        return {}
+    return bodies
+
+
+def target_owner(target):
+    return re.sub(r'(?:-cpus-\d+)?-shard-\d+$|-(?:openat2|perf|namespace|file-ring|user-scope)-\d+$',
+                  '', target.removeprefix('root//:').removeprefix('//:'))
+
+
+def execution_problems(root, registrations, sha, logs, *, target=None, case=None):
+    if target:
+        target = target.removeprefix('root//:').removeprefix('//:')
+    selected_cases = {key: owners for key, owners in registrations.items()
+                      if (not case or case == key[1]) and (not target or target_owner(target) in owners)}
+    if not selected_cases:
+        return ['the selection has no registered ignored bodies']
+    findings = []
+    observed = defaultdict(set)
+    for log in logs:
+        invocation = {}
+        try:
+            records = event_logs.test_results(log, all_results=True, invocation=invocation,
+                                              history=event_logs.NoTestHistory())
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            findings.append(f'{log} (could not read execution evidence: {error})')
+            continue
+        actual_sha = invocation.get('git_revision')
+        if actual_sha != sha or invocation.get('has_local_changes') is not False or invocation.get('command_error'):
+            findings.append(f'{log} (expected clean execution at {sha}, got {actual_sha or "unknown SHA"})')
+            continue
+        for label, record in records:
+            name = label.removeprefix('root//:').removeprefix('//:')
+            if target and name != target and target_owner(name) != target:
+                continue
+            owner = target_owner(name)
+            status = record.get('status')
+            if status in UNEXECUTED:
+                observed[owner, None].add(UNEXECUTED[status])
+                continue
+            provenance = record.get('provenance', {})
+            if status not in (event_logs.PASS, event_logs.FAIL) or provenance.get('execution') != 'fresh':
+                continue
+            if status == event_logs.PASS and not provenance.get('command_succeeded'):
+                continue
+            for body, outcomes in result_bodies(record['details']).items():
+                observed[owner, body].update(outcomes)
+    for (path, name), owners in sorted(selected_cases.items()):
+        outcomes = set().union(*(observed[owner, name] for owner in owners))
+        if not outcomes:
+            outcomes = set().union(*(observed[owner, None] for owner in owners))
+        if 'FAILED' in outcomes or 'ok' not in outcomes:
+            if outcomes:
+                result = ', '.join(sorted(outcomes))
+            elif owners:
+                result = 'no executed result'
+            else:
+                result = 'no executed child receipt from the registered parent'
+            findings.append(f'{path.relative_to(root)}::{name} ({result} at {sha})')
+    return findings
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--execution', action='append', type=Path, help='retained Buck event log')
+    parser.add_argument('--target', help='audit one owning Buck test target or test family')
+    parser.add_argument('--case', help='audit one exact ignored libtest name')
+    args = parser.parse_args()
+    if not args.execution:
+        if args.target or args.case:
+            parser.error('--target and --case require --execution')
+        return 0 if check(ROOT) else 1
+
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=ROOT, text=True).strip()
+
+    if git('status', '--porcelain'):
+        parser.error('execution audit requires a clean checkout')
+    sha = git('rev-parse', 'HEAD')
+    registrations = defaultdict(set)
+    try:
+        findings = problems(ROOT, registrations)
+        findings.extend(execution_problems(ROOT, registrations, sha, args.execution,
+                                           target=args.target, case=args.case))
+        if git('rev-parse', 'HEAD') != sha or git('status', '--porcelain'):
+            findings.append('checkout changed during the execution audit')
+    except (OSError, ValueError, hcfg.ProjectionUnavailable, subprocess.CalledProcessError) as error:
+        findings = [str(error)]
+    for problem in findings:
+        print(f'runner-completeness: {problem}')
+    if not findings:
+        print(f'runner-completeness: verified registered ignored bodies at {sha}')
+    return 1 if findings else 0
+
+
 if __name__ == '__main__':
-    sys.exit(0 if check(ROOT) else 1)
+    sys.exit(main())

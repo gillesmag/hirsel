@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Runner audit regressions with the same Buck and source inputs as the land gate."""
 from pathlib import Path
+from io import StringIO
+import json
+from collections import defaultdict
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_test_runners as runners
@@ -65,7 +69,9 @@ def hirsel_test():
         ])
         with path.open('a') as source:
             source.write('fn parent() { Command::new(exe).args(["laws::child", "--ignored", "--exact"]); }\n')
-        self.assertEqual(runners.problems(self.root), [])
+        registrations = defaultdict(set)
+        self.assertEqual(runners.problems(self.root, registrations), [])
+        self.assertEqual(registrations, {(path, 'laws::child'): set()})
 
     def test_ignored_macro_templates_name_invocations_instead_of_the_next_helper(self):
         text = '\n'.join([
@@ -74,6 +80,65 @@ def hirsel_test():
             'controls!(first);', 'controls!(second);', 'fn ordinary_helper() {}'])
         found = runners.ignored_declarations(runners.blank_rust(text))
         self.assertEqual([name for name, _ in found], ['first', 'second'])
+
+    def test_execution_audit_joins_the_registered_target_body_and_clean_sha(self):
+        self.write('crates/example/src/lib.rs', '#[test]\n#[ignore]\nfn selected_body() {}\n')
+        self.write('tools/buck2/defs.bzl', 'def hirsel_core_llvm_native_test(selection):\n    _rust_test(args=selection)\n')
+        with (self.root / 'BUCK').open('a') as buck:
+            buck.write('hirsel_core_llvm_native_test(name="native", binary="example", '
+                       'selection=["selected_body", "--ignored", "--exact"])\n')
+        sha = 'a' * 40
+        check_output = subprocess.check_output
+
+        def fixture_git(command, **kwargs):
+            if command == ['git', 'rev-parse', 'HEAD']:
+                return sha
+            if command == ['git', 'status', '--porcelain']:
+                return ''
+            return check_output(command, **kwargs)
+
+        def run_log(name, revision, details, *, label='native', status=1, cached=False, dirty=False):
+            def event(kind, key, payload):
+                return dict(Event=dict(data={kind: dict(data={key: payload})}))
+            rows = [
+                event('Instant', 'VersionControlRevision', dict(git_revision=revision, has_local_changes=dirty)),
+                event('SpanEnd', 'TestRun', dict(
+                    suite=dict(target_label=dict(label=dict(package='root//', name=label))),
+                    command_report=dict(status={'Success': {}}, details=dict(
+                        command_kind=dict(command={'RemoteCommand': dict(cache_hit=cached)}),
+                    )),
+                )),
+                event('Instant', 'TestResult', dict(name='root//:' + label, status=status, details=details)),
+            ]
+            return self.write('.git/' + name, '\n'.join(map(json.dumps, rows)))
+
+        passing = 'test selected_body ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n'
+        failed = 'test selected_body ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored;\n'
+        zero = 'running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored;\n'
+        accepted = run_log('accepted.jsonl', sha, passing)
+        red = run_log('red.jsonl', sha, failed, status=2)
+        logs = [
+            ([accepted], 0, 'verified registered ignored bodies'), ([red, accepted], 1, 'FAILED, ok'),
+            ([run_log('wrong-sha.jsonl', 'e' * 40, passing)], 1, 'expected clean execution'),
+            ([run_log('dirty.jsonl', sha, passing, dirty=True)], 1, 'expected clean execution'),
+            ([run_log('empty.jsonl', sha, zero)], 1, 'no executed result'),
+            ([run_log('false-pass.jsonl', sha, 'test selected_body ... ok\n' + zero)], 1, 'no executed result'),
+            ([run_log('skipped.jsonl', sha, passing, status=3)], 1, 'skipped at'),
+            ([run_log('omitted.jsonl', sha, passing, status=4)], 1, 'omitted at'),
+            ([run_log('cached.jsonl', sha, passing, cached=True)], 1, 'no executed result'),
+            ([run_log('wrong-owner.jsonl', sha, passing, label='other')], 1, 'no executed result'),
+            ([run_log('refused.jsonl', sha, 'test selected_body ... refused\n' + zero)], 1, 'refused at'),
+        ]
+        for receipts, code, message in logs:
+            with self.subTest(receipts=receipts):
+                argv = ['checker', '--target', '//:native', '--case', 'selected_body']
+                argv += [word for log in receipts for word in ('--execution', str(log))]
+                with patch.object(runners, 'ROOT', self.root), patch.object(sys, 'argv', argv), \
+                        patch.object(runners.subprocess, 'check_output', fixture_git), \
+                        patch('sys.stdout', new_callable=StringIO) as stdout:
+                    self.assertEqual(runners.main(), code)
+                    self.assertIn(message, stdout.getvalue())
+
 
     def test_python_data_and_uncompiled_rust_files_do_not_count_as_runners(self):
         self.write('tools/stray.py', 'def test_stray(): pass\n')
