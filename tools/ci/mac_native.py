@@ -233,7 +233,7 @@ def build_driver(destination, inputs):
     linker.unlink()
     linker.symlink_to(llvm / "bin/ld.lld")
     subprocess.run(
-        ["python3", ROOT / "tools/toolchain-dist/toolchain_programs.py", "store-retain",
+        ["python3", ROOT / "tools/toolchain-dist/store_retain.py", "link",
          compiler, ROOT / "tools/toolchain-dist/product.hcfg", ROOT / "core",
          checked / "libhirsel_store_retain.a", kit, llvm / "bin/llvm-ar",
          checked / "store-retain-work", destination / "store-retain"],

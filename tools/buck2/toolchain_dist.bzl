@@ -574,12 +574,12 @@ def _store_retain_impl(ctx):
     output = ctx.actions.declare_output("store_retain")
     target = [ctx.attrs.target] if ctx.attrs.target else []
     ctx.actions.run(
-        cmd_args("/bin/sh", "-c", SCRATCH_SH + 'programs="$1"; compiler="$2"; product="$3"; libs="$4"; runner="$5"; kit="$6"; ar="$7"; out="$8"; shift 8; exec python3 "$programs" store-retain "$compiler" "$product" "$libs" "$runner" "$kit" "$ar" "$scratch" "$out" "$@"', "sh",
-                 ctx.attrs._programs, ctx.attrs.hirsel[DefaultInfo].default_outputs[0], ctx.attrs._product,
+        cmd_args("/bin/sh", "-c", SCRATCH_SH + 'retain="$1"; compiler="$2"; product="$3"; libs="$4"; runner="$5"; kit="$6"; ar="$7"; out="$8"; shift 8; exec python3 "$retain" link "$compiler" "$product" "$libs" "$runner" "$kit" "$ar" "$scratch" "$out" "$@"', "sh",
+                 ctx.attrs._retain, ctx.attrs.hirsel[DefaultInfo].default_outputs[0], ctx.attrs._product,
                  libraries, runner, ctx.attrs._kit[DefaultInfo].default_outputs[0],
                  cmd_args(ctx.attrs._llvm[DefaultInfo].default_outputs[0], format = "{}/bin/llvm-ar"),
                  output.as_output(), target,
-                 hidden = [ctx.attrs._hcfg, ctx.attrs._link] + ctx.attrs._hcfg_lib + ctx.attrs.llvm_libraries[DefaultInfo].default_outputs),
+                 hidden = [ctx.attrs._hcfg, ctx.attrs._link, ctx.attrs._programs] + ctx.attrs._hcfg_lib + ctx.attrs.llvm_libraries[DefaultInfo].default_outputs),
         env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
         category = "store_retain_link",
     )
@@ -596,6 +596,7 @@ _store_retain = rule(
         "_hcfg_lib": attrs.list(attrs.source(), default = _HCFG_LIB),
         "_product": attrs.source(default = "root//tools/toolchain-dist:product.hcfg"),
         "_programs": attrs.source(default = "root//tools/toolchain-dist:toolchain_programs.py"),
+        "_retain": attrs.source(default = "root//tools/toolchain-dist:store_retain.py"),
         "_kit": attrs.dep(default = "root//tools/buck2/native-toolchain:kit"),
         "_link": attrs.source(default = "root//tools/toolchain-dist:link_exec_helper.py"),
         "_llvm": attrs.dep(default = "toolchains//:clang"),
@@ -623,13 +624,13 @@ def _store_retain_darwin_program_impl(ctx):
     output = ctx.actions.declare_output("store-retain-program.a")
     ctx.actions.run(
         cmd_args("/bin/sh", "-c", SCRATCH_SH +
-                 'programs="$1"; compiler="$2"; product="$3"; libs="$4"; llvm="$5"; parts="$6"; runtime="$7"; out="$8"; target="$9"; ' +
-                 'python3 "$programs" store-retain-adapter "$compiler" "$product" "$libs" "$llvm/bin/llvm-ar" "$scratch" "$scratch/store.a" "$target" && ' +
+                 'retain="$1"; compiler="$2"; product="$3"; libs="$4"; llvm="$5"; parts="$6"; runtime="$7"; out="$8"; target="$9"; ' +
+                 'python3 "$retain" adapter "$compiler" "$product" "$libs" "$llvm/bin/llvm-ar" "$scratch" "$scratch/store.a" "$target" && ' +
                  'exec python3 "$parts" --llvm "$llvm" --archive "$runtime" --native-archive "$scratch/store.a" --stripped "$out"', "sh",
-                 ctx.attrs._programs, ctx.attrs.hirsel[DefaultInfo].default_outputs[0], ctx.attrs._product,
+                 ctx.attrs._retain, ctx.attrs.hirsel[DefaultInfo].default_outputs[0], ctx.attrs._product,
                  libraries, llvm, ctx.attrs._parts, ctx.attrs.runtime[DefaultInfo].default_outputs[0],
                  output.as_output(), APPLE_TARGETS["macos"]["triple"],
-                 hidden = [ctx.attrs._hcfg] + ctx.attrs._hcfg_lib + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
+                 hidden = [ctx.attrs._hcfg, ctx.attrs._programs] + ctx.attrs._hcfg_lib + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
         env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
         category = "store_retain_darwin_program",
     )
@@ -645,6 +646,7 @@ _store_retain_darwin_program = rule(
         "_hcfg_lib": attrs.list(attrs.source(), default = _HCFG_LIB),
         "_product": attrs.source(default = "root//tools/toolchain-dist:product.hcfg"),
         "_programs": attrs.source(default = "root//tools/toolchain-dist:toolchain_programs.py"),
+        "_retain": attrs.source(default = "root//tools/toolchain-dist:store_retain.py"),
         "_llvm": attrs.dep(default = "toolchains//:clang"),
         "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
         "_parts": attrs.source(default = "//tools/buck2:runtime_parts.py"),

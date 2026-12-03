@@ -153,7 +153,7 @@ def file_class(relative):
                     rpaths=[], init=None)
     if relative in {'libexec/hirsel/store_retain', 'libexec/hirsel/prof', 'libexec/hirsel/pack_host'}:
         # Host tools like the compiler: the system linker links their Rust
-        # main against the SDK (toolchain_programs.link_darwin_host for the
+        # main against the SDK (store_retain.link_darwin_host for the
         # receiver, cargo for the profiler), and their allocator may register
         # initializers.
         return dict(filetype=MH_EXECUTE, dylibs={LIBSYSTEM, SYSTEM['CoreFoundation'], SYSTEM['Security'], LIBICONV},
@@ -538,7 +538,7 @@ def build(output, work, archives):
     run(['cargo', 'build', '--locked', '--profile', 'dist', '--target', TARGET,
          '--jobs', '8', '-p', receiver, '--lib'], cwd=ROOT, env=env)
     retain = scratch / 'store_retain'
-    run([sys.executable, programs, 'store-retain', compiler, Path(__file__).with_name('product.hcfg'),
+    run([sys.executable, programs.with_name('store_retain.py'), 'link', compiler, programs.with_name('product.hcfg'),
          ROOT / 'core', work / 'target' / TARGET / 'dist' / 'libhirsel_store_retain.a',
          kit, llvm / 'bin/llvm-ar', scratch, retain], env=install)
     run([sys.executable, programs, 'helpers', Path(__file__).with_name('product.hcfg'),

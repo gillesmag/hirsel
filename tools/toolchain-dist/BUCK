@@ -12,6 +12,7 @@ export_file(name = "notices.py", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "release_version.py", mode = "reference", visibility = ["PUBLIC"])
 
 export_file(name = "toolchain_programs.py", mode = "reference", visibility = ["PUBLIC"])
+export_file(name = "store_retain.py", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "darwin_foreign.py", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "link_exec_helper.py", mode = "reference", visibility = ["PUBLIC"])
 
