@@ -531,8 +531,8 @@ fn confirm_bucket_revoked(mut db: store.Db, tables: ControlTables, cell: store.C
     Ok(store.copy_env(done.value))
 }
 
-// A repeated report retries the independent Bucket read. Only a verified receipt from the
-// designated eraser and a definite NotFound can settle this generation.
+// Keep the verified Finish receipt with exactly the designation it completes. Losing the
+// eraser after this commit does not lose the right to retry the independent Bucket read.
 fn receive_erased(mut db: store.Db, mut c: Control, orders: DeliveryTables, who: GenesisRecipient,
     generation: u64, sig: Bytes) -> Result[(), MoveError] waits {
     let snap = store.snapshot(db)
@@ -546,9 +546,11 @@ fn receive_erased(mut db: store.Db, mut c: Control, orders: DeliveryTables, who:
     if removal.phase != Erasing || removal.outstanding != 0 || removal.generation != generation {
         return Ok(())
     }
-    let Some(job) = store.get(reader, snap, c.tables.erase_orders, who.place) ?=> |_| Storage else {
+    let Some(saved) = store.get(reader, snap, c.tables.erase_orders,
+        who.place) ?=> |_| Storage else {
         return Ok(())
     }
+    let mut job = saved
     if job.order.place != who.place || job.order.node != who.node || job.order.incarnation !=
         who.incarnation || job.order.generation != generation {
         return Ok(())
@@ -565,24 +567,57 @@ fn receive_erased(mut db: store.Db, mut c: Control, orders: DeliveryTables, who:
         sig) {
         return Ok(())
     }
-    attach_head(mut c, who.place)?
-    let Some(take held) = map.remove(mut c.heads, who.place) else {
-        return Ok(())
+    if option.is_none(job.receipt) {
+        job.receipt = Some(clone(sig))
+        let written = store.run(mut db, None, (store.copy_env(c.tables.erase_orders), who.place,
+            (clone(job) : EraseDelivery)), fn(mut tx, e) -> Result[bool, store.Error] {
+            let Some(current) = store.fetch(tx, e.0, e.1)? else {
+                return Ok(false)
+            }
+            if current.order != e.2.order || current.claim != e.2.claim || option.is_some(
+                current.receipt) {
+                return Ok(false)
+            }
+            store.put(mut tx, e.0, e.1, clone(e.2))?
+            Ok(true)
+        }) ?=> |_| Storage
+        let Committed(done) = written else {
+            return Error(Storage)
+        }
+        let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+        if !done.value {
+            return Ok(())
+        }
+    }
+    let _ = settle_erased(mut db, mut c, removal, job)?
+    Ok(())
+}
+
+fn settle_erased(mut db: store.Db, mut c: Control, removal: Removal, job: EraseDelivery) -> Result[
+    bool, MoveError] waits {
+    if option.is_none(job.receipt) {
+        return Ok(false)
+    }
+    let place = job.order.place
+    attach_head(mut c, place)?
+    let Some(take held) = map.remove(mut c.heads, place) else {
+        return Ok(false)
     }
     let mut client = take held
     let observed = store.head_view(mut client, None, HEAD_OP_MS)
-    map.insert(mut c.heads, who.place, take client)
+    map.insert(mut c.heads, place, take client)
     let Error(NotFound) = observed else {
-        return Ok(())
+        return Ok(false)
     }
-    let mut completed = take removal
+    let mut completed: Removal = clone(removal)
     completed.phase = Removed
-    let ran = store.run(mut db, None, (store.copy_env(c.tables), who.place, take completed,
-        take job), fn(mut tx, e) -> Result[bool, store.Error] {
+    let ran = store.run(mut db, None, (store.copy_env(c.tables), place, take completed,
+        store.copy_env(job)), fn(mut tx, e) -> Result[bool, store.Error] {
         let Some(current) = store.fetch(tx, e.0.erase_orders, e.1)? else {
             return Ok(false)
         }
-        if current.order != e.3.order || current.claim != e.3.claim {
+        if current.order != e.3.order || current.claim != e.3.claim || current.receipt !=
+            e.3.receipt {
             return Ok(false)
         }
         let Some(pending) = store.fetch(tx, e.0.removals, e.1)? else {
@@ -600,15 +635,16 @@ fn receive_erased(mut db: store.Db, mut c: Control, orders: DeliveryTables, who:
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
     if done.value {
-        let _ = map.remove(mut c.erases, who.place)
+        let _ = map.remove(mut c.erases, place)
     }
-    Ok(())
+    Ok(done.value)
 }
 
 pub type EraseDelivery: codec + send {
     order: Order,
     claim: Bytes,
-    signature: Bytes
+    signature: Bytes,
+    receipt: Option[Bytes]
 }
 
 fn eraser_node(c: Control, db: store.Db, hub: host_links.HostLinks, group: String, holder: u64) ->
@@ -691,7 +727,8 @@ fn record_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, hub: host
     let Some(take signature) = sign_remove(d.signer, order, raw) else {
         return Error(Storage)
     }
-    let dispatch = EraseDelivery(order: take order, claim: take raw, signature: take signature)
+    let dispatch = EraseDelivery(order: take order, claim: take raw, signature: take signature,
+        receipt: None)
     let mut next = removal
     next.phase = Erasing
     let ran = store.run(mut db, None,
@@ -752,8 +789,8 @@ fn recheck_detached(mut c: Control, mut db: store.Db, place: u64, generation: u6
 
 // The exact detached head has been read twice. The final order waits for the stream
 // barrier over the frozen inventory, and Detach repeats until then.
-fn resume_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, place: u64) -> Result[Option[
-    EraseDelivery], MoveError] waits {
+fn resume_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, place: u64,
+    removal: Removal) -> Result[Option[EraseDelivery], MoveError] waits {
     let reader = store.reader(db, 1048576u64) ?=> |_| Storage
     let snap = store.snapshot(db)
     let Some(prior) = store.get(reader, snap, c.tables.erase_orders, place) ?=> |_| Storage else {
@@ -762,6 +799,9 @@ fn resume_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, place: u6
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let claim = std.codec.decode(codec, prior.claim) ?=> |_| Storage
     if claim.step == FinishErase {
+        if settle_erased(mut db, mut c, removal, prior)? {
+            return Ok(None)
+        }
         return Ok(Some(take prior))
     }
     let Some(id) = claim.store else {
@@ -790,7 +830,8 @@ fn resume_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, place: u6
     let Some(take sig) = sign_remove(d.signer, prior.order, raw) else {
         return Error(Storage)
     }
-    let next = EraseDelivery(order: clone(prior.order), claim: take raw, signature: take sig)
+    let next = EraseDelivery(order: clone(prior.order), claim: take raw, signature: take sig,
+        receipt: None)
     let ran = store.run(mut db, None,
         (store.copy_env(c.tables.erase_orders), place, (clone(next) : EraseDelivery)), fn(mut tx,
         e) -> Result[(), store.Error] {
@@ -823,11 +864,11 @@ pub fn erase_pump(mut c: Control, d: Deliveries, mut db: store.Db, mut hub: host
         request_nonuse(d, c.tables, mut db, mut hub, clock, place, removal.generation)?
         let work = match removal.phase {
             ReadyToErase => record_erase_order(mut c, d, mut db, hub, place, removal)?,
-            Erasing => resume_erase_order(mut c, d, mut db, place)?,
+            Erasing => resume_erase_order(mut c, d, mut db, place, removal)?,
             _ => None,
         }
         if let Some(take dispatch) = take work {
-            let EraseDelivery(order: take order, claim: take claim, signature: take signature) =
+            let EraseDelivery(order: take order, claim: take claim, signature: take signature, ..) =
                 take dispatch
             let dst = order.node
             send(mut hub, dst, 0, EraseOrder(take order, take claim, take signature))

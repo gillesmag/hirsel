@@ -299,7 +299,7 @@ fn law_deleted_message(who: live.GenesisRecipient, gen: u64, message: Bytes, key
 
 fn law_erase_job(place: u64, raw: Bytes) -> live.EraseDelivery {
     live.EraseDelivery(order: live.Order(group: "b", place, node: 1, incarnation: 6, generation: 2),
-        claim: clone(raw), signature: list.new())
+        claim: clone(raw), signature: list.new(), receipt: None)
 }
 
 @test
@@ -357,9 +357,25 @@ fn unbound_removal_requires_catalog_and_absent_head(network: Net, clock: Clock, 
             fail("unattested StoreDeleted settled an unbound removal")
         }
     }
+    let Some(take client) = map.remove(mut cl.control.heads, 2u64) else {
+        fail("fixture: missing controller Bucket client")
+    }
     relay_deleted(mut cl, clock, random, genuine)
-    let RemovalRecorded(2u64, Removed, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
-        fail("valid removal receipt and absent head did not settle removal")
+    let RemovalRecorded(2u64, Erasing, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("valid removal receipt settled without a Bucket read")
+    }
+    let _ = result.unwrap(store.checkpoint(mut cl.db))
+    cl.control = result.unwrap(live.control_open(cl.db, 0, clone(cl.control.tables),
+        fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
+        barrier_window_ms: None)))
+    result.unwrap(live.control_attach(mut cl.control, 2, take client))
+    let started = host.mono_ns(clock)
+    loop {
+        move_step(mut cl, clock, random)
+        if let RemovalRecorded(2u64, Removed, 0u64) = operator_ask(mut cl, RemovePlace(2)) {
+            break
+        }
+        check_time(clock, started, "restart lost the receipt before the independent read")
     }
     move_done(take cl)
 }
