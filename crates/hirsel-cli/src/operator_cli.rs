@@ -148,13 +148,6 @@ impl Approvals {
     }
 }
 
-fn grant(grants: &mut hirsel_pkg::package_dir::Grants, value: &str) -> Result<(), Error> {
-    if !(value.starts_with("Foreign=") || value.starts_with("Exec=")) {
-        return Err("attested recipes fix their own bindings; the group may list only Foreign and Exec approvals".into());
-    }
-    grants.grant(value)
-}
-
 fn approvals(grants: hirsel_pkg::package_dir::Grants) -> Approvals {
     let exec: BTreeSet<String> = grants
         .exec
@@ -236,13 +229,13 @@ fn report_json(report: &Report) -> serde_json::Value {
     let pause = match &report.pause {
         Pause::NotStarted => serde_json::json!({"state": "not started"}),
         Pause::AwaitWrite => serde_json::json!({"state": "awaiting a write"}),
-        Pause::Measured(ns) => serde_json::json!({"state": "measured", "ns": ns}),
+        Pause::Measured(ns) => serde_json::json!({"state": "measured", "ns": ns.to_string()}),
         Pause::MeasurementLost => serde_json::json!({"state": "measurement lost"}),
         Pause::StartFailed(why) => serde_json::json!({"state": "start failed", "detail": why}),
     };
     serde_json::json!({
-        "fetch_ns": report.fetch_ns,
-        "assemble_ns": report.assemble_ns,
+        "fetch_ns": report.fetch_ns.map(|v| v.to_string()),
+        "assemble_ns": report.assemble_ns.map(|v| v.to_string()),
         "pause": pause,
         "preview": preview_json(&report.preview),
     })
@@ -250,6 +243,16 @@ fn report_json(report: &Report) -> serde_json::Value {
 
 fn attempt_hex(a: &Attempt) -> String {
     hex::encode(&a.bytes())
+}
+
+pub(super) fn principal_json(principal: &operator::Principal) -> serde_json::Value {
+    match principal {
+        operator::Principal::Uid(uid) => serde_json::json!({"uid": uid}),
+        operator::Principal::Key(key) => serde_json::json!({"key": hex::encode(key)}),
+        operator::Principal::HubClass(hub, param) => {
+            serde_json::json!({"hub": hub, "param": param})
+        }
+    }
 }
 
 fn state_json(
@@ -260,13 +263,9 @@ fn state_json(
 ) -> serde_json::Value {
     let mut out = serde_json::json!({
         "request": hex::encode(d),
-        "principal": match principal {
-            operator::Principal::Uid(uid) => serde_json::json!({"uid":uid}),
-            operator::Principal::Key(key) => serde_json::json!({"key":hex::encode(key)}),
-            operator::Principal::HubClass(hub, param) => serde_json::json!({"hub":hub,"param":param}),
-        },
+        "principal": principal_json(principal),
         "group": group.name,
-        "incarnation": group.incarnation,
+        "incarnation": group.incarnation.to_string(),
     });
     let fields = match phase {
         Phase::AwaitInput(a) => {
@@ -281,13 +280,13 @@ fn state_json(
         }
         Phase::Preparing(a) => serde_json::json!({"phase": "preparing", "attempt": attempt_hex(a)}),
         Phase::Pending(a, v) => {
-            serde_json::json!({"phase": "pending", "attempt": attempt_hex(a), "activation": v})
+            serde_json::json!({"phase": "pending", "attempt": attempt_hex(a), "activation": v.to_string()})
         }
         Phase::Undecided(a, v, why) => {
-            serde_json::json!({"phase": "reconciling", "attempt": attempt_hex(a), "activation": v, "reason": why})
+            serde_json::json!({"phase": "reconciling", "attempt": attempt_hex(a), "activation": v.to_string(), "reason": why})
         }
         Phase::Installed(v, assembly, report) => serde_json::json!({
-            "phase": "installed", "activation": v, "assembly": hex::encode(assembly), "report": report_json(report),
+            "phase": "installed", "activation": v.to_string(), "assembly": hex::encode(assembly), "report": report_json(report),
         }),
         Phase::AwaitStore(_) => serde_json::json!({"phase":"awaiting child acceptance"}),
         Phase::Retiring => serde_json::json!({"phase":"retiring"}),

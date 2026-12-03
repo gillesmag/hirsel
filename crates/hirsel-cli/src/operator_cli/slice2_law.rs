@@ -288,3 +288,529 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
     assert_eq!(err.field, Some("manifest"));
     assert!(err.to_string().contains("missing.hcfg"), "{err}");
 }
+
+#[test]
+fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() {
+    use super::{conversation, saved_plan};
+    use crate::{
+        launcher::session::{Grants, Group, Wire},
+        operator::*,
+    };
+    use serde_json::Value;
+    use sha2::{Digest, Sha256};
+    use std::{
+        fs,
+        io::{Read, Write},
+        os::unix::{
+            fs::PermissionsExt,
+            net::{UnixListener, UnixStream},
+        },
+        path::Path,
+        process::Command,
+    };
+
+    const AUTHORITY: u128 = 0x112233445566778899aabbccddeeff00;
+    const REQ: [u8; 16] = [0x3c; 16];
+    let (hi, lo) = ((AUTHORITY >> 64) as u64, AUTHORITY as u64);
+
+    let uncomputed_plan = DeployPlan {
+        recovery: None,
+        domain: "hirsel.host.deploy.plan.v1".into(),
+        authority: CatalogStore { hi, lo },
+        request: REQ.to_vec(),
+        intent_digest: vec![0x11; 32],
+        desired_digest: Some(vec![0x22; 32]),
+        input_digest: vec![0x33; 32],
+        create: Some(Registration {
+            name: "hub".into(),
+            tenant: "t".into(),
+            desired: b"row".to_vec(),
+            workdir: "/srv/hub".into(),
+            trusted: true,
+            listen: "127.0.0.1:8080".into(),
+            store: "/srv/hub/live".into(),
+            memory: Some(268_435_456),
+            args: vec![],
+            record: None,
+            fronts: vec![],
+            packages: vec![],
+            classes: vec![ClassLine {
+                param: "tenants".into(),
+                template: ClassTemplate::Fixed([0xab; 32]),
+                grants: vec!["Clock".into()],
+                children: 16,
+                memory: Some(67_108_864),
+                retire: Disposal::Keep,
+            }],
+        }),
+        entries: None,
+        incarnation: Some(9),
+        subject: Precondition {
+            name: "hub".into(),
+            generation: 9,
+            predecessor: None,
+            assembly: vec![],
+            store_id: None,
+            policy_digest: vec![],
+        },
+        facts: Decision {
+            gate_toolchain: None,
+            tree: None,
+            root: Some(vec![0x44; 32]),
+            stage: DecisionStage::Creation,
+            grants: Grants::default(),
+            approvals: None,
+            migration: None,
+            triggers: TriggerReport::default(),
+            classes: vec![ClassCount {
+                param: "tenants".into(),
+                children: 16,
+            }],
+        },
+    };
+    let uncomputed_hash = Sha256::digest(uncomputed_plan.encode()).to_vec();
+
+    // Check computed triggers keep u64 counters as decimal strings and u32 classes numeric.
+    let mut computed_plan = uncomputed_plan.clone();
+    computed_plan.entries = Some(vec![]);
+    computed_plan.facts.triggers.rows.push(TriggerLine {
+        class: 1,
+        kind: 1,
+        path: b"orders/send".to_vec(),
+        schema: vec![5; 32],
+        hold: Some(HeldBy::Cut),
+        fate: None,
+        count: u64::MAX,
+        earliest_due: 42,
+    });
+    let computed_hash = Sha256::digest(computed_plan.encode()).to_vec();
+    let computed_json = conversation::plan_json(&computed_plan, &computed_hash);
+    assert_eq!(
+        computed_json["facts"]["triggers"]["rows"][0]["count"],
+        u64::MAX.to_string()
+    );
+    assert_eq!(
+        computed_json["facts"]["triggers"]["rows"][0]["earliest_due"],
+        "42"
+    );
+    assert_eq!(computed_json["facts"]["classes"][0]["children"], 16);
+    assert_eq!(computed_json["create"]["places"][0]["children"], 16);
+
+    let exe = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").expect("bare driver"))
+        .canonicalize()
+        .unwrap();
+    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
+    let temp = tempfile::tempdir_in(parent).unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let state = root.join("state");
+    fs::create_dir_all(&state).unwrap();
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::launcher::admit::write_envelope(
+        &state,
+        &hirsel_core_driver::code_admission::limits::control_limits(),
+        Default::default(),
+    )
+    .unwrap();
+    let sock_path = state.join("operator.sock");
+    let listener = UnixListener::bind(&sock_path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let read_ask = |socket: &mut UnixStream| -> Ask {
+        let mut size = [0; 4];
+        socket.read_exact(&mut size).unwrap();
+        let mut body = vec![0; u32::from_le_bytes(size) as usize];
+        socket.read_exact(&mut body).unwrap();
+        Ask::decode(&body).unwrap()
+    };
+    let send_answer = |socket: &mut UnixStream, reply: Answer| {
+        let bytes = reply.encode();
+        socket
+            .write_all(&(bytes.len() as u32).to_le_bytes())
+            .unwrap();
+        socket.write_all(&bytes).unwrap();
+    };
+
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done_host = done.clone();
+    let plan_for_host = uncomputed_plan.clone();
+    let hash_for_host = uncomputed_hash.clone();
+    let host = std::thread::spawn(move || {
+        let mut served = 0usize;
+        while served < 2 {
+            match listener.accept() {
+                Ok((mut socket, _)) => {
+                    socket.set_nonblocking(false).unwrap();
+                    socket
+                        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                        .unwrap();
+                    assert_eq!(read_ask(&mut socket), Ask::Identify);
+                    send_answer(&mut socket, Answer::Catalog(hi, lo));
+                    let Ask::Pinned(got_hi, got_lo, inner) = read_ask(&mut socket) else {
+                        panic!("expected pinned request");
+                    };
+                    assert_eq!((got_hi, got_lo), (hi, lo));
+                    match Ask::decode(&inner).unwrap() {
+                        Ask::Status(d) => {
+                            assert_eq!(d, REQ);
+                            send_answer(
+                                &mut socket,
+                                Answer::State(
+                                    REQ.to_vec(),
+                                    Principal::Uid(1001),
+                                    Group {
+                                        name: "hub".into(),
+                                        incarnation: 9,
+                                    },
+                                    Input::Publication(vec![0x44; 32]),
+                                    Phase::AwaitDecision(Box::new(plan_for_host.facts.clone())),
+                                ),
+                            );
+                        }
+                        Ask::Plan(d) => {
+                            assert_eq!(d, REQ);
+                            send_answer(
+                                &mut socket,
+                                Answer::Plan(plan_for_host.clone(), hash_for_host.clone()),
+                            );
+                        }
+                        other => panic!("unexpected ask: {other:?}"),
+                    }
+                    served += 1;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    if done_host.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(err) => panic!("accept failed: {err}"),
+            }
+        }
+        served
+    });
+
+    let config = root.join("config");
+    fs::create_dir_all(config.join("hirsel")).unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(config.join("hirsel"), fs::Permissions::from_mode(0o700)).unwrap();
+    let pin = config.join("hirsel/contexts.json");
+    fs::write(
+        &pin,
+        serde_json::json!({
+            "active": "test",
+            "entries": {
+                "test": {
+                    "kind": "local",
+                    "state": state,
+                    "authority": format!("{AUTHORITY:032x}")
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::set_permissions(&pin, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let op_id = format!(
+        "host/{AUTHORITY:032x}/{}",
+        hirsel_core_ids::hex::encode(&REQ)
+    );
+    let out = Command::new(&exe)
+        .current_dir(&root)
+        .env("XDG_CONFIG_HOME", &config)
+        .args(["op", "get", &op_id, "--json"])
+        .output()
+        .unwrap();
+    done.store(true, std::sync::atomic::Ordering::Release);
+    let served = host.join().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}: {}\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(served, 2);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let result = &doc["result"];
+    assert_eq!(doc["outcome"]["phase"], "awaiting a decision");
+    assert!(
+        result.get("plan").is_none(),
+        "result.plan must be flattened: {result}"
+    );
+    assert!(
+        result.get("decision").is_none(),
+        "duplicate result.decision must be absent: {result}"
+    );
+    assert_eq!(
+        result["plan_digest"],
+        hirsel_core_ids::hex::encode(&uncomputed_hash)
+    );
+    assert_eq!(result["principal"], serde_json::json!({"uid": 1001}));
+    assert_eq!(result["entries"], Value::Null);
+    assert_eq!(result["facts"]["migration"], Value::Null);
+    assert_eq!(result["facts"]["triggers"], Value::Null);
+    assert_eq!(result["facts"]["classes"][0]["children"], 16);
+    assert_eq!(result["create"]["places"][0]["children"], 16);
+    assert!(!result.to_string().contains("\"uncomputed\""), "{result}");
+
+    // Verify op get result matches the exact shape SavedPlan checks for op decide @PLAN.json.
+    let mut saved_reply = serde_json::json!({
+        "v": 1,
+        "command": "deploy",
+        "contract": "plan",
+        "exit": 0,
+        "operation": {"id": op_id, "authority": format!("{AUTHORITY:032x}")},
+        "outcome": {"kind": "Planned", "effect": "none", "phase": "awaiting a decision"},
+        "result": conversation::plan_json(&uncomputed_plan, &uncomputed_hash),
+    });
+    saved_reply["result"]["principal"] = super::principal_json(&Principal::Uid(1001));
+    let saved = saved_plan::SavedPlan::parse(&saved_reply).unwrap();
+    saved.check(result).unwrap();
+}
+
+#[test]
+fn attested_submission_filters_grants_and_new_group_requires_trusted_flag() {
+    use crate::{launcher::session::Wire, operator::*};
+    use hirsel_core_driver::code_admission::ObjectKind;
+    use hirsel_core_driver::code_store::CodeStore;
+    use hirsel_core_ids::{ContentHash, DefPath};
+    use hirsel_core_ir::Identity;
+    use hirsel_core_ir::release_recipe::{Backend, Export, Launch, Recipe, Serve};
+    use std::{
+        fs,
+        io::{Read, Write},
+        os::unix::{
+            fs::PermissionsExt,
+            net::{UnixListener, UnixStream},
+        },
+        path::Path,
+        process::Command,
+    };
+
+    const AUTHORITY: u128 = 0x0102030405060708090a0b0c0d0e0f10;
+    let (hi, lo) = ((AUTHORITY >> 64) as u64, AUTHORITY as u64);
+
+    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
+    let temp = tempfile::tempdir_in(parent).unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let state = root.join("state");
+    fs::create_dir_all(&state).unwrap();
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::launcher::admit::write_envelope(
+        &state,
+        &hirsel_core_driver::code_admission::limits::control_limits(),
+        Default::default(),
+    )
+    .unwrap();
+    let (limits, policy) = crate::launcher::admit::read_envelope(&state).unwrap();
+    let bounds = super::bounds::to_wire(&limits, policy, &state).unwrap();
+
+    let code_dir = root.join("code-store");
+    let store = CodeStore::new(&code_dir);
+    let recipe = Recipe {
+        exports: vec![Export::serve(
+            Identity::plain(DefPath::from_full("app@1/main/main").unwrap()),
+            ContentHash::default(),
+            ContentHash::default(),
+            Serve::Program,
+        )],
+        groups: vec![],
+        bodies: vec![],
+        values: vec![],
+        foreign_modules: vec![],
+        foreign_archives: vec![],
+        toolchain: vec![],
+        prepared: vec![],
+        launch: Launch {
+            backend: Backend::Cranelift,
+            target: bounds.target.clone(),
+            root_limit: 1,
+            n_place: 1,
+            exit_status: false,
+            grants: vec![],
+        },
+    };
+    let recipe_bytes = recipe.encode();
+    let recipe_hash = store.put(ObjectKind::Recipe, &recipe_bytes).unwrap();
+    let recipe_hex = recipe_hash.hash.to_string();
+
+    // 1. submission() for an attested recipe filters full package grants to Foreign/Exec approvals.
+    let lines = [
+        "Clock",
+        "Tasks",
+        "Dir=.",
+        "Foreign=app@1/main/I",
+        "Exec=tools.hcfg build",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let (_input, upload, source, approvals) = super::submission(
+        None,
+        Some(&recipe_hex),
+        Some(code_dir.clone()),
+        lines,
+        &bounds,
+        None,
+    )
+    .unwrap();
+    assert!(upload.is_some());
+    assert!(source.is_none());
+    assert_eq!(approvals.foreign, ["app@1/main/I"]);
+    assert_eq!(approvals.exec, ["tools.hcfg build"]);
+
+    // 2. deploy --recipe creating a fresh group without --set deploy.trusted=true fails with
+    // exit 4 (NeedsFlag) before sending Ask::Register.
+    let pkg = root.join("pkg");
+    fs::create_dir_all(&pkg).unwrap();
+    fs::write(
+        pkg.join("hirsel.hcfg"),
+        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [], dependencies: [], program: Some(Program(grants: Some([Clock, Tasks]))), deploy: Some(Deploy(places: [])))"#,
+    )
+    .unwrap();
+    let sock_path = state.join("operator.sock");
+    let listener = UnixListener::bind(&sock_path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let read_ask = |socket: &mut UnixStream| -> Ask {
+        let mut size = [0; 4];
+        socket.read_exact(&mut size).unwrap();
+        let mut body = vec![0; u32::from_le_bytes(size) as usize];
+        socket.read_exact(&mut body).unwrap();
+        Ask::decode(&body).unwrap()
+    };
+    let send_answer = |socket: &mut UnixStream, reply: Answer| {
+        let bytes = reply.encode();
+        socket
+            .write_all(&(bytes.len() as u32).to_le_bytes())
+            .unwrap();
+        socket.write_all(&bytes).unwrap();
+    };
+
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done_host = done.clone();
+    let bounds_for_host = bounds.clone();
+    let host = std::thread::spawn(move || {
+        let mut observed = false;
+        loop {
+            match listener.accept() {
+                Ok((mut socket, _)) => {
+                    socket.set_nonblocking(false).unwrap();
+                    socket
+                        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                        .unwrap();
+                    assert_eq!(read_ask(&mut socket), Ask::Identify);
+                    send_answer(&mut socket, Answer::Catalog(hi, lo));
+                    let Ask::Pinned(got_hi, got_lo, inner) = read_ask(&mut socket) else {
+                        panic!("expected pinned request");
+                    };
+                    assert_eq!((got_hi, got_lo), (hi, lo));
+                    match Ask::decode(&inner).unwrap() {
+                        Ask::Bounds => {
+                            send_answer(&mut socket, Answer::Bounds(bounds_for_host.clone()));
+                        }
+                        Ask::ObserveGroup(name) => {
+                            assert_eq!(name, "app");
+                            observed = true;
+                            send_answer(
+                                &mut socket,
+                                Answer::Precondition(Precondition {
+                                    name,
+                                    generation: 1,
+                                    predecessor: None,
+                                    assembly: vec![],
+                                    store_id: None,
+                                    policy_digest: vec![],
+                                }),
+                            );
+                        }
+                        other => panic!("unexpected ask before trusted check: {other:?}"),
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    if done_host.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(err) => panic!("accept failed: {err}"),
+            }
+        }
+        observed
+    });
+
+    let config = root.join("config");
+    fs::create_dir_all(config.join("hirsel")).unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(config.join("hirsel"), fs::Permissions::from_mode(0o700)).unwrap();
+    let pin = config.join("hirsel/contexts.json");
+    fs::write(
+        &pin,
+        serde_json::json!({
+            "active": "test",
+            "entries": {
+                "test": {
+                    "kind": "local",
+                    "state": state,
+                    "authority": format!("{AUTHORITY:032x}")
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::set_permissions(&pin, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let exe = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").expect("bare driver"))
+        .canonicalize()
+        .unwrap();
+    let out = Command::new(&exe)
+        .current_dir(&root)
+        .env("XDG_CONFIG_HOME", &config)
+        .env("XDG_STATE_HOME", root.join("op-state"))
+        .args([
+            "deploy",
+            pkg.to_str().unwrap(),
+            "--recipe",
+            &recipe_hex,
+            "--code-store",
+            code_dir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    done.store(true, std::sync::atomic::Ordering::Release);
+    let observed = host.join().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(4),
+        "{}: {}\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        observed,
+        "deploy should have observed group before refusing"
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["outcome"]["kind"], "NeedsFlag");
+    assert_eq!(doc["error"]["code"], "TrustedAuthorRequired");
+    assert!(
+        doc["error"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("--set deploy.trusted=true"),
+        "{doc}"
+    );
+}

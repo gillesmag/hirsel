@@ -214,7 +214,11 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     let lines = declaration.approvals;
     let mut grants = hirsel_pkg::package_dir::Grants::default();
     for line in lines {
-        super::grant(&mut grants, &line).map_err(|e| Failure::input("grants", e))?
+        if line.starts_with("Foreign=") || line.starts_with("Exec=") {
+            grants
+                .grant(&line)
+                .map_err(|e| Failure::input("grants", e))?;
+        }
     }
     let approvals = super::approvals(grants);
     let selection = super::observe::selection(Some(&reg.name))?;

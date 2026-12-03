@@ -319,14 +319,16 @@ fn apply(
         .map_err(|e| Failure::input("operation", e))?;
     let target = Target::resolve(context.as_deref())?;
     let loc = Location::new(authority, &id)?;
-    let input = match target.query(authority, &Ask::Status(id.into()), wait.as_ref())? {
-        Answer::State(d, _, _, input, _) if d == id => input,
-        Answer::Error(c, v) => return Err(Failure::authority(c, v)),
-        _ => return Err(Failure::damaged("expected the requested row")),
-    };
+    let (principal, input) =
+        match target.query(authority, &Ask::Status(id.into()), wait.as_ref())? {
+            Answer::State(d, principal, _, input, _) if d == id => (principal, input),
+            Answer::Error(c, v) => return Err(Failure::authority(c, v)),
+            _ => return Err(Failure::damaged("expected the requested row")),
+        };
     locate(env, &target, &loc, authority, &id);
     let (plan, hash) = current(&target, authority, &id, wait.as_ref())?;
     env.result = plan_json(&plan, &hash);
+    env.result["principal"] = super::principal_json(&principal);
     if let Some(saved) = saved {
         saved.check(&env.result)?;
     }

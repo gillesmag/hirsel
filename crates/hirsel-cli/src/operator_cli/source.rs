@@ -1,6 +1,6 @@
 //! `--source DIR`: a deploy or registration that sends a source tree by content (launch.md
 //! "Source by content").
-use super::{Approvals, Error, Upload, approvals, grant};
+use super::{Approvals, Error, Upload, approvals};
 use crate::operator::Input;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -152,7 +152,9 @@ pub(super) fn submission(
     let mut grants = hirsel_pkg::package_dir::Grants::default();
     let Some(dir) = source else {
         for line in &lines {
-            grant(&mut grants, line)?;
+            if line.starts_with("Foreign=") || line.starts_with("Exec=") {
+                grants.grant(line)?;
+            }
         }
         let upload = Upload::open(positional, code, bounds)?;
         let input = Input::Attested(upload.root.0.to_vec(), upload.recipe.encode());

@@ -91,8 +91,8 @@ pub(super) fn preview_json(preview: &Preview) -> serde_json::Value {
             serde_json::json!({
                 "class": CLASSES[t.class as usize], "kind": KINDS[t.kind as usize],
                 "path": entry_path(&t.path), "schema": hex::encode(&t.schema), "hold": hold,
-                "fate": t.fate.map(HeldFate::name), "count": t.count,
-                "earliest_due": t.earliest_due,
+                "fate": t.fate.map(HeldFate::name), "count": t.count.to_string(),
+                "earliest_due": t.earliest_due.to_string(),
             })
         })
         .collect();

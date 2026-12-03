@@ -444,20 +444,21 @@ fn observe(mut request: Request<OpGetOption>, envelope: &mut Envelope<'_>) -> Re
             _ => "none",
         };
         envelope.result = state_json(&d, &principal, &group, &phase);
-        decimal_counters(&mut envelope.result);
+        let phase_label = envelope.result["phase"].clone();
         if matches!(phase, Phase::AwaitDecision(_)) {
             match target.query(authority, &Ask::Plan(id.to_vec()), wait.as_ref())? {
                 Answer::Plan(plan, hash) => {
                     super::conversation::validate(&plan, &hash, authority, &id)?;
-                    envelope.result["plan"] = super::conversation::plan_json(&plan, &hash);
+                    let principal = envelope.result["principal"].take();
+                    envelope.result = super::conversation::plan_json(&plan, &hash);
+                    envelope.result["principal"] = principal;
                 }
                 Answer::State(..) => continue,
                 Answer::Error(class, detail) => return Err(Failure::authority(class, detail)),
                 _ => return Err(Failure::damaged("expected the held plan")),
             }
         }
-        envelope.outcome =
-            json!({"kind":"Observed","phase":envelope.result["phase"],"effect":effect});
+        envelope.outcome = json!({"kind":"Observed","phase":phase_label,"effect":effect});
         envelope.next.clear();
         if !matches!(
             phase,
@@ -491,16 +492,6 @@ fn observe(mut request: Request<OpGetOption>, envelope: &mut Envelope<'_>) -> Re
         envelope.exit = code;
         envelope.outcome["kind"] = json!(kind);
         return Ok(());
-    }
-}
-
-// The legacy Status projection contains only unsigned counters as JSON numbers.
-pub(crate) fn decimal_counters(value: &mut Value) {
-    match value {
-        Value::Number(n) => *value = json!(n.to_string()),
-        Value::Array(items) => items.iter_mut().for_each(decimal_counters),
-        Value::Object(fields) => fields.values_mut().for_each(decimal_counters),
-        _ => {}
     }
 }
 

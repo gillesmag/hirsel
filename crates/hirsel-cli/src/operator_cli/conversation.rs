@@ -3,7 +3,7 @@
 use super::{
     CHUNK, Pump, Source, Upload,
     context::Target,
-    finite::{Envelope, Failure, decimal_counters},
+    finite::{Envelope, Failure},
     receipt, state_json,
     wait::Wait,
 };
@@ -36,7 +36,7 @@ pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
         "trusted":g.trusted,"memory_bytes":g.memory.map(|v|v.to_string()),"args":g.args,
         "package_roots":g.packages.iter().map(|v|hex::encode(v)).collect::<Vec<_>>(),
         "recording":g.record.as_ref().map(|r|json!({"dir":r.dir,"retention_seconds":r.retention_s.to_string()})),
-        "places":g.classes.iter().map(|c|json!({"param":c.param,"template":match &c.template{ClassTemplate::Fixed(r)=>Some(hex::encode(r)),ClassTemplate::Open(_)=>None},"open":match &c.template{ClassTemplate::Fixed(_)=>None,ClassTemplate::Open(o)=>Some(json!({"package_roots":o.package_roots.iter().map(|v|hex::encode(v)).collect::<Vec<_>>(),"templates":o.templates}))},"grants":c.grants,"children":c.children.to_string(),"memory_bytes":c.memory.map(|v|v.to_string()),"retire":super::preview::disposal_name(c.retire)})).collect::<Vec<_>>(),
+        "places":g.classes.iter().map(|c|json!({"param":c.param,"template":match &c.template{ClassTemplate::Fixed(r)=>Some(hex::encode(r)),ClassTemplate::Open(_)=>None},"open":match &c.template{ClassTemplate::Fixed(_)=>None,ClassTemplate::Open(o)=>Some(json!({"package_roots":o.package_roots.iter().map(|v|hex::encode(v)).collect::<Vec<_>>(),"templates":o.templates}))},"grants":c.grants,"children":c.children,"memory_bytes":c.memory.map(|v|v.to_string()),"retire":super::preview::disposal_name(c.retire)})).collect::<Vec<_>>(),
         "fronts":g.fronts.iter().map(|front| {
             let names: Vec<_> = front.names.iter().map(|name| {
                 let challenge = match name.challenge.as_ref() {
@@ -57,7 +57,6 @@ pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
         }).collect::<Vec<_>>(),
     }));
     let mut facts = super::decision_json(&p.facts);
-    decimal_counters(&mut facts);
     let entries = p
         .entries
         .as_ref()
@@ -68,12 +67,9 @@ pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
             })["entries"]
                 .clone()
         })
-        .unwrap_or(json!("uncomputed"));
-    if p.facts.migration.is_none() {
-        facts["migration"] = json!("uncomputed");
-    }
+        .unwrap_or(Value::Null);
     if p.entries.is_none() {
-        facts["triggers"] = json!("uncomputed");
+        facts["triggers"] = Value::Null;
     }
     json!({"domain":p.domain,"authority":format!("{:016x}{:016x}",p.authority.hi,p.authority.lo),"request":hex::encode(&p.request),"plan_digest":hex::encode(hash),"desired_digest":p.desired_digest.as_deref().map(hex::encode),"intent_digest":hex::encode(&p.intent_digest),"input_digest":hex::encode(&p.input_digest),"recovery":p.recovery.as_ref().map(super::adopt::evidence),
         "subject":{"name":p.subject.name,"generation":p.subject.generation.to_string(),"predecessor":p.subject.predecessor.map(|v|v.to_string()),"assembly":hex::encode(&p.subject.assembly),"store_id":p.subject.store_id.as_ref().map(|v|format!("{:016x}{:016x}",v.hi,v.lo)),"policy_digest":hex::encode(&p.subject.policy_digest)},
@@ -231,7 +227,7 @@ impl Exchange<'_> {
                     env.target["incarnation"] = json!(g.incarnation.to_string());
                     env.operation["evidence"] = json!("authority_catalog");
                     env.result = state_json(&id, &principal, &g, &phase);
-                    decimal_counters(&mut env.result);
+                    let phase_label = env.result["phase"].clone();
                     let (kind, exit, effect) = match phase {
                         Phase::AwaitInput(_)
                             if matches!(input, crate::operator::Input::Attested(..)) =>
@@ -282,7 +278,7 @@ impl Exchange<'_> {
                         _ => continue,
                     };
                     env.exit = exit;
-                    env.outcome = json!({"kind":kind,"effect":effect,"phase":env.result["phase"]});
+                    env.outcome = json!({"kind":kind,"effect":effect,"phase":phase_label});
                     return Ok(());
                 }
                 _ => return Err(Failure::damaged("unexpected reply or different operation")),

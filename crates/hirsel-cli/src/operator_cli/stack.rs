@@ -68,6 +68,15 @@ pub(super) fn submit(
                 _ => return Err(Failure::damaged("expected matching group precondition")),
             },
         };
+        if subject.predecessor.is_none()
+            && prepared.upload.is_some()
+            && !prepared.registration.trusted
+        {
+            return Err(Failure::needs_flag(
+                "TrustedAuthorRequired",
+                "creating a group from an attested recipe requires --set deploy.trusted=true",
+            ));
+        }
         let ask = save_intent(
             &loc,
             &id,

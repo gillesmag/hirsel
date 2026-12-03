@@ -430,6 +430,13 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             "target does not match the requested group or expected absence",
         ));
     }
+    if subject.predecessor.is_none() && prepared.upload.is_some() && !prepared.registration.trusted
+    {
+        return Err(Failure::needs_flag(
+            "TrustedAuthorRequired",
+            "creating a group from an attested recipe requires --set deploy.trusted=true",
+        ));
+    }
     let ask = save_intent(
         &loc,
         &d,
