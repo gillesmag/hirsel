@@ -309,6 +309,7 @@ pub type StackMember: codec {
 pub type StackRole: key + codec = Root | Template | Job
 
 /// Canonical workspace lockfile (`hirsel.lock`, packages.md section 8).
+@validate(check_lock)
 pub type Lock: codec {
     packages: Map[String, LockRow],
 }
@@ -335,6 +336,369 @@ pub type LockSource: codec =
 pub type TestedOverride: codec {
     edge: String,
     root: String,
+}
+
+fn check_lock(lock: Lock, mut c: std.data.Check[Lock]) -> () {
+    let mut keys: Map[(String, u64), ()] = map.new()
+    let mut ordinal: u64 = 0
+    for (id, row) in lock.packages {
+        if let Some(problem) = lock_row_problem(mut keys, id, row) {
+            std.data.issue(mut c, "lock.row", "\(id): \(problem)",
+                std.data.path_at(lock, "packages.[]", ordinal), None)
+        }
+        ordinal += 1
+    }
+}
+
+fn lock_row_problem(mut keys: Map[(String, u64), ()], id: String, row: LockRow) -> Option[String] {
+    let Some((name, major)) = lock_identity(id) else {
+        return Some("invalid package identity")
+    }
+    let bare = lock_identifier(name)
+    let scoped_name = lock_scoped_name(name)
+    let identity = (take name, major)
+    if map.contains(keys, identity) {
+        return Some("duplicate lock entry")
+    }
+    map.insert(mut keys, take identity, ())
+    let mut edges: Map[(String, u64), ()] = map.new()
+    for edge in row.edges {
+        let Some(key) = lock_identity(edge) else {
+            return Some("invalid edge identity \(edge)")
+        }
+        if map.contains(edges, key) {
+            return Some("duplicate edge \(edge)")
+        }
+        map.insert(mut edges, take key, ())
+    }
+    match row.kind {
+        Toolchain => if bare {
+            None
+        } else {
+            Some("toolchain row must have a bare package name")
+        },
+        Member(version: version, dir: dir, exact_root: exact_root) => {
+            if !lock_version(version, major) {
+                return Some("invalid version or version does not match package major")
+            }
+            if dir != "." && !lock_relative_path(dir, false) {
+                return Some("member dir is not a normalized relative path")
+            }
+            if let Some(root) = exact_root {
+                if !lock_root(root) {
+                    return Some("invalid exact_root")
+                }
+            }
+            None
+        },
+        Published(version: version, root: root, source: source, tested: tested) => {
+            if !scoped_name {
+                return Some("published row must have a scoped package name")
+            }
+            if !lock_version(version, major) {
+                return Some("invalid version or version does not match package major")
+            }
+            if !lock_root(root) {
+                return Some("invalid root")
+            }
+            if !lock_source(source) {
+                return Some("invalid lock source")
+            }
+            if let Some(items) = tested {
+                if list.len(items) == 0 {
+                    return Some("tested list must be omitted when empty")
+                }
+                let mut seen: Map[(String, u64), ()] = map.new()
+                for item in items {
+                    let Some(key) = lock_identity(item.edge) else {
+                        return Some("invalid tested edge identity \(item.edge)")
+                    }
+                    if !lock_root(item.root) {
+                        return Some("invalid tested root for \(item.edge)")
+                    }
+                    if map.contains(seen, key) {
+                        return Some("duplicate tested override for \(item.edge)")
+                    }
+                    map.insert(mut seen, take key, ())
+                }
+            }
+            None
+        },
+    }
+}
+
+fn lock_identity(id: String) -> Option[(String, u64)] {
+    let Some((name, major)) = std.string.split_once(id, "@") else {
+        return None
+    }
+    let digits = match std.string.strip_prefix(major, "+") {
+        Some(rest) => rest,
+        None => view major,
+    }
+    let Ok(value) = std.int.parse_uint(digits, 10) else {
+        return None
+    }
+    if value > 4294967295 || name == "core" {
+        return None
+    }
+    let local = match std.string.strip_prefix(name, "local/") {
+        Some(tail) => lock_identifier(tail),
+        None => false,
+    }
+    if !local && !lock_identifier(name) && !lock_scoped_name(name) {
+        return None
+    }
+    Some((string.from(name), value))
+}
+
+fn lock_identifier(name: String) -> bool {
+    let raw = string.as_bytes(name)
+    if list.len(raw) == 0 || list.len(raw) > 64 || raw[0] < b'a' || raw[0] > b'z' {
+        return false
+    }
+    for b in raw {
+        if !(b >= b'a' && b <= b'z') && !int.is_ascii_digit(b) && b != b'_' {
+            return false
+        }
+    }
+    true
+}
+
+fn lock_scoped_name(name: String) -> bool {
+    let Some((scope, local)) = std.string.rsplit_once(name, "/") else {
+        return false
+    }
+    if string.byte_len(name) > 255 || !lock_identifier(local) {
+        return false
+    }
+    match std.string.split_once(scope, "/") {
+        Some((host, tenant)) => lock_dns(host, true) && lock_label(tenant, 64, true),
+        None => lock_dns(scope, true),
+    }
+}
+
+fn lock_label(label: String, max: u64, lowercase: bool) -> bool {
+    let raw = string.as_bytes(label)
+    let n = list.len(raw)
+    if n == 0 || n > max || raw[0] == b'-' || raw[n - 1] == b'-' {
+        return false
+    }
+    for b in raw {
+        let c = if lowercase {
+            b
+        } else {
+            int.to_ascii_lower(b)
+        }
+        if !(c >= b'a' && c <= b'z') && !int.is_ascii_digit(c) && c != b'-' {
+            return false
+        }
+    }
+    true
+}
+
+fn lock_dns(host: String, scoped_name: bool) -> bool {
+    let len = string.byte_len(host)
+    if len > 253 || (scoped_name && !std.string.contains(host, ".")) {
+        return false
+    }
+    let mut at: u64 = 0
+    while let Some((label, next)) = std.string.next_split(host, at, ".") {
+        if !lock_label(label, 63, scoped_name) || (scoped_name && next > len && lock_digits(
+            label)) {
+            return false
+        }
+        at = next
+    }
+    true
+}
+
+fn lock_digits(text: String) -> bool {
+    for b in string.as_bytes(text) {
+        if !int.is_ascii_digit(b) {
+            return false
+        }
+    }
+    true
+}
+
+fn lock_version(version: String, major: u64) -> bool {
+    let release = match std.string.split_once(version, "-") {
+        Some((prefix, pre)) => {
+            if !lock_prerelease(pre) {
+                return false
+            }
+            prefix
+        },
+        None => view version,
+    }
+    let Some((a, rest)) = std.string.split_once(release, ".") else {
+        return false
+    }
+    let Some((b, c)) = std.string.split_once(rest, ".") else {
+        return false
+    }
+    lock_version_number(a) == Some(major) && lock_version_number(b) != None && lock_version_number(
+        c) != None
+}
+
+fn lock_version_number(text: String) -> Option[u64] {
+    if string.byte_len(text) > 1 && std.string.starts_with(text, "0") {
+        return None
+    }
+    match std.int.parse_uint(text, 10) {
+        Ok(number) if number <= 4294967295 => Some(number),
+        _ => None,
+    }
+}
+
+fn lock_prerelease(text: String) -> bool {
+    if string.byte_len(text) > 255 {
+        return false
+    }
+    let mut at: u64 = 0
+    while let Some((part, next)) = std.string.next_split(text, at, ".") {
+        let n = string.byte_len(part)
+        if n == 0 || n > 64 || (n > 1 && std.string.starts_with(part, "0") && lock_digits(part)) {
+            return false
+        }
+        for b in string.as_bytes(part) {
+            if !int.is_ascii_alpha(b) && !int.is_ascii_digit(b) && b != b'-' {
+                return false
+            }
+        }
+        at = next
+    }
+    true
+}
+
+fn lock_hex(text: String) -> bool {
+    for b in string.as_bytes(text) {
+        if !int.is_ascii_digit(b) && !(b >= b'a' && b <= b'f') {
+            return false
+        }
+    }
+    true
+}
+
+fn lock_root(root: String) -> bool {
+    let Some(hex) = std.string.strip_prefix(root, "sha256:") else {
+        return false
+    }
+    string.byte_len(hex) == 64 && lock_hex(hex)
+}
+
+fn lock_relative_path(path: String, git: bool) -> bool {
+    if git && (string.byte_len(path) > 1024 || std.string.ends_with(path, ".hirsel")) {
+        return false
+    }
+    let mut at: u64 = 0
+    while let Some((part, next)) = std.string.next_split(path, at, "/") {
+        if part == "" || part == "." || part == ".." {
+            return false
+        }
+        if git {
+            let raw = string.as_bytes(part)
+            if list.len(raw) > 255 || raw[0] == b'.' || raw[0] == b'-' {
+                return false
+            }
+            for b in raw {
+                if !int.is_ascii_alpha(b) && !int.is_ascii_digit(b) && b != b'_' && b != b'.' &&
+                    b != b'-' {
+                    return false
+                }
+            }
+        }
+        at = next
+    }
+    true
+}
+
+fn lock_source(source: LockSource) -> bool {
+    match source {
+        Store => true,
+        Via(id) => match lock_identity(id) {
+            Some(_) => true,
+            None => false
+        },
+        Archive(path) => lock_relative_path(path, false),
+        Url(url) => std.string.starts_with(url, "https://"),
+        Registry(origin) => lock_registry_origin(origin),
+        Git(url: url, rev: rev, dir: dir) => {
+            let n = string.byte_len(rev)
+            if (n != 40 && n != 64) || !lock_hex(rev) || !lock_git_url(url) {
+                return false
+            }
+            match dir {
+                Some(path) => lock_relative_path(path, true),
+                None => true,
+            }
+        },
+    }
+}
+
+fn lock_git_url(url: String) -> bool {
+    let Some(rest) = std.string.strip_prefix(url, "https://") else {
+        return false
+    }
+    let Some((authority, _)) = std.string.split_once(rest, "/") else {
+        return false
+    }
+    if std.string.contains(authority, "@") || std.string.contains(url, "?") || std.string.contains(
+        url, "#") {
+        return false
+    }
+    let host = match std.string.rsplit_once(authority, ":") {
+        Some((host, _)) => host,
+        None => view authority,
+    }
+    for b in string.as_bytes(host) {
+        if b >= b'A' && b <= b'Z' {
+            return false
+        }
+    }
+    host != ""
+}
+
+fn lock_registry_origin(origin: String) -> bool {
+    let Some((scheme, rest)) = std.string.split_once(origin, "://") else {
+        return false
+    }
+    let mut lower = string.from(scheme)
+    string.make_ascii_lower(mut lower)
+    if lower != "https" {
+        return false
+    }
+    let authority = match std.string.strip_suffix(rest, "/") {
+        Some(plain) => plain,
+        None => view rest,
+    }
+    if let Some(literal) = std.string.strip_prefix(authority, "[") {
+        let Some((host, tail)) = std.string.split_once(literal, "]") else {
+            return false
+        }
+        if let Ok(V6(_, _, _, _, _, _, _, _)) = std.net.parse_ip(host) {
+            return tail == "" || lock_registry_port(tail)
+        }
+        return false
+    }
+    match std.string.split_once(authority, ":") {
+        Some((host, port)) => lock_dns(host, false) && lock_port_number(port),
+        None => lock_dns(authority, false),
+    }
+}
+
+fn lock_registry_port(tail: String) -> bool {
+    match std.string.strip_prefix(tail, ":") {
+        Some(number) => lock_port_number(number),
+        None => false,
+    }
+}
+
+fn lock_port_number(port: String) -> bool {
+    match std.int.parse_uint(port, 10) {
+        Ok(n) => n > 0 && n <= 65535,
+        Error(_) => false,
+    }
 }
 
 fn serve_names(s: Serve) -> View[List[String]] in s {

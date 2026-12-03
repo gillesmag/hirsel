@@ -3,7 +3,7 @@ use hirsel_core_resolve::DefinitionKind;
 use hirsel_core_syntax::{NodeKind, ParseMode, Symbols, parse_bytes};
 use hirsel_pkg::package_content::{Content, Id, Root, archive_digest};
 use hirsel_pkg::package_files::Captured;
-use hirsel_pkg::package_lock::{Lock, NAME as LOCK, Row, make_rows, parse_rows};
+use hirsel_pkg::package_lock::{Lock, NAME as LOCK, Row, Rows, make_rows};
 use hirsel_pkg::package_manifest::{Dependency, Manifest};
 use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_workspace::Workspace;
@@ -142,7 +142,7 @@ impl Plan {
         before: &Workspace,
         trial: &Resolution,
         edits: impl IntoIterator<Item = (PathBuf, &'a Captured, &'a Captured)>,
-        prior_lock: Option<&Captured>,
+        prior_lock: Option<(&Captured, &Rows)>,
         lock: &Lock,
         baseline: Option<&Resolution>,
     ) -> Result<Self, String> {
@@ -193,9 +193,8 @@ impl Plan {
             }
             files.push(file(path, Some(&old.bytes), &new.bytes));
         }
-        let old_rows = prior_lock
-            .and_then(|lock| parse_rows(&lock.bytes).ok())
-            .unwrap_or_default();
+        let empty = Rows::new();
+        let old_rows = prior_lock.map_or(&empty, |(_, rows)| rows);
         let new_rows = make_rows(trial);
         let graph_delta = before
             .member
@@ -220,7 +219,7 @@ impl Plan {
         if let Some((bytes, _)) = lock.pending() {
             files.push(file(
                 LOCK.into(),
-                prior_lock.map(|lock| lock.bytes.as_ref()),
+                prior_lock.map(|(lock, _)| lock.bytes.as_ref()),
                 bytes.as_bytes(),
             ));
         }

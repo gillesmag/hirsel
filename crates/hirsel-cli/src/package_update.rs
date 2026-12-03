@@ -6,7 +6,7 @@ use hirsel_cli_args::{Request, UpdateOption};
 use hirsel_pkg::package_content::{Id, Root};
 use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, open_directory, walk};
-use hirsel_pkg::package_lock::{Lock, Mode};
+use hirsel_pkg::package_lock::{Lock, Mode, parse_rows};
 use hirsel_pkg::package_manifest::{Dependency, Manifest, SourceLocation, name};
 use hirsel_pkg::package_resolve::{Resolution, select};
 use hirsel_pkg::package_store::Libraries;
@@ -316,6 +316,10 @@ pub(crate) fn execute(
         workspace.member.as_ref().map(ToString::to_string),
     )?;
     let before_lock = Lock::capture(&workspace)?;
+    let before_rows = before_lock
+        .as_ref()
+        .map(|lock| parse_rows(&lock.bytes))
+        .transpose()?;
     let config = Manifest::parse(
         &workspace
             .captured_manifest(&scope)?
@@ -550,7 +554,7 @@ pub(crate) fn execute(
     let mut report = Report::new(
         &trial,
         &workspace.selections,
-        before_lock.as_ref(),
+        before_rows.as_ref(),
         old.as_ref(),
         refresh.rebound,
         refresh.fetched,
@@ -577,7 +581,7 @@ pub(crate) fn execute(
         edits
             .iter()
             .map(|edit| (edit.relative.join(MANIFEST), &edit.before, &edit.after)),
-        before_lock.as_ref(),
+        before_lock.as_ref().zip(before_rows.as_ref()),
         &lock,
         old.as_ref(),
     )?;

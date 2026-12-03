@@ -221,6 +221,9 @@ fn invalid_lock_invariants_are_refused() {
         // Duplicate edges
         r#"pkg_v1.Lock(packages: [("std@1", LockRow(kind: Toolchain, edges: ["store@1", "store@1"]))])"#
             .to_owned(),
+        // Distinct spellings that normalize to the same identity
+        r#"pkg_v1.Lock(packages: [("std@1", LockRow(kind: Toolchain, edges: [])), ("std@01", LockRow(kind: Toolchain, edges: []))])"#
+            .to_owned(),
         // Duplicate tested override edge
         format!(
             r#"pkg_v1.Lock(packages: [("fixture.test/a@1", LockRow(kind: Published(version: "1.0.0", root: "{valid_root}", source: Store, tested: Some([TestedOverride(edge: "fixture.test/b@1", root: "{valid_root}"), TestedOverride(edge: "fixture.test/b@1", root: "{valid_root}")])), edges: []))])"#

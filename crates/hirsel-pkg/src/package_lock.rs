@@ -2,11 +2,9 @@ use crate::fs::atomic_write;
 use crate::origin::Origin;
 use crate::package_content::{Id, Root};
 use crate::package_files::{Captured, FileId, WalkError, open_directory, walk};
-use crate::package_manifest::{
-    SourceLocation, git_dir_rule, git_rev_rule, git_url_rule, name::Version,
-};
+use crate::package_manifest::{SourceLocation, name::Version};
 use crate::package_resolve::Resolution;
-use crate::package_workspace::{Workspace, archive_path};
+use crate::package_workspace::Workspace;
 use hirsel_config_schema::{Config, Limits, pkg_v1 as cfg};
 use hirsel_data::quote;
 use std::collections::{BTreeMap, BTreeSet};
@@ -509,9 +507,6 @@ fn parse_id(text: &str) -> Result<Id, String> {
     let (name, major) = text
         .split_once('@')
         .ok_or_else(|| format!("invalid package identity {text:?}"))?;
-    if !crate::package_manifest::name::any(name) || name == "core" {
-        return Err(format!("invalid package name {name:?}"));
-    }
     let major = major
         .parse()
         .map_err(|_| format!("invalid major version in {text:?}"))?;
@@ -522,23 +517,11 @@ fn parse_id(text: &str) -> Result<Id, String> {
 }
 
 fn parse_version(id: &Id, text: &str) -> Result<Version, String> {
-    let version = Version::parse(text).ok_or_else(|| format!("{id}: invalid version {text:?}"))?;
-    if version.major != id.major {
-        return Err(format!(
-            "{id}: version {version} does not match major {}",
-            id.major
-        ));
-    }
-    Ok(version)
+    Version::parse(text).ok_or_else(|| format!("{id}: invalid version {text:?}"))
 }
 
-fn check_normalized_relative_path(label: &str, path: &str) -> Result<(), String> {
-    if path.is_empty() || archive_path(Path::new(""), path).as_deref() != Some(path) {
-        return Err(format!(
-            "{label}: {path:?} is not a normalized relative path"
-        ));
-    }
-    Ok(())
+fn parse_root(id: &Id, text: &str) -> Result<Root, String> {
+    Root::parse(text).ok_or_else(|| format!("{id}: invalid root {text:?}"))
 }
 
 fn parse_source(id: &Id, source: cfg::LockSource) -> Result<LockSource, String> {
@@ -548,26 +531,9 @@ fn parse_source(id: &Id, source: cfg::LockSource) -> Result<LockSource, String> 
             Origin::parse(&origin).map_err(|e| format!("{id}: invalid registry origin: {e}"))?,
         )),
         cfg::LockSource::Store => Ok(LockSource::Store),
-        cfg::LockSource::Archive(path) => {
-            check_normalized_relative_path(&format!("{id}: archive"), &path)?;
-            Ok(LockSource::Archive(path))
-        }
-        cfg::LockSource::Url(url) => {
-            if !url.starts_with("https://") {
-                return Err(format!("{id}: url {url:?} is not an https:// URL"));
-            }
-            Ok(LockSource::Url(url))
-        }
-        cfg::LockSource::Git { url, rev, dir } => {
-            git_url_rule(&url).map_err(|e| format!("{id}: git url: {e}"))?;
-            if !git_rev_rule(&rev) {
-                return Err(format!("{id}: invalid git rev {rev:?}"));
-            }
-            if let Some(dir) = &dir {
-                git_dir_rule(dir).map_err(|e| format!("{id}: git dir {dir:?}: {e}"))?;
-            }
-            Ok(LockSource::Git { url, rev, dir })
-        }
+        cfg::LockSource::Archive(path) => Ok(LockSource::Archive(path)),
+        cfg::LockSource::Url(url) => Ok(LockSource::Url(url)),
+        cfg::LockSource::Git { url, rev, dir } => Ok(LockSource::Git { url, rev, dir }),
     }
 }
 
@@ -576,94 +542,57 @@ pub fn parse_rows(bytes: &[u8]) -> Result<Rows, String> {
     if is_legacy_toml(bytes) {
         return Err(LEGACY_TOML_REFUSAL.to_owned());
     }
+    hirsel_core_eval::validate::install();
     let lock = cfg::Lock::read(bytes, Limits::default())
         .map_err(|report| report.render(Some(Path::new(NAME)), bytes))?;
     let mut rows = BTreeMap::new();
     for (id_text, row) in lock.packages {
         let id = parse_id(&id_text)?;
-        let mut edges = BTreeSet::new();
-        for edge_text in row.edges {
-            let edge = parse_id(&edge_text)?;
-            if !edges.insert(edge.clone()) {
-                return Err(format!("{id}: duplicate edge {edge}"));
-            }
-        }
+        let edges = row
+            .edges
+            .iter()
+            .map(|edge| parse_id(edge))
+            .collect::<Result<_, _>>()?;
         let kind = match row.kind {
-            cfg::LockRowKind::Toolchain => {
-                if !crate::package_manifest::name::identifier(&id.name) {
-                    return Err(format!("{id}: toolchain row must have a bare package name"));
-                }
-                RowKind::Toolchain
-            }
+            cfg::LockRowKind::Toolchain => RowKind::Toolchain,
             cfg::LockRowKind::Member {
                 version,
                 dir,
                 exact_root,
-            } => {
-                let version = parse_version(&id, &version)?;
-                if dir != "." {
-                    check_normalized_relative_path(&format!("{id}: member dir"), &dir)?;
-                }
-                let exact_root = match exact_root {
-                    Some(text) => Some(
-                        Root::parse(&text)
-                            .ok_or_else(|| format!("{id}: invalid exact_root {text:?}"))?,
-                    ),
-                    None => None,
-                };
-                RowKind::Member {
-                    version,
-                    dir,
-                    exact_root,
-                }
-            }
+            } => RowKind::Member {
+                version: parse_version(&id, &version)?,
+                dir,
+                exact_root: exact_root
+                    .as_deref()
+                    .map(|root| parse_root(&id, root))
+                    .transpose()?,
+            },
             cfg::LockRowKind::Published {
                 version,
                 root,
                 source,
                 tested,
             } => {
-                if !crate::package_manifest::name::scoped(&id.name) {
-                    return Err(format!(
-                        "{id}: published row must have a scoped package name"
-                    ));
-                }
-                let version = parse_version(&id, &version)?;
-                let root =
-                    Root::parse(&root).ok_or_else(|| format!("{id}: invalid root {root:?}"))?;
-                let source = parse_source(&id, source)?;
-                let tested = match tested {
-                    None => Vec::new(),
-                    Some(list) if list.is_empty() => {
-                        return Err(format!("{id}: tested list must be omitted when empty"));
-                    }
-                    Some(list) => {
-                        let mut seen = BTreeMap::new();
-                        for item in list {
-                            let edge = parse_id(&item.edge)?;
-                            let recorded = Root::parse(&item.root).ok_or_else(|| {
-                                format!("{id}: invalid tested root {:?}", item.root)
-                            })?;
-                            if seen.insert(edge.clone(), recorded).is_some() {
-                                return Err(format!("{id}: duplicate tested override for {edge}"));
-                            }
-                        }
-                        seen.into_iter()
-                            .map(|(edge, root)| TestedOverride { edge, root })
-                            .collect()
-                    }
-                };
+                let mut tested = tested
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|item| {
+                        Ok(TestedOverride {
+                            edge: parse_id(&item.edge)?,
+                            root: parse_root(&id, &item.root)?,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                tested.sort_unstable_by(|a, b| a.edge.cmp(&b.edge));
                 RowKind::Published {
-                    version,
-                    root,
-                    source,
+                    version: parse_version(&id, &version)?,
+                    root: parse_root(&id, &root)?,
+                    source: parse_source(&id, source)?,
                     tested,
                 }
             }
         };
-        if rows.insert(id.clone(), Row { kind, edges }).is_some() {
-            return Err(format!("duplicate lock entry for {id}"));
-        }
+        rows.insert(id, Row { kind, edges });
     }
     Ok(rows)
 }

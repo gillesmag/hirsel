@@ -7,7 +7,7 @@ use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, open_directory, walk};
 use hirsel_pkg::package_git::Budget;
 use hirsel_pkg::package_git::pack_listed;
-use hirsel_pkg::package_lock::{Lock, Mode, NAME as LOCK};
+use hirsel_pkg::package_lock::{Lock, Mode, NAME as LOCK, parse_rows};
 use hirsel_pkg::package_manifest::{Dependency, Manifest, SourceLocation};
 use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::{Entry, PackageStore, fetch_https};
@@ -891,13 +891,17 @@ fn add(
             )
             .ok()
         });
+    let old_rows = old_lock
+        .as_ref()
+        .map(|lock| parse_rows(&lock.bytes))
+        .transpose()?;
     let mut plan = Plan::new(
         workspace,
         &trial,
         writes
             .iter()
             .map(|write| (write.path(), &write.before, &write.proposed)),
-        old_lock.as_ref(),
+        old_lock.as_ref().zip(old_rows.as_ref()),
         &lock,
         baseline.as_ref(),
     )?;

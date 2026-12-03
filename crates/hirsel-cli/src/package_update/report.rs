@@ -1,10 +1,11 @@
-use super::{Captured, Id, Rebound, Resolution};
+use super::{Id, Rebound, Resolution};
 use hirsel_core_driver::reachability::authority::card::{
     Card, Cards, Verdict, carried_names, names,
 };
-use hirsel_pkg::package_lock::{make_rows, parse_rows};
+use hirsel_pkg::package_lock::{Rows, make_rows};
 use hirsel_pkg::package_manifest::Selections;
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize)]
@@ -233,15 +234,15 @@ impl Report {
     pub(super) fn new(
         trial: &Resolution,
         before: &Selections,
-        before_lock: Option<&Captured>,
+        before_rows: Option<&Rows>,
         baseline: Option<&Resolution>,
         rebound: Vec<Rebound>,
         fetched: BTreeSet<String>,
     ) -> Self {
-        let old = before_lock
-            .and_then(|lock| parse_rows(&lock.bytes).ok())
-            .or_else(|| baseline.map(make_rows))
-            .unwrap_or_default();
+        let old = before_rows.map_or_else(
+            || Cow::Owned(baseline.map(make_rows).unwrap_or_default()),
+            Cow::Borrowed,
+        );
         let next = make_rows(trial);
         let changes = trial
             .published

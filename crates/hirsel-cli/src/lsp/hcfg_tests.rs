@@ -179,6 +179,25 @@ fn data_check(
     report
 }
 
+#[test]
+fn data_check_applies_lock_row_semantics() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let path = root.join("hirsel.lock");
+    let lock = r#"pkg_v1.Lock(packages: [("std@1", LockRow(kind: Toolchain, edges: ["store@1", "store@1"]))])"#;
+    fs::write(&path, lock).unwrap();
+    let report = data_check(root, &path, &[], 1);
+    assert_eq!(report["issues"][0]["code"], "lock.row", "{report}");
+    assert_eq!(
+        report["issues"][0]["message"],
+        "std@1: duplicate edge store@1"
+    );
+
+    fs::write(&path, lock.replace(r#", "store@1""#, "")).unwrap();
+    let report = data_check(root, &path, &[], 0);
+    assert_eq!(report["verdict"], "valid");
+}
+
 /// Hold the CLI report and the editor's diagnostics of one document to the
 /// same expected issues: (code, byte span) in the document.
 fn agree(

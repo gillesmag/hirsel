@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn package_update_refuses_invalid_prior_locks() {
+    let law = PackageLaw::new();
+    law.app("app", "");
+    let update = || {
+        result(
+            invocation_command(&law, "app", "update", &["--offline", "--plan"])
+                .output()
+                .unwrap(),
+        )
+    };
+    PackageLaw::pass(update());
+    for (bytes, diagnostic) in [
+        (
+            "version = 1\n[[package]]\nid = \"local/app@1\"\n",
+            "run `hirsel lock` to regenerate",
+        ),
+        ("pkg_v1.Lock(packages: 0)\n", "hirsel.lock:1:"),
+    ] {
+        law.write("app/hirsel.lock", bytes);
+        let (status, stdout, stderr) = update();
+        assert_eq!(status, Some(2), "{stdout}\n{stderr}");
+        assert!(stderr.contains(diagnostic), "{stderr}");
+        assert_eq!(
+            fs::read_to_string(law.path("app/hirsel.lock")).unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
 fn package_edit_plans_match_applied_files() {
     let law = PackageLaw::new();
     law.fixture_json();
