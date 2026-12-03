@@ -1,7 +1,7 @@
 // Module runner (edge): the ingress side of the host's public ports 443 and 80
 // (docs/spec/launch.md "The Front terminates public TLS", docs/spec/certs.md CERT-4).
-// On 443 a hello whose ALPN offers are exactly `acme-tls/1` is a TLS-ALPN-01 validation
-// and is answered from the directory's challenge for its name. Any other hello is routed
+// On 443 a hello whose ALPN offers include `acme-tls/1` (RFC 8737 §3) is a TLS-ALPN-01
+// validation and is answered from the directory's challenge for its name. Any other hello is routed
 // by its name: an Http route is accepted under the certificate set, parked in a slim idle
 // task until bytes arrive, and served through the Front directory; a
 // Stream route is accepted and relayed to the Place's stream listener behind one PROXY v2
@@ -1239,7 +1239,13 @@ pub fn serve_edge_https(take listener: Listener, e: Edge, directory: FrontDirect
 }
 
 fn acme_tls_offer(offers: List[Bytes]) -> bool noalloc {
-    list.len(offers) == 1u64 && offers[0u64] == string.as_bytes("acme-tls/1")
+    let want = string.as_bytes("acme-tls/1")
+    for proto in offers {
+        if proto == want {
+            return true
+        }
+    }
+    false
 }
 
 // The route holding `name`: an exact name in any route wins over a wildcard.
@@ -1328,13 +1334,17 @@ fn answer_alpn_challenge(take hello: tls.Hello, name: String, routing: Option[Fr
     let mut owner = string.from(name)
     let mut found: Option[Bytes] = None
     if let Some(ip) = acme_reverse_ip(name) {
-        found = resolve_challenge(routing, alpn_challenge_key(ip))
-        if found != None {
+        if let ChallengeFound(take digest) = resolve_challenge(routing, alpn_challenge_key(ip),
+            until) {
+            found = Some(take digest)
             owner = take ip
         }
     }
     if found == None {
-        found = resolve_challenge(routing, alpn_challenge_key(name))
+        if let ChallengeFound(take digest) = resolve_challenge(routing, alpn_challenge_key(name),
+            until) {
+            found = Some(take digest)
+        }
     }
     let Some(take digest) = take found else {
         return
@@ -1788,9 +1798,15 @@ fn serve_http_request(take job: EdgeHttpWork) waits {
                 },
             }
         },
-        None => http_edge_reply(buffer, head, routing),
+        None => {
+            let challenge_until = At(clock, clamp_edge_deadline(stop, order.min(accepted +
+                EDGE_HANDSHAKE_NS, int.saturating_add(host.mono_ns(clock), EDGE_CHALLENGE_NS))))
+            http_edge_reply(buffer, head, routing, challenge_until)
+        },
     }
-    let _ = send_edge_bytes(mut output, reply, until)
+    let write_until = At(clock, clamp_edge_deadline(stop, order.max(accepted + EDGE_HANDSHAKE_NS,
+        int.saturating_add(host.mono_ns(clock), EDGE_DIAL_NS))))
+    let _ = send_edge_bytes(mut output, reply, write_until)
     let _ = channel.send(events, HttpWorkEnded(id))
 }
 
@@ -1809,29 +1825,41 @@ fn plain_edge_key(raw: Bytes, head: std.http1.Head, routes: List[EdgeRoute]) -> 
     }
 }
 
-fn http_edge_reply(buffer: Bytes, head: std.http1.Head, routing: Option[FrontRouting]) ->
-    Bytes waits {
+fn http_edge_reply(buffer: Bytes, head: std.http1.Head, routing: Option[FrontRouting],
+    challenge_until: Until) -> Bytes waits {
     let target = list.slice(buffer, head.target.start, head.target.end)
     let well_known = b"/.well-known/acme-challenge/"
     let w = list.len(well_known)
     if list.len(target) >= w && list.slice(target, 0u64, w) == well_known {
-        let token: Bytes = clone(list.slice(target, w, list.len(target)))
-        if !challenge_token(token) {
-            return challenge_answer(None)
+        let token_end = match list.find_byte(target, w, list.len(target), b'?') {
+            Some(at) => at,
+            None => list.len(target),
         }
-        return challenge_answer(resolve_challenge(routing, take token))
+        let head_only = list.slice(buffer, head.method.start, head.method.end) == b"HEAD"
+        let token: Bytes = clone(list.slice(target, w, token_end))
+        if !challenge_token(token) {
+            return challenge_answer(ChallengeMissing, head_only)
+        }
+        return challenge_answer(resolve_challenge(routing, take token, challenge_until), head_only)
     }
     let mut host_name: Option[Bytes] = None
     for i in 0u64 .. head.count {
         let field = head.fields[i]
         if std.http1.equal_ascii(list.slice(buffer, field.name.start, field.name.end), b"host") {
+            if !none(host_name) {
+                return clone(
+                    b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+            }
             host_name = Some(clone(list.slice(buffer, field.value.start, field.value.end)))
         }
     }
-    let Some(named) = host_name else {
+    let Some(raw_host) = host_name else {
         return clone(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
     }
-    if !redirect_host(named) || list.len(target) == 0u64 || target[0u64] != b'/' {
+    let Some(named) = redirect_authority(raw_host) else {
+        return clone(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+    }
+    if list.len(target) == 0u64 || target[0u64] != b'/' {
         return clone(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
     }
     let mut reply: Bytes = clone(b"HTTP/1.1 308 Permanent Redirect\r\nLocation: https://")
@@ -1839,6 +1867,34 @@ fn http_edge_reply(buffer: Bytes, head: std.http1.Head, routing: Option[FrontRou
     list.append(mut reply, target)
     list.append(mut reply, b"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
     take reply
+}
+
+// Canonicalize a port-80 Host header for `Location: https://...`: validate authority syntax,
+// strip an explicit `:80` port (keeping IPv6 literals and non-80 ports), and strip a trailing dot.
+fn redirect_authority(named: Bytes) -> Option[Bytes] {
+    if !redirect_host(named) || !std.http.valid_authority(named) {
+        return None
+    }
+    let (host_end, keep_port) = match std.http_connection_fields.authority_port(named) {
+        Some((colon, 80u16)) => (colon, false),
+        Some((colon, _)) => (colon, true),
+        None => (list.len(named), false),
+    }
+    let mut clean_end = host_end
+    if clean_end > 0u64 && named[0u64] != b'[' && named[clean_end - 1u64] == b'.' {
+        clean_end -= 1u64
+    }
+    if clean_end == 0u64 {
+        return None
+    }
+    if keep_port {
+        let mut out: Bytes = list.with_capacity(clean_end + (list.len(named) - host_end))
+        list.append(mut out, list.slice(named, 0u64, clean_end))
+        list.append(mut out, list.slice(named, host_end, list.len(named)))
+        Some(take out)
+    } else {
+        Some(clone(list.slice(named, 0u64, clean_end)))
+    }
 }
 
 // A Host the redirect repeats: a DNS name or address with an optional port, nothing that

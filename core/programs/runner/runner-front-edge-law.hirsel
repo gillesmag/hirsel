@@ -1103,3 +1103,627 @@ fn edge_tls_full_returns_empty_503(watchdog: Clock, r: Random, tasks: Tasks) -> 
     let _ = task.cancel_join(take sim_driver)
     Ok(())
 }
+
+type SupervisedEdgeLawJob: send {
+    session: Socket,
+    directory: FrontDirectory,
+    to: Sender[IngressEvent],
+    from: Receiver[IngressEvent],
+    https_listener: Option[Listener],
+    http_listener: Option[Listener],
+    certs: std.https.Server,
+    limits: EdgeLimits,
+    tasks: Tasks,
+    clock: Clock,
+    n: Net,
+    r: Random,
+}
+
+fn run_supervised_edge_law(take job: SupervisedEdgeLawJob) -> Result[(), StartError] waits {
+    let SupervisedEdgeLawJob(session: take session, directory: take directory, to: take to,
+        from: take from, https_listener: take https_listener, http_listener: take http_listener,
+        certs: take certs, limits, tasks, clock, n, r) = take job
+    supervise_ingress_loop(take session, take directory, take to, take from, take https_listener,
+        take http_listener, None, tasks, clock, n, r, take certs, true, false, limits)
+}
+
+// P0-1: Port-80 ACME HTTP-01 and 308 redirects must serve immediately on supervised ingress
+// startup without blocking behind `rows_ready` from the certificate rows feed.
+@test
+fn edge_supervised_http01_responds_before_rows_ready(r: Random, tasks: Tasks) -> Result[(),
+    String] waits {
+    let (clock, take clock_hand0) = provide.clock(1000000u64, 1700000000000u64)
+    let mut clock_hand = take clock_hand0
+    let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
+    let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
+    register_challenge(directory, clone(b"cold_tok_1"), clone(b"cold_tok_1.thumb"))
+    let (take ctrl_listener, ctrl_addr) = result.unwrap(
+        host.listen(n, std.net.localhost(9001u16), 4u16))
+    let mut ctrl_l = take ctrl_listener
+    let ctrl_client = result.unwrap(host.connect(n, ctrl_addr, Never))
+    let (take ctrl_server, _) = result.unwrap(host.accept(mut ctrl_l, Never))
+    let (take _ctrl_r, take ctrl_w0) = net.split(take ctrl_client)
+    let mut ctrl_w = take ctrl_w0
+    let (take https_l, https_addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 8u16))
+    let (take http_l, http_addr) = result.unwrap(host.listen(n, std.net.localhost(80u16), 8u16))
+    let (take e, roots) = edge_law_setup(r)
+    let certs = edge_certificates(e)
+    let (to, from): (Sender[IngressEvent], Receiver[IngressEvent]) = channel.new(64u64)
+    let rows_ready_tx = channel.sender(to)
+    let limits = EdgeLimits(connections_max: 8u64, handshakes_max: 4u64)
+    let supervisor = task.spawn(tasks, bytes 33554432u64, SupervisedEdgeLawJob(
+        session: take ctrl_server, directory: share_directory(directory), to: take to,
+        from: take from, https_listener: Some(take https_l), http_listener: Some(take http_l),
+        certs: take certs, limits, tasks, clock, n, r), run_supervised_edge_law)
+    // Deliver a routes table while `rows_ready` stays false (no `certs@1` Place registered).
+    let table = EdgeRoutesTable(catalog: store.StoreId(hi: 1u64, lo: 1u64), position: 1u64, rows: [
+        EdgeFeedRow(group: "web", incarnation: 1u64,
+        names: [EdgeFeedName(name: "web.test", challenge: Http01)],
+        forward: EdgeFeedHttp("web", edge_default_routes()))])
+    let encoded_table = option.unwrap(encode_edge_routes(table))
+    let mut routes_order: Bytes = list.with_capacity(9u64 + list.len(encoded_table))
+    std.codec.put_u8(mut routes_order, INGRESS_ROUTES)
+    std.codec.put_u64(mut routes_order, 1u64)
+    list.append(mut routes_order, encoded_table)
+    if !send_frame(mut ctrl_w, routes_order, INGRESS_ORDER_MAX, Never) {
+        return Error("failed to send INGRESS_ROUTES to supervised ingress")
+    }
+    let _ = core.clock.idle(mut clock_hand)
+    // Port-80 HTTP-01 challenge must answer 200 OK BEFORE `rows_ready`.
+    let acme_sock = result.unwrap(host.connect(n, http_addr, Never))
+    let (take acme_r0, take acme_w0) = net.split(take acme_sock)
+    let mut acme_r = take acme_r0
+    let mut acme_w = take acme_w0
+    if !edge_law_send_all(mut acme_w,
+        b"GET /.well-known/acme-challenge/cold_tok_1 HTTP/1.1\r\nHost: web.test\r\n\r\n", Never) {
+        return Error("failed to send port-80 HTTP-01 request")
+    }
+    let reply_task = task.spawn(tasks, bytes 16384u64, (take acme_r, clock), fn(take job: (ReadHalf,
+        Clock)) -> Bytes waits {
+        let (take reader0, clk) = take job
+        let mut reader = take reader0
+        edge_law_read_all(mut reader, 1024u64, At(clk, host.mono_ns(clk) + 1000000000u64))
+    })
+    let _ = core.clock.idle(mut clock_hand)
+    core.clock.advance_to(mut clock_hand, host.mono_ns(clock) + 1000000000u64)
+    let acme_reply = result.unwrap(task.join(take reply_task))
+    if !edge_law_has(acme_reply, b"HTTP/1.1 200 OK\r\n") || !edge_law_has(acme_reply,
+        b"\r\n\r\ncold_tok_1.thumb") {
+        let _ = take ctrl_w
+        let _ = task.cancel_join(take supervisor)
+        let _ = task.cancel_join(take dir_task)
+        let _ = task.cancel_join(take sim_driver)
+        return Error("port-80 ACME HTTP-01 blocked behind rows_ready")
+    }
+    // Port-80 redirect also works before `rows_ready`.
+    let redir_sock = result.unwrap(host.connect(n, http_addr, Never))
+    let (take rr0, take rw0) = net.split(take redir_sock)
+    let mut rr = take rr0
+    let mut rw = take rw0
+    if !edge_law_send_all(mut rw, b"GET /start HTTP/1.1\r\nHost: web.test:80\r\n\r\n", Never) {
+        return Error("failed to send port-80 redirect request")
+    }
+    let redir_reply = edge_law_read_all(mut rr, 1024u64, At(clock, host.mono_ns(clock) +
+        1000000000u64))
+    if !edge_law_has(redir_reply, b"308 Permanent Redirect") || !edge_law_has(redir_reply,
+        b"Location: https://web.test/start\r\n") {
+        let _ = take ctrl_w
+        let _ = task.cancel_join(take supervisor)
+        let _ = task.cancel_join(take dir_task)
+        let _ = task.cancel_join(take sim_driver)
+        return Error("port-80 redirect did not answer before rows_ready")
+    }
+    // Now deliver `IngressRowsReady` and confirm 443 begins serving HTTPS.
+    let _ = channel.send(rows_ready_tx, IngressRowsReady)
+    let _ = core.clock.idle(mut clock_hand)
+    let Some((take _tls_r, take _tls_w)) = edge_law_dial_tls(n, https_addr, roots) else {
+        let _ = take ctrl_w
+        let _ = task.cancel_join(take supervisor)
+        let _ = task.cancel_join(take dir_task)
+        let _ = task.cancel_join(take sim_driver)
+        return Error("443 did not start after IngressRowsReady")
+    }
+    // Close launcher session so supervised ingress drains cleanly.
+    let _ = take ctrl_w
+    let _ = core.clock.idle(mut clock_hand)
+    core.clock.advance_to(mut clock_hand, host.mono_ns(clock) + EDGE_STOP_GRACE_NS + 1000000000u64)
+    let _ = task.join(take supervisor)
+    let _ = take directory
+    let _ = task.cancel_join(take dir_task)
+    let _ = task.cancel_join(take sim_driver)
+    Ok(())
+}
+
+// P0-2: TLS-ALPN-01 must accept `"acme-tls/1"` anywhere in the client's ALPN offer list
+// (RFC 8737 §3), even when offered alongside `"h2"` or `"http/1.1"`.
+@test
+fn edge_tls_alpn01_accepts_acme_among_multiple_offers(r: Random, tasks: Tasks) -> Result[(),
+    String] waits {
+    let (clock, _clock_hand) = provide.clock(1000000u64, 1700000000000u64)
+    let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
+    let (take e, roots) = edge_law_setup(r)
+    let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
+    let digest: Bytes = clone(b"0123456789abcdef0123456789abcdef")
+    register_alpn_challenge(directory, "acme.test", clone(digest))
+    register_alpn_challenge(directory, "web.test", take digest)
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 16u16))
+    let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(8u64)
+    let limits = EdgeLimits(connections_max: 16u64, handshakes_max: 8u64)
+    let server = task.spawn(tasks, bytes option.unwrap(edge_https_task_bytes(limits)),
+        EdgeLawHttpsJob(listener: take listener, edge: share_edge(e),
+        directory: share_directory(directory), handoff: take handoff, limits, stop: None, n, r,
+        clock, tasks), run_edge_law_https)
+    // 1. Unrouted name offering ["h2", "acme-tls/1"] selects index 1 ("acme-tls/1") and closes.
+    let sock1 = result.unwrap(host.connect(n, addr, Never))
+    let alpn1: List[String] = [string.from("h2"), string.from("acme-tls/1")]
+    let Ok((take r1_0, take _w1, hs1)) = tls.connect(n, take sock1, string.from("acme.test"),
+        Roots(clone(roots)), alpn1, Never) else {
+        return Error("acme.test with [h2, acme-tls/1] was rejected")
+    }
+    if hs1.protocol != Some(1u64) {
+        return Error("acme.test with [h2, acme-tls/1] did not select acme-tls/1")
+    }
+    let mut r1 = take r1_0
+    if list.len(edge_law_read_all(mut r1, 64u64, Never)) != 0u64 {
+        return Error("acme.test TLS-ALPN-01 handshake sent unexpected data")
+    }
+    // 2. Routed name offering ["h2", "acme-tls/1"] still answers TLS-ALPN-01, never normal h2.
+    let sock2 = result.unwrap(host.connect(n, addr, Never))
+    let alpn2: List[String] = [string.from("h2"), string.from("acme-tls/1")]
+    let Ok((take r2_0, take _w2, hs2)) = tls.connect(n, take sock2, string.from("web.test"),
+        Roots(clone(roots)), alpn2, Never) else {
+        return Error("web.test with [h2, acme-tls/1] was rejected")
+    }
+    if hs2.protocol != Some(1u64) {
+        return Error(
+            "web.test with [h2, acme-tls/1] fell through to normal h2 instead of acme-tls/1")
+    }
+    let mut r2 = take r2_0
+    if list.len(edge_law_read_all(mut r2, 64u64, Never)) != 0u64 {
+        return Error("web.test TLS-ALPN-01 did not close after handshake")
+    }
+    if let Ok(_) = channel.try_receive(arrivals) {
+        return Error("TLS-ALPN-01 validation was handed off to HTTP")
+    }
+    // 3. ["acme-tls/1", "http/1.1"] selects index 0 ("acme-tls/1").
+    let sock3 = result.unwrap(host.connect(n, addr, Never))
+    let alpn3: List[String] = [string.from("acme-tls/1"), string.from("http/1.1")]
+    let Ok((take _r3, take _w3, hs3)) = tls.connect(n, take sock3, string.from("web.test"),
+        Roots(clone(roots)), alpn3, Never) else {
+        return Error("web.test with [acme-tls/1, http/1.1] was rejected")
+    }
+    if hs3.protocol != Some(0u64) {
+        return Error("web.test with [acme-tls/1, http/1.1] did not select acme-tls/1")
+    }
+    // 4. Normal traffic ["h2", "http/1.1"] still selects h2 and reaches handoff.
+    let sock4 = result.unwrap(host.connect(n, addr, Never))
+    let alpn4: List[String] = [string.from("h2"), string.from("http/1.1")]
+    let Ok((take _r4, take w4_0, hs4)) = tls.connect(n, take sock4, string.from("web.test"),
+        Roots(clone(roots)), alpn4, Never) else {
+        return Error("web.test normal [h2, http/1.1] handshake failed")
+    }
+    if hs4.protocol != Some(0u64) {
+        return Error("web.test normal [h2, http/1.1] did not select h2")
+    }
+    let mut w4 = take w4_0
+    if !edge_law_send_all(mut w4, b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", Never) {
+        return Error("failed to trigger handoff on normal h2 connection")
+    }
+    if let Error(_) = channel.receive(arrivals) {
+        return Error("normal h2 connection did not reach handoff")
+    }
+    // 5. Unknown name offering ["h2", "acme-tls/1"] with no registered challenge is declined.
+    let sock5 = result.unwrap(host.connect(n, addr, Never))
+    let alpn5: List[String] = [string.from("h2"), string.from("acme-tls/1")]
+    if let Ok(_) = tls.connect(n, take sock5, string.from("missing.test"), Roots(clone(roots)),
+        alpn5, Never) {
+        return Error("unregistered ALPN challenge was accepted")
+    }
+    let _ = task.cancel_join(take server)
+    let _ = take directory
+    let _ = task.cancel_join(take dir_task)
+    let _ = task.cancel_join(take sim_driver)
+    Ok(())
+}
+
+// P1-1: Port-80 308 Permanent Redirect strips explicit `:80` (and trailing dot) from Location
+// while preserving non-80 ports and bracketed IPv6 literals, and strips `?query` on HTTP-01.
+@test
+fn edge_port80_redirect_strips_port_80_and_trailing_dot(tasks: Tasks) -> Result[(), String] waits {
+    let (clock, _clock_hand) = provide.clock(1000000u64, 1700000000000u64)
+    let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
+    let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
+    register_challenge(directory, clone(b"tok_q"), clone(b"tok_q.auth"))
+    let limits = EdgeLimits(connections_max: 16u64, handshakes_max: 8u64)
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(80u16), 16u16))
+    let server = task.spawn(tasks, bytes option.unwrap(edge_http_task_bytes(limits)),
+        EdgeLawHttpJob(listener: take listener, directory: share_directory(directory), limits,
+        stop: None, clock, tasks), run_edge_law_http)
+    let cases: List[(Bytes, Bytes)] = [
+        (clone(b"GET /path?a=1 HTTP/1.1\r\nHost: web.test:80\r\n\r\n"), clone(
+            b"Location: https://web.test/path?a=1\r\n")),
+        (clone(b"GET /dot HTTP/1.1\r\nHost: web.test.:80\r\n\r\n"), clone(
+            b"Location: https://web.test/dot\r\n")),
+        (clone(b"GET /dot2 HTTP/1.1\r\nHost: web.test.\r\n\r\n"), clone(
+            b"Location: https://web.test/dot2\r\n")),
+        (clone(b"GET /v6 HTTP/1.1\r\nHost: [::1]:80\r\n\r\n"), clone(
+            b"Location: https://[::1]/v6\r\n")),
+        (clone(b"GET /v6keep HTTP/1.1\r\nHost: [2001:db8::80]\r\n\r\n"), clone(
+            b"Location: https://[2001:db8::80]/v6keep\r\n")),
+        (clone(b"GET /alt HTTP/1.1\r\nHost: web.test:8443\r\n\r\n"), clone(
+            b"Location: https://web.test:8443/alt\r\n")),
+    ]
+    for (req, want_loc) in cases {
+        let sock = result.unwrap(host.connect(n, addr, Never))
+        let (take r0, take w0) = net.split(take sock)
+        let mut r = take r0
+        let mut w = take w0
+        if !edge_law_send_all(mut w, req, Never) {
+            return Error("failed to send port-80 redirect probe")
+        }
+        let reply = edge_law_read_all(mut r, 1024u64, Never)
+        if !edge_law_has(reply, b"HTTP/1.1 308 Permanent Redirect\r\n") || !edge_law_has(reply,
+            want_loc) {
+            let _ = task.cancel_join(take server)
+            let _ = task.cancel_join(take dir_task)
+            let _ = task.cancel_join(take sim_driver)
+            return Error("port-80 308 redirect Location did not match expected canonical host")
+        }
+    }
+    // Degenerate dot-only Host must be refused 400.
+    let bad_reqs: List[Bytes] = [clone(b"GET / HTTP/1.1\r\nHost: .\r\n\r\n"), clone(
+        b"GET / HTTP/1.1\r\nHost: .:80\r\n\r\n")]
+    for bad_req in bad_reqs {
+        let sock = result.unwrap(host.connect(n, addr, Never))
+        let (take r0, take w0) = net.split(take sock)
+        let mut r = take r0
+        let mut w = take w0
+        let _ = edge_law_send_all(mut w, bad_req, Never)
+        let reply = edge_law_read_all(mut r, 1024u64, Never)
+        if !edge_law_has(reply, b"HTTP/1.1 400 Bad Request\r\n") {
+            let _ = task.cancel_join(take server)
+            let _ = task.cancel_join(take dir_task)
+            let _ = task.cancel_join(take sim_driver)
+            return Error("degenerate Host was not refused with 400")
+        }
+    }
+    // HTTP-01 challenge with query suffix resolves the token consistently with 443.
+    let q_sock = result.unwrap(host.connect(n, addr, Never))
+    let (take qr0, take qw0) = net.split(take q_sock)
+    let mut qr = take qr0
+    let mut qw = take qw0
+    let _ = edge_law_send_all(mut qw,
+        b"GET /.well-known/acme-challenge/tok_q?probe=1 HTTP/1.1\r\nHost: web.test\r\n\r\n", Never)
+    let q_reply = edge_law_read_all(mut qr, 1024u64, Never)
+    if !edge_law_has(q_reply, b"HTTP/1.1 200 OK\r\n") || !edge_law_has(q_reply,
+        b"\r\n\r\ntok_q.auth") {
+        let _ = task.cancel_join(take server)
+        let _ = task.cancel_join(take dir_task)
+        let _ = task.cancel_join(take sim_driver)
+        return Error("port-80 HTTP-01 failed to strip query from challenge token")
+    }
+    let _ = task.cancel_join(take server)
+    let _ = take directory
+    let _ = task.cancel_join(take dir_task)
+    let _ = task.cancel_join(take sim_driver)
+    Ok(())
+}
+
+// P1-2: ACME challenge lookups must respect a bounded deadline (and non-blocking queue send)
+// so a stalled directory returns 503 and releases worker slots instead of wedging port 80 / 443.
+@test
+fn edge_acme_challenge_lookup_respects_deadline(r: Random, tasks: Tasks) -> Result[(),
+    String] waits {
+    let (clock, take clock_hand0) = provide.clock(1000000u64, 1700000000000u64)
+    let mut clock_hand = take clock_hand0
+    let hold_clock = task.spawn(tasks, bytes 1024u64, clock, fn(take c: Clock) waits {
+        host.sleep_until(c, 100000000000u64)
+    })
+    let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
+    // A stalled FrontDirectory whose orders channel is never drained.
+    let (stalled_tx, _stalled_rx): (Sender[DirectoryOrder], Receiver[DirectoryOrder]) = channel.new(
+        2u64)
+    let stalled_dir = FrontDirectory(orders: take stalled_tx)
+    let limits = EdgeLimits(connections_max: 2u64, handshakes_max: 1u64)
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(80u16), 8u16))
+    let server = task.spawn(tasks, bytes option.unwrap(edge_http_task_bytes(limits)),
+        EdgeLawHttpJob(listener: take listener, directory: share_directory(stalled_dir), limits,
+        stop: None, clock, tasks), run_edge_law_http)
+    // 1. Stalled directory reply times out cleanly with 503 and frees the sole worker slot.
+    let s1 = result.unwrap(host.connect(n, addr, Never))
+    let (take r1_0, take w1_0) = net.split(take s1)
+    let mut w1 = take w1_0
+    if !edge_law_send_all(mut w1,
+        b"GET /.well-known/acme-challenge/stalled_tok HTTP/1.1\r\nHost: web.test\r\n\r\n", Never) {
+        return Error("failed to send stalled HTTP-01 request")
+    }
+    let read1 = task.spawn(tasks, bytes 16384u64, (take r1_0, clock), fn(take job: (ReadHalf,
+        Clock)) -> Bytes waits {
+        let (take reader0, clk) = take job
+        let mut reader = take reader0
+        edge_law_read_all(mut reader, 1024u64, At(clk, host.mono_ns(clk) + 12000000000u64))
+    })
+    let _ = core.clock.idle(mut clock_hand)
+    core.clock.advance_to(mut clock_hand, host.mono_ns(clock) + EDGE_CHALLENGE_NS + 1000000u64)
+    let _ = core.clock.idle(mut clock_hand)
+    let reply1 = result.unwrap(task.join(take read1))
+    if !edge_law_has(reply1, b"HTTP/1.1 503 Service Unavailable\r\n") {
+        let _ = task.cancel_join(take server)
+        let _ = task.cancel_join(take sim_driver)
+        return Error("stalled port-80 ACME lookup wedged instead of returning 503 at deadline")
+    }
+    // 2. Worker slot (handshakes_max = 1) must be free for a subsequent request.
+    let s2 = result.unwrap(host.connect(n, addr, Never))
+    let (take r2_0, take w2_0) = net.split(take s2)
+    let mut r2 = take r2_0
+    let mut w2 = take w2_0
+    if !edge_law_send_all(mut w2, b"GET /after HTTP/1.1\r\nHost: web.test\r\n\r\n", Never) {
+        return Error("failed to send post-timeout request")
+    }
+    let reply2 = edge_law_read_all(mut r2, 1024u64, At(clock, host.mono_ns(clock) + 1000000000u64))
+    if !edge_law_has(reply2, b"HTTP/1.1 308 Permanent Redirect\r\n") {
+        let _ = task.cancel_join(take server)
+        let _ = task.cancel_join(take sim_driver)
+        return Error("port-80 worker slot remained wedged after stalled ACME lookup")
+    }
+    // 3. Full directory orders channel must return 503 immediately without blocking on send.
+    let _ = channel.try_send(stalled_dir.orders, ClearChallenge(clone(b"pad1")))
+    let _ = channel.try_send(stalled_dir.orders, ClearChallenge(clone(b"pad2")))
+    let s3 = result.unwrap(host.connect(n, addr, Never))
+    let (take r3_0, take w3_0) = net.split(take s3)
+    let mut r3 = take r3_0
+    let mut w3 = take w3_0
+    if !edge_law_send_all(mut w3,
+        b"GET /.well-known/acme-challenge/full_q HTTP/1.1\r\nHost: web.test\r\n\r\n", Never) {
+        return Error("failed to send full-queue HTTP-01 request")
+    }
+    let reply3 = edge_law_read_all(mut r3, 1024u64, At(clock, host.mono_ns(clock) + 1000000000u64))
+    if !edge_law_has(reply3, b"HTTP/1.1 503 Service Unavailable\r\n") {
+        let _ = task.cancel_join(take server)
+        let _ = task.cancel_join(take sim_driver)
+        return Error("full directory queue wedged port-80 ACME lookup instead of returning 503")
+    }
+    // 4. Stalled directory on 443 TLS-ALPN-01 also respects deadline and frees handshake slot.
+    let (take e, roots) = edge_law_setup(r)
+    let (take tls_l, tls_addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 8u16))
+    let (handoff, _arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(4u64)
+    let tls_server = task.spawn(tasks, bytes option.unwrap(edge_https_task_bytes(limits)),
+        EdgeLawHttpsJob(listener: take tls_l, edge: share_edge(e),
+        directory: share_directory(stalled_dir), handoff: take handoff, limits, stop: None, n, r,
+        clock, tasks), run_edge_law_https)
+    let alpn_sock = result.unwrap(host.connect(n, tls_addr, Never))
+    let alpn_res = tls.connect(n, take alpn_sock, string.from("acme.test"), Roots(clone(roots)), [
+        string.from("acme-tls/1")], At(clock, host.mono_ns(clock) + 1000000000u64))
+    if let Ok(_) = alpn_res {
+        return Error("stalled TLS-ALPN-01 lookup unexpectedly succeeded")
+    }
+    let _ = core.clock.idle(mut clock_hand)
+    let Some((take _ok_r, take _ok_w)) = edge_law_dial_tls(n, tls_addr, roots) else {
+        let _ = task.cancel_join(take tls_server)
+        let _ = task.cancel_join(take server)
+        let _ = task.cancel_join(take sim_driver)
+        return Error("443 handshake slot stayed wedged after stalled TLS-ALPN-01 lookup")
+    }
+    let _ = task.cancel_join(take tls_server)
+    let _ = task.cancel_join(take server)
+    let _ = task.cancel_join(take sim_driver)
+    let _ = task.cancel_join(take hold_clock)
+    Ok(())
+}
+
+// P1-4: An upstream/Place 101 Switching Protocols response on an HTTP/2 stream must reset
+// ONLY that stream with HTTP_1_1_REQUIRED (0x0d) without sending GOAWAY or tearing down
+// sibling in-flight or subsequent streams on the same H2 connection.
+@test
+fn front_h2_status_101_resets_stream_only_and_keeps_siblings(tasks: Tasks) -> Result[(),
+    String] waits {
+    let world = h2_sim_world(tasks, 301910u64, false)
+    let (take host_link, take place_link) = local_front_link()
+    let (take place_in, take place_out0) = split_front_link(take place_link)
+    let mut place_out = take place_out0
+    let mut pub_routes: List[(String, String)] = list.new()
+    list.push(mut pub_routes, ("GET", "/upgrade"))
+    list.push(mut pub_routes, ("GET", "/sibling"))
+    list.push(mut pub_routes, ("GET", "/after"))
+    assert(write_front_frame(mut place_out,
+        option.unwrap(encode_front_output(Routes(take pub_routes))), 16384u64))
+    let (take control, take commands) = front_group_control(64u64)
+    let mut http_cfg = std.http.defaults()
+    http_cfg.sockets_max = 8u64
+    let group_task = task.spawn(tasks, bytes 4194304u64, (take host_link, take commands, tasks,
+        world.clock, take http_cfg), fn(take s) -> Result[(), NetError] waits {
+        let (take link, take cmds, t, c, take cfg) = take s
+        run_front_group(RoutedOnly, take link, t, c, take cfg, GroupLimits(generation: 1u64,
+            frame: 16384u64, reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 16384u64),
+            Some(take cmds), None)
+    })
+    let (ev_tx, ev_rx): (Sender[A4PlaceEvent], Receiver[A4PlaceEvent]) = channel.new(64u64)
+    let reader = task.spawn(tasks, bytes 65536u64, (take place_in, take ev_tx), fn(take job: (
+        FrontInput, Sender[A4PlaceEvent])) waits {
+        let (take inp0, take tx) = take job
+        let mut inp = take inp0
+        while let Some(raw) = next_front_frame(mut inp, 16384u64) {
+            if let Some(take msg) = decode_front_input(raw) {
+                if let Error(_) = channel.send(tx, A4FromFront(take msg)) {
+                    return
+                }
+            }
+        }
+    })
+    host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 1000000u64))
+    let (take listener, addr) = result.unwrap(host.listen(world.net, std.net.localhost(0u16), 4u16))
+    let client_sock = result.unwrap(host.connect(world.net, addr, Never))
+    let mut l = take listener
+    let (take server_sock, peer) = result.unwrap(host.accept(mut l, Never))
+    let (take srv_r, take srv_w) = net.split(take server_sock)
+    if !hand_front_h2_client(control, take srv_r, take srv_w, peer, host.mono_ns(world.clock), None,
+        None, None) {
+        return Error("h2 handoff refused")
+    }
+    let (take cli_r0, take cli_w0) = net.split(take client_sock)
+    let mut cli_r = take cli_r0
+    let mut cli_w = take cli_w0
+    let mut init_bytes: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    list.append(mut init_bytes, h2_law_raw_frame(0x4u8, 0x0u8, 0u32, b""))
+    if !h2_law_send(mut cli_w, init_bytes) {
+        return Error("client preface write failed")
+    }
+    let deadline = int.saturating_add(host.mono_ns(world.clock), 5000000000u64)
+    let until = At(world.clock, deadline)
+    let mut got_settings = false
+    while !got_settings {
+        let Ok(f) = h2_law_read_frame(mut cli_r, until) else {
+            return Error("missing server SETTINGS")
+        }
+        if f.kind == 0x4u8 && (f.flags & 0x1u8) == 0u8 {
+            got_settings = true
+            let _ = h2_law_send(mut cli_w, h2_law_raw_frame(0x4u8, 0x1u8, 0u32, b""))
+        }
+    }
+    // Open stream 1 (/upgrade -> 101) and concurrent sibling stream 3 (/sibling -> 200).
+    let mut reqs: Bytes = list.new()
+    let mut b1: Bytes = clone(b"\x20")
+    list.append(mut b1, h2_law_block(b"/upgrade", b"localhost"))
+    h2_law_headers(mut reqs, 1u32, true, b1)
+    let mut b3: Bytes = clone(b"\x20")
+    list.append(mut b3, h2_law_block(b"/sibling", b"localhost"))
+    h2_law_headers(mut reqs, 3u32, true, b3)
+    if !h2_law_send(mut cli_w, reqs) {
+        return Error("failed to send concurrent H2 streams")
+    }
+    let mut s_upgrade: Option[u64] = None
+    let mut s_sibling: Option[u64] = None
+    while none(s_upgrade) || none(s_sibling) {
+        let Ok(A4FromFront(take msg)) = channel.receive_until(ev_rx, until) else {
+            return Error("Place did not receive both concurrent Opens")
+        }
+        if let Open(session, uri, ..) = take msg {
+            if uri == b"/upgrade" {
+                s_upgrade = Some(session)
+            } else if uri == b"/sibling" {
+                s_sibling = Some(session)
+            }
+        }
+    }
+    let up_sess = option.unwrap(s_upgrade)
+    let sib_sess = option.unwrap(s_sibling)
+    // Place responds 101 Switching Protocols on stream 1.
+    let resp_101 =
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+    let mut spans1: List[(u64, u64)] = list.with_capacity(1u64)
+    list.push(mut spans1, (up_sess, list.len(resp_101)))
+    assert(write_front_frame(mut place_out,
+        option.unwrap(encode_front_output(Frames(take spans1, clone(resp_101)))), 16384u64))
+    // Expect RST_STREAM(stream=1, code=HTTP_1_1_REQUIRED=0x0d) and NO GOAWAY.
+    let mut got_reset_1: Option[u32] = None
+    while none(got_reset_1) {
+        let Ok(f) = h2_law_read_frame(mut cli_r, until) else {
+            return Error("client did not receive RST_STREAM for 101 stream")
+        }
+        if f.kind == 0x7u8 {
+            return Error("H2 101 sent GOAWAY and killed the connection")
+        }
+        if f.kind == 0x3u8 && f.stream == 1u32 && list.len(f.payload) == 4u64 {
+            got_reset_1 = Some(h2_law_get_u32(f.payload, 0u64))
+        }
+    }
+    if got_reset_1 != Some(0xdu32) {
+        return Error("H2 101 reset stream with wrong error code instead of HTTP_1_1_REQUIRED (0xd)")
+    }
+    // Place receives Closed(up_sess, Lost) and releases it.
+    let mut got_closed_1 = false
+    while !got_closed_1 {
+        let Ok(A4FromFront(take msg)) = channel.receive_until(ev_rx, until) else {
+            return Error("Place never learned that 101 stream aborted")
+        }
+        if let Closed(session, _) = take msg {
+            if session == up_sess {
+                got_closed_1 = true
+            }
+        }
+    }
+    assert(write_front_frame(mut place_out, option.unwrap(encode_front_output(Close(up_sess,
+        0u16))), 16384u64))
+    // Sibling stream 3 completes 200 OK with full body on the SAME H2 connection.
+    let resp_sib = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nsibling-ok"
+    let mut spans3: List[(u64, u64)] = list.with_capacity(1u64)
+    list.push(mut spans3, (sib_sess, list.len(resp_sib)))
+    assert(write_front_frame(mut place_out,
+        option.unwrap(encode_front_output(Frames(take spans3, clone(resp_sib)))), 16384u64))
+    assert(write_front_frame(mut place_out, option.unwrap(encode_front_output(Reusable(sib_sess))),
+        16384u64))
+    let mut sib_body: Bytes = list.new()
+    let mut sib_ended = false
+    while !sib_ended {
+        let Ok(f) = h2_law_read_frame(mut cli_r, until) else {
+            return Error("sibling stream 3 died after stream 1 101 reset")
+        }
+        if f.kind == 0x7u8 || (f.kind == 0x3u8 && f.stream == 3u32) {
+            return Error("sibling stream 3 was reset or received GOAWAY")
+        }
+        if f.stream == 3u32 && f.kind == 0x0u8 {
+            list.append(mut sib_body, f.payload)
+        }
+        if f.stream == 3u32 && (f.kind == 0x0u8 || f.kind == 0x1u8) && (f.flags & 0x1u8) != 0u8 {
+            sib_ended = true
+        }
+    }
+    if sib_body != b"sibling-ok" {
+        return Error("sibling stream 3 returned wrong body")
+    }
+    // A subsequent stream 5 on the SAME H2 connection also succeeds.
+    let mut req5: Bytes = list.new()
+    let mut b5: Bytes = clone(b"\x20")
+    list.append(mut b5, h2_law_block(b"/after", b"localhost"))
+    h2_law_headers(mut req5, 5u32, true, b5)
+    if !h2_law_send(mut cli_w, req5) {
+        return Error("failed to send follow-up stream 5")
+    }
+    let mut s_after: Option[u64] = None
+    while none(s_after) {
+        let Ok(A4FromFront(take msg)) = channel.receive_until(ev_rx, until) else {
+            return Error("Place did not receive follow-up stream 5 Open")
+        }
+        if let Open(session, uri, ..) = take msg {
+            if uri == b"/after" {
+                s_after = Some(session)
+            }
+        }
+    }
+    let after_sess = option.unwrap(s_after)
+    let resp_after = b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nafter-ok"
+    let mut spans5: List[(u64, u64)] = list.with_capacity(1u64)
+    list.push(mut spans5, (after_sess, list.len(resp_after)))
+    assert(write_front_frame(mut place_out,
+        option.unwrap(encode_front_output(Frames(take spans5, clone(resp_after)))), 16384u64))
+    assert(write_front_frame(mut place_out, option.unwrap(encode_front_output(Reusable(
+        after_sess))), 16384u64))
+    let mut after_body: Bytes = list.new()
+    let mut after_ended = false
+    while !after_ended {
+        let Ok(f) = h2_law_read_frame(mut cli_r, until) else {
+            return Error("follow-up stream 5 failed on H2 connection after 101 reset")
+        }
+        if f.kind == 0x7u8 || (f.kind == 0x3u8 && f.stream == 5u32) {
+            return Error("follow-up stream 5 was reset or received GOAWAY")
+        }
+        if f.stream == 5u32 && f.kind == 0x0u8 {
+            list.append(mut after_body, f.payload)
+        }
+        if f.stream == 5u32 && (f.kind == 0x0u8 || f.kind == 0x1u8) && (f.flags & 0x1u8) != 0u8 {
+            after_ended = true
+        }
+    }
+    if after_body != b"after-ok" {
+        return Error("follow-up stream 5 returned wrong body")
+    }
+    let _ = take cli_r
+    let _ = take cli_w
+    let _ = take place_out
+    let _ = task.cancel_join(take reader)
+    let _ = task.cancel_join(take group_task)
+    let H2SimWorld(ticker: take sim_ticker, link: take sim_link, ..) = take world
+    let _ = task.cancel_join(take sim_link)
+    let _ = task.cancel_join(take sim_ticker)
+    Ok(())
+}

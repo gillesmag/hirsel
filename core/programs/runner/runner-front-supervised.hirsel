@@ -391,9 +391,10 @@ fn drain_ingress_h2(take edge: IngressH2, from: Receiver[IngressEvent], deadline
 /// Run the ingress Execution until the launcher's control session ends. A withdrawn
 /// group stops accepting and keeps its open exchanges. Its listener duplicate closes
 /// here, and the backlog stays with the launcher's copy. With the host's shared 443 and
-/// 80 listeners it also serves the edge once the launcher has sent its first routes table;
-/// until then connections wait in the launcher-held backlogs. With 80 alone, TLS ends
-/// upstream and 80 routes in plain HTTP.
+/// 80 listeners, port 80 serves HTTP-01 challenges and 308 redirects immediately while 443
+/// waits for the first routes table and certificate rows snapshot; until then 443
+/// connections wait in the launcher-held backlogs. With 80 alone, TLS ends upstream and
+/// 80 routes in plain HTTP once the first routes table arrives.
 pub fn serve_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random) -> Result[(),
     StartError] waits {
     let rights = secret_rights()
@@ -415,15 +416,25 @@ fn supervise_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random, take certs: 
     let Some(take session) = ingress_session() else {
         return Error(Missing("ingress session"))
     }
-    let (take source, take sink) = net.split(take session)
-    let mut output = take sink
     let (to, from): (Sender[IngressEvent], Receiver[IngressEvent]) = channel.new(64u64)
-    let _reading = task.spawn(tasks, bytes 1048576u64, (take source, channel.sender(to)),
-        read_ingress_orders)
     let (seek, keys): (Sender[Bytes], Receiver[Bytes]) = channel.new(64u64)
     let _seeking = task.spawn(tasks, bytes 65536u64, (take keys, channel.sender(to)),
         forward_ingress_seeks)
     let (take directory, _places) = front_directory(tasks, Some(take seek))?
+    supervise_ingress_loop(take session, take directory, take to, take from, ingress_edge(0u64),
+        ingress_edge(1u64), launcher_udp(0u64), tasks, clock, n, r, take certs, enable_feed,
+        project_names, edge_limits())
+}
+
+fn supervise_ingress_loop(take session: Socket, take directory: FrontDirectory, take to: Sender[
+    IngressEvent], take from: Receiver[IngressEvent], take https_listener: Option[Listener],
+    take http_listener: Option[Listener], take quic_socket: Option[UdpSocket], tasks: Tasks,
+    clock: Clock, n: Net, r: Random, take certs: std.https.Server, enable_feed: bool,
+    project_names: bool, limits: EdgeLimits) -> Result[(), StartError] waits {
+    let (take source, take sink) = net.split(take session)
+    let mut output = take sink
+    let _reading = task.spawn(tasks, bytes 1048576u64, (take source, channel.sender(to)),
+        read_ingress_orders)
     let mut groups = IngressGroups(controls: map.new(), running: map.new())
     let funding = front_socket_funding(1u64, INGRESS_MAX_FRAME, 0u64)
     let mut edge_h2: Option[IngressH2] = None
@@ -431,10 +442,11 @@ fn supervise_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random, take certs: 
     let mut edge_forwarding: Option[Task[()]] = None
     let mut edge_stops: List[Sender[u64]] = list.new()
     let mut running_edge: Option[Edge] = None
-    let mut pending_edge: Option[(Option[Listener], Listener)] = None
+    let mut pending_https: Option[Listener] = None
+    let mut pending_plain_http: Option[Listener] = None
     let mut routes_serial = 0u64
     // Keep UDP 443 until the certificate rows and route table are ready.
-    let mut pending_quic: Option[UdpSocket] = launcher_udp(0u64)
+    let mut pending_quic: Option[UdpSocket] = take quic_socket
     let declarations = latest.new(arc.new(EdgeProjection(table: None)))
     let (names_changed, names_inbox): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut rows_ready = true
@@ -450,9 +462,9 @@ fn supervise_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random, take certs: 
             cap, _)| hosting_shortage(cap)
         list.push(mut feed_tasks, take projecting)
     }
-    if let Some(take http) = ingress_edge(1u64) {
+    if let Some(take http) = take http_listener {
         let serving = front_edge(take certs)
-        let https = ingress_edge(0u64)
+        let https = take https_listener
         if enable_feed && !none(https) {
             rows_ready = false
             let (take rows, take relaying) = certificate_dialer(directory, false, config, tasks,
@@ -466,12 +478,67 @@ fn supervise_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random, take certs: 
             list.push(mut feed_tasks, take reading)
         }
         running_edge = Some(take serving)
-        pending_edge = Some((take https, take http))
+        match take https {
+            Some(take tls) => {
+                // Start port-80 HTTP-01 and 308 redirect serving immediately without waiting for
+                // `rows_ready`, so ACME HTTP-01 challenges work during cold start / bootstrap.
+                let (http_stop, http_stopped): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+                list.push(mut edge_stops, take http_stop)
+                let Some(http_bytes) = edge_http_task_bytes(limits) else {
+                    return Error(Missing("edge http budget"))
+                }
+                let http_job = EdgeHttpJob(listener: take http,
+                    directory: share_directory(directory), limits, stop: Some(take http_stopped),
+                    clock, tasks)
+                let redirecting = task.try_spawn(tasks, bytes http_bytes, take http_job,
+                    run_edge_http) ?=> |(cap, _)| hosting_shortage(cap)
+                list.push(mut edge_running, take redirecting)
+                pending_https = Some(take tls)
+            },
+            None => {
+                pending_plain_http = Some(take http)
+            },
+        }
     }
     loop {
         if rows_ready && routes_serial != 0u64 {
             if let Some(e) = view running_edge {
-                if let Some((take https, take http)) = replace(mut pending_edge, None) {
+                if let Some(take tls) = replace(mut pending_https, None) {
+                    let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) =
+                        channel.new(64u64)
+                    let forwarding = task.try_spawn(tasks, bytes 65536u64, (take arrivals,
+                        channel.sender(to)), forward_edge_arrivals) ?=> |(cap, _)| hosting_shortage(
+                        cap)
+                    edge_forwarding = Some(take forwarding)
+                    edge_h2 = Some(start_ingress_h2(directory, tasks, clock, limits.connections_max,
+                        funding, to)?)
+                    let (https_stop, https_stopped): (Sender[u64], Receiver[u64]) = channel.new(
+                        1u64)
+                    list.push(mut edge_stops, take https_stop)
+                    let Some(https_bytes) = edge_https_task_bytes(limits) else {
+                        return Error(Missing("edge https budget"))
+                    }
+                    let https_job = EdgeHttpsJob(listener: take tls, edge: share_edge(e),
+                        directory: share_directory(directory), handoff: take handoff, limits,
+                        stop: Some(take https_stopped), n, r, clock, tasks)
+                    let serving = task.try_spawn(tasks, bytes https_bytes, take https_job,
+                        run_edge_https) ?=> |(cap, _)| hosting_shortage(cap)
+                    list.push(mut edge_running, take serving)
+                    if let Some(take quic_sock) = replace(mut pending_quic, None) {
+                        let h3_limits = edge_h3_limits()
+                        let Some(h3_bytes) = edge_h3_task_bytes(h3_limits) else {
+                            return Error(Missing("edge h3 budget"))
+                        }
+                        let (h3_stop, h3_stopped): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+                        list.push(mut edge_stops, take h3_stop)
+                        let h3_job = EdgeH3Job(socket: take quic_sock, edge: share_edge(e),
+                            directory: share_directory(directory), limits: h3_limits,
+                            stop: Some(take h3_stopped), r, clock, tasks)
+                        let h3_serving = task.try_spawn(tasks, bytes h3_bytes, take h3_job,
+                            run_edge_h3) ?=> |(cap, _)| hosting_shortage(cap)
+                        list.push(mut edge_running, take h3_serving)
+                    }
+                } else if let Some(take http) = replace(mut pending_plain_http, None) {
                     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) =
                         channel.new(64u64)
                     let forwarding = task.try_spawn(tasks, bytes 65536u64, (take arrivals,
@@ -480,57 +547,16 @@ fn supervise_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random, take certs: 
                     edge_forwarding = Some(take forwarding)
                     let (http_stop, http_stopped): (Sender[u64], Receiver[u64]) = channel.new(1u64)
                     list.push(mut edge_stops, take http_stop)
-                    let limits = edge_limits()
                     let Some(http_bytes) = edge_http_task_bytes(limits) else {
                         return Error(Missing("edge http budget"))
                     }
                     edge_h2 = Some(start_ingress_h2(directory, tasks, clock, limits.connections_max,
                         funding, to)?)
-                    match take https {
-                        Some(take tls) => {
-                            let (https_stop, https_stopped): (Sender[u64], Receiver[u64]) =
-                                channel.new(1u64)
-                            list.push(mut edge_stops, take https_stop)
-                            let Some(https_bytes) = edge_https_task_bytes(limits) else {
-                                return Error(Missing("edge https budget"))
-                            }
-                            let https_job = EdgeHttpsJob(listener: take tls, edge: share_edge(e),
-                                directory: share_directory(directory), handoff: take handoff,
-                                limits, stop: Some(take https_stopped), n, r, clock, tasks)
-                            let serving = task.try_spawn(tasks, bytes https_bytes, take https_job,
-                                run_edge_https) ?=> |(cap, _)| hosting_shortage(cap)
-                            list.push(mut edge_running, take serving)
-                            let http_job = EdgeHttpJob(listener: take http,
-                                directory: share_directory(directory), limits,
-                                stop: Some(take http_stopped), clock, tasks)
-                            let redirecting = task.try_spawn(tasks, bytes http_bytes, take http_job,
-                                run_edge_http) ?=> |(cap, _)| hosting_shortage(cap)
-                            list.push(mut edge_running, take redirecting)
-                            if let Some(take quic_sock) = replace(mut pending_quic, None) {
-                                let h3_limits = edge_h3_limits()
-                                let Some(h3_bytes) = edge_h3_task_bytes(h3_limits) else {
-                                    return Error(Missing("edge h3 budget"))
-                                }
-                                let (h3_stop, h3_stopped): (Sender[u64], Receiver[u64]) =
-                                    channel.new(1u64)
-                                list.push(mut edge_stops, take h3_stop)
-                                let h3_job = EdgeH3Job(socket: take quic_sock, edge: share_edge(e),
-                                    directory: share_directory(directory), limits: h3_limits,
-                                    stop: Some(take h3_stopped), r, clock, tasks)
-                                let h3_serving = task.try_spawn(tasks, bytes h3_bytes, take h3_job,
-                                    run_edge_h3) ?=> |(cap, _)| hosting_shortage(cap)
-                                list.push(mut edge_running, take h3_serving)
-                            }
-                        },
-                        None => {
-                            let plain_job = EdgePlainJob(listener: take http, edge: share_edge(e),
-                                handoff: take handoff, limits, stop: Some(take http_stopped), clock,
-                                tasks)
-                            let plain_serving = task.try_spawn(tasks, bytes http_bytes,
-                                take plain_job, run_edge_plain) ?=> |(cap, _)| hosting_shortage(cap)
-                            list.push(mut edge_running, take plain_serving)
-                        },
-                    }
+                    let plain_job = EdgePlainJob(listener: take http, edge: share_edge(e),
+                        handoff: take handoff, limits, stop: Some(take http_stopped), clock, tasks)
+                    let plain_serving = task.try_spawn(tasks, bytes http_bytes, take plain_job,
+                        run_edge_plain) ?=> |(cap, _)| hosting_shortage(cap)
+                    list.push(mut edge_running, take plain_serving)
                 }
             }
         }

@@ -98,9 +98,14 @@ pub fn edge_h3_task_bytes(limits: EdgeH3Limits) -> Option[u64] {
         limits.max_streams_bidi == 0u64 || limits.max_mtu < 1200u16 {
         return None
     }
+    let Ok(recv_backing) = quic.receive_backing_bytes(limits.initial_max_data,
+        limits.initial_max_stream_data, quic.flow_defaults()) else {
+        return None
+    }
     let conns: u64 = int.widen(limits.connections_max)
     let stream_budget = int.checked_mul(limits.max_streams_bidi, 8192u64)?
-    let per_conn = int.checked_add(65536u64, stream_budget)?
+    let per_conn_base = int.checked_add(65536u64, stream_budget)?
+    let per_conn = int.checked_add(per_conn_base, recv_backing)?
     let conn_total = int.checked_mul(conns, per_conn)?
     let io_task = charge.task(bytes[()], H3_UDP_IO_BYTES)?
     let stop_task = charge.task(bytes[()], H3_STOP_WATCH_BYTES)?
@@ -524,24 +529,33 @@ fn h3_send_udp_cmd(mut m: H3FrontMachine, take cmd: H3UdpCmd) -> bool {
 
 // ---------------------------------------------------------------------------------------
 // Multi-SNI certificate synchronization from `Edge` (`std.https.Server` + `EdgeRoute`s).
-fn h3_cert_name_covers_http(routes: List[EdgeRoute], cert_name: String) -> bool {
-    if let Some(EdgeHttp(..)) = edge_route(routes, cert_name) {
-        return true
+type H3CertEntry: send {
+    names: List[String],
+    chain: List[Bytes],
+    key: Secret,
+    alg: SignAlg,
+}
+
+// Choose the serving identity for `name` using the same precedence as TCP-TLS `std.https`:
+// ASCII case-insensitive exact match first, then single-label wildcard (`*.suffix`).
+fn h3_choose_identity(certs: List[H3CertEntry], name: String) -> Option[u64] {
+    let wanted = string.as_bytes(name)
+    if list.len(wanted) == 0u64 {
+        return None
     }
-    let raw = string.as_bytes(cert_name)
-    if list.len(raw) >= 3u64 && raw[0u64] == b'*' && raw[1u64] == b'.' {
-        for route in routes {
-            if let EdgeHttp(..) = route.forward {
-                for candidate in route.names {
-                    if std.http1.equal_ascii(raw, string.as_bytes(candidate)) ||
-                        std.https.wildcard_covers(cert_name, candidate) {
-                        return true
-                    }
-                }
+    let is_wild = list.len(wanted) >= 3u64 && wanted[0u64] == b'*' && wanted[1u64] == b'.'
+    let mut wild: Option[u64] = None
+    for i in 0u64 .. list.len(certs) {
+        for candidate in certs[i].names {
+            if std.http1.equal_ascii(string.as_bytes(candidate), wanted) {
+                return Some(i)
+            }
+            if !is_wild && wild == None && std.https.wildcard_covers(candidate, name) {
+                wild = Some(i)
             }
         }
     }
-    false
+    wild
 }
 
 fn h3_string_list_contains(xs: List[String], target: String) -> bool {
@@ -554,6 +568,21 @@ fn h3_string_list_contains(xs: List[String], target: String) -> bool {
     false
 }
 
+fn h3_install_sni(mut ep: quic.Endpoint, mut next_names: List[String], name: String,
+    cert: H3CertEntry) {
+    let mut lower = string.from(name)
+    string.make_ascii_lower(mut lower)
+    if h3_string_list_contains(next_names, lower) {
+        return
+    }
+    let qid: quic.handshake.Identity = Identity(chain: clone(cert.chain),
+        key: secret.share(cert.key), alg: cert.alg)
+    if let Ok(()) = quic.set_sni_identity(mut ep, string.from("h3"), string.from(lower),
+        Some(take qid)) {
+        list.push(mut next_names, take lower)
+    }
+}
+
 fn h3_sync_edge(mut m: H3FrontMachine) {
     let cert_ver = std.https.version(m.edge.certs)
     let routes_arc = edge_routes_snapshot(m.edge)
@@ -562,7 +591,7 @@ fn h3_sync_edge(mut m: H3FrontMachine) {
         return
     }
     let ids = std.https.serving_identities(m.edge.certs)
-    let mut next_names: List[String] = list.new()
+    let mut certs: List[H3CertEntry] = list.with_capacity(list.len(ids))
     for take ident in take ids {
         let std.https.Identity(names: take names, chain: take chain, key: take key) = take ident
         if list.len(chain) == 0u64 {
@@ -573,20 +602,33 @@ fn h3_sync_edge(mut m: H3FrontMachine) {
             Ed25519(_) => Some(Ed25519),
             _ => None,
         }
-        let Some(sign_alg) = alg else {
-            continue
+        if let Some(sign_alg) = alg {
+            list.push(mut certs,
+                H3CertEntry(names: take names, chain: take chain, key: take key, alg: sign_alg))
         }
-        for name in names {
-            if !h3_cert_name_covers_http(routes_arc.items, name) {
-                continue
+    }
+    let mut next_names: List[String] = list.new()
+    // 1. Install every EdgeHttp route name with the best matching cert (exact > wildcard),
+    //    so exact routes covered by a wildcard cert never expose unrouted or Stream siblings.
+    for r_idx in 0u64 .. list.len(routes_arc.items) {
+        let route = routes_arc.items[r_idx]
+        if let EdgeHttp(..) = route.forward {
+            for rname in route.names {
+                if let Some(idx) = h3_choose_identity(certs, rname) {
+                    h3_install_sni(mut m.ep, mut next_names, rname, certs[idx])
+                }
             }
-            let qid: quic.handshake.Identity = Identity(chain: clone(chain), key: secret.share(key),
-                alg: sign_alg)
-            if let Ok(()) = quic.set_sni_identity(mut m.ep, string.from("h3"), string.from(name),
-                Some(take qid)) {
-                let mut lower = string.from(name)
-                string.make_ascii_lower(mut lower)
-                list.push(mut next_names, take lower)
+        }
+    }
+    // 2. Install exact (non-wildcard) cert overrides covered by a wildcard EdgeHttp route so
+    //    exact certificates take precedence over wildcard certificates just as in TCP-TLS.
+    for i in 0u64 .. list.len(certs) {
+        for cname in certs[i].names {
+            let raw = string.as_bytes(cname)
+            if list.len(raw) > 0u64 && raw[0u64] != b'*' {
+                if let Some(EdgeHttp(..)) = edge_route(routes_arc.items, cname) {
+                    h3_install_sni(mut m.ep, mut next_names, cname, certs[i])
+                }
             }
         }
     }
@@ -932,10 +974,14 @@ fn h3_open_stream(mut m: H3FrontMachine, mut conn: H3Conn, id: quic.StreamId,
                 list.new(), (0u64, conn_id64, serial), None, false)
             map.insert(mut conn.streams, sid, take s)
             list.push(mut conn.stream_ids, sid)
-            match resolve_challenge(m.routing, take token) {
-                Some(take answer) => h3_send_direct_reply(mut conn, mut m.ep, sid, 200u16,
+            let until = At(m.clock, int.saturating_add(host.mono_ns(m.clock), EDGE_CHALLENGE_NS))
+            match resolve_challenge(m.routing, take token, until) {
+                ChallengeFound(take answer) => h3_send_direct_reply(mut conn, mut m.ep, sid, 200u16,
                     Some(b"application/octet-stream"), answer, None),
-                None => h3_send_direct_reply(mut conn, mut m.ep, sid, 404u16, None, b"", None),
+                ChallengeMissing => h3_send_direct_reply(mut conn, mut m.ep, sid, 404u16, None, b"",
+                    None),
+                ChallengeUnavailable => h3_send_direct_reply(mut conn, mut m.ep, sid, 503u16, None,
+                    b"", Some(b"1")),
             }
         },
         NoPlaceTarget => {

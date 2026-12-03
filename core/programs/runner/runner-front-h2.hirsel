@@ -812,11 +812,14 @@ fn h2_open_stream(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
                 end_stream, list.new(), (0u64, conn.connection_id, serial), None, None, false, true)
             map.insert(mut conn.streams, stream_id, take dummy)
             list.push(mut conn.stream_order, stream_id)
-            match resolve_challenge(routing, take token) {
-                Some(take answer) => h2_send_direct_reply(mut conn, mut pool, mut scratch,
+            let until = At(clock, int.saturating_add(host.mono_ns(clock), EDGE_CHALLENGE_NS))
+            match resolve_challenge(routing, take token, until) {
+                ChallengeFound(take answer) => h2_send_direct_reply(mut conn, mut pool, mut scratch,
                     stream_id, 200u16, Some(b"application/octet-stream"), answer, None),
-                None => h2_send_direct_reply(mut conn, mut pool, mut scratch, stream_id, 404u16,
-                    None, b"", None),
+                ChallengeMissing => h2_send_direct_reply(mut conn, mut pool, mut scratch, stream_id,
+                    404u16, None, b"", None),
+                ChallengeUnavailable => h2_send_direct_reply(mut conn, mut pool, mut scratch,
+                    stream_id, 503u16, None, b"", Some(b"1")),
             }
         },
         NoPlaceTarget => {
@@ -1074,8 +1077,16 @@ fn h2_finish_gzip(mut o: H2StreamOut) -> bool {
     true
 }
 
+fn h2_drop_buf(mut buf: Bytes, n: u64) {
+    list.drop_prefix(mut buf, n)
+    if list.len(buf) == 0u64 {
+        buf = list.new()
+    }
+}
+
 fn h2_consume_place_response_in(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
-    mut scratch: h2.engine.Scratch, mut s: H2Stream, mut o: H2StreamOut, data: Bytes) -> bool {
+    mut scratch: h2.engine.Scratch, mut s: H2Stream, mut o: H2StreamOut, data: Bytes) -> Option[
+    h2.Code] {
     list.append(mut o.resp_buf, data)
     while !s.resp_head_done {
         let H2RespHead(head: take h0, cursor: take c0) = match replace(mut s.resp_head, None) {
@@ -1089,40 +1100,37 @@ fn h2_consume_place_response_in(mut conn: H2FrontConn, mut pool: h2.engine.Strea
             Partial => {
                 s.resp_head = Some(
                     box.new(H2RespHead(head: take resp_head, cursor: take resp_cursor)))
-                return true
+                return None
             },
-            Bad => return false,
-            TooLarge => return false,
+            Bad => return Some(Internal),
+            TooLarge => return Some(Internal),
             Complete => {
                 let status = resp_head.status
                 if status == 101u16 {
-                    return false
+                    return Some(Http11Required)
                 }
                 if status < 200u16 {
                     let Ok(fields) = h2_response_fields(o.resp_buf, resp_head, Unchanged,
                         None) else {
-                        return false
+                        return Some(Internal)
                     }
                     if let Error(_) = h2.engine.send_headers(mut conn.c, mut pool, s.id, fields,
                         false, mut scratch, mut conn.out) {
-                        return false
+                        return Some(Internal)
                     }
-                    list.drop_prefix(mut o.resp_buf, resp_head.end)
-                    if list.len(o.resp_buf) == 0u64 {
-                        o.resp_buf = list.new()
-                    }
+                    h2_drop_buf(mut o.resp_buf, resp_head.end)
                     continue
                 }
                 if let Some(r) = view s.req {
                     if let Some(p) = view r.policy {
                         if !edge_response_headers(mut o.resp_buf, mut resp_head, p.response) {
-                            return false
+                            return Some(Internal)
                         }
                     }
                 }
                 let Ok(framing) = std.http.response_framing(o.resp_buf, view resp_head, s.is_head,
                     0xffffffffffffffffu64) else {
-                    return false
+                    return Some(Internal)
                 }
                 let empty_body = match framing {
                     Empty => true,
@@ -1146,23 +1154,20 @@ fn h2_consume_place_response_in(mut conn: H2FrontConn, mut pool: h2.engine.Strea
                     None => None,
                 }
                 let Ok(fields) = h2_response_fields(o.resp_buf, resp_head, mode, alt) else {
-                    return false
+                    return Some(Internal)
                 }
                 if let Error(_) = h2.engine.send_headers(mut conn.c, mut pool, s.id, fields,
                     empty_body, mut scratch, mut conn.out) {
-                    return false
+                    return Some(Internal)
                 }
                 s.resp_headers_sent = true
                 s.resp_head_done = true
                 h2_stream_gc_req(mut s)
-                list.drop_prefix(mut o.resp_buf, resp_head.end)
-                if list.len(o.resp_buf) == 0u64 {
-                    o.resp_buf = list.new()
-                }
+                h2_drop_buf(mut o.resp_buf, resp_head.end)
                 if empty_body {
                     s.resp_decoder = None
                     s.resp_body_done = true
-                    return true
+                    return None
                 }
                 s.resp_decoder = Some(box.new(
                     std.http.decoder(framing, resp_head, 0xffffffffffffffffu64,
@@ -1172,15 +1177,12 @@ fn h2_consume_place_response_in(mut conn: H2FrontConn, mut pool: h2.engine.Strea
     }
     while !s.resp_body_done {
         let Some(take dec_box) = replace(mut s.resp_decoder, None) else {
-            return false
+            return Some(Internal)
         }
         let mut dec = box.unbox(take dec_box)
         match std.http.decode(mut dec, o.resp_buf) {
             More => {
-                list.drop_prefix(mut o.resp_buf, dec.used)
-                if list.len(o.resp_buf) == 0u64 {
-                    o.resp_buf = list.new()
-                }
+                h2_drop_buf(mut o.resp_buf, dec.used)
                 s.resp_decoder = Some(box.new(take dec))
                 break
             },
@@ -1189,38 +1191,35 @@ fn h2_consume_place_response_in(mut conn: H2FrontConn, mut pool: h2.engine.Strea
                     let payload = list.slice(o.resp_buf, span.start, span.end)
                     if let Some(mut gzip) = o.gzip {
                         if !front_gzip_to_buffer(mut gzip, payload, false, mut o.send_buf) {
-                            return false
+                            return Some(Internal)
                         }
                     } else {
                         list.append(mut o.send_buf, payload)
                     }
                 }
-                list.drop_prefix(mut o.resp_buf, dec.used)
-                if list.len(o.resp_buf) == 0u64 {
-                    o.resp_buf = list.new()
-                }
+                h2_drop_buf(mut o.resp_buf, dec.used)
                 s.resp_decoder = Some(box.new(take dec))
             },
             Done => {
-                list.drop_prefix(mut o.resp_buf, dec.used)
-                if list.len(o.resp_buf) == 0u64 {
-                    o.resp_buf = list.new()
-                }
+                h2_drop_buf(mut o.resp_buf, dec.used)
                 s.resp_body_done = true
-                return h2_finish_gzip(mut o)
+                if !h2_finish_gzip(mut o) {
+                    return Some(Internal)
+                }
+                return None
             },
-            Failed(_) => return false,
+            Failed(_) => return Some(Internal),
         }
     }
-    true
+    None
 }
 
 fn h2_consume_place_response(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
-    mut scratch: h2.engine.Scratch, mut s: H2Stream, data: Bytes) -> bool {
+    mut scratch: h2.engine.Scratch, mut s: H2Stream, data: Bytes) -> Option[h2.Code] {
     let mut o = h2_take_out(mut s)
-    let ok = h2_consume_place_response_in(mut conn, mut pool, mut scratch, mut s, mut o, data)
+    let res = h2_consume_place_response_in(mut conn, mut pool, mut scratch, mut s, mut o, data)
     h2_put_out(mut s, take o)
-    ok
+    res
 }
 
 fn h2_out_room(conn: H2FrontConn, out_max: u64) -> u64 noalloc {
@@ -1781,10 +1780,9 @@ fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd) {
                         } else {
                             let count = list.len(data)
                             let before_buf = h2_stream_send_len(s)
-                            let ok = h2_consume_place_response(mut conn, mut h2p.pool,
-                                mut h2p.scratch, mut s, data)
-                            if !ok {
-                                let _ = h2.engine.reset(mut conn.c, mut h2p.pool, sid, Internal,
+                            if let Some(code) = h2_consume_place_response(mut conn, mut h2p.pool,
+                                mut h2p.scratch, mut s, data) {
+                                let _ = h2.engine.reset(mut conn.c, mut h2p.pool, sid, code,
                                     mut conn.out)
                                 let leg_id = s.leg_id
                                 let target_port = match view s.port {
@@ -1798,8 +1796,10 @@ fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd) {
                                 s.out = None
                                 map.insert(mut conn.streams, sid, box.new(take s))
                                 if let Some(take port) = take target_port {
-                                    let _ = channel.try_send(port, H2LegAbort(leg_id,
-                                        conn.connection_id, sid, channel.sender(events)))
+                                    if let Error(_) = channel.try_send(port, H2LegAbort(leg_id,
+                                        conn.connection_id, sid, channel.sender(events))) {
+                                        h2_retire_stream(mut conn, mut h2p.pool, sid)
+                                    }
                                 } else {
                                     h2_retire_stream(mut conn, mut h2p.pool, sid)
                                 }

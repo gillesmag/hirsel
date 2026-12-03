@@ -547,6 +547,10 @@ pkg_v1.Package(
                 root_limit: Some(536870912))),
             ("runner@1/runner/front_h3_edge_stop_drains_at_goaway_boundary", TestRun(
                 root_limit: Some(536870912))),
+            ("runner@1/runner/front_h3_sni_parity_with_tcp_tls", TestRun(root_limit: Some(
+                536870912))),
+            ("runner@1/runner/edge_supervised_http01_responds_before_rows_ready", TestRun(
+                root_limit: Some(536870912))),
             // E0: holds the 180 MiB edge acceptor beside std.sim.net's 20,000 pipes and 10,000 client sockets.
             ("runner@1/runner/edge_slim_idle_connections_and_cap", TestRun(root_limit: Some(
                 536870912))),

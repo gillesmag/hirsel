@@ -2599,7 +2599,7 @@ client's ClientHello is complete.
   `Tls(Protocol(0))` after `decode_error`. Like the name, the offers are unauthenticated
   input: `accept` still chooses the protocol from its own `alpn`, and reading the offers
   changes nothing about the handshake. A TLS-ALPN-01 responder (RFC 8737 §3) is the
-  intended reader: it recognises a hello whose offers are exactly `acme-tls/1`.
+  intended reader: it recognises a hello whose offers include `acme-tls/1`.
 - **Server STARTTLS.** `s` may be an accepted socket that `net.join` rebuilt after a
   plaintext exchange ([NET-7](net.md#net-7-owned-connections)), such as a PostgreSQL
   `SSLRequest` answered `S`, or a [PROXY v2 header](launch.md#the-header-required-checked-consumed-exactly)

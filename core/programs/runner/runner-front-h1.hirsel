@@ -376,7 +376,10 @@ fn h1_step_head(mut group: FrontGroup, id: u64, take owned: FrontH1Conn, out: Op
             }
         },
         ChallengeTarget(take token) => {
-            let reply = challenge_answer(resolve_challenge(group.routing, take token))
+            let until = At(group.clock, clamp_edge_deadline(h1_conn_stop(conn),
+                int.saturating_add(host.mono_ns(group.clock), EDGE_CHALLENGE_NS)))
+            let reply = challenge_answer(resolve_challenge(group.routing, take token, until),
+                opening.method == b"HEAD")
             h1_answer_close(mut group, id, take conn, take reply, out)
         },
         NoPlaceTarget => h1_answer_close(mut group, id, take conn, place_refusal(false), out),

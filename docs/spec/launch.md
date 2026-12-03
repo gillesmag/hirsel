@@ -3930,7 +3930,7 @@ ingress does this:
 
 1. It calls `tls.hello` ([TLS-9](tls.md#tls-9-server-handshake)) and reads `server_name`
    and `alpn_offers`.
-2. A hello whose ALPN offers are exactly `acme-tls/1` is a TLS-ALPN-01 validation. The
+2. A hello whose ALPN offers include `acme-tls/1` (RFC 8737 §3) is a TLS-ALPN-01 validation. The
    ingress answers it from the challenge row for that name
    ([CERT-4](certs.md#cert-4-challenges)) and closes.
 3. Otherwise it reads its **certificate set**, a `Latest` value that maps each served name
@@ -3957,7 +3957,7 @@ every non-HTTP stream, and the ingress Execution is where public TLS ends.
 
 Port 80 serves two things and routes nothing: an HTTP-01 validation
 ([CERT-4](certs.md#cert-4-challenges)), and for every other request a `308` to the same
-host and target under `https`. When TLS ends upstream, an operator can activate only
+host (without an explicit `:80` port or trailing dot) and target under `https`. When TLS ends upstream, an operator can activate only
 the named HTTP listener. Port 80 then selects the HTTP group by the request's Host and
 path policy. An unknown host receives 421, including requests to a reserved Place
 path. A known host without a matching path receives 404.
@@ -4019,8 +4019,8 @@ is catalog data.
 
 - A stream name maps to one group. HTTP groups may share a name with disjoint path bindings. The ingress reads the ClientHello's `server_name` (RFC 6066 §3)
   and picks the route from the name alone. No ALPN is required. Browsers send none for TURN,
-  so TURN cannot depend on one. The one ALPN the ingress reads is `acme-tls/1`, offered
-  alone, which marks a validation and never a client.
+  so TURN cannot depend on one. The one ALPN the ingress reads is `acme-tls/1`, which
+  marks a validation and never a client.
 - A name is a DNS name or a wildcard `*.<name>`. A wildcard matches exactly one leftmost
   label (RFC 6125 §6.4.3), and an exact name wins over a wildcard that also matches.
   At most one wildcard covers a name, because the label it replaces is the leftmost one.
@@ -4126,12 +4126,13 @@ the other.
 | the launcher restarts | the ingress ends with its control session. The catalog host supplies a new table after `Inventory` | the new ingress reads a first answer once a certificate reader or holder is reachable |
 | `certs@1` moves, loses its holder, or its serving child ends | unchanged | the session ends; the ingress keeps its installed set and dials again, at once and then after 250 ms doubling to 8 s. The directory resolves the name to a local reader, else to the holder on this host or on a peer link |
 
-A started ingress accepts on 443 and 80 once it holds a routes table and has installed
-the rows of a first `edge` answer. Until then connections wait in the launcher-held
+A started ingress accepts on 80 for HTTP-01 validations and redirects immediately, without
+waiting for `certs@1` rows. It accepts on 443 once it holds a routes table and has installed
+the rows of a first `edge` answer. Until then 443 connections wait in the launcher-held
 backlogs. Reconciliation of names at the holder does not gate these reads. A catalog
 outage alone delays neither leg of an ingress restart. If the certificate child
-also died and no eligible reader or holder is reachable, the listeners keep their
-backlogs until the rows leg recovers.
+also died and no eligible reader or holder is reachable, the 443 listeners keep their
+backlogs until the rows leg recovers while port 80 stays up for HTTP-01.
 
 Why two legs and not one subscription from the catalog host:
 

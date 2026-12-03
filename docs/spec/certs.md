@@ -214,7 +214,7 @@ back to another, because each failed validation counts against the CA's failure 
 | a name declared `Http01`, for a host behind a CDN that terminates TLS | `Http01` | the ingress, on port 80, before any routing |
 
 - **TLS-ALPN-01** (RFC 8737). The challenge row maps the name to the SHA-256 digest of
-  the key authorisation. After `tls.hello`, an ingress that reads ALPN offers of exactly
+  the key authorisation. After `tls.hello`, an ingress that reads ALPN offers including
   `acme-tls/1` finds the row for the SNI name. It builds a self-signed certificate for
   that name carrying the critical `acmeIdentifier` extension with the digest, under a
   P-256 key it draws for this one handshake, accepts with ALPN `acme-tls/1`, and closes

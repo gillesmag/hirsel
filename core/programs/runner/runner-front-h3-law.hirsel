@@ -1812,3 +1812,132 @@ fn front_h3_edge_stop_drains_at_goaway_boundary(r: Random, tasks: Tasks) -> Resu
     }
     Ok(())
 }
+
+// P1-3: H3 SNI matching and normalization must match TCP-TLS SNI matching:
+// - exact HTTP routes covered by a wildcard cert do NOT expose unrouted or Stream sibling names
+//   under that wildcard cert on H3 (they decline with `unrecognized_name`, matching TCP-TLS);
+// - exact certificates beat wildcard certificates regardless of install order (both for exact
+//   routes and exact overrides under a wildcard HTTP route);
+// - ASCII case is matched case-insensitively, while multi-label, apex, and trailing-dot SNIs
+//   are declined with `unrecognized_name`.
+@test
+fn front_h3_sni_parity_with_tcp_tls(r: Random, tasks: Tasks) -> Result[(), String] waits {
+    let env = h3_sim_env(tasks, 301911u64, 1000000u64)
+    let clock = env.clock
+    let n = env.udp_net
+    let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
+    let web_p = h3_law_start_place(tasks, clock, directory, 1u64, b"web", true)
+    let api_p = h3_law_start_place(tasks, clock, directory, 2u64, b"api", false)
+    host.sleep_until(clock, int.saturating_add(host.mono_ns(clock), 5000000u64))
+    // Install wildcard certs BEFORE exact certs to verify exact > wildcard precedence.
+    let mut cert_names: List[String] = list.new()
+    list.push(mut cert_names, string.from("*.example.test"))
+    list.push(mut cert_names, string.from("exact.example.test"))
+    list.push(mut cert_names, string.from("*.boards.test"))
+    list.push(mut cert_names, string.from("vip.boards.test"))
+    let mut routes: List[EdgeFeedRow] = list.new()
+    list.push(mut routes, EdgeFeedRow(group: "web", incarnation: 1u64, names: [EdgeFeedName(
+        name: "app.example.test", challenge: TlsAlpn01), EdgeFeedName(name: "exact.example.test",
+        challenge: TlsAlpn01)], forward: EdgeFeedHttp("web", edge_default_routes())))
+    list.push(mut routes, EdgeFeedRow(group: "stream", incarnation: 2u64,
+        names: [EdgeFeedName(name: "stream.example.test", challenge: TlsAlpn01)],
+        forward: EdgeFeedStream("127.0.0.1:9999", 60000000000u64)))
+    list.push(mut routes, EdgeFeedRow(group: "api", incarnation: 3u64,
+        names: [EdgeFeedName(name: "*.boards.test", challenge: Dns01)],
+        forward: EdgeFeedHttp("api", edge_default_routes())))
+    let (take e, _roots, pins) = h3_law_multi_sni_setup(r, cert_names, routes)
+    let (take udp_sock, server_addr) = result.unwrap(
+        host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))
+    let mut limits = edge_h3_limits()
+    limits.connections_max = 16u32
+    limits.unvalidated_max = 8u32
+    limits.max_streams_bidi = 8u64
+    let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let server = task.spawn(tasks, bytes option.unwrap(edge_h3_task_bytes(limits)), H3EdgeServerJob(
+        socket: take udp_sock, edge: share_edge(e), directory: share_directory(directory), limits,
+        stop: Some(take stop_rx), r: provide.random(301912u64), clock, tasks), run_h3_law_server)
+    let deadline = int.saturating_add(host.mono_ns(clock), 5000000000u64)
+    let wild_ex_pin = option.unwrap(map.get(pins, string.from("*.example.test")))
+    let exact_ex_pin = option.unwrap(map.get(pins, string.from("exact.example.test")))
+    let wild_bd_pin = option.unwrap(map.get(pins, string.from("*.boards.test")))
+    let vip_bd_pin = option.unwrap(map.get(pins, string.from("vip.boards.test")))
+    // 1. Exact HTTP route `app.example.test` (and mixed case) succeeds under wildcard cert.
+    let Ok(take c1_0) = h3_law_connect(n, clock, provide.random(301913u64), server_addr,
+        string.from("APP.EXAMPLE.TEST"), wild_ex_pin, 4u64, deadline) else {
+        return Error("APP.EXAMPLE.TEST failed H3 handshake under wildcard cert")
+    }
+    let mut c1 = take c1_0
+    let (st1, _, b1) = h3_law_exchange(mut c1, clock,
+        h3_law_req_fields(b"GET", b"APP.EXAMPLE.TEST", b"/hello", list.new()), b"", deadline)?
+    if st1 != 200u16 || b1 != b"web-hello" {
+        return Error("APP.EXAMPLE.TEST GET /hello failed on H3")
+    }
+    // 2. Exact route `exact.example.test` picks exact cert over earlier wildcard cert.
+    let Ok(take c2_0) = h3_law_connect(n, clock, provide.random(301914u64), server_addr,
+        string.from("exact.example.test"), exact_ex_pin, 4u64, deadline) else {
+        return Error("exact.example.test did not receive its exact cert over wildcard")
+    }
+    let mut c2 = take c2_0
+    let (st2, _, b2) = h3_law_exchange(mut c2, clock,
+        h3_law_req_fields(b"GET", b"exact.example.test", b"/hello", list.new()), b"", deadline)?
+    if st2 != 200u16 || b2 != b"web-hello" {
+        return Error("exact.example.test GET /hello failed on H3")
+    }
+    // 3. Unrouted sibling `unrouted.example.test` under wildcard cert MUST decline with
+    // unrecognized_name (0x0170), matching TCP-TLS `edge_route` refusal.
+    match h3_law_connect(n, clock, provide.random(301915u64), server_addr,
+        string.from("unrouted.example.test"), wild_ex_pin, 4u64,
+        int.saturating_add(host.mono_ns(clock), 500000000u64)) {
+        Error(Some(Transport(code: 0x0170u64, ..))) => {},
+        _ => return Error("unrouted.example.test was not declined with unrecognized_name on H3"),
+    }
+    // 4. Stream sibling `stream.example.test` under wildcard cert MUST decline with
+    // unrecognized_name (0x0170) on H3.
+    match h3_law_connect(n, clock, provide.random(301916u64), server_addr,
+        string.from("stream.example.test"), wild_ex_pin, 4u64,
+        int.saturating_add(host.mono_ns(clock), 500000000u64)) {
+        Error(Some(Transport(code: 0x0170u64, ..))) => {},
+        _ => return Error("stream.example.test was not declined with unrecognized_name on H3"),
+    }
+    // 5. Wildcard HTTP route `*.boards.test`: ordinary label gets wildcard cert; `vip.boards.test`
+    // gets its exact cert override; multi-label, apex, and trailing dot decline unrecognized_name.
+    let Ok(take c3_0) = h3_law_connect(n, clock, provide.random(301917u64), server_addr,
+        string.from("ROOM1.BOARDS.TEST"), wild_bd_pin, 4u64, deadline) else {
+        return Error("ROOM1.BOARDS.TEST failed H3 handshake under *.boards.test")
+    }
+    let mut c3 = take c3_0
+    let (st3, _, b3) = h3_law_exchange(mut c3, clock,
+        h3_law_req_fields(b"GET", b"ROOM1.BOARDS.TEST", b"/hello", list.new()), b"", deadline)?
+    if st3 != 200u16 || b3 != b"api-hello" {
+        return Error("ROOM1.BOARDS.TEST GET /hello failed on H3")
+    }
+    let Ok(take c4_0) = h3_law_connect(n, clock, provide.random(301918u64), server_addr,
+        string.from("vip.boards.test"), vip_bd_pin, 4u64, deadline) else {
+        return Error("vip.boards.test did not receive exact cert override under *.boards.test")
+    }
+    let mut c4 = take c4_0
+    let (st4, _, b4) = h3_law_exchange(mut c4, clock,
+        h3_law_req_fields(b"GET", b"vip.boards.test", b"/hello", list.new()), b"", deadline)?
+    if st4 != 200u16 || b4 != b"api-hello" {
+        return Error("vip.boards.test GET /hello failed on H3")
+    }
+    for rejected in ["a.b.boards.test", "boards.test", "app.example.test."] {
+        match h3_law_connect(n, clock, provide.random(301919u64), server_addr, string.from(
+            rejected), wild_bd_pin, 4u64, int.saturating_add(host.mono_ns(clock), 500000000u64)) {
+            Error(Some(Transport(code: 0x0170u64, ..))) => {},
+            _ => return Error("rejected SNI was not declined with unrecognized_name on H3"),
+        }
+    }
+    let _ = channel.try_send(stop_tx, int.saturating_add(host.mono_ns(clock), 200000000u64))
+    let _ = task.join(take server)
+    let _ = take c1
+    let _ = take c2
+    let _ = take c3
+    let _ = take c4
+    h3_law_stop_place(take web_p)
+    h3_law_stop_place(take api_p)
+    let _ = take directory
+    let _ = task.cancel_join(take dir_task)
+    h3_sim_env_stop(take env)
+    Ok(())
+}
