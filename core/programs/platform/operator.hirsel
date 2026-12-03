@@ -380,6 +380,7 @@ pub type Ask: codec + send =
     | BucketOpenedAsk(String, u64, CatalogStore)
     | WorkerBucketAsk(WorkerBucket, Bytes)
     | StackRollbackAsk(Bytes)
+    | OperatorKeysAsk
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -872,6 +873,7 @@ pub type Answer: codec + send =
     // release recipe and desired-state digest; no admission or operation was started.
     | AlreadyAtAnswer(Bytes, Bytes)
     | StackRollbackAnswer(StackRollbackPlan)
+    | OperatorKeysAnswer(List[Bytes])
 
 pub fn terminal(p: Phase) -> bool {
     match p {

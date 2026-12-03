@@ -233,6 +233,12 @@ impl std::fmt::Debug for LoginOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OperatorKeysOption {
+    Context(String),
+    Json,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostPairOption {
     Context(String),
 }

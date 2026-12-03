@@ -320,6 +320,10 @@ commands! {
         Host(HostOption), None: HostState as Once, UpPorts as Once, Joined as Once, ExternalController as Once, Setting as Repeatable, SettingsFile as Once, HELP;
     "host pair", "host pair [--context NAME]", "Mint a single-use pairing code on the local host.";
         HostPair(HostPairOption), None: HELP, Context as Once;
+    "host operators", "host operators [--context NAME] [--json]", "List enrolled operator key fingerprints on the local host.";
+        OperatorKeys(OperatorKeysOption), None: HELP, Context as Once, Json as Once;
+    "host operators revoke", "host operators revoke FINGERPRINT [--context NAME] [--json]", "Revoke the operator key with this SHA-256 fingerprint.";
+        OperatorRevoke(OperatorKeysOption), One: HELP, Context as Once, Json as Once;
     "host ready", "host ready [--state DIR]", "Wait for the system service's catalog and Fleet controller.";
         HostReady(HostReadyOption), None: HostState as Once, HELP;
     "host adopt", "host adopt @RESTORE.json --as hirsel.hcfg [--assembly HEX] [--plan] [--wait] [--context NAME|/FILE] [--json]", "Admit a verified restored child as a new group.";

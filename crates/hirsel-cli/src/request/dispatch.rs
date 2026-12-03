@@ -273,6 +273,14 @@ pub(super) fn run(
             operator_cli::context::login(request)?;
             conclude(Outcome::Exit(0))
         }
+        Invocation::OperatorKeys(request) => {
+            operator_cli::operators::run(request, false)?;
+            conclude(Outcome::Exit(0))
+        }
+        Invocation::OperatorRevoke(request) => {
+            operator_cli::operators::run(request, true)?;
+            conclude(Outcome::Exit(0))
+        }
         Invocation::HostPair(request) => {
             operator_cli::context::pair(request)?;
             conclude(Outcome::Exit(0))

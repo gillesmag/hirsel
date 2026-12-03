@@ -96,6 +96,8 @@ pub enum Invocation {
     HostReady(Request<HostReadyOption>),
     Login(Request<LoginOption>),
     HostPair(Request<HostPairOption>),
+    OperatorKeys(Request<OperatorKeysOption>),
+    OperatorRevoke(Request<OperatorKeysOption>),
     Fleet(Request<FleetOption>),
     Front(Request<FrontOption>),
     Secret(Request<SecretOption>),

@@ -33,6 +33,7 @@ pub(crate) fn secret_state(selected: Option<&str>) -> Result<PathBuf, finite::Fa
     Ok(context::Target::resolve(selected)?.state()?.to_owned())
 }
 mod decision;
+pub(crate) mod operators;
 pub(crate) mod pairing;
 mod saved_plan;
 pub(crate) mod transport;

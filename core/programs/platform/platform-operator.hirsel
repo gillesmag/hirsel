@@ -145,8 +145,24 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
     match ask {
         PlacementAsk(command) => forward_placement(mut h, conn, command),
         SetOperatorKeyAsk(key, enabled) => {
-            let reply = set_operator_key(mut h, key, enabled)
-            say(mut h, conn, take reply, true)
+            match principal {
+                Uid(_) => {
+                    let reply = set_operator_key(mut h, key, enabled)
+                    say(mut h, conn, take reply, true)
+                },
+                Key(_) => refuse(mut h, conn, DeniedClass,
+                    "operator key changes require the local operator"),
+            }
+        },
+        OperatorKeysAsk => {
+            match principal {
+                Uid(_) => {
+                    let observed = operator_keys(h)
+                    answer_observation(mut h, conn, take observed)
+                },
+                Key(_) => refuse(mut h, conn, DeniedClass,
+                    "operator key inventory requires the local operator"),
+            }
         },
         BoundsAsk => {
             let reply: operator.Answer = match view h.policy.operator_bounds {
@@ -804,6 +820,19 @@ fn reserve_events(first: Policy) -> Result[List[operator.LifecycleEvent], Refuse
     list.try_reserve(mut events, first.event_retention) ?=> |_| Missing(
         "host.operator.event_retention exceeds host memory")
     Ok(take events)
+}
+
+fn operator_keys(h: Host) -> Result[operator.Answer, Refused] waits {
+    let reader = st(store.reader(h.db, 0u64))?
+    let mut rows = st(
+        store.scan(reader, store.snapshot(h.db), h.t.operator_keys, Unbounded, Unbounded))?
+    let mut keys: List[Bytes] = list.new()
+    while let Some((take key, enabled)) = st(store.next(reader, mut rows))? {
+        if enabled {
+            list.push(mut keys, take key)
+        }
+    }
+    Ok(OperatorKeysAnswer(take keys))
 }
 
 // Pairing calls this only after the launcher authenticates the PAKE transcript.

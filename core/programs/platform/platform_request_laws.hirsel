@@ -545,9 +545,13 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
 }
 
 fn observe_answer(mut r: Rig, ask: operator.Ask) -> operator.Answer waits {
+    observe_as(mut r, Uid(1001u32), ask)
+}
+
+fn observe_as(mut r: Rig, who: OperatorIdentity, ask: operator.Ask) -> operator.Answer waits {
     r.conns += 1u64
     let conn = r.conns
-    let mut reqs = asked(mut r.h, conn, Uid(1001u32), operator.ask_bytes(ask), r.now)
+    let mut reqs = asked(mut r.h, conn, who, operator.ask_bytes(ask), r.now)
     r.now = Now(wall_ms: r.now.wall_ms, mono_ns: r.now.mono_ns + 2u64 * SECOND_NS)
     hang_ups(mut r, mut reqs)
     pump(mut r, take reqs)
@@ -767,5 +771,48 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
     expect(option.is_none(already_at_on(b, changed_recipe_conn)) && admits(b) == 3u64,
         "B8: changed recipe falsely returned AlreadyAt")
     unplug(mut b)
+    Ok(())
+}
+
+@test
+fn operator_roster_requires_local_uid(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let key = fleet_key()
+    let other = foreign_key()
+    let catalog = store.identity(r.h.db)
+    let OperatorKeyAnswer(_, true) = observe_answer(mut r, SetOperatorKeyAsk(clone(key),
+        true)) else {
+        fail("local enrollment failed")
+    }
+    let CatalogAnswer(_, _) = observe_as(mut r, Key(clone(key)), IdentifyAsk) else {
+        fail("fixture remote key is not enrolled")
+    }
+    let mut attempts: List[operator.Ask] = list.new()
+    list.push(mut attempts, SetOperatorKeyAsk(clone(other), true))
+    list.push(mut attempts, SetOperatorKeyAsk(clone(key), false))
+    list.push(mut attempts, OperatorKeysAsk)
+    for ask in attempts {
+        let reply = observe_as(mut r, Key(clone(key)),
+            PinnedAsk(catalog.hi, catalog.lo, operator.ask_bytes(ask)))
+        let ErrorAnswer(DeniedClass, _) = reply else {
+            fail("remote key administered the roster")
+        }
+        let OperatorKeysAnswer(keys) = observe_answer(mut r, OperatorKeysAsk) else {
+            fail("local inventory failed")
+        }
+        expect(list.len(keys) == 1u64 && keys[0u64] == key, "denied request changed the roster")
+    }
+    let OperatorKeyAnswer(_, false) = observe_answer(mut r, SetOperatorKeyAsk(clone(key),
+        false)) else {
+        fail("local revocation failed")
+    }
+    let ErrorAnswer(DeniedClass, _) = observe_as(mut r, Key(clone(key)), IdentifyAsk) else {
+        fail("revoked operator issued a request")
+    }
+    let OperatorKeysAnswer(empty) = observe_answer(mut r, OperatorKeysAsk) else {
+        fail("local inventory failed after revocation")
+    }
+    expect(list.len(empty) == 0u64, "revocation left an enrolled key")
+    unplug(mut r)
     Ok(())
 }

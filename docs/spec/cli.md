@@ -366,6 +366,12 @@ workstation's transport key, login saves the host address, transport pin and
 catalog identity. The CLI never prints the secret or takes it as an argument.
 An invitation expires after 120 seconds and can be claimed once.
 
+`hirsel host operators [--context local] [--json]` lists each enrolled Ed25519
+operator key by the lowercase hex SHA-256 digest of its 32 public bytes.
+`hirsel host operators revoke FINGERPRINT [--context local] [--json]` revokes
+that key. Both commands require the local operator socket. A revoked key loses
+access at its next request, including requests on an open connection.
+
 Login saves contexts and the active name in the private
 `$XDG_CONFIG_HOME/hirsel/contexts.json` or `~/.config/hirsel/contexts.json`.
 The local context is named `local` and each remote context is named by its

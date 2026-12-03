@@ -140,6 +140,14 @@ def law(driver, root):
         assert invalid["result"]["detail"] == f"admission exchange: Hash({body.name})", invalid
 
         lifecycle(driver, root, local, remote, run, host)
+        keys = run(local, "host", "operators", "--json")["keys"]
+        fingerprint, = keys
+        assert len(fingerprint) == 64 and len(bytes.fromhex(fingerprint)) == 32
+        revoked = run(local, "host", "operators", "revoke", fingerprint, "--json")
+        assert revoked == {"revoked": fingerprint}, revoked
+        assert run(local, "host", "operators", "--json") == {"keys": []}
+        denied = run(remote, "ps", "--json", exit_code=1)
+        assert denied["error"]["code"] == "denied", denied
 
 
 def lifecycle(driver, root, local, remote, run, host):

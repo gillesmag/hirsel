@@ -1959,13 +1959,14 @@ answered `Error(Protocol)` and closes only that exchange.
 | 24 Desk(group, incarnation, pin, frame) | One Store desk read frame for the group's served store ([RUNNER-SPEC §14.13](../../core/programs/runner/RUNNER-SPEC.md#1413-the-host-desk-service)). `incarnation` is optional, `pin` is 0 to pin the head or a pin an earlier answer gave, and `frame` is a `store.desk_frame` request body. It takes no slot: a deploy or backup in flight is `Error(Busy)`, a cold group `Error(Conflict)` naming its store directory, another incarnation `Error(UnknownGroup)`. |
 | 25 TapeCapture(group, incarnation, durationMs) | Either authenticated operator principal may request [one recorded serving start](#targeted-capture). An empty group or zero duration is `Error(Invalid)`. A missing group or mismatched incarnation is `Error(UnknownGroup)`. Success returns the complete encrypted tape on the pinned exchange. |
 | 30 LauncherIncident | Returns the launcher incident known to the host. Does no work. |
-| 33 SetOperatorKey(key, enabled) | Enroll or revoke the raw Ed25519 key. A key with the wrong length, a noncanonical encoding or small order is `Error(Invalid)`. |
+| 33 SetOperatorKey(key, enabled) | Only the local `Uid` may enroll or revoke the raw Ed25519 key. A remote `Key` receives `Error(Denied)`. A key with the wrong length, a noncanonical encoding or small order is `Error(Invalid)`. |
 | 34 FenceGenesis(place, node, incarnation, generation, signature) | Verify the Fleet signature and raise the durable Place generation floor. |
 | 35 CatalogAttestation | Return the catalog attestation public key to the enrollment helper on the operator socket. |
 | 36 Bounds | Report the host bounds used by the paired operator client. |
 | 37 RestorePlan(D, source, selector, destination) | Plan a restore using explicit absolute host paths and the ordinary Store planner. The launcher binds D to the exact request and saves the plan before answering. This request writes no restored child. |
 | 38 RestoreGet(D) | Read the held plan or observe its receipt. |
 | 39 RestoreDecide(D, H, approved) | Record one verdict for the exact restore digest. Approval publishes a fresh Store at the reviewed destination. |
+| 46 OperatorKeys | Return the enrolled raw Ed25519 keys in catalog order. A remote `Key` receives `Error(Denied)`. |
 
 Restore requests require the Catalog pin and either authenticated operator principal.
 The Catalog forwards the request to the launcher. Launcher Request 27 and Event 30
@@ -1997,6 +1998,7 @@ signed assignment.
 | 18 Desk(G, pin, reply) | The pin the frame was answered at (0 when it was refused without one) and the `store.desk_frame` reply body, from the group's serving place: the host sends it `HostDesk(ask, asker, pin, frame)` (runner `HostCommand` tag 9) with asker `DeskOperator` and relays its `PlaceDesk(ask, pin, reply, note)` (`HostReply` tag 16). |
 | 21 LauncherIncident(incident) | An `Option[LauncherIncident]`. Incident tag 0 is `TelemetryRefusedSettings`, a Telemetry Unit exit with status 64. |
 | 24 OperatorKey(key, enabled) | Confirms the catalog synced the requested enrollment or revocation. |
+| 33 OperatorKeys(keys) | The local operator’s snapshot of the enrolled 32-byte transport keys. |
 | 25 CatalogAttestation(key) | The catalog's Ed25519 public key for Fleet receipts. |
 | 27 Bounds(bounds) | The host bounds for the paired operator client. |
 | 28 Restore(bytes) | JSON containing the restore result and operation receipt, the current outcome and the immutable held plan facts. |
