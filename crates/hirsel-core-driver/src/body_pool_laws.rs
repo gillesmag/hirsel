@@ -1,8 +1,51 @@
 use crate::meter::Meter;
 use crate::tests::request;
 use crate::{CheckProduct, CheckRequest, Driver};
+use std::cell::RefCell;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, ThreadId};
+use std::time::Duration;
+
+thread_local! {
+    pub(super) static RENDEZVOUS: RefCell<Option<Arc<Rendezvous>>> = const { RefCell::new(None) };
+}
+
+#[derive(Default)]
+pub(super) struct Rendezvous {
+    arrivals: Mutex<Vec<(usize, ThreadId)>>,
+    release: Condvar,
+}
+
+impl Rendezvous {
+    pub(super) fn arrive(&self, body: usize) {
+        let mut arrivals = self.arrivals.lock().unwrap();
+        if arrivals.len() == 2 {
+            return;
+        }
+        arrivals.push((body, thread::current().id()));
+        if arrivals.len() == 2 {
+            self.release.notify_one();
+        } else {
+            let (arrivals, _) = self
+                .release
+                .wait_timeout_while(arrivals, Duration::from_secs(10), |arrivals| {
+                    arrivals.len() < 2
+                })
+                .unwrap();
+            assert_eq!(arrivals.len(), 2, "one body worker reached the rendezvous");
+        }
+    }
+
+    fn assert_distinct(&self) {
+        let arrivals = self.arrivals.lock().unwrap();
+        let [(first_body, first_worker), (second_body, second_worker)] = arrivals.as_slice() else {
+            panic!("expected two body workers, got {arrivals:?}");
+        };
+        assert_ne!(first_body, second_body);
+        assert_ne!(first_worker, second_worker);
+    }
+}
 
 /// Bodies are checked side by side once signatures and layouts are resolved
 /// (LANG-8). Law: a cold check on eight body workers is the check on one,
@@ -29,10 +72,16 @@ fn bodies_checked_side_by_side_are_the_serial_check() {
         }
     }
     fn at(workers: usize, request: CheckRequest) -> Arc<CheckProduct> {
+        let rendezvous = (workers > 1).then(|| Arc::new(Rendezvous::default()));
         super::WORKERS.set(Some(workers));
+        RENDEZVOUS.replace(rendezvous.clone());
         let product =
             Driver::new(hirsel_compiler_id::IDENTITY).check(request, &mut Meter::new(false));
+        RENDEZVOUS.replace(None);
         super::WORKERS.set(None);
+        if let Some(rendezvous) = rendezvous {
+            rendezvous.assert_distinct();
+        }
         product.unwrap()
     }
     fn seen(product: &CheckProduct) -> String {

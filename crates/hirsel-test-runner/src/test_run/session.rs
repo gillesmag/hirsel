@@ -846,9 +846,7 @@ impl Units {
             if let Some(seed) = seed {
                 row["seed"] = seed.into();
             }
-            if several {
-                row["engine"] = engine.name().into();
-            }
+            row["engine"] = engine.name().into();
             report.rows.push(row);
             return;
         };
@@ -953,9 +951,7 @@ impl Units {
         if let Some(seed) = seed {
             row["seed"] = seed.into();
         }
-        if several {
-            row["engine"] = engine.name().into();
-        }
+        row["engine"] = engine.name().into();
         report.rows.push(row);
     }
 }

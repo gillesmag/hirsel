@@ -1512,7 +1512,8 @@ native one through the executor's launches and an evaluated one on its worker. A
 passes only when its run passes on every engine, so a run on one engine that fails fails
 the request.
 
-With more than one engine, each row carries `engine` (its name), the terminal label is
+Each JSON test result carries `engine` (the engine's name). With more than one engine,
+the terminal label is
 `DEFINITION (ENGINE)` or `DEFINITION (seed S, ENGINE)`, and `--test-outputs DIR` writes
 each engine's streams under `DIR/ENGINE`. An evaluated run reports as a native run does,
 by [PROG-3](programs.md)'s status table and cause lines, so its `failure` row has the

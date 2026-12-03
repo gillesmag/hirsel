@@ -247,7 +247,14 @@ print(json.dumps({'linked': True, 'tests': [
         self.assertEqual(row['passed'], 0)
         self.assertIn('closure has 1 bodies', row['stopped'])
         self.assertTrue(row['artifact_linked'])
-        # An emitted artifact that runs but prints nothing also loses built status.
+        original = original.replace('sys.exit(7)', 'sys.exit(0)')
+        for name in ['first', 'second']:
+            (self.corpus / f'EXPECTED/{name}.exit').write_text('0\n')
+        self.compiler.write_text(original)
+        row = self.rows()[0]
+        self.assertTrue(row['built'])
+        self.assertEqual(row['passed'], 2)
+        # A successful child that prints nothing also loses built status.
         # Only the second case is empty, so earlier successes must be discarded.
         emit = "print(pathlib.Path(sys.argv[1]).read_text().strip()+os.environ['M1_CASE'])"
         conditional = emit + " if not sys.argv[1].endswith('second') else None"
@@ -256,7 +263,7 @@ print(json.dumps({'linked': True, 'tests': [
         self.assertFalse(row['built'])
         self.assertEqual(row['passed'], 0)
         self.assertEqual(row['first_failure'], 'second')
-        self.assertIn('empty stdout against nonempty EXPECTED', row['stopped'])
+        self.assertIn('empty stdout against nonempty EXPECTED; exit status 0', row['stopped'])
         self.assertTrue(row['artifact_linked'])
         self.assertIn('executable', row['native'])
         (self.corpus / 'EXPECTED/first.stdout').write_bytes(b'wrong')
@@ -265,7 +272,7 @@ print(json.dumps({'linked': True, 'tests': [
         self.assertEqual(row['passed'], 0)
         self.assertEqual(row['first_failure'], 'first')
         self.assertIn('runner assertion at second', row['stopped'])
-        # Error cases with an empty oracle remain legitimate observations.
+        # Cases with an empty oracle remain legitimate observations.
         for name in ['first', 'second']:
             (self.corpus / f'EXPECTED/{name}.stdout').write_bytes(b'')
         self.compiler.write_text(original.replace(emit, 'pass'))

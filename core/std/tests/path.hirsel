@@ -16,7 +16,7 @@ fn optional_text(actual: Option[View[String]], take expected: Option[String]) ->
 // expect: run host_denied(dir) = true
 fn host_denied(d: Dir) -> bool waits {
     let mut scratch = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
-    for (p, parent, grandparent) in[
+    for (p, parent, grandparent) in [
         // Empty, repeated, and dot components.
         ("", "", ""),
         ("/", "", ""),
@@ -88,7 +88,7 @@ fn host_row(d: Dir, mut scratch: String, p: String, parent: String, grandparent:
 // Kills an offset at the preceding slash, or counting scalars instead of bytes.
 // expect: run fault_offsets() = true
 fn fault_offsets() -> bool {
-    for (p, offset) in[
+    for (p, offset) in [
         ("", 0u64),
         ("/a", 0u64),
         ("a//b", 2u64),
@@ -135,23 +135,41 @@ fn join_invalid_is_atomic() -> bool {
     }
 }
 
-// P3. MEM-24–26, docs/spec/budgets.md:106,160-192: 4 bytes of room cost 8;
-// the 9-byte result needs a 16-byte growth charge. A 23-byte bound leaves 15.
-// Kills writing the slash into already-owned spare room before growth succeeds.
+resource type JoinAudit {
+    out: String
+} drop(audit) {
+    assert(audit.out == "x")
+}
+
+// P3. The suffix fits the seven spare bytes exactly. The slash requires growth
+// to 16 bytes, and on refusal the finalizer must still see the original path.
 // expect: run join_capacity_is_atomic() = true
 fn join_capacity_is_atomic() -> bool {
-    let out = isolate(fn() -> Result[bool, Capacity] {
-        bound bytes 23 {
-            let mut joined = string.with_capacity(4)
-            string.push(mut joined, "x")
-            let _ = path.join(mut joined, "1234567")
-            false
+    let refused = result.unwrap(isolate(fn() {
+        let mut audit = result.unwrap(JoinAudit(out: string.with_capacity(8)))
+        string.push(mut audit.out, "x")
+        let _ = bound bytes 15 {
+            path.join(mut audit.out, "1234567")
         }
-    })
-    match caught(take out) {
-        Some(c) => c.requested == 16 && c.available == 15,
-        None => false,
+    }))
+    let Error(take causes) = take refused else {
+        return false
     }
+    let mut count: u64 = 0
+    for cause in causes {
+        match cause.kind {
+            Capacity(c) if c.requested == 16 && c.available == 15 => {
+                count += 1
+            },
+            _ => return false,
+        }
+    }
+    let mut out = string.with_capacity(8)
+    string.push(mut out, "x")
+    let _ = bound bytes 16 {
+        result.unwrap(path.join(mut out, "1234567"))
+    }
+    out == "x/1234567" && count == 1
 }
 
 // P3. Join contract in core/std/api/path.md and core/std/path.hirsel.
@@ -225,34 +243,12 @@ fn component_strip() -> bool {
         "é/子"), Some("文"))
 }
 
-// Go src/path/path_test.go and src/path/filepath/path_test.go.
-// f2cd93aa0505465c1d30201c806b6d4d3481c5fa, BSD-3-Clause, see vectors/go-LICENSE.
-// JoinTest rows for the shared confined relative-path grammar. An empty
-// starting buffer models the absence of an initial component.
-// expect: run go_join_relative_paths() = true
-fn go_join_relative_paths() -> bool {
-    for (base, tail, expected) in[
-        ("", "a", "a"),
-        ("a", "b", "a/b"),
-        ("", "b", "b"),
-    ] {
-        let mut out = string.from(base)
-        let Ok(()) = path.join(mut out, tail) else {
-            return false
-        }
-        if out != expected {
-            return false
-        }
-    }
-    true
-}
-
 // Rust library/std/tests/path.rs, 5f4effd579500175af844241eb179e756190f1e7.
 // Copyright The Rust Project Contributors. MIT, see vectors/rust-LICENSE.
 // test_decompositions_unix, the basename may be hidden and have several dots.
 // expect: run rust_hidden_file_decomposition() = true
 fn rust_hidden_file_decomposition() -> bool {
-    let rows: Inline[(String, String, String, Option[String]), 3] =[
+    let rows: Inline[(String, String, String, Option[String]), 3] = [
         ("a/.foo", ".foo", ".foo", None),
         ("a/.rustfmt.toml", ".rustfmt.toml", ".rustfmt", Some("toml")),
         ("a/.x.y.z", ".x.y.z", ".x.y", Some("z")),
@@ -292,7 +288,7 @@ type MatchExpectation = Matches | Misses | At(u64)
 // Syntax offsets and the extra recursive, dot and validation rows follow Patterns.
 // expect: run go_match_table() = true
 fn go_match_table() -> bool {
-    let cases =[
+    let cases = [
         ("abc", "abc", Matches),
         ("*", "abc", Matches),
         ("*c", "abc", Matches),

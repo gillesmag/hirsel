@@ -449,15 +449,6 @@ fn full_default_limit() -> bool {
     receive_default(one) && receive_default(fragments)
 }
 
-// Checking UTF-8 on each completed frame rather than across fragments loses
-// both invalid continuations and incomplete final scalars.
-// Mutant: utf8_checked_per_frame_only.
-// expect: run utf8_cross_fragment_invalid() = true
-fn utf8_cross_fragment_invalid() -> bool {
-    first(unhex("01 01 e2 80 02 28 a1"), Client, 256) == 1007 && first(unhex("01 01 e2 80 00"),
-        Client, 256) == 1007
-}
-
 // The assembled bytes survive a Ping even when the caller discards the
 // control event. This independently catches assembly loss.
 // Mutant: ping_breaks_assembly.

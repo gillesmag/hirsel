@@ -391,7 +391,7 @@ def observation(case, result):
     return f'exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}; expected {case.expected}'
 
 
-def test_observation(case, result, entry, outputs, *, replay=False):
+def test_observation(case, result, entry, outputs, *, engine, replay=False):
     try:
         product = json.loads(result.stdout)
     except ValueError:
@@ -400,6 +400,8 @@ def test_observation(case, result, entry, outputs, *, replay=False):
     if len(tests) != 1 or tests[0].get('definition') != entry:
         return False, f'test discovery must execute exactly {entry}: {product!r}'
     test = tests[0]
+    if test.get('engine') != engine:
+        return False, f"{entry}: expected {engine} execution, reported {test.get('engine')!r}"
     if (failure := test.get('failure') or {}).get('kind') == 'stopped':
         return False, f"runner stopped the test: {failure['detail']}"
     if test.get('timed_out'):
@@ -828,12 +830,12 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                 elif case.argv is not None:
                     row['ran'], row['cause'] = entry_observation(case, result, guest_output)
                 else:
-                    row['ran'], row['cause'] = test_observation(case, result, entry, test_outputs, replay=replay)
+                    row['ran'], row['cause'] = test_observation(case, result, entry, test_outputs, engine=engine, replay=replay)
                     for name, value in case.run_env if row['cause'] is None else ():
                         test_environment = {**(os.environb if environment is None else environment),
                                             os.fsencode(name): os.fsencode(value)}
                         again = progress.run(command, cwd=host, capture_output=True, env=test_environment)
-                        _, cause = test_observation(case, again, entry, test_outputs, replay=replay)
+                        _, cause = test_observation(case, again, entry, test_outputs, engine=engine, replay=replay)
                         if cause:
                             row['cause'] = f'with {name}={value}: {cause}'
                             break
@@ -856,7 +858,7 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                             raise ValueError('native runtime produced no step report (use the testing runtime archive)')
 
                         invoke = lambda env: progress.run(command, cwd=host, capture_output=True, env=env)
-                        validate = lambda result: test_observation(case, result, entry, test_outputs)[1]
+                        validate = lambda result: test_observation(case, result, entry, test_outputs, engine=engine)[1]
                         row['metering'] = native_meter(invoke, validate, environment, meter_out,
                                                        initial_meter, reference)
                         row['metering']['evaluator'] = reference

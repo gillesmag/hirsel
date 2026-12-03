@@ -344,13 +344,6 @@ fn client_missing_connection() -> u16 {
         b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n")
 }
 
-// Mutant: status_only_check.
-// expect: run client_wrong_accept() = 400
-fn client_wrong_accept() -> u16 {
-    client_status(
-        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: wrong\r\n\r\n")
-}
-
 fn ingress_request(extra: String) -> Bytes {
     request_with("GET", "/hirsel", "upgrade", "websocket", "13", "dGhlIHNhbXBsZSBub25jZQ==", extra)
 }

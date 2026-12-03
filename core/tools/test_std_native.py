@@ -26,6 +26,10 @@ def runner_result(command, test):
                                        json.dumps(dict(tests=[reported])).encode(), b'')
 
 
+def backend(command):
+    return command[command.index('--backend') + 1]
+
+
 class Walker(unittest.TestCase):
     def test_exec_policy_terminal_digest_vectors(self):
         from std_native import exec_fixture_digest
@@ -88,7 +92,7 @@ class Walker(unittest.TestCase):
                 if argv[1] == 'build':
                     return subprocess.CompletedProcess(argv, 0, json.dumps(dict(result=dict(native=dict(revision=build_revision)))).encode(), b'')
                 test = dict(definition='std@1/tests/task_law/native_contract', passed=True,
-                            status=0, stdout='', stderr='')
+                            status=0, stdout='', stderr='', engine=backend(argv))
                 return runner_result(argv, test)
             class Resident:
                 def __init__(self, binary):
@@ -107,6 +111,7 @@ class Walker(unittest.TestCase):
                 rows = run(root, root / 'compiler', root / 'runtime', cases,
                            ['evaluator', 'cranelift', 'llvm'], None, [], evaluator=root / 'evaluator', compare_revisions=True)
             self.assertEqual(len(calls), 4)
+            self.assertEqual([backend(command) for command in calls[1:]], ['cranelift', 'cranelift', 'llvm'])
             self.assertTrue(all(r['applicable'] and not r['native_only'] for r in rows))
             self.assertTrue(all(r['ran'] and r['passed'] for r in rows))
             self.assertTrue(rows[0]['revision_matches'])
@@ -135,30 +140,33 @@ class Walker(unittest.TestCase):
     def test_driver_test_outcomes_preserve_oracles_and_reject_partial_discovery(self):
         case = Contract(Path('law.hirsel'), 1, 'law()', 'true', False)
         entry = 'std@1/tests/law/native_contract'
-        test = dict(definition=entry, passed=True, status=0, stdout='', stderr='')
+        test = dict(definition=entry, passed=True, status=0, stdout='', stderr='', engine='cranelift')
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp)
             def result(tests, status=0):
                 for row in tests:
                     guest_stderr(output, row['definition'], row.get('stderr', '').encode())
                 return subprocess.CompletedProcess([], status, json.dumps(dict(tests=tests)).encode(), b'')
-            self.assertEqual(test_observation(case, result([test]), entry, output), (True, None))
+            def observe(contract, tests, status=0):
+                return test_observation(contract, result(tests, status), entry, output, engine='cranelift')
+
+            self.assertEqual(observe(case, [test]), (True, None))
             for tests in [[], [test, test], [dict(test, definition='wrong')]]:
-                self.assertFalse(test_observation(case, result(tests), entry, output)[0])
-            self.assertIsNotNone(test_observation(case, result([test], 1), entry, output)[1])
-            self.assertFalse(test_observation(case, result([dict(test, failure=dict(kind='stopped', detail='link failed'))]), entry, output)[0])
-            self.assertIsNotNone(test_observation(case, result([dict(test, timed_out=True)]), entry, output)[1])
+                self.assertFalse(observe(case, tests)[0])
+            self.assertIsNotNone(observe(case, [test], 1)[1])
+            self.assertFalse(observe(case, [dict(test, failure=dict(kind='stopped', detail='link failed'))])[0])
+            self.assertIsNotNone(observe(case, [dict(test, timed_out=True)])[1])
             fail = Contract(case.file, 1, 'law()', 'fail Bounds', False)
             failed = dict(test, passed=False, status=101, stderr='Bounds at 3\n')
-            self.assertEqual(test_observation(fail, result([failed], 1), entry, output), (True, None))
-            self.assertIsNotNone(test_observation(case, result([failed], 1), entry, output)[1])
-            self.assertIsNotNone(test_observation(fail, result([dict(failed, status=None)], 1), entry, output)[1])
+            self.assertEqual(observe(fail, [failed], 1), (True, None))
+            self.assertIsNotNone(observe(case, [failed], 1)[1])
+            self.assertIsNotNone(observe(fail, [dict(failed, status=None)], 1)[1])
 
             fail = Contract(case.file, 1, 'law()', 'fail Bounds', False, stderr='é'.encode())
             annotated = dict(failed, stderr='éBounds at 3\n')
-            self.assertEqual(test_observation(fail, result([annotated], 1), entry, output), (True, None))
+            self.assertEqual(observe(fail, [annotated], 1), (True, None))
             for stderr in ['Bounds at 3\n', 'ééBounds at 3\n', 'xBounds at 3\n', 'éOverflow at 3\n']:
-                self.assertIsNotNone(test_observation(fail, result([dict(failed, stderr=stderr)], 1), entry, output)[1])
+                self.assertIsNotNone(observe(fail, [dict(failed, stderr=stderr)], 1)[1])
 
     def test_replay_requires_a_successful_playback(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -177,7 +185,8 @@ class Walker(unittest.TestCase):
                 adapted = Path(command[command.index('--inputs') + 1]).parent / 'law.hirsel'
                 failed = 'let _ = negative()' in adapted.read_text()
                 test = dict(definition='std@1/tests/law/native_contract', passed=not failed,
-                            status=101 if failed else 0, stdout='', stderr='Bounds at 3\n' if failed else '')
+                            status=101 if failed else 0, stdout='', stderr='Bounds at 3\n' if failed else '',
+                            engine=backend(command))
                 return runner_result(command, test)
 
             with patch('std_native.Case.run', side_effect=compiler), contextlib.redirect_stdout(io.StringIO()):
@@ -198,6 +207,8 @@ class Walker(unittest.TestCase):
             (root / 'core/core').mkdir()
             (tests / 'law.hirsel').write_text('// expect: run one() = true\nfn one()->bool {true}\n// expect: run two() = fail Bounds\nfn two()->u64 {1}')
             commands = []
+            reported_engine = 'llvm'
+
             def compiler(command, **kwargs):
                 commands.append(command)
                 self.assertEqual(command[1], 'test')
@@ -208,13 +219,23 @@ class Walker(unittest.TestCase):
                 failed = 'let _ = two()' in adapted.read_text()
                 test = dict(definition='std@1/tests/law/native_contract', passed=not failed,
                             status=101 if failed else 0, stdout='', stderr='Bounds at 3\n' if failed else '')
+                if backend(command) == 'cranelift':
+                    test['engine'] = 'cranelift'
+                elif reported_engine is not None:
+                    test['engine'] = reported_engine
                 return runner_result(command, test)
             cases = discover(root, [])
             with patch('std_native.Case.run', side_effect=compiler), contextlib.redirect_stdout(io.StringIO()):
                 rows = run(root, root / 'compiler', root / 'runtime', cases, ['cranelift', 'llvm'], None, [])
-            self.assertEqual(len(commands), 4)
+            self.assertEqual([backend(command) for command in commands], ['cranelift', 'cranelift', 'llvm', 'llvm'])
             self.assertEqual(len(rows), 2 * len(cases))
             self.assertTrue(all(r['ran'] and r['passed'] for r in rows))
+            for reported_engine in ('cranelift', None):
+                with patch('std_native.Case.run', side_effect=compiler), contextlib.redirect_stdout(io.StringIO()):
+                    [row] = run(root, root / 'compiler', root / 'runtime', cases[:1], ['llvm'], None, [])
+                self.assertFalse(row['ran'])
+                self.assertFalse(row['passed'])
+                self.assertIn(f'expected llvm execution, reported {reported_engine!r}', row['cause'])
 
     def test_expected_failure_is_not_an_arbitrary_process_crash(self):
         case = Contract(Path('test.hirsel'), 1, 'f()', 'fail Bounds', False)

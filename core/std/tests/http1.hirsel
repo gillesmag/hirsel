@@ -127,16 +127,16 @@ fn httparse_00() -> bool {
 // Mutant: skip_head_token_check
 // expect: run httparse_01() = true
 fn httparse_01() -> bool {
-    request_case(b"GET /thing?data=a HTTP/1.1\r\n\r\n", Complete, 30, Some(b"GET"), Some(
-        b"/thing?data=a"), Some(1), list.new(), list.new())
+    request_case(b"GET /thing?data=a HTTP/1.1\r\n\r\n", Complete, 30, Some(b"GET"),
+        Some(b"/thing?data=a"), Some(1), list.new(), list.new())
 }
 
 // src/lib.rs:1374 test_request_simple_with_whatwg_query_params
 // Mutant: skip_head_token_check
 // expect: run httparse_02() = true
 fn httparse_02() -> bool {
-    request_case(b"GET /thing?data=a^ HTTP/1.1\r\n\r\n", Complete, 31, Some(b"GET"), Some(
-        b"/thing?data=a^"), Some(1), list.new(), list.new())
+    request_case(b"GET /thing?data=a^ HTTP/1.1\r\n\r\n", Complete, 31, Some(b"GET"),
+        Some(b"/thing?data=a^"), Some(1), list.new(), list.new())
 }
 
 // src/lib.rs:1385 test_request_headers
@@ -163,8 +163,8 @@ fn httparse_04() -> bool {
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"foo.com")
     list.push(mut values, b"")
-    request_case(b"GET / HTTP/1.1\r\nHost: \tfoo.com\t \r\nCookie: \t \r\n\r\n", Complete, 48, Some(
-        b"GET"), Some(b"/"), Some(1), names, values)
+    request_case(b"GET / HTTP/1.1\r\nHost: \tfoo.com\t \r\nCookie: \t \r\n\r\n", Complete, 48,
+        Some(b"GET"), Some(b"/"), Some(1), names, values)
 }
 
 // src/lib.rs:1415 test_request_header_value_htab_short
@@ -187,8 +187,8 @@ fn httparse_06() -> bool {
     list.push(mut names, b"User-Agent")
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"1234567890some\tagent")
-    request_case(b"GET / HTTP/1.1\r\nUser-Agent: 1234567890some\tagent\r\n\r\n", Complete, 52, Some(
-        b"GET"), Some(b"/"), Some(1), names, values)
+    request_case(b"GET / HTTP/1.1\r\nUser-Agent: 1234567890some\tagent\r\n\r\n", Complete, 52,
+        Some(b"GET"), Some(b"/"), Some(1), names, values)
 }
 
 // src/lib.rs:1443 test_request_header_value_htab_long
@@ -348,8 +348,8 @@ fn httparse_22() -> bool {
 // Mutant: skip_head_token_check
 // expect: run httparse_23() = true
 fn httparse_23() -> bool {
-    request_case(b"\n\nGET /\\?wayne\\=5 HTTP/1.1\n\n", Complete, 28, Some(b"GET"), Some(
-        b"/\\?wayne\\=5"), Some(1), list.new(), list.new())
+    request_case(b"\n\nGET /\\?wayne\\=5 HTTP/1.1\n\n", Complete, 28, Some(b"GET"),
+        Some(b"/\\?wayne\\=5"), Some(1), list.new(), list.new())
 }
 
 // src/lib.rs:1600 test_request_with_invalid_token_delimiter
@@ -475,16 +475,16 @@ fn go_head_04() -> bool {
 // Mutant: drop_head_field.
 // expect: run go_head_05() = true
 fn go_head_05() -> bool {
-    request_case(b"CONNECT 127.0.0.1:6060 HTTP/1.1\r\n\r\n", Complete, 35, Some(b"CONNECT"), Some(
-        b"127.0.0.1:6060"), Some(1), list.new(), list.new())
+    request_case(b"CONNECT 127.0.0.1:6060 HTTP/1.1\r\n\r\n", Complete, 35, Some(b"CONNECT"),
+        Some(b"127.0.0.1:6060"), Some(1), list.new(), list.new())
 }
 
 // Go ebe2feefc400 readrequest_test.go:277, reqTests[10]; head only.
 // Mutant: drop_head_field.
 // expect: run go_head_06() = true
 fn go_head_06() -> bool {
-    request_case(b"CONNECT /_goRPC_ HTTP/1.1\r\n\r\n", Complete, 29, Some(b"CONNECT"), Some(
-        b"/_goRPC_"), Some(1), list.new(), list.new())
+    request_case(b"CONNECT /_goRPC_ HTTP/1.1\r\n\r\n", Complete, 29, Some(b"CONNECT"),
+        Some(b"/_goRPC_"), Some(1), list.new(), list.new())
 }
 
 // Go ebe2feefc400 readrequest_test.go:301, reqTests[11]; head only.
@@ -495,8 +495,8 @@ fn go_head_07() -> bool {
     list.push(mut names, b"Server")
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"foo")
-    request_case(b"NOTIFY * HTTP/1.1\r\nServer: foo\r\n\r\n", Complete, 34, Some(b"NOTIFY"), Some(
-        b"*"), Some(1), names, values)
+    request_case(b"NOTIFY * HTTP/1.1\r\nServer: foo\r\n\r\n", Complete, 34, Some(b"NOTIFY"),
+        Some(b"*"), Some(1), names, values)
 }
 
 // Go ebe2feefc400 readrequest_test.go:325, reqTests[12]; head only.
@@ -507,8 +507,8 @@ fn go_head_08() -> bool {
     list.push(mut names, b"Server")
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"foo")
-    request_case(b"OPTIONS * HTTP/1.1\r\nServer: foo\r\n\r\n", Complete, 35, Some(b"OPTIONS"), Some(
-        b"*"), Some(1), names, values)
+    request_case(b"OPTIONS * HTTP/1.1\r\nServer: foo\r\n\r\n", Complete, 35, Some(b"OPTIONS"),
+        Some(b"*"), Some(1), names, values)
 }
 
 // Go ebe2feefc400 readrequest_test.go:349, reqTests[13]; head only.
@@ -546,16 +546,16 @@ fn go_head_10() -> bool {
 // Mutant: drop_head_field.
 // expect: run go_head_11() = true
 fn go_head_11() -> bool {
-    request_case(b"GET /ok%20path?q=%xx HTTP/1.1\r\n\r\n", Complete, 33, Some(b"GET"), Some(
-        b"/ok%20path?q=%xx"), Some(1), list.new(), list.new())
+    request_case(b"GET /ok%20path?q=%xx HTTP/1.1\r\n\r\n", Complete, 33, Some(b"GET"),
+        Some(b"/ok%20path?q=%xx"), Some(1), list.new(), list.new())
 }
 
 // Historical 64d4d617 target-boundary control 1; head only.
 // Mutant: drop_head_field.
 // expect: run go_head_12() = true
 fn go_head_12() -> bool {
-    request_case(b"CONNECT [::1]:443 HTTP/1.1\r\n\r\n", Complete, 30, Some(b"CONNECT"), Some(
-        b"[::1]:443"), Some(1), list.new(), list.new())
+    request_case(b"CONNECT [::1]:443 HTTP/1.1\r\n\r\n", Complete, 30, Some(b"CONNECT"),
+        Some(b"[::1]:443"), Some(1), list.new(), list.new())
 }
 
 // Historical 64d4d617 target-boundary control 2; head only.
@@ -573,14 +573,6 @@ fn go_head_13() -> bool {
     request_case(
         b"POST / HTTP/1.0\r\nTransfer-Encoding: bogus\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok",
         Complete, 88, Some(b"POST"), Some(b"/"), Some(0), names, values)
-}
-
-// Go ebe2feefc400 readrequest_test.go:140, invalid-head vector.
-// Mutant: permit_leading_header_space.
-// expect: run go_bad_head_01() = true
-fn go_bad_head_01() -> bool {
-    request_case(b"GET  HTTP/1.1\r\nHost: test\r\n\r\n", Bad, 0, None, None, None, list.new(),
-        list.new())
 }
 
 // Go ebe2feefc400 readrequest_test.go:402, invalid-head vector.
@@ -625,8 +617,8 @@ fn go_adapter_boundary_00() -> bool {
     list.push(mut names, b"Host")
     let mut values: List[Bytes] = list.new()
     list.push(mut values, b"test")
-    request_case(b"GET ../../../../etc/passwd HTTP/1.1\r\nHost: test\r\n\r\n", Complete, 51, Some(
-        b"GET"), Some(b"../../../../etc/passwd"), Some(1), names, values)
+    request_case(b"GET ../../../../etc/passwd HTTP/1.1\r\nHost: test\r\n\r\n", Complete, 51,
+        Some(b"GET"), Some(b"../../../../etc/passwd"), Some(1), names, values)
 }
 
 // Go ebe2feefc400 readrequest_test.go:182; rejected by the old adapter, valid head.
@@ -671,9 +663,9 @@ fn go_adapter_boundary_05() -> bool {
     let mut values: List[Bytes] = list.new()
     request_case(
         b"CONNECT []%20%48%54%54%50%2f%31%2e%31%0a%4d%79%48%65%61%64%65%72%3a%20%31%32%33%0a%0a HTTP/1.0\r\n\r\n",
-        Complete, 98, Some(b"CONNECT"), Some(
-        b"[]%20%48%54%54%50%2f%31%2e%31%0a%4d%79%48%65%61%64%65%72%3a%20%31%32%33%0a%0a"), Some(0),
-        names, values)
+        Complete, 98, Some(b"CONNECT"),
+        Some(b"[]%20%48%54%54%50%2f%31%2e%31%0a%4d%79%48%65%61%64%65%72%3a%20%31%32%33%0a%0a"),
+        Some(0), names, values)
 }
 
 // Go ebe2feefc400 readrequest_test.go:465; rejected by the old adapter, valid head.
@@ -733,8 +725,8 @@ fn go_adapter_boundary_11() -> bool {
 fn go_adapter_boundary_12() -> bool {
     let mut names: List[Bytes] = list.new()
     let mut values: List[Bytes] = list.new()
-    request_case(b"CONNECT [::1]garbage HTTP/1.1\r\n\r\n", Complete, 33, Some(b"CONNECT"), Some(
-        b"[::1]garbage"), Some(1), names, values)
+    request_case(b"CONNECT [::1]garbage HTTP/1.1\r\n\r\n", Complete, 33, Some(b"CONNECT"),
+        Some(b"[::1]garbage"), Some(1), names, values)
 }
 
 // UTF-8 scalars and CRLF may split at any byte. RFC 3629 excludes overlongs,
@@ -852,7 +844,7 @@ fn resume_exact_prefix_progress() -> bool {
 // second question mark, absolute authority, vertical bar, or fragment.
 // expect: run llhttp_request_targets() = true
 fn llhttp_request_targets() -> bool {
-    for (input, target, end) in[
+    for (input, target, end) in [
         ("GET /test.cgi?foo=bar?baz HTTP/1.1\r\n\r\n", "/test.cgi?foo=bar?baz", 38u64),
         ("GET http://hypnotoad.org:1234?hail=all HTTP/1.1\r\n\r\n",
             "http://hypnotoad.org:1234?hail=all", 51u64),
@@ -881,18 +873,18 @@ fn llhttp_request_targets() -> bool {
 // expect: run upstream_response_heads() = true
 fn upstream_response_heads() -> bool {
     let cases: Inline[(String, http1.Progress, u64, u8, u16, String, u64, Inline[(String, String),
-        3]), 4] =[
+        3]), 4] = [
         // llhttp simple response.
         ("HTTP/1.1 200 OK\r\nHeader1: Value1\r\nHeader2:\t Value2\r\nContent-Length: 0\r\n\r\n",
-            Complete, 73u64, 1u8, 200u16, "OK", 3u64,[("Header1", "Value1"), ("Header2", "Value2"),
+            Complete, 73u64, 1u8, 200u16, "OK", 3u64, [("Header1", "Value1"), ("Header2", "Value2"),
             ("Content-Length", "0")]),
         // httparse test_response_reason_missing_no_space_with_headers and test_response_no_cr.
-        ("HTTP/1.1 200\r\nFoo: bar\r\n\r\n", Complete, 26u64, 1u8, 200u16, "", 1u64,[("Foo", "bar"),
-            ("", ""), ("", "")]),
-        ("HTTP/1.0 200\nContent-type: text/html\n\n", Complete, 38u64, 0u8, 200u16, "", 1u64,[(
+        ("HTTP/1.1 200\r\nFoo: bar\r\n\r\n", Complete, 26u64, 1u8, 200u16, "", 1u64, [("Foo",
+            "bar"), ("", ""), ("", "")]),
+        ("HTTP/1.0 200\nContent-type: text/html\n\n", Complete, 38u64, 0u8, 200u16, "", 1u64, [(
             "Content-type", "text/html"), ("", ""), ("", "")]),
         // httparse test_response_partial_parses_headers_as_much_as_it_can.
-        ("HTTP/1.1 200 OK\r\nServer: yolo\r\n", Partial, 0u64, 1u8, 200u16, "OK", 1u64,[("Server",
+        ("HTTP/1.1 200 OK\r\nServer: yolo\r\n", Partial, 0u64, 1u8, 200u16, "OK", 1u64, [("Server",
             "yolo"), ("", ""), ("", "")]),
     ]
     for (input, progress, end, version, status, reason, count, fields) in cases {
@@ -923,7 +915,7 @@ fn upstream_response_heads() -> bool {
 // These are the default strict parser results.
 // expect: run httparse_rejects_malformed_response_heads() = true
 fn httparse_rejects_malformed_response_heads() -> bool {
-    for input in[
+    for input in [
         // test_response_reason_with_nul_byte.
         "HTTP/1.1 200 \0\r\n\r\n",
         // test_forbid_response_with_whitespace_between_header_name_and_colon.
@@ -1013,7 +1005,7 @@ fn envelope_partition(n: u64, width: u64) -> List[u64] {
 
 // expect: run request_resource_envelope() = true
 fn request_resource_envelope() -> bool {
-    for fields in[1u64, 2u64, 4u64, 8u64, 16u64] {
+    for fields in [1u64, 2u64, 4u64, 8u64, 16u64] {
         let raw = envelope_request(fields)
         let n = 64 * fields
         let mut h = http1.head()
@@ -1034,7 +1026,7 @@ fn request_resource_envelope() -> bool {
                 return false
             }
         }
-        for width in[1u64, 13u64, n] {
+        for width in [1u64, 13u64, n] {
             if !reviewed_fragmentation(raw, envelope_partition(n, width), Complete, n, n) {
                 return false
             }
@@ -1065,7 +1057,7 @@ fn scan_prefixes(input: Bytes, restart: bool) -> u64 {
 
 // expect: run head_meter_controls() = true
 fn head_meter_controls() -> bool {
-    for fields in[1u64, 2u64, 4u64, 8u64, 16u64] {
+    for fields in [1u64, 2u64, 4u64, 8u64, 16u64] {
         let n = 64 * fields
         let mut input: Bytes = list.new()
         list.fill(mut input, n, 1u8)

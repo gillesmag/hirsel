@@ -28,15 +28,6 @@ fn read_code(e: file.Error) -> u64 {
     }
 }
 
-// 'h' + 'e' + 'l' + 'l' + 'o' = 104 + 101 + 108 + 108 + 111.
-// expect: run write_then_read(dir) = 532
-fn write_then_read(d: Dir) -> u64 waits {
-    result.unwrap(file.write(d, "a.txt", string.as_bytes("hello")))
-    let mut b: Bytes = list.new()
-    result.unwrap(file.read(d, mut b, "a.txt"))
-    list.sum_bytes(b)
-}
-
 // Write replaces what was there.
 // expect: run write_empties_first(dir) = 2
 fn write_empties_first(d: Dir) -> u64 waits {

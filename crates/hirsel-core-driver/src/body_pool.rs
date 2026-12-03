@@ -48,7 +48,13 @@ pub(crate) fn check(
         threads: workers(),
         stack: hirsel_guard::JOB_STACK,
     };
+    #[cfg(test)]
+    let rendezvous = laws::RENDEZVOUS.with_borrow(Clone::clone);
     hirsel_guard::in_order_on(pool, bodies, |body: BodyCheck| {
+        #[cfg(test)]
+        if let Some(rendezvous) = &rendezvous {
+            rendezvous.arrive(body.f);
+        }
         thread_local! {
             static EMITTER: std::cell::RefCell<Emitter> = std::cell::RefCell::new(Emitter::new());
         }
