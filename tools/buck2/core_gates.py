@@ -145,11 +145,11 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
                             bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
                             data=Raw('glob(["core/core/**", "core/std/**"]) + ["core/tools/contract_exec.py", "core/tools/case_progress.py"]')))
-    # Seeded execution of store@1/store/test_store_crash_sim with runnable one-line repro output.
+    # Two seeded executions of the Store crash law with observed transitions.
     out.append("\n" + call("hirsel_script_test", name="core-store-crash-sim", script="tools/tests/store_crash_sim_gate.py",
                             args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-store-crash-sim/hirsel"],
                             bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
-                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
+                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-record-runtime-pic"},
                             data=Raw('glob(["core/core/**", "core/std/**", "core/programs/hirsel.hcfg", "core/programs/hirsel.lock", "core/programs/**/hirsel.hcfg", "core/programs/**/*.hirsel", "core/programs/ffi_laws/**", "core/programs/wasm_laws/**"])')))
     for engine in ("cranelift", "llvm"):
         name = "core-upgrade-origin-" + engine

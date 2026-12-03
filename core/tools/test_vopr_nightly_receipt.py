@@ -256,6 +256,9 @@ if mode == "run":
     damage = os.environ.get("FAKE_DAMAGE_TAPE")
     tape.write_bytes(b"damaged" if tape.name == damage else b"clean")
     sys.stdout.buffer.write((651).to_bytes(8, "little") + b"runner-transcript")
+    sys.stderr.write('runner event witness: committed event: batch\\n')
+    sys.stderr.write('data: {{"version":"5"}}\\n')
+    sys.stderr.write('runner event witness: timed-out disconnect session=3 row=651\\n')
     sys.exit(0)
 if mode == "tape" and args[1] == "replay":
     assert "--backend" in args and args[args.index("--backend") + 1] == "llvm"
@@ -295,6 +298,11 @@ sys.exit(2)
             self.assertEqual(clean_run.returncode, 0, clean_run.stderr)
             clean_row = json.loads(clean_receipt.read_text())
             self.assertEqual(clean_row["status"], "clean")
+            self.assertEqual(clean_row["sequence"], [
+                "runner event witness: committed event: batch",
+                'data: {"version":"5"}',
+                "runner event witness: timed-out disconnect session=3 row=651",
+            ])
             self.assertEqual(
                 {name: row["status"] for name, row in clean_row["replays"].items()},
                 {"events.tape": "clean", "repeat.tape": "clean"},

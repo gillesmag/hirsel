@@ -132,7 +132,7 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           compiler=$(.buck2/bin/buck2 build --show-simple-output //:hirsel-cli-bin-hirsel)
-          runtime=$(.buck2/bin/buck2 build --show-simple-output //:core-driver-runtime-pic)
+          runtime=$(.buck2/bin/buck2 build --show-simple-output //:core-driver-record-runtime-pic)
           python3 tools/tests/store_crash_sim_gate.py \
             --compiler "$compiler" \
             --runtime "$runtime" \

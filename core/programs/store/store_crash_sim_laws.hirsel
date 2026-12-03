@@ -72,6 +72,8 @@ type CsimState {
     cut: bool,
     // The retention trace recorder (store_retention_trace_laws.hirsel).
     trace: Option[RtTrace],
+    replay: Option[String],
+    last_fault: Option[String],
     // Mid-step KillAtCall(k) gate state for the currently armed step.
     kill_fired: Option[Receiver[bool]],
     kill_target: Option[u64],
@@ -310,6 +312,9 @@ fn csim_recovered(db: Db, rows: Table[u64, Bytes], mut st: CsimState, mark: u64)
         return Error(csim_fail(st, take text))
     }
     st.stats[17] += 1
+    if let Some(mut trace) = st.replay {
+        string.push(mut trace, " reopen@\(st.at):\(found)/\(st.floor)")
+    }
     if after_cut {
         st.outcomes[CO_POWER] += 1
         // vopr probe
@@ -837,16 +842,21 @@ fn csim_case(take case: std.prop.Case[CsimPlan]) -> Result[(), String] waits {
     Ok(())
 }
 
+fn csim_soak_case(take case: std.prop.Case[CsimPlan]) -> Result[(), String] waits {
+    let _ = csim_run_outcomes(take case, None, true)?
+    Ok(())
+}
+
 // One crash-sim case; with a recorder, the retention trace it observed.
 fn csim_run(take case: std.prop.Case[CsimPlan], take trace: Option[RtTrace]) -> Result[Option[
     RtTrace], String] waits {
-    let (take kept, _) = csim_run_outcomes(take case, take trace)?
+    let (take kept, _) = csim_run_outcomes(take case, take trace, false)?
     Ok(take kept)
 }
 
 // The same, with the verified outcome counts.
-fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTrace]) -> Result[(
-    Option[RtTrace], Inline[u64, 6]), String] waits {
+fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take retention: Option[RtTrace],
+    record: bool) -> Result[(Option[RtTrace], Inline[u64, 6]), String] waits {
     let std.prop.Case(value: take plan, world_seed, tasks, ..) = take case
     let (c, _hand) = provide.clock(0, 0)
     let r = provide.random(world_seed)
@@ -857,7 +867,11 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
         damage_seen: false, tap: None, ev: csim_evidence(int.widen(plan.options.group_commits)),
         floor: 0, tiered_names: map.new(), faulted: false, stats: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0], at: 0, note: string.new(), outcomes: [0, 0, 0, 0, 0, 0],
-        cut: false, trace: take trace, kill_fired: None, kill_target: None, kill_triggered: false)
+        cut: false, trace: take retention, replay: if record {
+        Some(string.from("crash sim trace world=\(world_seed)"))
+    } else {
+        None
+    }, last_fault: None, kill_fired: None, kill_target: None, kill_triggered: false)
     let mut kill_rng = std.rand.new(world_seed, 4242)
     let mut op_counts: Inline[u64, 17] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let mut barrier_counts: Inline[u64, 17] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -1065,6 +1079,16 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
                 if csim_go(after) {
                     after = csim_check_views(db, rows, mut st)?
                 }
+                if let Some(mut trace) = st.replay {
+                    let transition = match after {
+                        Go => "go",
+                        Crash => "crash",
+                        Power => "power",
+                        Reopen => "reopen",
+                        KillAtCall(k) => "kill@\(k)",
+                    }
+                    string.push(mut trace, " \(st.at):\(csim_op_name(step.op))/\(transition)")
+                }
                 if !csim_go(after) {
                     break
                 }
@@ -1166,6 +1190,25 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
             return Error(csim_fail(st,
                 "unresolved: the disk's receipt tap overflowed, so the fault evidence is incomplete"))
         }
+        if let Some(mut trace) = st.replay {
+            // The drained ledger has already withdrawn replies that never reached the caller.
+            for receipt in st.ev.seen {
+                if let Some(_) = receipt.fault {
+                    let reached = "disk@\(receipt.mount).\(receipt.site):\(receipt.op)"
+                    string.push(mut trace, " \(reached)")
+                    st.last_fault = Some(take reached)
+                }
+            }
+            if power {
+                let reached = if killed_mid_step {
+                    "mid-step kill@\(st.at)"
+                } else {
+                    "power cut@\(st.at)"
+                }
+                string.push(mut trace, " \(reached)")
+                st.last_fault = Some(take reached)
+            }
+        }
         st.damage_seen = false
         if power {
             st.stats[18] += 1
@@ -1178,6 +1221,12 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
         let _ = std.prop.sometimes("crash sim damage ended the run", true)
     } else {
         csim_liveness(tasks, c, r, take image, world_seed, plan.options, rows, mut st)?
+    }
+    if let Some(take trace) = replace(mut st.replay, None) {
+        let _ = std.prop.sometimes(trace, true)
+        if let Some(fault) = view st.last_fault {
+            let _ = std.prop.sometimes("crash sim reached fault \(fault)", true)
+        }
     }
     Ok((replace(mut st.trace, None), st.outcomes))
 }
@@ -1892,7 +1941,7 @@ fn csim_seed_soak(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] wa
         Ok(Some(name)) if name == "soak" => std.prop.make(csim_draw_profile_soak, csim_show),
         _ => std.prop.make(csim_draw_soak, csim_show),
     }
-    std.prop.check_tasks(tasks, replayable, gen, csim_case)
+    std.prop.check_tasks(tasks, replayable, gen, csim_soak_case)
 }
 
 // The quick tier: every corpus seed (store_crash_sim_corpus.hirsel), then

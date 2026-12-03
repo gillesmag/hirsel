@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one seeded execution of `store@1/store/test_store_crash_sim` and report its repro line."""
+"""Compare two fresh seeded Store crash runs and report the last reached fault."""
 
 from __future__ import annotations
 
@@ -106,6 +106,7 @@ def build_command(
         "--test-timeout",
         str(timeout_seconds),
         "--json",
+        "--laws",
     ]
     if backend:
         command.extend(["--backend", backend])
@@ -186,6 +187,7 @@ def append_step_summary(
     repro: str,
     wall_seconds: float,
     test_wall_ms: float | None,
+    reached_fault: str | None = None,
     reason: str | None = None,
 ) -> None:
     status = "PASS" if passed else "FAIL"
@@ -199,6 +201,8 @@ def append_step_summary(
     ]
     if reason:
         lines.append(f"- Reason: `{reason}`")
+    if reached_fault:
+        lines.append(f"- Two identical traces. Reached fault: `{reached_fault}`")
     lines.extend(["- Repro:", "  ```sh", f"  {repro}", "  ```", ""])
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     with summary_path.open("a", encoding="utf-8") as handle:
@@ -212,6 +216,23 @@ def child_environment(root: Path, env: dict[str, str]) -> dict[str, str]:
         if llvm_prefix.is_dir():
             updated["LLVM_SYS_231_PREFIX"] = str(llvm_prefix)
     return updated
+
+
+def trace_receipt(stdout: str) -> tuple[str, str]:
+    row, = json.loads(stdout)["tests"]
+    witnessed = [
+        label
+        for law in row.get("laws", [])
+        if law["callee"] == "sometimes"
+        for label, count in law["witnessed"].items()
+        if count == 1
+    ]
+    traces = [label for label in witnessed if label.startswith("crash sim trace world=")]
+    faults = [label.removeprefix("crash sim reached fault ") for label in witnessed
+              if label.startswith("crash sim reached fault ")]
+    if len(traces) != 1 or len(faults) != 1:
+        raise ValueError(f"expected one trace and one reached fault, got {len(traces)} trace(s) and {len(faults)} fault(s)")
+    return traces[0], faults[0]
 
 
 def run_gate(argv: list[str] | None = None, env: dict[str, str] | None = None) -> int:
@@ -250,16 +271,26 @@ def run_gate(argv: list[str] | None = None, env: dict[str, str] | None = None) -
     print(f"  repro: {repro}", flush=True)
 
     started = time.monotonic()
-    result = subprocess.run(
-        command,
-        cwd=root,
-        env=child_environment(root, active_env),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    trace = None
+    reached_fault = None
+    for run in (1, 2):
+        result = subprocess.run(command, cwd=root, env=child_environment(root, active_env),
+                                capture_output=True, text=True)
+        passed, reason, test_wall_ms = evaluate_report(result.returncode, result.stdout, seed)
+        if passed:
+            try:
+                observed = trace_receipt(result.stdout)
+                if trace is not None and observed != trace:
+                    raise ValueError(f"trace differs from run 1\nrun 1: {trace}\nrun 2: {observed}")
+                trace = observed
+            except ValueError as error:
+                passed, reason = False, str(error)
+        if not passed:
+            reason = f"run {run}: {reason}"
+            break
+    if passed:
+        _, reached_fault = trace
     wall_seconds = time.monotonic() - started
-    passed, reason, test_wall_ms = evaluate_report(result.returncode, result.stdout, seed)
 
     summary_target = args.step_summary
     if summary_target is None and (raw_summary := active_env.get("GITHUB_STEP_SUMMARY", "").strip()):
@@ -272,12 +303,14 @@ def run_gate(argv: list[str] | None = None, env: dict[str, str] | None = None) -
             repro=repro,
             wall_seconds=wall_seconds,
             test_wall_ms=test_wall_ms,
+            reached_fault=reached_fault,
             reason=None if passed else reason,
         )
 
     if passed:
         exec_note = f", test_wall_ms={test_wall_ms:.1f}" if test_wall_ms is not None else ""
-        print(f"STORE CRASH SIM: PASS (seed={seed}, wall={wall_seconds:.2f}s{exec_note})", flush=True)
+        print(f"STORE CRASH SIM: PASS (seed={seed}, identical_traces=2, reached_fault={reached_fault}, "
+              f"wall={wall_seconds:.2f}s{exec_note})", flush=True)
         return 0
 
     if result.stdout.strip():

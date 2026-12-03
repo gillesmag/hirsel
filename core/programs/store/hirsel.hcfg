@@ -623,7 +623,10 @@ pkg_v1.Package(
             ("store@1/store/bucket_test_m2_register_fence", TestRun(
                 grant_change: Some(ReplaceNonDir([Clock, Tasks, Env(["HIRSEL_TEST_SIM_SEED"]), Stdout])),
             )),
-            ("store@1/store/bucket_test_soak", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/bucket_test_soak", TestRun(
+                root_limit: Some(536870912),
+                grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Env(["HIRSEL_TEST_SIM_SEED"]), Stdout])),
+            )),
             ("store@1/store/bucket_test_claim_cut", TestRun(
                 root_limit: Some(536870912),
                 grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Env(["HIRSEL_TEST_SIM_SEED"]), Stdout])),

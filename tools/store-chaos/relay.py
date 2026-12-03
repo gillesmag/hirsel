@@ -70,6 +70,7 @@ class HTTP(BaseHTTPRequestHandler):
             headers.append(('Content-Length', len(payload)))
             if fault == 'drop-cas' and relay.claim_slot():
                 relay.hit(status=response.status, cas=bool(self.headers.get('If-Match')), dropped=True)
+                self.close_connection = True
                 return
             if fault in ('truncate', 'slow-get') and len(payload) >= 2 and relay.claim_slot():
                 size = max(1, len(payload) // 2)

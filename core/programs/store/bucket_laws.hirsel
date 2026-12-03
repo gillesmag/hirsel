@@ -5,6 +5,8 @@ const BUCKET_LAW_ROUNDS: u64 = 3
 
 const BUCKET_LAW_CUTS: u64 = 40
 
+const BUCKET_LAW_COMPOUND_SEED: u64 = 32
+
 fn bucket_law_place(host_name: String) -> s3.Bucket {
     let mut endpoint = string.from("http://")
     string.push(mut endpoint, host_name)
@@ -207,7 +209,7 @@ fn bucket_law_finish(take s: s3.bucket.Bucket) -> s3.sim.Report waits {
 // At most one serial GROUP can apply without an answer. Cold recovery has
 // no directory of its own and must recover the register's durable prefix.
 fn bucket_law_cut(c: Clock, r: Random, tasks: Tasks, seed: u64, cut: s3.sim.Cut, take faults: List[
-    s3.sim.Fault]) -> Result[bool, Error] waits {
+    s3.sim.Fault], out: Option[Stdout]) -> Result[bool, Error] waits {
     let apply = cut.apply
     let mut s_spec = s3.bucket.spec(seed)
     s_spec.cut = Some(cut)
@@ -215,12 +217,51 @@ fn bucket_law_cut(c: Clock, r: Random, tasks: Tasks, seed: u64, cut: s3.sim.Cut,
     let s = s3.bucket.start(tasks, c, take s_spec)
     let (acked, finished) = bucket_law_write(tasks, r, s, BUCKET_LAW_ROUNDS)
     let recovered = bucket_law_recover(tasks, r, s, "spare.test", seed + 7)
-    let _ = bucket_law_finish(take s)
+    let report = bucket_law_finish(take s)
     let got = recovered?
     if got != acked && !(apply && got == acked + 1) {
         fail("bucket wire cut: recovery lost or invented a durable row")
     }
+    if let Some(output) = out {
+        bucket_cut_receipt(output, seed, cut, report, acked, got)
+    }
     Ok(finished)
+}
+
+fn bucket_cut_receipt(out: Stdout, seed: u64, cut: s3.sim.Cut, report: s3.sim.Report, acked: u64,
+    got: u64) waits {
+    if report.attempts != list.len(report.connects) {
+        fail("bucket cut receipt: a request cannot be matched to its connection")
+    }
+    let mut dispatched = 0u64
+    let mut errors = 0u64
+    let mut resets = 0u64
+    let mut delivery = string.from("unreached")
+    for request in report.requests {
+        let (addr, _) = report.connects[request.request - 1]
+        if addr.ip == cut.spare.ip {
+            continue
+        }
+        if request.status == 0u16 {
+            resets += 1
+            if !cut.apply && dispatched == cut.after {
+                delivery = string.from("reset-at-cut-boundary@\(request.request)")
+            }
+        } else {
+            dispatched += 1
+            if request.status == 500u16 {
+                errors += 1
+            }
+            if dispatched > cut.after {
+                delivery = string.from("lost-reply@\(request.request)/\(request.status)")
+            }
+        }
+    }
+    result.unwrap(stdout.write(out,
+        "bucket soak seed=\(seed) after=\(cut.after) delivery=\(delivery) resets=\(resets) http_500=\(errors) acked=\(acked) recovered=\(got)\n"))
+    if seed == BUCKET_LAW_COMPOUND_SEED && (dispatched <= cut.after || errors == 0 || got == 0) {
+        fail("bucket soak did not reach both the lost reply and HTTP 500 with a durable row")
+    }
 }
 
 fn bucket_law_wire_cut(after: u64, apply: bool) -> s3.sim.Cut {
@@ -240,9 +281,9 @@ fn bucket_law_seed(e: Env, fallback: u64) -> u64 {
 fn bucket_test_l4_cuts(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     for after in 0u64 .. 128 {
         let finished_applied = bucket_law_cut(c, r, tasks, 0, bucket_law_wire_cut(after, true),
-            list.new())?
+            list.new(), None)?
         let finished_dropped = bucket_law_cut(c, r, tasks, 0, bucket_law_wire_cut(after, false),
-            list.new())?
+            list.new(), None)?
         if finished_applied && finished_dropped {
             if after < 4 * BUCKET_LAW_ROUNDS {
                 fail("bucket wire cut: the cut never reached the writer")
@@ -255,8 +296,9 @@ fn bucket_test_l4_cuts(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] w
 
 // One cut per seed with retriable faults on the connections the plan picks.
 @test
-fn bucket_test_soak(c: Clock, r: Random, tasks: Tasks, e: Env) -> Result[(), Error] waits {
-    let seed = bucket_law_seed(e, 0)
+fn bucket_test_soak(c: Clock, r: Random, tasks: Tasks, seed_grant: Env, out: Stdout) -> Result[(),
+    Error] waits {
+    let seed = bucket_law_seed(seed_grant, BUCKET_LAW_COMPOUND_SEED)
     let after = seed % BUCKET_LAW_CUTS
     let apply = (seed / BUCKET_LAW_CUTS) % 2 == 0
     let mut faults: List[s3.sim.Fault] = list.with_capacity(10)
@@ -265,7 +307,8 @@ fn bucket_test_soak(c: Clock, r: Random, tasks: Tasks, e: Env) -> Result[(), Err
     }
     list.push(mut faults, ResetBeforeBody)
     list.push(mut faults, InternalError)
-    let _ = bucket_law_cut(c, r, tasks, seed, bucket_law_wire_cut(after, apply), take faults)?
+    let _ = bucket_law_cut(c, r, tasks, seed, bucket_law_wire_cut(after, apply), take faults,
+        Some(out))?
     Ok(())
 }
 

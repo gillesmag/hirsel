@@ -97,7 +97,7 @@ def runner_events(compiler, runtime, work):
     original = source.read_text()
     candidate.write_text(original)
     command = [compiler, "run", *inputs, "--backend", "cranelift", "--grant", "Stdout",
-               "--grant", "Tasks"]
+               "--grant", "Stderr", "--grant", "Tasks"]
     tape = work / "events.tape"
     repeat_tape = work / "repeat.tape"
 
@@ -107,11 +107,17 @@ def runner_events(compiler, runtime, work):
             raise ValueError("recording failed: " + run.stderr.decode(errors="replace"))
         if run.stdout[:8] != (651).to_bytes(8, "little") or len(run.stdout) <= 8:
             raise ValueError("missing timed-out disconnect row or Runner transcript")
-        return run.stdout
+        sequence = [line for line in run.stderr.decode(errors="replace").splitlines()
+                    if line.startswith(("runner event witness: ", 'data: {"version":'))]
+        if len(sequence) != 3:
+            raise ValueError(f"missing Runner event sequence: {sequence}")
+        return run.stdout, sequence
 
-    transcript = record(tape)
-    if record(repeat_tape) != transcript:
+    transcript, sequence = record(tape)
+    if record(repeat_tape) != (transcript, sequence):
         raise ValueError("fixed-seed Runner transcripts differ")
+    for line in sequence:
+        print(line, flush=True)
     replays = {
         recording.name: replay(compiler, None, inputs, recording, work)
         for recording in (tape, repeat_tape)
@@ -122,6 +128,7 @@ def runner_events(compiler, runtime, work):
         result["status"] = "failed"
         return result
     result["transcript_bytes"] = len(transcript)
+    result["sequence"] = sequence
     hook_write = "stdout.write_bytes(out, encoded_u64(int.widen(timed_row)))"
     hook_line = original[:original.index(hook_write)].count("\n") + 1
     for name, old, new in [

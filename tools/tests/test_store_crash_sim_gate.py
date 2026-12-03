@@ -9,9 +9,11 @@ import json
 import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/tests"))
@@ -103,6 +105,12 @@ class StoreCrashSimGateTest(unittest.TestCase):
                             "stdout": "",
                             "timed_out": False,
                             "wall_ms": 1234.5,
+                            "laws": [
+                                {"callee": "sometimes", "witnessed": {
+                                    "crash sim trace world=9 1:commit/go 2:cut/power": 1,
+                                    "crash sim reached fault power cut@2": 1,
+                                }},
+                            ],
                         }
                     ],
                 }
@@ -118,6 +126,7 @@ class StoreCrashSimGateTest(unittest.TestCase):
             self.assertIn("STORE CRASH SIM: seed=17", out)
             self.assertIn(f"repro: {expected_repro}", out)
             self.assertIn("STORE CRASH SIM: PASS", out)
+            self.assertIn("identical_traces=2, reached_fault=power cut@2", out)
             logged = json.loads(args_log.read_text())
             self.assertEqual(logged[:9], [
                 "test", "core/programs/store", "--libraries", "core",
@@ -126,6 +135,7 @@ class StoreCrashSimGateTest(unittest.TestCase):
             self.assertIn("--rerun", logged)
             self.assertIn("--frozen", logged)
             self.assertIn("--json", logged)
+            self.assertIn("--laws", logged)
             summary_text = summary.read_text()
             self.assertIn("`PASS`", summary_text)
             self.assertIn("`17`", summary_text)
@@ -254,6 +264,25 @@ class StoreCrashSimGateTest(unittest.TestCase):
                 self.assertEqual(code, 1, label)
                 self.assertIn("STORE CRASH SIM: FAIL", stdout.getvalue())
                 self.assertIn(f"repro: {gate.repro_line(5)}", stdout.getvalue())
+
+    def test_two_executed_runs_must_reach_the_same_trace(self):
+        def result(trace, fault=True):
+            witnessed = {f"crash sim trace world=9 {trace}": 1}
+            if fault:
+                witnessed["crash sim reached fault power cut@2"] = 1
+            row = dict(definition=gate.TEST_DEFINITION, passed=True, source="executed", seed=0,
+                       status=0, laws=[dict(callee="sometimes", witnessed=witnessed)])
+            return subprocess.CompletedProcess([], 0, json.dumps(dict(passed=True, tests=[row])), "")
+
+        for second, reason in [(result("1:commit/go 2:cut/power"), "trace differs"),
+                               (result("1:cut/power", fault=False), "0 fault(s)")]:
+            with self.subTest(reason=reason), patch.object(gate.subprocess, "run", side_effect=[
+                result("1:cut/power"), second,
+            ]) as run, contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(gate.run_gate(["--compiler", "/fake-hirsel", "--runtime", "/fake-runtime"],
+                                               env={}), 1)
+                self.assertEqual(run.call_count, 2)
+                self.assertIn(reason, out.getvalue())
 
 
 if __name__ == "__main__":

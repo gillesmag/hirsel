@@ -414,14 +414,9 @@ fn witness_sse(mut client: std.http_client.Connection) -> Bytes waits {
     }
 }
 
-fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
+fn witness_trial(tasks: Tasks, c: Clock, n: Net, out: Stdout, err: Stderr) -> WitnessRows waits {
     let seed = 3791u64
-    let (world, c) = std.sim.world.new(seed, 0u64, 1000u64)
-    let r = provide.random(std.sim.world.initial_seed(world))
-    let driving = task.spawn(tasks, bytes 65536u64, take world, sse_law_sim_clock)
-    let (n, server_port) = provide.net(bytes 65536u64)
-    let serving_net = task.spawn(tasks, bytes 4194304u64,
-        SseLawProvider(port: take server_port, clock: c, tasks, network: n), witness_network)
+    let r = provide.random(seed)
     let mut db = result.unwrap(
         store.memory(c, r, store.writer_opening(Memory, 67108864u64, store.default_settings())))
     let place = code.describe(witness_place)
@@ -504,6 +499,7 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     result.unwrap(store.durable(mut db, saved.ticket))
     result.unwrap(send_boundary(pub_in,
         box.new(EventBoundary(image: store.snapshot(db), tail: take tail, owed: no_owed()))))
+    let commit_version = store.version(store.snapshot(db))
     list.push(mut events, witness_sse(mut sse))
     for _ in 0u64 .. 8u64 {
         if let Ok(WireEvent(e: CreditWake)) = channel.try_receive(peer.inbox) {} else {
@@ -566,6 +562,24 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     let timed_row = option.unwrap(option.unwrap(result.unwrap(
         store.get(reader, store.snapshot(db), h.option_rows, int.narrow(ids[0u64].version)))))
     result.unwrap(stdout.write_bytes(out, encoded_u64(int.widen(timed_row))))
+    let delta =
+        "event: batch\ndata: {\"version\":\"@version@\",\"groups\":[{\"kind\":\"delta\",\"sub\":0,\"rows\":[{\"slot\":\"option\",\"table\":\"options\",\"key\":100,\"present\":true,\"value\":65}],\"events\":[{\"order\":0,\"payload\":65}]}],\"outcomes\":[]}\n\n"
+    let expected = sse_law_vector(delta, commit_version)
+    {
+        let committed_event = view events[1u64]
+        if timed_row != 651u32 || list.len(committed_event) < list.len(expected) || list.slice(
+            committed_event, list.len(committed_event) - list.len(expected),
+            list.len(committed_event)) != expected {
+            let observed = result.unwrap(string.from_utf8(std.http.copy_bytes(committed_event)))
+            fail(
+                "witness event for commit \(commit_version), timeout row \(timed_row): \(observed)")
+        }
+    }
+    let mut sequence = string.from("runner event witness: committed ")
+    string.push(mut sequence, result.unwrap(string.from_utf8(take expected)))
+    string.push(mut sequence,
+        "runner event witness: timed-out disconnect session=\(ids[0u64].version) row=\(timed_row)\n")
+    result.unwrap(stderr.write(err, sequence))
     let mut scan = result.unwrap(
         store.scan(reader, store.snapshot(db), h.option_rows, Unbounded, Unbounded))
     let mut rows: List[(u32, Option[u32])] = list.new()
@@ -573,19 +587,32 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
         list.push(mut rows, take row)
     }
     result.unwrap(store.close(take db))
-    drop(take n)
-    result.unwrap(task.join(take serving_net))
-    drop(take c)
     drop(take send)
-    let mut driver = take driving
-    task.cancel(mut driver)
-    let _ = task.join(take driver)
     WitnessRows(ids: take ids, rows: take rows, reply: clone(saved.reply), gap, ws: take packets,
         sse: take events)
 }
 
-pub fn runner_event_witness(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
-    let transcript = witness_trial(tasks, out)
+// A native loopback listener may be moved to the HTTP front's intake task.
+@test
+fn runner_event_sequence(tasks: Tasks, c: Clock, n: Net, out: Stdout, err: Stderr) -> Result[(),
+    ()] waits {
+    let _ = witness_trial(tasks, c, n, out, err)
+    Ok(())
+}
+
+pub fn runner_event_witness(tasks: Tasks, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+    let (world, c) = std.sim.world.new(3791u64, 0u64, 1000u64)
+    let driving = task.spawn(tasks, bytes 65536u64, take world, sse_law_sim_clock)
+    let (n, server_port) = provide.net(bytes 65536u64)
+    let serving_net = task.spawn(tasks, bytes 4194304u64,
+        SseLawProvider(port: take server_port, clock: c, tasks, network: n), witness_network)
+    let transcript = witness_trial(tasks, c, n, out, err)
+    drop(take n)
+    result.unwrap(task.join(take serving_net))
+    drop(take c)
+    let mut driver = take driving
+    task.cancel(mut driver)
+    let _ = task.join(take driver)
     let codec: std.codec.Codec[WitnessRows] = std.codec.of()
     let mut bytes_out: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut bytes_out, transcript))

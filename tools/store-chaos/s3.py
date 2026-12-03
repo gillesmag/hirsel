@@ -13,7 +13,7 @@ import uuid
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import BotoCoreError, ClientError, ConnectionClosedError
 
 from history import History
 from relay import running
@@ -104,6 +104,26 @@ def transport(relay, ca, signed, fault):
 
 def emit(row, status, **fields):
     print(json.dumps(dict(law='N2', row=row, status=status, **fields)), flush=True)
+
+
+def put_lost_reply(args, origin, obj):
+    head = dict(obj, Key=obj['Key'] + '-lost-reply')
+    previous = put(origin, head, b'before', 'If-None-Match', '*')
+    with running(args.port, args.cert, args.key, 'http', 'drop-cas', oneshot=True, match='cas', ca=args.ca) as relay:
+        via_relay = client(f'https://localhost:{relay.server_address[1]}', args.ca or args.cert, 'us-east-1')
+        try:
+            put(via_relay, head, DATA, 'If-Match', previous)
+        except ConnectionClosedError:
+            pass
+        else:
+            raise ValueError('the successful PUT reply reached the client')
+        require(relay.observed.wait(2) and relay.outcome == dict(status=200, cas=True, dropped=True),
+                'the relay did not drop a successful conditional PUT reply')
+        # A single identical retry must see the old ETag fenced. A fresh reader
+        # verifies that the accepted PUT installed exactly the intended bytes.
+        expect_error(412, lambda: put(via_relay, head, DATA, 'If-Match', previous))
+        require(read(origin, head) == DATA, 'the committed head was not readable after the retry')
+        emit('put_lost_reply', 'pass', native=relay.outcome, retry_status=412, head_bytes=len(DATA))
 
 
 def bucket_env(cert, settings):
@@ -413,9 +433,10 @@ def main():
     p.add_argument('--cert')
     p.add_argument('--key')
     p.add_argument('--bucket-fixture', type=Path)
+    p.add_argument('--case', choices=['put_lost_reply'])
     args = p.parse_args()
     if args.tigris:
-        require(not any((args.port, args.ca, args.cert, args.key)), 'Tigris accepts clean controls only')
+        require(not any((args.port, args.ca, args.cert, args.key, args.case)), 'Tigris accepts clean controls only')
         bucket = 'divine-glitter-523'
         origin = client('https://fly.storage.tigris.dev', True, 'auto')
     else:
@@ -425,6 +446,10 @@ def main():
     prefix = 'store-pitr-phase6/' + uuid.uuid4().hex + '/'
     obj = dict(Bucket=bucket, Key=prefix + 'head')
     try:
+        if not args.tigris:
+            put_lost_reply(args, origin, obj)
+        if args.case:
+            return
         tag = controls(origin, obj)
         emit('signed-control', 'pass', origin=bucket, prefix=prefix, http=[200, 412, 200, 412, 200, 204, 404])
         if args.tigris:
