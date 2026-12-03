@@ -139,7 +139,8 @@ fn run_ingress_group(take job: IngressGroup) waits {
 
 type IngressGroups {
     controls: Map[u64, FrontControl],
-    running: Map[u64, Task[()]],
+    running: Map[u64, (Task[()], u64)],
+    room: Option[u64],
 }
 
 fn ingress_notice(mut output: WriteHalf, kind: u8, transfer: u64) -> bool waits {
@@ -147,6 +148,10 @@ fn ingress_notice(mut output: WriteHalf, kind: u8, transfer: u64) -> bool waits 
     std.codec.put_u8(mut body, kind)
     std.codec.put_u64(mut body, transfer)
     send_frame(mut output, body, INGRESS_FRAME, Never)
+}
+
+fn ingress_group_charge(grant: u64) -> Option[u64] {
+    int.checked_add(charge.task(bytes[()], grant)?, charge.channel(bytes[FrontEvent], 8u64)?)
 }
 
 // A refused Attach has already closed its rights: the runtime gives a listener only for a
@@ -180,13 +185,22 @@ fn attach_ingress_group(mut groups: IngressGroups, order: Bytes, mut at: u64, tr
     let Some(take routing) = front_routing(directory, transfer, take key, HolderRoute) else {
         return Ok(INGRESS_REFUSED)
     }
+    let Some(debit) = ingress_group_charge(funding.group_bytes) else {
+        return Error(Capacity(requested: int.U64_MAX, available: 0u64))
+    }
+    let remaining = match groups.room {
+        Some(available) if debit > available => return Error(Capacity(requested: debit, available)),
+        Some(available) => Some(available - debit),
+        None => None,
+    }
     let (take control, take commands) = front_group_control(8u64)
     let group = task.try_spawn(tasks, bytes funding.group_bytes, IngressGroup(transfer, generation,
         sockets_max, funding, listener: take listener, place: take place, commands: take commands,
         routing: Some(take routing), tasks, clock, events: channel.sender(events)),
         run_ingress_group) ?=> |(cap, _)| cap
     map.insert(mut groups.controls, transfer, take control)
-    map.insert(mut groups.running, transfer, take group)
+    map.insert(mut groups.running, transfer, (take group, debit))
+    groups.room = remaining
     Ok(INGRESS_ATTACHED)
 }
 
@@ -402,44 +416,85 @@ pub fn serve_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random) -> Result[()
     for right in rights {
         has_kek = has_kek || right.set == EDGE_KEK_RIGHTS
     }
-    supervise_ingress(tasks, clock, n, r, edge_certificates_from_rights(rights), true, has_kek)
+    supervise_ingress(tasks, clock, n, r, edge_certificates_from_rights(rights), true, has_kek,
+        None)
 }
 
 /// Run the ingress Execution with `certs` as its edge certificate set.
 pub fn serve_ingress_with(tasks: Tasks, clock: Clock, n: Net, r: Random,
     take certs: std.https.Server) -> Result[(), StartError] waits {
-    supervise_ingress(tasks, clock, n, r, take certs, false, false)
+    supervise_ingress(tasks, clock, n, r, take certs, false, false, None)
+}
+
+/// Runs the public ingress mode with the ports, owner grants and attachment pool in the plan.
+pub fn serve_ingress_sized(tasks: Tasks, clock: Clock, n: Net, r: Random, plan: SizePlan) -> Result[
+    (), StartError] waits {
+    let Some(selected) = view plan.sizes.ingress else {
+        return Error(Missing("ingress sizing plan"))
+    }
+    let root = runtime.root_limit()
+    if root != plan.report.root.root_limit {
+        return Error(Full(StartCapacity(grant: ExecutableRoot,
+            requested: plan.report.root.root_limit, available: root,
+            minimum: plan.report.root.total)))
+    }
+    let rights = secret_rights()
+    let mut has_kek = false
+    for right in rights {
+        has_kek = has_kek || right.set == EDGE_KEK_RIGHTS
+    }
+    supervise_ingress(tasks, clock, n, r, edge_certificates_from_rights(rights), true, has_kek,
+        Some(selected))
 }
 
 fn supervise_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random, take certs: std.https.Server,
-    enable_feed: bool, project_names: bool) -> Result[(), StartError] waits {
+    enable_feed: bool, project_names: bool, planned: Option[EffectiveIngressSizes]) -> Result[(),
+    StartError] waits {
     let Some(take session) = ingress_session() else {
         return Error(Missing("ingress session"))
+    }
+    let https = ingress_edge(0u64)
+    let http = ingress_edge(1u64)
+    let udp = launcher_udp(0u64)
+    if let Some(selected) = planned {
+        if option.is_none(http) || option.is_some(https) != selected.demand.tls || option.is_some(
+            udp) != option.is_some(selected.h3) || project_names != selected.demand.names_feed ||
+            (enable_feed && option.is_some(https)) != selected.demand.rows_feed {
+            return Error(Missing("launch ports or feeds differ from ingress sizing plan"))
+        }
     }
     let (to, from): (Sender[IngressEvent], Receiver[IngressEvent]) = channel.new(64u64)
     let (seek, keys): (Sender[Bytes], Receiver[Bytes]) = channel.new(64u64)
     let _seeking = task.spawn(tasks, bytes 65536u64, (take keys, channel.sender(to)),
         forward_ingress_seeks)
     let (take directory, _places) = front_directory(tasks, Some(take seek))?
-    supervise_ingress_loop(take session, take directory, take to, take from, ingress_edge(0u64),
-        ingress_edge(1u64), launcher_udp(0u64), tasks, clock, n, r, take certs, enable_feed,
-        project_names, edge_limits())
+    let limits = match planned {
+        Some(selected) => selected.limits,
+        None => edge_limits(),
+    }
+    supervise_ingress_loop(take session, take directory, take to, take from, take https, take http,
+        take udp, tasks, clock, n, r, take certs, enable_feed, project_names, limits, planned)
 }
 
 // Cap HTTP/3's upfront task reservation inside `platform_main`'s 1 GiB root limit so HTTP,
 // HTTPS, feeds, H3, and attached Place Front groups always fit together.
 const INGRESS_H3_BUDGET_CAP: u64 = 268435456u64
 
-pub fn ingress_h3_limits(budget_cap: u64, connections_cap: u64) -> Option[(EdgeH3Limits, u64)] {
+fn ingress_h3_defaults() -> EdgeH3Limits {
     let mut h3_limits = edge_h3_limits()
+    h3_limits.max_streams_bidi = order.min(h3_limits.max_streams_bidi, 64u64)
+    h3_limits.initial_max_data = order.min(h3_limits.initial_max_data, 1048576u64)
+    h3_limits.initial_max_stream_data = order.min(h3_limits.initial_max_stream_data, 131072u64)
+    take h3_limits
+}
+
+pub fn ingress_h3_limits(budget_cap: u64, connections_cap: u64) -> Option[(EdgeH3Limits, u64)] {
+    let mut h3_limits = ingress_h3_defaults()
     let capped = order.min(int.widen(h3_limits.connections_max), order.max(connections_cap, 1u64))
     h3_limits.connections_max = int.truncate(capped)
     if h3_limits.unvalidated_max > h3_limits.connections_max {
         h3_limits.unvalidated_max = h3_limits.connections_max
     }
-    h3_limits.max_streams_bidi = order.min(h3_limits.max_streams_bidi, 64u64)
-    h3_limits.initial_max_data = order.min(h3_limits.initial_max_data, 1048576u64)
-    h3_limits.initial_max_stream_data = order.min(h3_limits.initial_max_stream_data, 131072u64)
     loop {
         if let Some(bytes_needed) = edge_h3_task_bytes(h3_limits) {
             if bytes_needed <= budget_cap {
@@ -460,12 +515,25 @@ fn supervise_ingress_loop(take session: Socket, take directory: FrontDirectory, 
     IngressEvent], take from: Receiver[IngressEvent], take https_listener: Option[Listener],
     take http_listener: Option[Listener], take quic_socket: Option[UdpSocket], tasks: Tasks,
     clock: Clock, n: Net, r: Random, take certs: std.https.Server, enable_feed: bool,
-    project_names: bool, limits: EdgeLimits) -> Result[(), StartError] waits {
+    project_names: bool, limits: EdgeLimits, planned: Option[EffectiveIngressSizes]) -> Result[(),
+    StartError] waits {
     let (take source, take sink) = net.split(take session)
     let mut output = take sink
     let _reading = task.spawn(tasks, bytes 1048576u64, (take source, channel.sender(to)),
         read_ingress_orders)
-    let mut groups = IngressGroups(controls: map.new(), running: map.new())
+    let group_room = match planned {
+        Some(selected) => Some(selected.demand.group_bytes),
+        None => None,
+    }
+    let mut groups = IngressGroups(controls: map.new(), running: map.new(), room: group_room)
+    let http_grant = match planned {
+        Some(selected) => Some(selected.http_bytes),
+        None => edge_http_task_bytes(limits),
+    }
+    let https_grant = match planned {
+        Some(selected) => selected.https_bytes,
+        None => edge_https_task_bytes(limits),
+    }
     let funding = front_socket_funding(1u64, INGRESS_MAX_FRAME, 0u64)
     let mut edge_h2: Option[IngressH2] = None
     let mut edge_running: List[Task[()]] = list.new()
@@ -514,7 +582,7 @@ fn supervise_ingress_loop(take session: Socket, take directory: FrontDirectory, 
                 // `rows_ready`, so ACME HTTP-01 challenges work during cold start / bootstrap.
                 let (http_stop, http_stopped): (Sender[u64], Receiver[u64]) = channel.new(1u64)
                 list.push(mut edge_stops, take http_stop)
-                let Some(http_bytes) = edge_http_task_bytes(limits) else {
+                let Some(http_bytes) = http_grant else {
                     return Error(Missing("edge http budget"))
                 }
                 let http_job = EdgeHttpJob(listener: take http,
@@ -545,7 +613,7 @@ fn supervise_ingress_loop(take session: Socket, take directory: FrontDirectory, 
                     let (https_stop, https_stopped): (Sender[u64], Receiver[u64]) = channel.new(
                         1u64)
                     list.push(mut edge_stops, take https_stop)
-                    let Some(https_bytes) = edge_https_task_bytes(limits) else {
+                    let Some(https_bytes) = https_grant else {
                         return Error(Missing("edge https budget"))
                     }
                     let https_job = EdgeHttpsJob(listener: take tls, edge: share_edge(e),
@@ -555,12 +623,22 @@ fn supervise_ingress_loop(take session: Socket, take directory: FrontDirectory, 
                         run_edge_https) ?=> |(cap, _)| hosting_shortage(cap)
                     list.push(mut edge_running, take serving)
                     if let Some(take quic_sock) = replace(mut pending_quic, None) {
-                        let Some((h3_limits, h3_bytes)) = ingress_h3_limits(INGRESS_H3_BUDGET_CAP,
-                            limits.connections_max) else {
-                            return Error(Missing("edge h3 budget"))
-                        }
                         let (h3_stop, h3_stopped): (Sender[u64], Receiver[u64]) = channel.new(1u64)
                         list.push(mut edge_stops, take h3_stop)
+                        let quic_grant = match planned {
+                            Some(selected) => selected.h3,
+                            None => {
+                                // This launch has no preflight. Existing HTTP and feed owners
+                                // retain their grants while the H3 defaults settle.
+                                let available = int.saturating_sub(place_charge_free(),
+                                    charged_task(0u64))
+                                ingress_h3_limits(order.min(INGRESS_H3_BUDGET_CAP, available),
+                                    limits.connections_max)
+                            },
+                        }
+                        let Some((h3_limits, h3_bytes)) = quic_grant else {
+                            return Error(Missing("edge h3 budget"))
+                        }
                         let h3_job = EdgeH3Job(socket: take quic_sock, edge: share_edge(e),
                             directory: share_directory(directory), limits: h3_limits,
                             stop: Some(take h3_stopped), r, clock, tasks)
@@ -577,7 +655,7 @@ fn supervise_ingress_loop(take session: Socket, take directory: FrontDirectory, 
                     edge_forwarding = Some(take forwarding)
                     let (http_stop, http_stopped): (Sender[u64], Receiver[u64]) = channel.new(1u64)
                     list.push(mut edge_stops, take http_stop)
-                    let Some(http_bytes) = edge_http_task_bytes(limits) else {
+                    let Some(http_bytes) = http_grant else {
                         return Error(Missing("edge http budget"))
                     }
                     edge_h2 = Some(start_ingress_h2(directory, tasks, clock, limits.connections_max,
@@ -653,8 +731,11 @@ fn supervise_ingress_loop(take session: Socket, take directory: FrontDirectory, 
             },
             IngressEnded(ended) => {
                 let _ = map.remove(mut groups.controls, ended)
-                if let Some(take group) = map.remove(mut groups.running, ended) {
+                if let Some((take group, debit)) = map.remove(mut groups.running, ended) {
                     let _ = task.join(take group)
+                    if let Some(available) = groups.room {
+                        groups.room = Some(available + debit)
+                    }
                 }
                 (INGRESS_ENDED, ended)
             },

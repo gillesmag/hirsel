@@ -448,10 +448,10 @@ fn room_owner_accept(mut owner: RoomOwner, identity: RoomPartIdentity, register:
         return false
     }
     let mut pen = take owned
-    let effective = selected_room_grant(register, at, identity.sub)
-    room_drop_stale_pen(mut pen, effective)
+    let selected = selected_room_grant(register, at, identity.sub)
+    room_drop_stale_pen(mut pen, selected)
     let mut accepted = false
-    if let Some(grant) = effective {
+    if let Some(grant) = selected {
         if !pen.leaving {
             let mut adm = match pen.membership {
                 Some((_, token)) => token,

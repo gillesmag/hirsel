@@ -1,0 +1,94 @@
+pub type SizeStoreFacts: codec + send =
+    StoreGenesis
+    | StoreReopen(store.StoreLimits)
+    | StoreReopenUnbound
+
+type SizeStoreDemand {
+    kind: store.Kind,
+    settings: store.Settings,
+    facts: SizeStoreFacts,
+    sim_weak_room: Option[u64],
+}
+
+pub type SizeStoreQuote {
+    share: u64,
+    head_bytes: u64,
+    resident: store.PlaceResident,
+    plan: store.PlacePlan,
+}
+
+fn store_size_error(take short: store.Shortage) -> SizeError {
+    let mut total = 0u64
+    for (field, part) in short.parts {
+        if part == int.U64_MAX {
+            return SizeOverflow(path: string.from(field), operation: "Store owner quote")
+        }
+        let Some(next) = int.checked_add(total, part) else {
+            return SizeOverflow(path: "store.share", operation: "Store owner total")
+        }
+        total = next
+    }
+    if short.need <= short.have {
+        return InvalidField(path: "store.settings",
+            reason: shortage_text(short, Capacity(requested: short.need, available: short.have)))
+    }
+    Underfunded(path: "store.share", needed: short.need, available: short.have)
+}
+
+fn store_size_settings(demand: SizeStoreDemand) -> Result[store.Settings, SizeError] {
+    if option.is_some(demand.sim_weak_room) {
+        let Bucket(_) = demand.kind else {
+            return Error(InvalidField(path: "store.kind", reason: "Sim requires a Bucket quote"))
+        }
+    }
+    let mut settings: store.Settings = clone(demand.settings)
+    match demand.facts {
+        StoreGenesis => (),
+        StoreReopen(recorded) => {
+            if let Some(supplied) = settings.limits {
+                if supplied.frame != recorded.frame || supplied.value != recorded.value ||
+                    supplied.meta != recorded.meta {
+                    return Error(InvalidField(path: "store.limits",
+                        reason: "the supplied frame, value or meta limit differs from MANIFEST"))
+                }
+            }
+            settings.limits = Some(recorded)
+        },
+        StoreReopenUnbound => return Error(NeedsInput(path: "store.limits",
+            input: "recorded MANIFEST frame, value and meta limits")),
+    }
+    let validated = store.overlay_settings(demand.kind, settings,
+        store.default_settings()) ?=> |take problem| match take problem {
+        InvalidSetting(key: take key, ..) => InvalidField(path: take key,
+            reason: "invalid Store setting for this backing"),
+        InstanceRequired(key: take key, ..) => InvalidField(path: take key,
+            reason: "requires a Store instance setting"),
+    }
+    if let (Some(cache), Some(writer), Some(readers)) = (validated.cache_bytes,
+        validated.writer_pin_bytes, validated.readers) {
+        let needed = size_sum("store.cache_bytes", writer, readers)?
+        let _ = size_allowance("store.cache_bytes", needed, needed, Some(cache))?
+    }
+    Ok(take validated)
+}
+
+fn size_store_share(demand: SizeStoreDemand, settings: store.Settings, share: u64) -> Result[
+    SizeStoreQuote, SizeError] {
+    let plan = store.planned(demand.kind, share, settings) ?=> store_size_error
+    let head_charge = if let Some(weak) = demand.sim_weak_room {
+        store.planned_sim_bytes(plan, weak) ?=> |_| SizeOverflow(path: "store.share",
+            operation: "simulated Store head quote")
+    } else {
+        store.planned_bytes(plan)
+    }
+    let resident = store.planned_resident(plan)
+    Ok(SizeStoreQuote(share, head_bytes: head_charge, resident, plan: take plan))
+}
+
+fn size_store(demand: SizeStoreDemand, share_pin: Option[u64]) -> Result[SizeStoreQuote,
+    SizeError] {
+    let settings = store_size_settings(demand)?
+    let floor = store.place_need(demand.kind, settings) ?=> store_size_error
+    let share = size_allowance("store.share", floor, floor, share_pin)?
+    size_store_share(demand, settings, share)
+}

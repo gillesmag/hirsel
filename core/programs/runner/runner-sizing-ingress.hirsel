@@ -1,0 +1,99 @@
+/// Simultaneous TCP, feed and group demand for a supervised ingress executable.
+pub type SizeIngressDemand: codec {
+    connections: u64,
+    handshakes: u64,
+    tls: bool,
+    rows_feed: bool,
+    names_feed: bool,
+    /// Host-side and root-local allocations outside the named Runner task grants.
+    local_bytes: u64,
+    /// Parent charges of the maximum simultaneous attached and draining groups.
+    group_bytes: u64,
+    h3: Option[SizeH3Demand],
+}
+
+pub type SizeIngressOverrides: codec {
+    connections_max: Option[u64],
+    handshakes_max: Option[u64],
+    h3: SizeH3Overrides,
+}
+
+pub type EffectiveIngressSizes {
+    limits: EdgeLimits,
+    demand: SizeIngressDemand,
+    http_bytes: u64,
+    https_bytes: Option[u64],
+    h3: Option[(EdgeH3Limits, u64)],
+}
+
+fn quote_size_ingress(request: Sizing, ladder: u64, demand: SizeIngressDemand,
+    pins: SizeIngressOverrides) -> Result[EffectiveIngressSizes, SizeError] {
+    if !demand.tls && (demand.rows_feed || option.is_some(demand.h3)) {
+        return Error(InvalidField(path: "ingress.tls",
+            reason: "certificate rows and H3 require the TLS listener"))
+    }
+    let targets = size_targets(request.profile)
+    let connections = size_count("ingress.connections_max", order.max(1u64, demand.connections),
+        ladder, targets.edge_tcp, pins.connections_max)?
+    let handshakes = size_count("ingress.handshakes_max", order.max(1u64, demand.handshakes),
+        ladder, order.min(targets.edge_handshakes, connections), pins.handshakes_max)?
+    if connections < handshakes || connections > EDGE_CONNECTIONS_MAX {
+        return Error(InvalidField(path: "ingress.connections_max",
+            reason: "must fund handshakes and fit the edge connection limit"))
+    }
+    let limits = EdgeLimits(connections_max: connections, handshakes_max: handshakes)
+    let Some(http_bytes) = edge_http_task_bytes(limits) else {
+        return Error(SizeOverflow(path: "ingress.http", operation: "edge task quote"))
+    }
+    let https_bytes = if demand.tls {
+        let Some(grant) = edge_https_task_bytes(limits) else {
+            return Error(SizeOverflow(path: "ingress.https", operation: "edge task quote"))
+        }
+        Some(grant)
+    } else {
+        None
+    }
+    let h3 = if let Some(web) = demand.h3 {
+        Some(size_h3(request.profile, ladder, web, pins.h3)?)
+    } else {
+        None
+    }
+    Ok(EffectiveIngressSizes(limits, demand, http_bytes, https_bytes, h3))
+}
+
+fn add_ingress_task(mut rows: List[SizeDebit], parent: u64, path: String, grant: u64) {
+    list.push(mut rows, SizeDebit(path: string.from(path), parent: Some(parent), multiplicity: 1u64,
+        own_bytes: grant, grant: None, task_result_bytes: Some(bytes[()])))
+}
+
+fn add_size_ingress(mut rows: List[SizeDebit], sized_ingress: EffectiveIngressSizes) -> Result[(),
+    SizeError] {
+    let owner = list.len(rows)
+    let demand = sized_ingress.demand
+    list.push(mut rows, SizeDebit(path: "ingress", parent: None, multiplicity: 1u64,
+        own_bytes: demand.local_bytes, grant: None, task_result_bytes: None))
+    add_ingress_task(mut rows, owner, "ingress.orders", 1048576u64)
+    add_ingress_task(mut rows, owner, "ingress.directory", 262144u64)
+    add_ingress_task(mut rows, owner, "ingress.seeks", 65536u64)
+    add_ingress_task(mut rows, owner, "ingress.arrivals", 65536u64)
+    if demand.rows_feed {
+        add_ingress_task(mut rows, owner, "ingress.rows.relay", 65536u64)
+        add_ingress_task(mut rows, owner, "ingress.rows.reader", 8388608u64)
+    }
+    if demand.names_feed {
+        add_ingress_task(mut rows, owner, "ingress.names.relay", 65536u64)
+        add_ingress_task(mut rows, owner, "ingress.names.projector", 8388608u64)
+    }
+    let h2 = wire_front_funding(sized_ingress.limits.connections_max, INGRESS_MAX_FRAME,
+        true) ?=> |_| SizeOverflow(path: "ingress.h2", operation: "Front group quote")
+    add_size_owner_row(mut rows, owner, "ingress.h2", h2.group_bytes)
+    add_size_owner_row(mut rows, owner, "ingress.groups", demand.group_bytes)
+    add_ingress_task(mut rows, owner, "ingress.http", sized_ingress.http_bytes)
+    if let Some(grant) = sized_ingress.https_bytes {
+        add_ingress_task(mut rows, owner, "ingress.https", grant)
+    }
+    if let Some((_, grant)) = sized_ingress.h3 {
+        add_ingress_task(mut rows, owner, "ingress.h3", grant)
+    }
+    Ok(())
+}

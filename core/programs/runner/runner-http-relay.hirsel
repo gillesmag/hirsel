@@ -127,10 +127,10 @@ fn relay_position_bytes(arg_max: u64, key_max: u64, reply_max: u64, with_claims:
     } else {
         0u64
     }
-    let fixed = seed + claim_key + charge.round(SUBJECT_MAX)? + 2u64 * stream + charge.round(
-        reply_max)?
+    let fixed = seed + claim_key + charge.round(SUBJECT_MAX)? + 2u64 * stream
+    let with_reply = int.checked_add(fixed, charge.round(reply_max)?)?
     let payload = int.checked_add(charge.round(arg_max)?, charge.round(key_max)?)?
-    int.checked_add(fixed, payload)
+    int.checked_add(with_reply, payload)
 }
 
 fn relay_child_bytes(c: RelayConfig, key_max: u64, reply_max: u64, with_claims: bool) -> Option[

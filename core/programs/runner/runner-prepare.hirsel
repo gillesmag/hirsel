@@ -31,7 +31,7 @@ fn prepare_placed[G: send, H: shareable + inert + send, S: send, A: send](take p
     take fates: places.Fates) -> Result[Ended, StartError] waits {
     let PlaceRun(backing: take backing, place: place, schema: schema, clock: clock, tasks: tasks,
         triggers: take config, ..) = take p
-    let Disk(scratch, ..) = backing else {
+    let Disk(scratch, ..) = view backing.source else {
         return Error(Missing("scratch"))
     }
     let entries = match take config {

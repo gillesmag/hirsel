@@ -1,0 +1,225 @@
+pub type SizeHttpDemand {
+    requests: u64,
+    first_heads: u64,
+    sockets: u64,
+    per_ip: u64,
+    upgrades: u64,
+    streams: u64,
+    reads: u64,
+    concurrent_sockets: bool,
+    managed_subscriptions: bool,
+    request_bytes: u64,
+    state_bytes: u64,
+    handler_bytes: u64,
+    read_bytes: u64,
+    frame_bytes: u64,
+    retained_views_and_frames: bool,
+    publisher_fixed: u64,
+    publisher_other: u64,
+}
+
+pub type SizeHttpOverrides: codec {
+    http_max: Option[u64],
+    conns_max: Option[u64],
+    sockets_max: Option[u64],
+    ip_sockets_max: Option[u64],
+    refuse_max: Option[u64],
+    upgrades_max: Option[u64],
+    streams_max: Option[u64],
+    reads_max: Option[u64],
+    request_bytes: Option[u64],
+    state_bytes: Option[u64],
+    handler_bytes: Option[u64],
+    subscription_read_bytes: Option[u64],
+    frame_bytes: Option[u64],
+    stream_queue: Option[u64],
+    publisher_bytes: Option[u64],
+    server_bytes: Option[u64],
+    relay: SizeRelayOverrides,
+}
+
+pub type SizeRelayOverrides: codec {
+    http_max: Option[u64],
+    sends_max: Option[u64],
+    positions_max: Option[u64],
+    arg_max: Option[u64],
+}
+
+fn no_http_overrides() -> SizeHttpOverrides noalloc {
+    SizeHttpOverrides(http_max: None, conns_max: None, sockets_max: None, ip_sockets_max: None,
+        refuse_max: None, upgrades_max: None, streams_max: None, reads_max: None,
+        request_bytes: None, state_bytes: None, handler_bytes: None, subscription_read_bytes: None,
+        frame_bytes: None, stream_queue: None, publisher_bytes: None, server_bytes: None,
+        relay: SizeRelayOverrides(http_max: None, sends_max: None, positions_max: None,
+        arg_max: None))
+}
+
+pub type SizeHttpBudget {
+    config: std.http.Config,
+    request_bytes: u64,
+    state_bytes: u64,
+    read_bytes: u64,
+    frame_bytes: u64,
+    stream_queue: u64,
+    publisher_bytes: u64,
+}
+
+type SizeHttpServerDemand {
+    layout: HttpTransportLayout,
+    upgrade_bytes: Option[u64],
+    stream_bytes: Option[u64],
+    lifecycle: bool,
+    relay_min: RelayConfig,
+    relay_key_bytes: u64,
+    reply_bytes: u64,
+    claims: bool,
+}
+
+pub type SizeHttpServer {
+    budget: SizeHttpBudget,
+    relay_config: RelayConfig,
+    server_bytes: u64,
+    transport: u64,
+    sessions: u64,
+    relay: u64,
+}
+
+fn size_http_config(base: std.http.Config, demand: SizeHttpDemand, pins: SizeHttpOverrides,
+    targets: SizeTargets, ladder: u64) -> Result[std.http.Config, SizeError] {
+    let mut cfg: std.http.Config = clone(base)
+    let request_min = order.max(1u64, order.max(demand.requests, demand.reads))
+    let head_min = order.max(1u64, demand.first_heads)
+    let stream_min = if demand.managed_subscriptions {
+        order.max(1u64, demand.streams)
+    } else {
+        demand.streams
+    }
+    cfg.http_max = size_count("http.http_max", request_min, ladder, targets.http, pins.http_max)?
+    cfg.conns_max = size_allowance("http.conns_max", head_min, cfg.http_max, pins.conns_max)?
+    cfg.upgrades_max = size_count("http.upgrades_max", demand.upgrades, ladder, targets.upgrades,
+        pins.upgrades_max)?
+    cfg.streams_max = size_count("http.streams_max", stream_min, ladder, targets.streams,
+        pins.streams_max)?
+    let promotions = size_sum("http.sockets_max", cfg.upgrades_max, cfg.streams_max)?
+    let preferred = size_sum("http.sockets_max", cfg.http_max, promotions)?
+    let minimum = if demand.concurrent_sockets {
+        preferred
+    } else {
+        order.max(order.max(request_min, stream_min), demand.upgrades)
+    }
+    let ingress_min = order.max(head_min, order.max(demand.sockets, demand.per_ip))
+    cfg.sockets_max = size_allowance("http.sockets_max", order.max(ingress_min, minimum), preferred,
+        pins.sockets_max)?
+    cfg.ip_sockets_max = size_allowance("http.ip_sockets_max", order.max(1u64, demand.per_ip),
+        cfg.sockets_max, pins.ip_sockets_max)?
+    let effective_http = order.min(cfg.http_max, cfg.sockets_max)
+    cfg.reads_max = size_count("http.reads_max", demand.reads, order.min(ladder, effective_http),
+        targets.reads, pins.reads_max)?
+    cfg.refuse_max = size_allowance("http.refuse_max", 0u64, order.min(16u64, effective_http),
+        pins.refuse_max)?
+    Ok(take cfg)
+}
+
+fn size_publisher(cfg: std.http.Config, demand: SizeHttpDemand, pins: SizeHttpOverrides, queue: u64,
+    read_bytes: u64, frame_bytes: u64) -> Result[u64, SizeError] {
+    let (reads, streams) = publisher_http_slots(cfg, demand.managed_subscriptions)
+    let path = "place.publisher_bytes"
+    let Some(holders) = publisher_read_slots(reads, streams) else {
+        return Error(SizeOverflow(path, operation: "read holders"))
+    }
+    let Some(frames) = publisher_frame_slots(reads, streams, queue) else {
+        return Error(SizeOverflow(path, operation: "frame slots"))
+    }
+    let views = size_product(path, holders, read_bytes)?
+    let staged = size_product(path, frames, frame_bytes)?
+    let fixed = size_sum(path, demand.publisher_fixed, demand.publisher_other)?
+    let needed = if demand.retained_views_and_frames {
+        size_sum(path, fixed, size_sum(path, views, staged)?)?
+    } else {
+        order.max(fixed, order.max(views, staged))
+    }
+    size_allowance(path, needed, needed, pins.publisher_bytes)
+}
+
+fn size_http(base: std.http.Config, request: Sizing, ladder: u64, demand: SizeHttpDemand,
+    pins: SizeHttpOverrides) -> Result[SizeHttpBudget, SizeError] {
+    let mut cfg = size_http_config(base, demand, pins, size_targets(request.profile), ladder)?
+    let request_bytes = size_allowance("PlaceHttp.request_bytes",
+        order.max(1u64, demand.request_bytes), demand.request_bytes, pins.request_bytes)?
+    let state_bytes = size_allowance("PlaceHttp.state_bytes", order.max(1u64, demand.state_bytes),
+        demand.state_bytes, pins.state_bytes)?
+    let handoff = if demand.managed_subscriptions {
+        let combined = size_sum("http.handler_bytes", cfg.out_cap, cfg.state_max)?
+        let Some(rounded) = charge.round(combined) else {
+            return Error(SizeOverflow(path: "http.handler_bytes", operation: "handoff alignment"))
+        }
+        rounded
+    } else {
+        0u64
+    }
+    let handler = order.max(demand.handler_bytes, order.max(request_bytes, handoff))
+    cfg.handler_bytes = size_allowance("http.handler_bytes", handler, cfg.handler_bytes,
+        pins.handler_bytes)?
+    let queue_default = if demand.managed_subscriptions {
+        1u64
+    } else {
+        0u64
+    }
+    let queue = size_allowance("PlaceHttp.stream_queue", 0u64, queue_default, pins.stream_queue)?
+    if queue > 4u64 {
+        return Error(InvalidField(path: "PlaceHttp.stream_queue", reason: "must be at most four"))
+    }
+    let read_bytes = size_allowance("PlaceHttp.subscription_read_bytes",
+        order.max(1u64, demand.read_bytes), demand.read_bytes, pins.subscription_read_bytes)?
+    let frame_bytes = size_allowance("PlaceHttp.frame_bytes", order.max(1u64, demand.frame_bytes),
+        demand.frame_bytes, pins.frame_bytes)?
+    let publisher_bytes = size_publisher(cfg, demand, pins, queue, read_bytes, frame_bytes)?
+    Ok(SizeHttpBudget(config: take cfg, request_bytes, state_bytes, read_bytes, frame_bytes,
+        stream_queue: queue, publisher_bytes))
+}
+
+fn size_http_server(base: std.http.Config, request: Sizing, ladder: u64, demand: SizeHttpDemand,
+    server: SizeHttpServerDemand, pins: SizeHttpOverrides) -> Result[SizeHttpServer, SizeError] {
+    let mut workloads = demand
+    if option.is_some(server.upgrade_bytes) {
+        workloads.upgrades = order.max(1u64, workloads.upgrades)
+    }
+    if option.is_some(server.stream_bytes) {
+        workloads.streams = order.max(1u64, workloads.streams)
+    }
+    let budget = size_http(base, request, ladder, workloads, pins)?
+    let h = order.min(budget.config.http_max, budget.config.sockets_max)
+    let relay = RelayConfig(http_max: size_allowance("relay.http_max",
+        order.max(1u64, server.relay_min.http_max), h, pins.relay.http_max)?,
+        sends_max: size_allowance("relay.sends_max", order.max(1u64, server.relay_min.sends_max), h,
+        pins.relay.sends_max)?, positions_max: size_allowance("relay.positions_max",
+        order.max(1u64, server.relay_min.positions_max), h, pins.relay.positions_max)?,
+        arg_max: size_allowance("relay.arg_max", server.relay_min.arg_max, server.relay_min.arg_max,
+        pins.relay.arg_max)?)
+    let stream_bytes = if workloads.managed_subscriptions {
+        let Some(managed) = std.stream.managed_ceiling(budget.config.out_cap,
+            budget.config.state_max) else {
+            return Error(SizeOverflow(path: "http.streams_max", operation: "managed handoff"))
+        }
+        Some(match server.stream_bytes {
+            Some(raw) => order.max(raw, managed),
+            None => managed,
+        })
+    } else {
+        server.stream_bytes
+    }
+    let Some(transport) = quote_place_http_transport(budget.config, server.layout,
+        budget.state_bytes, server.upgrade_bytes, stream_bytes) else {
+        return Error(SizeOverflow(path: "PlaceHttp.server_bytes", operation: "transport quote"))
+    }
+    let sessions = quote_place_http_sessions(budget.config, server.lifecycle)
+    let Some((_, _, relay_charge)) = sized_relay(relay, server.relay_key_bytes, server.reply_bytes,
+        server.claims) else {
+        return Error(SizeOverflow(path: "PlaceHttp.server_bytes", operation: "relay quote"))
+    }
+    let needed = place_http_server_need(transport, sessions, relay_charge) ?=> |_| SizeOverflow(
+        path: "PlaceHttp.server_bytes", operation: "server total")
+    let server_bytes = size_allowance("PlaceHttp.server_bytes", needed, needed, pins.server_bytes)?
+    Ok(SizeHttpServer(budget: take budget, relay_config: relay, server_bytes, transport, sessions,
+        relay: relay_charge))
+}

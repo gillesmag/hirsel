@@ -31,7 +31,12 @@ type OpenStore = Result[store.Db, BackingOpenError]
 
 type OpenWith[B] = fn(take B, store.Opening, Tasks, Clock, Random, bool) -> OpenStore waits
 
-pub opaque type Backing: send =
+pub opaque type Backing: send {
+    source: BackingSource,
+    share: Option[u64],
+}
+
+type BackingSource: send =
     Memory(fn(Clock, Random, store.Opening) -> Result[store.Db, store.Error])
     | Disk(Dir, fn(Tasks, Dir, Clock, Random, store.Opening) -> Result[store.Db, store.Error] waits,
         fn(Dir, Clock, store.Settings) -> Result[u64, store.Error] waits, bool)
@@ -42,28 +47,29 @@ pub opaque type Backing: send =
     | Sim(SimBacking, OpenWith[SimBacking])
 
 pub fn memory_backing() -> Backing {
-    Memory(store.memory)
+    Backing(source: Memory(store.memory), share: None)
 }
 
 pub fn disk_backing(dir: Dir) -> Backing {
-    Disk(dir, store.open, store.directory_place_need, false)
+    Backing(source: Disk(dir, store.open, store.directory_place_need, false), share: None)
 }
 
 pub fn temp_backing(parent: Dir) -> Backing {
-    Temp(parent, open_temp)
+    Backing(source: Temp(parent, open_temp), share: None)
 }
 
 pub fn bucket_backing(take bucket: BucketBacking) -> Backing {
-    Bucket(take bucket, open_bucket)
+    Backing(source: Bucket(take bucket, open_bucket), share: None)
 }
 
 pub fn streamed_bucket_backing(take bucket: BucketBacking, take journal_slot: store.JournalSlot) ->
     Backing {
-    StreamedBucket(take bucket, take journal_slot, open_streamed_bucket)
+    Backing(source: StreamedBucket(take bucket, take journal_slot, open_streamed_bucket),
+        share: None)
 }
 
 pub fn seat(take tuning: SeatTuning) -> Backing {
-    Seat(take tuning, open_seat, false)
+    Backing(source: Seat(take tuning, open_seat, false), share: None)
 }
 
 /// The history level published by Fleet cutover and opened by its managed Places.
@@ -82,21 +88,22 @@ pub fn managed_seat_defaults() -> ManagedSeatTuning {
 
 /// Use the Directory until the host supplies a verified Fleet seat.
 pub fn managed_backing(directory: Dir, take tuning: ManagedSeatTuning) -> Backing {
-    if seat_text_len(0u64) == 0u64 {
+    let source = if seat_text_len(0u64) == 0u64 {
         Disk(directory, store.open, store.directory_place_need, true)
     } else {
         let ManagedSeatTuning(lanes, op_ms, cache: take cache) = take tuning
         Seat(SeatTuning(lanes, level: FLEET_BUCKET_LEVEL, op_ms, cache: take cache), open_seat,
             true)
     }
+    Backing(source: take source, share: None)
 }
 
 pub fn sim_backing(take sim: SimBacking) -> Backing {
-    Sim(take sim, open_sim)
+    Backing(source: Sim(take sim, open_sim), share: None)
 }
 
 pkg fn persistent_backing(backing: Backing) -> bool {
-    match backing {
+    match backing.source {
         Memory(_) => false,
         Disk(..) => true,
         Temp(..) => false,
@@ -108,7 +115,7 @@ pkg fn persistent_backing(backing: Backing) -> bool {
 }
 
 pkg fn fixture_backing(backing: Backing) -> bool {
-    match backing {
+    match backing.source {
         Memory(_) => true,
         Disk(..) => true,
         Temp(..) => true,
@@ -120,7 +127,7 @@ pkg fn fixture_backing(backing: Backing) -> bool {
 }
 
 pub fn backing_kind(backing: Backing) -> store.Kind {
-    match backing {
+    match backing.source {
         Memory(_) => Memory,
         Disk(..) => Directory,
         Temp(..) => Directory,
@@ -234,7 +241,8 @@ fn open_selected(take backing: Backing, options: store.Opening, tasks: Tasks, cl
 
 fn open_selected_for(take backing: Backing, options: store.Opening, tasks: Tasks, clock: Clock,
     random: Random, managed_auth: bool) -> OpenedBacking waits {
-    let db = match take backing {
+    let Backing(source: take source, ..) = take backing
+    let db = match take source {
         Memory(open) => open(clock, random, options) ?=> backing_store_error,
         Disk(dir, open, ..) => open(tasks, dir, clock, random, options) ?=> backing_store_error,
         Temp(parent, open) => {
@@ -391,7 +399,7 @@ fn managed_head_error(take problem: OpenError) -> StartError {
 }
 
 fn check_serving_seat(backing: Backing) -> Result[(), StartError] {
-    match backing {
+    match backing.source {
         Seat(..) if seat_text_len(0u64) == 0u64 => Error(NoSeat),
         Seat(..) => Ok(()),
         _ if seat_text_len(0u64) != 0u64 => Error(Seated),
@@ -413,7 +421,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
     if let Some(check) = check_seat {
         check(backing)?
     }
-    let managed = match backing {
+    let managed = match backing.source {
         Disk(_, _, _, configured) => configured,
         Seat(_, _, configured) => configured,
         _ => false,
@@ -426,7 +434,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
     let wake = open_wake(mut tel, fields.wake)
     let mut migrated = false
     let expected_store = fields.store_id
-    let seated = if let Seat(..) = backing {
+    let seated = if let Seat(..) = backing.source {
         true
     } else {
         false

@@ -94,7 +94,10 @@ fn check_place_upgrades[S: send](routes: std.router.Builder[S], cfg: std.http.Co
 
 // What the app router's server task takes from the serving task.
 fn place_http_server_bytes(funding: HttpFunding) -> Result[u64, Capacity] {
-    let server = funding.server_bytes
+    place_http_grant_bytes(funding.server_bytes)
+}
+
+fn place_http_grant_bytes(server: u64) -> Result[u64, Capacity] {
     let Some(task_bytes) = charge.task(bytes[Result[(), HttpServeError]], server) else {
         return Error(Capacity(requested: server, available: 0u64))
     }
@@ -193,16 +196,7 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](db: store.D
     take claims: Option[Sender[MintRequest[(), G]]]) -> Result[(), StartError] waits {
     let HeadHttp(raw: take raw, managed: take managed, http: take http, relay, funds, site,
         prepared: take prepared) = take app
-    let mut has_subscriptions = false
-    for route in reg.t.bindings {
-        if route.binding.mode == Subscribe {
-            has_subscriptions = true
-            break
-        }
-    }
-    for handler in managed {
-        has_subscriptions = has_subscriptions || list.len(handler.subscriptions) != 0u64
-    }
+    let has_subscriptions = place_has_subscriptions(reg, managed)
     if funds.stream_queue > 4u64 {
         return Error(Exceeds(Bound(
             name: allowance_field(funds.direct.stream_queue, "PlaceHttp.", "stream_queue"),
@@ -228,12 +222,7 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](db: store.D
             name: allowance_field(funds.direct.request_bytes, "PlaceHttp.", "request_bytes"),
             value: funds.request_bytes, limit: http.handler_bytes)))
     }
-    let stream_slots = if has_subscriptions {
-        order.min(http.streams_max, http.sockets_max)
-    } else {
-        0u64
-    }
-    let read_slots = order.min(http.reads_max, order.min(http.http_max, http.sockets_max))
+    let (read_slots, stream_slots) = publisher_http_slots(http, has_subscriptions)
     let read_bytes = subscription_read_allowance(funds.subscription_read_bytes, allowance_field(
         funds.direct.subscription_read_bytes, "PlaceHttp.", "subscription_read_bytes"),
         funds.publisher_bytes, read_slots, stream_slots)?
@@ -247,44 +236,16 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](db: store.D
             name: allowance_field(funds.direct.frame_bytes, "PlaceHttp.", "frame_bytes"),
             value: funds.frame_bytes, limit: funds.publisher_bytes / frame_slots)))
     }
-    let (upgrade_bound, raw_stream) = std.router.handover_bounds(raw)
-    let Some(managed_bound) = std.stream.managed_ceiling(http.out_cap, http.state_max) else {
+    let (upgrade_bound, largest) = place_handover_bounds(raw, managed, http,
+        has_subscriptions) ?=> |_| Missing("HTTP configuration")
+    let layout = HttpTransportLayout(router: bytes[std.router.Router[HttpConnection[G, H, A]]],
+        retirement: bytes[Option[HttpConnectionRetirement[A]]], state: bytes[HttpConnection[G, H,
+        A]])
+    let Some(transport) = quote_place_http_transport(http, layout, funds.state_bytes, upgrade_bound,
+        largest) else {
         return Error(Missing("HTTP configuration"))
     }
-    let mut largest = raw_stream
-    if has_subscriptions {
-        largest = Some(order.max(match largest {
-            Some(n) => n,
-            None => 0u64
-        }, managed_bound))
-    }
-    for handler in managed {
-        if let Some(n) = handler.stream_bytes {
-            largest = Some(order.max(match largest {
-                Some(m) => m,
-                None => 0u64
-            }, n))
-        }
-        let rendered = http_render_allowance(handler.renderer)
-        if rendered != 0u64 {
-            largest = Some(order.max(match largest {
-                Some(m) => m,
-                None => 0u64
-            }, int.saturating_add(managed_bound, rendered)))
-        }
-    }
-    let Some(transport) = std.http.supervisor_bytes(http, bytes[std.router.Router[HttpConnection[G,
-        H, A]]], bytes[Option[HttpConnectionRetirement[A]]], 1u64, funds.state_bytes,
-        bytes[HttpConnection[G, H, A]], HTTP_STREAM_CONTEXT, 0, upgrade_bound, largest) else {
-        return Error(Missing("HTTP configuration"))
-    }
-    let session_slots = order.min(WIRE_OWNER_LIMIT,
-        int.saturating_add(http.conns_max, http.streams_max))
-    let sessions = if option.is_none(reg.lifecycle) {
-        0u64
-    } else {
-        http_session_bytes(session_slots)
-    }
+    let sessions = quote_place_http_sessions(http, option.is_some(reg.lifecycle))
     let previous = http_previous(db) ?=> |take problem| Open(Store(take problem))
     let mut reply_max = template_reply_max(reg.t)
     let mut relay_key = relay_key_max(reg.t, list.len(reg.t.rows))
@@ -298,13 +259,16 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](db: store.D
         0) else {
         return Error(Missing("HTTP relay"))
     }
-    let mut server_need = add_place_bytes(transport, sessions) ?=> hosting_shortage
-    server_need = add_place_bytes(server_need, relay_sizing.2) ?=> hosting_shortage
+    let server_need = place_http_server_need(transport, sessions,
+        relay_sizing.2) ?=> hosting_shortage
     if server_need > funds.server_bytes {
         return Error(ServerReserve(Shortfall(
             name: allowance_field(funds.direct.server_bytes, "PlaceHttp.", "server_bytes"),
             funded: funds.server_bytes, needed: server_need, transport, sessions,
             relay: relay_sizing.2)))
+    }
+    let Some(managed_bound) = std.stream.managed_ceiling(http.out_cap, http.state_max) else {
+        return Error(Missing("HTTP configuration"))
     }
     let retired = http_retirements(db, reg) ?=> Open
     let (take routes, take plans, take callbacks) = http_router_with_policy(reg, previous,
@@ -332,6 +296,78 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](db: store.D
         claims: take claims, relay_key, relay_sizing)
     let _ = channel.try_send(prepared, box.new(take ready))
     Ok(())
+}
+
+fn place_has_subscriptions[G: send, H: shareable + inert + send, A: send](reg: Registry[G, H],
+    managed: List[HttpHandlerRoute[A]]) -> bool {
+    let mut has_subscriptions = false
+    for route in reg.t.bindings {
+        if route.binding.mode == Subscribe {
+            has_subscriptions = true
+            break
+        }
+    }
+    for handler in managed {
+        has_subscriptions = has_subscriptions || list.len(handler.subscriptions) != 0u64
+    }
+    has_subscriptions
+}
+
+fn place_handover_bounds[S: send, A: send](raw: std.router.Builder[S], managed: List[
+    HttpHandlerRoute[A]], http: std.http.Config, has_subscriptions: bool) -> Option[(Option[u64],
+    Option[u64])] {
+    let (upgrade_bound, raw_stream) = std.router.handover_bounds(raw)
+    let Some(managed_bound) = std.stream.managed_ceiling(http.out_cap, http.state_max) else {
+        return None
+    }
+    let mut largest = raw_stream
+    if has_subscriptions {
+        largest = Some(order.max(match largest {
+            Some(n) => n,
+            None => 0u64
+        }, managed_bound))
+    }
+    for handler in managed {
+        if let Some(n) = handler.stream_bytes {
+            largest = Some(order.max(match largest {
+                Some(m) => m,
+                None => 0u64
+            }, n))
+        }
+        let rendered = http_render_allowance(handler.renderer)
+        if rendered != 0u64 {
+            largest = Some(order.max(match largest {
+                Some(m) => m,
+                None => 0u64
+            }, int.checked_add(managed_bound, rendered)?))
+        }
+    }
+    Some((upgrade_bound, largest))
+}
+
+type HttpTransportLayout: codec + send {
+    router: u64,
+    retirement: u64,
+    state: u64,
+}
+
+fn quote_place_http_transport(cfg: std.http.Config, layout: HttpTransportLayout, state_bytes: u64,
+    upgrades_bytes: Option[u64], stream_bytes: Option[u64]) -> Option[u64] {
+    std.http.supervisor_bytes(cfg, layout.router, layout.retirement, 1u64, state_bytes,
+        layout.state, HTTP_STREAM_CONTEXT, 0u64, upgrades_bytes, stream_bytes)
+}
+
+fn quote_place_http_sessions(cfg: std.http.Config, lifecycle: bool) -> u64 {
+    if !lifecycle {
+        return 0u64
+    }
+    let conns = order.min(WIRE_OWNER_LIMIT, cfg.conns_max)
+    let streams = order.min(WIRE_OWNER_LIMIT, cfg.streams_max)
+    http_session_bytes(order.min(WIRE_OWNER_LIMIT, conns + streams))
+}
+
+fn place_http_server_need(transport: u64, sessions: u64, relay: u64) -> Result[u64, Capacity] {
+    add_place_bytes(add_place_bytes(transport, sessions)?, relay)
 }
 
 type PlaceHttpTasks {
@@ -478,10 +514,27 @@ fn http_funding(input: HttpAllowances, direct: HttpAllowances) -> Result[HttpFun
     ))
 }
 
+fn publisher_http_slots(http: std.http.Config, has_subscriptions: bool) -> (u64, u64) noalloc {
+    let stream_slots = if has_subscriptions {
+        order.min(http.streams_max, http.sockets_max)
+    } else {
+        0u64
+    }
+    let read_slots = order.min(http.reads_max, order.min(http.http_max, http.sockets_max))
+    (read_slots, stream_slots)
+}
+
 // Every read and stream slot, and one retiring session, can hold a view in the publisher.
+fn publisher_read_slots(reads: u64, streams: u64) -> Option[u64] noalloc {
+    int.checked_add(int.checked_add(reads, streams)?, 1u64)
+}
+
 fn subscription_read_allowance(supplied: Option[u64], field: String, n_publisher: u64, reads: u64,
     streams: u64) -> Result[u64, StartError] {
-    let holders = int.saturating_add(int.saturating_add(reads, streams), 1u64)
+    let Some(holders) = publisher_read_slots(reads, streams) else {
+        return Error(Full(grant_shortage(PlacePublisher, n_publisher,
+            Capacity(requested: int.U64_MAX, available: n_publisher))))
+    }
     let most = n_publisher / holders
     let n = match supplied {
         Some(n) => n,

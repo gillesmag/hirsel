@@ -119,7 +119,7 @@ fn law_call_argument_bounds(tasks: Tasks, clock: Clock, random: Random, trace_si
     bool waits {
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let empty = argument_law_slots(mut rig, code.describe(empty_argument))
-    let sized = argument_law_slots(mut rig, code.describe(argument_size))
+    let sized_entry = argument_law_slots(mut rig, code.describe(argument_size))
     rig.owner.budget = ARG_LAW_LIMIT
     for n in [0u64, ARG_LAW_LIMIT - 1, ARG_LAW_LIMIT, ARG_LAW_LIMIT + 1] {
         let raw = argument_law_bytes(n)
@@ -129,7 +129,7 @@ fn law_call_argument_bounds(tasks: Tasks, clock: Clock, random: Random, trace_si
         let key: Bytes = if n == 0 {
             clone(empty)
         } else {
-            clone(sized)
+            clone(sized_entry)
         }
         let mut keys: List[Bytes] = list.new()
         list.push(mut keys, clone(key))
@@ -254,10 +254,10 @@ fn argument_disk_entries(mut rig: W3cRig) -> (Bytes, Bytes) {
     }
     rig.head.publish_images = false
     let empty = argument_law_slots(mut rig, code.describe(empty_argument))
-    let sized = argument_law_slots(mut rig, code.describe(argument_size))
+    let sized_entry = argument_law_slots(mut rig, code.describe(argument_size))
     argument_law_binding(mut rig.head.r, empty, true)
-    argument_law_binding(mut rig.head.r, sized, false)
-    (take empty, take sized)
+    argument_law_binding(mut rig.head.r, sized_entry, false)
+    (take empty, take sized_entry)
 }
 
 fn argument_schedule[A: codec + inert](mut db: store.Db, tables: triggers.Tables, f: StaticFn[fn(
@@ -295,14 +295,14 @@ fn law_call_argument_crash_recovery(tasks: Tasks, clock: Clock, random: Random,
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let (data, tables) = result.unwrap(store.bind_declaration(mut db, Migrate, argument_schema))
     let mut rig = w3c_rig_with_data(take db, take data, tasks, clock, random, trace_sink)
-    let (empty, sized) = argument_disk_entries(mut rig)
+    let (empty, sized_entry) = argument_disk_entries(mut rig)
     for n in [0u64, ARG_LAW_LIMIT - 1, ARG_LAW_LIMIT, ARG_LAW_LIMIT + 1] {
         let claim = argument_claim_key(n)
         let raw = argument_law_bytes(n)
         let key: Bytes = if n == 0 {
             clone(empty)
         } else {
-            clone(sized)
+            clone(sized_entry)
         }
         let policy = option.unwrap(map.get(rig.head.r.t.keyed, claim.op))
         let admitted_claim = admit_runner_claim(mut rig.head.db, claim,

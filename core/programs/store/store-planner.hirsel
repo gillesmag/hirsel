@@ -453,6 +453,36 @@ pub fn planned_bytes(p: PlacePlan) -> u64 {
     writer_bytes(p.writer) + p.capture_extra
 }
 
+pub type PlaceResident: send {
+    resident_limit: u64,
+    cache_bytes: u64,
+    writer_pin_bytes: u64,
+    readers: u64,
+    dirty_bytes: u64,
+    pager_task_bytes: u64,
+    cut_pin_bytes: u64,
+}
+
+/// The partitions already priced in a Place plan. Writer pins and reader
+/// reservations are inside the cache. A memory-row-only plan has no cache.
+pub fn planned_resident(p: PlacePlan) -> PlaceResident {
+    let o = view p.options
+    let tiered = o.cache_bytes != 0u64
+    let reader_reserve = if tiered {
+        history.size_or(p.opening.settings.readers, VALUE_LIMIT + history.MIB)
+    } else {
+        0u64
+    }
+    let cut_pin_bytes = if tiered {
+        pager.CUT_PIN_BYTES
+    } else {
+        0u64
+    }
+    PlaceResident(resident_limit: o.resident_limit, cache_bytes: o.cache_bytes,
+        writer_pin_bytes: o.writer_pin_bytes, readers: reader_reserve, dirty_bytes: o.dirty_bytes,
+        pager_task_bytes: o.pager_task_bytes, cut_pin_bytes)
+}
+
 // Sim pays for the request lanes outside the head. Weak publishers overlap
 // the writer, and the capture uses the same lanes after the writer refuses.
 pub fn planned_sim_bytes(p: PlacePlan, weak_room: u64) -> Result[u64, Capacity] {

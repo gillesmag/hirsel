@@ -64,6 +64,14 @@ pkg_v1.Package(
         ("runner-publisher-groups.hirsel", "runner"),
         ("runner-wire-protocol.hirsel", "runner"),
         ("runner-budget.hirsel", "runner"),
+        ("runner-sizing.hirsel", "runner"),
+        ("runner-sizing-h3.hirsel", "runner"),
+        ("runner-sizing-http.hirsel", "runner"),
+        ("runner-sizing-ingress.hirsel", "runner"),
+        ("runner-sizing-place.hirsel", "runner"),
+        ("runner-sizing-plan.hirsel", "runner"),
+        ("runner-sizing-store.hirsel", "runner"),
+        ("runner-sizing-wire.hirsel", "runner"),
         ("runner-start-text.hirsel", "runner"),
         ("runner-head-wakes.hirsel", "runner"),
         ("runner-head-loop.hirsel", "runner"),
@@ -230,6 +238,7 @@ pkg_v1.Package(
             ("runner-desk-law.hirsel", "runner"),
             ("operate_budget_law.hirsel", "runner"),
             ("sizes_law.hirsel", "runner_laws"),
+            ("runner-sizing-law.hirsel", "runner"),
             ("steps_laws.hirsel", "steps"),
             ("steps_public_laws.hirsel", "steps_public"),
             ("signup.hirsel", "signup"),
@@ -341,6 +350,15 @@ pkg_v1.Package(
             Dir("."),
         ],
         runs: [
+            ("runner@1/runner/sizing_ingress_uses_planned_listener_grants", TestRun(
+                root_limit: Some(1073741824),
+            )),
+            ("runner@1/runner/sizing_room_stack_with_sibling_tasks", TestRun(
+                root_limit: Some(2147483648),
+            )),
+            ("runner@1/runner/sizing_room_place_starts_with_exact_store_share", TestRun(
+                root_limit: Some(1073741824),
+            )),
             ("runner@1/runner/runner_event_sequence", TestRun(
                 root_limit: Some(134217728),
                 grant_change: Some(ReplaceNonDir([

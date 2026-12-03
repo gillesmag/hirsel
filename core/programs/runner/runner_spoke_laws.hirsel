@@ -10,9 +10,9 @@ fn room_law_seed_desk(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSes
 
 fn room_law_seed_sized(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession,
     relay_to: Sender[RoomRelayIn], relay_in: Receiver[RoomRelayIn], to_owner: WirePort, settings: (
-    u32, u64, Grant), sized: (RoomPolicy, u32), trace_sink: Telemetry) -> RoomOwner {
+    u32, u64, Grant), room_limits: (RoomPolicy, u32), trace_sink: Telemetry) -> RoomOwner {
     let (peers, live_limit, grant) = settings
-    let (policy, message) = sized
+    let (policy, message) = room_limits
     room_law_seed_room(mut relay, rounds, id, relay_to, relay_in, to_owner,
         RoomBounds(peers, spokes: 0u32, state: STATE_MAX, message), (policy, live_limit), grant,
         trace_sink)
@@ -170,7 +170,7 @@ fn room_law_funded(clock: Clock, random: Random, tasks: Tasks, net: Net, peers: 
     let one_short = plan_rooms(reg, config)
     if let Error(cap) = room_serving_bytes(config, bytes[Service[WireSession[()]]], Some(
         parked_wire_service_bytes(bytes[Option[ParkedWireService[()]]], bytes[WireCallState[()]])),
-        sessions, one_short, 0u64, true) {
+        sessions, one_short, 0u64, true, option.is_some(config.site)) {
         if cap.requested != exact || cap.available != exact - 1u64 {
             return Error(5u64)
         }

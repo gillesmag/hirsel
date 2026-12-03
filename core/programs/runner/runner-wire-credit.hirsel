@@ -376,12 +376,12 @@ fn credit_demand_fits(book: PlaceCredit) -> bool noalloc {
 
 fn credit_change_demand(mut book: PlaceCredit, epoch: u64, before: CreditAmount,
     after: CreditAmount) -> bool {
-    let fit = credit_demand_fits(book)
+    let covered = credit_demand_fits(book)
     let cap = book.limit
     // Each peer contributes at most the place cap. The owner limit bounds the sum.
     let share = credit_min(after, cap)
     book.demand = credit_add(credit_left(book.demand, credit_min(before, cap)), share)
-    if !fit || !credit_demand_fits(book) {
+    if !covered || !credit_demand_fits(book) {
         credit_divide(mut book)
         return true
     }

@@ -545,7 +545,10 @@ fn wire_problem(c: WireConfig, target_size: u64) -> Option[StartError] {
     }
     // Welcome carries one issuer byte, at most SUBJECT_MAX subject bytes and a 32-byte digest.
     // The launch target belongs to this run, so its size is known at serve.
-    let welcome = WELCOME_HEADER_BYTES + 32u64 + SUBJECT_MAX + target_size
+    let welcome_fixed = WELCOME_HEADER_BYTES + 32u64 + SUBJECT_MAX
+    let Some(welcome) = int.checked_add(welcome_fixed, target_size) else {
+        return exceeds("target bytes", target_size, int.U64_MAX - welcome_fixed)
+    }
     let mandatory = if welcome > 125u64 {
         welcome
     } else {

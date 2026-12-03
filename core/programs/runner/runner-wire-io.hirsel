@@ -44,6 +44,11 @@ pub fn wire_defaults(n_service: u64, take origin: std.http_origin.OriginPolicy) 
 /// `WIRE_POOL_BYTES`.
 pub fn wire_pool_floor(c: WireConfig, max_sessions: u64, window: operator.Window) -> Result[u64,
     StartError] {
+    wire_pool_floor_for_target(c, max_sessions, window, launch_target_bytes().size)
+}
+
+fn wire_pool_floor_for_target(c: WireConfig, max_sessions: u64, window: operator.Window,
+    target_bytes: u64) -> Result[u64, StartError] {
     if max_sessions == 0u64 {
         return Error(Missing("max_sessions"))
     }
@@ -53,7 +58,7 @@ pub fn wire_pool_floor(c: WireConfig, max_sessions: u64, window: operator.Window
     }
     let mut probe: WireConfig = clone(c)
     probe.n_pool = WIRE_POOL_BYTES
-    if let Some(take problem) = wire_problem(probe, launch_target_bytes().size) {
+    if let Some(take problem) = wire_problem(probe, target_bytes) {
         return Error(take problem)
     }
     let mut floor = 1u64

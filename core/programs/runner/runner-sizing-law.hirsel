@@ -1,0 +1,660 @@
+fn sizing_law_floor(_ladder: u64) -> Result[SizeCandidate[SizeBalance], SizeError] {
+    let rows: List[SizeDebit] = [
+        SizeDebit(path: "wire", parent: None, multiplicity: 1u64, own_bytes: 393216u64, grant: None,
+            task_result_bytes: None),
+        SizeDebit(path: "store", parent: None, multiplicity: 1u64, own_bytes: 262144u64,
+            grant: None, task_result_bytes: None),
+    ]
+    let price = size_balance(rows)?
+    let total = price.total
+    Ok(SizeCandidate(value: take price, total))
+}
+
+@test
+fn sizing_root_margin_and_surplus() -> Result[(), ()] {
+    for root in [0u64, 4095u64, 4096u64, 659454u64, 659455u64] {
+        let Error(Underfunded(path, needed, available)) = select_size(sized(root),
+            sizing_law_floor) else {
+            fail("a root below the floor and margin must refuse")
+        }
+        if path != "root_limit" || needed != 659456u64 || available != root {
+            fail("the root refusal must give the first fitting root")
+        }
+    }
+    for root in [659456u64, 659457u64, 1048576u64, int.U64_MAX] {
+        let selected = result.unwrap(select_size(sized(root), sizing_law_floor))
+        if selected.ladder != 4096u64 || selected.floor != 655360u64 || selected.spare != root -
+            659456u64 {
+            fail("the largest fitting rung must leave the full root margin")
+        }
+    }
+    let selected = result.unwrap(select_size(sized(1048576u64), sizing_law_floor))
+    let (wire_quota, stored) = result.unwrap(size_surplus(WebApp, selected.spare, true, true))
+    if wire_quota != 97280u64 || stored != 291840u64 || selected.floor + wire_quota + stored !=
+        1044480u64 {
+        fail("WebApp must divide the surplus one to three")
+    }
+    let (room_wire, room_store) = result.unwrap(
+        size_surplus(RealtimeRoom, selected.spare, true, true))
+    if room_wire != 194560u64 || room_store != 194560u64 {
+        fail("RealtimeRoom must split the surplus evenly")
+    }
+    let (only_wire, no_store) = result.unwrap(size_surplus(MediaEdge, 17u64, true, false))
+    let (wire_absent, only_store) = result.unwrap(size_surplus(MediaEdge, 17u64, false, true))
+    let (neither_wire, neither_store) = result.unwrap(size_surplus(MediaEdge, 17u64, false, false))
+    if only_wire != 17u64 || no_store != 0u64 || wire_absent != 0u64 || only_store != 17u64 ||
+        neither_wire != 0u64 || neither_store != 0u64 {
+        fail("surplus must be assigned only to participating kinds")
+    }
+    let (largest_wire, largest_store) = result.unwrap(size_surplus(WebApp, int.U64_MAX, true, true))
+    if largest_wire != 4611686018427387903u64 || largest_store != 13835058055282163711u64 {
+        fail("quota rounding must fit at the representable boundary")
+    }
+    let shards = [4u64, 4u64, 3u64]
+    for i in 0u64 .. 3u64 {
+        if result.unwrap(size_owner_quota(11u64, 3u64, i)) != shards[i] {
+            fail("owner subdivision must assign the remainder in canonical order")
+        }
+    }
+    if !size_growth_fits(659464u64, 655360u64, 655368u64, 8u64) || size_growth_fits(659472u64,
+        655360u64, 655376u64, 8u64) || size_growth_fits(659463u64, 655360u64, 655368u64, 8u64) {
+        fail("a rounded growth must fit both its quota and the root proof")
+    }
+    let mut debits: List[SizeDebit] = [
+        SizeDebit(path: "wire", parent: None, multiplicity: 1u64, own_bytes: 393216u64, grant: None,
+            task_result_bytes: None),
+        SizeDebit(path: "store", parent: None, multiplicity: 1u64, own_bytes: 262144u64,
+            grant: None, task_result_bytes: None),
+    ]
+    let pools: List[SizePool] = [SizePool(owner: 0u64, kind: WirePool, grant: 393216u64,
+        pinned: false), SizePool(owner: 1u64, kind: StorePool, grant: 262144u64, pinned: false)]
+    let rounded = fn(pool: SizePool, quota: u64) -> Result[SizePoolGrowth, SizeError] {
+        let grant = pool.grant + quota
+        let own_bytes = if pool.kind == WirePool {
+            grant + 8u64
+        } else {
+            grant - 1u64
+        }
+        Ok(SizePoolGrowth(grant, own_bytes))
+    }
+    let apportioned = result.unwrap(
+        distribute_size_surplus(mut debits, pools, sized(1048576u64), rounded))
+    if apportioned.pools[0u64].grant != 393216u64 || apportioned.pools[0u64].unused_quota !=
+        97280u64 || apportioned.pools[1u64].grant != 553984u64 ||
+        apportioned.pools[1u64].unused_quota != 1u64 || apportioned.free != 101377u64 ||
+        apportioned.balance.total != 947199u64 {
+        fail("repricing must retain a refused floor and account for unused surplus")
+    }
+    Ok(())
+}
+
+@test
+fn sizing_selection_respects_ladder_and_pins() -> Result[(), ()] {
+    let quoted = fn(rung: u64) -> Result[SizeCandidate[u64], SizeError] {
+        let total = if rung == 8u64 || rung == 2048u64 {
+            8192u64
+        } else {
+            12288u64
+        }
+        Ok(SizeCandidate(value: rung, total))
+    }
+    let chosen = result.unwrap(select_size(sized_as(12288u64, MediaEdge), quoted))
+    if chosen.ladder != 2048u64 || chosen.value != 2048u64 || chosen.spare != 0u64 {
+        fail("a failed middle rung must not hide a later feasible rung")
+    }
+    let web = size_targets(WebApp)
+    let room_targets = size_targets(RealtimeRoom)
+    let media = size_targets(MediaEdge)
+    if (web.wire, web.http, web.upgrades, web.streams, web.reads, web.edge_tcp, web.edge_handshakes,
+        web.h3, web.h3_unvalidated) != (32u64, 32u64, 8u64, 8u64, 4u64, 1024u64, 64u64, 64u64,
+        16u64) || (room_targets.wire, room_targets.http, room_targets.upgrades,
+        room_targets.streams, room_targets.reads, room_targets.edge_tcp,
+        room_targets.edge_handshakes, room_targets.h3, room_targets.h3_unvalidated) != (512u64,
+        16u64, 32u64, 16u64, 4u64, 1024u64, 64u64, 64u64, 16u64) || (media.wire, media.http,
+        media.upgrades, media.streams, media.reads, media.edge_tcp, media.edge_handshakes, media.h3,
+        media.h3_unvalidated) != (512u64, 16u64, 8u64, 8u64, 4u64, 4096u64, 128u64, 256u64, 32u64) {
+        fail("profile targets differ from the v1 sizing table")
+    }
+    if result.unwrap(size_count("http.upgrades_max", 0u64, 4096u64, web.upgrades, None)) != 0u64 ||
+        result.unwrap(size_count("place.max_sessions", 5u64, 2u64, web.wire, None)) != 5u64 ||
+        result.unwrap(size_count("http.upgrades_max", 1u64, 4u64, web.upgrades, Some(3u64))) !=
+        3u64 {
+        fail("inactive stages, workload minima and non-ladder pins must survive selection")
+    }
+    let Error(Underfunded(path, needed: 1u64, available: 0u64)) = size_count("http.upgrades_max",
+        1u64, 1u64, web.upgrades, Some(0u64)) else {
+        fail("a zero pin cannot fund an enabled upgrade")
+    }
+    if path != "http.upgrades_max" {
+        fail("the slot refusal must name the pinned field")
+    }
+    Ok(())
+}
+
+@test
+fn sizing_charges_child_envelopes_once() -> Result[(), ()] {
+    let mut rows: List[SizeDebit] = [
+        SizeDebit(path: "place", parent: None, multiplicity: 2u64, own_bytes: 17u64,
+            grant: Some(320u64), task_result_bytes: Some(16u64)),
+        SizeDebit(path: "place.worker", parent: Some(0u64), multiplicity: 1u64, own_bytes: 7u64,
+            grant: None, task_result_bytes: Some(8u64)),
+        SizeDebit(path: "sibling", parent: None, multiplicity: 1u64, own_bytes: 11u64, grant: None,
+            task_result_bytes: None),
+    ]
+    let price = result.unwrap(size_balance(rows))
+    // The MEM task record and cause cell cost 256 + 32. The worker's parent
+    // pays 303 B and the outer parent pays two 624 B grants plus its sibling.
+    if price.owners[1u64].grant != 7u64 || price.owners[1u64].parent_bytes != 303u64 ||
+        price.owners[0u64].grant != 320u64 || price.owners[0u64].parent_bytes != 1248u64 ||
+        price.total != 1259u64 {
+        fail("the parent charge must cover whole instances without charging grandchildren twice")
+    }
+    if option.is_some(
+        result.unwrap(try_size_growth(mut rows, 1u64, 8u64, 8192u64, 1259u64, 100u64))) ||
+        rows[1u64].own_bytes != 7u64 {
+        fail("an enlargement refused by an enclosing pin must leave the fitting floor intact")
+    }
+    rows[0u64].grant = None
+    if option.is_some(result.unwrap(try_size_growth(mut rows, 1u64, 8u64, 8192u64, 1259u64,
+        1u64))) || rows[1u64].own_bytes != 7u64 {
+        fail("duplicating the owner makes a one-byte enlargement cost two at the parent")
+    }
+    let grown = option.unwrap(
+        result.unwrap(try_size_growth(mut rows, 1u64, 8u64, 8192u64, 1259u64, 2u64)))
+    if grown.total != 1261u64 || grown.owners[0u64].grant != 321u64 || rows[1u64].own_bytes !=
+        8u64 {
+        fail("an accepted enlargement must preserve the repriced parent and exact top-level sum")
+    }
+    rows[1u64].own_bytes = 7u64
+    rows[0u64].grant = Some(319u64)
+    let Error(Underfunded(path, needed: 320u64, available: 319u64)) = size_balance(rows) else {
+        fail("a pinned owner one byte short must refuse")
+    }
+    if path != "place" {
+        fail("an owner refusal must name the short envelope")
+    }
+    rows[0u64].grant = Some(int.U64_MAX)
+    if let Error(SizeOverflow(path: overflow_path, operation)) = size_balance(rows) {
+        if overflow_path != "place" || operation != "task charge" {
+            fail("an overflowing MEM charge must identify the owner and operation")
+        }
+    } else {
+        fail("an unrepresentable task charge cannot be admitted")
+    }
+    rows[0u64].grant = Some(320u64)
+    rows[0u64].multiplicity = int.U64_MAX
+    let Error(SizeOverflow(operation: "multiplication", ..)) = size_balance(rows) else {
+        fail("an unrepresentable replication cannot be admitted")
+    }
+    let overflow = fn(_rung: u64) -> Result[SizeCandidate[()], SizeError] {
+        Ok(SizeCandidate(value: (), total: int.U64_MAX))
+    }
+    let Error(SizeOverflow(operation: "addition", ..)) = select_size(sized(int.U64_MAX),
+        overflow) else {
+        fail("a root minimum beyond u64 must report overflow")
+    }
+    Ok(())
+}
+
+@test
+fn sizing_h3_prices_pinned_connections_and_requires_udp() -> Result[(), ()] {
+    let mut demand = SizeH3Demand(udp_available: true, connections: 1u32, unvalidated: 1u32,
+        streams: 1u64, data: 1u64, stream_data: 1u64, mtu: 1200u16)
+    let (one, one_grant) = result.unwrap(size_h3(MediaEdge, 1u64, demand, no_h3_overrides()))
+    let (pair, pair_grant) = result.unwrap(size_h3(MediaEdge, 2u64, demand, no_h3_overrides()))
+    let (four, four_grant) = result.unwrap(size_h3(MediaEdge, 4u64, demand, no_h3_overrides()))
+    if one.connections_max != 1u32 || pair.connections_max != 2u32 || four.connections_max !=
+        4u32 || four.unvalidated_max != 4u32 || four.max_streams_bidi != 64u64 ||
+        four.initial_max_data != 1048576u64 || four.initial_max_stream_data != 131072u64 {
+        fail("the ingress quote must preserve the supervised flow defaults")
+    }
+    if pair_grant <= one_grant + 589824u64 || four_grant - pair_grant != 2u64 * (pair_grant -
+        one_grant) {
+        fail("each H3 connection must add its frame and receive backing to the grant")
+    }
+    let mut pins = no_h3_overrides()
+    pins.connections_max = Some(3u32)
+    pins.h3_task_grant = Some(four_grant)
+    let (pinned, grant) = result.unwrap(size_h3(MediaEdge, 4096u64, demand, pins))
+    if pinned.connections_max != 3u32 || pinned.unvalidated_max != 3u32 || grant != four_grant {
+        fail("a connection pin and an enclosing grant must both survive the profile")
+    }
+    pins.h3_task_grant = Some(pair_grant)
+    let Error(Underfunded(path, needed, available)) = size_h3(MediaEdge, 4096u64, demand,
+        pins) else {
+        fail("three connections cannot fit a grant for two")
+    }
+    if path != "ingress.h3_task_grant" || available != pair_grant || needed != pair_grant +
+        (pair_grant - one_grant) {
+        fail("the H3 shortage must give the three-connection floor and supplied grant")
+    }
+    pins.h3_task_grant = None
+    pins.max_streams_bidi = Some(int.U64_MAX)
+    let Error(SizeOverflow(path: "ingress.h3", ..)) = size_h3(MediaEdge, 4u64, demand, pins) else {
+        fail("an unrepresentable H3 task grant must report overflow")
+    }
+    demand.udp_available = false
+    let Error(InvalidField(path: "ingress.h3", ..)) = size_h3(MediaEdge, 4u64, demand,
+        no_h3_overrides()) else {
+        fail("H3 cannot fit by dropping its UDP listener")
+    }
+    Ok(())
+}
+
+@test
+fn sizing_http_accounts_for_simultaneous_publisher_work() -> Result[(), ()] {
+    let mut demand = SizeHttpDemand(requests: 1u64, first_heads: 1u64, sockets: 1u64, per_ip: 1u64,
+        upgrades: 1u64, streams: 1u64, reads: 1u64, concurrent_sockets: true,
+        managed_subscriptions: true, request_bytes: 4096u64, state_bytes: 1u64,
+        handler_bytes: 4096u64, read_bytes: 7u64, frame_bytes: 11u64,
+        retained_views_and_frames: true, publisher_fixed: 13u64, publisher_other: 17u64)
+    let request = sized(1048576u64)
+    let cfg = std.http.defaults()
+    let mut pins = no_http_overrides()
+    let budget = result.unwrap(size_http(cfg, request, 1u64, demand, pins))
+    // One HTTP socket, one promoted stream and one upgrade are concurrent.
+    // Three views at 7 B and five frames at 11 B coexist with 30 fixed bytes.
+    if budget.config.sockets_max != 3u64 || budget.config.ip_sockets_max != 3u64 ||
+        budget.config.conns_max != 1u64 || budget.config.reads_max != 1u64 || budget.stream_queue !=
+        1u64 || budget.read_bytes != 7u64 || budget.publisher_bytes != 106u64 {
+        fail("the publisher must fund active views, frames and a retiring stream together")
+    }
+    pins.publisher_bytes = Some(105u64)
+    let Error(Underfunded(path: "place.publisher_bytes", needed: 106u64, available: 105u64)) =
+        size_http(cfg, request, 1u64, demand, pins) else {
+        fail("a publisher one byte below the simultaneous price must refuse")
+    }
+    pins.publisher_bytes = None
+    pins.sockets_max = Some(2u64)
+    let Error(Underfunded(path: "http.sockets_max", needed: 3u64, available: 2u64)) = size_http(cfg,
+        request, 1u64, demand, pins) else {
+        fail("the socket cap must cover the declared overlap")
+    }
+    pins.sockets_max = None
+    pins.upgrades_max = Some(0u64)
+    let Error(Underfunded(path: "http.upgrades_max", needed: 1u64, available: 0u64)) = size_http(
+        cfg, request, 1u64, demand, pins) else {
+        fail("a declared upgrade must have an effective slot")
+    }
+    demand.upgrades = 0u64
+    let without_upgrades = result.unwrap(size_http(cfg, request, 1u64, demand, pins))
+    if without_upgrades.config.upgrades_max != 0u64 {
+        fail("a zero pin is valid for a Place HTTP app without upgrades")
+    }
+    pins.stream_queue = Some(4u64)
+    let deep_queue = result.unwrap(size_http(cfg, request, 1u64, demand, pins))
+    if deep_queue.publisher_bytes != 172u64 {
+        fail("a four-entry queue must fund eleven frames beside three views")
+    }
+    pins.stream_queue = Some(5u64)
+    let Error(InvalidField(path: "PlaceHttp.stream_queue", ..)) = size_http(cfg, request, 1u64,
+        demand, pins) else {
+        fail("a five-entry queue is outside the serving contract")
+    }
+    pins.stream_queue = None
+    pins.subscription_read_bytes = Some(int.U64_MAX)
+    let Error(SizeOverflow(path: "place.publisher_bytes", ..)) = size_http(cfg, request, 1u64,
+        demand, pins) else {
+        fail("the publisher cannot fund an overflowing read reservation")
+    }
+    Ok(())
+}
+
+@test
+fn sizing_http_server_prices_a_larger_reply_without_repricing_transport() -> Result[(), ()] {
+    let demand = SizeHttpDemand(requests: 1u64, first_heads: 1u64, sockets: 1u64, per_ip: 1u64,
+        upgrades: 0u64, streams: 0u64, reads: 1u64, concurrent_sockets: true,
+        managed_subscriptions: false, request_bytes: 4096u64, state_bytes: 8192u64,
+        handler_bytes: 4096u64, read_bytes: 1024u64, frame_bytes: 1024u64,
+        retained_views_and_frames: false, publisher_fixed: 16384u64, publisher_other: 0u64)
+    let transport_layout = HttpTransportLayout(router: bytes[std.router.Router[HttpConnection[(),
+        (), ()]]], retirement: bytes[Option[HttpConnectionRetirement[()]]],
+        state: bytes[HttpConnection[(), (), ()]])
+    let mut server = SizeHttpServerDemand(layout: transport_layout, upgrade_bytes: None,
+        stream_bytes: None, lifecycle: true, relay_min: RelayConfig(http_max: 1u64, sends_max: 1u64,
+        positions_max: 1u64, arg_max: 4096u64), relay_key_bytes: 128u64, reply_bytes: 4096u64,
+        claims: true)
+    let base = std.http.defaults()
+    let request = sized(1048576u64)
+    let earlier = result.unwrap(
+        size_http_server(base, request, 1u64, demand, server, no_http_overrides()))
+    server.reply_bytes = 8192u64
+    let later = result.unwrap(
+        size_http_server(base, request, 1u64, demand, server, no_http_overrides()))
+    // One position and two delivery rows each keep an encoded reply.
+    if later.relay != earlier.relay + 12288u64 || later.transport != earlier.transport ||
+        later.sessions != earlier.sessions || later.sessions == 0u64 || later.server_bytes !=
+        later.transport + later.sessions + later.relay {
+        fail("only the relay should grow when a previous reply allowance grows")
+    }
+    let mut pins = no_http_overrides()
+    pins.server_bytes = Some(later.server_bytes - 1u64)
+    let Error(Underfunded(path, needed, available)) = size_http_server(base, request, 1u64, demand,
+        server, pins) else {
+        fail("the server grant must cover all three operands")
+    }
+    if path != "PlaceHttp.server_bytes" || needed != later.server_bytes || available !=
+        later.server_bytes - 1u64 {
+        fail("the server shortage must give the supplied grant and its exact need")
+    }
+    server.reply_bytes = int.U64_MAX - 7u64
+    let Error(SizeOverflow(path: "PlaceHttp.server_bytes", operation: "relay quote")) =
+        size_http_server(base, request, 1u64, demand, server, no_http_overrides()) else {
+        fail("an unrepresentable retired reply price must refuse before addition wraps")
+    }
+    Ok(())
+}
+
+@test
+fn sizing_store_binds_recorded_limits_and_prices_tiered_partitions() -> Result[(), ()] {
+    let mut settings = store.default_settings()
+    settings.resident_limit = Some(536870912u64)
+    settings.writer_pin_bytes = Some(67108864u64)
+    settings.readers = Some(8388608u64)
+    settings.cache_bytes = Some(75497472u64)
+    let mut demand = SizeStoreDemand(kind: Directory, settings: take settings,
+        facts: StoreReopenUnbound, sim_weak_room: None)
+    let Error(NeedsInput(path: "store.limits", ..)) = size_store(demand, None) else {
+        fail("reopening without MANIFEST limits must report a named obligation")
+    }
+    let recorded = store.small_place_limits()
+    demand.facts = StoreReopen(recorded)
+    let priced = result.unwrap(size_store(demand, None))
+    let resident = view priced.resident
+    if resident.resident_limit != 536870912u64 || resident.cache_bytes != 75497472u64 ||
+        resident.writer_pin_bytes != 67108864u64 || resident.readers != 8388608u64 ||
+        resident.writer_pin_bytes + resident.readers != resident.cache_bytes ||
+        resident.cache_bytes + resident.cut_pin_bytes + resident.dirty_bytes +
+        resident.pager_task_bytes + 67108864u64 > resident.resident_limit || priced.head_bytes >
+        priced.share {
+        fail("the cache partitions must fit inside the funded resident and head shares")
+    }
+    let Error(Underfunded(path: "store.share", needed, available)) = size_store(demand,
+        Some(priced.share - 1u64)) else {
+        fail("a Store share one byte below the floor must refuse")
+    }
+    if needed != priced.share || available != priced.share - 1u64 {
+        fail("a Store share refusal must preserve the bound and the nominal price")
+    }
+    demand.settings.readers = Some(8388609u64)
+    let Error(Underfunded(path: "store.cache_bytes", needed: 75497473u64, available: 75497472u64)) =
+        size_store(demand, None) else {
+        fail("raising a pinned reader partition must check the containing cache")
+    }
+    demand.settings.limits = Some(store.default_limits())
+    let Error(InvalidField(path: "store.limits", ..)) = size_store(demand, None) else {
+        fail("a pin that differs from recorded limits must refuse")
+    }
+    Ok(())
+}
+
+@test
+fn sizing_wire_prices_registered_room_rosters_and_pool_floors() -> Result[(), ()] {
+    let base = wire_defaults(65536u64, std.http_origin.native_origin())
+    let window = operator.call_window(operator.defaults())
+    let request = sized_as(1073741824u64, RealtimeRoom)
+    let mut workloads = SizeWireDemand(sessions: 1u64, pending: 1u64, local_members: 0u64,
+        target_bytes: 8u64, rosters: list.new(), sockets: true)
+    let mut pins = no_wire_overrides()
+    pins.n_relay = Some(0u64)
+    let wire_only = result.unwrap(
+        size_wire(base, no_rooms(), window, request, 1u64, workloads, pins))
+    if wire_only.config.n_relay != 0u64 || wire_only.config.n_pool != wire_only.pool_floor ||
+        wire_only.config.socket.pending_max != 1u64 {
+        fail("a Wire-only place must keep its zero relay and exact pool floor")
+    }
+    pins.n_pool = Some(wire_only.pool_floor - 1u64)
+    let Error(Underfunded(path: "session.n_pool", ..)) = size_wire(base, no_rooms(), window,
+        request, 1u64, workloads, pins) else {
+        fail("reducing a Wire pool pin below its credit floor must refuse")
+    }
+    pins.n_pool = None
+    let mut registered: Registry[(), ()] = registry()
+    result.unwrap(room(mut registered, code.describe(room_law_admit), slots(), std.codec.of_bytes(),
+        std.codec.of_bytes(),
+        RoomBounds(peers: 1u32, spokes: 0u32, state: STATE_MAX, message: MESSAGE_MAX), 4096u64,
+        128u64, DEFAULT_STEPS))
+    let folded = fold_rooms(registered)
+    let Error(Underfunded(path: "session.n_relay", needed, available: 0u64)) = size_wire(base,
+        folded, window, request, 1u64, workloads, pins) else {
+        fail("a registered Room must refuse a zero relay pin")
+    }
+    pins.n_relay = None
+    list.push(mut workloads.rosters,
+        SizeRoster(count: 1u64, args: 128u64, peers: 1u32, spokes: 0u32))
+    let one = result.unwrap(size_wire(base, folded, window, request, 1u64, workloads, pins))
+    list.push(mut workloads.rosters,
+        SizeRoster(count: 1u64, args: 256u64, peers: 3u32, spokes: 2u32))
+    let two = result.unwrap(size_wire(base, folded, window, request, 1u64, workloads, pins))
+    workloads.rosters[1u64].count = 2u64
+    let three = result.unwrap(size_wire(base, folded, window, request, 1u64, workloads, pins))
+    if one.relay_floor != needed || two.relay_floor <= one.relay_floor || three.relay_floor -
+        two.relay_floor != two.relay_floor - one.relay_floor || three.config.n_relay !=
+        three.relay_floor {
+        fail("each simultaneous heterogeneous roster must add its complete relay price")
+    }
+    let grown = result.unwrap(size_wire_pool_ceiling(three, window, 4096u64))
+    if grown < three.pool_floor || grown > three.pool_floor + 4096u64 {
+        fail("a settled return channel cannot consume bytes outside the Wire quota")
+    }
+    Ok(())
+}
+
+@test
+fn sizing_root_proof_reprices_and_binds_the_shape() -> Result[(), ()] {
+    let quote = fn(ladder: u64) -> Result[SizeDraft, SizeError] {
+        let work = if ladder <= 32u64 {
+            393216u64
+        } else {
+            1048576u64
+        }
+        let debits: List[SizeDebit] = [
+            SizeDebit(path: "wire", parent: None, multiplicity: 1u64, own_bytes: work, grant: None,
+                task_result_bytes: None),
+            SizeDebit(path: "store", parent: None, multiplicity: 1u64, own_bytes: 262144u64,
+                grant: None, task_result_bytes: None),
+        ]
+        let pools: List[SizePool] = [SizePool(owner: 0u64, kind: WirePool, grant: work,
+            pinned: false), SizePool(owner: 1u64, kind: StorePool, grant: 262144u64, pinned: false)]
+        Ok(SizeDraft(debits: take debits, pools: take pools))
+    }
+    let expand = fn(ladder: u64, pool: SizePool, quota: u64) -> Result[SizePoolGrowth, SizeError] {
+        if ladder != 32u64 {
+            fail("the pool quote must receive the selected rung")
+        }
+        let grant = pool.grant + quota
+        Ok(SizePoolGrowth(grant, own_bytes: grant))
+    }
+    let plan = result.unwrap(fit_size_root(sized(1048576u64), quote, expand))
+    if plan.ladder != 32u64 || plan.floor != 655360u64 || plan.total != 1044480u64 || plan.margin !=
+        4096u64 || plan.free != 4096u64 || plan.debits[0u64].own_bytes != 490496u64 ||
+        plan.charges[1u64].grant != 553984u64 {
+        fail("the proof must reconcile the selected rung with both enlarged pools")
+    }
+    let digest = result.unwrap(size_root_digest(b"shape-1", plan))
+    if digest == result.unwrap(size_root_digest(b"shape-2", plan)) {
+        fail("proof identity must bind the shape")
+    }
+    let lower = result.unwrap(fit_size_root(sized(1048575u64), quote, expand))
+    if digest == result.unwrap(size_root_digest(b"shape-1", lower)) {
+        fail("proof identity must bind the executable root")
+    }
+    Ok(())
+}
+
+fn sizing_law_description[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G,
+    H]) -> Result[(), RegisterError]], n_place: u64) -> Describe {
+    let reg = result.unwrap(placed(place, n_place))
+    Describe(digest: b"neutral sizing law", target: owned_launch_target(launch_target_bytes()),
+        n_place, revision: b"", exported: clone(reg.t.exported), tables: list.new(),
+        bindings: clone(reg.t.bindings), hooks: session_contracts(reg), bucket_cutover: false)
+}
+
+@test
+fn sizing_public_fit_charges_the_executable() -> Result[(), ()] {
+    let description = sizing_law_description(code.describe(empty_place), 262144u64)
+    let owners: List[SizeDebit] = [
+        SizeDebit(path: "front", parent: None, multiplicity: 1u64, own_bytes: 393216u64,
+            grant: None, task_result_bytes: None),
+        SizeDebit(path: "application", parent: None, multiplicity: 1u64, own_bytes: 262144u64,
+            grant: None, task_result_bytes: None),
+    ]
+    let shape = result.unwrap(
+        sizing_shape(description, SizeBindings(owners: take owners, place: None, ingress: None)))
+    let plan = result.unwrap(fit(sized(659456u64), shape, no_overrides()))
+    let report = sizing_report(plan)
+    if report.root.total != 655360u64 || report.root.free != 4096u64 {
+        fail("the root must retain its full margin after paying concurrent owners")
+    }
+    let Error(Underfunded(path, needed, available)) = fit(sized(659455u64), shape,
+        no_overrides()) else {
+        fail("the same grants cannot fit after losing one byte of margin")
+    }
+    if path != "root_limit" || needed != 659456u64 || available != 659455u64 {
+        fail("the refusal must report the complete executable requirement")
+    }
+    Ok(())
+}
+
+@test
+fn sizing_room_place_starts_with_exact_store_share(c: Clock, r: Random, tasks: Tasks, n: Net,
+    parent: Dir, trace_sink: Telemetry) -> Result[(), u64] waits {
+    sizing_room_stack(c, r, tasks, n, parent, trace_sink, 1073741824u64, RealtimeRoom, 128u64,
+        list.new())
+}
+
+@test
+fn sizing_room_stack_with_sibling_tasks(c: Clock, r: Random, tasks: Tasks, n: Net, parent: Dir,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
+    sizing_room_stack(c, r, tasks, n, parent, trace_sink, 2147483648u64, MediaEdge, 512u64, [(
+        "transport-relay", 67108864u64), ("packet-workers", 150994944u64)])
+}
+
+fn sizing_room_stack(c: Clock, r: Random, tasks: Tasks, n: Net, parent: Dir, trace_sink: Telemetry,
+    root: u64, profile: SizeProfile, sessions: u64, siblings: List[(String, u64)]) -> Result[(),
+    u64] waits {
+    if runtime.root_limit() != root {
+        return Error(1u64)
+    }
+    let (to, members): (Sender[RoomHandle], Receiver[RoomHandle]) = channel.new(1u64)
+    let mut config = local_law_place(c, r, tasks, n, take to, trace_sink,
+        code.describe(local_law_entries))
+    config.backing = temp_backing(parent)
+    let room_count = if profile == MediaEdge {
+        12u64
+    } else {
+        2u64
+    }
+    let demand = SizePlaceDemand(sessions, pending: 1u64, local_members: room_count, rosters: [
+        SizeRoster(count: room_count, args: 1024u64, peers: 4u32, spokes: 0u32)], http: None,
+        store: StoreGenesis, previous_http: None, task_result_bytes: Some(bytes[Result[Ended,
+        StartError]]))
+    let description = sizing_law_description(config.place, config.n_place)
+    let binding = place_sizing(config, demand) ?=> |_| 2u64
+    // Fixture supervision and client work overlap the Place. Their envelope belongs to the root.
+    let mut owners: List[SizeDebit] = [SizeDebit(path: "fixture", parent: None, multiplicity: 1u64,
+        own_bytes: 67108864u64, grant: None, task_result_bytes: None)]
+    let mut held = 67108864u64
+    for (name, grant) in siblings {
+        list.push(mut owners, SizeDebit(path: string.from(name), parent: None, multiplicity: 1u64,
+            own_bytes: grant, grant: None, task_result_bytes: Some(bytes[()])))
+        held += option.unwrap(charge.task(bytes[()], grant))
+    }
+    let shape = sizing_shape(description,
+        SizeBindings(owners: take owners, place: Some(take binding), ingress: None)) ?=> |_| 3u64
+    let mut pins = no_overrides()
+    pins.place.max_sessions = Some(sessions)
+    pins.place.n_relay = Some(0u64)
+    let Error(Underfunded(path: "session.n_relay", ..)) = fit(sized_as(root, profile), shape,
+        pins) else {
+        return Error(4u64)
+    }
+    pins.place.n_relay = None
+    let plan = fit(sized_as(root, profile), shape, pins) ?=> |_| 5u64
+    let sizes = effective(plan)
+    let Some(place) = view sizes.place else {
+        return Error(6u64)
+    }
+    let report = sizing_report(plan)
+    let configured = apply_place(take config, plan) ?=> |_| 7u64
+    let measured = operate_task_bytes(configured) ?=> |_| 8u64
+    if measured != place.grant || place.wire.sessions != sessions || report.root.total != held +
+        option.unwrap(charge.task(bytes[Result[Ended, StartError]], measured)) || report.root.free <
+        4096u64 {
+        return Error(9u64)
+    }
+    let (_, share, _, _, _) = place_store(configured) ?=> |_| 10u64
+    if share != place.store.share {
+        return Error(11u64)
+    }
+    if list.len(siblings) != 0u64 {
+        let Error(Underfunded(path: "root_limit", ..)) = fit(sized_as(report.root.floor - (held -
+            67108864u64) + 4096u64, profile), shape, pins) else {
+            return Error(19u64)
+        }
+    }
+    let (ready, sibling_ready): (Sender[()], Receiver[()]) = channel.new(2u64)
+    let mut running_siblings: List[(Sender[()], Task[()])] = list.new()
+    for i in 0u64 .. list.len(siblings) {
+        let grant = report.root.charges[i + 1u64].grant
+        let (release, stopped): (Sender[()], Receiver[()]) = channel.new(1u64)
+        let child = task.spawn(tasks, bytes grant, (grant, channel.sender(ready), take stopped),
+            sizing_run_sibling)
+        list.push(mut running_siblings, (take release, take child))
+    }
+    let keys = result.unwrap(fixture.entry_keys(code.describe(local_law_entries)))
+    let (stopping, stop): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (watch, started): (Sender[Receiver[Phase]], Receiver[Receiver[Phase]]) = channel.new(1u64)
+    let status = result.unwrap(status_root())
+    let running = task.spawn(tasks, bytes measured,
+        (take configured, take stop, latest.handle(status), take watch), sizing_run_room_place)
+    let deadline = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
+    for _ in siblings {
+        channel.receive_until(sibling_ready, deadline) ?=> |_| 20u64
+    }
+    let phases = channel.receive_until(started, deadline) ?=> |_| 12u64
+    while let Ok(phase) = channel.receive_until(phases, deadline) {
+        if let Ready = phase {
+            break
+        }
+    }
+    let handle = channel.receive_until(members, deadline) ?=> |_| 13u64
+    let mut member: room_local.Membership[List[Bytes], Bytes] = room_local.join(take handle, r,
+        clone(keys[0u64]), local_law_arg(1u32), None) ?=> |_| 14u64
+    let mut parts: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
+    for _ in 0u64 .. 12u64 {
+        if room_local.member(member).you != None {
+            break
+        }
+        let _ = room_local.next(mut member, mut parts) ?=> |_| 15u64
+    }
+    if room_local.member(member).you != Some(1u32) {
+        return Error(16u64)
+    }
+    let _ = room_local.leave(take member)
+    for take entry in take running_siblings {
+        let (take release, take sibling) = take entry
+        channel.send(release, ()) ?=> |_| 21u64
+        task.join(take sibling) ?=> |_| 22u64
+    }
+    channel.send(stopping, ()) ?=> |_| 17u64
+    let Ok(Ok(Stopped(_))) = task.join(take running) else {
+        return Error(18u64)
+    }
+    Ok(())
+}
+
+fn sizing_run_room_place(take job: (PlaceConfig[(), (), (), ()], Receiver[()], Latest[Status],
+    Sender[Receiver[Phase]])) -> Result[Ended, StartError] waits {
+    let (take configured, take stop, status, take watch) = take job
+    operate(take configured, take stop, status, Some(take watch))
+}
+
+fn sizing_run_sibling(take job: (u64, Sender[()], Receiver[()])) waits {
+    let (grant, take ready, take stop) = take job
+    if runtime.root_limit() != grant {
+        fail("sibling task must start with the reviewed grant")
+    }
+    result.unwrap(channel.send(ready, ()))
+    result.unwrap(channel.receive(stop))
+}

@@ -1114,6 +1114,7 @@ type SupervisedEdgeLawJob: send {
     quic_socket: Option[UdpSocket],
     certs: std.https.Server,
     limits: EdgeLimits,
+    planned: Option[EffectiveIngressSizes],
     tasks: Tasks,
     clock: Clock,
     n: Net,
@@ -1123,9 +1124,11 @@ type SupervisedEdgeLawJob: send {
 fn run_supervised_edge_law(take job: SupervisedEdgeLawJob) -> Result[(), StartError] waits {
     let SupervisedEdgeLawJob(session: take session, directory: take directory, to: take to,
         from: take from, https_listener: take https_listener, http_listener: take http_listener,
-        quic_socket: take quic_socket, certs: take certs, limits, tasks, clock, n, r) = take job
+        quic_socket: take quic_socket, certs: take certs, limits, planned, tasks, clock, n, r) =
+        take job
     supervise_ingress_loop(take session, take directory, take to, take from, take https_listener,
-        take http_listener, take quic_socket, tasks, clock, n, r, take certs, true, false, limits)
+        take http_listener, take quic_socket, tasks, clock, n, r, take certs, true, false, limits,
+        planned)
 }
 
 // P0-1: Port-80 ACME HTTP-01 and 308 redirects must serve immediately on supervised ingress
@@ -1155,7 +1158,8 @@ fn edge_supervised_http01_responds_before_rows_ready(r: Random, tasks: Tasks) ->
     let supervisor = task.spawn(tasks, bytes 33554432u64, SupervisedEdgeLawJob(
         session: take ctrl_server, directory: share_directory(directory), to: take to,
         from: take from, https_listener: Some(take https_l), http_listener: Some(take http_l),
-        quic_socket: None, certs: take certs, limits, tasks, clock, n, r), run_supervised_edge_law)
+        quic_socket: None, certs: take certs, limits, planned: None, tasks, clock, n, r),
+        run_supervised_edge_law)
     // Deliver a routes table while `rows_ready` stays false (no `certs@1` Place registered).
     let table = EdgeRoutesTable(catalog: store.StoreId(hi: 1u64, lo: 1u64), position: 1u64, rows: [
         EdgeFeedRow(group: "web", incarnation: 1u64,
@@ -1257,6 +1261,55 @@ fn edge_supervised_h3_budget_fits_platform_root_and_survives_rows_ready(r: Rando
     if http_bytes + https_bytes + h3_bytes >= 536870912u64 {
         return Error("combined HTTP + HTTPS + H3 task budgets do not fit inside platform_main")
     }
+    edge_law_supervised_rows_ready(r, tasks, 41943040u64, None)
+}
+
+@test
+fn sizing_ingress_uses_planned_listener_grants(r: Random, tasks: Tasks) -> Result[(),
+    String] waits {
+    let root = 1073741824u64
+    if runtime.root_limit() != root {
+        return Error("the ingress executable must run at the reviewed root limit")
+    }
+    let h3 = SizeH3Demand(udp_available: true, connections: 4u32, unvalidated: 2u32, streams: 64u64,
+        data: 1048576u64, stream_data: 131072u64, mtu: 1200u16)
+    let group = wire_front_funding(16u64, INGRESS_MAX_FRAME, false) ?=> |_| "attachment quote"
+    let one_group = option.unwrap(ingress_group_charge(group.group_bytes))
+    let declaration = SizeIngressDemand(connections: 4u64, handshakes: 2u64, tls: true,
+        rows_feed: true, names_feed: false, local_bytes: 8388608u64, group_bytes: 2u64 * one_group,
+        h3: Some(h3))
+    let description = sizing_law_description(code.describe(empty_place), 262144u64)
+    let fixture_rows: List[SizeDebit] = [SizeDebit(path: "fixture", parent: None,
+        multiplicity: 1u64, own_bytes: 33554432u64, grant: None, task_result_bytes: None)]
+    let shape = sizing_shape(description,
+        SizeBindings(owners: take fixture_rows, place: None, ingress: Some(
+        declaration))) ?=> |_| "ingress shape"
+    let mut pins = no_overrides()
+    pins.ingress.connections_max = Some(4u64)
+    pins.ingress.handshakes_max = Some(2u64)
+    pins.ingress.h3.connections_max = Some(4u32)
+    pins.ingress.h3.unvalidated_max = Some(2u32)
+    let plan = fit(sized(root), shape, pins) ?=> |_| "ingress fit"
+    let effective_sizes = effective(plan)
+    let Some(selected) = effective_sizes.ingress else {
+        return Error("the fit must retain the listeners")
+    }
+    let Some((quic_limits, quic_bytes)) = selected.h3 else {
+        return Error("the fit must retain UDP")
+    }
+    if quic_limits.connections_max != 4u32 || edge_h3_task_bytes(quic_limits) != Some(quic_bytes) {
+        return Error("the H3 task must receive its reviewed grant")
+    }
+    let report = sizing_report(plan)
+    let grant = report.root.charges[1u64].grant
+    if report.root.free < 4096u64 || report.root.total != 33554432u64 + grant {
+        return Error("the ingress and fixture must fit the executable together")
+    }
+    edge_law_supervised_rows_ready(r, tasks, grant, Some(selected))
+}
+
+fn edge_law_supervised_rows_ready(r: Random, tasks: Tasks, grant: u64, planned: Option[
+    EffectiveIngressSizes]) -> Result[(), String] waits {
     let (clock, take clock_hand0) = provide.clock(1000000u64, 1700000000000u64)
     let mut clock_hand = take clock_hand0
     let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
@@ -1277,11 +1330,14 @@ fn edge_supervised_h3_budget_fits_platform_root_and_survives_rows_ready(r: Rando
     let certs = edge_certificates(e)
     let (to, from): (Sender[IngressEvent], Receiver[IngressEvent]) = channel.new(64u64)
     let rows_ready_tx = channel.sender(to)
-    let limits = EdgeLimits(connections_max: 4u64, handshakes_max: 2u64)
-    let supervisor = task.spawn(tasks, bytes 41943040u64, SupervisedEdgeLawJob(
-        session: take ctrl_server, directory: share_directory(directory), to: take to,
-        from: take from, https_listener: Some(take https_l), http_listener: Some(take http_l),
-        quic_socket: Some(take quic_udp), certs: take certs, limits, tasks, clock, n, r),
+    let limits = match planned {
+        Some(selected) => selected.limits,
+        None => EdgeLimits(connections_max: 4u64, handshakes_max: 2u64),
+    }
+    let supervisor = task.spawn(tasks, bytes grant, SupervisedEdgeLawJob(session: take ctrl_server,
+        directory: share_directory(directory), to: take to, from: take from,
+        https_listener: Some(take https_l), http_listener: Some(take http_l),
+        quic_socket: Some(take quic_udp), certs: take certs, limits, planned, tasks, clock, n, r),
         run_supervised_edge_law)
     let table = EdgeRoutesTable(catalog: store.StoreId(hi: 1u64, lo: 1u64), position: 1u64, rows: [
         EdgeFeedRow(group: "web", incarnation: 1u64,

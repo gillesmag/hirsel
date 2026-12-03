@@ -538,7 +538,7 @@ fn room_mark_changed(mut relay: RoomRelay, room_index: u64, peer_index: u64) {
 
 fn room_reconcile_seat(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession, index: u8) {
     let at: u64 = int.widen(index)
-    let (effective, applied, admission, peer_index) = {
+    let (funded, applied, admission, peer_index) = {
         let Some(desk) = map.get(relay.desks, id) else {
             return
         }
@@ -548,7 +548,7 @@ fn room_reconcile_seat(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSe
         (room_grant_at(rounds, desk.grants, room_seat.member.sub), room_seat.member.grant,
             room_seat.member.admission, room_seat.roster_slot)
     }
-    let next = match effective {
+    let next = match funded {
         Some(entry) if entry.instance == applied.instance => entry,
         _ => RoomGrant(sub: applied.sub, instance: applied.instance, grant: Denied,
             member_epoch: applied.member_epoch, publish_epoch: applied.publish_epoch),
@@ -786,10 +786,10 @@ fn room_relay_state_update(mut relay: RoomRelay, id: RoomSession, carrier: RoomC
             return
         }
         let mut member_seat = take parked
-        let effective = member_seat.member.grant
-        if carrier.instance == effective.instance {
+        let funded = member_seat.member.grant
+        if carrier.instance == funded.instance {
             room_accept_loss(mut member_seat.member, carrier.lost_under, carrier.lost)
-            if carrier.state_pending && room_accept_state(member_seat.member, effective,
+            if carrier.state_pending && room_accept_state(member_seat.member, funded,
                 carrier.admission, carrier.publish_epoch) {
                 let state: Option[View[Bytes]] = if carrier.state_present {
                     Some(view carrier.state)

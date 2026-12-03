@@ -1754,7 +1754,8 @@ pub type WireSockets: send = HostSockets | ProvidedSockets
 /// `bytes[Service[C]]` for the supplied service's context type.
 pub fn serve_wire_bytes(c: WireConfig, service_bytes: u64, sessions: u64, bind_term: u64) -> Result[
     u64, Capacity] {
-    let serving = room_serving_bytes(c, service_bytes, None, sessions, no_rooms(), bind_term, true)?
+    let serving = room_serving_bytes(c, service_bytes, None, sessions, no_rooms(), bind_term, true,
+        option.is_some(c.site))?
     add_place_bytes(serving, wire_front_bytes(sessions, c.socket.max_frame)?)
 }
 
@@ -1781,7 +1782,7 @@ fn serve_wire_until[C: send](take listener: Listener, sockets: WireSockets, task
     }
     // The caller supplies an allocator that already owns its Registry.
     let required = match room_serving_bytes(c, bytes[Service[C]], None, max_sessions, no_rooms(),
-        bind_term, true) {
+        bind_term, true, option.is_some(c.site)) {
         Ok(total) => total,
         Error(cap) => return Error(Allocation(cap))
     }

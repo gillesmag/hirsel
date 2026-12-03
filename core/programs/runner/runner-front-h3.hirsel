@@ -33,6 +33,7 @@ pub type EdgeH3Limits: shareable + send {
     send_bytes: u64,
     max_idle_ms: u32,
     max_mtu: u16,
+    /// Limits inbox messages and simultaneous Place lookups, including canceled work awaiting join.
     inbox_cap: u64,
     grace_ms: u64,
 }
@@ -69,28 +70,74 @@ pub fn edge_h3_limits() -> EdgeH3Limits {
 
 /// Byte budget needed by a `serve_edge_h3` task for `limits`.
 pub fn edge_h3_task_bytes(limits: EdgeH3Limits) -> Option[u64] {
-    if limits.connections_max == 0u32 || limits.unvalidated_max == 0u32 ||
-        limits.max_streams_bidi == 0u64 || limits.max_mtu < 1200u16 {
-        return None
+    match quote_edge_h3(limits) {
+        Ok(grant) => Some(grant),
+        Error(_) => None,
+    }
+}
+
+type H3PriceError: send =
+    H3Connections
+    | H3Unvalidated
+    | H3Streams
+    | H3Mtu
+    | H3Flow
+    | H3Inbox
+    | H3ChargeOverflow
+
+fn quote_edge_h3(limits: EdgeH3Limits) -> Result[u64, H3PriceError] {
+    if limits.connections_max == 0u32 {
+        return Error(H3Connections)
+    }
+    if limits.unvalidated_max == 0u32 || limits.unvalidated_max > limits.connections_max {
+        return Error(H3Unvalidated)
+    }
+    if limits.max_streams_bidi == 0u64 {
+        return Error(H3Streams)
+    }
+    if limits.max_mtu < 1200u16 || limits.max_mtu > 65527u16 {
+        return Error(H3Mtu)
+    }
+    if limits.inbox_cap == 0u64 {
+        return Error(H3Inbox)
     }
     let Ok(recv_backing) = quic.receive_backing_bytes(limits.initial_max_data,
         limits.initial_max_stream_data, quic.flow_defaults()) else {
-        return None
+        return Error(H3Flow)
     }
+    let Some(grant) = h3_charge(limits, recv_backing) else {
+        return Error(H3ChargeOverflow)
+    }
+    Ok(grant)
+}
+
+fn h3_charge(limits: EdgeH3Limits, recv_backing: u64) -> Option[u64] {
     let conns: u64 = int.widen(limits.connections_max)
     let stream_budget = int.checked_mul(limits.max_streams_bidi, 8192u64)?
     let per_conn_base = int.checked_add(65536u64, stream_budget)?
-    let per_conn = int.checked_add(per_conn_base, recv_backing)?
+    let receive = int.checked_add(per_conn_base, recv_backing)?
+    let per_conn = int.checked_add(receive, limits.send_bytes)?
     let conn_total = int.checked_mul(conns, per_conn)?
     let io_task = charge.task(bytes[()], H3_UDP_IO_BYTES)?
     let stop_task = charge.task(bytes[()], H3_STOP_WATCH_BYTES)?
     let inbox_bytes = charge.channel(bytes[H3FrontInbox], limits.inbox_cap)?
+    let lookups = h3_lookup_slots(limits, conns)
+    let resolver = charge.task(bytes[()], H3_RESOLVE_BYTES)?
+    let lookup_tasks = int.checked_mul(lookups, resolver)?
+    let lookup_records = charge.map(bytes[u64], bytes[Task[()]], order.max(4u64, lookups))?
     let base = 6291456u64
     let mut total = base
-    for term in [conn_total, io_task, stop_task, inbox_bytes] {
+    for term in [conn_total, io_task, stop_task, inbox_bytes, lookup_tasks, lookup_records] {
         total = int.checked_add(total, term)?
     }
     Some(total)
+}
+
+fn h3_lookup_slots(limits: EdgeH3Limits, conns: u64) -> u64 noalloc {
+    if limits.max_streams_bidi > limits.inbox_cap / conns {
+        return limits.inbox_cap
+    }
+    conns * limits.max_streams_bidi
 }
 
 /// HTTP/3 protocol limits for the Edge Front: explicit `enable_connect_protocol: false`
@@ -764,6 +811,11 @@ fn h3_start_resolving(mut m: H3FrontMachine, mut conn: H3Conn, id: quic.StreamId
     let s = h3_new_stream(id, H3StreamResolving, take policy, is_head, chunked_req, end_stream,
         take req_head, leg_id, Some(take opening), gzip)
     h3_insert_stream(mut conn, take s)
+    if map.len(m.resolve_tasks) >= h3_lookup_slots(m.limits, int.widen(m.limits.connections_max)) {
+        h3_send_direct_reply(mut conn, mut m.ep, sid, 503u16, Some(b"application/json"),
+            b"{\"refused\":\"place_busy\"}", Some(b"1"))
+        return
+    }
     let job = MuxResolveJob(target: ResolveH3(serial, conn.id, sid, channel.sender(m.inbox)),
         key: take key, routing: share_front_routing(m.routing), clock: m.clock, timeout_ms: 5000u64)
     match task.try_spawn(m.tasks, bytes H3_RESOLVE_BYTES, take job, front_mux_resolve_place_task) {
@@ -1692,8 +1744,7 @@ fn h3_all_closed_or_closing_drained(m: H3FrontMachine) -> bool {
 pub fn serve_edge_h3(take socket: UdpSocket, e: Edge, directory: FrontDirectory,
     limits: EdgeH3Limits, take stop: Option[Receiver[u64]], r: Random, clock: Clock,
     tasks: Tasks) waits {
-    if limits.connections_max == 0u32 || limits.unvalidated_max == 0u32 ||
-        limits.max_streams_bidi == 0u64 || limits.max_mtu < 1200u16 {
+    if let Error(_) = quote_edge_h3(limits) {
         return
     }
     let Ok(local_addr) = host.udp_local_addr(socket) else {
@@ -1741,6 +1792,11 @@ pub fn serve_edge_h3(take socket: UdpSocket, e: Edge, directory: FrontDirectory,
         },
         None => None,
     }
+    let mut resolve_tasks: Map[u64, Task[()]] = map.new()
+    if let Error(_) = map.try_reserve(mut resolve_tasks,
+        h3_lookup_slots(limits, int.widen(limits.connections_max))) {
+        return
+    }
     let mut m = H3FrontMachine(edge: share_edge(e),
         routing: front_routing(directory, 0u64, None, HolderRoute), limits,
         h3_limits: h3_front_limits(), ep: take ep, conns: map.new(), conn_ids: list.new(),
@@ -1749,7 +1805,7 @@ pub fn serve_edge_h3(take socket: UdpSocket, e: Edge, directory: FrontDirectory,
         inbox: channel.sender(inbox_tx), udp_cmds: take udp_tx, interrupt,
         interrupt_hand: take interrupt_hand, interrupt_tick: 0u64, udp_send_flight: false, clock,
         tasks, stopping: false, stop_deadline: None, next_quic_deadline: None,
-        resolve_tasks: map.new())
+        resolve_tasks: take resolve_tasks)
     h3_sync_edge(mut m)
     set_edge_h3_alt_svc(m.edge, Some(format_h3_alt_svc(local_addr.port)))
     loop {

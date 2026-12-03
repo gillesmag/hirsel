@@ -618,7 +618,7 @@ fn store_launch[G: send, H: shareable + inert + send, S: send, A: send](launch: 
         }
     })
     let (take options, _, _, _, _) = match take sized_store {
-        Ok(take sized) => take sized,
+        Ok(take reservation) => take reservation,
         Error(take e) => {
             if let Some(_) = install {
                 return finish_install(Error(take e))

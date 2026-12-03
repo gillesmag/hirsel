@@ -74,7 +74,7 @@ fn push_operator_refusal(mut line: String, refusal: OperatorRefusal) {
 
 fn operate_dry_run[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceRun[G, H, S, A],
     take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
-    let dir = match p.backing {
+    let dir = match p.backing.source {
         Disk(d, ..) => d,
         Temp(d, _) => d,
         _ => return Error(Missing("directory store")),
@@ -373,7 +373,7 @@ fn operate_store_repair[G: send, H: shareable + inert + send, S: send, A: send](
 
 fn open_operator_store[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceRun[G, H, S,
     A], take options: store.Opening, n_place: u64) -> Result[store.Db, StartError] waits {
-    let dir = match p.backing {
+    let dir = match p.backing.source {
         Disk(d, ..) => d,
         Temp(d, _) => d,
         _ => return Error(Missing("directory store")),
@@ -438,7 +438,7 @@ fn operate_release_snapshot[G: send, H: shareable + inert + send, S: send, A: se
 // into an empty Memory store and prints the dry run's report of its plan.
 fn operate_snapshot_dry_run[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceRun[G,
     H, S, A], take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
-    let dir = match p.backing {
+    let dir = match p.backing.source {
         Disk(d, ..) => d,
         Temp(d, _) => d,
         _ => return Error(Missing("directory store")),

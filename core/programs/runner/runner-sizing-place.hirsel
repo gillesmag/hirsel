@@ -1,0 +1,365 @@
+/// Workload bounds supplied by the program independently of its protocol defaults.
+pub type SizePlaceDemand {
+    sessions: u64,
+    pending: u64,
+    local_members: u64,
+    rosters: List[SizeRoster],
+    http: Option[SizeHttpDemand],
+    store: SizeStoreFacts,
+    previous_http: Option[(u64, u64)],
+    /// None runs the Place in the root. Some supplies the result width of a spawned Place.
+    task_result_bytes: Option[u64],
+}
+
+type SizePlaceHttp {
+    base: std.http.Config,
+    demand: SizeHttpDemand,
+    server: SizeHttpServerDemand,
+}
+
+pub opaque type SizePlaceBinding {
+    demand: SizePlaceDemand,
+    release: Bytes,
+    n_place: u64,
+    rooms: RoomPlan,
+    fixed: u64,
+    wire: WireConfig,
+    service_width: u64,
+    parked_width: u64,
+    bind_bytes: u64,
+    sockets: bool,
+    site: bool,
+    window: operator.Window,
+    http: Option[SizePlaceHttp],
+    direct: HttpAllowances,
+    store: SizeStoreDemand,
+    store_share: Option[u64],
+}
+
+pub type EffectivePlaceSizes {
+    wire: SizeWireQuote,
+    http: Option[SizeHttpServer],
+    publisher_bytes: u64,
+    store: SizeStoreQuote,
+    settings: store.Settings,
+    grant: u64,
+}
+
+fn size_place_capacity(take _cap: Capacity) -> SizeError {
+    SizeOverflow(path: "place", operation: "Place reservation")
+}
+
+/// Collects layout and registration facts from a configuration opting into sizing.
+/// Wire and HTTP count fields are automatic unless the caller supplies a pin.
+pub fn place_sizing[G: send, H: shareable + inert + send, S: send, A: send](config: PlaceConfig[G,
+    H, S, A], demand: SizePlaceDemand) -> Result[SizePlaceBinding, SizeError] {
+    let n_place = config.n_place
+    let reg = placed(config.place, n_place) ?=> |_| InvalidField(path: "place.n_place",
+        reason: "registration refused under the declared grant")
+    let release = contract_release(reg.t.exported, reg.t.bindings, session_contracts(
+        reg)) ?=> |_| SizeOverflow(path: "place", operation: "release identity")
+    let rooms = fold_rooms(reg)
+    let Some(keys) = keyed_template_count(reg.t) else {
+        return Error(SizeOverflow(path: "place.claims", operation: "key count"))
+    }
+    let Some(claims) = claim_recovery_bytes(keys) else {
+        return Error(SizeOverflow(path: "place.claims", operation: "recovery charge"))
+    }
+    let fixed_head = head_bytes(0u64, config.grants, rooms, config.wire) ?=> size_place_capacity
+    let transfer = host_transfer_bytes(config.backing, config.sizes) ?=> size_place_capacity
+    let control = host_control_bytes(n_place, option.is_some(config.startup),
+        transfer) ?=> size_place_capacity
+    let mut fixed = 0u64
+    for term in [fixed_head, claims, control, n_place, PLACE_KEEP, OPERATE_OWN_BYTES] {
+        fixed = size_sum("place", fixed, term)?
+    }
+    let mut sized_wire: WireConfig = clone(config.session)
+    sized_wire.site = None
+    sized_wire.socket.origin = std.http_origin.native_origin()
+    let (kind, weak) = backing_reservation(config.backing)
+    let sim_weak_room = if let Sim(..) = config.backing.source {
+        Some(weak)
+    } else {
+        None
+    }
+    let store = SizeStoreDemand(kind, settings: clone(config.sizes), facts: clone(demand.store),
+        sim_weak_room)
+    let mut direct = publisher_allowance(config.publisher_bytes)
+    let http = match (view config.http, view demand.http) {
+        (Some(app), Some(workload)) => {
+            direct.server_bytes = app.server_bytes
+            direct.state_bytes = app.state_bytes
+            direct.request_bytes = app.request_bytes
+            direct.subscription_read_bytes = app.subscription_read_bytes
+            direct.frame_bytes = app.frame_bytes
+            direct.stream_queue = app.stream_queue
+            Some(size_place_http(reg, app, workload, demand)?)
+        },
+        (None, None) => None,
+        (Some(_), None) => return Error(
+            NeedsInput(path: "place.http", input: "HTTP workload bounds")),
+        (None, Some(_)) => return Error(
+            InvalidField(path: "place.http", reason: "the Place has no app HTTP builder")),
+    }
+    let parked_width = parked_wire_service_bytes(bytes[Option[ParkedWireService[G]]],
+        bytes[WireCallState[G]])
+    Ok(SizePlaceBinding(demand: clone(demand), release: take release, n_place, rooms, fixed,
+        wire: take sized_wire, service_width: bytes[Service[WireSession[G]]], parked_width,
+        bind_bytes: wire_owner_bind_bytes(config.wire), sockets: listen_sockets(config.listen),
+        site: option.is_some(config.session.site), window: operator.call_window(
+        operator.defaults()), http: take http, direct, store: take store,
+        store_share: config.backing.share))
+}
+
+fn size_place_http[G: send, H: shareable + inert + send, A: send](reg: Registry[G, H],
+    app: PlaceHttp[G, H, A], workload: SizeHttpDemand, demand: SizePlaceDemand) -> Result[
+    SizePlaceHttp, SizeError] {
+    let mut needs = workload
+    needs.managed_subscriptions = place_has_subscriptions(reg, app.managed)
+    let Some((upgrade_bytes, stream_bytes)) = place_handover_bounds(app.raw, app.managed, app.http,
+        needs.managed_subscriptions) else {
+        return Error(SizeOverflow(path: "PlaceHttp.server_bytes", operation: "handover allowance"))
+    }
+    let layout = HttpTransportLayout(router: bytes[std.router.Router[HttpConnection[G, H, A]]],
+        retirement: bytes[Option[HttpConnectionRetirement[A]]], state: bytes[HttpConnection[G, H,
+        A]])
+    let mut reply_bytes = template_reply_max(reg.t)
+    let mut relay_key_bytes = relay_key_max(reg.t, list.len(reg.t.rows))
+    if let Some((key, reply)) = demand.previous_http {
+        relay_key_bytes = order.max(key, relay_key_bytes)
+        reply_bytes = order.max(reply, reply_bytes)
+    } else if let StoreReopen(_) = demand.store {
+        return Error(NeedsInput(path: "PlaceHttp.server_bytes",
+            input: "previous activation's maximum keyed identity and reply bytes"))
+    }
+    let server = SizeHttpServerDemand(layout, upgrade_bytes, stream_bytes,
+        lifecycle: option.is_some(reg.lifecycle), relay_min: app.relay, relay_key_bytes,
+        reply_bytes, claims: map.len(reg.t.keyed) != 0u64)
+    Ok(SizePlaceHttp(base: clone(app.http), demand: needs, server: take server))
+}
+
+fn size_direct(path: String, pin: Option[u64], direct: Option[u64]) -> Result[Option[u64],
+    SizeError] {
+    match (pin, direct) {
+        (Some(_), Some(_)) => Error(
+            ConflictingSources(path: string.from(path), first: "config", second: "override")),
+        (Some(n), None) => Ok(Some(n)),
+        (None, Some(n)) => Ok(Some(n)),
+        (None, None) => Ok(None),
+    }
+}
+
+fn size_http_pins(pins: SizeHttpOverrides, direct: HttpAllowances) -> Result[SizeHttpOverrides,
+    SizeError] {
+    let mut selected = pins
+    selected.publisher_bytes = size_direct("place.publisher_bytes", pins.publisher_bytes,
+        direct.publisher_bytes)?
+    selected.server_bytes = size_direct("PlaceHttp.server_bytes", pins.server_bytes,
+        direct.server_bytes)?
+    selected.state_bytes = size_direct("PlaceHttp.state_bytes", pins.state_bytes,
+        direct.state_bytes)?
+    selected.request_bytes = size_direct("PlaceHttp.request_bytes", pins.request_bytes,
+        direct.request_bytes)?
+    selected.subscription_read_bytes = size_direct("PlaceHttp.subscription_read_bytes",
+        pins.subscription_read_bytes, direct.subscription_read_bytes)?
+    selected.frame_bytes = size_direct("PlaceHttp.frame_bytes", pins.frame_bytes,
+        direct.frame_bytes)?
+    selected.stream_queue = size_direct("PlaceHttp.stream_queue", pins.stream_queue,
+        direct.stream_queue)?
+    Ok(take selected)
+}
+
+fn quote_size_place(binding: SizePlaceBinding, request: Sizing, target_bytes: u64,
+    pins: SizeOverrides, ladder: u64) -> Result[EffectivePlaceSizes, SizeError] {
+    let http_pins = size_http_pins(pins.http, binding.direct)?
+    let http = if let Some(app) = view binding.http {
+        Some(size_http_server(app.base, request, ladder, app.demand, app.server, http_pins)?)
+    } else {
+        None
+    }
+    let publisher_bytes = match view http {
+        Some(app) => app.budget.publisher_bytes,
+        None => size_allowance("place.publisher_bytes", 1u64, 1048576u64,
+            http_pins.publisher_bytes)?,
+    }
+    let demand = SizeWireDemand(sessions: binding.demand.sessions, pending: binding.demand.pending,
+        local_members: binding.demand.local_members, target_bytes,
+        rosters: clone(binding.demand.rosters), sockets: binding.sockets)
+    let sized_wire = size_wire(binding.wire, binding.rooms, binding.window, request, ladder, demand,
+        pins.place)?
+    let settings = store_size_settings(binding.store)?
+    let store_pin = size_direct("store.share", pins.store_share, binding.store_share)?
+    let store = size_store(binding.store, store_pin)?
+    Ok(EffectivePlaceSizes(wire: take sized_wire, http: take http, publisher_bytes,
+        store: take store, settings: take settings, grant: 0u64))
+}
+
+fn size_place_wire_charge(binding: SizePlaceBinding, sized_wire: SizeWireQuote) -> Result[u64,
+    SizeError] {
+    let rooms = close_rooms(binding.rooms, sized_wire.config)
+    Ok(room_serving_bytes(sized_wire.config, binding.service_width, Some(binding.parked_width),
+        sized_wire.sessions, rooms, binding.bind_bytes, binding.sockets,
+        binding.site) ?=> size_place_capacity)
+}
+
+fn size_place_store_charge(binding: SizePlaceBinding, store: SizeStoreQuote) -> Result[u64,
+    SizeError] {
+    let weak = match binding.store.sim_weak_room {
+        Some(n) => n,
+        None => 0u64,
+    }
+    let nominal = size_sum("store.share", store.share, weak)?
+    Ok(order.max(nominal, store.head_bytes))
+}
+
+fn add_size_owner_row(mut rows: List[SizeDebit], parent: u64, path: String, own_bytes: u64) {
+    list.push(mut rows, SizeDebit(path: string.from(path), parent: Some(parent), multiplicity: 1u64,
+        own_bytes, grant: None, task_result_bytes: None))
+}
+
+fn add_size_place(mut rows: List[SizeDebit], mut pools: List[SizePool], binding: SizePlaceBinding,
+    sizes: EffectivePlaceSizes, pins: SizeOverrides) -> Result[(), SizeError] {
+    let place = list.len(rows)
+    list.push(mut rows, SizeDebit(path: "place", parent: None, multiplicity: 1u64,
+        own_bytes: binding.fixed, grant: None, task_result_bytes: binding.demand.task_result_bytes))
+    add_size_owner_row(mut rows, place, "place.publisher", sizes.publisher_bytes)
+    let app_sockets = if let Some(app) = view sizes.http {
+        let own_bytes = place_http_grant_bytes(app.server_bytes) ?=> size_place_capacity
+        add_size_owner_row(mut rows, place, "place.http", own_bytes)
+        app.budget.config.sockets_max
+    } else {
+        0u64
+    }
+    let front = place_front_bytes(sizes.wire.sessions, app_sockets,
+        sizes.wire.config.socket.max_frame) ?=> size_place_capacity
+    add_size_owner_row(mut rows, place, "place.front", front)
+    list.push(mut pools, SizePool(owner: list.len(rows), kind: WirePool,
+        grant: sizes.wire.config.n_pool, pinned: option.is_some(pins.place.n_pool)))
+    add_size_owner_row(mut rows, place, "place.wire", size_place_wire_charge(binding, sizes.wire)?)
+    list.push(mut pools, SizePool(owner: list.len(rows), kind: StorePool, grant: sizes.store.share,
+        pinned: option.is_some(pins.store_share) || option.is_some(binding.store_share)))
+    add_size_owner_row(mut rows, place, "place.store",
+        size_place_store_charge(binding, sizes.store)?)
+    Ok(())
+}
+
+fn size_place_growth(binding: SizePlaceBinding, base: EffectivePlaceSizes, pool: SizePool,
+    quota: u64) -> Result[SizePoolGrowth, SizeError] {
+    if pool.kind == WirePool {
+        let grant = size_wire_pool_ceiling(base.wire, binding.window, quota)?
+        let mut sized_wire: SizeWireQuote = clone(base.wire)
+        sized_wire.config.n_pool = grant
+        return Ok(SizePoolGrowth(grant, own_bytes: size_place_wire_charge(binding, sized_wire)?))
+    }
+    let grant = size_sum("store.share", pool.grant, quota)?
+    let store = size_store_share(binding.store, base.settings, grant)?
+    Ok(SizePoolGrowth(grant, own_bytes: size_place_store_charge(binding, store)?))
+}
+
+fn fund_size_place(binding: SizePlaceBinding, base: EffectivePlaceSizes, proof: SizeRootProof,
+    place_index: u64) -> Result[EffectivePlaceSizes, SizeError] {
+    let mut funded: EffectivePlaceSizes = clone(base)
+    funded.wire.config.n_pool = proof.pools[0u64].grant
+    funded.store = size_store_share(binding.store, base.settings, proof.pools[1u64].grant)?
+    funded.grant = proof.charges[place_index].grant
+    Ok(take funded)
+}
+
+fn check_size_allowance(path: String, current: Option[u64], expected: Option[u64]) -> Result[(),
+    SizeError] {
+    if current != expected {
+        return Error(
+            ConflictingSources(path: string.from(path), first: "config", second: "sizing plan"))
+    }
+    Ok(())
+}
+
+pub fn apply_place[G: send, H: shareable + inert + send, S: send, A: send](take config: PlaceConfig[
+    G, H, S, A], plan: SizePlan) -> Result[PlaceConfig[G, H, S, A], SizeError] {
+    let Some(binding) = view plan.shape.bindings.place else {
+        return Error(InvalidField(path: "place", reason: "the plan does not declare a Place"))
+    }
+    let Some(selected) = view plan.sizes.place else {
+        return Error(InvalidField(path: "place", reason: "the plan has no resolved Place"))
+    }
+    let before = place_sizing(config, binding.demand)?
+    let actual_target = launch_bytes(launch_target_bytes())
+    let reviewed_target = string.as_bytes(plan.shape.target)
+    if actual_target != reviewed_target {
+        return Error(StaleShape(path: "target", expected: clone(reviewed_target),
+            observed: take actual_target))
+    }
+    if before.release != binding.release || launch_n_place(config.n_place) != binding.n_place ||
+        before.sockets != binding.sockets || before.site != binding.site || before.fixed !=
+        binding.fixed || before.bind_bytes != binding.bind_bytes || before.service_width !=
+        binding.service_width || before.parked_width != binding.parked_width {
+        return Error(StaleShape(path: "place", expected: clone(binding.release),
+            observed: clone(before.release)))
+    }
+    check_size_allowance("place.publisher_bytes", before.direct.publisher_bytes,
+        binding.direct.publisher_bytes)?
+    check_size_allowance("store.share", before.store_share, binding.store_share)?
+    let mut expanded = take config
+    let mut session: WireConfig = clone(selected.wire.config)
+    session.site = replace(mut expanded.session.site, None)
+    session.socket.origin = clone(expanded.session.socket.origin)
+    session.socket.upgrade_ms = expanded.session.socket.upgrade_ms
+    session.socket.hello_ms = expanded.session.socket.hello_ms
+    session.socket.close_ms = expanded.session.socket.close_ms
+    session.socket.idle_ms = expanded.session.socket.idle_ms
+    expanded.session = take session
+    expanded.max_sessions = selected.wire.sessions
+    expanded.publisher_bytes = Some(selected.publisher_bytes)
+    expanded.backing.share = Some(selected.store.share)
+    expanded.sizes = store_size_settings(before.store)?
+    let store = size_store_share(before.store, expanded.sizes, selected.store.share)?
+    if store.head_bytes != selected.store.head_bytes || size_place_store_charge(before, store)? !=
+        size_place_store_charge(binding, selected.store)? {
+        return Error(InvalidField(path: "store.share", reason: "the Store quote changed"))
+    }
+    if let Some(app) = view selected.http {
+        let Some(take raw) = replace(mut expanded.http, None) else {
+            return Error(InvalidField(path: "place.http", reason: "the app builder changed"))
+        }
+        let Some(live) = view before.http else {
+            return Error(InvalidField(path: "place.http", reason: "the app quote changed"))
+        }
+        let budget = view app.budget
+        check_size_allowance("PlaceHttp.server_bytes", before.direct.server_bytes,
+            binding.direct.server_bytes)?
+        check_size_allowance("PlaceHttp.state_bytes", before.direct.state_bytes,
+            binding.direct.state_bytes)?
+        check_size_allowance("PlaceHttp.request_bytes", before.direct.request_bytes,
+            binding.direct.request_bytes)?
+        check_size_allowance("PlaceHttp.subscription_read_bytes",
+            before.direct.subscription_read_bytes, binding.direct.subscription_read_bytes)?
+        check_size_allowance("PlaceHttp.frame_bytes", before.direct.frame_bytes,
+            binding.direct.frame_bytes)?
+        check_size_allowance("PlaceHttp.stream_queue", before.direct.stream_queue,
+            binding.direct.stream_queue)?
+        let Some(transport) = quote_place_http_transport(budget.config, live.server.layout,
+            budget.state_bytes, live.server.upgrade_bytes, live.server.stream_bytes) else {
+            return Error(SizeOverflow(path: "PlaceHttp.server_bytes", operation: "live transport"))
+        }
+        let sessions = quote_place_http_sessions(budget.config, live.server.lifecycle)
+        let Some((_, _, relay)) = sized_relay(app.relay_config, live.server.relay_key_bytes,
+            live.server.reply_bytes, live.server.claims) else {
+            return Error(SizeOverflow(path: "PlaceHttp.server_bytes", operation: "live relay"))
+        }
+        if transport > app.transport || sessions > app.sessions || relay > app.relay {
+            return Error(InvalidField(path: "PlaceHttp.server_bytes",
+                reason: "the app quote exceeds the plan's transport, session or relay allowance"))
+        }
+        let mut applied = take raw
+        applied.http = clone(budget.config)
+        applied.relay = app.relay_config
+        applied.server_bytes = Some(app.server_bytes)
+        applied.state_bytes = Some(budget.state_bytes)
+        applied.request_bytes = Some(budget.request_bytes)
+        applied.subscription_read_bytes = Some(budget.read_bytes)
+        applied.frame_bytes = Some(budget.frame_bytes)
+        applied.stream_queue = Some(budget.stream_queue)
+        expanded.http = Some(take applied)
+    }
+    Ok(take expanded)
+}

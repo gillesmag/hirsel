@@ -58,10 +58,10 @@ fn same_room_membership(a: RoomGrant, b: RoomGrant) -> bool {
         !room_denied(b.grant)
 }
 
-fn room_accept_state(member: RoomMember, effective: RoomGrant, admission: u64,
-    publish_epoch: u32) -> bool {
+fn room_accept_state(member: RoomMember, selected: RoomGrant, admission: u64, publish_epoch: u32) ->
+    bool {
     member.admission != 0u64 && member.admission == admission && same_room_membership(member.grant,
-        effective) && effective.publish_epoch == publish_epoch && room_may_set(effective.grant)
+        selected) && selected.publish_epoch == publish_epoch && room_may_set(selected.grant)
 }
 
 fn room_update_state(mut member: RoomMember, value: Option[View[Bytes]]) {
@@ -86,9 +86,9 @@ type RoomPartIdentity: key + send {
     admission: u64,
 }
 
-fn room_accept_part(effective: RoomGrant, part: RoomPartIdentity, mut held_admission: u64) -> bool {
-    if effective.sub != part.sub || effective.instance != part.instance || effective.member_epoch !=
-        part.member_epoch || room_denied(effective.grant) {
+fn room_accept_part(selected: RoomGrant, part: RoomPartIdentity, mut held_admission: u64) -> bool {
+    if selected.sub != part.sub || selected.instance != part.instance || selected.member_epoch !=
+        part.member_epoch || room_denied(selected.grant) {
         return false
     }
     if held_admission == 0u64 {

@@ -7,8 +7,8 @@ fn sim_release_client(endpoint: s3.sim.Endpoint, c: Clock, tasks: Tasks, rnd: Ra
         bucket: "bucket", prefix: "", style: Virtual)
     let lane = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let due = clock.deadline_after_ms(host.mono_ns(c), 30000)
-    result.unwrap(s3.start_simulated(endpoint, tasks, take bucket, take credentials, c, rnd, lane,
-        due))
+    result.unwrap(
+        s3.start_simulated(endpoint, tasks, take bucket, take credentials, c, rnd, lane, due))
 }
 
 fn sim_release_options() -> store.Opening {
@@ -56,12 +56,12 @@ fn sim_release_round(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks, rnd: 
         supplied_store.group_commits = Some(1)
         take supplied_store
     }
-    let (take sized, _, _, capture, _) = result.unwrap(place_store(config))
+    let (take opening, _, _, capture, _) = result.unwrap(place_store(config))
     if let None = capture {
         fail("L56: the sim backing was sized as a directory")
     }
     let PlaceConfig(backing: take selected, ..) = take config
-    let mut options = take sized
+    let mut options = take opening
     options.settings.head_poll_ms = Some(600000)
     let started = open_selected(take selected, options, tasks, time, rnd)
     let (take opened, _) = match take started {
@@ -83,8 +83,8 @@ fn sim_release_round(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks, rnd: 
     result.unwrap(bind_query_slots(mut queries, handles))
     let mut b = Board(r: take queries, h: arc.new(clone(handles)), read_handle: store.reader(db,
         0)?, reads: publisher_reads(), base: RowsAt(take base), newest: None, subs: subscriptions())
-    let Mailbox(to: take out, from: take inbox, rounds: take reserved) = result.unwrap(mailbox(8u64,
-        RowsOnly))
+    let Mailbox(to: take out, from: take inbox, rounds: take reserved) = result.unwrap(
+        mailbox(8u64, RowsOnly))
     let mut rounds = take reserved
     let mut joined: List[Joiner] = list.new()
     let owner = failed_read_owner(mut joined, mut rounds, 1)
@@ -102,20 +102,21 @@ fn sim_release_round(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks, rnd: 
     let Some(initial_value) = view initial_group.rows[0u64].value else {
         fail("L56: missing initial row value")
     }
-    std.sim.history.check(std.sim.history.read(mut history, initial_req, initial.version,
-        initial_value))
+    std.sim.history.check(
+        std.sim.history.read(mut history, initial_req, initial.version, initial_value))
     let operation = code.describe(sim_release_tx)
     let codec: std.codec.Codec[Result[u64, u64]] = std.codec.of()
-    let (take key, _) = result.unwrap(describe_transact(code.identity(operation), code.revision(
-        operation), Recovered, std.codec.of_u64(), codec))
+    let (take key, _) = result.unwrap(describe_transact(code.identity(operation),
+        code.revision(operation), Recovered, std.codec.of_u64(), codec))
     let mut operations: Registry[(), Qh] = registry()
     result.unwrap(transact_recovered(mut operations, operation, 65536, DEFAULT_STEPS))
     let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take operations, h: arc.new(
-        take handles), out: take out, busy: map.new(), waiting: list.new(), group: list.new(),
-        last: None, held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
-        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, rnd, 1000000))
+        publish_images: true, anonymous: anonymous_streams(), r: take operations,
+        h: arc.new(take handles), out: take out, busy: map.new(), waiting: list.new(),
+        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
+        ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
+        session: None, desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, rnd, 1000000))
     let request = head_request(law_caller(1), store.StreamId(t: store.keyed_time(hd.db), n: 1u64),
         0, take key, word(7), copy_port(owner.to))
     head_batch(mut hd, take request, false, false)?
@@ -185,8 +186,8 @@ fn sim_release_round(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks, rnd: 
         Returned(data) => Some(clone(data)),
         _ => None,
     }
-    std.sim.history.check(std.sim.history.reply(mut history, 1, b"L56/stream-1/0", got.version,
-        replied))
+    std.sim.history.check(
+        std.sim.history.reply(mut history, 1, b"L56/stream-1/0", got.version, replied))
     std.sim.history.model(mut history, 6, sim_release_bytes(std.codec.of_u64(), 7u64))
     let update_req = std.sim.history.request(history, 1, Live)
     let changed = option.unwrap(group_payload(content))
@@ -202,8 +203,8 @@ fn sim_release_round(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks, rnd: 
     let _ = take hd
     let _ = take workers
     let next_client = sim_release_client(endpoint, time, tasks, rnd)
-    let authority = store.sim_authority(take next_client, sim_release_levels(), store.level_sync(
-        mut world)?, 30000)
+    let authority = store.sim_authority(take next_client, sim_release_levels(),
+        store.level_sync(mut world)?, 30000)
     let mut reopened_options = sim_release_options()
     reopened_options.settings.create = Some(false)
     reopened_options.claim_auth = Some(budget_adopt_auth())
