@@ -172,11 +172,33 @@ impl VerifiedRelease {
     }
 
     fn assemble_place_from(
+        self,
+        options: &NativeOptions,
+        counters: crate::reach::ReachCounters,
+        retained: Option<&mut PlaceLink>,
+        published: Option<&CodeStore>,
+    ) -> Result<BuildProduct, NativeStop> {
+        let library = installed_std_library(options.compiler);
+        self.assemble_place_with(options, counters, retained, published, library.as_deref())
+    }
+
+    pub(crate) fn assemble_place_image_with(
+        self,
+        options: &NativeOptions,
+        counters: crate::reach::ReachCounters,
+        retained: Option<&mut PlaceLink>,
+        library: Option<&Path>,
+    ) -> Result<BuildProduct, NativeStop> {
+        self.assemble_place_with(options, counters, retained, None, library)
+    }
+
+    fn assemble_place_with(
         mut self,
         options: &NativeOptions,
         mut counters: crate::reach::ReachCounters,
         mut retained: Option<&mut PlaceLink>,
         published: Option<&CodeStore>,
+        library: Option<&Path>,
     ) -> Result<BuildProduct, NativeStop> {
         let main = self.recipe().serve().expect("admitted Serve");
         let Role::Serve(wire::Serve::Place(placement)) = &main.role else {
@@ -194,6 +216,9 @@ impl VerifiedRelease {
             .ok_or_else(|| NativeStop::Entry("Serve lacks startup parameters".into()))?;
         let (mut options, decl) = launch_options(self.recipe(), parameters, None, options)?;
         options.output_kind = OutputKind::Module;
+        if options.backend == Backend::Llvm {
+            options.optimize = true;
+        }
         let phase = crate::meter::trace::span("Place verified projection");
         let export = self
             .place_image(std::convert::identity)
@@ -204,7 +229,8 @@ impl VerifiedRelease {
             .ok_or_else(|| NativeStop::Entry("unknown module target".into()))?;
         let environment =
             ContentHash::of_bytes(&crate::native::environment(&options, hirsel_mod::abi())?);
-        let mut members = place_members::Members::new(retained.is_some());
+        let mut members =
+            place_members::Members::new(retained.is_some() && options.backend != Backend::Llvm);
         let entry = &placement.factory.identity;
         let factory_unit = &export.units[entry];
         let declaration = factory_unit
@@ -241,9 +267,8 @@ impl VerifiedRelease {
             key("hirsel.place-factory.v1", &(target.triple(), &plan))?,
             || plan.emit_serving_factory(target).map_err(|e| e.to_string()),
         )?;
-        let server_adapter = export.units[&crate::program_exports::adapter_identity(entry)]
-            .module
-            .module();
+        let server_adapter_id = crate::program_exports::adapter_identity(entry);
+        let server_adapter = export.units[&server_adapter_id].module.module();
         let server_descriptor =
             server_adapter.descriptor_symbol(FuncId(0), &server_adapter.link_symbols()[0]);
         let binder = export.units[&placement.activation.identity].module.module();
@@ -291,51 +316,11 @@ impl VerifiedRelease {
             data_align: 64,
         };
         drop(self);
-        let mut bound = BTreeMap::new();
         let mut table = module_link::Binding {
             schema,
             ..Default::default()
         };
-        let phase = crate::meter::trace::span("Place member emission");
-        let mut objects = Vec::with_capacity(export.units.len());
-        let facts = export
-            .units
-            .values()
-            .map(|unit| {
-                members.facts(
-                    retained.as_deref(),
-                    unit.code.body.hash,
-                    unit.module.module(),
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let contracts = members.contracts(retained.as_deref(), &export.units, &facts)?;
-        for facts in &facts {
-            activation::merge_bindings(&mut table, &facts.bindings)?;
-        }
-        let units = export
-            .units
-            .into_iter()
-            .zip(&facts)
-            .map(|((identity, unit), facts)| (identity, unit, &**facts))
-            .collect();
         let store = Store::cas(&options.cas)?;
-        let placed = members.units(
-            retained.as_deref(),
-            environment,
-            (&store, published),
-            units,
-            &options,
-            &contracts,
-        )?;
-        drop(facts);
-        drop(contracts);
-        for (identity, member, sites) in placed {
-            objects.push(member);
-            bound.insert(identity, sites);
-        }
-        drop(phase);
-        let phase = crate::meter::trace::span("Place carriers and sites");
         let revisions = export
             .addresses
             .iter()
@@ -347,27 +332,194 @@ impl VerifiedRelease {
             })
             .collect::<Vec<_>>();
         drop(export.addresses);
-        let carriers = members.revision_carriers(retained.as_deref_mut(), target, &revisions)?;
-        drop(revisions);
-        let sources = place_members::ProjectionSources::for_members(
-            retained.as_deref_mut().and_then(|link| link.sources.take()),
-            target,
-            bound,
-            &members.reads,
-        )?;
-        let symbols = sources.table.clone();
-        let sites = if let Some(link) = retained.as_deref_mut() {
-            let bytes = sources.encoded.clone();
-            link.sources = Some(sources);
-            bytes
+        let (objects, symbols, sites, compiled, use_retained) = if options.backend == Backend::Llvm
+        {
+            let phase = crate::meter::trace::span("Place partitioned LLVM emission");
+            for unit in export.units.values() {
+                activation::collect_bindings(unit.module.module(), &mut table)?;
+            }
+            let mut units: BTreeMap<Identity, Unit> = export
+                .units
+                .into_iter()
+                .map(|(identity, unit)| {
+                    let values: crate::instances::Bindings = (!unit.values.is_empty()).then(|| {
+                        unit.values
+                            .into_iter()
+                            .map(|(path, v)| (path, Arc::unwrap_or_clone(v)))
+                            .collect()
+                    });
+                    (
+                        identity,
+                        Unit {
+                            code: unit.code,
+                            module: UnitModule::Decoded(Box::new(unit.module.into_module())),
+                            values,
+                            annex: unit.annex,
+                            builtins: unit.builtins,
+                            memo: None,
+                            coverage: None,
+                        },
+                    )
+                })
+                .collect();
+            let std = std_side(&units, entry, library, &options)?;
+            counters.std_lowered = std.lowered;
+            let mut entered = vec![placement.activation.identity.clone(), server_adapter_id];
+            for (identity, unit) in &units {
+                if identity != entry
+                    && unit
+                        .unbound()
+                        .functions
+                        .iter()
+                        .any(|f| f.pack_export && f.body.is_some())
+                {
+                    entered.push(identity.clone());
+                }
+            }
+            entered.sort();
+            entered.dedup();
+            units.retain(|identity, _| {
+                identity == entry || entered.contains(identity) || !std.roots.contains(identity)
+            });
+            let Bindings {
+                sources,
+                key: sources_key,
+                ..
+            } = bind_annexes(
+                &mut units,
+                &BTreeMap::new(),
+                &std.points,
+                true,
+                Some(Some(std.key)),
+            )?;
+            let codegen = key(
+                "hirsel.place-release-program.v1",
+                &(
+                    root,
+                    std.key,
+                    std.lent_key(),
+                    environment,
+                    options.instance_limit,
+                    &entered,
+                ),
+            )?;
+            let emitted = release::release_objects(
+                units,
+                entry,
+                std,
+                &options,
+                (hirsel_mod::abi(), Some(codegen), &entered),
+                &store,
+                false,
+            )?;
+            let mut raw_members = Vec::with_capacity(emitted.objects.len());
+            let mut keys = Vec::with_capacity(emitted.objects.len());
+            let mut compiled = 0usize;
+            let mut objects = Vec::with_capacity(emitted.objects.len());
+            for object in emitted.objects {
+                compiled += usize::from(object.compiled);
+                let bytes = object.bytes.expect("a held release object");
+                objects.push(members.reads.decode(&bytes).map_err(NativeStop::Module)?);
+                keys.push((object.identity, object.check));
+                raw_members.push(bytes);
+            }
+            let (sources, _) =
+                crate::native_entry::runtime_sources(&sources, sources_key, &raw_members, &keys)?;
+            drop(raw_members);
+            drop(phase);
+            let phase = crate::meter::trace::span("Place carriers and sites");
+            let sites = crate::native_entry::encode_module_sources(&sources)
+                .map_err(|e| NativeStop::Module(e.to_string()))?;
+            let symbols = crate::native_entry::emit_module_support_with_sites(
+                target,
+                &sources,
+                &emitted.release_sites,
+                &[],
+            )
+            .map_err(|e| NativeStop::Module(e.to_string()))?;
+            let symbols = members.reads.decode(&symbols).map_err(NativeStop::Module)?;
+            drop(phase);
+            (objects, symbols, sites, compiled, false)
         } else {
-            sources.encoded
+            let mut bound = BTreeMap::new();
+            let phase = crate::meter::trace::span("Place member emission");
+            let mut objects = Vec::with_capacity(export.units.len());
+            let facts = export
+                .units
+                .values()
+                .map(|unit| {
+                    members.facts(
+                        retained.as_deref(),
+                        unit.code.body.hash,
+                        unit.module.module(),
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let contracts = members.contracts(retained.as_deref(), &export.units, &facts)?;
+            for facts in &facts {
+                activation::merge_bindings(&mut table, &facts.bindings)?;
+            }
+            let units = export
+                .units
+                .into_iter()
+                .zip(&facts)
+                .map(|((identity, unit), facts)| (identity, unit, &**facts))
+                .collect();
+            let placed = members.units(
+                retained.as_deref(),
+                environment,
+                (&store, published),
+                units,
+                &options,
+                &contracts,
+            )?;
+            drop(facts);
+            drop(contracts);
+            for (identity, member, sites) in placed {
+                objects.push(member);
+                bound.insert(identity, sites);
+            }
+            drop(phase);
+            let phase = crate::meter::trace::span("Place carriers and sites");
+            let sources = place_members::ProjectionSources::for_members(
+                retained.as_deref_mut().and_then(|link| link.sources.take()),
+                target,
+                bound,
+                &members.reads,
+            )?;
+            let symbols = sources.table.clone();
+            let sites = if let Some(link) = retained.as_deref_mut() {
+                let bytes = sources.encoded.clone();
+                link.sources = Some(sources);
+                bytes
+            } else {
+                sources.encoded
+            };
+            drop(phase);
+            (objects, symbols, sites, members.emitted, true)
         };
-        drop(phase);
+        let carriers = members.revision_carriers(
+            if use_retained {
+                retained.as_deref_mut()
+            } else {
+                None
+            },
+            target,
+            &revisions,
+        )?;
+        drop(revisions);
         let mut inputs = vec![carriers, symbols, wrapper];
         if let Some(bytes) = baseline_fma(target) {
             let key = key("hirsel.place-baseline.v1", &target.triple())?;
-            inputs.push(members.support(retained.as_deref(), key, || Ok(bytes.to_vec()))?);
+            inputs.push(members.support(
+                if use_retained {
+                    retained.as_deref()
+                } else {
+                    None
+                },
+                key,
+                || Ok(bytes.to_vec()),
+            )?);
         }
         inputs.extend(objects);
         if retained.is_some() {
@@ -383,7 +535,11 @@ impl VerifiedRelease {
             &roots,
             sites,
             Some(table),
-            retained.as_deref_mut().map(|r| &mut r.layout),
+            if use_retained {
+                retained.as_deref_mut().map(|r| &mut r.layout)
+            } else {
+                None
+            },
         )
         .map_err(|reason| {
             if let Some(symbol_name) = reason.strip_prefix("the release reaches ")
@@ -430,7 +586,9 @@ impl VerifiedRelease {
             crate::working_sets::release_unused_pages();
         }
         drop(phase);
-        if let Some(reason) = retained.as_deref().and_then(|link| link.layout.refusal()) {
+        if use_retained
+            && let Some(reason) = retained.as_deref().and_then(|link| link.layout.refusal())
+        {
             crate::meter::trace::mark("Place full link, because:");
             crate::meter::trace::mark(reason);
         }
@@ -472,7 +630,7 @@ impl VerifiedRelease {
             assembly: None,
             placement: summary,
             revision: hirsel_core_ir::code_revision(placement.activation.address),
-            compiled: members.emitted,
+            compiled,
             linked: true,
             observation_mode: false,
             debug_lines: options.debug_lines,
@@ -481,7 +639,7 @@ impl VerifiedRelease {
         };
         match write_error {
             None => {
-                if let Some(retained) = retained {
+                if use_retained && let Some(retained) = retained {
                     members.retain(retained, environment);
                 }
                 Ok(product)
@@ -492,6 +650,15 @@ impl VerifiedRelease {
             }),
         }
     }
+}
+
+fn installed_std_library(compiler: hirsel_core_ids::CompilerIdentity) -> Option<PathBuf> {
+    let executable = hirsel_host_tools::compiler_executable().ok()?;
+    let installed = crate::installation::Installed::discover(&executable).ok()??;
+    installed
+        .product(compiler, "std")
+        .ok()?
+        .map(|image| image.store_root())
 }
 
 impl crate::code_admission::RuntimeRelease {

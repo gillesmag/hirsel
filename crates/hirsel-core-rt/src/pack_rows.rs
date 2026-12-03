@@ -77,6 +77,7 @@ mod functions {
         hirsel_core_telemetry_drain, hirsel_core_telemetry_emit, hirsel_core_telemetry_open,
     };
     pub(super) use hirsel_rt_kernel::units_lang::*;
+    pub(super) use libc::memcmp as bcmp;
     pub(super) use libc::{memcmp, memcpy, memmove, memset};
 
     #[expect(unsafe_code, reason = "libc declarations for the native linker")]

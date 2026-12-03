@@ -14,6 +14,15 @@ use std::time::Duration;
 
 #[test]
 fn packed_open_place_serves_with_store_authority_only() {
+    packed_open_place_serves("cranelift", false);
+}
+
+#[test]
+fn packed_open_place_serves_with_llvm_partitioned_module() {
+    packed_open_place_serves("llvm", true);
+}
+
+fn packed_open_place_serves(backend: &str, optimize: bool) {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let compiler = repo.join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap());
     let work = tempfile::tempdir().unwrap();
@@ -82,7 +91,7 @@ fn packed_open_place_serves_with_store_authority_only() {
         .args([
             "--source-core",
             "--backend",
-            "cranelift",
+            backend,
             "--emit",
             "recipe",
             "--set",
@@ -127,7 +136,7 @@ fn packed_open_place_serves_with_store_authority_only() {
         ));
         release.recipe().launch.n_place
     };
-    let options = NativeOptions::development(
+    let mut options = NativeOptions::development(
         compiler,
         hirsel_core_driver::host::HOST_TARGET.triple().to_owned(),
         PathBuf::new(),
@@ -135,15 +144,49 @@ fn packed_open_place_serves_with_store_authority_only() {
         module.clone(),
         dir.join("assembly-store"),
     );
-    let module = packed_module(
+    options.optimize = optimize;
+    let first = packed_module(
         &CodeStore::new(&code),
         root,
         &local_admission_limits(),
         &options,
     )
     .unwrap()
-    .expect("an open-class Place must assemble a packed module")
-    .executable;
+    .expect("an open-class Place must assemble a packed module");
+    let module = first.executable;
+    let first_bytes = fs::read(&module).unwrap();
+    let parsed = hirsel_mod::Module::parse(&first_bytes).unwrap();
+    assert_eq!(
+        parsed.header.backend,
+        if backend == "llvm" {
+            hirsel_mod::Backend::Llvm
+        } else {
+            hirsel_mod::Backend::Cranelift
+        }
+    );
+    if backend == "llvm" {
+        let warm_out = dir.join("place-warm.mod");
+        let mut warm_options = options.clone();
+        warm_options.output = warm_out.clone();
+        let warm = packed_module(
+            &CodeStore::new(&code),
+            root,
+            &local_admission_limits(),
+            &warm_options,
+        )
+        .unwrap()
+        .expect("warm LLVM packed module");
+        assert_eq!(warm.compiled, 0, "warm LLVM packed module hit cache");
+        assert_eq!(
+            warm.reach.std_lowered, 0,
+            "warm LLVM packed module reused cached std_side"
+        );
+        assert_eq!(
+            fs::read(&warm_out).unwrap(),
+            first_bytes,
+            "warm LLVM packed module matches cold bytes"
+        );
+    }
 
     let store = work.path().join("store");
     let scratch = work.path().join("scratch");

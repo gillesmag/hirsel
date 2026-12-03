@@ -472,6 +472,11 @@ pub(super) fn emit_bound(
             module, &symbols, &recipes, options, object_key, instance, cache,
         ),
         Backend::Llvm => {
+            if options.optimize && options.output_kind == OutputKind::Module {
+                return Err(
+                    "optimised LLVM modules assemble through partitioned release emission".into(),
+                );
+            }
             let target = hirsel_core_layout::Target::from_triple(&options.target)
                 .ok_or_else(|| format!("unsupported LLVM target {}", options.target))?;
             let emitted = hirsel_llvm_lazy::core::emit_instance(

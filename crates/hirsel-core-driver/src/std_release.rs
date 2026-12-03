@@ -126,12 +126,13 @@ pub(crate) struct StdSide {
 }
 
 /// The units a side lowers, each reached from its roots.
+#[derive(Clone)]
 struct SideUnits {
     roots: Vec<Identity>,
     units: BTreeMap<Identity, Unit>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ModuleRoots {
     roots: Vec<Identity>,
     reached: BTreeSet<Identity>,
@@ -185,7 +186,11 @@ pub(crate) fn std_side(
     if let Some(side) = prebuilt_side(units, library, kin)? {
         return Ok(side);
     }
-    let (roots, reached) = select::program_side(units, entry);
+    let (roots, reached) = if options.output_kind == hirsel_core_layout::OutputKind::Module {
+        select::module_side(units, entry)
+    } else {
+        select::program_side(units, entry)
+    };
     if roots.is_empty() {
         return Ok(empty(side_key(kin, false, &[], &[])?));
     }
@@ -406,18 +411,32 @@ pub(crate) struct PrebuiltStd {
 impl PrebuiltStd {
     /// Lower the side, generate every part's object, and publish them.
     pub(crate) fn lower(self, consumer_llvm: Option<&Path>) -> Result<(), NativeStop> {
-        // The shipping release builds, which observe no logical charges.
-        let generator = Generator {
-            compiler: self.compiler,
-            target: &self.target,
-            observe_charge: false,
-            recording: false,
-            track_pack_owners: false,
-            capture: false,
+        let llvm = crate::tool_inputs::release_std_llvm(consumer_llvm)?;
+        // Publish both the shipping executable side and the packed-module side
+        // so packed Places reuse prebuilt std objects without re-lowering them.
+        // Clone only for the first pass so the second moves without doubling
+        // resident Core units during LLVM optimization.
+        let publish = |track_pack_owners: bool,
+                       pack_module: bool,
+                       units: SideUnits,
+                       modules: Vec<ModuleRoots>|
+         -> Result<(), NativeStop> {
+            let generator = Generator {
+                compiler: self.compiler,
+                target: &self.target,
+                observe_charge: false,
+                recording: false,
+                track_pack_owners,
+                pack_module,
+                capture: false,
+            };
+            let kin = generator.kin(llvm)?;
+            let (_, key, _, _) = lower(&generator, kin, units, &self.store, modules, None)?;
+            self.store.put_keyed(prebuilt_name(kin)?, &encode(&key)?)?;
+            Ok(())
         };
-        let kin = generator.kin(crate::tool_inputs::release_std_llvm(consumer_llvm)?)?;
-        let (_, key, _, _) = lower(&generator, kin, self.units, &self.store, self.modules, None)?;
-        self.store.put_keyed(prebuilt_name(kin)?, &encode(&key)?)?;
+        publish(false, false, self.units.clone(), self.modules.clone())?;
+        publish(true, true, self.units, self.modules)?;
         Ok(self.store.commit()?)
     }
 }
@@ -571,6 +590,7 @@ fn lower_module(
         .ok_or_else(|| NativeStop::Entry("the release std has no root".into()))?;
     let (mut module, _) = release::join_modules(&first, &reached, modules, |_| FuncId(0))?;
     module.track_pack_owners = options.track_pack_owners;
+    module.pack_module = options.pack_module;
     module.law_observation = options.recording;
     // The joined module holds every body LLVM lowers; the per-unit modules
     // are not read again, so they leave before the optimiser runs.
@@ -697,66 +717,11 @@ fn lower_module(
     Ok(program.lent)
 }
 
-/// What a release std's lowering reads besides its units: the toolchain and
-/// variant its key names. A side is lowered under `SIDE_INSTANCE_LIMIT`,
-/// whatever a program's own limit.
-struct Generator<'a> {
-    compiler: hirsel_core_ids::CompilerIdentity,
-    target: &'a str,
-    observe_charge: bool,
-    recording: bool,
-    track_pack_owners: bool,
-    /// A capture build's std (`docs/capture-build.md`): its bodies hold
-    /// capture frames, so no other build's side serves it.
-    capture: bool,
-}
-
 /// The instance limit every release std is walked and lowered under: the
 /// side is a function of the std's content, never of the program it serves.
 const SIDE_INSTANCE_LIMIT: usize = crate::native::DEFAULT_INSTANCE_LIMIT;
 
-impl<'a> Generator<'a> {
-    fn of(options: &'a NativeOptions) -> Self {
-        Self {
-            compiler: options.compiler,
-            target: &options.target,
-            observe_charge: options.logical_charge_report.is_some(),
-            recording: options.recording,
-            track_pack_owners: options.output_kind != hirsel_core_layout::OutputKind::Executable,
-            capture: options.capture,
-        }
-    }
-
-    /// The toolchain and variant a side's code is a function of besides its
-    /// units: every side of one kin is lowered by the same generator. The
-    /// runtime a program links is not one: the side's code reads none of it.
-    fn kin(&self, llvm: ContentHash) -> io::Result<ContentHash> {
-        let compiler = self.compiler.0;
-        let kin = crate::native::key(
-            "hirsel.core-std-kin.v1",
-            &(
-                STD_SCHEMA,
-                compiler,
-                llvm,
-                self.target,
-                self.observe_charge,
-                self.recording,
-                self.track_pack_owners,
-                !hirsel_llvm_lazy::core::facts_enabled(),
-            ),
-        )?;
-        // A capture build appends its tag; any other kin is as it was.
-        if self.capture {
-            return crate::native::key(
-                "hirsel.core-std-kin.v1",
-                &(kin, hirsel_core_ir::capture::KEY_TAG),
-            );
-        }
-        Ok(kin)
-    }
-}
-
-use stored::side_key;
+use stored::{Generator, side_key};
 
 /// Hold the side's store through inlining and object generation.
 fn side(

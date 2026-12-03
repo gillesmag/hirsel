@@ -18,7 +18,9 @@ pub(super) fn owned(sections: &[Section], symbols: &[InputSymbol]) -> Owned {
     let mut descriptors = HashMap::new();
     let mut owner = HashMap::new();
     for (i, y) in symbols.iter().enumerate() {
-        if !strong_data(y) || !y.name.ends_with(b"$static") {
+        if !strong_data(y)
+            || (!y.name.ends_with(b"$static") && !y.name.ends_with(b"$pack_callable"))
+        {
             continue;
         }
         let section = &sections[y.section.unwrap()];

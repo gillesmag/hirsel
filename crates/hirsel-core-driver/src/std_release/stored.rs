@@ -123,6 +123,66 @@ pub(super) fn code_name(key: ContentHash, i: usize) -> io::Result<ContentHash> {
 /// the image's store.
 pub(crate) const PREBUILT: &str = "release-std";
 
+/// What a release std's lowering reads besides its units: the toolchain and
+/// variant its key names. A side is lowered under `SIDE_INSTANCE_LIMIT`,
+/// whatever a program's own limit.
+pub(super) struct Generator<'a> {
+    pub(super) compiler: hirsel_core_ids::CompilerIdentity,
+    pub(super) target: &'a str,
+    pub(super) observe_charge: bool,
+    pub(super) recording: bool,
+    pub(super) track_pack_owners: bool,
+    pub(super) pack_module: bool,
+    /// A capture build's std (`docs/capture-build.md`): its bodies hold
+    /// capture frames, so no other build's side serves it.
+    pub(super) capture: bool,
+}
+
+impl<'a> Generator<'a> {
+    pub(super) fn of(options: &'a NativeOptions) -> Self {
+        Self {
+            compiler: options.compiler,
+            target: &options.target,
+            observe_charge: options.logical_charge_report.is_some(),
+            recording: options.recording,
+            track_pack_owners: options.output_kind != hirsel_core_layout::OutputKind::Executable,
+            pack_module: options.output_kind == hirsel_core_layout::OutputKind::Module,
+            capture: options.capture,
+        }
+    }
+
+    /// The toolchain and variant a side's code is a function of besides its
+    /// units: every side of one kin is lowered by the same generator. The
+    /// runtime a program links is not one: the side's code reads none of it.
+    pub(super) fn kin(&self, llvm: ContentHash) -> io::Result<ContentHash> {
+        let compiler = self.compiler.0;
+        let mut kin = crate::native::key(
+            "hirsel.core-std-kin.v1",
+            &(
+                STD_SCHEMA,
+                compiler,
+                llvm,
+                self.target,
+                self.observe_charge,
+                self.recording,
+                self.track_pack_owners,
+                !hirsel_llvm_lazy::core::facts_enabled(),
+            ),
+        )?;
+        if self.pack_module {
+            kin = crate::native::key("hirsel.core-std-kin.v1", &(kin, "hirsel.pack-module.v1"))?;
+        }
+        // A capture build appends its tag; any other kin is as it was.
+        if self.capture {
+            return crate::native::key(
+                "hirsel.core-std-kin.v1",
+                &(kin, hirsel_core_ir::capture::KEY_TAG),
+            );
+        }
+        Ok(kin)
+    }
+}
+
 /// The name the key of the side prebuilt for `kin` is stored under.
 pub(super) fn prebuilt_name(kin: ContentHash) -> io::Result<ContentHash> {
     crate::native::key("hirsel.core-std-prebuilt.v1", &kin)

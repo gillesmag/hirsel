@@ -730,6 +730,7 @@ impl Prepared<'_> {
                 Some(debug) => sink::native::NativeSink::release(context, debug),
                 None => sink::native::NativeSink::new(context),
             };
+            native.no_jump_tables = provided.no_jump_tables;
             let produce = |sink: &mut dyn Sink| {
                 let mut sites = self.number_sites.then(|| ReleaseSites {
                     partition: label,
@@ -758,7 +759,9 @@ impl Prepared<'_> {
                 close_partition(module, recipes, &foreign, names, &mut native);
             }
             if let Some(dir) = self.printed {
-                let text = debug().map_or_else(sink::TextSink::default, sink::TextSink::release);
+                let mut text =
+                    debug().map_or_else(sink::TextSink::default, sink::TextSink::release);
+                text.no_jump_tables = provided.no_jump_tables;
                 printed_oracle(
                     std::path::Path::new(dir),
                     module,
@@ -857,7 +860,7 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
         prepay_step_trees: true,
         release_sites: number_sites,
         versions: versions.as_ref(),
-        no_jump_tables: false,
+        no_jump_tables: module.pack_module,
     };
     let recipes = hirsel_core_layout::compute(&module.types).expect("producer layouts");
     let debug_items = number_sites.then(|| std::sync::Arc::<[_]>::from(module.items.clone()));

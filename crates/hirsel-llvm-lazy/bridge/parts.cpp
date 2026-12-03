@@ -435,7 +435,9 @@ Owned owned_descriptors(Module &m) {
     Owned owned;
     StringMap<const Function *> owner;
     for (GlobalVariable &g : m.globals()) {
-        if (!g.hasWeakODRLinkage() || !g.isConstant() || !g.getName().ends_with("$static")) continue;
+        if (!g.hasWeakODRLinkage() || !g.isConstant() ||
+            (!g.getName().ends_with("$static") && !g.getName().ends_with("$pack_callable")))
+            continue;
         auto *init = dyn_cast_or_null<ConstantStruct>(g.hasInitializer() ? g.getInitializer() : nullptr);
         if (!init || init->getNumOperands() == 0) continue;
         auto [code, base] = symbol_distance(init->getOperand(0));

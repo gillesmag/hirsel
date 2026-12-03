@@ -367,6 +367,9 @@ static void register_carriers(LLVMModuleRef module, LLVMContextRef context,
         LLVMSetFunctionCallConv(twin, convention);
         LLVMAddAttributeAtIndex(twin, LLVMAttributeFunctionIndex,
             LLVMCreateEnumAttribute(context, cold, 0));
+        LLVMAttributeRef njt = LLVMGetStringAttributeAtIndex(
+            f, LLVMAttributeFunctionIndex, "no-jump-tables", 14);
+        if (njt) LLVMAddAttributeAtIndex(twin, LLVMAttributeFunctionIndex, njt);
         // The twin's words: lengths keep their bound; other parameters keep
         // the definition's attributes.
         unsigned range = LLVMGetEnumAttributeKindForName("range", 5), at = 0;

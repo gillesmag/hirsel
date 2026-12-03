@@ -89,3 +89,53 @@ pub(super) fn program_side(
         reached.into_iter().cloned().collect(),
     )
 }
+
+/// All non-held plain library roots reached by a packed module and their
+/// transitive library dependencies. Unlike an executable whose entry is `main`,
+/// a packed Place's entry is its serving factory and almost all plain `std`
+/// calls come from Runner/Store/Place helpers; keeping those out of the Place's
+/// partitioned LLVM unit lets the module reuse one cached release std.
+pub(super) fn module_side(
+    units: &BTreeMap<Identity, Unit>,
+    entry: &Identity,
+) -> (Vec<Identity>, BTreeSet<Identity>) {
+    let plain = |identity: &Identity| {
+        identity != entry
+            && library(&identity.definition)
+            && identity.closures.is_empty()
+            && identity.dictionaries.is_empty()
+    };
+    let mut edges = BTreeMap::new();
+    let mut roots = Vec::new();
+    for (identity, unit) in units {
+        if !library(&identity.definition) {
+            continue;
+        }
+        let module = unit.unbound();
+        let dependencies = module
+            .functions
+            .iter()
+            .filter(|f| f.body.is_none())
+            .map(|f| module.identity(f.instance))
+            .filter_map(|callee| units.get_key_value(&callee))
+            .map(|(callee, _)| callee)
+            .collect::<Vec<_>>();
+        edges.insert(identity, dependencies);
+        if plain(identity) && !held::root(&module, FuncId(0)) {
+            roots.push(identity);
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut work = roots.clone();
+    while let Some(identity) = work.pop() {
+        if let Some(dependencies) = edges.get(identity)
+            && seen.insert(identity)
+        {
+            work.extend(dependencies.iter().copied());
+        }
+    }
+    (
+        roots.into_iter().cloned().collect(),
+        seen.into_iter().cloned().collect(),
+    )
+}

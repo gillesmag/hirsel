@@ -32,7 +32,7 @@ pub(crate) fn emit_native_module_in_context(
             prepay_step_trees: true,
             release_sites: false,
             versions,
-            no_jump_tables: false,
+            no_jump_tables: module.pack_module,
         },
     )?;
     native.share_cleanup(target);

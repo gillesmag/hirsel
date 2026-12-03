@@ -309,6 +309,11 @@ impl Members {
         options: &NativeOptions,
         contracts: &ViewContracts,
     ) -> Result<Vec<(Identity, Member, Arc<binding::Bound>)>, NativeStop> {
+        if options.backend == Backend::Llvm {
+            return Err(NativeStop::Entry(
+                "LLVM Place modules assemble through partitioned release emission".into(),
+            ));
+        }
         let cleanups = place_objects::Cleanups::new(
             prior
                 .filter(|link| link.cleanup_environment == Some(environment))

@@ -444,7 +444,9 @@ impl<'a> Input<'a> {
         };
         let mut descriptors = HashMap::new();
         for (i, y) in self.symbols.iter().enumerate() {
-            if !strong_data(y) || !y.name.ends_with(b"$static") {
+            if !strong_data(y)
+                || (!y.name.ends_with(b"$static") && !y.name.ends_with(b"$pack_callable"))
+            {
                 continue;
             }
             let section = &self.sections[y.section.unwrap()];

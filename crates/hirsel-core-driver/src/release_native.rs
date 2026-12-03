@@ -418,6 +418,7 @@ fn emit_release_image(
     joined.external_call_sites = !options.foreign_grants.is_empty();
     joined.law_observation = options.recording;
     joined.track_pack_owners = options.output_kind != hirsel_core_layout::OutputKind::Executable;
+    joined.pack_module = options.output_kind == hirsel_core_layout::OutputKind::Module;
     joined.store_teardown = options.store_teardown;
     joined.coverage = options.coverage.clone();
     let _context = hirsel_guard::process_memory_context(format!(
@@ -879,10 +880,19 @@ fn prepare_release_unit(
         }
     }
     let mut owners = owners.into_iter();
+    let variant_roots: Vec<Identity>;
+    let roots = if entered.is_empty() {
+        crate::callable_variants::Roots::Entry(&entry.definition)
+    } else {
+        variant_roots = std::iter::once(entry.clone())
+            .chain(entered.iter().filter(|id| *id != entry).cloned())
+            .collect();
+        crate::callable_variants::Roots::All(&variant_roots)
+    };
     let body_keys = crate::callable_variants::prepare_inputs(
         &mut modules,
         &reached,
-        crate::callable_variants::Roots::Entry(&entry.definition),
+        roots,
         options.instance_limit,
         |identity| {
             let owner = owners.next().expect("an owner for each reached module");

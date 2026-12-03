@@ -148,3 +148,65 @@ fn serving_pack7_refuses_disallowed_import_rows() {
         "incomplete PACK-7 row coverage: admitted={admitted} launch={refused_launch} foreign={refused_foreign} exec={refused_exec}"
     );
 }
+
+/// Regression law (6478): the superseded 1-fn-at-a-time LLVM packed-module loop
+/// is deleted; both `Members::units` and optimised `OutputKind::Module`
+/// `emit_bound` refuse `Backend::Llvm` explicitly.
+#[test]
+fn llvm_packed_module_refuses_single_unit_loop() {
+    use crate::native::{Backend, Link, NativeOptions};
+    use crate::store::Store;
+    use hirsel_core_ids::{ContentHash, DefPath};
+    use hirsel_core_ir::extent::ViewContracts;
+    use hirsel_core_ir::{Identity, Module};
+    use hirsel_core_layout::OutputKind;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = NativeOptions::development(
+        hirsel_core_ids::CompilerIdentity::new(ContentHash([0; 32])),
+        crate::host::HOST_TARGET.triple().to_owned(),
+        std::path::PathBuf::new(),
+        Link::Driver(std::path::PathBuf::new()),
+        dir.path().join("place.mod"),
+        dir.path().join("cas"),
+    );
+    options.backend = Backend::Llvm;
+    options.optimize = true;
+    options.output_kind = OutputKind::Module;
+
+    let store = Store::cas(&options.cas).unwrap();
+    let mut members = super::super::place_members::Members::default();
+    let err = members
+        .units(
+            None,
+            ContentHash([0; 32]),
+            (&store, None),
+            Vec::new(),
+            &options,
+            &ViewContracts::default(),
+        )
+        .err()
+        .expect("Members::units must refuse Backend::Llvm");
+    assert!(
+        matches!(err, crate::NativeStop::Entry(ref msg) if msg.contains("partitioned release")),
+        "unexpected Members::units refusal: {err:?}"
+    );
+
+    let module = Module::default();
+    let identity = Identity::plain(DefPath::from_full("app@1/main/entry").unwrap());
+    let mut glue = crate::native::glue::Transient::default();
+    let err = crate::native::emit_bound(
+        std::borrow::Cow::Borrowed(&module),
+        (Vec::new(), &Default::default()),
+        &options,
+        ContentHash([0; 32]),
+        &identity,
+        &mut glue,
+        None,
+    )
+    .expect_err("emit_bound must refuse optimised LLVM OutputKind::Module");
+    assert!(
+        err.contains("partitioned release"),
+        "unexpected emit_bound refusal: {err}"
+    );
+}
