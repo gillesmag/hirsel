@@ -142,7 +142,8 @@ bool tree_sitter_hirsel_external_scanner_scan(void *payload, TSLexer *lexer, con
     if (lexer->lookahead == 'r' && valid[RAW_BYTE_STRING]) return raw_string(lexer, true);
     if (!valid[BYTES_MODE] || valid[ERROR_RECOVERY] || !keyword(lexer, "ytes")) return false;
     lexer->mark_end(lexer);
-    if (next_token(lexer) == '[') return false;
+    const int32_t next = next_token(lexer);
+    if (next == '[' || next == ':') return false;
     lexer->result_symbol = BYTES_MODE;
     return true;
   }

@@ -36,8 +36,10 @@ take copy view type resource scoped region bound
 pub opaque const where true false bytes
 ```
 
-A keyword cannot be declared or used as a name anywhere, after a `.` included. These names
-are contextual and ordinary elsewhere: `drop` after a resource declaration; `plain`, `shareable`, `send`, `cross`, `key`, `ordered`, `integer`, `float`, `packed`,
+A keyword can name a record field or a labelled variant payload. It can be written as a
+constructor or pattern label, or as the field of a projection after a `.`. A record field
+may also use a keyword as its former name after `was`. In other positions a keyword cannot
+be used as a name. These words are contextual and ordinary elsewhere: `drop` after a resource declaration; `plain`, `shareable`, `send`, `cross`, `key`, `ordered`, `integer`, `float`, `packed`,
 `streamable`, `codec` and `inert` in a bound list; `via` after a bound list, and `to` and `from` in
 its parentheses; `removed` before a field or variant name; `was` after a type's bounds, and after a field's type or a variant on the same line; `own` before `fn` in a type; `waits` after a function or callable header; `noalloc` after a function, callable or closure header, after `waits`, and after a finalizer's parameter; `steps` after `bound`, as a parameter mark and as an argument mark; `clone` at the start of an item; `pkg` in the visibility position of a named declaration; `cold` before `fn` at the start of a function item; `limit` and `forever` after `loop` or a `while` condition, before the body; `grant` after a type's bounds. Library types and functions, including `Region`,
 `View`, `Rc`, `Arc` and `Capacity`, are ordinary names. `_` is the discard pattern, and after `const` it names an assertion
@@ -248,16 +250,19 @@ outlives    = "where", place, ":", place, { ",", place, ":", place } ;
 type-def    = [ "resource" | "scoped" ], "type", name, [ generics ],
               [ ":", bounds, { former }, [ via ] ], [ "grant", "bytes", integer ],
               ( fields | "=", type-rhs | empty ), [ drop ] ;
+member-name = name | keyword ;   (* LANG-2 *)
 fields      = "{", [ field, { entry-sep, field }, [ entry-sep ] ], "}" ;
 via         = "via", type, "(", "to", ":", name, ",", "from", ":", name, ")" ;
 former      = "was", name, { ".", name } ;
-field       = name, ":", type, { was }, [ "=", scalar ] | "removed", name, ":", type, { was } ;
+field       = member-name, ":", type, { was-field }, [ "=", scalar ]
+            | "removed", member-name, ":", type, { was-field } ;
+was-field   = "was", member-name ;
 was         = "was", name ;
 type-rhs    = variant, "|", variant, { "|", variant }
             | name, "(", list(payload), ")"
             | type ;
 variant     = [ "removed" ], name, [ "(", list(payload), ")" ], { was } ;
-payload     = [ name, ":" ], type ;
+payload     = [ member-name, ":" ], type ;
 drop        = "drop", "(", name, ")", [ "noalloc" ], block ;
 
 (* types *)
@@ -296,9 +301,9 @@ additive    = product, { ( "+" | "-" ), product } ;
 product     = prefix, { ( "*" | "/" | "%" ), prefix } ;
 prefix      = ( "-" | "!" | "~" | "take" | "mut" | "copy" | "view" ), prefix | postfix ;
 postfix     = primary, { "(", list(argument), ")" | "[", expression, "]"
-                       | ".", ( name | digits(digit) ) | "?" }, [ "?=>", mapper ] ;
+                       | ".", ( member-name | digits(digit) ) | "?" }, [ "?=>", mapper ] ;
 mapper      = type-path | "|", pattern, "|", prefix ;
-argument    = [ name, ":" ], expression | ( "bytes" | "steps" ), expression ;
+argument    = [ member-name, ":" ], expression | ( "bytes" | "steps" ), expression ;
 primary     = literal | format-string | raw-lines | type-path | "(", ")" | "(", expression, ")"
             | "bytes", "[", type, "]"
             | "(", expression, ":", type, ")"
@@ -323,7 +328,7 @@ pattern     = "_" | [ "take" | "mut" ], name | scalar, [ "..=", scalar ]
             | "(", ")" | "(", pattern, ",", list(pattern), ")"
             | type-path, "(", { pattern-field, "," }, [ pattern-field | "..", [ "," ] ], ")"
             | name, ".", type-path ;
-pattern-field = [ name, ":" ], pattern ;
+pattern-field = [ member-name, ":" ], pattern ;
 scalar      = literal | "-", integer ;
 
 list(X)     = [ X, { ",", X }, [ "," ] ] ;

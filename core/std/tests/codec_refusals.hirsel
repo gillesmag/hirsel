@@ -9,8 +9,8 @@ fn describe(mut s: codec.Schema, _c: codec.Codec[String]) -> Result[(), codec.En
 
 // expect: run value_determined() = true
 fn value_determined() -> bool {
-    let c = codec.make(code.describe(write), code.describe(codec.take_string), code.describe(
-        describe), 4)
+    let c = codec.make(code.describe(write), code.describe(codec.take_string),
+        code.describe(describe), 4)
     let mut a: Bytes = list.with_capacity(16)
     let mut b: Bytes = list.with_capacity(32)
     let left = bound bytes 0 {
@@ -216,4 +216,27 @@ fn derived_optional_tree() -> bool {
     result.unwrap(codec.encode(c, mut encoded, tree))
     decoded && encoded == wire && outcome(c, unhex("01 01000000 02000000")) == 2005 && outcome(c,
         unhex("01 01000000 01000000")) == 1009
+}
+
+type KeywordWire: codec {
+    type: Option[String],
+    bytes: u8
+}
+
+// expect: run codec_keyword_field_names() = true
+fn codec_keyword_field_names() -> bool {
+    let x = KeywordWire(type: Some("tag"), bytes: 7)
+    let KeywordWire(type: kind, bytes: n) = view x
+    let f: json.Format[KeywordWire] = result.unwrap(json.interop())
+    let c: codec.Codec[KeywordWire] = codec.of()
+    let wire = unhex("01000000 03000000 746167 07")
+    let input = "{\"bytes\":7,\"type\":\"tag\"}"
+    let actual = result.unwrap(json.from_string(f, input, 65536))
+    let mut binary: Bytes = list.new()
+    result.unwrap(codec.encode(c, mut binary, x))
+    let mut output: Bytes = list.new()
+    let schema = result.unwrap(codec.describe(c))
+    result.unwrap(json.write_walked(schema, wire, mut output))
+    kind == Some("tag") && n == 7 && actual.type == Some("tag") && actual.bytes == 7 && binary ==
+        wire && output == b"{\"type\":\"tag\",\"bytes\":7}"
 }

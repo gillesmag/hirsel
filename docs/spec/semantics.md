@@ -410,7 +410,8 @@ which would carry the `Never` of an `Error`, decodes as `Invalid(i)`, `i` being 
 tag begins. Its schema is `Result` over T's and Never's, distinct from that of `Result[T,
 E]` for every other `E`, so bytes written as one never resolve as the other: a changed error
 type is a schema change, as a changed field type is. A nominal type's codec is generated from its declaration as ordinary checked code,
-which visits its fields in declaration order and its variants in declared order. The byte
+which visits its fields in declaration order and its variants in declared order. The schema uses each field's declared name, including
+keywords used as field names (LANG-2). The byte
 format, the framing of a value among others and the encoding of a schema are the library's;
 this rule fixes what every codec does, and how scalars are encoded: integers at their
 width, a float as its IEEE bits and a `char` as its scalar value in a `u32`, all

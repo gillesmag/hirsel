@@ -153,12 +153,14 @@ module.exports = (name, entry, data = false) => grammar({
     ),
     former_path: $ => seq('was', $.identifier, repeat(seq('.', $.identifier))),
     earlier_name: $ => seq('was', field('name', $.identifier)),
+    _field_earlier_name: $ => seq('was', field('name', $._member_name)),
+    _member_name: $ => choice($.identifier, alias(choice(...keywords), $.identifier)),
     grant: $ => seq('grant', 'bytes', $.integer_literal),
     fields: $ => seq('{', separated($.field_definition, choice(',', $._entry_newline)), '}'),
     field_definition: $ => seq(
-      optional('removed'), field('name', choice($.identifier, alias('removed', $.identifier))),
+      optional('removed'), field('name', choice($._member_name, alias('removed', $.identifier))),
       ':', field('type', $.type),
-      repeat($.earlier_name), optional(seq('=', field('default', $._scalar))),
+      repeat(alias($._field_earlier_name, $.earlier_name)), optional(seq('=', field('default', $._scalar))),
     ),
     variants: $ => choice(
       seq($.variant, repeat1(seq('|', $.variant))),
@@ -177,7 +179,7 @@ module.exports = (name, entry, data = false) => grammar({
       nonempty(alias($._labelled_payload, $.payload_field)),
     )), ')'),
     _positional_payload: $ => field('type', $.type),
-    _labelled_payload: $ => seq(field('name', $.identifier), ':', field('type', $.type)),
+    _labelled_payload: $ => seq(field('name', $._member_name), ':', field('type', $.type)),
     drop_definition: $ => seq(
       'drop', '(', field('name', $.identifier), ')', optional('noalloc'), field('body', $.block),
     ),
@@ -229,7 +231,7 @@ module.exports = (name, entry, data = false) => grammar({
     call_expression: $ => prec.left(seq(field('function', $._postfix), $.arguments)),
     arguments: $ => seq('(', commaList($._argument), ')'),
     _argument: $ => choice($._expression, $.named_argument, $.marked_argument),
-    named_argument: $ => seq(field('name', $.identifier), ':', field('value', $._expression)),
+    named_argument: $ => seq(field('name', $._member_name), ':', field('value', $._expression)),
     marked_argument: $ => seq(
       field('mode', choice(alias($._bytes_mode, 'bytes'), $.steps_mode)), field('value', $._expression),
     ),
@@ -238,7 +240,7 @@ module.exports = (name, entry, data = false) => grammar({
     )),
     field_expression: $ => prec.left(seq(
       field('object', $._postfix), alias($._projection_dot, '.'),
-      field('field', choice($.identifier, $.tuple_index)),
+      field('field', choice($._member_name, $.tuple_index)),
     )),
     tuple_index: _ => /[0-9]+/,
     try_expression: $ => prec.left(seq(field('value', $._postfix), '?')),
@@ -320,7 +322,7 @@ module.exports = (name, entry, data = false) => grammar({
       field('name', $.qualified_constructor),
     )),
     qualified_constructor: $ => seq($.identifier, repeat1(seq('.', $.identifier))),
-    pattern_field: $ => seq(optional(seq(field('name', $.identifier), ':')), $._pattern),
+    pattern_field: $ => seq(optional(seq(field('name', $._member_name), ':')), $._pattern),
     rest_pattern: _ => '..',
 
     _scalar: $ => choice($._literal, $.negative_integer),

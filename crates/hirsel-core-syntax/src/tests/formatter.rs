@@ -219,3 +219,27 @@ fn formatter_attaches_chained_tuple_projections() {
 "#;
     assert_eq!(formatted(source, ParseMode::Source), source);
 }
+
+#[test]
+fn keywords_are_members_but_not_declaration_names() {
+    let symbols = Symbols::default();
+    for symbol in (0..symbols.len() as u32)
+        .map(Symbol)
+        .filter(|s| keyword_symbol(*s))
+    {
+        let word = symbols.text(symbol);
+        let source = format!(
+            "type Row {{ {word}: u8 }}
+type Variant = A({word}: u8) | B
+type Renamed {{ current: u8 was {word} }}
+fn read() -> u8 {{
+    let x = Row({word}: 1)
+    let Row({word}: value) = x
+    x.{word} + value
+}}"
+        );
+        formatted(&source, ParseMode::Source);
+        let declaration = parse(&format!("fn {word}() {{}}"), ParseMode::Source);
+        assert_eq!(declaration.diagnostics[0].rule, "LANG-2", "{word}");
+    }
+}

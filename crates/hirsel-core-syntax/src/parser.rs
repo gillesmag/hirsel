@@ -7,6 +7,7 @@ mod budget;
 mod document;
 mod loops;
 mod marks;
+mod members;
 mod recovery;
 mod strings;
 mod subject;
@@ -447,11 +448,11 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                 if removed {
                     self.bump();
                 }
-                let n = self.name()?;
+                let n = self.member_name()?;
                 self.expect(sym::COLON)?;
                 let t = self.ty()?;
                 let mut children: Nodes = smallvec![t];
-                self.was(&mut children)?;
+                self.was(&mut children, true)?;
                 if self.eat(sym::EQ) {
                     children.push(self.field_default()?);
                 }
@@ -502,17 +503,6 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
 
         self.node(s, kind, Some(name), &c)
     }
-    /// SEM-10: `was old` after a field's type or a variant, once per earlier name.
-    /// `was` stays a name: a field `was: T` on the next line is a field.
-    fn was(&mut self, children: &mut Nodes) -> Parsed<()> {
-        while self.at(sym::WAS) && self.token(1).kind == TokenKind::Ident && self.continuing() {
-            let start = self.pos;
-            self.bump();
-            let old = self.name()?;
-            children.push(self.node(start, NodeKind::Was, Some(old), &[])?);
-        }
-        Ok(())
-    }
     /// SEM-10 uses the scalar grammar, not a constant expression.
     fn field_default(&mut self) -> Parsed<NodeId> {
         let s = self.pos;
@@ -556,8 +546,8 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         if self.continuing() && self.eat(sym::LPAREN) {
             c = self.list(sym::RPAREN, |p| {
                 let st = p.pos;
-                let label = if p.token(0).kind == TokenKind::Ident && p.word(1) == sym::COLON {
-                    let n = p.name()?;
+                let label = if p.member_label() {
+                    let n = p.member_name()?;
                     p.expect(sym::COLON)?;
                     Some(n)
                 } else {
@@ -586,7 +576,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                 p.node(st, NodeKind::Payload, label, &[ty])
             })?;
         }
-        self.was(&mut c)?;
+        self.was(&mut c, false)?;
         self.node(
             s,
             if removed {
@@ -1010,7 +1000,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                         }
                         self.bump()
                     } else {
-                        self.name()?
+                        self.member_name()?
                     };
                     left = self.node(s, NodeKind::Projection, Some(n), &[left])?;
                 }
@@ -1386,7 +1376,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                     rest = true;
                     return p.node(st, NodeKind::RestPattern, None, &[]);
                 }
-                let label = if p.token(0).kind == TokenKind::Ident && p.word(1) == sym::COLON {
+                let label = if p.member_label() {
                     let n = p.bump();
                     p.expect(sym::COLON)?;
                     Some(n)
