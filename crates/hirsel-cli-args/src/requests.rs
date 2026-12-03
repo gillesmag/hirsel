@@ -238,6 +238,7 @@ pub enum HostPairOption {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpOption {
     Join(String),
+    HostRole(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -353,12 +353,12 @@ pub(super) fn run(
         Invocation::Tape(request) => {
             conclude(Outcome::Exit(operator_cli::finite::tape_export(request)))
         }
+        Invocation::Simple(request) if request.command.name == "host test-runner" => {
+            super::remote_test::serve()?;
+            conclude(Outcome::Exit(0))
+        }
         Invocation::Up(request) => {
-            let token = request
-                .options
-                .first()
-                .map(|hirsel_cli_args::UpOption::Join(token)| token.as_str());
-            crate::launcher::up::install(token)?;
+            crate::launcher::up::install(&request.options)?;
             conclude(Outcome::Exit(0))
         }
         Invocation::Simple(request) if request.command.name == "host ready" => {

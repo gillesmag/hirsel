@@ -48,18 +48,22 @@ fn install_file(dir: &Path, name: &str, contents: &str) -> io::Result<()> {
     fs::File::open(dir)?.sync_all()
 }
 
-fn units(exe: &Path, joined: bool) -> Result<Vec<(String, String)>, Error> {
+fn unit_exe(exe: &Path) -> Result<String, Error> {
     let exe = exe.to_str().ok_or("installation path must be UTF-8")?;
     if !exe.starts_with('/') || exe.chars().any(|c| c.is_control()) {
         return Err(
             "systemd needs an absolute installation path without control characters".into(),
         );
     }
-    let exe = exe
+    Ok(exe
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('%', "%%")
-        .replace('$', "$$");
+        .replace('$', "$$"))
+}
+
+fn units(exe: &Path, joined: bool) -> Result<Vec<(String, String)>, Error> {
+    let exe = unit_exe(exe)?;
     let mut result = Vec::new();
     let mut required = Vec::new();
     for &(name, kind, port) in SOCKETS {
@@ -136,7 +140,17 @@ fn check_ports() -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn install(join: Option<&str>) -> Result<(), Error> {
+mod runner;
+
+pub(crate) fn install(options: &[hirsel_cli_args::UpOption]) -> Result<(), Error> {
+    use hirsel_cli_args::UpOption::{HostRole, Join};
+    let (runner, join) = match options {
+        [] => (false, None),
+        [Join(token)] => (false, Some(token.as_str())),
+        [HostRole(role)] if role == "runner" => (true, None),
+        [HostRole(_)] => return Err("unknown host role (expected runner)".into()),
+        _ => return Err("--role runner and --join cannot be combined".into()),
+    };
     if !Path::new("/run/systemd/system").is_dir() {
         return Err(
             "hirsel up requires a systemd system manager; boot Linux with systemd as PID 1".into(),
@@ -149,14 +163,18 @@ pub(crate) fn install(join: Option<&str>) -> Result<(), Error> {
         return Err("run sudo hirsel up to install the system service".into());
     }
     let exe = hirsel_host_tools::compiler_executable()?;
+    let dir = Path::new(UNITS);
+    let lock = fs::File::open(dir)?;
+    lock.lock()?;
+    runner::check_role(dir, runner)?;
+    if runner {
+        return runner::install(dir, &exe);
+    }
     for name in ["fleet_control", "fleet_ask"] {
         if !crate::operator_cli::installed(name)?.is_file() {
             return Err(format!("install the complete Hirsel release (missing {name})").into());
         }
     }
-    let dir = Path::new(UNITS);
-    let lock = fs::File::open(dir)?;
-    lock.lock()?;
     check_ports()?;
     let units = units(
         &exe,

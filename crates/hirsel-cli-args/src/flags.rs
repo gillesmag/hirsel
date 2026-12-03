@@ -39,6 +39,7 @@ flags! {
     RegistryWait ["--wait"] "DURATION" => "Wait up to this duration for outside proof.";
     RegistrySelfCertified ["--self-certified"] => "Derive the scope from the initial grants.";
     RegistryAgent ["--agent"] "FINGERPRINT" => "Grant this ssh-agent public subject.";
+    HostRole ["--role"] "ROLE" => "Provision a dedicated test runner (runner).";
     RegistryRole ["--role"] "ROLE" => "Assign owner or publisher.";
     RegistryLabels ["--labels"] "LABELS" => "Limit a publisher to these comma-separated package labels.";
     RegistryAdvise ["--advise"] => "Permit a publisher to issue or withdraw advisories.";

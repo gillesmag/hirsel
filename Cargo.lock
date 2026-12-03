@@ -1183,6 +1183,7 @@ dependencies = [
  "hirsel-tape-format",
  "hirsel-test-platform",
  "hirsel-test-runner",
+ "httparse",
  "libc",
  "mimalloc",
  "miniz_oxide",

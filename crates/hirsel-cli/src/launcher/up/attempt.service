@@ -1,0 +1,51 @@
+[Unit]
+Description=Hirsel target-native test attempt
+Requires=run-hirselwork.mount
+After=run-hirselwork.mount
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=hirsel-test
+Group=hirsel-test
+UMask=0027
+RuntimeDirectory=hirselwork/attempt
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+TemporaryFileSystem=/run:ro /var/tmp:ro /dev/shm:ro
+BindReadOnlyPaths=/run/hirsel-runner/input
+BindPaths=/run/hirselwork/attempt:/tmp
+WorkingDirectory=/tmp
+Environment=HOME=/tmp TMPDIR=/tmp XDG_CACHE_HOME=/tmp/cache XDG_CONFIG_HOME=/tmp/config
+StandardInput=file:/run/hirsel-runner/input
+StandardOutput=null
+StandardError=null
+ExecStart="@COMPILER@" --remote-test-worker /tmp
+KillMode=control-group
+SendSIGKILL=yes
+TimeoutStartSec=30min
+TimeoutStopSec=3s
+MemoryMax=2G
+MemorySwapMax=0
+CPUQuota=200%
+TasksMax=128
+LimitNOFILE=512
+LimitFSIZE=1G
+LimitCORE=0
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictNamespaces=yes
+# RestrictSUIDSGID also denies openat2, required for confined Dir and tape I/O.
+# This account can write only on nosuid scratch and cannot gain privileges.
+InaccessiblePaths=/etc/hirsel-runner -/var/lib/hirsel-runner
+NoNewPrivileges=yes
+CapabilityBoundingSet=

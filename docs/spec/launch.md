@@ -1677,6 +1677,28 @@ Run [`bare_box_up.py`](../../tools/tests/bare_box_up.py) as root on a fresh Linu
 with an installed `hirsel` binary as its argument to verify occupied-port refusal, socket
 activation, single-node startup, repeated install, and service restart recovery.
 
+On a dedicated Linux test machine, `sudo hirsel up --role runner` starts the
+target-native test supervisor from a root-owned toolchain. It refuses installed
+serving units or serving state. Plain `hirsel up` refuses runner units and state.
+Provision `/etc/hirsel-runner/tls.pem` (PEM certificate chain), `tls.key`
+(private key) and `tokens` as root. The key and token file require mode 0600.
+Each token line is a separate principal, `ht1_` followed by 32 random bytes in
+lowercase hex. Give the client its token in `HIRSEL_TEST_REMOTE_TOKEN` and trust
+the certificate issuer. The HTTPS listener defaults to `[::]:8443`. Set
+`HIRSEL_TEST_LISTEN` in the supervisor's systemd environment to change the bind
+address. Restart the supervisor to apply a certificate or token change.
+
+The supervisor admits one attempt and keeps its output until DELETE or 30-minute
+expiry. Excess admissions return 429. Its private admission journal retains up
+to 1,048,576 principal/attempt digests and refuses further submissions when full.
+The worker uses a separate account, an executable 1 GiB tmpfs, at most 2 GiB RAM,
+two CPUs of quota, 128 tasks and 512 descriptors per process. The system manager
+stops the worker's entire control group before the supervisor publishes output
+or admits another attempt. The supervisor fences the previous worker at startup.
+A disconnected HTTPS request leaves attempt custody with the supervisor. For
+the Linux system-manager law, run `python3 tools/tests/test_runner_host.py HIRSEL`
+as root with the installed compiler on a fresh disposable machine.
+
 The launcher reads optional overrides from `/etc/hirsel/host.hcfg` (type `host_v1.Host`).
 The [launch settings](../launch-settings.md) specify bounds including `host.max_places`
 and `host.idle_ms`. Reopening a catalog refuses a live-group limit below its durable Dirty count.

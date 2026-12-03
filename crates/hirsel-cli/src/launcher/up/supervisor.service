@@ -1,0 +1,42 @@
+[Unit]
+Description=Hirsel HTTPS test supervisor
+After=network.target polkit.service
+Requires=polkit.service
+Conflicts=hirsel.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart="@COMPILER@" host test-runner
+User=hirsel-runner
+Group=hirsel-test
+StateDirectory=hirsel-runner
+StateDirectoryMode=0700
+RuntimeDirectory=hirsel-runner
+RuntimeDirectoryMode=0750
+WorkingDirectory=/var/lib/hirsel-runner
+LoadCredential=tls.pem:/etc/hirsel-runner/tls.pem
+LoadCredential=tls.key:/etc/hirsel-runner/tls.key
+LoadCredential=tokens:/etc/hirsel-runner/tokens
+UMask=0077
+Restart=on-failure
+RestartSec=2
+MemoryMax=512M
+TasksMax=32
+LimitNOFILE=128
+LimitCORE=0
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

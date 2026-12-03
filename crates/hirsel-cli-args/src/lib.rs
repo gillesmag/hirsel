@@ -306,8 +306,10 @@ commands! {
         Secret(SecretOption), None: HELP;
     "secret encrypt", "secret encrypt NAME --generation N --recipient HEX", "Encrypt standard input to a pinned host public key.";
         Secret(SecretOption), One: HELP, SecretGeneration as Once, Recipient as Once;
-    "up", "up [--join TOKEN]", "Install the system host and join an invited Fleet or found a local Fleet.";
-        Up(UpOption), None: Join as Once, HELP;
+    "up", "up [--join TOKEN | --role runner]", "Install a serving host or a dedicated remote test runner.";
+        Up(UpOption), None: Join as Once, HostRole as Once, HELP;
+    "host test-runner", "host test-runner", "Run the installed dedicated HTTPS test service.";
+        Simple(NoOption), None: HELP;
     "host", "host <command>", "Manage a Hirsel host.";
         Simple(NoOption), Namespace: HELP;
     "host run", "host run [--joined] [--settings FILE] [--set KEY=VALUE]", "Run the installed system service with its activated sockets.";

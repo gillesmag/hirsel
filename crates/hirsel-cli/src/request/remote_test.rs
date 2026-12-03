@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod client;
+mod server;
+pub(super) use server::serve;
 mod snapshot;
 mod worker;
 

@@ -1,0 +1,8 @@
+[Unit]
+Description=Hirsel test attempt executable scratch
+
+[Mount]
+What=tmpfs
+Where=/run/hirselwork
+Type=tmpfs
+Options=rw,nosuid,nodev,size=1G,nr_inodes=65536,mode=0711
