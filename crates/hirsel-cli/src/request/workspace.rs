@@ -70,7 +70,7 @@ fn run(
         return Err(
             "--workspace runs every member and refuses -o, --entry, --recipe, --inputs, --against, \
                     --emit, --json, --resident, --metrics, --manifest, \
-                    --logical-charge-report, --coverage-out and --test-outputs"
+                    --logical-charge-report and --coverage-out"
                 .into(),
         );
     }
@@ -121,7 +121,6 @@ fn member_options(invocation: &Request<Opt>) -> bool {
                 | Opt::ReleaseManifest(_)
                 | Opt::LogicalChargeReport(_)
                 | Opt::CoverageOut(_)
-                | Opt::TestOutputs(_)
         )
     })
 }
@@ -347,6 +346,51 @@ fn run_member(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_test_exports_each_members_law_streams() {
+        use hirsel_native_fixtures::PackageLaw;
+        let law = PackageLaw::new();
+        law.write(
+            "work/hirsel.hcfg",
+            r#"pkg_v1.Workspace(members: ["left", "right"])"#,
+        );
+        for member in ["left", "right"] {
+            law.library(
+                &format!("work/{member}"),
+                &format!("local/{member}"),
+                "1.0.0",
+                "pub fn value() -> u64 { 1u64 }\n",
+                r#"dependencies: [], tests: Some(Tests(sources: [("checks.hirsel", "checks")],
+                   root_limit: Some(67108864), grants: [Stdout, Stderr], runs: []))"#,
+            );
+            law.write(
+                &format!("work/{member}/checks.hirsel"),
+                format!(
+                    "@test fn writes(out: Stdout, err: Stderr) -> Result[(), ()] waits {{\n    \
+                     result.unwrap(stdout.write(out, \"{member} stdout\\n\"))\n    \
+                     result.unwrap(stderr.write(err, \"{member} stderr\\n\"))\n    Ok(())\n}}\n"
+                ),
+            );
+        }
+        PackageLaw::pass(law.run(&[
+            "test",
+            "--workspace",
+            "work",
+            "--test-outputs",
+            "captured",
+            "-j2",
+        ]));
+        for member in ["left", "right"] {
+            for stream in ["stdout", "stderr"] {
+                let path = law.path(&format!("captured/local/{member}@1/checks/writes.{stream}"));
+                assert_eq!(
+                    std::fs::read_to_string(path).unwrap(),
+                    format!("{member} {stream}\n")
+                );
+            }
+        }
+    }
 
     #[test]
     fn check_workspace_root_checks_every_member_and_keeps_member_selection() {

@@ -784,7 +784,7 @@ such member's code, or 0.
 
 `--workspace` refuses `-o`, `--entry`, `--recipe`, `--inputs`, `--against`, `--emit`,
 `--json`, `--resident`, `--metrics`, `--manifest`,
-`--logical-charge-report`, `--coverage-out` and `--test-outputs`, which
+`--logical-charge-report` and `--coverage-out`, which
 name one package or one output.
 
 ## Native build options
@@ -1663,7 +1663,8 @@ non-recording Cranelift and LLVM development builds.
   reported run, executed or replayed from a recorded pass, to
   `DIR/DEFINITION.stdout` and `DIR/DEFINITION.stderr`, or `DIR/DEFINITION.S.stdout`
   and `.stderr` for seed S, creating the directories the definition path names and
-  replacing an existing file. A run the runner stopped, a not-run instance and a
+  replacing an existing file. Workspace members share `DIR`. Each definition
+  path includes its package identity. A run the runner stopped, a not-run instance and a
   refusal case write nothing. A failed write fails the request after its report. This
   is the machine channel for a test's exact output bytes; the JSON report carries
   `stdout` only. It cannot be combined with `--link-only`.
