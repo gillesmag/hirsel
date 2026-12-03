@@ -747,6 +747,69 @@ fn refusal(a: live.OperatorAnswer) -> String {
     take out
 }
 
+fn removal_reply(place: u64, generation: u64, phase: live.RemovalPhase, outstanding: u64,
+    json: bool) -> String {
+    let name = match phase {
+        Fencing => "Fencing",
+        ReadyToErase => "ReadyToErase",
+        Erasing => "Erasing",
+        Removed => "Removed",
+    }
+    let mut line = string.new()
+    if json {
+        string.push(mut line, "{\"place\":")
+        string.push_u64(mut line, place)
+        string.push(mut line, ",\"generation\":")
+        string.push_u64(mut line, generation)
+        string.push(mut line, ",\"phase\":\"")
+        string.push(mut line, name)
+        string.push(mut line, "\",\"outstanding\":")
+        string.push_u64(mut line, outstanding)
+        string.push(mut line, "}\n")
+    } else {
+        string.push(mut line, "Place ")
+        string.push_u64(mut line, place)
+        string.push(mut line, " ")
+        string.push(mut line, name)
+        string.push(mut line, " at generation ")
+        string.push_u64(mut line, generation)
+        string.push(mut line, ", outstanding genesis recipients ")
+        string.push_u64(mut line, outstanding)
+        string.push(mut line, "\n")
+    }
+    line
+}
+
+fn ask_remove(n: Net, c: Clock, place: u64, wait: bool, limit_ms: u64, json: bool, out: Stdout,
+    err: Stderr) -> Result[(), Exit] waits {
+    let started = host.mono_ns(c)
+    let mut previous: Option[(u64, live.RemovalPhase, u64)] = None
+    loop {
+        match exchange(n, c, RemovePlace(place)) {
+            Some(RemovalRecorded(generation, phase, outstanding)) => {
+                let current = (generation, phase, outstanding)
+                if previous != Some(current) {
+                    let _ = stdout.write(out,
+                        removal_reply(place, generation, phase, outstanding, json))
+                    previous = Some(current)
+                }
+                if phase == Removed || !wait {
+                    return Ok(())
+                }
+            },
+            Some(HistoryUnavailable) => return Error(
+                refuse(err, "remove", "the catalog lacks complete assignment history", 1u8)),
+            Some(other) => return Error(refuse(err, "remove", refusal(other), 1u8)),
+            None => return Error(
+                refuse(err, "remove", "no controller answers on STATE/fleet.sock", 75u8)),
+        }
+        if limit_ms > 0 && (host.mono_ns(c) - started) / 1000000u64 >= limit_ms {
+            return Error(refuse(err, "remove", "the removal is pending", 75u8))
+        }
+        std.clock.sleep_ns(c, POLL_NS)
+    }
+}
+
 fn ask_invite(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr) -> Result[(),
     Exit] waits {
     let expiry = match args.get(argv, 2u64) {
@@ -833,7 +896,7 @@ fn hold_worker_roster(tasks: Tasks, d: Dir, clock: Clock, random: Random, me: u6
 pub fn ask(n: Net, c: Clock, argv: Args, out: Stdout, err: Stderr, input: Stdin) -> Result[(),
     Exit] waits {
     let (Some(verb), Some(format)) = (args.get(argv, 0u64), args.get(argv, 1u64)) else {
-        return Error(refuse(err, "status", "expected status or drain and a format", 64u8))
+        return Error(refuse(err, "status", "expected a Fleet operator command and a format", 64u8))
     }
     let json = format == "json"
     if verb == "bucket-founder" {
@@ -861,13 +924,27 @@ pub fn ask(n: Net, c: Clock, argv: Args, out: Stdout, err: Stderr, input: Stdin)
     if verb == "invite" {
         return ask_invite(n, c, argv, json, out, err)
     }
-    let (Some(node_text), Some(mode), Some(limit_text)) = (args.get(argv, 2u64), args.get(argv,
-        3u64), args.get(argv, 4u64)) else {
-        return Error(refuse(err, verb, "expected NODE, a mode and a limit", 64u8))
+    if verb != "drain" && verb != "remove" {
+        return Error(refuse(err, verb, "unknown Fleet operator request", 64u8))
     }
-    let (Ok(node), Ok(limit_ms)) = (int.parse_uint(node_text, 10u32), int.parse_uint(limit_text,
+    let subject = if verb == "drain" {
+        "NODE"
+    } else {
+        "PLACE"
+    }
+    let (Some(number), Some(mode), Some(limit_text)) = (args.get(argv, 2u64), args.get(argv, 3u64),
+        args.get(argv, 4u64)) else {
+        return Error(refuse(err, verb, "expected \(subject), a mode and a limit", 64u8))
+    }
+    let (Ok(node), Ok(limit_ms)) = (int.parse_uint(number, 10u32), int.parse_uint(limit_text,
         10u32)) else {
-        return Error(refuse(err, verb, "NODE and the limit expect unsigned integers", 64u8))
+        return Error(refuse(err, verb, "\(subject) and the limit expect unsigned integers", 64u8))
+    }
+    if verb == "remove" {
+        if node == 0 {
+            return Error(refuse(err, verb, "PLACE must be positive", 64u8))
+        }
+        return ask_remove(n, c, node, mode == "wait", limit_ms, json, out, err)
     }
     let started = host.mono_ns(c)
     let (receipt, completed) = match exchange(n, c, DrainNode(node)) {

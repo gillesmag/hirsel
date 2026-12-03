@@ -109,10 +109,12 @@ pub(crate) fn controller(
     let name = invocation.command.name;
     let (mut state, mut listen, mut wait, mut json) = (None, None, None, false);
     let mut expiry = None;
+    let mut place = None;
     for option in invocation.options {
         match option {
             FleetOption::FleetState(dir) => state = Some(dir),
             FleetOption::FleetListen(addr) => listen = Some(addr),
+            FleetOption::FleetPlace(id) => place = Some(id),
             FleetOption::FleetExpiry(ms) => expiry = Some(ms),
             FleetOption::Wait(limit) => wait = Some(limit),
             FleetOption::Json => json = true,
@@ -157,10 +159,18 @@ pub(crate) fn controller(
             ("fleet_ask", "fleet operator client", args)
         }
         _ => {
-            let target = invocation.positional.ok_or("fleet drain requires NODE")?;
-            target
-                .parse::<u64>()
-                .map_err(|_| "NODE expects an unsigned integer")?;
+            let (verb, target) = if name == "fleet remove" {
+                let place = place.ok_or("fleet remove requires --place P")?;
+                place
+                    .parse::<std::num::NonZeroU64>()
+                    .map_err(|_| "--place expects a positive Place number")?;
+                ("remove", place)
+            } else {
+                let node = invocation.positional.ok_or("fleet drain requires NODE")?;
+                node.parse::<u64>()
+                    .map_err(|_| "NODE expects an unsigned integer")?;
+                ("drain", node)
+            };
             // Zero waits without limit; a drain without --wait returns its acceptance.
             let (mode, limit) = match wait {
                 None => ("once", 0u128),
@@ -172,7 +182,7 @@ pub(crate) fn controller(
                 "fleet_ask",
                 "fleet operator client",
                 vec![
-                    "drain".to_owned(),
+                    verb.to_owned(),
                     format.to_owned(),
                     target,
                     mode.to_owned(),

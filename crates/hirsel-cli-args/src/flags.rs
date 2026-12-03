@@ -198,6 +198,7 @@ flags! {
     Joined ["--joined"] => "Start the installed host using its signed Fleet enrollment.";
     Join ["--join"] "TOKEN" => "Join the Fleet named by this single-use invitation.";
     FleetListen ["--listen"] "IP:PORT" => "UDP address of the controller's Fleet links.";
+    FleetPlace ["--place"] "P" => "Fleet Place number to remove.";
     FleetExpiry ["--expires-at"] "UNIX_MS" => "Expire the join token at this Unix timestamp in milliseconds.";
     FleetHosts ["--hosts"] "N" => "Number of simulated hosts (e.g. 50 or 1000).";
     FleetRounds ["--rounds"] "R" => "Number of steady-state move churn rounds.";

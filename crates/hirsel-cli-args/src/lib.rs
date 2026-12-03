@@ -396,7 +396,7 @@ commands! {
         [Expiry] Store(StoreOption), One: HELP, KeepFrom as Once, ArchiveAt as Once, Json;
     "store restore", "store restore --from SOURCE --target SELECTOR --to DEST [--plan] [--context NAME|/FILE] [--json]", "Select an exact boundary for a fresh child. Approve publication with op decide.";
         [Restore] Store(StoreOption), None: RestoreFrom as Once, RestoreTarget as Once, RestoreTo as Once, Plan as Once, Context as Once, Json, HELP;
-    "fleet", "fleet <control|status|drain|invite|bucket|sim>", "Run a Fleet controller, ask it, or simulate a Fleet.";
+    "fleet", "fleet <control|status|drain|remove|invite|bucket|sim>", "Run a Fleet controller, ask it, or simulate a Fleet.";
         Simple(NoOption), Namespace: HELP;
     "fleet control", "fleet control --state DIR --listen IP:PORT", "Run the Fleet controller in the foreground. It keeps the roster and the control table in STATE/store, reads its identity from STATE/identity, and answers operators on STATE/fleet.sock.";
         Fleet(FleetOption), None: HELP, FleetState as Once, FleetListen as Once;
@@ -404,6 +404,8 @@ commands! {
         Fleet(FleetOption), None: HELP, FleetState as Once, Json as Once;
     "fleet drain", "fleet drain NODE --state DIR [--wait[=DURATION]] [--json]", "Close admission to NODE and print the receipt. The controller then moves its Places away; --wait rereads the record by that receipt until the drain is completed.";
         Fleet(FleetOption), One: HELP, FleetState as Once, Wait as Once, Json as Once;
+    "fleet remove", "fleet remove --place P --state DIR [--wait[=DURATION]] [--json]", "Close placement for P and return its durable removal state. With --wait, read the same removal until the controller settles it.";
+        Fleet(FleetOption), None: HELP, FleetState as Once, FleetPlace as Once, Wait as Once, Json as Once;
     "fleet invite", "fleet invite --state DIR [--expires-at UNIX_MS] [--json]", "Mint a single-use Fleet join token. The controller allocates a node when the host joins.";
         Fleet(FleetOption), None: HELP, FleetState as Once, FleetExpiry as Once, Json as Once;
     "fleet bucket", "fleet bucket s3://BUCKET[/PREFIX]", "Move the founder's acknowledged Places to a fresh Fleet Bucket and await opened seats.";
