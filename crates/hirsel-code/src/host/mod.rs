@@ -15,7 +15,7 @@ pub(crate) use macos::*;
 #[cfg(target_os = "linux")]
 mod slab_linux;
 #[cfg(target_os = "linux")]
-pub use slab_linux::install_slab;
+pub use slab_linux::{install_slab, set_slab_process_name};
 
 /// A slab image runs only on a Linux host (Gavel CS-3).
 #[cfg(not(target_os = "linux"))]
@@ -25,6 +25,9 @@ pub fn install_slab(
 ) -> Result<usize, String> {
     Err("a slab image runs only on a Linux host".into())
 }
+
+#[cfg(not(target_os = "linux"))]
+pub fn set_slab_process_name(_path: &std::path::Path) {}
 
 /// What a run of slab pages allows.
 #[derive(Clone, Copy)]

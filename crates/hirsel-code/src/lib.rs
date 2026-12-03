@@ -26,6 +26,7 @@ pub use serving::{ServingInstallation, ServingInstaller};
 /// Development slab images (Gavel CS-3), which only a Linux host runs.
 pub mod slab {
     pub use crate::host::install_slab as install;
+    pub use crate::host::set_slab_process_name as set_process_name;
 }
 mod retire;
 mod runs;

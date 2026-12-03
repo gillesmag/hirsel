@@ -80,6 +80,7 @@ pub unsafe extern "C" fn hirsel_core_slab_main(
         Err(error) => return refuse(&error),
     };
     drop(image);
+    hirsel_code::slab::set_process_name(path);
     // SAFETY: the image's entry is its generated C `main`, installed executable above.
     unsafe {
         let main = std::mem::transmute::<usize, Main>(entry);

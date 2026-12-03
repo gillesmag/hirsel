@@ -496,6 +496,45 @@ fn step_bounds_replay_across_engines() {
     assert!(slices >= 8, "the run must pass slice ends: {slices}");
 }
 
+/// Kills and reaps a spawned child process on drop so a panic in a test never
+/// leaks an orphaned process.
+struct ChildGuard(Option<std::process::Child>);
+
+impl ChildGuard {
+    fn new(child: std::process::Child) -> Self {
+        Self(Some(child))
+    }
+
+    fn id(&self) -> u32 {
+        self.0.as_ref().expect("child already waited").id()
+    }
+
+    fn take_stdout(&mut self) -> std::process::ChildStdout {
+        self.0
+            .as_mut()
+            .expect("child already waited")
+            .stdout
+            .take()
+            .expect("child stdout was piped")
+    }
+
+    fn wait_with_output(mut self) -> std::io::Result<std::process::Output> {
+        self.0
+            .take()
+            .expect("child already waited")
+            .wait_with_output()
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 #[test]
 fn run_tape_replays_process_stop() {
     use std::io::{BufRead, BufReader};
@@ -526,13 +565,15 @@ pub fn main(p: Process, out: Stdout) -> Result[(), Exit] waits {
         (1 << grant_kind("Process").unwrap()) | (1 << grant_kind("Stdout").unwrap());
     options.recording = true;
     let built = product.build(&entry, &options).unwrap();
-    let mut child = Command::new(&built.executable)
-        .env("HIRSEL_RECORD", &tape)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut child = ChildGuard::new(
+        Command::new(&built.executable)
+            .env("HIRSEL_RECORD", &tape)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut output = BufReader::new(child.take_stdout());
     let mut line = String::new();
     output.read_line(&mut line).unwrap();
     assert_eq!(line, "ready\n");

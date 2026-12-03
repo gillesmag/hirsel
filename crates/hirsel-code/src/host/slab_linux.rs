@@ -100,3 +100,29 @@ pub fn install_slab(
     }
     Ok(t + image.entry as usize)
 }
+
+/// Restore the Linux task name (`comm`) to the script's basename before entering
+/// the image's `main`. The shell launcher `exec`s the slab host binary by its
+/// store hash, which overwrites `comm` with the hash prefix instead of the
+/// delivered program's name.
+pub fn set_slab_process_name(path: &std::path::Path) {
+    use std::os::unix::ffi::OsStrExt as _;
+    let Some(name) = path.file_name() else {
+        return;
+    };
+    let bytes = name.as_bytes();
+    let mut buf = [0u8; 16];
+    let len = bytes.len().min(buf.len() - 1);
+    buf[..len].copy_from_slice(&bytes[..len]);
+    // SAFETY: `PR_SET_NAME` reads a NUL-terminated name of at most 16 bytes
+    // from `arg2` and ignores the remaining arguments.
+    unsafe {
+        let _ = libc::prctl(
+            libc::PR_SET_NAME,
+            buf.as_ptr().cast::<libc::c_char>(),
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+        );
+    }
+}
