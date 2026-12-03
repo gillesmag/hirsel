@@ -1618,10 +1618,11 @@ no addition or removal. An identity already used by a sibling still counts when 
 member first reaches it. The starting member and implicit `core@1` are excluded.
 
 Use the captured manifests and prior selections for the before graph. When an update
-repairs a diamond, follow each prior bound root until selection settles it. If the
-prior content needed to establish reachability is unavailable, report the missing
-identity and root before publication. A missing or stale lock cannot make an
-existing dependency appear new.
+repairs a diamond, follow each prior bound root until selection settles it. If a
+prior archive is unreadable, use its edges and tested roots from a lock row for
+the same identity and content root. These rows describe the prior graph. The
+proposed graph still requires verified content. If neither source can establish
+prior reachability, report the missing identity and root before publication.
 
 `result.plan.graph_delta` is null at a workspace root with no selected member.
 Otherwise it is an object with these fields. All identity strings use `name@major`.

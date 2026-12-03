@@ -1,5 +1,5 @@
 use hirsel_pkg::package_content::{Id, Root, check_identity, toolchain_bindings};
-use hirsel_pkg::package_lock::Row;
+use hirsel_pkg::package_lock::{Row, RowKind, Rows};
 use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::Entry;
 use hirsel_pkg::package_workspace::{Edge, Workspace};
@@ -31,28 +31,55 @@ fn prior_published_edges(
     root: Root,
     baseline: Option<&Resolution>,
     trial: &Resolution,
+    locked: &Rows,
 ) -> Result<BTreeMap<Id, Option<Root>>, String> {
-    let stored;
-    let library = if let Some(library) = baseline
+    let captured = baseline
         .and_then(|old| old.libraries.get(&root))
-        .or_else(|| trial.libraries.get(&root))
-    {
-        library
-    } else {
-        let Entry::Present(library) = trial
-            .store
-            .read(root)
-            .map_err(|e| format!("{id} {root}: {e}"))?
-        else {
-            return Err(format!(
-                "cannot determine the prior dependency graph: {id} {root} is unavailable"
-            ));
-        };
-        stored = library;
-        &stored
+        .or_else(|| trial.libraries.get(&root));
+    if let Some(library) = captured {
+        check_identity(id, root, &library.content.id)?;
+        return Ok(library.content.edges());
+    }
+    let stored = trial.store.read(root);
+    if let Ok(Entry::Present(library)) = &stored {
+        check_identity(id, root, &library.content.id)?;
+        return Ok(library.content.edges());
+    }
+    if let Some(edges) = locked_edges(id, root, locked) {
+        return Ok(edges);
+    }
+    stored.map_err(|error| format!("{id} {root}: {error}"))?;
+    Err(format!(
+        "cannot determine the prior dependency graph: {id} {root} is unavailable"
+    ))
+}
+
+fn locked_edges(id: &Id, root: Root, locked: &Rows) -> Option<BTreeMap<Id, Option<Root>>> {
+    let row = locked.get(id)?;
+    let RowKind::Published {
+        root: pinned,
+        tested,
+        ..
+    } = &row.kind
+    else {
+        return None;
     };
-    check_identity(id, root, &library.content.id)?;
-    Ok(library.content.edges())
+    if *pinned != root {
+        return None;
+    }
+    // The row names this exact carrier. Tested overrides give the roots the
+    // carrier recorded before the lock's selections displaced them.
+    row.edges
+        .iter()
+        .map(|child| {
+            let effective = locked.get(child)?.root();
+            let recorded = tested
+                .iter()
+                .find(|edge| edge.edge == *child)
+                .map_or(effective, |edge| Some(edge.root));
+            Some((child.clone(), recorded))
+        })
+        .collect()
 }
 
 // A repair can start with two recorded roots of one identity. Visit both
@@ -62,6 +89,7 @@ fn prior_dependencies(
     before: &Workspace,
     baseline: Option<&Resolution>,
     trial: &Resolution,
+    locked: &Rows,
 ) -> Result<BTreeSet<Id>, String> {
     let mut pending = vec![(member.clone(), None)];
     let mut visited = BTreeSet::new();
@@ -85,7 +113,7 @@ fn prior_dependencies(
                 (id.clone(), root)
             }));
         } else if let Some(root) = root {
-            pending.extend(prior_published_edges(&id, root, baseline, trial)?);
+            pending.extend(prior_published_edges(&id, root, baseline, trial, locked)?);
         } else {
             pending.extend(
                 toolchain_bindings(&id).ok_or_else(|| format!("unknown toolchain package {id}"))?,
@@ -101,9 +129,10 @@ impl GraphDelta {
         before: &Workspace,
         baseline: Option<&Resolution>,
         trial: &Resolution,
+        locked: &Rows,
         rows: &BTreeMap<Id, Row>,
     ) -> Result<Self, String> {
-        let old = prior_dependencies(member, before, baseline, trial)?;
+        let old = prior_dependencies(member, before, baseline, trial, locked)?;
         // Sorted edges and a FIFO visit shortest paths in identity-chain order.
         let mut predecessor = BTreeMap::from([(member, None)]);
         let mut binders = BTreeMap::<&Id, BTreeSet<&Id>>::new();

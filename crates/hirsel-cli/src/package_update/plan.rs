@@ -199,7 +199,7 @@ impl Plan {
         let graph_delta = before
             .member
             .as_ref()
-            .map(|member| GraphDelta::new(member, before, baseline, trial, &new_rows))
+            .map(|member| GraphDelta::new(member, before, baseline, trial, old_rows, &new_rows))
             .transpose()?;
         let locks = old_rows
             .keys()

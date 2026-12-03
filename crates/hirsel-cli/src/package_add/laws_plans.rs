@@ -149,6 +149,70 @@ fn package_edit_plans_match_applied_files() {
 }
 
 #[test]
+fn package_edit_rebinds_an_unreadable_locked_root() {
+    use serde_json::json;
+    for (command, damaged) in [("add", false), ("update", true)] {
+        let law = PackageLaw::new();
+        law.fixture_json();
+        wrap(&law, "app/wrap.hpkg");
+        law.app("app", "");
+        PackageLaw::pass(invoke(&law, "app", &["wrap.hpkg", "--offline"]));
+        let old_entry = package_entry("packages", PACKAGE_W);
+        if damaged {
+            law.write(&old_entry, b"unreadable package content");
+        } else {
+            fs::remove_file(law.path(&old_entry)).unwrap();
+        }
+        let replacement = if command == "add" {
+            "new.hpkg"
+        } else {
+            "wrap.hpkg"
+        };
+        law.library(
+            "wrap",
+            "fixture.test/wrap",
+            "1.0.1",
+            "pub fn one() -> u64 { 2u64 }\n",
+            "",
+        );
+        let packed = law.fixture("wrap", &format!("app/{replacement}"));
+        let new_root = packed.split_whitespace().nth(2).unwrap();
+        let operand = if command == "add" {
+            replacement
+        } else {
+            "wrap"
+        };
+        let snapshot =
+            || ["app/hirsel.hcfg", "app/hirsel.lock"].map(|file| fs::read(law.path(file)).unwrap());
+        let before = snapshot();
+        let invoke = |args: &[&str]| {
+            let stdout = PackageLaw::pass(result(
+                invocation_command(&law, "app", command, args)
+                    .output()
+                    .unwrap(),
+            ));
+            serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+        };
+        let preview = invoke(&[operand, "--offline", "--plan", "--json"]);
+        let plan = &preview["result"]["plan"];
+        assert_eq!(plan["bindings"][0]["before"]["root"], PACKAGE_W);
+        assert_eq!(plan["bindings"][0]["after"]["root"], new_root);
+        assert_eq!(
+            plan["graph_delta"]["removed"],
+            json!({"direct": [], "transitive": ["fixture.test/json@1"]})
+        );
+        assert_eq!(
+            plan["graph_delta"]["added"],
+            json!({"direct": [], "transitive": []})
+        );
+        assert_eq!(snapshot(), before);
+        let applied = invoke(&[operand, "--offline", "--json"]);
+        assert_eq!(applied["result"]["plan"], *plan);
+        PackageLaw::pass(law.run(&["check", "app", "--frozen"]));
+    }
+}
+
+#[test]
 fn member_dependency_delta() {
     use serde_json::json;
     let law = PackageLaw::new();
