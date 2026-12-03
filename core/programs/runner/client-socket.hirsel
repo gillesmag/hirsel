@@ -1,12 +1,12 @@
 /// How a wire client reaches a Place: plain TCP to an address with the Host authority and
 /// the upgrade's request target, TLS to an address (`TlsRoute`), or an in-process dialer.
 /// `Tls` is the one route a `Sealed` credential is sent on.
-pub type Route = Tcp(Net, Addr, Bytes, String) | Tls(TlsRoute) | InProcess(std.wsock.Dialer)
+pub type Route: send = Tcp(Net, Addr, Bytes, String) | Tls(TlsRoute) | InProcess(std.wsock.Dialer)
 
 /// A `wss://` route: TCP to `address`, `tls.connect` under `server_name` and `trust`
 /// (TLS-9), then the hirsel.11 upgrade of `target` with `authority` as Host. The `Net` needs
 /// Connect and a Tls rule for the name.
-pub type TlsRoute {
+pub type TlsRoute: send {
     net: Net,
     address: Addr,
     server_name: String,
@@ -70,7 +70,7 @@ fn wire_target(path: String) -> Option[String] {
     Some(string.from(path))
 }
 
-pub type Destination {
+pub type Destination: send {
     route: Route,
     clock: Clock,
     random: Random,
@@ -83,7 +83,7 @@ pub type Mailbox = (Sender[Incoming], Receiver[Incoming])
 
 // `SealedOffTls` refuses a `Sealed` credential on a `Tcp` or `InProcess` route before
 // any connect, dial or byte.
-pub type OpenError =
+pub type OpenError: send =
     Transport(std.wsock.Error)
     | Unbound(Option[u16])
     | Fenced
@@ -92,6 +92,20 @@ pub type OpenError =
     | Behind(store.Position)
     | BookmarkReset
     | SealedOffTls
+
+pub fn copy_route(r: Route) -> Route {
+    match r {
+        Tcp(net, address, authority, target) => Tcp(net, address, clone(authority), clone(target)),
+        Tls(t) => Tls(TlsRoute(net: t.net, address: t.address, server_name: clone(t.server_name),
+            trust: clone(t.trust), authority: clone(t.authority), target: clone(t.target))),
+        InProcess(dialer) => InProcess(std.wsock.copy_dialer(dialer)),
+    }
+}
+
+pub fn copy_destination(d: Destination) -> Destination {
+    Destination(route: copy_route(d.route), clock: d.clock, random: d.random,
+        socket: clone(d.socket), within_ms: d.within_ms, idle_ms: d.idle_ms)
+}
 
 // The socket that saw the refusal supplies its generation. Other sockets can
 // already have refreshed it while this one was offline.

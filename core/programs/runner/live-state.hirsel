@@ -1,0 +1,259 @@
+// Pure budget math, worker admission, limits validation, attempt/operation tracking, and
+// frame/publication staging for `runner@1/live`.
+pub fn budget_zero() -> Budget noalloc {
+    Budget(byte_count: 0u64, work: 0u64)
+}
+
+pub fn budget_add(a: Budget, b: Budget) -> Budget noalloc {
+    Budget(byte_count: int.saturating_add(a.byte_count, b.byte_count),
+        work: int.saturating_add(a.work, b.work))
+}
+
+pub fn budget_sub(a: Budget, b: Budget) -> Budget noalloc {
+    Budget(byte_count: int.saturating_sub(a.byte_count, b.byte_count),
+        work: int.saturating_sub(a.work, b.work))
+}
+
+pub fn budget_fits(required: Budget, available: Budget) -> bool noalloc {
+    required.byte_count <= available.byte_count && required.work <= available.work
+}
+
+pub fn default_limits(source: credential.Credential) -> Limits {
+    let workers = live_worker_cost(ACTOR_DEFAULT_BYTES, source)
+    Limits(workers, actor_bytes: ACTOR_DEFAULT_BYTES, command_slots: 64u64,
+        command_bytes: 1048576u64, page_slots: 64u64,
+        hard: Budget(byte_count: 2097152u64, work: 4096u64),
+        reserve: Budget(byte_count: 65536u64, work: 64u64), queue_intents_max: 1024u64,
+        queue_bytes_max: 8388608u64, queue_age_ms: 86400000u64, default_call_deadline_ms: 30000u32)
+}
+
+pub fn default_access(take route: AccessRoute, take source: credential.Credential) -> Access {
+    Access(route: take route, socket: std.wsock.defaults(std.http_origin.native_origin()),
+        within_ms: 5000u64, credential: take source, storage: SessionMemory, auto_connect: true)
+}
+
+// Total upfront worker cost for a `live.Session`:
+// - 1 actor task whose own limit covers `actor_bytes` plus the child reservations it will spawn
+// - 2 socket workers (reader + writer; connect worker runs only while disconnected so shares headroom)
+// - +1 credential worker when `source` is `Provider(_)`
+pub fn live_worker_cost(actor_bytes: u64, source: credential.Credential) -> client.WorkerBudget {
+    let children = client.client_cost(source)
+    let actor_limit = int.saturating_add(actor_bytes, children.byte_count)
+    let total_bytes = match charge.task(bytes[CloseReport], actor_limit) {
+        Some(n) => n,
+        None => 18446744073709551615u64,
+    }
+    client.WorkerBudget(tasks: 1u64 + children.tasks, byte_count: total_bytes)
+}
+
+pub fn admit_live_workers(limits: Limits, source: credential.Credential) -> Result[u64,
+    client.WorkerShortage] {
+    let children = client.client_cost(source)
+    let needed = live_worker_cost(limits.actor_bytes, source)
+    client.admit_workers(needed, limits.workers)?
+    Ok(int.saturating_add(limits.actor_bytes, children.byte_count))
+}
+
+pub fn validate_limits(limits: Limits) -> Result[(), String] {
+    if limits.actor_bytes < 262144u64 {
+        return Error(string.from("actor_bytes below 262144"))
+    }
+    if limits.command_slots == 0u64 {
+        return Error(string.from("command_slots must be > 0"))
+    }
+    if limits.command_bytes == 0u64 {
+        return Error(string.from("command_bytes must be > 0"))
+    }
+    if limits.page_slots < 2u64 {
+        return Error(string.from("page_slots must be >= 2"))
+    }
+    if limits.reserve.work == 0u64 {
+        return Error(string.from("reserve.work must be > 0"))
+    }
+    if !budget_fits(limits.reserve, limits.hard) {
+        return Error(string.from("reserve exceeds hard budget"))
+    }
+    if limits.hard.work <= limits.reserve.work {
+        return Error(string.from("hard.work must exceed reserve.work"))
+    }
+    if limits.hard.byte_count <= limits.reserve.byte_count {
+        return Error(string.from("hard.byte_count must exceed reserve.byte_count"))
+    }
+    if limits.queue_intents_max == 0u64 || limits.queue_bytes_max == 0u64 || limits.queue_age_ms ==
+        0u64 {
+        return Error(string.from("queue limits must be > 0"))
+    }
+    Ok(())
+}
+
+// CLIENT-SPEC §3: bytes = encoded frame length (0 for locally synthesized units);
+// work = groups + rows + events + Fates.
+pub fn frame_cost(frame: runner.Frame, encoded_len: u64) -> Budget noalloc {
+    let mut work = 0u64
+    match frame {
+        Batch(_, _, _, groups, done, local) => {
+            work += list.len(done) + list.len(local)
+            for group in groups {
+                match group {
+                    Complete(_, _, rows) => {
+                        work += 1u64 + list.len(rows)
+                    },
+                    Delta(_, _, rows, events) => {
+                        work += 1u64 + list.len(rows) + list.len(events)
+                    },
+                }
+            }
+        },
+        Reset(_, _, _, done, local) => {
+            work += list.len(done) + list.len(local)
+        },
+        Live(parts) => {
+            for p in parts {
+                work += 1u64 + list.len(p.joined) + list.len(p.states) + list.len(p.msgs) +
+                    list.len(p.left)
+            }
+        },
+        _ => (),
+    }
+    Budget(byte_count: encoded_len, work)
+}
+
+pub fn local_unit_cost(unit: Unit) -> Budget noalloc {
+    let work = match unit {
+        UnitBatch(_, _, _, fates) => list.len(fates),
+        UnitGap(_, _, _, fates) => list.len(fates),
+        UnitEnded(_, fates) => list.len(fates),
+        UnitRoom(_) => 0u64,
+        UnitLatest(_, _) => 0u64,
+    }
+    Budget(byte_count: 0u64, work)
+}
+
+// Pure driver attempt/operation tracker (CLIENT-SPEC §1 "Attempts").
+pub opaque type AttemptTracker: send {
+    next_op: u64,
+    current_attempt: Option[u64],
+    outstanding: Map[u64, u64],
+}
+
+pub fn attempt_tracker() -> AttemptTracker {
+    AttemptTracker(next_op: 0u64, current_attempt: None, outstanding: map.new())
+}
+
+pub fn begin_attempt(mut t: AttemptTracker) -> u64 {
+    t.next_op += 1u64
+    let op = t.next_op
+    t.current_attempt = Some(op)
+    map.insert(mut t.outstanding, op, op)
+    op
+}
+
+pub fn begin_operation(mut t: AttemptTracker, attempt: u64) -> u64 {
+    t.next_op += 1u64
+    let op = t.next_op
+    map.insert(mut t.outstanding, op, attempt)
+    op
+}
+
+pub fn retire_attempt(mut t: AttemptTracker) {
+    t.current_attempt = None
+}
+
+pub fn current_attempt_id(t: AttemptTracker) -> Option[u64] noalloc {
+    t.current_attempt
+}
+
+pub fn accept_attempt_event(t: AttemptTracker, attempt: u64) -> bool noalloc {
+    t.current_attempt == Some(attempt)
+}
+
+pub fn complete_operation(mut t: AttemptTracker, op: u64, attempt: u64) -> bool {
+    let matches = match map.get(t.outstanding, op) {
+        Some(recorded_attempt) => recorded_attempt == attempt,
+        None => false,
+    }
+    if !matches {
+        return false
+    }
+    let _ = map.remove(mut t.outstanding, op)
+    t.current_attempt == Some(attempt)
+}
+
+// Entry helper builders for bindings and tests.
+pub fn query_entry_meta[A: codec, R: codec](entry: client.ViewEntry[A, R], take row_checks: List[
+    runner.RowCheck]) -> EntryMeta {
+    let reply_codec: std.codec.Codec[R] = std.codec.of()
+    EntryMeta(key: client.view_entry_key(entry), kind: Query, recovery: None,
+        row_checks: take row_checks, validate_reply: fn(raw: Bytes) -> Result[(),
+        std.codec.DecodeError] {
+        std.codec.validate(reply_codec, raw)
+    }, validate_payload: None, is_returned_error: None)
+}
+
+pub fn event_entry_meta[K: codec, R: codec, P: codec](entry: client.EventEntry[K, R, P],
+    take row_checks: List[runner.RowCheck]) -> EntryMeta {
+    let reply_codec: std.codec.Codec[R] = std.codec.of()
+    let payload_codec: std.codec.Codec[P] = std.codec.of()
+    EntryMeta(key: client.event_entry_key(entry), kind: Event, recovery: None,
+        row_checks: take row_checks, validate_reply: fn(raw: Bytes) -> Result[(),
+        std.codec.DecodeError] {
+        std.codec.validate(reply_codec, raw)
+    }, validate_payload: Some(fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
+        std.codec.validate(payload_codec, raw)
+    }), is_returned_error: None)
+}
+
+pub fn transact_entry_meta[A: codec, R: codec, E: codec](entry: client.Callee[A, Result[R, E]],
+    recovery: runner.Recovery) -> EntryMeta {
+    let reply_codec: std.codec.Codec[Result[R, E]] = std.codec.of()
+    let check_err_codec: std.codec.Codec[Result[R, E]] = std.codec.of()
+    EntryMeta(key: client.entry_key(entry), kind: Transact, recovery: Some(recovery),
+        row_checks: list.new(), validate_reply: fn(raw: Bytes) -> Result[(),
+        std.codec.DecodeError] {
+        std.codec.validate(reply_codec, raw)
+    }, validate_payload: None, is_returned_error: Some(fn(raw: Bytes) -> bool {
+        match std.codec.decode(check_err_codec, raw) {
+            Ok(Error(_)) => true,
+            _ => false,
+        }
+    }))
+}
+
+pub fn compute_entry_meta[A: codec, R: codec](entry: client.Callee[A, R]) -> EntryMeta {
+    let reply_codec: std.codec.Codec[R] = std.codec.of()
+    EntryMeta(key: client.entry_key(entry), kind: Compute, recovery: None, row_checks: list.new(),
+        validate_reply: fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
+        std.codec.validate(reply_codec, raw)
+    }, validate_payload: None, is_returned_error: None)
+}
+
+pub fn granted_entry_meta[A: codec, R: codec](entry: client.Callee[A, R]) -> EntryMeta {
+    let reply_codec: std.codec.Codec[R] = std.codec.of()
+    EntryMeta(key: client.entry_key(entry), kind: Granted, recovery: None, row_checks: list.new(),
+        validate_reply: fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
+        std.codec.validate(reply_codec, raw)
+    }, validate_payload: None, is_returned_error: None)
+}
+
+pub fn entry_meta_keys(entries: List[EntryMeta]) -> List[Bytes] {
+    let mut keys: List[Bytes] = list.with_capacity(list.len(entries))
+    for entry in entries {
+        list.push(mut keys, clone(entry.key))
+    }
+    take keys
+}
+
+// Helper to inspect `Held[P]` cost and id (useful for UI drain/diagnostics/laws).
+pub fn held_cost[P: send](p: Held[P]) -> Budget noalloc {
+    p.cost
+}
+
+pub fn held_id[P: send](p: Held[P]) -> u64 noalloc {
+    p.page_id
+}
+
+pub fn make_binding[B: shareable + send, P: send](take entries: List[EntryMeta], take initial: B,
+    take project: own[send] fn(B, take Unit, List[PendingIntent]) -> Result[(B, P),
+    std.codec.DecodeError]) -> Binding[B, P] {
+    Binding(entries: take entries, initial: take initial, project: take project)
+}

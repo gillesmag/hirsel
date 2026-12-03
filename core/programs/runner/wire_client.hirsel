@@ -651,7 +651,7 @@ const NO_IDLE_MS: u64 = 0xffffffffffffffffu64
 
 fn conn_over(tasks: Tasks, take made: Opened, c: Clock, idle_ms: u64, eager: bool,
     mut mailbox: Option[Mailbox], take notes: Option[Receiver[Note]]) -> Result[Conn,
-    std.wsock.Error] {
+    std.wsock.Error] waits {
     let (take r, take w, take out, take who, minted, window, domain) = take made
     let (to, commands): (Sender[Command], Receiver[Command]) = channel.new(64u64)
     let frames = match view mailbox {
@@ -668,14 +668,69 @@ fn conn_over(tasks: Tasks, take made: Opened, c: Clock, idle_ms: u64, eager: boo
     let reading = task.try_spawn(tasks, bytes client.READER_BYTES, take read_seed, read) ?=> |(cap,
         _)| Allocation(cap)
     let write_seed = Write(writer: take w, outgoing: take out, from: take commands, clock: c)
-    let writing = task.try_spawn(tasks, bytes client.WRITER_BYTES, take write_seed, write) ?=> |(
-        cap, _)| Allocation(cap)
+    let writing = match task.try_spawn(tasks, bytes client.WRITER_BYTES, take write_seed, write) {
+        Ok(take writer_task) => take writer_task,
+        Error((cap, _)) => {
+            let mut r_task = take reading
+            let _ = task.cancel_join(take r_task)
+            return Error(Allocation(cap))
+        },
+    }
     let (take wake, take from) = option.unwrap(replace(mut mailbox, None))
     Ok(Conn(to: take to, from: take from, wake: take wake, credit: take credit, caller: take who,
         domain, stream: minted, reading: take reading, writing: take writing, shut: take shut,
         window: cell.new(window), eager, read_pending: cell.new(false),
         deferred: cell.new(deque.new()), room_credit: cell.new(0u64), room_sent: cell.new(0u64),
         round_trip: take measured))
+}
+
+pub opaque type Handshaked: send {
+    opened: Opened,
+    close_code: Option[u16],
+}
+
+pub fn handshaked_caller(h: Handshaked) -> runner.Caller {
+    clone(h.opened.3)
+}
+
+pub fn handshaked_close_code(h: Handshaked) -> Option[u16] noalloc {
+    h.close_code
+}
+
+pub fn handshake_once(d: Destination, keys: List[Bytes], take token: Option[credential.Token],
+    within_ms: u64, bookmark: Option[store.Position]) -> Result[Handshaked, (OpenError, Option[u16],
+    bool)] waits {
+    if d.idle_ms == 0u64 {
+        return Error((Transport(Configuration), None, false))
+    }
+    let mut greeting = Greeting(welcomed: false, close_code: None, bookmark)
+    match handshake(d, keys, take token, within_ms, mut greeting) {
+        Ok(take opened) => Ok(Handshaked(opened: take opened, close_code: greeting.close_code)),
+        Error(take err) => Error((connect_to_open(take err), greeting.close_code,
+            greeting.welcomed)),
+    }
+}
+
+fn connect_to_open(take err: ConnectError) -> OpenError {
+    match take err {
+        Transport(take e) => Transport(take e),
+        SubjectTooLong(limit, actual) => SubjectTooLong(limit, actual),
+        Underfunded(shortage) => Underfunded(shortage),
+        Behind(pos) => Behind(pos),
+        BookmarkReset => BookmarkReset,
+        SealedOffTls => SealedOffTls,
+    }
+}
+
+pub fn attach_handshaked(tasks: Tasks, take h: Handshaked, d: Destination, mut mailbox: Option[
+    Mailbox], take notes: Option[Receiver[Note]]) -> Result[Conn, std.wsock.Error] waits {
+    let Handshaked(opened: take opened, ..) = take h
+    let interval = match d.route {
+        InProcess(_) => NO_IDLE_MS,
+        Tcp(..) => d.idle_ms,
+        Tls(..) => d.idle_ms,
+    }
+    conn_over(tasks, take opened, d.clock, interval, true, mut mailbox, take notes)
 }
 
 pub fn position(c: Conn, version: u64) -> store.Position {

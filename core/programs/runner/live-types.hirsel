@@ -1,0 +1,267 @@
+// Native Place client `live` actor types and UI-task endpoint contract (DESIGN.md, CLIENT-SPEC.md).
+pub type Budget: codec + key + shareable + send {
+    byte_count: u64,
+    work: u64,
+}
+
+pub type Currency = client.Currency
+
+pub type Row[K: shareable + send, V: shareable + send] = client.Row[K, V]
+
+pub type IntentId = client.IntentId
+
+pub type WakeStatus: key + shareable + send = Posted | Detached | WakeFailed
+
+pub type Wake = own[send] fn() -> WakeStatus
+
+pub type StorageProfile: codec + key + shareable + send = SessionMemory | CrashDurable
+
+pub type Capability = StorageProfile
+
+pub type Ticket: codec + key + ordered + shareable + send {
+    id: u64,
+}
+
+pub type AccessRoute: send =
+    Url(Net, String, Trust)
+    | TcpRoute(Net, Addr, Bytes, String)
+    | TlsRoute(Net, Addr, String, Trust, Bytes, String)
+    | Dial(std.wsock.Dialer)
+
+pub type Access: send {
+    route: AccessRoute,
+    socket: std.wsock.Config,
+    within_ms: u64,
+    credential: credential.Credential,
+    storage: StorageProfile,
+    auto_connect: bool,
+}
+
+pub type Limits: codec + key + shareable + send {
+    workers: client.WorkerBudget,
+    actor_bytes: u64,
+    command_slots: u64,
+    command_bytes: u64,
+    page_slots: u64,
+    hard: Budget,
+    reserve: Budget,
+    queue_intents_max: u64,
+    queue_bytes_max: u64,
+    queue_age_ms: u64,
+    default_call_deadline_ms: u32,
+}
+
+pub type RecoveryIdentity: codec + key + shareable + send {
+    caller: store.Caller,
+    intent: IntentId,
+    stream: store.StreamId,
+    p: u64,
+}
+
+pub type CapacityEnd: codec + send {
+    required: Budget,
+    hard: Budget,
+    owed: List[RecoveryIdentity],
+}
+
+pub type FateOutcome: codec + send =
+    FateRunner(runner.Outcome, u64)
+    | FateLocallyUnknown
+    | FateLocalRefusal(String)
+
+pub type Fate: codec + send {
+    intent: IntentId,
+    outcome: FateOutcome,
+}
+
+pub type IntentPhase: codec + send =
+    PhaseQueued
+    | PhasePreparing
+    | PhasePersisted(u64)
+    | PhaseSent(u64)
+    | PhaseRetained(FateOutcome)
+
+pub type PendingIntent: codec + send {
+    intent: IntentId,
+    queue: Bytes,
+    order: u64,
+    slot: u32,
+    entry_key: Bytes,
+    phase: IntentPhase,
+}
+
+pub type EndReason: codec + send =
+    SubEnded(u32, runner.Outcome)
+    | SessionClosed
+    | CapacityExceeded(CapacityEnd)
+    | MissingCapability(StorageProfile)
+    | ProtocolMalformed(String)
+    | SessionFenced
+    | StorageFailed
+    | Revoked
+    | UnboundSession(Option[u16])
+    | IncompatibleWire(u16)
+    | SubjectLimit(u64, u64)
+    | Denied
+
+pub type ConnectionState: send =
+    StateOpening
+    | StateOpen
+    | StateConnecting
+    | StateReady
+    | StateReconnecting
+    | StateClosed(EndReason)
+
+pub type RefusalReason: codec + send =
+    RefusedQueueFull(u64, u64)
+    | RefusedUnknownIntent
+    | RefusedNotRetained
+    | RefusedUnknownSlot(u32)
+    | RefusedDuplicateHandle(u32)
+    | RefusedLatestInFlight
+    | RefusedMalformed(String)
+    | RefusedClosed
+
+pub type Control: send =
+    ConnectionChanged(ConnectionState, Option[u16])
+    | Admitted(Ticket, Option[IntentId])
+    | CommandRefused(Ticket, RefusalReason)
+    | SessionEnded(EndReason)
+
+pub type OpenError: send =
+    CapabilityUnavailable(StorageProfile)
+    | Underfunded(client.WorkerShortage)
+    | InvalidLimits(String)
+    | OpenAllocation(Capacity)
+
+pub type SubmitError: codec + key + send =
+    SubmitFullSlots(u64)
+    | SubmitFullBytes(u64, u64)
+    | SubmitClosed
+    | SubmitInvalid(String)
+
+pub type ImageUpdate: send {
+    handle: u32,
+    replace: bool,
+    currency: Currency,
+    value: Option[Bytes],
+    rows: List[runner.Row],
+}
+
+pub type EventDelivery: send {
+    handle: u32,
+    order: u32,
+    payload: Bytes,
+}
+
+pub type Unit: send =
+    UnitBatch(Option[u64], List[ImageUpdate], List[EventDelivery], List[Fate])
+    | UnitGap(Option[u64], List[u32], List[u32], List[Fate])
+    | UnitEnded(EndReason, List[Fate])
+    | UnitRoom(List[runner.Part])
+    | UnitLatest(store.StreamId, Option[(u64, Bytes)])
+
+pub type EntryMeta: send {
+    key: Bytes,
+    kind: runner.Kind,
+    recovery: Option[runner.Recovery],
+    row_checks: List[runner.RowCheck],
+    validate_reply: own[send] fn(Bytes) -> Result[(), std.codec.DecodeError],
+    validate_payload: Option[own[send] fn(Bytes) -> Result[(), std.codec.DecodeError]],
+    is_returned_error: Option[own[send] fn(Bytes) -> bool],
+}
+
+pub type Binding[B: shareable + send, P: send]: send {
+    entries: List[EntryMeta],
+    initial: B,
+    project: own[send] fn(B, take Unit, List[PendingIntent]) -> Result[(B, P),
+        std.codec.DecodeError],
+}
+
+type ReleaseCredit: send {
+    page_id: u64,
+    cost: Budget,
+}
+
+resource type ReleaseGuard: send {
+    page_id: u64,
+    cost: Budget,
+    to: Sender[ReleaseCredit],
+    wake: Sender[u64],
+} drop(guard) {
+    let _ = channel.try_send(guard.to, ReleaseCredit(page_id: guard.page_id, cost: guard.cost))
+    let _ = channel.try_send(guard.wake, WAKE_RELEASE)
+}
+
+pub opaque type Held[P: send]: send {
+    page_id: u64,
+    cost: Budget,
+    payload: P,
+    guard: ReleaseGuard,
+}
+
+pub type Pull[P: send] = Empty | NeedBudget(Budget) | Page(Held[P]) | Notice(Control)
+
+pub type CloseReport: send {
+    final_state: ConnectionState,
+    last_close_code: Option[u16],
+    owed: List[RecoveryIdentity],
+    retained: List[PendingIntent],
+    held_pages_at_close: u64,
+    wake_failures: u64,
+}
+
+type PreparedPage[B: shareable + send, P: send]: send {
+    page_id: u64,
+    cost: Budget,
+    next_book: Arc[B],
+    next_pending: List[PendingIntent],
+    payload: P,
+    guard: ReleaseGuard,
+}
+
+type Envelope[B: shareable + send, P: send]: send =
+    EnvPage(PreparedPage[B, P])
+    | EnvNotice(Control, Option[Arc[B]], Option[List[PendingIntent]])
+
+type Command: send =
+    CmdSubscribe(Ticket, u32, u32, Bytes)
+    | CmdUnsubscribe(Ticket, u32)
+    | CmdCall(Ticket, IntentId, u32, Bytes, Option[u32], Option[Bytes])
+    | CmdAcknowledge(Ticket, IntentId)
+    | CmdLatest(Ticket, store.StreamId)
+    | CmdReconnect(Ticket)
+
+pub opaque type Session[B: shareable + send, P: send] {
+    current_book: Arc[B],
+    current_pending: List[PendingIntent],
+    staged_head: Option[Envelope[B, P]],
+    out_rx: Receiver[Envelope[B, P]],
+    cmd_tx: Sender[Command],
+    cmd_done_rx: Receiver[u64],
+    cmd_inflight_slots: u64,
+    cmd_inflight_bytes: u64,
+    cmd_slots_max: u64,
+    cmd_bytes_max: u64,
+    entry_count: u64,
+    stop_tx: Sender[()],
+    actor_wake: Sender[u64],
+    actor: Task[CloseReport],
+    next_ticket: u64,
+    next_intent: u64,
+    closed: bool,
+}
+
+pub const ACTOR_DEFAULT_BYTES: u64 = 2097152u64
+
+pub const CONNECT_WORKER_BYTES: u64 = 1048576u64
+
+const WAKE_TRANSPORT: u64 = 1u64
+
+const WAKE_COMMAND: u64 = 2u64
+
+const WAKE_RELEASE: u64 = 3u64
+
+const WAKE_COMPLETION: u64 = 4u64
+
+const WAKE_STOP: u64 = 5u64
