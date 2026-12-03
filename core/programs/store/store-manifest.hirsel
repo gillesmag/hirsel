@@ -171,8 +171,8 @@ pub fn seal_page_manifest_file(mut raw: Bytes, context: format.DiskContext, leve
     let width: u32 = int.truncate(size)
     list.set_word_le(mut raw, 76, width)
     let check = disk_allocation(scoped fn() -> Result[u64, types.Failure] {
-        types.capacity(format.disk_check(context, 72, list.slice(raw, 72, 80), list.slice(raw, 88,
-            list.len(raw))))
+        types.capacity(format.disk_check(context, 72, list.slice(raw, 72, 80),
+            list.slice(raw, 88, list.len(raw))))
     })?
     list.set_word_le(mut raw, 80, check)
     if level_number != 0 {
@@ -183,8 +183,8 @@ pub fn seal_page_manifest_file(mut raw: Bytes, context: format.DiskContext, leve
         list.put_word_le(mut raw, 0u64)
         list.put_word_le(mut raw, level_number)
         let fence = disk_allocation(scoped fn() -> Result[u64, types.Failure] {
-            types.capacity(format.disk_check(context, at, list.slice(raw, at, at + 8), list.slice(
-                raw, at + 16, at + 20)))
+            types.capacity(format.disk_check(context, at, list.slice(raw, at, at + 8),
+                list.slice(raw, at + 16, at + 20)))
         })?
         list.set_word_le(mut raw, at + 8, fence)
     }
@@ -209,13 +209,13 @@ pub fn pack_record(path: String, at: u64, raw: Bytes) -> Result[pages.PagePack, 
         0 if list.len(raw) == 30 => None,
         1 if list.len(raw) == 86 => {
             let parent = types.StoreKey(hi: list.word_le(raw, 30), lo: list.word_le(raw, 38))
-            let mut incarnation: Inline[u8, 16] =[0; 16]
+            let mut incarnation: Inline[u8, 16] = [0; 16]
             for i in 0u64 .. 16 {
                 incarnation[i] = raw[46 + i]
             }
             let len: u64 = list.word_le(raw, 70)
             let minimum = pages.sealed_pack_bytes(class, int.widen(frames), payload_bytes)
-            if incarnation ==[0u8; 16] || len < minimum || (class >= 3 && len != minimum) {
+            if incarnation == [0u8; 16] || len < minimum || (class >= 3 && len != minimum) {
                 return Error(format.disk_fault(path, at, Malformed))
             }
             Some(pages.ForeignPack(parent, incarnation, epoch: list.word_le(raw, 62), len,
@@ -245,30 +245,42 @@ pub fn disk_read_paged_file(d: Dir, path: String, limit: u64) -> Result[Bytes,
     Ok(take raw)
 }
 
+const DISK_READ_CHUNK: u64 = 1048576
+
 pub fn disk_read_file(d: Dir, path: String, limit: u64) -> Result[Bytes, types.Failure] waits {
     let mut file = disk_io(host.open(d, path, Read))?
-    let mut out: Bytes = list.new()
-    // Unbounded: reads a file to its end in chunks.
+    let stat_size = disk_io(host.stat_file(mut file))?.size
+    if stat_size > limit {
+        return Error(format.disk_fault(path, limit, Malformed))
+    }
+    let mut out = disk_read_buffer(stat_size)?
+    // Unbounded: reads a file to its end with host.read_at.
     loop forever {
         let size = list.len(out)
-        if size == limit {
-            let mut probe = disk_read_buffer(1)?
-            if disk_io(host.read(mut file, mut probe))? != 0 {
-                return Error(format.disk_fault(path, size, Malformed))
+        if size > limit {
+            return Error(format.disk_fault(path, limit, Malformed))
+        }
+        if size < list.capacity(out) {
+            if disk_io(host.read_at(mut file, size, mut out))? == 0 {
+                break
             }
+            continue
+        }
+        let mut probe = disk_read_buffer(1)?
+        if disk_io(host.read_at(mut file, size, mut probe))? == 0 {
             break
         }
-        let room = if limit - size < 16384 {
-            limit - size
+        if size == limit {
+            return Error(format.disk_fault(path, size, Malformed))
+        }
+        let room = limit - size
+        let step = if room < DISK_READ_CHUNK {
+            room
         } else {
-            16384u64
+            DISK_READ_CHUNK
         }
-        let mut chunk = disk_read_buffer(room)?
-        if disk_io(host.read(mut file, mut chunk))? == 0 {
-            break
-        }
-        types.capacity(list.try_reserve(mut out, list.len(chunk)))?
-        list.append(mut out, chunk)
+        types.capacity(list.try_reserve(mut out, step))?
+        list.append(mut out, probe)
     }
     disk_io(host.close(take file))?
     Ok(take out)
@@ -450,8 +462,8 @@ pub fn index_pack_frames(path: String, ctx: format.DiskContext, pack: pages.Page
     while at < list.len(raw) limit list.len(raw) {
         let frame = disk_frame_bytes(path, ctx, raw, at)?
         let size = frame.end - frame.payload
-        let stamp_bytes = list.slice(raw, frame.payload, frame.payload + order.min(size,
-            checked_pack.stamp_at + 8))
+        let stamp_bytes = list.slice(raw, frame.payload,
+            frame.payload + order.min(size, checked_pack.stamp_at + 8))
         let _ = scan_pack_frame(mut checked_pack, path, at, frame.kind, frame.flags, size,
             stamp_bytes)?
         if checked_pack.frames > expected_frames {
@@ -540,8 +552,8 @@ fn resolve_blob(packs: Map[u64, LoadedPack], inventory: RecoveryInventory, settl
 pub fn resolve_blob_frame(path: String, pack: LoadedPack, reference: page_layout.BlobRef,
     mut graph: PageGraph) -> Result[(), types.Failure] {
     let value = verified_blob_body(path, pack, reference)?
-    let loc = page_layout.PagePtr(pack: reference.pack, offset: reference.offset, len: int.truncate(
-        8 + reference.len), checksum: reference.checksum, stamp: reference.stamp)
+    let loc = page_layout.PagePtr(pack: reference.pack, offset: reference.offset,
+        len: int.truncate(8 + reference.len), checksum: reference.checksum, stamp: reference.stamp)
     if !mark_reached(mut graph.stamps, path, loc)? {
         return Ok(())
     }

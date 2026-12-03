@@ -171,3 +171,131 @@ fn disk_test_format_cutover(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     refuse_frozen_bucket(id)?
     refuse_stream_format()
 }
+
+type DiskReadCountServer: send {
+    port: core.Served[DirOp],
+    stat_size: u64,
+    data: Bytes,
+    max_chunk: u64
+}
+
+type DiskReadCounts: send {
+    reads: u64,
+    read_ats: u64
+}
+
+fn serve_disk_read_counts(take input: DiskReadCountServer) -> DiskReadCounts waits {
+    let DiskReadCountServer(port: take server_port, stat_size, data: take data, max_chunk) =
+        take input
+    let mut server = take server_port
+    let mut counts = DiskReadCounts(reads: 0, read_ats: 0)
+    let mut cursor = 0u64
+    // Unbounded: serves requests until the client closes the directory.
+    while let Some(take submitted) = provide.next(mut server) forever {
+        let mut call = take submitted
+        let reply: DirReply = match provide.dir_op(call) {
+            Open(..) => File(1),
+            StatFile(..) => Stat(core.Stat(kind: File, size: stat_size, modified_ns: 0, inode: 1)),
+            Read(room: room, ..) => {
+                counts.reads += 1
+                let start = order.min(cursor, list.len(data))
+                let avail = order.min(room, order.min(max_chunk, list.len(data) - start))
+                let n = provide.fill(mut server, mut call, list.slice(data, start, start + avail))
+                cursor += n
+                Count(n)
+            },
+            ReadAt(at: at, room: room, ..) => {
+                counts.read_ats += 1
+                let start = order.min(at, list.len(data))
+                let avail = order.min(room, order.min(max_chunk, list.len(data) - start))
+                Count(provide.fill(mut server, mut call, list.slice(data, start, start + avail)))
+            },
+            Close(..) => Done,
+            Released(..) => continue,
+            _ => Failed(Other(22)),
+        }
+        result.unwrap(provide.reply(mut server, take call, provide.dir_reply(reply)))
+    }
+    counts
+}
+
+fn run_disk_read_counted(tasks: Tasks, stat_size: u64, take data: Bytes, max_chunk: u64,
+    limit: u64) -> (Result[Bytes, Error], DiskReadCounts) waits {
+    let (dir, port) = provide.dir(bytes 4194304)
+    let server = task.spawn(tasks, bytes 8388608,
+        DiskReadCountServer(port: take port, stat_size, data: take data, max_chunk),
+        serve_disk_read_counts)
+    let got = failure_result_from_rep(manifest.disk_read_file(dir, "pack", limit))
+    drop(take dir)
+    let counts = result.unwrap(task.join(take server))
+    (take got, counts)
+}
+
+@test
+fn disk_test_read_file_bounds(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
+    let directory = disk_test_directory(d)
+    // Empty file: exact-limit (0) and larger limits both return empty bytes.
+    let empty: Bytes = list.new()
+    failure_result_from_rep(manifest.disk_write_synced(directory, "empty", empty))?
+    if list.len(failure_result_from_rep(manifest.disk_read_file(directory, "empty", 0))?) != 0 ||
+        list.len(failure_result_from_rep(manifest.disk_read_file(directory, "empty", 1))?) != 0 ||
+        list.len(failure_result_from_rep(manifest.disk_read_file(directory, "empty", 64))?) != 0 {
+        return Error(Missing("empty disk_read_file mismatch"))
+    }
+    // Short files across the < 4 capacity threshold: exact-limit succeeds, over-limit is Malformed.
+    let one = string.as_bytes("a")
+    failure_result_from_rep(manifest.disk_write_synced(directory, "one", one))?
+    if failure_result_from_rep(manifest.disk_read_file(directory, "one", 1))? != one {
+        return Error(Missing("one-byte exact disk_read_file mismatch"))
+    }
+    match failure_result_from_rep(manifest.disk_read_file(directory, "one", 0)) {
+        Error(Corrupt(Fault(why: Malformed, offset: 0, ..))) => (),
+        _ => return Error(Missing("one-byte over-limit must be Malformed at 0")),
+    }
+    let three = string.as_bytes("abc")
+    failure_result_from_rep(manifest.disk_write_synced(directory, "three", three))?
+    if failure_result_from_rep(manifest.disk_read_file(directory, "three", 3))? != three {
+        return Error(Missing("three-byte exact disk_read_file mismatch"))
+    }
+    match failure_result_from_rep(manifest.disk_read_file(directory, "three", 2)) {
+        Error(Corrupt(Fault(why: Malformed, offset: 2, ..))) => (),
+        _ => return Error(Missing("three-byte over-limit must be Malformed at 2")),
+    }
+    // Multi-MiB file: exact-limit and generous-limit return identical bytes; limit - 1 is Malformed.
+    let total = 1048576u64 + 137u64
+    let mut big: Bytes = list.with_capacity(total)
+    for i in 0u64 .. total {
+        list.push(mut big, int.truncate((i * 131u64 + 17u64) % 251u64))
+    }
+    failure_result_from_rep(manifest.disk_write_synced(directory, "big", big))?
+    if failure_result_from_rep(manifest.disk_read_file(directory, "big", total))? != big ||
+        failure_result_from_rep(manifest.disk_read_file(directory, "big", total + 65536))? != big {
+        return Error(Missing("large disk_read_file mismatch"))
+    }
+    match failure_result_from_rep(manifest.disk_read_file(directory, "big", total - 1)) {
+        Error(Corrupt(Fault(why: Malformed, offset, ..))) if offset == total - 1 => (),
+        _ => return Error(Missing("large over-limit must be Malformed at limit")),
+    }
+    // Whole-file read uses read_at (zero host.read) in 1 data read + 1 EOF probe.
+    let (take whole, whole_counts) = run_disk_read_counted(tasks, total, clone(big), total, total)
+    if whole? != big || whole_counts.reads != 0 || whole_counts.read_ats != 2 {
+        return Error(Missing("whole-file read_at call count mismatch"))
+    }
+    // File that grew after stat_file: succeeds at exact limit, fails Malformed past limit.
+    let (take grown, grown_counts) = run_disk_read_counted(tasks, 0, clone(big), 1048576, total)
+    if grown? != big || grown_counts.reads != 0 || grown_counts.read_ats != 5 {
+        return Error(Missing("grown-file read_at mismatch"))
+    }
+    let (take grown_over, _) = run_disk_read_counted(tasks, 0, clone(big), 1048576, total - 1)
+    match grown_over {
+        Error(Corrupt(Fault(why: Malformed, offset, ..))) if offset == total - 1 => (),
+        _ => return Error(Missing("grown over-limit must be Malformed at limit")),
+    }
+    // File that shrunk after stat_file returns the shorter prefix cleanly.
+    let short = string.as_bytes("shrunk")
+    let (take shrunk, _) = run_disk_read_counted(tasks, 65536, clone(short), 65536, 65536)
+    if shrunk? != short {
+        return Error(Missing("shrunk-file disk_read_file mismatch"))
+    }
+    Ok(())
+}
