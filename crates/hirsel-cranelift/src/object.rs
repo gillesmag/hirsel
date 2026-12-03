@@ -26,7 +26,7 @@ fn relax_got_loads(bytes: &mut [u8]) -> object::read::Result<()> {
             continue;
         };
         let code = sections.section(SectionIndex(section.sh_info(endian) as usize))?;
-        if !code.sh_flags(endian).contains(elf::SHF_EXECINSTR) {
+        if code.sh_flags(endian) & u64::from(elf::SHF_EXECINSTR) == 0 {
             continue;
         }
         let data = code.data(endian, &*bytes)?;
@@ -49,12 +49,12 @@ fn relax_got_loads(bytes: &mut [u8]) -> object::read::Result<()> {
         }
     }
     for (offset, kind) in patches {
-        bytes[offset..offset + 4].copy_from_slice(&kind.0.to_le_bytes());
+        bytes[offset..offset + 4].copy_from_slice(&kind.to_le_bytes());
     }
     Ok(())
 }
 
-fn relaxable_instruction(code: &[u8], displacement: usize) -> Option<elf::RelocationType> {
+fn relaxable_instruction(code: &[u8], displacement: usize) -> Option<u32> {
     // Only the pinned backend's RIP-relative MOV loads and indirect CALL/JMP
     // forms have the psABI relaxation contract. Other GOT references stay plain.
     if displacement.checked_add(4)? > code.len() || displacement < 2 {

@@ -10,14 +10,14 @@ rust-version.workspace = true
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-core-ir = { path = "../hirsel-core-ir" }
-cranelift-codegen = { version = "=0.136.3", default-features = false, features = ["std", "x86", "arm64", "unwind"] }
-cranelift-frontend = { version = "=0.136.3", default-features = false, features = ["std"] }
-cranelift-module = { version = "=0.136.3", default-features = false, features = ["std"] }
-cranelift-object = { version = "=0.136.3", default-features = false }
+cranelift-codegen = { workspace = true, features = ["std", "x86", "arm64", "unwind"] }
+cranelift-frontend = { workspace = true, features = ["std"] }
+cranelift-module = { workspace = true, features = ["std"] }
+cranelift-object = { workspace = true }
 gimli = { version = "=0.33.0", default-features = false, features = ["write", "std"] }
 
 [dev-dependencies]
 tempfile = "3"
-cranelift-codegen = { version = "=0.136.3", default-features = false, features = ["timing"] }
+cranelift-codegen = { workspace = true, features = ["timing"] }
 hirsel-core-eval = { path = "../hirsel-core-eval" }
 hirsel-guard = { path = "../hirsel-guard" }

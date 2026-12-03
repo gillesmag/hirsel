@@ -134,8 +134,8 @@ pub(super) fn finish(
                         weak: false,
                         section: SymbolSection::Section(section),
                         flags: object::SymbolFlags::Elf {
-                            st_info: object::elf::SymbolInfo(object::elf::STB_GLOBAL.0 << 4),
-                            st_other: object::elf::SymbolOther(object::elf::STV_HIDDEN.0),
+                            st_info: object::elf::STB_GLOBAL << 4,
+                            st_other: object::elf::STV_HIDDEN,
                         },
                     });
                     debug.sections.push(CodeSection { symbol: name, size });

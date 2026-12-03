@@ -150,40 +150,6 @@ fn note(object: &mut object::write::Object<'_>, name: &str, owner: &[u8], kind: 
     object.append_section_data(section, &note_bytes(owner, kind, bytes), 4);
 }
 
-// Equal code can bind to different source coordinates. Include the binding
-// identity in the linker build ID even when only the side product holds DWARF.
-pub fn add_source_note(object: &mut object::write::Object<'_>, source: ContentHash) {
-    match format(object.format()).expect("Hirsel writes ELF and Mach-O objects") {
-        ObjectFormat::Elf => note(object, ".note.hirsel.source", OWNER, 2, &source.0),
-        // Mach-O has no notes; ld64's LC_UUID digests the image, so the
-        // identity is image bytes ld64 must keep without a reference.
-        ObjectFormat::MachO => {
-            let section = object.add_section(
-                b"__TEXT".to_vec(),
-                b"__hirsel_source".to_vec(),
-                object::SectionKind::ReadOnlyData,
-            );
-            object.section_mut(section).flags = object::SectionFlags::MachO {
-                flags: object::macho::S_REGULAR | object::macho::S_ATTR_NO_DEAD_STRIP,
-                reserved2: 0,
-            };
-            let offset = object.append_section_data(section, &source.0, 1);
-            // The resident linker locates changed input bytes by a symbol in
-            // the linked image. The source digest changes even on a text edit.
-            object.add_symbol(object::write::Symbol {
-                name: b"hirsel_source_identity".to_vec(),
-                value: offset,
-                size: source.0.len() as u64,
-                kind: object::SymbolKind::Data,
-                scope: object::SymbolScope::Compilation,
-                weak: false,
-                section: object::write::SymbolSection::Section(section),
-                flags: object::SymbolFlags::None,
-            });
-        }
-    }
-}
-
 /// The best symbol source that matches the sampled ELF image.
 pub enum SymbolSource {
     EmbeddedDwarf,

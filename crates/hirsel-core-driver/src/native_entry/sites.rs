@@ -1,5 +1,6 @@
 //! SITES revision2: the linker owns site ordinals, never their load address.
 use super::*;
+use cranelift_object::object as emitted_object;
 use object::{Object as _, ObjectSymbol as _};
 
 use hirsel_core_ir::source::{site_item_symbol, site_symbol};
@@ -422,8 +423,11 @@ pub(crate) fn live_site_words(path: &std::path::Path) -> Result<BTreeSet<u64>> {
 /// Each item's symbol is its first site word: its file's first site plus the
 /// item's offset in that file. A Mach-O entry also defines the origin its
 /// units measure their site words from.
-pub(super) fn define(object: &mut object::write::Object<'_>, sources: &SourceMap) -> Result<()> {
-    if object.format() == object::BinaryFormat::MachO {
+pub(super) fn define(
+    object: &mut emitted_object::write::Object<'_>,
+    sources: &SourceMap,
+) -> Result<()> {
+    if object.format() == emitted_object::BinaryFormat::MachO {
         absolute(
             object,
             hirsel_core_ir::source::SITES_ORIGIN_SYMBOL.into(),
@@ -439,7 +443,7 @@ pub(super) fn define(object: &mut object::write::Object<'_>, sources: &SourceMap
 }
 
 pub(super) fn define_release(
-    object: &mut object::write::Object<'_>,
+    object: &mut emitted_object::write::Object<'_>,
     sources: &SourceMap,
     bindings: &[hirsel_core_ir::source::ReleaseSite],
 ) -> Result<()> {
@@ -463,27 +467,27 @@ pub(super) fn define_release(
     Ok(())
 }
 
-fn absolute(object: &mut object::write::Object<'_>, name: String, value: u64) {
+fn absolute(object: &mut emitted_object::write::Object<'_>, name: String, value: u64) {
     // `object` prefixes only text, data and TLS names, so a Mach-O absolute
     // symbol takes its leading `_` here, as the code referring to it does.
     let mut name = name.into_bytes();
     if let Some(prefix) = object.mangling().global_prefix() {
         name.insert(0, prefix);
     }
-    object.add_symbol(object::write::Symbol {
+    object.add_symbol(emitted_object::write::Symbol {
         name,
         value,
         size: 0,
-        kind: object::SymbolKind::Unknown,
-        scope: object::SymbolScope::Linkage,
+        kind: emitted_object::SymbolKind::Unknown,
+        scope: emitted_object::SymbolScope::Linkage,
         weak: false,
-        section: object::write::SymbolSection::Absolute,
+        section: emitted_object::write::SymbolSection::Absolute,
         // A Mach-O linkage-scope symbol is private extern already.
         flags: match object.format() {
-            object::BinaryFormat::MachO => object::SymbolFlags::None,
-            _ => object::SymbolFlags::Elf {
-                st_info: object::elf::SymbolInfo(object::elf::STB_GLOBAL.0 << 4),
-                st_other: object::elf::SymbolOther(object::elf::STV_HIDDEN.0),
+            emitted_object::BinaryFormat::MachO => emitted_object::SymbolFlags::None,
+            _ => emitted_object::SymbolFlags::Elf {
+                st_info: emitted_object::elf::STB_GLOBAL << 4,
+                st_other: emitted_object::elf::STV_HIDDEN,
             },
         },
     });
@@ -573,11 +577,12 @@ mod tests {
     use super::*;
     #[test]
     fn absolute_site_symbols_and_section_relative_refusal() {
-        for architecture in [object::Architecture::X86_64, object::Architecture::Aarch64] {
-            let mut object = object::write::Object::new(
-                object::BinaryFormat::Elf,
+        use emitted_object as writer;
+        for architecture in [writer::Architecture::X86_64, writer::Architecture::Aarch64] {
+            let mut object = writer::write::Object::new(
+                writer::BinaryFormat::Elf,
                 architecture,
-                object::Endianness::Little,
+                writer::Endianness::Little,
             );
             let path = hirsel_core_ids::DefPath::core("site_binding");
             let sources = SourceMap {
@@ -616,22 +621,22 @@ mod tests {
                 matches!(symbol.flags(), object::SymbolFlags::Elf { st_info, st_other } if st_info.0 == object::elf::STB_GLOBAL.0 << 4 && st_other.0 == object::elf::STV_HIDDEN.0)
             );
             check_linked_sites(&bytes).unwrap();
-            let mut bad = object::write::Object::new(
-                object::BinaryFormat::Elf,
+            let mut bad = writer::write::Object::new(
+                writer::BinaryFormat::Elf,
                 architecture,
-                object::Endianness::Little,
+                writer::Endianness::Little,
             );
-            let section = bad.add_section(vec![], b".data".to_vec(), object::SectionKind::Data);
+            let section = bad.add_section(vec![], b".data".to_vec(), writer::SectionKind::Data);
             bad.section_mut(section).set_data(vec![0; 8], 8);
-            bad.add_symbol(object::write::Symbol {
+            bad.add_symbol(writer::write::Symbol {
                 name: hirsel_core_ir::source::site_symbol(&path).into_bytes(),
                 value: 0,
                 size: 8,
-                kind: object::SymbolKind::Data,
-                scope: object::SymbolScope::Linkage,
+                kind: writer::SymbolKind::Data,
+                scope: writer::SymbolScope::Linkage,
                 weak: false,
-                section: object::write::SymbolSection::Section(section),
-                flags: object::SymbolFlags::None,
+                section: writer::write::SymbolSection::Section(section),
+                flags: writer::SymbolFlags::None,
             });
             let bytes = bad.write().unwrap();
             assert!(
@@ -647,10 +652,10 @@ mod tests {
     /// the link.
     #[test]
     fn macho_site_symbols_take_the_global_prefix() {
-        let mut object = object::write::Object::new(
-            object::BinaryFormat::MachO,
-            object::Architecture::Aarch64,
-            object::Endianness::Little,
+        let mut object = emitted_object::write::Object::new(
+            emitted_object::BinaryFormat::MachO,
+            emitted_object::Architecture::Aarch64,
+            emitted_object::Endianness::Little,
         );
         let path = hirsel_core_ids::DefPath::core("site_binding");
         let sources = SourceMap {
@@ -683,19 +688,19 @@ mod tests {
         let section = object.add_section(
             b"__DATA".to_vec(),
             b"__data".to_vec(),
-            object::SectionKind::Data,
+            emitted_object::SectionKind::Data,
         );
         object.section_mut(section).set_data(vec![0; 8], 8);
         let relative = "_hirsel_core_site_relative";
-        object.add_symbol(object::write::Symbol {
+        object.add_symbol(emitted_object::write::Symbol {
             name: relative.as_bytes().to_vec(),
             value: 0,
             size: 8,
-            kind: object::SymbolKind::Unknown,
-            scope: object::SymbolScope::Linkage,
+            kind: emitted_object::SymbolKind::Unknown,
+            scope: emitted_object::SymbolScope::Linkage,
             weak: false,
-            section: object::write::SymbolSection::Section(section),
-            flags: object::SymbolFlags::None,
+            section: emitted_object::write::SymbolSection::Section(section),
+            flags: emitted_object::SymbolFlags::None,
         });
         assert_eq!(
             check_linked_sites(&object.write().unwrap()).unwrap_err(),

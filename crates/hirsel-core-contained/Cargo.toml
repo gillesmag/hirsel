@@ -16,7 +16,7 @@ load = ["dep:rustix", "dep:wasmtime-internal-jit-icache-coherence", "wasmtime/ru
 
 [dependencies]
 wasmtime = { version = "=48.0.10", default-features = false, features = ["std"] }
-cranelift-codegen = { version = "=0.135.10", default-features = false, features = ["x86", "arm64"], optional = true }
+cranelift-codegen = { workspace = true, features = ["x86", "arm64"], optional = true }
 sha2 = { version = "0.11", optional = true }
 wasmparser = { version = "=0.254.2", default-features = false, features = ["validate", "features", "simd", "std"], optional = true }
 

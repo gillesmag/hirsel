@@ -89,32 +89,20 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 | cpufeatures-0.3.1 | MIT OR Apache-2.0 | `hirsel`, `libexec/hirsel/prof`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566` |
 | crabgrind-0.4.0 | MIT | none | `e3f4bc9b199b6cfdf87ef7960ac7be99306a1ad4d6c442b1c3701cddb22ea47d` |
 | cranelift-assembler-x64-0.135.10 | Apache-2.0 WITH LLVM-exception | `hirsel` | `da23f7367f4f5d003249eb1067760b3e6f5df82ad61829d40db22fdf8d41fd22` |
-| cranelift-assembler-x64-0.136.3 | Apache-2.0 WITH LLVM-exception | `hirsel` | `f6d504c8c7ba3f3accaf8e98b7096beb98e1a271404357744c7e9e730c6865ff` |
 | cranelift-assembler-x64-meta-0.135.10 | Apache-2.0 WITH LLVM-exception | none | `a8dbd10a21204ce6ae3786f8369860ec4e10a24913e987d5abe4c3cc0c7195d6` |
-| cranelift-assembler-x64-meta-0.136.3 | Apache-2.0 WITH LLVM-exception | none | `c065757905596bc06e82969ebd7b92d691b7fd710a7e9e8181ae0c30dab588d0` |
 | cranelift-bforest-0.135.10 | Apache-2.0 WITH LLVM-exception | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `4439be9aa2867bcef9effa83a265f550763a37b2cf4ad560c7bc41cbda947a48` |
-| cranelift-bforest-0.136.3 | Apache-2.0 WITH LLVM-exception | `hirsel` | `5ca7162cd4d4fc5f9f2f88d1459d939882203d93a8c5a19ef2c405b2e82ef13f` |
 | cranelift-bitset-0.135.10 | Apache-2.0 WITH LLVM-exception | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `9913a7776903ccf6a3172633f59a0d6da2b428ec631c4b999a4b7401efdca1a7` |
-| cranelift-bitset-0.136.3 | Apache-2.0 WITH LLVM-exception | `hirsel` | `0ec2ba2d4f3d959ec4023a10266c3dcfb28381d1938d507a9a5e1abb78bbcc88` |
 | cranelift-codegen-0.135.10 | Apache-2.0 WITH LLVM-exception | `hirsel` | `ffc88c2b684ca7df2ed79fa42b38a983e4d3632ee9d57bc2a389f69fc7ff9348` |
-| cranelift-codegen-0.136.3 | Apache-2.0 WITH LLVM-exception | `hirsel` | `51a64cb821d5fed56bdd6053acd36fa928cd82b70bf6b19b8b14b8b27d047b9a` |
 | cranelift-codegen-meta-0.135.10 | Apache-2.0 WITH LLVM-exception | none | `df667a6e48506af68c087cebee157bfe69e04d78df83e243025ce6473a538fcd` |
-| cranelift-codegen-meta-0.136.3 | Apache-2.0 WITH LLVM-exception | none | `142be1e267a7497ba3c2b5a829eaf5387b92b9bcdba6e0a6020f1ffccae7f2b8` |
 | cranelift-codegen-shared-0.135.10 | Apache-2.0 WITH LLVM-exception | `hirsel` | `ed3fdd2cd7bcd83a9263a978ea1d66477742a1a92095fa08f8752cb9a79ece11` |
-| cranelift-codegen-shared-0.136.3 | Apache-2.0 WITH LLVM-exception | `hirsel` | `0e41f75410da6cce8601330137d73718f679db81cb790a33de3871b5c90a0de3` |
 | cranelift-control-0.135.10 | Apache-2.0 WITH LLVM-exception | `hirsel` | `8e1ecc088bd88f5a271f55b1544a8ec60b9d7373f61efe267d54bd2481adf5a3` |
-| cranelift-control-0.136.3 | Apache-2.0 WITH LLVM-exception | `hirsel` | `0c2616c6d01c14921ac9289ef65eb7702d9c760dfdc4537a8ee5bf38ea2832c6` |
 | cranelift-entity-0.135.10 | Apache-2.0 WITH LLVM-exception | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `2e9e591820d13f0671f879602ff29b241ea8b1dd54a386acbcbf4c3787f41af0` |
-| cranelift-entity-0.136.3 | Apache-2.0 WITH LLVM-exception | `hirsel` | `a03e8b44c4877cf2fb21e5788d514af6fd291a066ed9ae37adf114a25fecb4aa` |
 | cranelift-frontend-0.135.10 | Apache-2.0 WITH LLVM-exception | `hirsel` | `b00cf9b20096b09b3499d19f82cca658c13c6988ecbc54881caf12a2f01b2f8c` |
-| cranelift-frontend-0.136.3 | Apache-2.0 WITH LLVM-exception | `hirsel` | `366ff7cb014bd08752210eba55a650969f8db9b52670d69d2ea0b23e1e9e3edf` |
 | cranelift-isle-0.135.10 | Apache-2.0 WITH LLVM-exception | none | `4c9fc3f2d35b0b5879107b4c83246e3dfb93bf678e0c68f74f7bd9b7001f7a06` |
-| cranelift-isle-0.136.3 | Apache-2.0 WITH LLVM-exception | none | `9ea6526ebf9064fff8ce3b1e26afad7027f9e6bb0e45d2b9200e4cbab8343345` |
-| cranelift-module-0.136.3 | Apache-2.0 WITH LLVM-exception | `hirsel` | `d9d429c66b47fc0482e2398f660bda8f4cae30e5ae4e82a281b04f9beaefe1cf` |
+| cranelift-module-0.135.10 | Apache-2.0 WITH LLVM-exception | `hirsel` | `3cac65d84a02293ef5e9a32af6f0539f868ce37d2c8ff48bbf1d7ad7bce87097` |
 | cranelift-native-0.135.10 | Apache-2.0 WITH LLVM-exception | `hirsel` | `3c41c07ce15db19296c5ee3bed3019ec95bf2d773fbb28e73bdcb7fbc6ef9196` |
-| cranelift-object-0.136.3 | Apache-2.0 WITH LLVM-exception | `hirsel` | `14087a9ba54a083e7513584b7d095d2931a83f014e041cc19d6af2ffe8109f5d` |
+| cranelift-object-0.135.10 | Apache-2.0 WITH LLVM-exception | `hirsel` | `ef126fece45967625fb70cf3bcd2080018729c0c2fda7db185339f7da7367469` |
 | cranelift-srcgen-0.135.10 | Apache-2.0 WITH LLVM-exception | none | `7ed086d4ea76eb20e03b689abcc9a34bacaec54b1fc3e04269004acbed4587f0` |
-| cranelift-srcgen-0.136.3 | Apache-2.0 WITH LLVM-exception | none | `fc173168f291ff3b95b5d0769d6a05b1eaef5e6d74c2600affab8396b4e7b420` |
 | crc32fast-1.5.2 | MIT OR Apache-2.0 | `hirsel`, `libexec/hirsel/prof` | `01a7799fd6b852db0e61728dde9a204c423b44d689dbd432522543614b490e78` |
 | crypto-bigint-0.7.11 | Apache-2.0 OR MIT | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `914c195c4d7fbc5ed7f88d14cbf85914d5c664967658d43404b263913a477e82` |
 | crypto-common-0.1.7 | MIT OR Apache-2.0 | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a` |
@@ -261,7 +249,6 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 | serde_core-1.0.229 | MIT OR Apache-2.0 | `hirsel`, `libexec/hirsel/prof`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48` |
 | serde_derive-1.0.229 | MIT OR Apache-2.0 | none | `e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348` |
 | serde_json-1.0.151 | MIT OR Apache-2.0 | `hirsel`, `libexec/hirsel/prof`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14` |
-| serde_spanned-0.6.9 | MIT OR Apache-2.0 | `hirsel` | `bf41e0cfaf7226dca15e8197172c295a782857fcb97fad1808a166870dee75a3` |
 | sha1-0.11.0 | MIT OR Apache-2.0 | `hirsel` | `aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214` |
 | sha1-checked-0.11.0-rc.0 | MIT OR Apache-2.0 | `hirsel` | `791ea67ee2842fadd3df7482d5dcd572968573f7c2359adf2328b8d4c271de49` |
 | sha2-0.10.9 | MIT OR Apache-2.0 | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283` |
@@ -288,9 +275,6 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 | tinyvec-1.13.3 | Zlib OR Apache-2.0 OR MIT | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee` |
 | tokio-1.54.1 | MIT | `hirsel` | `b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3` |
 | tokio-macros-2.7.2 | MIT | none | `78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e` |
-| toml-0.8.23 | MIT OR Apache-2.0 | `hirsel` | `dc1beb996b9d83529a9e75c17a1686767d148d70663143c7854d8b4a09ced362` |
-| toml_datetime-0.6.11 | MIT OR Apache-2.0 | `hirsel` | `22cddaf88f4fbc13c51aebbf5f8eceb5c7c5a9da2ac40a13519eb5b0a0e8f11c` |
-| toml_edit-0.22.27 | MIT OR Apache-2.0 | `hirsel` | `41fe8c660ae4257887cf66394862d21dbca4a6ddd26f04a3560410406a2f819a` |
 | tracing-0.1.44 | MIT | `hirsel` | `63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100` |
 | tracing-core-0.1.36 | MIT | `hirsel` | `db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a` |
 | twox-hash-2.1.5 | MIT | `hirsel`, `libexec/hirsel/prof`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2` |
@@ -320,7 +304,6 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 | wasmtime-internal-component-macro-48.0.10 | Apache-2.0 WITH LLVM-exception | none | `8009a83c6e6f98392e288d5c4a45f85a71076f6ba34af70e3f23d79f2133c047` |
 | wasmtime-internal-component-util-48.0.10 | Apache-2.0 WITH LLVM-exception | `hirsel` | `59133f8e0df9cb35ed819c3aad45ca3c5984267ec0a38e9c463d2bfadea01988` |
 | wasmtime-internal-core-48.0.10 | Apache-2.0 WITH LLVM-exception | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `1463b7c70e14ab1db19709f29f298affc1f0ea50ea59b519d8aec8a6f5a56453` |
-| wasmtime-internal-core-49.0.3 | Apache-2.0 WITH LLVM-exception | `hirsel` | `ba00c5db77adb0749ee059068e5a417bfac3d8969f5a3479d9bd1ca8c1ba248d` |
 | wasmtime-internal-cranelift-48.0.10 | Apache-2.0 WITH LLVM-exception | `hirsel` | `1a70ad5c0cf92e3b3f0dc2d15d140b83083170fa31fae5dcdd836cabf66873cb` |
 | wasmtime-internal-fiber-48.0.10 | Apache-2.0 WITH LLVM-exception | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `cce8b2932cdefb95f711d05e11e5959efad509481f3987917a5ab9b12e784291` |
 | wasmtime-internal-jit-debug-48.0.10 | Apache-2.0 WITH LLVM-exception | none | `4e380afb5a32fdb509c2eecd8ab55e8203db6487770738ef96c216fef5ff76aa` |
@@ -342,7 +325,6 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 | windows_x86_64_gnu-0.52.6 | MIT OR Apache-2.0 | none | `147a5c80aabfbf0c7d901cb5895d1de30ef2907eb21fbbab29ca94c5b08b1a78` |
 | windows_x86_64_gnullvm-0.52.6 | MIT OR Apache-2.0 | none | `24d5b23dc417412679681396f2b49f3de8c1473deb516bd34410872eff51ed0d` |
 | windows_x86_64_msvc-0.52.6 | MIT OR Apache-2.0 | none | `589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec` |
-| winnow-0.7.15 | MIT | `hirsel` | `df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945` |
 | wit-component-0.254.2 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | none | `1c96b3cea6838dbea55173baa56991fcb087896c321b0a770db201e5a0bd3506` |
 | wit-parser-0.254.2 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | none | `22672d61bfb9df46a16b46ce38522293aee1cc4749fc84a3464ce4083b3d5fd6` |
 | wnaf-0.14.1 | Apache-2.0 OR MIT | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `795ca18b3fdb5e62bf982199278341ddcf7ebf7d32e25e212ad05d496e95f6fa` |
@@ -805,22 +787,8 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    ]
   },
   {
-   "checksum": "f6d504c8c7ba3f3accaf8e98b7096beb98e1a271404357744c7e9e730c6865ff",
-   "crate": "cranelift-assembler-x64-0.136.3",
-   "license": "Apache-2.0 WITH LLVM-exception",
-   "linked": [
-    "hirsel"
-   ]
-  },
-  {
    "checksum": "a8dbd10a21204ce6ae3786f8369860ec4e10a24913e987d5abe4c3cc0c7195d6",
    "crate": "cranelift-assembler-x64-meta-0.135.10",
-   "license": "Apache-2.0 WITH LLVM-exception",
-   "linked": []
-  },
-  {
-   "checksum": "c065757905596bc06e82969ebd7b92d691b7fd710a7e9e8181ae0c30dab588d0",
-   "crate": "cranelift-assembler-x64-meta-0.136.3",
    "license": "Apache-2.0 WITH LLVM-exception",
    "linked": []
   },
@@ -835,14 +803,6 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    ]
   },
   {
-   "checksum": "5ca7162cd4d4fc5f9f2f88d1459d939882203d93a8c5a19ef2c405b2e82ef13f",
-   "crate": "cranelift-bforest-0.136.3",
-   "license": "Apache-2.0 WITH LLVM-exception",
-   "linked": [
-    "hirsel"
-   ]
-  },
-  {
    "checksum": "9913a7776903ccf6a3172633f59a0d6da2b428ec631c4b999a4b7401efdca1a7",
    "crate": "cranelift-bitset-0.135.10",
    "license": "Apache-2.0 WITH LLVM-exception",
@@ -853,24 +813,8 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    ]
   },
   {
-   "checksum": "0ec2ba2d4f3d959ec4023a10266c3dcfb28381d1938d507a9a5e1abb78bbcc88",
-   "crate": "cranelift-bitset-0.136.3",
-   "license": "Apache-2.0 WITH LLVM-exception",
-   "linked": [
-    "hirsel"
-   ]
-  },
-  {
    "checksum": "ffc88c2b684ca7df2ed79fa42b38a983e4d3632ee9d57bc2a389f69fc7ff9348",
    "crate": "cranelift-codegen-0.135.10",
-   "license": "Apache-2.0 WITH LLVM-exception",
-   "linked": [
-    "hirsel"
-   ]
-  },
-  {
-   "checksum": "51a64cb821d5fed56bdd6053acd36fa928cd82b70bf6b19b8b14b8b27d047b9a",
-   "crate": "cranelift-codegen-0.136.3",
    "license": "Apache-2.0 WITH LLVM-exception",
    "linked": [
     "hirsel"
@@ -883,12 +827,6 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "linked": []
   },
   {
-   "checksum": "142be1e267a7497ba3c2b5a829eaf5387b92b9bcdba6e0a6020f1ffccae7f2b8",
-   "crate": "cranelift-codegen-meta-0.136.3",
-   "license": "Apache-2.0 WITH LLVM-exception",
-   "linked": []
-  },
-  {
    "checksum": "ed3fdd2cd7bcd83a9263a978ea1d66477742a1a92095fa08f8752cb9a79ece11",
    "crate": "cranelift-codegen-shared-0.135.10",
    "license": "Apache-2.0 WITH LLVM-exception",
@@ -897,24 +835,8 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    ]
   },
   {
-   "checksum": "0e41f75410da6cce8601330137d73718f679db81cb790a33de3871b5c90a0de3",
-   "crate": "cranelift-codegen-shared-0.136.3",
-   "license": "Apache-2.0 WITH LLVM-exception",
-   "linked": [
-    "hirsel"
-   ]
-  },
-  {
    "checksum": "8e1ecc088bd88f5a271f55b1544a8ec60b9d7373f61efe267d54bd2481adf5a3",
    "crate": "cranelift-control-0.135.10",
-   "license": "Apache-2.0 WITH LLVM-exception",
-   "linked": [
-    "hirsel"
-   ]
-  },
-  {
-   "checksum": "0c2616c6d01c14921ac9289ef65eb7702d9c760dfdc4537a8ee5bf38ea2832c6",
-   "crate": "cranelift-control-0.136.3",
    "license": "Apache-2.0 WITH LLVM-exception",
    "linked": [
     "hirsel"
@@ -931,24 +853,8 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    ]
   },
   {
-   "checksum": "a03e8b44c4877cf2fb21e5788d514af6fd291a066ed9ae37adf114a25fecb4aa",
-   "crate": "cranelift-entity-0.136.3",
-   "license": "Apache-2.0 WITH LLVM-exception",
-   "linked": [
-    "hirsel"
-   ]
-  },
-  {
    "checksum": "b00cf9b20096b09b3499d19f82cca658c13c6988ecbc54881caf12a2f01b2f8c",
    "crate": "cranelift-frontend-0.135.10",
-   "license": "Apache-2.0 WITH LLVM-exception",
-   "linked": [
-    "hirsel"
-   ]
-  },
-  {
-   "checksum": "366ff7cb014bd08752210eba55a650969f8db9b52670d69d2ea0b23e1e9e3edf",
-   "crate": "cranelift-frontend-0.136.3",
    "license": "Apache-2.0 WITH LLVM-exception",
    "linked": [
     "hirsel"
@@ -961,14 +867,8 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "linked": []
   },
   {
-   "checksum": "9ea6526ebf9064fff8ce3b1e26afad7027f9e6bb0e45d2b9200e4cbab8343345",
-   "crate": "cranelift-isle-0.136.3",
-   "license": "Apache-2.0 WITH LLVM-exception",
-   "linked": []
-  },
-  {
-   "checksum": "d9d429c66b47fc0482e2398f660bda8f4cae30e5ae4e82a281b04f9beaefe1cf",
-   "crate": "cranelift-module-0.136.3",
+   "checksum": "3cac65d84a02293ef5e9a32af6f0539f868ce37d2c8ff48bbf1d7ad7bce87097",
+   "crate": "cranelift-module-0.135.10",
    "license": "Apache-2.0 WITH LLVM-exception",
    "linked": [
     "hirsel"
@@ -983,8 +883,8 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    ]
   },
   {
-   "checksum": "14087a9ba54a083e7513584b7d095d2931a83f014e041cc19d6af2ffe8109f5d",
-   "crate": "cranelift-object-0.136.3",
+   "checksum": "ef126fece45967625fb70cf3bcd2080018729c0c2fda7db185339f7da7367469",
+   "crate": "cranelift-object-0.135.10",
    "license": "Apache-2.0 WITH LLVM-exception",
    "linked": [
     "hirsel"
@@ -993,12 +893,6 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
   {
    "checksum": "7ed086d4ea76eb20e03b689abcc9a34bacaec54b1fc3e04269004acbed4587f0",
    "crate": "cranelift-srcgen-0.135.10",
-   "license": "Apache-2.0 WITH LLVM-exception",
-   "linked": []
-  },
-  {
-   "checksum": "fc173168f291ff3b95b5d0769d6a05b1eaef5e6d74c2600affab8396b4e7b420",
-   "crate": "cranelift-srcgen-0.136.3",
    "license": "Apache-2.0 WITH LLVM-exception",
    "linked": []
   },
@@ -2237,14 +2131,6 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    ]
   },
   {
-   "checksum": "bf41e0cfaf7226dca15e8197172c295a782857fcb97fad1808a166870dee75a3",
-   "crate": "serde_spanned-0.6.9",
-   "license": "MIT OR Apache-2.0",
-   "linked": [
-    "hirsel"
-   ]
-  },
-  {
    "checksum": "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214",
    "crate": "sha1-0.11.0",
    "license": "MIT OR Apache-2.0",
@@ -2466,30 +2352,6 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "crate": "tokio-macros-2.7.2",
    "license": "MIT",
    "linked": []
-  },
-  {
-   "checksum": "dc1beb996b9d83529a9e75c17a1686767d148d70663143c7854d8b4a09ced362",
-   "crate": "toml-0.8.23",
-   "license": "MIT OR Apache-2.0",
-   "linked": [
-    "hirsel"
-   ]
-  },
-  {
-   "checksum": "22cddaf88f4fbc13c51aebbf5f8eceb5c7c5a9da2ac40a13519eb5b0a0e8f11c",
-   "crate": "toml_datetime-0.6.11",
-   "license": "MIT OR Apache-2.0",
-   "linked": [
-    "hirsel"
-   ]
-  },
-  {
-   "checksum": "41fe8c660ae4257887cf66394862d21dbca4a6ddd26f04a3560410406a2f819a",
-   "crate": "toml_edit-0.22.27",
-   "license": "MIT OR Apache-2.0",
-   "linked": [
-    "hirsel"
-   ]
   },
   {
    "checksum": "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100",
@@ -2724,14 +2586,6 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    ]
   },
   {
-   "checksum": "ba00c5db77adb0749ee059068e5a417bfac3d8969f5a3479d9bd1ca8c1ba248d",
-   "crate": "wasmtime-internal-core-49.0.3",
-   "license": "Apache-2.0 WITH LLVM-exception",
-   "linked": [
-    "hirsel"
-   ]
-  },
-  {
    "checksum": "1a70ad5c0cf92e3b3f0dc2d15d140b83083170fa31fae5dcdd836cabf66873cb",
    "crate": "wasmtime-internal-cranelift-48.0.10",
    "license": "Apache-2.0 WITH LLVM-exception",
@@ -2870,14 +2724,6 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "crate": "windows_x86_64_msvc-0.52.6",
    "license": "MIT OR Apache-2.0",
    "linked": []
-  },
-  {
-   "checksum": "df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945",
-   "crate": "winnow-0.7.15",
-   "license": "MIT",
-   "linked": [
-    "hirsel"
-   ]
   },
   {
    "checksum": "1c96b3cea6838dbea55173baa56991fcb087896c321b0a770db201e5a0bd3506",

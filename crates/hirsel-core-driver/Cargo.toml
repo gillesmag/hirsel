@@ -38,10 +38,10 @@ hirsel-compiler = { path = "../hirsel-compiler" }
 bytes = "1"
 hirsel-tape-format = { path = "../hirsel-tape-format" }
 hirsel-core-net = { path = "../hirsel-core-net" }
-cranelift-codegen = { version = "=0.136.3", default-features = false, features = ["std", "x86", "arm64", "unwind"] }
-cranelift-frontend = { version = "=0.136.3", default-features = false, features = ["std"] }
-cranelift-module = { version = "=0.136.3", default-features = false, features = ["std"] }
-cranelift-object = { version = "=0.136.3", default-features = false }
+cranelift-codegen = { workspace = true, features = ["std", "x86", "arm64", "unwind"] }
+cranelift-frontend = { workspace = true, features = ["std"] }
+cranelift-module = { workspace = true, features = ["std"] }
+cranelift-object = { workspace = true }
 rustc-hash = "2"
 ring = "=0.17.14"
 hirsel-core-ids = { path = "../hirsel-core-ids" }

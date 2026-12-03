@@ -1,3 +1,5 @@
+use cranelift_object::object as emitted_object;
+use hirsel_core_ids::ContentHash;
 use hirsel_native_link::native_debug::{Identity, dsym};
 use std::{fs::File, io, path::Path, sync::Arc};
 
@@ -19,19 +21,63 @@ fn note_bytes(owner: &[u8], kind: u32, bytes: &[u8]) -> Vec<u8> {
 /// Record the 32-byte code revision in a non-allocatable ELF note on
 /// recording, replay, and Place links so stripped `--release` executables
 /// remain inspectable without `.symtab`.
-pub(crate) fn add_revision_note(object: &mut object::write::Object<'_>, revision: &[u8; 32]) {
-    match hirsel_native_link::native_debug::object_format(object.format())
-        .expect("Hirsel writes ELF and Mach-O objects")
-    {
-        hirsel_core_layout::ObjectFormat::Elf => {
+pub(crate) fn add_revision_note(
+    object: &mut emitted_object::write::Object<'_>,
+    revision: &[u8; 32],
+) {
+    match object.format() {
+        emitted_object::BinaryFormat::Elf => {
             let section = object.add_section(
                 vec![],
                 REVISION_NOTE.as_bytes().to_vec(),
-                object::SectionKind::Note,
+                emitted_object::SectionKind::Note,
             );
             object.append_section_data(section, &note_bytes(OWNER, 4, revision), 4);
         }
-        hirsel_core_layout::ObjectFormat::MachO => {}
+        emitted_object::BinaryFormat::MachO => {}
+        _ => unreachable!("Hirsel writes ELF and Mach-O objects"),
+    }
+}
+
+// Equal code can bind to different source coordinates. Include the binding
+// identity in the linker build ID even when only the side product holds DWARF.
+pub(crate) fn add_source_note(object: &mut emitted_object::write::Object<'_>, source: ContentHash) {
+    match object.format() {
+        emitted_object::BinaryFormat::Elf => {
+            let section = object.add_section(
+                vec![],
+                b".note.hirsel.source".to_vec(),
+                emitted_object::SectionKind::Note,
+            );
+            object.append_section_data(section, &note_bytes(OWNER, 2, &source.0), 4);
+        }
+        // Mach-O has no notes; ld64's LC_UUID digests the image, so the
+        // identity is image bytes ld64 must keep without a reference.
+        emitted_object::BinaryFormat::MachO => {
+            let section = object.add_section(
+                b"__TEXT".to_vec(),
+                b"__hirsel_source".to_vec(),
+                emitted_object::SectionKind::ReadOnlyData,
+            );
+            object.section_mut(section).flags = emitted_object::SectionFlags::MachO {
+                flags: emitted_object::macho::S_REGULAR
+                    | emitted_object::macho::S_ATTR_NO_DEAD_STRIP,
+            };
+            let offset = object.append_section_data(section, &source.0, 1);
+            // The resident linker locates changed input bytes by a symbol in
+            // the linked image. The source digest changes even on a text edit.
+            object.add_symbol(emitted_object::write::Symbol {
+                name: b"hirsel_source_identity".to_vec(),
+                value: offset,
+                size: source.0.len() as u64,
+                kind: emitted_object::SymbolKind::Data,
+                scope: emitted_object::SymbolScope::Compilation,
+                weak: false,
+                section: emitted_object::write::SymbolSection::Section(section),
+                flags: emitted_object::SymbolFlags::None,
+            });
+        }
+        _ => unreachable!("Hirsel writes ELF and Mach-O objects"),
     }
 }
 

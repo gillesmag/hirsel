@@ -7,9 +7,7 @@ mod macho;
 mod positions;
 mod side;
 
-pub use detached::{
-    Identity, ImageDigest, SymbolSource, add_source_note, format as object_format, resolve_symbols,
-};
+pub use detached::{Identity, ImageDigest, SymbolSource, format as object_format, resolve_symbols};
 pub use dsym::file as dsym;
 pub use macho::{executable_uuid, macho_structure};
 #[cfg(any(test, feature = "test-dwarf"))]

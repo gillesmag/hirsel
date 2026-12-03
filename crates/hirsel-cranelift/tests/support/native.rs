@@ -1030,8 +1030,8 @@ b0(v0: u64):
             else {
                 panic!("ELF alias")
             };
-            assert_eq!(st_info.0 >> 4, cranelift_object::object::elf::STB_GLOBAL.0);
-            assert_eq!(st_other.0 & 3, cranelift_object::object::elf::STV_HIDDEN.0);
+            assert_eq!(st_info >> 4, cranelift_object::object::elf::STB_GLOBAL);
+            assert_eq!(st_other & 3, cranelift_object::object::elf::STV_HIDDEN);
             assert_eq!(
                 file.section_by_index(alias.section_index().unwrap())
                     .unwrap()

@@ -9,6 +9,13 @@ license = "MIT"
 repository = "https://github.com/hirsel-lang/hirsel"
 rust-version = "1.99"
 
+[workspace.dependencies]
+# Match the Cranelift line used by the Wasmtime pin in hirsel-core-contained.
+cranelift-codegen = { version = "=0.135.10", default-features = false }
+cranelift-frontend = { version = "=0.135.10", default-features = false }
+cranelift-module = { version = "=0.135.10", default-features = false }
+cranelift-object = { version = "=0.135.10", default-features = false }
+
 [profile.dev]
 debug = "line-tables-only"
 # Line tables stay in .dwo files beside the objects instead of being copied into every test

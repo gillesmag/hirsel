@@ -32,9 +32,9 @@ tempfile = "3"
 hirsel-cranelift = { path = "../hirsel-cranelift" }
 hirsel-llvm = { path = "../hirsel-llvm" }
 hirsel-llvm-lazy = { path = "../hirsel-llvm-lazy" }
-cranelift-codegen = { version = "=0.136.3", default-features = false, features = ["timing"] }
-cranelift-module = { version = "=0.136.3", default-features = false, features = ["std"] }
-cranelift-object = { version = "=0.136.3", default-features = false }
+cranelift-codegen = { workspace = true, features = ["timing"] }
+cranelift-module = { workspace = true, features = ["std"] }
+cranelift-object = { workspace = true }
 hirsel-intern = { path = "../hirsel-intern" }
 
 [dev-dependencies]

@@ -1,8 +1,8 @@
 # hirsel-cranelift
 
 The Cranelift engine, for fast development builds: CoreIR modules emitted as relocatable
-ELF objects through Cranelift 0.136.3 (`cranelift-codegen`, `-frontend`, `-module`,
-`-object`, pinned `=0.136.3`). It links with the same runtime
+ELF objects through Cranelift 0.135.10 (`cranelift-codegen`, `-frontend`, `-module`,
+`-object`, pinned `=0.135.10`). It links with the same runtime
 archive and calls at the same ABI as `hirsel-llvm`. Development builds use it by default;
 `hirsel build --backend cranelift` selects it explicitly.
 

@@ -321,12 +321,7 @@ Focused checks:
 python3 tools/tests/native_toolchain.py
 ```
 
-Three published Wasmtime archives omit their license file: assembler-x64 0.136.3,
-bitset 0.136.3 and internal-core 49.0.3. Explicit per-version fallbacks retain
-root `LICENSE:1-219` from wasmtime `f96eabaa11a06086e4fb779ed1c1688481067ab9`,
-using its identical copy in the locked cranelift-codegen archive. Both archives'
-VCS revisions and the donor text hash must match. The manifest reports each
-archive omission, donor checksum and upstream URL. This is a verified upstream
-text, not a replacement chosen from its SPDX expression. License declarations
-are in that revision's `cranelift/assembler-x64/Cargo.toml:5`,
-`cranelift/bitset/Cargo.toml:6` and `crates/core/Cargo.toml:5`.
+For Wasmtime archives that omit `LICENSE`, `notice-sources.json` specifies the
+upstream package paths and license checksum. The notice generator uses the VCS
+revision from each locked archive and verifies the upstream license text against
+that checksum. The manifest records each omission, checksum and upstream URL.
