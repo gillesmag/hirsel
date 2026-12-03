@@ -87,16 +87,15 @@ fn selected_accepted_child_is_served_through_the_ingress() {
         _ => None,
     });
     assert_eq!(status, Some(Status::Signal(libc::SIGTERM)));
-
-    declared_front_admission();
 }
 
-// A serving child on its real launcher descriptors. Publish an empty route table and
-// answer each Open with its session number, keeping every exchange live.
+/// A real ingress enforces the declared socket count and answers excess requests with
+/// a funded refusal. The fixture answers each Open with its session number.
+#[test]
 fn declared_front_admission() {
     use super::dev::{self, Open};
     use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::net::{Shutdown, TcpListener};
     use std::os::fd::AsRawFd;
     use std::process::Command;
 
@@ -177,53 +176,49 @@ while True:
     let Open::Ready(active, _) = open() else {
         panic!("Front attachment failed")
     };
-    let connect = || {
-        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let request = |target: &str| {
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         client
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
+        write!(client, "GET {target} HTTP/1.1\r\nHost: local\r\n\r\n").unwrap();
         client
     };
-    let mut held = Vec::new();
-    for session in 1..=SOCKETS {
-        let mut client = connect();
-        client
-            .write_all(b"GET /held HTTP/1.1\r\nHost: local\r\n\r\n")
-            .unwrap();
+    let expect_session = |client: &mut TcpStream, session| {
         let mut response = [0; 8];
         client
             .read_exact(&mut response)
             .unwrap_or_else(|e| panic!("socket {session}: {e}"));
         assert_eq!(u64::from_le_bytes(response), session);
+    };
+    let mut held = Vec::new();
+    for session in 1..=SOCKETS {
+        let mut client = request("/held");
+        expect_session(&mut client, session);
         held.push(client);
     }
-    let mut extra = connect();
-    extra
-        .write_all(b"GET /queued HTTP/1.1\r\nHost: local\r\n\r\n")
-        .unwrap();
-    let mut response = [0; 8];
-    let error = extra.read(&mut response).unwrap_err();
-    assert!(
-        matches!(
-            error.kind(),
-            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-        ),
-        "{error}"
+    let mut refusal = String::new();
+    request("/overflow").read_to_string(&mut refusal).unwrap();
+    assert_eq!(
+        refusal,
+        "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     );
-    // The listener retains the excess request until one funded slot returns.
-    drop(held.pop().unwrap());
-    extra.read_exact(&mut response).unwrap();
-    assert_eq!(u64::from_le_bytes(response), SOCKETS + 1);
+
+    // Let the Front observe the disconnect and close its side before retrying.
+    let mut released = held.pop().unwrap();
+    released.shutdown(Shutdown::Write).unwrap();
+    assert_eq!(released.read(&mut [0]).unwrap(), 0);
+
+    // The retry opens the first Place exchange after the original 260.
+    expect_session(&mut request("/overflow"), SOCKETS + 1);
     drop((held, active));
 
-    // The distributed host image has a 1 GiB root. A second, valid declaration
-    // whose group cannot fit must return the actual byte shortage.
+    // The distributed host's 1 GiB root fits this declaration with compact idle seats.
     declare(10_000);
-    assert!(
-        matches!(open(), Open::FrontRefused(dev::AttachFailure::Capacity {
-        requested, available
-    }) if requested > available && available > 0)
-    );
+    let Open::Ready(_large, _) = open() else {
+        panic!("the 10,000-seat Front did not fit the host root")
+    };
+    expect_session(&mut request("/large"), 1);
 }
 
 /// A stand-in ingress that takes one transfer of a group with no listener: the datagram
