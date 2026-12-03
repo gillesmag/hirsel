@@ -213,13 +213,16 @@ def check_compiler_metadata(change):
         return 0
     compiler = build_executable(COMPILER)
     with tempfile.TemporaryDirectory(prefix='hirsel-api-index-') as work:
+        config = Path(work) / 'config'
+        config.mkdir()
+        env = dict(os.environ, HIRSEL=str(compiler), XDG_CONFIG_HOME=str(config))
         index = subprocess.run([sys.executable, str(ROOT / 'core/tools/std_api_index.py'), '--check'],
-                               cwd=work, env=dict(os.environ, HIRSEL=str(compiler)))
-    if index.returncode:
-        return index.returncode
-    return subprocess.run(
-        [sys.executable, str(ROOT / 'core/tools/check_std_api_recipes.py'), '--compiler', str(compiler)],
-        cwd=ROOT).returncode
+                               cwd=work, env=env)
+        if index.returncode:
+            return index.returncode
+        return subprocess.run(
+            [sys.executable, str(ROOT / 'core/tools/check_std_api_recipes.py'), '--compiler', str(compiler)],
+            cwd=ROOT, env=env).returncode
 
 
 def check_settings_reference(change):
@@ -235,13 +238,14 @@ def check_settings_reference(change):
     command = [sys.executable, str(ROOT / 'core/tools/settings_reference.py'), '--check', '--compiler', str(compiler)]
     if launch:
         command.append('launch')
-    env = dict(os.environ)
-    if operator:
-        runtime = build_executable('root//:core-driver-runtime-pic')
-        command.extend(('operator', '--runtime', str(runtime)))
-        # The bare driver links the probe with the prepared LLVM, not an installed toolchain's.
-        env['LLVM_SYS_231_PREFIX'] = str(ROOT / 'tools/buck2/toolchains/llvm-files')
-    return subprocess.run(command, cwd=ROOT, env=env).returncode
+    with tempfile.TemporaryDirectory(prefix='hirsel-settings-config-') as config:
+        env = dict(os.environ, XDG_CONFIG_HOME=config)
+        if operator:
+            runtime = build_executable('root//:core-driver-runtime-pic')
+            command.extend(('operator', '--runtime', str(runtime)))
+            # The bare driver links the probe with the prepared LLVM, not an installed toolchain's.
+            env['LLVM_SYS_231_PREFIX'] = str(ROOT / 'tools/buck2/toolchains/llvm-files')
+        return subprocess.run(command, cwd=ROOT, env=env).returncode
 
 
 def check_cases(paths):

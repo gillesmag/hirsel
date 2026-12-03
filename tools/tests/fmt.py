@@ -311,6 +311,58 @@ sys.exit(index.read_text() != 'current')
         self.assertEqual(self.run_fmt('--check'), 1)
         self.assertEqual(index.read_text(), 'stale')
 
+    def test_compiler_metadata_isolates_xdg_config_home_and_preserves_cache_env(self):
+        broken_config = self.root / 'broken-xdg-config'
+        (broken_config / 'hirsel').mkdir(parents=True)
+        (broken_config / 'hirsel' / 'config.hcfg').write_text('user_v1.Config(routes: [], contexts: [])\n')
+        observed = self.root / 'compiler-env.jsonl'
+        probe_script = f'''import json, os, sys
+from pathlib import Path
+
+xdg_config = os.environ.get('XDG_CONFIG_HOME')
+assert xdg_config, 'XDG_CONFIG_HOME must be set'
+config_dir = Path(xdg_config)
+assert config_dir.is_dir(), f'missing XDG_CONFIG_HOME dir: {{xdg_config}}'
+if (config_dir / 'hirsel' / 'config.hcfg').exists():
+    sys.stderr.write('unknown field `contexts` in config.hcfg\\n')
+    sys.exit(2)
+with open({str(observed)!r}, 'a') as log:
+    log.write(json.dumps({{
+        'script': Path(__file__).name,
+        'xdg_config': xdg_config,
+        'xdg_cache': os.environ.get('XDG_CACHE_HOME'),
+        'hirsel_cache': os.environ.get('HIRSEL_CACHE_DIR'),
+    }}) + '\\n')
+'''
+        self.write('core/tools/std_api_index.py', probe_script)
+        self.write('core/tools/check_std_api_recipes.py', probe_script)
+        self.write('core/tools/settings_reference.py', f'''import sys
+
+def operator_inputs():
+    return ['docs/operator-settings.md']
+
+if __name__ == '__main__':
+{chr(10).join("    " + line for line in probe_script.splitlines())}
+''')
+        cache_home = str(self.root / 'persistent-xdg-cache')
+        cache_dir = str(self.root / 'persistent-hirsel-cache')
+        env = {
+            'XDG_CONFIG_HOME': str(broken_config),
+            'XDG_CACHE_HOME': cache_home,
+            'HIRSEL_CACHE_DIR': cache_dir,
+        }
+        with patch.dict(os.environ, env):
+            self.assertEqual(fmt.check_compiler_metadata(fmt.Change(None)), 0)
+            self.assertEqual(fmt.check_settings_reference(fmt.Change(['docs/launch-settings.md'])), 0)
+        records = [json.loads(line) for line in observed.read_text().splitlines()]
+        self.assertEqual([r['script'] for r in records],
+                         ['std_api_index.py', 'check_std_api_recipes.py', 'settings_reference.py'])
+        for record in records:
+            self.assertNotEqual(record['xdg_config'], str(broken_config))
+            self.assertFalse(Path(record['xdg_config']).exists(), 'temporary XDG_CONFIG_HOME must be cleaned up')
+            self.assertEqual(record['xdg_cache'], cache_home)
+            self.assertEqual(record['hirsel_cache'], cache_dir)
+
     def test_refusal_fixtures_are_preserved_even_when_their_syntax_parses(self):
         for text in ['// expect: refuse LANG-5 at 2:7\nfn f(\n',
                      '// expect: refuse LANG-15 at 2:16\nfn f(){continue}\n',
