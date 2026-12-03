@@ -11,38 +11,9 @@ pub opaque scoped type TxIndexTiered {
 pub fn fetch_many[K, V](tx: Tx, t: Table[K, V], keys: List[K]) -> Result[List[Option[V]], Error] {
     let mut rows: List[Option[V]] = list.new()
     failure_result_from_rep(types.capacity(list.try_reserve(mut rows, list.len(keys))))?
-    let Some(attempt) = txn.tx_attempt(tx.inner) else {
-        for k in keys {
-            list.push(mut rows, fetch(tx, t, k)?)
-        }
-        return Ok(take rows)
-    }
-    if pager.tiered_stopped(attempt) {
-        return Error(Missed)
-    }
-    // A missed key no longer stops the keys after it: each one resolves, and
-    // each further miss joins the latched one's batch. The batch ends here,
-    // on every return, and the latched attempt reruns however the body ends.
-    pager.tiered_gather(attempt, true)
-    let mut missed = false
-    for k in keys {
-        match fetch(tx, t, k) {
-            Ok(take row) => list.push(mut rows, take row),
-            Error(Missed) => {
-                missed = true
-                if pager.tiered_blocked(attempt) {
-                    break
-                }
-            },
-            Error(take problem) => {
-                pager.tiered_gather(attempt, false)
-                return Error(take problem)
-            },
-        }
-    }
-    pager.tiered_gather(attempt, false)
-    if missed {
-        return Error(Missed)
-    }
+    table_fetch_many_loop(tx, list.len(keys), scoped fn(i: u64) -> Result[(), Error] {
+        list.push(mut rows, fetch(tx, t, keys[i])?)
+        Ok(())
+    })?
     Ok(take rows)
 }

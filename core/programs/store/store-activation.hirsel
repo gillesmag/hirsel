@@ -63,98 +63,19 @@ pub fn staged_install_snapshot(db: Db, staged: StagedMigration) -> Snapshot {
 
 pub fn stage_rewrite[K, V](mut staged: StagedMigration, t: Table[K, V], k: K, v: V) -> Result[(),
     Error] {
-    let (take key, take logical, take raw, staged_range, schema_number, is_tiered) = {
-        let plan = view staged.plan
-        if !types.same(plan.store.hi, plan.store.lo, t.store.hi, t.store.lo) {
-            return Error(Foreign)
-        }
-        let record = catalog_entry_in(plan.schema.roots.catalog, t.catalog_key)?
-        if record.id != t.id {
-            return Error(Stale(t.id))
-        }
-        let CatalogTable = view record.record else {
-            return Error(Stale(t.id))
-        }
-        let current = record.schemas[list.len(record.schemas) - 1]
-        if t.readers.current != current.number || t.readers.schemas.value != current.schema ||
-            t.readers.schemas.key != record.key {
-            return Error(Schema(int.widen(current.number)))
-        }
-        let key = failure_result_from_rep(catalog.encode_key(t.key, k))?
-        let logical = failure_result_from_rep(catalog.logical_key(t.id, key))?
-        // A table the staging replaced has its rows only in the staged range (v2.103).
-        let staged_range = t.id >= staged.first_table
-        let mut raw: Bytes = list.new()
-        failure_result_from_rep(types.capacity(format.le(mut raw, int.widen(current.number), 2)))?
-        std.codec.encode(t.readers.codec, mut raw, v) ?=> |_| Limit(Value)
-        if list.len(raw) > staged.plan.schema.value_limit {
-            return Error(Limit(Value))
-        }
-        let _ = row_value(t.readers, t.id, raw)?
-        let tiered = if staged_range {
-            failure_result_from_rep(transfer.table_is_tiered(plan.schema.roots.collections, t.id))?
-        } else {
-            failure_result_from_rep(transfer.table_is_tiered(staged.base_rows, t.id))?
-        }
-        (take key, take logical, take raw, staged_range, current.number, tiered)
+    let (schema_number, staged_range, is_tiered) = stage_rewrite_prepare(staged, t.store, t.id,
+        t.catalog_key, t.readers.current, t.readers.schemas)?
+    let key = failure_result_from_rep(catalog.encode_key(t.key, k))?
+    let logical = failure_result_from_rep(catalog.logical_key(t.id, key))?
+    let mut raw: Bytes = list.new()
+    failure_result_from_rep(types.capacity(format.le(mut raw, int.widen(schema_number), 2)))?
+    std.codec.encode(t.readers.codec, mut raw, v) ?=> |_| Limit(Value)
+    if list.len(raw) > staged.plan.schema.value_limit {
+        return Error(Limit(Value))
     }
-    if is_tiered {
-        if !staged_range {
-            for qr in staged.queued_rewrites {
-                if !qr.staged_range && qr.id == t.id && qr.key == key {
-                    return Error(Exists("rewrite"))
-                }
-            }
-        }
-        failure_result_from_rep(types.capacity(list.try_reserve(mut staged.queued_rewrites, 1)))?
-        list.push(mut staged.queued_rewrites, transfer.QueuedRewrite(
-            catalog_key: failure_result_from_rep(types.copied(t.catalog_key))?, id: t.id,
-            schema: schema_number, key: take key, logical: take logical, raw: take raw,
-            staged_range: staged_range))
-        return Ok(())
-    }
-    let live_bytes = {
-        let plan = view staged.plan
-        let found = if staged_range {
-            pages.get_page_row(plan.schema.roots.collections, logical)
-        } else {
-            pages.get_page_row(staged.base_rows, logical)
-        }
-        let Some(old) = found else {
-            return Error(Missing("row"))
-        }
-        if !staged.current {
-            failure_result_from_rep(transfer.check_rewrite_indexes(plan.schema.roots.catalog,
-                plan.bindings, t.id, schema_number, key, old, raw))?
-        }
-        let mut kept = plan.schema.live
-        if staged_range || !plan.schema.retained {
-            if let Some(previous) = pages.get_page_row(plan.schema.roots.collections, logical) {
-                kept -= txn.entry(logical, previous)
-            }
-        }
-        let live_bytes = int.saturating_add(kept, txn.entry(logical, raw))
-        failure_result_from_rep(catalog.over_ceiling(live_bytes, plan.schema.ceiling))?
-        live_bytes
-    }
-    let address = (t.id, take key)
-    if !staged_range && map.contains(staged.rewrites, address) {
-        return Error(Exists("rewrite"))
-    }
-    let mut roots = pages.share_roots(staged.plan.schema.roots)
-    let mut ids = staged.plan.schema.next_node
-    let _ = failure_result_from_rep(catalog.insert_row(mut ids, mut roots, take logical, take raw))?
-    // The staged range carries the edit, so the frame gets no row for it.
-    if !staged_range {
-        failure_result_from_rep(types.capacity(map.try_reserve(mut staged.rewrites, 1)))?
-        map.insert(mut staged.rewrites, take address,
-            failure_result_from_rep(types.copied(t.catalog_key))?)
-    }
-    staged.plan.schema.roots = take roots
-    staged.plan.schema.next_node = ids
-    staged.plan.schema.live = live_bytes
-    staged.plan.schema.changed = true
-    Ok(())
+    let _ = row_value(t.readers, t.id, raw)?
+    stage_rewrite_commit(mut staged, t.id, t.catalog_key, schema_number, take key, take logical,
+        take raw, staged_range, is_tiered)
 }
 
 fn stage_system_table[K, V](mut plan: SchemaPlan, name: String, key: std.codec.Key[K],
@@ -176,23 +97,7 @@ fn stage_system_put[K, V](mut plan: SchemaPlan, t: Table[K, V], k: K, v: V) -> R
     let mut raw: Bytes = list.new()
     failure_result_from_rep(types.capacity(format.le(mut raw, int.widen(t.readers.current), 2)))?
     std.codec.encode(t.readers.codec, mut raw, v) ?=> |_| Limit(Value)
-    if list.len(raw) > plan.schema.value_limit {
-        return Error(Limit(Value))
-    }
-    let mut live_bytes = plan.schema.live
-    if !plan.schema.retained {
-        if let Some(old) = pages.get_page_row(plan.schema.roots.collections, p) {
-            live_bytes -= txn.entry(p, old)
-        }
-    }
-    live_bytes = int.saturating_add(live_bytes, txn.entry(p, raw))
-    failure_result_from_rep(catalog.over_ceiling(live_bytes, plan.schema.ceiling))?
-    let _ = failure_result_from_rep(
-        catalog.insert_row(mut plan.schema.next_node, mut plan.schema.roots, take p, take raw))?
-    plan.schema.live = live_bytes
-    plan.schema.changed = true
-    plan.step_drift = true
-    Ok(())
+    stage_system_put_bytes(mut plan, take p, take raw)
 }
 
 pub fn stage_activation[V](mut staged: StagedMigration, release_at: u64, previous: Option[Bytes],

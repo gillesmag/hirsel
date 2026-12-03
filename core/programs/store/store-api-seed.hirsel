@@ -52,20 +52,8 @@ pub opaque type Seed {
 /// the table. Any other store gives a former table with no rows.
 pub fn former_table[K, V](mut d: Declare, name: String, take key: std.codec.Key[K],
     take value: std.codec.Codec[V]) -> Result[FormerTable[K, V], Error] {
-    failure_result_from_rep(catalog.declaration_name(name))?
-    if d.failed {
-        return Error(MigrationFault)
-    }
-    stated_early(mut d, name, SeedLate)?
-    let Migrate = d.mode else {
+    let Some((take lookup_key, c)) = former_table_lookup_bytes(mut d, name)? else {
         return Ok(FormerTable(name: clone(name), table: None))
-    }
-    let lookup_key = failure_result_from_rep(catalog.table_key(name))?
-    let c = {
-        let Some(record) = pages.get_page_row(d.plan.schema.roots.catalog, lookup_key) else {
-            return Ok(FormerTable(name: clone(name), table: None))
-        }
-        failure_result_from_rep(indexes.decode_catalog_row(lookup_key, record))?
     }
     let mut key_schema: Bytes = list.new()
     std.codec.key_schema(key, mut key_schema) ?=> |_| Schema(0)
@@ -80,8 +68,8 @@ pub fn former_table[K, V](mut d: Declare, name: String, take key: std.codec.Key[
         d.plan.evolution.stopped = true
         return Error(Schema(0))
     }
-    let handle = failure_result_from_rep(catalog.catalog_key_handle(take lookup_key))?
-    let page = failure_result_from_rep(catalog.catalog_page(d.plan.schema.roots.catalog))?
+    let (take handle, take page) = named_table_handle_handles(d.plan.schema.roots.catalog,
+        take lookup_key)?
     Ok(FormerTable(name: clone(name), table: Some(Table(store: d.plan.store, id: c.id,
         catalog_key: take handle, catalog_page: take page, key: take key, readers: take resolved))))
 }
@@ -91,23 +79,11 @@ pub fn former_table[K, V](mut d: Declare, name: String, take key: std.codec.Key[
 /// it. A target stated below the declaration of `name` is refused (SE210).
 pub fn seed_target[K, V](mut d: Declare, name: String, take key: std.codec.Key[K],
     take value: std.codec.Codec[V]) -> Result[Target[K, V], Error] {
-    failure_result_from_rep(catalog.declaration_name(name))?
-    if d.failed {
-        return Error(MigrationFault)
-    }
-    stated_early(mut d, name, SeedLate)?
-    for held in d.targets {
-        if held.name == name {
-            return Error(Exists(failure_result_from_rep(catalog.named(name))?))
-        }
-    }
     let mut key_schema: Bytes = list.new()
     std.codec.key_schema(key, mut key_schema) ?=> |_| Schema(0)
     let mut schema: Bytes = list.new()
     std.codec.schema(value, mut schema) ?=> |_| Schema(0)
-    let slot = list.len(d.targets)
-    list.push(mut d.targets, SeedTarget(name: clone(name), key_schema: take key_schema,
-        schema: take schema, owner: None))
+    let slot = register_seed_target_bytes(mut d, name, take key_schema, take schema)?
     Ok(Target(slot: slot, key: take key, value: take value))
 }
 
@@ -148,43 +124,12 @@ pub fn seed_from_former[K, V, E: inert, A](mut d: Declare, name: String, source:
 
 /// Emits the row `key`, `value` into the target `t`, which the seed owns.
 pub fn emit[K, V](mut out: Seed, t: Target[K, V], key: K, value: V) -> Result[(), Error] {
-    let mut found: Option[u64] = None
-    for at in 0u64 .. list.len(out.slots) {
-        if out.slots[at] == t.slot {
-            found = Some(at)
-        }
-    }
-    let Some(at) = found else {
-        return Error(Foreign)
-    }
+    let at = find_seed_slot(out, t.slot)?
     let encoded = failure_result_from_rep(catalog.encode_key(t.key, key))?
-    if list.len(encoded) > 4092 {
-        return Error(Limit(Key))
-    }
     let mut raw: Bytes = list.with_capacity(2 + std.codec.least(t.value))
     failure_result_from_rep(types.capacity(format.le(mut raw, 0u64, 2)))?
     std.codec.encode(t.value, mut raw, value) ?=> |_| Limit(Value)
-    if list.len(raw) > out.limit {
-        return Error(Limit(Value))
-    }
-    if let Some(prior) = option.copied(map.get(out.keys[at], encoded)) {
-        if out.written[at][prior].value == raw {
-            return Ok(())
-        }
-        if let None = out.conflict {
-            out.conflict = Some((clone(out.names[at]), SeedKeys(first: clone(
-                out.sources[at][prior]), second: clone(out.source), target: take encoded)))
-        }
-        return Error(Conflict(clone(out.names[at])))
-    }
-    let charge = 62 + format.round8(4 + list.len(encoded)) + format.round8(list.len(raw))
-    out.workspace = int.saturating_add(out.workspace, charge + 8)
-    failure_result_from_rep(catalog.over_ceiling(out.workspace, out.ceiling))?
-    map.insert(mut out.keys[at], clone(encoded), list.len(out.written[at]))
-    list.push(mut out.sources[at], clone(out.source))
-    list.push(mut out.written[at],
-        page_layout.Row(key: take encoded, value: take raw, charge: charge))
-    Ok(())
+    emit_bytes(mut out, at, take encoded, take raw)
 }
 
 fn run_seed[K, V, E: inert, A](mut d: Declare, name: String, take source: Option[Table[K, V]],

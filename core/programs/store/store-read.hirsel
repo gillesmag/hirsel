@@ -286,19 +286,44 @@ pub fn decode_value[V](codec: std.codec.Codec[V], current: u16, older: List[Opti
     }
 }
 
-pub fn decode_row_key[K, R: shareable + send](r: RowDecoder[K, R], row_key: Bytes, raw: Bytes) ->
-    Result[(K, Option[Bytes]), types.Failure] {
+pub fn row_key_span(unique: bool, skip: Option[own[send] fn(Bytes, mut u64) -> Result[(),
+    std.codec.DecodeError]], row_key: Bytes, raw: Bytes) -> Result[(u64, u64), types.Failure] {
     let mut at: u64 = 4
-    if let Some(skip) = r.skip {
-        match (skip)(row_key, mut at) {
+    if let Some(advance) = skip {
+        match (advance)(row_key, mut at) {
             Ok(()) => {},
-            Error(e) => return Error(Decode(e))
+            Error(e) => return Error(Decode(e)),
         }
     }
-    let key = if r.unique {
-        list.slice(raw, 4, indexes.unique_owner_end(raw)?)
+    if unique {
+        Ok((4, indexes.unique_owner_end(raw)?))
     } else {
-        list.slice(row_key, at, list.len(row_key))
+        Ok((at, list.len(row_key)))
+    }
+}
+
+pub fn row_primary_key(table: u32, unique: bool, skip: Option[own[send] fn(Bytes, mut u64) ->
+    Result[(), std.codec.DecodeError]], row_key: Bytes, raw: Bytes) -> Result[Option[Bytes],
+    types.Failure] {
+    if let None = skip {
+        return Ok(None)
+    }
+    let (start, end) = row_key_span(unique, skip, row_key, raw)?
+    let key = if unique {
+        list.slice(raw, start, end)
+    } else {
+        list.slice(row_key, start, end)
+    }
+    Ok(Some(catalog.logical_key(table, key)?))
+}
+
+pub fn decode_row_key[K, R: shareable + send](r: RowDecoder[K, R], row_key: Bytes, raw: Bytes) ->
+    Result[(K, Option[Bytes]), types.Failure] {
+    let (start, end) = row_key_span(r.unique, r.skip, row_key, raw)?
+    let key = if r.unique {
+        list.slice(raw, start, end)
+    } else {
+        list.slice(row_key, start, end)
     }
     let k = catalog.decoded(std.codec.decode_key(r.key, key))?
     let primary = if let Some(_) = r.skip {
@@ -368,18 +393,28 @@ pub fn decode_table_row[K, V, R: shareable + send](decoder: RowDecoder[K, R], su
     Ok((take key, decode(decoder.readers, decoder.table, raw)?))
 }
 
+fn snapshot_point_tiered(r: ReaderState, lease: Option[Arc[pages.CaptureLease]],
+    tree: pages.PageTree, opened: u64, branch: u32, logical: Bytes) -> Result[Option[(
+    pager.TieredPageSource, Option[ColdWitness], Arc[pager.TieredReaderGrant],
+    pager.TieredPinRoot)], types.Failure] {
+    if let Some(inventory) = view tree.paging {
+        if let Some((_, descriptor)) = page_layout.collection_slot(tree.root,
+            list.slice(logical, 0, 4)) {
+            if pages.collection_descriptor(descriptor).residency == ResidentTiered {
+                return Ok(Some(
+                    snapshot_pager(r, lease, inventory, opened, branch, pages.tree_stamp(tree))?))
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub fn snapshot_point[R](r: ReaderState, lease: Option[Arc[pages.CaptureLease]],
     tree: pages.PageTree, opened: u64, branch: u32, logical: Bytes, decode_row: scoped[view] fn(
     Option[View[Bytes]]) -> Result[R, types.Failure]) -> Result[R, types.Failure] waits {
-    if let Some(inventory) = view tree.paging {
-        if let Some((_, descriptor)) = page_layout.collection_slot(tree.root, list.slice(logical, 0,
-            4)) {
-            if pages.collection_descriptor(descriptor).residency == ResidentTiered {
-                let (take source, take witness, take grant, root) = snapshot_pager(r, lease,
-                    inventory, opened, branch, pages.tree_stamp(tree))?
-                return read_tiered_point(source, witness, grant, root, tree, logical, decode_row)
-            }
-        }
+    if let Some((take source, take witness, take grant, root)) = snapshot_point_tiered(r, lease,
+        tree, opened, branch, logical)? {
+        return read_tiered_point(source, witness, grant, root, tree, logical, decode_row)
     }
     decode_row(pages.get_page_row(tree, logical))
 }

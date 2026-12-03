@@ -65,17 +65,17 @@ fn declare_groups[K, V, F, D](mut d: Declare, t: TableDecl[K, V], name: String, 
         std.codec.of_unit())?
     let mut key_schema: Bytes = list.new()
     std.codec.key_schema(description, mut key_schema) ?=> |_| Schema(0)
-    let mut proposed = indexes.Catalog(record: CatalogIndex(indexes.IndexRecord(shape: Groups(
-        encoding), payload_schemas: list.new(), projection: None, state: Backfilling(None))),
-        id: d.plan.schema.next_table, owner: t.handle.id, epoch: 1, key: take key_schema,
-        schemas: list.new(), next: 0, by: failure_result_from_rep(types.copied(code.identity(by)))?,
-        revision: take revision)
+    let mut proposed = indexes.Catalog(record: CatalogIndex(indexes.IndexRecord(
+        shape: Groups(encoding), payload_schemas: list.new(), projection: None,
+        state: Backfilling(None))), id: d.plan.schema.next_table, owner: t.handle.id, epoch: 1,
+        key: take key_schema, schemas: list.new(), next: 0,
+        by: failure_result_from_rep(types.copied(code.identity(by)))?, revision: take revision)
     let existing = existing_index_record(d, lookup_key, name)?
     let rebuilt_for = settle_index_record(mut d, lookup_key, name, take existing, mut proposed,
         ends)?
     let schema_binding = bind(proposed)
-    build_declared_record(mut d, t.handle, lookup_key, name, proposed, indexes.binding_extractor(
-        schema_binding), take rebuilt_for)?
+    build_declared_record(mut d, t.handle.store, t.handle.id, t.handle.catalog_key, lookup_key,
+        name, proposed, indexes.binding_extractor(schema_binding), take rebuilt_for)?
     let public = match pages.get_page_row(d.plan.schema.roots.catalog, lookup_key) {
         Some(raw) => catalog.record_public(raw),
         None => false,
@@ -94,9 +94,9 @@ fn declare_groups[K, V, F, D](mut d: Declare, t: TableDecl[K, V], name: String, 
 
 /// The totals of group `g`; a group no row is in has count and sum 0.
 pub fn totals[G](tx: Tx, a: Aggregate[G], g: G) -> Result[Totals, Error] {
-    let (members, sum) = failure_result_from_rep(txn.read_totals(tx.inner, types.StoreKey(
-        hi: a.groups.store.hi, lo: a.groups.store.lo), a.groups.catalog_key, a.groups.catalog_page,
-        a.groups.id, a.groups.public, a.key, g, point_event))?
+    let (members, sum) = failure_result_from_rep(txn.read_totals(tx.inner,
+        types.StoreKey(hi: a.groups.store.hi, lo: a.groups.store.lo), a.groups.catalog_key,
+        a.groups.catalog_page, a.groups.id, a.groups.public, a.key, g, point_event))?
     Ok(Totals(count: members, sum: sum))
 }
 
@@ -106,8 +106,8 @@ fn stored_totals(encoding: indexes.GroupFormat, raw: Bytes) -> Result[Totals, Er
 }
 
 fn group_of[G](key: std.codec.Key[G], row: Bytes) -> Result[G, Error] {
-    failure_result_from_rep(catalog.decoded(std.codec.decode_key(key, list.slice(row, 4, list.len(
-        row)))))
+    failure_result_from_rep(
+        catalog.decoded(std.codec.decode_key(key, list.slice(row, 4, list.len(row)))))
 }
 
 pub opaque scoped type GroupEntries[G] {
@@ -124,17 +124,17 @@ pub opaque scoped type GroupEntries[G] {
 /// The groups from `lo` to `hi` that hold a row, in group key order, with their totals.
 pub fn group_range[G](tx: Tx, a: Aggregate[G], lo: Bound[G], hi: Bound[G]) -> Result[GroupEntries[
     G], Error] in tx {
-    failure_result_from_rep(txn.check_index_read(tx.inner, types.StoreKey(hi: a.groups.store.hi,
-        lo: a.groups.store.lo), a.groups.catalog_key, a.groups.catalog_page, a.groups.id,
-        a.groups.public))?
+    failure_result_from_rep(txn.check_index_read(tx.inner,
+        types.StoreKey(hi: a.groups.store.hi, lo: a.groups.store.lo), a.groups.catalog_key,
+        a.groups.catalog_page, a.groups.id, a.groups.public))?
     let low = index_bound(a.groups.id, a.key, lo, false)?
     let high = index_bound(a.groups.id, a.key, hi, true)?
     let tree = failure_result_from_rep(txn.transaction_collection_pages(tx.inner))?
     let input = read.TieredReadInput(attempt: txn.tx_attempt(tx.inner), pins: txn.tx_pins(tx.inner),
         below: txn.tx_below(tx.inner), ops: txn.tx_ops(tx.inner))
-    Ok(GroupEntries(cursor: read.entry_cursor(take tree), read: take input, reads: txn.tx_reads(
-        tx.inner), low: take low, high: take high, id: a.groups.id, encoding: a.groups.encoding,
-        key: a.key))
+    Ok(GroupEntries(cursor: read.entry_cursor(take tree), read: take input,
+        reads: txn.tx_reads(tx.inner), low: take low, high: take high, id: a.groups.id,
+        encoding: a.groups.encoding, key: a.key))
 }
 
 /// The next group of a `group_range` read. It records the span up to and including that group,
@@ -276,8 +276,8 @@ fn aggregate_binding[G, K, V](t: Table[K, V], record: indexes.Catalog, by: Stati
         raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
         failure_result_to_rep(extract_aggregate(extractor, raw, primary))
     }
-    indexes.index_registration(t.id, t.readers.current, record, take extract, indexes.entry_key_end(
-        key))
+    indexes.index_registration(t.id, t.readers.current, record, take extract,
+        indexes.entry_key_end(key))
 }
 
 // A row's groups as sorted, distinct keys, with each group's summed value

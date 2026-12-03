@@ -132,6 +132,7 @@ pkg_v1.Package(
         ("store-api-seed.hirsel", "store"),
         ("store-api-reads.hirsel", "store"),
         ("store-seq-table.hirsel", "store"),
+        ("store-table-bytes.hirsel", "store"),
         ("store-table-drop.hirsel", "store"),
         ("store-catalog-work.hirsel", "catalog"),
         ("store-directory-publication.hirsel", "store"),

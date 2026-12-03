@@ -29,14 +29,7 @@ fn extract_declared[J, K, V, P](extractor: DeclaredExtractor[J, K, V, P], raw: B
     if list.len(encoded) == 0 {
         return Ok(indexes.IndexValue(keys: take encoded, payload: list.new(), sums: list.new()))
     }
-    list.sort_stable(mut encoded, list.compare_bytes)
-    let mut keys: List[Bytes] = list.new()
-    for take row in take encoded {
-        let n = list.len(keys)
-        if n == 0 || keys[n - 1] != row {
-            list.push(mut keys, take row)
-        }
-    }
+    let keys = dedup_index_keys(take encoded)
     let mut payload: Bytes = list.new()
     if let Unique = extractor.kind {
         failure_result_from_rep(types.capacity(format.blob(mut payload, primary)))?
@@ -66,8 +59,8 @@ fn declare_binding[J, K, V, P](t: Table[K, V], record: indexes.Catalog, kind: In
         raw: Bytes, primary: Bytes) -> Result[indexes.IndexValue, types.Failure] {
         failure_result_to_rep(extract_declared(extractor, raw, primary))
     }
-    indexes.index_registration(t.id, t.readers.current, record, take extract, indexes.entry_key_end(
-        key))
+    indexes.index_registration(t.id, t.readers.current, record, take extract,
+        indexes.entry_key_end(key))
 }
 
 /// An index's build state (STORE-SPEC §1.2). Backfilling's cursor is the
@@ -85,8 +78,8 @@ fn copied_state(state: IndexState) -> Result[IndexState, Error] {
     Ok(match state {
         Public => Public,
         Backfilling(None) => Backfilling(None),
-        Backfilling(Some(cursor)) => Backfilling(Some(failure_result_from_rep(types.copied(
-            cursor))?)),
+        Backfilling(Some(cursor)) => Backfilling(
+            Some(failure_result_from_rep(types.copied(cursor))?)),
         Failed(first, second) => Failed(failure_result_from_rep(types.copied(first))?,
             failure_result_from_rep(types.copied(second))?),
     })
@@ -125,8 +118,8 @@ fn take_le(raw: Bytes, mut at: u64, width: u64) -> Result[u64, Error] {
 
 fn edit_frame(ops: pages.DataOps, below: List[Arc[pages.Staged]], extra: u64, key: Bytes,
     value_size: Option[u64], frame: Option[u64], transaction: u64) -> Result[Option[u64], Error] {
-    failure_result_from_rep(indexes.edit_frame(ops, below, extra, key, value_size, frame,
-        transaction))
+    failure_result_from_rep(
+        indexes.edit_frame(ops, below, extra, key, value_size, frame, transaction))
 }
 
 fn entry_kind(shape: indexes.IndexShape) -> Result[IndexKind, Error] {

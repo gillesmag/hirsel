@@ -97,11 +97,9 @@ pub fn read_list(per_row: u64, handles: List[ReadHandle]) -> ReadList {
 /// The row of `t` at `key`, as the store held it before this declaration.
 /// `t` must be listed in the statement's reads.
 pub fn look_table[K, V](mut l: Lookup, t: Table[K, V], key: K) -> Result[Option[V], Error] {
-    charge_read(mut l, t.store, t.id, TableRead)?
-    let mut logical = failure_result_from_rep(catalog.prefixed(t.id, 8, false))?
+    let mut logical = look_table_prepare(mut l, t.store, t.id, TableRead)?
     std.codec.encode_key(t.key, mut logical, key)
-    observe_evolution_lookup(mut l, t.id, TableRead, list.slice(logical, 4, list.len(logical)))?
-    match pages.get_page_row(l.scope.staged.collections, logical) {
+    match look_table_finish(mut l, t.id, TableRead, logical, true)? {
         Some(raw) => Ok(Some(row_value(t.readers, t.id, raw)?)),
         None => Ok(None),
     }
@@ -118,11 +116,9 @@ pub fn look_former[K, V](mut l: Lookup, f: FormerTable[K, V], key: K) -> Result[
         charge_read(mut l, StoreId(hi: 0, lo: 0), 0, FormerRead)?
         return Ok(None)
     }
-    charge_read(mut l, t.store, t.id, FormerRead)?
-    let mut logical = failure_result_from_rep(catalog.prefixed(t.id, 8, false))?
+    let mut logical = look_table_prepare(mut l, t.store, t.id, FormerRead)?
     std.codec.encode_key(t.key, mut logical, key)
-    observe_evolution_lookup(mut l, t.id, FormerRead, list.slice(logical, 4, list.len(logical)))?
-    match pages.get_page_row(l.scope.base.collections, logical) {
+    match look_table_finish(mut l, t.id, FormerRead, logical, false)? {
         Some(raw) => Ok(Some(row_value(t.readers, t.id, raw)?)),
         None => Ok(None),
     }

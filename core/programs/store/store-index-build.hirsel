@@ -198,22 +198,22 @@ pub fn rebuild_index[J, K, V, P](mut db: Db, ix: Index[J, K, V, P]) -> Result[()
 // record as Backfilling(None) over an empty collection; an existing entry
 // index is rebuilt whole, an aggregate resumes from its cursor, and a Failed
 // one restarts from an empty index.
-fn stage_index_build[K, V](mut plan: SchemaPlan, t: Table[K, V], key: Bytes, name: String,
-    take record: indexes.Catalog, extractor: indexes.RegisteredIndex, new_index: bool,
-    take cause: String) -> Result[(), Error] {
-    if !types.same(plan.store.hi, plan.store.lo, t.store.hi, t.store.lo) {
+fn stage_index_build(mut plan: SchemaPlan, owner_store: StoreId, table_id: u32,
+    table_catalog_key: Bytes, key: Bytes, name: String, take record: indexes.Catalog,
+    extractor: indexes.RegisteredIndex, new_index: bool, take cause: String) -> Result[(), Error] {
+    if !types.same(plan.store.hi, plan.store.lo, owner_store.hi, owner_store.lo) {
         return Error(Foreign)
     }
     let mut proposed = take record
     let owner_tiered = failure_result_from_rep(
-        transfer.table_is_tiered(plan.schema.roots.collections, t.id))?
+        transfer.table_is_tiered(plan.schema.roots.collections, table_id))?
     // A hot build draws a Tiered target's two scratch ids with it (§13.10a).
     let hot = !plan.schema.defer_tiered
     let mut scratch = 0u32
     if new_index {
-        let mut meta = catalog_entry_in(plan.schema.roots.catalog, t.catalog_key)?
-        if meta.id != t.id {
-            return Error(Stale(t.id))
+        let mut meta = catalog_entry_in(plan.schema.roots.catalog, table_catalog_key)?
+        if meta.id != table_id {
+            return Error(Stale(table_id))
         }
         let drawn = if owner_tiered && hot {
             3u32
@@ -230,7 +230,7 @@ fn stage_index_build[K, V](mut plan: SchemaPlan, t: Table[K, V], key: Bytes, nam
             plan.schema.roots, key, raw, plan.schema.retained))
         meta.epoch += 1
         let changed = encode_catalog(meta)?
-        live_bytes = txn.catalog_recharge(live_bytes, plan.schema.roots, t.catalog_key, changed,
+        live_bytes = txn.catalog_recharge(live_bytes, plan.schema.roots, table_catalog_key, changed,
             plan.schema.retained)
         failure_result_from_rep(catalog.over_ceiling(live_bytes, plan.schema.ceiling))?
         let mut roots = pages.share_roots(plan.schema.roots)
@@ -244,7 +244,7 @@ fn stage_index_build[K, V](mut plan: SchemaPlan, t: Table[K, V], key: Bytes, nam
         roots = failure_result_from_rep(
             catalog.catalog_insert(mut plan.schema.next_node, roots, key, raw))?
         roots = failure_result_from_rep(
-            catalog.catalog_insert(mut plan.schema.next_node, roots, t.catalog_key, changed))?
+            catalog.catalog_insert(mut plan.schema.next_node, roots, table_catalog_key, changed))?
         keep_schema(mut plan, take roots, live_bytes, next_table)?
     } else if let Failed(_, _) = catalog_index(proposed)?.state {
         let _ = failure_result_from_rep(maintenance.demote_index(mut plan.schema, key))?
@@ -260,11 +260,11 @@ fn stage_index_build[K, V](mut plan: SchemaPlan, t: Table[K, V], key: Bytes, nam
         plan.schema.next_table = next_table
     }
     if owner_tiered || target_tiered {
-        let source_rows = stored_rows(plan, t.id)
+        let source_rows = stored_rows(plan, table_id)
         let preview_slot: Option[u64] = if plan.evolution.planning {
             let slot = list.len(plan.evolution.builds)
-            let table_name = failure_result_from_rep(catalog.catalog_collection_name(
-                t.catalog_key))?
+            let table_name = failure_result_from_rep(
+                catalog.catalog_collection_name(table_catalog_key))?
             list.push(mut plan.evolution.builds, Build(table: take table_name,
                 index: Some(clone(name)), cause: Some(take cause), read: 0, written: 0,
                 deferred: Some(source_rows)))
@@ -285,9 +285,9 @@ fn stage_index_build[K, V](mut plan: SchemaPlan, t: Table[K, V], key: Bytes, nam
     let preview = plan.evolution.planning
     let (take duplicate, read, written) = failure_result_from_rep(
         maintenance.build_declared_index(mut plan.schema, key, current, extractor, preview))?
-    let table_name = failure_result_from_rep(catalog.catalog_collection_name(t.catalog_key))?
+    let table_name = failure_result_from_rep(catalog.catalog_collection_name(table_catalog_key))?
     if let Some((take first, take second)) = take duplicate {
-        let rows = stored_rows(plan, t.id)
+        let rows = stored_rows(plan, table_id)
         list.push(mut plan.evolution.refusals, EvolutionRefusal(
             reason: UniqueConflict(ConflictKeys(first: take first, second: take second)),
             collection: clone(table_name), index: Some(clone(name)), path: string.new(),

@@ -176,55 +176,14 @@ pub fn pop_last[K, V](mut tx: Tx, t: Table[K, V]) -> Result[Option[(K, V)], Erro
 
 fn pop_table_edge[K, V](mut tx: Tx, t: Table[K, V], reverse: bool) -> Result[Option[(K, V)],
     Error] {
-    let indexes = check_table_write(tx, t)?
-    let low = lower_bytes(t.id, Unbounded, false)?
-    let high = lower_bytes(t.id, Unbounded, true)?
-    let (take row, take candidate): (Option[(Bytes, Arc[Bytes])], Option[txn.TxView]) = if let Some(
-        take tiered) = failure_result_from_rep(txn.tx_tiered_rows(tx.inner, t.id, low, high,
-        true))? {
-        let mut cursor = take tiered
-        (next_tiered_in(txn.tx_roots(tx.inner).collections, txn.tx_attempt(tx.inner), txn.tx_pins(
-            tx.inner), cursor.collection, cursor.staged, mut cursor.from, mut cursor.to, reverse)?,
-            None)
-    } else {
-        let mut cached = failure_result_from_rep(txn.current_tx_view(tx.inner))?
-        let row = failure_result_from_rep(txn.pop_tx_view_edge(mut cached, t.id, low, reverse))?
-        (take row, Some(take cached))
-    }
-    let Some((take key, take raw)) = take row else {
-        if let Some(take cached) = take candidate {
-            cell.set(txn.tx_view_tree(tx.inner), Some(take cached))
-        }
-        failure_result_from_rep(txn.note_read(tx.inner, Span(take low, take high)))?
+    let Some(take staged) = pop_edge_prepare(tx, t.store, t.id, t.catalog_key, t.catalog_page,
+        t.readers.current, reverse)? else {
         return Ok(None)
     }
-    if reverse {
-        failure_result_from_rep(txn.note_read(tx.inner, Span(failure_result_from_rep(types.copied(
-            key))?, take high)))?
-    } else {
-        let mut after = failure_result_from_rep(types.copied(key))?
-        list.push(mut after, 0u8)
-        failure_result_from_rep(txn.note_read(tx.inner, Span(take low, take after)))?
-    }
-    let k = failure_result_from_rep(catalog.decoded(std.codec.decode_key(t.key, list.slice(key, 4,
-        list.len(key)))))?
-    let v = row_value(t.readers, t.id, raw)?
-    let ops = option.unwrap(tx.indexes)
-    let plan = failure_result_from_rep((ops.plan_remove)(tx.inner, ops.rows, t.id,
-        t.readers.current, indexes, key, raw))?
-    let popped = if let Some(take cached) = take candidate {
-        cell.set(txn.tx_view_tree(tx.inner), Some(take cached))
-        true
-    } else {
-        false
-    }
-    if let Error(take e) = failure_result_from_rep(txn.apply_delete_plan(mut tx.inner, take key,
-        take plan, popped, point_event)) {
-        if popped {
-            cell.set(txn.tx_view_tree(tx.inner), None)
-        }
-        return Error(take e)
-    }
+    let k = failure_result_from_rep(catalog.decoded(
+        std.codec.decode_key(t.key, list.slice(staged.key, 4, list.len(staged.key)))))?
+    let v = row_value(t.readers, t.id, staged.raw)?
+    pop_edge_commit(mut tx, t.id, t.readers.current, take staged)?
     Ok(Some((take k, take v)))
 }
 

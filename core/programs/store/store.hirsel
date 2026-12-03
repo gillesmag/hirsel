@@ -1029,25 +1029,14 @@ fn typed_bound[K](k: std.codec.Key[K], limit: Bound[K]) -> Result[Bound[Bytes], 
 }
 
 fn writable[K, V](tx: Tx, t: Table[K, V]) -> Result[List[(u64, indexes.Catalog)], Error] {
-    if !types.same(tx.info.id.store.hi, tx.info.id.store.lo, t.store.hi, t.store.lo) {
-        return Error(Foreign)
-    }
-    failure_result_from_rep(
-        catalog.readable(txn.tx_roots(tx.inner), t.catalog_key, t.catalog_page, t.id))?
-    failure_result_from_rep(declared_indexes(tx, t.id, t.readers.current))
+    writable_bytes(tx, t.store, t.id, t.catalog_key, t.catalog_page, t.readers.current)
 }
 
 /// Borrow the stored schema tag and codec bytes, including any staged write.
 pub fn fetch_bytes[K, V](tx: Tx, t: Table[K, V], k: K) -> Result[Option[View[Bytes]], Error] in tx {
-    if !types.same(tx.info.id.store.hi, tx.info.id.store.lo, t.store.hi, t.store.lo) {
-        return Error(Foreign)
-    }
-    failure_result_from_rep(
-        catalog.readable(txn.tx_roots(tx.inner), t.catalog_key, t.catalog_page, t.id))?
-    let mut p: Bytes = list.with_capacity(12)
-    list.put_word_be(mut p, t.id)
+    let mut p = prepare_table_fetch_bytes(tx, t.store, t.id, t.catalog_key, t.catalog_page)?
     std.codec.encode_key(t.key, mut p, k)
-    Ok(txn.fetch_logical(tx.inner, take p, point_event) ?=> failure_from_rep)
+    finish_table_fetch_bytes(tx, take p)
 }
 
 pub fn fetch[K, V](tx: Tx, t: Table[K, V], k: K) -> Result[Option[V], Error] {
@@ -1067,10 +1056,7 @@ pub fn key_span[K, V](t: Table[K, V], lo: Bound[K], hi: Bound[K]) -> Result[Read
 // encoding may differ in length and layout. A key of another table (an index row's key
 // included) is Missing("table").
 pub fn published_value[K, V](t: Table[K, V], c: Change) -> Result[Option[Bytes], Error] {
-    let mine = failure_result_from_rep(catalog.prefix(t.id))?
-    if list.len(c.tree_key) < 4 || list.slice(c.tree_key, 0, 4) != list.slice(mine, 0, 4) {
-        return Error(Missing("table"))
-    }
+    check_published_prefix(t.id, c.tree_key)?
     publish_row(t.id, t.readers, c)
 }
 
@@ -1185,53 +1171,20 @@ fn stage_table[K, V](mut plan: SchemaPlan, name: String, take key: std.codec.Key
 
 fn stage_named_table[K, V](mut plan: SchemaPlan, name: String, take key: std.codec.Key[K],
     take value: std.codec.Codec[V], tag: catalog.CatalogPrefix) -> Result[Table[K, V], Error] {
-    let k = failure_result_from_rep(catalog.named_key(tag, name))?
-    let mut c = match pages.get_page_row(plan.schema.roots.catalog, k) {
-        Some(raw) => {
-            failure_result_from_rep(indexes.decode_catalog_row(k, raw))?
-        },
-        None => return Error(Missing(failure_result_from_rep(catalog.named(name))?))
-    }
-    if indexes.catalog_kind(c.record) != TableCollection {
-        return Error(Missing(failure_result_from_rep(catalog.named(name))?))
-    }
+    let (take k, take c0) = stage_named_table_load(plan, name, tag)?
+    let mut c = take c0
     let mut key_schema: Bytes = list.new()
     std.codec.key_schema(key, mut key_schema) ?=> |_| Schema(0)
-    if key_schema != c.key {
-        refuse_collection(mut plan, KeyChanged, name, c.id)
-        return Error(Schema(0))
-    }
     let mut schema: Bytes = list.new()
     std.codec.schema(value, mut schema) ?=> |_| Schema(0)
-    let fp = std.codec.fingerprint_of(schema)
-    let mut number = c.next
-    let mut found = false
-    for old in c.schemas {
-        if old.fingerprint == fp && old.schema == schema {
-            number = old.number;
-            found = true
-        }
-    }
+    let (number, found, rows, fp) = stage_named_table_match(mut plan, name, c, key_schema, schema)?
     // Resolve before publishing a schema addition: Schema is always without effect.
-    let rows = stored_rows(plan, c.id)
     let resolved = readers(value, c, number, schema, mut plan.evolution, name, rows)?
     record_row_validator(mut plan.evolution, value, resolved, name, c.id, rows)?
-    let key_handle = failure_result_from_rep(catalog.catalog_key_handle(take k))?
-    let seen = failure_result_from_rep(catalog.catalog_page(plan.schema.roots.catalog))?
-    if !found {
-        list.push(mut c.schemas,
-            catalog.ValueSchema(number: number, fingerprint: fp, schema: take schema))
-        c.next += 1
-        let raw = encode_catalog(c)?
-        let live_bytes = txn.catalog_recharge(plan.schema.live, plan.schema.roots, key_handle, raw,
-            plan.schema.retained)
-        let base = pages.share_roots(plan.schema.roots)
-        let roots = failure_result_from_rep(
-            catalog.catalog_insert(mut plan.schema.next_node, base, key_handle, raw))?
-        let next_id = plan.schema.next_table
-        keep_schema(mut plan, take roots, live_bytes, next_id)?
-    }
-    Ok(Table(store: plan.store, id: c.id, catalog_key: take key_handle, catalog_page: take seen,
+    let id = c.id
+    let (take key_handle, take seen) = stage_named_table_commit(mut plan, take k, mut c, number,
+        found, fp, take schema)?
+    Ok(Table(store: plan.store, id: id, catalog_key: take key_handle, catalog_page: take seen,
         key: key, readers: take resolved))
 }
 
@@ -1243,36 +1196,17 @@ fn catalog_handle[K, V](store_id: StoreId, catalog_tree: pages.PageTree, take na
 fn named_table_handle[K, V](store_id: StoreId, catalog_tree: pages.PageTree, take name: String,
     take key: std.codec.Key[K], take value: std.codec.Codec[V], tag: catalog.CatalogPrefix) ->
     Result[Table[K, V], Error] {
-    let k = failure_result_from_rep(catalog.named_key(tag, name))?
-    let c = match pages.get_page_row(catalog_tree, k) {
-        Some(raw) => {
-            failure_result_from_rep(indexes.decode_catalog_row(k, raw))?
-        },
-        None => return Error(Missing(take name))
-    }
-    if indexes.catalog_kind(c.record) != TableCollection {
-        return Error(Missing(take name))
-    }
+    let (take k, c) = named_table_handle_load(catalog_tree, name, tag)?
     let mut key_schema: Bytes = list.new()
     std.codec.key_schema(key, mut key_schema) ?=> |_| Schema(0)
-    if key_schema != c.key {
-        return Error(Schema(0))
-    }
     let mut schema: Bytes = list.new()
     std.codec.schema(value, mut schema) ?=> |_| Schema(0)
-    let fp = std.codec.fingerprint_of(schema)
-    for prior in c.schemas {
-        if prior.fingerprint == fp && prior.schema == schema {
-            let number = prior.number
-            let mut none = no_evolution()
-            let resolved = readers(value, c, number, schema, mut none, name, 0)?
-            return Ok(Table(store: store_id, id: c.id,
-                catalog_key: failure_result_from_rep(catalog.catalog_key_handle(take k))?,
-                catalog_page: failure_result_from_rep(catalog.catalog_page(catalog_tree))?,
-                key: key, readers: take resolved))
-        }
-    }
-    Error(Schema(int.widen(c.next)))
+    let number = named_table_handle_match(c, key_schema, schema)?
+    let mut none = no_evolution()
+    let resolved = readers(value, c, number, schema, mut none, name, 0)?
+    let (take key_handle, take seen) = named_table_handle_handles(catalog_tree, take k)?
+    Ok(Table(store: store_id, id: c.id, catalog_key: take key_handle, catalog_page: take seen,
+        key: key, readers: take resolved))
 }
 
 fn catalog_index_handle[J, K, V, P](catalog_tree: pages.PageTree, t: Table[K, V],
@@ -1405,24 +1339,21 @@ fn typed_put(mut db: Db, t: Table[u64, u64], k: u64, v: u64) -> bool waits {
 }
 
 fn check_table_write[K, V](tx: Tx, t: Table[K, V]) -> Result[List[(u64, indexes.Catalog)], Error] {
-    failure_result_from_rep(txn.check_write_attempt(tx.inner))?
-    if let Some(stop) = txn.tx_index_conflict(tx.inner) {
-        return Error(index_stop_error(stop)?)
-    }
-    writable(tx, t)
+    check_table_write_bytes(tx, t.store, t.id, t.catalog_key, t.catalog_page, t.readers.current)
 }
 
 pub fn put[K, V](mut tx: Tx, t: Table[K, V], k: K, v: V) -> Result[(), Error] {
-    let indexes = check_table_write(tx, t)?
-    let tail = txn.tx_frame_tail(tx.inner) == pages.OPEN_FRAME_TAIL
-    let mut p = failure_result_from_rep(catalog.prefixed(t.id, 8, tail))?
+    let (take indexes, take p0, tail) = prepare_table_put(tx, t.store, t.id, t.catalog_key,
+        t.catalog_page, t.readers.current)?
+    let mut p = take p0
     std.codec.encode_key(t.key, mut p, k)
-    failure_result_from_rep(
-        put_indexed(mut tx, t.id, t.readers.current, t.readers.codec, indexes, take p, v, tail))
+    let raw = failure_result_from_rep(txn.encoded_row(t.readers.current, t.readers.codec, v))?
+    finish_table_put(mut tx, t.id, t.readers.current, indexes, take p, take raw, tail)
 }
 
 pub fn delete[K, V](mut tx: Tx, t: Table[K, V], k: K) -> Result[bool, Error] {
-    let indexes = check_table_write(tx, t)?
+    let indexes = check_table_write_bytes(tx, t.store, t.id, t.catalog_key, t.catalog_page,
+        t.readers.current)?
     let key = failure_result_from_rep(catalog.encode_key(t.key, k))?
     failure_result_from_rep(remove_indexed(mut tx, t.id, t.readers.current, indexes, key))
 }

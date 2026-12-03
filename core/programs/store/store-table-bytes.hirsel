@@ -1,0 +1,956 @@
+// Non-generic Bytes-level table, declaration, evolution, and scan helpers shared
+// across every `Table[K, V]` specialization so monomorphized table wrappers stay
+// thin key/value codec thunks.
+fn writable_bytes(tx: Tx, store_id: StoreId, id: u32, catalog_key: Bytes, catalog_page: Bytes,
+    schema: u16) -> Result[List[(u64, indexes.Catalog)], Error] {
+    if !types.same(tx.info.id.store.hi, tx.info.id.store.lo, store_id.hi, store_id.lo) {
+        return Error(Foreign)
+    }
+    failure_result_from_rep(catalog.readable(txn.tx_roots(tx.inner), catalog_key, catalog_page,
+        id))?
+    failure_result_from_rep(declared_indexes(tx, id, schema))
+}
+
+fn check_table_write_bytes(tx: Tx, store_id: StoreId, id: u32, catalog_key: Bytes,
+    catalog_page: Bytes, schema: u16) -> Result[List[(u64, indexes.Catalog)], Error] {
+    failure_result_from_rep(txn.check_write_attempt(tx.inner))?
+    if let Some(stop) = txn.tx_index_conflict(tx.inner) {
+        return Error(index_stop_error(stop)?)
+    }
+    writable_bytes(tx, store_id, id, catalog_key, catalog_page, schema)
+}
+
+fn check_table_read_bytes(tx: Tx, store_id: StoreId, id: u32, catalog_key: Bytes,
+    catalog_page: Bytes) -> Result[(), Error] {
+    failure_result_from_rep(txn.check_table_read(tx.inner,
+        types.StoreKey(hi: store_id.hi, lo: store_id.lo), catalog_key, catalog_page, id))
+}
+
+fn prepare_table_put(tx: Tx, store_id: StoreId, id: u32, catalog_key: Bytes, catalog_page: Bytes,
+    schema: u16) -> Result[(List[(u64, indexes.Catalog)], Bytes, bool), Error] {
+    let indexes = check_table_write_bytes(tx, store_id, id, catalog_key, catalog_page, schema)?
+    let tail = txn.tx_frame_tail(tx.inner) == pages.OPEN_FRAME_TAIL
+    let key = failure_result_from_rep(catalog.prefixed(id, 8, tail))?
+    Ok((take indexes, take key, tail))
+}
+
+fn finish_table_put(mut tx: Tx, id: u32, schema: u16, registered: List[(u64, indexes.Catalog)],
+    take key: Bytes, take raw: Bytes, tail: bool) -> Result[(), Error] {
+    let ops = option.unwrap(tx.indexes)
+    failure_result_from_rep(
+        (ops.put)(mut tx.inner, ops.rows, id, schema, registered, take key, take raw, tail))
+}
+
+fn prepare_table_fetch_bytes(tx: Tx, store_id: StoreId, id: u32, catalog_key: Bytes,
+    catalog_page: Bytes) -> Result[Bytes, Error] {
+    if !types.same(tx.info.id.store.hi, tx.info.id.store.lo, store_id.hi, store_id.lo) {
+        return Error(Foreign)
+    }
+    failure_result_from_rep(catalog.readable(txn.tx_roots(tx.inner), catalog_key, catalog_page,
+        id))?
+    let mut p: Bytes = list.with_capacity(12)
+    list.put_word_be(mut p, id)
+    Ok(take p)
+}
+
+fn finish_table_fetch_bytes(tx: Tx, take key: Bytes) -> Result[Option[View[Bytes]], Error] in tx {
+    Ok(txn.fetch_logical(tx.inner, take key, point_event) ?=> failure_from_rep)
+}
+
+fn current_row_writer(raw: Bytes) -> Result[u16, Error] {
+    if list.len(raw) < 2 {
+        return Error(Decode(Truncated(0)))
+    }
+    Ok(list.word_le(raw, 0))
+}
+
+fn table_fetch_many_loop(tx: Tx, total: u64, step: scoped fn(u64) -> Result[(), Error]) -> Result[
+    (), Error] {
+    let Some(attempt) = txn.tx_attempt(tx.inner) else {
+        for i in 0u64 .. total {
+            step(i)?
+        }
+        return Ok(())
+    }
+    if pager.tiered_stopped(attempt) {
+        return Error(Missed)
+    }
+    // A missed key no longer stops the keys after it: each one resolves, and
+    // each further miss joins the latched one's batch. The batch ends here,
+    // on every return, and the latched attempt reruns however the body ends.
+    pager.tiered_gather(attempt, true)
+    let mut missed = false
+    for i in 0u64 .. total {
+        match step(i) {
+            Ok(()) => (),
+            Error(Missed) => {
+                missed = true
+                if pager.tiered_blocked(attempt) {
+                    break
+                }
+            },
+            Error(take problem) => {
+                pager.tiered_gather(attempt, false)
+                return Error(take problem)
+            },
+        }
+    }
+    pager.tiered_gather(attempt, false)
+    if missed {
+        return Error(Missed)
+    }
+    Ok(())
+}
+
+type PopEdgeStaged {
+    indexes: List[(u64, indexes.Catalog)],
+    key: Bytes,
+    raw: Arc[Bytes],
+    candidate: Option[txn.TxView],
+}
+
+fn pop_edge_prepare(tx: Tx, store_id: StoreId, id: u32, catalog_key: Bytes, catalog_page: Bytes,
+    schema: u16, reverse: bool) -> Result[Option[PopEdgeStaged], Error] {
+    let indexes = check_table_write_bytes(tx, store_id, id, catalog_key, catalog_page, schema)?
+    let low = lower_bytes(id, Unbounded, false)?
+    let high = lower_bytes(id, Unbounded, true)?
+    let (take row, take candidate): (Option[(Bytes, Arc[Bytes])], Option[txn.TxView]) = if let Some(
+        take tiered) = failure_result_from_rep(txn.tx_tiered_rows(tx.inner, id, low, high, true))? {
+        let mut cursor = take tiered
+        (next_tiered_in(txn.tx_roots(tx.inner).collections, txn.tx_attempt(tx.inner),
+            txn.tx_pins(tx.inner), cursor.collection, cursor.staged, mut cursor.from, mut cursor.to,
+            reverse)?, None)
+    } else {
+        let mut cached = failure_result_from_rep(txn.current_tx_view(tx.inner))?
+        let row = failure_result_from_rep(txn.pop_tx_view_edge(mut cached, id, low, reverse))?
+        (take row, Some(take cached))
+    }
+    let Some((take key, take raw)) = take row else {
+        if let Some(take cached) = take candidate {
+            cell.set(txn.tx_view_tree(tx.inner), Some(take cached))
+        }
+        failure_result_from_rep(txn.note_read(tx.inner, Span(take low, take high)))?
+        return Ok(None)
+    }
+    if reverse {
+        failure_result_from_rep(
+            txn.note_read(tx.inner, Span(failure_result_from_rep(types.copied(key))?, take high)))?
+    } else {
+        let mut after = failure_result_from_rep(types.copied(key))?
+        list.push(mut after, 0u8)
+        failure_result_from_rep(txn.note_read(tx.inner, Span(take low, take after)))?
+    }
+    Ok(Some(PopEdgeStaged(indexes: take indexes, key: take key, raw: take raw,
+        candidate: take candidate)))
+}
+
+fn pop_edge_commit(mut tx: Tx, id: u32, schema: u16, take staged: PopEdgeStaged) -> Result[(),
+    Error] {
+    let PopEdgeStaged(indexes: take indexes, key: take key, raw: take raw,
+        candidate: take candidate) = take staged
+    let ops = option.unwrap(tx.indexes)
+    let plan = failure_result_from_rep(
+        (ops.plan_remove)(tx.inner, ops.rows, id, schema, indexes, key, raw))?
+    let popped = if let Some(take cached) = take candidate {
+        cell.set(txn.tx_view_tree(tx.inner), Some(take cached))
+        true
+    } else {
+        false
+    }
+    if let Error(take e) = failure_result_from_rep(
+        txn.apply_delete_plan(mut tx.inner, take key, take plan, popped, point_event)) {
+        if popped {
+            cell.set(txn.tx_view_tree(tx.inner), None)
+        }
+        return Error(take e)
+    }
+    Ok(())
+}
+
+fn check_snapshot_table_read(r: Reader, s: Snapshot, store_id: StoreId, id: u32, catalog_key: Bytes,
+    catalog_page: Bytes) -> Result[(), Error] waits {
+    read_access(r, s)?
+    if !types.same(s.store.hi, s.store.lo, store_id.hi, store_id.lo) {
+        return Error(Foreign)
+    }
+    failure_result_from_rep(catalog.readable(s.roots, catalog_key, catalog_page, id))
+}
+
+fn check_snapshot_index_read(r: Reader, s: Snapshot, store_id: StoreId, id: u32, catalog_key: Bytes,
+    catalog_page: Bytes, public: bool) -> Result[(), Error] waits {
+    read_access(r, s)?
+    if !types.same(s.store.hi, s.store.lo, store_id.hi, store_id.lo) {
+        return Error(Foreign)
+    }
+    failure_result_from_rep(catalog.index_readable(s.roots, catalog_key, catalog_page, id, public))
+}
+
+fn prepare_snapshot_point_key(r: Reader, s: Snapshot, store_id: StoreId, id: u32,
+    catalog_key: Bytes, catalog_page: Bytes) -> Result[Bytes, Error] waits {
+    check_snapshot_table_read(r, s, store_id, id, catalog_key, catalog_page)?
+    failure_result_from_rep(catalog.prefixed(id, 8, false))
+}
+
+fn table_count_bytes(tx: Tx, id: u32, take low: Bytes, take high: Bytes) -> Result[u64, Error] {
+    let n = if failure_result_from_rep(txn.tx_tiered_descriptor(tx.inner, id))? {
+        failure_result_from_rep(txn.tx_tiered_count(tx.inner, id, low, high))?
+    } else {
+        let data = failure_result_from_rep(txn.transaction_collection_pages(tx.inner))?
+        failure_result_from_rep(catalog.count_page_rows(data, id, low, high))?
+    }
+    failure_result_from_rep(txn.note_read(tx.inner, Span(take low, take high)))?
+    Ok(n)
+}
+
+fn check_tx_rows_owner(tx: Tx, owner: CallId, depth: u64) -> Result[(), Error] {
+    if !types.same(tx.info.id.store.hi, tx.info.id.store.lo, owner.store.hi, owner.store.lo) ||
+        tx.info.id.branch != owner.branch || tx.info.id.version != owner.version || txn.tx_own(
+        tx.inner) != depth {
+        return Error(Foreign)
+    }
+    Ok(())
+}
+
+fn note_tx_page_step(reads: Option[View[core.Log[Read]]], leading: Bytes, suffix: Bytes, low: Bytes,
+    high: Bytes, reverse: bool) -> Option[Bytes] {
+    match reads {
+        Some(logged) => {
+            let mut key = pages.collection_row_key(leading, suffix)
+            if reverse {
+                let event: Read = Span(clone(key), clone(high))
+                log.append(logged, take event)
+            } else {
+                list.push(mut key, 0u8)
+                let event: Read = Span(clone(low), clone(key))
+                log.append(logged, take event)
+            }
+            Some(take key)
+        },
+        None => None,
+    }
+}
+
+fn apply_tx_walk_boundary(mut r: TxWalk, take boundary: Option[Bytes]) {
+    if let Some(take key) = take boundary {
+        if r.reverse {
+            r.high = take key
+        } else {
+            r.low = take key
+        }
+    }
+}
+
+fn step_tx_walk_fallback(tx: Tx, reads: Option[View[core.Log[Read]]], mut r: TxWalk) -> Result[
+    Option[(Bytes, Arc[Bytes])], Error] {
+    let mut found = match r.tiered {
+        Some(mut tiered) => next_tiered_in(txn.tx_roots(tx.inner).collections,
+            txn.tx_attempt(tx.inner), txn.tx_pins(tx.inner), tiered.collection, tiered.staged,
+            mut tiered.from, mut tiered.to, r.reverse)?,
+        None => None,
+    }
+    if let None = found {
+        if let Some(mut tail) = r.log_tail {
+            found = failure_result_from_rep(txn.next_log_range_tail(tx.inner, mut tail))?
+        }
+    }
+    match take found {
+        Some((take key, take raw)) => {
+            if let Some(logged) = reads {
+                note_tx_row(logged, mut r.low, mut r.high, r.reverse, key)?
+            }
+            Ok(Some((take key, take raw)))
+        },
+        None => {
+            if let Some(logged) = reads {
+                if r.low < r.high {
+                    let low = replace(mut r.low, list.new())
+                    let high = replace(mut r.high, list.new())
+                    log.append(logged, Span(take low, take high))
+                }
+            }
+            Ok(None)
+        },
+    }
+}
+
+type RawRows: send {
+    source: u32,
+    cursor: Option[pages.CollectionCursor],
+    fault: Option[Error],
+    low: Bytes,
+    high: Bytes,
+    last: Option[Bytes],
+    reverse: bool,
+    done: bool,
+}
+
+fn open_snapshot_rows_raw(s: Snapshot, source: u32, table_id: u32, take low: Bytes,
+    take high: Bytes, reverse: bool) -> Result[(Snapshot, RawRows), Error] {
+    let captured: Snapshot = clone(s)
+    let (take cursor, done) = failure_result_from_rep(
+        read.open_snapshot_rows(s.roots.collections, source, table_id, low, high, reverse))?
+    Ok((take captured, RawRows(source: source, cursor: take cursor, fault: None, low: take low,
+        high: take high, last: None, reverse: reverse, done: done)))
+}
+
+fn check_rows_next_pre(r: Reader, capture: Snapshot, raw: RawRows) -> Result[bool, Error] waits {
+    read_access(r, capture)?
+    if raw.done {
+        return Ok(false)
+    }
+    if let Some(problem) = raw.fault {
+        return Error(clone(problem))
+    }
+    Ok(true)
+}
+
+fn rows_tiered_slot(capture: Snapshot, source: u32) -> Result[Option[(pages.TieredReadInventory,
+    page_layout.Slot, Bytes)], Error] {
+    let data = view capture.roots.collections
+    if let Some(inventory) = view data.paging {
+        if let Some((edge, descriptor)) = page_layout.collection_slot(data.root,
+            failure_result_from_rep(catalog.prefix(source))?) {
+            if pages.collection_descriptor(descriptor).residency == ResidentTiered {
+                return Ok(Some((clone(inventory), clone(edge), failure_result_from_rep(
+                    types.copied(descriptor))?)))
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn rows_resume_next_bytes(capture: Snapshot, mut raw: RawRows) -> Result[Option[(Bytes, Arc[
+    Bytes])], Error] {
+    let mut cursor = resume_data(capture.roots.collections, raw.low, raw.high, raw.last,
+        raw.reverse)?
+    let Some((take key, take val)) = failure_result_from_rep(catalog.next_bytes(mut cursor))? else {
+        raw.done = true
+        return Ok(None)
+    }
+    Ok(Some((take key, take val)))
+}
+
+fn check_published_prefix(id: u32, tree_key: Bytes) -> Result[(), Error] {
+    let mine = failure_result_from_rep(catalog.prefix(id))?
+    if list.len(tree_key) < 4 || list.slice(tree_key, 0, 4) != list.slice(mine, 0, 4) {
+        return Error(Missing("table"))
+    }
+    Ok(())
+}
+
+fn look_table_prepare(mut l: Lookup, store_id: StoreId, id: u32, kind: ReadKind) -> Result[Bytes,
+    Error] {
+    charge_read(mut l, store_id, id, kind)?
+    failure_result_from_rep(catalog.prefixed(id, 8, false))
+}
+
+fn look_table_finish(mut l: Lookup, id: u32, kind: ReadKind, logical: Bytes, staged: bool) ->
+    Result[Option[Arc[Bytes]], Error] {
+    observe_evolution_lookup(mut l, id, kind, list.slice(logical, 4, list.len(logical)))?
+    let tree = if staged {
+        view l.scope.staged.collections
+    } else {
+        view l.scope.base.collections
+    }
+    match pages.get_page_row(tree, logical) {
+        Some(raw) => Ok(Some(arc.new(failure_result_from_rep(types.copied(raw))?))),
+        None => Ok(None),
+    }
+}
+
+fn dedup_index_keys(take encoded_in: List[Bytes]) -> List[Bytes] {
+    let mut encoded = take encoded_in
+    list.sort_stable(mut encoded, list.compare_bytes)
+    let mut keys: List[Bytes] = list.new()
+    for take row in take encoded {
+        let n = list.len(keys)
+        if n == 0 || keys[n - 1] != row {
+            list.push(mut keys, take row)
+        }
+    }
+    take keys
+}
+
+fn declare_table_preflight(mut d: Declare, name: String, tag: catalog.CatalogPrefix,
+    declared_schema: Bytes) -> Result[(Bytes, bool, List[DeclaredHop], bool), Error] {
+    if d.failed {
+        return Error(MigrationFault)
+    }
+    d.failed = true
+    refuse_gone(mut d, name)?
+    check_declaration_kind(d, name, tag)?
+    let lookup_key = failure_result_from_rep(catalog.named_key(tag, name))?
+    let wanted: catalog.CatalogKind = if tag == SequencePrefix {
+        SequenceKind
+    } else {
+        TableKind
+    }
+    let recast: Option[u32] = match pages.get_page_row(d.plan.schema.roots.catalog, lookup_key) {
+        Some(record) => if failure_result_from_rep(catalog.checked_kind(lookup_key, record))? !=
+            wanted {
+            Some(int.truncate(format.read_le(record, 1, 4)))
+        } else {
+            None
+        },
+        None => None,
+    }
+    if let Some(id) = recast {
+        if let Migrate = d.mode {
+            refuse_collection(mut d.plan, KindChanged, name, id)
+            return Error(Exists(failure_result_from_rep(catalog.named(name))?))
+        }
+        return Error(Changed(failure_result_from_rep(catalog.named(name))?))
+    }
+    let exists = match pages.get_page_row(d.plan.schema.roots.catalog, lookup_key) {
+        Some(record) => {
+            let id: u32 = int.truncate(format.read_le(record, 1, 4))
+            if map.contains(d.tables, id) {
+                return Error(Exists(failure_result_from_rep(catalog.named(name))?))
+            }
+            true
+        },
+        None => false,
+    }
+    let (take line, compacted) = take_evolution(mut d, name)
+    check_line(mut d, name, line, declared_schema)?
+    Ok((take lookup_key, exists, take line, compacted))
+}
+
+fn declare_table_finalize(mut d: Declare, lookup_key: Bytes, id: u32, tag: catalog.CatalogPrefix) ->
+    Result[(catalog.DeclarationBase, Option[SeqCounter]), Error] {
+    map.insert(mut d.tables, id, false)
+    let counter = if tag == SequencePrefix {
+        let record = catalog_entry_in(d.plan.schema.roots.catalog, lookup_key)?
+        let CatalogSeqTable(counter_id) = view record.record else {
+            return Error(seq_malformed())
+        }
+        let counter_key = failure_result_from_rep(catalog.prefix(counter_id))?
+        if let Some(raw) = seq_counter_value(d.plan.schema.roots, counter_key)? {
+            let _ = decode_seq_counter(raw)?
+        }
+        Some(SeqCounter(id: counter_id, key: arc.new(take counter_key)))
+    } else {
+        None
+    }
+    d.failed = false
+    Ok((catalog.declaration_base_of(d.inner), take counter))
+}
+
+type EvolvePlan =
+    EvolveNone
+    | EvolveCompact(indexes.Catalog, u16, u16)
+    | EvolveHops(indexes.Catalog, u16, own[send] fn(mut LookupReads, Bytes, Bytes) -> Result[Option[
+        (Bytes, Bytes)], types.Failure])
+
+fn evolve_stored_plan(mut d: Declare, name: String, lookup_key: Bytes, declared: Bytes,
+    take line: List[DeclaredHop], compacted: bool) -> Result[EvolvePlan, Error] {
+    let c = {
+        let Some(record) = pages.get_page_row(d.plan.schema.roots.catalog, lookup_key) else {
+            return Ok(EvolveNone)
+        }
+        failure_result_from_rep(indexes.decode_catalog_row(lookup_key, record))?
+    }
+    let mut newest = 0u64
+    for slot in 1u64 .. list.len(c.schemas) {
+        if c.schemas[slot].number > c.schemas[newest].number {
+            newest = slot
+        }
+    }
+    let at_declared = list.len(c.schemas) != 0 && c.schemas[newest].schema == declared
+    let number = c.next
+    let value_limit = d.plan.schema.value_limit
+    if !at_declared {
+        let mut readable: List[(own[send] fn(mut LookupReads, Bytes) -> Result[Bytes,
+            types.Failure], u64)] = list.new()
+        for slot in 0u64 .. list.len(line) {
+            if let Some(take reads) = (line[slot].entry)(c) {
+                list.push(mut readable, (take reads, slot))
+            }
+        }
+        if list.len(readable) > 1 {
+            refuse_collection(mut d.plan, HopFork, name, c.id)
+            return Error(Exists(failure_result_from_rep(catalog.named(name))?))
+        }
+        if let Some((take first, slot)) = list.pop(mut readable) {
+            let mut order: List[u64] = list.new()
+            let mut at: Bytes = clone(line[slot].output)
+            // check_line proved that the line reaches the declared type.
+            while at != declared limit list.len(line) {
+                for onward in 0u64 .. list.len(line) {
+                    if line[onward].input == at {
+                        list.push(mut order, onward)
+                        at = clone(line[onward].output)
+                        break
+                    }
+                }
+            }
+            let mut steps: List[own[send] fn(mut LookupReads, Bytes) -> Result[Bytes,
+                types.Failure]] = list.new()
+            let mut held: List[Option[DeclaredHop]] = list.new()
+            for take hop in take line {
+                list.push(mut held, Some(take hop))
+            }
+            for onward in order {
+                let Some(DeclaredHop(step: take step, ..)) = replace(mut held[onward], None) else {
+                    return Error(MigrationFault)
+                }
+                list.push(mut steps, take step)
+            }
+            let convert: own[send] fn(mut LookupReads, Bytes, Bytes) -> Result[Option[(Bytes,
+                Bytes)], types.Failure] = fn(mut observed: LookupReads, key: Bytes,
+                stored: Bytes) -> Result[Option[(Bytes, Bytes)], types.Failure] {
+                let mut carried = keyed_run(key, first(mut observed, stored))?
+                for step in steps {
+                    carried = keyed_run(key, step(mut observed, carried))?
+                }
+                Ok(Some((types.copied(key)?, tag_value(number, carried, value_limit)?)))
+            }
+            return Ok(EvolveHops(take c, number, take convert))
+        }
+    }
+    if compacted && list.len(c.schemas) > 1 {
+        let mut current = number
+        for old in c.schemas {
+            if old.schema == declared {
+                current = old.number
+            }
+        }
+        return Ok(EvolveCompact(take c, number, current))
+    }
+    Ok(EvolveNone)
+}
+
+fn evolve_stored_commit(mut d: Declare, name: String, lookup_key: Bytes, c: indexes.Catalog,
+    number: u16, declared: Bytes, take cause: String, take rewrite: own[send] fn(mut LookupReads,
+    Bytes, Bytes) -> Result[Option[(Bytes, Bytes)], types.Failure]) -> Result[(), Error] {
+    let staged = stage_incarnation(mut d.plan, Rewrite(from: c.id,
+        from_key: failure_result_from_rep(
+        catalog.catalog_key_handle(failure_result_from_rep(types.copied(lookup_key))?))?,
+        number: number, to_name: clone(name),
+        target: failure_result_from_rep(types.copied(lookup_key))?,
+        key_schema: failure_result_from_rep(types.copied(c.key))?, schema: clone(declared),
+        cause: Some(take cause)), take rewrite)
+    match staged {
+        Error(Changed(take key)) => {
+            let rows = stored_rows(d.plan, c.id)
+            list.push(mut d.plan.evolution.refusals, EvolutionRefusal(reason: ReadsOver(take key),
+                collection: clone(name), index: None, path: string.new(), schema: None, rows: rows,
+                stored: string.new(), declared: string.new()))
+            d.plan.evolution.stopped = true
+            Error(MigrationFault)
+        },
+        Error(take problem) => Error(take problem),
+        Ok(()) => Ok(()),
+    }
+}
+
+fn stage_create_named_check(plan: SchemaPlan, name: String, tag: catalog.CatalogPrefix) -> Result[
+    Bytes, Error] {
+    check_other_table_name(plan.schema.roots.catalog, name, tag)?
+    let k = failure_result_from_rep(catalog.named_key(tag, name))?
+    if let Some(_) = pages.get_page_row(plan.schema.roots.catalog, k) {
+        return Error(Exists(failure_result_from_rep(catalog.named(name))?))
+    }
+    Ok(take k)
+}
+
+fn stage_create_named_commit(mut plan: SchemaPlan, take k: Bytes, take key_schema: Bytes,
+    take schema: Bytes, tag: catalog.CatalogPrefix) -> Result[(), Error] {
+    let mut schemas: List[catalog.ValueSchema] = list.new()
+    let fp = std.codec.fingerprint_of(schema)
+    list.push(mut schemas, catalog.ValueSchema(number: 0, fingerprint: fp, schema: take schema))
+    let id = plan.schema.next_table
+    if id == 4294967295 {
+        return Error(Limit(Ids))
+    }
+    let mut next_id = id + 1
+    let form: indexes.CatalogRecord = if tag == SequencePrefix {
+        let counter = next_id
+        let Some(after) = int.checked_add(counter, 1u32) else {
+            return Error(Limit(Ids))
+        }
+        next_id = after
+        CatalogSeqTable(counter)
+    } else {
+        CatalogTable
+    }
+    let c = indexes.Catalog(record: take form, id: id, owner: 0, epoch: 1, key: take key_schema,
+        schemas: take schemas, next: 1, by: list.new(), revision: list.new())
+    let raw = encode_catalog(c)?
+    let live_bytes = txn.catalog_recharge(plan.schema.live, plan.schema.roots, k, raw,
+        plan.schema.retained)
+    let base = pages.share_roots(plan.schema.roots)
+    let mut roots = failure_result_from_rep(
+        catalog.catalog_insert(mut plan.schema.next_node, base, k, raw))?
+    failure_result_from_rep(
+        catalog.define_store_collection(mut roots.collections, id, 1, mut plan.schema.next_node))?
+    let mut charged = int.saturating_add(live_bytes, 126)
+    if let CatalogSeqTable(counter) = c.record {
+        failure_result_from_rep(catalog.define_store_collection(mut roots.collections, counter,
+            pages.descriptor_kind_byte(CellCollection), mut plan.schema.next_node))?
+        charged = int.saturating_add(charged, 126)
+    }
+    plan.step_drift = true
+    keep_schema(mut plan, take roots, charged, next_id)
+}
+
+fn stage_named_table_load(plan: SchemaPlan, name: String, tag: catalog.CatalogPrefix) -> Result[(
+    Bytes, indexes.Catalog), Error] {
+    let k = failure_result_from_rep(catalog.named_key(tag, name))?
+    let c = match pages.get_page_row(plan.schema.roots.catalog, k) {
+        Some(raw) => failure_result_from_rep(indexes.decode_catalog_row(k, raw))?,
+        None => return Error(Missing(failure_result_from_rep(catalog.named(name))?)),
+    }
+    if indexes.catalog_kind(c.record) != TableCollection {
+        return Error(Missing(failure_result_from_rep(catalog.named(name))?))
+    }
+    Ok((take k, take c))
+}
+
+fn stage_named_table_match(mut plan: SchemaPlan, name: String, c: indexes.Catalog,
+    key_schema: Bytes, schema: Bytes) -> Result[(u16, bool, u64, u64), Error] {
+    if key_schema != c.key {
+        refuse_collection(mut plan, KeyChanged, name, c.id)
+        return Error(Schema(0))
+    }
+    let fp = std.codec.fingerprint_of(schema)
+    let mut number = c.next
+    let mut found = false
+    for old in c.schemas {
+        if old.fingerprint == fp && old.schema == schema {
+            number = old.number
+            found = true
+        }
+    }
+    let rows = stored_rows(plan, c.id)
+    Ok((number, found, rows, fp))
+}
+
+fn stage_named_table_commit(mut plan: SchemaPlan, take k: Bytes, mut c: indexes.Catalog,
+    number: u16, found: bool, fp: u64, take schema: Bytes) -> Result[(Arc[Bytes], Arc[Bytes]),
+    Error] {
+    let key_handle = failure_result_from_rep(catalog.catalog_key_handle(take k))?
+    let seen = failure_result_from_rep(catalog.catalog_page(plan.schema.roots.catalog))?
+    if !found {
+        list.push(mut c.schemas,
+            catalog.ValueSchema(number: number, fingerprint: fp, schema: take schema))
+        c.next += 1
+        let raw = encode_catalog(c)?
+        let live_bytes = txn.catalog_recharge(plan.schema.live, plan.schema.roots, key_handle, raw,
+            plan.schema.retained)
+        let base = pages.share_roots(plan.schema.roots)
+        let roots = failure_result_from_rep(
+            catalog.catalog_insert(mut plan.schema.next_node, base, key_handle, raw))?
+        let next_id = plan.schema.next_table
+        keep_schema(mut plan, take roots, live_bytes, next_id)?
+    }
+    Ok((take key_handle, take seen))
+}
+
+fn named_table_handle_load(catalog_tree: pages.PageTree, name: String,
+    tag: catalog.CatalogPrefix) -> Result[(Bytes, indexes.Catalog), Error] {
+    let k = failure_result_from_rep(catalog.named_key(tag, name))?
+    let c = match pages.get_page_row(catalog_tree, k) {
+        Some(raw) => failure_result_from_rep(indexes.decode_catalog_row(k, raw))?,
+        None => return Error(Missing(clone(name))),
+    }
+    if indexes.catalog_kind(c.record) != TableCollection {
+        return Error(Missing(clone(name)))
+    }
+    Ok((take k, take c))
+}
+
+fn named_table_handle_match(c: indexes.Catalog, key_schema: Bytes, schema: Bytes) -> Result[u16,
+    Error] {
+    if key_schema != c.key {
+        return Error(Schema(0))
+    }
+    let fp = std.codec.fingerprint_of(schema)
+    for prior in c.schemas {
+        if prior.fingerprint == fp && prior.schema == schema {
+            return Ok(prior.number)
+        }
+    }
+    Error(Schema(int.widen(c.next)))
+}
+
+fn named_table_handle_handles(catalog_tree: pages.PageTree, take k: Bytes) -> Result[(Arc[Bytes],
+    Arc[Bytes]), Error] {
+    Ok((failure_result_from_rep(catalog.catalog_key_handle(take k))?, failure_result_from_rep(
+        catalog.catalog_page(catalog_tree))?))
+}
+
+fn active_table_bytes(d: Declare, base: catalog.DeclarationBase, id: u32, catalog_key: Bytes,
+    current: u16, schemas: RowSchemas) -> Result[(), Error] {
+    if d.failed {
+        return Error(MigrationFault)
+    }
+    if !catalog.same_declaration_base(d.inner, base) || option.copied(map.get(d.tables, id)) !=
+        Some(false) {
+        return Error(Foreign)
+    }
+    let record = catalog_entry_in(d.plan.schema.roots.catalog, catalog_key)?
+    if record.id != id || record.key != schemas.key {
+        return Error(Foreign)
+    }
+    for schema in record.schemas {
+        if schema.number == current && schema.schema == schemas.value {
+            return Ok(())
+        }
+    }
+    Error(Foreign)
+}
+
+fn finish_declared_table_bytes(mut d: Declare, base: catalog.DeclarationBase, table_id: u32,
+    catalog_key: Bytes, current: u16, schemas: RowSchemas) -> Result[(), Error] {
+    active_table_bytes(d, base, table_id, catalog_key, current, schemas)?
+    d.failed = true
+    let high = failure_result_from_rep(catalog.index_prefix(table_id + 1))?
+    let mut cursor = byte_cursor(d.plan.schema.roots.catalog,
+        Included(failure_result_from_rep(catalog.index_prefix(table_id))?), high)?
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, take raw)) = failure_result_from_rep(catalog.next_bytes(
+        mut cursor))? forever {
+        let record = decode_catalog(raw)?
+        if !map.contains(d.indexes, record.id) {
+            if let Migrate = d.mode {
+                remove_declared_index(mut d.plan, key, record)?
+            } else {
+                return Error(
+                    Undeclared(failure_result_from_rep(catalog.declaration_index_name(key))?))
+            }
+        }
+    }
+    map.insert(mut d.tables, table_id, true)
+    d.failed = false
+    Ok(())
+}
+
+fn stage_rewrite_prepare(staged: StagedMigration, store_id: StoreId, id: u32, catalog_key: Bytes,
+    current_schema: u16, schemas: RowSchemas) -> Result[(u16, bool, bool), Error] {
+    let plan = view staged.plan
+    if !types.same(plan.store.hi, plan.store.lo, store_id.hi, store_id.lo) {
+        return Error(Foreign)
+    }
+    let record = catalog_entry_in(plan.schema.roots.catalog, catalog_key)?
+    if record.id != id {
+        return Error(Stale(id))
+    }
+    let CatalogTable = view record.record else {
+        return Error(Stale(id))
+    }
+    let current = record.schemas[list.len(record.schemas) - 1]
+    if current_schema != current.number || schemas.value != current.schema || schemas.key !=
+        record.key {
+        return Error(Schema(int.widen(current.number)))
+    }
+    // A table the staging replaced has its rows only in the staged range (v2.103).
+    let staged_range = id >= staged.first_table
+    let tiered = if staged_range {
+        failure_result_from_rep(transfer.table_is_tiered(plan.schema.roots.collections, id))?
+    } else {
+        failure_result_from_rep(transfer.table_is_tiered(staged.base_rows, id))?
+    }
+    Ok((current.number, staged_range, tiered))
+}
+
+fn stage_rewrite_commit(mut staged: StagedMigration, id: u32, catalog_key: Bytes,
+    schema_number: u16, take key: Bytes, take logical: Bytes, take raw: Bytes, staged_range: bool,
+    is_tiered: bool) -> Result[(), Error] {
+    if is_tiered {
+        if !staged_range {
+            for qr in staged.queued_rewrites {
+                if !qr.staged_range && qr.id == id && qr.key == key {
+                    return Error(Exists("rewrite"))
+                }
+            }
+        }
+        failure_result_from_rep(types.capacity(list.try_reserve(mut staged.queued_rewrites, 1)))?
+        list.push(mut staged.queued_rewrites, transfer.QueuedRewrite(
+            catalog_key: failure_result_from_rep(types.copied(catalog_key))?, id: id,
+            schema: schema_number, key: take key, logical: take logical, raw: take raw,
+            staged_range: staged_range))
+        return Ok(())
+    }
+    let live_bytes = {
+        let plan = view staged.plan
+        let found = if staged_range {
+            pages.get_page_row(plan.schema.roots.collections, logical)
+        } else {
+            pages.get_page_row(staged.base_rows, logical)
+        }
+        let Some(old) = found else {
+            return Error(Missing("row"))
+        }
+        if !staged.current {
+            failure_result_from_rep(transfer.check_rewrite_indexes(plan.schema.roots.catalog,
+                plan.bindings, id, schema_number, key, old, raw))?
+        }
+        let mut kept = plan.schema.live
+        if staged_range || !plan.schema.retained {
+            if let Some(previous) = pages.get_page_row(plan.schema.roots.collections, logical) {
+                kept -= txn.entry(logical, previous)
+            }
+        }
+        let live_bytes = int.saturating_add(kept, txn.entry(logical, raw))
+        failure_result_from_rep(catalog.over_ceiling(live_bytes, plan.schema.ceiling))?
+        live_bytes
+    }
+    let address = (id, take key)
+    if !staged_range && map.contains(staged.rewrites, address) {
+        return Error(Exists("rewrite"))
+    }
+    let mut roots = pages.share_roots(staged.plan.schema.roots)
+    let mut ids = staged.plan.schema.next_node
+    let _ = failure_result_from_rep(catalog.insert_row(mut ids, mut roots, take logical, take raw))?
+    // The staged range carries the edit, so the frame gets no row for it.
+    if !staged_range {
+        failure_result_from_rep(types.capacity(map.try_reserve(mut staged.rewrites, 1)))?
+        map.insert(mut staged.rewrites, take address,
+            failure_result_from_rep(types.copied(catalog_key))?)
+    }
+    staged.plan.schema.roots = take roots
+    staged.plan.schema.next_node = ids
+    staged.plan.schema.live = live_bytes
+    staged.plan.schema.changed = true
+    Ok(())
+}
+
+fn stage_system_put_bytes(mut plan: SchemaPlan, take p: Bytes, take raw: Bytes) -> Result[(),
+    Error] {
+    if list.len(raw) > plan.schema.value_limit {
+        return Error(Limit(Value))
+    }
+    let mut live_bytes = plan.schema.live
+    if !plan.schema.retained {
+        if let Some(old) = pages.get_page_row(plan.schema.roots.collections, p) {
+            live_bytes -= txn.entry(p, old)
+        }
+    }
+    live_bytes = int.saturating_add(live_bytes, txn.entry(p, raw))
+    failure_result_from_rep(catalog.over_ceiling(live_bytes, plan.schema.ceiling))?
+    let _ = failure_result_from_rep(
+        catalog.insert_row(mut plan.schema.next_node, mut plan.schema.roots, take p, take raw))?
+    plan.schema.live = live_bytes
+    plan.schema.changed = true
+    plan.step_drift = true
+    Ok(())
+}
+
+fn build_index_revision(versioned: bool, take base: Bytes, table_key_fp: Option[Inline[u8, 32]],
+    table_val_fp: Option[Inline[u8, 32]], index_key_fp: Option[Inline[u8, 32]], payload_fp: Option[
+    Inline[u8, 32]]) -> Result[(Bytes, List[u64]), Error] {
+    let mut out = take base
+    let mut ends: List[u64] = list.new()
+    if versioned {
+        failure_result_from_rep(catalog.append_fingerprint(mut out, table_key_fp))?
+        failure_result_from_rep(catalog.append_fingerprint(mut out, table_val_fp))?
+        failure_result_from_rep(catalog.append_fingerprint(mut out, index_key_fp))?
+        failure_result_from_rep(catalog.append_fingerprint(mut out, payload_fp))?
+        let boundaries: Inline[u64, 5] = [32, 64, 96, 128, indexes.INDEX_IDENTITY_BYTES]
+        for end in boundaries {
+            list.push(mut ends, end)
+        }
+    }
+    Ok((take out, take ends))
+}
+
+fn index_cover_row_schemas_bytes(catalog_tree: pages.PageTree, table_catalog_key: Bytes) -> Result[
+    List[Bytes], Error] {
+    let source = catalog_entry_in(catalog_tree, table_catalog_key)?
+    let mut out: List[Bytes] = list.new()
+    for schema in source.schemas {
+        list.push(mut out, failure_result_from_rep(types.copied(schema.schema))?)
+    }
+    Ok(take out)
+}
+
+fn index_projection_number_bytes(mut planned_index: indexes.IndexRecord, existing: Option[
+    indexes.Catalog], description: Bytes) -> Result[Option[u16], Error] {
+    let mut unit: Bytes = list.new()
+    std.codec.schema(std.codec.of_unit(), mut unit) ?=> |_| Schema(0)
+    if description == unit {
+        return Ok(None)
+    }
+    if let Some(old) = existing {
+        let old_index = catalog_index(old)?
+        if let Some(_) = old_index.projection {
+            planned_index.payload_schemas = clone(old_index.payload_schemas)
+        }
+    }
+    let at = failure_result_from_rep(
+        catalog.index_payload_number(mut planned_index.payload_schemas, description))?
+    Ok(Some(at))
+}
+
+fn former_table_lookup_bytes(mut d: Declare, name: String) -> Result[Option[(Bytes,
+    indexes.Catalog)], Error] {
+    failure_result_from_rep(catalog.declaration_name(name))?
+    if d.failed {
+        return Error(MigrationFault)
+    }
+    stated_early(mut d, name, SeedLate)?
+    let Migrate = d.mode else {
+        return Ok(None)
+    }
+    let lookup_key = failure_result_from_rep(catalog.table_key(name))?
+    let Some(record) = pages.get_page_row(d.plan.schema.roots.catalog, lookup_key) else {
+        return Ok(None)
+    }
+    let c = failure_result_from_rep(indexes.decode_catalog_row(lookup_key, record))?
+    Ok(Some((take lookup_key, take c)))
+}
+
+fn register_seed_target_bytes(mut d: Declare, name: String, take key_schema: Bytes,
+    take schema: Bytes) -> Result[u64, Error] {
+    failure_result_from_rep(catalog.declaration_name(name))?
+    if d.failed {
+        return Error(MigrationFault)
+    }
+    stated_early(mut d, name, SeedLate)?
+    for held in d.targets {
+        if held.name == name {
+            return Error(Exists(failure_result_from_rep(catalog.named(name))?))
+        }
+    }
+    let slot = list.len(d.targets)
+    list.push(mut d.targets, SeedTarget(name: clone(name), key_schema: take key_schema,
+        schema: take schema, owner: None))
+    Ok(slot)
+}
+
+fn find_seed_slot(out: Seed, slot: u64) -> Result[u64, Error] {
+    for at in 0u64 .. list.len(out.slots) {
+        if out.slots[at] == slot {
+            return Ok(at)
+        }
+    }
+    Error(Foreign)
+}
+
+fn emit_bytes(mut out: Seed, at: u64, take encoded: Bytes, take raw: Bytes) -> Result[(), Error] {
+    if list.len(encoded) > 4092 {
+        return Error(Limit(Key))
+    }
+    if list.len(raw) > out.limit {
+        return Error(Limit(Value))
+    }
+    if let Some(prior) = option.copied(map.get(out.keys[at], encoded)) {
+        if out.written[at][prior].value == raw {
+            return Ok(())
+        }
+        if let None = out.conflict {
+            out.conflict = Some((clone(out.names[at]), SeedKeys(first: clone(
+                out.sources[at][prior]), second: clone(out.source), target: take encoded)))
+        }
+        return Error(Conflict(clone(out.names[at])))
+    }
+    let charge = 62 + format.round8(4 + list.len(encoded)) + format.round8(list.len(raw))
+    out.workspace = int.saturating_add(out.workspace, charge + 8)
+    failure_result_from_rep(catalog.over_ceiling(out.workspace, out.ceiling))?
+    map.insert(mut out.keys[at], clone(encoded), list.len(out.written[at]))
+    list.push(mut out.sources[at], clone(out.source))
+    list.push(mut out.written[at],
+        page_layout.Row(key: take encoded, value: take raw, charge: charge))
+    Ok(())
+}

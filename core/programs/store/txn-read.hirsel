@@ -73,7 +73,8 @@ pub fn next_index_page[K, V, R: shareable + send](mut walk: page_layout.Cursor, 
     // primaries with it (§13.3 "Batched index primaries").
     if let Some(Ok((_, Error(Missed)))) = view stepped {
         if let Some(attempt) = tiered {
-            gather_index_page(mut walk, leading, decoder, data, attempt, decode)
+            gather_index_page(mut walk, leading, decoder.table, decoder.unique, decoder.skip, data,
+                attempt)
         }
     }
     stepped

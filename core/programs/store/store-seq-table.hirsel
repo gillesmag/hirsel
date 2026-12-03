@@ -118,8 +118,8 @@ fn stage_seq_row[V](mut tx: Tx, row: Table[u64, V], id: u64, v: V, registered: L
     let tail = txn.tx_frame_tail(tx.inner) == pages.OPEN_FRAME_TAIL
     let mut key = failure_result_from_rep(catalog.prefixed(row.id, 8, tail))?
     std.codec.encode_key(row.key, mut key, id)
-    failure_result_from_rep(put_indexed(mut tx, row.id, row.readers.current, row.readers.codec,
-        registered, take key, v, tail))
+    let raw = failure_result_from_rep(txn.encoded_row(row.readers.current, row.readers.codec, v))?
+    finish_table_put(mut tx, row.id, row.readers.current, registered, take key, take raw, tail)
 }
 
 pub fn seq_replace[V](mut tx: Tx, t: SeqTable[V], id: u64, v: V) -> Result[bool, Error] {
@@ -176,49 +176,10 @@ fn check_declaration_kind(d: Declare, name: String, tag: catalog.CatalogPrefix) 
 
 fn stage_create_named[K, V](mut plan: SchemaPlan, name: String, key: std.codec.Key[K],
     value: std.codec.Codec[V], tag: catalog.CatalogPrefix) -> Result[(), Error] {
-    check_other_table_name(plan.schema.roots.catalog, name, tag)?
-    let k = failure_result_from_rep(catalog.named_key(tag, name))?
-    if let Some(_) = pages.get_page_row(plan.schema.roots.catalog, k) {
-        return Error(Exists(failure_result_from_rep(catalog.named(name))?))
-    }
+    let k = stage_create_named_check(plan, name, tag)?
     let mut schema: Bytes = list.new()
     std.codec.schema(value, mut schema) ?=> |_| Schema(0)
-    let mut schemas: List[catalog.ValueSchema] = list.new()
-    let fp = std.codec.fingerprint_of(schema)
-    list.push(mut schemas, catalog.ValueSchema(number: 0, fingerprint: fp, schema: take schema))
-    let id = plan.schema.next_table
-    if id == 4294967295 {
-        return Error(Limit(Ids))
-    }
-    let mut next_id = id + 1
-    let form: indexes.CatalogRecord = if tag == SequencePrefix {
-        let counter = next_id
-        let Some(after) = int.checked_add(counter, 1u32) else {
-            return Error(Limit(Ids))
-        }
-        next_id = after
-        CatalogSeqTable(counter)
-    } else {
-        CatalogTable
-    }
     let mut key_schema: Bytes = list.new()
     std.codec.key_schema(key, mut key_schema) ?=> |_| Schema(0)
-    let c = indexes.Catalog(record: take form, id: id, owner: 0, epoch: 1, key: take key_schema,
-        schemas: take schemas, next: 1, by: list.new(), revision: list.new())
-    let raw = encode_catalog(c)?
-    let live_bytes = txn.catalog_recharge(plan.schema.live, plan.schema.roots, k, raw,
-        plan.schema.retained)
-    let base = pages.share_roots(plan.schema.roots)
-    let mut roots = failure_result_from_rep(catalog.catalog_insert(mut plan.schema.next_node, base,
-        k, raw))?
-    failure_result_from_rep(catalog.define_store_collection(mut roots.collections, id, 1,
-        mut plan.schema.next_node))?
-    let mut charged = int.saturating_add(live_bytes, 126)
-    if let CatalogSeqTable(counter) = c.record {
-        failure_result_from_rep(catalog.define_store_collection(mut roots.collections, counter,
-            pages.descriptor_kind_byte(CellCollection), mut plan.schema.next_node))?
-        charged = int.saturating_add(charged, 126)
-    }
-    plan.step_drift = true
-    keep_schema(mut plan, take roots, charged, next_id)
+    stage_create_named_commit(mut plan, take k, take key_schema, take schema, tag)
 }

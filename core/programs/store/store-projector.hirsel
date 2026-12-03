@@ -139,8 +139,8 @@ pub fn projection(mut d: Declare, name: String) -> Result[ProjectionDecl, Error]
         if option.copied(map.get(d.tables, descriptor.id)) == Some(true) {
             let rows = catalog_handle(d.plan.store, d.plan.schema.roots.catalog, take rows_name,
                 std.codec.key_string(), dictionary)?
-            return Ok(ProjectionDecl(rows: take rows, name: failure_result_from_rep(catalog.named(
-                name))?))
+            return Ok(ProjectionDecl(rows: take rows,
+                name: failure_result_from_rep(catalog.named(name))?))
         }
     }
     let declared = declare_table_inner(mut d, rows_name, std.codec.key_string(), dictionary)?
@@ -179,7 +179,8 @@ pub fn projector[K, V, E: inert + send](mut d: Declare, decl: ProjectionDecl, so
         let Local = from else {
             return Error(Foreign)
         }
-        validate_local_projector(d, decl, source)?
+        validate_local_projector(d, decl, source.store, source.id, source.catalog_key,
+            source.catalog_page)?
         return declare_projector_name(mut d, decl.name)
     }
     declare_projector_name(mut d, decl.name)?
@@ -222,8 +223,9 @@ fn step_declared[K, V, E: inert + send](mut held: ProjectorState, mut db: Db, li
     let reads = source_reader(db, held.from) ?=> Store
     let input: Table[K, V] = clone(source)
     let mut p = Projector(decl: clone(held.decl), input: input, from: replace(mut held.from, Local),
-        reads: take reads, cadence: held.cadence, steps: held.steps, base: replace(mut held.base,
-        None), target: replace(mut held.target, None), observed: replace(mut held.observed, None))
+        reads: take reads, cadence: held.cadence, steps: held.steps,
+        base: replace(mut held.base, None), target: replace(mut held.target, None),
+        observed: replace(mut held.observed, None))
     let stepped = step_projector(mut p, mut db, limits, fold, maintenance)
     let Projector(from: take from, base: take base, target: take target, observed: take observed,
         ..) = take p
@@ -348,8 +350,8 @@ fn borrowed_projection_base[K, V](mut p: Projector[K, V], db: Db, b: Binding, im
         Follower(mut remote) => exact_follower_checkpoint(mut remote, image.position)?,
     }
     match take selected {
-        Some(take retained) if same_project_snapshot(retained, b, image.position) => Ok(Some(
-            take retained)),
+        Some(take retained) if same_project_snapshot(retained, b, image.position) => Ok(
+            Some(take retained)),
         _ => Ok(None),
     }
 }
@@ -382,14 +384,14 @@ fn projection_page[K, V](p: Projector[K, V], base: Option[Snapshot], target: Sna
     if !types.same(p.input.store.hi, p.input.store.lo, target.store.hi, target.store.lo) {
         return Error(Foreign)
     }
-    failure_result_from_rep(catalog.readable(target.roots, p.input.catalog_key,
-        p.input.catalog_page, p.input.id))?
+    failure_result_from_rep(
+        catalog.readable(target.roots, p.input.catalog_key, p.input.catalog_page, p.input.id))?
     let low = match resume {
         Some(key) => failure_result_from_rep(types.copied(key))?,
         None => failure_result_from_rep(catalog.prefix(p.input.id))?,
     }
-    let page = changes_page(p.reads, base, target, low, failure_result_from_rep(catalog.prefix(
-        p.input.id + 1))?, limits)?
+    let page = changes_page(p.reads, base, target, low,
+        failure_result_from_rep(catalog.prefix(p.input.id + 1))?, limits)?
     if list.len(page.trimmed) > 0 || list.len(page.bounds) > 0 {
         return Error(failure_from_rep(pages.malformed(0)))
     }
@@ -507,8 +509,8 @@ fn apply_projection_change[K, V, E: inert + send, A](mut tx: Tx, input: Table[K,
         Some(raw) => Some(row_value(input.readers, input.id, raw) ?=> Store),
         None => None,
     }
-    (code.callable(fold.apply))(mut tx, fold.env, Delta(generation: generation, at: at,
-        key: take key, value: take value)) ?=> Apply
+    (code.callable(fold.apply))(mut tx, fold.env,
+        Delta(generation: generation, at: at, key: take key, value: take value)) ?=> Apply
     Ok(())
 }
 
@@ -538,8 +540,8 @@ fn write_projection[K, V, E: inert + send, A](mut tx: Tx, work: ProjectionWork[K
                     paged.resume = Some(take key)
                     replacement.merge = Some(take paged)
                 },
-                None => publish_merge(mut replacement, merge) ?=> |problem| ProjectionFailed(Store(
-                    take problem)),
+                None => publish_merge(mut replacement, merge) ?=> |problem| ProjectionFailed(
+                    Store(take problem)),
             }
         },
         DropGeneration(generation, limits) => {
@@ -551,8 +553,8 @@ fn write_projection[K, V, E: inert + send, A](mut tx: Tx, work: ProjectionWork[K
             }
         },
     }
-    put(mut tx, work.decl.rows, work.decl.name, replacement) ?=> |problem| ProjectionFailed(Store(
-        take problem))
+    put(mut tx, work.decl.rows, work.decl.name, replacement) ?=> |problem| ProjectionFailed(
+        Store(take problem))
     Ok(take replacement)
 }
 
@@ -670,8 +672,8 @@ fn publish_projection_page[K, V, E: inert + send, A](mut p: Projector[K, V], mut
             let Some(image) = row.image else {
                 return Error(Store(failure_from_rep(pages.malformed(0))))
             }
-            list.push(mut ready.generations, Generation(id: generation, from: image.position,
-                to: at, rows: rows))
+            list.push(mut ready.generations,
+                Generation(id: generation, from: image.position, to: at, rows: rows))
         } else {
             for k in 0u64 .. list.len(row.generations) {
                 list.push(mut ready.retiring, row.generations[k].id)
@@ -746,8 +748,8 @@ fn merge_projection[K, V, E: inert + send, A](mut p: Projector[K, V], mut db: Db
         for k in start .. list.len(row.generations) {
             list.push(mut inputs, row.generations[k].id)
         }
-        ready.merge = Some(Merge(inputs: take inputs, into: row.next, masks: start > 0,
-            resume: None))
+        ready.merge = Some(
+            Merge(inputs: take inputs, into: row.next, masks: start > 0, resume: None))
         ready.next = next_generation
     }
     let into = match ready.merge {
@@ -855,8 +857,8 @@ pub fn rebuild(mut db: Db, name: String) -> Result[Ticket, Error] waits {
     let decl: ProjectionDecl = clone(db.projectors[k].state.decl)
     let row = read_projection(db, decl)?
     if row.again {
-        return Ok(Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,
-            pages.holder_heads(db.holders)[0].head)))
+        return Ok(Ticket(store: db.store, open: open_number(db),
+            mark: Journal(db.frame_seq, 0, pages.holder_heads(db.holders)[0].head)))
     }
     let request_env: (ProjectionDecl, Projection) = (take decl, row)
     // The store's own body: it reads and writes only the projection's row,
@@ -871,7 +873,7 @@ pub fn rebuild(mut db: Db, name: String) -> Result[Ticket, Error] waits {
             return Error(Foreign)
         }
         updated.again = true
-        put(mut tx, request_env.0 .rows, request_env.0 .name, updated)?
+        put(mut tx, request_env.0.rows, request_env.0.name, updated)?
         Ok(take updated)
     })?
     match take requested {
@@ -890,8 +892,8 @@ pub fn rebuild(mut db: Db, name: String) -> Result[Ticket, Error] waits {
 
 fn pin_index(db: Db, owner: pages.PinOwner, name: String) -> u64 {
     for k in 0u64 .. list.len(pages.holder_pins(db.holders)) {
-        if pages.holder_pins(db.holders)[k].owner == owner && pages.same_name(pages.holder_pins(
-            db.holders)[k].name, name) {
+        if pages.holder_pins(db.holders)[k].owner == owner && pages.same_name(
+            pages.holder_pins(db.holders)[k].name, name) {
             return k
         }
     }
@@ -941,8 +943,8 @@ fn capture_matches_head(from: Snapshot, head: pages.Head) -> bool {
 // "Pinning the live head"); any other pin is historical.
 fn pin_shares_head(db: Db, held: pages.Pin) -> bool {
     match branch_slot(db, held.branch) {
-        Ok(slot) => maintenance.roots_match_head(held.version, held.roots, pages.holder_heads(
-            db.holders)[slot]),
+        Ok(slot) => maintenance.roots_match_head(held.version, held.roots,
+            pages.holder_heads(db.holders)[slot]),
         Error(_) => false,
     }
 }
@@ -971,9 +973,9 @@ fn prepare_pin(mut db: Db, owner: pages.PinOwner, name: String, s: Snapshot,
         if !replace_existing {
             return Error(Exists(take owned))
         }
-        check_manifest_addition(db, int.saturating_sub(manifest.keyed_root_record_bytes(
-            s.roots.keyed), manifest.keyed_root_record_bytes(pages.holder_pins(
-            db.holders)[slot].roots.keyed)))?
+        check_manifest_addition(db, int.saturating_sub(
+            manifest.keyed_root_record_bytes(s.roots.keyed),
+            manifest.keyed_root_record_bytes(pages.holder_pins(db.holders)[slot].roots.keyed)))?
     } else {
         check_manifest_addition(db, manifest.pin_root_bytes(name, s.roots))?
     }
