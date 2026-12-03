@@ -332,10 +332,10 @@ impl Images for SeedModules {
     fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
         let mut image = self.0.resolve(assembly)?;
         if assembly[0] == 0 {
-            let super::Artifact::Executable { path, place, .. } = &mut image.artifact else {
+            let super::Artifact::Executable { path, .. } = &image.artifact else {
                 unreachable!("a script is a linked image")
             };
-            *place = Some(super::PackedRelease {
+            image.artifact = super::Artifact::Packed(super::PackedRelease {
                 code: PathBuf::new(),
                 root: hirsel_core_ids::ContentHash(assembly),
                 module: path.clone(),
