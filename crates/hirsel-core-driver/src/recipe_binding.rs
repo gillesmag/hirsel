@@ -98,7 +98,7 @@ pub(in crate::native) fn bind_annexes(
                     bound.insert(identity.clone(), Bound::of(&unit.annex, Some(added)));
                 }
             }
-            UnitModule::Encoded(..) => {
+            UnitModule::Encoded(..) | UnitModule::Admitted(_) => {
                 debug_assert!(relocate);
                 bound.insert(identity.clone(), Bound::of(&unit.annex, None));
             }

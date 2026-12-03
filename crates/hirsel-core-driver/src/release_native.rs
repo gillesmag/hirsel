@@ -870,15 +870,22 @@ fn prepare_release_unit(
             Some((hirsel_core_ir::symbol(identity.digest()), decisions))
         })
         .collect();
-    let mut modules = Vec::with_capacity(units.len());
-    let mut owners = Vec::with_capacity(units.len());
-    {
-        let mut rows = std::collections::HashSet::new();
-        for (identity, unit) in units {
-            owners.push(unit.owner()?);
-            modules.push(Cow::Owned(unit.into_bound(&identity, &mut rows)));
-        }
+    // Load packed bodies in chunk order, then restore identity order for codegen.
+    let mut ordered: Vec<_> = units.into_iter().enumerate().collect();
+    ordered.sort_by_key(|(_, (_, unit))| unit.pack());
+    let mut prepared = Vec::new();
+    prepared.resize_with(ordered.len(), || None);
+    let mut rows = std::collections::HashSet::new();
+    for (index, (identity, unit)) in ordered {
+        let owner = unit.owner()?;
+        let module = Cow::Owned(unit.into_bound(&identity, &mut rows));
+        prepared[index] = Some((module, owner));
     }
+    drop(rows);
+    let (mut modules, owners): (Vec<_>, Vec<_>) = prepared
+        .into_iter()
+        .map(|unit| unit.expect("each release unit was prepared"))
+        .unzip();
     let mut owners = owners.into_iter();
     let variant_roots: Vec<Identity>;
     let roots = if entered.is_empty() {

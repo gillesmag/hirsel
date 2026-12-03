@@ -374,9 +374,28 @@ fn assemble_place_closure(
         let mut ordered: Vec<_> = export.units.into_iter().collect();
         ordered.sort_by_key(|(_, unit)| unit.code.pack);
         let mut units: BTreeMap<Identity, Unit> = BTreeMap::new();
+        let mut entered = vec![placement.activation.identity.clone(), server_adapter_id];
         for (identity, unit) in ordered {
-            let module = unit.module.into_module();
+            let module = if unit.module.is_owned() {
+                Cow::Borrowed(unit.module.module())
+            } else {
+                Cow::Owned(unit.module.decode_fresh())
+            };
             activation::collect_bindings(&module, &mut table)?;
+            if &identity != entry
+                && module
+                    .functions
+                    .iter()
+                    .any(|f| f.pack_export && f.body.is_some())
+            {
+                entered.push(identity.clone());
+            }
+            drop(module);
+            let module = if unit.module.is_owned() {
+                UnitModule::Decoded(Box::new(unit.module.into_module()))
+            } else {
+                UnitModule::Admitted(Arc::new(unit.module))
+            };
             let values: crate::instances::Bindings = (!unit.values.is_empty()).then(|| {
                 unit.values
                     .into_iter()
@@ -387,7 +406,7 @@ fn assemble_place_closure(
                 identity,
                 Unit {
                     code: unit.code,
-                    module: UnitModule::Decoded(Box::new(module)),
+                    module,
                     values,
                     annex: unit.annex,
                     builtins: unit.builtins,
@@ -402,23 +421,12 @@ fn assemble_place_closure(
         drop(body_source);
         let std = std_side(&units, entry, library, &options)?;
         counters.std_lowered = std.lowered;
-        let mut entered = vec![placement.activation.identity.clone(), server_adapter_id];
-        for (identity, unit) in &units {
-            if identity != entry
-                && unit
-                    .unbound()
-                    .functions
-                    .iter()
-                    .any(|f| f.pack_export && f.body.is_some())
-            {
-                entered.push(identity.clone());
-            }
-        }
         entered.sort();
         entered.dedup();
         units.retain(|identity, _| {
             identity == entry || entered.contains(identity) || !std.roots.contains(identity)
         });
+        crate::working_sets::release_unused_pages();
         let Bindings {
             sources,
             key: sources_key,

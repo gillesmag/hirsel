@@ -21,31 +21,38 @@ impl UnitModule {
     }
 
     pub(super) fn into_bound(self, annex: &Annex, identity: &Identity) -> Module {
-        match self {
-            Self::Decoded(module) => *module,
-            Self::Encoded(bytes, values) => {
-                let mut module = Self::decode_body(&bytes, &values);
-                let symbol = hirsel_core_ir::symbol(identity.digest());
-                bind_module(&mut module, annex, Some(&symbol));
-                module
-            }
-        }
+        let mut module = match self {
+            Self::Decoded(module) => return *module,
+            Self::Encoded(bytes, values) => Self::decode_body(&bytes, &values),
+            Self::Admitted(body) => match Arc::try_unwrap(body) {
+                Ok(body) => body.into_module(),
+                Err(body) => body.decode_fresh(),
+            },
+        };
+        let symbol = hirsel_core_ir::symbol(identity.digest());
+        bind_module(&mut module, annex, Some(&symbol));
+        module
     }
 
     /// Decode an encoded unit in place. Units hold most of their rows in
     /// common: each decoded row equal to one in `rows` is that one, and each
     /// other is added to `rows`.
     pub(super) fn decode(&mut self, rows: &mut HashSet<Row>) {
-        let Self::Encoded(bytes, values) = self else {
-            return;
+        let mut module = match self {
+            Self::Decoded(_) => return,
+            Self::Encoded(bytes, values) => Self::decode_body(bytes, values),
+            Self::Admitted(body) => body.decode_fresh(),
         };
-        let mut module = Self::decode_body(bytes, values);
         share_rows(&mut module, rows);
         *self = Self::Decoded(Box::new(module));
     }
 }
 
 impl Unit {
+    pub(in crate::native) fn pack(&self) -> Option<u32> {
+        self.code.pack
+    }
+
     /// Inspect a unit for std selection without retaining its decoded body.
     pub(in crate::native) fn unbound(&self) -> Cow<'_, Module> {
         match &self.module {
@@ -53,6 +60,7 @@ impl Unit {
             UnitModule::Encoded(bytes, values) => {
                 Cow::Owned(UnitModule::decode_body(bytes, values))
             }
+            UnitModule::Admitted(body) => Cow::Owned(body.decode_fresh()),
         }
     }
 
@@ -193,7 +201,7 @@ impl Publication {
             .map(|(identity, unit)| {
                 let module = match &unit.module {
                     UnitModule::Decoded(module) => Cow::Borrowed(module.as_ref()),
-                    UnitModule::Encoded(_, _) => {
+                    UnitModule::Encoded(..) | UnitModule::Admitted(_) => {
                         Cow::Owned(unit.module.clone().into_bound(&unit.annex, identity))
                     }
                 };

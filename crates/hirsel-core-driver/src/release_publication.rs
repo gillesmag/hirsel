@@ -161,6 +161,8 @@ enum UnitModule {
     /// Shares the normal body already held by the materialized instance, with
     /// the values its constant slots bind.
     Encoded(Arc<[u8]>, crate::instances::Bindings),
+    /// Reopen the admitted body only when release lowering needs it.
+    Admitted(Arc<crate::code_admission::AdmittedModule>),
 }
 
 /// What an earlier publication into the same stores made of a unit, under
