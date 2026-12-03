@@ -61,6 +61,8 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
             Serve::Program,
         )],
         groups: vec![],
+        inline_groups: vec![],
+        packs: vec![],
         bodies: vec![],
         values: vec![ObjectRef {
             hash: tmpl_body_hash,
@@ -95,6 +97,8 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
             Serve::Program,
         )],
         groups: vec![],
+        inline_groups: vec![],
+        packs: vec![],
         bodies: vec![],
         values: vec![ObjectRef {
             hash: hub_body_hash,

@@ -124,9 +124,9 @@ fn object_store(root: &Path) -> CodeStore {
     CodeStore::new(root.join("core-packages/prepared/objects"))
 }
 
-/// The installed image identity and the sorted group and body tables. Lookup borrows
+/// One installed prepared library's verified index buffer. Lookup borrows
 /// the same buffer charged to the admission attempt.
-pub(crate) struct PreparedObjects {
+struct PreparedIndex {
     index: Vec<u8>,
     body_offset: usize,
     annex_offset: usize,
@@ -134,14 +134,10 @@ pub(crate) struct PreparedObjects {
     engine_offset: usize,
     projection_offset: usize,
     member_offset: usize,
-    pub(crate) objects: CodeStore,
 }
 
-impl PreparedObjects {
-    pub(crate) fn projected(
-        &self,
-        group: ContentHash,
-    ) -> Option<impl Iterator<Item = ContentHash> + '_> {
+impl PreparedIndex {
+    fn projected(&self, group: ContentHash) -> Option<impl Iterator<Item = ContentHash> + '_> {
         let hashes = self.index[56..self.body_offset].as_chunks::<32>().0;
         let at = hashes.binary_search(&group.0).ok()?;
         let offsets = self.index[self.projection_offset..self.member_offset]
@@ -158,7 +154,7 @@ impl PreparedObjects {
         )
     }
 
-    pub(crate) fn engine_row(&self, body: ContentHash) -> Option<&[u8]> {
+    fn engine_row(&self, body: ContentHash) -> Option<&[u8]> {
         let hashes = self.index[self.body_offset..self.annex_offset]
             .as_chunks::<32>()
             .0;
@@ -167,7 +163,7 @@ impl PreparedObjects {
         Some(&self.index[start..start + engine::ROW])
     }
 
-    pub(crate) fn covers_pair(&self, pair: &BodyRef) -> bool {
+    fn covers_pair(&self, pair: &BodyRef) -> bool {
         let bodies = self.index[self.body_offset..self.annex_offset]
             .as_chunks::<32>()
             .0;
@@ -179,11 +175,11 @@ impl PreparedObjects {
         })
     }
 
-    pub(crate) fn covers(&self, body: &BodyRef) -> bool {
+    fn covers(&self, body: &BodyRef) -> bool {
         self.contains(ObjectKind::Body, body.body.hash)
     }
 
-    pub(crate) fn contains(&self, kind: ObjectKind, hash: ContentHash) -> bool {
+    fn contains(&self, kind: ObjectKind, hash: ContentHash) -> bool {
         let rows = match kind {
             ObjectKind::Group => &self.index[56..self.body_offset],
             ObjectKind::Body => &self.index[self.body_offset..self.annex_offset],
@@ -191,6 +187,54 @@ impl PreparedObjects {
             _ => return false,
         };
         rows.as_chunks::<32>().0.binary_search(&hash.0).is_ok()
+    }
+}
+
+/// One or more installed prepared libraries resolved for an admission attempt.
+/// All prepared packages in an installation share `objects: CodeStore`.
+pub(crate) struct PreparedObjects {
+    libraries: Vec<PreparedIndex>,
+    pub(crate) objects: CodeStore,
+}
+
+impl PreparedObjects {
+    pub(crate) fn library_count(&self) -> usize {
+        self.libraries.len()
+    }
+
+    pub(crate) fn library_covers(&self, index: usize, body: &BodyRef) -> bool {
+        self.libraries[index].covers(body)
+    }
+
+    pub(crate) fn projected(
+        &self,
+        group: ContentHash,
+    ) -> Option<impl Iterator<Item = ContentHash> + '_> {
+        self.libraries
+            .iter()
+            .find_map(|library| library.projected(group))
+    }
+
+    pub(crate) fn engine_row(&self, body: ContentHash) -> Option<&[u8]> {
+        self.libraries
+            .iter()
+            .find_map(|library| library.engine_row(body))
+    }
+
+    pub(crate) fn covers_pair(&self, pair: &BodyRef) -> bool {
+        self.libraries
+            .iter()
+            .any(|library| library.covers_pair(pair))
+    }
+
+    pub(crate) fn covers(&self, body: &BodyRef) -> bool {
+        self.libraries.iter().any(|library| library.covers(body))
+    }
+
+    pub(crate) fn contains(&self, kind: ObjectKind, hash: ContentHash) -> bool {
+        self.libraries
+            .iter()
+            .any(|library| library.contains(kind, hash))
     }
 }
 
@@ -205,6 +249,17 @@ impl Installed {
             .map(|selection| selection.record)
     }
 
+    /// Every registered prepared library `(image, record)` for `target`.
+    pub(crate) fn prepared_digests(&self, target: &str) -> Vec<(ContentHash, ContentHash)> {
+        self.registration
+            .prepared
+            .get(target)
+            .into_iter()
+            .flatten()
+            .map(|selection| (selection.image, selection.record))
+            .collect()
+    }
+
     pub(crate) fn prepared_objects(
         &self,
         compiler: hirsel_core_ids::CompilerIdentity,
@@ -212,6 +267,34 @@ impl Installed {
         expected: ContentHash,
         budget: &Debit<'_>,
     ) -> Result<PreparedObjects, AdmissionError> {
+        self.prepared_objects_multi(compiler, target, &[expected], budget)
+    }
+
+    pub(crate) fn prepared_objects_multi(
+        &self,
+        compiler: hirsel_core_ids::CompilerIdentity,
+        target: &str,
+        expected: &[ContentHash],
+        budget: &Debit<'_>,
+    ) -> Result<PreparedObjects, AdmissionError> {
+        let mut libraries = Vec::new();
+        budget.reserve(&mut libraries, expected.len())?;
+        for &digest in expected {
+            libraries.push(self.load_prepared_index(compiler, target, digest, budget)?);
+        }
+        Ok(PreparedObjects {
+            libraries,
+            objects: object_store(&self.root),
+        })
+    }
+
+    fn load_prepared_index(
+        &self,
+        compiler: hirsel_core_ids::CompilerIdentity,
+        target: &str,
+        expected: ContentHash,
+        budget: &Debit<'_>,
+    ) -> Result<PreparedIndex, AdmissionError> {
         let selection = self
             .registration
             .prepared
@@ -271,7 +354,7 @@ impl Installed {
             8,
         )?;
         budget.check()?;
-        Ok(PreparedObjects {
+        Ok(PreparedIndex {
             index: bytes,
             body_offset,
             annex_offset,
@@ -279,7 +362,6 @@ impl Installed {
             engine_offset,
             projection_offset,
             member_offset,
-            objects: object_store(&self.root),
         })
     }
 }

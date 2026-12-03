@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 /// Stream-verified admissions retain no resident `Module`s until an emitter asks for one.
 pub(crate) struct AdmittedModule {
     source: Option<Arc<BodySource>>,
-    body: ObjectRef,
+    code: BodyRef,
     values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
     decoded: std::sync::OnceLock<hirsel_core_ir::Module>,
 }
@@ -19,42 +19,52 @@ pub(crate) struct AdmittedModule {
 impl AdmittedModule {
     fn new(
         source: Arc<BodySource>,
-        body: ObjectRef,
+        code: BodyRef,
         values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
     ) -> Self {
         Self {
             source: Some(source),
-            body,
+            code,
             values,
             decoded: std::sync::OnceLock::new(),
         }
     }
 
     pub(crate) fn owned(module: hirsel_core_ir::Module) -> Self {
+        let empty = ObjectRef {
+            hash: ContentHash::default(),
+            len: 0,
+        };
         Self {
             source: None,
-            body: ObjectRef {
-                hash: ContentHash::default(),
-                len: 0,
+            code: BodyRef {
+                body: empty,
+                annex: empty,
+                pack: None,
             },
             values: Vec::new(),
             decoded: std::sync::OnceLock::from(module),
         }
     }
 
-    fn decode_fresh(&self) -> hirsel_core_ir::Module {
-        let bytes = self
+    pub(crate) fn is_owned(&self) -> bool {
+        self.source.is_none()
+    }
+
+    pub(crate) fn decode_fresh(&self) -> hirsel_core_ir::Module {
+        if let Some(module) = self.decoded.get() {
+            return module.clone();
+        }
+        let mut module = self
             .source
             .as_ref()
             .expect("owned AdmittedModule already holds its decoded Module")
-            .read_verified(ObjectKind::Body, &self.body)
+            .read_module(&self.code)
             .expect("verified body present in BodySource");
-        let mut decoded =
-            normal::decode(&bytes, &Debit::unlimited()).expect("verified body decodes");
         if !self.values.is_empty() {
-            bind_module_constants(&mut decoded.module, &self.values);
+            bind_module_constants(&mut module, &self.values);
         }
-        decoded.module
+        module
     }
 
     pub(crate) fn module(&self) -> &hirsel_core_ir::Module {
@@ -139,58 +149,65 @@ impl VerifiedRelease {
             .collect();
         let mut addresses = BTreeMap::new();
         let mut units = BTreeMap::new();
+        let mut members = Vec::new();
         for index in groups {
             let group = &self.groups[index];
             for (i, member) in group.members.iter().enumerate() {
                 let (code, body) = bodies.remove(&member.body).expect("admitted member");
-                let BodySummary {
-                    identity,
-                    slots,
-                    constant_slots,
-                    function_count,
-                    values,
-                    ..
-                } = body;
-                addresses.insert(
-                    identity.clone(),
-                    Group::member_address(self.recipe.groups[index].hash, i as u32),
-                );
-                let mut builtins = Vec::new();
-                for (slot, binding) in slots.iter().zip(&member.slots) {
-                    if let Binding::Builtin(number) = binding {
-                        let address = hirsel_core_ir::builtin_address(&slot.identity)
-                            .expect("admitted builtin");
-                        addresses.insert(slot.identity.clone(), address);
-                        builtins.push(*number);
-                    }
-                }
-                let values: Vec<_> = constant_slots.into_iter().zip(values).collect();
-                let annex = if serve_id.as_ref() == Some(&identity) {
-                    Arc::clone(&self.serve_entry.1)
-                } else {
-                    let raw = self
-                        .source
-                        .read_verified(ObjectKind::Annex, &code.annex)
-                        .expect("verified annex present in BodySource");
-                    Arc::new(
-                        Annex::read_frame(&raw, function_count, &Debit::unlimited())
-                            .expect("verified annex decodes"),
-                    )
-                };
-                let admitted =
-                    AdmittedModule::new(Arc::clone(&self.source), code.body, values.clone());
-                units.insert(
-                    identity,
-                    AssemblyUnit {
-                        code,
-                        module: module(admitted),
-                        values,
-                        annex,
-                        builtins,
-                    },
-                );
+                members.push((index, i, code, body));
             }
         }
+        // Visit packed bodies in pack-chunk order so a single-chunk cache avoids thrashing.
+        members.sort_by_key(|(_, _, code, _)| code.pack);
+        for (index, i, code, body) in members {
+            let member = &self.groups[index].members[i];
+            let BodySummary {
+                identity,
+                slots,
+                constant_slots,
+                function_count,
+                values,
+                ..
+            } = body;
+            addresses.insert(
+                identity.clone(),
+                Group::member_address(self.group_hashes[index], i as u32),
+            );
+            let mut builtins = Vec::new();
+            for (slot, binding) in slots.iter().zip(&member.slots) {
+                if let Binding::Builtin(number) = binding {
+                    let address =
+                        hirsel_core_ir::builtin_address(&slot.identity).expect("admitted builtin");
+                    addresses.insert(slot.identity.clone(), address);
+                    builtins.push(*number);
+                }
+            }
+            let values: Vec<_> = constant_slots.into_iter().zip(values).collect();
+            let annex = if serve_id.as_ref() == Some(&identity) {
+                Arc::clone(&self.serve_entry.1)
+            } else {
+                let raw = self
+                    .source
+                    .read_annex(&code)
+                    .expect("verified annex present in BodySource");
+                Arc::new(
+                    Annex::read_frame(&raw, function_count, &Debit::unlimited())
+                        .expect("verified annex decodes"),
+                )
+            };
+            let admitted = AdmittedModule::new(Arc::clone(&self.source), code, values.clone());
+            units.insert(
+                identity,
+                AssemblyUnit {
+                    code,
+                    module: module(admitted),
+                    values,
+                    annex,
+                    builtins,
+                },
+            );
+        }
+        self.source.clear_pack_cache();
         ExportClosure {
             units,
             addresses: Arc::new(addresses),
@@ -345,7 +362,7 @@ impl AdmissionStore {
                     }
                 } else {
                     let observed = Observe(semantics, RefCell::default());
-                    let source = Arc::new(reservation.body_source());
+                    let source = Arc::new(reservation.body_source(&recipe.packs));
                     let mut verified = verify_release::<true>(
                         root,
                         recipe_bytes,

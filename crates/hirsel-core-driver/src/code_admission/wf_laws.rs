@@ -83,10 +83,10 @@ impl ReleaseFixture {
             }
             slot_identities.push(ids);
             names.push(identity(def_path));
-            let body_ref = BodyRef {
-                body: put(ObjectKind::Body, body.bytes),
-                annex: put(ObjectKind::Annex, annex.encode()),
-            };
+            let body_ref = BodyRef::loose(
+                put(ObjectKind::Body, body.bytes),
+                put(ObjectKind::Annex, annex.encode()),
+            );
             bodies.push(body_ref);
         }
 
@@ -134,6 +134,8 @@ impl ReleaseFixture {
                 hirsel_core_ir::release_recipe::Serve::Program,
             )],
             groups,
+            inline_groups: vec![],
+            packs: vec![],
             bodies: sorted_bodies,
             foreign_modules: vec![],
             foreign_archives: vec![],

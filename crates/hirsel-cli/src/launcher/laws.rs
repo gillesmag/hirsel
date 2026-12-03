@@ -332,6 +332,8 @@ int main(int argc, char **argv) {
             hirsel_core_ir::release_recipe::Serve::Program,
         )],
         groups: vec![],
+        inline_groups: vec![],
+        packs: vec![],
         bodies: vec![],
         foreign_modules: vec![],
         foreign_archives: vec![],

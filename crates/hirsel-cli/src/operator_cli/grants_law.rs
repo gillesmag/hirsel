@@ -12,6 +12,8 @@ fn recipe(grants: &[(GrantKind, &[&str])]) -> Recipe {
             hirsel_core_ir::release_recipe::Serve::Program,
         )],
         groups: vec![],
+        inline_groups: vec![],
+        packs: vec![],
         bodies: vec![],
         values: vec![],
         foreign_modules: vec![],

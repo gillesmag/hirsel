@@ -592,6 +592,8 @@ fn deploy_already_at_single_and_mixed_stack() {
                 Serve::Program,
             )],
             groups: vec![],
+            inline_groups: vec![],
+            packs: vec![],
             bodies: vec![],
             values: vec![],
             foreign_modules: vec![],

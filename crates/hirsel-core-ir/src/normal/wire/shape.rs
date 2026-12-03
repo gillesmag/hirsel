@@ -60,6 +60,14 @@ impl Wire for Shape {
             return;
         }
         held.write(out);
+        if out.raw_ids {
+            finalizer.write(out);
+            clone.write(out);
+            write_codecs(codec, key_codec, out);
+            grant.write(out);
+            write_shape_flags(*send, presentation, out);
+            return;
+        }
         let hooks = [finalizer, clone, codec, key_codec];
         let prior = std::mem::replace(&mut out.module.metadata, true);
         let module = out.module.module;
@@ -139,4 +147,84 @@ fn write_shape_flags(send: bool, presentation: &Presentation, out: &mut Write<'_
     if present {
         presentation.write(out);
     }
+}
+
+pub(in crate::normal) fn write_raw_shape_remapped(
+    shape: &Shape,
+    hooks: [Option<hirsel_core_layout::FuncRef>; 4],
+    remap: &mut impl FnMut(hirsel_core_layout::TypeRef) -> Option<hirsel_core_layout::TypeRef>,
+    out: &mut Write<'_, '_, '_>,
+) -> bool {
+    let mut missing = false;
+    let mut map = |r: hirsel_core_layout::TypeRef| match remap(r) {
+        Some(local) => local,
+        None => {
+            missing = true;
+            r
+        }
+    };
+    let mut body = shape.body.clone();
+    match &mut body {
+        hirsel_core_layout::Body::Record(fields) => {
+            fields.iter_mut().for_each(|f| f.ty.map_refs(&mut map));
+        }
+        hirsel_core_layout::Body::Variant(cases) => cases
+            .iter_mut()
+            .flat_map(|c| &mut c.fields)
+            .for_each(|f| f.ty.map_refs(&mut map)),
+    }
+    let mut held = shape.held.clone();
+    if let Some(held) = &mut held {
+        held.map_refs(&mut map);
+    }
+    if missing {
+        return false;
+    }
+    shape.name.write(out);
+    shape.repr.write(out);
+    shape.carried.write(out);
+    body.write(out);
+    held.write(out);
+    hooks[0].write(out);
+    hooks[1].write(out);
+    write_codecs(&hooks[2], &hooks[3], out);
+    shape.grant.write(out);
+    write_shape_flags(shape.send, &shape.presentation, out);
+    true
+}
+
+pub(in crate::normal) fn write_raw_instance(
+    key: &InstanceKey,
+    closures: &[ContentHash],
+    out: &mut Write<'_, '_, '_>,
+) {
+    key.definition.write(out);
+    key.dictionaries.write(out);
+    out.count(closures.len());
+    for hash in closures {
+        hash.write(out);
+    }
+    key.arguments.write(out);
+}
+
+pub(in crate::normal) fn write_raw_instance_remapped(
+    key: &InstanceKey,
+    closures: &[ContentHash],
+    remap: &mut impl FnMut(u32) -> Option<u32>,
+    out: &mut Write<'_, '_, '_>,
+) -> bool {
+    key.definition.write(out);
+    key.dictionaries.write(out);
+    out.count(closures.len());
+    for hash in closures {
+        hash.write(out);
+    }
+    out.count(key.arguments.len());
+    for &arg in &key.arguments {
+        let Some(local) = remap(arg.0) else {
+            return false;
+        };
+        TypeId(local).write(out);
+    }
+    true
 }

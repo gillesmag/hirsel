@@ -10,6 +10,7 @@ pub use closure::read_stored_recipe;
 #[cfg(test)]
 pub(crate) mod code_store;
 mod exchange;
+pub(crate) mod packed;
 mod prepared;
 use crate::installation::PreparedObjects;
 #[cfg(test)]
@@ -124,6 +125,7 @@ pub struct VerifiedRelease {
     recipe_bytes: Vec<u8>,
     recipe: Recipe,
     groups: Vec<Group>,
+    group_hashes: Vec<ContentHash>,
     bodies: Vec<BodySummary>,
     serve_entry: (DecodedBody, std::sync::Arc<Annex>),
     source: std::sync::Arc<BodySource>,
@@ -177,9 +179,18 @@ impl VerifiedRelease {
             })
     }
 
-    /// Groups in recipe order.
+    /// Groups in ascending content-hash order (loose + inline merged).
     pub fn groups(&self) -> &[Group] {
         &self.groups
+    }
+
+    /// Content hash of group `index` in unified group order.
+    pub fn group_hash(&self, index: usize) -> ContentHash {
+        self.group_hashes[index]
+    }
+
+    pub(crate) fn source(&self) -> std::sync::Arc<BodySource> {
+        std::sync::Arc::clone(&self.source)
     }
 
     /// Verified body count in recipe order.
@@ -240,8 +251,8 @@ impl ReleaseLease<'_> {
             .map(|(&key, _)| (key, self.0.staged_path(key).expect("received in staging")))
     }
 
-    pub(crate) fn body(&self, object: &ObjectRef) -> Result<Vec<u8>, AdmissionError> {
-        self.0.read(ObjectKind::Body, object, &Debit::unlimited())
+    pub(crate) fn body_source(&self, packs: &[ObjectRef]) -> BodySource {
+        self.0.body_source(packs)
     }
 
     pub fn publish(&self, store: &CodeStore, recipe: &[u8]) -> io::Result<()> {
@@ -369,7 +380,7 @@ fn verify_release<const ASSEMBLY: bool>(
         VerifyCore::Dev(prior) => Some(prior),
         _ => None,
     });
-    let groups = decode_rows(&recipe.groups, budget, |object, budget| {
+    let loose_groups = decode_rows(&recipe.groups, budget, |object, budget| {
         frames
             .group(object, budget, || {
                 let raw_scratch = budget.scratch();
@@ -380,45 +391,31 @@ fn verify_release<const ASSEMBLY: bool>(
             })
     })
     .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::Group), None))?;
+    let (groups, group_hashes, group_is_loose) =
+        packed::merge_groups(root, &recipe, loose_groups, budget)?;
     let decode = crate::meter::trace::span("admission stream-verify bodies and contracts");
     let trusted = match verify_core {
         VerifyCore::Admission | VerifyCore::Dev(_) => prepared,
         #[cfg(test)]
         VerifyCore::Strict => None,
     };
-    let mut seen_tags = [0u8; engine::ROW];
     let mut first_engine_err: Option<AdmissionError> = None;
     let mut first_wf_err: Option<AdmissionError> = None;
     let mut entry_candidate: Option<(usize, DecodedBody, std::sync::Arc<Annex>)> = None;
-    charge_rows::<BodySummary>(budget, recipe.bodies.len())
-        .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::Body), None))?;
-    let mut bodies = Vec::with_capacity(recipe.bodies.len());
-    for (idx, pair) in recipe.bodies.iter().enumerate() {
-        budget.check().map_err(|e| {
-            AdmissionError::from(e).with_limit_context(
-                Some(root),
-                Some(ObjectKind::Body),
-                Some(pair.body.hash),
-            )
-        })?;
-        let summary = frames.stream_body(
-            root,
-            idx,
-            pair,
-            &recipe,
-            budget,
-            semantics,
-            &verify_core,
-            trusted,
-            prepared,
-            &mut seen_tags,
-            &mut first_engine_err,
-            &mut first_wf_err,
-            &mut entry_candidate,
-            &mut load,
-        )?;
-        bodies.push(summary);
-    }
+    let mut bodies = packed::stream_verify_bodies(
+        root,
+        &recipe,
+        &mut frames,
+        budget,
+        semantics,
+        &verify_core,
+        trusted,
+        prepared,
+        &mut first_engine_err,
+        &mut first_wf_err,
+        &mut entry_candidate,
+        &mut load,
+    )?;
     drop(decode);
     let bindings = crate::meter::trace::span("admission check bindings");
     archives::check_foreign_archive_bindings(&recipe, &budget.scratch(), &mut closure)
@@ -426,9 +423,12 @@ fn verify_release<const ASSEMBLY: bool>(
     let entry_ref = entry_candidate
         .as_ref()
         .map(|(idx, decoded, annex)| (*idx, decoded, annex.as_ref()));
+    let mut pack_cache: packed::PackCache<'_> = None;
     let export_groups = closure::check_bindings(
         &recipe,
         &groups,
+        &group_hashes,
+        &group_is_loose,
         &bodies,
         semantics,
         budget,
@@ -436,7 +436,17 @@ fn verify_release<const ASSEMBLY: bool>(
         trusted,
         entry_ref,
         first_engine_err,
-        &mut |body_idx, scratch| decode_body_for(root, &recipe, body_idx, scratch, &mut load),
+        &mut |body_idx, scratch| {
+            packed::decode_body_for(
+                root,
+                &recipe,
+                body_idx,
+                budget,
+                scratch,
+                &mut pack_cache,
+                &mut load,
+            )
+        },
     )
     .map_err(|e| e.with_limit_context(Some(root), None, None))?;
     let values = decode_rows(&recipe.values, budget, |object, budget| {
@@ -462,8 +472,19 @@ fn verify_release<const ASSEMBLY: bool>(
         prepared,
         &mut first_wf_err,
         &mut entry_candidate,
-        &mut |body_idx, scratch| decode_body_for(root, &recipe, body_idx, scratch, &mut load),
+        &mut |body_idx, scratch| {
+            packed::decode_body_for(
+                root,
+                &recipe,
+                body_idx,
+                budget,
+                scratch,
+                &mut pack_cache,
+                &mut load,
+            )
+        },
     )?;
+    drop(pack_cache);
     if let Some(extra) = closure.extra() {
         return Err(AdmissionError::Extra(extra.hash));
     }
@@ -491,32 +512,13 @@ fn verify_release<const ASSEMBLY: bool>(
         recipe_bytes,
         recipe,
         groups,
+        group_hashes,
         bodies,
         serve_entry: (entry_decoded, entry_annex),
         source,
         export_groups: export_groups.exports,
         place_groups: export_groups.place,
         link_archives,
-    })
-}
-
-fn decode_body_for(
-    root: ContentHash,
-    recipe: &Recipe,
-    body_idx: usize,
-    scratch: &Debit<'_>,
-    load: &mut impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
-) -> Result<DecodedBody, AdmissionError> {
-    let pair = &recipe.bodies[body_idx];
-    let raw = load(ObjectKind::Body, &pair.body, scratch).map_err(|e| {
-        e.with_limit_context(Some(root), Some(ObjectKind::Body), Some(pair.body.hash))
-    })?;
-    normal::decode(&raw, scratch).map_err(|e| {
-        AdmissionError::from(e).with_limit_context(
-            Some(root),
-            Some(ObjectKind::Body),
-            Some(pair.body.hash),
-        )
     })
 }
 
@@ -564,6 +566,7 @@ fn bind_constant_slots(
             ));
         }
     }
+    let mut with_constants = Vec::new();
     for member in groups.iter().flat_map(|group| &group.members) {
         budget
             .check()
@@ -572,10 +575,16 @@ fn bind_constant_slots(
             .bodies
             .binary_search_by_key(&member.body, |row| row.body.hash)
             .map_err(|_| AdmissionError::Missing(member.body))?;
-        let body = &mut bodies[at];
-        if body.constant_slots.is_empty() {
-            continue;
+        if !bodies[at].constant_slots.is_empty() {
+            with_constants.push((recipe.bodies[at].pack, at, member));
         }
+    }
+    with_constants.sort_by_key(|&(pack, _, _)| pack);
+    for (_, at, member) in with_constants {
+        budget
+            .check()
+            .map_err(|e| AdmissionError::from(e).with_limit_context(Some(root), None, None))?;
+        let body = &mut bodies[at];
         let body_scratch = budget.scratch();
         let mut decoded = load_body(at, &body_scratch)?;
         let function_slots = body.slots.len();
@@ -659,11 +668,11 @@ fn listed_objects(
     limits: &AdmissionLimits,
     budget: &Debit<'_>,
 ) -> Result<Listing, AdmissionError> {
-    let raw_count = recipe
-        .bodies
-        .len()
+    let loose_bodies = recipe.bodies.iter().filter(|b| b.pack.is_none()).count();
+    let raw_count = loose_bodies
         .checked_mul(2)
         .and_then(|n| n.checked_add(recipe.groups.len()))
+        .and_then(|n| n.checked_add(recipe.packs.len()))
         .and_then(|n| n.checked_add(recipe.values.len()))
         .and_then(|n| n.checked_add(recipe.foreign_archives.len()));
     let count = raw_count
@@ -680,14 +689,14 @@ fn listed_objects(
                 },
             )
         })?;
-    if recipe.groups.len() > limits.members {
+    if recipe.total_groups() > limits.members {
         return Err(AdmissionError::limit_with(
             Limit::Members,
             LimitContext {
                 recipe: Some(root),
                 object_kind: Some(ObjectKind::Recipe),
                 hash: Some(root),
-                used: Some(recipe.groups.len() as u64),
+                used: Some(recipe.total_groups() as u64),
                 limit: Some(limits.members as u64),
             },
         ));
@@ -700,12 +709,19 @@ fn listed_objects(
         .groups
         .iter()
         .map(|object| (ObjectKind::Group, object))
-        .chain(recipe.bodies.iter().flat_map(|row| {
-            [
-                (ObjectKind::Body, &row.body),
-                (ObjectKind::Annex, &row.annex),
-            ]
-        }))
+        .chain(recipe.packs.iter().map(|object| (ObjectKind::Body, object)))
+        .chain(
+            recipe
+                .bodies
+                .iter()
+                .filter(|row| row.pack.is_none())
+                .flat_map(|row| {
+                    [
+                        (ObjectKind::Body, &row.body),
+                        (ObjectKind::Annex, &row.annex),
+                    ]
+                }),
+        )
         .chain(
             recipe
                 .values

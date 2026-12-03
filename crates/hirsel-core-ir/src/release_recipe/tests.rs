@@ -15,6 +15,8 @@ fn release_recipe_canonical_frame() {
             hash: ContentHash([2; 32]),
             len: 300,
         }],
+        inline_groups: vec![],
+        packs: vec![],
         bodies: vec![
             BodyRef {
                 body: ObjectRef {
@@ -25,6 +27,7 @@ fn release_recipe_canonical_frame() {
                     hash: ContentHash([4; 32]),
                     len: 6,
                 },
+                pack: None,
             },
             BodyRef {
                 body: ObjectRef {
@@ -35,6 +38,7 @@ fn release_recipe_canonical_frame() {
                     hash: ContentHash([6; 32]),
                     len: 8,
                 },
+                pack: None,
             },
         ],
         values: vec![ObjectRef {
@@ -109,7 +113,7 @@ fn release_recipe_canonical_frame() {
         },
     };
     // Independent frame, including two-byte ULEB for the group's length.
-    let mut bytes = b"HIRRECIP\0\x09\0".to_vec();
+    let mut bytes = b"HIRRECIP\0\x0a\0".to_vec();
     let normal_form = bytes.len();
     bytes.extend_from_slice(&crate::normal::VERSION.to_le_bytes());
     bytes.extend_from_slice(b"\x01\x04main\0");
@@ -120,10 +124,13 @@ fn release_recipe_canonical_frame() {
     bytes.push(1);
     bytes.extend_from_slice(&[2; 32]);
     let length = bytes.len();
-    bytes.extend_from_slice(&[0xac, 0x02, 2]);
-    for (hash, size) in [(3, 5), (4, 6), (5, 7), (6, 8)] {
-        bytes.extend_from_slice(&[hash; 32]);
-        bytes.push(size);
+    bytes.extend_from_slice(&[0xac, 0x02, 0, 0, 2]);
+    for (body_hash, body_size, annex_hash, annex_size) in [(3, 5, 4, 6), (5, 7, 6, 8)] {
+        bytes.extend_from_slice(&[body_hash; 32]);
+        bytes.push(body_size);
+        bytes.extend_from_slice(&[annex_hash; 32]);
+        bytes.push(annex_size);
+        bytes.push(0);
     }
     bytes.push(1);
     bytes.extend_from_slice(&[9; 32]);
@@ -211,7 +218,7 @@ fn release_recipe_canonical_frame() {
     wasm[at] = 2;
     assert_eq!(decode(&wasm), Err(invalid("invalid foreign containment")));
 
-    for obsolete in [4, 5, 6, 7, 8] {
+    for obsolete in [4, 5, 6, 7, 8, 9] {
         let mut retired = bytes.clone();
         retired[9] = obsolete;
         assert_eq!(
@@ -219,6 +226,44 @@ fn release_recipe_canonical_frame() {
             Err(DecodeError::Unsupported("code frame version"))
         );
     }
+
+    // Inline 1-member non-recursive group round-trips and validates hash & bindings.
+    let mut inlined = recipe.clone();
+    let inline_group = Group {
+        members: vec![Member {
+            body: ContentHash([3; 32]),
+            slots: vec![Binding::Builtin(1)],
+        }],
+    };
+    let inline_hash = Group::hash(&inline_group.encode());
+    inlined.inline_groups = vec![InlineGroup::from_group(inline_hash, &inline_group).unwrap()];
+    inlined.packs = vec![ObjectRef {
+        hash: ContentHash([15; 32]),
+        len: 99,
+    }];
+    inlined.bodies[0].pack = Some(0);
+    assert_eq!(decode(&inlined.encode()), Ok(inlined.clone()));
+
+    let mut bad_hash = inlined.clone();
+    bad_hash.inline_groups[0].hash.0[0] ^= 1;
+    assert_eq!(
+        decode(&bad_hash.encode()),
+        Err(invalid("inline group hash mismatch"))
+    );
+
+    let mut bad_internal = inlined.clone();
+    bad_internal.inline_groups[0].slots = vec![Binding::Internal(0)];
+    assert_eq!(
+        decode(&bad_internal.encode()),
+        Err(invalid("inline group may not carry internal binding"))
+    );
+
+    let mut bad_pack = inlined.clone();
+    bad_pack.bodies[0].pack = Some(1);
+    assert_eq!(
+        decode(&bad_pack.encode()),
+        Err(invalid("body pack index out of range"))
+    );
     let mut extra_archive = recipe.clone();
     extra_archive.foreign_archives.swap(0, 1);
     assert_eq!(

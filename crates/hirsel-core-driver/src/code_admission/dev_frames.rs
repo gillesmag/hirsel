@@ -145,14 +145,135 @@ impl<'a> Frames<'a> {
         let bytes = load(ObjectKind::Body, &pair.body, &body_scratch).map_err(|e| {
             e.with_limit_context(Some(root), Some(ObjectKind::Body), Some(pair.body.hash))
         })?;
-        let mut decoded = normal::decode(&bytes, &body_scratch).map_err(|e| {
+        let annex_bytes = load(ObjectKind::Annex, &pair.annex, &body_scratch).map_err(|e| {
+            e.with_limit_context(Some(root), Some(ObjectKind::Annex), Some(pair.annex.hash))
+        })?;
+        self.verify_body_payload(
+            root,
+            idx,
+            pair,
+            &bytes,
+            &annex_bytes,
+            body_scratch,
+            recipe,
+            budget,
+            semantics,
+            verify_core,
+            trusted,
+            prepared,
+            seen_tags,
+            first_engine_err,
+            first_wf_err,
+            entry_candidate,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn stream_packed_body(
+        &mut self,
+        root: ContentHash,
+        idx: usize,
+        pair: &BodyRef,
+        pack: &hirsel_core_ir::normal::PackedClosure,
+        pack_entry: usize,
+        recipe: &Recipe,
+        budget: &Debit<'_>,
+        semantics: &impl BackendSemantics,
+        verify_core: &VerifyCore<'_>,
+        trusted: Option<&PreparedObjects>,
+        prepared: Option<&PreparedObjects>,
+        seen_tags: &mut [u8; engine::ROW],
+        first_engine_err: &mut Option<AdmissionError>,
+        first_wf_err: &mut Option<AdmissionError>,
+        entry_candidate: &mut Option<(usize, DecodedBody, Arc<Annex>)>,
+    ) -> Result<BodySummary, AdmissionError> {
+        let body_scratch = budget.scratch();
+        let body_bytes = pack.unpack_body(pack_entry, &body_scratch).map_err(|e| {
             AdmissionError::from(e).with_limit_context(
                 Some(root),
                 Some(ObjectKind::Body),
                 Some(pair.body.hash),
             )
         })?;
-        drop(bytes);
+        if body_bytes.len() as u64 != pair.body.len {
+            return Err(AdmissionError::Hash(pair.body.hash));
+        }
+        check_hash(ObjectKind::Body.hash(&body_bytes), pair.body.hash)?;
+        let annex_bytes = pack.annex_bytes(pack_entry);
+        if annex_bytes.len() as u64 != pair.annex.len {
+            return Err(AdmissionError::Hash(pair.annex.hash));
+        }
+        check_hash(ObjectKind::Annex.hash(annex_bytes), pair.annex.hash)?;
+        self.verify_body_payload(
+            root,
+            idx,
+            pair,
+            &body_bytes,
+            annex_bytes,
+            body_scratch,
+            recipe,
+            budget,
+            semantics,
+            verify_core,
+            trusted,
+            prepared,
+            seen_tags,
+            first_engine_err,
+            first_wf_err,
+            entry_candidate,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn verify_body_payload(
+        &mut self,
+        root: ContentHash,
+        idx: usize,
+        pair: &BodyRef,
+        bytes: &[u8],
+        annex_bytes: &[u8],
+        body_scratch: Debit<'_>,
+        recipe: &Recipe,
+        budget: &Debit<'_>,
+        semantics: &impl BackendSemantics,
+        verify_core: &VerifyCore<'_>,
+        trusted: Option<&PreparedObjects>,
+        prepared: Option<&PreparedObjects>,
+        seen_tags: &mut [u8; engine::ROW],
+        first_engine_err: &mut Option<AdmissionError>,
+        first_wf_err: &mut Option<AdmissionError>,
+        entry_candidate: &mut Option<(usize, DecodedBody, Arc<Annex>)>,
+    ) -> Result<BodySummary, AdmissionError> {
+        let core_key = key(&pair.body);
+        let annex_key = key(&pair.annex);
+        let pair_key = (core_key, annex_key);
+
+        let check_requirement = |req: engine::Requirement,
+                                 identity: &Identity,
+                                 seen_tags: &mut [u8; engine::ROW],
+                                 first_engine_err: &mut Option<AdmissionError>|
+         -> Result<(), AdmissionError> {
+            budget.check()?;
+            if let engine::Requirement::Tag(_) = req {
+                if !engine::insert_tag(seen_tags, req) {
+                    return Ok(());
+                }
+            }
+            if first_engine_err.is_none()
+                && let Err(err) = req.check(identity, recipe, semantics)
+            {
+                *first_engine_err = Some(err);
+            }
+            Ok(())
+        };
+
+        let mut decoded = normal::decode(bytes, &body_scratch).map_err(|e| {
+            AdmissionError::from(e).with_limit_context(
+                Some(root),
+                Some(ObjectKind::Body),
+                Some(pair.body.hash),
+            )
+        })?;
 
         let identity = decoded.identity(FuncId(0), budget).map_err(|e| {
             AdmissionError::from(e).with_limit_context(
@@ -190,13 +311,10 @@ impl<'a> Frames<'a> {
         let pack_export = decoded.module.functions[0].pack_export;
         let function_count = decoded.module.functions.len();
 
-        let annex_bytes = load(ObjectKind::Annex, &pair.annex, &body_scratch).map_err(|e| {
-            e.with_limit_context(Some(root), Some(ObjectKind::Annex), Some(pair.annex.hash))
-        })?;
         let annex = if trusted.is_some_and(|p| p.covers_pair(pair)) {
-            Annex::read_frame(&annex_bytes, function_count, &body_scratch)
+            Annex::read_frame(annex_bytes, function_count, &body_scratch)
         } else {
-            Annex::decode(&annex_bytes, &decoded.module, &body_scratch)
+            Annex::decode(annex_bytes, &decoded.module, &body_scratch)
         }
         .map_err(|e| {
             AdmissionError::from(e).with_limit_context(
@@ -205,7 +323,6 @@ impl<'a> Frames<'a> {
                 Some(pair.annex.hash),
             )
         })?;
-        drop(annex_bytes);
 
         let has_entry_params = annex.1.is_some();
         let has_error_desc = annex.2.is_some();

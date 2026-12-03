@@ -192,10 +192,7 @@ pub(super) struct Memo {
 impl Memo {
     fn code(&self) -> BodyRef {
         let object = |(hash, len)| ObjectRef { hash, len };
-        BodyRef {
-            body: object(self.body),
-            annex: object(self.annex),
-        }
+        BodyRef::loose(object(self.body), object(self.annex))
     }
 }
 
@@ -273,7 +270,9 @@ impl CheckProduct {
             mut units,
             mut memos,
             groups,
-            mut addresses,
+            inline_groups,
+            mut raw_bodies,
+            addresses,
         } = self.release_units(
             &entry,
             reached,
@@ -302,6 +301,10 @@ impl CheckProduct {
             )
             .collect();
         let mut groups: BTreeMap<_, _> = groups.into_iter().map(|row| (row.hash, row)).collect();
+        let mut inline_groups: BTreeMap<_, _> = inline_groups
+            .into_iter()
+            .map(|row| (row.hash, row))
+            .collect();
         let mut toolchain: BTreeSet<_> = addresses
             .keys()
             .map(|identity| &identity.definition.0.package)
@@ -359,13 +362,13 @@ impl CheckProduct {
                     identity: identity.clone(),
                 });
                 if role == Role::Publish {
-                    let (group, adapter) = publish_adapter(
+                    let (inline_group, adapter, adapter_body, adapter_annex) = publish_adapter(
                         &self.pack_exports[&crate::ExportSelection::plain(declared.path.clone())],
-                        store,
                         &released.addresses,
                     )?;
-                    groups.insert(group.hash, group);
+                    inline_groups.insert(inline_group.hash, inline_group);
                     bodies.insert(adapter.code.body.hash, adapter.code);
+                    raw_bodies.insert(adapter.code.body.hash, (adapter_body, adapter_annex));
                 }
                 toolchain.extend(
                     released
@@ -376,6 +379,12 @@ impl CheckProduct {
                         .cloned(),
                 );
                 groups.extend(released.groups.into_iter().map(|row| (row.hash, row)));
+                inline_groups.extend(
+                    released
+                        .inline_groups
+                        .into_iter()
+                        .map(|row| (row.hash, row)),
+                );
                 foreign_functions.extend(reached.materialized.foreign.iter().cloned());
                 store_values(
                     store,
@@ -386,7 +395,14 @@ impl CheckProduct {
                 for unit in released.units.values() {
                     bodies.entry(unit.code.body.hash).or_insert(unit.code);
                 }
+                for (hash, payload) in released.raw_bodies {
+                    raw_bodies.entry(hash).or_insert(payload);
+                }
                 let export = released.units.remove(&identity).expect("export has a body");
+                let export_annex = export.annex.encode();
+                if let Some((body_bytes, _)) = raw_bodies.get(&export.code.body.hash).cloned() {
+                    raw_bodies.insert(export.code.body.hash, (body_bytes, export_annex));
+                }
                 bodies.insert(export.code.body.hash, export.code);
                 if units.contains_key(&identity) || memos.remove(&identity).is_some() {
                     units.insert(identity, export);
@@ -413,23 +429,77 @@ impl CheckProduct {
         let installed =
             crate::installation::Installed::discover(&hirsel_host_tools::compiler_executable()?)?;
         let mut prepared = Vec::new();
-        if let Some(image) = self.prepared_image
-            && let Some(installed) = installed
-            && let Some(digest) = installed.prepared_digest(&launch.target, image)
-        {
-            let library = installed.prepared_objects(
-                options.compiler,
-                &launch.target,
-                digest,
-                &hirsel_core_ir::decode::Debit::unlimited(),
-            )?;
-            if bodies.values().any(|body| library.covers(body)) {
-                prepared.push(digest);
+        let mut covered_by_prepared = BTreeSet::new();
+        if let Some(installed) = installed {
+            let mut candidates = Vec::new();
+            if let Some(image) = self.prepared_image
+                && let Some(digest) = installed.prepared_digest(&launch.target, image)
+            {
+                candidates.push(digest);
+            }
+            for (_, digest) in installed.prepared_digests(&launch.target) {
+                if !candidates.contains(&digest) {
+                    candidates.push(digest);
+                }
+            }
+            for digest in candidates {
+                let library = installed.prepared_objects(
+                    options.compiler,
+                    &launch.target,
+                    digest,
+                    &Debit::unlimited(),
+                )?;
+                let mut added = false;
+                for (&hash, body) in &bodies {
+                    if !covered_by_prepared.contains(&hash) && library.covers(body) {
+                        covered_by_prepared.insert(hash);
+                        added = true;
+                    }
+                }
+                if added {
+                    prepared.push(digest);
+                }
+            }
+            prepared.sort_unstable();
+        }
+        let mut to_pack = Vec::new();
+        for (&hash, pair) in &bodies {
+            let (body_bytes, annex_bytes) = if let Some(payload) = raw_bodies.remove(&hash) {
+                payload
+            } else {
+                use std::io::Read;
+                let mut body = Vec::new();
+                store
+                    .open(ObjectKind::Body, pair.body.hash)?
+                    .read_to_end(&mut body)?;
+                let mut annex = Vec::new();
+                store
+                    .open(ObjectKind::Annex, pair.annex.hash)?
+                    .read_to_end(&mut annex)?;
+                (Arc::from(body), annex)
+            };
+            if covered_by_prepared.contains(&hash) {
+                if !store.contains(ObjectKind::Body, pair.body)? {
+                    store.put_shared(ObjectKind::Body, hash, &body_bytes)?;
+                }
+                if !store.contains(ObjectKind::Annex, pair.annex)? {
+                    store.put(ObjectKind::Annex, &annex_bytes)?;
+                }
+            } else {
+                to_pack.push((hash, body_bytes.to_vec(), annex_bytes));
+            }
+        }
+        let (packs, body_to_pack) = crate::code_admission::packed::pack_bodies(store, to_pack)?;
+        for (hash, pair) in &mut bodies {
+            if let Some(&pack_idx) = body_to_pack.get(hash) {
+                pair.pack = Some(pack_idx);
             }
         }
         let recipe = Recipe {
             exports,
             groups: groups.into_values().collect(),
+            inline_groups: inline_groups.into_values().collect(),
+            packs,
             bodies: bodies.into_values().collect(),
             values,
             foreign_modules: foreign.modules,
@@ -503,8 +573,10 @@ impl CheckProduct {
         let files = index.map(|_| file_digests(&map)).transpose()?;
         drop(phase);
         let local = index.filter(|_| store.is_cache() && crate::working_sets::retaining());
+        let write_loose = store.is_cache();
         let mut units = BTreeMap::new();
         let mut memos = BTreeMap::new();
+        let mut raw_bodies = BTreeMap::new();
         for (identity, anchored) in instances.iter().zip(&anchored) {
             let instance = materialized.get(identity);
             let factory = self
@@ -538,6 +610,7 @@ impl CheckProduct {
                 && store.contains(ObjectKind::Body, code.body)?
                 && store.contains(ObjectKind::Annex, code.annex)?
             {
+                raw_bodies.insert(code.body.hash, (Arc::clone(&instance.code), annex.encode()));
                 units.insert(
                     identity.clone(),
                     Unit {
@@ -591,10 +664,25 @@ impl CheckProduct {
                     None => (),
                 }
             }
-            let code = BodyRef {
-                body: store.put_shared(ObjectKind::Body, instance.body, &instance.code)?,
-                annex: store.put(ObjectKind::Annex, &annex.encode())?,
+            let annex_bytes = annex.encode();
+            let code = if write_loose {
+                BodyRef::loose(
+                    store.put_shared(ObjectKind::Body, instance.body, &instance.code)?,
+                    store.put(ObjectKind::Annex, &annex_bytes)?,
+                )
+            } else {
+                BodyRef::loose(
+                    ObjectRef {
+                        hash: instance.body,
+                        len: instance.code.len() as u64,
+                    },
+                    ObjectRef {
+                        hash: ObjectKind::Annex.hash(&annex_bytes),
+                        len: annex_bytes.len() as u64,
+                    },
+                )
             };
+            raw_bodies.insert(code.body.hash, (Arc::clone(&instance.code), annex_bytes));
             let annex = Arc::new(annex);
             if let Some(key) = cached_key {
                 crate::working_sets::PUBLISHED_ANNEXES.insert(key, (code, annex.clone()));
@@ -614,7 +702,19 @@ impl CheckProduct {
         }
         let invalid = || NativeStop::Entry("incomplete or inconsistent recipe closure".into());
         let _phase = crate::meter::trace::span("release unit groups");
-        let (mut groups, addresses) = if let Some(index) = local {
+        let mut groups = Vec::new();
+        let mut inline_groups = Vec::new();
+        let mut classify_group = |hash: ContentHash, bytes: &[u8]| -> io::Result<()> {
+            let decoded = Group::decode(bytes, &Debit::unlimited())
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            if let Some(inline) = wire::InlineGroup::from_group(hash, &decoded) {
+                inline_groups.push(inline);
+            } else {
+                groups.push(store.put_addressed(ObjectKind::Group, hash, bytes)?);
+            }
+            Ok(())
+        };
+        let addresses = if let Some(index) = local {
             let remembered = crate::working_sets::RECIPE_GROUPS
                 .get_or(Some(index.key), || Ok::<_, io::Error>(Arc::default()))?;
             let mut remembered = remembered.lock().unwrap();
@@ -628,11 +728,10 @@ impl CheckProduct {
                 );
             }
             let plan = &remembered.as_ref().unwrap().plan;
-            let groups = plan
-                .frames()
-                .map(|(hash, bytes)| store.put_addressed(ObjectKind::Group, hash, bytes))
-                .collect::<io::Result<Vec<_>>>()?;
-            (groups, plan.addresses())
+            for (hash, bytes) in plan.frames() {
+                classify_group(hash, bytes)?;
+            }
+            plan.addresses()
         } else {
             let mut pending = Vec::new();
             let addresses = materialized
@@ -644,19 +743,21 @@ impl CheckProduct {
                     |hash, bytes| pending.push((hash, bytes)),
                 )
                 .ok_or_else(invalid)?;
-            let groups = pending
-                .iter()
-                .map(|(hash, bytes)| store.put_addressed(ObjectKind::Group, *hash, bytes))
-                .collect::<io::Result<Vec<_>>>()?;
-            (groups, Arc::new(addresses))
+            for (hash, bytes) in &pending {
+                classify_group(*hash, bytes)?;
+            }
+            Arc::new(addresses)
         };
         groups.sort_unstable_by_key(|group| group.hash);
+        inline_groups.sort_unstable_by_key(|group| group.hash);
         units.retain(|identity, _| addresses.contains_key(identity));
         memos.retain(|identity, _| addresses.contains_key(identity));
         Ok(Released {
             units,
             memos,
             groups,
+            inline_groups,
+            raw_bodies,
             addresses,
         })
     }
@@ -664,17 +765,24 @@ impl CheckProduct {
 
 fn publish_adapter(
     export: &crate::PackExportDecl,
-    store: &CodeStore,
     addresses: &BTreeMap<Identity, ContentHash>,
-) -> Result<(ObjectRef, Unit), NativeStop> {
+) -> Result<(wire::InlineGroup, Unit, Arc<[u8]>, Vec<u8>), NativeStop> {
     let module = &export.module;
     let root = export.adapter;
     let sources = SourceMap::default();
     let (body, annex) = normal::encode_with_annex(module, root, &sources.positions());
-    let code = BodyRef {
-        body: store.put(ObjectKind::Body, &body.bytes)?,
-        annex: store.put(ObjectKind::Annex, &annex.encode())?,
-    };
+    let body_bytes: Arc<[u8]> = body.bytes.into();
+    let annex_bytes = annex.encode();
+    let code = BodyRef::loose(
+        ObjectRef {
+            hash: ObjectKind::Body.hash(&body_bytes),
+            len: body_bytes.len() as u64,
+        },
+        ObjectRef {
+            hash: ObjectKind::Annex.hash(&annex_bytes),
+            len: annex_bytes.len() as u64,
+        },
+    );
     let slots = body
         .slots
         .iter()
@@ -705,16 +813,18 @@ fn publish_adapter(
             slots,
         }],
     };
+    let inline = wire::InlineGroup::from_group(Group::hash(&group.encode()), &group)
+        .expect("Publish adapter is a 1-member non-recursive group");
     let unit = Unit {
         code,
-        module: UnitModule::Encoded(body.bytes.into(), None),
+        module: UnitModule::Encoded(Arc::clone(&body_bytes), None),
         values: None,
         annex: Arc::new(annex),
         builtins,
         memo: None,
         coverage: None,
     };
-    Ok((store.put(ObjectKind::Group, &group.encode())?, unit))
+    Ok((inline, unit, body_bytes, annex_bytes))
 }
 
 fn store_values<'a>(
@@ -745,6 +855,8 @@ pub(super) struct Released {
     pub(super) units: BTreeMap<Identity, Unit>,
     memos: Hits,
     groups: Vec<ObjectRef>,
+    inline_groups: Vec<wire::InlineGroup>,
+    raw_bodies: BTreeMap<ContentHash, (Arc<[u8]>, Vec<u8>)>,
     addresses: Arc<BTreeMap<Identity, ContentHash>>,
 }
 

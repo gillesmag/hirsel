@@ -359,9 +359,9 @@ pub(super) fn verify_recipe_members(
                 }
             })
             .collect();
-        std::sync::Arc::new(BodySource::Bundle(map))
+        std::sync::Arc::new(BodySource::bundle(map, &recipe.packs))
     } else {
-        std::sync::Arc::new(BodySource::None)
+        std::sync::Arc::new(BodySource::none())
     };
     verify_release::<true>(
         root,
@@ -484,14 +484,24 @@ fn publication_entries(
         semantics,
         VerifyCore::Admission,
         prepared.as_ref(),
-        std::sync::Arc::new(BodySource::None),
+        std::sync::Arc::new(BodySource::none()),
         |kind, object, budget| {
             let key = bundle_key(kind, object.hash);
             if let Some(bytes) = entries.get(&key) {
                 return copy(bytes);
             }
-            let bytes =
-                read_verified(open_object(store, kind, object.hash)?, kind, object, budget)?;
+            let file = match open_object(store, kind, object.hash) {
+                Ok(file) => file,
+                Err(AdmissionError::Missing(_))
+                    if prepared
+                        .as_ref()
+                        .is_some_and(|p| p.contains(kind, object.hash)) =>
+                {
+                    open_object(&prepared.as_ref().unwrap().objects, kind, object.hash)?
+                }
+                Err(err) => return Err(err),
+            };
+            let bytes = read_verified(file, kind, object, budget)?;
             entries.insert(key, copy(&bytes)?);
             Ok(bytes)
         },

@@ -834,6 +834,8 @@ fn cached_closure_hash(
     Ok(hash)
 }
 
+mod packed;
+pub use packed::{PACK_MAGIC, PackedClosure, PackedClosureBuilder};
 mod row_pool;
 use row_pool::decode_payload;
 pub use row_pool::{RowPool, decode_with_rows};

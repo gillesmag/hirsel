@@ -1,6 +1,7 @@
 //! Canonical release recipes, independent of the native toolchain.
 
 use crate::Identity;
+use crate::address::{Binding, Group, Member};
 use crate::decode::{Debit, DecodeError, DecodeResult};
 use crate::normal::{
     encode_identity, uleb,
@@ -8,9 +9,9 @@ use crate::normal::{
 };
 use hirsel_core_ids::{ContentHash, DefPath, ForeignThread, PackageId};
 
-const MAGIC: &[u8] = b"HIRRECIP\0\x09\x00";
+const MAGIC: &[u8] = b"HIRRECIP\0\x0a\x00";
 const NORMAL_FORM: u16 = crate::normal::VERSION;
-pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v9";
+pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v10";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObjectRef {
@@ -18,10 +19,62 @@ pub struct ObjectRef {
     pub len: u64,
 }
 
+/// A 1-member non-recursive group stored inline in the recipe rather than as a
+/// separate loose `ObjectKind::Group` file. Its PROG-10 `hash` is identical to
+/// `Group::hash(&Group { members: vec![Member { body, slots }] }.encode())`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InlineGroup {
+    pub hash: ContentHash,
+    pub body: ContentHash,
+    pub slots: Vec<Binding>,
+}
+
+impl InlineGroup {
+    pub fn from_group(hash: ContentHash, group: &Group) -> Option<Self> {
+        let [member] = group.members.as_slice() else {
+            return None;
+        };
+        if member
+            .slots
+            .iter()
+            .any(|slot| matches!(slot, Binding::Internal(_)))
+        {
+            return None;
+        }
+        Some(Self {
+            hash,
+            body: member.body,
+            slots: member.slots.clone(),
+        })
+    }
+
+    pub fn to_group(&self) -> Group {
+        Group {
+            members: vec![Member {
+                body: self.body,
+                slots: self.slots.clone(),
+            }],
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BodyRef {
     pub body: ObjectRef,
     pub annex: ObjectRef,
+    /// When `Some(i)`, both `body` and `annex` live inside `Recipe::packs[i]`
+    /// rather than as separate loose `Body` and `Annex` objects.
+    pub pack: Option<u32>,
+}
+
+impl BodyRef {
+    pub const fn loose(body: ObjectRef, annex: ObjectRef) -> Self {
+        Self {
+            body,
+            annex,
+            pack: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -283,8 +336,15 @@ impl Export {
 pub struct Recipe {
     /// In ascending name order, with exactly one Serve row named main.
     pub exports: Vec<Export>,
-    /// In strictly increasing hash order.
+    /// Multi-member or recursive groups stored as loose objects, in strictly
+    /// increasing hash order.
     pub groups: Vec<ObjectRef>,
+    /// 1-member non-recursive groups inlined in the recipe, in strictly
+    /// increasing hash order and disjoint from `groups`.
+    pub inline_groups: Vec<InlineGroup>,
+    /// Zstd-compressed pooled closure chunks stored under `ObjectKind::Body`,
+    /// in strictly increasing hash order.
+    pub packs: Vec<ObjectRef>,
     /// In strictly increasing body hash order.
     pub bodies: Vec<BodyRef>,
     /// The value objects of the computed constants the closure's constant
@@ -518,6 +578,10 @@ impl ForeignLeaf {
 }
 
 impl Recipe {
+    pub fn total_groups(&self) -> usize {
+        self.groups.len() + self.inline_groups.len()
+    }
+
     pub fn serve(&self) -> Option<&Export> {
         self.exports
             .iter()
@@ -532,6 +596,7 @@ impl Recipe {
             Some(b"HIRRECIP\0\x06\x00") => "hirsel.release-recipe.v6",
             Some(b"HIRRECIP\0\x07\x00") => "hirsel.release-recipe.v7",
             Some(b"HIRRECIP\0\x08\x00") => "hirsel.release-recipe.v8",
+            Some(b"HIRRECIP\0\x09\x00") => "hirsel.release-recipe.v9",
             _ => return false,
         };
         ContentHash::of_parts(domain, [bytes]) == root
@@ -564,10 +629,24 @@ impl Recipe {
         for group in &self.groups {
             group.encode(&mut bytes);
         }
+        uleb(&mut bytes, self.inline_groups.len() as u64);
+        for inline in &self.inline_groups {
+            bytes.extend_from_slice(&inline.hash.0);
+            bytes.extend_from_slice(&inline.body.0);
+            uleb(&mut bytes, inline.slots.len() as u64);
+            for &slot in &inline.slots {
+                slot.encode(&mut bytes);
+            }
+        }
+        uleb(&mut bytes, self.packs.len() as u64);
+        for pack in &self.packs {
+            pack.encode(&mut bytes);
+        }
         uleb(&mut bytes, self.bodies.len() as u64);
         for row in &self.bodies {
             row.body.encode(&mut bytes);
             row.annex.encode(&mut bytes);
+            uleb(&mut bytes, row.pack.map_or(0, |index| u64::from(index) + 1));
         }
         uleb(&mut bytes, self.values.len() as u64);
         for value in &self.values {
@@ -661,11 +740,54 @@ impl Recipe {
         })?;
         let mut prev = None;
         let count = input.count()?;
+        let inline_groups = input.read_vec(count, |input| {
+            let hash: ContentHash = Wire::read(input)?;
+            ordered(&mut prev, hash, "unordered inline group references")?;
+            if groups.binary_search_by_key(&hash, |g| g.hash).is_ok() {
+                return Err(invalid("duplicate group hash across loose and inline"));
+            }
+            input.charge_members(1)?;
+            let body: ContentHash = Wire::read(input)?;
+            let slot_count = input.count()?;
+            input.charge_slots(slot_count)?;
+            let slots = input.read_vec(slot_count, |input| {
+                let slot = Binding::decode(input)?;
+                if matches!(slot, Binding::Internal(_)) {
+                    return Err(invalid("inline group may not carry internal binding"));
+                }
+                Ok(slot)
+            })?;
+            let inline = InlineGroup { hash, body, slots };
+            if Group::hash(&inline.to_group().encode()) != hash {
+                return Err(invalid("inline group hash mismatch"));
+            }
+            Ok(inline)
+        })?;
+        let mut prev = None;
+        let count = input.count()?;
+        let packs = input.read_vec(count, |input| {
+            let object = ObjectRef::decode(input)?;
+            ordered(&mut prev, object.hash, "unordered pack references")?;
+            Ok(object)
+        })?;
+        let mut prev = None;
+        let count = input.count()?;
         let bodies = input.read_vec(count, |input| {
             let body = ObjectRef::decode(input)?;
             ordered(&mut prev, body.hash, "unordered body references")?;
             let annex = ObjectRef::decode(input)?;
-            Ok(BodyRef { body, annex })
+            let raw_pack = input.unsigned()?;
+            let pack = if raw_pack == 0 {
+                None
+            } else {
+                let index = u32::try_from(raw_pack - 1)
+                    .map_err(|_| invalid("body pack index exceeds u32"))?;
+                if (index as usize) >= packs.len() {
+                    return Err(invalid("body pack index out of range"));
+                }
+                Some(index)
+            };
+            Ok(BodyRef { body, annex, pack })
         })?;
         let mut prev = None;
         let count = input.count()?;
@@ -775,6 +897,8 @@ impl Recipe {
         Ok(Self {
             exports,
             groups,
+            inline_groups,
+            packs,
             bodies,
             values,
             foreign_modules,

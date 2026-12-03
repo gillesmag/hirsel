@@ -740,6 +740,11 @@ fn cold_fleet_place_assembles_under_two_gib() {
     );
     let root = parse_root(std::str::from_utf8(&built.stdout).unwrap().trim()).unwrap();
     let (_launcher, mut session) = bound_launcher(command(), &state);
+    // Cold single-threaded (`HIRSEL_JOBS=1`) assembly builds both the packed module and standalone
+    // image under the 2 GiB guard; give checked-profile RE runs headroom above the 240s default.
+    session
+        .set_read_timeout(Some(Duration::from_secs(480)))
+        .unwrap();
     let id = attempt(1);
     let admitted = ask(
         &mut session,

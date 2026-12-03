@@ -70,10 +70,7 @@ fn streaming_verify_bounds_live_decoded_bytes_and_formats_rich_limit_context() {
         }
         let body_ref = fixture.object(ObjectKind::Body, encoded.bytes);
         let annex_ref = fixture.object(ObjectKind::Annex, annex.encode());
-        let pair = BodyRef {
-            body: body_ref,
-            annex: annex_ref,
-        };
+        let pair = BodyRef::loose(body_ref, annex_ref);
         fixture.recipe.bodies.push(pair);
         prev_addr = Some(fixture.group(&[(pair, slots)], 0));
     }
@@ -122,4 +119,237 @@ fn streaming_verify_bounds_live_decoded_bytes_and_formats_rich_limit_context() {
             && rendered.contains(&format!("limit={}", too_tight.decoded_bytes)),
         "expected full C7 Limit context, got: {rendered}"
     );
+}
+
+#[test]
+fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusals() {
+    use hirsel_core_ir::address::{Group, Member};
+    use hirsel_core_ir::normal::PackedClosureBuilder;
+    use hirsel_core_ir::release_recipe::InlineGroup;
+
+    let mut type_defs = String::from("type t0 = own \"app@1/main/T0\" { v: u64 }\n");
+    for i in 1..48 {
+        writeln!(
+            type_defs,
+            "type t{i} = own \"app@1/main/T{i}\" {{ inner: t{} }}",
+            i - 1
+        )
+        .unwrap();
+    }
+    let count = 40usize;
+    let mut recipe = Fixture::new("entry").recipe;
+    let mut prev_addr = None;
+    let mut one_body_bytes = 0usize;
+    let mut loose_body_annex_bytes = 0usize;
+    let mut total_loose_bytes = 0usize;
+    let mut to_pack = Vec::new();
+
+    for i in (0..count).rev() {
+        let name = if i == 0 {
+            "entry".to_owned()
+        } else {
+            format!("step_{i}")
+        };
+        let mut src = format!(
+            "core v1\n{type_defs}sig g0 = () -> ()\ninst n0 = app@1/main/{name} [t47] []\n"
+        );
+        let slots = if let Some(next) = prev_addr {
+            writeln!(src, "inst n1 = app@1/main/step_{} [t47] []", i + 1).unwrap();
+            writeln!(src, "fn f0 = n0 g0 {{\nb0:\n  call f1 g0 ()\n  return\n}}").unwrap();
+            writeln!(src, "fn f1 = n1 g0 extern").unwrap();
+            vec![Binding::External(next)]
+        } else {
+            writeln!(src, "fn f0 = n0 g0 {{\nb0:\n  return\n}}").unwrap();
+            vec![]
+        };
+        let module = hirsel_core_ir::text::parse(&src).unwrap();
+        let sources = hirsel_core_ir::source::SourceMap::default();
+        let (encoded, mut annex) =
+            hirsel_core_ir::normal::encode_with_annex(&module, FuncId(0), &sources.positions());
+        if i == 0 {
+            annex.1 = Some(Vec::new());
+            annex.2 = Some(vec![0, 0, 0, 0, 1, 6]);
+            let mut decoded =
+                hirsel_core_ir::normal::decode(&encoded.bytes, &Debit::unlimited()).unwrap();
+            recipe.exports[0].identity = decoded.identity(FuncId(0), &Debit::unlimited()).unwrap();
+            recipe.exports[0].signature =
+                decoded.signature(FuncId(0), &Debit::unlimited()).unwrap();
+            recipe.launch.exit_status = false;
+        }
+        let annex_bytes = annex.encode();
+        if one_body_bytes == 0 {
+            let probe =
+                hirsel_core_ir::decode::DecodeBudget::new(hirsel_core_ir::decode::DecodeLimits {
+                    bytes: usize::MAX,
+                    members: usize::MAX,
+                    slots: usize::MAX,
+                    depth: usize::MAX,
+                    deadline: None,
+                });
+            let debit = probe.debit();
+            let decoded = hirsel_core_ir::normal::decode(&encoded.bytes, &debit).unwrap();
+            let _ = Annex::decode(&annex_bytes, &decoded.module, &debit).unwrap();
+            one_body_bytes = probe.peak_bytes();
+        }
+        let body_hash = ObjectKind::Body.hash(&encoded.bytes);
+        let body_ref = ObjectRef {
+            hash: body_hash,
+            len: encoded.bytes.len() as u64,
+        };
+        let annex_ref = ObjectRef {
+            hash: ObjectKind::Annex.hash(&annex_bytes),
+            len: annex_bytes.len() as u64,
+        };
+        let group = Group {
+            members: vec![Member {
+                body: body_hash,
+                slots,
+            }],
+        };
+        let group_bytes = group.encode();
+        loose_body_annex_bytes += encoded.bytes.len() + annex_bytes.len();
+        total_loose_bytes += encoded.bytes.len() + annex_bytes.len() + group_bytes.len();
+        let inline = InlineGroup::from_group(Group::hash(&group_bytes), &group).unwrap();
+        prev_addr = Some(Group::member_address(inline.hash, 0));
+        recipe.inline_groups.push(inline);
+        recipe.bodies.push(BodyRef::loose(body_ref, annex_ref));
+        to_pack.push((body_hash, encoded.bytes, annex_bytes));
+    }
+    recipe.exports[0].address = prev_addr.unwrap();
+    recipe.inline_groups.sort_by_key(|g| g.hash);
+    recipe.bodies.sort_by_key(|b| b.body.hash);
+
+    let store_dir = tempfile::tempdir().unwrap();
+    let store = CodeStore::new(store_dir.path());
+    let (packs, body_to_pack) =
+        crate::code_admission::packed::pack_bodies(&store, to_pack.clone()).unwrap();
+    assert_eq!(
+        packs.len(),
+        1,
+        "40-body closure collapses into 1 pack chunk"
+    );
+    assert!(recipe.groups.is_empty(), "all 1-member groups are inline");
+    assert_eq!(recipe.inline_groups.len(), count);
+    for pair in &mut recipe.bodies {
+        pair.pack = Some(body_to_pack[&pair.body.hash]);
+    }
+    recipe.packs = packs;
+    let recipe_bytes = recipe.encode();
+    let root = store.put(ObjectKind::Recipe, &recipe_bytes).unwrap().hash;
+
+    // 1 pack object + recipe vs 120 loose objects (40 bodies + 40 annexes + 40 groups).
+    let pack_bytes = recipe.packs[0].len as usize;
+    let total_packed_bytes = recipe_bytes.len() + pack_bytes;
+    assert!(
+        pack_bytes * 15 <= loose_body_annex_bytes,
+        "expected >= 15x packed body+annex reduction (loose={loose_body_annex_bytes}, pack={pack_bytes})"
+    );
+    assert!(
+        total_packed_bytes * 6 <= total_loose_bytes,
+        "expected >= 6x total closure wire reduction incl. recipe (loose={total_loose_bytes}, packed={total_packed_bytes})"
+    );
+
+    // Streaming admission fits under tight decode budget and Publication::open decodes cleanly.
+    let streaming_limits = AdmissionLimits {
+        decoded_bytes: one_body_bytes * 12,
+        timeout: Some(std::time::Duration::from_secs(30)),
+        ..crate::code_admission::limits::control_limits()
+    };
+    let verified = admit_local(COMPILER, &store, root, &streaming_limits, &NativeSemantics)
+        .expect("packed closure admits under streaming decode budget");
+    assert_eq!(verified.body_count(), count);
+    let _pub_from_verified = crate::Publication::from_verified(verified);
+    let _pub_open = crate::Publication::open(COMPILER, &store, root, &streaming_limits)
+        .expect("Publication::open unpacks packed closure");
+
+    // Socket admission transfers ONLY the 1 pack chunk over the wire.
+    let harness = Harness::new(1 << 24);
+    let admitted = harness
+        .run(streaming_limits.clone(), &NativeSemantics, |peer| {
+            send_release(peer, &store, root, &streaming_limits).unwrap();
+        })
+        .expect("socket admission of packed closure");
+    assert_eq!(admitted.staged_objects().count(), 1);
+    assert_eq!(admitted.release().body_count(), count);
+    drop(admitted);
+
+    // Adversarial refusal 1: corrupt zstd pack payload (with valid outer hash).
+    let mut bad_zstd = recipe.clone();
+    bad_zstd.packs[0] = store.put(ObjectKind::Body, b"not a zstd frame").unwrap();
+    let bad_root = store
+        .put(ObjectKind::Recipe, &bad_zstd.encode())
+        .unwrap()
+        .hash;
+    assert!(matches!(
+        admit_local(
+            COMPILER,
+            &store,
+            bad_root,
+            &streaming_limits,
+            &NativeSemantics
+        ),
+        Err(AdmissionError::Malformed(_))
+    ));
+
+    // Adversarial refusal 2: pack contains an extra body not listed in recipe.bodies.
+    let mut extra_builder = PackedClosureBuilder::default();
+    for (hash, body, annex) in &to_pack {
+        extra_builder.add_body(*hash, body, annex).unwrap();
+    }
+    let extra_hash = ContentHash([0xee; 32]);
+    extra_builder
+        .add_body(extra_hash, &to_pack[0].1, &to_pack[0].2)
+        .unwrap();
+    let extra_frame =
+        crate::code_admission::packed::compress_pack(&extra_builder.encode()).unwrap();
+    let mut extra_pack_recipe = recipe.clone();
+    extra_pack_recipe.packs[0] = store.put(ObjectKind::Body, &extra_frame).unwrap();
+    let extra_root = store
+        .put(ObjectKind::Recipe, &extra_pack_recipe.encode())
+        .unwrap()
+        .hash;
+    assert!(matches!(
+        admit_local(COMPILER, &store, extra_root, &streaming_limits, &NativeSemantics),
+        Err(AdmissionError::Extra(h)) if h == extra_hash
+    ));
+
+    // Adversarial refusal 3: unreachable inline group.
+    let mut extra_inline = recipe.clone();
+    let extra_group = Group {
+        members: vec![Member {
+            body: recipe.bodies[0].body.hash,
+            slots: vec![Binding::External(ContentHash([0xaa; 32]))],
+        }],
+    };
+    let inline = InlineGroup::from_group(Group::hash(&extra_group.encode()), &extra_group).unwrap();
+    let extra_inline_hash = inline.hash;
+    extra_inline.inline_groups.push(inline);
+    extra_inline.inline_groups.sort_by_key(|g| g.hash);
+    let extra_inline_root = store
+        .put(ObjectKind::Recipe, &extra_inline.encode())
+        .unwrap()
+        .hash;
+    assert!(matches!(
+        admit_local(COMPILER, &store, extra_inline_root, &streaming_limits, &NativeSemantics),
+        Err(AdmissionError::Extra(h)) if h == extra_inline_hash
+    ));
+
+    // Adversarial refusal 4: tampered inline group hash.
+    let mut bad_inline_hash = recipe.clone();
+    bad_inline_hash.inline_groups[0].hash.0[0] ^= 1;
+    bad_inline_hash.inline_groups.sort_by_key(|g| g.hash);
+    let bad_inline_root = store
+        .put(ObjectKind::Recipe, &bad_inline_hash.encode())
+        .unwrap()
+        .hash;
+    assert!(matches!(
+        admit_local(
+            COMPILER,
+            &store,
+            bad_inline_root,
+            &streaming_limits,
+            &NativeSemantics
+        ),
+        Err(AdmissionError::Malformed(_))
+    ));
 }

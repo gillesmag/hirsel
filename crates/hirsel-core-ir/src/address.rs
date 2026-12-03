@@ -45,7 +45,7 @@ pub struct Group {
 }
 
 impl Binding {
-    fn encode(self, bytes: &mut Vec<u8>) {
+    pub(crate) fn encode(self, bytes: &mut Vec<u8>) {
         match self {
             Self::Internal(member) => {
                 bytes.push(0);
@@ -66,7 +66,7 @@ impl Binding {
         }
     }
 
-    fn decode(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
+    pub(crate) fn decode(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
         match u8::read(input)? {
             0 => Ok(Self::Internal(input.index()?)),
             1 => Ok(Self::External(Wire::read(input)?)),

@@ -623,6 +623,8 @@ fn attested_submission_filters_grants_and_new_group_requires_trusted_flag() {
             Serve::Program,
         )],
         groups: vec![],
+        inline_groups: vec![],
+        packs: vec![],
         bodies: vec![],
         values: vec![],
         foreign_modules: vec![],

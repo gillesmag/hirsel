@@ -43,7 +43,7 @@ mod placement;
 #[path = "projection.rs"]
 mod projection;
 pub(super) use projection::CheckedGroups;
-use projection::export_groups;
+use projection::{InternalEdges, acyclic, export_groups};
 
 #[derive(Clone, Copy)]
 struct MemberIndex {
@@ -162,6 +162,8 @@ impl<'a> ForeignIndex<'a> {
 pub(super) fn check_bindings(
     recipe: &Recipe,
     groups: &[Group],
+    group_hashes: &[ContentHash],
+    group_is_loose: &[bool],
     bodies: &[BodySummary],
     semantics: &impl BackendSemantics,
     retained: &Debit<'_>,
@@ -173,7 +175,7 @@ pub(super) fn check_bindings(
 ) -> Result<CheckedGroups, AdmissionError> {
     let scratch = retained.scratch();
     let budget = &scratch;
-    let index = index(recipe, groups, budget)?;
+    let index = index(recipe, groups, group_hashes, budget)?;
     let GroupIndex { members, addresses } = &index;
     let mut main = None;
     let mut previous = None;
@@ -238,14 +240,20 @@ pub(super) fn check_bindings(
 
     charge_rows::<usize>(budget, groups.len() * 3)?;
     charge_rows::<Vec<usize>>(budget, groups.len())?;
+    charge_rows::<bool>(budget, groups.len().saturating_add(recipe.bodies.len()))?;
     let mut pending = Vec::with_capacity(groups.len());
     let mut out = vec![Vec::new(); groups.len()];
     let mut indegree = vec![0; groups.len()];
+    let mut group_reached = vec![false; groups.len()];
+    let mut body_reached = vec![false; recipe.bodies.len()];
     let member_count = addresses.len();
     charge_map::<&Identity, BoundIdentity>(budget, member_count)?;
     let mut identities = HashMap::with_capacity(member_count);
     for root in roots.iter().chain(&dispatch_roots) {
-        if require_object(closure, ObjectKind::Group, recipe.groups[root.group].hash)? {
+        if !std::mem::replace(&mut group_reached[root.group], true) {
+            if group_is_loose[root.group] {
+                require_object(closure, ObjectKind::Group, group_hashes[root.group])?;
+            }
             pending.push(root.group);
         }
     }
@@ -263,27 +271,23 @@ pub(super) fn check_bindings(
         if imported[group] {
             continue;
         }
-        if let Some(projection) = prepared.and_then(|p| p.projected(recipe.groups[group].hash)) {
+        if let Some(projection) = prepared.and_then(|p| p.projected(group_hashes[group])) {
             for hash in projection {
                 budget.check()?;
-                let child = recipe
-                    .groups
-                    .binary_search_by_key(&hash, |g| g.hash)
+                let child = group_hashes
+                    .binary_search(&hash)
                     .map_err(|_| AdmissionError::Missing(hash))?;
                 if std::mem::replace(&mut imported[child], true) {
                     continue;
                 }
-                require_object(closure, ObjectKind::Group, hash)?;
+                if !std::mem::replace(&mut group_reached[child], true) && group_is_loose[child] {
+                    require_object(closure, ObjectKind::Group, hash)?;
+                }
                 for (row, indexed) in groups[child].members.iter().zip(&members[child]) {
                     budget.check()?;
                     let ordinal = indexed.body.ok_or(AdmissionError::Missing(row.body))?;
                     let body = &bodies[ordinal];
-                    require_object(closure, ObjectKind::Body, row.body)?;
-                    require_object(
-                        closure,
-                        ObjectKind::Annex,
-                        recipe.bodies[ordinal].annex.hash,
-                    )?;
+                    reach_body(recipe, ordinal, &mut body_reached, closure)?;
                     record_identity(
                         &mut identities,
                         &body.identity,
@@ -323,8 +327,7 @@ pub(super) fn check_bindings(
             let indexed = &members[group][member];
             let body = indexed.body.ok_or(AdmissionError::Missing(row.body))?;
             let decoded = &bodies[body];
-            require_object(closure, ObjectKind::Body, row.body)?;
-            require_object(closure, ObjectKind::Annex, recipe.bodies[body].annex.hash)?;
+            reach_body(recipe, body, &mut body_reached, closure)?;
             let identity = &decoded.identity;
             if previous.is_some_and(|prev| prev >= identity) {
                 binding.get_or_insert("group members are not in ascending identity order");
@@ -411,11 +414,14 @@ pub(super) fn check_bindings(
                             out[group].push(target.group);
                             indegree[target.group] += 1;
                         }
-                        if require_object(
-                            closure,
-                            ObjectKind::Group,
-                            recipe.groups[target.group].hash,
-                        )? {
+                        if !std::mem::replace(&mut group_reached[target.group], true) {
+                            if group_is_loose[target.group] {
+                                require_object(
+                                    closure,
+                                    ObjectKind::Group,
+                                    group_hashes[target.group],
+                                )?;
+                            }
                             pending.push(target.group);
                         }
                         target
@@ -453,6 +459,12 @@ pub(super) fn check_bindings(
         }
     }
 
+    if let Some(g) = group_reached.iter().position(|&reached| !reached) {
+        return Err(AdmissionError::Extra(group_hashes[g]));
+    }
+    if let Some(b) = body_reached.iter().position(|&reached| !reached) {
+        return Err(AdmissionError::Extra(recipe.bodies[b].body.hash));
+    }
     if let Some(address) = foreign.extra() {
         return Err(AdmissionError::Extra(address));
     }
@@ -545,7 +557,7 @@ pub(super) fn check_bindings(
         dispatch_roots,
         &secondary,
         &out,
-        &recipe.groups,
+        group_hashes,
         prepared,
         retained,
     )?;
@@ -660,9 +672,32 @@ fn check_export(
     Ok(())
 }
 
+fn reach_body(
+    recipe: &Recipe,
+    ordinal: usize,
+    body_reached: &mut [bool],
+    closure: &mut ExactClosure<ObjectKey>,
+) -> Result<(), AdmissionError> {
+    if !std::mem::replace(&mut body_reached[ordinal], true) {
+        let pair = &recipe.bodies[ordinal];
+        if let Some(pack_idx) = pair.pack {
+            require_object(
+                closure,
+                ObjectKind::Body,
+                recipe.packs[pack_idx as usize].hash,
+            )?;
+        } else {
+            require_object(closure, ObjectKind::Body, pair.body.hash)?;
+            require_object(closure, ObjectKind::Annex, pair.annex.hash)?;
+        }
+    }
+    Ok(())
+}
+
 fn index(
     recipe: &Recipe,
     groups: &[Group],
+    group_hashes: &[ContentHash],
     budget: &Debit<'_>,
 ) -> Result<GroupIndex, AdmissionError> {
     charge_rows::<Vec<Member>>(budget, groups.len())?;
@@ -682,7 +717,7 @@ fn index(
     let mut addresses = HashMap::with_capacity(count);
     let mut members = Vec::with_capacity(groups.len());
     for (group, rows) in groups.iter().enumerate() {
-        let group_hash = recipe.groups[group].hash;
+        let group_hash = group_hashes[group];
         let mut indexed = Vec::with_capacity(rows.members.len());
         for (member, row) in rows.members.iter().enumerate() {
             budget.check()?;
@@ -846,66 +881,6 @@ fn check_launch(
     Ok(())
 }
 
-// Record each internal edge when resolving the member's slots. The forward and
-// reverse searches then prove strong connectivity without decoding an edge again.
-// The edges of one group are given back when the next group is walked.
-struct InternalEdges<'b> {
-    forward: Vec<Vec<usize>>,
-    reverse: Vec<Vec<usize>>,
-    debit: Debit<'b>,
-}
-
-impl<'b> InternalEdges<'b> {
-    fn new(members: usize, budget: &Debit<'b>) -> Result<Self, AdmissionError> {
-        let debit = budget.scratch();
-        charge_rows::<Vec<usize>>(&debit, members.saturating_mul(2))?;
-        Ok(Self {
-            forward: vec![Vec::new(); members],
-            reverse: vec![Vec::new(); members],
-            debit,
-        })
-    }
-
-    fn push(&mut self, source: usize, target: usize) -> Result<(), AdmissionError> {
-        self.debit.reserve(&mut self.forward[source], 1)?;
-        self.forward[source].push(target);
-        self.debit.reserve(&mut self.reverse[target], 1)?;
-        self.reverse[target].push(source);
-        Ok(())
-    }
-
-    fn strongly_connected(&self) -> Result<bool, AdmissionError> {
-        let n = self.forward.len();
-        if n <= 1 {
-            return Ok(n == 1);
-        }
-        let budget = self.debit.scratch();
-        charge_rows::<bool>(&budget, n)?;
-        charge_rows::<usize>(&budget, n)?;
-        let mut seen = vec![false; n];
-        let mut pending = Vec::with_capacity(n);
-        for graph in [&self.forward, &self.reverse] {
-            seen.fill(false);
-            seen[0] = true;
-            pending.push(0);
-            let mut reached = 0;
-            while let Some(node) = pending.pop() {
-                reached += 1;
-                for &target in &graph[node] {
-                    budget.check()?;
-                    if !std::mem::replace(&mut seen[target], true) {
-                        pending.push(target);
-                    }
-                }
-            }
-            if reached != n {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-}
-
 /// Only requested groups need to be ordered. An external address outside
 /// this subset either already lives with the receiver or is its refusal.
 pub(super) fn send_order(
@@ -915,7 +890,8 @@ pub(super) fn send_order(
 ) -> Result<Vec<usize>, AdmissionError> {
     // Only the order outlives the walk.
     let work = budget.scratch();
-    let GroupIndex { addresses, .. } = index(recipe, groups, &work)?;
+    let loose_hashes: Vec<ContentHash> = recipe.groups.iter().map(|g| g.hash).collect();
+    let GroupIndex { addresses, .. } = index(recipe, groups, &loose_hashes, &work)?;
     let count = groups.len();
     charge_rows::<Vec<usize>>(&work, count)?;
     charge_rows::<usize>(&work, count.saturating_mul(2))?;
@@ -943,33 +919,4 @@ pub(super) fn send_order(
         ));
     }
     Ok(order)
-}
-
-fn acyclic(
-    graph: &[Vec<usize>],
-    mut indegree: Vec<usize>,
-    mut pending: Vec<usize>,
-    budget: &Debit<'_>,
-    mut visit: impl FnMut(usize),
-) -> Result<bool, AdmissionError> {
-    pending.extend(
-        indegree
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &n)| (n == 0).then_some(i)),
-    );
-    let mut removed = 0;
-    while let Some(node) = pending.pop() {
-        budget.check()?;
-        removed += 1;
-        visit(node);
-        for &target in &graph[node] {
-            budget.check()?;
-            indegree[target] -= 1;
-            if indegree[target] == 0 {
-                pending.push(target);
-            }
-        }
-    }
-    Ok(removed == graph.len())
 }

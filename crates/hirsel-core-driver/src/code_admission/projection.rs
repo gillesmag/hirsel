@@ -10,7 +10,7 @@ pub(super) fn export_groups(
     roots: Vec<MemberIndex>,
     secondary: &[(usize, usize)],
     out: &[Vec<usize>],
-    groups: &[ObjectRef],
+    group_hashes: &[ContentHash],
     prepared: Option<&super::super::PreparedObjects>,
     retained: &Debit<'_>,
 ) -> Result<Vec<Vec<usize>>, AdmissionError> {
@@ -43,12 +43,12 @@ pub(super) fn export_groups(
         }
         while let Some(group) = pending.pop() {
             budget.check()?;
-            if let Some(closure) = prepared.and_then(|inputs| inputs.projected(groups[group].hash))
+            if let Some(closure) = prepared.and_then(|inputs| inputs.projected(group_hashes[group]))
             {
                 for hash in closure {
                     budget.check()?;
-                    let idx = groups
-                        .binary_search_by_key(&hash, |g| g.hash)
+                    let idx = group_hashes
+                        .binary_search(&hash)
                         .map_err(|_| AdmissionError::Missing(hash))?;
                     add(idx)?;
                 }
@@ -65,4 +65,93 @@ pub(super) fn export_groups(
         exports.push(reached);
     }
     Ok(exports)
+}
+
+// Record each internal edge when resolving the member's slots. The forward and
+// reverse searches then prove strong connectivity without decoding an edge again.
+// The edges of one group are given back when the next group is walked.
+pub(super) struct InternalEdges<'b> {
+    forward: Vec<Vec<usize>>,
+    reverse: Vec<Vec<usize>>,
+    debit: Debit<'b>,
+}
+
+impl<'b> InternalEdges<'b> {
+    pub(super) fn new(members: usize, budget: &Debit<'b>) -> Result<Self, AdmissionError> {
+        let debit = budget.scratch();
+        charge_rows::<Vec<usize>>(&debit, members.saturating_mul(2))?;
+        Ok(Self {
+            forward: vec![Vec::new(); members],
+            reverse: vec![Vec::new(); members],
+            debit,
+        })
+    }
+
+    pub(super) fn push(&mut self, source: usize, target: usize) -> Result<(), AdmissionError> {
+        self.debit.reserve(&mut self.forward[source], 1)?;
+        self.forward[source].push(target);
+        self.debit.reserve(&mut self.reverse[target], 1)?;
+        self.reverse[target].push(source);
+        Ok(())
+    }
+
+    pub(super) fn strongly_connected(&self) -> Result<bool, AdmissionError> {
+        let n = self.forward.len();
+        if n <= 1 {
+            return Ok(n == 1);
+        }
+        let budget = self.debit.scratch();
+        charge_rows::<bool>(&budget, n)?;
+        charge_rows::<usize>(&budget, n)?;
+        let mut seen = vec![false; n];
+        let mut pending = Vec::with_capacity(n);
+        for graph in [&self.forward, &self.reverse] {
+            seen.fill(false);
+            seen[0] = true;
+            pending.push(0);
+            let mut reached = 0;
+            while let Some(node) = pending.pop() {
+                reached += 1;
+                for &target in &graph[node] {
+                    budget.check()?;
+                    if !std::mem::replace(&mut seen[target], true) {
+                        pending.push(target);
+                    }
+                }
+            }
+            if reached != n {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+pub(super) fn acyclic(
+    graph: &[Vec<usize>],
+    mut indegree: Vec<usize>,
+    mut pending: Vec<usize>,
+    budget: &Debit<'_>,
+    mut visit: impl FnMut(usize),
+) -> Result<bool, AdmissionError> {
+    pending.extend(
+        indegree
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &n)| (n == 0).then_some(i)),
+    );
+    let mut removed = 0;
+    while let Some(node) = pending.pop() {
+        budget.check()?;
+        removed += 1;
+        visit(node);
+        for &target in &graph[node] {
+            budget.check()?;
+            indegree[target] -= 1;
+            if indegree[target] == 0 {
+                pending.push(target);
+            }
+        }
+    }
+    Ok(removed == graph.len())
 }

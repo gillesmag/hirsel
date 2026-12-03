@@ -95,13 +95,13 @@ pub(in crate::native) fn prepare_std_unit(
         len: instance.code.len() as u64,
     };
     let bytes = annex.encode();
-    let code = BodyRef {
+    let code = BodyRef::loose(
         body,
-        annex: ObjectRef {
+        ObjectRef {
             hash: ObjectKind::Annex.hash(&bytes),
             len: bytes.len() as u64,
         },
-    };
+    );
     Ok(Unit {
         code,
         module: UnitModule::Decoded(Box::new(module)),
@@ -138,19 +138,17 @@ fn unit(original: &Module, body: normal::EncodedBody, annex: Annex, module: Modu
         .map(|slot| slot.identity(original))
         .filter_map(|identity| builtin_semantics_number(&identity.definition))
         .collect();
-    let code = BodyRef {
-        body: ObjectRef {
+    let annex_bytes = annex.encode();
+    let code = BodyRef::loose(
+        ObjectRef {
             hash: ObjectKind::Body.hash(&body.bytes),
             len: body.bytes.len() as u64,
         },
-        annex: {
-            let bytes = annex.encode();
-            ObjectRef {
-                hash: ObjectKind::Annex.hash(&bytes),
-                len: bytes.len() as u64,
-            }
+        ObjectRef {
+            hash: ObjectKind::Annex.hash(&annex_bytes),
+            len: annex_bytes.len() as u64,
         },
-    };
+    );
     Unit {
         code,
         module: UnitModule::Decoded(Box::new(module)),

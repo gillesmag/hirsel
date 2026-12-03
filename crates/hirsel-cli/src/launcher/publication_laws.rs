@@ -465,7 +465,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
                     .unwrap();
                 let identity = release.body_identity(index).unwrap();
                 (identity.definition.0.name == "sibling")
-                    .then(|| Group::member_address(recipe.groups[g].hash, i as u32))
+                    .then(|| Group::member_address(release.group_hash(g), i as u32))
             })
         })
         .unwrap();
@@ -519,10 +519,12 @@ fn original_inventory(
         .groups
         .iter()
         .map(|row| (Group, row.hash))
+        .chain(recipe.packs.iter().map(|row| (Body, row.hash)))
         .chain(
             recipe
                 .bodies
                 .iter()
+                .filter(|row| row.pack.is_none())
                 .flat_map(|row| [(Body, row.body.hash), (Annex, row.annex.hash)]),
         )
         .chain(recipe.values.iter().map(|row| (Value, row.hash)))

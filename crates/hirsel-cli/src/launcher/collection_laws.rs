@@ -96,6 +96,8 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
     let recipe = |groups, bodies| Recipe {
         exports: fixture.recipe.exports.clone(),
         groups,
+        inline_groups: vec![],
+        packs: vec![],
         bodies,
         foreign_modules: vec![],
         foreign_archives: vec![],
@@ -113,7 +115,7 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
     };
     let kept = put(
         ObjectKind::Recipe,
-        &recipe(vec![kept_group], vec![BodyRef { body, annex }]).encode(),
+        &recipe(vec![kept_group], vec![BodyRef::loose(body, annex)]).encode(),
     );
     let dropped = put(ObjectKind::Recipe, &recipe(vec![], vec![]).encode());
     let assemble = |recipe: ContentHash, image: &[u8]| {

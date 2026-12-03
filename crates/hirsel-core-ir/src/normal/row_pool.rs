@@ -104,7 +104,7 @@ pub(super) fn decode_payload<'b>(
     Ok((module, closures))
 }
 
-fn read_function(input: &mut Read<'_, '_>) -> DecodeResult<Function> {
+pub(super) fn read_function(input: &mut Read<'_, '_>) -> DecodeResult<Function> {
     let instance = Wire::read(input)?;
     let signature = Wire::read(input)?;
     let flags = u8::read(input)?;

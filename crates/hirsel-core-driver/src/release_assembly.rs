@@ -158,15 +158,11 @@ impl Publication {
     ) -> Result<Self, AdmissionError> {
         let mut verified = admit_local(compiler, store, root, limits, &NativeSemantics)?;
         let export = verified.serving();
+        let source = verified.source();
         let archives = std::mem::take(&mut verified.link_archives);
         let (_, recipe, ..) = verified.into_parts();
-        Self::from_closure(root, recipe, archives, &export, |body| {
-            crate::code_admission::read_stored_object(
-                store,
-                ObjectKind::Body,
-                body,
-                &Debit::unlimited(),
-            )
+        Self::from_closure(root, recipe, archives, &export, |code| {
+            source.read_body(code)
         })
     }
 
@@ -228,12 +224,13 @@ impl Publication {
         release: crate::code_admission::RuntimeRelease,
         lease: &crate::code_admission::ReleaseLease<'_>,
     ) -> Result<Self, AdmissionError> {
+        let source = lease.body_source(&release.recipe.packs);
         Self::from_closure(
             release.root(),
             release.recipe,
             release.link_archives,
             &release.closure.export,
-            |body| lease.body(body),
+            |code| source.read_body(code),
         )
     }
 
@@ -242,14 +239,15 @@ impl Publication {
         recipe: Recipe,
         link_archives: LinkArchives,
         export: &crate::code_admission::ExportClosure<()>,
-        body: impl Fn(&ObjectRef) -> Result<Vec<u8>, AdmissionError>,
+        body: impl Fn(&BodyRef) -> Result<Vec<u8>, AdmissionError>,
     ) -> Result<Self, AdmissionError> {
         let entry = &recipe.serve().expect("verified main").identity;
-        let units = export
-            .units
-            .iter()
+        let mut ordered: Vec<_> = export.units.iter().collect();
+        ordered.sort_by_key(|(_, unit)| unit.code.pack);
+        let units = ordered
+            .into_iter()
             .map(|(identity, unit)| {
-                let bytes = Arc::from(body(&unit.code.body)?);
+                let bytes = Arc::from(body(&unit.code)?);
                 let values: crate::instances::Bindings = (!unit.values.is_empty()).then(|| {
                     unit.values
                         .iter()
@@ -933,26 +931,39 @@ impl Publication {
             }
         }
         assert_eq!(old, 1, "B4 modifies the designated inline input");
-        assert_eq!(self.recipe.groups.len(), 1);
-        let frame = crate::code_admission::read_stored_object(
-            store,
-            ObjectKind::Group,
-            &self.recipe.groups[0],
-            &Debit::unlimited(),
-        )
-        .unwrap();
-        let mut group = Group::decode(&frame, &Debit::unlimited()).unwrap();
-        assert_eq!(group.members.len(), 1);
-        let Binding::Builtin(number) = &mut group.members[0].slots[builtin] else {
-            panic!("B4 expects the inline widening builtin");
+        assert_eq!(self.recipe.total_groups(), 1);
+        let group_hash = if let Some(inline) = self.recipe.inline_groups.get_mut(0) {
+            let Binding::Builtin(number) = &mut inline.slots[builtin] else {
+                panic!("B4 expects the inline widening builtin");
+            };
+            assert_eq!(*number, unit.builtins[builtin]);
+            *number += 1;
+            unit.builtins[builtin] = *number;
+            let hash = Group::hash(&inline.to_group().encode());
+            inline.hash = hash;
+            hash
+        } else {
+            let frame = crate::code_admission::read_stored_object(
+                store,
+                ObjectKind::Group,
+                &self.recipe.groups[0],
+                &Debit::unlimited(),
+            )
+            .unwrap();
+            let mut group = Group::decode(&frame, &Debit::unlimited()).unwrap();
+            assert_eq!(group.members.len(), 1);
+            let Binding::Builtin(number) = &mut group.members[0].slots[builtin] else {
+                panic!("B4 expects the inline widening builtin");
+            };
+            assert_eq!(*number, unit.builtins[builtin]);
+            *number += 1;
+            unit.builtins[builtin] = *number;
+            let group = store.put(ObjectKind::Group, &group.encode()).unwrap();
+            self.recipe.groups[0] = group;
+            group.hash
         };
-        assert_eq!(*number, unit.builtins[builtin]);
-        *number += 1;
-        unit.builtins[builtin] = *number;
-        let group = store.put(ObjectKind::Group, &group.encode()).unwrap();
-        self.recipe.groups[0] = group;
         let main = &mut self.recipe.exports[0];
-        main.address = Group::member_address(group.hash, 0);
+        main.address = Group::member_address(group_hash, 0);
         Arc::make_mut(&mut self.addresses).insert(main.identity.clone(), main.address);
         self.root = store
             .put(ObjectKind::Recipe, &self.recipe.encode())

@@ -14,26 +14,30 @@ type Unit = crate::code_admission::AssemblyUnit<crate::code_admission::AdmittedM
 enum PendingUnit<'a> {
     Decoded(Unit),
     Stored {
-        store: &'a CodeStore,
+        source: &'a crate::code_admission::BodySource,
         code: BodyRef,
         values: Vec<(DefPath, Arc<hirsel_core_ir::StaticValue>)>,
     },
 }
 
 impl PendingUnit<'_> {
+    fn pack(&self) -> Option<u32> {
+        match self {
+            Self::Decoded(unit) => unit.code.pack,
+            Self::Stored { code, .. } => code.pack,
+        }
+    }
+
     fn into_parts(self) -> Result<(Module, Arc<Annex>, BodyRef), NativeStop> {
-        let (store, code, values) = match self {
+        let (source, code, values) = match self {
             Self::Decoded(unit) => return Ok((unit.module.into_module(), unit.annex, unit.code)),
             Self::Stored {
-                store,
+                source,
                 code,
                 values,
-            } => (store, code, values),
+            } => (source, code, values),
         };
-        let read = |kind, object: &ObjectRef| {
-            crate::code_admission::read_stored_object(store, kind, object, &Debit::unlimited())
-        };
-        let mut module = normal::assembly_module(&read(ObjectKind::Body, &code.body)?);
+        let mut module = source.read_module(&code)?;
         module
             .bind_constants(|path| {
                 values
@@ -43,7 +47,7 @@ impl PendingUnit<'_> {
             })
             .map_err(|path| NativeStop::Link(format!("missing admitted constant {path}")))?;
         let annex = Annex::read_frame(
-            &read(ObjectKind::Annex, &code.annex)?,
+            &source.read_annex(&code)?,
             module.functions.len(),
             &Debit::unlimited(),
         )
@@ -287,8 +291,11 @@ impl Members {
             .collect();
         let contracts = match prior.and_then(|p| p.contracts.as_ref()) {
             Some((held, contracts)) if *held == key => contracts.clone(),
-            _ => Arc::new(crate::instances::view_results::recipe_contracts(
+            _ if self.retain => Arc::new(crate::instances::view_results::recipe_contracts(
                 views().map(|(id, u)| (id, std::borrow::Cow::Borrowed(u.module.module()))),
+            )?),
+            _ => Arc::new(crate::instances::view_results::recipe_contracts(
+                views().map(|(id, u)| (id, std::borrow::Cow::Owned(u.module.decode_fresh()))),
             )?),
         };
         if self.retain {
@@ -304,7 +311,7 @@ impl Members {
         &mut self,
         prior: Option<&PlaceLink>,
         environment: ContentHash,
-        (store, published): (&Store, Option<&CodeStore>),
+        (store, published): (&Store, Option<&crate::code_admission::BodySource>),
         units: Vec<(Identity, Unit, &Facts)>,
         options: &NativeOptions,
         contracts: &ViewContracts,
@@ -365,8 +372,8 @@ impl Members {
             };
             if product.is_none() {
                 let pending = match published {
-                    Some(store) => PendingUnit::Stored {
-                        store,
+                    Some(source) => PendingUnit::Stored {
+                        source,
                         code: unit.code,
                         values: unit.values,
                     },
@@ -384,7 +391,9 @@ impl Members {
             placed.push((identity, key, optimized, product));
         }
         let retain = self.retain;
-        if published.is_some() {
+        misses.sort_by_key(|(_, _, _, _, pending, _)| pending.pack());
+        if let Some(source) = published {
+            source.clear_pack_cache();
             crate::working_sets::release_unused_pages();
         }
         let emitted = hirsel_guard::in_order(

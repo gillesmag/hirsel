@@ -274,3 +274,156 @@ fn installed_group_refuses_rebinding_even_when_all_bodies_are_installed() {
         ))
     ));
 }
+
+#[test]
+fn multiple_prepared_libraries_cover_disjoint_packages_and_refuse_unused_or_tampered() {
+    use hirsel_core_ir::address::Binding;
+
+    let prefix = tempfile::tempdir().unwrap();
+    let mut fixture = Fixture::new("entry");
+    let helper = fixture.body("helper", "()", "", "return");
+    let helper_addr = fixture.group(&[(helper, vec![])], 0);
+    let entry = fixture.body(
+        "entry",
+        "()",
+        "inst n1 = app@1/main/helper [] []\nfn f1 = n1 g0 extern\n",
+        "step\ncall f1 g0 ()\nreturn",
+    );
+    fixture.recipe.exports[0].address =
+        fixture.group(&[(entry, vec![Binding::External(helper_addr)])], 0);
+
+    // Extra unrelated body for a 3rd prepared library that covers nothing in this recipe.
+    let mut unused_fixture = Fixture::new("unused");
+    let unused_body = unused_fixture.body("unused", "()", "", "return");
+
+    let publish_one = |label: &[u8], f: &Fixture, pair: hirsel_core_ir::release_recipe::BodyRef| {
+        let image = ContentHash::of_bytes(label);
+        let mut record = PreparedLibrary::new(COMPILER.0, image, TARGET);
+        let body_key = ObjectKey {
+            kind: ObjectKind::Body,
+            hash: pair.body.hash,
+        };
+        let annex_key = ObjectKey {
+            kind: ObjectKind::Annex,
+            hash: pair.annex.hash,
+        };
+        record
+            .verify_unit(
+                &std::sync::Arc::from(f.objects[&body_key].as_slice()),
+                f.objects[&annex_key].clone(),
+            )
+            .unwrap();
+        let digest = record.publish(prefix.path()).unwrap();
+        (image, digest)
+    };
+
+    let (img_entry, dig_entry) = publish_one(b"pkg-entry", &fixture, entry);
+    let (img_helper, dig_helper) = publish_one(b"pkg-helper", &fixture, helper);
+    let (img_unused, dig_unused) = publish_one(b"pkg-unused", &unused_fixture, unused_body);
+
+    let mut registration = Registration::default();
+    for (dir, image, record) in [
+        ("pkg_entry", img_entry, dig_entry),
+        ("pkg_helper", img_helper, dig_helper),
+        ("pkg_unused", img_unused, dig_unused),
+    ] {
+        registration.select(
+            TARGET,
+            PreparedSelection {
+                directory: PathBuf::from(dir),
+                image,
+                record,
+            },
+        );
+    }
+    registration.write(prefix.path()).unwrap();
+    let installed = Installed::at(prefix.path()).unwrap().unwrap();
+    assert_eq!(installed.prepared_digests(TARGET).len(), 3);
+
+    let code = CodeStore::new(prefix.path().join("code"));
+    for (key, bytes) in &fixture.objects {
+        code.put(key.kind, bytes).unwrap();
+    }
+
+    let mut prepared = vec![dig_entry, dig_helper];
+    prepared.sort_unstable();
+    fixture.recipe.prepared = prepared.clone();
+
+    let admit = |recipe: &hirsel_core_ir::release_recipe::Recipe| {
+        let bytes = recipe.encode();
+        let root = code.put(ObjectKind::Recipe, &bytes).unwrap().hash;
+        admit_local_installed(
+            COMPILER,
+            &code,
+            root,
+            &limits(),
+            &NativeSemantics,
+            &installed,
+        )
+        .map(|_| ())
+    };
+    admit(&fixture.recipe).expect("two disjoint prepared libraries admit together");
+
+    // Socket Need must omit bodies and annexes from BOTH prepared libraries.
+    let mut covered: Vec<ObjectKey> = fixture
+        .recipe
+        .bodies
+        .iter()
+        .flat_map(|pair| {
+            [
+                ObjectKey {
+                    kind: ObjectKind::Body,
+                    hash: pair.body.hash,
+                },
+                ObjectKey {
+                    kind: ObjectKind::Annex,
+                    hash: pair.annex.hash,
+                },
+            ]
+        })
+        .collect();
+    covered.extend(
+        fixture
+            .recipe
+            .groups
+            .iter()
+            .filter(|g| hirsel_core_ir::address::Group::member_address(g.hash, 0) == helper_addr)
+            .map(|g| ObjectKey {
+                kind: ObjectKind::Group,
+                hash: g.hash,
+            }),
+    );
+    crate::code_admission::code_store::assert_installed_delta(&fixture, &installed, &covered);
+
+    // Listing an unused 3rd prepared library is refused.
+    let mut with_unused = fixture.recipe.clone();
+    with_unused.prepared.push(dig_unused);
+    with_unused.prepared.sort_unstable();
+    assert!(matches!(
+        admit(&with_unused),
+        Err(AdmissionError::Binding("unused prepared library"))
+    ));
+
+    // Tampering one library's digest is refused.
+    let mut bad_digest = fixture.recipe.clone();
+    bad_digest.prepared[1].0[0] ^= 1;
+    bad_digest.prepared.sort_unstable();
+    assert!(matches!(
+        admit(&bad_digest),
+        Err(AdmissionError::Binding("prepared library digest"))
+    ));
+
+    // Tampering one library's on-disk record is refused.
+    let helper_record = prefix
+        .path()
+        .join("core-packages/prepared")
+        .join(dig_helper.to_string());
+    let mut damaged = dig_helper.0.to_vec();
+    damaged.resize(132, 0);
+    std::fs::remove_file(&helper_record).unwrap();
+    std::fs::write(&helper_record, damaged).unwrap();
+    assert!(matches!(
+        admit(&fixture.recipe),
+        Err(AdmissionError::Binding("prepared library digest"))
+    ));
+}

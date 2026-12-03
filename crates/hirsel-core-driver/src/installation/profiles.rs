@@ -55,17 +55,33 @@ impl Installed {
         }
         let cache = installed.cache();
         let mut request = CheckRequest::library_request(sources, &cache)?;
-        let roots = packages
-            .iter()
-            .map(|name| {
-                let major = toolchain_major(name)
-                    .ok_or_else(|| io::Error::other(format!("unknown toolchain library {name}")))?;
-                Ok(Id {
-                    name: name.clone(),
+        let roots = if packages.is_empty() {
+            hirsel_bundled::TOOLCHAIN
+                .iter()
+                .map(|&((name, major), _)| Id {
+                    name: name.into(),
                     major,
                 })
-            })
-            .collect::<io::Result<BTreeSet<_>>>()?;
+                .filter(|id| {
+                    cache
+                        .join(format!("{}-{}.hpkg", id.name, id.major))
+                        .is_file()
+                })
+                .collect::<BTreeSet<_>>()
+        } else {
+            packages
+                .iter()
+                .map(|name| {
+                    let major = toolchain_major(name).ok_or_else(|| {
+                        io::Error::other(format!("unknown toolchain library {name}"))
+                    })?;
+                    Ok(Id {
+                        name: name.clone(),
+                        major,
+                    })
+                })
+                .collect::<io::Result<BTreeSet<_>>>()?
+        };
         request.inputs.packages.extend(
             hirsel_pkg::package_dir::PackageDir::toolchain_dependencies(&roots, || {
                 Ok(Some(hirsel_pkg::installed::InstalledPackages(

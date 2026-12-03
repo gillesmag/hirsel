@@ -19,9 +19,6 @@ impl HostInstallation<'_> {
             return Ok(None);
         }
         let refusal = || AdmissionError::Binding("prepared library digest");
-        let [expected] = recipe.prepared.as_slice() else {
-            return Err(refusal());
-        };
         let current;
         let (installed, compiler) = match self {
             Self::Current(compiler) => {
@@ -30,12 +27,22 @@ impl HostInstallation<'_> {
             }
             Self::Selected(installed, compiler) => (installed, compiler),
         };
-        let library =
-            installed.prepared_objects(compiler, &recipe.launch.target, *expected, budget)?;
+        let libraries = installed.prepared_objects_multi(
+            compiler,
+            &recipe.launch.target,
+            &recipe.prepared,
+            budget,
+        )?;
+        let mut used = vec![false; libraries.library_count()];
         for body in &recipe.bodies {
             budget.check()?;
-            if library.covers(body) {
-                return Ok(Some(library));
+            for (idx, flag) in used.iter_mut().enumerate() {
+                if !*flag && libraries.library_covers(idx, body) {
+                    *flag = true;
+                }
+            }
+            if used.iter().all(|&flag| flag) {
+                return Ok(Some(libraries));
             }
         }
         Err(AdmissionError::Binding("unused prepared library"))
@@ -138,7 +145,11 @@ pub(super) fn admit_local_with_verifier<const ASSEMBLY: bool>(
         .resolve(&recipe, &held)
         .map_err(|e| e.with_limit_context(Some(root), None, None))?;
     let listing = listed_objects(root, &recipe, limits, &held)?;
-    let source = std::sync::Arc::new(BodySource::Store(store.clone()));
+    let source = std::sync::Arc::new(BodySource::store(
+        store.clone(),
+        prepared.as_ref().map(|p| p.objects.clone()),
+        &recipe.packs,
+    ));
     verify_release::<ASSEMBLY>(
         root,
         bytes,
@@ -149,7 +160,17 @@ pub(super) fn admit_local_with_verifier<const ASSEMBLY: bool>(
         verify_core,
         prepared.as_ref(),
         source,
-        |kind, object, budget| read_stored_object(store, kind, object, budget),
+        |kind, object, budget| match read_stored_object(store, kind, object, budget) {
+            Ok(bytes) => Ok(bytes),
+            Err(AdmissionError::Missing(_))
+                if prepared
+                    .as_ref()
+                    .is_some_and(|p| p.contains(kind, object.hash)) =>
+            {
+                read_stored_object(&prepared.as_ref().unwrap().objects, kind, object, budget)
+            }
+            Err(err) => Err(err),
+        },
     )
 }
 
@@ -208,7 +229,7 @@ impl AdmissionStore {
             None,
             |_| Ok(()),
             |root, bytes, recipe, reservation, held| {
-                let source = std::sync::Arc::new(reservation.body_source());
+                let source = std::sync::Arc::new(reservation.body_source(&recipe.packs));
                 verify_release::<true>(
                     root,
                     bytes,

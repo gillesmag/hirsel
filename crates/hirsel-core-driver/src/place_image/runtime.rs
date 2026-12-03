@@ -55,7 +55,7 @@ impl crate::code_admission::RuntimeRelease {
     /// release and its collection lease, without running a second `admit_local`.
     pub fn assemble_place_module(
         &self,
-        published: &CodeStore,
+        _published: &CodeStore,
         lease: &crate::code_admission::ReleaseLease<'_>,
         options: &NativeOptions,
     ) -> Result<BuildProduct, NativeStop> {
@@ -77,7 +77,8 @@ impl crate::code_admission::RuntimeRelease {
             options.optimize = true;
         }
 
-        let main_bytes = lease.body(&main_unit.code.body)?;
+        let body_source = Arc::new(lease.body_source(&self.recipe().packs));
+        let main_bytes = body_source.read_body(&main_unit.code)?;
         let main_decoded =
             normal::decode(&main_bytes, &Debit::unlimited()).map_err(AdmissionError::from)?;
         let serving_recipe =
@@ -102,7 +103,7 @@ impl crate::code_admission::RuntimeRelease {
             if let Some(&address) = self.closure.export.addresses.get(&identity) {
                 addresses.insert(identity.clone(), address);
             }
-            let bytes = lease.body(&source.code.body)?;
+            let bytes = body_source.read_body(&source.code)?;
             let mut decoded =
                 normal::decode(&bytes, &Debit::unlimited()).map_err(AdmissionError::from)?;
             for (slot_index, slot) in decoded.slots.iter().enumerate() {
@@ -141,6 +142,7 @@ impl crate::code_admission::RuntimeRelease {
                 },
             );
         }
+        body_source.clear_pack_cache();
         let export = crate::code_admission::ExportClosure {
             units,
             addresses: Arc::new(addresses),
@@ -157,7 +159,7 @@ impl crate::code_admission::RuntimeRelease {
             options,
             Default::default(),
             None,
-            Some(published),
+            Some(body_source),
             library.as_deref(),
         )
     }
@@ -178,21 +180,10 @@ pub fn read_serve_services(
         .binary_search_by_key(&body_hash, |row| row.body.hash)
         .map(|i| &recipe.bodies[i])
         .map_err(|_| format!("recipe lacks Serve body {body_hash}"))?;
-    let body_bytes = crate::code_admission::read_stored_object(
-        code,
-        ObjectKind::Body,
-        &pair.body,
-        &Debit::unlimited(),
-    )
-    .map_err(|e| e.to_string())?;
+    let source = crate::code_admission::BodySource::store(code.clone(), None, &recipe.packs);
+    let body_bytes = source.read_body(pair).map_err(|e| e.to_string())?;
     let decoded = normal::decode(&body_bytes, &Debit::unlimited()).map_err(|e| e.to_string())?;
-    let annex_bytes = crate::code_admission::read_stored_object(
-        code,
-        ObjectKind::Annex,
-        &pair.annex,
-        &Debit::unlimited(),
-    )
-    .map_err(|e| e.to_string())?;
+    let annex_bytes = source.read_annex(pair).map_err(|e| e.to_string())?;
     let annex = Annex::decode(&annex_bytes, &decoded.module, &Debit::unlimited())
         .map_err(|e| e.to_string())?;
     drop(decoded);
@@ -214,6 +205,13 @@ fn find_member_body(
     recipe: &Recipe,
     address: ContentHash,
 ) -> Result<ContentHash, String> {
+    if let Some(inline) = recipe
+        .inline_groups
+        .iter()
+        .find(|group| Group::member_address(group.hash, 0) == address)
+    {
+        return Ok(inline.body);
+    }
     let read_group = |group_ref: &ObjectRef| -> Result<Group, String> {
         let bytes = crate::code_admission::read_stored_object(
             code,

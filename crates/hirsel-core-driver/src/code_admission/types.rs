@@ -1,16 +1,16 @@
 //! Admission error types, limit context, and streaming body summaries/sources.
-use super::{ObjectKey, check_hash, object_error, read_stored_object, read_verified};
+use super::{ObjectKey, check_hash, object_error, packed, read_stored_object, read_verified};
 use crate::code_store::{CodeStore, Object, ObjectKind};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::decode::{Debit, DecodeError, DecodeLimit};
-use hirsel_core_ir::normal::{DecodedBody, Slot};
-use hirsel_core_ir::release_recipe::ObjectRef;
+use hirsel_core_ir::normal::{DecodedBody, PackedClosure, Slot};
+use hirsel_core_ir::release_recipe::{BodyRef, ObjectRef};
 use hirsel_core_ir::{FuncId, Identity};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Limit {
@@ -241,8 +241,11 @@ pub(super) struct BodySummary {
     pub(super) values: Vec<Arc<hirsel_core_ir::StaticValue>>,
 }
 
-pub(crate) enum BodySource {
-    Store(CodeStore),
+enum BodySourceBackend {
+    Store {
+        store: CodeStore,
+        prepared: Option<CodeStore>,
+    },
     Bundle(BTreeMap<ObjectKey, Arc<[u8]>>),
     Reservation {
         store: CodeStore,
@@ -252,7 +255,58 @@ pub(crate) enum BodySource {
     None,
 }
 
+pub(crate) struct BodySource {
+    backend: BodySourceBackend,
+    packs: Arc<[ObjectRef]>,
+    pack_cache: Mutex<Option<(u32, Arc<PackedClosure>)>>,
+}
+
 impl BodySource {
+    pub(crate) fn store(
+        store: CodeStore,
+        prepared: Option<CodeStore>,
+        packs: &[ObjectRef],
+    ) -> Self {
+        Self {
+            backend: BodySourceBackend::Store { store, prepared },
+            packs: Arc::from(packs),
+            pack_cache: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn bundle(entries: BTreeMap<ObjectKey, Arc<[u8]>>, packs: &[ObjectRef]) -> Self {
+        Self {
+            backend: BodySourceBackend::Bundle(entries),
+            packs: Arc::from(packs),
+            pack_cache: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn reservation(
+        store: CodeStore,
+        prepared: Option<CodeStore>,
+        staged: BTreeMap<ObjectKey, PathBuf>,
+        packs: &[ObjectRef],
+    ) -> Self {
+        Self {
+            backend: BodySourceBackend::Reservation {
+                store,
+                prepared,
+                staged,
+            },
+            packs: Arc::from(packs),
+            pack_cache: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn none() -> Self {
+        Self {
+            backend: BodySourceBackend::None,
+            packs: Arc::from([]),
+            pack_cache: Mutex::default(),
+        }
+    }
+
     pub(crate) fn read_verified(
         &self,
         kind: ObjectKind,
@@ -262,9 +316,20 @@ impl BodySource {
             kind,
             hash: object.hash,
         };
-        match self {
-            Self::Store(store) => read_stored_object(store, kind, object, &Debit::unlimited()),
-            Self::Bundle(entries) => {
+        match &self.backend {
+            BodySourceBackend::Store { store, prepared } => {
+                match read_stored_object(store, kind, object, &Debit::unlimited()) {
+                    Ok(bytes) => Ok(bytes),
+                    Err(AdmissionError::Missing(_)) if prepared.is_some() => read_stored_object(
+                        prepared.as_ref().unwrap(),
+                        kind,
+                        object,
+                        &Debit::unlimited(),
+                    ),
+                    Err(err) => Err(err),
+                }
+            }
+            BodySourceBackend::Bundle(entries) => {
                 let bytes = entries
                     .get(&key)
                     .ok_or(AdmissionError::Missing(object.hash))?;
@@ -274,7 +339,7 @@ impl BodySource {
                 check_hash(kind.hash(bytes), object.hash)?;
                 Ok(bytes.to_vec())
             }
-            Self::Reservation {
+            BodySourceBackend::Reservation {
                 store,
                 prepared,
                 staged,
@@ -294,8 +359,77 @@ impl BodySource {
                     Err(AdmissionError::Missing(object.hash))
                 }
             }
-            Self::None => Err(AdmissionError::Missing(object.hash)),
+            BodySourceBackend::None => Err(AdmissionError::Missing(object.hash)),
         }
+    }
+
+    pub(crate) fn clear_pack_cache(&self) {
+        *self.pack_cache.lock().unwrap() = None;
+    }
+
+    fn load_pack(&self, pack_idx: u32) -> Result<Arc<PackedClosure>, AdmissionError> {
+        if let Some((cached_idx, cached)) = self.pack_cache.lock().unwrap().as_ref()
+            && *cached_idx == pack_idx
+        {
+            return Ok(Arc::clone(cached));
+        }
+        let pack_ref = self
+            .packs
+            .get(pack_idx as usize)
+            .ok_or(AdmissionError::Malformed("body pack index out of range"))?;
+        let compressed = self.read_verified(ObjectKind::Body, pack_ref)?;
+        let decoded = Arc::new(packed::decode_pack(
+            &compressed,
+            pack_ref.hash,
+            &Debit::unlimited(),
+        )?);
+        *self.pack_cache.lock().unwrap() = Some((pack_idx, Arc::clone(&decoded)));
+        Ok(decoded)
+    }
+
+    pub(crate) fn read_module(
+        &self,
+        pair: &BodyRef,
+    ) -> Result<hirsel_core_ir::Module, AdmissionError> {
+        let Some(pack_idx) = pair.pack else {
+            let bytes = self.read_verified(ObjectKind::Body, &pair.body)?;
+            return Ok(hirsel_core_ir::normal::assembly_module(&bytes));
+        };
+        let pack = self.load_pack(pack_idx)?;
+        let entry = pack
+            .find_body(pair.body.hash)
+            .ok_or(AdmissionError::Missing(pair.body.hash))?;
+        Ok(pack.unpack_module(entry)?)
+    }
+
+    pub(crate) fn read_body(&self, pair: &BodyRef) -> Result<Vec<u8>, AdmissionError> {
+        let Some(pack_idx) = pair.pack else {
+            return self.read_verified(ObjectKind::Body, &pair.body);
+        };
+        let pack = self.load_pack(pack_idx)?;
+        let entry = pack
+            .find_body(pair.body.hash)
+            .ok_or(AdmissionError::Missing(pair.body.hash))?;
+        let bytes = pack.unpack_body(entry, &Debit::unlimited())?;
+        if bytes.len() as u64 != pair.body.len {
+            return Err(AdmissionError::Hash(pair.body.hash));
+        }
+        Ok(bytes)
+    }
+
+    pub(crate) fn read_annex(&self, pair: &BodyRef) -> Result<Vec<u8>, AdmissionError> {
+        let Some(pack_idx) = pair.pack else {
+            return self.read_verified(ObjectKind::Annex, &pair.annex);
+        };
+        let pack = self.load_pack(pack_idx)?;
+        let entry = pack
+            .find_body(pair.body.hash)
+            .ok_or(AdmissionError::Missing(pair.body.hash))?;
+        let bytes = pack.annex_bytes(entry);
+        if bytes.len() as u64 != pair.annex.len {
+            return Err(AdmissionError::Hash(pair.annex.hash));
+        }
+        Ok(bytes.to_vec())
     }
 }
 

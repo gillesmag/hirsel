@@ -320,18 +320,22 @@ impl Drop for Reservation<'_> {
 }
 
 impl Reservation<'_> {
-    pub(super) fn body_source(&self) -> BodySource {
+    pub(super) fn body_source(
+        &self,
+        packs: &[hirsel_core_ir::release_recipe::ObjectRef],
+    ) -> BodySource {
         let staged = self
             .objects
             .iter()
             .filter(|(_, row)| row.received)
             .map(|(&key, _)| (key, self.staged_path(key).expect("received in staging")))
             .collect();
-        BodySource::Reservation {
-            store: self.owner.store.clone(),
-            prepared: self.prepared.as_ref().map(|p| p.objects.clone()),
+        BodySource::reservation(
+            self.owner.store.clone(),
+            self.prepared.as_ref().map(|p| p.objects.clone()),
             staged,
-        }
+            packs,
+        )
     }
 
     pub(super) fn read(

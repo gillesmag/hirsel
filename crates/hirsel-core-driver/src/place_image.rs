@@ -203,6 +203,7 @@ impl VerifiedRelease {
         drop(phase);
         let root = self.root();
         let toolchain = self.recipe().toolchain.clone();
+        let body_source = published.map(|_| self.source());
         drop(self);
         assemble_place_closure(
             root,
@@ -214,7 +215,7 @@ impl VerifiedRelease {
             options,
             counters,
             retained,
-            published,
+            body_source,
             library,
         )
     }
@@ -260,7 +261,7 @@ fn assemble_place_closure(
     options: NativeOptions,
     mut counters: crate::reach::ReachCounters,
     mut retained: Option<&mut PlaceLink>,
-    published: Option<&CodeStore>,
+    body_source: Option<Arc<crate::code_admission::BodySource>>,
     library: Option<&Path>,
 ) -> Result<BuildProduct, NativeStop> {
     let schema = Some(serving_recipe.schema);
@@ -368,33 +369,35 @@ fn assemble_place_closure(
     drop(export.addresses);
     let (objects, symbols, sites, compiled, use_retained) = if options.backend == Backend::Llvm {
         let phase = crate::meter::trace::span("Place partitioned LLVM emission");
-        for unit in export.units.values() {
-            activation::collect_bindings(unit.module.module(), &mut table)?;
+        let mut ordered: Vec<_> = export.units.into_iter().collect();
+        ordered.sort_by_key(|(_, unit)| unit.code.pack);
+        let mut units: BTreeMap<Identity, Unit> = BTreeMap::new();
+        for (identity, unit) in ordered {
+            let module = unit.module.into_module();
+            activation::collect_bindings(&module, &mut table)?;
+            let values: crate::instances::Bindings = (!unit.values.is_empty()).then(|| {
+                unit.values
+                    .into_iter()
+                    .map(|(path, v)| (path, Arc::unwrap_or_clone(v)))
+                    .collect()
+            });
+            units.insert(
+                identity,
+                Unit {
+                    code: unit.code,
+                    module: UnitModule::Decoded(Box::new(module)),
+                    values,
+                    annex: unit.annex,
+                    builtins: unit.builtins,
+                    memo: None,
+                    coverage: None,
+                },
+            );
         }
-        let mut units: BTreeMap<Identity, Unit> = export
-            .units
-            .into_iter()
-            .map(|(identity, unit)| {
-                let values: crate::instances::Bindings = (!unit.values.is_empty()).then(|| {
-                    unit.values
-                        .into_iter()
-                        .map(|(path, v)| (path, Arc::unwrap_or_clone(v)))
-                        .collect()
-                });
-                (
-                    identity,
-                    Unit {
-                        code: unit.code,
-                        module: UnitModule::Decoded(Box::new(unit.module.into_module())),
-                        values,
-                        annex: unit.annex,
-                        builtins: unit.builtins,
-                        memo: None,
-                        coverage: None,
-                    },
-                )
-            })
-            .collect();
+        if let Some(source) = &body_source {
+            source.clear_pack_cache();
+        }
+        drop(body_source);
         let std = std_side(&units, entry, library, &options)?;
         counters.std_lowered = std.lowered;
         let mut entered = vec![placement.activation.identity.clone(), server_adapter_id];
@@ -477,18 +480,40 @@ fn assemble_place_closure(
         let mut bound = BTreeMap::new();
         let phase = crate::meter::trace::span("Place member emission");
         let mut objects = Vec::with_capacity(export.units.len());
-        let facts = export
-            .units
-            .values()
-            .map(|unit| {
-                members.facts(
-                    retained.as_deref(),
-                    unit.code.body.hash,
-                    unit.module.module(),
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let facts = if retained.is_some() {
+            export
+                .units
+                .values()
+                .map(|unit| {
+                    members.facts(
+                        retained.as_deref(),
+                        unit.code.body.hash,
+                        unit.module.module(),
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            let mut ordered: Vec<_> = export.units.values().enumerate().collect();
+            ordered.sort_by_key(|(_, unit)| unit.code.pack);
+            let mut slots = vec![None; export.units.len()];
+            for (index, unit) in ordered {
+                let fact = if unit.module.is_owned() {
+                    members.facts(None, unit.code.body.hash, unit.module.module())?
+                } else {
+                    let module = unit.module.decode_fresh();
+                    members.facts(None, unit.code.body.hash, &module)?
+                };
+                slots[index] = Some(fact);
+            }
+            slots
+                .into_iter()
+                .map(|slot| slot.expect("every unit fact computed"))
+                .collect()
+        };
         let contracts = members.contracts(retained.as_deref(), &export.units, &facts)?;
+        if let Some(source) = &body_source {
+            source.clear_pack_cache();
+        }
         for facts in &facts {
             activation::merge_bindings(&mut table, &facts.bindings)?;
         }
@@ -501,11 +526,12 @@ fn assemble_place_closure(
         let placed = members.units(
             retained.as_deref(),
             environment,
-            (&store, published),
+            (&store, body_source.as_deref()),
             units,
             &options,
             &contracts,
         )?;
+        drop(body_source);
         drop(facts);
         drop(contracts);
         for (identity, member, sites) in placed {

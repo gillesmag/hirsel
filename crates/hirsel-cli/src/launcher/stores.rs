@@ -195,7 +195,8 @@ impl Images for Stores {
             let key = key_of;
             code.insert(key(ObjectKind::Recipe, record.recipe));
             code.extend(recipe.groups.iter().map(|g| key(ObjectKind::Group, g.hash)));
-            for pair in &recipe.bodies {
+            code.extend(recipe.packs.iter().map(|p| key(ObjectKind::Body, p.hash)));
+            for pair in recipe.bodies.iter().filter(|pair| pair.pack.is_none()) {
                 code.insert(key(ObjectKind::Body, pair.body.hash));
                 code.insert(key(ObjectKind::Annex, pair.annex.hash));
             }

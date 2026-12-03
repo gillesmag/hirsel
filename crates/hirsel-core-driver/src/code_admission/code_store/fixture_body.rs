@@ -265,10 +265,7 @@ fn assert_retired_frames(harness: &Harness) {
         .unwrap();
     old[..10].copy_from_slice(b"HIRBODY\0\x03\0");
     fixture.recipe.bodies.clear();
-    let old = BodyRef {
-        body: fixture.object(ObjectKind::Body, old),
-        annex: callee.annex,
-    };
+    let old = BodyRef::loose(fixture.object(ObjectKind::Body, old), callee.annex);
     fixture.recipe.bodies.push(old);
     let callee = fixture.group(&[(old, vec![])], 0);
     let entry = fixture.body("entry", "()", &uses("old"), "call f1 g0 ()\nreturn");
@@ -299,6 +296,7 @@ fn assert_retired_frames(harness: &Harness) {
         (6, "hirsel.release-recipe.v6"),
         (7, "hirsel.release-recipe.v7"),
         (8, "hirsel.release-recipe.v8"),
+        (9, "hirsel.release-recipe.v9"),
     ] {
         let retired = [b"HIRRECIP\0".as_slice(), &[version, 0, 5, 0]].concat();
         let root = ContentHash::of_parts(domain, [&retired[..]]);

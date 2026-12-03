@@ -14,6 +14,7 @@ pub(crate) struct Write<'order, 'm, 'b> {
     pub(super) local: Option<BodyOrder<'b>>,
     pub(super) closure: bool,
     pub(super) abi: bool,
+    pub(super) raw_ids: bool,
     pub(super) abi_closures: Option<&'m [Option<ContentHash>]>,
     pub(super) site_files: std::collections::BTreeMap<(std::sync::Arc<str>, ContentHash), usize>,
 }
@@ -26,8 +27,16 @@ impl<'order, 'm, 'b> Write<'order, 'm, 'b> {
             local: None,
             closure: false,
             abi: false,
+            raw_ids: false,
             abi_closures: None,
             site_files: Default::default(),
+        }
+    }
+
+    pub(super) fn raw_writer(module: &'order mut ModuleOrder<'m>) -> Self {
+        Self {
+            raw_ids: true,
+            ..Self::module(module)
         }
     }
 
@@ -167,7 +176,11 @@ impl<'a, 'b> Read<'a, 'b> {
         let bytes = bytes
             .strip_prefix(magic)
             .ok_or_else(|| invalid("normal form header"))?;
-        Ok(Self {
+        Ok(Self::raw(bytes, budget))
+    }
+
+    pub(crate) fn raw(bytes: &'a [u8], budget: &'b Debit<'b>) -> Self {
+        Self {
             budget,
             depth: 1,
             bytes,
@@ -177,7 +190,7 @@ impl<'a, 'b> Read<'a, 'b> {
             instance_closures: Vec::new(),
             global_refs: [None; 5],
             local_refs: [None; 6],
-        })
+        }
     }
 
     pub(crate) fn take(&mut self, n: usize) -> DecodeResult<&'a [u8]> {
@@ -506,6 +519,8 @@ macro_rules! rows {
             fn write(&self, out: &mut Write<'_, '_, '_>) {
                 if out.closure {
                     self.0.write(out);
+                } else if out.raw_ids {
+                    out.count(self.0 as usize);
                 } else if out.abi {
                     let hash = match out.abi_closures {
                         Some(closures) => closures[self.0 as usize].expect("ABI shape hash"),
@@ -947,7 +962,7 @@ fn write_codecs<T: Wire>(codec: &Option<T>, key: &Option<T>, out: &mut Write<'_,
     }
 }
 
-mod shape;
+pub(super) mod shape;
 
 impl Wire for Site {
     fn write(&self, out: &mut Write<'_, '_, '_>) {
