@@ -428,6 +428,14 @@ impl CheckProduct {
             root_limit,
             n_place,
             exit_status: decl.exit,
+            sizing: options
+                .sizing
+                .as_ref()
+                .map(|sizing| {
+                    self.sizing_evidence(sizing, &options.target, Some(root_limit))
+                        .map_err(NativeStop::Entry)
+                })
+                .transpose()?,
             grants: foreign.grants,
         };
         let installed =

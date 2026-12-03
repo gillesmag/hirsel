@@ -30,7 +30,7 @@ fn decide_on(mut r: Rig, d: Bytes, take diff: launcher.Grants, take verdict: ope
         Some(AwaitDecision(x)) => x,
         _ => operator.Decision(gate_toolchain: None, tree: None, root: None, stage: AdmissionStage,
             grants: launcher.no_grants(), approvals: None, migration: None,
-            triggers: operator.no_triggers(), classes: list.new()),
+            triggers: operator.no_triggers(), classes: list.new(), sizing: None),
     }
     shown.grants = take diff
     decide_with(mut r, d, take shown, take verdict)
@@ -196,7 +196,7 @@ fn entry_of(identity: u8, revision: u8) -> runner.Exported {
 fn describing(digest: Bytes, take entries: List[runner.Exported]) -> runner.Describe {
     runner.Describe(digest: clone(digest), target: "t", n_place: 1u64, revision: clone(digest),
         exported: take entries, tables: list.new(), bindings: list.new(), hooks: list.new(),
-        bucket_cutover: false)
+        bucket_cutover: false, sizing: None)
 }
 
 // L54 `deploy_preview` (launch.md "Deploy preview"): the deploy's report shows what NEW

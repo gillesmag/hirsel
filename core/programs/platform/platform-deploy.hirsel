@@ -200,12 +200,12 @@ fn drift(mut h: Host, name: String, g: GroupRow, take cut: Cut, now: Now, mut ou
     }
     let p = Prep(control: cut.control, attempt: retry.attempt, retry_of: retry.retry_of,
         incarnation: g.incarnation, old: cut.old, assembly: clone(retry.assembly),
-        image: clone(retry.image), target: string.new(), n_place: 0u64, stage: Exporting,
-        describe: clone(retry.describe), release: clone(retry.release), helper: None,
-        aborting: false, discarded: discarded, old_exported: list.new(),
-        preview: clone(retry.preview), scanned: false, required_entries: list.new(),
-        old_binding: clone(retry.old_binding), held: retry_held, holding: false,
-        rows: clone(retry.row_history))
+        image: clone(retry.image), target: string.new(), n_place: 0u64, root_limit: 0u64,
+        reviewed_sizing: None, stage: Exporting, describe: clone(retry.describe),
+        release: clone(retry.release), helper: None, aborting: false, discarded: discarded,
+        old_exported: list.new(), preview: clone(retry.preview), scanned: false,
+        required_entries: list.new(), old_binding: clone(retry.old_binding), held: retry_held,
+        holding: false, rows: clone(retry.row_history))
     let mut v = vol_read(h, name)
     v.cut = None
     v.prep = Some(p)

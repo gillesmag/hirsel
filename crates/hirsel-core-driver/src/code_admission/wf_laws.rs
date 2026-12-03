@@ -148,6 +148,7 @@ impl ReleaseFixture {
                 root_limit: 4096,
                 n_place: 0,
                 exit_status: false,
+                sizing: None,
                 grants: vec![],
             },
         };

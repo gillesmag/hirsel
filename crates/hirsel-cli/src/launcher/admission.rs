@@ -82,6 +82,7 @@ pub(crate) struct Summary {
     pub(crate) n_place: u64,
     /// The law gate's green verdict when the admission ran it.
     pub(crate) gate: Option<Green>,
+    pub(crate) sizing: Option<Vec<u8>>,
 }
 
 /// A green law gate ("The verdict"): the submitted tree's digest, the root R it publishes,
@@ -214,6 +215,7 @@ impl Wire for Summary {
             w.bytes(&green.root);
             w.bytes(&green.toolchain);
         });
+        w.option(&self.sizing, |w, sizing| w.bytes(sizing));
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
         Ok(Summary {
@@ -229,6 +231,7 @@ impl Wire for Summary {
                     toolchain: r.bytes()?,
                 })
             })?,
+            sizing: r.option(|r| r.bytes())?,
         })
     }
 }

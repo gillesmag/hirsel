@@ -62,6 +62,7 @@ mod revision;
 pub mod sdk_command;
 mod sealed_store;
 mod secret_cli;
+mod sizing;
 mod tape_cli;
 mod test_output;
 mod toolchain;

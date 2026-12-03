@@ -80,6 +80,8 @@ pub struct NativeOptions {
     /// Optional explicit list of closed function exports for `OutputKind::Module` (PACK-14/15).
     pub module_exports: Vec<crate::ExportSelection>,
     pub root_limit: u64,
+    /// The package's checked pure sizing entry for recipe publication.
+    pub sizing: Option<hirsel_core_ids::DefPath>,
     /// When the development launcher supplied the root default, the entry's
     /// reach selects the Place profile. Explicit and recorded roots are fixed.
     pub default_place_root: Option<u64>,
@@ -248,6 +250,7 @@ impl NativeOptions {
             exec_grants: vec![],
             env_patterns: None,
             logical_charge_report: None,
+            sizing: None,
             test_sweep: None,
             observed: None,
             remote: None,

@@ -162,8 +162,8 @@ fn roll_class_child(mut h: Host, name: String, only: Option[ClassId], mut out: L
         return
     }
     if let Ok(requests) = prepare_release(mut h, name, None, built.assembly, built.digest,
-        built.target, built.n_place, launcher.no_grants(), None, None, Some(clone(built.selection)),
-        None) {
+        built.target, built.n_place, built.selection.root_limit, None, launcher.no_grants(), None,
+        None, Some(clone(built.selection)), None) {
         for q in requests {
             list.push(mut out, clone(q))
         }

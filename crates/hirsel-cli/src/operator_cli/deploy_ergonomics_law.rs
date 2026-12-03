@@ -264,6 +264,7 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
                         .collect(),
                 },
                 classes: vec![],
+                sizing: None,
             },
         };
         let hash = Sha256::digest(plan.encode()).to_vec();

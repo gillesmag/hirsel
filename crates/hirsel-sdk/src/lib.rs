@@ -484,6 +484,7 @@ pub struct Describe {
     pub bindings: Vec<HttpBinding>,
     pub hooks: Vec<Hook>,
     pub bucket_cutover: bool,
+    pub sizing: Option<Vec<u8>>,
 }
 
 pub struct Hook {

@@ -1,0 +1,19 @@
+pkg_v1.Package(
+    name: "hirsel.ai/sized_ingress_fixture",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main"), ("declaration.hirsel", "sizing_fixture")],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("runner", Path(package: "runner", major: 1, path: "../..", authority: [Args, Clock, Random, Tasks, Net, Secret, Cred, Telemetry, Dir, Process, Stderr])),
+        ("store", Path(package: "store", major: 1, path: "../../../store", authority: [Dir, Clock, Random, Telemetry, Tasks])),
+    ],
+    build: Some(Build(root_limit: Some(1073741824))),
+    place: Some(Place(n_place: Some(1048576))),
+    deploy: Some(Deploy(places: [], trusted: Some(true))),
+    program: Some(Program(sizing: Some("main.sizing"), grants: Some([
+        Clock, Random, Tasks,
+        Net(Listen(cidr: "127.0.0.1/32", first_port: 80, last_port: 443)),
+    ]))),
+)

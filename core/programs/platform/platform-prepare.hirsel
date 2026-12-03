@@ -6,22 +6,24 @@
 // checking each answer before the next step. `image` is NEW's image digest and `target`
 // and `n_place` the verified recipe's, which the preview must report.
 fn prepare(mut h: Host, name: String, request: Bytes, attempt: launcher.Attempt, assembly: Bytes,
-    image_digest: Bytes, target: String, n_place: u64, grants: launcher.Grants, fetch_ns: Option[
-    u64], assemble_ns: Option[u64]) -> Result[List[launcher.Request], Refused] waits {
+    image_digest: Bytes, target: String, n_place: u64, root_limit: u64, reviewed_sizing: Option[
+    Bytes], grants: launcher.Grants, fetch_ns: Option[u64], assemble_ns: Option[u64]) -> Result[
+    List[launcher.Request], Refused] waits {
     prepare_release(mut h, name, Some((clone(request), attempt)), assembly, image_digest, target,
-        n_place, grants, fetch_ns, assemble_ns, None, None)
+        n_place, root_limit, reviewed_sizing, grants, fetch_ns, assemble_ns, None, None)
 }
 
 fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.Attempt)],
-    assembly: Bytes, image_digest: Bytes, target: String, n_place: u64, grants: launcher.Grants,
-    fetch_ns: Option[u64], assemble_ns: Option[u64], rollout: Option[ClassSelection],
-    control: Option[runner.StoreControl]) -> Result[List[launcher.Request], Refused] waits {
+    assembly: Bytes, image_digest: Bytes, target: String, n_place: u64, root_limit: u64,
+    reviewed_sizing: Option[Bytes], grants: launcher.Grants, fetch_ns: Option[u64],
+    assemble_ns: Option[u64], rollout: Option[ClassSelection], control: Option[
+    runner.StoreControl]) -> Result[List[launcher.Request], Refused] waits {
     let (required, held) = match request {
         Some((d, _)) => (deploy_required_entries(h, d)?, deploy_held(h, d)?),
         None => (list.new(), runner.fate.none()),
     }
     let shown = operator.Preview(grants: clone(grants), entries: list.new(),
-        triggers: operator.no_triggers(), migration: None)
+        triggers: operator.no_triggers(), migration: None, sizing: None)
     let g = group_row(h, name)? ?=> |_| Unknown
     if let Some(_) = g.retiring {
         return Error(Retiring)
@@ -111,13 +113,30 @@ fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.A
     }
     let p = Prep(control: option.is_some(control), attempt: attempt, retry_of: None,
         incarnation: g.incarnation, old: old, assembly: clone(assembly), image: clone(image_digest),
-        target: string.from(target), n_place: n_place, stage: Describing, describe: list.new(),
+        target: string.from(target), n_place: n_place, root_limit,
+        reviewed_sizing: clone(reviewed_sizing), stage: Describing, describe: list.new(),
         release: list.new(), helper: take helper, aborting: false, discarded: None,
         old_exported: list.new(), preview: take shown, scanned: false,
         required_entries: take required, old_binding: None, held: take held, holding: false,
         rows: None)
     set_prep(mut h, name, Some(take p))
     Ok(take out)
+}
+
+fn sizing_incomplete(sizing: Option[operator.SizingReview]) -> bool noalloc {
+    match sizing {
+        Some(review) => !review.complete,
+        None => false,
+    }
+}
+
+fn reviewed_sizing_changed(reviewed: Option[Bytes], observed: Option[operator.SizingReview]) ->
+    bool noalloc {
+    match (view reviewed, view observed) {
+        (Some(raw), Some(review)) => raw != review.evidence,
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
 }
 
 fn prep_fail(mut h: Host, name: String, take p: Prep, why: String, old_live: bool, mut out: List[
@@ -264,9 +283,22 @@ fn answered(mut h: Host, c: launcher.Child, said: Bytes, now: Now, mut out: List
     match p.stage {
         Describing => prep_description(mut h, name, g, take p, said, mut out),
         Previewing(count) => match previewed(said, p, count) {
-            Ok((describe, release, exported)) => {
+            Ok((describe, release, exported, sizing)) => {
                 p.describe = describe
                 p.release = release
+                p.preview.sizing = sizing
+                if reviewed_sizing_changed(p.reviewed_sizing, p.preview.sizing) {
+                    prep_fail_as(mut h, name, take p,
+                        "candidate sizing differs from the reviewed recipe", ConflictClass, true,
+                        mut out)
+                    return
+                }
+                if sizing_incomplete(p.preview.sizing) {
+                    p.holding = true
+                    prep_fail(mut h, name, take p, "sizing requires deployment inputs", true,
+                        mut out)
+                    return
+                }
                 p.preview.entries = entry_diff(p.old_exported, exported)
                 if !keeps_entries(p.required_entries, exported) {
                     prep_fail_as(mut h, name, take p,
@@ -845,6 +877,8 @@ type Prep {
     image: Bytes,
     target: String,
     n_place: u64,
+    root_limit: u64,
+    reviewed_sizing: Option[Bytes],
     stage: Stage,
     // NEW's exact Describe bytes and release, from the preview's answer.
     describe: Bytes,

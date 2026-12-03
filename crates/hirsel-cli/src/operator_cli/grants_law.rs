@@ -26,6 +26,7 @@ fn recipe(grants: &[(GrantKind, &[&str])]) -> Recipe {
             root_limit: 1,
             n_place: 1,
             exit_status: false,
+            sizing: None,
             grants: grants
                 .iter()
                 .enumerate()

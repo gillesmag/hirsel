@@ -30,9 +30,21 @@ pub type EffectiveSizes {
     ingress: Option[EffectiveIngressSizes],
 }
 
-pub type SizeReport {
+pub type SizeH3Report: codec + send {
+    connections: u32,
+    unvalidated: u32,
+    streams: u64,
+    connection_window: u64,
+    stream_window: u64,
+    send_bytes: u64,
+    task_bytes: u64,
+}
+
+pub type SizeReport: codec + send {
     root: SizeRootProof,
     digest: Bytes,
+    h3: Option[SizeH3Report],
+    resident: Option[store.PlaceResident],
 }
 
 pub opaque type SizePlan {
@@ -141,8 +153,27 @@ pub fn fit(request: Sizing, shape: SizingShape, pins: SizeOverrides) -> Result[S
         pins) ?=> |_| SizeOverflow(path: "root_limit", operation: "sizing overrides encoding")
     bind_resolved_sizes(mut proof_inputs, sizes)
     let digest = size_root_digest(proof_inputs, root)?
+    let h3 = if let Some(edge) = view sizes.ingress {
+        if let Some((limits, task_bytes)) = edge.h3 {
+            Some(SizeH3Report(connections: limits.connections_max,
+                unvalidated: limits.unvalidated_max, streams: limits.max_streams_bidi,
+                connection_window: limits.initial_max_data,
+                stream_window: limits.initial_max_stream_data, send_bytes: limits.send_bytes,
+                task_bytes))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+    let resident: Option[store.PlaceResident] = if let Some(
+        fitted_owner_for_report) = view sizes.place {
+        Some(clone(fitted_owner_for_report.store.resident))
+    } else {
+        None
+    }
     Ok(SizePlan(shape: clone(shape), sizes: take sizes,
-        report: SizeReport(root: take root, digest: take digest)))
+        report: SizeReport(root: take root, digest: take digest, h3, resident)))
 }
 
 fn bind_resolved_sizes(mut out: Bytes, sizes: EffectiveSizes) {

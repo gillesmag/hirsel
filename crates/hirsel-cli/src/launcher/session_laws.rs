@@ -478,11 +478,12 @@ fn session_vectors() {
                     },
                     target: "t".into(),
                     n_place: 3,
+                    sizing: None,
                     gate: None,
                 },
                 "l".into(),
             ),
-            "0e0000000807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc000400000000000000080000000000000100000005000000436c6f636b01000000050000004469723d610100000074030000000000000000000000010000006c",
+            "0e0000000807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc000400000000000000080000000000000100000005000000436c6f636b01000000050000004469723d61010000007403000000000000000000000000000000010000006c",
         ),
         (
             Event::Admitted(
@@ -497,6 +498,7 @@ fn session_vectors() {
                     },
                     target: "t".into(),
                     n_place: 3,
+                    sizing: None,
                     gate: Some(Green {
                         tree: vec![0xaa],
                         root: vec![0xbb],
@@ -505,7 +507,7 @@ fn session_vectors() {
                 },
                 "l".into(),
             ),
-            "0e0000000807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc000400000000000000080000000000000100000005000000436c6f636b01000000050000004469723d61010000007403000000000000000100000001000000aa01000000bb01000000cc010000006c",
+            "0e0000000807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc000400000000000000080000000000000100000005000000436c6f636b01000000050000004469723d61010000007403000000000000000100000001000000aa01000000bb01000000cc00000000010000006c",
         ),
         (
             Event::Assembled(attempt(), (0..32).collect(), vec![0xdd; 32], 5, 6),

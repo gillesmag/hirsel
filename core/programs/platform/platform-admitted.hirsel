@@ -53,6 +53,14 @@ fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Sum
     let mut facts = decision_of(row.input, summary.gate, AdmissionStage, grants,
         operator.no_triggers())
     facts.root = Some(clone(root))
+    if let Some(raw) = view summary.sizing {
+        let Ok(review) = sizing_review(raw) else {
+            list.push(mut out, Release(a))
+            fail_request(mut h, request, InvalidClass, "invalid recipe sizing evidence")
+            return
+        }
+        facts.sizing = Some(take review)
+    }
     if display != "" {
         facts.approvals = Some(operator.Approvals(r: clone(root), foreign: take foreign,
             exec: take exec, text: string.from(display)))
@@ -61,8 +69,12 @@ fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Sum
         Some(previous) => operator.decision_bytes(previous) == operator.decision_bytes(facts),
         None => false,
     }
-    let needs_consent = !approved && (!launcher.grants_empty(summary.grants) || stops_at_plan(
-        row) || option.is_some(row.admission_plan) || display != "")
+    let sizing_requires = match facts.sizing {
+        Some(review) => !review.complete,
+        None => false,
+    }
+    let needs_consent = sizing_requires || (!approved && (!launcher.grants_empty(summary.grants) ||
+        stops_at_plan(row) || option.is_some(row.admission_plan) || display != ""))
     let baseline: Option[operator.Decision] = if !approved && !needs_consent && why == "" {
         Some(clone(facts))
     } else {
@@ -156,8 +168,8 @@ fn assembled(mut h: Host, a: launcher.Attempt, key: Bytes, digest: Bytes, fetch_
         return
     }
     let grants = seat_preview(h, name, summary.grants)
-    match prepare(mut h, name, d.request, a, key, digest, summary.target, summary.n_place, grants,
-        Some(fetch_ns), Some(assemble_ns)) {
+    match prepare(mut h, name, d.request, a, key, digest, summary.target, summary.n_place,
+        summary.root_limit, summary.sizing, grants, Some(fetch_ns), Some(assemble_ns)) {
         Ok(more) => {
             for q in more {
                 list.push(mut out, clone(q))

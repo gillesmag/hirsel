@@ -1109,13 +1109,13 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
         }
         let p = Prep(control: option.is_some(d.cold_due), attempt: d.attempt, retry_of: d.retry_of,
             incarnation: g.incarnation, old: d.old, assembly: clone(d.assembly),
-            image: clone(d.image), target: string.new(), n_place: 0u64,
-            stage: Aborting("interrupted before the cutover", InvalidClass), describe: list.new(),
-            release: list.new(), helper: None, aborting: run_gen(h, name) == Some(d.old) ||
-            vol_read(h, name).control == Some(d.old), discarded: None, old_exported: list.new(),
-            preview: clone(d.preview), scanned: false, required_entries: list.new(),
-            old_binding: clone(d.old_binding), held: runner.fate.none(), holding: false,
-            rows: clone(d.row_history))
+            image: clone(d.image), target: string.new(), n_place: 0u64, root_limit: 0u64,
+            reviewed_sizing: None, stage: Aborting("interrupted before the cutover", InvalidClass),
+            describe: list.new(), release: list.new(), helper: None, aborting: run_gen(h, name) ==
+            Some(d.old) || vol_read(h, name).control == Some(d.old), discarded: None,
+            old_exported: list.new(), preview: clone(d.preview), scanned: false,
+            required_entries: list.new(), old_binding: clone(d.old_binding),
+            held: runner.fate.none(), holding: false, rows: clone(d.row_history))
         if p.aborting {
             list.push(mut out, Command(
                 deploy_owner(name, g.incarnation, d.old, option.is_some(d.cold_due)),

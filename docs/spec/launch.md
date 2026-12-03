@@ -492,8 +492,8 @@ So exchanging the paths given to two `Dir` parameters changes R. The
 manifest's sorted `grants` strings are derived from the bindings for display and comparison;
 nothing is assembled or launched from them.
 
-Its root is `R = H("hirsel.release-recipe.v9", recipe)`. The header is `HIRRECIP`, a zero
-byte, the 16-bit little-endian version 9 and the 16-bit normal-form version. The export
+Its root is `R = H("hirsel.release-recipe.v11", recipe)`. The header is `HIRRECIP`, a zero
+byte, the 16-bit little-endian version 11 and the 16-bit normal-form version. The export
 directory starts with its unsigned LEB128 row count. A row encodes the name as
 length-prefixed UTF-8, the role as one byte (0 Serve, 1 Replay, 2 Publish), the role data, the
 member's PROG-10 identity, its 32-byte address and its 32-byte signature digest. Serve
@@ -521,6 +521,13 @@ A Publish export's compiler-generated PACK-15 adapter is a separate member in th
 closure. Its identity appends `$pack_export` to the exported member's name. Admission
 includes the adapter in the Publish closure and verifies its call binds the declared member.
 The adapter is never itself an export row.
+
+The launch record ends with optional sizing evidence computed from the package's
+`program.sizing` entry with the selected target and executable root. A presence byte of
+one is followed by a length in unsigned LEB128 and the encoded Runner evidence. A zero
+presence byte has no payload. The host includes this evidence in the reviewed plan and
+checks it against the candidate's Describe during preparation. A declaration with
+unresolved input can be reviewed and cannot be approved for launch.
 
 Publication derives a Place's binding from its Serve root and checks that the registration
 and schema use the same Store handle type and that the serving factory takes the entry's

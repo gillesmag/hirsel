@@ -60,6 +60,11 @@ pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
         "assets": g.assets.as_ref().map(|a| json!({"roots": a.roots, "files": a.files.len()})),
     }));
     let mut facts = super::decision_json(&p.facts);
+    let sizing = p.facts.sizing.as_ref().and_then(|review| {
+        crate::sizing::read(&review.evidence)
+            .ok()
+            .map(|proof| proof.json)
+    });
     let entries = p
         .entries
         .as_ref()
@@ -76,7 +81,7 @@ pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
     }
     json!({"domain":p.domain,"authority":format!("{:016x}{:016x}",p.authority.hi,p.authority.lo),"request":hex::encode(&p.request),"plan_digest":hex::encode(hash),"desired_digest":p.desired_digest.as_deref().map(hex::encode),"intent_digest":hex::encode(&p.intent_digest),"input_digest":hex::encode(&p.input_digest),"recovery":p.recovery.as_ref().map(super::adopt::evidence),
         "subject":{"name":p.subject.name,"generation":p.subject.generation.to_string(),"predecessor":p.subject.predecessor.map(|v|v.to_string()),"assembly":hex::encode(&p.subject.assembly),"store_id":p.subject.store_id.as_ref().map(|v|format!("{:016x}{:016x}",v.hi,v.lo)),"policy_digest":hex::encode(&p.subject.policy_digest)},
-        "incarnation":p.incarnation.map(|i|i.to_string()),"create":create,"facts":facts,"entries":entries})
+        "incarnation":p.incarnation.map(|i|i.to_string()),"create":create,"facts":facts,"entries":entries,"sizing":sizing})
 }
 
 pub(super) fn validate(
@@ -95,6 +100,12 @@ pub(super) fn validate(
         || Sha256::digest(plan.encode()).as_slice() != hash
     {
         return Err(Failure::damaged("invalid plan identity or digest"));
+    }
+    if let Some(review) = &plan.facts.sizing {
+        let proof = crate::sizing::read(&review.evidence).map_err(Failure::damaged)?;
+        if review.complete != (proof.json["status"] == "fit") {
+            return Err(Failure::damaged("invalid sizing proof completeness"));
+        }
     }
     Ok(())
 }
@@ -390,10 +401,22 @@ impl Exchange<'_> {
                             env.result = plan_json(&p, &h);
                             env.result["principal"] = principal;
                             env.text = super::grants_text(&p.facts.grants);
+                            if let Some(review) = &p.facts.sizing {
+                                let proof = crate::sizing::read(&review.evidence)
+                                    .map_err(Failure::damaged)?;
+                                env.text.extend(proof.lines);
+                            }
                             env.next.push(
                                 json!({"method":"op decide","operation":env.operation["id"]}),
                             );
-                            if self.plan {
+                            if p.facts
+                                .sizing
+                                .as_ref()
+                                .is_some_and(|review| !review.complete)
+                            {
+                                env.next.clear();
+                                ("SizingRequires", 75, "none")
+                            } else if self.plan {
                                 ("Planned", 0, "none")
                             } else {
                                 ("AwaitDecision", 75, "none")

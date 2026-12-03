@@ -106,6 +106,7 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
     takeover: Option[TakeoverRun[H]],
     lifecycle: Option[Arc[SessionHooks[H]]],
     bucket_cutover: bool,
+    sizing: Option[SizingDeclaration],
 }
 
 // One registration of a packed Place (PACK-17): its entry key, kind, the descriptor of its
@@ -326,7 +327,7 @@ pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
         writers: list.new(), arguments: list.new(),
         emission_limits: EventLimits(count: 0u32, byte_count: 0u64), event_width: 0u64,
         event_bytes: 0u64, trigger_tables: None, settle_alarm: None, trigger_retry_ms: 1000,
-        takeover: None, lifecycle: None, bucket_cutover: false)
+        takeover: None, lifecycle: None, bucket_cutover: false, sizing: None)
 }
 
 /// Declare that this release configures its Store with managed_backing.

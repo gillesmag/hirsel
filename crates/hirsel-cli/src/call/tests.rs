@@ -45,6 +45,7 @@ fn call_wrong_typed_flags_refuse_before_any_connection() {
     describe.extend(0u32.to_le_bytes());
     describe.extend(0u32.to_le_bytes());
     describe.push(0);
+    describe.extend(0u32.to_le_bytes());
     let server = dir.path().join("server");
     std::fs::write(&server, []).unwrap();
     let attempt = |flags: &[&str]| {

@@ -91,6 +91,7 @@ fn release_recipe_canonical_frame() {
             root_limit: 9,
             n_place: 10,
             exit_status: true,
+            sizing: Some(vec![0x21, 0x22]),
             grants: vec![
                 GrantBinding {
                     ordinal: 2,
@@ -113,7 +114,7 @@ fn release_recipe_canonical_frame() {
         },
     };
     // Independent frame, including two-byte ULEB for the group's length.
-    let mut bytes = b"HIRRECIP\0\x0a\0".to_vec();
+    let mut bytes = b"HIRRECIP\0\x0b\0".to_vec();
     let normal_form = bytes.len();
     bytes.extend_from_slice(&crate::normal::VERSION.to_le_bytes());
     bytes.extend_from_slice(b"\x01\x04main\0");
@@ -152,6 +153,7 @@ fn release_recipe_canonical_frame() {
     bytes.extend_from_slice(b"\x01\x02\x02\0\x02\x01a\x01b\x03\x0c\x01\x13lib@1/wrapper/Audit");
     bytes.extend_from_slice(&[8; 32]);
     bytes.push(12);
+    bytes.extend_from_slice(b"\x01\x02\x21\x22");
     let decode = |bytes: &[u8]| Recipe::decode(bytes, &Debit::unlimited());
     assert_eq!(recipe.encode(), bytes);
     assert_eq!(decode(&bytes), Ok(recipe.clone()));

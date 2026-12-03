@@ -476,6 +476,9 @@ pub(super) fn finish(
         let build = command == "build";
         let mut env = Envelope::read(if output.fix.is_some() { "fix" } else { command });
         env.result = serde_json::to_value(output)?;
+        if let Some(sizing) = &output.sizing {
+            env.result["sizing"] = sizing.json.clone();
+        }
         if let Some(report) = output.fix {
             env.contract = "execute";
             let effect = if report.applied.is_empty() {
@@ -522,6 +525,11 @@ pub(super) fn finish(
             &output.incomplete,
             &output.resources,
         );
+        if let Some(sizing) = &output.sizing {
+            for line in &sizing.lines {
+                println!("{line}");
+            }
+        }
         // Behind a printed refusal an instance stop is its consequence.
         if let Some(stop) = &output.stopped
             && (output.diagnostics.is_empty() && output.incomplete.is_empty()

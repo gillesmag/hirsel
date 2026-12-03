@@ -355,8 +355,8 @@ fn start_upgrade(mut h: Host, name: String, d: Bytes, row: RequestRow, goal: Hel
         },
     }
     let asks = prepare_release(mut h, name, Some((clone(d), row.attempt)), goal.assembly,
-        description.digest, description.target, description.n_place, row.approved, None, None, None,
-        control)?
+        description.digest, description.target, description.n_place, goal.root_limit, None,
+        row.approved, None, None, None, control)?
     for take ask in take asks {
         list.push(mut out, take ask)
     }

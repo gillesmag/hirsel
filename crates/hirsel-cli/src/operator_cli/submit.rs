@@ -803,6 +803,7 @@ fn offline_resolve_member(
     bounds: &crate::operator::Bounds,
     group: config::GroupPlan,
     plan: &mut Value,
+    text: &mut Vec<String>,
 ) -> Result<Registration, Failure> {
     let recipe = inputs.recipe_for(&group)?;
     plan["recipe"] = json!(recipe);
@@ -820,6 +821,15 @@ fn offline_resolve_member(
         Ok(submission) => {
             let prepared = inputs.prepare_registration(bounds, group, submission)?;
             plan["recipe_resolved"] = json!(prepared.upload.is_some());
+            if let Some(raw) = prepared
+                .upload
+                .as_ref()
+                .and_then(|upload| upload.recipe.launch.sizing.as_deref())
+            {
+                let proof = crate::sizing::read(raw).map_err(Failure::damaged)?;
+                plan["sizing"] = proof.json;
+                text.extend(proof.lines);
+            }
             Ok(prepared.registration)
         }
         Err(error) if error.is_recipe_not_local() => {
@@ -898,7 +908,8 @@ fn offline_plan(
                 "role": if job { "Job" } else { "Root" },
                 "dependencies": dependencies,
             });
-            let registration = offline_resolve_member(&member_inputs, &bounds, group, &mut root)?;
+            let registration =
+                offline_resolve_member(&member_inputs, &bounds, group, &mut root, &mut env.text)?;
             root["create"] = registration_json(&registration, pitr_days, spread.as_deref());
             roots.push(root);
         }
@@ -931,7 +942,7 @@ fn offline_plan(
         "mode": "offline",
         "desired_digest": desired,
     });
-    let registration = offline_resolve_member(&inputs, &bounds, group, &mut result)?;
+    let registration = offline_resolve_member(&inputs, &bounds, group, &mut result, &mut env.text)?;
     result["create"] = registration_json(&registration, pitr_days, spread.as_deref());
     env.result = result;
     Ok(())

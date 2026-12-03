@@ -161,6 +161,8 @@ pub type Compute: codec {
 }
 
 pub type Program: codec {
+    /// Package-local module and function for the pure Runner sizing check.
+    sizing: Option[String],
     module: Option[String],
     function: Option[String],
     grants: Option[List[Grant]],

@@ -144,6 +144,7 @@ fn approve_held_leaves_store_migration_awaiting_decision() {
                         .collect(),
                 },
                 classes: vec![],
+                sizing: None,
             },
         };
         let hash = Sha256::digest(plan.encode()).to_vec();

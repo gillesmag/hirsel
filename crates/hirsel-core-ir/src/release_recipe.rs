@@ -9,9 +9,9 @@ use crate::normal::{
 };
 use hirsel_core_ids::{ContentHash, DefPath, ForeignThread, PackageId};
 
-const MAGIC: &[u8] = b"HIRRECIP\0\x0a\x00";
+const MAGIC: &[u8] = b"HIRRECIP\0\x0b\x00";
 const NORMAL_FORM: u16 = crate::normal::VERSION;
-pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v10";
+pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v11";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObjectRef {
@@ -194,6 +194,8 @@ pub struct Launch {
     pub n_place: u64,
     /// MAIN's Error payload is Exit, whose status the launcher returns.
     pub exit_status: bool,
+    /// A bounded Runner sizing receipt for this target and root.
+    pub sizing: Option<Vec<u8>>,
     pub grants: Vec<GrantBinding>,
 }
 
@@ -597,6 +599,7 @@ impl Recipe {
             Some(b"HIRRECIP\0\x07\x00") => "hirsel.release-recipe.v7",
             Some(b"HIRRECIP\0\x08\x00") => "hirsel.release-recipe.v8",
             Some(b"HIRRECIP\0\x09\x00") => "hirsel.release-recipe.v9",
+            Some(b"HIRRECIP\0\x0a\x00") => "hirsel.release-recipe.v10",
             _ => return false,
         };
         ContentHash::of_parts(domain, [bytes]) == root
@@ -692,6 +695,13 @@ impl Recipe {
             if grant.kind == GrantKind::Exec && !grant.values.is_empty() {
                 bytes.extend_from_slice(&grant.policy.expect("an Exec grant pins its policy").0);
             }
+        }
+        if let Some(sizing) = &launch.sizing {
+            bytes.push(1);
+            uleb(&mut bytes, sizing.len() as u64);
+            bytes.extend_from_slice(sizing);
+        } else {
+            bytes.push(0);
         }
         bytes
     }
@@ -893,6 +903,19 @@ impl Recipe {
                 policy,
             })
         })?;
+        let sizing = match u8::read(&mut input)? {
+            0 => None,
+            1 => {
+                let size = usize::try_from(input.unsigned()?)
+                    .map_err(|_| invalid("invalid sizing evidence length"))?;
+                if size > hirsel_core_ids::launch::MAX_SIZING_EVIDENCE {
+                    return Err(invalid("sizing evidence exceeds its byte bound"));
+                }
+                input.budget.charge_bytes(size)?;
+                Some(input.take(size)?.to_vec())
+            }
+            _ => return Err(invalid("invalid sizing evidence option")),
+        };
         input.end()?;
         Ok(Self {
             exports,
@@ -911,6 +934,7 @@ impl Recipe {
                 root_limit,
                 n_place,
                 exit_status,
+                sizing,
                 grants,
             },
         })

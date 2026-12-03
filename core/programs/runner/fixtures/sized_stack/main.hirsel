@@ -1,0 +1,8 @@
+pub fn sizing(input: Bytes) -> Bytes {
+    runner.check_sizing(input, room.main.declaration(true))
+}
+
+pub fn main(args: Args, clock: Clock, random: Random, net: Net, tasks: Tasks, telemetry: Telemetry,
+    output: Stdout) -> Result[(), Exit] waits {
+    room.main.serve(args, clock, random, net, tasks, telemetry, output, true)
+}

@@ -1,0 +1,21 @@
+pub fn sizing(input: Bytes) -> Bytes {
+    runner.check_sizing(input, sizing_fixture.ingress())
+}
+
+fn register(mut registry: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
+    runner.declare_sizing(mut registry, sizing_fixture.ingress())
+}
+
+fn schema(mut _d: store.Declare) -> Result[(), store.Error] {
+    Ok(())
+}
+
+pub fn main(args: Args, clock: Clock, random: Random, net: Net, tasks: Tasks) -> Result[(),
+    Exit] waits {
+    runner.launch_server(args, clock, code.describe(register), code.describe(schema), scoped fn() ->
+        Result[(), Exit] waits {
+        let plan = runner.plan_launch_sizing(sizing_fixture.ingress()) ?=> |_| Exit(status: 78u8)
+        runner.serve_ingress_sized(tasks, clock, net, random, plan) ?=> |_| Exit(status: 1u8)
+        Ok(())
+    })
+}

@@ -297,6 +297,7 @@ fn assert_retired_frames(harness: &Harness) {
         (7, "hirsel.release-recipe.v7"),
         (8, "hirsel.release-recipe.v8"),
         (9, "hirsel.release-recipe.v9"),
+        (10, "hirsel.release-recipe.v10"),
     ] {
         let retired = [b"HIRRECIP\0".as_slice(), &[version, 0, 5, 0]].concat();
         let root = ContentHash::of_parts(domain, [&retired[..]]);

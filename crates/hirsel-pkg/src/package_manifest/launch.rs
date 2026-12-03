@@ -4,6 +4,7 @@ use super::cfg;
 pub struct ManifestLaunch {
     pub deploy: Option<cfg::Deploy>,
     pub root_limit: Option<u64>,
+    pub sizing: Option<hirsel_core_ids::DefPath>,
     pub n_place: Option<u64>,
     pub recording: Option<bool>,
     pub workers: Option<u32>,
@@ -36,6 +37,7 @@ impl ManifestLaunch {
         Ok(Self {
             deploy,
             root_limit,
+            sizing: None,
             n_place,
             recording: build.and_then(|b| b.recording),
             workers,

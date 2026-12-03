@@ -673,11 +673,17 @@ pub type EntryLine: codec + send {
 // does with each pending trigger, with each held group's fate and the unmatched held entry
 // paths, and the migration OLD reported for the PREPARED it bound (RUNNER-SPEC §14.3
 // "Preparing"). A part not yet computed when the deploy ended is empty.
+pub type SizingReview: codec + send {
+    complete: bool,
+    evidence: Bytes,
+}
+
 pub type Preview: codec + send {
     grants: launcher.Grants,
     entries: List[EntryLine],
     triggers: runner.TriggerReport,
-    migration: Option[Migration]
+    migration: Option[Migration],
+    sizing: Option[SizingReview]
 }
 
 pub fn no_triggers() -> runner.TriggerReport {
@@ -686,7 +692,7 @@ pub fn no_triggers() -> runner.TriggerReport {
 
 pub fn no_preview() -> Preview {
     Preview(grants: launcher.no_grants(), entries: list.new(), triggers: no_triggers(),
-        migration: None)
+        migration: None, sizing: None)
 }
 
 // A deploy's timing and preview: fetch and assembly nanoseconds, the write pause, and the
@@ -770,7 +776,8 @@ pub type Decision: codec + send {
     approvals: Option[Approvals],
     migration: Option[Migration],
     triggers: runner.TriggerReport,
-    classes: List[ClassCount]
+    classes: List[ClassCount],
+    sizing: Option[SizingReview]
 }
 
 pub fn decision_bytes(d: Decision) -> Bytes {

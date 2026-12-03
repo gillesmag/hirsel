@@ -2,6 +2,7 @@ use super::{
     CollectionKind, DeclaredCollection, Describe, EntryKind, Error, Exported, ExportedSlot, Hook,
     HookRole, HttpBinding, Reader, Reads, Recovery, SlotKind,
 };
+use hirsel_core_ids::launch::{MAX_SIZING_DECLARATION, SIZING_DECLARATION_VERSION};
 use sha2::{Digest, Sha256};
 
 const DESCRIBE_MAGIC: usize = u32::MAX as usize;
@@ -198,6 +199,7 @@ impl Describe {
         if let Some(hash) = identity {
             hash.update(&r.bytes[bindings_start..r.at]);
         }
+        let sizing = read_sizing_declaration(r)?;
         Ok(Self {
             digest,
             target,
@@ -208,6 +210,29 @@ impl Describe {
             bindings,
             hooks,
             bucket_cutover,
+            sizing,
         })
+    }
+}
+
+fn read_sizing_declaration(r: &mut Reader<'_>) -> Result<Option<Vec<u8>>, Error> {
+    match r.count()? {
+        0 => Ok(None),
+        1 => {
+            let length = r.count()?;
+            if length > MAX_SIZING_DECLARATION {
+                return Err("Malformed: sizing declaration exceeds its byte bound".into());
+            }
+            let raw = r.take(length)?;
+            let version = Reader::new(raw).count()?;
+            if version != SIZING_DECLARATION_VERSION as usize {
+                return Err(format!(
+                    "UnsupportedSizingDeclarationVersion({version}, {SIZING_DECLARATION_VERSION})"
+                )
+                .into());
+            }
+            Ok(Some(raw.to_vec()))
+        }
+        _ => Err("Malformed: sizing declaration option".into()),
     }
 }

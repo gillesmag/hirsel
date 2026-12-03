@@ -356,7 +356,7 @@ fn m6_requires_canonical_object_frames() {
     duplicate.bodies.push(BodyRef::loose(row.body, second));
     let mut uleb = fixture.recipe.encode();
     // The export count starts immediately after the recipe headers.
-    let len = b"HIRRECIP\0\x0a\x00\x05\x00".len();
+    let len = b"HIRRECIP\0\x0b\x00\x05\x00".len();
     uleb.splice(len..=len, [uleb[len] | 128, 0]);
     let mut trailing = fixture.recipe.encode();
     trailing.push(0);

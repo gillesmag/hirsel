@@ -346,6 +346,7 @@ int main(int argc, char **argv) {
             root_limit: 1 << 20,
             n_place: 1 << 16,
             exit_status: true,
+            sizing: None,
             grants: vec![],
         },
     };

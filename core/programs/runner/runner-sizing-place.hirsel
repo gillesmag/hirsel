@@ -224,8 +224,15 @@ fn add_size_place(mut rows: List[SizeDebit], mut pools: List[SizePool], binding:
         own_bytes: binding.fixed, grant: None, task_result_bytes: binding.demand.task_result_bytes))
     add_size_owner_row(mut rows, place, "place.publisher", sizes.publisher_bytes)
     let app_sockets = if let Some(app) = view sizes.http {
-        let own_bytes = place_http_grant_bytes(app.server_bytes) ?=> size_place_capacity
-        add_size_owner_row(mut rows, place, "place.http", own_bytes)
+        let need = place_http_server_need(app.transport, app.sessions,
+            app.relay) ?=> size_place_capacity
+        let http = list.len(rows)
+        list.push(mut rows, SizeDebit(path: "place.http", parent: Some(place), multiplicity: 1u64,
+            own_bytes: app.server_bytes - need, grant: Some(app.server_bytes),
+            task_result_bytes: Some(bytes[Result[(), HttpServeError]])))
+        add_size_owner_row(mut rows, http, "place.http.transport", app.transport)
+        add_size_owner_row(mut rows, http, "place.http.sessions", app.sessions)
+        add_size_owner_row(mut rows, http, "place.http.relay", app.relay)
         app.budget.config.sockets_max
     } else {
         0u64

@@ -26,6 +26,17 @@ pub type EffectiveIngressSizes {
     h3: Option[(EdgeH3Limits, u64)],
 }
 
+/// Parent bytes for a bounded set of simultaneous attached and draining groups.
+pub fn ingress_group_pool(sockets_max: u64, groups: u64) -> Result[u64, SizeError] {
+    let funding = wire_front_funding(sockets_max, INGRESS_MAX_FRAME,
+        false) ?=> |take shortage| InvalidField(path: "ingress.groups.sockets_max",
+        reason: "\(shortage.requested) sockets exceed the supported group range up to \(shortage.available)")
+    let Some(one) = ingress_group_charge(funding.group_bytes) else {
+        return Error(SizeOverflow(path: "ingress.groups", operation: "group parent charge"))
+    }
+    size_product("ingress.groups", groups, one)
+}
+
 fn quote_size_ingress(request: Sizing, ladder: u64, demand: SizeIngressDemand,
     pins: SizeIngressOverrides) -> Result[EffectiveIngressSizes, SizeError] {
     if !demand.tls && (demand.rows_feed || option.is_some(demand.h3)) {

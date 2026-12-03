@@ -12,7 +12,13 @@ use std::sync::{Arc, LazyLock};
 
 pub const DEFAULT_N_PLACE: u64 = 16 * 1024 * 1024;
 /// The one Runner description layout. Its session hook list may be empty.
-pub const DESCRIBE_VERSION: u32 = 8;
+pub const DESCRIBE_VERSION: u32 = 9;
+/// Maximum encoded Runner sizing declaration carried by Describe.
+pub const MAX_SIZING_DECLARATION: usize = 1 << 20;
+/// Maximum encoded Runner sizing evidence in a release recipe.
+pub const MAX_SIZING_EVIDENCE: usize = 2 << 20;
+/// Layout of the sizing declaration carried by Describe.
+pub const SIZING_DECLARATION_VERSION: u32 = 1;
 
 /// The head, follower, restore and host manifest readers use the same version check.
 #[derive(Debug)]

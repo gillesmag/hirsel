@@ -453,7 +453,7 @@ pub fn planned_bytes(p: PlacePlan) -> u64 {
     writer_bytes(p.writer) + p.capture_extra
 }
 
-pub type PlaceResident: send {
+pub type PlaceResident: codec + send {
     resident_limit: u64,
     cache_bytes: u64,
     writer_pin_bytes: u64,

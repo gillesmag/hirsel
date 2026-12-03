@@ -272,7 +272,7 @@ fn http_law_key_projection(c: Clock) waits {
         revision: list.new()))
     let mut description = Describe(digest: list.new(), target: "", n_place: 65536u64,
         revision: b"11111111111111111111111111111111", exported: take exports, tables: list.new(),
-        bindings: list.new(), hooks: list.new(), bucket_cutover: false)
+        bindings: list.new(), hooks: list.new(), bucket_cutover: false, sizing: None)
     let original_digest = result.unwrap(identity_digest(description))
     list.clear(mut declared[0u64].key_json)
     result.unwrap(std.codec.schema(other_codec, mut declared[0u64].key_json))

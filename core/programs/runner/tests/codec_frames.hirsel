@@ -140,7 +140,7 @@ pub fn ts_frame_describe(out: Stdout) -> Result[(), Exit] waits {
     list.fill(mut revision, 32u64, 0u8)
     let description = runner.Describe(digest: raw("0102"), target: "t", n_place: 16777216u64,
         revision: take revision, exported: take exported, tables: list.new(),
-        bindings: take bindings, hooks: list.new(), bucket_cutover: false)
+        bindings: take bindings, hooks: list.new(), bucket_cutover: false, sizing: None)
     match stdout.write_bytes(out, result.unwrap(runner.encode_describe(description))) {
         Ok(()) => Ok(()),
         Error(_) => Error(Exit(status: 1))

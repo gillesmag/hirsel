@@ -411,13 +411,23 @@ impl Manifest {
         };
         let inherit_charge = package.charge == cfg::Charge::WorkspaceCharge;
         let dependencies = dependencies(package.dependencies, "dependencies", true, tolerant)?;
-        let launch = ManifestLaunch::read(
+        let mut launch = ManifestLaunch::read(
             package.deploy,
             package.build,
             package.place,
             package.compute,
         )?;
         let program = package.program;
+        if let Some(sizing) = program.as_ref().and_then(|p| p.sizing.as_deref()) {
+            let parts = module_path(sizing)
+                .filter(|parts| parts.len() >= 2)
+                .ok_or_else(|| {
+                    format!(
+                        "program.sizing: {sizing:?} must name a package-local module and function"
+                    )
+                })?;
+            launch.sizing = DefPath::from_full(&format!("{id}/{}", parts.join("/")));
+        }
         let module = program
             .as_ref()
             .and_then(|p| p.module.as_deref())

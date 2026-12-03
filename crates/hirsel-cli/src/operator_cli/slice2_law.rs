@@ -82,6 +82,7 @@ fn terminal_and_document_choose_identical_wire_bytes() {
                 }],
             },
             classes: vec![],
+            sizing: None,
         },
     };
     let hash = [0x56; 32];
@@ -363,6 +364,7 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
             approvals: None,
             migration: None,
             triggers: TriggerReport::default(),
+            sizing: None,
             classes: vec![ClassCount {
                 param: "tenants".into(),
                 children: 16,
@@ -638,6 +640,7 @@ fn attested_submission_filters_grants_and_new_group_requires_trusted_flag() {
             root_limit: 1,
             n_place: 1,
             exit_status: false,
+            sizing: None,
             grants: vec![],
         },
     };

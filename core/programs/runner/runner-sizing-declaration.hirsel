@@ -1,0 +1,262 @@
+/// Facts a caller must bind before it can claim a complete executable fit.
+pub type SizeRequirement: codec + send {
+    path: String,
+    input: String,
+}
+
+pub opaque type ResolvedSizing: codec + send {
+    target: String,
+    report: SizeReport,
+}
+
+/// Capability-free reservations for an executable. Parent indices refer to earlier rows.
+/// Declared debits overlap unless a caller has already priced exclusive phases as one row.
+pub type SizingDeclaration: codec + send {
+    profile: SizeProfile,
+    owners: List[SizeDebit],
+    ingress: Option[SizeIngressDemand],
+    ingress_overrides: SizeIngressOverrides,
+    requires: List[SizeRequirement],
+    resolved: Option[ResolvedSizing],
+}
+
+pub type SizingEvidence: codec + send =
+    SizingFit(SizeReport)
+    | SizingRequires(List[SizeRequirement])
+
+const SIZING_DECLARATION_VERSION: u32 = 1u32
+
+const SIZING_DECLARATION_BYTES: u64 = 1048576u64
+
+/// Describe a closed plan when the executable already owns the full Place quote.
+/// The result is only valid for the target and root under which it was fitted.
+pub fn describe_size_plan(plan: SizePlan) -> SizingDeclaration {
+    let report = sizing_report(plan)
+    SizingDeclaration(profile: report.root.profile, owners: list.new(), ingress: None,
+        ingress_overrides: no_overrides().ingress, requires: list.new(),
+        resolved: Some(ResolvedSizing(target: string.from(plan.shape.target), report: take report)))
+}
+
+fn valid_size_declaration(declaration: SizingDeclaration) -> bool {
+    if list.len(declaration.owners) > 4096u64 || list.len(declaration.requires) > 128u64 {
+        return false
+    }
+    let mut encoded_max = 0u64
+    if let Some(closed) = view declaration.resolved {
+        let count = list.len(closed.report.root.debits)
+        if count > 8192u64 || list.len(closed.report.root.charges) != count || list.len(
+            closed.report.root.pools) > count || list.len(declaration.owners) != 0u64 ||
+            option.is_some(declaration.ingress) || list.len(declaration.requires) != 0u64 ||
+            string.byte_len(closed.target) > 1024u64 || list.len(closed.report.digest) != 32u64 {
+            return false
+        }
+        encoded_max = count * 40u64 + string.byte_len(closed.target)
+        for owner in closed.report.root.debits {
+            let width = string.byte_len(owner.path)
+            if width == 0u64 || width > 1024u64 {
+                return false
+            }
+            encoded_max += width + 48u64
+        }
+    }
+    for owner in declaration.owners {
+        let width = string.byte_len(owner.path)
+        if width == 0u64 || width > 1024u64 {
+            return false
+        }
+        encoded_max += width + 48u64
+    }
+    for input in declaration.requires {
+        let path = string.byte_len(input.path)
+        let width = string.byte_len(input.input)
+        if path == 0u64 || path > 1024u64 || width == 0u64 || width > 1024u64 {
+            return false
+        }
+        encoded_max += path + width + 8u64
+    }
+    encoded_max <= SIZING_DECLARATION_BYTES - 1024u64
+}
+
+pub fn encode_sizing_declaration(declaration: SizingDeclaration) -> Result[Bytes,
+    std.codec.EncodeError] {
+    if !valid_size_declaration(declaration) {
+        return Error(CountOverflow(SIZING_DECLARATION_BYTES))
+    }
+    let mut out: Bytes = list.new()
+    std.codec.put_u32(mut out, SIZING_DECLARATION_VERSION)
+    let codec: std.codec.Codec[SizingDeclaration] = std.codec.of()
+    std.codec.encode(codec, mut out, declaration)?
+    Ok(take out)
+}
+
+pub fn decode_sizing_declaration(raw: Bytes) -> Result[SizingDeclaration, std.codec.DecodeError] {
+    if list.len(raw) > SIZING_DECLARATION_BYTES {
+        return Error(Invalid(0u64))
+    }
+    let mut at = 0u64
+    if std.codec.take_u32(raw, mut at)? != SIZING_DECLARATION_VERSION {
+        return Error(Invalid(0u64))
+    }
+    let codec: std.codec.Codec[SizingDeclaration] = std.codec.of()
+    let declaration = std.codec.decode(codec, list.slice(raw, at, list.len(raw)))?
+    if !valid_size_declaration(declaration) {
+        return Error(Invalid(at))
+    }
+    Ok(take declaration)
+}
+
+fn put_sizing_declaration(mut out: Bytes, declaration: Option[SizingDeclaration]) -> Result[(),
+    std.codec.EncodeError] {
+    if let Some(value) = view declaration {
+        let raw = encode_sizing_declaration(value)?
+        std.codec.put_u32(mut out, 1u32)
+        return std.codec.put_bytes(mut out, raw)
+    }
+    std.codec.put_u32(mut out, 0u32)
+    Ok(())
+}
+
+fn take_sizing_declaration(raw: Bytes, mut at: u64) -> Result[Option[SizingDeclaration],
+    std.codec.DecodeError] {
+    match std.codec.take_u32(raw, mut at)? {
+        0u32 => Ok(None),
+        1u32 => {
+            let offset = at
+            let extent: u64 = int.widen(std.codec.take_u32(raw, mut at)?)
+            if extent > SIZING_DECLARATION_BYTES {
+                return Error(Invalid(offset))
+            }
+            at = offset
+            let payload = std.codec.take_bytes(raw, mut at)?
+            Ok(Some(decode_sizing_declaration(payload)?))
+        },
+        _ => Error(Invalid(at)),
+    }
+}
+
+/// Register the same pure declaration that check and serve use.
+pub fn declare_sizing[G: send, H: shareable + inert + send](mut r: Registry[G, H],
+    take declaration: SizingDeclaration) -> Result[(), RegisterError] {
+    if option.is_some(r.sizing) || !valid_size_declaration(declaration) {
+        return Error(Bounds)
+    }
+    r.sizing = Some(take declaration)
+    Ok(())
+}
+
+/// Resolve the declared executable owners against the selected recipe root and target.
+/// Even an open declaration must fund all its known owners.
+pub fn fit_declared_sizing(declaration: SizingDeclaration, target: String, root_limit: u64) ->
+    Result[SizingEvidence, SizeError] {
+    if !valid_size_declaration(declaration) {
+        return Error(InvalidField(path: "sizing", reason: "declaration exceeds its bounds"))
+    }
+    if let Some(closed) = view declaration.resolved {
+        return verify_size_plan(closed, target, root_limit)
+    }
+    let open = list.len(declaration.requires) != 0u64
+    if open && list.len(declaration.owners) == 0u64 && option.is_none(declaration.ingress) {
+        return Ok(SizingRequires(clone(declaration.requires)))
+    }
+    let plan = quote_size_declaration(declaration, target, root_limit)?
+    if open {
+        return Ok(SizingRequires(clone(declaration.requires)))
+    }
+    Ok(SizingFit(sizing_report(plan)))
+}
+
+/// Resolve an executable's declared owners for startup. Closed Place
+/// declarations preserve their original SizePlan at the consuming entry.
+pub fn plan_sizing_declaration(declaration: SizingDeclaration, target: String, root_limit: u64) ->
+    Result[SizePlan, SizeError] {
+    if !valid_size_declaration(declaration) || option.is_some(declaration.resolved) {
+        return Error(InvalidField(path: "sizing", reason: "expected a bounded owner declaration"))
+    }
+    if list.len(declaration.requires) != 0u64 {
+        let missing = view declaration.requires[0u64]
+        return Error(NeedsInput(path: string.from(missing.path), input: string.from(missing.input)))
+    }
+    quote_size_declaration(declaration, target, root_limit)
+}
+
+fn quote_size_declaration(declaration: SizingDeclaration, target: String, root_limit: u64) ->
+    Result[SizePlan, SizeError] {
+    let description = Describe(digest: list.new(), target: string.from(target), n_place: 0u64,
+        revision: list.new(), exported: list.new(), tables: list.new(), bindings: list.new(),
+        hooks: list.new(), bucket_cutover: false, sizing: Some(clone(declaration)))
+    let shape = sizing_shape(description, SizeBindings(owners: clone(declaration.owners),
+        place: None, ingress: clone(declaration.ingress)))?
+    let mut pins = no_overrides()
+    pins.ingress = clone(declaration.ingress_overrides)
+    fit(sized_as(root_limit, declaration.profile), shape, pins)
+}
+
+fn verify_size_plan(closed: ResolvedSizing, target: String, root_limit: u64) -> Result[
+    SizingEvidence, SizeError] {
+    let proof = view closed.report.root
+    if target != closed.target {
+        return Error(
+            InvalidField(path: "build.target", reason: "the sizing proof uses a different target"))
+    }
+    if root_limit != proof.root_limit {
+        return Error(InvalidField(path: "build.root_limit",
+            reason: "sizing was resolved at \(proof.root_limit) B, selected root is \(root_limit) B"))
+    }
+    let balance = size_balance(proof.debits)?
+    if balance.total != proof.total || proof.margin != SIZE_ROOT_MARGIN || proof.free <
+        proof.margin || int.checked_sub(root_limit, proof.total) != Some(proof.free) ||
+        proof.floor > proof.total {
+        return Error(InvalidField(path: "root_limit", reason: "sizing proof does not balance"))
+    }
+    for i in 0u64 .. list.len(proof.charges) {
+        if balance.owners[i].grant != proof.charges[i].grant || balance.owners[i].parent_bytes !=
+            proof.charges[i].parent_bytes {
+            return Error(InvalidField(path: string.from(proof.debits[i].path),
+                reason: "sizing proof has an inconsistent charge"))
+        }
+    }
+    Ok(SizingFit(clone(closed.report)))
+}
+
+pub fn sizing_error(error: SizeError) -> String {
+    match error {
+        InvalidField(path, reason) => "\(path): \(reason)",
+        ConflictingSources(path, first, second) =>
+            "\(path): conflicts between \(first) and \(second)",
+        NeedsInput(path, input) => "\(path) requires \(input)",
+        SizeOverflow(path, operation) => "\(path): overflow during \(operation)",
+        Underfunded(path, needed, available) =>
+            "\(path): supplied \(available) B; needed \(needed) B; short by \(int.saturating_sub(needed, available)) B",
+        StaleShape(path, ..) => "\(path): sizing shape changed",
+    }
+}
+
+/// Adapter for a package's `program.sizing` function. The caller supplies the
+/// same immutable declaration that it registers for Describe.
+pub fn check_sizing(input: Bytes, declaration: SizingDeclaration) -> Bytes {
+    let codec: std.codec.Codec[(String, Option[u64])] = std.codec.of()
+    let answer: Result[SizingEvidence, String] = match std.codec.decode(codec, input) {
+        Ok((target, Some(root_limit))) => match fit_declared_sizing(declaration, target,
+            root_limit) {
+            Ok(take proof) => Ok(take proof),
+            Error(problem) => Error(sizing_error(problem)),
+        },
+        Ok((_, None)) => {
+            let mut required: List[SizeRequirement] = clone(declaration.requires)
+            list.push(mut required, SizeRequirement(path: "build.root_limit",
+                input: "effective executable root in bytes"))
+            Ok(SizingRequires(take required))
+        },
+        Error(_) => Error("malformed sizing input"),
+    }
+    let mut out: Bytes = list.new()
+    let result_codec: std.codec.Codec[Result[SizingEvidence, String]] = std.codec.of()
+    result.unwrap(std.codec.encode(result_codec, mut out, answer))
+    take out
+}
+
+/// Resolve the same declaration using this executable's launch facts.
+pub fn plan_launch_sizing(declaration: SizingDeclaration) -> Result[SizePlan, SizeError] {
+    plan_sizing_declaration(declaration, owned_launch_target(launch_target_bytes()),
+        runtime.root_limit())
+}

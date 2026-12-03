@@ -38,6 +38,7 @@ fn offline_fixture(
             root_limit: 1,
             n_place: 1,
             exit_status: false,
+            sizing: None,
             grants: vec![],
         },
     };
@@ -281,6 +282,7 @@ fn deploy_already_at_single_and_mixed_stack() {
                 root_limit: 1,
                 n_place: 1,
                 exit_status: false,
+                sizing: None,
                 grants: vec![],
             },
         };

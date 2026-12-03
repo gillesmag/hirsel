@@ -487,7 +487,8 @@ fn sizing_law_description[G: send, H: shareable + inert + send](place: StaticFn[
     let reg = result.unwrap(placed(place, n_place))
     Describe(digest: b"neutral sizing law", target: owned_launch_target(launch_target_bytes()),
         n_place, revision: b"", exported: clone(reg.t.exported), tables: list.new(),
-        bindings: clone(reg.t.bindings), hooks: session_contracts(reg), bucket_cutover: false)
+        bindings: clone(reg.t.bindings), hooks: session_contracts(reg), bucket_cutover: false,
+        sizing: None)
 }
 
 @test
@@ -576,6 +577,19 @@ fn sizing_room_stack(c: Clock, r: Random, tasks: Tasks, n: Net, parent: Dir, tra
         return Error(6u64)
     }
     let report = sizing_report(plan)
+    let declaration = describe_size_plan(plan)
+    let target = owned_launch_target(launch_target_bytes())
+    let declaration_bytes = encode_sizing_declaration(declaration) ?=> |_| 23u64
+    let decoded = decode_sizing_declaration(declaration_bytes) ?=> |_| 24u64
+    let Ok(SizingFit(shown)) = fit_declared_sizing(decoded, target, root) else {
+        return Error(25u64)
+    }
+    if shown.digest != report.digest || shown.root.total != report.root.total {
+        return Error(26u64)
+    }
+    if let Ok(_) = fit_declared_sizing(decoded, target, root - 1u64) {
+        return Error(27u64)
+    }
     let configured = apply_place(take config, plan) ?=> |_| 7u64
     let measured = operate_task_bytes(configured) ?=> |_| 8u64
     if measured != place.grant || place.wire.sessions != sessions || report.root.total != held +
@@ -657,4 +671,30 @@ fn sizing_run_sibling(take job: (u64, Sender[()], Receiver[()])) waits {
     }
     result.unwrap(channel.send(ready, ()))
     result.unwrap(channel.receive(stop))
+}
+
+@test
+fn sizing_declaration_refuses_known_shortage_and_names_open_inputs() -> Result[(), ()] {
+    let known: List[SizeDebit] = [SizeDebit(path: "external", parent: None, multiplicity: 1u64,
+        own_bytes: 655360u64, grant: None, task_result_bytes: None)]
+    let open = SizingDeclaration(profile: WebApp, owners: take known, ingress: None,
+        ingress_overrides: no_overrides().ingress, requires: [SizeRequirement(path: "store.limits",
+        input: "recorded MANIFEST frame, value and meta limits")], resolved: None)
+    let Error(Underfunded(path: "root_limit", needed: 659456u64, available: 659455u64)) =
+        fit_declared_sizing(open, "target", 659455u64) else {
+        fail("an open declaration must refuse its known shortage")
+    }
+    let Ok(SizingRequires(need)) = fit_declared_sizing(open, "target", 659456u64) else {
+        fail("an open declaration must remain incomplete at the known floor")
+    }
+    if list.len(need) != 1u64 || need[0u64].path != "store.limits" || need[0u64].input !=
+        "recorded MANIFEST frame, value and meta limits" {
+        fail("the open proof must tell the operator which input is missing")
+    }
+    let mut raw = result.unwrap(encode_sizing_declaration(open))
+    raw[0u64] = 0u8
+    if let Ok(_) = decode_sizing_declaration(raw) {
+        fail("a legacy sizing declaration must be refused")
+    }
+    Ok(())
 }

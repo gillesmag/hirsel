@@ -80,24 +80,73 @@ pub(super) fn run_runner_launch(
 }
 
 #[test]
+fn runner_sizing_description_and_pure_check() {
+    let directory = tempfile::tempdir().unwrap();
+    let product = runner_launch_fixture(directory.path(), None);
+    let described = run_runner_launch(&product, "law_sized", 1024 * 1024, true);
+    assert_eq!(described.outcome, eval::Outcome::Returned(vec![0]));
+    let declaration = hirsel_sdk::Describe::read(&described.stdout)
+        .unwrap()
+        .sizing
+        .expect("registered sizing declaration");
+    let mut wire = hirsel_sdk::Reader::new(&declaration);
+    assert_eq!(wire.count().unwrap(), 1, "declaration layout");
+    assert_eq!(wire.count().unwrap(), 1, "RealtimeRoom profile");
+    assert_eq!(wire.count().unwrap(), 1, "one owner row");
+    assert_eq!(wire.name().unwrap(), "worker");
+    assert_eq!(wire.count().unwrap(), 0, "root parent");
+    assert_eq!(wire.word().unwrap(), 2, "two overlapping tasks");
+    assert_eq!(wire.word().unwrap(), 262144);
+
+    let entry = DefPath::from_full("runner@1/runner_launch/sized_check").unwrap();
+    let triple = crate::host::HOST_TARGET.triple();
+    let total = 2 * hirsel_core_layout::charge::task(0, 262144).unwrap();
+    let root = total + 4096;
+    let result = product.sizing_evidence(&entry, triple, Some(root)).unwrap();
+    let mut proof = hirsel_sdk::Reader::new(&result);
+    assert_eq!(proof.count().unwrap(), 0, "complete fit");
+    assert_eq!(proof.word().unwrap(), root);
+    assert_eq!(proof.count().unwrap(), 1, "RealtimeRoom profile");
+    assert_eq!(proof.word().unwrap(), 4096, "largest admissible rung");
+    assert_eq!(proof.word().unwrap(), total, "floor excludes root margin");
+    assert_eq!(
+        proof.word().unwrap(),
+        total,
+        "concurrent task records charged once"
+    );
+    assert_eq!(proof.word().unwrap(), 4096);
+    assert_eq!(proof.word().unwrap(), 4096);
+    let refusal = product
+        .sizing_evidence(&entry, triple, Some(root - 1))
+        .unwrap_err();
+    assert!(refusal.contains("short by 1 B"), "{refusal}");
+}
+
+#[test]
 fn runner_describe_capture_matches_reply_schema() {
     let directory = tempfile::tempdir().unwrap();
     let product = runner_launch_fixture(directory.path(), None);
     let report = run_runner_launch(&product, "law_main", 1024 * 1024, true);
     assert_eq!(report.outcome, eval::Outcome::Returned(vec![0]));
     // The launch writer uses one layout whether or not the Place has hooks.
-    assert_eq!(&report.stdout[4..8], &8u32.to_le_bytes());
-    for old in [3u32, 4, 5, 6, 7] {
+    assert_eq!(
+        &report.stdout[4..8],
+        &hirsel_core_ids::launch::DESCRIBE_VERSION.to_le_bytes()
+    );
+    for old in [3u32, 4, 5, 6, 7, 8] {
         let mut raw = report.stdout.clone();
         raw[4..8].copy_from_slice(&old.to_le_bytes());
         assert_eq!(
             hirsel_sdk::Describe::read(&raw).err().unwrap().to_string(),
-            format!("UnsupportedDescribeVersion({old}, 8)")
+            format!("UnsupportedDescribeVersion({old}, 9)")
         );
     }
     let hooked = run_runner_launch(&product, "law_hooked", 1024 * 1024, true);
     assert_eq!(hooked.outcome, eval::Outcome::Returned(vec![0]));
-    assert_eq!(&hooked.stdout[4..8], &8u32.to_le_bytes());
+    assert_eq!(
+        &hooked.stdout[4..8],
+        &hirsel_core_ids::launch::DESCRIBE_VERSION.to_le_bytes()
+    );
     let with_hooks = hirsel_sdk::Describe::read(&hooked.stdout).unwrap();
     let [connect] = with_hooks.hooks.as_slice() else {
         panic!("expected the registered connect hook");
@@ -156,7 +205,10 @@ fn runner_describe_capture_matches_reply_schema() {
 
     let projections = run_runner_launch(&product, "law_projections", 4 * 1024 * 1024, true);
     assert_eq!(projections.outcome, eval::Outcome::Returned(vec![0]));
-    assert_eq!(&projections.stdout[4..8], &8u32.to_le_bytes());
+    assert_eq!(
+        &projections.stdout[4..8],
+        &hirsel_core_ids::launch::DESCRIBE_VERSION.to_le_bytes()
+    );
     let projected = hirsel_sdk::Describe::read(&projections.stdout).unwrap();
     let [query, event, room] = projected.exported.as_slice() else {
         panic!("expected Query, Event and Room exports");

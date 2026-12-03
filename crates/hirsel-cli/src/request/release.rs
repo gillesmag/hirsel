@@ -171,6 +171,7 @@ impl Report {
             module_unsupported,
             fix: None,
             stopped,
+            sizing: None,
             reachable: Some(ReachableOutput {
                 bodies: self.bodies,
                 declarations: self.declarations,

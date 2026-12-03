@@ -308,7 +308,8 @@ pub type Summary: codec + send {
     target: String,
     n_place: u64,
     // A gated source's green verdict (launch.md "The law gate" step 5); None when ungated.
-    gate: Option[Green]
+    gate: Option[Green],
+    sizing: Option[Bytes]
 }
 
 // A green law gate: the SHA-256 of the source tree's codec bytes, the publication H its

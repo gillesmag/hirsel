@@ -29,6 +29,8 @@ pub(super) struct Output<'a> {
     #[serde(skip)]
     pub(super) fix: Option<&'a hirsel_core_driver::diagnostics::apply::Report>,
     pub(super) stopped: Option<String>,
+    #[serde(skip)]
+    pub(super) sizing: Option<crate::sizing::Evidence>,
     pub(super) reachable: Option<ReachableOutput<'a>>,
 }
 #[derive(Serialize)]
@@ -92,6 +94,7 @@ impl<'a> Output<'a> {
                         _ => format!("instances: {e}"),
                     })
             }),
+            sizing: None,
             reachable: reach.map(|r| ReachableOutput {
                 bodies: r.bodies,
                 declarations: r.declarations,
@@ -103,6 +106,25 @@ impl<'a> Output<'a> {
 }
 
 impl Output<'_> {
+    pub(super) fn size_for_check(
+        &mut self,
+        product: &hirsel_core_driver::CheckProduct,
+        sizing: Option<&hirsel_core_ids::DefPath>,
+        target: &str,
+        root_limit: Option<u64>,
+    ) {
+        let Some(sizing) = sizing.filter(|_| self.accepted) else {
+            return;
+        };
+        match crate::sizing::check(product, sizing, target, root_limit) {
+            Ok(evidence) => self.sizing = Some(evidence),
+            Err(problem) => {
+                self.accepted = false;
+                self.stopped = Some(format!("sizing: {problem}"));
+            }
+        }
+    }
+
     pub(super) fn measure_build(
         &self,
         command: &str,
@@ -149,6 +171,20 @@ impl Output<'_> {
         }
         Ok(())
     }
+}
+
+pub(super) fn foreign_header(
+    inputs: hirsel_core_resolve::CorpusManifest,
+    module: &hirsel_core_ids::DefPath,
+    manifested: Option<hirsel_core_driver::foreign_header::Manifested>,
+    print: hirsel_core_driver::foreign_header::Print,
+    paths: &hirsel_core_driver::diagnostics::DiagnosticPaths,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let manifested = manifested.ok_or("inspect --foreign-header requires a foreign manifest")?;
+    let text =
+        hirsel_core_driver::foreign_header::header(inputs, module, &manifested, print, paths)?;
+    print!("{text}");
+    Ok(())
 }
 
 pub(super) fn render_check_diagnostics(
@@ -340,6 +376,7 @@ pub(super) fn answer_hit(
         stopped,
         module_unsupported: None,
         fix: None,
+        sizing: None,
         reachable,
     };
     super::finish(

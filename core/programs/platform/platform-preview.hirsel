@@ -25,7 +25,7 @@ fn decision_of(input: operator.Input, gate: Option[launcher.Green], stage: opera
     }
     operator.Decision(gate_toolchain: toolchain, tree: tree, root: root, stage: stage,
         grants: clone(grants), approvals: None, migration: None, triggers: clone(triggers),
-        classes: list.new())
+        classes: list.new(), sizing: None)
 }
 
 // Request d waits for the operator's decision on grant diff `diff`, durably and with no
@@ -73,6 +73,7 @@ fn hold_prepared(mut tx: store.Tx, t: Tables, d: Bytes, preview: operator.Previe
         facts.approvals = clone(admission.approvals)
     }
     facts.migration = clone(preview.migration)
+    facts.sizing = clone(preview.sizing)
     row.entries = Some(clone(preview.entries))
     row.status = Held(take facts)
     st(store.put(mut tx, t.requests, d, row))
@@ -145,6 +146,9 @@ fn prepared_needs_decision(request: RequestRow, preview: operator.Preview) -> bo
         }
     }
     if let Some(prior) = request.prepared_plan {
+        if plan_bytes(prior.sizing) != plan_bytes(preview.sizing) {
+            return true
+        }
         if let Some(before) = prior.migration {
             if let Some(after) = preview.migration {
                 return before.digest != after.digest || before.changes != after.changes
@@ -224,6 +228,12 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
             fail_request(mut h, d, DeniedClass, "the operator refused the decision")
             return
         },
+    }
+    if let Some(review) = view decision.sizing {
+        if !review.complete {
+            refuse(mut h, conn, InvalidClass, "sizing requires deployment inputs")
+            return
+        }
     }
     let fated = operator.shows_held(decision)
     if !exact_fates(decision.triggers, fates) {
@@ -488,6 +498,16 @@ fn keeps_entries(required: List[launcher.RequiredEntry], exported: List[runner.E
     true
 }
 
+fn sizing_review(raw: Bytes) -> Result[operator.SizingReview, String] {
+    let codec: std.codec.Codec[runner.SizingEvidence] = std.codec.of()
+    let evidence = std.codec.decode(codec, raw) ?=> |_| "malformed sizing evidence"
+    let complete = match evidence {
+        SizingFit(_) => true,
+        SizingRequires(_) => false,
+    }
+    Ok(operator.SizingReview(complete, evidence: clone(raw)))
+}
+
 fn describe_refusal(problem: store.Error, fallback: String) -> String {
     if let UnsupportedDescribeVersion(found, supported) = problem {
         return store.new_store_text(DescribeLayout(int.widen(found), int.widen(supported)))
@@ -510,8 +530,8 @@ fn old_entries(b: Bytes) -> Result[(Bytes, List[runner.Exported], Binding), Stri
 }
 
 // Preview can answer with a catalog refusal before it describes the candidate.
-fn previewed(b: Bytes, p: Prep, count: u64) -> Result[(Bytes, Bytes, List[runner.Exported]),
-    String] {
+fn previewed(b: Bytes, p: Prep, count: u64) -> Result[(Bytes, Bytes, List[runner.Exported], Option[
+    operator.SizingReview]), String] {
     if let Some(take refusal) = runner.decode_preview_refusal(b) {
         return Error(take refusal)
     }
@@ -531,9 +551,20 @@ fn previewed(b: Bytes, p: Prep, count: u64) -> Result[(Bytes, Bytes, List[runner
     if list.len(answers) != count {
         return Error("preview answer count")
     }
+    let sizing = if let Some(declaration) = view description.sizing {
+        let evidence = runner.fit_declared_sizing(declaration, p.target,
+            p.root_limit) ?=> |take problem| runner.sizing_error(problem)
+        let complete = match evidence {
+            SizingFit(_) => true,
+            SizingRequires(_) => false,
+        }
+        Some(operator.SizingReview(complete, evidence: plan_bytes(evidence)))
+    } else {
+        None
+    }
     let raw = runner.encode_describe(description) ?=> |_| "preview: a malformed answer"
     let runner.Describe(exported: take exported, ..) = take description
-    Ok((take raw, take release, take exported))
+    Ok((take raw, take release, take exported, take sizing))
 }
 
 // The fates OLD's settlement check settles held rows by (RUNNER-SPEC §14.3 "Preparing"). A

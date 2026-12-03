@@ -284,14 +284,13 @@ fn run_compiler_request(
         }
     }
     use crate::launch_settings as settings;
-    if let Some(app) = &workspace_app
-        && matches!(command, "build" | "run")
-    {
-        root_limit = settings::merge(settings::BUILD_ROOT.key, root_limit, app.launch.root_limit)?;
-        n_place = settings::merge(settings::PLACE_BYTES.key, n_place, app.launch.n_place)?;
-        recording_build =
-            settings::merge(settings::RECORDING, recording_build, app.launch.recording)?;
-    }
+    let sizing_entry = flags::package_launch(
+        command,
+        fix.is_none(),
+        workspace_app.as_ref(),
+        (&mut root_limit, &mut n_place, &mut recording_build),
+    )?;
+    let sizing_check = sizing_entry.as_ref().filter(|_| command == "check");
     flags::refuse_for_recipes(emit_recipe, output_kind, recording_build, stack_reserve)?;
     workers = flags::workers(command, &workspace_app, workers, emit_recipe, output_kind)?;
     let default_place_root = flags::place_root(command, release, root_limit, n_place)?;
@@ -579,16 +578,13 @@ fn run_compiler_request(
         hirsel_llvm_lazy::llvm_library()?;
     }
     if let Some((module, print)) = inspect_foreign {
-        let manifested =
-            foreign_symbols.ok_or("inspect --foreign-header requires a foreign manifest")?;
-        let text = hirsel_core_driver::foreign_header::header(
+        output::foreign_header(
             request.inputs,
             module,
-            &manifested,
+            foreign_symbols,
             print,
             &diagnostic_paths,
         )?;
-        print!("{text}");
         return conclude(Outcome::Exit(0));
     }
     let test_runs = test_command::runs(
@@ -685,6 +681,7 @@ fn run_compiler_request(
             }
             options.backend = backend.unwrap_or(options.backend);
             options.debug_lines = debug_lines.unwrap_or(options.debug_lines);
+            options.sizing = sizing_entry.clone();
             options.root_limit =
                 settings::root_limit(root_limit, settings::RootLimit::Development)?;
             options.default_place_root = default_place_root.filter(|_| replay_plan.is_none());
@@ -706,7 +703,8 @@ fn run_compiler_request(
         None
     };
     let variant = (source_core, source_std, core_product.is_some());
-    let recordable = command != "image"
+    let recordable = sizing_check.is_none()
+        && command != "image"
         && !pack_check
         && !test_command
         && (!recipe_command || dev.is_some())
@@ -1064,7 +1062,7 @@ fn run_compiler_request(
     } else {
         None
     };
-    let output = output::Output::checked(
+    let mut output = output::Output::checked(
         &product,
         reach.as_ref(),
         accepted,
@@ -1075,6 +1073,7 @@ fn run_compiler_request(
         fix.as_deref().map(|run| &run.report),
         stopped,
     )?;
+    output.size_for_check(&product, sizing_check, &target, root_limit);
     output.measure_build(command, undelivered.as_ref(), &mut meter);
     output.publish_record(
         key,

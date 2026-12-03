@@ -695,6 +695,31 @@ pub(super) fn runner(
     })
 }
 
+pub(super) fn package_launch(
+    command: &str,
+    check_sizing: bool,
+    app: Option<&hirsel_pkg::package_dir::PackageDir>,
+    (root_limit, n_place, recording): (&mut Option<u64>, &mut Option<u64>, &mut Option<bool>),
+) -> Result<Option<hirsel_core_ids::DefPath>, String> {
+    use crate::launch_settings as settings;
+    let Some(app) = app else {
+        return Ok(None);
+    };
+    let build = matches!(command, "build" | "run");
+    let sizing_check = command == "check" && check_sizing && app.launch.sizing.is_some();
+    if build || sizing_check {
+        *root_limit =
+            settings::merge(settings::BUILD_ROOT.key, *root_limit, app.launch.root_limit)?;
+    }
+    if build {
+        *n_place = settings::merge(settings::PLACE_BYTES.key, *n_place, app.launch.n_place)?;
+        *recording = settings::merge(settings::RECORDING, *recording, app.launch.recording)?;
+    }
+    Ok((build || sizing_check)
+        .then(|| app.launch.sizing.clone())
+        .flatten())
+}
+
 pub(super) fn place_root(
     command: &str,
     release: bool,

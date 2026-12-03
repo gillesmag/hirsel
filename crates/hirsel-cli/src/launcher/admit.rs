@@ -883,6 +883,18 @@ fn summary(ad: &Admission, recipe: &Recipe, old: Option<&[u8]>) -> Result<Summar
         n_place: recipe.launch.n_place,
         ..Summary::default()
     };
+    if let Some(raw) = &recipe.launch.sizing {
+        let evidence = crate::sizing::read(raw).map_err(|e| Failure::Invalid(e.to_string()))?;
+        if let Some(root) = evidence.root_limit
+            && root != recipe.launch.root_limit
+        {
+            return Err(Failure::Invalid(format!(
+                "sizing proof root {root} B differs from the recipe root {} B",
+                recipe.launch.root_limit
+            )));
+        }
+        summary.sizing = Some(raw.clone());
+    }
     let predecessor = old.map(|key| old_recipe(ad, key)).transpose()?;
     if let Some(old) = &predecessor {
         summary.old_root_limit = old.launch.root_limit;

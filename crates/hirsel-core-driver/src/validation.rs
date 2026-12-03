@@ -156,6 +156,47 @@ impl CheckProduct {
         Ok((module, entry))
     }
 
+    /// Run the package's closed sizing adapter under the pure evaluator. The
+    /// successful payload is Runner's sizing evidence codec, shared with Describe.
+    pub fn sizing_evidence(
+        &self,
+        entry: &DefPath,
+        triple: &str,
+        root: Option<u64>,
+    ) -> Result<Vec<u8>, String> {
+        use hirsel_core_eval::validate::{Evaluated, evaluate};
+        use hirsel_core_ids::launch::MAX_SIZING_EVIDENCE;
+        let target = hirsel_core_layout::Target::from_triple(triple)
+            .ok_or("sizing requires a native target")?;
+        let (module, function) = self.evaluate_code(entry, target.into()).map_err(|why| {
+            format!("program.sizing {entry} must be a closed, pure fn(Bytes) -> Bytes: {why:?}")
+        })?;
+        let mut input = (triple.len() as u32).to_le_bytes().to_vec();
+        input.extend_from_slice(triple.as_bytes());
+        input.extend_from_slice(&u32::from(root.is_some()).to_le_bytes());
+        if let Some(root) = root {
+            input.extend_from_slice(&root.to_le_bytes());
+        }
+        let (outcome, _) = evaluate(module, function, input, 120_000_000, 32 << 20);
+        let Evaluated::Returned(raw) = outcome else {
+            return Err(format!(
+                "program.sizing {entry} exceeded its evaluation limits or failed"
+            ));
+        };
+        let mut reader = hirsel_sdk::Reader::new(&raw);
+        match reader.count().map_err(|error| error.to_string())? {
+            0 if raw.len() - reader.position() <= MAX_SIZING_EVIDENCE => {
+                Ok(raw[reader.position()..].to_vec())
+            }
+            1 => {
+                let reason = reader.name().map_err(|e| e.to_string())?;
+                reader.done().map_err(|e| e.to_string())?;
+                Err(reason)
+            }
+            _ => Err("invalid program.sizing result".into()),
+        }
+    }
+
     /// The code address of `hook`'s closure on `target`, once every function
     /// it reaches is admitted, with its joined module and entry.
     fn validation_code(

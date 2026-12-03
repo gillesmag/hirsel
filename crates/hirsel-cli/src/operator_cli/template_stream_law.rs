@@ -78,6 +78,7 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
             root_limit: 1,
             n_place: 1,
             exit_status: false,
+            sizing: None,
             grants: vec![],
         },
     };
@@ -114,6 +115,7 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
             root_limit: 1,
             n_place: 1,
             exit_status: false,
+            sizing: None,
             grants: vec![],
         },
     };

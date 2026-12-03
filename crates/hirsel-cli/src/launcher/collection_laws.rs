@@ -110,6 +110,7 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
             root_limit: 1 << 20,
             n_place: 1 << 16,
             exit_status: true,
+            sizing: None,
             grants: vec![],
         },
     };
