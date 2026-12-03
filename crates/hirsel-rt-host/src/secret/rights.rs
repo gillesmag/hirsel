@@ -33,7 +33,7 @@ pub struct SeatRights {
     open: Vec<u8>,
     seat: Option<BucketRights>,
     archive: [Option<BucketRights>; 3],
-    text: [String; 4],
+    text: [String; 5],
     journal_data: Mutex<Option<OwnedFd>>,
     journal_control: Mutex<Option<OwnedFd>>,
 }
@@ -128,12 +128,13 @@ impl SeatRights {
             }
             String::from_utf8(record.material.to_vec()).ok()
         };
-        let text = if has_seat {
+        let mut text = if has_seat {
             [
                 text(SEAT_ENDPOINT).ok_or_else(refusal)?,
                 text(SEAT_REGION).ok_or_else(refusal)?,
                 text(SEAT_BUCKET).ok_or_else(refusal)?,
                 text(SEAT_PREFIX).ok_or_else(refusal)?,
+                String::new(),
             ]
         } else {
             Default::default()
@@ -206,6 +207,18 @@ impl SeatRights {
             }
             _ => return Err(refusal()),
         };
+        if let Some(job) = get(FLEET_SEAT, SEAT_ERASE_JOB) {
+            if allow_fd.is_none()
+                || has_archive.into_iter().any(|present| present)
+                || journal_data.is_some()
+                || job.policy != "text"
+                || job.material.is_empty()
+                || job.material.len() > 2 * MAX_ERASE_JOB_BYTES
+            {
+                return Err(refusal());
+            }
+            text[4] = String::from_utf8(job.material.to_vec()).map_err(|_| refusal())?;
+        }
         if !records.is_empty() {
             return Err(refusal());
         }

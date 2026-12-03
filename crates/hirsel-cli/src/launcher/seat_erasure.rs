@@ -1,6 +1,9 @@
 //! A removal helper owns only the authorized seat descriptor and its Bucket client.
 //! The catalog resends the durable permit after a failed helper or launcher restart.
 use crate::launcher::spawn::layout::Eraser;
+use hirsel_core_net::secret_rights::{
+    FLEET_SEAT, MAX_ERASE_JOB_BYTES, SEAT_ERASE_JOB, SecretRight, label,
+};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
@@ -47,13 +50,23 @@ impl Erasures {
         if self.running.contains_key(&place) {
             return Ok(());
         }
+        if claim.is_empty() || claim.len() > MAX_ERASE_JOB_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid erase job size",
+            ));
+        }
         let program = crate::operator_cli::installed("store_erase")
             .map_err(|e| io::Error::other(e.to_string()))?;
         let mut services = hirsel_launch::services(&program)?;
-        let records =
+        let mut records =
             super::seat::bucket_rights(seat, credentials, &mut services.resolver, &self.state)?;
+        records.push(SecretRight {
+            label: label(FLEET_SEAT, SEAT_ERASE_JOB),
+            policy: "text".into(),
+            material: hirsel_core_ids::hex::encode(&claim).into_bytes().into(),
+        });
         let mut command = Command::new(&program);
-        command.arg(hirsel_core_ids::hex::encode(&claim));
         spawn::clear_activation(&mut command);
         command.env_remove(super::bootstrap::OPERATOR_ENV);
         services.designate(&mut command)?;

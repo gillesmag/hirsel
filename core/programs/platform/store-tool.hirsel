@@ -282,14 +282,8 @@ pub fn main(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, 
     Error(Exit(status: 2u8))
 }
 
-pub fn erase_seat(argv: Args, clock: Clock, random: Random, tasks: Tasks) -> Result[(),
-    Exit] waits {
-    let Some(argument) = args.get(argv, 0) else {
-        return Error(Exit(status: 64))
-    }
-    let mut raw: Bytes = list.new()
-    if args.len(argv) != 1 || string.byte_len(argument) > 2048 || !std.hex.decode(mut raw,
-        string.as_bytes(argument)) {
+pub fn erase_seat(clock: Clock, random: Random, tasks: Tasks) -> Result[(), Exit] waits {
+    let Some(take raw) = runner.erase_job_bytes() ?=> |_| Exit(status: 64) else {
         return Error(Exit(status: 64))
     }
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()

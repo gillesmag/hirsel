@@ -56,6 +56,10 @@ def remove_wait_json(hirsel, state, env):
                                      outstanding=0, state="Removed", outstanding_streams=[])
 
 
+def erase_claim():
+    return struct.pack("<QIIII", 1, 1, 0, 0, 0) + field(bytes(range(16))) + struct.pack("<I", 0)
+
+
 def catalog(control):
     # The native launcher admits only its own catalog process to this socket.
     with socket.socket(socket.AF_UNIX) as ctl:
@@ -75,7 +79,7 @@ def catalog(control):
             # EraseSeat carries the exact controller-authorized unbound FinishErase.
             endpoint = Path("endpoint").read_bytes()
             seat = b"".join(map(field, (endpoint, b"us-east-1", b"drill", b"fleet/place/2/")))
-            claim = struct.pack("<QIIII", 1, 1, 0, 0, 0) + field(bytes(range(16))) + struct.pack("<I", 0)
+            claim = erase_claim()
             order = struct.pack("<IQQ", 28, 2, 8) + seat + field(claim)
             completion = struct.pack("<IQQ", 31, 2, 8) + field(claim)
             exchange(ctl, stream, order, completion)
@@ -99,6 +103,9 @@ def main():
         fixture.write_text("{}")
         env = dict(os.environ, XDG_CONFIG_HOME=str(work / "config"), XDG_STATE_HOME=str(work / "operator"))
         remove_wait_json(hirsel, work / "controller", env)
+        eraser = hirsel.parent / "libexec/hirsel/store_erase"
+        without_job = subprocess.run([eraser, erase_claim().hex()], env=env, timeout=10)
+        assert without_job.returncode == 64, "the eraser accepted argv without a private job"
         recovery = subprocess.check_output([hirsel, "secret", "recovery-public"], input=os.urandom(32), env=env)
         subprocess.run([hirsel, "secret", "init", "--state", state, "--recovery-recipient",
                         recovery.decode().strip()], check=True, env=env)
