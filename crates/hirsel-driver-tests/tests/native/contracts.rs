@@ -864,3 +864,14 @@ fn computed_static_bytes_on_both_native_engines() {
         run_lines_native(engine, case);
     }
 }
+
+/// Remade join pointers across a shared local slot pass `wf::specialized_unit`
+/// after `share_slots` and execute cleanly through the native driver pipeline.
+#[test]
+#[ignore = "explicit native integration target"]
+fn remade_join_pointer_shared_slot_cranelift() {
+    run_lines_native(
+        Backend::Cranelift,
+        include_str!("../../../../core/front/cases/body/remade-join-pointer-shared-slot.hirsel"),
+    );
+}

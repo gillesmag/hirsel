@@ -309,13 +309,17 @@ def srcNames (P : Prog) : Src → List Pl
   | .at x => [x]
   | .none => []
 
-/-- `transfer`'s `srcs`: a join's parameter stands for its root, any other argument for
-the places it names. -/
+/-- `transfer`'s `srcs`: a join's parameter (or a `pointer` made from one) stands for its
+join place, any other argument for the places it names. -/
 def srcs (P : Prog) : Src → List Pl
   | .param u =>
     match P.joinOf u with
     | some i => [P.jroot i]
     | none => P.under u
+  | .ptr u rel =>
+    match P.joinOf u with
+    | some i => [(P.jroot i).app rel]
+    | none => (P.under u).map fun x => x.step rel
   | s => P.srcNames s
 
 def allActs (P : Prog) : List Act :=
@@ -384,6 +388,12 @@ def wfArg (P : Prog) (w : Nat) (src : Src) : Bool :=
       (match P.joinOf u with
         | some i => P.tracked.all fun t =>
             P.paramOf t != some w || P.tracked.contains ⟨P.roots + i, t.steps, t.cut⟩
+        | none => true)
+    | .ptr u rel =>
+      (match P.joinOf u with
+        | some i => rel.cut || P.tracked.all fun t =>
+            P.paramOf t != some w ||
+              P.tracked.contains ⟨P.roots + i, rel.steps ++ t.steps, t.cut⟩
         | none => true)
     | _ => true) &&
   (!((P.joinOf w).isNone && (one (P.under w)).isSome) || P.named src)

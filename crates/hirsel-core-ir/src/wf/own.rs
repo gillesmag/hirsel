@@ -53,7 +53,7 @@ mod acts;
 
 use super::own_flow::cleaning;
 use super::own_names::{
-    Layouts, Names, Pl, check_call, check_moves, covers, local_owned_slots, names, overlap,
+    DEEP, Layouts, Names, Pl, check_call, check_moves, covers, local_owned_slots, names, overlap,
     ptr_args,
 };
 pub(super) use super::own_names::{anchors, is_flag_slot};
@@ -602,7 +602,9 @@ pub(super) fn prepare<'a>(
             .iter()
             .map(|src| {
                 let mut x = src.clone();
-                x.steps.extend(tp.steps.iter().copied());
+                if !x.cut {
+                    x.steps.extend(tp.steps.iter().copied());
+                }
                 x
             })
             .collect()
@@ -634,32 +636,44 @@ pub(super) fn prepare<'a>(
             tracked.push(r);
         }
     }
-    // An edge that gives one join's pointer to another reads the first join's state,
-    // so the first tracks every place the second does, used there or not.
+    // An edge that gives one join's pointer (or a pointer made from one) to another
+    // reads the first join's state, so the first tracks every place the second does,
+    // used there or not.
     loop {
         scratch.check()?;
         let mut grew = false;
         for e in &b.edges {
             for (a, p) in ptr_args(b, e) {
-                let (Some(i), Some(k)) = (
-                    joins.iter().position(|&x| x == a.index()),
-                    joins.iter().position(|&x| x == p.index()),
-                ) else {
+                let Some(k) = joins.iter().position(|&x| x == p.index()) else {
                     continue;
                 };
-                for t in 0..tracked.len() {
-                    if tracked[t].root != roots + k {
-                        continue;
-                    }
-                    let from = Pl {
-                        root: roots + i,
-                        ..tracked[t].clone()
-                    };
-                    if !tracked.contains(&from) {
-                        scratch.reserve(&mut tracked, 1)?;
-                        scratch.allocation::<(u8, u32, u32)>(from.steps.len())?;
-                        tracked.push(from);
-                        grew = true;
+                if j.vals[a.index()].is_empty() {
+                    continue;
+                }
+                for src in &j.vals[a.index()] {
+                    for t in 0..tracked.len() {
+                        if tracked[t].root != roots + k {
+                            continue;
+                        }
+                        let mut from = Pl {
+                            root: src.root,
+                            steps: src.steps.clone(),
+                            cut: false,
+                        };
+                        if !src.cut {
+                            for &step in &tracked[t].steps {
+                                if from.steps.len() >= DEEP {
+                                    break;
+                                }
+                                from.steps.push(step);
+                            }
+                        }
+                        if !tracked.contains(&from) {
+                            scratch.reserve(&mut tracked, 1)?;
+                            scratch.allocation::<(u8, u32, u32)>(from.steps.len())?;
+                            tracked.push(from);
+                            grew = true;
+                        }
                     }
                 }
             }

@@ -1,5 +1,5 @@
 use super::own::{Act, D, F, Own, T, Z, begun, dropped, halves, prepare};
-use super::own_names::{Layouts, Pl, covers, overlap, ptr_args};
+use super::own_names::{DEEP, Layouts, Pl, covers, overlap, ptr_args};
 use super::*;
 use crate::decode::Debit;
 
@@ -352,13 +352,24 @@ impl Own<'_> {
             let Some(k) = self.joins.iter().position(|&j| j == p.index()) else {
                 continue;
             };
-            let srcs = match self.joins.iter().position(|&j| j == a.index()) {
-                Some(i) => vec![Pl {
-                    root: self.roots + i,
-                    steps: vec![],
-                    cut: false,
-                }],
-                None => self.n.vals[a.index()].clone(),
+            let srcs = if !self.j.vals[a.index()].is_empty() {
+                &self.j.vals[a.index()]
+            } else {
+                &self.n.vals[a.index()]
+            };
+            let append = |src: &Pl, tp: &Pl| {
+                let mut x = src.clone();
+                if !x.cut {
+                    for &step in &tp.steps {
+                        if x.steps.len() >= DEEP {
+                            x.cut = true;
+                            break;
+                        }
+                        x.steps.push(step);
+                    }
+                }
+                x.cut |= tp.cut;
+                x
             };
             for (t, tp) in self.tracked.iter().enumerate() {
                 if tp.root != self.roots + k {
@@ -366,10 +377,8 @@ impl Own<'_> {
                 }
                 let mut v = 0;
                 let mut vd = 0;
-                for src in &srcs {
-                    let mut x = src.clone();
-                    x.steps.extend(tp.steps.iter().copied());
-                    x.cut |= tp.cut;
+                for src in srcs {
+                    let x = append(src, tp);
                     for q in (0..self.tracked.len()).filter(|&q| overlap(&x, &self.tracked[q])) {
                         let z = self.pairs[q].iter().any(|&p| now[p] & Z != 0);
                         v |= if self.may_drop(now, q) { D } else { 0 } | if z { Z } else { 0 };
@@ -383,10 +392,8 @@ impl Own<'_> {
                 for q in 0..self.tracked.len() {
                     for &(_, p, bp) in self.binds[q].iter().filter(|b| b.0 == t) {
                         let mut v = 0;
-                        for src in &srcs {
-                            let mut x = src.clone();
-                            x.steps.extend(tp.steps.iter().copied());
-                            x.cut |= tp.cut;
+                        for src in srcs {
+                            let x = append(src, tp);
                             let joined = (x.root >= self.roots).then(|| {
                                 let at = self.tracked.iter().position(|y| *y == x);
                                 (at, &self.n.vals[self.joins[x.root - self.roots]])
@@ -402,7 +409,9 @@ impl Own<'_> {
                                     }
                                     under.iter().any(|u| {
                                         let mut y = u.clone();
-                                        y.steps.extend(x.steps.iter().copied());
+                                        if !y.cut {
+                                            y.steps.extend(x.steps.iter().copied());
+                                        }
                                         overlap(&y, &self.tracked[q])
                                     })
                                 }

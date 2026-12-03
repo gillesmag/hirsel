@@ -28,6 +28,18 @@ theorem wfArg_join {P : Prog} {w u i : Nat} {t : Pl} (h : P.wfArg w (.param u) =
   · exact absurd hp h3
   · exact h3
 
+theorem wfArg_join_ptr {P : Prog} {w u i : Nat} {rel : Path} {t : Pl}
+    (h : P.wfArg w (.ptr u rel) = true) (hj : P.joinOf u = some i) (hrc : rel.cut = false)
+    (ht : t ∈ P.tracked) (hp : P.paramOf t = some w) :
+    (⟨P.roots + i, rel.steps ++ t.steps, t.cut⟩ : Pl) ∈ P.tracked := by
+  simp only [Prog.wfArg, Bool.and_eq_true] at h
+  have h2 := h.1.2
+  simp only [hj, hrc, Bool.false_or, List.all_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq,
+    List.contains_iff_mem] at h2
+  rcases h2 t ht with h3 | h3
+  · exact absurd hp h3
+  · exact h3
+
 theorem wfArg_named {P : Prog} {w : Nat} {src : Src} (h : P.wfArg w src = true)
     (hj : P.joinOf w = none) (ho : (one (P.under w)).isSome = true) : P.named src = true := by
   simp only [Prog.wfArg, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
@@ -263,7 +275,41 @@ theorem join_any {P : Prog} {σ : Store} {s : AState} {src : Src} {t p y : Pl} {
       exact List.any_eq_true.mpr ⟨P.jroot i, List.mem_singleton.mpr rfl, List.any_eq_true.mpr
         ⟨t'', List.mem_filter.mpr ⟨ht'', overlap_iff.mpr ⟨hr''.symm, app_total hin hin''⟩⟩,
           hdc.may⟩⟩
-  | ptr u rel => exact hgen hyn
+  | ptr u rel =>
+    cases hj : P.joinOf u with
+    | none => exact hgen (by simp only [Prog.srcs, hj]; exact hyn)
+    | some i =>
+      have hsrcs : P.srcs (.ptr u rel) = [(P.jroot i).app rel] := by simp only [Prog.srcs, hj]
+      rw [hsrcs]
+      have he' : (if rel.cut = true then Option.none else (σ.bind u).map fun x => x.app rel) =
+          some y := he
+      cases hrc : rel.cut with
+      | true =>
+        rw [ifPos hrc] at he'
+        cases he'
+      | false =>
+        rw [ifNeg (by rw [hrc]; exact Bool.false_ne_true)] at he'
+        cases hbu : σ.bind u with
+        | none =>
+          rw [hbu] at he'
+          cases he'
+        | some x =>
+          rw [hbu] at he'
+          obtain rfl : x.app rel = y := Option.some.inj he'
+          have htu := wfArg_join_ptr hwa hj hrc ht hpar
+          have hin' : inside (x.app ⟨rel.steps ++ t.steps, t.cut⟩) p = true := by
+            rw [inside_iff] at hin ⊢
+            refine ⟨hin.1, ?_⟩
+            simpa [Pl.app, List.append_assoc] using hin.2
+          obtain ⟨t'', ht'', hr'', hin'', hdc⟩ :=
+            h.join ⟨P.roots + i, rel.steps ++ t.steps, t.cut⟩ u x p (paramOf_jroot hj _ rfl) hbu
+              htu hin' hp
+          refine List.any_eq_true.mpr ⟨(P.jroot i).app rel, List.mem_singleton.mpr rfl,
+            List.any_eq_true.mpr ⟨t'', List.mem_filter.mpr ⟨ht'', ?_⟩, hdc.may⟩⟩
+          have heq : (((P.jroot i).app rel).app t.path).steps = rel.steps ++ t.steps := by
+            simp [Prog.jroot, Pl.app]
+          exact overlap_iff.mpr ⟨by simpa [Prog.jroot, Pl.app] using hr''.symm,
+            by rw [heq]; exact app_total hin' hin''⟩
   | «at» x' => exact hgen hyn
   | none => exact hgen hyn
 
@@ -428,7 +474,48 @@ theorem bindBits_d {P : Prog} {σ : Store} {s : AState} {src : Src} {q t y : Pl}
           rw [bindOne_expand hroot hz (List.any_eq_true.mpr
             ⟨_, mem_expand.mpr ⟨u, hpu, y, (h.binds u y hbu).1, rfl⟩, hov⟩), Bits.drops_d]
           exact hh
-    | ptr u rel => exact hgen hyn
+    | ptr u rel =>
+      cases hj : P.joinOf u with
+      | none => exact hgen (by simp only [Prog.srcs, hj]; exact hyn)
+      | some i =>
+        have hsrcs : P.srcs (.ptr u rel) = [(P.jroot i).app rel] := by simp only [Prog.srcs, hj]
+        rw [hsrcs]
+        have he' : (if rel.cut = true then Option.none else (σ.bind u).map fun x' => x'.app rel) =
+            some y := he
+        cases hrc : rel.cut with
+        | true =>
+          rw [ifPos hrc] at he'
+          cases he'
+        | false =>
+          rw [ifNeg (by rw [hrc]; exact Bool.false_ne_true)] at he'
+          cases hbu : σ.bind u with
+          | none =>
+            rw [hbu] at he'
+            cases he'
+          | some x' =>
+            rw [hbu] at he'
+            obtain rfl : x'.app rel = y := Option.some.inj he'
+            refine ⟨(P.jroot i).app rel, List.mem_singleton.mpr rfl, ?_⟩
+            have hroot : ¬ (((P.jroot i).app rel).app t.path).root < P.roots := by
+              show ¬ P.roots + i < P.roots
+              omega
+            have hpu : P.paramOf (((P.jroot i).app rel).app t.path) = some u :=
+              paramOf_jroot hj _ rfl
+            have hpath : x'.app (((P.jroot i).app rel).app t.path).path = (x'.app rel).app t.path := by
+              simp [Prog.jroot, Pl.app, Pl.path, hrc, List.append_assoc]
+            have hov : overlap (x'.app (((P.jroot i).app rel).app t.path).path) q = true := by
+              rw [hpath]
+              exact ho
+            cases hz : P.bindCell q (((P.jroot i).app rel).app t.path) p with
+            | some z =>
+              rw [bindOne_cell hroot hz]
+              obtain ⟨g', hz'⟩ := bindCell_some hz
+              exact h.bound z q _ p g' u x' hz' hpu hbu hov b fun f hf =>
+                hc f (by rw [guard_bind_eq hwf hcell, ← guard_bind_eq hwf hz']; exact hf)
+            | none =>
+              rw [bindOne_expand hroot hz (List.any_eq_true.mpr
+                ⟨_, mem_expand.mpr ⟨u, hpu, x', (h.binds u x' hbu).1, rfl⟩, hov⟩), Bits.drops_d]
+              exact hh
     | «at» x' => exact hgen hyn
     | none => exact hgen hyn
   have hv : ((P.srcs src).foldl (fun v x0 => v.or (bindOne P s q p x (x0.app t.path)))

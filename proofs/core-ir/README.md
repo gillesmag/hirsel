@@ -142,8 +142,8 @@ the place it points at, or nothing.
 - **View-derived places.** `derive` sets the analysis bit on tracked whole destinations
   and their shadows when a copy reads a view or a view-derived place. Whole writes
   and slot lifetime changes clear the bit. An edge sets a join place's bit from the
-  places it binds the join to. The analysis refuses a drop whose address reaches a set
-  bit: through a join, the join's own bit. The machine models the copy with
+  places it binds the join to (including a `pointer` remade from another join). The
+  analysis refuses a drop whose address reaches a set bit: through a join, the join's own bit. The machine models the copy with
   `use` and `write`, and the view-copy fixture checks the analysis verdict separately.
 - **`sole` is given.** Whether a place is a single-field record that is no resource
   comes from the module's types (`covers`); the model takes it as a table.

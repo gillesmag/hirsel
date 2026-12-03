@@ -5,6 +5,7 @@ mod capture;
 mod frame;
 mod metering;
 mod own;
+mod own_remade_join;
 mod own_view;
 mod own_windows;
 

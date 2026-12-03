@@ -17,7 +17,7 @@ pub(super) struct Pl {
 }
 
 /// No loop of `pointer` and block parameters grows a place's steps past this.
-const DEEP: usize = 16;
+pub(super) const DEEP: usize = 16;
 
 fn step(p: &mut Pl, s: &Step) -> bool {
     match *s {
