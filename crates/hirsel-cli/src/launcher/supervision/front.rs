@@ -71,17 +71,20 @@ impl ChildSupervisor {
         self.fronts.ingress.as_ref().and_then(Ingress::timeout)
     }
 
-    fn attachable(&self, child: &Child) -> bool {
-        self.children.get(child).is_some_and(|kept| {
-            kept.state.store_accepted
-                && kept.process.as_ref().is_some_and(|process| {
+    fn attachable(&mut self, child: &Child) -> bool {
+        self.control
+            .inspect(child)
+            .flatten()
+            .is_some_and(|row| row.store_accepted)
+            && self.children.get(child).is_some_and(|kept| {
+                kept.process.as_ref().is_some_and(|process| {
                     matches!(process.front, FrontEnd::Accepted(..))
                         && process
                             .endpoint
                             .as_ref()
                             .is_none_or(|conn| !conn.offering_front())
                 })
-        })
+            })
     }
 
     /// Move the group's Front toward its selected child.
@@ -122,7 +125,10 @@ impl ChildSupervisor {
             unreachable!("attachable")
         };
         match ingress.attach(
-            listener.socket.as_ref().map(|s| &s.listener),
+            self.listeners
+                .get(group.name.as_str())
+                .and_then(|l| l.socket.as_ref())
+                .map(|s| &s.listener),
             stream,
             cut,
             *sockets_max,

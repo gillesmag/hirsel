@@ -1,6 +1,6 @@
 use super::ready::Readiness;
 use super::secret_rights::SecretDelivery;
-use super::session::{InstallKind, Launch, Mode, Selection, Status, Wire};
+use super::session::{InstallKind, Launch, Mode, Status, Wire};
 use super::{Artifact, Conn, Image, ImageFile, above_launch_slots, cgroup, wait_pid};
 use hirsel_core_ids::{hex, launch::LAUNCH_IMAGE_ENV};
 use std::collections::BTreeMap;
@@ -17,7 +17,10 @@ use crate::host::spawn as platform;
 pub(super) use crate::host::spawn::{ExecPoll, PendingSpawn, Spawned, StartOutcome};
 
 /// Only verified application children receive the executable in this slot.
-pub(crate) const IMAGE_FD: RawFd = 6;
+pub(crate) const IMAGE_FD: RawFd = Application::Image as RawFd;
+
+pub(crate) mod layout;
+use layout::{Application, Destination, FdTable, Stdio, StoreControl};
 
 pub(super) fn move_envelope(command: &mut Command, envelope: &[u8]) {
     if !envelope.is_empty() {
@@ -66,8 +69,7 @@ pub(super) fn launch_arguments(
 /// provider adds the activation's `LISTEN_PID` for a serving child.
 pub(crate) struct Prepared {
     pub(crate) program: CString,
-    // A descriptor at IMAGE_FD need not be an executable (e.g. an ingress socket).
-    pub(crate) verified_image: Option<OwnedFd>,
+    pub(crate) layout: FdTable,
     pub(crate) argv: Vec<CString>,
     pub(crate) env: Vec<CString>,
 }
@@ -76,11 +78,7 @@ fn cstring(word: &OsStr) -> io::Result<CString> {
     CString::new(word.as_encoded_bytes()).map_err(|_| io::ErrorKind::InvalidInput.into())
 }
 
-fn prepare(
-    command: &Command,
-    slots: &mut [(OwnedFd, RawFd)],
-    verified_image: Option<&File>,
-) -> io::Result<(Prepared, Vec<(RawFd, RawFd)>)> {
+fn prepare(command: &Command, layout: layout::FdTable) -> io::Result<Prepared> {
     let path = std::path::absolute(command.get_program())?;
     let program = cstring(path.as_os_str())?;
     let argv: Vec<_> = std::iter::once(Ok(program.clone()))
@@ -102,58 +100,25 @@ fn prepare(
             cstring(&key)
         })
         .collect::<io::Result<_>>()?;
-    let mut targets = std::collections::BTreeSet::new();
-    if verified_image.is_some() {
-        targets.insert(IMAGE_FD);
-    }
-    for &(_, target) in slots.iter() {
-        if target < 0 || !targets.insert(target) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("invalid or duplicate launch descriptor {target}"),
-            ));
-        }
-    }
-    let highest = targets
-        .last()
-        .copied()
-        .unwrap_or(2)
-        .max(hirsel_core_ids::launch::INGRESS_TELEMETRY_SINK_FD);
-    let source_floor = highest.checked_add(1).ok_or(io::ErrorKind::InvalidInput)?;
-    for (source, _) in slots.iter_mut() {
-        if source.as_raw_fd() < source_floor {
-            *source = super::duplicate_from(source.as_raw_fd(), source_floor)?;
-        }
-    }
-    let verified_image = verified_image
-        .map(|file| super::duplicate_from(file.as_raw_fd(), source_floor))
-        .transpose()?;
-    let raw: Vec<_> = slots
-        .iter()
-        .map(|(fd, slot)| (fd.as_raw_fd(), *slot))
-        .collect();
-    Ok((
-        Prepared {
-            program,
-            argv,
-            env,
-            verified_image,
-        },
-        raw,
-    ))
+    Ok(Prepared {
+        program,
+        argv,
+        env,
+        layout,
+    })
 }
 
 /// Start `command` in `workdir` in a new session, with each slot's descriptor
 /// at its target and nothing else open, and pin it until it is reaped.
-pub(super) fn start(
+pub(super) fn start<D: Destination>(
     command: &Command,
     workdir: &Path,
-    mut slots: Vec<(OwnedFd, RawFd)>,
+    slots: Vec<(OwnedFd, D)>,
     cgroup: Option<&std::fs::File>,
     serving: bool,
 ) -> io::Result<Spawned> {
-    let (prepared, raw) = prepare(command, &mut slots, None)?;
-    platform::start(&prepared, workdir, raw, cgroup, serving)
+    let prepared = prepare(command, FdTable::program(slots)?)?;
+    platform::start(&prepared, workdir, cgroup, serving)
 }
 
 pub(crate) fn pointers(words: &[CString]) -> Vec<*const libc::c_char> {
@@ -221,12 +186,12 @@ pub(super) fn cleanup_cgroup(group: cgroup::Group) -> io::Result<()> {
 }
 
 /// Reserve the child end in the launcher's private descriptor table.
-pub(super) fn front_session_pair(slots: &mut Vec<(OwnedFd, RawFd)>) -> io::Result<UnixStream> {
+pub(super) fn front_session_pair<D: Destination>(
+    slots: &mut Vec<(OwnedFd, D)>,
+    slot: D,
+) -> io::Result<UnixStream> {
     let (front, place) = UnixStream::pair()?;
-    slots.push((
-        above_launch_slots(place.as_raw_fd())?,
-        hirsel_core_ids::launch::FRONT_SESSION_FD,
-    ));
+    slots.push((above_launch_slots(place.as_raw_fd())?, slot));
     Ok(front)
 }
 
@@ -234,7 +199,6 @@ pub(super) fn front_session_pair(slots: &mut Vec<(OwnedFd, RawFd)>) -> io::Resul
 pub(super) struct PreparedChild {
     pub(super) secret_delivery: Option<SecretDelivery>,
     pub(super) opening: Option<super::store_open::ServingOpen>,
-    pub(super) selection: Option<Selection>,
     pub(super) reattach_front: bool,
     pub(super) endpoint: Option<Conn>,
     pub(super) front: Option<UnixStream>,
@@ -266,17 +230,17 @@ pub(super) fn spawn_store_control(
     let scratch = File::open(scratch)?;
     let (ours, theirs) = UnixStream::pair()?;
     let null = File::options().write(true).open("/dev/null")?;
-    let mut slots = [
-        (above_launch_slots(theirs.as_raw_fd())?, 0),
-        (above_launch_slots(theirs.as_raw_fd())?, 1),
-        (above_launch_slots(null.as_raw_fd())?, 2),
+    let slots = [
+        (above_launch_slots(theirs.as_raw_fd())?, StoreControl::Stdin),
         (
-            above_launch_slots(store.as_raw_fd())?,
-            hirsel_core_ids::launch::FIRST_INHERITED_FD,
+            above_launch_slots(theirs.as_raw_fd())?,
+            StoreControl::Stdout,
         ),
+        (above_launch_slots(null.as_raw_fd())?, StoreControl::Stderr),
+        (above_launch_slots(store.as_raw_fd())?, StoreControl::Store),
         (
             above_launch_slots(scratch.as_raw_fd())?,
-            hirsel_core_ids::launch::FIRST_INHERITED_FD + 1,
+            StoreControl::Scratch,
         ),
     ];
     let mut command = Command::new(program);
@@ -284,14 +248,14 @@ pub(super) fn spawn_store_control(
         command.env_remove(name);
     }
     command.arg(hex::encode(&selected.encode()));
-    let (prepared, raw) = prepare(&command, &mut slots, None)?;
+    let prepared = prepare(&command, FdTable::program(slots)?)?;
     let endpoint = Conn::new(poll, ours)?;
     let group = cgroup_root
         .map(|root| cgroup::Group::create(root, &launch.child()))
         .transpose()?;
     let started = (|| {
         let directory = group.as_ref().map(cgroup::Group::directory).transpose()?;
-        platform::begin(&prepared, workdir, raw, directory.as_ref(), false)
+        platform::begin(&prepared, workdir, directory.as_ref(), false)
     })();
     match started {
         Ok(outcome) => Ok((
@@ -305,7 +269,6 @@ pub(super) fn spawn_store_control(
                     store: Some(selected.store),
                     n_place: selected.n_place,
                 }),
-                selection: Some(Selection::new(selected.activation, launch.assembly.clone())),
                 endpoint: Some(endpoint),
                 front: None,
                 answer: None,
@@ -369,7 +332,7 @@ pub(super) fn spawn_child(
     let n_place = format!("--hirsel-n-place={}", image.n_place);
     let mut command = Command::new(path);
     crate::operator_cli::store_process::hide_credentials(&mut command);
-    let mut slots: Vec<(OwnedFd, RawFd)> = Vec::new();
+    let mut slots = Vec::new();
     let mut endpoint = None;
     let mut front = None;
     let mut answer = None;
@@ -397,9 +360,12 @@ pub(super) fn spawn_child(
         && let Some(params) = &image.services.places
     {
         let (ours, theirs) = UnixStream::pair()?;
-        let slot = hirsel_core_ids::launch::FIRST_INHERITED_FD;
+        let slot = Application::Places;
         slots.push((above_launch_slots(theirs.as_raw_fd())?, slot));
-        command.env(hirsel_core_ids::launch::PLACES_ENV, slot.to_string());
+        command.env(
+            hirsel_core_ids::launch::PLACES_ENV,
+            slot.number().to_string(),
+        );
         places = Some(super::supervision::PlacesStream::new(
             Conn::new(poll, ours)?,
             params.clone(),
@@ -460,22 +426,31 @@ pub(super) fn spawn_child(
                 use hirsel_core_net::secret_rights::{
                     FLEET_SEAT, SEAT_JOURNAL_CONTROL, SEAT_JOURNAL_DATA, SecretRight, label,
                 };
-                const SEAT_JOURNAL_DATA_FD: RawFd = 10;
-                const SEAT_JOURNAL_CONTROL_FD: RawFd = 11;
-                slots.push((above_launch_slots(data.as_raw_fd())?, SEAT_JOURNAL_DATA_FD));
+                slots.push((
+                    above_launch_slots(data.as_raw_fd())?,
+                    Application::JournalData,
+                ));
                 slots.push((
                     above_launch_slots(control.as_raw_fd())?,
-                    SEAT_JOURNAL_CONTROL_FD,
+                    Application::JournalControl,
                 ));
                 rights.push(SecretRight {
                     label: label(FLEET_SEAT, SEAT_JOURNAL_DATA),
                     policy: "fd".into(),
-                    material: SEAT_JOURNAL_DATA_FD.to_string().into_bytes().into(),
+                    material: Application::JournalData
+                        .number()
+                        .to_string()
+                        .into_bytes()
+                        .into(),
                 });
                 rights.push(SecretRight {
                     label: label(FLEET_SEAT, SEAT_JOURNAL_CONTROL),
                     policy: "fd".into(),
-                    material: SEAT_JOURNAL_CONTROL_FD.to_string().into_bytes().into(),
+                    material: Application::JournalControl
+                        .number()
+                        .to_string()
+                        .into_bytes()
+                        .into(),
                 });
             }
             let control = if resolver.needed() {
@@ -483,8 +458,11 @@ pub(super) fn spawn_child(
             } else {
                 theirs
             };
-            slots.push((above_launch_slots(control.as_raw_fd())?, 4));
-            front = Some(front_session_pair(&mut slots)?);
+            slots.push((
+                above_launch_slots(control.as_raw_fd())?,
+                Application::Control,
+            ));
+            front = Some(front_session_pair(&mut slots, Application::Front)?);
             endpoint = Some(Conn::new(poll, ours)?);
             // The `certs@1` host takes the edge KEK generations and the DNS credentials
             // as secret rights, read from their sources at this start, and each
@@ -525,7 +503,10 @@ pub(super) fn spawn_child(
             }
             let path = scratch.join(export);
             let (ours, theirs) = UnixStream::pair()?;
-            slots.push((above_launch_slots(theirs.as_raw_fd())?, 4));
+            slots.push((
+                above_launch_slots(theirs.as_raw_fd())?,
+                Application::Control,
+            ));
             command
                 .env("HIRSEL_CONTROL_FD", "4")
                 .env("HIRSEL_SCRATCH", &path)
@@ -575,11 +556,11 @@ pub(super) fn spawn_child(
     }
     if !rights.is_empty() {
         let slot = if image.edge.is_some() {
-            hirsel_core_ids::launch::FIRST_INHERITED_FD + 1
+            Application::EdgeRights
         } else {
             // Dedicated children have no activation listener on 3. Inherited
             // slots may already hold the places hub or a directory.
-            3
+            Application::Rights
         };
         secret_delivery = Some(SecretDelivery::prepare(
             poll,
@@ -601,9 +582,9 @@ pub(super) fn spawn_child(
         null.as_raw_fd()
     };
     for (source_fd, target) in [
-        (stdin.as_raw_fd(), 0),
-        (stdout.as_raw_fd(), 1),
-        (stderr_fd, 2),
+        (stdin.as_raw_fd(), Application::Stdin),
+        (stdout.as_raw_fd(), Application::Stdout),
+        (stderr_fd, Application::Stderr),
     ] {
         slots.push((above_launch_slots(source_fd)?, target));
     }
@@ -611,6 +592,7 @@ pub(super) fn spawn_child(
     let telemetry = super::telemetry::inherit(
         sinks.filter(|_| serving),
         super::telemetry::Kind::Dedicated,
+        Application::Telemetry,
         &launch.group.name,
         &mut command,
         &mut slots,
@@ -638,13 +620,13 @@ pub(super) fn spawn_child(
             None
         }
     };
-    let (prepared, raw) = prepare(&command, &mut slots, verified_image)?;
+    let prepared = prepare(&command, FdTable::application(slots, verified_image)?)?;
     let group = cgroup_root
         .map(|root| cgroup::Group::create(root, &launch.child()))
         .transpose()?;
     let outcome = (|| {
         let directory = group.as_ref().map(cgroup::Group::directory).transpose()?;
-        platform::begin(&prepared, &workdir, raw, directory.as_ref(), false)
+        platform::begin(&prepared, &workdir, directory.as_ref(), false)
     })();
     match outcome {
         Ok(outcome) => Ok((
@@ -659,12 +641,6 @@ pub(super) fn spawn_child(
                         store: serve.store_id,
                         n_place: image.n_place,
                     }),
-                    _ => None,
-                },
-                selection: match &launch.mode {
-                    Mode::Serving(_, serve) => {
-                        Some(Selection::new(serve.activation, launch.assembly.clone()))
-                    }
                     _ => None,
                 },
                 endpoint,
@@ -718,18 +694,18 @@ fn spawn_packed_describe(
     let stderr = stderr.unwrap_or(&null);
     #[cfg(not(test))]
     let stderr = &null;
-    let mut slots: Vec<(OwnedFd, RawFd)> = vec![
-        (above_launch_slots(null.as_raw_fd())?, 0),
-        (above_launch_slots(out.as_raw_fd())?, 1),
-        (above_launch_slots(stderr.as_raw_fd())?, 2),
+    let slots = vec![
+        (above_launch_slots(null.as_raw_fd())?, Stdio::Stdin),
+        (above_launch_slots(out.as_raw_fd())?, Stdio::Stdout),
+        (above_launch_slots(stderr.as_raw_fd())?, Stdio::Stderr),
     ];
-    let (prepared, raw) = prepare(&command, &mut slots, None)?;
+    let prepared = prepare(&command, FdTable::program(slots)?)?;
     let group = cgroup_root
         .map(|root| cgroup::Group::create(root, &launch.child()))
         .transpose()?;
     let outcome = (|| {
         let directory = group.as_ref().map(cgroup::Group::directory).transpose()?;
-        platform::begin(&prepared, workdir, raw, directory.as_ref(), false)
+        platform::begin(&prepared, workdir, directory.as_ref(), false)
     })();
     match outcome {
         Ok(outcome) => Ok((
@@ -738,7 +714,6 @@ fn spawn_packed_describe(
                 secret_delivery: None,
                 reattach_front: false,
                 opening: None,
-                selection: None,
                 endpoint: None,
                 front: None,
                 answer: Some((out, n_place)),

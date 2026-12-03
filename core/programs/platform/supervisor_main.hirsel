@@ -1,0 +1,56 @@
+// The private channel has one request in flight. Its version, sequence and
+// operation IDs scope every response to this launcher and its operation.
+pub type Request: codec + send {
+    version: u32,
+    sequence: u64,
+    now: u64,
+    input: supervision.Input,
+}
+
+pub type Response: codec + send {
+    version: u32,
+    sequence: u64,
+    effects: List[supervision.Effect],
+}
+
+fn read_exact(input: Stdin, count: u64) -> Result[Bytes, Exit] waits {
+    let mut body: Bytes = list.with_capacity(count)
+    while list.len(body) < count {
+        let n = stdin.read(input, mut body, Never) ?=> |_| Exit(status: 74)
+        if n == 0 || list.len(body) > count {
+            return Error(Exit(status: 74))
+        }
+    }
+    Ok(take body)
+}
+
+pub fn main(input: Stdin, out: Stdout) -> Result[(), Exit] waits {
+    let request: std.codec.Codec[Request] = std.codec.of()
+    let response: std.codec.Codec[Response] = std.codec.of()
+    let mut state = supervision.initial()
+    let mut sequence = 1u64
+    loop {
+        let header = read_exact(input, 4) ?=> |e| e
+        let mut at = 0u64
+        let size = std.codec.take_u32(header, mut at) ?=> |_| Exit(status: 74)
+        if size == 0 || size > 16777216u32 {
+            return Error(Exit(status: 74))
+        }
+        let body = read_exact(input, int.widen(size)) ?=> |e| e
+        let req = std.codec.decode(request, body) ?=> |_| Exit(status: 74)
+        if req.version != 1 || req.sequence != sequence {
+            return Error(Exit(status: 74))
+        }
+        let (take next, take effects) = supervision.turn(take state, req.input, req.now)
+        state = take next
+        let mut encoded: Bytes = list.new()
+        std.codec.encode(response, mut encoded,
+            Response(version: 1u32, sequence: sequence, effects: take effects)) ?=> |_| Exit(
+            status: 74)
+        let mut prefix: Bytes = list.new()
+        std.codec.put_u32(mut prefix, int.narrow(list.len(encoded)))
+        stdout.write_bytes(out, prefix) ?=> |_| Exit(status: 74)
+        stdout.write_bytes(out, encoded) ?=> |_| Exit(status: 74)
+        sequence += 1u64
+    }
+}

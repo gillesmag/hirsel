@@ -5,8 +5,8 @@ use super::places::read_child_outputs;
 use super::ready::{CHANGE, NONE, READ, Readiness, ReadyEvent, Watch};
 use super::secret_rights::SecretDelivery;
 use super::session::{
-    Child, ChildState, End, Event, Group, HostCommand, HostReply, Launch, Mode, Phase, Refusal,
-    Role, Status,
+    Child, ChildState, End, Event, Group, HostCommand, HostReply, Launch, Mode, Refusal, Role,
+    Status,
 };
 use super::spawn::{PreparedChild, RunningChild, cleanup_cgroup, spawn_child};
 use super::{Conn, Image, spawn};
@@ -30,9 +30,11 @@ pub(super) enum GroupAdmitState {
     Active,
 }
 
+mod control;
 mod front;
 mod listening;
 mod packed;
+mod pending;
 mod places;
 mod start;
 pub(super) use places::PlacesStream;
@@ -83,7 +85,6 @@ struct Process {
 }
 
 struct Kept {
-    state: ChildState,
     process: Option<Process>,
     install_reply: Option<HostReply>,
 }
@@ -93,8 +94,14 @@ struct PendingChild {
     pidfd_watch: Option<Watch>,
     spawn: Option<spawn::PendingSpawn>,
     prepared: PreparedChild,
-    pending_signal: Option<i32>,
-    exited_early: bool,
+    op: u64,
+}
+
+struct Unconfirmed {
+    group_watch: bool,
+    watch: Watch,
+    running: RunningChild,
+    _prepared: PreparedChild,
 }
 
 pub(super) enum ChildProgram {
@@ -112,6 +119,8 @@ struct QueuedStart {
 }
 
 pub(super) struct ChildSupervisor {
+    control: control::Control,
+    draining: FxHashMap<Child, Unconfirmed>,
     cgroup_root: Option<PathBuf>,
     scratch: PathBuf,
     #[cfg(test)]
@@ -136,8 +145,14 @@ pub(super) struct ChildSupervisor {
 }
 
 impl ChildSupervisor {
-    pub(super) fn new(cgroup_root: Option<PathBuf>, scratch: PathBuf) -> Self {
-        Self {
+    pub(super) fn new(
+        poll: &Readiness,
+        cgroup_root: Option<PathBuf>,
+        scratch: PathBuf,
+    ) -> io::Result<Self> {
+        Ok(Self {
+            control: control::Control::start(poll, &scratch)?,
+            draining: FxHashMap::default(),
             cgroup_root,
             scratch,
             #[cfg(test)]
@@ -158,7 +173,20 @@ impl ChildSupervisor {
             #[cfg(test)]
             store_control: None,
             sinks: None,
-        }
+        })
+    }
+
+    pub(super) fn has_exec_observation(&self, events: &[ReadyEvent]) -> bool {
+        events.iter().any(|event| {
+            matches!(
+                self.tokens.get(&event.token()),
+                Some(WatchTarget::ExecPipe(_) | WatchTarget::PendingExit(_))
+            )
+        })
+    }
+
+    pub(super) fn check_control(&mut self, events: &[ReadyEvent]) -> io::Result<()> {
+        self.control.check(events)
     }
 
     pub(super) fn scratch_of(&self, group: &Group) -> PathBuf {
@@ -311,6 +339,15 @@ impl ChildSupervisor {
             notices.push(ChildNotice::Event(Event::Refused(child, refusal)));
             return;
         }
+        let activation = match &launch.mode {
+            Mode::Serving(_, serve) => Some(serve.activation),
+            Mode::StoreControl(_, selected) => Some(selected.activation),
+            _ => None,
+        };
+        let selection =
+            activation.map(|a| super::session::Selection::new(a, launch.assembly.clone()));
+        self.control
+            .record(control::Change::Reserved(&child, selection));
         if self.pending.len() >= MAX_CONCURRENT_STARTS {
             self.queued_signals.insert(child, pending_signal);
             self.start_queue.push_back(QueuedStart {
@@ -385,52 +422,6 @@ impl ChildSupervisor {
         }
     }
 
-    fn install_pending(
-        &mut self,
-        poll: &Readiness,
-        child: Child,
-        pending_spawn: spawn::PendingSpawn,
-        mut prepared: PreparedChild,
-        pending_signal: Option<i32>,
-        notices: &mut Vec<ChildNotice>,
-    ) {
-        let watches = (|| {
-            let error_watch = poll.watch(pending_spawn.error_fd(), READ)?;
-            let (source, fd) = pending_spawn.exit_source();
-            let exit_watch = poll.watch_exit_source(source, fd)?;
-            Ok::<_, io::Error>((error_watch, exit_watch))
-        })();
-        let (error_watch, pidfd_watch) = match watches {
-            Ok(watches) => watches,
-            Err(error) => {
-                pending_spawn.kill_and_reap();
-                if let Some(group) = prepared.cgroup.take() {
-                    let _ = cleanup_cgroup(group);
-                }
-                return self.fail_active_start(&child, Refusal::Spawn(error.to_string()), notices);
-            }
-        };
-        if pending_signal == Some(libc::SIGKILL) {
-            let _ = pending_spawn.signal(libc::SIGKILL);
-        }
-        self.tokens
-            .insert(error_watch.token(), WatchTarget::ExecPipe(child.clone()));
-        self.tokens
-            .insert(pidfd_watch.token(), WatchTarget::PendingExit(child.clone()));
-        let exited_early = pidfd_watch.is_exited();
-        self.pending.insert(
-            child,
-            PendingChild {
-                error_watch: Some(error_watch),
-                pidfd_watch: Some(pidfd_watch),
-                spawn: Some(pending_spawn),
-                prepared,
-                pending_signal,
-                exited_early,
-            },
-        );
-    }
-
     fn finish_started_sync(
         &mut self,
         poll: &Readiness,
@@ -474,79 +465,6 @@ impl ChildSupervisor {
         self.already_exited.extend(exits);
     }
 
-    fn poll_pending_exec(
-        &mut self,
-        child: &Child,
-        exit_fired: bool,
-        exits: &mut Vec<Child>,
-        notices: &mut Vec<ChildNotice>,
-    ) -> io::Result<()> {
-        let Some(entry) = self.pending.get_mut(child) else {
-            return Ok(());
-        };
-        let poll_result = entry.spawn.as_mut().expect("pending spawn").poll_exec();
-        match poll_result {
-            spawn::ExecPoll::Pending => {
-                if exit_fired {
-                    entry.exited_early = true;
-                }
-                Ok(())
-            }
-            spawn::ExecPoll::Ready(spawned) => {
-                let mut entry = self.pending.remove(child).expect("checked above");
-                if let Some(error_watch) = entry.error_watch.take() {
-                    self.tokens.remove(&error_watch.token());
-                    drop(error_watch);
-                }
-                drop(entry.spawn.take());
-                let pidfd_watch = entry.pidfd_watch.take().expect("pending pidfd watch");
-                let running = RunningChild {
-                    process: spawned,
-                    group: entry.prepared.cgroup.take(),
-                    status: None,
-                };
-                if let Err(error) = self.promote_started(
-                    child.clone(),
-                    Some((running, pidfd_watch)),
-                    entry.prepared,
-                    entry.pending_signal,
-                    exit_fired || entry.exited_early,
-                    exits,
-                    notices,
-                ) {
-                    let refusal = Refusal::Spawn(error.to_string());
-                    Self::log_certs_refusal(child, &refusal);
-                    notices.push(ChildNotice::ClaimReleased(child.clone()));
-                    notices.push(ChildNotice::Event(Event::Refused(child.clone(), refusal)));
-                    self.check_retired(&child.group, notices);
-                }
-                Ok(())
-            }
-            spawn::ExecPoll::Failed(error) => {
-                let mut entry = self.pending.remove(child).expect("checked above");
-                if let Some(error_watch) = entry.error_watch.take() {
-                    self.tokens.remove(&error_watch.token());
-                    drop(error_watch);
-                }
-                if let Some(pidfd_watch) = entry.pidfd_watch.take() {
-                    self.tokens.remove(&pidfd_watch.token());
-                    drop(pidfd_watch);
-                }
-                drop(entry.spawn.take());
-                if let Some(group) = entry.prepared.cgroup.take() {
-                    cleanup_cgroup(group)?;
-                }
-                self.dec_active(child)?;
-                let refusal = Refusal::Spawn(error.to_string());
-                Self::log_certs_refusal(child, &refusal);
-                notices.push(ChildNotice::ClaimReleased(child.clone()));
-                notices.push(ChildNotice::Event(Event::Refused(child.clone(), refusal)));
-                self.check_retired(&child.group, notices);
-                Ok(())
-            }
-        }
-    }
-
     fn pump_start_queue(&mut self, poll: &Readiness, notices: &mut Vec<ChildNotice>) {
         while self.pending.len() < MAX_CONCURRENT_STARTS {
             let Some(queued) = self.start_queue.pop_front() else {
@@ -565,6 +483,10 @@ impl ChildSupervisor {
         }
     }
 
+    pub(super) fn record_refusal(&mut self, child: &Child) {
+        self.control.record(control::Change::Refused(child));
+    }
+
     pub(super) fn signal(&mut self, child: &Child, signal: i32) {
         if self.signal_packed(child, signal) {
             return;
@@ -576,14 +498,17 @@ impl ChildSupervisor {
             let _ = running.signal(signal);
             return;
         }
-        if let Some(entry) = self.pending.get_mut(child) {
-            if signal == libc::SIGKILL {
-                entry.pending_signal = Some(libc::SIGKILL);
-                if let Some(spawn) = &entry.spawn {
-                    let _ = spawn.signal(libc::SIGKILL);
-                }
-            } else if entry.pending_signal.is_none() {
-                entry.pending_signal = Some(signal);
+        if let Some(child) = self.draining.get(child) {
+            let _ = child.running.signal(signal);
+            return;
+        }
+        if let Some(entry) = self.pending.get(child) {
+            if let Some(control::Effect::Signal(sig)) = self.control.dispatch(
+                entry.op,
+                control::Input::Signalled(control::Signal::requested(signal)),
+            ) && let Some(spawn) = &entry.spawn
+            {
+                let _ = spawn.signal(sig.number().expect("signal effect"));
             }
             return;
         }
@@ -600,6 +525,7 @@ impl ChildSupervisor {
             .get(child)
             .is_some_and(|kept| kept.process.is_none())
         {
+            self.control.record(control::Change::Acknowledged(child));
             self.children.remove(child);
         }
     }
@@ -638,7 +564,8 @@ impl ChildSupervisor {
             {
                 process.front = front::FrontEnd::Accepted(stream, ready.ingress_sockets);
             }
-            kept.state.store_accepted = true;
+            self.control
+                .record(control::Change::StoreAccepted(child, true));
         }
         if accepting || (front_pending && !conn.offering_front()) {
             self.sync_front(&child.group);
@@ -653,13 +580,13 @@ impl ChildSupervisor {
                 .as_ref()
                 .is_some_and(|process| process.opened.is_none())
         {
-            kept.state.answer = Some(reply.clone());
+            self.control.record(control::Change::Answered(child, reply));
         }
     }
 
     pub(super) fn record_deposed(&mut self, child: &Child, reply: &HostReply) {
-        if let Some(kept) = self.children.get_mut(child) {
-            kept.state.answer = Some(reply.clone());
+        if self.children.contains_key(child) {
+            self.control.record(control::Change::Answered(child, reply));
         }
     }
 
@@ -667,13 +594,9 @@ impl ChildSupervisor {
     /// disarming their watches), and replayed `Placed` replies for `Request::Hello`.
     pub(super) fn inventory_for_hello(
         &mut self,
-    ) -> (Vec<ChildState>, Vec<Group>, Vec<(Child, HostReply)>) {
+    ) -> Option<(Vec<ChildState>, Vec<Group>, Vec<(Child, HostReply)>)> {
         self.abandon_places();
-        let children = self
-            .children
-            .values()
-            .map(|kept| kept.state.clone())
-            .collect();
+        let children = self.control.inventory()?;
         let mut cold = Vec::new();
         for (name, listener) in &mut self.listeners {
             if listener.socket.is_none() {
@@ -693,16 +616,16 @@ impl ChildSupervisor {
             }
         }
         let mut replayed = Vec::new();
-        for kept in self.children.values() {
+        for (child, kept) in &self.children {
             let serving_open = kept
                 .process
                 .as_ref()
                 .and_then(|p| p.opened.as_ref().map(|(reply, _)| reply));
             if let Some(reply) = serving_open.or(kept.install_reply.as_ref()) {
-                replayed.push((kept.state.child.clone(), reply.clone()));
+                replayed.push((child.clone(), reply.clone()));
             }
         }
-        (children, cold, replayed)
+        Some((children, cold, replayed))
     }
 
     /// Process one readiness turn's events in O(fired_events) time:
@@ -763,7 +686,11 @@ impl ChildSupervisor {
         }
 
         for child in exits {
-            self.complete_child_exit(poll, &child, notices)?;
+            if self.draining.contains_key(&child) {
+                self.complete_unconfirmed(poll, &child, notices)?;
+            } else {
+                self.complete_child_exit(poll, &child, notices)?;
+            }
         }
 
         for group in arrivals {
@@ -839,7 +766,8 @@ impl ChildSupervisor {
                 _ => {}
             }
             if let HostReply::Opened(ready) = &reply {
-                kept.state.store_accepted = false;
+                self.control
+                    .record(control::Change::StoreAccepted(child, false));
                 process.opened = None;
                 match super::store_open::ServingOpen::accept(&mut process.opening, ready) {
                     Ok(accepted) => {
@@ -857,7 +785,8 @@ impl ChildSupervisor {
                 }
             }
             if matches!(reply, HostReply::Deposed(..) | HostReply::StoreMismatch(..)) {
-                kept.state.store_accepted = false;
+                self.control
+                    .record(control::Change::StoreAccepted(child, false));
                 process.opened = None;
                 process.opening = None;
             }
@@ -960,9 +889,7 @@ impl ChildSupervisor {
             readable: sample,
         };
         self.log_certs_exit(child, &end);
-        if let Some(kept) = self.children.get_mut(child) {
-            kept.state.phase = Phase::Exited(end.clone());
-        }
+        self.control.record(control::Change::Ended(child, &end));
         self.dec_active(child)?;
         self.front_ended(child);
         notices.push(ChildNotice::Exited(child.clone()));
@@ -987,6 +914,7 @@ impl ChildSupervisor {
         self.children
             .get(child)
             .is_some_and(|kept| kept.process.is_some())
+            || self.draining.contains_key(child)
             || self.pending.contains_key(child)
             || self.queued_signals.contains_key(child)
     }

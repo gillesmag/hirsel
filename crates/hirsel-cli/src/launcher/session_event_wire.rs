@@ -1,17 +1,43 @@
 use super::*;
 
+impl Wire for Selection {
+    fn put(&self, w: &mut Writer) {
+        w.u64(self.activation);
+        w.bytes(&self.assembly);
+    }
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            activation: r.u64()?,
+            assembly: r.bytes()?,
+        })
+    }
+}
+
+impl Wire for ChildState {
+    fn put(&self, w: &mut Writer) {
+        self.child.put(w);
+        self.phase.put(w);
+        w.option(&self.selection, |w, v| v.put(w));
+        w.option(&self.answer, |w, v| v.put(w));
+        w.bool(self.store_accepted);
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            child: Child::get(r)?,
+            phase: Phase::get(r)?,
+            selection: r.option(Selection::get)?,
+            answer: r.option(HostReply::get)?,
+            store_accepted: r.bool()?,
+        })
+    }
+}
+
 session_wire!(Event, "event tag", w, r;
     0 => Inventory(children, readable, cutovers) {
         w.len(children.len());
         for state in children {
-            state.child.put(w);
-            state.phase.put(w);
-            w.option(&state.selection, |w, selection| {
-                w.u64(selection.activation);
-                w.bytes(&selection.assembly);
-            });
-            w.option(&state.answer, |w, answer| answer.put(w));
-            w.bool(state.store_accepted);
+            state.put(w);
         }
         w.len(readable.len());
         for g in readable {
@@ -25,18 +51,7 @@ session_wire!(Event, "event tag", w, r;
     } => {
         let n = r.count(4)?;
         let children = (0..n)
-            .map(|_| {
-                Ok(ChildState {
-                    child: Child::get(r)?,
-                    phase: Phase::get(r)?,
-                    selection: r.option(|r| Ok(Selection {
-                        activation: r.u64()?,
-                        assembly: r.bytes()?,
-                    }))?,
-                    answer: r.option(HostReply::get)?,
-                    store_accepted: r.bool()?,
-                })
-            })
+            .map(|_| ChildState::get(r))
             .collect::<io::Result<_>>()?;
         let n = r.count(4)?;
         let readable = (0..n).map(|_| Group::get(r)).collect::<io::Result<_>>()?;

@@ -245,13 +245,13 @@ def build_driver(destination, inputs):
         helper_env = dict(env, HIRSEL_JOBS="1", HIRSEL_CORE_RT_ARCHIVE=str(runtime),
                           HIRSEL_LINK_KIT=str(kit))
         place_test_install(compiler, inputs, install, helper_env)
-        subprocess.run(
-            ["python3", ROOT / "tools/toolchain-dist/toolchain_programs.py", "helper",
-             ROOT / "tools/toolchain-dist/product.hcfg", install,
-             ROOT / "core/programs/platform", work / "build", "platform_main",
-             destination / "platform-host"],
-            check=True, env=helper_env,
-        )
+        for name, folder in (("platform_main", "platform-host"), ("supervisor", "supervisor")):
+            subprocess.run(
+                ["python3", ROOT / "tools/toolchain-dist/toolchain_programs.py", "helper",
+                 ROOT / "tools/toolchain-dist/product.hcfg", install,
+                 ROOT / "core/programs/platform", work / folder, name, destination / folder],
+                check=True, env=helper_env,
+            )
 
 
 def seed_dev_cache(compiler, cache, env):
@@ -359,6 +359,7 @@ def run_driver(source, inputs, shard=0, shards=1):
                HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE=str(scripted_record),
                HIRSEL_STORE_RETAIN=str((source / "store-retain").resolve(strict=True)),
                HIRSEL_PLACE_TEST_NODE=node,
+               HIRSEL_TEST_SUPERVISOR=str((source / "supervisor").resolve(strict=True)),
                HIRSEL_PLACE_TEST_HOST=str((source / "platform-host").resolve(strict=True)),
                HIRSEL_PLACE_TEST_PACKAGES=str((inputs / "place-packages").resolve(strict=True)))
     for variable, name in DRIVER_RUNTIMES.items():
@@ -389,8 +390,11 @@ def run_driver(source, inputs, shard=0, shards=1):
             seed_dev_cache(source / "compiler", cache, env)
         install = Path(cache) / "place-install"
         env["HIRSEL_PLACE_TEST_INSTALL"] = str(install)
-        if any(case.startswith(PLACE_STARTER) for case, _, _ in cases):
+        if any(case.startswith((PLACE_STARTER, "launcher::spawn::tests::")) for case, _, _ in cases):
             place_test_install(source / "compiler", inputs, install, env)
+            libexec = install / "libexec/hirsel"
+            libexec.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source / "supervisor/supervisor", libexec / "supervisor")
         failures = 0
         # Some tests launch the driver or mutate process state. Give each
         # case its own harness and keep APFS contention below the host CPU count.

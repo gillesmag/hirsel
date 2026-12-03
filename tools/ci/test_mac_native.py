@@ -66,6 +66,8 @@ class NativeDriverTest(unittest.TestCase):
             (self.binaries / name).symlink_to(self.harness)
         for name in ("scripted_record", "store-retain"):
             (self.binaries / name).touch()
+        for helper in ("platform-host", "supervisor"):
+            (self.binaries / helper).mkdir()
         self.inputs = work / "inputs"
         self.inputs.mkdir()
         (self.inputs / "kit").mkdir()

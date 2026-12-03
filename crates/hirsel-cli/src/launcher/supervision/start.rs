@@ -1,7 +1,7 @@
 use super::{
-    Child, ChildNotice, ChildProgram, ChildReport, ChildState, ChildSupervisor, End, Event, Kept,
-    Mode, PreparedChild, Process, Readiness, Refusal, Role, RunningChild, Status, Watch,
-    WatchTarget, front, spawn, spawn_child,
+    Child, ChildNotice, ChildProgram, ChildReport, ChildSupervisor, End, Event, Kept, Mode,
+    PreparedChild, Process, Readiness, Refusal, Role, RunningChild, Status, Watch, WatchTarget,
+    control, front, spawn, spawn_child,
 };
 use crate::launcher::{
     Images,
@@ -23,19 +23,24 @@ pub(in crate::launcher) enum StartCheck {
 
 impl ChildSupervisor {
     pub(in crate::launcher) fn check_start(
-        &self,
+        &mut self,
         launch: &Launch,
         objects: &mut ObjectLifecycle<impl Images>,
     ) -> StartCheck {
         let child = launch.child();
-        if let Some(kept) = self.children.get(&child) {
-            return StartCheck::Existing(kept.state.phase.clone(), kept.install_reply.clone());
-        }
-        if self.pending.contains_key(&child)
-            || self.queued_signals.contains_key(&child)
-            || self.pack.as_ref().is_some_and(|pack| pack.starting(&child))
-        {
-            return StartCheck::Pending;
+        match self.control.inspect(&child) {
+            None => return StartCheck::Pending,
+            Some(Some(state)) => {
+                if state.phase == Phase::Pending {
+                    return StartCheck::Pending;
+                }
+                let reply = self
+                    .children
+                    .get(&child)
+                    .and_then(|kept| kept.install_reply.clone());
+                return StartCheck::Existing(state.phase, reply);
+            }
+            Some(None) => {}
         }
         let refusal = match self.listener(&launch.group) {
             None => Some(Refusal::UnknownGroup),
@@ -237,17 +242,11 @@ impl ChildSupervisor {
         self.children.insert(
             child.clone(),
             Kept {
-                state: ChildState {
-                    child: child.clone(),
-                    phase: Phase::Started,
-                    selection: prepared.selection.take(),
-                    store_accepted: false,
-                    answer: None,
-                },
                 process: Some(process),
                 install_reply: None,
             },
         );
+        self.control.record(control::Change::Started(&child));
         notices.push(ChildNotice::Event(Event::Launched(
             child.clone(),
             Phase::Started,
@@ -301,14 +300,16 @@ impl ChildSupervisor {
         }
     }
 
-    pub(super) fn log_certs_exit(&self, child: &Child, end: &End) {
+    pub(super) fn log_certs_exit(&mut self, child: &Child, end: &End) {
+        if child.group.name != "certs@1" {
+            return;
+        }
         let store_accepted = self
-            .children
-            .get(child)
-            .is_some_and(|kept| kept.state.store_accepted);
-        if child.group.name == "certs@1"
-            && (!store_accepted || !matches!(end.status, Status::Code(0)))
-        {
+            .control
+            .inspect(child)
+            .flatten()
+            .is_some_and(|row| row.store_accepted);
+        if !store_accepted || !matches!(end.status, Status::Code(0)) {
             eprintln!(
                 "hirsel launcher: certs@1 ({:?}) ended ({:?}, report={:?}, store_accepted={store_accepted}){}",
                 child.role,
@@ -338,6 +339,11 @@ impl Drop for ChildSupervisor {
             if let Some(group) = entry.prepared.cgroup.take() {
                 let _ = super::cleanup_cgroup(group);
             }
+        }
+        for (_, entry) in self.draining.drain() {
+            drop(entry.watch);
+            let _ = entry.running.signal(libc::SIGKILL);
+            let _ = entry.running.wait();
         }
         for (_, mut kept) in self.children.drain() {
             if let Some(mut process) = kept.process.take()

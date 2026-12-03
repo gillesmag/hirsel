@@ -5,7 +5,7 @@ use super::ready::{Readiness, Watch};
 use hirsel_core_net::secret_rights::{self, SecretRight};
 use hirsel_rt_kernel::host::sys;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::process::Command;
 
 pub(super) struct SecretDelivery {
@@ -16,18 +16,18 @@ pub(super) struct SecretDelivery {
 }
 
 impl SecretDelivery {
-    pub(super) fn prepare(
+    pub(super) fn prepare<D: super::spawn::layout::Destination>(
         poll: &Readiness,
         command: &mut Command,
-        slots: &mut Vec<(OwnedFd, RawFd)>,
-        slot: RawFd,
+        slots: &mut Vec<(OwnedFd, D)>,
+        slot: D,
         rights: &[SecretRight],
     ) -> io::Result<Self> {
         let (read, delivery) = Self::channel(poll, rights)?;
         slots.push((above_launch_slots(read.as_raw_fd())?, slot));
         command.env(
             secret_rights::SECRET_RIGHTS_ENV,
-            secret_rights::designation(std::process::id() as i32, slot),
+            secret_rights::designation(std::process::id() as i32, slot.number()),
         );
         Ok(delivery)
     }

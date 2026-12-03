@@ -1,4 +1,5 @@
 use super::*;
+use crate::launcher::spawn::layout::Dev;
 use hirsel_core_ids::launch::LAUNCH_IMAGE_ENV;
 use hirsel_launch::places::Harness;
 use ingress::{Ingress, Notice};
@@ -411,8 +412,8 @@ fn spawn_child(
     command.env("HIRSEL_HOST_PID", std::process::id().to_string());
     let null = File::open("/dev/null")?;
     let mut slots = vec![
-        (above_launch_slots(null.as_raw_fd())?, 0),
-        (above_launch_slots(stdout)?, 1),
+        (above_launch_slots(null.as_raw_fd())?, Dev::Stdin),
+        (above_launch_slots(stdout)?, Dev::Stdout),
     ];
     let mut front = None;
     let services = hirsel_launch::services(Path::new(command.get_program()))?;
@@ -421,16 +422,19 @@ fn spawn_child(
     // A dev child inherits no directory slots, so the first inherited descriptor is free.
     if let (true, Some(places)) = (services.places.is_some(), places) {
         let target = hirsel_core_ids::launch::FIRST_INHERITED_FD;
-        slots.push((above_launch_slots(places.stream()?.as_raw_fd())?, target));
+        slots.push((
+            above_launch_slots(places.stream()?.as_raw_fd())?,
+            Dev::Places,
+        ));
         command.env(hirsel_core_ids::launch::PLACES_ENV, target.to_string());
     }
     match role {
         Role::Plain(listener) => {
-            slots.push((above_launch_slots(listener.as_raw_fd())?, 3));
+            slots.push((above_launch_slots(listener.as_raw_fd())?, Dev::Listener));
             command.env("LISTEN_FDS", "1");
         }
         Role::Serving(_, store, _) | Role::Install(store) => {
-            slots.push((above_launch_slots(store)?, 5));
+            slots.push((above_launch_slots(store)?, Dev::Store));
         }
     }
     let endpoint = if let Role::Serving(scratch, _, _) = &role {
@@ -440,16 +444,16 @@ fn spawn_child(
         } else {
             theirs
         };
-        slots.push((above_launch_slots(control.as_raw_fd())?, 4));
+        slots.push((above_launch_slots(control.as_raw_fd())?, Dev::Control));
         command
             .env("HIRSEL_CONTROL_FD", "4")
             .env("HIRSEL_SCRATCH", scratch);
-        front = Some(spawn::front_session_pair(&mut slots)?);
+        front = Some(spawn::front_session_pair(&mut slots, Dev::Front)?);
         Some(DevEndpoint::new(ours)?)
     } else {
         if ceiling.needed() {
             let control = ceiling.start(&mut command, None)?;
-            slots.push((above_launch_slots(control.as_raw_fd())?, 4));
+            slots.push((above_launch_slots(control.as_raw_fd())?, Dev::Control));
         }
         None
     };

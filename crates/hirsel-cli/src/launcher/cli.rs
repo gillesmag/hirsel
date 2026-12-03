@@ -448,7 +448,7 @@ pub(crate) fn bind_control(path: &Path) -> io::Result<UnixListener> {
 fn preflight_child(state: &Path, root: &Path) -> io::Result<()> {
     let directory = std::fs::File::open(root)?;
     let command = std::process::Command::new("/usr/bin/true");
-    let child = super::spawn::start(&command, state, Vec::new(), Some(&directory), false)
+    let child = super::spawn::start(&command, state, Vec::<(_, super::spawn::layout::Stdio)>::new(), Some(&directory), false)
         .map_err(|error| {
             let path = root.display();
             let message = format!(

@@ -19,12 +19,11 @@ use std::time::{Duration, Instant};
 use super::control_session::Conn;
 use super::ready::{NONE, READ, Readiness, ReadyEvent, Watch};
 use super::session::Event;
+use super::spawn::layout::Telemetry;
 use super::{above_launch_slots, spawn, wait_pid};
 use hirsel_config_schema::host_v1::TelemetrySettings;
 use hirsel_core_ids::launch::{INGRESS_TELEMETRY_SINK_FD, TELEMETRY_SINK_ENV, TELEMETRY_SINK_FD};
-use hirsel_core_net::ingress::{
-    CONTROL_FD, IngressStart, RIGHTS_FD, TELEMETRY_ENV, ingress_designation,
-};
+use hirsel_core_net::ingress::{IngressStart, TELEMETRY_ENV, ingress_designation};
 use hirsel_rt_kernel::telemetry::{Config, Mapping};
 
 const ATTACH: u8 = 1;
@@ -327,12 +326,13 @@ impl Sinks {
 /// Give the process `command` starts its region on [`TELEMETRY_SINK_FD`] (the ingress on
 /// [`INGRESS_TELEMETRY_SINK_FD`]), when the host
 /// has telemetry and the region fits. Never refuses the start for telemetry.
-pub(super) fn inherit(
+pub(super) fn inherit<D: super::spawn::layout::Destination>(
     sinks: Option<&Sinks>,
     kind: Kind,
+    slot: D,
     name: &str,
     command: &mut Command,
-    slots: &mut Vec<(OwnedFd, RawFd)>,
+    slots: &mut Vec<(OwnedFd, D)>,
 ) -> io::Result<Option<Lease>> {
     command.env_remove(TELEMETRY_SINK_ENV);
     let Some((id, fd)) = sinks.and_then(|sinks| sinks.make(kind, name)) else {
@@ -342,12 +342,11 @@ pub(super) fn inherit(
         sinks: sinks.expect("made above").clone(),
         id,
     };
-    let slot = match kind {
-        Kind::Ingress => INGRESS_TELEMETRY_SINK_FD,
-        _ => TELEMETRY_SINK_FD,
-    };
     slots.push((above_launch_slots(fd)?, slot));
-    command.env(TELEMETRY_SINK_ENV, format!("{}:{slot}", std::process::id()));
+    command.env(
+        TELEMETRY_SINK_ENV,
+        format!("{}:{}", std::process::id(), slot.number()),
+    );
     Ok(Some(lease))
 }
 
@@ -435,12 +434,12 @@ impl Unit {
             .map(|at| at.saturating_duration_since(Instant::now()))
     }
 
-    fn slots(extra: &[(RawFd, RawFd)]) -> io::Result<Vec<(OwnedFd, RawFd)>> {
+    fn slots(extra: &[(RawFd, Telemetry)]) -> io::Result<Vec<(OwnedFd, Telemetry)>> {
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
-            (above_launch_slots(null.as_raw_fd())?, 0),
-            (above_launch_slots(libc::STDERR_FILENO)?, 1),
-            (above_launch_slots(libc::STDERR_FILENO)?, 2),
+            (above_launch_slots(null.as_raw_fd())?, Telemetry::Stdin),
+            (above_launch_slots(libc::STDERR_FILENO)?, Telemetry::Stdout),
+            (above_launch_slots(libc::STDERR_FILENO)?, Telemetry::Stderr),
         ];
         for &(fd, slot) in extra {
             slots.push((above_launch_slots(fd)?, slot));
@@ -497,8 +496,8 @@ impl Unit {
             ingress_designation(std::process::id() as i32, None),
         );
         let mut slots = Self::slots(&[
-            (rights.as_raw_fd(), RIGHTS_FD),
-            (theirs.as_raw_fd(), CONTROL_FD),
+            (rights.as_raw_fd(), Telemetry::Rights),
+            (theirs.as_raw_fd(), Telemetry::Control),
         ])?;
         let mut secret_delivery = self
             .plan
@@ -510,7 +509,7 @@ impl Unit {
                     poll,
                     &mut command,
                     &mut slots,
-                    5,
+                    Telemetry::Secrets,
                     &rights,
                 )
             })

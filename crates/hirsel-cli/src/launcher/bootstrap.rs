@@ -4,6 +4,7 @@
 //! starts it again when it ends: at once the first time, then after 1, 2, 4 ... s up to
 //! 5 min, with the delay reset after 5 healthy minutes. A host that ends 64 (usage) or
 //! 74 (catalog) is never started again: the launcher ends with its status.
+use crate::launcher::spawn::layout::Catalog;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io;
@@ -188,14 +189,18 @@ impl Bootstrap {
         spawn::clear_activation(&mut command);
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
-            (above_launch_slots(null.as_raw_fd())?, 0),
-            (above_launch_slots(libc::STDOUT_FILENO)?, 1),
-            (above_launch_slots(libc::STDERR_FILENO)?, 2),
-            (above_launch_slots(self.operator.as_raw_fd())?, OPERATOR_FD),
+            (above_launch_slots(null.as_raw_fd())?, Catalog::Stdin),
+            (above_launch_slots(libc::STDOUT_FILENO)?, Catalog::Stdout),
+            (above_launch_slots(libc::STDERR_FILENO)?, Catalog::Stderr),
+            (
+                above_launch_slots(self.operator.as_raw_fd())?,
+                Catalog::Operator,
+            ),
         ];
         let lease = telemetry::inherit(
             self.sinks.as_ref(),
             Kind::CatalogHost,
+            Catalog::Telemetry,
             "",
             &mut command,
             &mut slots,

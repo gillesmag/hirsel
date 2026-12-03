@@ -32,11 +32,15 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
         files_env["HIRSEL_PLACE_TEST_NODE"] = "//tools/buck2:sdk-node[bin/node]"
         files_env["HIRSEL_PLACE_TEST_INSTALL"] = "//:place-test-install"
         files_env["HIRSEL_PLACE_TEST_HOST"] = "//:toolchain-helpers[platform_main]"
+    if delegated_cgroup:
+        files_env = {}
+    if owner == "hirsel-cli":
+        files_env["HIRSEL_TEST_SUPERVISOR"] = "//:toolchain-helpers[supervisor]"
     cases = OPENAT2_TEST_CASES.get(name, [])
     common = dict(
         harness = "//:" + harness + "-harness",
         data = data,
-        files_env = {} if delegated_cgroup else files_env,
+        files_env = files_env,
         cwd = cwd,
         llvm = "root//tools/buck2/native-toolchain:llvm",
         llvm_libraries = "toolchains//:llvm-libraries",

@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use super::control_session::Conn;
 use super::ready::{NONE, READ, Readiness, ReadyEvent, WRITE, Watch};
 use super::secret_rights::SecretDelivery;
+use super::spawn::layout::Ingress as IngressSlot;
 use super::telemetry::{self, Kind, Lease, Sinks};
 use super::{above_launch_slots, spawn, wait_pid};
 use crate::launch_settings::edge_kek_rights;
@@ -285,19 +286,19 @@ impl Ingress {
                 above_launch_slots(null.as_raw_fd()).map_err(|error| {
                     wrap_error("duplicate /dev/null stdin descriptor (fd 0)", error)
                 })?,
-                0,
+                IngressSlot::Stdin,
             ),
             (
                 above_launch_slots(libc::STDOUT_FILENO).map_err(|error| {
                     wrap_error("duplicate ingress stdout descriptor (fd 1)", error)
                 })?,
-                1,
+                IngressSlot::Stdout,
             ),
             (
                 above_launch_slots(libc::STDERR_FILENO).map_err(|error| {
                     wrap_error("duplicate ingress stderr descriptor (fd 2)", error)
                 })?,
-                2,
+                IngressSlot::Stderr,
             ),
             (
                 above_launch_slots(rights.as_raw_fd()).map_err(|error| {
@@ -306,7 +307,7 @@ impl Ingress {
                         error,
                     )
                 })?,
-                RIGHTS_FD,
+                IngressSlot::Rights,
             ),
             (
                 above_launch_slots(theirs.as_raw_fd()).map_err(|error| {
@@ -315,7 +316,7 @@ impl Ingress {
                         error,
                     )
                 })?,
-                CONTROL_FD,
+                IngressSlot::Control,
             ),
         ];
         if let Some(edge) = &self.edge {
@@ -329,7 +330,7 @@ impl Ingress {
                             error,
                         )
                     })?,
-                    EDGE_HTTPS_FD,
+                    IngressSlot::Https,
                 ));
             }
             slots.push((
@@ -339,7 +340,7 @@ impl Ingress {
                         error,
                     )
                 })?,
-                EDGE_HTTP_FD,
+                IngressSlot::Http,
             ));
             if let Some(quic) = &edge.quic {
                 slots.push((
@@ -349,7 +350,7 @@ impl Ingress {
                             error,
                         )
                     })?,
-                    EDGE_QUIC_FD,
+                    IngressSlot::Quic,
                 ));
             }
         }
@@ -362,7 +363,7 @@ impl Ingress {
                     poll,
                     &mut command,
                     &mut slots,
-                    FIRST_INHERITED_FD,
+                    IngressSlot::Secrets,
                     &kek_rights,
                 )
                 .map_err(|error| {
@@ -376,6 +377,7 @@ impl Ingress {
         let lease = telemetry::inherit(
             self.sinks.as_ref(),
             Kind::Ingress,
+            IngressSlot::Telemetry,
             "",
             &mut command,
             &mut slots,

@@ -227,6 +227,7 @@ impl Wire for Notice {
                 let (tag, value) = match *status {
                     Status::Code(code) => (0, code),
                     Status::Signal(signal) => (1, signal),
+                    Status::Unconfirmed => unreachable!("a packed Place has no exec pipe"),
                 };
                 w.u32(tag);
                 w.i32(value);

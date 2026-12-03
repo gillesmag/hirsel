@@ -48,6 +48,8 @@ pkg_v1.Package(
         ("platform-refusals.hirsel", "platform"),
         ("platform-fetch.hirsel", "platform"),
         ("launcher.hirsel", "launcher"),
+        ("supervision.hirsel", "supervision"),
+        ("supervisor_main.hirsel", "supervisor_main"),
         ("operator.hirsel", "operator"),
         ("platform_main.hirsel", "platform_main"),
         ("places-harness.hirsel", "places_harness"),

@@ -60,6 +60,7 @@ fn status_text(s: launcher.Status) -> String {
             string.push(mut out, "killed by signal ");
             string.push_i64(mut out, int.widen(n))
         },
+        Unconfirmed => string.push(mut out, "child ended before launch confirmation"),
     }
     out
 }
@@ -987,7 +988,11 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
                     list.push(mut out, SelectServing(clone(c), gen))
                 }
             }
-            set_run(mut h, name, Some(Run(gen: gen, phase: Started, selected: clone(selected))))
+            let phase: Phase = match s.phase {
+                Pending => Requested,
+                _ => Started
+            }
+            set_run(mut h, name, Some(Run(gen: gen, phase: phase, selected: clone(selected))))
         } else if candidate {
             let Some(d) = pending else {
                 continue

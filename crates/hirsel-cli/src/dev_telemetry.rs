@@ -3,10 +3,7 @@
 use super::{CONTROL_POLL, control};
 use crate::operator_cli::finite::Failure;
 use crate::operator_cli::wait::Wait;
-use hirsel_core_ids::{
-    hex,
-    launch::{TELEMETRY_SINK_ENV, TELEMETRY_SINK_FD},
-};
+use hirsel_core_ids::{hex, launch::TELEMETRY_SINK_ENV};
 use hirsel_rt_kernel::telemetry::{self, Config, Mapping, Record};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -199,17 +196,21 @@ impl Reader {
     pub(crate) fn attach(
         session: Session,
         command: &mut Command,
-        slots: &mut Vec<(OwnedFd, RawFd)>,
+        slots: &mut Vec<(OwnedFd, crate::launcher::spawn::layout::Dev)>,
     ) -> io::Result<Self> {
         let fd = Mapping::create(CONFIG)?;
         let mapping = Mapping::open(fd.as_fd(), Some(CONFIG))?;
         slots.push((
             crate::launcher::above_launch_slots(fd.as_raw_fd())?,
-            TELEMETRY_SINK_FD,
+            crate::launcher::spawn::layout::Dev::Telemetry,
         ));
         command.env(
             TELEMETRY_SINK_ENV,
-            format!("{}:{TELEMETRY_SINK_FD}", std::process::id()),
+            format!(
+                "{}:{}",
+                std::process::id(),
+                crate::launcher::spawn::layout::Dev::Telemetry as RawFd
+            ),
         );
         // A serving restart can reuse a generation. Each reader needs its own span namespace.
         static NEXT_SOURCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);

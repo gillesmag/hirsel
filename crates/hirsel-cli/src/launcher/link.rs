@@ -4,7 +4,8 @@
 //! incarnation it was started for. A start for another incarnation ends the earlier
 //! helper first; its end is not reported, because the host that asked has no use for it.
 //! The host restarts an ended helper itself, under its own backoff.
-use hirsel_core_net::ingress::{FLEET_UDP_ENV, FLEET_UDP_FD};
+use crate::launcher::spawn::layout::Link as LinkSlot;
+use hirsel_core_net::ingress::FLEET_UDP_ENV;
 use std::fs::File;
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
@@ -112,10 +113,10 @@ impl Link {
         hirsel_launch::services(program)?.designate(&mut command)?;
         let null = File::options().read(true).open("/dev/null")?;
         let slots = vec![
-            (above_launch_slots(udp.as_raw_fd())?, FLEET_UDP_FD),
-            (above_launch_slots(null.as_raw_fd())?, 0),
-            (above_launch_slots(libc::STDOUT_FILENO)?, 1),
-            (above_launch_slots(libc::STDERR_FILENO)?, 2),
+            (above_launch_slots(udp.as_raw_fd())?, LinkSlot::Udp),
+            (above_launch_slots(null.as_raw_fd())?, LinkSlot::Stdin),
+            (above_launch_slots(libc::STDOUT_FILENO)?, LinkSlot::Stdout),
+            (above_launch_slots(libc::STDERR_FILENO)?, LinkSlot::Stderr),
         ];
         let process = spawn::start(&command, &self.cwd, slots, None, false)?;
         match poll.watch_exit(&process) {

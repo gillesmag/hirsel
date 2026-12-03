@@ -1,0 +1,172 @@
+// Operation IDs belong to one launcher lifetime. The actuator registers an
+// operation before it submits the first observation on its exec channel.
+pub type Signal: codec + send = NonePending | Term | Kill
+
+pub type Input: codec + send =
+    Pending(u64, Signal, bool)
+    | Signalled(u64, Signal)
+    | ExitSeen(u64)
+    | PipeClosed(u64, bool)
+    | SpawnFailed(u64)
+    | Hello
+    | Record(u64, Change)
+    | Inspect(u64, launcher.Child)
+    | Snapshot(u64)
+
+pub type Change: codec + send =
+    Reserved(launcher.Child, Option[launcher.Selection])
+    | StartedChild(launcher.Child)
+    | EndedChild(launcher.Child, launcher.End)
+    | RefusedChild(launcher.Child)
+    | Acknowledged(launcher.Child)
+    | StoreAccepted(launcher.Child, bool)
+    | Answered(launcher.Child, runner.HostReply)
+
+pub type Effect: codec + send =
+    SignalChild(u64, Signal)
+    | Promote(u64)
+    | DrainUnconfirmed(u64, Signal)
+    | RefuseSpawn(u64)
+    | Inspected(u64, Option[launcher.ChildState])
+    | Inventoried(u64, List[launcher.ChildState])
+
+type PendingExec {
+    signal: Signal,
+    exited: bool
+}
+
+pub opaque type State {
+    children: Map[launcher.Child, launcher.ChildState],
+    pending: Map[u64, PendingExec]
+}
+
+pub fn initial() -> State {
+    State(children: map.new(), pending: map.new())
+}
+
+pub fn children(s: State) -> View[Map[launcher.Child, launcher.ChildState]] in s noalloc {
+    view s.children
+}
+
+pub fn inspect(s: State, c: launcher.Child) -> Option[View[launcher.ChildState]] in s noalloc {
+    map.get(s.children, c)
+}
+
+pub fn inventory(s: State) -> List[launcher.ChildState] {
+    let mut rows: List[launcher.ChildState] = list.with_capacity(map.len(s.children))
+    for (_, row) in s.children {
+        list.push(mut rows, clone(row))
+    }
+    take rows
+}
+
+pub fn record(mut s: State, take change: Change) {
+    let child: launcher.Child = match change {
+        Reserved(c, _) => clone(c),
+        StartedChild(c) => clone(c),
+        EndedChild(c, _) => clone(c),
+        RefusedChild(c) => clone(c),
+        Acknowledged(c) => clone(c),
+        StoreAccepted(c, _) => clone(c),
+        Answered(c, _) => clone(c),
+    }
+    let previous = map.remove(mut s.children, child)
+    let mut row = match take previous {
+        Some(take held) => take held,
+        None => {
+            let Reserved(_, take selected) = take change else {
+                return
+            }
+            map.insert(mut s.children, clone(child), launcher.ChildState(child: take child,
+                phase: Pending, selection: take selected, answer: None, store_accepted: false))
+            return
+        },
+    }
+    match take change {
+        Reserved(_, _) => (),
+        StartedChild(_) => if let Pending = row.phase {
+            row.phase = Started
+        },
+        EndedChild(_, take end) => {
+            row.phase = Exited(take end)
+        },
+        RefusedChild(_) => if let Pending = row.phase {
+            return
+        },
+        Acknowledged(_) => if let Exited(_) = row.phase {
+            return
+        },
+        StoreAccepted(_, accepted) => if let Started = row.phase {
+            row.store_accepted = accepted
+        },
+        Answered(_, take reply) => {
+            row.answer = Some(take reply)
+        },
+    }
+    map.insert(mut s.children, take child, take row)
+}
+
+pub fn turn(take state: State, input: Input, now: u64) -> (State, List[Effect]) {
+    let mut s = take state
+    let mut out: List[Effect] = list.new()
+    match input {
+        Hello => (),
+        Record(_, change) => record(mut s, clone(change)),
+        Inspect(op, c) => {
+            let held: Option[launcher.ChildState] = match inspect(s, c) {
+                Some(row) => Some(clone(row)),
+                None => None
+            }
+            list.push(mut out, Inspected(op, take held))
+        },
+        Snapshot(op) => list.push(mut out, Inventoried(op, inventory(s))),
+        Pending(op, signal, exited) => {
+            let fresh = match map.get(s.pending, op) {
+                None => true,
+                Some(_) => false
+            }
+            if fresh {
+                map.insert(mut s.pending, op, PendingExec(signal: signal, exited: exited))
+                if let Kill = signal {
+                    list.push(mut out, SignalChild(op, Kill))
+                }
+            }
+        },
+        Signalled(op, signal) => {
+            if let Some(take previous) = map.remove(mut s.pending, op) {
+                let mut saved = take previous
+                if let Kill = signal {
+                    saved.signal = Kill
+                    list.push(mut out, SignalChild(op, Kill))
+                } else if let NonePending = saved.signal {
+                    saved.signal = signal
+                }
+                map.insert(mut s.pending, op, take saved)
+            }
+        },
+        ExitSeen(op) => {
+            if let Some(take previous) = map.remove(mut s.pending, op) {
+                map.insert(mut s.pending, op, PendingExec(signal: previous.signal, exited: true))
+            }
+        },
+        PipeClosed(op, exited) => {
+            if let Some(take pending) = map.remove(mut s.pending, op) {
+                let promote = match pending.signal {
+                    NonePending => !pending.exited && !exited,
+                    _ => false,
+                }
+                if promote {
+                    list.push(mut out, Promote(op))
+                } else {
+                    list.push(mut out, DrainUnconfirmed(op, pending.signal))
+                }
+            }
+        },
+        SpawnFailed(op) => {
+            if let Some(_) = map.remove(mut s.pending, op) {
+                list.push(mut out, RefuseSpawn(op))
+            }
+        },
+    }
+    (take s, take out)
+}

@@ -67,6 +67,7 @@ TEST_FILES_ENV = {
         "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic",
         "HIRSEL_PLACE_TEST_NODE": "//tools/buck2:sdk-node[bin/node]",
         "HIRSEL_PLACE_TEST_INSTALL": "//:place-test-install",
+        "HIRSEL_TEST_SUPERVISOR": "//:toolchain-helpers[supervisor]",
         "HIRSEL_PLACE_TEST_HOST": "//:toolchain-helpers[platform_main]",
         "HIRSEL_PACK_HOST_TEST_HELPER": "//:hirsel-cli-bin-hirsel-pack-host",
     },

@@ -436,10 +436,16 @@ fn duplicate_start_and_hello_while_pending_never_double_started() {
     launcher.handle(req);
     assert!(launcher.take_events().is_empty());
 
-    // Hello while pending exec must NOT list the un-acked child in Inventory.
+    // A replacement catalog adopts the outstanding start before its later Started.
     launcher.handle(Request::Hello);
     let inv = launcher.take_events();
-    assert_eq!(inv, vec![Event::Inventory(vec![], vec![], vec![])]);
+    let [Event::Inventory(children, cold, attempts)] = inv.as_slice() else {
+        panic!("{inv:?}");
+    };
+    assert!(cold.is_empty() && attempts.is_empty());
+    assert!(
+        matches!(children.as_slice(), [state] if state.child == c1 && state.phase == Phase::Pending && state.selection == Some(super::session::Selection::new(1, vec![0; 32])) && !state.store_accepted)
+    );
 
     // Wait past the 80ms delay and verify exactly ONE Launched(_, Phase::Started).
     let end = Instant::now() + Duration::from_millis(250);
@@ -463,7 +469,27 @@ fn bounded_concurrent_starts_drain_overflow_queue() {
     let work = dir.path();
     let state = work.join("state");
     fs::create_dir_all(&state).unwrap();
-    let ok = script(work, "ok", "exit 0", true);
+    // Release each image after observing its launch so an early exit cannot
+    // turn this queue law into an ambiguous exec/exit race.
+    let gate = work.join("release");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&gate)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut release = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(gate)
+        .unwrap();
+    let ok = script(
+        work,
+        "ok",
+        "exec dd if=release of=/dev/null bs=1 count=1 2>/dev/null",
+        true,
+    );
     let mut launcher = Launcher::new(&state, Lifecycle::Leader, || {
         Ok(TestImages { paths: vec![ok] })
     })
@@ -502,6 +528,9 @@ fn bounded_concurrent_starts_drain_overflow_queue() {
             match ev {
                 Event::Launched(c, Phase::Started) => {
                     assert!(started.insert(c), "duplicate Started");
+                    if started.len() == total {
+                        std::io::Write::write_all(&mut release, &vec![1; total]).unwrap();
+                    }
                 }
                 Event::Answered(c, _) => {
                     assert!(started.contains(&c), "Answered before Started for {c:?}");
@@ -551,4 +580,49 @@ fn old_readiness_batch_cannot_fire_a_replacement_watch() {
         .wait(Some(Duration::from_secs(1)), &mut events)
         .unwrap();
     assert!(successor.fired(&events[..count]));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn pending_kill_cannot_confirm_an_image_that_never_executed() {
+    use super::session::{End, Status};
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    let bad = script(work, "unexecutable-delay-5000ms", "exit 0", false);
+    let next = script(work, "next", "exec sleep 30", true);
+    let mut launcher = Launcher::new(work, Lifecycle::Leader, || {
+        Ok(TestImages {
+            paths: vec![bad, next],
+        })
+    })
+    .unwrap();
+    let group = grp("pending-kill");
+    launcher.handle(Request::Bind(group.clone(), "127.0.0.1:0".into()));
+    launcher.take_events();
+    let child = serving_child(group.clone(), 1);
+    launcher.handle(start_req(
+        group.clone(),
+        0,
+        work,
+        Mode::Serving(1, serve(1, None)),
+    ));
+    launcher.handle(Request::Kill(child.clone()));
+    let end = End {
+        status: Status::Unconfirmed,
+        report: None,
+        readable: false,
+    };
+    assert_eq!(
+        launcher.wait_start_reply(&child),
+        Event::Ended(child.clone(), end.clone())
+    );
+    assert!(launcher.take_events().is_empty());
+    let inventory = launcher.ask_request(Request::Hello);
+    assert!(matches!(&inventory[..], [Event::Inventory(children, _, _)]
+        if matches!(&children[..], [state] if state.child == child && state.phase == Phase::Exited(end))));
+    let next = serving_child(group.clone(), 2);
+    assert_eq!(
+        launcher.ask_request(start_req(group, 1, work, Mode::Serving(2, serve(2, None)))),
+        [Event::Launched(next, Phase::Started)]
+    );
 }

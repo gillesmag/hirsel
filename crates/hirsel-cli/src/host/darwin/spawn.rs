@@ -172,28 +172,22 @@ impl PendingSpawn {
 pub(crate) fn begin(
     prepared: &Prepared,
     workdir: &Path,
-    raw: Vec<(RawFd, RawFd)>,
     cgroup: Option<&File>,
     serving: bool,
 ) -> io::Result<StartOutcome> {
-    start(prepared, workdir, raw, cgroup, serving).map(StartOutcome::Started)
+    start(prepared, workdir, cgroup, serving).map(StartOutcome::Started)
 }
 
 pub(crate) fn start(
     prepared: &Prepared,
     workdir: &Path,
-    raw: Vec<(RawFd, RawFd)>,
     cgroup: Option<&File>,
     serving: bool,
 ) -> io::Result<Spawned> {
     if cgroup.is_some() {
         return Err(io::ErrorKind::Unsupported.into());
     }
-    let image = prepared
-        .verified_image
-        .as_ref()
-        .map(|fd| PrivateImage::of(fd.as_raw_fd()))
-        .transpose()?;
+    let image = prepared.layout.image().map(PrivateImage::of).transpose()?;
     let program = match &image {
         Some((private, _)) => CString::new(private.path.as_os_str().as_bytes())?,
         None => prepared.program.clone(),
@@ -215,7 +209,10 @@ pub(crate) fn start(
     if let Some((_, file)) = &image {
         actions.add_dup2(file.as_raw_fd(), IMAGE_FD)?;
     }
-    for (source, target) in raw {
+    for (source, target) in prepared.layout.mappings() {
+        if image.is_some() && target == IMAGE_FD {
+            continue;
+        }
         actions.add_dup2(source, target)?;
     }
     let attributes = Attributes::new(false)?;

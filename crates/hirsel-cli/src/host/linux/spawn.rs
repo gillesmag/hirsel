@@ -229,7 +229,6 @@ fn test_exec_delay_ms(program: &CString) -> u64 {
 pub(crate) fn begin(
     prepared: &Prepared,
     workdir: &Path,
-    raw: Vec<(RawFd, RawFd)>,
     cgroup: Option<&File>,
     serving: bool,
 ) -> io::Result<StartOutcome> {
@@ -247,10 +246,7 @@ pub(crate) fn begin(
         .read(true)
         .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
         .open(workdir)?;
-    let mut fds = raw;
-    if let Some(image) = &prepared.verified_image {
-        fds.push((image.as_raw_fd(), IMAGE_FD));
-    }
+    let fds: Vec<_> = prepared.layout.mappings().collect();
     let parent = std::process::id() as libc::pid_t;
     let report_slot = fds
         .iter()
@@ -304,7 +300,7 @@ pub(crate) fn begin(
                 report_slot,
                 parent,
                 serving,
-                prepared.verified_image.is_some(),
+                prepared.layout.image().is_some(),
                 #[cfg(test)]
                 delay_ms,
             )
@@ -333,11 +329,10 @@ pub(crate) fn begin(
 pub(crate) fn start(
     prepared: &Prepared,
     workdir: &Path,
-    raw: Vec<(RawFd, RawFd)>,
     cgroup: Option<&File>,
     serving: bool,
 ) -> io::Result<Spawned> {
-    match begin(prepared, workdir, raw, cgroup, serving)? {
+    match begin(prepared, workdir, cgroup, serving)? {
         StartOutcome::Started(spawned) => Ok(spawned),
         StartOutcome::Pending(pending) => pending.wait(),
     }

@@ -16,21 +16,21 @@ pub const MAX_FRAME: u64 = 16777216u64
 pub const MAX_MOVE_ENVELOPE: u64 = 4096u64
 
 // A deploy attempt: 16 bytes, `hi` then `lo`, each little-endian.
-pub type Attempt: codec + send {
+pub type Attempt: codec + key + send {
     hi: u64,
     lo: u64
 }
 
 // A group by catalog name and incarnation (§14.1). No identity of an earlier incarnation
 // matches a later one.
-pub type Group: codec + send {
+pub type Group: codec + key + send {
     name: String,
     incarnation: u64
 }
 
 // A child's role. The store-holding roles take the group's next `gen`; the others are
 // keyed by their deploy attempt (§14.1).
-pub type Role: codec + send =
+pub type Role: codec + key + send =
     Install(u64)
     | Serving(u64)
     | Describe(Attempt)
@@ -39,7 +39,7 @@ pub type Role: codec + send =
     | StoreControl(u64)
 
 // A child's identity, (group, incarnation, gen or attempt, role).
-pub type Child: codec + send {
+pub type Child: codec + key + send {
     group: Group,
     role: Role
 }
@@ -414,7 +414,7 @@ pub type Request: codec + send =
 // the host does not wake it, or the host is waking it and it registers once it serves.
 pub type Finding: codec + send = Unregistered | Unwakeable | Waking
 
-pub type Status: codec + send = Code(i32) | Signal(i32)
+pub type Status: codec + send = Code(i32) | Signal(i32) | Unconfirmed
 
 // A child's end. `report` is the wake report received on its private lifecycle stream, if any: a
 // `Stopped(next_due)` sends Some(next_due). `readable` is the listener sample the
@@ -425,7 +425,13 @@ pub type End: codec + send {
     readable: bool
 }
 
-pub type Phase: codec + send = Started | Exited(End)
+// Hello lists each accepted, unstarted child as Pending, including queued starts.
+// On Linux, an empty exec-error pipe permits Started only while the launcher
+// has observed neither an exit nor a pending TERM or KILL for this start.
+// An exit or signal in the same batch counts. The launcher retains one
+// Unconfirmed end after draining the group and releases the claim once.
+// Only the runner's ReadyFrame proves the serving image is running.
+pub type Phase: codec + send = Started | Exited(End) | Pending
 
 pub type Selection: codec + send {
     activation: u64,
@@ -588,11 +594,6 @@ fn holds_store(r: Role) -> bool noalloc {
 // readable with `connect` (a client waits in the backlog) or not with `accept`. It runs no
 // verifier: a test answers an admission's requests with `Need`, `Admitted`, `Assembled`
 // or `AdmissionFailed` itself.
-type Kept {
-    state: ChildState,
-    move_envelope: Bytes
-}
-
 type Listener {
     group: Group,
     selected: Option[u64],
@@ -610,7 +611,9 @@ type Held {
 }
 
 pub opaque type Fake {
-    children: List[Kept],
+    supervisor: supervision.State,
+    next_spawn: u64,
+    envelopes: Map[Child, Bytes],
     listeners: List[Listener],
     cutovers: List[Held],
     forwards: u64,
@@ -618,8 +621,8 @@ pub opaque type Fake {
 }
 
 pub fn fake() -> Fake {
-    Fake(children: list.new(), listeners: list.new(), cutovers: list.new(), forwards: 0u64,
-        fenced: false)
+    Fake(supervisor: supervision.initial(), next_spawn: 1u64, envelopes: map.new(),
+        listeners: list.new(), cutovers: list.new(), forwards: 0u64, fenced: false)
 }
 
 fn find_held(f: Fake, old: Child) -> Option[u64] noalloc {
@@ -684,11 +687,7 @@ fn cutover(mut f: Fake, take old: Child, take command: runner.HostCommand, mut o
         }
         return
     }
-    let running = match find_child(f, old) {
-        Some(i) => live(f.children[i].state.phase),
-        None => false
-    }
-    if !running {
+    if !child_live(f, old) {
         push_event(mut out, Placed(take old, PlaceRefused("no endpoint")));
         return
     }
@@ -730,34 +729,32 @@ fn find_listener(f: Fake, g: Group) -> Option[u64] noalloc {
     None
 }
 
-fn find_child(f: Fake, c: Child) -> Option[u64] noalloc {
-    for i in 0u64 .. list.len(f.children) {
-        if same_child(f.children[i].state.child, c) {
-            return Some(i)
-        }
-    }
-    None
-}
-
 fn live(p: Phase) -> bool noalloc {
     match p {
         Started => true,
+        Pending => true,
         Exited(_) => false,
+    }
+}
+
+fn child_live(f: Fake, c: Child) -> bool noalloc {
+    match supervision.inspect(f.supervisor, c) {
+        Some(row) => live(row.phase),
+        None => false,
     }
 }
 
 // The bytes the fake delivered when it started this child.
 pub fn move_envelope(f: Fake, child: Child) -> Option[Bytes] {
-    match find_child(f, child) {
-        Some(i) => Some(clone(f.children[i].move_envelope)),
+    match map.get(f.envelopes, child) {
+        Some(envelope) => Some(clone(envelope)),
         None => None,
     }
 }
 
 // Whether the group has a live serving launch, so its listener is not watched.
 fn serving_live(f: Fake, g: Group) -> bool noalloc {
-    for i in 0u64 .. list.len(f.children) {
-        let kept = f.children[i].state
+    for (_, kept) in supervision.children(f.supervisor) {
         if same_group(kept.child.group, g) && live(kept.phase) {
             match kept.child.role {
                 Serving(_) => return true,
@@ -770,8 +767,7 @@ fn serving_live(f: Fake, g: Group) -> bool noalloc {
 }
 
 fn group_live(f: Fake, g: Group) -> bool noalloc {
-    for i in 0u64 .. list.len(f.children) {
-        let kept = f.children[i].state
+    for (_, kept) in supervision.children(f.supervisor) {
         if same_group(kept.child.group, g) && live(kept.phase) {
             return true
         }
@@ -792,8 +788,7 @@ fn one_launch(f: Fake, launch: Launch) -> bool noalloc {
     }
     let mut holders = 0u64
     let mut named = false
-    for i in 0u64 .. list.len(f.children) {
-        let kept = f.children[i].state
+    for (_, kept) in supervision.children(f.supervisor) {
         if same_group(kept.child.group, launch.group) && live(kept.phase) && holds_store(
             kept.child.role) {
             holders += 1u64
@@ -819,16 +814,25 @@ pub fn restore_unavailable(conn: u64) -> Event {
     RestoreResult(conn, take body)
 }
 
+// A successful simulated spawn registers the operation and supplies the same
+// empty error-pipe observation as the native actuator.
+fn spawn_effects(mut f: Fake) -> List[supervision.Effect] {
+    let op = f.next_spawn
+    f.next_spawn += 1u64
+    let (take pending, _) = supervision.turn(replace(mut f.supervisor, supervision.initial()),
+        Pending(op, NonePending, false), 0u64)
+    let (take settled, take effects) = supervision.turn(take pending, PipeClosed(op, false), 0u64)
+    f.supervisor = take settled
+    take effects
+}
+
 // Answer one request. The returned events follow in stream order.
 pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
     let mut out: List[Event] = list.new()
     match take r {
         Hello => {
             f.fenced = false
-            let mut states: List[ChildState] = list.new()
-            for i in 0u64 .. list.len(f.children) {
-                list.push(mut states, clone(f.children[i].state))
-            }
+            let states = supervision.inventory(f.supervisor)
             let mut readable: List[Group] = list.new()
             for i in 0u64 .. list.len(f.listeners) {
                 let report = f.listeners[i].readable && !serving_live(f, f.listeners[i].group)
@@ -860,8 +864,11 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         },
         Start(take launch) => {
             let child = Child(group: clone(launch.group), role: role_of(launch.mode))
-            if let Some(i) = find_child(f, child) {
-                push_event(mut out, Launched(take child, clone(f.children[i].state.phase)))
+            if let Some(row) = supervision.inspect(f.supervisor, child) {
+                if let Pending = row.phase {
+                    return take out
+                }
+                push_event(mut out, Launched(take child, clone(row.phase)))
                 return take out
             }
             let refusal = match find_listener(f, launch.group) {
@@ -877,6 +884,8 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                     let selected = match launch.mode {
                         ServingMode(_, serve) => Some(Selection(activation: serve.activation,
                             assembly: clone(launch.assembly))),
+                        StoreControlMode(_, control) => Some(Selection(
+                            activation: control.activation, assembly: clone(launch.assembly))),
                         _ => None,
                     }
                     let Launch(mode: take mode, ..) = take launch
@@ -885,10 +894,16 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                         ServingMode(_, Serve(move_envelope: take payload, ..)) => take payload,
                         _ => list.new(),
                     }
-                    list.push(mut f.children, Kept(state: ChildState(child: clone(child),
-                        phase: Started, selection: take selected, answer: None,
-                        store_accepted: false), move_envelope: take envelope))
-                    push_event(mut out, Launched(take child, Started))
+                    supervision.record(mut f.supervisor, Reserved(clone(child), take selected))
+                    let effects = spawn_effects(mut f)
+                    if list.len(effects) == 1u64 && (match effects[0] {
+                        Promote(_) => true,
+                        _ => false,
+                    }) {
+                        supervision.record(mut f.supervisor, StartedChild(clone(child)))
+                        map.insert(mut f.envelopes, clone(child), take envelope)
+                        push_event(mut out, Launched(take child, Started))
+                    }
                 },
             }
         },
@@ -917,17 +932,13 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         Stop(_) => (),
         Kill(_) => (),
         Acknowledge(take c) => {
-            if let Some(i) = find_child(f, c) {
-                if !live(f.children[i].state.phase) {
-                    let last = list.len(f.children) - 1u64
-                    list.swap(mut f.children, i, last)
-                    let _ = list.pop(mut f.children)
-                }
+            supervision.record(mut f.supervisor, Acknowledged(clone(c)))
+            if let None = supervision.inspect(f.supervisor, c) {
+                let _ = map.remove(mut f.envelopes, c)
             }
         },
-        Command(c, HostStoreAccepted) => if let Some(i) = find_child(f, c) {
-            f.children[i].state.store_accepted = live(f.children[i].state.phase)
-        },
+        Command(take c, HostStoreAccepted) => supervision.record(mut f.supervisor,
+            StoreAccepted(take c, true)),
         Command(take c, take command) => cutover(mut f, take c, take command, mut out),
         Retire(take g) => {
             if let Some(i) = find_listener(f, g) {
@@ -989,19 +1000,17 @@ pub fn routes_to(f: Fake, c: Child) -> bool noalloc {
     let Some(l) = find_listener(f, c.group) else {
         return false
     }
-    let Some(i) = find_child(f, c) else {
+    let Some(row) = supervision.inspect(f.supervisor, c) else {
         return false
     }
-    !f.listeners[l].retiring && f.listeners[l].selected == Some(gen) && live(
-        f.children[i].state.phase) && f.children[i].state.store_accepted
+    !f.listeners[l].retiring && f.listeners[l].selected == Some(gen) && live(row.phase) &&
+        row.store_accepted
 }
 
 // The fake can keep a startup reply while the host has no session.
 pub fn remember_place_answer(mut f: Fake, c: Child, take answer: runner.HostReply) {
-    if let Some(i) = find_child(f, c) {
-        if live(f.children[i].state.phase) {
-            f.children[i].state.answer = Some(take answer)
-        }
+    if child_live(f, c) {
+        supervision.record(mut f.supervisor, Answered(clone(c), take answer))
     }
 }
 
@@ -1009,10 +1018,7 @@ pub fn remember_place_answer(mut f: Fake, c: Child, take answer: runner.HostRepl
 // only then watches the listener again (§14.3), so an `Arrived` can only follow the end.
 pub fn end(mut f: Fake, c: Child, status: Status, report: Option[Option[u64]]) -> List[Event] {
     let mut out: List[Event] = list.new()
-    let Some(i) = find_child(f, c) else {
-        return take out
-    }
-    if !live(f.children[i].state.phase) {
+    if !child_live(f, c) {
         return take out
     }
     let mut readable = false
@@ -1023,7 +1029,7 @@ pub fn end(mut f: Fake, c: Child, status: Status, report: Option[Option[u64]]) -
         f.listeners[l].reported = readable
     }
     let ended = End(status: status, report: report, readable: readable)
-    f.children[i].state.phase = Exited(clone(ended))
+    supervision.record(mut f.supervisor, EndedChild(clone(c), clone(ended)))
     push_event(mut out, Ended(clone(c), take ended))
     if let Some(k) = find_held(f, c) {
         let unanswered = match f.cutovers[k].reply {

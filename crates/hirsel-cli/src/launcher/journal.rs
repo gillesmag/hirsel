@@ -9,10 +9,10 @@ use super::session::{Child, End, Event, Launch, Refusal, Seat, Status};
 use super::supervision::{ChildProgram, StartCheck};
 use super::{above_launch_slots, spawn, wait_pid};
 use crate::launch_settings::{self as settings, Assignments};
+use crate::launcher::spawn::layout::Journal as JournalSlot;
 use hirsel_config_schema::host_v1::JournalSettings;
 use hirsel_core_net::ingress::{
-    FLEET_UDP_ENV, INGRESS_ENV, IngressStart, JOURNAL_CONTROL_FD, JOURNAL_ENV, RIGHTS_FD,
-    TELEMETRY_ENV, journal_designation,
+    FLEET_UDP_ENV, INGRESS_ENV, IngressStart, JOURNAL_ENV, TELEMETRY_ENV, journal_designation,
 };
 use hirsel_core_net::secret_rights::SECRET_RIGHTS_ENV;
 use std::collections::{BTreeMap, VecDeque};
@@ -22,9 +22,6 @@ use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
-
-/// Inherited descriptor slots for the journal helper's bucket seat rights.
-const JOURNAL_SECRET_FD: i32 = 5;
 
 #[derive(Clone, Debug)]
 pub(super) struct Config {
@@ -311,24 +308,33 @@ impl Journal {
         let seat_rights = bucket_rights(seat, bucket, &mut resolver, &self.cwd)?;
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
-            (above_launch_slots(null.as_raw_fd())?, 0),
-            (above_launch_slots(libc::STDOUT_FILENO)?, 1),
-            (above_launch_slots(libc::STDERR_FILENO)?, 2),
-            (above_launch_slots(rights.as_raw_fd())?, RIGHTS_FD),
-            (above_launch_slots(catalog.as_raw_fd())?, JOURNAL_CONTROL_FD),
+            (above_launch_slots(null.as_raw_fd())?, JournalSlot::Stdin),
+            (
+                above_launch_slots(libc::STDOUT_FILENO)?,
+                JournalSlot::Stdout,
+            ),
+            (
+                above_launch_slots(libc::STDERR_FILENO)?,
+                JournalSlot::Stderr,
+            ),
+            (above_launch_slots(rights.as_raw_fd())?, JournalSlot::Rights),
+            (
+                above_launch_slots(catalog.as_raw_fd())?,
+                JournalSlot::Control,
+            ),
         ];
         if resolver.needed() {
             let channel = resolver.start(&mut command, None)?;
             slots.push((
                 above_launch_slots(channel.as_raw_fd())?,
-                hirsel_core_net::resolver::SLOT,
+                JournalSlot::Resolver,
             ));
         }
         let mut secret_delivery = SecretDelivery::prepare(
             poll,
             &mut command,
             &mut slots,
-            JOURNAL_SECRET_FD,
+            JournalSlot::Secrets,
             &seat_rights,
         )?;
         let process = spawn::start(&command, &self.cwd, slots, None, false)?;

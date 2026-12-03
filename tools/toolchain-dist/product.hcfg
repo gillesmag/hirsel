@@ -77,6 +77,10 @@ product_v1.Product(
                 Dir("{cwd}/catalog"),
             ],
         )),
+        ("supervisor", Helper(
+            entry: "supervisor_main/main",
+            grants: [Stdin, Stdout],
+        )),
         ("places_harness", Helper(
             entry: "places_harness/main",
             grants: [

@@ -3142,8 +3142,10 @@ class of one child as they cover any class.
 
 ### The launcher
 
-The **launcher** is a thin Rust program. It holds no record of its own that a decision reads
-again: every decision record is in the host's catalog. What it keeps on disk is
+The **launcher** starts the installed Hirsel supervisor with a private control
+stream. The supervisor owns the child inventory for that launcher lifetime.
+Loss of the supervisor ends the launcher and drains its children. The host's
+catalog holds the durable decision records. What it keeps on disk is
 content-addressed: the code store, the image store and the assembly records, each named by
 the hash of its own content (above). Such a file is either complete or absent after a crash,
 so keeping it is caching, not state. Its operations are these:
@@ -3160,6 +3162,20 @@ and destination). The child receives the destination as `HIRSEL_RECORD` and the 
 ([local scheduler order](../recording.md#local-scheduler-order)).
 The launcher waits on a single epoll set for its control session, cold listeners,
 child endpoints, pidfds and cgroup population changes.
+
+A new catalog's `Hello` lists each accepted start, including a queued child,
+as `Pending` until the launch outcome is known. A serving child's inventory
+entry includes the activation and assembly selected by its start. A duplicate
+`Start` while pending shares that outcome.
+
+For a Linux process start, the launcher may report `Launched(child, Started)`
+on zero-byte EOF from the exec error pipe if it has observed neither the child's
+exit nor a pending KILL or TERM for that child. An exit or signal in the same
+batch as EOF counts. In that case the launcher reaps the child, drains its
+group, releases its claim once and reports `Ended` with status `Unconfirmed`.
+It retains this end for inventory until acknowledged. An exec error still
+reports a spawn refusal. Only the runner's authenticated ReadyFrame proves
+that the serving image is running.
 
 The catalog sends `SelectServing(child, cut generation)` after the first
 accepted Ready for a Dirty generation and after the transaction committing a
@@ -3653,7 +3669,7 @@ is the host's: `unit_sinks`, `tied_sinks`, `ring_bytes`, `open_spans` and `cells
 `host.telemetry`. The same geometry serves every process of the host.
 
 The process inherits the region on one descriptor, named in
-`HIRSEL_TELEMETRY_SINK=PPID:FD`: descriptor 5, or 9 for the ingress. The ingress uses 3 for rights,
+`HIRSEL_TELEMETRY_SINK=PPID:FD`: descriptor 5, or 9 for ingress and dev serving children. The ingress uses 3 for rights,
 4 for control, 5 for HTTPS, 6 for HTTP and 7 for QUIC. It reserves 8 for secret rights. Before any guest code runs, the runtime checks the
 variable against its parent with its other rights, checks that the descriptor is a
 shared memory object of exactly the size its header states (sealed against resizing on

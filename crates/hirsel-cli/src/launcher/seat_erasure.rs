@@ -1,5 +1,6 @@
 //! A removal helper owns only the authorized seat descriptor and its Bucket client.
 //! The catalog resends the durable permit after a failed helper or launcher restart.
+use crate::launcher::spawn::layout::Eraser;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
@@ -58,17 +59,15 @@ impl Erasures {
         services.designate(&mut command)?;
         let null = File::options().read(true).write(true).open("/dev/null")?;
         let mut slots = Vec::new();
-        for fd in [0, 1, 2] {
+        for fd in [Eraser::Stdin, Eraser::Stdout, Eraser::Stderr] {
             slots.push((above_launch_slots(null.as_raw_fd())?, fd));
         }
         if services.resolver.needed() {
             let channel = services.resolver.start(&mut command, None)?;
-            slots.push((
-                above_launch_slots(channel.as_raw_fd())?,
-                hirsel_core_net::resolver::SLOT,
-            ));
+            slots.push((above_launch_slots(channel.as_raw_fd())?, Eraser::Resolver));
         }
-        let mut delivery = SecretDelivery::prepare(poll, &mut command, &mut slots, 5, &records)?;
+        let mut delivery =
+            SecretDelivery::prepare(poll, &mut command, &mut slots, Eraser::Secrets, &records)?;
         delivery.watch.set(super::ready::WRITE)?;
         let process = spawn::start(&command, &self.state, slots, None, false)?;
         let exit = match poll.watch_exit(&process) {

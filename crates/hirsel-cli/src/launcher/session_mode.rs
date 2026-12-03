@@ -258,6 +258,7 @@ impl Wire for Mode {
 pub(crate) enum Status {
     Code(i32),
     Signal(i32),
+    Unconfirmed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -269,6 +270,7 @@ pub(crate) struct End {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
+    Pending,
     Started,
     Exited(End),
 }
@@ -290,6 +292,7 @@ impl Wire for End {
         match self.status {
             Status::Code(code) => (w.u32(0), w.i32(code)).1,
             Status::Signal(signal) => (w.u32(1), w.i32(signal)).1,
+            Status::Unconfirmed => w.u32(2),
         }
         w.option(&self.report, |w, report| {
             w.option(report, |w, &due| w.u64(due));
@@ -300,6 +303,7 @@ impl Wire for End {
         let status = match r.u32()? {
             0 => Status::Code(r.i32()?),
             1 => Status::Signal(r.i32()?),
+            2 => Status::Unconfirmed,
             _ => return Err(malformed("status tag")),
         };
         Ok(Self {
@@ -313,12 +317,14 @@ impl Wire for End {
 impl Wire for Phase {
     fn put(&self, w: &mut Writer) {
         match self {
+            Self::Pending => w.u32(2),
             Self::Started => w.u32(0),
             Self::Exited(end) => (w.u32(1), end.put(w)).1,
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
         Ok(match r.u32()? {
+            2 => Self::Pending,
             0 => Self::Started,
             1 => Self::Exited(End::get(r)?),
             _ => return Err(malformed("phase tag")),

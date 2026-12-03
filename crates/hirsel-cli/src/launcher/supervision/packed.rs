@@ -8,7 +8,7 @@
 //! A candidate the head refuses is abandoned at once. A replacement whose grants
 //! differ from its head's is replaced cold: the head is stopped, and the new
 //! release starts under the child's identity once the head has ended.
-use super::super::pack_host::{Notice, ORDER_FD, Order, Stage, Start, Unstaged};
+use super::super::pack_host::{Notice, Order, Stage, Start, Unstaged};
 use super::super::ready::WRITE;
 use super::super::secret_rights::SecretDelivery;
 use super::super::store_open::ServingOpen;
@@ -18,7 +18,8 @@ use super::{
     Child, ChildNotice, ChildSupervisor, Conn, HostCommand, HostReply, Image, Launch, Mode,
     PlacesStream, PreparedChild, Readiness, ReadyEvent, Refusal, Status, Watch, WatchTarget, spawn,
 };
-use crate::launcher::session::{Selection, Wire};
+use crate::launcher::session::Wire;
+use crate::launcher::spawn::layout::Pack;
 use crate::resident::wire::write_message;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
@@ -88,10 +89,6 @@ impl PackHost {
         &self.program
     }
 
-    pub(super) fn starting(&self, child: &Child) -> bool {
-        self.starting.contains_key(child)
-    }
-
     fn holds(&self, child: &Child) -> bool {
         self.starting.contains_key(child) || self.serving.contains(child)
     }
@@ -125,14 +122,15 @@ impl PackHost {
         }
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
-            (above_launch_slots(null.as_raw_fd())?, 0),
-            (above_launch_slots(libc::STDOUT_FILENO)?, 1),
-            (above_launch_slots(libc::STDERR_FILENO)?, 2),
-            (above_launch_slots(theirs.as_raw_fd())?, ORDER_FD),
+            (above_launch_slots(null.as_raw_fd())?, Pack::Stdin),
+            (above_launch_slots(libc::STDOUT_FILENO)?, Pack::Stdout),
+            (above_launch_slots(libc::STDERR_FILENO)?, Pack::Stderr),
+            (above_launch_slots(theirs.as_raw_fd())?, Pack::Orders),
         ];
         let lease = telemetry::inherit(
             self.sinks.as_ref(),
             Kind::PackHost,
+            Pack::Telemetry,
             "",
             &mut command,
             &mut slots,
@@ -242,7 +240,6 @@ impl PackHost {
                 store: serve.store_id,
                 n_place: image.n_place,
             }),
-            selection: Some(Selection::new(serve.activation, launch.assembly.clone())),
             endpoint: Some(Conn::new(poll, ours)?),
             front: Some(front),
             answer: None,
@@ -380,13 +377,12 @@ impl ChildSupervisor {
             .is_some_and(|pack| pack.serving.contains(child))
     }
 
-    pub(in crate::launcher) fn serving_assembly(&self, child: &Child) -> Option<[u8; 32]> {
+    pub(in crate::launcher) fn serving_assembly(&mut self, child: &Child) -> Option<[u8; 32]> {
         if !self.serves_packed(child) {
             return None;
         }
-        self.children
-            .get(child)?
-            .state
+        self.control
+            .inspect(child)??
             .selection
             .as_ref()?
             .assembly

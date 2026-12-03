@@ -1,4 +1,5 @@
 //! First start publishes a complete identity before opening the controller Store.
+use crate::launcher::spawn::layout::Controller as ControllerSlot;
 use crate::operator_cli::installed;
 use hirsel_core_net::p256_key::{self, HostSigner};
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -168,15 +169,21 @@ impl Controller {
         let mut seal = super::control_session::Conn::new(poll, ours)?;
         seal.watch()?;
         let mut slots = vec![
-            (above_launch_slots(theirs.as_raw_fd())?, 0),
-            (above_launch_slots(theirs.as_raw_fd())?, 1),
-            (above_launch_slots(2)?, 2),
+            (
+                above_launch_slots(theirs.as_raw_fd())?,
+                ControllerSlot::Stdin,
+            ),
+            (
+                above_launch_slots(theirs.as_raw_fd())?,
+                ControllerSlot::Stdout,
+            ),
+            (above_launch_slots(2)?, ControllerSlot::Stderr),
         ];
         if services.resolver.needed() {
             let channel = services.resolver.start(&mut cmd, None)?;
             slots.push((
                 above_launch_slots(channel.as_raw_fd())?,
-                hirsel_core_net::resolver::SLOT,
+                ControllerSlot::Resolver,
             ));
         }
         let mut rights = Vec::new();
@@ -198,7 +205,7 @@ impl Controller {
                 poll,
                 &mut cmd,
                 &mut slots,
-                hirsel_core_ids::launch::FIRST_INHERITED_FD,
+                ControllerSlot::Secrets,
                 &rights,
             )?;
             if delivery.send()? {

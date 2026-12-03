@@ -93,6 +93,9 @@
     "libexec/hirsel/store_desk": {
       "contents": "the Hirsel Store desk's read-only Directory source, linked with the shipped runtime archive"
     },
+    "libexec/hirsel/supervisor": {
+      "contents": "the launcher's lifetime supervisor, linked with the shipped runtime archive"
+    },
     "libexec/hirsel/store_control": {
       "contents": "the Runner's cold cutover Store owner, linked with the shipped runtime archive"
     },

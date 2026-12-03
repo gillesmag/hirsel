@@ -272,6 +272,12 @@ impl ControlSession {
         }
     }
 
+    pub(super) fn request_ready(&self, events: &[ReadyEvent]) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|conn| conn.watch.fired(events))
+    }
+
     /// Read available bytes from the control session unless admission backpressure pauses it.
     pub(super) fn fill(&mut self, paused: bool) {
         if let Some(conn) = &mut self.session
@@ -333,7 +339,7 @@ impl ControlSession {
     #[cfg(test)]
     pub(super) fn take_start_reply(&mut self, child: &Child) -> Option<Event> {
         let pos = self.out.iter().position(
-            |ev| matches!(ev, Event::Launched(c, _) | Event::Refused(c, _) if c == child),
+            |ev| matches!(ev, Event::Launched(c, _) | Event::Refused(c, _) | Event::Ended(c, super::session::End {status: Status::Unconfirmed, ..}) if c == child),
         )?;
         Some(self.out.remove(pos))
     }
@@ -346,5 +352,32 @@ impl ControlSession {
     #[cfg(test)]
     pub(super) fn control_fd(&self) -> Option<RawFd> {
         self.control.as_ref().map(AsRawFd::as_raw_fd)
+    }
+}
+
+impl<I: super::Images> super::Launcher<I> {
+    pub(super) fn read_requests(&mut self) {
+        let backlogged = self.backlogged();
+        self.session.fill(backlogged);
+        // One request at a time: admission input past the window holds the rest back.
+        while !self.backlogged() {
+            let Some(request) = self.session.next_request() else {
+                break;
+            };
+            self.handle(request);
+            self.pump();
+        }
+    }
+
+    pub(super) fn serve_session(&mut self) {
+        self.read_requests();
+        if self.session.flush() {
+            if let Some(remote) = &mut self.remote_operator {
+                remote.session(None);
+            }
+            // The session is lost: the children keep running, the fence ends without
+            // removing anything, and the next host learns the rest from Hello.
+            self.objects.unfence();
+        }
     }
 }

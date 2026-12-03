@@ -384,12 +384,12 @@ impl<I: Images> Launcher<I> {
         let deleting = deleting::Deletions::new(&poll)?;
         let restoring = restoring::Restoring::new(&poll, state)?;
         Ok(Self {
+            supervisor: ChildSupervisor::new(&poll, cgroup_root, scratch)?,
             poll,
             deleting,
             restoring,
             erasures: seat_erasure::Erasures::new(state),
             assets: assets::AssetStager::new(state),
-            supervisor: ChildSupervisor::new(cgroup_root, scratch),
             objects: ObjectLifecycle::new(images),
             session: ControlSession::default(),
             admitting: None,
@@ -501,7 +501,12 @@ impl<I: Images> Launcher<I> {
     fn apply_notices(&mut self, notices: Vec<ChildNotice>) {
         for notice in notices {
             match notice {
-                ChildNotice::Event(event) => self.session.emit(event),
+                ChildNotice::Event(event) => {
+                    if let Event::Refused(child, _) = &event {
+                        self.supervisor.record_refusal(child);
+                    }
+                    self.session.emit(event);
+                }
                 ChildNotice::ClaimReleased(child) => self.objects.release_claim(&child),
                 ChildNotice::Reply(child, reply) => {
                     if let HostReply::Opened(ready) = &reply
@@ -758,7 +763,9 @@ impl<I: Images> Launcher<I> {
         }
         self.assets.clear();
         self.hello_journal();
-        let (children, cold, replayed) = self.supervisor.inventory_for_hello();
+        let Some((children, cold, replayed)) = self.supervisor.inventory_for_hello() else {
+            return;
+        };
         let cutovers = self.cutovers.held();
         self.emit(Event::Inventory(children, cold, cutovers));
         if self
@@ -915,6 +922,7 @@ impl<I: Images> Launcher<I> {
         .into_iter()
         .flatten()
         .min();
+        self.supervisor.check_control(&[])?;
         let count = self.poll.wait(timeout, &mut events)?;
         let events = &events[..count];
         if let Some(controller) = &mut self.controller {
@@ -922,6 +930,10 @@ impl<I: Images> Launcher<I> {
         }
         if let Some(bootstrap) = &mut self.bootstrap {
             bootstrap.turn(&self.poll, events)?;
+        }
+        self.supervisor.check_control(events)?;
+        if self.supervisor.has_exec_observation(events) && self.session.request_ready(events) {
+            self.read_requests();
         }
         let mut notices = Vec::new();
         self.supervisor.step(&self.poll, events, &mut notices)?;
@@ -958,27 +970,6 @@ impl<I: Images> Launcher<I> {
         }
         self.serve_session();
         Ok(())
-    }
-
-    fn serve_session(&mut self) {
-        let backlogged = self.backlogged();
-        self.session.fill(backlogged);
-        // One request at a time: admission input past the window holds the rest back.
-        while !self.backlogged() {
-            let Some(request) = self.session.next_request() else {
-                break;
-            };
-            self.handle(request);
-            self.pump();
-        }
-        if self.session.flush() {
-            if let Some(remote) = &mut self.remote_operator {
-                remote.session(None);
-            }
-            // The session is lost: the children keep running, the fence ends without
-            // removing anything, and the next host learns the rest from Hello.
-            self.objects.unfence();
-        }
     }
 }
 

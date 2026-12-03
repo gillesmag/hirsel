@@ -925,7 +925,7 @@ fn ended(mut h: Host, c: launcher.Child, e: launcher.End, now: Now, mut out: Lis
         _ => {
             let ok = match e.status {
                 Code(x) => x == 0i32,
-                Signal(_) => false
+                _ => false
             }
             list.push(mut out, Acknowledge(clone(c)))
             if ok || !template_described(mut h, c, None, status_text(e.status), now, mut out) {
@@ -1041,6 +1041,7 @@ fn adopt_genesis(mut h: Host, name: String, incarnation: u64, version: u64) -> b
 fn stop_or_ack(c: launcher.Child, p: launcher.Phase, mut out: List[launcher.Request]) {
     match p {
         Started => list.push(mut out, Stop(clone(c))),
+        Pending => list.push(mut out, Stop(clone(c))),
         Exited(_) => list.push(mut out, Acknowledge(clone(c))),
     }
 }
@@ -1079,6 +1080,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
     match take e {
         Inventory(children, readable, held) => reconcile(mut h, children, readable, held, now,
             mut out),
+        Launched(_, Pending) => (),
         Launched(c, Started) => launched(mut h, c),
         Launched(c, Exited(fin)) => ended(mut h, c, fin, now, mut out),
         Refused(c, why) => {

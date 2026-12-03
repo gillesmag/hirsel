@@ -89,7 +89,8 @@ with socket.socket(socket.AF_UNIX) as ctl:
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let driver = manifest
         .join("../..")
-        .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap());
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap())
+        .join("hirsel");
     let out = Command::new("python3")
         .arg(manifest.join("src/launcher/fixtures/socket_activation.py"))
         .args(["127.0.0.1", "0", "0"])
@@ -129,7 +130,8 @@ fn socket_activation_works_without_operator_listen_and_refuses_unlistened() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let driver = manifest
         .join("../..")
-        .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap());
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap())
+        .join("hirsel");
     let program = dir.path().join("platform-host");
     std::fs::write(
         &program,

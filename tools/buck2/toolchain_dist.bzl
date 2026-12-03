@@ -251,6 +251,7 @@ def _place_test_install_impl(ctx):
         'export LLVM_SYS_231_PREFIX="$(cd "$6" && pwd)" TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"',
         '"$compiler" std-product --install "$root" --runtime "$runtime" --link-kit "$kit" > /dev/null',
         'cp "$packages"/*.hpkg "$root/core-packages/"',
+        'mkdir -p "$root/libexec/hirsel"; cp "$7/supervisor" "$root/libexec/hirsel/supervisor"',
         '"$compiler" toolchain-images "$root"',
     ])
     llvm = ctx.attrs._llvm[DefaultInfo].default_outputs[0]
@@ -259,6 +260,7 @@ def _place_test_install_impl(ctx):
                  ctx.attrs.runtime[DefaultInfo].default_outputs[0],
                  ctx.attrs._link_kit[DefaultInfo].default_outputs[0],
                  ctx.attrs.packages[DefaultInfo].default_outputs[0], install.as_output(), llvm,
+                 ctx.attrs._supervisor[DefaultInfo].default_outputs[0],
                  hidden = ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
         env = _product_env(ctx),
         category = "place_test_install",
@@ -273,6 +275,7 @@ _place_test_install = rule(
         "runtime": attrs.dep(),
         "packages": attrs.dep(),
         "_link_kit": attrs.dep(default = "root//tools/buck2/native-toolchain:kit"),
+        "_supervisor": attrs.dep(default = "root//:toolchain-helpers[supervisor]"),
         "_llvm": attrs.dep(default = "root//tools/buck2/native-toolchain:llvm"),
         "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
     },
