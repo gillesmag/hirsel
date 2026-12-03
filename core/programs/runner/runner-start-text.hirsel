@@ -248,6 +248,9 @@ pub fn start_text(problem: StartError) -> String {
             if over.name == "n_relay" {
                 string.push(mut line,
                     "session.n_relay is \(over.limit) bytes, below the \(over.value) bytes declared rooms need; set session.n_relay to at least \(over.value) (e.g. via runner.room_relay_bytes)")
+            } else if string.starts_with(over.name, "http.upgrades_max ") {
+                string.push(mut line,
+                    "\(over.name) needs \(over.value) upgrade slot, with \(over.limit) available")
             } else {
                 string.push(mut line,
                     "\(over.name) is \(over.value), above the most this place accepts, \(over.limit)")
@@ -255,7 +258,7 @@ pub fn start_text(problem: StartError) -> String {
         },
         ServerReserve(short) => {
             string.push(mut line,
-                "\(short.name) is \(short.funded) bytes, below the \(short.needed) bytes the HTTP server reserve needs for its transport, sessions and relay; raise \(short.name) to at least \(short.needed)")
+                "\(short.name) is \(short.funded) bytes, below the \(short.needed) bytes the HTTP server needs (transport \(short.transport), sessions \(short.sessions), relay \(short.relay))")
         },
         Full(short) => push_start_shortage(mut line, short),
         Listen(_) => string.push(mut line, "could not listen"),
@@ -399,7 +402,10 @@ pub type Bound: shareable + cross {
 pub type Shortfall: shareable + cross {
     name: String,
     funded: u64,
-    needed: u64
+    needed: u64,
+    transport: u64,
+    sessions: u64,
+    relay: u64
 }
 
 pub type StartError: send =

@@ -75,11 +75,11 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         Some(routes) => Some(place_http_funding(settings, p.publisher_bytes, routes)?),
         None => None,
     }
-    let n_publisher = match app_funds {
-        Some(selected) => selected.publisher_bytes,
-        None => wire_publisher_allowance(settings, p.publisher_bytes)?,
+    let (n_publisher, app_bytes) = match app_funds {
+        Some(selected) => (selected.publisher_bytes, place_http_server_bytes(
+            selected) ?=> hosting_shortage),
+        None => (wire_publisher_allowance(settings, p.publisher_bytes)?, 0u64),
     }
-    let app_bytes = place_http_server_bytes(p.http) ?=> hosting_shortage
     let PlaceRun(startup: take startup, backing: take backing, sizes: take store_sizes,
         check_seat: check_seat, selection: selection, schema: schema, session: take supplied_config,
         max_sessions: limit, proxies: take proxies, listen: take listen, net: net, tasks: tasks,

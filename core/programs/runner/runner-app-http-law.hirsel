@@ -261,30 +261,54 @@ fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n
     if short.name != "PlaceHttp.server_bytes" || short.funded != 1u64 || short.needed <= 1u64 {
         fail("the server reserve refusal must name the PlaceHttp field that funds it")
     }
-    let mut unfunded = app_http_law_app(app_http_law_http())
-    unfunded.server_bytes = Some(runtime.root_limit())
-    let mut over_root = app_http_law_config(c, r, tasks, n, take unfunded, trace_sink)
+    if short.needed != short.transport + short.sessions + short.relay || short.transport == 0u64 ||
+        short.relay == 0u64 {
+        fail("the shortage must itemize the complete server reserve")
+    }
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
-    over_root.backing = disk_backing(dir)
-    // Fund the relay on its own so refusal isolates the combined host reservation.
-    let mut settings = store.default_settings()
-    settings.limits = Some(store.StoreLimits(frame: 65536u64 + store.types.LIMIT_FRAME_ROOM,
-        value: 65536u64, meta: 65536u64))
-    over_root.sizes = take settings
-    let (_stop, ended): (Sender[()], Receiver[()]) = channel.new(1u64)
-    if let Error(Full(cap)) = operate(take over_root, take ended, result.unwrap(status_root()),
-        None) {
+    let root = runtime.root_limit()
+    let mut need: Option[u64] = None
+    for source in 0u64 .. 3u64 {
+        let mut unfunded = app_http_law_app(app_http_law_http())
+        unfunded.server_bytes = if source == 0u64 {
+            Some(root)
+        } else {
+            None
+        }
+        let settings_text = match source {
+            1u64 => "operator.Settings(place_template: Some(Place(server_bytes: Some(\(root)))))",
+            2u64 =>
+                "operator.Settings(places: Some([(\"web\", Place(server_bytes: Some(\(root))))]))",
+            _ => "operator.Settings()",
+        }
+        let settings = result.unwrap(operator.read(string.as_bytes(settings_text),
+            recovery_settings_limits(), "host.hcfg", "web", names, 0u64))
+        let mut over_root = app_http_law_config(c, r, tasks, n, take unfunded, trace_sink)
+        over_root.backing = disk_backing(dir)
+        // Fund the relay on its own so refusal isolates the combined host reservation.
+        over_root.sizes.limits = Some(store.StoreLimits(frame: 65536u64 +
+            store.types.LIMIT_FRAME_ROOM, value: 65536u64, meta: 65536u64))
+        let (_stop, ended): (Sender[()], Receiver[()]) = channel.new(1u64)
+        let refused = operate_settled(take over_root, take ended, result.unwrap(status_root()),
+            None, settings)
+        let Error(Full(cap)) = take refused else {
+            fail("Store, server and publisher must fit together before opening the Place")
+        }
         if cap.requested <= cap.available {
             fail("an unfunded Place must report the actual shortage")
         }
-    } else {
-        fail("Store, server and publisher must fit together before opening the Place")
-    }
-    let mut created: List[std.dir.Entry] = list.new()
-    result.unwrap(std.dir.list(dir, mut created, None))
-    if list.len(created) != 0u64 {
-        fail("host admission must refuse before Store creates any files")
+        if let Some(expected) = need {
+            if cap.requested != expected {
+                fail("the server funding source changed the reservation")
+            }
+        }
+        need = Some(cap.requested)
+        let mut created: List[std.dir.Entry] = list.new()
+        result.unwrap(std.dir.list(dir, mut created, None))
+        if list.len(created) != 0u64 {
+            fail("host admission must refuse before Store creates any files")
+        }
     }
     result.unwrap(std.dir.remove_all(parent, name))
     Ok(())

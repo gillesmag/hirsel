@@ -316,13 +316,13 @@ fn shaped_wire_bytes[G: send, H: shareable + inert + send, S: send, A: send](mad
     settings: operator.BoundPlace, p: PlaceConfig[G, H, S, A], session: WireConfig) -> Result[u64,
     StartError] {
     let n_place = launch_n_place(p.n_place)
-    let n_publisher = place_publisher_allowance(settings, p.publisher_bytes, p.http)?
+    let (n_publisher, app_bytes) = place_app_reservation(settings, p.publisher_bytes, p.http)?
     let mut wire_config: WireConfig = clone(session)
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
     let (claims, rooms) = place_reservations(made, n_place, wire_config) ?=> hosting_shortage
     check_room_shortage(rooms, wire_config, p.max_sessions)?
     let transfer_bytes = host_transfer_bytes(p.backing, p.sizes) ?=> hosting_shortage
-    Ok(operate_reservation(p.grants, p.wire, p.http, p.max_sessions, listen_sockets(p.listen),
+    Ok(operate_reservation(p.grants, p.wire, app_bytes, p.max_sessions, listen_sockets(p.listen),
         option.is_some(p.startup), n_place, transfer_bytes, claims, rooms, wire_config,
         n_publisher) ?=> hosting_shortage)
 }
@@ -359,15 +359,15 @@ fn wire_publisher_allowance(settings: operator.BoundPlace, supplied: Option[u64]
         allowance_field(supplied, "PlaceConfig.", "publisher_bytes"), 1u64)
 }
 
-fn operate_reservation[G: send, H: shareable + inert + send, S: send, A: send](grants: Option[
-    Grants[G, H, S]], supplied: Option[Wire[G]], http: Option[PlaceHttp[G, H, A]], sessions: u64,
-    sockets: bool, host_control: bool, n_place: u64, transfer_bytes: u64, claims: u64,
-    rooms: RoomPlan, wire_config: WireConfig, n_publisher: u64) -> Result[u64, Capacity] {
+fn operate_reservation[G: send, H: shareable + inert + send, S: send](grants: Option[Grants[G, H,
+    S]], supplied: Option[Wire[G]], app_bytes: u64, sessions: u64, sockets: bool,
+    host_control: bool, n_place: u64, transfer_bytes: u64, claims: u64, rooms: RoomPlan,
+    wire_config: WireConfig, n_publisher: u64) -> Result[u64, Capacity] {
     let head = head_bytes(n_publisher, grants, rooms, supplied)?
     let funded_head = add_place_bytes(head, claims)?
     let serving = place_wire_serving_bytes(wire_config, sessions, rooms, supplied, sockets)?
     let tasks = add_place_bytes(funded_head, serving)?
-    let local = add_place_bytes(tasks, place_http_server_bytes(http)?)?
+    let local = add_place_bytes(tasks, app_bytes)?
     let hosted = add_place_bytes(local, host_control_bytes(n_place, host_control, transfer_bytes)?)?
     add_place_bytes(hosted, OPERATE_OWN_BYTES)
 }
@@ -504,13 +504,13 @@ fn reserve_store[G: send, H: shareable + inert + send, S: send, A: send](made: S
     hosted: bool, n_place: u64, held: u64, opening: bool, report: scoped fn(store.Shortage,
     Capacity) -> () waits) -> Result[(store.Opening, u64, u64, Option[store.FollowerPlan], (u64,
     RoomPlan)), StartError] waits {
-    let n_publisher = place_publisher_allowance(settings, publisher_bytes, http)?
+    let (n_publisher, app_bytes) = place_app_reservation(settings, publisher_bytes, http)?
     let mut wire_config: WireConfig = clone(session)
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
     let (claims, rooms) = place_reservations(made, n_place, wire_config) ?=> hosting_shortage
     check_room_shortage(rooms, wire_config, max_sessions)?
     let transfer_bytes = host_transfer_bytes(backing, sizes) ?=> hosting_shortage
-    let operating = operate_reservation(grants, supplied, http, max_sessions, sockets, hosted,
+    let operating = operate_reservation(grants, supplied, app_bytes, max_sessions, sockets, hosted,
         n_place, transfer_bytes, claims, rooms, wire_config, n_publisher) ?=> hosting_shortage
     let front = front_config_bytes(max_sessions, session, http)?
     let overhead = add_place_bytes(operating, front) ?=> hosting_shortage

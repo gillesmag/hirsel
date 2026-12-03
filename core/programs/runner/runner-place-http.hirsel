@@ -54,25 +54,47 @@ fn place_http_funding[G: send, H: shareable + inert + send, A: send](settings: o
     http_funding(selected, supplied)
 }
 
-fn place_publisher_allowance[G: send, H: shareable + inert + send, A: send](
+fn place_app_reservation[G: send, H: shareable + inert + send, A: send](
     settings: operator.BoundPlace, publisher_bytes: Option[u64], http: Option[PlaceHttp[G, H,
-    A]]) -> Result[u64, StartError] {
+    A]]) -> Result[(u64, u64), StartError] {
     match http {
-        Some(app) => Ok(place_http_funding(settings, publisher_bytes, app)?.publisher_bytes),
-        None => wire_publisher_allowance(settings, publisher_bytes),
+        Some(app) => {
+            check_place_upgrades(app.raw, app.http)?
+            let funds = place_http_funding(settings, publisher_bytes, app)?
+            Ok((funds.publisher_bytes, place_http_server_bytes(funds) ?=> hosting_shortage))
+        },
+        None => Ok((wire_publisher_allowance(settings, publisher_bytes)?, 0u64)),
     }
 }
 
-// What the app router's server task takes from the serving task.
-fn place_http_server_bytes[G: send, H: shareable + inert + send, A: send](app: Option[PlaceHttp[G,
-    H, A]]) -> Result[u64, Capacity] {
-    let server = match app {
-        Some(part) => match part.server_bytes {
-            Some(n) => n,
-            None => 0u64,
-        },
-        None => return Ok(0u64),
+// std.http still handles exhaustion when a live upgrade is offered. A Place
+// with no effective slot can refuse its declared routes before opening.
+fn check_place_upgrades[S: send](routes: std.router.Builder[S], cfg: std.http.Config) -> Result[(),
+    StartError] {
+    if cfg.upgrades_max != 0u64 && cfg.sockets_max != 0u64 {
+        return Ok(())
     }
+    let (upgrade, _) = std.router.handover_bounds(routes)
+    if option.is_none(upgrade) {
+        return Ok(())
+    }
+    let snapshot: std.router.Builder[S] = clone(routes)
+    let built = std.router.build(take snapshot) ?=> |_| Route(
+        BindError(op: "app HTTP routes", check: Route))
+    let table = std.router.published_routes(built)
+    for i in 0u64 .. list.len(table) {
+        if option.is_some(std.router.registered_entry(built, i).route.upgrade_bytes) {
+            let (method, pattern) = view table[i]
+            return Error(Exceeds(Bound(name: "http.upgrades_max \(method) \(pattern)", value: 1u64,
+                limit: 0u64)))
+        }
+    }
+    Ok(())
+}
+
+// What the app router's server task takes from the serving task.
+fn place_http_server_bytes(funding: HttpFunding) -> Result[u64, Capacity] {
+    let server = funding.server_bytes
     let Some(task_bytes) = charge.task(bytes[Result[(), HttpServeError]], server) else {
         return Error(Capacity(requested: server, available: 0u64))
     }
@@ -281,7 +303,8 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](db: store.D
     if server_need > funds.server_bytes {
         return Error(ServerReserve(Shortfall(
             name: allowance_field(funds.direct.server_bytes, "PlaceHttp.", "server_bytes"),
-            funded: funds.server_bytes, needed: server_need)))
+            funded: funds.server_bytes, needed: server_need, transport, sessions,
+            relay: relay_sizing.2)))
     }
     let retired = http_retirements(db, reg) ?=> Open
     let (take routes, take plans, take callbacks) = http_router_with_policy(reg, previous,

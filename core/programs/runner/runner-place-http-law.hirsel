@@ -105,6 +105,20 @@ fn one_origin_serves_app_route_and_wire(clock: Clock, random: Random, tasks: Tas
         !shared_refused(clock, random, tasks, net, report, "/place/lobby/session", trace_sink) {
         fail("a reserved app route was not refused at start")
     }
+    let mut unfunded = shared_settings(clock, random, tasks, net, report, "GET", "/health",
+        trace_sink)
+    let mut app = shared_http("GET", "/health")
+    let mut upgrade = std.router.raw(shared_session)
+    upgrade.upgrade_bytes = Some(4096u64)
+    result.unwrap(std.router.add(mut app.raw, "GET", "/events/{key}", take upgrade))
+    unfunded.http = Some(take app)
+    let Error(Start(Exceeds(slots))) = fixture.start(take unfunded, 5000u64) else {
+        fail("a declared app upgrade must refuse startup with no funded slot")
+    }
+    if slots.name != "http.upgrades_max GET /events/{key}" || slots.value != 1u64 || slots.limit !=
+        0u64 {
+        fail("the pre-bind refusal must name the app route and its required slot")
+    }
     let _ = quiet(reports)
     Ok(())
 }
