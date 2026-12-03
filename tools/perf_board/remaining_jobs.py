@@ -257,30 +257,32 @@ def run_counter(w):
     return collector.result()
 
 
+def density_booking(reservation):
+    baseline = receipt.read(place_density.BASELINE)
+    if (reservation.get("cpus", {}).get("measure") != baseline["cpus"]
+            or reservation.get("cpu", {}).get("model_name") != baseline["cpu_model"]):
+        raise Unavailable("Place density booking must match the baseline CPU model and affinity")
+    return baseline
+
+
 def density(w):
     place = place_density
     rows = configuration(w)
     label = key(place.ROW)
     wire.require(rows == density_rows(), "Place density catalog differs from the fixed Place workload")
-    baseline = receipt.read(place.BASELINE)
-    cpus = baseline["cpus"]
-    host = w.request["host"]
-    if isinstance(host, dict):
-        wire.require(host["cpus"]["measure"] == cpus, "Place density booking differs from the baseline CPU set")
+    host, cpus = w.booked_measurement()
+    baseline = density_booking(w.request["reservation"])
+    if host["cpu_model"] != baseline["cpu_model"] or not set(cpus) <= os.sched_getaffinity(0):
+        raise Unavailable("Place density calibrated CPU identity or affinity differs from the booking")
     path = "place-density.json"
     code = w.command(python("bench/place-density/run.py", "--hirsel", w.toolchain(),
-                            "--cpus", ",".join(map(str, cpus)), "--lock", weekly_jobs.BOARD, w.out / path),
-                     affinity=None)
+                            "--cpus", ",".join(map(str, cpus)), "--lock", weekly_jobs.BOARD,
+                            "--source-commit", w.ticket["commit"], w.out / path), affinity=None)
     if code:
         return verdict(code)
     result = receipt.read(w.out / path)
     wire.require(result["source_commit"] == w.ticket["commit"], "Place density receipt has a foreign SHA")
     comparison = list(place.compare(result, baseline))
-    if isinstance(host, str):
-        system = os.uname()
-        observed = {"class": host, "id": system.nodename, "kernel": system.release, "core_kind": "controller",
-                    "cpu_model": result["cpu_model"], "cpus": {"measure": result["cpus"]}}
-        w.request["host"] = observed | {"environment": sha256(wire.canonical(observed)).hexdigest()}
     sample(w, rows, label, "hirsel", result["metrics"], path)
     failed = [line for red, line in comparison if red]
     return Result("failed", 1, reason=failed[0], complete=True) if failed else Result("ok", 1, complete=True)

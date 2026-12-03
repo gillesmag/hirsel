@@ -459,5 +459,11 @@ def work_attempt(request, repository, work, deadline, receiver):
             command([sys.executable, checkout / "tools/buck2/prepare.py"], deadline, cwd=checkout)
     status = run_logged(argv, work, deadline,
                         cwd=checkout, env=os.environ | {"HIRSEL_PERF_SUBMIT": json.dumps(receiver)})
-    return MEASURE_OUTCOMES.get(status, "infrastructure"), {
+    detail = {
         "phase": "measure", "status": status, "measure_s": time.monotonic() - before}
+    calibration = work / "returned/perf-evidence/calibration.json"
+    if request["suite"] == "place-density" and status in (os.EX_UNAVAILABLE, os.EX_TEMPFAIL) and calibration.is_file():
+        record = json.loads(calibration.read_text())
+        if record.get("status") == "unavailable":
+            detail.update(phase="admit", reason=record["reason"])
+    return MEASURE_OUTCOMES.get(status, "infrastructure"), detail

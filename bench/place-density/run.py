@@ -614,7 +614,7 @@ def setup(compiler, scratch, *, places=PLACES, recipe=None):
     return addresses, digest
 
 
-def measure(compiler, scratch, prepared, cpus):
+def measure(compiler, scratch, prepared, cpus, source_commit):
     os.sched_setaffinity(0, cpus)
     if os.sched_getaffinity(0) != set(cpus):
         raise RuntimeError(f"could not pin the measurement to CPUs {cpus}")
@@ -632,7 +632,7 @@ def measure(compiler, scratch, prepared, cpus):
         raise RuntimeError("cannot determine benchmark CPU model")
     return dict(result, **wake_diag, cpus=list(cpus), cpu_model=cpu_model[1], preflight_busy_percent=idle,
                 settle_seconds=SETTLE_SECONDS, quiet_seconds=QUIET_SECONDS,
-                source_commit=checked(["git", "-C", ROOT, "rev-parse", "HEAD"], timeout=5))
+                source_commit=source_commit)
 
 
 def board_sample(result):
@@ -672,6 +672,7 @@ def main():
     parser.add_argument("--cpus", type=cpu_list, default=(16, 17, 18, 19))
     parser.add_argument("--lock", type=Path, default=BOARD)
     parser.add_argument("--sample", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--source-commit", help="commit of the dispatcher-staged source tree")
     parser.add_argument("--churn", action="store_true", help="run 1,000 unshielded wake/refuse cycles")
     parser.add_argument("--prepare", action="store_true", help="publish a recipe and its code store")
     parser.add_argument("--canary", choices=["density", "churn"])
@@ -715,9 +716,17 @@ def main():
         args.output.write_text(json.dumps(result, indent=2) + "\n")
         return 0
     if args.sample:
+        source_commit = args.source_commit
+        if (ROOT / ".git").exists() or source_commit is None:
+            checked_out = checked(["git", "-C", ROOT, "rev-parse", "HEAD"], timeout=5)
+            if source_commit is not None and source_commit != checked_out:
+                parser.error("source commit differs from the Git checkout")
+            source_commit = checked_out
+        if not re.fullmatch(r"[a-f0-9]{40}", source_commit):
+            parser.error("source commit must be a full Git SHA")
         addresses, digest = json.load(sys.stdin)
         prepared = {Path(work): port for work, port in addresses}, digest
-        result = measure(compiler, args.sample, prepared, args.cpus)
+        result = measure(compiler, args.sample, prepared, args.cpus, source_commit)
         args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
         return 0
 

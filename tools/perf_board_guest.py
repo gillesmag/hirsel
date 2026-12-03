@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Validate a booked measurement CPU and run the producer on that affinity."""
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -8,6 +9,10 @@ import re
 import socket
 import subprocess
 import sys
+
+core_tools = Path(__file__).resolve().parents[1] / "core/tools"
+if core_tools.is_dir():
+    sys.path.insert(0, str(core_tools))
 
 from bench_cpus import busy_percent, cpu_ticks, sibling_cpus
 from perf_core_lease import kiln_reservation
@@ -63,7 +68,8 @@ def counter_calibration(*, native=False, core_kind=None):
 
 
 def calibrate(reservation):
-    native = "slice" in reservation and not os.environ.get("HIRSEL_BOAT_VM_ID")
+    boat = bool(os.environ.get("HIRSEL_BOAT_VM_ID"))
+    kiln = "slice" in reservation and not boat
     measures = reservation["cpus"]["measure"]
     setup = reservation["cpus"].get("setup", [])
     if (not measures or len(set(measures)) != len(measures)
@@ -71,18 +77,13 @@ def calibrate(reservation):
             or not (set(measures) | set(setup)) <= os.sched_getaffinity(0)):
         raise ValueError("booked CPUs are outside the guest's affinity")
     siblings = sibling_cpus(measures, setup)
-    if reservation.get("no_smt") and siblings and not native:
+    if reservation.get("no_smt") and siblings and not kiln:
         raise ValueError("booked CPUs have guest-visible SMT siblings")
-    if reservation.get("physical") and os.environ.get("HIRSEL_BOAT_VM_ID"):
+    if reservation.get("physical") and boat:
         raise ValueError("Boat does not attest that guest CPUs are distinct physical cores")
-    reserved = kiln_reservation(reservation, measures, siblings) if native else set(measures) | set(siblings)
-    if not native:
-        # Producers count their own processes with unprivileged `perf`, as on the Kiln hosts;
-        # the Boat image ships Ubuntu's paranoid level 4, which refuses every event.
-        subprocess.run(["sudo", "-n", "sysctl", "-q", "-w", "kernel.perf_event_paranoid=-1"],
-                       stdout=subprocess.DEVNULL, timeout=12, check=True)
+    reserved = kiln_reservation(reservation, measures, siblings) if kiln else set(measures) | set(siblings)
     cpuinfo = Path("/proc/cpuinfo").read_text()
-    if native and reservation.get("physical") and re.search(r"^flags\s*:.*\bhypervisor\b", cpuinfo, re.M):
+    if kiln and reservation.get("physical") and re.search(r"^flags\s*:.*\bhypervisor\b", cpuinfo, re.M):
         raise ValueError("the booked Kiln host is running in a VM")
     identity = cpu_identity(cpuinfo, measures[0])
     if any(cpu_identity(cpuinfo, cpu) != reservation["cpu"] for cpu in measures):
@@ -95,13 +96,17 @@ def calibrate(reservation):
         governors[cpu] = setting.read_text().strip() if setting.is_file() else "unavailable"
     if "governor" in reservation and set(governors.values()) != {reservation["governor"]}:
         raise ValueError("measurement CPU governor differs from the booked class")
+    if boat:
+        # The Boat image's default perf policy refuses unprivileged counters.
+        subprocess.run(["sudo", "-n", "sysctl", "-q", "-w", "kernel.perf_event_paranoid=-1"],
+                       stdout=subprocess.DEVNULL, timeout=12, check=True)
     affinity = os.sched_getaffinity(0)
     counters = {}
     before = cpu_ticks(siblings)
     try:
         for cpu in measures:
             os.sched_setaffinity(0, {cpu})
-            counters[cpu] = counter_calibration(native=native, core_kind=reservation["core_kind"])
+            counters[cpu] = counter_calibration(native=not boat, core_kind=reservation["core_kind"])
     finally:
         os.sched_setaffinity(0, affinity)
     busy = busy_percent(before, cpu_ticks(siblings), unobserved=None)
@@ -115,13 +120,28 @@ def calibrate(reservation):
             "smt_busy_percent": busy}
 
 
+def calibration_scope(request):
+    if request.get("pool") != "controller" or request.get("suite") != "place-density":
+        return nullcontext()
+    from timing_shield import BOARD, REGIMES, hold, local_host
+
+    if not local_host():
+        raise ValueError("the controller has no Place density timing shield")
+    return hold(REGIMES, BOARD, blocking=False)
+
+
 def run(path):
     request = json.loads(path.read_text())
     if request.get("pool") == "boat-law":
         os.execvp("timeout", ["timeout", "--signal=TERM", "--kill-after=20s", str(request["seconds"]),
                               *request["command"], str(path)])
+    reservation = request.get("reservation", {})
     try:
-        result = calibrate(request["reservation"])
+        with calibration_scope(request):
+            result = calibrate(reservation)
+        os.sched_setaffinity(0, result["cpus"]["measure"])
+        if os.sched_getaffinity(0) != set(result["cpus"]["measure"]):
+            raise ValueError("could not bind the full calibrated CPU reservation")
     except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
         evidence = Path(request["evidence_output"])
         evidence.mkdir(parents=True, exist_ok=True)
@@ -130,7 +150,7 @@ def run(path):
             refused["cpu_class_mismatch"] = True
         (evidence / "calibration.json").write_text(json.dumps(refused))
         print(f"perf reservation unavailable: {error}", file=sys.stderr)
-        return 75 if "slice" in request["reservation"] else 69
+        return 75 if "slice" in reservation or isinstance(error, BlockingIOError) else 69
     vm = os.environ.get("HIRSEL_BOAT_VM_ID", socket.gethostname())
     environment = {key: result[key] for key in ("cpu_model", "cpu", "core_kind", "kernel", "governors",
                                                 "visible_smt_siblings")}
@@ -145,9 +165,6 @@ def run(path):
                     "affinity": result["cpus"]["measure"], "reserved_cpus": result["reserved_cpus"],
                     "calibration": str(evidence / "calibration.json")})
     path.write_text(json.dumps(request))
-    # The process and its children start inside the assigned affinity. Workers naming
-    # distinct roles may use the other explicitly reserved measurement CPUs.
-    os.sched_setaffinity(0, request["affinity"])
     os.execvp("timeout", ["timeout", "--signal=TERM", "--kill-after=20s", str(request["seconds"]),
                           *request["command"], str(path)])
 

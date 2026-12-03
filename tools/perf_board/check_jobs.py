@@ -148,6 +148,16 @@ class Worker:
             raise Unavailable(f"prepared artifact {target} is unavailable")
         return result
 
+    def booked_measurement(self):
+        reservation = self.request.get("reservation", {})
+        cpus = reservation.get("cpus", {}).get("measure")
+        host = self.request["host"]
+        if (not cpus or not isinstance(host, dict) or not self.request.get("calibration")
+                or self.request.get("affinity") != cpus or host["cpus"]["measure"] != cpus
+                or not set(cpus) <= set(self.request.get("reserved_cpus", ()))):
+            raise Unavailable("measurement requires the calibrated CPU reservation")
+        return host, cpus
+
     def toolchain(self):
         return self.artifact(TOOLCHAIN) / "hirsel"
 

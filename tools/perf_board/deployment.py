@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from perf_board.catalog import Catalog
 from perf_canary_feed import catalog as canary_catalog, specs
-from perf_schedule import CANONICAL_TARGETS, PROFILE
+from perf_schedule import BOAT_POOLS, CANONICAL_TARGETS, KILN_HOSTS, PROFILE
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -134,6 +134,14 @@ def check_plan(settings, manifest):
         placement = meta["placement"]
         configured = settings["checks"].get(suite, {})
         route = dict(settings["placements"][configured.get("placement", placement)])
+        if suite == "place-density" and configured.get("enabled") is not False:
+            from perf_board.remaining_jobs import density_booking
+
+            reservation = route.get("reservation")
+            if reservation or configured.get("enabled") is True:
+                density_booking(reservation or {})
+            else:
+                configured = configured | {"enabled": False}
         cadence = meta["cadence"]
         if suite == "laws" and route.get("resource") == "boat-law" and len(spec["shards"]) > 1:
             interval, offset, batch_seconds, _ = PROFILE["laws"]
@@ -153,6 +161,11 @@ def check_plan(settings, manifest):
                 interval, offset = 86400, 3 * 3600 + 15 * 60
             job = route | dict(seconds=meta["seconds"], interval=interval, offset=offset,
                                targets=meta["targets"], command=[meta["worker"]])
+            if suite == "place-density" and route.get("resource", route["host"]) in BOAT_POOLS | KILN_HOSTS:
+                job.update(command=[f'source/{meta["worker"]}'], kit=[
+                    {"tree": ("bench", "core/tools", "tools"), "destination": "source"},
+                    {"target": meta["targets"][0], "destination": "toolchain"},
+                ])
             if cadence == "on shared build":
                 job |= {"on_build": True, "targets": CANONICAL_TARGETS}
             if cadence.startswith("Sat") or suite == "row-bisect":
