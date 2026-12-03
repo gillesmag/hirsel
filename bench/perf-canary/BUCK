@@ -29,6 +29,7 @@ http_archive(
             "prepare.py": "awfy_inputs.py",
         } | {"fixture/" + path: ":{}-peer[{}]".format(suite, path) for path in fixture_files},
         cmd = """
+            export HIRSEL_CONFIG_EXPORTER="$PWD/$SRCDIR/checkout/config-exporter"
             python3 "$SRCDIR/prepare.py" {} "$(location :native-tools)/hirsel" \
                 "$(location //:fast-perf-canary-native-sources)/runtime.a" \
                 "$(location toolchains//:clang)/bin/clang" "$SRCDIR/fixture" "$OUT"
@@ -95,7 +96,7 @@ genrule(
     name = "omap-image",
     srcs = {"checkout": "//:fast-perf-canary-omap-sources"},
     cmd = WORK_SH + """
-        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G HIRSEL_CONFIG_EXPORTER="$PWD/$SRCDIR/checkout/config-exporter"
         PYTHONPATH="$SRCDIR/checkout/core/tools" python3 -c '
 import os, sys
 from pathlib import Path
@@ -240,7 +241,7 @@ genrule(
     name = "structures-image",
     srcs = {"checkout": "//:fast-perf-canary-structures-sources"},
     cmd = WORK_SH + """
-        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G HIRSEL_CONFIG_EXPORTER="$PWD/$SRCDIR/checkout/config-exporter"
         PYTHONPATH="$SRCDIR/checkout/bench/structures" python3 -c '
 import sys
 from pathlib import Path

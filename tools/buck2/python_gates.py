@@ -71,7 +71,8 @@ def python_gates(out, reads, root):
         f"tools/lib/{name}": f"//tools/lib:{name}"
         for name in ("__init__.py", "atomic.py", "hashutil.py", "hcfg.py")
     }
-    core_std_globs = ["core/core/*.hirsel", "core/std/**/*.hirsel"]
+    std_inventory_tools = tools_lib_map | {"config-exporter": ":hirsel-config-export-bin-hirsel-config-export"}
+    core_std_globs = ["core/core/*.hirsel", "core/std/**/*.hirsel", "core/std/hirsel.hcfg"]
     core_std_exclude = ["core/std/tests/**"]
 
     def bench_sources(globs=(), extras=(), excludes=(), mappings=None, include_std_inputs=True):
@@ -104,8 +105,7 @@ def python_gates(out, reads, root):
                                     "bench/perf-canary/rows.json": "//bench/perf-canary:rows.json",
                                     "tools/buck2/toolchains/llvm-files": "toolchains//:llvm",
                                     "tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py",
-                                    **tools_lib_map,
-                                    "config-exporter": ":hirsel-config-export-bin-hirsel-config-export",
+                                    **std_inventory_tools,
                                 },
                                 include_std_inputs=False,
                             )))
@@ -114,13 +114,14 @@ def python_gates(out, reads, root):
                             srcs=bench_sources(
                                 extras=["bench/programs/omap/main.hirsel", "core/tools/omap_bench.py",
                                         "core/tools/store_tests.py"],
-                                mappings={"tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py", **tools_lib_map},
+                                mappings={"tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py", **std_inventory_tools},
                             )))
     out.append("\n" + call("filegroup", name="fast-perf-canary-structures-sources", copy=False,
                             visibility=["//bench/perf-canary:"],
                             srcs=bench_sources(
                                 globs=["bench/structures/hirsel/*.hirsel"],
                                 extras=["bench/structures/structures_bench.py"],
+                                mappings=std_inventory_tools,
                             )))
     out.append("\n" + call("filegroup", name="fast-perf-canary-awfy-sources", copy=False,
                             visibility=["//bench/perf-canary:"],
@@ -128,6 +129,7 @@ def python_gates(out, reads, root):
                                 globs=["bench/awfy/hirsel/*.hirsel", "core/langarena/**/*.hirsel"],
                                 extras=["bench/awfy/arena.py", "bench/awfy/build.py", "core/tools/langarena.py",
                                         "core/tools/scratch_xdg.py"],
+                                mappings=std_inventory_tools,
                             )))
     out.append("\n" + call("filegroup", name="fast-perf-canary-place-sources", copy=False,
                             visibility=["//bench/perf-canary:"], srcs={
@@ -162,8 +164,7 @@ def python_gates(out, reads, root):
                                 ],
                                 mappings={
                                     "tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py",
-                                    **tools_lib_map,
-                                    "config-exporter": ":hirsel-config-export-bin-hirsel-config-export",
+                                    **std_inventory_tools,
                                 },
                             )))
     out.append("\n" + call("filegroup", name="fast-perf-canary-dev-tools", copy=False,
