@@ -313,13 +313,11 @@ def catalog(env, verifier, *args):
 
 
 def publish(tag, source, verifier, published):
-    """Upload and compare the assets, sign, then write the record and its pointers."""
-    env = catalog_env()
-    catalog(env, verifier, "upload", tag, source / "release")
+    """Sign the qualified record, then upload and publish through the catalog."""
     envelope = source / "record.json"
     sign_record(source, verifier, envelope)
-    catalog(env, verifier, "publish", tag, envelope, "--key", KEY, "--lifetime", LIFETIME,
-            "--retention", RETENTION)
+    catalog(catalog_env(), verifier, "publish", tag, envelope, "--upload-from", source / "release",
+            "--key", KEY, "--lifetime", LIFETIME, "--retention", RETENTION)
     published[tag] = json.loads(source.joinpath("qualified.json").read_text())["published_at"]
 
 

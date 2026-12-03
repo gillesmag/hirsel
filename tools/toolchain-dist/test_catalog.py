@@ -1,10 +1,13 @@
 """Catalog publication regression, run with HIRSEL_RELEASE_TOOL set to hirsel-release."""
 import base64
+from collections import Counter
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import runpy
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -25,10 +28,17 @@ class Store:
     def get(self, key, limit=None):
         return self.objects.get(key)
 
-    def put(self, key, body, *, previous=None, cache=None):
+    def list(self, prefix):
+        return ((key, obj.etag) for key, obj in self.objects.items() if key.startswith(prefix))
+
+    def put(self, key, body, *, previous=None, cache=None, size=None, content_type=None):
         current = self.get(key)
         if previous != (current.etag if current else None):
             raise ValueError("concurrent write")
+        if size is not None:
+            body = body.read()
+            if len(body) != size:
+                raise ValueError("wrong upload size")
         self.objects[key] = self.object(body)
 
 
@@ -67,7 +77,7 @@ class CatalogTest(unittest.TestCase):
                 catalog.apply({CHANNELS: (previous, channels)})
             self.assertEqual(store.get(CHANNELS).body, promoted)
 
-    def test_canary_signer_and_catalog_bind_the_two_smoked_archives(self):
+    def test_canary_publication_checks_each_signed_asset_once_before_selecting_it(self):
         from fixtures.synthetic_releases import write_release
         from release_record import sha
 
@@ -105,15 +115,89 @@ class CatalogTest(unittest.TestCase):
             sign = runpy.run_path(str(HERE / "sign-release"))["canary_mode"]
             out = work / "canary.json"
             args = ["--evidence", str(work), "--tool", str(tool), "--key", str(key), "--output", str(out)]
-            with patch.dict(sign.__globals__, TRUST=work):
+            main = SOURCE["main"]
+            publish = runpy.run_path(str(HERE / "canary"))["publish"]
+            asset_paths = {f"assets/{tag}/{path.name}": path for path in release.iterdir()}
+            bad_name = f"hirsel-install-{linux[0]}"
+            corrupt = f"assets/{tag}/{bad_name}"
+            fetched = Counter()
+            published = {}
+            selectors = ("commit:" + receipt["commit"], "canary")
+            pointers = [SOURCE["pointer_path"](selector) for selector in selectors]
+
+            def public(url, *, method="GET"):
+                self.assertEqual(method, "GET")
+                if url.startswith(SOURCE["DOWNLOAD"]):
+                    path = url.removeprefix(SOURCE["DOWNLOAD"])
+                    self.assertIn(path, asset_paths)
+                    for pointer in pointers:
+                        self.assertIsNone(store.get(pointer))
+                    fetched[path] += 1
+                    body = store.objects[path].body
+                    return io.BytesIO(bytes([body[0] ^ 1]) + body[1:] if path == corrupt else body)
+                self.assertTrue(url.startswith(SOURCE["LIVE"]))
+                return io.BytesIO(store.objects[url.removeprefix(SOURCE["LIVE"])].body)
+
+            def invoke(*arguments):
+                with patch.object(sys, "argv", ["catalog", "--tool", str(tool), *map(str, arguments)]):
+                    main()
+
+            def run(python, script, *arguments, **kwargs):
+                if script.name == "sign-release":
+                    mode, *options = arguments
+                    self.assertEqual(mode, "canary")
+                    sign(list(map(str, options)))
+                else:
+                    self.assertEqual(script.name, "catalog")
+                    tool_flag, verifier, *command = arguments
+                    self.assertEqual((tool_flag, verifier), ("--tool", tool))
+                    invoke(*command)
+
+            with patch.dict(sign.__globals__, TRUST=work), \
+                 patch.dict(main.__globals__, R2=lambda *args: store, public=public, TRUST=work), \
+                 patch.object(main.__globals__["time"], "time", return_value=receipt["published_at"]), \
+                 patch.dict(os.environ, XDG_STATE_HOME=str(work / "state")), \
+                 patch.dict(publish.__globals__, KEY=key, catalog_env=dict, run=run):
                 stale = dict(receipt, evidence=dict(receipt["evidence"], aarch64_install_run=hosts[1]["sha256"]))
                 catalog.file("qualified.json", SOURCE["encode"](stale))
                 with self.assertRaisesRegex(ValueError, "differs from the qualified candidate"):
                     sign(args)
                 self.assertFalse(out.exists())
                 catalog.file("qualified.json", SOURCE["encode"](receipt))
-                sign(args)
-            self.assertEqual(catalog.record(tag, out.read_bytes()).fields, receipt)
+
+                with self.assertRaisesRegex(ValueError, f"wrong served digest for {bad_name}"):
+                    invoke("upload", tag, release)
+                self.assertEqual(set(store.objects), {SOURCE["KEYS"], corrupt})
+                previous = store.get(corrupt)
+
+                with self.assertRaisesRegex(ValueError, f"wrong digest for {bad_name}"):
+                    publish(tag, work, tool, published)
+                self.assertIs(store.get(corrupt), previous)
+                self.assertEqual(set(store.objects), {SOURCE["KEYS"], *asset_paths})
+                self.assertEqual(published, {})
+                envelope = work / "record.json"
+                with self.assertRaisesRegex(ValueError, f"wrong digest for {bad_name}"):
+                    invoke("publish", tag, envelope, "--key", key)
+
+                local = asset_paths[corrupt]
+                good_body = local.read_bytes()
+                local.write_bytes(bytes([good_body[0] ^ 1]) + good_body[1:])
+                fetched.clear()
+                with self.assertRaisesRegex(ValueError, f"wrong local digest for {bad_name}"):
+                    invoke("publish", tag, envelope, "--key", key, "--upload-from", release)
+                self.assertFalse(fetched)
+                local.write_bytes(good_body)
+
+                corrupt = None
+                publish(tag, work, tool, published)
+
+            self.assertEqual(fetched, Counter({path: 1 for path in asset_paths}))
+            self.assertEqual(published, {tag: receipt["published_at"]})
+            record = catalog.record(tag, envelope.read_bytes())
+            self.assertEqual(record.fields, receipt)
+            for selector, path in zip(selectors, pointers):
+                pointer, selected = catalog.current(selector, json.loads(store.get(path).body))
+                self.assertEqual((pointer["record_sha256"], selected.body), (record.digest, record.body))
 
     def test_signed_tag_attachment_preserves_the_original_record_and_hosts(self):
         fixtures = HERE.parents[1] / "crates/hirsel-distribution/src/statements/fixtures/corpus.json"

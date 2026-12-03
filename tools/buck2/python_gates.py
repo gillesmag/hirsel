@@ -353,6 +353,8 @@ def python_gates(out, reads, root):
     out.append("\n" + call("hirsel_script_test", name="test-release-catalog",
                             script="//tools/toolchain-dist:test_catalog.py",
                             data=product + ["//tools/toolchain-dist:catalog", "//tools/toolchain-dist:sign-release",
+                                  "//tools/toolchain-dist:canary", "//tools/toolchain-dist:linux_cut.py",
+                                  "//tools/toolchain-dist:release_version.py",
                                   "//tools/toolchain-dist:release_record.py", "//tools/toolchain-dist:fixtures/synthetic_releases.py",
                                   "tools/native-toolchain/apple-targets.json",
                                   "crates/hirsel-distribution/src/statements/fixtures/corpus.json"],

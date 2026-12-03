@@ -351,8 +351,11 @@ class Catalog:
         commit = self.plan([f"commit:{record.fields['commit']}"], record, deadline, deadline, key)
         self.apply(commit | pending)
 
-    def publish(self, record, key, lifetime, retention):
+    def publish(self, record, key, lifetime, retention, *, upload_from=None):
         require(record.kind in ("canary", "nightly"), "publish requires a rolling record")
+        if upload_from is not None:
+            for name, digest in upload_inventory(record.tag, upload_from).items():
+                upload_asset(self.store, record.tag, upload_from, name, digest)
         check_assets(record, rolling=True)
         cutoff = record.fields["published_at"] + retention
         deadline = self.now + lifetime
@@ -467,10 +470,12 @@ def check_assets(record, *, rolling):
     with public(base + "SHA256SUMS") as response:
         sums = bounded(response, 1 << 20)
     linux_sums = hashlib.sha256(sums).hexdigest()
+    sums_digest = linux_sums
     if not rolling and "aarch64-apple-darwin" in qualified:
         with public(base + "SHA256SUMS-macos") as response:
             sums += bounded(response, 1 << 20)
-    require(hashlib.sha256(sums).hexdigest() == record.fields["sums_sha256"], "wrong SHA256SUMS digest")
+        sums_digest = hashlib.sha256(sums).hexdigest()
+    require(sums_digest == record.fields["sums_sha256"], "wrong SHA256SUMS digest")
     rows = checksum_rows(sums)
     assets = {asset["name"]: asset for host in record.fields["hosts"] for asset in (host, *host["assets"])}
     if rolling:
@@ -485,7 +490,7 @@ def check_assets(record, *, rolling):
     return linux_sums
 
 
-def upload(store, tag, directory):
+def upload_inventory(tag, directory):
     require(re.fullmatch(ROLLING_TAG, tag, re.ASCII), "upload requires a canonical rolling tag")
     with (directory / "SHA256SUMS").open("rb") as stream:
         sums = bounded(stream, 1 << 20)
@@ -496,17 +501,25 @@ def upload(store, tag, directory):
     allowed = {name for host in hosts for name in (f"hirsel-{tag}-{host}.tar.gz", f"hirsel-install-{host}",
                                                    f"hirsel-launcher-{host}")}
     require(hosts and rows.keys() <= allowed, "rolling inventory contains a non-release asset")
-    checks = rows | {"SHA256SUMS": hashlib.sha256(sums).hexdigest()}
-    for name, digest in checks.items():
-        path = directory / name
-        size = path.stat().st_size
-        require(size > 0 and not path.is_symlink(), f"invalid asset {name}")
-        with path.open("rb") as stream:
-            require(hash_stream(stream, size) == digest, f"wrong local digest for {name}")
+    return rows | {"SHA256SUMS": hashlib.sha256(sums).hexdigest()}
+
+
+def upload_asset(store, tag, directory, name, digest):
+    path = directory / name
+    size = path.stat().st_size
+    require(size > 0 and not path.is_symlink(), f"invalid asset {name}")
+    dest = f"assets/{tag}/{name}"
+    with path.open("rb") as stream:
+        require(hash_stream(stream, size) == digest, f"wrong local digest for {name}")
+        if not any(key == dest for key, _ in store.list(dest)):
             stream.seek(0)
-            dest = f"assets/{tag}/{name}"
-            if not any(key == dest for key, _ in store.list(dest)):
-                store.put(dest, stream, size=size, content_type="application/octet-stream", cache=MUTABLE)
+            store.put(dest, stream, size=size, content_type="application/octet-stream", cache=MUTABLE)
+    return dest, size
+
+
+def upload(store, tag, directory):
+    for name, digest in upload_inventory(tag, directory).items():
+        dest, size = upload_asset(store, tag, directory, name, digest)
         with public(DOWNLOAD + quote(dest)) as response:
             require(hash_stream(response, size) == digest, f"wrong served digest for {name}")
 
@@ -526,6 +539,9 @@ def main():
         command.add_argument("selector" if name == "renew" else "tag")
         if name in ("stage", "publish"):
             command.add_argument("envelope", type=Path)
+        if name == "publish":
+            command.add_argument("--upload-from", type=Path, metavar="DIRECTORY",
+                                 help="upload rolling assets before verifying them against the signed record")
         if name in ("publish", "promote", "renew"):
             command.add_argument("--key", type=Path, required=True)
             command.add_argument("--lifetime", type=int, help="pointer lifetime in seconds")
@@ -578,7 +594,7 @@ def main():
                 linux_sums = check_assets(record, rolling=False)
                 catalog.write_record(record, linux_sums=linux_sums)
             else:
-                catalog.publish(record, args.key, lifetime, retention)
+                catalog.publish(record, args.key, lifetime, retention, upload_from=args.upload_from)
 
 
 if __name__ == "__main__":
