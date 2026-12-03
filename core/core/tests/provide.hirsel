@@ -80,8 +80,8 @@ fn peer(take p: Peer) -> WriteHalf waits {
     let mut w = take wh
     let mut hand = take h
     host.sleep_until(real, host.mono_ns(real) + 20000000)
-    let sent = result.unwrap(host.send_pair(mut w, string.as_bytes("x"), string.as_bytes(""),
-        Never))
+    let sent = result.unwrap(
+        host.send_pair(mut w, string.as_bytes("x"), string.as_bytes(""), Never))
     let _ = result.unwrap(channel.receive(go))
     clock.advance_to(mut hand, 100 + sent - 1)
     take w
@@ -423,8 +423,8 @@ fn dir_echo(tasks: Tasks) -> bool waits {
                 StatFile(file) => file == 5,
                 _ => false
             }
-            let ok = answer(mut served, take call, Stat(Stat(kind: File, size: 7, modified_ns: -1,
-                inode: 4294967297)))
+            let ok = answer(mut served, take call,
+                Stat(Stat(kind: File, size: 7, modified_ns: -1, inode: 4294967297)))
             op && ok
         },
         None => false
@@ -872,8 +872,8 @@ fn net_echo(tasks: Tasks) -> bool waits {
                 Listen(addr, backlog) => loopback(addr, 80) && backlog == 4,
                 _ => false
             }
-            op && net_answer(mut served, take call, Listener(7, Addr(ip: V4(127, 0, 0, 1),
-                port: 8080)))
+            op && net_answer(mut served, take call,
+                Listener(7, Addr(ip: V4(127, 0, 0, 1), port: 8080)))
         },
         None => false
     }
@@ -884,8 +884,8 @@ fn net_echo(tasks: Tasks) -> bool waits {
                 Accept(listener) => listener == 7,
                 _ => false
             }
-            op && net_answer(mut served, take call, Socket(9, Addr(ip: V4(127, 0, 0, 1),
-                port: 5000)))
+            op && net_answer(mut served, take call,
+                Socket(9, Addr(ip: V4(127, 0, 0, 1), port: 5000)))
         },
         None => false
     }
@@ -1017,8 +1017,8 @@ fn net_tls(tasks: Tasks) -> bool waits {
             let data = list.len(p) == 22 && p[0] == 0x61 && p[9] == 0x74 && p[10] == 2 && p[11] ==
                 0x68 && p[13] == 8 && p[21] == 0x31
             let digest: (u64, u64, u64, u64) = (1, 2, 3, 0xffffffffffffffff)
-            op && data && net_answer(mut served, take call, Secured(Handshake(protocol: Some(1),
-                peer: digest)))
+            op && data && net_answer(mut served, take call,
+                Secured(Handshake(protocol: Some(1), peer: digest)))
         },
         None => false
     }
@@ -1059,13 +1059,13 @@ fn crossing_client(take c: Crossing) -> bool waits {
     let mut l = take listener
     let plain = result.unwrap(host.connect(c.model, at, Never))
     let none: List[String] = list.new()
-    let model_socket = tls_denied(tls.connect(c.served, take plain, string.from("alpha.test"),
-        System, none, Never))
-    let virtual = result.unwrap(host.connect(c.served, Addr(ip: V4(127, 0, 0, 1), port: 8080),
-        Never))
+    let model_socket = tls_denied(
+        tls.connect(c.served, take plain, string.from("alpha.test"), System, none, Never))
+    let virtual = result.unwrap(
+        host.connect(c.served, Addr(ip: V4(127, 0, 0, 1), port: 8080), Never))
     let empty: List[String] = list.new()
-    let served_socket = tls_denied(tls.connect(c.model, take virtual, string.from("alpha.test"),
-        System, empty, Never))
+    let served_socket = tls_denied(
+        tls.connect(c.model, take virtual, string.from("alpha.test"), System, empty, Never))
     let _ = take l
     model_socket && served_socket
 }
@@ -1131,8 +1131,8 @@ fn bad_secured(take s: Served[NetOp]) -> bool waits {
     match provide.next(mut served) {
         Some(take call) => {
             let digest: (u64, u64, u64, u64) = (0, 0, 0, 0)
-            dialed && net_answer(mut served, take call, Secured(Handshake(protocol: Some(0),
-                peer: digest)))
+            dialed && net_answer(mut served, take call,
+                Secured(Handshake(protocol: Some(0), peer: digest)))
         },
         None => false
     }
@@ -1187,8 +1187,8 @@ fn seal_invalid_returns_bytes() -> bool {
         let Error((Invalid, take returned)) = secret.seal(take b, "*bad") else {
             return false
         }
-        let intact = list.capacity(returned) == 24 && list.compare_bytes(returned, string.as_bytes(
-            "pencil")) == Equal
+        let intact = list.capacity(returned) == 24 && list.compare_bytes(returned,
+            string.as_bytes("pencil")) == Equal
         let before_drop = bound bytes 64 {
             true
         }
@@ -1353,8 +1353,8 @@ fn secret_client(take n: Net) -> bool waits {
         Ok(take stream) => {
             let (take r, take w, _) = take stream
             let mut wh = take w
-            let sent = match send_between(mut wh, string.as_bytes("Auth "), alpha, string.as_bytes(
-                "\r\n"), Never) {
+            let sent = match send_between(mut wh, string.as_bytes("Auth "), alpha,
+                string.as_bytes("\r\n"), Never) {
                 Ok(_) => true,
                 Error(_) => false
             }
@@ -1433,8 +1433,8 @@ fn forward(onward: Net, s: Secret) -> bool waits {
                 "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096")
             let verified = match secret.scram_sha256(mut wh, s, client_first, server_first, empty,
                 empty, Never) {
-                Ok(take c) => secret.scram_verify(take c, string.as_bytes(
-                    "v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=")),
+                Ok(take c) => secret.scram_verify(take c,
+                    string.as_bytes("v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=")),
                 Error(_) => false
             }
             let _ = take r
@@ -1932,11 +1932,11 @@ fn narrowed_client(take n: Net) -> bool waits {
         Error(_) => false
     }
     let first = result.unwrap(host.connect(near, Addr(ip: V4(10, 0, 0, 1), port: 443), Never))
-    let beta = result.unwrap(net.narrow(n, one_rule(Tls(names: "beta.test", ports: (443, 443),
-        trust: SystemPin))))
+    let beta = result.unwrap(
+        net.narrow(n, one_rule(Tls(names: "beta.test", ports: (443, 443), trust: SystemPin))))
     let none: List[String] = list.new()
-    let other = tls_denied(tls.connect(beta, take first, string.from("alpha.test"), System, none,
-        Never))
+    let other = tls_denied(
+        tls.connect(beta, take first, string.from("alpha.test"), System, none, Never))
     let second = result.unwrap(host.connect(n, Addr(ip: V4(10, 0, 0, 1), port: 443), Never))
     let empty: List[String] = list.new()
     let secured = match tls.connect(beta, take second, string.from("beta.test"), System, empty,
@@ -1992,8 +1992,8 @@ fn narrowed_net(tasks: Tasks) -> bool waits {
                 _ => false
             }
             let digest: (u64, u64, u64, u64) = (0, 0, 0, 0)
-            op && net_answer(mut served, take call, Secured(Handshake(protocol: None,
-                peer: digest)))
+            op && net_answer(mut served, take call,
+                Secured(Handshake(protocol: None, peer: digest)))
         },
         None => false
     }
@@ -2018,8 +2018,8 @@ fn timeout_then_spent(take timed: Timed) -> bool waits {
     let mut writer = take w
     let token = sealed_pencil("tls_send(alpha.test)")
     let empty: Bytes = list.new()
-    let expired = match send_between(mut writer, string.as_bytes("not queued"), token, empty, At(v,
-        host.mono_ns(v))) {
+    let expired = match send_between(mut writer, string.as_bytes("not queued"), token, empty,
+        At(v, host.mono_ns(v))) {
         Error(TimedOut) => true,
         _ => false
     }
@@ -2127,8 +2127,8 @@ fn settled_handshake(tasks: Tasks, cancel: bool) -> bool waits {
         registered
     }
     let ended = result.unwrap(task.join(take client))
-    let rejected_reply = match provide.reply(mut port, take call, provide.net_reply(Failed(Tls(
-        Certificate(NameMismatch))))) {
+    let rejected_reply = match provide.reply(mut port, take call,
+        provide.net_reply(Failed(Tls(Certificate(NameMismatch))))) {
         Error(Withdrawn()) => true,
         _ => false
     }
@@ -2147,8 +2147,8 @@ fn net_tls_withdrawal(tasks: Tasks) -> bool waits {
 // with no room and no payload, and Done reports readiness without consuming
 // bytes, so the following receive still takes the staged "hi" whole.
 fn ready_client(take n: Net) -> bool waits {
-    let (rh, wh) = net.split(result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: 80),
-        Never)))
+    let (rh, wh) = net.split(
+        result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: 80), Never)))
     let mut r = take rh
     let ready = match host.recv_ready(mut r, Never) {
         Ok(_) => true,
@@ -2197,12 +2197,12 @@ fn net_ready(tasks: Tasks) -> bool waits {
     connected && ready && received && halves && client
 }
 
-// TLS-5 key operations. A blob is [1][len(policy) u32 LE][policy][salt 32]
+// TLS-5 key operations. A blob is [2 known or 3 opaque][len(policy) u32 LE][policy][salt 32]
 // [ciphertext][tag 16] (tls.md), so a 6-byte pencil bound to "mac" wraps to
 // 1 + 4 + 3 + 32 + 6 + 16 = 62 bytes.
 fn kek(uses: String) -> Secret {
-    result.unwrap(secret.seal(string.into_bytes(string.from("0123456789abcdef0123456789abcdef")),
-        uses))
+    result.unwrap(
+        secret.seal(string.into_bytes(string.from("0123456789abcdef0123456789abcdef")), uses))
 }
 
 fn wrapped_pencil(uses: String, mut blob: Bytes) {
@@ -2228,7 +2228,7 @@ fn mac_of(s: Secret) -> Bytes {
 fn wrap_round_trip() -> bool {
     let mut blob: Bytes = list.with_capacity(62)
     wrapped_pencil(string.from("mac"), mut blob)
-    let header = list.len(blob) == 62 && blob[0] == 1u8 && blob[1] == 3u8 && blob[2] == 0u8 &&
+    let header = list.len(blob) == 62 && blob[0] == 2u8 && blob[1] == 3u8 && blob[2] == 0u8 &&
         blob[5] == b'm' && blob[7] == b'c'
     let k = kek(string.from("wrap"))
     let checked = bound bytes 4392 {
@@ -2260,8 +2260,8 @@ fn unwrap_widened_denied() -> bool {
     wrapped_pencil(string.from("tls_send(*.example.test) verify"), mut blob)
     let use_widened = unwrap_denied(blob, string.from("tls_send(*.example.test) mac"))
     let send_widened = unwrap_denied(blob, string.from("tls_send(*.test) verify"))
-    let narrower = match secret.unwrap(kek(string.from("wrap")), blob, string.from(
-        "tls_send(a.example.test) verify")) {
+    let narrower = match secret.unwrap(kek(string.from("wrap")), blob,
+        string.from("tls_send(a.example.test) verify")) {
         Ok(take s) => {
             let _ = take s
             true
@@ -2299,8 +2299,8 @@ fn unwrap_tampered() -> bool {
             Error(_) => false
         }
     }
-    let other = result.unwrap(secret.seal(string.into_bytes(string.from(
-        "0123456789abcdef0123456789abcdeF")), "wrap"))
+    let other = result.unwrap(
+        secret.seal(string.into_bytes(string.from("0123456789abcdef0123456789abcdeF")), "wrap"))
     let wrong_kek = match secret.unwrap(other, blob, string.from("mac")) {
         Error(Tampered) => true,
         Ok(take s) => {
@@ -2332,8 +2332,8 @@ fn kek_without_wrap_denied() -> bool {
         },
         Error(_) => false
     }
-    let short = result.unwrap(secret.seal(string.into_bytes(string.from(
-        "0123456789abcdef0123456789abcde")), "wrap"))
+    let short = result.unwrap(
+        secret.seal(string.into_bytes(string.from("0123456789abcdef0123456789abcde")), "wrap"))
     let mut out: Bytes = list.with_capacity(62)
     let invalid = match secret.wrap(short, sealed_pencil(string.from("mac")), mut out) {
         Error(Invalid) => list.len(out) == 0,
@@ -2443,8 +2443,8 @@ fn granted_wrap_denied(token: Secret, _tasks: Tasks) -> bool {
     }
     // A key derived from a grant is opaque too (TLS-5): wrapping it under a
     // sealed KEK would hand the program its bytes.
-    let child = result.unwrap(secret.derive_hmac_sha256(token, string.as_bytes(""), string.as_bytes(
-        "child"), "mac"))
+    let child = result.unwrap(
+        secret.derive_hmac_sha256(token, string.as_bytes(""), string.as_bytes("child"), "mac"))
     let derived = match secret.wrap(kek(string.from("wrap")), child, mut blob) {
         Error(Denied) => list.len(blob) == 0,
         _ => false

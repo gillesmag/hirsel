@@ -163,3 +163,142 @@ fn fleet_ticket_keys_and_psks_stay_off_tape() {
         }
     }
 }
+
+#[test]
+fn unwrap_provenance_replays_without_laundering() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::default();
+    let mut h = header(REVISION);
+    h.kind = KIND_RUN;
+    let host_bytes = [0x53u8; 32];
+    let path = dir.path().join("kek");
+    std::fs::write(&path, host_bytes).unwrap();
+    h.secret_grants
+        .push(SecretGrant::new("kek", &format!("file:{}", path.display()), "wrap").unwrap());
+    let known_bytes = [0x11u8; 32];
+    let crafted_opaque = hirsel_core_net::key_wrap::wrap_with_salt(
+        &known_bytes,
+        "wrap",
+        &[0x22; 32],
+        true,
+        [0x44; 32],
+    )
+    .unwrap();
+    let mut stored_known = Vec::new();
+    let mut stored_opaque = Vec::new();
+    for mode in [Mode::Record, Mode::Replay] {
+        in_task(mode == Mode::Record, &mut |ctx| unsafe {
+            let (provider, handle) = store.dir();
+            let dir = Inner { provider, handle };
+            let input = match mode {
+                Mode::Record => TapeInput::Record {
+                    dir,
+                    name: b"t",
+                    header: &h,
+                },
+                Mode::Replay => TapeInput::Replay(ReplayInput::open(dir, b"t").unwrap()),
+            };
+            let (tape, _) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
+            hirsel_rt_kernel::tasks::attach_tape(tape.group());
+            let files = &mut *host_file::files(ctx);
+            files.secret_mac_tape = Some(tape.secret_mac());
+            let host_secret = if mode == Mode::Record {
+                Granted::read(h.secret_grants[0].clone(), 0).unwrap().secret
+            } else {
+                Secret::new(
+                    Origin::root(Made::Granted(0)),
+                    SecretPolicy::parse("wrap").unwrap(),
+                    None,
+                    None,
+                )
+            };
+            let host_kek = files
+                .registry
+                .run_grants()
+                .secrets()
+                .lock()
+                .unwrap()
+                .register(host_secret);
+            let mut raw = known_bytes;
+            let known = secret::hirsel_core_secret_seal(ctx, &view(&mut raw), &view(b"wrap"), 1);
+            assert_eq!(known.error, IoError::OK);
+
+            let mut buf1 = [0u8; 160];
+            let mut known_blob = output(&mut buf1);
+            assert_eq!(
+                hirsel_core_secret_wrap(ctx, host_kek, known.value, &mut known_blob, 2).error,
+                IoError::OK
+            );
+            assert_eq!(buf1[0], 2);
+            let mut buf2 = [0u8; 160];
+            let mut opaque_blob = output(&mut buf2);
+            assert_eq!(
+                hirsel_core_secret_wrap(ctx, host_kek, host_kek, &mut opaque_blob, 3).error,
+                IoError::OK
+            );
+            assert_eq!(buf2[0], 3);
+            if mode == Mode::Record {
+                stored_known = buf1[..known_blob.len].to_vec();
+                stored_opaque = buf2[..opaque_blob.len].to_vec();
+            } else {
+                assert_eq!(&buf1[..known_blob.len], stored_known.as_slice());
+                assert_eq!(&buf2[..opaque_blob.len], stored_opaque.as_slice());
+            }
+
+            let restored = hirsel_core_secret_unwrap(ctx, host_kek, &known_blob, &view(b"wrap"), 4);
+            assert_eq!(restored.error, IoError::OK);
+            let restored_s = secret::resolve(ctx, restored.value);
+            assert!(!restored_s.origin.opaque());
+            assert_eq!(restored_s.bytes.is_some(), mode == Mode::Record);
+
+            let private = hirsel_core_secret_unwrap(ctx, host_kek, &opaque_blob, &view(b"wrap"), 5);
+            assert_eq!(private.error, IoError::OK);
+            let private_s = secret::resolve(ctx, private.value);
+            assert!(private_s.origin.opaque());
+            assert_eq!(private_s.bytes.is_some(), mode == Mode::Record);
+
+            // Known-then-rewrapped KEK cannot wrap opaque secret.
+            let mut probe = [0u8; 160];
+            let mut probe_out = output(&mut probe);
+            assert_eq!(
+                hirsel_core_secret_wrap(ctx, restored.value, private.value, &mut probe_out, 6)
+                    .error
+                    .tag,
+                1
+            );
+            // Guest-crafted opaque-tag blob under known-then-rewrapped KEK stays non-opaque.
+            let crafted = hirsel_core_secret_unwrap(
+                ctx,
+                restored.value,
+                &view(&crafted_opaque),
+                &view(b"wrap"),
+                7,
+            );
+            assert_eq!(crafted.error, IoError::OK);
+            let crafted_s = secret::resolve(ctx, crafted.value);
+            assert!(!crafted_s.origin.opaque());
+            assert_eq!(crafted_s.bytes.is_some(), mode == Mode::Record);
+
+            for handle in [
+                crafted.value,
+                private.value,
+                restored.value,
+                known.value,
+                host_kek,
+            ] {
+                secret::hirsel_core_secret_drop(ctx, handle);
+            }
+            tape.end(&ending()).unwrap();
+            files.secret_mac_tape = None;
+        });
+        if mode == Mode::Record {
+            assert!(
+                !store
+                    .file()
+                    .windows(host_bytes.len())
+                    .any(|p| p == host_bytes)
+            );
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+}

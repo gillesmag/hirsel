@@ -138,9 +138,14 @@ impl Credential {
     pub(super) fn seal(root: &[u8], config: Option<&Path>) -> io::Result<Self> {
         let mode = Mode::detect()?;
         let policy = format!("hirsel host sealing root v1 {}", mode.name());
-        let wrapped =
-            key_wrap::wrap_with_salt(&host_key(true, config)?, &policy, root, key_wrap::salt())
-                .map_err(|_| refused())?;
+        let wrapped = key_wrap::wrap_with_salt(
+            &host_key(true, config)?,
+            &policy,
+            root,
+            true,
+            key_wrap::salt(),
+        )
+        .map_err(|_| refused())?;
         let blob = match mode {
             Mode::Host => wrapped,
             Mode::HostTpm2 => tpm(&wrapped, true)?,

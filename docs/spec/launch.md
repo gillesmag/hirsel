@@ -4137,7 +4137,7 @@ including host-key files and any user-accessible TPM unwrap. [EXEC-1 trust bound
 
 Each sealed store has a random 256-bit root. The host key lives separately under
 `$XDG_CONFIG_HOME/hirsel-sealing/host.key` (default `~/.config/hirsel-sealing`).
-Hirsel wraps the root with its HKDF-SHA256/ChaCha20-Poly1305 key-wrap provider.
+Hirsel wraps the root with its HKDF-SHA512/ChaCha20-Poly1305 key-wrap provider.
 On a machine with TPM2 the host additionally seals that wrapped root with
 `systemd-creds --with-key=tpm2`. A TPM failure refuses unwrap. On a machine
 without TPM2, status reports `host`. In that mode anyone who copies both the host key

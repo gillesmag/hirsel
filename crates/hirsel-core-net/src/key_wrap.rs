@@ -1,5 +1,5 @@
 //! `secret.wrap`, `secret.unwrap` and `secret.sign` over ring (TLS-5, key
-//! operations). No cryptography of our own: HKDF-SHA256, ChaCha20-Poly1305
+//! operations). No cryptography of our own: HKDF-SHA512, ChaCha20-Poly1305
 //! and the signature schemes are ring's.
 
 use crate::{SecretPolicy, secret_kdf::Wiped};
@@ -7,11 +7,12 @@ use ring::{aead, hkdf, rand, signature};
 
 /// The shortest key-encryption key `wrap` and `unwrap` accept.
 pub const KEK_MIN: usize = 32;
-const VERSION: u8 = 1;
+const KNOWN_PAYLOAD: u8 = 2;
+const OPAQUE_PAYLOAD: u8 = 3;
 const SALT: usize = 32;
 const TAG: usize = 16;
-const AD_PREFIX: &[u8] = b"hirsel secret.wrap 1\0";
-const INFO: &[u8] = b"hirsel secret.wrap 1 chacha20-poly1305";
+const AD_PREFIX: &[u8] = b"hirsel secret.wrap 2\0";
+const INFO: &[u8] = b"hirsel secret.wrap 2 chacha20-poly1305";
 
 /// A key operation's typed failure, decided where the key's bytes are read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,31 +91,48 @@ pub fn wrapped_len(policy: &str, len: usize) -> usize {
     1 + 4 + policy.len() + SALT + len + TAG
 }
 
-/// The length of the plaintext a well-formed `blob` holds, read from its
-/// public header; `None` for a blob too short for its header and tag.
-pub fn unwrapped_len(blob: &[u8]) -> Option<usize> {
-    let (header, _) = header(blob)?;
-    blob.len().checked_sub(header + TAG)
+/// Public header fields. Trust the provenance only after a successful open
+/// or replay of that open with the same envelope as its canonical argument.
+pub struct WrappedPayload {
+    pub len: usize,
+    opaque: bool,
+}
+
+impl WrappedPayload {
+    pub fn opaque_under(&self, opaque_kek: bool) -> bool {
+        // A guest-known KEK cannot attest to opaque provenance.
+        opaque_kek && self.opaque
+    }
+}
+
+pub fn wrapped_payload(blob: &[u8]) -> Option<WrappedPayload> {
+    let (end, _) = header(blob)?;
+    Some(WrappedPayload {
+        len: blob.len() - end - TAG,
+        opaque: blob[0] == OPAQUE_PAYLOAD,
+    })
 }
 
 fn header(blob: &[u8]) -> Option<(usize, &str)> {
-    let (&version, rest) = blob.split_first()?;
-    if version != VERSION {
+    let (&kind, rest) = blob.split_first()?;
+    if !matches!(kind, KNOWN_PAYLOAD | OPAQUE_PAYLOAD) {
         return None;
     }
     let len = u32::from_le_bytes(rest.get(..4)?.try_into().ok()?) as usize;
-    let policy = std::str::from_utf8(rest.get(4..4 + len)?).ok()?;
-    let end = 1 + 4 + len + SALT;
-    (blob.len() >= end + TAG).then_some((end, policy))
+    let policy = std::str::from_utf8(rest.get(4..4usize.checked_add(len)?)?).ok()?;
+    let end = blob.len().checked_sub(TAG)?;
+    let header = 5usize.checked_add(len)?.checked_add(SALT)?;
+    (end >= header).then_some((header, policy))
 }
 
-/// The KEK's key for one salt. Both values derived from the KEK are zeroed on drop.
+/// SHA-512 keeps this key outside the guest's general-purpose HKDF-SHA256
+/// operation, including when a KEK also grants derivation rights.
 fn key(kek: &[u8], salt: &[u8]) -> Wiped<aead::LessSafeKey> {
-    let prk = Wiped::new(hkdf::Salt::new(hkdf::HKDF_SHA256, salt).extract(kek));
+    let prk = Wiped::new(hkdf::Salt::new(hkdf::HKDF_SHA512, salt).extract(kek));
     let okm = prk
         .get()
         .expand(&[INFO], &aead::CHACHA20_POLY1305)
-        .expect("one ChaCha20-Poly1305 key is within HKDF-SHA256's output");
+        .expect("one ChaCha20-Poly1305 key is within HKDF-SHA512's output");
     Wiped::new(aead::LessSafeKey::new(aead::UnboundKey::from(okm)))
 }
 
@@ -130,19 +148,24 @@ pub fn salt() -> [u8; SALT] {
 }
 
 /// `secret`, bound to the canonical `policy` text, sealed under `kek`:
-/// `[1][len(policy) u32 LE][policy][salt 32][ciphertext][tag 16]`. Each
+/// `[2 known or 3 opaque][len(policy) u32 LE][policy][salt 32][ciphertext][tag 16]`. Each
 /// salt derives its own key, so the zero nonce is used once per key.
 pub fn wrap_with_salt(
     kek: &[u8],
     policy: &str,
     secret: &[u8],
+    opaque: bool,
     salt: [u8; SALT],
 ) -> Result<Vec<u8>, KeyFailure> {
     if kek.len() < KEK_MIN {
         return Err(KeyFailure::Invalid);
     }
     let mut blob = Vec::with_capacity(wrapped_len(policy, secret.len()));
-    blob.push(VERSION);
+    blob.push(if opaque {
+        OPAQUE_PAYLOAD
+    } else {
+        KNOWN_PAYLOAD
+    });
     blob.extend_from_slice(&(policy.len() as u32).to_le_bytes());
     blob.extend_from_slice(policy.as_bytes());
     blob.extend_from_slice(&salt);
@@ -411,38 +434,53 @@ mod tests {
         k
     };
     const POLICY: &str = "tls_send(api.example.test) mac";
-    // Python `cryptography` 41.0.7: HKDF(SHA256, 32, salt = 0xa5 * 32,
+    // Python `cryptography`: HKDF(SHA512, 32, salt = 0xa5 * 32,
     // info) over KEK 00..1f, then ChaCha20Poly1305 with a zero nonce and
-    // AD "hirsel secret.wrap 1\0" ‖ header, over "refresh-token-1".
-    const BLOB: &str = "011e000000746c735f73656e64286170692e6578616d706c652e7465737429206d6163a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a565df267a360e1edd7f03d085e720883fd265674611f4c163ee759710e65697";
+    // AD "hirsel secret.wrap 2\0" ‖ header, over "refresh-token-1".
+    const BLOB: &str = "021e000000746c735f73656e64286170692e6578616d706c652e7465737429206d6163a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5286e04b5b073eb0322cc2b85cf95e602c294348a9c829f2e0c21069b676c4c";
+    const OPAQUE_BLOB: &str = "031e000000746c735f73656e64286170692e6578616d706c652e7465737429206d6163a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5286e04b5b073eb0322cc2b85cf95e65f0fd92b968ff008ffe9853ed4199753";
 
     // A KDF, layout or associated-data change breaks the known answer, and a
-    // header byte outside the AD (the bound policy among them) would open.
+    // header byte outside the AD (the bound policy and provenance among them) would open.
     #[test]
     fn wrap_matches_python_and_any_flipped_byte_is_tampered() {
-        let blob = wrap_with_salt(&KEK, POLICY, b"refresh-token-1", [0xa5; 32]).unwrap();
-        assert_eq!(blob, hex(BLOB));
-        let mut out = Vec::new();
-        assert_eq!(unwrap_into(&KEK, &blob, &mut out), Ok(POLICY));
-        assert_eq!(out, b"refresh-token-1");
-        for at in 0..blob.len() {
-            let mut bad = blob.clone();
-            bad[at] ^= 1;
+        for (opaque, expected) in [(false, BLOB), (true, OPAQUE_BLOB)] {
+            let blob =
+                wrap_with_salt(&KEK, POLICY, b"refresh-token-1", opaque, [0xa5; 32]).unwrap();
+            assert_eq!(blob, hex(expected));
+            let payload = wrapped_payload(&blob).unwrap();
+            assert_eq!(payload.len, b"refresh-token-1".len());
+            assert_eq!(payload.opaque_under(true), opaque);
+            assert!(!payload.opaque_under(false));
+            let mut out = Vec::new();
+            assert_eq!(unwrap_into(&KEK, &blob, &mut out), Ok(POLICY));
+            assert_eq!(out, b"refresh-token-1");
+            for at in 0..blob.len() {
+                let mut bad = blob.clone();
+                bad[at] ^= 1;
+                assert_eq!(
+                    unwrap_into(&KEK, &bad, &mut out),
+                    Err(KeyFailure::Tampered),
+                    "opaque={opaque} byte {at}"
+                );
+                assert!(out.is_empty());
+            }
+            let mut legacy = blob.clone();
+            legacy[0] = 1;
+            assert!(wrapped_payload(&legacy).is_none());
             assert_eq!(
-                unwrap_into(&KEK, &bad, &mut out),
-                Err(KeyFailure::Tampered),
-                "byte {at}"
+                unwrap_into(&KEK, &legacy, &mut out),
+                Err(KeyFailure::Tampered)
             );
-            assert!(out.is_empty());
+            let mut other = KEK;
+            other[0] ^= 1;
+            assert_eq!(
+                unwrap_into(&other, &blob, &mut out),
+                Err(KeyFailure::Tampered)
+            );
         }
-        let mut other = KEK;
-        other[0] ^= 1;
         assert_eq!(
-            unwrap_into(&other, &blob, &mut out),
-            Err(KeyFailure::Tampered)
-        );
-        assert_eq!(
-            wrap_with_salt(&KEK[..31], POLICY, b"x", [0; 32]),
+            wrap_with_salt(&KEK[..31], POLICY, b"x", false, [0; 32]),
             Err(KeyFailure::Invalid)
         );
     }

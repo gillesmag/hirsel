@@ -339,7 +339,7 @@ fn check_rights(state: &Path, phase: &str) {
     if phase == "issue" {
         std::fs::write(
             &fixture,
-            key_wrap::wrap_with_salt(keys[0], policy, material, key_wrap::salt()).unwrap(),
+            key_wrap::wrap_with_salt(keys[0], policy, material, false, key_wrap::salt()).unwrap(),
         )
         .unwrap();
     }
@@ -351,7 +351,7 @@ fn check_rights(state: &Path, phase: &str) {
         policy
     );
     assert_eq!(plain, material);
-    let next = key_wrap::wrap_with_salt(keys[1], policy, &plain, key_wrap::salt()).unwrap();
+    let next = key_wrap::wrap_with_salt(keys[1], policy, &plain, false, key_wrap::salt()).unwrap();
     assert!(key_wrap::unwrap_into(keys[0], &next, &mut plain).is_err());
     assert_eq!(
         key_wrap::unwrap_into(keys[1], &next, &mut plain).unwrap(),

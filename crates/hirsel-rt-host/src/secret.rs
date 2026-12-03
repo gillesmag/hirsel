@@ -69,7 +69,7 @@ pub enum Made {
         ordinal: u64,
         opaque: bool,
     },
-    /// The `ordinal`th `secret.unwrap` of its unit; opaque when its KEK was.
+    /// The `ordinal`th `secret.unwrap` of its unit; opaque when both the KEK and wrapped payload were.
     Unwrapped {
         ordinal: u64,
         opaque: bool,

@@ -142,3 +142,92 @@ fn touches(f: Foreign[Law]) -> Result[(), ()] {
     assert!(output.lines().any(|line| line.ends_with("refused: FFI-8: a recording build cannot reach foreign code: local/app@1/main/touches reaches local/app@1/native/alpha")), "{output}\n{error}");
     assert!(!dir.path().join("program").exists());
 }
+
+#[test]
+fn unwrap_payload_provenance_on_both_engines_and_sealed_replay() {
+    let law = PackageLaw::new();
+    let mut source =
+        std::fs::read_to_string(law.libraries.join("core/tests/provide.hirsel")).unwrap();
+    source.push_str(r#"
+@test
+fn unwrap_custody(host_key: Secret) -> Result[(), ()] {
+    assert(wrap_round_trip() && unwrap_tampered() && unwrap_widened_denied() && kek_without_wrap_denied())
+    let known = kek(string.from("wrap"))
+    let mut stored: Bytes = list.with_capacity(128)
+    let _ = result.unwrap(secret.wrap(host_key, known, mut stored))
+    assert(stored[0] == 2u8)
+    let mut private_blob: Bytes = list.with_capacity(128)
+    let _ = result.unwrap(secret.wrap(host_key, host_key, mut private_blob))
+    assert(private_blob[0] == 3u8)
+    let mut forged: Bytes = list.with_capacity(128)
+    list.append(mut forged, stored)
+    let _ = list.set(mut forged, 0, 3u8)
+    let Error(Tampered) = secret.unwrap(host_key, forged, "wrap") else { return Error(()) }
+    for _i in 0u64 .. 2 {
+        let restored = result.unwrap(secret.unwrap(host_key, stored, "wrap"))
+        let private = result.unwrap(secret.unwrap(host_key, private_blob, "wrap"))
+        let mut probe: Bytes = list.with_capacity(128)
+        let Error(Denied) = secret.wrap(restored, private, mut probe) else { return Error(()) }
+        let Error(Denied) = secret.wrap(known, private, mut probe) else { return Error(()) }
+        let mut chained: Bytes = list.with_capacity(128)
+        let _ = result.unwrap(secret.wrap(restored, known, mut chained))
+        let chained_out = result.unwrap(secret.unwrap(restored, chained, "wrap"))
+        let mut empty: Bytes = list.with_capacity(128)
+        let Error(Denied) = secret.wrap(chained_out, host_key, mut empty) else { return Error(()) }
+        let _ = result.unwrap(secret.wrap(known, restored, mut probe))
+        let again = result.unwrap(secret.unwrap(known, probe, "wrap"))
+        let Error(Denied) = secret.wrap(again, host_key, mut empty) else { return Error(()) }
+        assert(list.len(empty) == 0)
+    }
+    Ok(())
+}
+"#);
+    law.write("wrapping-key", [0x53; 32]);
+    let key_path = law.path("wrapping-key");
+    law.app(
+        "app",
+        &format!(
+            "dependencies: [], tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [Secret(parameter: \"host_key\", source: File({:?}), policy: \"wrap\")], runs: [])),",
+            key_path.to_str().unwrap()
+        ),
+    );
+    law.write("app/main.hirsel", source);
+    let live = crate::support::workspace()
+        .join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap())
+        .canonicalize()
+        .unwrap();
+    for backend in ["cranelift", "llvm"] {
+        for replay in [false, true] {
+            let runtime = if replay {
+                env_record_runtime()
+            } else {
+                live.clone()
+            };
+            let mut args = vec![
+                "test",
+                "app",
+                "--backend",
+                backend,
+                "--exact",
+                "local/app@1/main/unwrap_custody",
+                "--rerun",
+                "--json",
+                "--libraries",
+                law.libraries.to_str().unwrap(),
+                "--source-core",
+                "--runtime",
+                runtime.to_str().unwrap(),
+            ];
+            if replay {
+                args.extend(["--replay", "--expect-verdict", "Sealed"]);
+            }
+            let args = args.into_iter().map(str::to_string).collect::<Vec<_>>();
+            let json = PackageLaw::pass(request(&args, law.dir.path()));
+            let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let tests = report["tests"].as_array().unwrap();
+            assert_eq!(tests.len(), 1, "{backend} replay={replay}: {report}");
+            assert_eq!(tests[0]["source"], "executed", "{report}");
+            assert_eq!(tests[0]["passed"], true, "{report}");
+        }
+    }
+}

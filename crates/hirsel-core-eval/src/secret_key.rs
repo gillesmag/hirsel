@@ -301,6 +301,7 @@ impl Machine<'_> {
                     &key.bytes,
                     &s.policy.text(),
                     &s.bytes,
+                    s.opaque,
                     key_wrap::salt(),
                 );
                 (blob, a[2])
@@ -376,7 +377,8 @@ impl Machine<'_> {
                 }
                 self.take_work(t, table::AEAD, &[self.load(a[1] + 8, 8)])?;
                 let blob = self.carrier_bytes(a[1]).to_vec();
-                let len = key_wrap::unwrapped_len(&blob).unwrap_or(0) as u64;
+                let payload = key_wrap::wrapped_payload(&blob);
+                let len = payload.as_ref().map_or(0, |p| p.len as u64);
                 let size = SecretGrant::logical_size(requested.pattern_bytes(), len);
                 let charge = size.unwrap_or(u64::MAX);
                 let payer = t.limits.last().unwrap().clone();
@@ -390,21 +392,10 @@ impl Machine<'_> {
                     self.refund(payer, charge);
                     return Ok(fail(f));
                 }
-                let seal = Arc::new(());
-                self.host
-                    .world
-                    .seals
-                    .push((Arc::downgrade(&seal), payer.clone(), charge));
-                let key = self.designate(
-                    EvalSecret {
-                        import: None,
-                        opaque: key.opaque,
-                        policy: requested,
-                        bytes: Arc::new(SecretBytes::new(plain)),
-                        seal,
-                    },
-                    (payer, 0),
-                );
+                let opaque = payload
+                    .expect("authenticated wrap header")
+                    .opaque_under(key.opaque);
+                let key = self.store_sealed(requested, plain, payer, charge, opaque);
                 return Ok(vec![key, 0, 0, 0]);
             }
         };

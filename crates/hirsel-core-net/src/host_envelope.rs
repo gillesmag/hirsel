@@ -63,6 +63,7 @@ pub fn encrypt(recipient: &Key, purpose: &str, data: &[u8]) -> Result<Vec<u8>, K
         &kek[..],
         &binding(purpose, &sender, recipient),
         data,
+        false,
         key_wrap::salt(),
     )?);
     Ok(envelope)

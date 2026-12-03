@@ -803,23 +803,23 @@ generates with a host `Random` (TLS-8) are opaque, as is the Secret `agree` make
 host share (TLS-8). Sealed secrets, keys `sign_key` generates with a virtual `Random` and
 the Secret `agree` makes from a virtual share are non-opaque. A derived secret inherits
 its parent's opacity, a key from `sign_key_from_seed` inherits its seed's, and an
-unwrapped secret inherits its KEK's opacity.
+unwrapped secret is opaque only when both the authenticated payload and the KEK are opaque.
 Wrapping an opaque secret under a non-opaque KEK gives `Denied` because the
 program could open the blob itself.
 
 `wrap(kek, s, out)` appends to the spare capacity of `out` the blob
 
 ```text
-[1] [len(policy) u32 LE] [policy] [salt 32] [ciphertext len(s)] [tag 16]
+[2 known or 3 opaque] [len(policy) u32 LE] [policy] [salt 32] [ciphertext len(s)] [tag 16]
 ```
 
 and answers its length, `1 + 4 + len(policy) + 32 + len(s) + 16`. `policy` is the
 canonical text of `s`'s policy. The construction is ChaCha20-Poly1305 (RFC 8439) under a
-key derived per blob: HKDF-SHA256 (RFC 5869) with the 32 random salt bytes as salt, the KEK
-as input keying material and `hirsel secret.wrap 1 chacha20-poly1305` as info. The nonce
+key derived per blob: HKDF-SHA512 (RFC 5869) with the 32 random salt bytes as salt, the KEK
+as input keying material and `hirsel secret.wrap 2 chacha20-poly1305` as info. The nonce
 is twelve zero bytes. The fresh salt separates the keys for independent wraps.
-The associated data is `hirsel secret.wrap 1`, a zero byte, then every header byte
-before the ciphertext, including the version, policy length, policy and salt.
+The associated data is `hirsel secret.wrap 2`, a zero byte, then every header byte
+before the ciphertext, including the payload provenance tag, policy length, policy and salt.
 
 `unwrap(kek, blob, uses)` opens a blob under `kek` and answers a new designation with one
 holder, policy `uses` and the opened bytes. `uses` must be within the policy the blob

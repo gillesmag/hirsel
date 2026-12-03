@@ -7,6 +7,7 @@ mod aliasing;
 mod constant;
 mod flat;
 mod planner;
+mod secret;
 
 use crate as eval;
 use hirsel_core_ir::text::{parse, print};

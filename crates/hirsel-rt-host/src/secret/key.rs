@@ -117,6 +117,7 @@ pub unsafe fn key_issue(request: &mut Request) -> Outcome {
                 key,
                 &secret.policy.text(),
                 secret.bytes.as_deref().unwrap(),
+                secret.origin.opaque(),
                 key_wrap::salt(),
             ),
             KeyOp::Sign {
@@ -332,7 +333,8 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
         if !hirsel_rt_kernel::steps::take_work(context, table::AEAD, &[blob.len() as u64], site) {
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
-        let len = hirsel_core_net::key_wrap::unwrapped_len(blob).unwrap_or(0);
+        let payload = hirsel_core_net::key_wrap::wrapped_payload(blob);
+        let len = payload.as_ref().map_or(0, |p| p.len);
         if ticket && len != 32 {
             return key_error(KEY_INVALID);
         }
@@ -366,13 +368,17 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
         let KeyOp::Unwrap { plain, .. } = args.op else {
             unreachable!()
         };
+        let Some(payload) = payload else {
+            return key_error(KEY_TAMPERED);
+        };
+        let opaque = payload.opaque_under(kek.origin.opaque());
+        if ticket && !opaque {
+            return key_error(KEY_DENIED);
+        }
         let plain = plain.into_inner();
         let (stream, ordinal) = super::next_in_unit(true);
         let origin = Origin {
-            made: Made::Unwrapped {
-                ordinal,
-                opaque: kek.origin.opaque(),
-            },
+            made: Made::Unwrapped { ordinal, opaque },
             stream,
         };
         let mut secrets = run.secrets().lock().unwrap();
