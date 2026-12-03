@@ -478,7 +478,10 @@ const CODEC_BODIES: [&str; 8] = [
 /// apart from the build it stands for.
 #[test]
 fn a_copied_row_closure_is_the_fresh_build() {
-    let all = format!("{CODEC_TYPES}{}", CODEC_BODIES.concat());
+    let open = "fn first[T](xs: List[T]) -> u64 { 1u64 }\n\
+        fn second[T](x: T, xs: List[T]) -> u64 { 2u64 }\n\
+        fn third[T: codec](xs: List[T]) -> u64 { let _: std.codec.Codec[List[T]] = std.codec.of(); 3u64 }\n";
+    let all = format!("{CODEC_TYPES}{}{open}", CODEC_BODIES.concat());
     let dir = tempfile::tempdir().unwrap();
     let together = check(
         &all,
@@ -511,6 +514,11 @@ fn a_copied_row_closure_is_the_fresh_build() {
         fresh.definitions.keys().collect::<Vec<_>>()
     );
     for (path, definition) in &together.definitions {
+        assert_eq!(
+            encode(&definition.check.template).unwrap(),
+            encode(&fresh.definitions[path].check.template).unwrap(),
+            "template {path}"
+        );
         assert_eq!(
             definition.ir().ok(),
             fresh.definitions[path].ir().ok(),

@@ -33,6 +33,8 @@ use std::sync::Arc;
 #[derive(Default)]
 pub(crate) struct RowClosures {
     built: std::sync::Mutex<rustc_hash::FxHashMap<String, Entry>>,
+    /// Hook-free shapes built from the immutable program arena's rigid parameters.
+    open: std::sync::Mutex<rustc_hash::FxHashMap<TyId, Arc<Closure>>>,
     /// Every body builds every row it names (`Program::build_rows_fresh`).
     fresh: bool,
 }
@@ -94,8 +96,11 @@ impl Emitter {
         while let TyKind::Anchored(x, _) = *t.kind(ty) {
             ty = x;
         }
-        if has_param(t, ty) || p.row_closures.fresh {
+        if p.row_closures.fresh {
             return self.shaped(p, t, |s| s.shape(ty));
+        }
+        if has_param(t, ty) {
+            return self.open_row(p, t, ty);
         }
         enum Lookup {
             Hit(TypeRef),
@@ -148,20 +153,55 @@ impl Emitter {
             }
             Lookup::Built(closure) => closure,
         };
-        match closure {
-            Some(closure) if self.holds_none_of(&closure) => {
-                if self.recipes_ready(p, &closure) {
-                    return Some(self.copy_closure(&closure));
-                }
-            }
-            Some(closure) => {
-                if let Some(row) = self.copy_over(p, &closure) {
-                    return Some(row);
-                }
-            }
-            None => {}
+        closure
+            .and_then(|c| self.install_closure(p, &c))
+            .or_else(|| self.shaped(p, t, |s| s.shape(ty)))
+    }
+
+    /// The physical shape of a rigid parameter is independent of the current
+    /// function's bounds. Template and codec recipes are still collected by
+    /// type_row in the caller's context. Only an isolated, hook-free shape
+    /// build can be shared this way.
+    fn open_row(&mut self, p: &Program, t: &mut impl TyRead, ty: TyId) -> Option<TypeRef> {
+        if ty.0 as usize >= p.types.len() {
+            return self.shaped(p, t, |s| s.shape(ty));
         }
-        self.shaped(p, t, |s| s.shape(ty))
+        let held = crate::decls::with_layout_name(&p.decls, t, ty, |name| {
+            self.types.get(name.as_ref()).copied()
+        });
+        if held.is_some() {
+            return held;
+        }
+        let cached = p.row_closures.open.lock().unwrap().get(&ty).cloned();
+        if let Some(closure) = cached {
+            if let Some(row) = self.install_closure(p, &closure) {
+                return Some(row);
+            }
+            return self.shaped(p, t, |s| s.shape(ty));
+        }
+        let mark = self.mark();
+        let row = self.shaped(p, t, |s| s.shape(ty))?;
+        if self.module.types[mark.rows..].iter().all(|s| {
+            s.finalizer.is_none() && s.clone.is_none() && s.codec.is_none() && s.key_codec.is_none()
+        }) && let Some(closure) = self.added_closure(&mark, row)
+            && closure.functions.is_empty()
+        {
+            p.row_closures
+                .open
+                .lock()
+                .unwrap()
+                .entry(ty)
+                .or_insert_with(|| Arc::new(closure));
+        }
+        Some(row)
+    }
+
+    fn install_closure(&mut self, p: &Program, c: &Closure) -> Option<TypeRef> {
+        if self.holds_none_of(c) {
+            self.recipes_ready(p, c).then(|| self.copy_closure(c))
+        } else {
+            self.copy_over(p, c)
+        }
     }
 
     /// The module holds nothing the closure's fresh build would have found in it.
