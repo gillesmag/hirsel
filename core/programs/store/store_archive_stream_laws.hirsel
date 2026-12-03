@@ -34,10 +34,10 @@ fn la8_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     let mut svc = df_start_service_host(sim, tasks, r, "spare.test", 801, sid, 10, 0, DF_OP_MS)?
     // Verify archive sink overlapping host stream root is refused with Stream(Overlap).
     let slot_ov = journal_slot(mut svc)?
-    let cl_ov = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 802, string.from(
-        "la8-a/"), 2)?
-    let sink_ov = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 803, string.from(
-        "streams/sub/"), 2)?
+    let cl_ov = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 802,
+        string.from("la8-a/"), 2)?
+    let sink_ov = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 803,
+        string.from("streams/sub/"), 2)?
     let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
         DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let st_ov = streamed(object_authority(take cl_ov, "bucket", DF_OP_MS), take slot_ov)?
@@ -46,8 +46,8 @@ fn la8_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
         _ => fail("L-A8: archive sink overlapping stream root was not refused"),
     }
     // Open Place A (epoch 1) and Place B sharing the same JournalService.
-    let mut pA1 = exit_open_attached(sim, tasks, r, mut svc, "spare.test", 804, string.from(
-        "la8-a/"), true, 1)?
+    let mut pA1 = exit_open_attached(sim, tasks, r, mut svc, "spare.test", 804,
+        string.from("la8-a/"), true, 1)?
     let mut pB = exit_open_attached(sim, tasks, r, mut svc, "spare.test", 805, string.from(
         "la8-b/"), true, 1)?
     let _ = bucket_law_rows_table(mut pA1)?
@@ -60,21 +60,21 @@ fn la8_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     // Drop Place A epoch 1 (simulating crash) -> sealed tail 1 has rows 1 & 2.
     let _ = take pA1
     // Reopen Place A epoch 2 on same service -> commit row 3 -> crash -> sealed tail 2 has row 3.
-    let mut pA2 = exit_open_attached(sim, tasks, r, mut svc, "spare.test", 806, string.from(
-        "la8-a/"), false, 1)?
+    let mut pA2 = exit_open_attached(sim, tasks, r, mut svc, "spare.test", 806,
+        string.from("la8-a/"), false, 1)?
     bucket_law_commit(mut pA2, 3)?
     bucket_law_commit(mut pB, 103)?
     let _ = take pA2
     // Reopen Place A epoch 3 with archive attached!
     let slot_a3 = journal_slot(mut svc)?
-    let cl_a3 = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 807, string.from(
-        "la8-a/"), 2)?
-    let sink_a3 = df_client_host(sim.endpoint, sim.time, tasks, "s3.test", 808, string.from(
-        "la8-arch/"), 2)?
+    let cl_a3 = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 807,
+        string.from("la8-a/"), 2)?
+    let sink_a3 = df_client_host(sim.endpoint, sim.time, tasks, "s3.test", 808,
+        string.from("la8-arch/"), 2)?
     let auth_a3 = archived(streamed(object_authority(take cl_a3, "bucket", DF_OP_MS),
         take slot_a3)?, take sink_a3, 1)?
-    let mut pA3 = match open_authority_funded(tasks, take auth_a3, sim.time, r, archive_law_plan(
-        exit_open_opts(false, 1), a_opts)) {
+    let mut pA3 = match open_authority_funded(tasks, take auth_a3, sim.time, r,
+        archive_law_plan(exit_open_opts(false, 1), a_opts)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -99,8 +99,8 @@ fn la8_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
         fail("L-A8: archive settle tick forced a cut")
     }
     // Verify ATTACH is still intact, sealed is now empty, and unsettled lag dropped to 0.
-    let (_, attach_after_tick) = df_head_attach_live(sim, tasks, "spare.test", 809, string.from(
-        "la8-a/"))?
+    let (_, attach_after_tick) = df_head_attach_live(sim, tasks, "spare.test", 809,
+        string.from("la8-a/"))?
     let Some(a_tick) = attach_after_tick else {
         fail("L-A8: settle tick dropped ATTACH")
     }
@@ -147,8 +147,8 @@ fn la8_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     if steps == 0 {
         fail("L-A8: Place A archiver did not publish any units")
     }
-    let mut probe = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 810, string.from(
-        "la8-arch/"), 2)?
+    let mut probe = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 810,
+        string.from("la8-arch/"), 2)?
     let head_a = archive_verify_closure(mut probe, id_a, DF_OP_MS)?
     let Some(cur_a) = head_a.through else {
         fail("L-A8: Place A archive-head missing through")
@@ -163,12 +163,12 @@ fn la8_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     close(take pA3)?
     close(take pB)?
     close_journal_service(take svc)?
-    for wanted in[before, cold_version, hot_version] {
+    for wanted in [before, cold_version, hot_version] {
         let dst = disk_test_directory(d)
         let source = arch_law_sink_client(sim, tasks, 811, "la8-arch/")?
         let opts = exit_open_opts(false, 1)
         let restored = match restore_from_archive_funded(tasks, take source, id_a, dst, sim.time, r,
-            opts, Version(0, wanted),[18; 16], DF_OP_MS) {
+            opts, Version(0, wanted), [18; 16], DF_OP_MS) {
             Ok(take restored_child) => take restored_child,
             Error(Store(take problem)) => return Error(take problem),
             Error(Scratch(take problem)) => return Error(take problem),
@@ -218,13 +218,13 @@ fn archive_sequence_cycle(mut db: Db) -> Result[Inline[SeqArchiveBoundary, 4], E
     let seq: SeqTable[u64] = clone(fixture.events)
     let main = main_branch(db)
     let mut model = seq_model()
-    let seeded = seq_model_commit(mut db, main, seq, mut model,[SeqInsert(10), SeqInsert(11),
+    let seeded = seq_model_commit(mut db, main, seq, mut model, [SeqInsert(10), SeqInsert(11),
         SeqInsert(12), SeqRemove(2)])?
     durable(mut db, seeded)?
     let before = seq_archive_boundary(db, ResidentMemory, model)
     set_residency(mut db, seq.rows.id, Tiered)?
     let promoted = seq_archive_boundary(db, ResidentTiered, model)
-    let retired = seq_model_commit(mut db, main, seq, mut model,[SeqInsert(13), SeqRemove(0),
+    let retired = seq_model_commit(mut db, main, seq, mut model, [SeqInsert(13), SeqRemove(0),
         SeqRemove(1), SeqRemove(3)])?
     durable(mut db, retired)?
     let cold_empty = seq_archive_boundary(db, ResidentTiered, model)
@@ -254,8 +254,8 @@ fn residency_hold_closure(objects: Map[String, s3.sim.Object], entry: pages.Hist
     }
     let pack_count = format.read_le(raw, loc + 4, 4) / 32
     for i in 0u64 .. pack_count {
-        map.insert(mut names, residency_hold_name("p-", residency_wire_ref(raw, loc + 16 + 32 * i,
-            false)), ())
+        map.insert(mut names,
+            residency_hold_name("p-", residency_wire_ref(raw, loc + 16 + 32 * i, false)), ())
     }
 }
 
@@ -289,8 +289,8 @@ fn residency_hold_price(report: s3.sim.Report, a: pages.HistoryRef, b: pages.His
         }
         let raw = view member.data
         map.insert(mut extra, take key, ())
-        link = pages.HistoryRef(seq: link.seq - 1, epoch: list.word_le(raw, 88), len: list.word_le(
-            raw, 96), digest: list.word_le(raw, 104))
+        link = pages.HistoryRef(seq: link.seq - 1, epoch: list.word_le(raw, 88),
+            len: list.word_le(raw, 96), digest: list.word_le(raw, 104))
     }
     if link != a {
         fail("suffix crossed the old archive boundary")
@@ -347,13 +347,13 @@ fn residency_hold_case(d: Dir, c: Clock, tasks: Tasks, budget: u64, short: bool,
     let mut options = exit_open_opts(true, 1)
     options.retain = 2
     let authority = archived(object_authority(take source, "bucket", DF_OP_MS), take sink, 1)?
-    let mut db = open_authority_funded(tasks, take authority, sim.time, r, archive_law_plan(options,
-        policy)) ?=> |Refusal(error: take e, ..)| take e
+    let mut db = open_authority_funded(tasks, take authority, sim.time, r,
+        archive_law_plan(options, policy)) ?=> |Refusal(error: take e, ..)| take e
     let mut schema = declare(db, Migrate)?
     let named = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = finish(mut schema, take named)?
-    let files = declare_blobs(mut schema, "files", std.codec.key_u64(), BlobLimits(chunk: 4096,
-        max: 8192))?
+    let files = declare_blobs(mut schema, "files", std.codec.key_u64(),
+        BlobLimits(chunk: 4096, max: 8192))?
     let _ = seal(mut db, take schema)?
     l96_put_bytes(mut db, rows, 1, residency_value(0))?
     let initial = checkpoint(mut db)?
@@ -454,22 +454,22 @@ fn residency_archive_eraser(d: Dir, mut db: Db, mut sink: s3.Client, b: pages.Hi
     let id = store_key_to_rep(db.store)
     let due = s3.deadline_after_ms(sink, DF_OP_MS)
     let (take old_head, tag) = preview_head(mut sink, db.store, due)?
-    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, old_head, EachRequest(
-        DF_OP_MS)))?
+    let idx = failure_result_from_rep(
+        history.archive_restore_index(mut sink, old_head, EachRequest(DF_OP_MS)))?
     let rows = restore_base_rows(mut sink, old_head, idx, DF_OP_MS)?
-    let floor = expiry_select(rows, KeepFromBase(b.seq), None)?
+    let floor = expiry_select(rows, b.seq)?
     if floor.base_ordinal != b.seq {
         fail("archive floor missed the promotion")
     }
     let candidate = expiry_candidate(old_head, floor)?
     let survivors = expiry_verify_survivors(mut sink, candidate, db.store, disk_test_directory(d),
         DF_OP_MS)?
-    let ArchiveCasApplied(_) = failure_result_from_rep(history.archive_head_cas(mut sink, id, Match(
-        tag), candidate, due))? else {
+    let ArchiveCasApplied(_) = failure_result_from_rep(
+        history.archive_head_cas(mut sink, id, Match(tag), candidate, due))? else {
         fail("floor CAS failed to reconcile")
     }
-    let ArchiveCasConflict(observed, _) = failure_result_from_rep(history.archive_head_cas(mut sink,
-        id, Match(tag), old_head, due))? else {
+    let ArchiveCasConflict(observed, _) = failure_result_from_rep(
+        history.archive_head_cas(mut sink, id, Match(tag), old_head, due))? else {
         fail("stale archive head update missed its conflict")
     }
     if observed.rev != candidate.rev {

@@ -6,15 +6,15 @@ fn direct_law_pack(id: types.StoreKey, key: Bytes, pack: u64, stamp: u64, epoch:
     let mut raw = failure_result_from_rep(types.capacity(format.disk_header_bytes(ctx, 0, 0)))?
     if epoch != 0 {
         list.clear(mut raw)
-        failure_result_from_rep(types.capacity(format.history_append_header(mut raw, ctx, epoch,
-            2)))?
+        failure_result_from_rep(
+            types.capacity(format.history_append_header(mut raw, ctx, epoch, 2)))?
     }
     let mut payload: Bytes = list.new()
     failure_result_from_rep(pages.page_result(page_layout.encode_blob(mut payload, stamp, stored)))?
-    list.append(mut raw, failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72, 0x0022, 1,
-        payload)))?)
-    let ptr = page_layout.BlobRef(stamp, len: list.len(stored), checksum: std.check.xxh3(stored, 0,
-        list.len(stored)), pack, offset: 72, body: 0)
+    list.append(mut raw,
+        failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72, 0x0022, 1, payload)))?)
+    let ptr = page_layout.BlobRef(stamp, len: list.len(stored),
+        checksum: std.check.xxh3(stored, 0, list.len(stored)), pack, offset: 72, body: 0)
     let mut rows: List[manifest.PackIndexRow] = list.with_capacity(1)
     list.push(mut rows, manifest.blob_index_row(ptr, list.word_be(key, 0), clone(key)))
     let _ = failure_result_from_rep(manifest.append_pack_index(mut raw, ctx, rows))?
@@ -58,8 +58,8 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
     let opts = archive_hold_options(true)
     let mut db = open_funded(tasks, src, c, r, opts)?
     let mut schema = declare(db, Migrate)?
-    let blobs = declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(chunk: 1024,
-        max: 4096))?
+    let blobs = declare_blobs(mut schema, "chunks", std.codec.key_u64(),
+        BlobLimits(chunk: 1024, max: 4096))?
     let _ = seal(mut db, take schema)?
     let (id, collection) = blobs_identity(blobs)
     let _ = bind_archive_hold(mut db, 42u64, Some(1048576u64))?
@@ -79,18 +79,17 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
     let pack = failure_result_from_rep(manifest.paged_pack_path(place.pack))?
     let mut sink = arch_law_sink_client(sim, tasks, 701, "direct/")?
     let due = s3.deadline_after_ms(sink, DF_OP_MS)
-    let _ = failure_result_from_rep(history.archive_step_directory(r, src, owner, 42, false,
-        mut sink, due))?
+    let _ = failure_result_from_rep(
+        history.archive_step_directory(r, src, owner, 42, false, mut sink, due))?
     let (take base, base_etag) = preview_head(mut sink, id, due)?
-    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, base, EachRequest(
-        DF_OP_MS)))?
-    let floor = expiry_select(restore_base_rows(mut sink, base, idx, DF_OP_MS)?, KeepFromBase(
-        m.generation), None)?
+    let idx = failure_result_from_rep(
+        history.archive_restore_index(mut sink, base, EachRequest(DF_OP_MS)))?
+    let floor = expiry_select(restore_base_rows(mut sink, base, idx, DF_OP_MS)?, m.generation)?
     let floor_head = expiry_candidate(base, floor)?
     let prior_packs = expiry_verify_survivors(mut sink, floor_head, id, disk_test_directory(d),
         DF_OP_MS)?
-    let ArchiveCasApplied(_) = failure_result_from_rep(history.archive_head_cas(mut sink, owner,
-        Match(base_etag), floor_head, due))? else {
+    let ArchiveCasApplied(_) = failure_result_from_rep(
+        history.archive_head_cas(mut sink, owner, Match(base_etag), floor_head, due))? else {
         fail("expiry floor CAS failed before journal upload")
     }
     let plan = follower_law_plan(Directory, opts)
@@ -109,12 +108,12 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
         base.incarnation, seq, 0, clone(log), v, wall, due))?
     let ctx = format.DiskContext(store: owner, role: 2, seq)
     let intro = direct_law_commit(key, place, v + 1, wall, false)?
-    let intro_frame = failure_result_from_rep(types.capacity(format.disk_seal(ctx, list.len(log),
-        0x0011, 1, intro)))?
+    let intro_frame = failure_result_from_rep(
+        types.capacity(format.disk_seal(ctx, list.len(log), 0x0011, 1, intro)))?
     list.append(mut log, intro_frame)
     failure_result_from_rep(manifest.disk_write_synced(src, path, log))?
-    failure_result_from_rep(manifest.disk_write_synced(src, end_path, journal_end_bytes(id, seq,
-        list.len(log))))?
+    failure_result_from_rep(
+        manifest.disk_write_synced(src, end_path, journal_end_bytes(id, seq, list.len(log))))?
     let forever = 18446744073709551615u64
     if let Ok(_) = catch_up(mut f, forever) {
         fail("follower accepted a withheld pack")
@@ -129,8 +128,8 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
     if archive_hold_exists(absent_target, "EXPORT")? {
         fail("failed backup published its stamp")
     }
-    let _ = failure_result_from_rep(history.archive_step_directory(r, src, owner, 42, false,
-        mut sink, due))?
+    let _ = failure_result_from_rep(
+        history.archive_step_directory(r, src, owner, 42, false, mut sink, due))?
     let (take accepted, base_tag) = preview_head(mut sink, id, due)?
     if option.unwrap(accepted.through).sub != 72 || option.unwrap(accepted.through).main_version !=
         v {
@@ -158,8 +157,8 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
         chunk_info, 0)? != Some(clone(bytes_in)) {
         fail("verified payload or previous follower snapshot changed")
     }
-    let _ = failure_result_from_rep(history.archive_step_directory(r, src, owner, 42, false,
-        mut sink, due))?
+    let _ = failure_result_from_rep(
+        history.archive_step_directory(r, src, owner, 42, false, mut sink, due))?
     // Resume the eraser which observed this floor before the pack arrived.
     if map.contains(prior_packs, rel) || place.pack != floor.frontier.next_pack {
         fail("late eraser fixture did not introduce a pack at its old frontier")
@@ -174,19 +173,19 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
     let Ok(Some((stamp, _))) = offline_law_copy(src, target, c) else {
         fail("complete journal-only backup refused")
     }
-    if stamp.head != v + 1 || failure_result_from_rep(manifest.disk_read_file(target, pack,
-        place.pack_len))? != wire {
+    if stamp.head != v + 1 || failure_result_from_rep(
+        manifest.disk_read_file(target, pack, place.pack_len))? != wire {
         fail("backup omitted the journal-only pack")
     }
     let deletion = direct_law_commit(key, place, v + 2, wall, true)?
-    let deletion_frame = failure_result_from_rep(types.capacity(format.disk_seal(ctx, list.len(log),
-        0x0011, 1, deletion)))?
+    let deletion_frame = failure_result_from_rep(
+        types.capacity(format.disk_seal(ctx, list.len(log), 0x0011, 1, deletion)))?
     list.append(mut log, deletion_frame)
     failure_result_from_rep(manifest.disk_write_synced(src, path, log))?
-    failure_result_from_rep(manifest.disk_write_synced(src, end_path, journal_end_bytes(id, seq,
-        list.len(log))))?
-    let _ = failure_result_from_rep(history.archive_step_directory(r, src, owner, 42, false,
-        mut sink, due))?
+    failure_result_from_rep(
+        manifest.disk_write_synced(src, end_path, journal_end_bytes(id, seq, list.len(log))))?
+    let _ = failure_result_from_rep(
+        history.archive_step_directory(r, src, owner, 42, false, mut sink, due))?
     let (take head, _) = preview_head(mut sink, id, due)?
     let RestorePresent(interior) = plan_archive_restore(mut sink, id, Version(0, v + 1),
         DF_OP_MS)? else {
@@ -215,8 +214,9 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
         fail("expiry forgot an overwritten journal-only reference")
     }
     s3.erase(mut sink, dst, due) ?=> Remote
-    if let Ok(_) = archive_expire(mut sink, id, ArchiveExpirySettings(keep_from: KeepFromBase(
-        m.generation)), None, None, scratch, DF_OP_MS) {
+    if let Ok(_) = archive_expire(mut sink, id,
+        ArchiveExpirySettings(keep_from: KeepFromBase(m.generation)), None, None, scratch,
+        DF_OP_MS) {
         fail("expiry accepted damage to a promised pack")
     }
     let next_path = failure_result_from_rep(manifest.journal_path(seq + 1, ""))?
@@ -224,9 +224,9 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
         format.DiskContext(store: owner, role: 2, seq: seq + 1), list.len(log), 0)))?
     failure_result_from_rep(manifest.disk_write_synced(src, next_path, successor))?
     let current = failure_result_from_rep(manifest.read_page_manifest_bytes(src))?
-    let budget = list.len(current) + list.len(log) + list.len(journal_end_bytes(id, seq, list.len(
-        log))) + place.pack_len
-    for slack in[0u64, 1u64] {
+    let budget = list.len(current) + list.len(log) + list.len(
+        journal_end_bytes(id, seq, list.len(log))) + place.pack_len
+    for slack in [0u64, 1u64] {
         let hold = manifest.recovered_archive_hold(42, Some(budget - slack), seq, list.new())
         let cut_plan = failure_result_from_rep(manifest.plan_directory_archive_cut(src, owner, hold,
             None, m.generation, seq, seq + 1, seq + 1, None, list.new(), map.new()))?
@@ -282,14 +282,14 @@ fn direct_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> 
     Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "spare.test", 402, true, 1)?
     let auth = object_authority(take client, "bucket", BUCKET_LAW_OP_MS)
-    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, bucket_law_options(
-        true)) {
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r,
+        bucket_law_options(true)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take problem, ..)) => return Error(take problem),
     }
     let mut schema = declare(db, Migrate)?
-    let blobs = declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(chunk: 128,
-        max: 4096))?
+    let blobs = declare_blobs(mut schema, "chunks", std.codec.key_u64(),
+        BlobLimits(chunk: 128, max: 4096))?
     let _ = seal(mut db, take schema)?
     let _ = checkpoint(mut db)?
     let (id, collection) = blobs_identity(blobs)
@@ -329,11 +329,11 @@ fn direct_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> 
     if applied(f, branch_id)?.version != v + 1 {
         fail("Bucket follower position changed")
     }
-    let name = failure_result_from_rep(history.history_read_key("p-", history.direct_history_ref(
-        place)))?
+    let name = failure_result_from_rep(
+        history.history_read_key("p-", history.direct_history_ref(place)))?
     let due = s3.deadline_after_ms(writer.source.client, BUCKET_LAW_OP_MS)
-    let (take stored_pack, _) = s3.store_if(mut writer.source.client, name, Absent, clone(
-        object.wire), due)
+    let (take stored_pack, _) = s3.store_if(mut writer.source.client, name, Absent,
+        clone(object.wire), due)
     let Applied(_) = (take stored_pack) ?=> Remote else {
         fail("pack already existed")
     }
@@ -352,8 +352,8 @@ fn direct_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> 
         fail("rebased capture did not preserve both snapshots")
     }
     let reopened = replication_writer(tasks, r, sim, 405, Some(id))?
-    if reopened.replay.state.tips[0].head != v + 2 || page_layout.stamp(page_layout.image_of(
-        reopened.replay.state.tips[0].roots.streams.root)) == collision {
+    if reopened.replay.state.tips[0].head != v + 2 || page_layout.stamp(
+        page_layout.image_of(reopened.replay.state.tips[0].roots.streams.root)) == collision {
         fail("claim catch-up reused the fixed stamp")
     }
     close_follower_service(take service)?
@@ -362,8 +362,8 @@ fn direct_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> 
     let fetcher = task.spawn(tasks, bytes 12582912, (sim.endpoint, sim.time, tasks, take rx),
         direct_law_fetcher)
     let mut claimant = take reopened
-    let checked = direct_bucket_archive_law(d, sim, r, tasks, mut claimant, blobs, channel.sender(
-        tx), v + 2, at)
+    let checked = direct_bucket_archive_law(d, sim, r, tasks, mut claimant, blobs,
+        channel.sender(tx), v + 2, at)
     drop(take tx)
     result.unwrap(task.join(take fetcher))?
     checked
@@ -374,8 +374,8 @@ fn direct_law_advance(mut writer: ReplicationWriter, body: Bytes) -> Result[(), 
     let ctx = format.DiskContext(store: head.store, role: 2, seq: head.entry.seq + 1)
     failure_result_from_rep(history.history_packet_header(mut writer.buffers.packet, ctx,
         head.pair.epoch, head.authority_kind, head.entry))?
-    list.append(mut writer.buffers.packet, failure_result_from_rep(types.capacity(format.disk_seal(
-        ctx, 112, 0x0011, 1, body)))?)
+    list.append(mut writer.buffers.packet,
+        failure_result_from_rep(types.capacity(format.disk_seal(ctx, 112, 0x0011, 1, body)))?)
     let due = s3.deadline_after_ms(writer.source.client, BUCKET_LAW_OP_MS)
     let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(
         mut writer.source.client, mut writer.register, writer.authority, mut writer.buffers,
@@ -405,8 +405,8 @@ fn direct_bucket_archive_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
     let due = s3.deadline_after_ms(sink, BUCKET_LAW_OP_MS)
     // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
-        let advanced = failure_result_from_rep(history.archive_step_objects(r, channel.sender(
-            source), start.store, 42, start.pair.epoch, false, mut sink, due))?
+        let advanced = failure_result_from_rep(history.archive_step_objects(r,
+            channel.sender(source), start.store, 42, start.pair.epoch, false, mut sink, due))?
         if !advanced.advanced {
             break
         }
@@ -416,19 +416,19 @@ fn direct_bucket_archive_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
     let mut body: Bytes = list.new()
     assert(std.hex.decode(mut body, b"01000300000078797a"))
     let (place, take packed) = failure_result_from_rep(pager.seal_direct_chunk(start.store, 110,
-        writer.replay.next_node + 1, start.pair.epoch, start.authority_kind, key, arc.new(clone(
-        body))))?
+        writer.replay.next_node + 1, start.pair.epoch, start.authority_kind, key,
+        arc.new(clone(body))))?
     let ctx = format.DiskContext(store: start.store, role: 2, seq: start.entry.seq + 1)
     failure_result_from_rep(history.history_packet_header(mut writer.buffers.packet, ctx,
         start.pair.epoch, start.authority_kind, start.entry))?
-    for remove in[false, true] {
+    for remove in [false, true] {
         let frame = direct_law_commit(key, place, if remove {
             ver + 2
         } else {
             ver + 1
         }, wall, remove)?
-        let sealed = failure_result_from_rep(types.capacity(format.disk_seal(ctx, list.len(
-            writer.buffers.packet), 0x0011, 1, frame)))?
+        let sealed = failure_result_from_rep(types.capacity(
+            format.disk_seal(ctx, list.len(writer.buffers.packet), 0x0011, 1, frame)))?
         list.append(mut writer.buffers.packet, sealed)
     }
     let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(
@@ -444,10 +444,10 @@ fn direct_bucket_archive_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
     if unchanged != tag {
         fail("missing overwritten pack moved Bucket archive head")
     }
-    let name = failure_result_from_rep(history.history_read_key("p-", history.direct_history_ref(
-        place)))?
-    let (take packed_put, _) = s3.store_if(mut writer.source.client, name, Absent, clone(
-        packed.wire), due)
+    let name = failure_result_from_rep(
+        history.history_read_key("p-", history.direct_history_ref(place)))?
+    let (take packed_put, _) = s3.store_if(mut writer.source.client, name, Absent,
+        clone(packed.wire), due)
     let Applied(_) = (take packed_put) ?=> Remote else {
         fail("duplicate pack")
     }
@@ -495,10 +495,10 @@ fn direct_bucket_archive_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
     // its HEADER names a different authority than the introducing GROUP.
     let (wrong, take other_pack) = failure_result_from_rep(pager.seal_direct_chunk(start.store, 111,
         place.stamp + 1, start.pair.epoch, 3u8 - start.authority_kind, key, arc.new(clone(body))))?
-    let foreign_name = failure_result_from_rep(history.history_read_key("p-",
-        history.direct_history_ref(wrong)))?
-    let (take stored, _) = s3.store_if(mut writer.source.client, foreign_name, Absent, clone(
-        other_pack.wire), due)
+    let foreign_name = failure_result_from_rep(
+        history.history_read_key("p-", history.direct_history_ref(wrong)))?
+    let (take stored, _) = s3.store_if(mut writer.source.client, foreign_name, Absent,
+        clone(other_pack.wire), due)
     let Applied(_) = (take stored) ?=> Remote else {
         fail("foreign authority fixture already existed")
     }
@@ -530,8 +530,8 @@ fn direct_attached_law(sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result
         DF_OP_MS)?
     let mut db = df_open_attached_host(sim, tasks, r, mut svc, "spare.test", 502, prefix, true)?
     let mut schema = declare(db, Migrate)?
-    let blobs = declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(chunk: 128,
-        max: 4096))?
+    let blobs = declare_blobs(mut schema, "chunks", std.codec.key_u64(),
+        BlobLimits(chunk: 128, max: 4096))?
     let _ = seal(mut db, take schema)?
     let plan = follower_law_plan(Bucket(bucket_law_lanes(2)), bucket_law_options(false))
     let service = bucket_law_start_followers(tasks, plan, 1, "attached direct follower")
@@ -539,8 +539,8 @@ fn direct_attached_law(sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result
     let mut f = df_open_follower(sim, tasks, mut ids, follower_owner(service)?, plan, "spare.test",
         503, prefix)?
     let _ = blob_law_begin(mut db, blobs)?
-    let submitted = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,
-        0))
+    let submitted = Ticket(store: db.store, open: open_number(db),
+        mark: Journal(db.frame_seq, 0, 0))
     durable(mut db, submitted)?
     let forever = 18446744073709551615u64
     let current = (catch_up(mut f, forever)?).version
@@ -554,8 +554,9 @@ fn direct_attached_law(sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result
     let (place, take packed) = failure_result_from_rep(pager.seal_direct_chunk(h.store, 130,
         collision, h.pair.epoch, h.authority_kind, key, arc.new(clone(bytes_in))))?
     let body = direct_law_commit(key, place, current + 1, f.capture.state.tips[0].at, false)?
-    let frame = failure_result_from_rep(types.capacity(format.disk_seal(format.DiskContext(
-        store: h.store, role: 2, seq: 1), 72, 0x0011, 1, body)))?
+    let frame = failure_result_from_rep(types.capacity(
+        format.disk_seal(format.DiskContext(store: h.store, role: 2, seq: 1), 72, 0x0011, 1,
+        body)))?
     db.frame_seq += 1
     handoff(mut db, Some(Detached(take frame)))?
     let sent = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0, 0))
@@ -570,8 +571,8 @@ fn direct_attached_law(sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result
     }
     let mut place_client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 505, prefix,
         1)?
-    let name = failure_result_from_rep(history.history_read_key("p-", history.direct_history_ref(
-        place)))?
+    let name = failure_result_from_rep(
+        history.history_read_key("p-", history.direct_history_ref(place)))?
     let due = s3.deadline_after_ms(place_client, DF_OP_MS)
     let (take added, _) = s3.store_if(mut place_client, name, Absent, clone(packed.wire), due)
     let Applied(_) = (take added) ?=> Remote else {
@@ -582,8 +583,8 @@ fn direct_attached_law(sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result
     }
     let chunk = BlobInfo(upload: 1, size: 3, chunk: 128, chunks: 1, digest: list.new())
     let handle = follower_reader(f, 0)?
-    if blob_read(handle, before, blobs, chunk, 0)? != None || blob_read(handle, snapshot_follower(f,
-        follower_main(f))?, blobs, chunk, 0)? != Some(b"123") {
+    if blob_read(handle, before, blobs, chunk, 0)? != None || blob_read(handle,
+        snapshot_follower(f, follower_main(f))?, blobs, chunk, 0)? != Some(b"123") {
         fail("attached follower read wrong Place bytes")
     }
     let _ = take db
@@ -604,8 +605,8 @@ fn direct_attached_law(sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result
         manifest.pack_allocation_next(disk_state(claimed).packs) <= place.pack {
         fail("claim changed the accepted tail coordinates")
     }
-    if claimed.store != id || version(claimed_snapshot) != current + 1 || blob_read(reader(claimed,
-        0)?, claimed_snapshot, blobs, chunk, 0)? != Some(b"123") {
+    if claimed.store != id || version(claimed_snapshot) != current + 1 || blob_read(
+        reader(claimed, 0)?, claimed_snapshot, blobs, chunk, 0)? != Some(b"123") {
         fail("attached claim lost journal-only chunk")
     }
     let _ = take claimed
@@ -640,8 +641,8 @@ fn test_la13_claim_adopts_journal_packs(c: Clock, r: Random, tasks: Tasks) -> Re
     let mut db = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 551)?,
         sim.time, r, bucket_law_options(true)) ?=> |denied| clone(denied.error)
     let mut schema = declare(db, Migrate)?
-    let files = declare_blobs(mut schema, "claim-chunks", std.codec.key_u64(), BlobLimits(
-        chunk: 1024, max: 4096))?
+    let files = declare_blobs(mut schema, "claim-chunks", std.codec.key_u64(),
+        BlobLimits(chunk: 1024, max: 4096))?
     let _ = seal(mut db, take schema)?
     let upload = blob_law_begin(mut db, files)?
     let first = manifest.pack_allocation_next(disk_state(db).packs)
@@ -652,8 +653,8 @@ fn test_la13_claim_adopts_journal_packs(c: Clock, r: Random, tasks: Tasks) -> Re
     let _ = blob_law_attach(mut db, files, 11, stale)?
     let _ = blob_law_erase(mut db, files, 11)?
     let _ = blob_law_sweep(mut db, files, 18446744073709551615u64, 20)?
-    let submitted = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,
-        0))
+    let submitted = Ticket(store: db.store, open: open_number(db),
+        mark: Journal(db.frame_seq, 0, 0))
     durable(mut db, submitted)?
     close(take db)?
     let mut owner = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 552)?,
@@ -696,8 +697,8 @@ fn test_la13_claim_adopts_journal_packs(c: Clock, r: Random, tasks: Tasks) -> Re
     close(take owner)?
     let reopened = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 553)?,
         sim.time, r, bucket_law_options(false)) ?=> |denied| clone(denied.error)
-    blob_law_reads(reader(reopened, 0)?, snapshot(reopened), files, value, blob_law_widths(1, 1024,
-        0))?
+    blob_law_reads(reader(reopened, 0)?, snapshot(reopened), files, value,
+        blob_law_widths(1, 1024, 0))?
     close(take reopened)?
     let _ = s3.bucket.finish(take sim)
     Ok(())

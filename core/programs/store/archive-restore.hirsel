@@ -23,14 +23,14 @@ fn restore_base_rows(mut sink: s3.Client, head: format.ArchiveHeadRep, idx: hist
             }
             if row.pack_continuation {
                 if list.len(rows) == 0 || !restore_same_base(row, rows[list.len(rows) - 1]) {
-                    return Error(failure_from_rep(format.disk_fault("archive-index", page.ordinal,
-                        Order)))
+                    return Error(
+                        failure_from_rep(format.disk_fault("archive-index", page.ordinal, Order)))
                 }
             } else {
                 if row.frontier.first_index_ordinal != page.ordinal || (list.len(rows) > 0 &&
                     row.base_ordinal <= rows[list.len(rows) - 1].base_ordinal) {
-                    return Error(failure_from_rep(format.disk_fault("archive-index", page.ordinal,
-                        Order)))
+                    return Error(
+                        failure_from_rep(format.disk_fault("archive-index", page.ordinal, Order)))
                 }
                 failure_result_from_rep(types.capacity(list.try_reserve(mut rows, 1)))?
                 list.push(mut rows, format.archive_base_summary(row))
@@ -74,8 +74,8 @@ fn restore_object_prefix(mut sink: s3.Client, parent: StoreId, inc: Inline[u8, 1
             if meta.size != next_ref.len {
                 return Error(failure_from_rep(format.disk_fault(key, 0, Truncated)))
             }
-            let (_, pred) = failure_result_from_rep(history.history_entry_context(key,
-                store_key_to_rep(parent), next_ref, hdr))?
+            let (_, pred) = failure_result_from_rep(
+                history.history_entry_context(key, store_key_to_rep(parent), next_ref, hdr))?
             history.history_length(pred, next_ref.seq - 1)
         },
         None => pages.HistoryRef(seq: through.ordinal, epoch: through.sub, len: through.len,
@@ -130,9 +130,16 @@ fn restore_archive_scan(mut sink: s3.Client, head: format.ArchiveHeadRep, target
 fn restore_archive_scan_with_packs(mut sink: s3.Client, head: format.ArchiveHeadRep,
     target: RestoreTarget, op_ms: u64, inspect: bool, mut held: Map[String, ()]) -> Result[
     RestoreResolution, Error] waits {
+    let mut window: Option[WindowQueries] = None
+    scan_archive_window(mut sink, head, target, op_ms, inspect, mut held, mut window)
+}
+
+fn scan_archive_window(mut sink: s3.Client, head: format.ArchiveHeadRep, target: RestoreTarget,
+    op_ms: u64, inspect: bool, mut held: Map[String, ()], mut window: Option[WindowQueries]) ->
+    Result[RestoreResolution, Error] waits {
     let inc = head.incarnation
-    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, head, EachRequest(
-        op_ms)))?
+    let idx = failure_result_from_rep(
+        history.archive_restore_index(mut sink, head, EachRequest(op_ms)))?
     let rows = restore_base_rows(mut sink, head, idx, op_ms)?
     if list.len(rows) == 0 {
         return Ok(NoData)
@@ -143,6 +150,16 @@ fn restore_archive_scan_with_packs(mut sink: s3.Client, head: format.ArchiveHead
     let (take first_manifest, init) = restore_archive_manifest(mut sink, parent, inc, kind,
         rows[0u64], op_ms)?
     let mut walk = restore_scan_start(target, floor, first_manifest, init)?
+    if let Some(mut queries) = window {
+        expiry_branch_edge(mut queries, first_manifest.next_branch)?
+        for row in first_manifest.branches {
+            expiry_query_times(mut queries, row.id, row.at)?
+            if row.at >= queries.cutoff {
+                queries.earliest_transition = floor.boundary.base_ordinal
+            }
+        }
+    }
+    walk.window = replace(mut window, None)
     walk.inspect_direct = inspect
     let mut cursor = 0u64
     let mut interval_number = list.len(idx.intervals)
@@ -187,8 +204,8 @@ fn restore_archive_scan_with_packs(mut sink: s3.Client, head: format.ArchiveHead
                 let key = format.archive_key(head.store, inc, rel)
                 let raw = restore_archive_bytes(mut sink, key, history.direct_history_ref(d),
                     op_ms)?
-                let _ = failure_result_from_rep(history.verify_direct_pack(objects, key, head.store,
-                    d, raw))?
+                let _ = failure_result_from_rep(
+                    history.verify_direct_pack(objects, key, head.store, d, raw))?
                 expiry_hold(mut held, rel)?
             }
             list.clear(mut walk.direct)
@@ -207,6 +224,7 @@ fn restore_archive_scan_with_packs(mut sink: s3.Client, head: format.ArchiveHead
     if cursor != list.len(rows) {
         return Error(failure_from_rep(format.disk_fault("archive-index", 72, Order)))
     }
+    window = replace(mut walk.window, None)
     Ok(restore_finish(take walk))
 }
 

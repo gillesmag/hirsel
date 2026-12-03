@@ -32,7 +32,14 @@ pub type RestoreResolution: send =
     | BelowFloor(RestoreToken)
     | VersionAbsent
 
+type WindowQueries {
+    cutoff: u64,
+    earliest_transition: u64,
+    points: Map[(u32, u64), ()]
+}
+
 type RestoreScan {
+    window: Option[WindowQueries],
     inspect_direct: bool,
     direct: List[Arc[format.DirectBlob]],
     target: RestoreTarget,
@@ -116,6 +123,17 @@ fn restore_note(mut walk: RestoreScan, token: RestoreToken, branch_id: u32, tran
 
 fn restore_scan_base(mut walk: RestoreScan, token: RestoreToken, m: manifest.PageManifest,
     activation: history.HistoryActivation, independent: bool) -> Result[(), Error] {
+    if let Some(mut window) = walk.window {
+        expiry_branch_edge(mut window, m.next_branch)?
+        for row in m.branches {
+            expiry_query_times(mut window, row.id, row.at)?
+            if row.at >= window.cutoff && (token == walk.floor || (!independent && !map.contains(
+                walk.tips, row.id)) || (row.id == 0 && m.main_transition)) {
+                window.earliest_transition = order.min(window.earliest_transition,
+                    token.boundary.base_ordinal)
+            }
+        }
+    }
     let wanted = restore_wanted(walk.target)
     let added = !map.contains(walk.tips, wanted)
     walk.base = token
@@ -141,38 +159,47 @@ fn restore_scan_event(mut walk: RestoreScan, token: RestoreToken, file: String,
             if walk.inspect_direct {
                 for op in commit.data {
                     if let Some(d) = view op.direct {
-                        failure_result_from_rep(types.capacity(list.try_reserve(mut walk.direct,
-                            1)))?
+                        failure_result_from_rep(
+                            types.capacity(list.try_reserve(mut walk.direct, 1)))?
                         list.push(mut walk.direct, arc.share(d))
                     }
                 }
             }
             failure_result_from_rep(format.replay_within_limits(file, walk.limits, commit))?
             let Some(tip) = restore_tip(walk.tips, commit.branch) else {
-                return Error(failure_from_rep(format.disk_fault(file, token.boundary.frame_end,
-                    Malformed)))
+                return Error(
+                    failure_from_rep(format.disk_fault(file, token.boundary.frame_end, Malformed)))
             }
             if int.checked_add(tip.0, 1u64) != Some(commit.version) || commit.at < tip.1 {
-                return Error(failure_from_rep(format.disk_fault(file, token.boundary.frame_end,
-                    Order)))
+                return Error(
+                    failure_from_rep(format.disk_fault(file, token.boundary.frame_end, Order)))
             }
             map.insert(mut walk.tips, commit.branch, (commit.version, commit.at))
             commit.branch
         },
         Fork(take f) => {
             let Some(parent) = restore_tip(walk.tips, f.parent) else {
-                return Error(failure_from_rep(format.disk_fault(file, token.boundary.frame_end,
-                    Malformed)))
+                return Error(
+                    failure_from_rep(format.disk_fault(file, token.boundary.frame_end, Malformed)))
             }
             if f.id < walk.next_branch || f.id == 4294967295 || f.forked_at != parent.0 {
-                return Error(failure_from_rep(format.disk_fault(file, token.boundary.frame_end,
-                    Order)))
+                return Error(
+                    failure_from_rep(format.disk_fault(file, token.boundary.frame_end, Order)))
             }
             failure_result_from_rep(types.capacity(map.try_reserve(mut walk.tips, 1)))?
             map.insert(mut walk.tips, f.id, parent)
             walk.next_branch = f.id + 1
             f.id
         },
+    }
+    if let Some(mut window) = walk.window {
+        let tip = option.unwrap(restore_tip(walk.tips, id))
+        expiry_query_times(mut window, id, tip.1)?
+        if tip.1 >= window.cutoff {
+            window.earliest_transition = order.min(window.earliest_transition,
+                token.boundary.base_ordinal)
+        }
+        expiry_branch_edge(mut window, walk.next_branch)?
     }
     restore_note(mut walk, token, id, true)
     Ok(())
@@ -222,10 +249,10 @@ fn restore_scan_start(target: RestoreTarget, token: RestoreToken, m: manifest.Pa
     }
     let wanted = restore_wanted(target)
     let genesis = m.generation == 1 && m.branches[0u64].version == 0 && m.next_branch == 1
-    let mut walk = RestoreScan(inspect_direct: false, direct: list.new(), target, tips: map.new(),
-        next_branch: m.next_branch, physical: token, floor: token, birth_covered: genesis ||
-        wanted >= m.next_branch, first: None, latest_point: None, selected: None, gap: None,
-        base: token, activation, limits: m.limits)
+    let mut walk = RestoreScan(window: None, inspect_direct: false, direct: list.new(), target,
+        tips: map.new(), next_branch: m.next_branch, physical: token, floor: token,
+        birth_covered: genesis || wanted >= m.next_branch, first: None, latest_point: None,
+        selected: None, gap: None, base: token, activation, limits: m.limits)
     restore_scan_base(mut walk, token, m, activation, true)?
     Ok(take walk)
 }

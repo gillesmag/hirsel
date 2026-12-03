@@ -43,6 +43,7 @@ pkg_v1.Package(
         ("archive-preview-mount.hirsel", "store"),
         ("archive-preview-bucket.hirsel", "store"),
         ("archive-expiry.hirsel", "store"),
+        ("archive-expiry-window.hirsel", "store"),
         ("archive-expiry-verify.hirsel", "store"),
         ("transfer-builder.hirsel", "transfer"),
         ("transfer-child.hirsel", "transfer"),

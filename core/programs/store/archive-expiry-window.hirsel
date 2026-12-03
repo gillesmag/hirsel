@@ -1,0 +1,96 @@
+// At(branch_id, t) changes at a recorded branch timestamp, or one tick later
+// (Future and gap edges). Include the cutoff in every branch's partition.
+fn expiry_query(mut window: WindowQueries, branch_id: u32, at: u64) -> Result[(), Error] {
+    let key = (branch_id, order.max(window.cutoff, at))
+    if !map.contains(window.points, key) {
+        failure_result_from_rep(types.capacity(map.try_reserve(mut window.points, 1)))?
+        map.insert(mut window.points, key, ())
+    }
+    Ok(())
+}
+
+fn expiry_query_times(mut window: WindowQueries, branch_id: u32, at: u64) -> Result[(), Error] {
+    expiry_query(mut window, branch_id, window.cutoff)?
+    expiry_query(mut window, branch_id, at)?
+    expiry_query(mut window, branch_id, int.saturating_add(at, 1))?
+    // An unobserved id between two observed ids can have different birth evidence.
+    expiry_query(mut window, int.saturating_add(branch_id, 1), window.cutoff)
+}
+
+fn expiry_branch_edge(mut window: WindowQueries, next_id: u32) -> Result[(), Error] {
+    expiry_query(mut window, next_id, window.cutoff)?
+    expiry_query(mut window, int.saturating_sub(next_id, 1), window.cutoff)
+}
+
+fn expiry_same_point(x: RestorePoint, y: RestorePoint) -> bool {
+    x.token == y.token && x.branch == y.branch && x.version == y.version && x.at == y.at &&
+        x.main_version == y.main_version && x.main_at == y.main_at && x.activation ==
+        y.activation && x.binding == y.binding
+}
+
+fn expiry_same_resolution(a: RestoreResolution, b: RestoreResolution) -> bool {
+    match (a, b) {
+        (RestorePresent(x), RestorePresent(y)) => expiry_same_point(x, y),
+        (Past(x), Past(y)) => expiry_same_point(x, y),
+        (Future(x), Future(y)) => expiry_same_point(x, y),
+        (InGap(x, hi), InGap(y, top)) => x == y && hi == top,
+        (BelowFloor(_), BelowFloor(_)) => true,
+        (NoData, NoData) => true,
+        _ => false,
+    }
+}
+
+// Pin the full index and try physical bases newest first. Identical tokens
+// prove that a restore uses the same native bytes even across equal-time ties.
+// A proposed floor can also change proof of absence after branch removal.
+fn expiry_window_floor(mut src: s3.Client, head: format.ArchiveHeadRep, rows: List[
+    format.ArchiveBaseRowRep], cutoff: u64, upper_ordinal: u64, op_ms: u64) -> Result[
+    format.ArchiveBaseRowRep, Error] waits {
+    if list.len(rows) == 0 {
+        return Error(Missing("retained base"))
+    }
+    let mut queries = Some(
+        WindowQueries(cutoff, earliest_transition: upper_ordinal, points: map.new()))
+    let mut held: Map[String, ()] = map.new()
+    let _ = scan_archive_window(mut src, head, Latest, op_ms, false, mut held, mut queries)?
+    let WindowQueries(points: take points, earliest_transition, ..) = option.unwrap(take queries)
+    let mut oracle: List[((u32, u64), RestoreResolution)] = list.new()
+    failure_result_from_rep(types.capacity(list.try_reserve(mut oracle, map.len(points))))?
+    let mut upper_base = earliest_transition
+    for (q, _) in points {
+        let answer = restore_archive_scan(mut src, head, At(q.0, q.1), op_ms)?
+        let limit = match answer {
+            RestorePresent(p) => p.token.boundary.base_ordinal,
+            Past(p) => p.token.boundary.base_ordinal,
+            Future(p) => p.token.boundary.base_ordinal,
+            InGap(low, _) => low.boundary.base_ordinal,
+            _ => upper_base,
+        }
+        upper_base = order.min(upper_base, limit)
+        if upper_base == rows[0u64].base_ordinal {
+            return Ok(format.archive_base_summary(rows[0u64]))
+        }
+        list.push(mut oracle, (q, take answer))
+    }
+    let mut i = list.len(rows)
+    while i > 1 limit i {
+        i -= 1
+        let base = view rows[i]
+        if base.base_ordinal > upper_base {
+            continue
+        }
+        let candidate = expiry_candidate(head, base)?
+        let mut same = true
+        for (q, answer) in oracle {
+            let actual = restore_archive_scan(mut src, candidate, At(q.0, q.1), op_ms)?
+            if !expiry_same_resolution(answer, actual) {
+                same = false
+                break
+            }
+        }
+        if same {
+            return Ok(format.archive_base_summary(base))
+        }
+    }
+    Ok(format.archive_base_summary(rows[0u64]))
+}

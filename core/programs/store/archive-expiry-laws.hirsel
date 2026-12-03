@@ -1,7 +1,10 @@
 @test
 fn test_la7_expiry_fences(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33477)
-    let answer = expiry_law_run(d, sim, r, tasks)
+    let answer = match expiry_law_run(d, sim, r, tasks) {
+        Ok(()) => expiry_branch_history(d, sim, r, tasks),
+        Error(take why) => Error(take why),
+    }
     let _ = s3.bucket.finish(take sim)
     answer
 }
@@ -49,7 +52,7 @@ fn expiry_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
     let idx = failure_result_from_rep(
         history.archive_restore_index(mut inspect, head2, EachRequest(DF_OP_MS)))?
     let bases = restore_base_rows(mut inspect, head2, idx, DF_OP_MS)?
-    let floor = expiry_select(bases, KeepFromBase(wanted), None)?
+    let floor = expiry_select(bases, wanted)?
     let mut earlier: Map[u64, format.ArchivePackRefRep] = map.new()
     let mut shared: Option[format.ArchivePackRefRep] = None
     let mut order_index = list.len(idx.pages)
@@ -375,7 +378,7 @@ fn preview_eraser_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
     let idx = failure_result_from_rep(
         history.archive_restore_index(mut inspect, before, EachRequest(DF_OP_MS)))?
     let bases = restore_base_rows(mut inspect, before, idx, DF_OP_MS)?
-    let floor = expiry_select(bases, KeepFromBase(later.token.boundary.base_ordinal), None)?
+    let floor = expiry_select(bases, later.token.boundary.base_ordinal)?
     if floor.frontier.first_index_ordinal <= 1 || later.token == initial.token {
         fail("old incarnation has no higher index frontier")
     }
@@ -602,6 +605,75 @@ fn timeline_expiry_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -
     }
     if timeline_law_outcome(floor_capture, archive) != "Lost" {
         fail("L-A7: a missing promised pack at the floor's base was not Lost")
+    }
+    close(take db)
+}
+
+fn expiry_branch_history(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let src = disk_test_directory(d)
+    let work = disk_test_directory(d)
+    let sink = arch_law_sink_client(sim, tasks, 901, "branch-expiry/")?
+    let mut inspect = arch_law_sink_client(sim, tasks, 902, "branch-expiry/")?
+    let settings = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64),
+        op_ms: Some(DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64),
+        task_bytes: None)
+    let auth = archived(log_authority(src), take sink, 1)?
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r,
+        archive_law_plan(archive_hold_options(true), settings)) {
+        Ok(take opened) => take opened,
+        Error(Refusal(error: take problem, ..)) => return Error(take problem),
+    }
+    let rows = archive_hold_table(mut db)?
+    let _ = archive_drain(mut db, 32)?
+    let early = checkpoint(mut db)?
+    durable(mut db, early)?
+    let _ = archive_drain(mut db, 32)?
+    let _ = archive_hold_put(mut db, rows, 0, 0x11, 64)?
+    let _ = archive_drain(mut db, 32)?
+    let source = snapshot(db)
+    let (side, born) = fork(mut db, "side", source)?
+    durable(mut db, born)?
+    let slot = branch_index(db, side)?
+    let _ = archive_drain(mut db, 32)?
+    let start_ms = s3.client_wall_ms(inspect)
+    for delta in [40u64, 80u64] {
+        let keep: Option[fn(Error) -> bool] = None
+        let Committed(done) = append_transaction_at(mut db, slot, start_ms + delta, None, keep,
+            scoped fn(mut tx: Tx) -> Result[(), Error] {
+            put(mut tx, rows, delta, b"side")
+        })? else {
+            fail("side write refused")
+        }
+        durable(mut db, done.ticket)?
+        let _ = archive_drain(mut db, 32)?
+        let cut = checkpoint(mut db)?
+        durable(mut db, cut)?
+        let _ = archive_drain(mut db, 32)?
+    }
+    let cutoff = start_ms + 50
+    let before = match resolve_at(mut inspect, db.store, side.id, cutoff, DF_OP_MS)? {
+        RestorePresent(found) => found,
+        Future(point) => fail("side tip \(point.at) before cutoff \(cutoff)"),
+        Past(point) => fail("side first at \(point.at) beyond cutoff \(cutoff)"),
+        InGap(_, _) => fail("fixture opened a gap before expiry"),
+        _ => fail("side missing before expiry"),
+    }
+    if before.at != start_ms + 40 {
+        fail("wrong side version before expiry")
+    }
+    let keep = ArchiveExpirySettings(keep_from: KeepFromTime(cutoff))
+    let review = archive_expire(mut inspect, db.store, keep, None, None, work, DF_OP_MS)?
+    let raised = archive_expire(mut inspect, db.store, keep, None, Some(review.plan), work,
+        DF_OP_MS)?
+    if raised.deleted == 0 || raised.plan.floor == raised.plan.previous {
+        fail("branch protection kept an unreachable pre-fork base")
+    }
+    let RestorePresent(after) = resolve_at(mut inspect, db.store, side.id, cutoff, DF_OP_MS)? else {
+        fail("time expiry erased the side branch at the cutoff")
+    }
+    if before.token != after.token || before.version != after.version {
+        fail("time expiry changed the side branch boundary")
     }
     close(take db)
 }
