@@ -59,8 +59,16 @@ def third_party_rust_binary(name, platform = {}, **kwargs):
         kwargs["incoming_transition"] = "root//tools/buck2:host_transition"
     cargo.rust_binary(name = name, platform = platform, target_compatible_with = compatible, exec_compatible_with = _compile_constraints(name), **_flags(kwargs))
 
-def third_party_buildscript_run(name, **kwargs):
-    buildscript_run(name = name, **kwargs)
+def third_party_buildscript_run(name, package_name, **kwargs):
+    if package_name == "aws-lc-sys":
+        # The store-retain link kit uses the distribution libc even in checked builds.
+        # Pass the matching headers through the build script's relocatable CC shim.
+        flags = {
+            "linux-x86_64": ["--sysroot=$(location root//tools/buck2/native-toolchain:dist-sysroot-amd64)"],
+            "linux-arm64": ["--sysroot=$(location root//tools/buck2/native-toolchain:dist-sysroot-arm64)"],
+        }
+        kwargs["cxx_flags"] = selects.apply(get_reindeer_platforms(), lambda platform: flags.get(platform, []))
+    buildscript_run(name = name, package_name = package_name, **kwargs)
 
 def third_party_cxx_library(name, platform = {}, **kwargs):
     compatible = _compatible(platform, kwargs)
