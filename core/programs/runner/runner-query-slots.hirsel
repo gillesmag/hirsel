@@ -20,7 +20,18 @@ type BoundSlot: send {
     ready: Option[own[send] fn(store.Snapshot) -> Result[(), store.Error]]
 }
 
+pub type RowCheck = fn(Row) -> Result[(), std.codec.DecodeError]
+
+pub fn row_checks[H: send](s: Slots[H]) -> List[RowCheck] {
+    let mut checks: List[RowCheck] = list.with_capacity(list.len(s.declared))
+    for declaration in s.declared {
+        list.push(mut checks, declaration.check)
+    }
+    take checks
+}
+
 type SlotDeclaration[H: send]: send {
+    check: RowCheck,
     description: SlotSchema,
     bind: own[send] fn(H, SlotSchema) -> Result[BoundSlot, RegisterError]
 }
@@ -67,8 +78,32 @@ fn declare_slot[H: send, K, V: codec](mut s: Slots[H], take name: String, kind: 
     map.insert(mut s.numbers, clone(name), int.truncate(position))
     let description = SlotSchema(name: take name, kind: kind, key: take key,
         key_json: take key_json, value: take value)
+    let check: RowCheck = match ordered {
+        Some(_) => fn(row: Row) -> Result[(), std.codec.DecodeError] {
+            if list.len(row.key) < 4u64 {
+                return Error(Invalid(0u64))
+            }
+            let ordered_key: std.codec.Key[K] = std.codec.key_of()
+            let _ = std.codec.decode_key(ordered_key, list.slice(row.key, 4u64, list.len(row.key)))?
+            if let Some(raw) = view row.value {
+                let codec: std.codec.Codec[V] = std.codec.of()
+                std.codec.validate(codec, raw)?
+            }
+            Ok(())
+        },
+        None => fn(row: Row) -> Result[(), std.codec.DecodeError] {
+            if list.len(row.key) != 4u64 {
+                return Error(Invalid(0u64))
+            }
+            if let Some(raw) = view row.value {
+                let codec: std.codec.Codec[V] = std.codec.of()
+                std.codec.validate(codec, raw)?
+            }
+            Ok(())
+        },
+    }
     list.push(mut s.declared,
-        SlotDeclaration(description: take description, bind: take bind_handle))
+        SlotDeclaration(check: check, description: take description, bind: take bind_handle))
     Ok(())
 }
 
@@ -187,13 +222,13 @@ fn map_slots[Outer: send, H: send](take input: Slots[H], select: fn(Outer) -> H)
     let Slots(declared: take definitions, numbers: take numbers) = take input
     let mut declared: List[SlotDeclaration[Outer]] = list.with_capacity(list.len(definitions))
     for take definition in take definitions {
-        let SlotDeclaration(description: take description, bind: take bind_selector) =
+        let SlotDeclaration(check: check, description: take description, bind: take bind_selector) =
             take definition
         let projected = fn(handles: Outer, schema: SlotSchema) -> Result[BoundSlot, RegisterError] {
             bind_selector(select(handles), schema)
         }
         list.push(mut declared,
-            SlotDeclaration(description: take description, bind: take projected))
+            SlotDeclaration(check: check, description: take description, bind: take projected))
     }
     Slots(declared: take declared, numbers: take numbers)
 }

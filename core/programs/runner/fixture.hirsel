@@ -24,7 +24,7 @@ pub type Replied[R] {
 
 pub type Seen {
     version: u64,
-    rows: List[runner.SubRow]
+    rows: List[runner.Row]
 }
 
 // What the fixture's own tasks spend beyond operate's allowance: the phase forwarder,
@@ -74,23 +74,13 @@ pub opaque type Fixture {
     dialer: Option[std.wsock.Dialer],
 }
 
-type Sub: send {
-    id: u32,
-    ready: bool,
-    // The place's Ended outcome for this subscription.
-    ended: Option[runner.Outcome],
-    rows: List[runner.SubRow]
-}
-
 pub opaque type Client {
     conn: wire_client.Conn,
     keys: List[Bytes],
     next_p: u64,
     // The last connection-local id an unrecovered call used (H5).
     next_local: u64,
-    next_sub: u32,
-    subs: List[Sub],
-    version: u64,
+    images: client.PublicationState,
     lost: bool,
     generation: u64,
     tasks: Tasks,
@@ -166,7 +156,8 @@ pub fn granted_entry[G, A: codec, R: codec](f: StaticFn[fn(G, runner.Caller, tak
 pub opaque type ViewEntry[A, R]: shareable + send {
     key: Bytes,
     args: std.codec.Codec[A],
-    reply: std.codec.Codec[R]
+    reply: std.codec.Codec[R],
+    row_checks: List[runner.RowCheck]
 }
 
 fn view_entry[F, H: send, A: codec, R: codec](f: StaticFn[F], declared: runner.Slots[H]) ->
@@ -177,7 +168,7 @@ fn view_entry[F, H: send, A: codec, R: codec](f: StaticFn[F], declared: runner.S
     let identity = code.identity(f)
     let key = runner.entry_key(identity, result.unwrap(std.codec.schema_fingerprint(args)),
         std.codec.fingerprint_of(schema), None)
-    ViewEntry(key: take key, args: args, reply: reply)
+    ViewEntry(key: take key, args: args, reply: reply, row_checks: runner.row_checks(declared))
 }
 
 pub fn query_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, take A) -> Result[
@@ -449,8 +440,8 @@ pub fn client(f: Fixture, budget: client.WorkerBudget, take offered: Option[Byte
     let deadline = std.clock.deadline_after_ms(host.mono_ns(f.clock), within_ms)
     match connect(f, budget, take offered, within_ms) {
         Ok(take c) => Ok(Client(conn: take c, keys: clone(f.keys), next_p: 0u64, next_local: 0u64,
-            next_sub: 0u32, subs: list.new(), version: 0u64, lost: false, generation: 0u64,
-            tasks: f.tasks, clock: f.clock)),
+            images: client.publications(), lost: false, generation: 0u64, tasks: f.tasks,
+            clock: f.clock)),
         Error(Underfunded(shortage)) => Error(Underfunded(shortage)),
         Error(_) => if host.mono_ns(f.clock) >= deadline {
             Error(Deadline(within_ms))
@@ -559,8 +550,8 @@ fn fixture_client(take opened: wire_client.Conn, keys: List[Bytes], resume: Opti
         conn.stream = r.stream
         next_p = r.next
     }
-    Ok(Client(conn: take conn, keys: take held, next_p: next_p, next_local: 0u64, next_sub: 0u32,
-        subs: list.new(), version: 0u64, lost: false, generation: 0u64, tasks: tasks, clock: clock))
+    Ok(Client(conn: take conn, keys: take held, next_p: next_p, next_local: 0u64,
+        images: client.publications(), lost: false, generation: 0u64, tasks: tasks, clock: clock))
 }
 
 // Identity returned by the place in Welcome after binding the credential.
@@ -568,103 +559,50 @@ pub fn bound_caller(c: Client) -> store.Caller {
     clone(c.conn.caller)
 }
 
-fn find_sub(subs: List[Sub], id: u32) -> Option[u64] {
-    for i in 0u64 .. list.len(subs) {
-        if subs[i].id == id {
-            return Some(i)
-        }
-    }
-    None
-}
-
-fn named(ids: List[u32], id: u32) -> bool {
-    for x in ids {
-        if x == id {
-            return true
-        }
-    }
-    false
-}
-
-// Applies one Batch to the subscription caches as the client cache does: in wire order, a
-// Complete group restarts its sub from an empty image, then each row replaces or removes its key.
-fn apply(mut c: Client, version: u64, groups: List[runner.Group]) {
-    for group in groups {
-        let (sub, whole, rows) = match group {
-            Complete(sub, _, rows) => (sub, true, rows),
-            Delta(sub, _, rows, _) => (sub, false, rows),
-        }
-        let Some(at) = find_sub(c.subs, sub) else {
-            continue
-        }
-        if whole {
-            c.subs[at].rows = list.new()
-            c.subs[at].ready = true
-        }
-        for row in rows {
-            let mut kept: List[runner.SubRow] = list.new()
-            for old in c.subs[at].rows {
-                if old.key != row.key {
-                    list.push(mut kept, clone(old))
-                }
-            }
-            if let Some(_) = row.value {
-                list.push(mut kept,
-                    runner.SubRow(sub: sub, key: clone(row.key), value: clone(row.value)))
-            }
-            c.subs[at].rows = take kept
-        }
-    }
-    c.version = version
-}
-
-fn end_sub(mut c: Client, id: u32, take why: runner.Outcome) {
-    if let Some(at) = find_sub(c.subs, id) {
-        c.subs[at].ended = Some(take why)
+fn publication_error(take issue: client.PublicationError) -> CallError {
+    match take issue {
+        Decode(why) => Decode(why),
+        Protocol(take why) => Protocol(take why),
+        SubscriptionEnded(take why) => SubscriptionEnded(take why),
+        Closed => Closed,
     }
 }
 
-type Step = Answered(runner.Outcome, u64) | Applied | Gone | Bad(String) | TimedOut
-
-// The call whose Outcome a step awaits: a stored call's position, or an unrecovered call's
-// connection-local id.
-type Awaited = Position(u64) | Local(u64) | Nothing
+type Step = Answered(runner.Outcome, u64) | Applied | Gone | Bad(CallError) | TimedOut
 
 // Takes the next event and applies it, and answers the awaited call's Outcome when it carries it.
-fn step(mut c: Client, want: Awaited) -> Step waits {
+fn step(mut c: Client, want: client.ReplyTarget) -> Step waits {
     if c.lost {
         return Gone
     }
     match wire_client.wait(c.conn) {
-        Got(Batch(version, _, _, take groups, take done, take local)) => {
-            apply(mut c, version, groups)
-            match want {
-                Position(p) => {
-                    for take d in take done {
-                        let runner.Done(stream: stream, p: at, outcome: take outcome) = take d
-                        if stream == c.conn.stream && at == p {
-                            return Answered(take outcome, version)
-                        }
-                    }
-                },
-                Local(id) => {
-                    for take d in take local {
-                        let runner.LocalDone(id: at, outcome: take outcome) = take d
-                        if at == id {
-                            return Answered(take outcome, version)
-                        }
-                    }
-                },
-                Nothing => (),
+        Got(take frame, _) => {
+            let applied = match client.publish(mut c.images, take frame, want) {
+                Ok(take publication) => take publication,
+                Error(take why) => return Bad(publication_error(take why)),
             }
-            Applied
+            let reply = match take applied {
+                Applied(_, take reply) => take reply,
+                Invalidated(_, _, take frames, take reply) => {
+                    for take next in take frames {
+                        if let Error(_) = channel.send(c.conn.to, Send(take next)) {
+                            c.lost = true
+                            if let None = reply {
+                                return Gone
+                            }
+                            break
+                        }
+                    }
+                    take reply
+                },
+                SubscriptionClosed(_, _) => None,
+                NoContent => None,
+            }
+            match take reply {
+                Some(take outcome) => Answered(take outcome, client.publication_version(c.images)),
+                None => Applied,
+            }
         },
-        Got(Ended(sub, take why)) => {
-            end_sub(mut c, sub, take why);
-            Applied
-        },
-        Got(Reset(_, _, _, _, _)) => Bad("Reset"),
-        Got(_) => Applied,
         Woke(g) => if g == c.generation {
             TimedOut
         } else {
@@ -698,18 +636,22 @@ pub fn call[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A, deadl
     Result[Replied[R], CallError] waits {
     let slot = match slot_of(c, e.key) {
         Some(s) => s,
-        None => return Ok(Replied(answer: Refused(NoEntry), version: c.version))
+        None => return Ok(
+            Replied(answer: Refused(NoEntry), version: client.publication_version(c.images)))
     }
     let arg = encoded(e.args, a)?
     let p = c.next_p
-    let (sent, awaited) = if e.local {
+    let check: client.ReplyCheck = fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
+        std.codec.validate(e.reply, raw)
+    }
+    let (sent, awaited): (Result[(), wire_client.SendError], client.ReplyTarget) = if e.local {
         // H5: the one send of an unrecovered call, on no stream position.
         c.next_local += 1u64
-        (wire_client.try_send_local(c.conn, c.next_local, slot, deadline_ms, take arg), Local(
-            c.next_local))
+        (wire_client.try_send_local(c.conn, c.next_local, slot, deadline_ms, take arg),
+            ConnectionLocal(c.next_local, check))
     } else {
-        (wire_client.try_send_call(c.conn, c.conn.stream, p, slot, deadline_ms, take arg), Position(
-            p))
+        (wire_client.try_send_call(c.conn, c.conn.stream, p, slot, deadline_ms, take arg), Stored(
+            c.conn.stream, p, e.kind, check))
     }
     match sent {
         Ok(()) => (),
@@ -737,25 +679,23 @@ pub fn call[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A, deadl
             Applied => (),
             TimedOut => (),
             Gone => return Error(Closed),
-            Bad(take why) => return Error(Protocol(take why)),
+            Bad(take why) => return Error(take why),
         }
     }
 }
 
 // What a bounded wait waits for: a subscription's first complete image, or its image at a version.
-type Goal = Opened(u64) | Reached(u64, u64)
+type Goal = Opened(u32) | Reached(u32, u64)
 
 fn met(c: Client, goal: Goal) -> Option[Result[(), CallError]] {
     let (at, version) = match goal {
         Opened(at) => (at, 0u64),
         Reached(at, version) => (at, version)
     }
-    if let Some(why) = view c.subs[at].ended {
-        Some(Error(SubscriptionEnded(clone(why))))
-    } else if c.subs[at].ready && c.version >= version {
-        Some(Ok(()))
-    } else {
-        None
+    match client.opened(c.images, at, None) {
+        Error(take why) => Some(Error(publication_error(take why))),
+        Ok(true) if client.publication_version(c.images) >= version => Some(Ok(())),
+        _ => None,
     }
 }
 
@@ -769,7 +709,7 @@ fn wait_until(mut c: Client, within_ms: u64, goal: Goal) -> Result[(), CallError
     let alarm = wire_client.alarm(c.conn, c.tasks, c.clock, at, c.generation)
     let mut outcome: Result[(), CallError] = Error(Deadline(within_ms))
     loop {
-        match step(mut c, Nothing) {
+        match step(mut c, NoReply) {
             Applied => {
                 if let Some(r) = met(c, goal) {
                     outcome = r;
@@ -782,7 +722,7 @@ fn wait_until(mut c: Client, within_ms: u64, goal: Goal) -> Result[(), CallError
                 break
             },
             Bad(take why) => {
-                outcome = Error(Protocol(take why));
+                outcome = Error(take why);
                 break
             },
             Answered(_, _) => (),
@@ -799,29 +739,21 @@ pub fn subscribe[A: codec, R](mut c: Client, e: ViewEntry[A, R], take a: A, with
         None => return Error(Protocol("entry not in the place"))
     }
     let arg = encoded(e.args, a)?
-    let id = c.next_sub
-    c.next_sub += 1u32
-    list.push(mut c.subs, Sub(id: id, ready: false, ended: None, rows: list.new()))
+    let id = client.track_query(mut c.images, slot, clone(arg), e.reply, e.row_checks)
     if let Error(_) = channel.send(c.conn.to, Send(Subscribe(id, slot, take arg, None, None,
         None))) {
+        let _ = client.forget_publication(mut c.images, id)
         return Error(Closed)
     }
-    let at = list.len(c.subs) - 1u64
-    wait_until(mut c, within_ms, Opened(at))?
+    wait_until(mut c, within_ms, Opened(id))?
     Ok(id)
 }
 
 // Ends a subscription. Rows a later Batch still carries for it are ignored.
 pub fn unsubscribe(mut c: Client, sub: u32) -> () waits {
-    let Some(at) = find_sub(c.subs, sub) else {
-        return
+    if let Some(wire_id) = client.forget_publication(mut c.images, sub) {
+        let _ = channel.send(c.conn.to, Send(Unsubscribe(wire_id)))
     }
-    let last = list.len(c.subs) - 1u64
-    if at != last {
-        list.swap(mut c.subs, at, last)
-    }
-    let _ = list.pop(mut c.subs)
-    let _ = channel.send(c.conn.to, Send(Unsubscribe(sub)))
 }
 
 // Closes the client's connection and joins its reader and writer.
@@ -837,13 +769,9 @@ pub fn close(take c: Client) -> () waits {
 
 pub fn seen_at(mut c: Client, sub: u32, version: u64, within_ms: u64) -> Result[Seen,
     CallError] waits {
-    let at = match find_sub(c.subs, sub) {
-        Some(i) => i,
-        None => return Error(Closed)
-    }
-    wait_until(mut c, within_ms, Reached(at, version))?
-    let rows: List[runner.SubRow] = clone(c.subs[at].rows)
-    Ok(Seen(version: c.version, rows: take rows))
+    wait_until(mut c, within_ms, Reached(sub, version))?
+    let rows = client.publication_rows(c.images, sub) ?=> publication_error
+    Ok(Seen(version: client.publication_version(c.images), rows: take rows))
 }
 
 type RelayPipe: send {

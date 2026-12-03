@@ -125,6 +125,7 @@ pkg_v1.Package(
         ("schedule.hirsel", "schedule"),
         ("schedule-cron.hirsel", "schedule"),
         ("client.hirsel", "client"),
+        ("client-publication.hirsel", "client"),
         ("client-events.hirsel", "client"),
         ("client-queue.hirsel", "client"),
         ("fixture.hirsel", "fixture"),

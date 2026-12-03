@@ -99,6 +99,7 @@ type Phase = Unsent | Asking | OnWire
 // One call the client owes a result for (RUNNER-SPEC §3 "Started calls"). The head of the queue
 // is the only one on the wire.
 type Flight {
+    validate: Validator,
     tag: u64,
     // The waiting `call` or `settle` takes this result. A started call's goes to `finished`.
     held: bool,
@@ -155,18 +156,6 @@ pub type Seen[R] {
     rows: List[runner.Row]
 }
 
-type Sub {
-    argument: Bytes,
-    wire_id: u32,
-    slot: u32,
-    event: bool,
-    validate: own[send] fn(Bytes) -> Result[(), std.codec.DecodeError],
-    value: Option[Bytes],
-    rows: Map[(u16, Bytes), runner.Row],
-    // The version of the last Batch whose group for this sub carried a non-empty diff.
-    changed_at: u64,
-}
-
 pub opaque type Signal: send {
     to: Sender[wire_client.Incoming]
 }
@@ -188,12 +177,7 @@ pub opaque type Client {
     next_p: u64,
     // The last connection-local id an unrecovered call used (H5).
     next_local: u64,
-    next_sub: u32,
-    subs: Map[u32, Sub],
-    handles: Map[u32, u32],
-    // The Ended outcome of a subscription the place ended, kept until `unsubscribe`.
-    ended: Map[u32, runner.Outcome],
-    version: u64,
+    images: PublicationState,
     bookmark: Option[store.Position],
     clock: Clock,
     window: wire_client.ClientWindow,
@@ -292,7 +276,8 @@ pub fn participating_entry[H, S, A: codec, R: codec, E: codec](f: StaticFn[fn(mu
 // A typed query. It is read through Subscribe (`subscribe`, `fence`) and is never a `Callee`:
 // the place refuses a Call that names a query (RUNNER-SPEC §1.2 "Reading a query").
 pub opaque type ViewEntry[A, R]: shareable + send {
-    callee: Callee[A, R]
+    callee: Callee[A, R],
+    row_checks: List[runner.RowCheck]
 }
 
 pub fn view_entry_key[A, R](e: ViewEntry[A, R]) -> Bytes {
@@ -307,7 +292,8 @@ fn view_entry[F, H: send, A: codec, R: codec](f: StaticFn[F], declared: runner.S
     let identity = code.identity(f)
     let key = runner.entry_key(identity, result.unwrap(std.codec.schema_fingerprint(args)),
         std.codec.fingerprint_of(schema), None)
-    ViewEntry(callee: Callee(key: take key, kind: Query, local: false, args: args, reply: reply))
+    ViewEntry(callee: Callee(key: take key, kind: Query, local: false, args: args, reply: reply),
+        row_checks: runner.row_checks(declared))
 }
 
 pub fn query_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, take A) -> Result[
@@ -443,10 +429,9 @@ fn new_client(tasks: Tasks, take d: wire_client.Destination, keys: List[Bytes],
     let window = cell.get(conn.window)
     Ok(Client(conn: Some(take conn), mailbox: None, sig: take sig, pending_wake: false,
         expired: false, last_close_code: close_code, tasks, destination: take d, auth: take auth,
-        caller: take caller, keys: clone(keys), stream, next_p, next_local: 0u64, next_sub: 0u32,
-        subs: map.new(), handles: map.new(), ended: map.new(), version: 0u64, bookmark: None, clock,
-        window, head: None, queue: deque.new(), landed: deque.new(), held: None, note: None,
-        noting: Some(take noting)))
+        caller: take caller, keys: clone(keys), stream, next_p, next_local: 0u64,
+        images: publications(), bookmark: None, clock, window, head: None, queue: deque.new(),
+        landed: deque.new(), held: None, note: None, noting: Some(take noting)))
 }
 
 pub fn last_close_code(c: Client) -> Option[u16] {
@@ -488,47 +473,6 @@ pub fn close(take c: Client) waits {
     }
 }
 
-// Groups apply in wire order: a Complete replaces the sub's image, a Delta edits it.
-fn apply(mut c: Client, version: u64, take groups: List[runner.Group]) {
-    for take group in take groups {
-        let Some(sub) = map.get(c.handles, runner.group_sub(group)) else {
-            continue
-        }
-        let Some(take held) = map.remove(mut c.subs, sub) else {
-            continue
-        }
-        let mut s = take held
-        let rows = match take group {
-            Complete(_, take value, take rows) => {
-                s.value = Some(take value)
-                s.rows = map.new()
-                s.changed_at = version
-                take rows
-            },
-            Delta(_, take value, take rows, _) => {
-                if let Some(take raw_value) = take value {
-                    s.value = Some(take raw_value)
-                    s.changed_at = version
-                }
-                take rows
-            },
-        }
-        if list.len(rows) > 0u64 {
-            s.changed_at = version
-        }
-        for take row in take rows {
-            let key: (u16, Bytes) = (row.slot, clone(row.key))
-            if row.value != None {
-                map.insert(mut s.rows, take key, take row)
-            } else {
-                let _ = map.remove(mut s.rows, key)
-            }
-        }
-        map.insert(mut c.subs, sub, take s)
-    }
-    c.version = version
-}
-
 fn write(mut c: Client, take f: runner.Frame) -> Result[(), CallError] waits {
     let Some(conn) = view c.conn else {
         return Error(Closed)
@@ -559,7 +503,7 @@ fn direct(mut c: Client, until: u64, within_ms: u64, visit: EventVisitor) -> Res
             return Error(Deadline(within_ms))
         }
         match channel.receive_until(conn.from, At(c.clock, until)) {
-            Ok(Got(take frame)) => return Ok(take frame),
+            Ok(Got(take frame, _)) => return Ok(take frame),
             Ok(Woke(0u64)) => {
                 c.pending_wake = true
             },
@@ -573,7 +517,7 @@ fn direct(mut c: Client, until: u64, within_ms: u64, visit: EventVisitor) -> Res
 fn consume(mut c: Client, take next: wire_client.Incoming, visit: EventVisitor) -> Result[bool,
     CallError] waits {
     match take next {
-        Got(take f) => {
+        Got(take f, _) => {
             absorb(mut c, take f, visit)?
             tend(mut c, visit)
             Ok(false)
@@ -615,22 +559,9 @@ fn disconnect(mut c: Client, visit: EventVisitor) waits {
         }
     }
     c.mailbox = Some((channel.sender(c.sig), take inbox))
-    let mut ids: List[u32] = list.with_capacity(map.len(c.subs))
-    let mut gaps: List[u32] = list.new()
-    for (id, sub) in c.subs {
-        if sub.event && sub.value != None {
-            list.push(mut gaps, id)
-        }
-        list.push(mut ids, id)
-    }
-    for id in ids {
-        let _ = map.update(mut c.subs, id, scoped fn(mut sub: Sub) {
-            sub.value = None
-            sub.rows = map.new()
-        })
-    }
-    c.handles = map.new()
-    let previous = replace(mut c.version, 0u64)
+    let ids = subscription_ids(c.images)
+    let gaps = clear_images(mut c.images, ids, false)
+    let previous = replace(mut c.images.version, 0u64)
     for id in gaps {
         (visit)(c, Gap(id, previous))
     }
@@ -662,108 +593,89 @@ fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
     c.window = cell.get(conn.window)
     c.next_local = 0u64
     c.conn = Some(take conn)
-    let ids = subscription_ids(c)
-    resubscribe(mut c, ids)?
+    let ids = subscription_ids(c.images)
+    let frames = subscriptions(mut c.images, ids)
+    resubscribe(mut c, take frames)?
     if moved {
         return Error(CallerChanged)
     }
     Ok(())
 }
 
-fn subscription_ids(c: Client) -> List[u32] {
-    let mut ids: List[u32] = list.with_capacity(map.len(c.subs))
-    for (id, _) in c.subs {
-        list.push(mut ids, id)
-    }
-    list.sort(mut ids, fn(a: u32, b: u32) -> Order {
-        order.compare(a, b)
-    })
-    take ids
-}
-
-fn resubscribe(mut c: Client, ids: List[u32]) -> Result[(), CallError] waits {
-    for id in ids {
-        let wire_id = c.next_sub
-        c.next_sub += 1u32
-        let frame = option.unwrap(map.update(mut c.subs, id, scoped fn(mut sub: Sub) ->
-            runner.Frame {
-            sub.wire_id = wire_id
-            Subscribe(wire_id, sub.slot, clone(sub.argument), None, None, None)
-        }))
-        map.insert(mut c.handles, wire_id, id)
+fn resubscribe(mut c: Client, take frames: List[runner.Frame]) -> Result[(), CallError] waits {
+    for take frame in take frames {
         write(mut c, take frame)?
     }
     Ok(())
 }
 
-type Awaited = Position(store.StreamId, u64, runner.Kind) | Local(u64) | Nothing
-
-fn step(mut c: Client, take f: runner.Frame, want: Awaited, visit: EventVisitor) -> Result[Option[
-    runner.Outcome], CallError] waits {
-    match take f {
-        Batch(version, _, _, take groups, take done, take local) => {
-            let events = stage_events(c, groups)?
-            apply(mut c, version, take groups)
-            remember(mut c, version)
-            let reply = awaited_reply(mut c, want, take done, take local)
-            visit_events(c, version, take events, visit)
-            return Ok(take reply)
-        },
-        Ended(wire_id, take why) => {
-            if let Some(sub) = map.remove(mut c.handles, wire_id) {
-                let _ = map.remove(mut c.subs, sub)
-                map.insert(mut c.ended, sub, take why)
-            }
-        },
-        Reset(version, _, _, take done, take local) => {
-            remember(mut c, version)
-            reset_subs(mut c, visit)?
-            c.version = version
-            return Ok(awaited_reply(mut c, want, take done, take local))
-        },
-        Credit(epoch, grant) => {
-            wire_client.grant(mut c.window, epoch, grant)
-            if c.window.grant.calls > c.window.spent_calls || c.window.grant.byte_count >
-                c.window.spent_bytes {
-                let idle = wire_client.report_window(mut c.window, wire_client.IDLE_WINDOW,
-                    wire_client.IDLE_WINDOW)
-                write(mut c, take idle)?
-            }
-        },
-        _ => (),
+fn publication_error(take issue: PublicationError) -> CallError {
+    match take issue {
+        Decode(why) => Decode(why),
+        Protocol(take why) => Protocol(take why),
+        SubscriptionEnded(take why) => SubscriptionEnded(take why),
+        Closed => Closed,
     }
-    Ok(None)
+}
+
+fn accept_reply(mut c: Client, want: ReplyTarget, take reply: Option[runner.Outcome]) -> Option[
+    Landed] {
+    let Some(take answer) = take reply else {
+        return None
+    }
+    if let Stored(on, p, kind, _) = want {
+        if on == c.stream && wire_client.consumed(kind, answer) {
+            c.next_p = p + 1u64
+        }
+    }
+    Some(Landed(outcome: take answer, version: c.images.version))
+}
+
+fn step(mut c: Client, take f: runner.Frame, want: ReplyTarget, visit: EventVisitor) -> Result[
+    Option[Landed], CallError] waits {
+    if let Credit(epoch, grant) = f {
+        wire_client.grant(mut c.window, epoch, grant)
+        if c.window.grant.calls > c.window.spent_calls || c.window.grant.byte_count >
+            c.window.spent_bytes {
+            let idle = wire_client.report_window(mut c.window, wire_client.IDLE_WINDOW,
+                wire_client.IDLE_WINDOW)
+            write(mut c, take idle)?
+        }
+        return Ok(None)
+    }
+    match publish(mut c.images, take f, want) ?=> publication_error {
+        Applied(take events, take reply) => {
+            let version = c.images.version
+            remember(mut c, version)
+            let landed = accept_reply(mut c, want, take reply)
+            visit_events(c, version, take events, visit)
+            Ok(take landed)
+        },
+        Invalidated(previous, take gaps, take frames, take reply) => {
+            let version = c.images.version
+            remember(mut c, version)
+            for id in gaps {
+                (visit)(c, Gap(id, previous))
+            }
+            let landed = accept_reply(mut c, want, take reply)
+            if let Error(take why) = resubscribe(mut c, take frames) {
+                if let None = landed {
+                    return Error(take why)
+                }
+                // The Reset already settled the call at its version, even if the writer closed.
+                disconnect(mut c, visit)
+            }
+            Ok(take landed)
+        },
+        SubscriptionClosed(_, _) => Ok(None),
+        NoContent => Ok(None),
+    }
 }
 
 fn remember(mut c: Client, version: u64) {
     if let Some(conn) = view c.conn {
         c.bookmark = Some(wire_client.position(conn, version))
     }
-}
-
-fn awaited_reply(mut c: Client, want: Awaited, take done: List[runner.Done], take local: List[
-    runner.LocalDone]) -> Option[runner.Outcome] {
-    if let Position(on, position, kind) = want {
-        for take answer in take done {
-            let runner.Done(stream, p, outcome: take outcome, ..) = take answer
-            if stream == on && p == position {
-                // A settle answers a pending stream and leaves the client's position alone.
-                if stream == c.stream && wire_client.consumed(kind, outcome) {
-                    c.next_p = position + 1u64
-                }
-                return Some(take outcome)
-            }
-        }
-    }
-    if let Local(wanted) = want {
-        for take row in take local {
-            let runner.LocalDone(id, outcome: take outcome) = take row
-            if id == wanted {
-                return Some(take outcome)
-            }
-        }
-    }
-    None
 }
 
 // Wait for one transport frame, an external wake, or the caller's timer.
@@ -812,7 +724,7 @@ pub fn call[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A, deadl
 pub fn call_visiting[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A,
     deadline_ms: u32, visit: EventVisitor) -> Result[Replied[R], CallError] waits {
     let Some(slot) = slot_of(c, e.key) else {
-        return Ok(Replied(answer: Refused(NoEntry), version: c.version))
+        return Ok(Replied(answer: Refused(NoEntry), version: c.images.version))
     }
     let arg = encoded(e.args, a)?
     let who: store.Caller = clone(c.caller)
@@ -837,7 +749,7 @@ pub fn settle_visiting[A: codec, R: codec](mut c: Client, e: Callee[A, R], take 
         return Error(Protocol("settle: the pending call names another entry"))
     }
     let Some(slot) = slot_of(c, e.key) else {
-        return Ok(Replied(answer: Refused(NoEntry), version: c.version))
+        return Ok(Replied(answer: Refused(NoEntry), version: c.images.version))
     }
     let Pending(caller: take who, stream, p, arg: take arg, ..) = take pending
     // Cut again, or never reached the place: `land` hands the same handle back.
@@ -948,9 +860,9 @@ fn enqueue[A, R](mut c: Client, e: Callee[A, R], slot: Option[u32], take arg: By
     let ms: u64 = int.widen(deadline_ms)
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), ms)
     let fixed = at != None
-    deque.push_back(mut c.queue, Flight(tag, held, key: clone(e.key), slot, kind: e.kind,
-        local: e.local, arg: take arg, ms, until, caller: take caller, fixed, at, local_id: 0u64,
-        phase: Unsent, sent: false))
+    deque.push_back(mut c.queue, Flight(validate: validator(e.reply), tag, held, key: clone(e.key),
+        slot, kind: e.kind, local: e.local, arg: take arg, ms, until, caller: take caller, fixed,
+        at, local_id: 0u64, phase: Unsent, sent: false))
 }
 
 fn land(mut c: Client, take f: Flight, take result: Result[Landed, CallError]) {
@@ -1051,7 +963,7 @@ fn advance(mut c: Client) -> bool waits {
             return true
         }
         let Some(slot) = f.slot else {
-            let version = c.version
+            let version = c.images.version
             land(mut c, take f, Ok(Landed(outcome: Refused(NoEntry), version)))
             continue
         }
@@ -1132,7 +1044,7 @@ fn tend(mut c: Client, visit: EventVisitor) waits {
 fn absorb(mut c: Client, take frame: runner.Frame, visit: EventVisitor) -> Result[(),
     CallError] waits {
     let Some(take flight) = replace(mut c.head, None) else {
-        return match step(mut c, take frame, Nothing, visit) {
+        return match step(mut c, take frame, NoReply, visit) {
             Error(Closed) => {
                 disconnect(mut c, visit)
                 Ok(())
@@ -1142,7 +1054,7 @@ fn absorb(mut c: Client, take frame: runner.Frame, visit: EventVisitor) -> Resul
         }
     }
     let f = take flight
-    let heard: Result[Option[runner.Outcome], CallError] = match f.phase {
+    let heard: Result[Option[Landed], CallError] = match f.phase {
         Asking => match take frame {
             Credit(epoch, value) => {
                 wire_client.grant(mut c.window, epoch, value)
@@ -1150,30 +1062,28 @@ fn absorb(mut c: Client, take frame: runner.Frame, visit: EventVisitor) -> Resul
             },
             WindowRefused(epoch, size, limit) if epoch == c.window.epoch && size ==
                 wire_client.one_call(item_bytes(f)).head_bytes => Error(WindowRefused(size, limit)),
-            take next => step(mut c, take next, Nothing, visit),
+            take next => step(mut c, take next, NoReply, visit),
         },
         OnWire => {
-            let want: Awaited = if f.local {
-                Local(f.local_id)
+            let want: ReplyTarget = if f.local {
+                ConnectionLocal(f.local_id, f.validate)
             } else {
                 match f.at {
-                    Some((on, p)) => Position(on, p, f.kind),
-                    None => Nothing,
+                    Some((on, p)) => Stored(on, p, f.kind, f.validate),
+                    None => NoReply,
                 }
             }
             step(mut c, take frame, want, visit)
         },
-        Unsent => step(mut c, take frame, Nothing, visit),
+        Unsent => step(mut c, take frame, NoReply, visit),
     }
     match take heard {
         Ok(None) => {
             c.head = Some(take f)
         },
-        Ok(Some(Abandoned)) if f.local => land(mut c, take f, Error(LocallyUnknown)),
-        Ok(Some(take answer)) => {
-            let version = c.version
-            land(mut c, take f, Ok(Landed(outcome: take answer, version)))
-        },
+        Ok(Some(Landed(outcome: Abandoned, ..))) if f.local => land(mut c, take f,
+            Error(LocallyUnknown)),
+        Ok(Some(take answer)) => land(mut c, take f, Ok(take answer)),
         Error(Closed) => {
             c.head = Some(take f)
             disconnect(mut c, visit)
@@ -1281,7 +1191,7 @@ fn pump(mut c: Client, visit: EventVisitor) waits {
             }
         }
         match poll(c) {
-            Some(Got(take frame)) => {
+            Some(Got(take frame, _)) => {
                 if let Error(_) = absorb(mut c, take frame, visit) {
                     disconnect(mut c, visit)
                 }
@@ -1311,30 +1221,10 @@ fn replied[A, R](e: Callee[A, R], take outcome: runner.Outcome, version: u64) ->
     Ok(Replied(answer: take answer, version))
 }
 
-// A subscription the client no longer holds: the place's Ended outcome, a refusal by name
-// such as Budget's Room, or Closed when the connection lost it.
-fn gone(c: Client, sub: u32) -> CallError {
-    match map.get(c.ended, sub) {
-        Some(why) => SubscriptionEnded(clone(why)),
-        None => Closed,
-    }
-}
-
-// Whether `sub` holds an image and, given `after`, a Batch after that version changed it.
-fn opened(c: Client, sub: u32, after: Option[u64]) -> Result[bool, CallError] {
-    let Some(s) = map.get(c.subs, sub) else {
-        return Error(gone(c, sub))
-    }
-    Ok(s.value != None && match after {
-        Some(v) => s.changed_at > v,
-        None => true,
-    })
-}
-
 fn wait_until(mut c: Client, sub: u32, after: Option[u64], within_ms: u64, visit: EventVisitor) ->
     Result[(), CallError] waits {
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), within_ms)
-    while !opened(c, sub, after)? {
+    while !(opened(c.images, sub, after) ?=> publication_error) {
         tend(mut c, visit)
         match direct(mut c, until, within_ms, visit) {
             Ok(take f) => absorb(mut c, take f, visit)?,
@@ -1355,32 +1245,27 @@ fn wait_until(mut c: Client, sub: u32, after: Option[u64], within_ms: u64, visit
 
 pub fn subscribe[A: codec, R](mut c: Client, e: ViewEntry[A, R], take a: A, within_ms: u64) ->
     Result[Subscription[R], CallError] waits {
-    subscribe_visiting(mut c, e.callee, take a, within_ms, ignore_event)
+    subscribe_visiting(mut c, e.callee, take a, e.row_checks, None, within_ms, ignore_event)
 }
 
-fn begin_subscription[A: codec, R](mut c: Client, e: Callee[A, R], take a: A) -> Result[
-    Subscription[R], CallError] waits {
+fn begin_subscription[A: codec, R](mut c: Client, e: Callee[A, R], take a: A, row_checks: List[
+    runner.RowCheck], take payload: Option[Validator]) -> Result[Subscription[R], CallError] waits {
     let Some(slot) = slot_of(c, e.key) else {
         return Error(Protocol("entry not in the place"))
     }
     let arg = encoded(e.args, a)?
-    let id = c.next_sub
-    c.next_sub += 1u32
-    write(mut c, Subscribe(id, slot, clone(arg), None, None, None))?
-    let event = e.kind == Event
-    let codec = e.reply
-    let validate = fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
-        std.codec.validate(codec, raw)
+    let id = track(mut c.images, slot, clone(arg), e.reply, row_checks, take payload)
+    if let Error(take why) = write(mut c, Subscribe(id, slot, take arg, None, None, None)) {
+        let _ = forget_publication(mut c.images, id)
+        return Error(take why)
     }
-    map.insert(mut c.handles, id, id)
-    map.insert(mut c.subs, id, Sub(argument: take arg, wire_id: id, slot: slot, event: event,
-        validate: take validate, value: None, rows: map.new(), changed_at: 0u64))
     Ok(Subscription(id: id, key: clone(e.key), reply: e.reply))
 }
 
-fn subscribe_visiting[A: codec, R](mut c: Client, e: Callee[A, R], take a: A, within_ms: u64,
-    visit: EventVisitor) -> Result[Subscription[R], CallError] waits {
-    let handle = begin_subscription(mut c, e, take a)?
+fn subscribe_visiting[A: codec, R](mut c: Client, e: Callee[A, R], take a: A, row_checks: List[
+    runner.RowCheck], take payload: Option[Validator], within_ms: u64, visit: EventVisitor) ->
+    Result[Subscription[R], CallError] waits {
+    let handle = begin_subscription(mut c, e, take a, row_checks, take payload)?
     if let Error(take problem) = wait_until(mut c, handle.id, None, within_ms, visit) {
         unsubscribe(mut c, handle)
         return Error(take problem)
@@ -1390,49 +1275,32 @@ fn subscribe_visiting[A: codec, R](mut c: Client, e: Callee[A, R], take a: A, wi
 
 pub fn unsubscribe[R](mut c: Client, handle: Subscription[R]) -> () waits {
     let sub = handle.id
-    let _ = map.remove(mut c.ended, sub)
-    {
-        let Some(s) = map.get(c.subs, sub) else {
-            return
-        }
+    if let Some(s) = map.get(c.images.subs, sub) {
         if c.keys[int.widen(s.slot)] != handle.key {
             return
         }
     }
-    let Some(take removed) = map.remove(mut c.subs, sub) else {
-        return
+    if let Some(wire_id) = forget_publication(mut c.images, sub) {
+        let _ = write(mut c, Unsubscribe(wire_id))
     }
-    let _ = map.remove(mut c.handles, removed.wire_id)
-    let _ = write(mut c, Unsubscribe(removed.wire_id))
 }
 
 pub fn current[R](c: Client, handle: Subscription[R], version: u64) -> Result[Option[Seen[R]],
     CallError] {
-    let Some(s) = map.get(c.subs, handle.id) else {
-        return Error(gone(c, handle.id))
+    let Some(s) = map.get(c.images.subs, handle.id) else {
+        return Error(publication_error(gone(c.images, handle.id)))
     }
     if c.keys[int.widen(s.slot)] != handle.key {
         return Error(Protocol("entry does not match subscription"))
     }
-    if c.version < version {
+    if c.images.version < version {
         return Ok(None)
     }
     let Some(raw_value) = view s.value else {
         return Ok(None)
     }
     let value = std.codec.decode(handle.reply, raw_value) ?=> Decode
-    let mut rows: List[runner.Row] = list.with_capacity(map.len(s.rows))
-    for (_, row) in s.rows {
-        list.push(mut rows, clone(row))
-    }
-    std.list.sort(mut rows, fn(a: runner.Row, b: runner.Row) -> Order {
-        if a.slot == b.slot {
-            list.compare_bytes(a.key, b.key)
-        } else {
-            std.order.compare(a.slot, b.slot)
-        }
-    })
-    Ok(Some(Seen(version: c.version, value: take value, rows: take rows)))
+    Ok(Some(Seen(version: c.images.version, value: take value, rows: ordered_rows(s.rows))))
 }
 
 /// Waits until a Batch at a version after `after` carries a change for `sub`: a `Complete`, a new
@@ -1450,7 +1318,7 @@ pub fn changed[R](mut c: Client, sub: Subscription[R], after: u64, within_ms: u6
 // A one-shot read: the query's complete image at the publisher's base, then Unsubscribe.
 pub fn fence[A: codec, R](mut c: Client, e: ViewEntry[A, R], take a: A, tasks: Tasks,
     within_ms: u64) -> Result[Seen[R], CallError] waits {
-    let handle = begin_subscription(mut c, e.callee, take a)?
+    let handle = begin_subscription(mut c, e.callee, take a, e.row_checks, None)?
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), within_ms)
     let alarm = schedule(c, tasks, until)
     let mut pending = false

@@ -1,0 +1,377 @@
+// Native publication state. The socket and fixture drivers perform the returned effects.
+type Sub {
+    argument: Bytes,
+    wire_id: u32,
+    slot: u32,
+    payload: Option[Validator],
+    validate: Validator,
+    row_checks: List[runner.RowCheck],
+    value: Option[Bytes],
+    rows: Map[(u16, Bytes), runner.Row],
+    // The version of the last Batch whose group for this sub carried a non-empty diff.
+    changed_at: u64,
+}
+
+pub opaque type PublicationState {
+    next_sub: u32,
+    subs: Map[u32, Sub],
+    handles: Map[u32, u32],
+    // The Ended outcome of a subscription the place ended, kept until `unsubscribe`.
+    ended: Map[u32, runner.Outcome],
+    version: u64,
+}
+
+pub fn publications() -> PublicationState {
+    PublicationState(next_sub: 0u32, subs: map.new(), handles: map.new(), ended: map.new(),
+        version: 0u64)
+}
+
+fn fresh_instance(mut images: PublicationState) -> u32 {
+    let id = images.next_sub
+    images.next_sub += 1u32
+    id
+}
+
+pub fn publication_version(images: PublicationState) -> u64 {
+    images.version
+}
+
+pub type ReplyCheck = scoped[view] fn(Bytes) -> Result[(), std.codec.DecodeError]
+
+pub scoped type ReplyTarget =
+    Stored(store.StreamId, u64, runner.Kind, ReplyCheck)
+    | ConnectionLocal(u64, ReplyCheck)
+    | NoReply
+
+fn inspect_reply(want: ReplyTarget, take done: List[runner.Done], take local: List[
+    runner.LocalDone]) -> Result[Option[runner.Outcome], PublicationError] {
+    let mut reply: Option[runner.Outcome] = None
+    if let Stored(on, position, _, check) = want {
+        for take answer in take done {
+            if answer.stream == on && answer.p == position {
+                let runner.Done(outcome: take outcome, ..) = take answer
+                stage_reply(mut reply, take outcome, check)?
+            }
+        }
+    }
+    if let ConnectionLocal(id, check) = want {
+        for take answer in take local {
+            if answer.id == id {
+                let runner.LocalDone(outcome: take outcome, ..) = take answer
+                stage_reply(mut reply, take outcome, check)?
+            }
+        }
+    }
+    Ok(take reply)
+}
+
+fn stage_reply(mut reply: Option[runner.Outcome], take outcome: runner.Outcome, check: scoped fn(
+    Bytes) -> Result[(), std.codec.DecodeError]) -> Result[(), PublicationError] {
+    match outcome {
+        Returned(raw) => {
+            check(raw) ?=> Decode
+        },
+        InDoubt => return Error(Protocol("InDoubt")),
+        _ => (),
+    }
+    if let Some(_) = reply {
+        return Error(Protocol("duplicate call outcome"))
+    }
+    reply = Some(take outcome)
+    Ok(())
+}
+
+// Groups apply in wire order: a Complete replaces the sub's image, a Delta edits it.
+fn apply(mut images: PublicationState, version: u64, take groups: List[runner.Group]) {
+    for take group in take groups {
+        let Some(sub) = map.get(images.handles, runner.group_sub(group)) else {
+            continue
+        }
+        let Some(take held) = map.remove(mut images.subs, sub) else {
+            continue
+        }
+        let mut s = take held
+        let rows = match take group {
+            Complete(_, take value, take rows) => {
+                s.value = Some(take value)
+                s.rows = map.new()
+                s.changed_at = version
+                take rows
+            },
+            Delta(_, take value, take rows, _) => {
+                if let Some(take raw_value) = take value {
+                    s.value = Some(take raw_value)
+                    s.changed_at = version
+                }
+                take rows
+            },
+        }
+        if list.len(rows) > 0u64 {
+            s.changed_at = version
+        }
+        project(mut s.rows, take rows)
+        map.insert(mut images.subs, sub, take s)
+    }
+    images.version = version
+}
+
+pub fn project(mut image: Map[(u16, Bytes), runner.Row], take rows: List[runner.Row]) {
+    for take row in take rows {
+        let key: (u16, Bytes) = (row.slot, clone(row.key))
+        if row.value != None {
+            map.insert(mut image, take key, take row)
+        } else {
+            let _ = map.remove(mut image, key)
+        }
+    }
+}
+
+pub fn ordered_rows(image: Map[(u16, Bytes), runner.Row]) -> List[runner.Row] {
+    let mut rows: List[runner.Row] = list.with_capacity(map.len(image))
+    for (_, row) in image {
+        list.push(mut rows, clone(row))
+    }
+    std.list.sort(mut rows, fn(a: runner.Row, b: runner.Row) -> Order {
+        if a.slot == b.slot {
+            list.compare_bytes(a.key, b.key)
+        } else {
+            std.order.compare(a.slot, b.slot)
+        }
+    })
+    take rows
+}
+
+pub type PublicationError =
+    Decode(std.codec.DecodeError)
+    | Protocol(String)
+    | SubscriptionEnded(runner.Outcome)
+    | Closed
+
+pub type Publication =
+    Applied(List[EventOccurrence], Option[runner.Outcome])
+    | Invalidated(u64, List[u32], List[runner.Frame], Option[runner.Outcome])
+    | SubscriptionClosed(u32, runner.Outcome)
+    | NoContent
+
+// Validate the whole unit before installing any change or returning its effects.
+pub fn publish(mut images: PublicationState, take frame: runner.Frame, want: ReplyTarget) -> Result[
+    Publication, PublicationError] {
+    match take frame {
+        Batch(version, ..) if version < images.version => Error(Protocol(
+            "batch version decreased")),
+        Reset(version, ..) if version < images.version => Error(Protocol(
+            "reset version decreased")),
+        Ended(id, _) if id >= images.next_sub => Error(Protocol("unknown subscription instance")),
+        Batch(version, _, _, take groups, take done, take local) => {
+            let reply = inspect_reply(want, take done, take local)?
+            let events = validate_groups(images, groups)?
+            apply(mut images, version, take groups)
+            Ok(Applied(take events, take reply))
+        },
+        Reset(version, _, _, take done, take local) => {
+            let reply = inspect_reply(want, take done, take local)?
+            let ids = subscription_ids(images)
+            let gaps = clear_images(mut images, ids, true)
+            let previous = replace(mut images.version, version)
+            Ok(Invalidated(previous, take gaps, subscriptions(mut images, ids), take reply))
+        },
+        Ended(wire_id, take why) => {
+            if let Some(sub) = map.remove(mut images.handles, wire_id) {
+                let _ = map.remove(mut images.subs, sub)
+                map.insert(mut images.ended, sub, clone(why))
+                return Ok(SubscriptionClosed(sub, take why))
+            }
+            Ok(NoContent)
+        },
+        _ => Ok(NoContent),
+    }
+}
+
+fn subscription_ids(images: PublicationState) -> List[u32] {
+    let mut ids: List[u32] = list.with_capacity(map.len(images.subs))
+    for (id, _) in images.subs {
+        list.push(mut ids, id)
+    }
+    list.sort(mut ids, fn(a: u32, b: u32) -> Order {
+        order.compare(a, b)
+    })
+    take ids
+}
+
+fn subscriptions(mut images: PublicationState, ids: List[u32]) -> List[runner.Frame] {
+    let mut frames: List[runner.Frame] = list.with_capacity(list.len(ids))
+    for id in ids {
+        let wire_id = fresh_instance(mut images)
+        let frame = option.unwrap(map.update(mut images.subs, id, scoped fn(mut sub: Sub) ->
+            runner.Frame {
+            sub.wire_id = wire_id
+            Subscribe(wire_id, sub.slot, clone(sub.argument), None, None, None)
+        }))
+        map.insert(mut images.handles, wire_id, id)
+        list.push(mut frames, take frame)
+    }
+    take frames
+}
+
+// A subscription the client no longer holds: the place's Ended outcome, a refusal by name
+// such as Budget's Room, or Closed when the connection lost it.
+fn gone(images: PublicationState, sub: u32) -> PublicationError {
+    match map.get(images.ended, sub) {
+        Some(why) => SubscriptionEnded(clone(why)),
+        None => Closed,
+    }
+}
+
+// Whether `sub` holds an image and, given `after`, a Batch after that version changed it.
+pub fn opened(images: PublicationState, sub: u32, after: Option[u64]) -> Result[bool,
+    PublicationError] {
+    let Some(s) = map.get(images.subs, sub) else {
+        return Error(gone(images, sub))
+    }
+    Ok(s.value != None && match after {
+        Some(v) => s.changed_at > v,
+        None => true,
+    })
+}
+
+type Validator = own[send] fn(Bytes) -> Result[(), std.codec.DecodeError]
+
+fn track[R](mut images: PublicationState, slot: u32, take arg: Bytes, reply: std.codec.Codec[R],
+    row_checks: List[runner.RowCheck], take payload: Option[Validator]) -> u32 {
+    let id = fresh_instance(mut images)
+    let validate = validator(reply)
+    map.insert(mut images.handles, id, id)
+    map.insert(mut images.subs, id, Sub(argument: take arg, wire_id: id, slot: slot,
+        payload: take payload, validate: take validate, row_checks: clone(row_checks), value: None,
+        rows: map.new(), changed_at: 0u64))
+    id
+}
+
+fn validator[R](codec: std.codec.Codec[R]) -> Validator {
+    fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
+        std.codec.validate(codec, raw)
+    }
+}
+
+pub fn track_query[R](mut images: PublicationState, slot: u32, take arg: Bytes,
+    reply: std.codec.Codec[R], row_checks: List[runner.RowCheck]) -> u32 {
+    track(mut images, slot, take arg, reply, row_checks, None)
+}
+
+pub fn forget_publication(mut images: PublicationState, id: u32) -> Option[u32] {
+    let _ = map.remove(mut images.ended, id)
+    let Some(take sub) = map.remove(mut images.subs, id) else {
+        return None
+    }
+    let _ = map.remove(mut images.handles, sub.wire_id)
+    Some(sub.wire_id)
+}
+
+pub fn publication_rows(images: PublicationState, id: u32) -> Result[List[runner.Row],
+    PublicationError] {
+    let Some(sub) = map.get(images.subs, id) else {
+        return Error(gone(images, id))
+    }
+    Ok(ordered_rows(sub.rows))
+}
+
+pub type EventOccurrence {
+    sub: u32,
+    order: u32,
+    payload: Bytes
+}
+
+fn clear_images(mut images: PublicationState, ids: List[u32], include_queries: bool) -> List[u32] {
+    let mut gaps: List[u32] = list.new()
+    for id in ids {
+        let had_image = option.unwrap(map.update(mut images.subs, id, scoped fn(mut sub: Sub) ->
+            bool {
+            let established = sub.value != None && match sub.payload {
+                Some(_) => true,
+                None => include_queries,
+            }
+            sub.value = None
+            sub.rows = map.new()
+            sub.changed_at = 0u64
+            established
+        }))
+        if had_image {
+            list.push(mut gaps, id)
+        }
+    }
+    images.handles = map.new()
+    take gaps
+}
+
+fn validate_groups(images: PublicationState, groups: List[runner.Group]) -> Result[List[
+    EventOccurrence], PublicationError] {
+    let mut events: List[EventOccurrence] = list.new()
+    let mut completed: Map[u32, ()] = map.new()
+    let mut last_order: Map[u32, u32] = map.new()
+    for group in groups {
+        let wire_id = runner.group_sub(group)
+        if wire_id >= images.next_sub {
+            return Error(Protocol("unknown subscription instance"))
+        }
+        let Some(sub) = map.get(images.handles, wire_id) else {
+            continue
+        }
+        let Some(s) = map.get(images.subs, sub) else {
+            continue
+        }
+        match group {
+            Complete(_, raw, rows) => {
+                validate_rows(s.row_checks, rows)?
+                (s.validate)(raw) ?=> Decode
+                if s.value == None {
+                    map.insert(mut completed, sub, ())
+                }
+            },
+            Delta(_, value, rows, occurrences) => {
+                validate_rows(s.row_checks, rows)?
+                if s.value == None && !map.contains(completed, sub) {
+                    return Error(Protocol("delta before complete"))
+                }
+                if let Some(raw) = value {
+                    (s.validate)(raw) ?=> Decode
+                }
+                for occurrence in occurrences {
+                    let Some(check) = view s.payload else {
+                        return Error(Protocol("events on query"))
+                    }
+                    check(occurrence.payload) ?=> Decode
+                    if let Some(order) = map.get(last_order, sub) {
+                        if order >= occurrence.order {
+                            return Error(Decode(Invalid(0u64)))
+                        }
+                    }
+                    map.insert(mut last_order, sub, occurrence.order)
+                    list.push(mut events, EventOccurrence(sub: sub, order: occurrence.order,
+                        payload: clone(occurrence.payload)))
+                }
+            },
+        }
+    }
+    list.sort(mut events, fn(a: EventOccurrence, b: EventOccurrence) -> Order {
+        if a.order == b.order {
+            // Live wire IDs follow logical IDs, including every ordered resubscription.
+            std.order.compare(a.sub, b.sub)
+        } else {
+            std.order.compare(a.order, b.order)
+        }
+    })
+    Ok(take events)
+}
+
+fn validate_rows(checks: List[runner.RowCheck], rows: List[runner.Row]) -> Result[(),
+    PublicationError] {
+    for row in rows {
+        let slot: u64 = int.widen(row.slot)
+        if slot >= list.len(checks) {
+            return Error(Protocol("undeclared subscription slot"))
+        }
+        let check = checks[slot]
+        check(row) ?=> Decode
+    }
+    Ok(())
+}

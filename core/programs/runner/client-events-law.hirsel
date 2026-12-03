@@ -73,7 +73,8 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     }
     let mut initial: List[runner.Group] = list.new()
     let mut initial_rows: List[runner.Row] = list.new()
-    list.push(mut initial_rows, runner.Row(slot: 0u16, key: b"A", value: Some(b"old")))
+    list.push(mut initial_rows,
+        runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01A", value: Some(text_bytes(b"old"))))
     list.push(mut initial, Complete(query, b"\x01", take initial_rows))
     event_client_send(mut outgoing, mut output, seed.clock,
         Batch(1u64, Holder, 0u64, take initial, list.new(), list.new()))
@@ -93,7 +94,8 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         fail("E6 expected held call")
     }
     let mut rows: List[runner.Row] = list.new()
-    list.push(mut rows, runner.Row(slot: 0u16, key: b"A", value: Some(b"\x01")))
+    list.push(mut rows,
+        runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01A", value: Some(text_bytes(b"\x01"))))
     let mut groups: List[runner.Group] = list.new()
     let mut later: List[runner.GroupEvent] = list.new()
     list.push(mut later, runner.GroupEvent(order: 1u32, payload: b"B"))
@@ -103,7 +105,8 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     list.push(mut outer, runner.GroupEvent(order: 2u32, payload: b"A"))
     list.push(mut groups, Delta(0u32, None, take rows, take outer))
     let mut slot_rows: List[runner.Row] = list.new()
-    list.push(mut slot_rows, runner.Row(slot: 1u16, key: b"A", value: Some(b"new")))
+    list.push(mut slot_rows,
+        runner.Row(slot: 1u16, key: b"\x00\x00\x00\x01A", value: Some(b"\x00\x00\x00\x00")))
     list.push(mut groups, Delta(query, Some(b"\x02"), list.new(), list.new()))
     list.push(mut groups, Delta(query, None, take slot_rows, list.new()))
     event_client_send(mut outgoing, mut output, seed.clock,
@@ -129,8 +132,10 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     }
     let mut image: List[runner.Group] = list.new()
     let mut image_rows: List[runner.Row] = list.new()
-    list.push(mut image_rows, runner.Row(slot: 0u16, key: b"A", value: Some(b"one")))
-    list.push(mut image_rows, runner.Row(slot: 0u16, key: b"B", value: Some(b"two")))
+    list.push(mut image_rows,
+        runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01A", value: Some(text_bytes(b"one"))))
+    list.push(mut image_rows,
+        runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01B", value: Some(text_bytes(b"two"))))
     list.push(mut image, Complete(once, b"\x05", take image_rows))
     event_client_send(mut outgoing, mut output, seed.clock,
         Batch(2u64, Holder, 0u64, take image, list.new(), list.new()))
@@ -141,15 +146,90 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     if ended != once {
         fail("the one-shot read ended another subscription")
     }
+    let key = b"\x00\x00\x00\x01A"
+    let none_value = b"\x00\x00\x00\x00"
+    let optional = runner.Row(slot: 1u16, key: clone(key), value: Some(take none_value))
+    let text_row = runner.Row(slot: 0u16, key: clone(key), value: Some(text_bytes(b"again")))
+    let deletion = runner.Row(slot: 0u16, key: clone(key), value: None)
+    event_client_send(mut outgoing, mut output, seed.clock, Batch(3u64, Holder, 0u64, [Complete(
+        query, b"\x04", [take optional, clone(text_row)]), Delta(query, None, [take deletion],
+        list.new())], list.new(), list.new()))
+    event_client_send(mut outgoing, mut output, seed.clock, Batch(4u64, Holder, 0u64,
+        [Complete(query, b"\x07", [clone(text_row)])], list.new(), list.new()))
+    for bad in [runner.Row(slot: 1u16, key: clone(key), value: Some(b"\xff")), runner.Row(
+        slot: 0u16, key: b"\x01", value: None), runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01AB",
+        value: None), runner.Row(slot: 2u16, key: clone(key), value: None)] {
+        event_client_send(mut outgoing, mut output, seed.clock, Batch(5u64, Holder, 0u64, [Complete(
+            query, b"\x05", [clone(text_row), clone(bad)]), Complete(query, b"\x06", list.new())],
+            list.new(), list.new()))
+    }
+    event_client_send(mut outgoing, mut output, seed.clock, Batch(5u64, Holder, 0u64,
+        [Complete(query, b"\x05", list.new()), Delta(query, Some(b""), list.new(), list.new())],
+        list.new(), list.new()))
+    event_client_send(mut outgoing, mut output, seed.clock, Batch(5u64, Holder, 0u64, [Complete(
+        query, b"\x05", list.new()), Delta(0u32, None, list.new(), [runner.GroupEvent(order: 0u32,
+        payload: b"A"), runner.GroupEvent(order: 1u32, payload: b"")])], list.new(), list.new()))
+    event_client_send(mut outgoing, mut output, seed.clock,
+        Batch(3u64, Holder, 0u64, [Complete(query, b"\x05", list.new())], list.new(), list.new()))
+    event_client_send(mut outgoing, mut output, seed.clock,
+        Reset(3u64, Reader, 0u64, list.new(), list.new()))
+    event_client_send(mut outgoing, mut output, seed.clock, Ended(1000u32, Abandoned))
+    let occurrence = runner.GroupEvent(order: 0u32, payload: b"A")
+    event_client_send(mut outgoing, mut output, seed.clock, Batch(5u64, Holder, 0u64, [Delta(0u32,
+        None, list.new(), [clone(occurrence)]), Delta(0u32, None, list.new(), [take occurrence])],
+        list.new(), list.new()))
+    let Window(last_epoch, _, _, _) = result.unwrap(
+        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+        fail("expected demand for the final call")
+    }
+    event_client_send(mut outgoing, mut output, seed.clock, Credit(last_epoch, runner.CallCredit(
+        calls: 2u64, byte_count: 4096u64, share_calls: 1u32, share_bytes: 4096u64)))
+    let Window(..) = result.unwrap(
+        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+        fail("expected the final call's credit withdrawal")
+    }
+    let Call(last, _) = result.unwrap(
+        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+        fail("expected the final call")
+    }
+    let head = view last[0u64]
+    event_client_send(mut outgoing, mut output, seed.clock, Batch(5u64, Holder, 0u64, [Complete(
+        query, b"\x05", list.new()), Delta(0u32, None, list.new(),
+        [runner.GroupEvent(order: 0u32, payload: b"A")])],
+        [runner.Done(stream: head.stream, p: head.p, outcome: Returned(b""))], list.new()))
 }
 
-fn event_client_board(_tx: store.Tx, _h: (), _c: runner.Caller, take _topic: ()) -> Result[
+type LawTables: shareable + send {
+    text: store.Table[u8, Bytes],
+    optional: store.Table[u8, Option[u8]]
+}
+
+fn text_table(h: LawTables) -> store.Table[u8, Bytes] {
+    clone(h.text)
+}
+
+fn optional_table(h: LawTables) -> store.Table[u8, Option[u8]] {
+    clone(h.optional)
+}
+
+fn law_slots() -> runner.Slots[LawTables] {
+    let mut slots: runner.Slots[LawTables] = runner.slots()
+    result.unwrap(runner.slot(mut slots, "text", code.describe(text_table)))
+    result.unwrap(runner.slot(mut slots, "optional", code.describe(optional_table)))
+    take slots
+}
+
+fn text_bytes(raw: Bytes) -> Bytes {
+    result.unwrap(encoded((std.codec.of() : std.codec.Codec[Bytes]), raw))
+}
+
+fn event_client_board(_tx: store.Tx, _h: LawTables, _c: runner.Caller, take _topic: ()) -> Result[
     runner.Access[()], Capacity] {
     Ok(Allow(runner.Answer(value: (), covers: runner.covers())))
 }
 
-fn event_client_other(tx: store.Tx, handles: (), caller: runner.Caller, take topic: ()) -> Result[
-    runner.Access[()], Capacity] {
+fn event_client_other(tx: store.Tx, handles: LawTables, caller: runner.Caller, take topic: ()) ->
+    Result[runner.Access[()], Capacity] {
     event_client_board(tx, handles, caller, topic)
 }
 
@@ -157,14 +237,14 @@ fn event_client_unrelated(take _arg: ()) -> Result[u8, Capacity] {
     Ok(9u8)
 }
 
-fn client_snapshot_query(_tx: store.Tx, _handles: (), take argument: u8) -> Result[runner.Answer[
-    u8], Capacity] {
+fn client_snapshot_query(_tx: store.Tx, _handles: LawTables, take argument: u8) -> Result[
+    runner.Answer[u8], Capacity] {
     Ok(runner.Answer(value: argument, covers: runner.covers()))
 }
 
 fn held_event_row(applied: Client, feed: Subscription[()], version: u64) -> bool {
     let image = option.unwrap(result.unwrap(current(applied, feed, version)))
-    list.len(image.rows) == 1u64 && image.rows[0u64].value == Some(b"\x01")
+    list.len(image.rows) == 1u64 && image.rows[0u64].value == Some(text_bytes(b"\x01"))
 }
 
 fn visit_held_batch(applied: Client, notice: EventNotice, record: Sender[(u32, u8)],
@@ -181,8 +261,9 @@ fn visit_held_batch(applied: Client, notice: EventNotice, record: Sender[(u32, u
         }
         let snapshot = option.unwrap(result.unwrap(current(applied, query, version)))
         if snapshot.version != 2u64 || snapshot.value != 2u8 || list.len(snapshot.rows) != 2u64 ||
-            snapshot.rows[0u64].slot != 0u16 || snapshot.rows[0u64].value != Some(b"old") ||
-            snapshot.rows[1u64].slot != 1u16 || snapshot.rows[1u64].value != Some(b"new") {
+            snapshot.rows[0u64].slot != 0u16 || snapshot.rows[0u64].value != Some(
+            text_bytes(b"old")) || snapshot.rows[1u64].slot != 1u16 || snapshot.rows[1u64].value !=
+            Some(b"\x00\x00\x00\x00") {
             fail("query delta lost its value or a slot row")
         }
         result.unwrap(channel.try_send(record, (ordinal, payload)))
@@ -198,12 +279,12 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
     let peer = task.spawn(tasks, bytes 1048576u64,
         EventClientPeer(inbox: take inbox, clock: clock, inspected: take inspected),
         event_client_peer)
-    let first = result.unwrap(event_entry(
-        runner.feed(code.describe(event_client_board), std.codec.of_u8()), runner.slots()))
-    let second = result.unwrap(event_entry(
-        runner.feed(code.describe(event_client_other), std.codec.of_u8()), runner.slots()))
+    let first = result.unwrap(
+        event_entry(runner.feed(code.describe(event_client_board), std.codec.of_u8()), law_slots()))
+    let second = result.unwrap(
+        event_entry(runner.feed(code.describe(event_client_other), std.codec.of_u8()), law_slots()))
     let request = compute_entry(code.describe(event_client_unrelated))
-    let query = query_entry(code.describe(client_snapshot_query), runner.slots())
+    let query = query_entry(code.describe(client_snapshot_query), law_slots())
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, event_entry_key(first))
     list.push(mut keys, event_entry_key(second))
@@ -234,24 +315,57 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
         fail("query repair retained delta rows")
     }
     let read = result.unwrap(fence(mut connected, query, 82u8, tasks, 2000u64))
-    if read.value != 5u8 || list.len(read.rows) != 2u64 || read.rows[0u64].key != b"A" ||
-        read.rows[1u64].value != Some(b"two") {
+    if read.value != 5u8 || list.len(read.rows) != 2u64 || read.rows[0u64].key !=
+        b"\x00\x00\x00\x01A" || read.rows[1u64].value != Some(text_bytes(b"two")) {
         fail("a one-shot query read lost its value or rows")
     }
     if option.unwrap(result.unwrap(current(connected, snapshot, 2u64))).value != 3u8 {
         fail("a one-shot query read changed another subscription's image")
     }
-    let mut malformed: List[runner.Group] = list.new()
-    list.push(mut malformed, Complete(snapshot.id, b"\x04", list.new()))
-    list.push(mut malformed, Delta(snapshot.id, Some(b""), list.new(), list.new()))
-    if let Error(Decode(_)) = step(mut connected,
-        Batch(3u64, Holder, 0u64, take malformed, list.new(), list.new()), Nothing,
-        ignore_event) {} else {
-        fail("malformed query value was accepted")
+    let delivered = receive(connected)
+    {
+        let Got(frame, length) = view delivered else {
+            fail("expected the replacement batch from the wire reader")
+        }
+        let bytes_out = result.unwrap(
+            encoded((std.codec.of() : std.codec.Codec[runner.Frame]), frame))
+        if length != list.len(bytes_out) {
+            fail("Got lost the encoded WebSocket payload length")
+        }
     }
-    let retained = option.unwrap(result.unwrap(current(connected, snapshot, 2u64)))
-    if retained.version != 2u64 || retained.value != 3u8 {
-        fail("malformed batch published a partial image")
+    let _ = result.unwrap(consume(mut connected, take delivered, ignore_event))
+    let deleted = result.unwrap(changed(mut connected, snapshot, 2u64, 2000u64))
+    if deleted.value != 4u8 || list.len(deleted.rows) != 1u64 || deleted.rows[0u64].slot != 1u16 ||
+        deleted.rows[0u64].value != Some(b"\x00\x00\x00\x00") {
+        fail("tombstone and Complete lost a present optional value")
+    }
+    let readded = result.unwrap(changed(mut connected, snapshot, 3u64, 2000u64))
+    if readded.value != 7u8 || list.len(readded.rows) != 1u64 || readded.rows[0u64].slot != 0u16 ||
+        readded.rows[0u64].value != Some(text_bytes(b"again")) {
+        fail("Complete failed to replace from empty and re-add the deleted key")
+    }
+    let reject_event: EventVisitor = fn(_c: Client, _n: EventNotice) {
+        fail("invalid unit delivered an event")
+    }
+    for _ in 0u64 .. 10u64 {
+        match wait_visiting(mut connected, tasks,
+            std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64), reject_event) {
+            Error(Decode(_)) => (),
+            Error(Protocol(_)) => (),
+            _ => fail("invalid publication accepted"),
+        }
+        let retained = option.unwrap(result.unwrap(current(connected, snapshot, 0u64)))
+        if retained.version != 4u64 || retained.value != 7u8 || list.len(retained.rows) != 1u64 {
+            fail("malformed publication changed the image")
+        }
+    }
+    if let Error(LocallyUnknown) = call_visiting(mut connected, request, (), 2000u32,
+        reject_event) {} else {
+        fail("malformed reply settled the call")
+    }
+    let retained = option.unwrap(result.unwrap(current(connected, snapshot, 0u64)))
+    if retained.version != 4u64 || retained.value != 7u8 {
+        fail("a malformed reply published another group's update")
     }
     close(take connected)
     result.unwrap(task.join(take peer))
@@ -376,7 +490,7 @@ type ChangedPeer: send {
 
 fn changed_rows(take key: Bytes, take value: Bytes) -> List[runner.Row] {
     let mut rows: List[runner.Row] = list.new()
-    list.push(mut rows, runner.Row(slot: 0u16, key: take key, value: Some(take value)))
+    list.push(mut rows, runner.Row(slot: 0u16, key: take key, value: Some(text_bytes(value))))
     rows
 }
 
@@ -411,18 +525,20 @@ fn changed_peer(take seed: ChangedPeer) waits {
             fail("expected a query Subscribe")
         }
         let mut groups: List[runner.Group] = list.new()
-        list.push(mut groups, Complete(id, b"\x01", changed_rows(b"K", b"old")))
+        list.push(mut groups, Complete(id, b"\x01", changed_rows(b"\x00\x00\x00\x01K", b"old")))
         event_client_send(mut outgoing, mut output, seed.clock,
             Batch(1u64, Holder, 0u64, take groups, list.new(), list.new()))
         list.push(mut ids, id)
     }
     result.unwrap(channel.receive(seed.go))
     let mut only_b: List[runner.Group] = list.new()
-    list.push(mut only_b, Delta(ids[1u64], None, changed_rows(b"K", b"b2"), list.new()))
+    list.push(mut only_b,
+        Delta(ids[1u64], None, changed_rows(b"\x00\x00\x00\x01K", b"b2"), list.new()))
     event_client_send(mut outgoing, mut output, seed.clock,
         Batch(2u64, Holder, 0u64, take only_b, list.new(), list.new()))
     let mut only_a: List[runner.Group] = list.new()
-    list.push(mut only_a, Delta(ids[0u64], None, changed_rows(b"K", b"a3"), list.new()))
+    list.push(mut only_a,
+        Delta(ids[0u64], None, changed_rows(b"\x00\x00\x00\x01K", b"a3"), list.new()))
     event_client_send(mut outgoing, mut output, seed.clock,
         Batch(3u64, Holder, 0u64, take only_a, list.new(), list.new()))
     let Subscribe(over, 0u32, _, None, _, _) = result.unwrap(
@@ -436,7 +552,7 @@ fn changed_peer(take seed: ChangedPeer) waits {
         fail("expected the third live query")
     }
     let mut before: List[runner.Group] = list.new()
-    list.push(mut before, Complete(third, b"\x03", changed_rows(b"old", b"three")))
+    list.push(mut before, Complete(third, b"\x03", changed_rows(b"\x00\x00\x00\x01O", b"three")))
     event_client_send(mut outgoing, mut output, seed.clock,
         Batch(3u64, Holder, 0u64, take before, list.new(), list.new()))
     result.unwrap(channel.receive(seed.go))
@@ -453,10 +569,14 @@ fn changed_peer(take seed: ChangedPeer) waits {
             fail("Reset changed the subscription order, argument or instance")
         }
         previous = id
-        list.push(mut repair, Complete(id, [argument], changed_rows(b"new", [argument])))
+        list.push(mut repair, Complete(id, [argument], changed_rows(b"\x00\x00\x00\x01N", [
+            argument])))
     }
     event_client_send(mut outgoing, mut output, seed.clock,
         Batch(6u64, Reader, 0u64, take repair, list.new(), list.new()))
+    result.unwrap(channel.receive(seed.go))
+    event_client_send(mut outgoing, mut output, seed.clock,
+        Ended(previous, Refused(Budget(runner.Room(requested: 33u64, available: 12u64)))))
 }
 
 // A wait on A sleeps through a Batch that changes only B and returns A's rows from the next one.
@@ -470,7 +590,7 @@ fn changed_waits_for_its_own_subscription(clock: Clock, random: Random, tasks: T
     let (go, gate): (Sender[()], Receiver[()]) = channel.new(1u64)
     let peer = task.spawn(tasks, bytes 1048576u64,
         ChangedPeer(inbox: take inbox, clock: clock, go: take gate), changed_peer)
-    let query = query_entry(code.describe(client_snapshot_query), runner.slots())
+    let query = query_entry(code.describe(client_snapshot_query), law_slots())
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, view_entry_key(query))
     let mut connected = result.unwrap(client_dial(tasks, worker_cost(SocketWorkers), dialer, clock,
@@ -479,10 +599,12 @@ fn changed_waits_for_its_own_subscription(clock: Clock, random: Random, tasks: T
     let b = result.unwrap(subscribe(mut connected, query, 2u8, 2000u64))
     result.unwrap(channel.send(go, ()))
     let seen = result.unwrap(changed(mut connected, a, 1u64, 2000u64))
-    if seen.version != 3u64 || list.len(seen.rows) != 1u64 || seen.rows[0u64].value != Some(b"a3") {
+    if seen.version != 3u64 || list.len(seen.rows) != 1u64 || seen.rows[0u64].value != Some(
+        text_bytes(b"a3")) {
         fail("the wait on A returned on a Batch that changed only B")
     }
-    if option.unwrap(result.unwrap(current(connected, b, 3u64))).rows[0u64].value != Some(b"b2") {
+    if option.unwrap(result.unwrap(current(connected, b, 3u64))).rows[0u64].value != Some(
+        text_bytes(b"b2")) {
         fail("B lost its change")
     }
     match subscribe(mut connected, query, 3u8, 2000u64) {
@@ -519,8 +641,19 @@ fn changed_waits_for_its_own_subscription(clock: Clock, random: Random, tasks: T
     for (handle, value) in [(a, 1u8), (b, 2u8), (third, 4u8)] {
         let image = option.unwrap(result.unwrap(current(connected, handle, 6u64)))
         if image.version != 6u64 || image.value != value || list.len(image.rows) != 1u64 ||
-            image.rows[0u64].key != b"new" || image.rows[0u64].value != Some([value]) {
+            image.rows[0u64].key != b"\x00\x00\x00\x01N" || image.rows[0u64].value != Some(
+            text_bytes([value])) {
             fail("the original handle did not repair from empty")
+        }
+    }
+    result.unwrap(channel.send(go, ()))
+    let _ = result.unwrap(
+        wait_for(mut connected, tasks, std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64)))
+    for _ in 0u64 .. 2u64 {
+        match current(connected, handles[2u64], 0u64) {
+            Error(SubscriptionEnded(Refused(Budget(room)))) if room.requested == 33u64 &&
+                room.available == 12u64 => (),
+            _ => fail("Ended on the new wire instance lost its retained Budget")
         }
     }
     close(take connected)

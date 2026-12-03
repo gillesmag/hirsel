@@ -6,24 +6,20 @@ fn ignore_event(_applied: Client, _notice: EventNotice) {}
 
 pub opaque type EventEntry[K, R, P]: shareable + send {
     callee: Callee[K, R],
-    payload: std.codec.Codec[P]
+    payload: std.codec.Codec[P],
+    row_checks: List[runner.RowCheck]
 }
 
 pub fn event_entry[H: send, K: codec, R: codec, P](feed: runner.Feed[H, K, R, P],
     slots: runner.Slots[H]) -> Result[EventEntry[K, R, P], std.codec.EncodeError] {
     let key = runner.feed_key(feed, slots)?
     Ok(EventEntry(callee: Callee(key: take key, kind: Event, local: false, args: std.codec.of(),
-        reply: std.codec.of()), payload: runner.feed_payload(feed)))
+        reply: std.codec.of()), payload: runner.feed_payload(feed),
+        row_checks: runner.row_checks(slots)))
 }
 
 pub fn event_entry_key[K, R, P](entry: EventEntry[K, R, P]) -> Bytes {
     entry_key(entry.callee)
-}
-
-type EventOccurrence {
-    sub: u32,
-    order: u32,
-    payload: Bytes
 }
 
 pub fn subscribe_event[K: codec, R, P](mut c: Client, entry: EventEntry[K, R, P], take topic: K,
@@ -34,7 +30,8 @@ pub fn subscribe_event[K: codec, R, P](mut c: Client, entry: EventEntry[K, R, P]
 pub fn subscribe_event_visiting[K: codec, R, P](mut c: Client, entry: EventEntry[K, R, P],
     take topic: K, within_ms: u64, visit: EventVisitor) -> Result[Subscription[R],
     CallError] waits {
-    subscribe_visiting(mut c, entry.callee, take topic, within_ms, visit)
+    subscribe_visiting(mut c, entry.callee, take topic, entry.row_checks,
+        Some(validator(entry.payload)), within_ms, visit)
 }
 
 pub fn event_payload[K, R, P](entry: EventEntry[K, R, P], payload: Bytes) -> Result[P, CallError] {
@@ -42,83 +39,9 @@ pub fn event_payload[K, R, P](entry: EventEntry[K, R, P], payload: Bytes) -> Res
     Ok(take decoded)
 }
 
-fn reset_subs(mut c: Client, visit: EventVisitor) -> Result[(), CallError] waits {
-    let ids = subscription_ids(c)
-    let mut gaps: List[u32] = list.new()
-    for id in ids {
-        let had_image = option.unwrap(map.update(mut c.subs, id, scoped fn(mut sub: Sub) -> bool {
-            let ready = sub.value != None
-            sub.value = None
-            sub.rows = map.new()
-            sub.changed_at = 0u64
-            ready
-        }))
-        if had_image {
-            list.push(mut gaps, id)
-        }
-    }
-    c.handles = map.new()
-    for id in gaps {
-        (visit)(c, Gap(id, c.version))
-    }
-    resubscribe(mut c, ids)
-}
-
-fn stage_events(c: Client, groups: List[runner.Group]) -> Result[List[EventOccurrence], CallError] {
-    let mut events: List[EventOccurrence] = list.new()
-    let mut completed: List[u32] = list.new()
-    for group in groups {
-        let Some(sub) = map.get(c.handles, runner.group_sub(group)) else {
-            continue
-        }
-        let Some(s) = map.get(c.subs, sub) else {
-            continue
-        }
-        match group {
-            Complete(_, raw, _) => {
-                (s.validate)(raw) ?=> Decode
-                if s.value == None {
-                    list.push(mut completed, sub)
-                }
-            },
-            Delta(_, value, _, occurrences) => {
-                if s.value == None && !list.contains(completed, sub) {
-                    return Error(Protocol("delta before complete"))
-                }
-                if let Some(raw) = value {
-                    (s.validate)(raw) ?=> Decode
-                }
-                if !s.event && list.len(occurrences) != 0u64 {
-                    return Error(Protocol("events on query"))
-                }
-                let mut previous: Option[u32] = None
-                for occurrence in occurrences {
-                    if let Some(order) = previous {
-                        if order >= occurrence.order {
-                            return Error(Decode(Invalid(0u64)))
-                        }
-                    }
-                    previous = Some(occurrence.order)
-                    list.push(mut events, EventOccurrence(sub: sub, order: occurrence.order,
-                        payload: clone(occurrence.payload)))
-                }
-            },
-        }
-    }
-    Ok(take events)
-}
-
 fn visit_events(c: Client, version: u64, take events: List[EventOccurrence], visit: EventVisitor) {
-    let mut order = take events
-    list.sort(mut order, fn(a: EventOccurrence, b: EventOccurrence) -> Order {
-        if a.order == b.order {
-            std.order.compare(a.sub, b.sub)
-        } else {
-            std.order.compare(a.order, b.order)
-        }
-    })
-    for take occurrence in take order {
-        let EventOccurrence(sub, order: ordinal, payload: take raw) = take occurrence
+    for take occurrence in take events {
+        let EventOccurrence(sub, order: ordinal, payload: take raw, ..) = take occurrence
         (visit)(c, Occurrence(sub, version, ordinal, take raw))
     }
 }

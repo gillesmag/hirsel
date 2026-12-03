@@ -54,7 +54,8 @@ pub type Command: send =
 
 // The reader posts each frame, then Gone when it ends. A bounded wait posts Woke into the
 // same queue through `alarm`, so one receive sees a frame, the end or the bound in order.
-pub type Incoming: send = Got(runner.Frame) | Woke(u64) | Gone
+// Got carries the encoded message payload length, excluding WebSocket framing.
+pub type Incoming: send = Got(runner.Frame, u64) | Woke(u64) | Gone
 
 // A note-out registration: after the reader queues a frame or Gone, it try_sends `value` on
 // the sender. A full channel drops the note, since one note already waits there.
@@ -246,6 +247,7 @@ fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
             }
             match std.wsock.read(mut r, until) {
                 Ok(Message(take b)) => {
+                    let length = list.len(b)
                     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
                     let f = match std.codec.decode(codec, b) {
                         Ok(take f) => take f,
@@ -269,7 +271,7 @@ fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
                             })
                         }
                     } else {
-                        match channel.try_send(to, Got(take f)) {
+                        match channel.try_send(to, Got(take f, length)) {
                             Ok(()) => (),
                             Error(Full(take held)) => {
                                 clean = false
@@ -750,7 +752,7 @@ fn try_send_item(c: Conn, amount: u64, take call: runner.Frame) -> Result[(), Se
         while !can_send(window, amount) {
             match accept_wire(c, hear_wire(c)) {
                 Some(Gone) => return Error(Gone),
-                Some(Got(WindowRefused(epoch, size, limit))) if epoch == window.epoch && size ==
+                Some(Got(WindowRefused(epoch, size, limit), _)) if epoch == window.epoch && size ==
                     head.head_bytes => return Error(WindowRefused(size, limit)),
                 Some(take event) => cell.with(c.deferred, take event, fn(mut saved, take item) {
                     deque.push_back(mut saved, take item)
@@ -784,7 +786,7 @@ pub fn room_send(c: Conn, sub: u32, to: Option[u32], take message: Bytes) -> Res
             Some(Gone) => return Error(Eof),
             Some(take event) => {
                 let over = match event {
-                    Got(Ended(ended, _)) => ended == sub,
+                    Got(Ended(ended, _), _) => ended == sub,
                     _ => false,
                 }
                 cell.with(c.deferred, take event, fn(mut saved, take item) {
@@ -957,13 +959,13 @@ fn accept_wire(c: Conn, take event: Incoming) -> Option[Incoming] {
         cell.set(c.read_pending, false)
     }
     match take event {
-        Got(Credit(epoch, g)) => {
+        Got(Credit(epoch, g), _) => {
             let mut window = cell.get(c.window)
             grant(mut window, epoch, g)
             cell.set(c.window, window)
             None
         },
-        Got(SendCredit(total)) => {
+        Got(SendCredit(total), _) => {
             if total > cell.get(c.room_credit) {
                 cell.set(c.room_credit, total)
             }
@@ -982,7 +984,7 @@ fn deferred(c: Conn) -> Option[Incoming] {
 pub fn next(c: Conn) -> Result[runner.Frame, ReceiveError] waits {
     loop {
         match wait(c) {
-            Got(take f) => return Ok(take f),
+            Got(take f, _) => return Ok(take f),
             Woke(_) => (),
             Gone => return Error(Closed),
         }
@@ -996,7 +998,7 @@ pub fn try_next(c: Conn) -> Result[runner.Frame, ReceiveError] {
             None => accept_wire(c, try_wire(c)?),
         }
         match take event {
-            Some(Got(take f)) => return Ok(take f),
+            Some(Got(take f, _)) => return Ok(take f),
             Some(Gone) => return Error(Closed),
             _ => (),
         }

@@ -59,8 +59,8 @@ fn drive_expiry_at_bind(take job: Expiring) -> () waits {
 fn expiry_ends(wire: wire_client.Conn, context: String) -> () waits {
     loop {
         match wire_client.wait(wire) {
-            Got(Batch(_, _, _, _, done, _)) if list.len(done) != 0u64 => fail(clone(context)),
-            Got(_) => (),
+            Got(Batch(_, _, _, _, done, _), _) if list.len(done) != 0u64 => fail(clone(context)),
+            Got(_, _) => (),
             Woke(_) => (),
             Gone => break,
         }
@@ -248,9 +248,9 @@ fn drive_revoked(take job: Revocable) -> () waits {
     wire_client.send_call(wire, wire.stream, 0u64, 0u32, 10000u32, u64_arg(REVOKED_ROW))
     loop {
         match wire_client.wait(wire) {
-            Got(Batch(_, _, _, _, done, _)) if list.len(done) != 0u64 => fail(
+            Got(Batch(_, _, _, _, done, _), _) if list.len(done) != 0u64 => fail(
                 "bind_revoked: a revoked session was sent an outcome"),
-            Got(_) => (),
+            Got(_, _) => (),
             Woke(_) => (),
             Gone => break,
         }
