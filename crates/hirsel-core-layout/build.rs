@@ -22,6 +22,8 @@ fn main() {
             "-Oz",
             "-fPIC",
             "-ffreestanding",
+            "-ffunction-sections",
+            "-fdata-sections",
             "-c",
             source,
             "-o",
