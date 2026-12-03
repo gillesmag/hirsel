@@ -68,14 +68,18 @@ pub fn journal_resolve_prefix(mut service: JournalService, store: StoreId, prefi
 // The ask's Store, its claim under `attempt`, and `authority` attached to the reserved
 // slot; `None` when the ask's cause is already gone.
 fn janitor_claim(mut service: JournalService, take authority: Authority, take attempt: Bytes,
-    ask: host_stream.JanitorAsk) -> Result[Option[(Authority, StoreId, ClaimAuth)], Error] waits {
+    ask: host_stream.JanitorAsk, predecessor: Option[host_stream.StreamPredecessor]) -> Result[
+    Option[(Authority, StoreId, ClaimAuth)], Error] waits {
     let expected = janitor_ask_claim(ask)?
     let auth = ClaimAuth(expect: Some(take expected), expect_progress: None, attempt: take attempt,
         class: Continue)
     if !journal_janitor_still(mut service, ask)? {
         return Ok(None)
     }
-    let slot = journal_reserved_slot(mut service)?
+    let mut slot = journal_reserved_slot(mut service)?
+    if let Some(approved) = predecessor {
+        restrict_journal_slot(mut slot, ask.prefix, janitor_ask_store(ask), approved)?
+    }
     let attached = streamed(take authority, take slot)?
     Ok(Some((take attached, janitor_ask_store(ask), take auth)))
 }
@@ -84,7 +88,7 @@ fn stream_janitor_close_place(tasks: Tasks, mut service: JournalService, take au
     c: Clock, r: Random, options: OpenPlan, take attempt: Bytes, ask: host_stream.JanitorAsk) ->
     Result[JanitorClose, Error] waits {
     let Some((take attached, expect, take auth)) = janitor_claim(mut service, take authority,
-        take attempt, ask)? else {
+        take attempt, ask, None)? else {
         return Ok(JanitorCleaned)
     }
     let mut opts: OpenPlan = clone(options)
@@ -103,8 +107,21 @@ fn stream_janitor_close_place(tasks: Tasks, mut service: JournalService, take au
 pub fn janitor_close(tasks: Tasks, mut service: JournalService, take authority: Authority, c: Clock,
     r: Random, input: Opening, take attempt: Bytes, ask: JanitorAsk) -> Result[JanitorClose,
     Error] waits {
+    close_janitor_opening(tasks, mut service, take authority, c, r, input, take attempt, ask, None)
+}
+
+pub fn janitor_close_fleet(tasks: Tasks, mut service: JournalService, take authority: Authority,
+    c: Clock, r: Random, input: Opening, take attempt: Bytes, ask: JanitorAsk,
+    predecessor: host_stream.StreamPredecessor) -> Result[JanitorClose, Error] waits {
+    close_janitor_opening(tasks, mut service, take authority, c, r, input, take attempt, ask,
+        Some(clone(predecessor)))
+}
+
+fn close_janitor_opening(tasks: Tasks, mut service: JournalService, take authority: Authority,
+    c: Clock, r: Random, input: Opening, take attempt: Bytes, ask: JanitorAsk, predecessor: Option[
+    host_stream.StreamPredecessor]) -> Result[JanitorClose, Error] waits {
     let Some((take attached, expect, take auth)) = janitor_claim(mut service, take authority,
-        take attempt, ask)? else {
+        take attempt, ask, predecessor)? else {
         return Ok(JanitorCleaned)
     }
     let mut opening: Opening = clone(input)

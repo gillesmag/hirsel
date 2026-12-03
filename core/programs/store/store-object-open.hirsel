@@ -181,6 +181,14 @@ fn history_open_genesis[T](mut client: s3.Client, r: Random, holder: StoreId, op
             return Error(NotFound)
         }
     }
+    if let Some(attaching) = link {
+        let prefix = open_place_prefix(client)?
+        let designated = match host_stream.slot_genesis(attaching) {
+            Some(id) => id,
+            None => types.StoreKey(hi: 0, lo: 0),
+        }
+        failure_result_from_rep(host_stream.slot_admit(attaching, prefix, designated, None, true))?
+    }
     let limits = types.named_limits(optional_limits_to_rep(options.limits))
     let plan = fund(limits)?
     check_open_journal_floor(plan, limits.frame)?
@@ -225,15 +233,11 @@ fn history_open_genesis[T](mut client: s3.Client, r: Random, holder: StoreId, op
 
 // Recover and prepare_writer the state while the incumbent still holds the claim.
 // The returned register has already advanced its CLAIM entry.
-// With `link`, the head has no ATTACH and the Place is opened streamed
-// (§12.11.5, "No ATTACH"): the replace writes ATTACH naming the slot's
-// stream, and the CLAIM rides the stream as X's first frame there.
 fn history_open_existing[T](mut read_source: history.ObjectPackRead, c: Clock, r: Random,
     holder: StoreId, take first: history.HistoryCapture, options: BucketChoice,
     requested_levels: List[String], authority_kind: u8, mut workspace: history.HistoryBuffers,
-    mut link: Option[host_stream.SlotLink], prepare_writer: scoped fn(StoreId, u64, bool, s3.Client,
-    pager.JournalReplay) -> Result[T, Error]) -> Result[(history.HistoryRegister,
-    pager.JournalReplay, T, Bytes), Error] waits {
+    prepare_writer: scoped fn(StoreId, u64, bool, s3.Client, pager.JournalReplay) -> Result[T,
+    Error]) -> Result[(history.HistoryRegister, pager.JournalReplay, T, Bytes), Error] waits {
     let pair = first.head.pair
     let mut selected = take first
     let mut admitted: Option[(history.HistoryHead, pager.JournalReplay)] = None
@@ -241,8 +245,6 @@ fn history_open_existing[T](mut read_source: history.ObjectPackRead, c: Clock, r
         Ok(list.with_capacity(8))
     })?
     let mut pause = 10u64
-    // The slot's grant (epoch, inc, next seq), taken once for the first head.
-    let mut granted: Option[(u64, u64, u64)] = None
     let mut opening = disk_allocation(scoped fn() -> Result[BucketChoice, Error] {
         Ok(clone(options))
     })?
@@ -297,50 +299,13 @@ fn history_open_existing[T](mut read_source: history.ObjectPackRead, c: Clock, r
         if s3.deadline_after_ms(read_source.client, 0) >= read_source.deadline {
             return Error(Lost)
         }
-        let attach: Option[format.Attach] = match link {
-            Some(mut attaching) => {
-                let (inc, next_seq) = match granted {
-                    // A head moved to another epoch is another claimant's.
-                    Some((epoch, inc, next_seq)) => if epoch == head.pair.epoch + 1 {
-                        (inc, next_seq)
-                    } else {
-                        return Error(Lost)
-                    },
-                    None => {
-                        let place_prefix = open_place_prefix(read_source.client)?
-                        let (inc, next_seq) = failure_result_from_rep(host_stream.slot_attach(
-                            mut attaching, store_key_to_rep(store_key_from_rep(head.store)),
-                            head.pair.epoch + 1, place_prefix,
-                            limits_to_rep(limits_from_rep(replay.limits))))?
-                        granted = Some((head.pair.epoch + 1, inc, next_seq))
-                        (inc, next_seq)
-                    },
-                }
-                Some(format.Attach(settles: 0, live: Some(format.StreamRef(
-                    sid: host_stream.slot_sid(attaching), inc, from_seq: next_seq, from_frame: 0)),
-                    sealed: list.new()))
-            },
-            None => None,
-        }
         let attempt = history_replace_claim(mut read_source.client, head, holder, auth,
-            mut workspace, read_source.deadline, take attach)?
+            mut workspace, read_source.deadline, None)?
         match take attempt {
             HistoryClaimed(take result) => {
                 let mut register = take result
-                if let Some(mut attaching) = link {
-                    host_stream.slot_claim_frame(mut workspace.packet,
-                        history.register_head(register).pair.epoch, store_key_to_rep(holder))
-                    failure_result_from_rep(host_stream.slot_send(attaching, workspace.packet, 0))?
-                    match failure_result_from_rep(host_stream.slot_wait(mut attaching, 0)) {
-                        Ok(()) => (),
-                        Error(Fenced(_)) => return Error(Lost),
-                        Error(take problem) => return Error(take problem),
-                    }
-                } else {
-                    failure_result_from_rep(host_stream.history_advance_claim(
-                        mut read_source.client, mut register, authority, mut workspace,
-                        read_source.deadline))?
-                }
+                failure_result_from_rep(host_stream.history_advance_claim(mut read_source.client,
+                    mut register, authority, mut workspace, read_source.deadline))?
                 return Ok((take register, take replay, take admitted_state, take authority))
             },
             HistoryClaimMoved(backoff) => {
@@ -468,7 +433,7 @@ fn history_open_selected[T](mut read_source: history.ObjectPackRead, c: Clock, r
     history.HistoryRegister, pager.JournalReplay, T, Bytes), Error] waits {
     match take selected {
         Some(take capture) => history_open_existing(mut read_source, c, r, holder, take capture,
-            options, requested_levels, authority_kind, mut workspace, mut link, prepare_writer),
+            options, requested_levels, authority_kind, mut workspace, prepare_writer),
         None => history_open_genesis(mut read_source.client, r, holder, options, authority_kind,
             take genesis_authority, mut workspace, read_source.deadline, mut link, fund,
             prepare_writer),
@@ -491,7 +456,7 @@ fn history_open_with[T](mut opening: Option[history.ObjectPackRead], c: Clock, r
         None => fail("object open requires a reader"),
     }
     let take capture = match take selected {
-        Some((_, Some(_))) => {
+        Some((take captured, _)) => {
             if let Some(mut attaching) = link {
                 let initial = option.unwrap(replace(mut opening, None))
                 let (take restored, take outcome) = stream_open_attached(take initial,
@@ -500,9 +465,8 @@ fn history_open_with[T](mut opening: Option[history.ObjectPackRead], c: Clock, r
                 opening = Some(take restored)
                 return take outcome
             }
-            fail("an attached open requires a slot")
+            Some(take captured)
         },
-        Some((take captured, None)) => Some(take captured),
         None => None,
     }
     match opening {

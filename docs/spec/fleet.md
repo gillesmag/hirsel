@@ -1386,8 +1386,10 @@ The removal consumes P permanently.
   Place and its stream roots. Before the catalog can give a seated writer or janitor
   access to a stream for P, it needs a controller-signed grant for P, the assigned
   node and incarnation, assignment generation, and exact stream root and
-  `HostStreamId`. The controller commits the grant before releasing it. One
-  inventory entry per (P, node, incarnation, root, stream ID) covers its grants.
+  `HostStreamId`. The controller commits the grant before releasing it. It
+  checks the Place's complete grant history and refuses a different root or
+  mixed historical roots. One inventory entry per (P, node, incarnation,
+  root, stream ID) covers its grants.
   The controller authenticates the catalog's request and checks the current
   assignment. The host checks the grant against its actual plan before admission.
   This covers genesis, move attempts that never bind, restarts and replacement

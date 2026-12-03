@@ -715,6 +715,9 @@ fn stream_need(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
     let Some(node) = enrolled(h) else {
         return Ok(StreamNeedAnswer(None))
     }
+    let Some(seed) = pinned_seed(h) else {
+        return Ok(StreamNeedAnswer(None))
+    }
     let snap = store.snapshot(h.db)
     let reader = st(store.reader(h.db, 0u64))?
     let first: store.Bound[String] = Unbounded
@@ -729,10 +732,29 @@ fn stream_need(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
                 continue
             }
         }
+        if let Some(floor) = st(store.get(reader, snap, h.t.genesis_floors, a.place))? {
+            if a.generation < floor {
+                continue
+            }
+        }
+        if let Some((prior, amount)) = map.get(h.journal.predecessor_needs, a.place) {
+            if amount == a.generation && prior.node == node && prior.incarnation == a.incarnation &&
+                prior.root == root {
+                let covered = match st(store.get(reader, snap, h.t.stream_grants, clone(prior)))? {
+                    Some(grant) => root_authorized_stream(seed.fleet_key, grant, prior,
+                        a.generation),
+                    None => false,
+                }
+                if !covered {
+                    next = Some((clone(prior), amount))
+                    continue
+                }
+            }
+        }
         let entry = operator.StreamEntry(place: a.place, node, incarnation: a.incarnation,
             root: string.from(root), stream_hi: hi, stream_lo: lo)
         if let Some(row) = st(store.get(reader, snap, h.t.stream_grants, clone(entry)))? {
-            if row.generation == a.generation {
+            if root_authorized_stream(seed.fleet_key, row, entry, a.generation) {
                 continue
             }
         }
@@ -754,6 +776,14 @@ fn stream_need(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
         Some(operator.StreamGrant(entry: take entry, generation, signature: take signature))))
 }
 
+// Older signatures preserve historical first use but do not establish that the
+// controller checked complete, single-root history for the current grant.
+fn root_authorized_stream(key: Bytes, row: StreamGrantRow, entry: operator.StreamEntry,
+    generation: u64) -> bool {
+    row.generation == generation && ed25519.verify(key,
+        operator.stream_grant_message(entry, generation), row.signature)
+}
+
 // Record the controller's signed grant for one of this catalog's stream entries. The row
 // keeps the highest generation granted, and a recorded first use stays recorded.
 fn stream_granted(mut h: Host, grant: operator.StreamGrant) -> Result[operator.Answer,
@@ -769,7 +799,8 @@ fn stream_granted(mut h: Host, grant: operator.StreamGrant) -> Result[operator.A
         mut tx, env) -> Result[(), Refused] {
         let mut used = false
         if let Some(prior) = st(store.fetch(tx, env.0, clone(env.1.entry)))? {
-            if prior.generation >= env.1.generation {
+            if prior.generation > env.1.generation || (prior.generation == env.1.generation &&
+                prior.signature == env.1.signature) {
                 return Ok(())
             }
             used = prior.used

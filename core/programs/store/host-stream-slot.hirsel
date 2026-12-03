@@ -128,7 +128,8 @@ pub opaque type SlotLink: send {
     commit_batches: List[u64],
     root: String,
     max_rows: u64,
-    genesis: Option[types.StoreKey]
+    genesis: Option[types.StoreKey],
+    restriction: Option[FleetSlotRestriction]
 }
 
 pub fn slot_ring(link: SlotLink) {
@@ -150,6 +151,7 @@ pub fn slot_report_head(link: SlotLink, store: types.StoreKey, attach: Option[fo
 // this slot and names its incarnation and the next_seq batch seq.
 pub fn slot_attach(mut link: SlotLink, store: types.StoreKey, epoch: u64, place_prefix: String,
     limits: types.LimitsRep) -> Result[(u64, u64), types.Failure] waits {
+    check_slot_place(link.restriction, place_prefix, store)?
     if limits.frame + format.stream_batch_overhead(1) > link.max_batch_bytes {
         return Error(Stream(Bound(MaxBatchBytes)))
     }
@@ -267,7 +269,8 @@ pub opaque type ServiceSlotHandle: cross {
     slot_bytes: u64,
     max_batch_bytes: u64,
     max_rows: u64,
-    genesis: Option[types.StoreKey]
+    genesis: Option[types.StoreKey],
+    restriction: Option[FleetSlotRestriction]
 }
 
 pub opaque type ServiceHandle {
@@ -321,6 +324,11 @@ pub fn validate_slot(slot: ServiceSlotHandle, client: s3.Client) -> Result[(), t
     if place.endpoint != slot.endpoint || place.aws_region != slot.aws_region || place.bucket !=
         slot.bucket {
         return Error(Foreign)
+    }
+    if let Some(binding) = slot.restriction {
+        if binding.prefix != place.prefix {
+            return Error(Foreign)
+        }
     }
     if stream_overlaps(place.prefix, slot.root) {
         return Error(Stream(Overlap))
@@ -423,7 +431,7 @@ fn journal_slot_kind(mut s: ServiceHandle, reserved: bool) -> Result[ServiceSlot
         s.reports), slot, sid: s.sid, endpoint: string.from(s.endpoint),
         aws_region: string.from(s.aws_region), bucket: string.from(s.bucket),
         root: string.from(s.root), slot_bytes: s.slot_bytes, max_batch_bytes: s.max_batch_bytes,
-        max_rows: s.max_rows, genesis: None))
+        max_rows: s.max_rows, genesis: None, restriction: None))
 }
 
 pub fn journal_janitor_still(mut s: ServiceHandle, ask: JanitorAsk) -> Result[bool,
@@ -513,7 +521,7 @@ pub fn slot_link(slot: ServiceSlotHandle) -> Result[SlotLink, types.Failure] {
         chunk: stream_slot_chunk(slot.slot_bytes), max_batch_bytes: slot.max_batch_bytes,
         answers: Some(take answers), answer_client: Some(take answer_client), inc: 0,
         last_batch_seq: 0, commit_batches: list.new(), root: string.from(slot.root),
-        max_rows: slot.max_rows, genesis: slot.genesis))
+        max_rows: slot.max_rows, genesis: slot.genesis, restriction: clone(slot.restriction)))
 }
 
 pub fn journal_slot(mut s: ServiceHandle) -> Result[ServiceSlotHandle, types.Failure] waits {

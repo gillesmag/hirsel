@@ -307,7 +307,7 @@ fn bucket_stream_claim_reuses_grant_after_conflict(c: Clock, r: Random, tasks: T
     result.unwrap(s3.sim.requested(sim.endpoint, "PUT", "p1/head", 5))
     let token = stream_q4_one(stream_q4_rows(sim, tasks, reg_key)?, false,
         string.from("the first claim did not have a Held token"))?
-    stream_claim_advance_same_pair(sim, tasks)?
+    stream_claim_advance_same_pair(sim, tasks, None)?
     stream_service_marker(sim, tasks, string.from("conflict-release"))?
     result.unwrap(s3.sim.requested(sim.endpoint, "PUT", reg_key, 5))
     let rows = stream_q4_rows(sim, tasks, reg_key)?
@@ -362,7 +362,8 @@ fn stream_q4_tail_grant(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error
 }
 
 // Publish a valid same-pair settle while the claimant waits on its old tag.
-fn stream_claim_advance_same_pair(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
+fn stream_claim_advance_same_pair(sim: s3.bucket.Bucket, tasks: Tasks, replacement: Option[
+    HostStreamId]) -> Result[(), Error] waits {
     let mut client = stream_service_client(sim, tasks, 242, "p1/", "us-east-1")?
     let due = s3.deadline_after_ms(client, UNHOLD_OP_MS)
     let mut witness: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
@@ -374,6 +375,13 @@ fn stream_claim_advance_same_pair(sim: s3.bucket.Bucket, tasks: Tasks) -> Result
     }
     let mut advanced = take attach
     advanced.settles += 1
+    if let Some(sid) = replacement {
+        let Some(tail) = advanced.live else {
+            fail("the scheduled head switch requires a live tail")
+        }
+        advanced.live = Some(format.StreamRef(sid: host_stream_id_to_rep(sid), inc: tail.inc,
+            from_seq: tail.from_seq, from_frame: tail.from_frame))
+    }
     let authority_end = failure_result_from_rep(history.history_authority_end(witness))?
     let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
     let candidate = failure_result_from_rep(history.prepare_register_head(mut raw, observed.head,
@@ -463,4 +471,347 @@ fn observe_fleet_heads(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error]
         fail("malformed head was treated as absent")
     }
     Ok(())
+}
+
+@test
+fn fleet_stream_closing_checks_live_predecessor(c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30227))
+    let result = fleet_closing_attempts(sim, tasks, r)
+    let report = s3.bucket.finish(take sim)
+    result?
+    if claim_law_count_puts(report, "before-refusal", Some("after-refusal"), None) != 0 {
+        fail("a refused Closing wrote a stream object or the Place head")
+    }
+    Ok(())
+}
+
+fn fleet_closing_attempts(sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
+    let sid = stream_law_sid()
+    let mut service = stream_janitor_service(sim, tasks, r, 81, sid, 3, 8, 86400)?
+    let ask = janitor_bind_orphan(sim, tasks, r, mut service, StoreId(hi: 99, lo: 1))?
+    if janitor_ask_live_sid(ask) != Some((sid.hi, sid.lo)) {
+        fail("Closing lost the selector of the observed orphan")
+    }
+    let mut supplied = default_settings()
+    supplied.group_bytes = Some(65536)
+    supplied.group_commits = Some(1)
+    supplied.head_poll_ms = Some(500)
+    supplied.claim_ms = Some(3500)
+    supplied.create = Some(false)
+    let opening = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648, supplied)
+    stream_service_marker(sim, tasks, "before-refusal")?
+    let denied = stream_service_client(sim, tasks, 234, "pX/", "us-east-1")?
+    match janitor_close_fleet(tasks, mut service,
+        object_authority(take denied, "bucket", JANITOR_OP_MS), sim.time, r, opening,
+        claim_law_attempt(0x71), ask, NoLivePredecessor) {
+        Error(Conflict(reason)) if reason == "stream_predecessor" => (),
+        _ => fail("NoLivePredecessor authorized the live orphan's Closing"),
+    }
+    stream_service_marker(sim, tasks, "after-refusal")?
+    let admitted = stream_service_client(sim, tasks, 235, "pX/", "us-east-1")?
+    let closed = janitor_close_fleet(tasks, mut service,
+        object_authority(take admitted, "bucket", JANITOR_OP_MS), sim.time, r, opening,
+        claim_law_attempt(0x72), ask, Exact("streams/", sid.hi, sid.lo))?
+    if let JanitorClosed = closed {} else {
+        fail("the exact predecessor did not complete Closing")
+    }
+    let mut reopened = stream_janitor_open_attached(sim, tasks, r, mut service, 236, "pX/")?
+    if bucket_law_rows(mut reopened)? != 1 {
+        fail("Closing lost the incumbent's acknowledged row")
+    }
+    close(take reopened)?
+    close_journal_service(take service)
+}
+
+@test
+fn fleet_stream_slot_refuses_switched_head(c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30228))
+    let result = fleet_switch_attempts(sim, tasks, r)
+    let report = s3.bucket.finish(take sim)
+    result?
+    if claim_law_count_puts(report, "before-refusal", Some("after-refusal"), None) != 0 {
+        fail("a switched-head open issued a stream or Place PUT")
+    }
+    Ok(())
+}
+
+fn fleet_switch_attempts(sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
+    let sid = stream_law_sid()
+    let mut source = stream_unhold_service(sim, tasks, r, 4)?
+    let mut destination = stream_janitor_service(sim, tasks, r, 103, stream_janitor_sid_b(), 4, 8,
+        86400)?
+    stream_unhold_make_place(sim, tasks, r)?
+    let mut probe = stream_service_client(sim, tasks, 234, "p1/", "us-east-1")?
+    let Some(standalone) = observe_stream_head(mut probe, None, UNHOLD_OP_MS)? else {
+        fail("the founded Place has no observation")
+    }
+    let _ = take probe
+    if standalone.live_sid != None {
+        fail("the Place had already attached")
+    }
+    let mut stale = journal_slot(mut destination)?
+    restrict_journal_slot(mut stale, "p1/", standalone.store, NoLivePredecessor)?
+    let mut incumbent = stream_unhold_open_attached(sim, tasks, r, mut source, 235)?
+    stream_service_marker(sim, tasks, "before-refusal")?
+    let rejected = stream_service_client(sim, tasks, 236, "p1/", "us-east-1")?
+    let stale_authority = streamed(object_authority(take rejected, "bucket", UNHOLD_OP_MS),
+        take stale)?
+    match open_authority_funded(tasks, take stale_authority, sim.time, r,
+        stream_unhold_options(false)) {
+        Error(Refusal(error: Conflict(reason), ..)) if reason == "stream_predecessor" => (),
+        _ => fail("NoLivePredecessor followed the incumbent to its new stream"),
+    }
+    stream_service_marker(sim, tasks, "after-refusal")?
+    bucket_law_commit(mut incumbent, 1)?
+    let mut admitted = journal_slot(mut destination)?
+    restrict_journal_slot(mut admitted, "p1/", standalone.store, Exact("streams/", sid.hi, sid.lo))?
+    let allowed = stream_service_client(sim, tasks, 237, "p1/", "us-east-1")?
+    let authorized = streamed(object_authority(take allowed, "bucket", UNHOLD_OP_MS),
+        take admitted)?
+    let mut moved = open_authority_funded(tasks, take authorized, sim.time, r,
+        stream_unhold_options(false)) ?=> |Refusal(error: take reason, ..)| take reason
+    if bucket_law_rows(mut moved)? != 1 {
+        fail("the exact predecessor takeover lost the acknowledged row")
+    }
+    close(take moved)?
+    let _ = close(take incumbent)
+    close_journal_service(take destination)?
+    close_journal_service(take source)
+}
+
+@test
+fn fleet_stream_terms_only_the_admitted_head(c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    for switched in [true, false] {
+        let term_key = stream_service_key("b-00000000000000000001-00000000000000000003")
+        let mut spec = s3.bucket.spec(30229)
+        // The new holder wins election, then fails its first attempt to fence incarnation one.
+        list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: clone(term_key), from: 1,
+            count: 1, until: At(0), then: DenyAccess))
+        list.push(mut spec.holds, s3.sim.Hold(method: "GET", key: clone(term_key), from: 2,
+            count: 1, until: Requested("GET", "resume-claim", 1), then: Apply))
+        let sim = s3.bucket.start(tasks, c, take spec)
+        let result = fleet_term_attempt(sim, r, tasks, term_key, switched)
+        let report = s3.bucket.finish(take sim)
+        result?
+        let issued = claim_law_count_puts(report, "resume-claim", Some("done-claim"),
+            Some(clone(term_key)))
+        if switched {
+            if issued != 0 || claim_law_count_puts(report, "resume-claim", Some("done-claim"),
+                None) != 0 {
+                fail("an unadmitted predecessor permitted TERM or a claim write")
+            }
+        } else {
+            if issued != 1 {
+                fail("the exact historical predecessor did not issue one TERM")
+            }
+            if let Term(1, 3) = stream_elect_batch_body(report, term_key, 1, 3)? {} else {
+                fail("recovery did not fence the admitted historical stream")
+            }
+        }
+    }
+    Ok(())
+}
+
+fn fleet_term_attempt(sim: s3.bucket.Bucket, r: Random, tasks: Tasks, term_key: String,
+    switched: bool) -> Result[(), Error] waits {
+    let sid = stream_law_sid()
+    let mut source = stream_elect_service(sim, tasks, r, 81, 4)?
+    stream_unhold_make_place(sim, tasks, r)?
+    let mut old = stream_unhold_open_attached(sim, tasks, r, mut source, 85)?
+    bucket_law_commit(mut old, 1)?
+    let id = identity(old)
+    let _ = take old
+    close_journal_service(take source)?
+    if let Error(Remote(_)) = stream_elect_service(sim, tasks, r, 82, 4) {} else {
+        fail("election did not stop at the old incarnation's TERM")
+    }
+    let mut destination = stream_janitor_service(sim, tasks, r, 103, stream_janitor_sid_b(), 4, 8,
+        86400)?
+    let mut slot = journal_slot(mut destination)?
+    restrict_journal_slot(mut slot, "p1/", id, Exact("streams/", sid.hi, sid.lo))?
+    let job = UnholdClaimant(endpoint: sim.endpoint, clock: sim.time, tasks, r, slot: take slot,
+        seed: 242, expect_rows: Some(1), close_after: false)
+    let claimant = task.spawn(tasks, bytes 33554432, take job, stream_unhold_claim_task)
+    result.unwrap(s3.sim.requested(sim.endpoint, "GET", term_key, 2))
+    if switched {
+        stream_claim_advance_same_pair(sim, tasks, Some(stream_janitor_sid_b()))?
+    }
+    stream_service_marker(sim, tasks, "resume-claim")?
+    match result.unwrap(task.join(take claimant)) {
+        Error(Conflict(reason)) if switched && reason == "stream_predecessor" => (),
+        Ok(()) if !switched => (),
+        _ => fail("historical predecessor decision did not follow the observed head"),
+    }
+    stream_service_marker(sim, tasks, "done-claim")?
+    close_journal_service(take destination)
+}
+
+@test
+fn fleet_stream_rechecks_hold_and_head_conflicts(c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    for merge_hold in [true, false] {
+        let reg = stream_service_key("reg")
+        let (key, ordinal) = if merge_hold {
+            (string.from(reg), 3u64)
+        } else {
+            (string.from("p1/head"), 5u64)
+        }
+        let mut spec = s3.bucket.spec(30230)
+        list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: clone(key), from: ordinal,
+            count: 1, until: Requested("GET", "resume-claim", 1), then: Apply))
+        let sim = s3.bucket.start(tasks, c, take spec)
+        let result = fleet_retry_switch(sim, tasks, r, key, ordinal, merge_hold)
+        let report = s3.bucket.finish(take sim)
+        result?
+        let mut conflicts = 0u64
+        for request in report.requests {
+            if request.key == key && request.method == "PUT" && request.status == 412 {
+                conflicts += 1
+            }
+        }
+        let expected_cleanup = if merge_hold {
+            0u64
+        } else {
+            1u64
+        }
+        let writes = claim_law_count_puts(report, "resume-claim", Some("done-claim"), None)
+        let cleanup = claim_law_count_puts(report, "resume-claim", Some("done-claim"),
+            Some(clone(reg)))
+        if conflicts == 0 || cleanup != expected_cleanup || writes != cleanup {
+            fail("a stale register merge or head retry wrote outside its original Hold cleanup")
+        }
+    }
+    Ok(())
+}
+
+fn fleet_retry_switch(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, key: String, ordinal: u64,
+    merge_hold: bool) -> Result[(), Error] waits {
+    let sid = stream_law_sid()
+    let mut source = stream_unhold_service(sim, tasks, r, 4)?
+    let mut destination = stream_janitor_service(sim, tasks, r, 103, stream_janitor_sid_b(), 4, 8,
+        86400)?
+    stream_unhold_make_place(sim, tasks, r)?
+    let mut incumbent = stream_unhold_open_attached(sim, tasks, r, mut source, 85)?
+    bucket_law_commit(mut incumbent, 1)?
+    let mut slot = journal_slot(mut destination)?
+    restrict_journal_slot(mut slot, "p1/", identity(incumbent), Exact("streams/", sid.hi, sid.lo))?
+    let job = UnholdClaimant(endpoint: sim.endpoint, clock: sim.time, tasks, r, slot: take slot,
+        seed: 242, expect_rows: None, close_after: false)
+    let claimant = task.spawn(tasks, bytes 33554432, take job, stream_unhold_claim_task)
+    result.unwrap(s3.sim.requested(sim.endpoint, "PUT", key, ordinal))
+    stream_claim_advance_same_pair(sim, tasks, Some(stream_janitor_sid_b()))?
+    if merge_hold {
+        stream_unhold_raw_hold(sim, tasks, 185, StoreId(hi: 771, lo: 10), 1,
+            StoreId(hi: 304, lo: 9))?
+    }
+    stream_service_marker(sim, tasks, "resume-claim")?
+    match result.unwrap(task.join(take claimant)) {
+        Error(Conflict(reason)) if reason == "stream_predecessor" => (),
+        _ => fail("a same-pair switch to the destination escaped predecessor admission"),
+    }
+    stream_service_marker(sim, tasks, "done-claim")?
+    let _ = take incumbent
+    close_journal_service(take destination)?
+    close_journal_service(take source)
+}
+
+@test
+fn fleet_stream_restart_keeps_same_sid_in_its_root(c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30231))
+    let result = fleet_restart_roots(sim, tasks, r)
+    let report = s3.bucket.finish(take sim)
+    result?
+    let mut restarted = false
+    let mut foreign_regs = 0u64
+    let mut foreign_terms = 0u64
+    let mut admitted_holds = 0u64
+    for request in report.requests {
+        if request.key == "roots-ready" {
+            restarted = true
+        }
+        if request.method == "PUT" && string.starts_with(request.key, "g/streams/") {
+            if restarted {
+                fail("the restarted claimant wrote under the wrong root")
+            }
+            if string.ends_with(request.key, "/reg") && request.applied {
+                foreign_regs += 1
+            } else if string.ends_with(request.key,
+                "/b-00000000000000000001-00000000000000000001") && request.applied {
+                foreign_terms += 1
+            }
+        }
+        if restarted && request.method == "PUT" && request.applied && string.starts_with(
+            request.key, "f/streams/") && string.ends_with(request.key, "/reg") {
+            admitted_holds += 1
+        }
+    }
+    if foreign_regs != 3 || foreign_terms != 1 || admitted_holds == 0 {
+        fail("the schedule missed the sibling election and TERM or the admitted register write")
+    }
+    Ok(())
+}
+
+fn fleet_service_under(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, home: String, seed: u64) ->
+    Result[JournalService, Error] waits {
+    let plan = stream_elect_plan(4)
+    let client = stream_service_client(sim, tasks, seed, home, "us-east-1")?
+    Ok(journal_service(tasks, object_authority(take client, "bucket", ELECT_OP_MS), plan,
+        stream_service_bytes(plan, ELECT_OP_MS)?, sim.time, r) ?=> |Refusal(error: take reason,
+        ..)| take reason)
+}
+
+fn fleet_restart_roots(sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let sid = stream_law_sid()
+    let mut enrolled = fleet_service_under(sim, tasks, r, "f/", 174)?
+    stream_unhold_make_place(sim, tasks, r)?
+    let mut previous = stream_unhold_open_attached(sim, tasks, r, mut enrolled, 176)?
+    let id = identity(previous)
+    bucket_law_commit(mut previous, 1)?
+    let _ = take previous
+    let sibling = fleet_service_under(sim, tasks, r, "g/", 177)?
+    close_journal_service(take sibling)?
+    let mut restarted = fleet_service_under(sim, tasks, r, "g/", 178)?
+    stream_service_marker(sim, tasks, "roots-ready")?
+    let handle = transfer_slot(journal_slot(mut restarted)?)
+    match host_stream.slot_grant(handle, None, "p1/", store_key_to_rep(id),
+        Exact("f/streams/", sid.hi, sid.lo)) {
+        Error(Conflict(reason)) if reason == "stream_predecessor" => (),
+        _ => fail("the restarted service exported a predecessor from another root"),
+    }
+    let key = store_key_to_rep(id)
+    let genesis = failure_result_from_rep(
+        host_stream.slot_grant(handle, Some(key), "p1/", key, NoLivePredecessor))?
+    let (take imported, take relay) = failure_result_from_rep(host_stream.import_slot(genesis))?
+    let shared = host_stream.share_slot(imported)
+    match host_stream.transfer_attach(shared, key, 1, "other/") {
+        Error(Foreign) => (),
+        _ => fail("a shared imported slot attached to a different Place"),
+    }
+    let link = failure_result_from_rep(host_stream.slot_link(shared))?
+    match host_stream.slot_admit(link, "p1/", key, None, false) {
+        Error(Foreign) => (),
+        _ => fail("a genesis designation admitted an existing head"),
+    }
+    failure_result_from_rep(host_stream.slot_admit(link, "p1/", key, None, true))?
+    let _ = take relay
+    let mut weaker = journal_slot(mut restarted)?
+    restrict_journal_slot(mut weaker, "p1/", id, NoLivePredecessor)?
+    let denied = UnholdClaimant(endpoint: sim.endpoint, clock: sim.time, tasks, r,
+        slot: take weaker, seed: 179, expect_rows: None, close_after: false)
+    match stream_unhold_claim_task(take denied) {
+        Error(Conflict(reason)) if reason == "stream_predecessor" => (),
+        _ => fail("the restarted opener treated a different root's live SID as absent"),
+    }
+    let mut authorized = journal_slot(mut enrolled)?
+    restrict_journal_slot(mut authorized, "p1/", id, Exact("f/streams/", sid.hi, sid.lo))?
+    stream_unhold_claim_task(UnholdClaimant(endpoint: sim.endpoint, clock: sim.time, tasks, r,
+        slot: take authorized, seed: 180, expect_rows: Some(1), close_after: true))?
+    close_journal_service(take restarted)?
+    close_journal_service(take enrolled)
 }

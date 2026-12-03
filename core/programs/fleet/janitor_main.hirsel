@@ -83,20 +83,21 @@ fn cleanup(mut h: Host) -> Result[(), ()] waits {
         let prefix = store.janitor_ask_prefix(observed)
         let pair = store.janitor_ask_claim(observed) ?=> |_| ()
         let origin = store.janitor_ask_origin(observed) ?=> |_| ()
-        let request: platform.journal_wire.Ask = Closing(store.janitor_ask_store(observed),
-            string.from(prefix), take pair, take origin)
+        let request: platform.journal_wire.Ask = Closing(string.from(prefix),
+            platform.journal_wire.Observation(id: store.janitor_ask_store(observed),
+            pair: take pair, origin: take origin, live_sid: store.janitor_ask_live_sid(observed)))
         let Claim(take authorization) = ask(mut h, take request)? else {
             return Error(())
         }
-        if let Some((take group, number, take attempt)) = take authorization {
+        if let Some((take group, number, take attempt, take predecessor)) = take authorization {
             if let Ok(take object) = place_client(h, prefix) {
                 let authority = store.object_authority(take object,
                     store.janitor_ask_level(observed), h.op_ms)
                 let mut settings = store.default_settings()
                 settings.create = Some(false)
                 let opening = store.writer_opening(Bucket(h.lanes), h.share, settings)
-                let _ = store.janitor_close(h.tasks, mut h.service, take authority, h.clock,
-                    h.random, opening, take attempt, observed)
+                let _ = store.janitor_close_fleet(h.tasks, mut h.service, take authority, h.clock,
+                    h.random, opening, take attempt, observed, take predecessor)
             }
             let Done = ask(mut h, Closed(take group, number))? else {
                 return Error(())
@@ -112,20 +113,20 @@ fn give(mut h: Host, transfer: u64, child: platform.launcher.Child, number: u64,
         return Error("missing journal descriptors")
     }
     let mut object = place_client(h, prefix) ?=> |_| "cannot open assigned prefix"
-    let existing = match store.head_view(mut object, None, h.op_ms) {
-        Ok(take head) => Some(platform.journal_wire.Observation(id: head.store,
-            pair: clone(head.claim), origin: clone(head.origin))),
-        Error(NotFound) => None,
-        Error(_) => return Error("cannot verify Place head"),
+    let observed = store.observe_stream_head(mut object, None,
+        h.op_ms) ?=> |_| "cannot verify Place head"
+    let existing = match take observed {
+        Some(take head) => Some(platform.journal_wire.Observation(id: head.store,
+            pair: clone(head.claim), origin: clone(head.origin), live_sid: head.live_sid)),
+        None => None,
     }
-    let genesis = if let None = existing {
-        true
-    } else {
-        false
-    }
-    let BoundId(Some(id)) = ask(mut h, Bind(clone(child), number,
-        existing)) ?=> |_| "catalog ended" else {
+    let genesis = option.is_none(existing)
+    let BoundSlot(Some((take verified, id, take predecessor))) = ask(mut h,
+        Bind(clone(child), number, existing)) ?=> |_| "catalog ended" else {
         return Error("catalog refused journal binding")
+    }
+    if verified != prefix {
+        return Error("catalog bound a different Place prefix")
     }
     let ordinary = store.journal_slot(mut h.service) ?=> |problem| match problem {
         Full(cause) => store.full_refusal(cause),
@@ -133,7 +134,7 @@ fn give(mut h: Host, transfer: u64, child: platform.launcher.Child, number: u64,
     }
     let (sent, received): (Sender[bool], Receiver[bool]) = channel.new(1)
     let work = runner.ExportSlot(tasks: h.tasks, local_slot: take ordinary, pair: take pair,
-        prefix: string.from(prefix), id, genesis, admission: take sent)
+        prefix: take verified, id, genesis, predecessor: take predecessor, admission: take sent)
     let pumping = task.try_spawn(h.tasks, bytes h.slot_budget, take work,
         runner.export_journal_slot) ?=> |_| "journal slot budget"
     if let Ok(true) = channel.receive(received) {

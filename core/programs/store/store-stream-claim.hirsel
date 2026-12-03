@@ -44,13 +44,13 @@ fn stream_tail_batch(domain: core.Cell[u64], mut client: s3.Client,
                 return Error(failure_from_rep(format.disk_fault(key, row.offset, Absent)))
             }
             failure_result_from_rep(format.stream_slice_check(key, row, buffers.slice))?
-            let current = stream_tail_apply(domain, mut client, place_prefix, head_witness,
-                deadline, key, buffers.slice, row, seq, store, epoch, skip, mut replay, ceiling)?
-            return Ok(if current {
-                TailRead(true)
-            } else {
-                TailHeadMoved
-            })
+            let moved = stream_tail_apply(domain, mut client, place_prefix, head_witness, deadline,
+                key, buffers.slice, row, seq, store, epoch, skip, mut replay, ceiling)?
+            if let Some(take observed) = take moved {
+                buffers.moved_head = Some(take observed)
+                return Ok(TailHeadMoved)
+            }
+            return Ok(TailRead(true))
         }
     }
     Ok(TailRead(false))
@@ -70,7 +70,7 @@ fn stream_tail_key(dir: String, inc: u64, seq: u64) -> Result[String, Error] {
 fn stream_tail_apply(domain: core.Cell[u64], mut client: s3.Client, prefix: String,
     head_witness: Bytes, deadline: u64, key: String, slice: Bytes, row: format.BatchRow, seq: u64,
     store: StoreId, epoch: u64, skip: u64, mut replay: pager.JournalReplay, ceiling: Option[u64]) ->
-    Result[bool, Error] waits {
+    Result[Option[Bytes], Error] waits {
     let ctx = format.DiskContext(store: store_key_to_rep(store), role: format.ROLE_BATCH, seq)
     let mut at = 0u64
     let mut frames = 0u64
@@ -96,7 +96,7 @@ fn stream_tail_apply(domain: core.Cell[u64], mut client: s3.Client, prefix: Stri
                         let _ = failure_result_from_rep(history.history_fetch(mut client,
                             host_stream.stream_key(prefix, "head"), mut observed, deadline))?
                         if observed != head_witness {
-                            return Ok(false)
+                            return Ok(Some(take observed))
                         }
                         return Error(failure_from_rep(format.disk_fault(path, 0, Absent)))
                     },
@@ -119,7 +119,7 @@ fn stream_tail_apply(domain: core.Cell[u64], mut client: s3.Client, prefix: Stri
     if frames != row.frames {
         return Error(failure_from_rep(format.disk_fault(key, row.offset, Malformed)))
     }
-    Ok(true)
+    Ok(None)
 }
 
 // Reads batches from `cursor.next` until one is not yet created, hits TERM,
@@ -229,6 +229,14 @@ fn stream_no_hold_scan(domain: core.Cell[u64], mut client: s3.Client,
             StopBeyond => return Ok(true),
             StopHeadMoved => return Ok(false),
             StopAbsent => {
+                let mut observed = failure_result_from_rep(
+                    manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
+                let _ = failure_result_from_rep(history.history_fetch(mut client,
+                    host_stream.stream_key(place_prefix, "head"), mut observed, deadline))?
+                if observed != head_witness {
+                    tail_buffers.moved_head = Some(take observed)
+                    return Ok(false)
+                }
                 let key = stream_tail_key(source_lane.dir, tail.inc, cursor.next)?
                 failure_result_from_rep(format.stream_term_encode(mut source_lane.body,
                     host_stream_id_to_rep(host_stream_id_from_rep(tail.sid)), tail.inc, cursor.next,
@@ -259,10 +267,7 @@ fn stream_no_hold_scan(domain: core.Cell[u64], mut client: s3.Client,
     }
 }
 
-// An attached open of an existing Place X (§12.11.5). The first push serves
-// only `live` at the register's current incarnation with no sealed tail;
-// every other ATTACH refuses before any write. `workspace.witness` holds
-// step 1's head bytes on entry.
+// Each streamed attempt starts from the complete selected Place head.
 fn stream_open_attached[T](take input: history.ObjectPackRead, mut link: host_stream.SlotLink,
     r: Random, holder: StoreId, options: BucketChoice, requested_levels: List[String],
     authority_kind: u8, cleanup_ms: u64, mut workspace: history.HistoryBuffers,
@@ -270,9 +275,9 @@ fn stream_open_attached[T](take input: history.ObjectPackRead, mut link: host_st
     Error]) -> (history.ObjectPackRead, Result[(history.HistoryRegister, pager.JournalReplay, T,
     Bytes), Error]) waits {
     let mut read_source = take input
-    let initial = stream_claim_side(link, authority_kind, holder)
-    let mut side = match take initial {
-        Ok(take ready) => take ready,
+    let mut side = match failure_result_from_rep(host_stream.stream_tail_buffers()) {
+        Ok(take buffers) => host_stream.ClaimStream(lane: None, buffers: take buffers,
+            granted: None),
         Error(take problem) => return (take read_source, Error(take problem)),
     }
     let mut opening = match disk_allocation(scoped fn() -> Result[BucketChoice, Error] {
@@ -290,7 +295,7 @@ fn stream_open_attached[T](take input: history.ObjectPackRead, mut link: host_st
         let reserved = cell.get(read_source.direct_floor)
         let prepared = stream_claim_prepare(mut read_source, mut link, mut side, holder,
             mut opening, requested_levels, authority_kind, mut workspace, prepare_writer)
-        match take prepared {
+        let refresh = match take prepared {
             Ok(ClaimReady(take request)) => {
                 let (take restored, take reusable, take outcome) = stream_claim_live_attempt(
                     take read_source, take side, take request, r, holder, cleanup_ms, mut link,
@@ -299,32 +304,39 @@ fn stream_open_attached[T](take input: history.ObjectPackRead, mut link: host_st
                 side = take reusable
                 match take outcome {
                     Ok(Some(take done)) => return (take read_source, Ok(take done)),
-                    Ok(None) => (),
-                    Error(Changed(_)) if cell.get(read_source.direct_floor) > reserved => (),
+                    Ok(None) => false,
+                    Error(Changed(_)) if cell.get(read_source.direct_floor) > reserved => true,
                     Error(take problem) => return (take read_source, Error(take problem)),
                 }
             },
             Ok(ClaimFinished(take done)) => return (take read_source, Ok(take done)),
-            Ok(ClaimTryAgain) => (),
-            Error(Changed(_)) if cell.get(read_source.direct_floor) > reserved => (),
+            Ok(ClaimTryAgain) => false,
+            Error(Changed(_)) if cell.get(read_source.direct_floor) > reserved => true,
+            Error(HistoryMissing(take path, _)) => {
+                let read = history.history_fetch_serving_head(mut read_source.client,
+                    mut workspace.compare, deadline)
+                if let Error(take why) = take read {
+                    return (take read_source, Error(failure_from_rep(take why)))
+                }
+                if workspace.compare == workspace.witness {
+                    return (take read_source, Error(
+                        failure_from_rep(format.disk_fault(path, 0, Absent))))
+                }
+                history.select_compared_head(mut workspace)
+                false
+            },
             Error(take problem) => return (take read_source, Error(take problem)),
         }
-        if let Error(take problem) = failure_result_from_rep(history.history_fetch_serving_head(
-            mut read_source.client, mut workspace.witness, deadline)) {
-            return (take read_source, Error(take problem))
+        if let Some(take observed) = replace(mut side.buffers.moved_head, None) {
+            workspace.witness = take observed
+        }
+        if refresh {
+            if let Error(take problem) = failure_result_from_rep(history.history_fetch_serving_head(
+                mut read_source.client, mut workspace.witness, deadline)) {
+                return (take read_source, Error(take problem))
+            }
         }
     }
-}
-
-fn stream_claim_side(link: host_stream.SlotLink, authority_kind: u8, holder: StoreId) -> Result[
-    host_stream.ClaimStream, Error] {
-    let mut lane = failure_result_from_rep(host_stream.stream_lane(host_stream.slot_sid(link),
-        authority_kind, host_stream.slot_max_rows(link), store_key_to_rep(holder)))?
-    lane.dir = disk_allocation(scoped fn() -> Result[String, Error] {
-        Ok(host_stream.stream_key(host_stream.slot_root(link), lane.dir))
-    })?
-    Ok(host_stream.ClaimStream(lane: take lane,
-        buffers: failure_result_from_rep(host_stream.stream_tail_buffers())?, granted: None))
 }
 
 // Reads one sealed tail in history order (§12.11.9): discovers its epoch from
@@ -503,16 +515,23 @@ fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: ho
     prepare_writer: scoped fn(StoreId, u64, bool, s3.Client, pager.JournalReplay) -> Result[T,
     Error]) -> Result[StreamClaimPreflight[T], Error] waits {
     let deadline = read_source.deadline
+    failure_result_from_rep(
+        history.history_require_serving_head(workspace.witness, read_source.client))?
     let (take capture, take attached) = failure_result_from_rep(
         history.history_decode_head_attach(workspace.witness))?
     let auth = history_check_open(read_source.client, capture, requested_levels, authority_kind,
         options)?
+    options.expect = Some(store_key_from_rep(capture.head.store))
     options.claim_auth = Some(disk_allocation(scoped fn() -> Result[ClaimAuth, Error] {
         Ok(clone(auth))
     })?)
-    let Some(take attach) = take attached else {
-        // A standalone head opened streamed: §12.3's claim writing ATTACH.
-        return Error(Exists("head"))
+    let place_prefix = open_place_prefix(read_source.client)?
+    failure_result_from_rep(host_stream.slot_admit(link, place_prefix, capture.head.store,
+        format.attach_live_sid(attached), false))?
+    let first_attach = option.is_none(attached)
+    let mut attach = match take attached {
+        Some(take record) => take record,
+        None => format.Attach(settles: 0, live: None, sealed: list.new()),
     }
     let Some(tail) = attach.live else {
         // Direct service (§12.11.5): no live tail to hold; recover in history
@@ -522,7 +541,6 @@ fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: ho
         let head = capture.head
         let store = head.store
         let epoch = head.pair.epoch
-        let place_prefix = open_place_prefix(read_source.client)?
         let Some(take loaded_settled) = stream_load_settled(mut read_source, head, attach,
             host_stream.slot_root(link), place_prefix, workspace.witness, authority_kind,
             mut side.buffers, None)? else {
@@ -530,15 +548,16 @@ fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: ho
         }
         let replay = take loaded_settled
         check_bucket_choice(options, replay.limits, replay.streams_max)?
-        if let None = side.granted {
-            let grant = failure_result_from_rep(
-                host_stream.slot_attach(mut link, store, epoch + 1, place_prefix, replay.limits))?
-            side.granted = Some(grant)
-        }
         let Some((take admitted, tag)) = stream_claim_final_head(mut read_source.client, deadline,
             head, history.has_deferred_pages(read_source.admitted_base), replay, mut workspace,
             prepare_writer)? else {
             return Ok(ClaimTryAgain)
+        }
+        let (inc, next_seq) = stream_claim_grant(mut side, mut link, store, epoch, place_prefix,
+            replay.limits)?
+        if first_attach {
+            attach.live = Some(format.StreamRef(sid: host_stream.slot_sid(link), inc,
+                from_seq: next_seq, from_frame: 0))
         }
         let claimed = history_claim_head(head, holder, auth)?
         let authority_end = failure_result_from_rep(
@@ -551,37 +570,39 @@ fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: ho
             take prepared, mut workspace.body, mut workspace.witness, deadline)
         let mut reg = match take written {
             RegisterClaimApplied(take opened) => take opened,
-            RegisterClaimConflict => {
-                failure_result_from_rep(
-                    history.history_require_serving_head(workspace.witness, read_source.client))?
-                let (take moved, _) = failure_result_from_rep(
-                    history.history_decode_head_attach(workspace.witness))?
-                if !history.history_pair_matches(moved.head.pair, head.pair) {
-                    return Error(history_superseded_by(read_source.client, store_key_from_rep(
-                        store), workspace.witness))
-                }
-                return Ok(ClaimTryAgain)
-            },
+            RegisterClaimConflict => return Ok(ClaimTryAgain),
             RegisterClaimRefused(take problem) => return Error(Remote(take problem)),
             RegisterClaimUndecided => return Error(Undecided),
         }
-        failure_result_from_rep(host_stream.history_advance_claim(mut read_source.client, mut reg,
-            authority, mut workspace, deadline))?
+        if first_attach {
+            host_stream.slot_claim_frame(mut workspace.packet, epoch + 1, store_key_to_rep(holder))
+            failure_result_from_rep(host_stream.slot_send(link, workspace.packet, 0))?
+            match failure_result_from_rep(host_stream.slot_wait(mut link, 0)) {
+                Error(Fenced(_)) => return Error(Lost),
+                other => other?,
+            }
+        } else {
+            failure_result_from_rep(host_stream.history_advance_claim(mut read_source.client,
+                mut reg, authority, mut workspace, deadline))?
+        }
         return Ok(ClaimFinished((take reg, take replay, take admitted, take authority)))
     }
-    if !format.stream_same(side.lane.sid, tail.sid) {
-        let mut next_lane = failure_result_from_rep(host_stream.stream_lane(
-            host_stream_id_to_rep(host_stream_id_from_rep(tail.sid)), authority_kind,
-            host_stream.slot_max_rows(link), store_key_to_rep(holder)))?
+    let same_lane = match side.lane {
+        Some(prior) => format.stream_same(prior.sid, tail.sid),
+        None => false,
+    }
+    if !same_lane {
+        side.lane = None
+        let mut next_lane = failure_result_from_rep(host_stream.stream_lane(tail.sid,
+            authority_kind, host_stream.slot_max_rows(link), store_key_to_rep(holder)))?
         next_lane.dir = disk_allocation(scoped fn() -> Result[String, Error] {
             Ok(host_stream.stream_key(host_stream.slot_root(link), next_lane.dir))
         })?
-        side.lane = take next_lane
+        side.lane = Some(take next_lane)
     }
     let head = capture.head
     let store = head.store
     let epoch = head.pair.epoch
-    let place_prefix = open_place_prefix(read_source.client)?
     // Step 2: the settled part in history order, then the pre-scan of the live
     // tail, both admitted before the hold.
     let Some(take loaded_settled) = stream_load_settled(mut read_source, head, attach,
@@ -596,29 +617,33 @@ fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: ho
     let domain: core.Cell[u64] = cell.new(cell.get(read_source.direct_floor))
     let step = host_stream.stream_at_root(mut read_source.client, scoped fn(mut c: s3.Client) ->
         Result[bool, Error] waits {
-        failure_result_from_rep(host_stream.stream_reg_read(mut side.lane, mut c, deadline))?
-        if side.lane.reg.inc < tail.inc {
-            return Error(failure_from_rep(format.disk_fault("reg", 0, Regressed)))
-        }
-        if side.lane.reg.inc > tail.inc {
-            no_hold = true
-            return stream_no_hold_scan(domain, mut c, mut side.lane, mut side.buffers, place_prefix,
-                workspace.witness, tail, store_key_from_rep(store), epoch, authority_kind,
-                mut cursor, mut replay, deadline)
-        }
-        if side.lane.reg.collecting {
-            return Error(failure_from_rep(format.disk_fault("reg", 0, Malformed)))
-        }
-        if !stream_tail_prescan_xindex(domain, mut c, mut side.lane, mut side.buffers, place_prefix,
-            workspace.witness, tail, store_key_from_rep(store), epoch, mut cursor, mut replay,
-            deadline)? {
-            return Ok(false)
-        }
-        match stream_tail_scan(domain, mut c, mut side.lane, mut side.buffers, place_prefix,
-            workspace.witness, tail, store_key_from_rep(store), epoch, mut cursor,
-            18446744073709551615u64, mut replay, deadline)? {
-            StopHeadMoved => Ok(false),
-            _ => Ok(true),
+        if let Some(mut lane) = side.lane {
+            failure_result_from_rep(host_stream.stream_reg_read(mut lane, mut c, deadline))?
+            if lane.reg.inc < tail.inc {
+                return Error(failure_from_rep(format.disk_fault("reg", 0, Regressed)))
+            }
+            if lane.reg.inc > tail.inc {
+                no_hold = true
+                return stream_no_hold_scan(domain, mut c, mut lane, mut side.buffers, place_prefix,
+                    workspace.witness, tail, store_key_from_rep(store), epoch, authority_kind,
+                    mut cursor, mut replay, deadline)
+            }
+            if lane.reg.collecting {
+                return Error(failure_from_rep(format.disk_fault("reg", 0, Malformed)))
+            }
+            if !stream_tail_prescan_xindex(domain, mut c, mut lane, mut side.buffers, place_prefix,
+                workspace.witness, tail, store_key_from_rep(store), epoch, mut cursor, mut replay,
+                deadline)? {
+                return Ok(false)
+            }
+            match stream_tail_scan(domain, mut c, mut lane, mut side.buffers, place_prefix,
+                workspace.witness, tail, store_key_from_rep(store), epoch, mut cursor,
+                18446744073709551615u64, mut replay, deadline)? {
+                StopHeadMoved => Ok(false),
+                _ => Ok(true),
+            }
+        } else {
+            fail("a live tail requires its admitted register lane")
         }
     })
     cell.set(read_source.direct_floor, cell.get(domain))
@@ -627,19 +652,35 @@ fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: ho
         return Ok(ClaimTryAgain)
     }
     check_evolution_open(options.evolution, store_key_from_rep(head.store), replay.state)?
-    let (inc_b, next_b) = match side.granted {
-        Some(grant) => grant,
-        None => {
-            let grant = failure_result_from_rep(
-                host_stream.slot_attach(mut link, store, epoch + 1, place_prefix, replay.limits))?
-            side.granted = Some(grant)
-            grant
-        },
+    if let None = side.granted {
+        let _ = failure_result_from_rep(history.history_fetch_serving_head(mut read_source.client,
+            mut workspace.compare, deadline))?
+        if workspace.compare != workspace.witness {
+            history.select_compared_head(mut workspace)
+            return Ok(ClaimTryAgain)
+        }
     }
+    let (inc_b, next_b) = stream_claim_grant(mut side, mut link, store, epoch, place_prefix,
+        replay.limits)?
     let next_slot = format.StreamRef(sid: host_stream.slot_sid(link), inc: inc_b, from_seq: next_b,
         from_frame: 0)
     Ok(ClaimReady(LiveClaimInput(head, attach: take attach, tail, auth: take auth, cursor,
         replay: take replay, place_prefix: take place_prefix, no_hold, next_slot)))
+}
+
+fn stream_claim_grant(mut side: host_stream.ClaimStream, mut link: host_stream.SlotLink,
+    store: types.StoreKey, epoch: u64, place_prefix: String, limits: types.LimitsRep) -> Result[(
+    u64, u64), Error] waits {
+    if let Some((id, against, grant)) = side.granted {
+        if id != store || against != epoch {
+            return Error(Foreign)
+        }
+        return Ok(grant)
+    }
+    let grant = failure_result_from_rep(
+        host_stream.slot_attach(mut link, store, epoch + 1, place_prefix, limits))?
+    side.granted = Some((store, epoch, grant))
+    Ok(grant)
 }
 
 fn stream_claim_live_attempt[T](take input: history.ObjectPackRead,
@@ -708,23 +749,13 @@ fn stream_claim_live_attempt[T](take input: history.ObjectPackRead,
             take register, take opened, take admitted, take authority))),
         ClaimFailed(take problem) => Error(failure_from_rep(take problem)),
         ClaimRestart => Ok(None),
-        ClaimConflict => stream_claim_conflict(client, head, work.witness),
+        ClaimConflict => Ok(None),
     }
     let restored = history.ObjectPackRead(following, last_domain, replay_domain,
         observed: take observed, direct_floor, writer_claim, preview: take preview, archive_binding,
         authority_kind, client: take client, locator: take locator, deadline,
         admitted_base: take base, stream_root: take stream_root, cache)
     (take restored, take reused, take outcome)
-}
-
-fn stream_claim_conflict[T](client: s3.Client, head: history.HistoryHead, witness: Bytes) -> Result[
-    Option[T], Error] {
-    failure_result_from_rep(history.history_require_serving_head(witness, client))?
-    let (take moved, _) = failure_result_from_rep(history.history_decode_head_attach(witness))?
-    if !history.history_pair_matches(moved.head.pair, head.pair) {
-        return Error(history_superseded_by(client, store_key_from_rep(head.store), witness))
-    }
-    Ok(None)
 }
 
 // Step 5: prepares the writer state and re-reads `head`; exact step 1 bytes go
@@ -744,13 +775,7 @@ fn stream_claim_final_head[T](mut client: s3.Client, deadline: u64, head: histor
     if workspace.compare == workspace.witness {
         return Ok(Some((take admitted, tag)))
     }
-    let (take first, _) = failure_result_from_rep(
-        history.history_decode_head_attach(workspace.witness))?
-    let (take moved, _) = failure_result_from_rep(
-        history.history_decode_head_attach(workspace.compare))?
-    if !history.history_pair_matches(moved.head.pair, first.head.pair) {
-        return Error(history_superseded_by(client, store, workspace.compare))
-    }
+    history.select_compared_head(mut workspace)
     Ok(None)
 }
 

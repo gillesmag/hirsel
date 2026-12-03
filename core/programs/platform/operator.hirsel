@@ -521,7 +521,7 @@ pub fn stream_request_message(entry: StreamEntry, generation: u64) -> Bytes {
 }
 
 pub fn stream_grant_message(entry: StreamEntry, generation: u64) -> Bytes {
-    stream_message("hirsel fleet stream grant v1\x00", entry, generation)
+    stream_message("hirsel fleet stream grant v2\x00", entry, generation)
 }
 
 // Every grant for this exact entry through its highest recorded assignment generation.

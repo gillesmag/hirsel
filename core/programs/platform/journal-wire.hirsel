@@ -3,13 +3,14 @@
 pub type Observation: codec + cross {
     id: store.StoreId,
     pair: store.Claim,
-    origin: Option[store.Origin]
+    origin: Option[store.Origin],
+    live_sid: Option[(u64, u64)]
 }
 
 pub type Ask: codec + send =
     Next
     | Lookup(store.StoreId)
-    | Closing(store.StoreId, String, store.Claim, Option[store.Origin])
+    | Closing(String, Observation)
     | Closed(launcher.Group, u64)
     | Bind(launcher.Child, u64, Option[Observation])
     | Granted(u64, launcher.Child)
@@ -21,8 +22,8 @@ pub type Answer: codec + send =
     Idle
     | Attach(u64, launcher.Child, u64, String)
     | Prefix(Option[String])
-    | Claim(Option[(launcher.Group, u64, Bytes)])
-    | BoundId(Option[store.StoreId])
+    | Claim(Option[(launcher.Group, u64, Bytes, store.host_stream.StreamPredecessor)])
+    | BoundSlot(Option[(String, store.StoreId, store.host_stream.StreamPredecessor)])
     | Done
 
 pub const FRAME_BYTES: u64 = 65536

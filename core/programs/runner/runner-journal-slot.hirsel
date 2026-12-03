@@ -151,19 +151,24 @@ pub type ExportSlot: send {
     prefix: String,
     id: store.StoreId,
     genesis: bool,
+    predecessor: store.host_stream.StreamPredecessor,
     admission: Sender[bool]
 }
 
 pub fn export_journal_slot(take work: ExportSlot) waits {
     let ExportSlot(tasks, local_slot: take local, pair: take pair, prefix: take prefix, id, genesis,
-        admission: take admission) = take work
+        predecessor: take predecessor, admission: take admission) = take work
     let local_slot = store.transfer_slot(take local)
     let key = store.types.StoreKey(hi: id.hi, lo: id.lo)
-    let grant = store.host_stream.slot_grant(local_slot, if genesis {
+    let genesis_store = if genesis {
         Some(key)
     } else {
         None
-    })
+    }
+    let Ok(take grant) = store.host_stream.slot_grant(local_slot, genesis_store, prefix, key,
+        predecessor) else {
+        return
+    }
     let JournalPair(data: take frames_socket, control: take control_socket) = take pair
     let (take data, take unused) = net.split(take frames_socket)
     let (take reports, take write) = net.split(take control_socket)

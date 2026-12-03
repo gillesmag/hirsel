@@ -175,6 +175,13 @@ pub fn journal_janitor_asks(mut s: JournalService) -> Result[List[host_stream.Ja
     failure_result_from_rep(host_stream.journal_janitor_asks(mut s.inner))
 }
 
+// Attenuate a host-owned slot to the approved Place and live predecessor.
+pub fn restrict_journal_slot(mut slot: JournalSlot, prefix: String, store: StoreId,
+    predecessor: host_stream.StreamPredecessor) -> Result[(), Error] {
+    failure_result_from_rep(
+        host_stream.restrict_slot(mut slot.inner, prefix, store_key_to_rep(store), predecessor))
+}
+
 pub fn transfer_slot(take slot: JournalSlot) -> host_stream.ServiceSlotHandle {
     let JournalSlot(inner: take handle) = take slot
     take handle

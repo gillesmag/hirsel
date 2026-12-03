@@ -1189,6 +1189,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         JournalConnected(transfer) => {
             h.journal.connection = Some(transfer)
             h.journal.plan = None
+            h.journal.predecessor_needs = map.new()
         },
         JournalOffered(transfer, take child) => list.push(mut h.journal.offers, (transfer,
             take child)),

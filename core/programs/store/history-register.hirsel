@@ -95,6 +95,11 @@ pub type HistoryBuffers: send {
     key: String
 }
 
+pub fn select_compared_head(mut buffers: HistoryBuffers) {
+    let compared = replace(mut buffers.compare, list.new())
+    buffers.compare = replace(mut buffers.witness, take compared)
+}
+
 pub fn history_buffers(packet_bytes: u64) -> Result[HistoryBuffers, types.Failure] {
     let room = order.max(packet_bytes, 152 + format.BINDING_BYTES)
     manifest.disk_allocation(scoped fn() -> Result[HistoryBuffers, types.Failure] {

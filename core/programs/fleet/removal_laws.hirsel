@@ -687,7 +687,7 @@ fn fleet_stream_grant_precedes_use(network: Net, clock: Clock, random: Random, t
     let Some(grant) = law_grant(mut cl, genesis) else {
         fail("the controller refused the assigned genesis host its stream grant")
     }
-    let mut signed = string.into_bytes(string.from("hirsel fleet stream grant v1"))
+    let mut signed = string.into_bytes(string.from("hirsel fleet stream grant v2"))
     list.push(mut signed, 0u8)
     for word in [2u64, 2u64, 7u64, 1u64, 9u64, 254u64] {
         list.put_word_le(mut signed, word)
@@ -696,6 +696,10 @@ fn fleet_stream_grant_precedes_use(network: Net, clock: Clock, random: Random, t
     if grant.entry != genesis.entry || grant.generation != 1u64 || !ed25519.verify(
         live.fleet_key(cl.deliveries), signed, grant.signature) || law_inventory(cl) != 1u64 {
         fail("the grant is not the Fleet's signature over a recorded entry")
+    }
+    let another_root = law_stream_at(random, key, 2, 2, 7, 1, 254, "other-streams/")
+    if law_grant(mut cl, another_root) != None || law_inventory(cl) != 1u64 {
+        fail("the same stream ID received authority under a different root")
     }
     let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1))
     let destination = law_grant(mut cl, law_stream_request(random, key, 2, 1, 6, 2, 254))
@@ -713,6 +717,11 @@ fn fleet_stream_grant_precedes_use(network: Net, clock: Clock, random: Random, t
     let _ = result.unwrap(store.seal(mut cl.db, take decl))
     if law_inventory(cl) != 3u64 {
         fail("checkpoint and reopening the declaration lost an inventory entry")
+    }
+    let moved_root = law_stream_at(random, key, 2, 1, 6, 2, 254, "other-streams/")
+    if law_grant(mut cl, moved_root) != None || law_grant(mut cl, genesis) == None || law_inventory(
+        cl) != 3u64 {
+        fail("the Place lost its stream root fence after checkpoint or movement")
     }
     let (detach_generation, first, _, detach) = bound_removal_order(mut cl, clock, random)
     let mut cursor: Option[platform.operator.StreamEntry] = None

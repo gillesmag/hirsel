@@ -2,6 +2,13 @@ pub type StreamPredecessor: codec + cross = NoLivePredecessor | Exact(String, u6
 
 // The Store fields that follow a private slot admission. The receiver constructs
 // process-local channels for this grant. Only the helper owns the service's channels.
+// Exact references the grant's checked common root. Object keys are compared byte for byte.
+type FleetSlotRestriction: codec + cross {
+    prefix: String,
+    store: types.StoreKey,
+    live_sid: Option[(u64, u64)]
+}
+
 pub type SlotGrant: codec + cross {
     slot: u32,
     sid_hi: u64,
@@ -13,18 +20,90 @@ pub type SlotGrant: codec + cross {
     slot_bytes: u64,
     max_batch_bytes: u64,
     max_rows: u64,
-    genesis: Option[types.StoreKey]
+    genesis: Option[types.StoreKey],
+    restriction: FleetSlotRestriction
 }
 
 pub fn slot_genesis(link: SlotLink) -> Option[types.StoreKey] {
     link.genesis
 }
 
-pub fn slot_grant(slot: ServiceSlotHandle, genesis: Option[types.StoreKey]) -> SlotGrant {
-    SlotGrant(slot: slot.slot, sid_hi: slot.sid.hi, sid_lo: slot.sid.lo,
+fn fleet_restriction(slot: ServiceSlotHandle, genesis: Option[types.StoreKey], prefix: String,
+    store: types.StoreKey, predecessor: StreamPredecessor) -> Result[FleetSlotRestriction,
+    types.Failure] {
+    let live_sid = match predecessor {
+        NoLivePredecessor => None,
+        Exact(root, hi, lo) => {
+            if root != slot.root {
+                return Error(Conflict("stream_predecessor"))
+            }
+            Some((hi, lo))
+        },
+    }
+    let restriction = FleetSlotRestriction(prefix: string.from(prefix), store, live_sid)
+    validate_restriction(restriction, slot.root, genesis)?
+    if let Some(prior) = slot.restriction {
+        if prior.store != store || prior.prefix != prefix || prior.live_sid != live_sid ||
+            slot.genesis != genesis {
+            return Error(Foreign)
+        }
+    }
+    Ok(take restriction)
+}
+
+fn validate_restriction(restriction: FleetSlotRestriction, root: String, genesis: Option[
+    types.StoreKey]) -> Result[(), types.Failure] {
+    if stream_overlaps(restriction.prefix, root) || root != stream_root_dir(root) {
+        return Error(Foreign)
+    }
+    if let Some(id) = genesis {
+        if id != restriction.store || restriction.live_sid != None {
+            return Error(Foreign)
+        }
+    }
+    Ok(())
+}
+
+pub fn slot_grant(slot: ServiceSlotHandle, genesis: Option[types.StoreKey], prefix: String,
+    store: types.StoreKey, predecessor: StreamPredecessor) -> Result[SlotGrant, types.Failure] {
+    let restriction = fleet_restriction(slot, genesis, prefix, store, predecessor)?
+    Ok(SlotGrant(slot: slot.slot, sid_hi: slot.sid.hi, sid_lo: slot.sid.lo,
         endpoint: string.from(slot.endpoint), aws_region: string.from(slot.aws_region),
         bucket: string.from(slot.bucket), root: string.from(slot.root), slot_bytes: slot.slot_bytes,
-        max_batch_bytes: slot.max_batch_bytes, max_rows: slot.max_rows, genesis)
+        max_batch_bytes: slot.max_batch_bytes, max_rows: slot.max_rows, genesis,
+        restriction: take restriction))
+}
+
+pkg fn restrict_slot(mut slot: ServiceSlotHandle, prefix: String, store: types.StoreKey,
+    predecessor: StreamPredecessor) -> Result[(), types.Failure] {
+    let restricted = fleet_restriction(slot, slot.genesis, prefix, store, predecessor)?
+    slot.restriction = Some(take restricted)
+    Ok(())
+}
+
+fn check_slot_place(restriction: Option[FleetSlotRestriction], prefix: String,
+    store: types.StoreKey) -> Result[(), types.Failure] {
+    if let Some(binding) = restriction {
+        if binding.prefix != prefix || binding.store != store {
+            return Error(Foreign)
+        }
+    }
+    Ok(())
+}
+
+pub fn slot_admit(link: SlotLink, prefix: String, store: types.StoreKey, live_sid: Option[(u64,
+    u64)], missing: bool) -> Result[(), types.Failure] {
+    check_slot_place(link.restriction, prefix, store)?
+    let Some(binding) = link.restriction else {
+        return Ok(())
+    }
+    if (missing && link.genesis != Some(store)) || (!missing && link.genesis != None) {
+        return Error(Foreign)
+    }
+    if binding.live_sid != live_sid {
+        return Error(Conflict("stream_predecessor"))
+    }
+    Ok(())
 }
 
 pub type SlotRelay: send {
@@ -34,6 +113,13 @@ pub type SlotRelay: send {
 }
 
 pkg fn import_slot(grant: SlotGrant) -> Result[(ServiceSlotHandle, SlotRelay), types.Failure] {
+    validate_restriction(grant.restriction, grant.root, grant.genesis)?
+    if grant.max_rows < 2 || grant.max_rows > HOLD_REGISTER_ROWS || grant.max_rows % 2 != 0 ||
+        int.widen(grant.slot) >= grant.max_rows / 2 || grant.slot_bytes < STREAM_MIN_SLOT_BYTES ||
+        grant.max_batch_bytes > 4294967296 || grant.max_batch_bytes < types.LIMIT_VALUE_FLOOR +
+        types.LIMIT_FRAME_ROOM + format.stream_batch_overhead(1) {
+        return Error(Foreign)
+    }
     let (take data, take frames): (Client[SlotMsg], Inbox[SlotMsg]) = types.capacity(
         conn.new(STREAM_SLOT_CHUNKS, bytes grant.slot_bytes))?
     let (take bell, take bells): (Client[u32], Inbox[u32]) = types.capacity(conn.new(1, bytes 0))?
@@ -44,7 +130,8 @@ pkg fn import_slot(grant: SlotGrant) -> Result[(ServiceSlotHandle, SlotRelay), t
         endpoint: string.from(grant.endpoint), aws_region: string.from(grant.aws_region),
         bucket: string.from(grant.bucket), root: string.from(grant.root),
         slot_bytes: grant.slot_bytes, max_batch_bytes: grant.max_batch_bytes,
-        max_rows: grant.max_rows, genesis: grant.genesis)
+        max_rows: grant.max_rows, genesis: grant.genesis,
+        restriction: Some(clone(grant.restriction)))
     Ok((take slot, SlotRelay(data: take frames, bells: take bells, reports: take notices)))
 }
 
@@ -53,11 +140,13 @@ pub fn share_slot(slot: ServiceSlotHandle) -> ServiceSlotHandle {
         reports: conn.client(slot.reports), slot: slot.slot, sid: slot.sid,
         endpoint: string.from(slot.endpoint), aws_region: string.from(slot.aws_region),
         bucket: string.from(slot.bucket), root: string.from(slot.root), slot_bytes: slot.slot_bytes,
-        max_batch_bytes: slot.max_batch_bytes, max_rows: slot.max_rows, genesis: slot.genesis)
+        max_batch_bytes: slot.max_batch_bytes, max_rows: slot.max_rows, genesis: slot.genesis,
+        restriction: clone(slot.restriction))
 }
 
 pub fn transfer_attach(slot: ServiceSlotHandle, store: types.StoreKey, epoch: u64,
     prefix: String) -> Result[Inbox[journal.SlotAck], types.Failure] waits {
+    check_slot_place(slot.restriction, prefix, store)?
     let (take send, take inbox): (Client[journal.SlotAck], Inbox[journal.SlotAck]) = types.capacity(
         conn.new(STREAM_SLOT_ACKS, bytes 0))?
     if let Error(_) = conn.send(slot.data,

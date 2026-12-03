@@ -75,6 +75,24 @@ fn stream_assigned(tx: store.Tx, control: ControlTables, orders: DeliveryTables,
     Ok(false)
 }
 
+// ATTACH names a SID within the deployment root. Use the complete grant inventory
+// as a durable root fence, including entries for past holders and incarnations.
+fn stream_root_matches(tx: store.Tx, orders: DeliveryTables,
+    entry: platform.operator.StreamEntry) -> Result[bool, store.Error] {
+    let first = platform.operator.StreamEntry(place: entry.place, node: 0, incarnation: 0,
+        root: string.new(), stream_hi: 0, stream_lo: 0)
+    let mut inventory = store.range(tx, orders.streams, Included(take first), Unbounded)?
+    while let Some((prior, _)) = store.next_in(tx, mut inventory)? {
+        if prior.place != entry.place {
+            break
+        }
+        if prior.root != entry.root {
+            return Ok(false)
+        }
+    }
+    Ok(true)
+}
+
 /// Record and sign the stream grant catalog `from` asks for. The entry commits in the
 /// transaction that reads the Place's removal row, so a grant either precedes `Removing`
 /// and is in the frozen inventory, or is refused. `None` is a refusal: no row, no signature.
@@ -90,6 +108,9 @@ pub fn grant_stream(mut db: store.Db, control: ControlTables, orders: DeliveryTa
         return Ok(None)
     }
     let snap = store.snapshot(db)
+    if !(stream_history_complete(snap) ?=> |_| Storage) {
+        return Ok(None)
+    }
     let reader = store.reader(db, 0u64) ?=> |_| Storage
     let Some(key) = store.get(reader, snap, orders.catalog_keys, from) ?=> |_| Storage else {
         return Ok(None)
@@ -103,7 +124,7 @@ pub fn grant_stream(mut db: store.Db, control: ControlTables, orders: DeliveryTa
         if let Some(_) = store.fetch(tx, e.0.removals, e.2.entry.place)? {
             return Ok(false)
         }
-        if !stream_assigned(tx, e.0, e.1, e.2)? {
+        if !stream_assigned(tx, e.0, e.1, e.2)? || !stream_root_matches(tx, e.1, e.2.entry)? {
             return Ok(false)
         }
         let prior = match store.fetch(tx, e.1.streams, clone(e.2.entry))? {

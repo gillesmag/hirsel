@@ -329,6 +329,7 @@ fn claim_acquire[T](mut machine: ClaimMachine[T], take client: s3.Client, take l
             machine.phase = NoHold(take transport, take register_lane, take tail)
         },
         HeadChanged => {
+            history.select_compared_head(mut work)
             let (take transport, take register_lane, take tail) = hold_release(take settled,
                 ReleaseRefused)
             return Error((take transport, take register_lane, take tail, ClaimRestart))
@@ -375,11 +376,14 @@ pub fn stream_claim_live[T](take client: s3.Client, take side: ClaimStream, stor
     mut pager.JournalReplay, mut history.HistoryBuffers) -> Result[Option[(s3.ETag,
     history.HistoryHead, Option[format.StreamRef], history.PreparedRegisterHead, Bytes, T)],
     types.Failure] waits) -> (s3.Client, ClaimStream, ClaimStep[T]) waits {
-    let ClaimStream(lane: take lane, buffers: take buffers, granted) = take side
+    let ClaimStream(lane: take selected, buffers: take buffers, granted) = take side
+    let Some(take lane) = take selected else {
+        fail("a live claim requires an admitted register lane")
+    }
     let created: Result[ClaimMachine[T], (Capacity, ClaimPhase[T])] = ClaimMachine(phase: Init)
     let mut machine = match take created {
         Ok(take state) => take state,
-        Error((problem, _)) => return (take client, ClaimStream(lane: take lane,
+        Error((problem, _)) => return (take client, ClaimStream(lane: Some(take lane),
             buffers: take buffers, granted), ClaimFailed(Full(Allocation(problem)))),
     }
     if no_hold {
@@ -387,12 +391,12 @@ pub fn stream_claim_live[T](take client: s3.Client, take side: ClaimStream, stor
     } else if let Error((take transport, take register_lane, take scratch,
         take step)) = claim_acquire(mut machine, take client, take lane, take buffers, token, store,
         epoch, inc, cleanup_ms, mut work, deadline) {
-        return (take transport, ClaimStream(lane: take register_lane, buffers: take scratch,
+        return (take transport, ClaimStream(lane: Some(take register_lane), buffers: take scratch,
             granted), take step)
     }
     let (take transport, take register_lane, take scratch, take step) = claim_build_and_publish(
         mut machine, take replay, mut link, deadline, mut work, build)
-    (take transport, ClaimStream(lane: take register_lane, buffers: take scratch, granted),
+    (take transport, ClaimStream(lane: Some(take register_lane), buffers: take scratch, granted),
         take step)
 }
 

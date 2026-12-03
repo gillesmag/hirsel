@@ -901,7 +901,7 @@ fn law_stream_grant(rnd: Random, lo: u64) -> operator.StreamGrant {
     operator.StreamGrant(entry: operator.StreamEntry(place: 1, node: 7, incarnation: 1,
         root: "streams/", stream_hi: 9, stream_lo: lo), generation: 1,
         signature: fleet_signed_by_key(rnd,
-        law_stream_message("hirsel fleet stream grant v1", 1, 1, "streams/", lo)))
+        law_stream_message("hirsel fleet stream grant v2", 1, 1, "streams/", lo)))
 }
 
 // One journal helper ask on session 5, answered within the turn.
@@ -981,6 +981,21 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
         law_stream_message("hirsel fleet stream request v1", 1, 1, "streams/", 254),
         request.signature),
         "the catalog's request does not bind its Place, node, incarnation, root and stream")
+    let old_signature = fleet_signed_by_key(rnd,
+        law_stream_message("hirsel fleet stream grant v1", 1, 1, "streams/", 254))
+    let old_row = StreamGrantRow(generation: 1u64, signature: take old_signature, used: false)
+    let saved = store.run(mut h.db, None,
+        (store.copy_env(h.t.stream_grants), store.copy_env(request.entry), take old_row), fn(mut tx,
+        e) -> Result[(), store.Error] {
+        store.put(mut tx, e.0, clone(e.1), clone(e.2))
+    })
+    let Committed(ticketed) = result.unwrap(take saved) else {
+        fail("could not load the pre-cutover grant record")
+    }
+    let _ = result.unwrap(store.durable(mut h.db, ticketed.ticket))
+    let Idle = law_journal(mut h, Next) else {
+        fail("a saved grant without complete root authority admitted a Fleet slot")
+    }
     // The catalog's own request signature is not the Fleet's grant.
     law_grant(mut h, 41u64, clone(request), now)
     // A Fleet-signed grant for another stream of the same root.
@@ -993,6 +1008,10 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
         fail("the catalog refused a stream the controller granted")
     }
     expect(prefix == "f/place/1/", "the granted stream attached another Place's prefix")
+    let BoundSlot(Some(("f/place/1/", id, NoLivePredecessor))) = law_journal(mut h,
+        Bind(clone(child), 1, None)) else {
+        fail("the catalog did not authorize a prospective genesis slot")
+    }
     let (take again, _) = must(open(close(take h), rnd, config), "reopen")
     let mut resumed = take again
     let reader = result.unwrap(store.reader(resumed.db, 0u64))
@@ -1006,7 +1025,10 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
         _ => fail("a restart lost the controller's stream grants"),
     }
     let mut resumed_setup: List[launcher.Request] = list.new()
-    reconcile(mut resumed, list.new(), list.new(), list.new(), now, mut resumed_setup)
+    let pending_child = launcher.ChildState(child: clone(child), phase: Pending,
+        selection: Some(launcher.Selection(activation: 1u64, assembly: clone(started.assembly))),
+        answer: None, store_accepted: false)
+    reconcile(mut resumed, [take pending_child], list.new(), list.new(), now, mut resumed_setup)
     let _ = turned(mut resumed, take resumed_setup)
     law_journal_offer(mut resumed, child, 300u64, now)
     let Idle = law_journal(mut resumed, Next) else {
@@ -1017,20 +1039,54 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
         None => false,
     }
     expect(renewed, "the catalog did not ask for a grant for its changed stream ID")
+    law_grant(mut resumed, 45u64, law_stream_grant(rnd, 300u64), now)
+    let Attach(5u64, _, 1u64, _) = law_journal(mut resumed, Next) else {
+        fail("the catalog refused to observe the head under the destination grant")
+    }
+    let observed = journal_wire.Observation(id,
+        pair: store.Claim(epoch: 2, holder: b"0123456789abcdef"), origin: None, live_sid: Some((
+        9u64, 301u64)))
+    let BoundSlot(None) = law_journal(mut resumed, Bind(clone(child), 1, Some(clone(
+        observed)))) else {
+        fail("a destination grant let the slot mutate a different live predecessor")
+    }
+    let Some(prior) = law_stream_need(mut resumed, 46u64, now) else {
+        fail("the catalog did not request the missing predecessor")
+    }
+    expect(prior.entry == law_stream_grant(rnd, 301u64).entry && prior.generation == 1u64 &&
+        ed25519.verify(public,
+        law_stream_message("hirsel fleet stream request v1", 1, 1, "streams/", 301),
+        prior.signature), "the predecessor request did not bind the exact observation")
+    let pending = result.unwrap(store.get(result.unwrap(store.reader(resumed.db, 0u64)),
+        store.snapshot(resumed.db), resumed.t.stream_grants, law_stream_grant(rnd, 300u64).entry))
+    let Some(unused_destination) = pending else {
+        fail("the destination grant was lost")
+    }
+    expect(!unused_destination.used, "an incomplete grant set recorded first use")
+    law_grant(mut resumed, 47u64, law_stream_grant(rnd, 301u64), now)
+    let BoundSlot(Some(("f/place/1/", original, Exact("f/streams/", 9u64, 301u64)))) = law_journal(
+        mut resumed, Bind(clone(child), 1, Some(take observed))) else {
+        fail("the dual grant did not bind the originally observed predecessor")
+    }
+    expect(original == id, "the dual grant changed the assigned Store")
+    let Done = law_journal(mut resumed, Granted(5u64, clone(child))) else {
+        fail("the catalog did not finish the slot transfer")
+    }
     law_journal_offer(mut resumed, child, 254u64, now)
     let Attach(5u64, _, 1u64, _) = law_journal(mut resumed, Next) else {
         fail("a restarted catalog did not reuse its matching grant")
     }
     let sig = fleet_signed_by_key(rnd, genesis_fence_message(1, 7, 1, 2))
     let _ = fence_genesis(mut resumed, 1, 7, 1, 2, sig)
-    let BoundId(None) = law_journal(mut resumed, Bind(clone(child), 1, None)) else {
+    let BoundSlot(None) = law_journal(mut resumed, Bind(clone(child), 1, None)) else {
         fail("a removal floor between the offer and binding allowed a journal slot")
     }
-    expect(!must(journal_admit(mut resumed, "a"), "read grant floor"),
+    expect(option.is_none(must(journal_admit(mut resumed, "a", None), "read grant floor")),
         "a cached stream grant bypassed the removal floor")
-    for lo in [254u64, 255u64, 301u64] {
+    for lo in [254u64, 300u64, 301u64] {
         law_stream_nonuse(mut resumed, rnd, lo, 3, false, now)
     }
+    law_stream_nonuse(mut resumed, rnd, 255u64, 3, true, now)
     let (take clean_host, _) = must(open(result.unwrap(
         store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
         store.default_settings()))), rnd, config), "fresh catalog")
