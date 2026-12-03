@@ -1,4 +1,5 @@
 //! Bounded stdin, stdout and stderr for confined Compiler capability workers.
+use crate::grant::module::{EVALUATE_WORKER, GUEST_CACHE, GUEST_IMAGE_LIMIT, GUEST_STAGING};
 use crate::{Caps, Job, Limit, MEMORY_STATUS, Refusal, Service, host, unavailable};
 use std::io::{BufWriter, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -96,8 +97,11 @@ fn run_with(
         Ok(())
     };
     setup().map_err(unavailable)?;
-    // The package images this worker may read, and where it stages its own.
-    let staging = if images {
+    // The checked images this worker may read and where it stages its own.
+    let guest = arg == EVALUATE_WORKER;
+    let staging = if guest {
+        service.stage_guest(&name).ok().flatten()
+    } else if images {
         service.stage(&name).map_err(unavailable)?
     } else {
         None
@@ -143,9 +147,19 @@ fn run_with(
         .stderr(Stdio::piped())
         .process_group(0);
     if let Some(staging) = &staging {
-        command
-            .env(crate::check_library::wire::IMAGES_ENV, &staging.accepted)
-            .env(crate::check_library::wire::STAGING_ENV, &staging.staged);
+        if guest {
+            command
+                .env(GUEST_CACHE, &staging.accepted)
+                .env(GUEST_STAGING, &staging.staged)
+                .env(
+                    GUEST_IMAGE_LIMIT,
+                    staging.file_limit(caps.output_bytes).to_string(),
+                );
+        } else {
+            command
+                .env(crate::check_library::wire::IMAGES_ENV, &staging.accepted)
+                .env(crate::check_library::wire::STAGING_ENV, &staging.staged);
+        }
     }
     if confinement.is_none()
         && let Some(path) = std::env::var_os(crate::grant::module::METRICS)

@@ -228,6 +228,44 @@ fn address<'a>(output: &'a str, prefix: &str) -> &'a str {
         .0
 }
 
+pub(super) fn keyed_place_wire(fixture: &super::Fixture, image: &Path) {
+    checked(
+        Command::new(image)
+            .arg("seed-fixture")
+            .current_dir(fixture.store()),
+    );
+    let mut dev = fixture.dev("keyed", &[]);
+    dev.wait_for(PUBLIC);
+    let stdout = fs::read_to_string(&dev.output).unwrap();
+    let public = address(&stdout, PUBLIC);
+    let description =
+        crate::sdk_command::describe(image, super::ALLOWANCE, Duration::from_secs(30)).unwrap();
+    let description = hirsel_sdk::Describe::read(&description).unwrap();
+    hirsel_sdk::write_with_frame(
+        &description,
+        hirsel_bundled::FRAME_SCHEMA,
+        &fixture.law.path("sdk/runner"),
+        None,
+    )
+    .unwrap();
+    fixture.law.write(
+        "dev_keyed.mjs",
+        include_str!("../../testdata/dev_keyed.mjs"),
+    );
+    let node = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_NODE").unwrap())
+        .canonicalize()
+        .unwrap();
+    checked(
+        Command::new(node)
+            .args(["--test", "--test-timeout=30000", "dev_keyed.mjs"])
+            .env("HIRSEL_PLACE_URL", format!("http://{public}"))
+            .current_dir(fixture.law.dir.path()),
+    );
+    assert!(!dev.stop().contains("installed activation"));
+}
+
 #[test]
 fn generated_place_serves_authenticated_rows() {
     let law = PackageLaw::new();

@@ -10,6 +10,12 @@ pub const WORKER: &str = "__compile-source-module";
 /// PACK-3 `evaluate`: the worker that builds a guest's export with its codec
 /// adapter and runs it on the hook executor.
 pub const EVALUATE_WORKER: &str = "__evaluate-guest";
+/// A guest worker reads this designation's accepted checked images.
+pub const GUEST_CACHE: &str = "HIRSEL_GUEST_CHECKED";
+/// The private directory in which a guest worker stages a complete image.
+pub const GUEST_STAGING: &str = "HIRSEL_GUEST_CHECKED_STAGING";
+/// Maximum image bytes a guest worker may read or stage.
+pub const GUEST_IMAGE_LIMIT: &str = "HIRSEL_GUEST_CHECKED_IMAGE_LIMIT";
 /// The evaluate reply tags the worker writes before its step count:
 /// returned, out of steps, out of bytes, failed.
 pub const EVALUATE_TAGS: [u8; 4] = [0, 12, 13, 14];

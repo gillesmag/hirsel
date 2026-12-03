@@ -21,6 +21,7 @@ pub struct ImageCache {
 pub(crate) struct Staging {
     pub(crate) accepted: PathBuf,
     pub(crate) staged: PathBuf,
+    limit: u64,
 }
 
 impl Drop for Staging {
@@ -51,36 +52,49 @@ fn bytes(directory: &Path) -> u64 {
 impl Service {
     /// The staging directory of the job named `job`, when this service keeps images.
     pub(crate) fn stage(&self, job: &str) -> std::io::Result<Option<Staging>> {
-        let Some((cache, _)) = &self.images else {
+        let Some((cache, limit)) = &self.images else {
             return Ok(None);
         };
-        let staging = Staging {
-            accepted: cache.join("images"),
-            staged: cache.join("staging").join(job),
+        Staging::new(cache, job, *limit).map(Some)
+    }
+
+    pub(crate) fn stage_guest(&self, job: &str) -> std::io::Result<Option<Staging>> {
+        let Some((_, limit)) = self.images.as_ref().filter(|(_, limit)| *limit > 0) else {
+            return Ok(None);
         };
-        private(cache)?;
-        private(&staging.accepted)?;
-        private(&staging.staged)?;
-        Ok(Some(staging))
+        Staging::new(&self.scratch.join("checked-guests"), job, *limit).map(Some)
     }
 
     /// Move each image a finished worker staged into the accepted images,
     /// within the byte limit. An image that cannot be kept is dropped with
     /// the staging directory, and costs only a later check.
     pub(crate) fn promote(&self, staging: &Staging) {
-        let Some((_, limit)) = self.images else {
-            return;
-        };
         let Ok(staged) = std::fs::read_dir(&staging.staged) else {
             return;
         };
         // No worker takes a seat while images are replaced or evicted.
         self.grant
-            .with_running(|running| staging.promote(staged, limit, running == 1));
+            .with_running(|running| staging.promote(staged, staging.limit, running == 1));
     }
 }
 
 impl Staging {
+    fn new(cache: &Path, job: &str, limit: u64) -> std::io::Result<Self> {
+        let staging = Staging {
+            accepted: cache.join("images"),
+            staged: cache.join("staging").join(job),
+            limit,
+        };
+        private(cache)?;
+        private(&staging.accepted)?;
+        private(&staging.staged)?;
+        Ok(staging)
+    }
+
+    pub(crate) fn file_limit(&self, output_bytes: u64) -> u64 {
+        self.limit.min(output_bytes)
+    }
+
     fn promote(&self, staged: std::fs::ReadDir, limit: u64, alone: bool) {
         let mut kept: Vec<(SystemTime, PathBuf, u64)> = std::fs::read_dir(&self.accepted)
             .into_iter()

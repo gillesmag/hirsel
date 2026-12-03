@@ -1122,7 +1122,10 @@ At a workspace root, [`Workspace.dev`](hcfg.md#workspace-dev) declares
 which members to serve.
 
 Dev starts every declared member. Repeat `--member NAME` to select a subset.
-Each selected peer must also be in the subset.
+Each selected peer must also be in the subset. A serving member with a valid Place key
+is reachable on its public listener at `/place/<key>/hirsel`. Dev edges also route
+`/place/<key>/` to selected Places unless the edge declares a route at that prefix.
+A more specific edge route takes precedence.
 
 **Addresses.** Dev has no fixed port. Every listener it binds, the public listener, the
 inherited listener behind the public proxy, the `--link` relay and each dev edge, binds `127.0.0.1` port 0,

@@ -92,12 +92,13 @@ pub(crate) struct DevIngress {
     _staged: Option<tempfile::TempDir>,
     /// The attached child's transfer, until the ingress reports that it stopped accepting.
     held: Option<u64>,
+    key: Option<String>,
 }
 
 impl DevIngress {
     /// Start the platform host at `program`, or the one embedded in this executable, as
     /// the ingress.
-    pub(crate) fn start(program: Option<&Path>, cwd: &Path) -> io::Result<Self> {
+    pub(crate) fn start(program: Option<&Path>, cwd: &Path, key: Option<&str>) -> io::Result<Self> {
         let (staged, program) = match program {
             Some(program) => (None, std::path::absolute(program)?),
             None => match embedded_host::stage()? {
@@ -119,6 +120,7 @@ impl DevIngress {
             ingress: Ingress::new(program, cwd, None, Vec::new(), None),
             _staged: staged,
             held: None,
+            key: key.map(str::to_owned),
         })
     }
 
@@ -207,7 +209,7 @@ impl DevIngress {
                         &front,
                         generation,
                         sockets_max,
-                        None,
+                        self.key.as_deref(),
                     )?);
                 }
             }

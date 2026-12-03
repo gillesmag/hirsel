@@ -298,12 +298,28 @@ impl Request {
         Ok(relay_streams(reader.stream, server)?)
     }
 
-    pub(super) fn manifest_request(&self) -> Option<bool> {
-        let head_only = match self.head.split(|&byte| byte == b'\n').next()? {
-            b"GET /hirsel/manifest.json HTTP/1.1\r" => false,
-            b"HEAD /hirsel/manifest.json HTTP/1.1\r" => true,
+    pub(super) fn manifest_request(&self, key: Option<&str>) -> Option<bool> {
+        let line = self.head.split(|&byte| byte == b'\n').next()?;
+        let mut words = line.split(|&byte| byte == b' ');
+        let head_only = match words.next()? {
+            b"GET" => false,
+            b"HEAD" => true,
             _ => return None,
         };
+        let target = words.next()?;
+        if words.next()? != b"HTTP/1.1\r" || words.next().is_some() {
+            return None;
+        }
+        let own = b"/hirsel/manifest.json";
+        let keyed = key.is_some_and(|key| {
+            target
+                .strip_prefix(b"/place/")
+                .and_then(|path| path.strip_prefix(key.as_bytes()))
+                == Some(own.as_slice())
+        });
+        if target != own && !keyed {
+            return None;
+        }
         (!is_websocket(&self.head)).then_some(head_only)
     }
 

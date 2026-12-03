@@ -1,7 +1,34 @@
 /** @import {Codec, Option} from './codec.js' */
 /** @import {SubscriptionCodec} from '../client/live.js' */
-/** @import {DecodedRow} from './entries.js' */
+/** @import {DecodedRow, ViewEnd} from './entries.js' */
 /** @typedef {DecodedRow<string, unknown, unknown>} ProjectionRow */
+
+/**
+ * @template {{id: number, unsubscribe(): void}} S
+ * @param {import('../client/live.js').Transport} client
+ * @param {S} sub
+ * @param {(() => void) | undefined} changed
+ * @param {((reason: ViewEnd) => void) | undefined} ended
+ * @returns {S}
+ */
+function observeView(client, sub, changed, ended) {
+    if (!changed && !ended) return sub;
+    const unsubscribe = sub.unsubscribe.bind(sub);
+    const stop = client.observe(unit => {
+        if (unit.tag === 'Ended' && (unit.handle === undefined || unit.handle === sub.id)) {
+            stop();
+            ended?.(typeof unit.reason === 'string' ? {tag: unit.reason} : unit.reason);
+        } else if ((unit.tag === 'Batch' && unit.content.some(row => row.handle === sub.id)) ||
+                   (unit.tag === 'Gap' && unit.handles.includes(sub.id))) {
+            changed?.();
+        }
+    });
+    sub.unsubscribe = () => {
+        stop();
+        unsubscribe();
+    };
+    return sub;
+}
 
 /**
  * @template V

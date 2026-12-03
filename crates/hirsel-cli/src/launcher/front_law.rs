@@ -156,7 +156,7 @@ while True:
         .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let store = fs::File::open(work).unwrap();
-    let mut ingress = dev::DevIngress::start(Some(&host), work).unwrap();
+    let mut ingress = dev::DevIngress::start(Some(&host), work, None).unwrap();
     let timing = crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap();
     let mut open = || {
         dev::open(

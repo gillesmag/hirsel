@@ -3,6 +3,7 @@
 //! the ingress Execution with a duplicate of the group's listener. A cutover withdraws
 //! the old generation and attaches the new one only after the ingress has answered.
 use super::super::ingress::{Ingress, Notice};
+use super::super::place_key;
 use super::super::ready::{Readiness, ReadyEvent};
 use super::super::session::{Child, Event, Group, Role};
 use super::{ChildNotice, ChildSupervisor};
@@ -10,17 +11,6 @@ use rustc_hash::FxHashMap;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
-
-/// The key under which a group's Place is reachable below `/place/<key>/`: its name,
-/// when the name is 1 to 128 bytes of ASCII letters, digits, `-`, `.`, `_` and `~`. A group
-/// with any other name serves only its own listener.
-fn place_key(name: &str) -> Option<&str> {
-    let routable = (1..=128).contains(&name.len())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'));
-    routable.then_some(name)
-}
 
 /// The launcher's end of a serving child's Front stream.
 pub(super) enum FrontEnd {

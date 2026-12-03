@@ -551,3 +551,86 @@ mod host_corpus {
         );
     }
 }
+
+#[test]
+fn guest_checked_cache_reuses_code_across_inputs_and_rechecks_edits() {
+    use crate::guest_cache::GuestCache;
+    use crate::{ContentHash, ExportSelection};
+    use hirsel_core_eval::validate::{Evaluated, evaluate};
+
+    let dir = tempfile::tempdir().unwrap();
+    let accepted = dir.path().join("accepted");
+    std::fs::create_dir(&accepted).unwrap();
+    let adapter = hirsel_core_ids::DefPath::from_full("app@1/main/run").unwrap();
+    let selection =
+        ExportSelection::plain(hirsel_core_ids::DefPath::from_full("app@1/main/add").unwrap());
+    let source = "const DELTA: u64 = 1u64\n        pub fn add(n: u64) -> u64 { n + DELTA }\n        pub fn run(input: Bytes) -> Bytes { std.guest.adapt(add, input) }\n";
+    let run = |call: usize, source: &str, input: u64, output: u64, hit: bool| {
+        let scratch = dir.path().join(call.to_string());
+        let staging = scratch.join("staging");
+        std::fs::create_dir_all(&staging).unwrap();
+        let mut request = request(source, &scratch);
+        let mut libraries = CheckRequest::library_request(None, &scratch).unwrap();
+        request.inputs.packages[0]
+            .dependencies
+            .extend([package("core"), package("std")]);
+        request
+            .inputs
+            .packages
+            .append(&mut libraries.inputs.packages);
+        let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+        let mut meter = Meter::new(false);
+        let cache = GuestCache::new(
+            (accepted.clone(), staging.clone()),
+            16 << 20,
+            &driver,
+            &mut request,
+            &selection,
+            ContentHash::of_bytes(b"fn(u64)->u64"),
+            &mut meter,
+        )
+        .unwrap();
+        let (module, entry) = cache.load(&mut meter).unwrap_or_else(|| {
+            let product = driver
+                .check_pack_exports(request, std::slice::from_ref(&selection), &mut meter)
+                .unwrap();
+            assert!(product.accepted(), "{:?}", product.diagnostics);
+            meter.finish("module/check");
+            let code = product
+                .evaluate_code(&adapter, crate::host::HOST_TARGET.into())
+                .unwrap();
+            cache.stage(&code);
+            code
+        });
+        let (result, _) = evaluate(
+            module,
+            entry,
+            input.to_le_bytes().to_vec(),
+            1 << 20,
+            1 << 20,
+        );
+        assert_eq!(result, Evaluated::Returned(output.to_le_bytes().to_vec()));
+        let saw = |stage| meter.result.stages.iter().any(|row| row.name == stage);
+        assert_eq!(saw("module/checked-cache hit"), hit);
+        assert_eq!(saw("module/checked-cache miss"), !hit);
+        assert_eq!(saw("module/check"), !hit);
+        for entry in std::fs::read_dir(staging).unwrap() {
+            let entry = entry.unwrap();
+            let path = accepted.join(entry.file_name());
+            if path.exists() {
+                std::fs::remove_dir_all(&path).unwrap();
+            }
+            std::fs::rename(entry.path(), path).unwrap();
+        }
+    };
+    run(0, source, 41, 42, false);
+    run(1, source, 8, 9, true);
+    let edited = source.replacen("1u64", "2u64", 1);
+    run(2, &edited, 8, 10, false);
+    run(3, source, 7, 8, true);
+    for entry in std::fs::read_dir(&accepted).unwrap() {
+        std::fs::write(entry.unwrap().path().join("adapter"), b"truncated").unwrap();
+    }
+    run(4, source, 3, 4, false);
+    run(5, source, 4, 5, true);
+}

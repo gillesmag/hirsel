@@ -107,7 +107,7 @@ exec sleep 30",
     let program = work.join("ingress-host");
     fs::write(&program, super::laws::INGRESS).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut ingress = dev::DevIngress::start(Some(&program), work).unwrap();
+    let mut ingress = dev::DevIngress::start(Some(&program), work, None).unwrap();
     for (version, id, allowance, binding, valid) in [
         (6, (11, 12), 4096, [3; 32], false),
         (7, (11, 13), 4096, [3; 32], false),

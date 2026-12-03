@@ -42,6 +42,7 @@ mod assembly_memory;
 mod comptime;
 pub mod executable;
 mod flow;
+pub mod guest_cache;
 pub mod host;
 mod instance_walk;
 mod instances;

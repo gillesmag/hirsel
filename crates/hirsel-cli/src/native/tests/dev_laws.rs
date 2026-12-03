@@ -245,7 +245,7 @@ impl Fixture {
         .unwrap();
         let (_, binding) = hirsel_sdk::Describe::read_with_identity(&description).unwrap();
         let mut ingress =
-            dev::DevIngress::start(Some(&place_starter::platform_host()), &scratch).unwrap();
+            dev::DevIngress::start(Some(&place_starter::platform_host()), &scratch, None).unwrap();
         let Open::Ready(child, Some(proof)) = dev::open(
             dev::command(executable, ALLOWANCE, expected, Some(1), None, &[]),
             self.law.dir.path(),
@@ -916,7 +916,9 @@ fn package_dev_takes_grants_from_program() {
         String::from_utf8_lossy(&help.stderr)
     );
     assert!(String::from_utf8_lossy(&help.stdout).contains("runner/dev_fixture_read"));
+    let image = fixture.executable(&fixture.state()[2]["active"]);
     assert!(dev.stop().contains("activation 1,"));
+    place_starter::keyed_place_wire(&fixture, &image);
 }
 
 #[test]

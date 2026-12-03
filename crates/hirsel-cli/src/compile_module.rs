@@ -6,7 +6,11 @@
 //! `module/encode` and `module/reply`. With [`METRICS`] set it writes them
 //! as JSON to that path; the host forwards it only when its own environment has it.
 use bytes::Bytes;
-use hirsel_compiler::grant::module::{Diagnostic, Fix, METRICS, OUTPUT_STATUS, Span, Submission};
+use hirsel_compiler::grant::module::{
+    Diagnostic, Fix, GUEST_CACHE, GUEST_IMAGE_LIMIT, GUEST_STAGING, METRICS, OUTPUT_STATUS, Span,
+    Submission,
+};
+use hirsel_core_driver::guest_cache::GuestCache;
 use hirsel_core_driver::validation::EvaluateRefused;
 use hirsel_core_driver::{
     Applicability, Backend, CheckProduct, CheckRequest, Driver, ExportSelection, Link, Meter,
@@ -176,16 +180,14 @@ fn substitute(
 /// argument, calls the export and encodes its result (`std.guest.adapt`).
 const ADAPTER: &str = "hirsel_evaluate.hirsel";
 
-/// The guest's head package with its sources and, for `evaluate`, the adapter,
-/// checked with the export: the product and the export's selection, once the
-/// export is a public callable with the pinned signature (PACK-14).
-fn checked(
-    compiler: hirsel_core_ids::CompilerIdentity,
+/// Prepare the substituted archive and its export. Evaluation adds the
+/// codec adapter to the same checked source closure.
+fn prepare(
     s: &Submission<'_>,
     archive_limit: usize,
     evaluate: bool,
     meter: &mut Meter,
-) -> Result<(std::sync::Arc<CheckProduct>, ExportSelection, DefPath), Failure> {
+) -> Result<(CheckRequest, ExportSelection, DefPath), Failure> {
     let (
         PackageArchive {
             head: template,
@@ -282,9 +284,17 @@ fn checked(
         package.name, package.version
     ))
     .expect("the adapter path");
-    let selection = ExportSelection::plain(path);
-    let exports = std::slice::from_ref(&selection);
-    let checked = Driver::new(compiler).check_pack_exports(request, exports, meter);
+    Ok((request, ExportSelection::plain(path), adapter))
+}
+
+fn checked(
+    driver: &mut Driver,
+    request: CheckRequest,
+    selection: &ExportSelection,
+    s: &Submission<'_>,
+    meter: &mut Meter,
+) -> Result<std::sync::Arc<CheckProduct>, Failure> {
+    let checked = driver.check_pack_exports(request, std::slice::from_ref(selection), meter);
     let product = match checked {
         Err(error) => {
             if let Some(rejected) = error
@@ -304,7 +314,7 @@ fn checked(
         .index
         .definitions()
         .find(|(id, _)| product.index.definition_path(*id) == selection.definition);
-    let decl = product.pack_exports.get(&selection);
+    let decl = product.pack_exports.get(selection);
     if !declared.is_some_and(|(_, d)| d.visibility.is_public())
         || !decl.is_some_and(|d| d.is_callable() && d.signature == s.signature)
     {
@@ -335,7 +345,7 @@ fn checked(
         }]));
     }
     meter.finish("module/check");
-    Ok((product, selection, adapter))
+    Ok(product)
 }
 
 fn build(
@@ -344,7 +354,8 @@ fn build(
     archive_limit: usize,
     meter: &mut Meter,
 ) -> Result<Vec<u8>, Failure> {
-    let (product, selection, _) = checked(compiler, &s, archive_limit, false, meter)?;
+    let (request, selection, _) = prepare(&s, archive_limit, false, meter)?;
+    let product = checked(&mut Driver::new(compiler), request, &selection, &s, meter)?;
     let exports = std::slice::from_ref(&selection);
     let mut options = NativeOptions::development(
         compiler,
@@ -386,33 +397,61 @@ fn evaluate(
     let request = Submission::decode(rest).ok_or_else(malformed)?;
     let overhead = input.len() - request.archive.len();
     meter.finish("module/request");
-    let (product, selection, adapter) =
-        checked(compiler, &request, cap as usize - overhead, true, meter)?;
+    let (mut sources, selection, adapter) =
+        prepare(&request, cap as usize - overhead, true, meter)?;
+    let mut driver = Driver::new(compiler);
     let target = hirsel_core_driver::host::HOST_TARGET.into();
-    let (module, entry) = match product.evaluate_code(&adapter, target) {
-        Ok(code) => code,
-        Err(EvaluateRefused::Code(cause)) => {
-            let declared = product
-                .index
-                .definitions()
-                .find(|(id, _)| product.index.definition_path(*id) == selection.definition);
-            let at = match declared {
-                Some((_, declaration)) => span(&product, &product.source_site(&declaration.site)?),
-                None => Span::default(),
-            };
-            return Err(Failure::Diagnostics(vec![Diagnostic {
-                rule: "PACK-3".into(),
-                at,
-                message: format!(
-                    "export {}.{} cannot be evaluated: {cause}",
-                    request.module, request.export
-                ),
-                ..Diagnostic::default()
-            }]));
+    let cache = (|| {
+        let accepted = std::env::var_os(GUEST_CACHE)?.into();
+        let staged = std::env::var_os(GUEST_STAGING)?.into();
+        let limit = std::env::var(GUEST_IMAGE_LIMIT).ok()?.parse().ok()?;
+        GuestCache::new(
+            (accepted, staged),
+            limit,
+            &driver,
+            &mut sources,
+            &selection,
+            request.signature,
+            meter,
+        )
+        .ok()
+    })();
+    let code = if let Some(code) = cache.as_ref().and_then(|cache| cache.load(meter)) {
+        code
+    } else {
+        let product = checked(&mut driver, sources, &selection, &request, meter)?;
+        let code = match product.evaluate_code(&adapter, target) {
+            Ok(code) => code,
+            Err(EvaluateRefused::Code(cause)) => {
+                let declared = product
+                    .index
+                    .definitions()
+                    .find(|(id, _)| product.index.definition_path(*id) == selection.definition);
+                let at = match declared {
+                    Some((_, declaration)) => {
+                        span(&product, &product.source_site(&declaration.site)?)
+                    }
+                    None => Span::default(),
+                };
+                return Err(Failure::Diagnostics(vec![Diagnostic {
+                    rule: "PACK-3".into(),
+                    at,
+                    message: format!(
+                        "export {}.{} cannot be evaluated: {cause}",
+                        request.module, request.export
+                    ),
+                    ..Diagnostic::default()
+                }]));
+            }
+            Err(EvaluateRefused::Unbuilt(reason)) => return Err(Failure::Unsupported(reason)),
+        };
+        meter.finish("module/admit");
+        if let Some(cache) = cache {
+            cache.stage(&code);
         }
-        Err(EvaluateRefused::Unbuilt(reason)) => return Err(Failure::Unsupported(reason)),
+        code
     };
-    meter.finish("module/admit");
+    let (module, entry) = code;
     let (ended, taken) = hirsel_core_eval::validate::evaluate(
         module,
         entry,

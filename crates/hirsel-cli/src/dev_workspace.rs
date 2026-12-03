@@ -245,7 +245,7 @@ pub(super) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
         let options = &member.options;
         let public = bind(&options.name)?;
         let backend = bind(&options.name)?;
-        let current = session::Current::default();
+        let current = session::Releases::for_member(&options.name);
         addresses.insert(options.name.clone(), public.local_addr()?);
         backends.insert(
             options.name.clone(),
@@ -263,7 +263,7 @@ pub(super) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
                 member_edges.insert(edge.name.clone(), address.to_string().into());
             }
         }
-        let routes: Vec<session::Route> = edge
+        let mut routes: Vec<session::Route> = edge
             .routes
             .iter()
             .map(|(prefix, member)| {
@@ -272,9 +272,23 @@ pub(super) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
                     prefix: prefix.clone(),
                     backend: *backend,
                     current: Arc::clone(current),
+                    automatic: false,
                 }
             })
             .collect();
+        for (member, (backend, current)) in &backends {
+            if let Some(key) = crate::launcher::place_key(member) {
+                let prefix = format!("/place/{key}");
+                if !edge.routes.iter().any(|(path, _)| path == &prefix) {
+                    routes.push(session::Route {
+                        prefix,
+                        backend: *backend,
+                        current: Arc::clone(current),
+                        automatic: true,
+                    });
+                }
+            }
+        }
         fronts.push((edge.name.as_str(), listener, routes));
     }
     for (member, ..) in &mut workers {

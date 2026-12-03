@@ -62,6 +62,15 @@ pub(crate) use cgroup::Lifecycle;
 use cli::bind_control;
 pub(crate) use cli::run;
 
+/// A group or dev member can register its name under `/place/` when it is a key.
+pub(crate) fn place_key(name: &str) -> Option<&str> {
+    let routable = (1..=128).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'));
+    routable.then_some(name)
+}
+
 use admitting::Admissions;
 use control_session::{Conn, ControlSession, PeerPolicy};
 use cutovers::{Cutovers, Route};

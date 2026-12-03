@@ -397,12 +397,14 @@ pkg_v1.Workspace(
 
 A dev edge is one listener that serves several members under one address, so a
 browser reaches all of them from one origin. `dev_edges` maps each edge name to
-its routes. A route maps a path prefix to a `dev` member key. A request goes to
-the route with the longest prefix that matches its path. A prefix matches only
-at a path-segment boundary: `/b` matches `/b`, `/b/x` and `/b?q`, but not `/bx`.
-`/` matches every path. Dev compares the prefix byte for byte with the
-undecoded request path and passes the request on unchanged, prefix included.
-A path that no route matches gets `404`.
+its routes. A route maps a path prefix to a `dev` member key. Selected Places
+with valid keys also get routes at `/place/<key>` unless the edge declares that
+prefix. A request goes to the route with the longest prefix that matches its
+path. A prefix matches only at a path-segment boundary: `/b` matches `/b`,
+`/b/x` and `/b?q`, but not `/bx`. `/` matches every path. Dev compares the
+prefix byte for byte with the undecoded request path and passes the request to
+the member's listener with the prefix intact. A path that no route matches
+gets `404`.
 
 Edge names share one namespace with the `dev` member keys: `Peer(NAME)` and
 `Origin(NAME)` resolve either. The loader refuses an edge named like a
@@ -412,8 +414,7 @@ itself), has an empty segment, or holds anything but visible ASCII other
 than `?` and `#`. The dev planner refuses a route to a member that has no
 `dev` entry. It serves an edge when every member it routes to is selected,
 leaves it out when none is, and refuses an edge with only some of them
-selected. A selected member that is not routed is served on its own listener
-only.
+selected. Every selected member also serves on its own listener.
 
 This workspace serves a page from `site` and its WebSocket from `site/live`
 at one origin. Both members compare the browser's `Origin` header with the

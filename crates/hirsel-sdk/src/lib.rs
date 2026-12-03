@@ -693,11 +693,11 @@ fn generate_with_frame(
                 continue;
             }
             entries.push_str(&format!(
-                "{} = (/** @type {{codec.{arg_name}}} */ args) => client.subscribe(want[{i}],codec.{arg_name}.encode(args),{decode});\n",
+                "{} = (/** @type {{codec.{arg_name}}} */ args, /** @type {{(() => void) | undefined}} */ changed = undefined, /** @type {{((reason: ViewEnd) => void) | undefined}} */ ended = undefined) => observeView(client,client.subscribe(want[{i}],codec.{arg_name}.encode(args),{decode}),changed,ended);\n",
                 at("subscribeDecoded")
             ));
             let sub = format!("Subscription<codec.{value}, {slots}, {keys}>");
-            decoded.insert(path, format!("(args: codec.{arg_name}) => {sub}"));
+            decoded.insert(path, format!("(args: codec.{arg_name}, changed?: () => void, ended?: (reason: ViewEnd) => void) => {sub}"));
         }
     }
     entries.push_str("return {call,subscribe,subscribeDecoded,room};\n}\n");
@@ -707,7 +707,8 @@ fn generate_with_frame(
     let query_codec = if decoded.is_empty() && rooms.is_empty() {
         ""
     } else {
-        "type ProjectionRow = DecodedRow<string, unknown, unknown>;\n\
+        "export type ViewEnd = import('../client/live.js').SubscriptionEnd | {tag: string};\n\
+         type ProjectionRow = DecodedRow<string, unknown, unknown>;\n\
          export function queryCodec<V>(value: codec.Codec<V>, names: string[], keys: codec.Codec<unknown>[], rows: codec.Codec<unknown>[], keyPrefixBytes?: number):\n\
            import('../client/live.js').SubscriptionCodec<V, Record<string, ProjectionRow>, Record<string, unknown>>;\n"
     };

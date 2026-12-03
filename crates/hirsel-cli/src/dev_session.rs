@@ -25,9 +25,17 @@ pub(super) type Current = Arc<Mutex<Releases>>;
 pub(super) struct Releases {
     active: Option<Arc<Release>>,
     sessions: Vec<Weak<Bell>>,
+    key: Option<String>,
 }
 
 impl Releases {
+    pub(super) fn for_member(name: &str) -> Current {
+        Arc::new(Mutex::new(Self {
+            key: crate::launcher::place_key(name).map(str::to_owned),
+            ..Self::default()
+        }))
+    }
+
     fn watch(&mut self, bell: &Arc<Bell>) {
         self.sessions.retain(|session| session.strong_count() > 0);
         self.sessions.push(Arc::downgrade(bell));
@@ -54,6 +62,7 @@ pub(super) struct Route {
     pub(super) prefix: String,
     pub(super) backend: SocketAddr,
     pub(super) current: Current,
+    pub(super) automatic: bool,
 }
 
 /// The longest prefix that matches `target`'s path at a segment boundary.
@@ -69,6 +78,7 @@ fn route<'a>(routes: &'a [Route], target: &[u8]) -> Option<&'a Route> {
             let prefix = route.prefix.as_bytes();
             path.starts_with(prefix)
                 && (prefix == b"/" || path.len() == prefix.len() || path[prefix.len()] == b'/')
+                && (!route.automatic || !plain(&route.current))
         })
         .max_by_key(|route| route.prefix.len())
 }
@@ -359,8 +369,14 @@ fn serve_request(
     current: Current,
     codec: Arc<Schema>,
 ) -> Result<(), Error> {
-    let mut observed = current.lock().unwrap().active.clone();
-    if let Some(head_only) = incoming.manifest_request() {
+    let (mut observed, manifest) = {
+        let releases = current.lock().unwrap();
+        (
+            releases.active.clone(),
+            incoming.manifest_request(releases.key.as_deref()),
+        )
+    };
+    if let Some(head_only) = manifest {
         return incoming.serve_manifest(
             head_only,
             observed.as_deref().and_then(|release| match release {

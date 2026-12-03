@@ -320,6 +320,7 @@ impl Supervisor<'_> {
             ingress => ingress.insert(DevIngress::start(
                 self.options.platform_host.as_deref(),
                 &self.directory.root,
+                crate::launcher::place_key(&self.options.name),
             )?),
         };
         Ok(launcher::open(
