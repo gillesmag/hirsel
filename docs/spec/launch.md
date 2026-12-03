@@ -2710,8 +2710,13 @@ ordinary group of its executor.
 3. The store's disposition is the class line's `retire`. With `Keep` the store stays,
    detached from every group, and its pending triggers never run. With `Delete`, the
    host records the owed Disk deletion in the transaction that removes the group rows
-   and retries until the Store is empty (RUNNER-SPEC §14.5). For a Fleet seat, only a
-   signed controller removal and its fenced head claim authorize erasure (FLT-10).
+   and retries until the Store is empty (RUNNER-SPEC §14.5). For a Bucket-seated
+   child with `Delete`, step 1 records the Fleet Place number and owed removal in
+   the catalog. The host can acknowledge the Hub while the controller is offline.
+   It retries the authenticated request after restart. Fleet fences that child's
+   prefix and designates the eraser. The operator's Fleet remove uses the same
+   class retirement and erase. The Hub and its other children keep their seats.
+   See [FLT-10](fleet.md#removing-a-bucket-seated-class-child).
 4. The row is removed. The name generation stays as the tombstone.
 
 `remove` answers `Ok(())` after step 1. A host restart that finds the retiring mark goes
