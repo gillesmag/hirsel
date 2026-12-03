@@ -25,6 +25,7 @@ struct State {
     stale_checkpoints: BTreeMap<&'static str, Vec<u8>>,
     frames: BTreeMap<String, Vec<u8>>,
     misdirect_hint: bool,
+    hint_error: Option<u16>,
     fail: bool,
     tamper: Option<Tamper>,
     refusal: Option<(u16, Vec<u8>)>,
@@ -418,7 +419,12 @@ impl State {
             return self.status_object(authority, path);
         }
         if path == "/versions/fixture.test/base" {
-            let (index, _) = self.committed["base"];
+            if let Some(status) = self.hint_error {
+                return (status, Vec::new());
+            }
+            let Some(&(index, _)) = self.committed.get("base") else {
+                return (404, Vec::new());
+            };
             let index = index + u64::from(self.misdirect_hint);
             return (
                 200,

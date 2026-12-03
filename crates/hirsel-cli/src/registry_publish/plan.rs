@@ -1,6 +1,5 @@
-use super::{Failure, now, wire::Frames};
+use super::{Failure, preflight, wire::Frames};
 use hirsel_core_ids::hirsel_version::Core;
-use hirsel_pkg::origin::Origin;
 use hirsel_pkg::package_content::{ARCHIVE_LIMIT, Binding, Id, Library, PACKAGE_LIMIT, Root};
 use hirsel_pkg::package_manifest::{SourceLocation, name::Version};
 use hirsel_pkg::package_resolve::Resolution;
@@ -16,7 +15,7 @@ pub(super) struct Job {
     pub(super) min_hirsel: Core,
     pub(super) root: Root,
     pub(super) ceilings: Vec<(String, Vec<&'static str>)>,
-    /// The head followed by the unlogged exact closure in digest order.
+    /// The head followed by the supplied exact-pin frames in digest order.
     pub(super) frames: Vec<Root>,
     /// Each of these needs a verified locator before this job may be sent.
     pub(super) logged: BTreeSet<Root>,
@@ -73,6 +72,7 @@ pub(super) fn prepare(
     resolution: &mut Resolution,
     order: Vec<Id>,
     all: bool,
+    mut history: BTreeMap<Root, Release>,
 ) -> Result<(Vec<Job>, Frames, BTreeMap<Root, Release>), Failure> {
     let coalesced: Vec<_> = resolution
         .published
@@ -84,12 +84,11 @@ pub(super) fn prepare(
         let (_, archive) = resolution.make_archive(&id)?;
         resolution.libraries.extend(archive.entries);
     }
-    let registry = registry_sources(resolution);
+    let registry = registry_roots(resolution);
     let mut members = BTreeMap::<Id, Root>::new();
     let mut planned = Libraries::new();
     let mut jobs = Vec::new();
     let mut frames = Frames::new()?;
-    let mut history = BTreeMap::new();
     let mut published = BTreeSet::new();
     let selected = resolution.workspace.member.as_ref();
     for id in order {
@@ -111,18 +110,7 @@ pub(super) fn prepare(
                     let library = resolution.libraries.get(&root).ok_or_else(|| {
                         format!("{id}: published binding to {child} {root} uses a workspace member; use a path binding to publish it with the workspace")
                     })?;
-                    let origin = registry.get(&root).copied();
-                    if origin.is_some() {
-                        authenticate(
-                            &mut history,
-                            &resolution.store,
-                            child,
-                            &library.content.version,
-                            root,
-                            origin,
-                        )?;
-                    }
-                    bind(root, &library.content.version, origin.is_some())
+                    bind(root, &library.content.version, registry.contains(&root))
                 }
             };
             content
@@ -192,32 +180,32 @@ fn bind(root: Root, version: &Version, logged: bool) -> Binding {
     }
 }
 
-fn registry_sources(resolution: &Resolution) -> BTreeMap<Root, &Origin> {
+fn registry_roots(resolution: &Resolution) -> BTreeSet<Root> {
     let active = |id, root| resolution.published.get(id) == Some(root);
-    let mut sources = BTreeMap::new();
+    let mut roots = BTreeSet::new();
     for member in resolution.workspace.members.values() {
         for (id, edge) in &member.edges {
-            if let Edge::Published(root, Some(SourceLocation::Registry(origin))) = edge
+            if let Edge::Published(root, Some(SourceLocation::Registry(_))) = edge
                 && active(id, root)
             {
-                sources.insert(*root, origin);
+                roots.insert(*root);
             }
         }
     }
     for (id, (root, source)) in &resolution.workspace.selections {
-        if let Some(SourceLocation::Registry(origin)) = source
+        if let Some(SourceLocation::Registry(_)) = source
             && active(id, root)
         {
-            sources.insert(*root, origin);
+            roots.insert(*root);
         }
     }
-    sources
+    roots
 }
 
 struct PublicationGraph<'a> {
     resolution: &'a Resolution,
     planned: &'a Libraries,
-    registry: &'a BTreeMap<Root, &'a Origin>,
+    registry: &'a BTreeSet<Root>,
     // Earlier jobs in dependency order. Their locators only become available after submit.
     published: &'a BTreeSet<Root>,
     history: &'a mut BTreeMap<Root, Release>,
@@ -286,77 +274,40 @@ impl PublicationGraph<'_> {
             }
         }
         frames.stage(job.root, &self.planned[&job.root].encoded)?;
+        let store = &self.resolution.store;
+        let target = store.registry(&job.id.name, None)?;
         for root in closure.into_iter().filter(|root| *root != job.root) {
-            let pin = self.registry.get(&root).copied();
+            let content = &self.library(root).expect("known closure entry").content;
+            let (id, version) = (&content.id, Some(&content.version));
+            preflight::require_route(store, &target, id).map_err(|error| {
+                format!(
+                    "dependency {} with expected root {root}: {error}",
+                    preflight::label(id, version)
+                )
+            })?;
             if self.published.contains(&root) {
                 job.logged.insert(root);
-            } else if pin.is_some() || history_required.contains(&root) {
-                if !self.history.contains_key(&root) {
-                    let content = &self.library(root).expect("known closure entry").content;
-                    let release = resolve_release(
-                        &self.resolution.store,
-                        &content.id,
-                        &content.version,
-                        root,
-                        pin,
-                    )?;
+            } else {
+                if let Some(release) = self.history.get(&root) {
+                    if release.id() != id || Some(release.version()) != version {
+                        return Err(preflight::unlogged(&target, id, version, root).into());
+                    }
+                } else {
+                    let release = preflight::lookup(&target, id, version, root)?
+                        .ok_or_else(|| preflight::unlogged(&target, id, version, root))?;
                     self.history.insert(root, release);
                 }
-                job.logged.insert(root);
-            } else {
-                frames.stage(
-                    root,
-                    &self.library(root).expect("known closure entry").encoded,
-                )?;
-                job.frames.push(root);
+                if self.registry.contains(&root) || history_required.contains(&root) {
+                    job.logged.insert(root);
+                } else {
+                    frames.stage(
+                        root,
+                        &self.library(root).expect("known closure entry").encoded,
+                    )?;
+                    job.frames.push(root);
+                }
             }
         }
         frames.check_total(&job.frames)
     }
-}
-
-fn resolve_release(
-    store: &PackageStore,
-    id: &Id,
-    version: &Version,
-    root: Root,
-    pin: Option<&Origin>,
-) -> Result<Release, Failure> {
-    let client = store.registry(&id.name, pin)?;
-    let head = now()
-        .and_then(|time| client.release_checkpoint(time))
-        .map_err(|error| -> Failure { error })?;
-    let (_, release) = client
-        .verified_hints(&head, &id.name)
-        .map_err(|error| -> Failure { error })?
-        .into_iter()
-        .find(|(_, release)| release.version() == version)
-        .ok_or_else(|| {
-            format!(
-                "{id} {version} {root}: no authenticated release locator at {}",
-                client.route().origin()
-            )
-        })?;
-    if release.root() != root {
-        return Err(format!(
-            "{id} {version}: authenticated root {} differs from {root}",
-            release.root()
-        )
-        .into());
-    }
-    Ok(release)
-}
-
-fn authenticate(
-    history: &mut BTreeMap<Root, Release>,
-    store: &PackageStore,
-    id: &Id,
-    version: &Version,
-    root: Root,
-    pin: Option<&Origin>,
-) -> Result<(), Failure> {
-    if let std::collections::btree_map::Entry::Vacant(entry) = history.entry(root) {
-        entry.insert(resolve_release(store, id, version, root, pin)?);
-    }
-    Ok(())
 }

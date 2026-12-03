@@ -22,6 +22,7 @@ pub(crate) mod admin;
 mod enrollment;
 pub(crate) mod keygen;
 mod plan;
+mod preflight;
 mod receipt;
 mod signer;
 mod wire;
@@ -145,6 +146,8 @@ pub(crate) fn run(
     let mut signers = signer::Signers::discover(options.key.take(), options.agent_key.take())
         .map_err(Refusal::usage)?;
     let (jobs, mut frames, mut history, store) = {
+        let history = preflight::declared(&workspace, &order, options.workspace, &store)
+            .map_err(check_refusal)?;
         let mut resolution = Resolution::resolve(workspace, store, false).map_err(check_refusal)?;
         for id in &order {
             check(
@@ -155,7 +158,8 @@ pub(crate) fn run(
             )?;
         }
         let (jobs, frames, history) =
-            plan::prepare(&mut resolution, order, options.workspace).map_err(check_refusal)?;
+            plan::prepare(&mut resolution, order, options.workspace, history)
+                .map_err(check_refusal)?;
         (jobs, frames, history, resolution.store)
     };
     let mut bindings = BTreeMap::new();

@@ -19,6 +19,7 @@ use std::time::Duration;
 
 mod admin;
 mod agents;
+mod diagnostics;
 mod signers;
 
 const ORDER: [&str; 4] = ["base", "left", "right", "root"];
@@ -161,11 +162,10 @@ fn workspace_refuses_unpublishable_members_before_contact() {
     );
 }
 
-fn check_registry_dependency(fixture: &Fixture, peer: &Peer) {
+fn write_registry_dependency(fixture: &Fixture, peer: &Peer, root: Root) {
     let dir = fixture.dir.path().join("external");
-    fs::create_dir(&dir).unwrap();
+    fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("lib.hirsel"), "pub fn one() -> u64 { 2u64 }\n").unwrap();
-    let (_, root) = peer.state.lock().unwrap().committed["base"];
     fs::write(
         dir.join("hirsel.hcfg"),
         format!(
@@ -190,7 +190,11 @@ fn check_registry_dependency(fixture: &Fixture, peer: &Peer) {
         ),
     )
     .unwrap();
+}
 
+fn check_registry_dependency(fixture: &Fixture, peer: &Peer) {
+    let (_, root) = peer.state.lock().unwrap().committed["base"];
+    write_registry_dependency(fixture, peer, root);
     peer.state.lock().unwrap().misdirect_hint = true;
     let refused = fixture.publish("external", &[]);
     assert!(

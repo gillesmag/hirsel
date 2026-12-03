@@ -15,6 +15,7 @@ use std::slice;
 use zstd_safe::{CCtx, get_error_name};
 
 const REPLY_LIMIT: usize = 4096;
+const REFUSAL_DETAIL_LIMIT: usize = 512;
 
 pub(super) struct Frames {
     file: File,
@@ -275,7 +276,7 @@ fn submit_refusal(
             "denied",
         ],
         409 => &["label-conflict", "stale-generation", "predecessor"],
-        422 => &["invalid", "no-owner", "owner-must-be-key", "check-failed"],
+        422 => return invalid_refusal(origin, reply, proof),
         500 => return Refusal::internal(format!("{origin}: registry submit failed (HTTP 500)")),
         503 => {
             let (code, message) = match reply {
@@ -334,9 +335,11 @@ fn submit_refusal(
         let message = redact(&message, proof);
         return Refusal::refused(known, format!("{origin}: {message} (HTTP {status})"));
     }
-    if status == 422
-        && let Ok((tag, required, running)) =
-            serde_json::from_slice::<(String, String, String)>(reply)
+    trust(format!("{origin}: invalid submit refusal (HTTP {status})"))
+}
+
+fn invalid_refusal(origin: &dyn std::fmt::Display, reply: &[u8], proof: &str) -> Refusal {
+    if let Ok((tag, required, running)) = serde_json::from_slice::<(String, String, String)>(reply)
         && tag == "min-hirsel"
         && let (Some(required), Some(running)) = (
             hirsel_core_ids::hirsel_version::Core::parse(&required),
@@ -351,11 +354,83 @@ fn submit_refusal(
             ),
         );
     }
-    trust(format!("{origin}: invalid submit refusal (HTTP {status})"))
+    let codes = ["invalid", "no-owner", "owner-must-be-key", "check-failed"];
+    let known = |code: &str| {
+        codes
+            .into_iter()
+            .find(|&known| known == code)
+            .unwrap_or("invalid")
+    };
+    let (code, detail) = match serde_json::from_slice::<Value>(reply) {
+        Ok(Value::Array(row)) if row.len() == 2 => (
+            known(row[0].as_str().unwrap_or_default()),
+            row[1].as_str().and_then(|text| refusal_detail(text, proof)),
+        ),
+        Ok(Value::Object(fields)) => (
+            known(
+                fields
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            ),
+            ["detail", "reason", "message", "error"]
+                .into_iter()
+                .find_map(|field| {
+                    fields
+                        .get(field)
+                        .and_then(Value::as_str)
+                        .and_then(|text| refusal_detail(text, proof))
+                }),
+        ),
+        Ok(Value::String(text)) => ("invalid", refusal_detail(&text, proof)),
+        Err(_) => (
+            "invalid",
+            std::str::from_utf8(reply).ok().and_then(|text| {
+                let text = text.trim_start();
+                if text.starts_with(['<', '{', '[', '"']) {
+                    return None;
+                }
+                refusal_detail(text, proof)
+            }),
+        ),
+        _ => ("invalid", None),
+    };
+    let detail = detail
+        .as_deref()
+        .unwrap_or("the submission is malformed or inconsistent");
+    Refusal::refused(code, format!("{origin}: {detail} (HTTP 422)"))
+}
+
+fn refusal_detail(text: &str, proof: &str) -> Option<String> {
+    let clean: String = redact(text, proof)
+        .chars()
+        .map(|c| match c {
+            '\u{061c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => ' ',
+            _ if c.is_control() => ' ',
+            _ => c,
+        })
+        .collect();
+    let mut detail = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    if matches!(detail.as_str(), "" | "invalid" | "invalid-input") {
+        return None;
+    }
+    if detail.len() > REFUSAL_DETAIL_LIMIT {
+        detail.truncate(detail.floor_char_boundary(REFUSAL_DETAIL_LIMIT - '…'.len_utf8()));
+        detail.push('…');
+    }
+    Some(detail)
 }
 
 fn redact(text: &str, proof: &str) -> String {
-    text.replace(proof, "[redacted]")
+    if proof.is_empty() {
+        text.to_owned()
+    } else {
+        text.replace(proof, "[redacted]")
+    }
 }
 
 /// A writer refusal names its limit as `["too-large",key,decimal]`. A 413 from a layer in front
