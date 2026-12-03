@@ -304,15 +304,19 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
                    "--backend", "evaluator", "--no-checker", "--eval-shard", f"{shard}/8"],
              bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"},
              data=Raw(store_common_data + ' + ["core/tools/std_schedule.c"]'))
+    cranelift_parts = [(f"-{part}", ["--native-shard", f"{part}/16"]) for part in range(1, 17)]
+    cranelift_parts.append(("-schedules", ["--schedules-only"]))
     for backend in ("cranelift", "llvm", "llvm-release"):
-        target = f"core-store-s1-{backend}"
-        emit(out, "hirsel_script_test", name=target, script="core/tools/store_tests.py",
-             host=True,
-             args=["--compiler", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel", "--backend", backend, "--no-checker"],
-             bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
-             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
-                        "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic"},
-             data=Raw(store_common_data + ' + ["core/tools/std_schedule.c"]'))
+        parts = cranelift_parts if backend == "cranelift" else [("", [])]
+        for suffix, selection in parts:
+            target = f"core-store-s1-{backend}{suffix}"
+            emit(out, "hirsel_script_test", name=target, script="core/tools/store_tests.py",
+                 host=True,
+                 args=["--compiler", f"buck-out/tmp/cargo-bin-exe/{target}/hirsel", "--backend", backend, "--no-checker", *selection],
+                 bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+                 files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+                            "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic"},
+                 data=Raw(store_common_data + ' + ["core/tools/std_schedule.c"]'))
     emit(out, "hirsel_library", name="core-store-crash-provider", crate="store_crash_bridge",
          crate_root="core/tools/store_crash_bridge.rs",
          srcs=["core/tools/store_crash_bridge.rs", "core/tools/store_crash_late.rs", "core/tools/store_crash_reach.rs", "core/tools/store_crash_snapshot.rs", "core/tools/store_crash_staged.rs", "core/tools/store_crash_sync.rs", "core/tools/store_crash_window.rs"],

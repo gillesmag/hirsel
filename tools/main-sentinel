@@ -428,16 +428,26 @@ def unit_name(track):
     return f"hirsel-main-sentinel-{track}.service"
 
 
+def worker_scratch(track):
+    if track == "tests":
+        return SHARE / "tests-scratch"
+    return SCRATCH.with_name(f"{SCRATCH.name}-{track}")
+
+
 def start_worker(track, sha):
     unit = unit_name(track)
     active = subprocess.run(["systemctl", "--user", "show", "--property=ActiveState", "--value", unit],
                             capture_output=True, text=True)
     if active.returncode == 0 and active.stdout.strip() not in ("inactive", "failed"):
         return
+    cleanup = (
+        ["--property=ExecStopPost=/usr/bin/rm -rf -- %h/.local/share/hirsel-main-sentinel/tests-scratch"]
+        if track == "tests" else []
+    )
     done = subprocess.run(
         ["systemd-run", "--user", "--quiet", "--collect", "--no-block", f"--unit={unit}",
          "--nice=19", "--property=CPUWeight=20", "--property=IOWeight=20", "--property=CPUQuota=400%",
-         "--property=RuntimeMaxSec=4h", "--property=KillMode=control-group",
+         "--property=RuntimeMaxSec=4h", "--property=KillMode=control-group", *cleanup,
          "--setenv=PYTHONDONTWRITEBYTECODE=1", "--setenv=PATH=/usr/local/bin:/usr/bin:/bin",
          sys.executable, str(HERE / "main-sentinel"), "worker", track, sha],
         capture_output=True, text=True)
@@ -463,7 +473,7 @@ def worker(args):
         if not (path / ".git").exists():
             subprocess.run(["git", "-C", str(REPOSITORY), "worktree", "add", "--detach", str(path), args.sha],
                            check=True)
-        checkout = Checkout(path, SCRATCH.with_name(f"{SCRATCH.name}-{args.track}"))
+        checkout = Checkout(path, worker_scratch(args.track))
         if args.track == "tests":
             judge_tests(checkout, SHARE, args.sha)
         else:
@@ -520,7 +530,7 @@ def uninstall(_args):
     for checkout in (SHARE / "checkout", *(SHARE / f"{track}-checkout" for track in WORKERS)):
         for pinned in sorted((checkout / ".buck2/bin").glob("buck2-*")):
             subprocess.run([str(pinned), "kill"], cwd=checkout, check=False)
-    for scratch in (SCRATCH, *(SCRATCH.with_name(f"{SCRATCH.name}-{track}") for track in WORKERS)):
+    for scratch in (SCRATCH, Path("/dev/shm/hirsel-main-sentinel-tests"), *(worker_scratch(track) for track in WORKERS)):
         shutil.rmtree(scratch, ignore_errors=True)
     log("removed the units and stopped the Buck2 daemons")
     return 0

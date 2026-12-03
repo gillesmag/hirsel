@@ -435,6 +435,7 @@ def checker_controls(root, compiler, work, controls=CHECKER_CONTROLS):
 
 
 S1_EVAL_SHARDS = 8
+S1_NATIVE_SHARDS = 16
 
 
 def parse_eval_shard(spec):
@@ -451,6 +452,11 @@ def eval_shard_laws(index, total):
     return BYTE_LAWS[index - 1::total]
 
 
+def native_shard_definitions(report, index, total):
+    definitions = sorted({row['definition'] for row in report['tests']})
+    return definitions[index - 1::total]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--root', type=Path, default=ROOT)
@@ -463,10 +469,15 @@ def main():
     p.add_argument('--no-checker', action='store_true', help='skip checker_controls when covered by another target')
     p.add_argument('--checker-only', action='store_true', help='run only checker_controls')
     p.add_argument('--eval-shard', type=parse_eval_shard, help='run 1-based shard I/N of evaluator BYTE_LAWS')
+    native_mode = p.add_mutually_exclusive_group()
+    native_mode.add_argument('--native-shard', type=parse_eval_shard)
+    native_mode.add_argument('--schedules-only', action='store_true')
     p.add_argument('--report', type=Path)
     p.add_argument('--test-threads', type=int, choices=[1], default=1)
     args = p.parse_args()
     engines = () if args.checker_only else (args.backend or ['evaluator', 'cranelift', 'llvm', 'llvm-release'])
+    if (args.native_shard or args.schedules_only) and (len(engines) != 1 or 'evaluator' in engines):
+        p.error('select one native backend for --native-shard or --schedules-only')
     rows = []
     with tempfile.TemporaryDirectory(prefix='hirsel-store-laws-') as tmp:
         work = Path(tmp)
@@ -502,16 +513,30 @@ def main():
                     package.append('--release')
                 if args.cc:
                     package += ['--cc', str(args.cc.resolve())]
-                result = run_case('store package', engine, package + ['--runtime', str(args.runtime.resolve())],
-                                  capture_output=True, text=True)
-                try:
-                    report = json.loads(result.stdout)
-                except ValueError:
-                    report = {'stdout': result.stdout, 'stderr': result.stderr}
-                tests = report.get('tests', [])
-                good = result.returncode == 0 and report.get('passed') is True
-                rows.append(dict(engine=engine, passed=good, result=report))
-                print(f'{engine}: {sum(bool(t.get("passed")) for t in tests)}/{len(tests)} passed', flush=True)
+                if not args.schedules_only:
+                    selected = None
+                    test_command = [*package, '--runtime', str(args.runtime.resolve())]
+                    if args.native_shard:
+                        listed = run_case('list Store tests', engine, [*test_command, '--list'],
+                                          check=True, capture_output=True, text=True)
+                        selected = native_shard_definitions(json.loads(listed.stdout), *args.native_shard)
+                        if not selected:
+                            raise ValueError(f'empty Store native shard {args.native_shard}')
+                        for definition in selected:
+                            test_command.extend(['--exact', definition])
+                    result = run_case('store package', engine, test_command, capture_output=True, text=True)
+                    try:
+                        report = json.loads(result.stdout)
+                    except ValueError:
+                        report = {'stdout': result.stdout, 'stderr': result.stderr}
+                    tests = report.get('tests', [])
+                    good = result.returncode == 0 and report.get('passed') is True
+                    if selected is not None:
+                        good = good and {test.get('definition') for test in tests} == set(selected)
+                    rows.append(dict(engine=engine, passed=good, result=report))
+                    print(f'{engine}: {sum(bool(t.get("passed")) for t in tests)}/{len(tests)} passed', flush=True)
+                if args.native_shard:
+                    continue
                 # Only the concurrent law runs under seeded scheduling. Repeating
                 # the serial laws would have no alternative event streams.
                 cc = args.cc or (Path(os.environ['LLVM_SYS_231_PREFIX']) / 'bin/clang'

@@ -210,8 +210,13 @@ class RunnerPartitionTest(unittest.TestCase):
         self.assertIn('name = "core-store-s1-checker"', text)
         for shard in range(1, store_tests.S1_EVAL_SHARDS + 1):
             self.assertIn(f'name = "core-store-s1-eval-{shard}"', text)
-        for suffix in ("cranelift", "llvm", "llvm-release"):
-            self.assertIn(f'name = "core-store-s1-{suffix}"', text)
+        self.assertNotIn('name = "core-store-s1-cranelift"', text)
+        for shard in range(1, store_tests.S1_NATIVE_SHARDS + 1):
+            self.assertIn(f'name = "core-store-s1-cranelift-{shard}"', text)
+        self.assertIn('name = "core-store-s1-cranelift-schedules"', text)
+        for backend in ("llvm", "llvm-release"):
+            self.assertIn(f'name = "core-store-s1-{backend}"', text)
+            self.assertNotIn(f'name = "core-store-s1-{backend}-1"', text)
         self.assertNotIn('name = "core-store-s1"', text)
         self.assertIn('name = "core-store-s2-eval"', text)
         for backend in ("cranelift", "llvm", "llvm-release"):
