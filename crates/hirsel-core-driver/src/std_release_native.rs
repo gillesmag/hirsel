@@ -876,7 +876,6 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
 #[test]
 #[ignore = "explicit native integration target"]
 fn the_engine_file_keys_the_std_side_but_not_elf_debug_aliases() {
-    use object::{Object as _, ObjectSymbol as _};
     let dir = tempfile::tempdir().unwrap();
     let entry = DefPath::from_full("local/app@1/main/main").unwrap();
     let (name, source) = UNIT_PROGRAMS[2];
@@ -917,25 +916,19 @@ fn the_engine_file_keys_the_std_side_but_not_elf_debug_aliases() {
             "{stand_in}"
         );
         let bytes = std::fs::read(&built.executable).unwrap();
-        let image = object::File::parse(&bytes[..]).unwrap();
-        if image.format() == object::BinaryFormat::Elf {
-            let aliases: Vec<_> = image
-                .symbols()
-                .filter_map(|s| s.name().ok().filter(|n| n.starts_with("__hirsel_debug_")))
-                .collect();
-            let unique: BTreeSet<_> = aliases.iter().collect();
-            assert!(
-                !aliases.is_empty() && unique.len() == aliases.len(),
-                "ELF debug aliases"
-            );
-        }
-        (key, bytes)
+        let detached =
+            crate::native_debug::detached::assert_stripped_release_elf(&built.executable, &bytes);
+        (key, bytes, detached)
     };
     let (first, second) = (build(0), build(1));
     assert_ne!(first.0, second.0, "the engine file keys the std side");
     assert_eq!(
         first.1, second.1,
         "the executables do not differ by the engine file"
+    );
+    assert_eq!(
+        first.2, second.2,
+        "the detached DWARF does not differ by the engine file"
     );
 }
 

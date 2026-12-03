@@ -1,6 +1,124 @@
 use hirsel_native_link::native_debug::{Identity, dsym};
 use std::{fs::File, io, path::Path, sync::Arc};
 
+const REVISION_NOTE: &str = ".note.hirsel.revision";
+const OWNER: &[u8] = b"Hirsel\0";
+
+fn note_bytes(owner: &[u8], kind: u32, bytes: &[u8]) -> Vec<u8> {
+    let mut note = Vec::new();
+    note.extend_from_slice(&(owner.len() as u32).to_le_bytes());
+    note.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    note.extend_from_slice(&kind.to_le_bytes());
+    note.extend_from_slice(owner);
+    note.resize(note.len().next_multiple_of(4), 0);
+    note.extend_from_slice(bytes);
+    note.resize(note.len().next_multiple_of(4), 0);
+    note
+}
+
+/// Record the 32-byte code revision in a non-allocatable ELF note on
+/// recording, replay, and Place links so stripped `--release` executables
+/// remain inspectable without `.symtab`.
+pub(crate) fn add_revision_note(object: &mut object::write::Object<'_>, revision: &[u8; 32]) {
+    match hirsel_native_link::native_debug::object_format(object.format())
+        .expect("Hirsel writes ELF and Mach-O objects")
+    {
+        hirsel_core_layout::ObjectFormat::Elf => {
+            let section = object.add_section(
+                vec![],
+                REVISION_NOTE.as_bytes().to_vec(),
+                object::SectionKind::Note,
+            );
+            object.append_section_data(section, &note_bytes(OWNER, 4, revision), 4);
+        }
+        hirsel_core_layout::ObjectFormat::MachO => {}
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn read_revision_note(file: &object::File<'_>) -> Option<[u8; 32]> {
+    use object::{Object as _, ObjectSection as _};
+    let header = note_bytes(OWNER, 4, &[]).len();
+    let data = file.section_by_name(REVISION_NOTE)?.data().ok()?;
+    data.get(header..header + 32)?.try_into().ok()
+}
+
+#[cfg(test)]
+pub(crate) fn assert_stripped_release_elf(executable: &Path, bytes: &[u8]) -> Option<Vec<u8>> {
+    use object::Object as _;
+    let image = object::File::parse(bytes).unwrap();
+    match hirsel_native_link::native_debug::object_format(image.format()).unwrap() {
+        hirsel_core_layout::ObjectFormat::Elf => {
+            assert!(
+                image.section_by_name(".symtab").is_none(),
+                "release ELF must strip .symtab"
+            );
+            let hirsel_native_link::native_debug::SymbolSource::DetachedDwarf(rows) =
+                hirsel_native_link::native_debug::resolve_symbols(executable, bytes, None).unwrap()
+            else {
+                panic!("missing detached DWARF for stripped release ELF");
+            };
+            assert!(
+                !hirsel_native_link::native_debug::source_positions(&rows)
+                    .unwrap()
+                    .is_empty(),
+                "detached DWARF must retain source positions bound via ELF debug aliases"
+            );
+            Some(rows)
+        }
+        hirsel_core_layout::ObjectFormat::MachO => None,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn assert_rl1_image_symbols(
+    bytes: &[u8],
+    release: bool,
+    recording_on: bool,
+    use_recipe: bool,
+    tag: &str,
+    record_only_symbol: fn(&str) -> bool,
+) {
+    use object::{Object as _, ObjectSymbol as _};
+    let image = object::File::parse(bytes).unwrap();
+    let is_elf = match hirsel_native_link::native_debug::object_format(image.format()).unwrap() {
+        hirsel_core_layout::ObjectFormat::Elf => true,
+        hirsel_core_layout::ObjectFormat::MachO => false,
+    };
+    if release && is_elf {
+        assert!(
+            image.section_by_name(".symtab").is_none(),
+            "release ELF must strip .symtab: {tag}"
+        );
+        return;
+    }
+    let definitions = || {
+        image
+            .symbols()
+            .filter(|symbol| symbol.is_definition())
+            .filter_map(|symbol| symbol.name().ok())
+            .map(|name| {
+                if is_elf {
+                    name
+                } else {
+                    name.strip_prefix('_').unwrap_or(name)
+                }
+            })
+    };
+    let defines_recording_entry = definitions().any(|name| name == "hirsel_core_os_run_recording");
+    assert_eq!(
+        defines_recording_entry, recording_on,
+        "RL1 recording entry: {tag}, recipe={use_recipe}"
+    );
+    if !recording_on {
+        let leaked: Vec<_> = definitions().filter(|n| record_only_symbol(n)).collect();
+        assert!(
+            leaked.is_empty(),
+            "RL1 no recording runtime symbols: {tag}: {leaked:?}"
+        );
+    }
+}
+
 /// Write the bundle at `target` for `image` from `debug`, the
 /// detached debug object whose `.debug_*` sections it carries.
 fn write_dsym(target: &Path, image: &[u8], debug: &[u8]) -> io::Result<()> {

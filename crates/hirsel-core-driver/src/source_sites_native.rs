@@ -60,6 +60,18 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
                 object::ObjectKind::Dynamic,
                 "site constants must survive a PIE load bias"
             );
+            if optimize {
+                assert!(
+                    file.section_by_name(".symtab").is_none()
+                        && file.section_by_name(".strtab").is_none(),
+                    "release ELF must strip .symtab and .strtab"
+                );
+            } else {
+                assert!(
+                    file.section_by_name(".symtab").is_some(),
+                    "dev ELF must retain .symtab"
+                );
+            }
         }
         if options.debug_lines {
             let positions = hirsel_native_link::native_debug::source_positions(&bytes).unwrap();

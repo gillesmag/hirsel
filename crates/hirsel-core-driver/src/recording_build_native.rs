@@ -55,11 +55,14 @@ fn profile_fixture_replay(common: &[String], cwd: &Path, tape: &Path) {
     assert!(closed > 0, "{tape:?}: runtime observations");
 }
 
-/// The symbol's bytes, read from the executable's own symbol table.
+/// The executable's 32-byte code revision (ELF revision note or symbol table).
 fn code_revision_of(executable: &Path) -> [u8; 32] {
     use object::{Object, ObjectSection, ObjectSymbol};
     let bytes = std::fs::read(executable).unwrap();
     let file = object::File::parse(&*bytes).unwrap();
+    if let Some(revision) = crate::native_debug::detached::read_revision_note(&file) {
+        return revision;
+    }
     let name = format!(
         "{}hirsel_code_revision",
         crate::host::HOST_TARGET.symbol_prefix()
@@ -78,8 +81,6 @@ fn code_revision_of(executable: &Path) -> [u8; 32] {
 /// RL1 exercises the CLI and the resulting ELF on both engines and profiles.
 #[test]
 fn recording_switch_preserves_native_observations() {
-    use object::{Object, ObjectSymbol};
-
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -218,30 +219,14 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] waits {
                 assert_eq!(status, Some(0), "{tag} build: {err}");
 
                 let bytes = std::fs::read(&program).unwrap();
-                let image = object::File::parse(bytes.as_slice()).unwrap();
-                let definitions = || {
-                    image
-                        .symbols()
-                        .filter(|symbol| symbol.is_definition())
-                        .filter_map(|symbol| symbol.name().ok())
-                        .map(|name| match image.format() {
-                            object::BinaryFormat::MachO => name.strip_prefix('_').unwrap_or(name),
-                            _ => name,
-                        })
-                };
-                let defines_recording_entry =
-                    definitions().any(|name| name == "hirsel_core_os_run_recording");
-                assert_eq!(
-                    defines_recording_entry, recording_on,
-                    "RL1 recording entry: {tag}, recipe={use_recipe}"
+                crate::native_debug::detached::assert_rl1_image_symbols(
+                    &bytes,
+                    release,
+                    recording_on,
+                    use_recipe,
+                    &tag,
+                    record_only_symbol,
                 );
-                if !recording_on {
-                    let leaked: Vec<_> = definitions().filter(|n| record_only_symbol(n)).collect();
-                    assert!(
-                        leaked.is_empty(),
-                        "RL1 no recording runtime symbols: {tag}: {leaked:?}"
-                    );
-                }
 
                 for (index, args) in [&["ok"][..], &[][..]].into_iter().enumerate() {
                     let tape = dir.path().join(format!("{tag}-{use_recipe}-{index}.tape"));

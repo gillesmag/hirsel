@@ -7,7 +7,7 @@ use object::read::elf::{Dyn, ElfFile64, FileHeader, ProgramHeader};
 use object::{Object, ObjectSection, ObjectSymbol, RelocationFlags, SymbolKind, elf};
 use std::io::{BufRead, BufReader};
 
-fn check_elf(path: &Path, machine: elf::Machine) {
+fn check_elf(path: &Path, machine: elf::Machine, stripped: bool) {
     let bytes = std::fs::read(path).unwrap();
     let image = ElfFile64::<object::LittleEndian>::parse(&*bytes).unwrap();
     let endian = image.endian();
@@ -42,19 +42,24 @@ fn check_elf(path: &Path, machine: elf::Machine) {
             }
         }
     }
-    let mut tls_symbols = 0;
-    for symbol in image
-        .symbols()
-        .filter(|s| s.kind() == SymbolKind::Tls && !s.is_undefined())
-    {
-        assert!(
-            symbol.address().checked_add(symbol.size()).unwrap() <= tls.p_memsz(endian),
-            "{:?}",
-            symbol.name()
-        );
-        tls_symbols += 1;
+    if stripped {
+        assert!(image.section_by_name(".symtab").is_none());
+        assert!(image.section_by_name(".strtab").is_none());
+    } else {
+        let mut tls_symbols = 0;
+        for symbol in image
+            .symbols()
+            .filter(|s| s.kind() == SymbolKind::Tls && !s.is_undefined())
+        {
+            assert!(
+                symbol.address().checked_add(symbol.size()).unwrap() <= tls.p_memsz(endian),
+                "{:?}",
+                symbol.name()
+            );
+            tls_symbols += 1;
+        }
+        assert!(tls_symbols > 0);
     }
-    assert!(tls_symbols > 0);
     let allowed = match machine {
         elf::EM_X86_64 => [elf::R_X86_64_RELATIVE, elf::R_X86_64_IRELATIVE],
         elf::EM_AARCH64 => [elf::R_AARCH64_RELATIVE, elf::R_AARCH64_IRELATIVE],
@@ -74,14 +79,21 @@ fn check_place(image: &Path, revision: ContentHash) {
     assert!(hirsel_launch::is_place(&file));
     let bytes = std::fs::read(image).unwrap();
     let elf = object::File::parse(&*bytes).unwrap();
-    let symbol = elf.symbol_by_name("hirsel_code_revision").unwrap();
-    let section = elf
-        .section_by_index(symbol.section_index().unwrap())
-        .unwrap();
-    assert_eq!(
-        section.data_range(symbol.address(), 32).unwrap().unwrap(),
-        revision.0
-    );
+    let actual = if let Some(note) = crate::native_debug::detached::read_revision_note(&elf) {
+        note
+    } else {
+        let symbol = elf.symbol_by_name("hirsel_code_revision").unwrap();
+        let section = elf
+            .section_by_index(symbol.section_index().unwrap())
+            .unwrap();
+        section
+            .data_range(symbol.address(), 32)
+            .unwrap()
+            .unwrap()
+            .try_into()
+            .unwrap()
+    };
+    assert_eq!(actual, revision.0);
 }
 
 fn sample(image: &Path) {
@@ -278,7 +290,7 @@ fn thread_law(
         false,
     )
     .unwrap();
-    check_elf(&executable, machine);
+    check_elf(&executable, machine, false);
     if target == crate::host::HOST_TARGET {
         let run = Command::new(executable).output().unwrap();
         assert!(run.status.success(), "{run:?}");
@@ -392,7 +404,7 @@ fn ordinary_linux_place_static_pie() {
             options.runtime = runtime.clone();
             options.grant_mask = (1 << GrantKind::Stdout as u8) | (1 << GrantKind::Stdin as u8);
             let built = product.build(&entry, &options).unwrap();
-            check_elf(&built.executable, machine);
+            check_elf(&built.executable, machine, optimize);
             check_place(&built.executable, built.revision);
             eprintln!(
                 "{} {backend:?} optimize={optimize} ordinary Place passed the ELF law",

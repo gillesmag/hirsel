@@ -241,7 +241,7 @@ fn foreign_place(libraries: &Path, dir: &Path, installed: &Path, runtime: &Path)
         .foreign_grants
         .insert("hirsel.ai/ffi_laws@1/laws/Laws".into());
     let built = product.build(&entry, &options).unwrap();
-    check_elf(&built.executable, elf::EM_X86_64);
+    check_elf(&built.executable, elf::EM_X86_64, false);
     check_place(&built.executable, built.revision);
     let run = Command::new(&built.executable).output().unwrap();
     assert!(run.status.success(), "{run:?}");

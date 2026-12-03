@@ -1469,20 +1469,17 @@ fn link_objects(
             None => Arc::new(std::fs::read(output)?),
         };
         crate::native_entry::check_linked_sites(&bytes).map_err(NativeStop::Link)?;
-        let debug = {
-            let _phase = crate::meter::trace::span("detached DWARF");
-            crate::native_debug::positions::bind_detached(
-                &rows,
-                &sources,
-                sources_key,
-                entry_plan.release_debug_sites,
-                entry_plan.remarks,
-                &bytes,
-            )
-            .map_err(bind_error)?
-        };
         let private_variants = objects.iter().map(|o| o.private_variants).sum();
-        let mut binary = NativeImage::new(bytes, debug, private_variants);
+        let mut binary = link::finalize_image(
+            options.optimize && elf,
+            bytes,
+            &rows,
+            &sources,
+            sources_key,
+            entry_plan.release_debug_sites,
+            entry_plan.remarks,
+            private_variants,
+        )?;
         slots::keep(options.link_slots(), slot_key, &mut binary)?;
         (binary, true)
     };

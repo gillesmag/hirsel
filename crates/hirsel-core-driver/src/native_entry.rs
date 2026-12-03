@@ -666,6 +666,9 @@ impl<'a> Plan<'a> {
         }
         unwind.write(&mut product, format).map_err(error)?;
         hirsel_native_link::native_debug::add_source_note(&mut product.object, source_identity);
+        if self.recording || self.replay.is_some() || self.place {
+            crate::native_debug::detached::add_revision_note(&mut product.object, revision);
+        }
         sites::define(&mut product.object, sources)?;
         sites::define_release(&mut product.object, sources, self.release_sites)?;
         product.object.write().map_err(error)
