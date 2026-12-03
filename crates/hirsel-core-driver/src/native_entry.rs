@@ -667,7 +667,7 @@ impl<'a> Plan<'a> {
         }
         unwind.write(&mut product, format).map_err(error)?;
         crate::native_debug::detached::add_source_note(&mut product.object, source_identity);
-        if self.recording || self.replay.is_some() || self.place {
+        if self.law_timing || self.recording || self.replay.is_some() || self.place {
             crate::native_debug::detached::add_revision_note(&mut product.object, revision);
         }
         sites::define(&mut product.object, sources)?;

@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 
@@ -32,27 +33,22 @@ def frequency_missed(hits, runs):
 
 
 def code_revision(binary):
-    """Read the 32-byte entry revision from the prepared Linux ELF executable."""
-    table = subprocess.check_output(["readelf", "-Wls", binary], text=True)
-    addresses = set()
-    segments = []
-    for line in table.splitlines():
-        fields = line.split()
-        if len(fields) == 8 and fields[-1] == "hirsel_code_revision" and fields[2] == "32":
-            addresses.add(int(fields[1], 16))
-        if fields and fields[0] == "LOAD":
-            offset, address, _, size = (int(field, 16) for field in fields[1:5])
-            segments.append((offset, address, size))
-    if len(addresses) == 1:
-        address, = addresses
-        for offset, start, size in segments:
-            if start <= address and address + 32 <= start + size:
-                with open(binary, "rb") as file:
-                    file.seek(offset + address - start)
-                    revision = file.read(32)
-                if len(revision) == 32:
-                    return revision.hex()
-    raise ValueError(f"{binary}: missing file-backed hirsel_code_revision")
+    """Read the entry revision note retained by the Linux release linker."""
+    table = subprocess.check_output(["readelf", "-SW", "--", binary], text=True,
+                                    env=os.environ | {"LC_ALL": "C"})
+    sections = [line.partition("]")[2].split() for line in table.splitlines()]
+    notes = [fields for fields in sections if fields and fields[0] == ".note.hirsel.revision"]
+    header = struct.pack("<III", 7, 32, 4) + b"Hirsel\0\0"
+    note_size = len(header) + 32
+    if len(notes) == 1:
+        fields, = notes
+        if len(fields) >= 5 and fields[1] == "NOTE" and int(fields[4], 16) == note_size:
+            with open(binary, "rb") as file:
+                file.seek(int(fields[3], 16))
+                note = file.read(note_size)
+            if len(note) == note_size and note.startswith(header):
+                return note[len(header):].hex()
+    raise ValueError(f"{binary}: missing or invalid Hirsel revision note")
 
 
 def read_evidence(receipt, errors):

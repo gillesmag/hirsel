@@ -18,7 +18,7 @@ fn note_bytes(owner: &[u8], kind: u32, bytes: &[u8]) -> Vec<u8> {
     note
 }
 
-/// Record the 32-byte code revision in a non-allocatable ELF note on
+/// Record the 32-byte code revision in a non-allocatable ELF note on test,
 /// recording, replay, and Place links so stripped `--release` executables
 /// remain inspectable without `.symtab`.
 pub(crate) fn add_revision_note(

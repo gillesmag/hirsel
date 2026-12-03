@@ -3,6 +3,7 @@
 import gzip
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,29 @@ from perf_board.store import Store
 from perf_board.vopr_status import ingest
 
 
+def revision_executable(root, revision, kind=4):
+    note = struct.pack("<III", 7, len(revision), kind) + b"Hirsel\0\0" + revision
+    assembly = ('.pushsection .note.hirsel.revision,"",@note\n.balign 4\n.byte '
+                + ",".join(map(str, note)) + "\n.popsection\n")
+    source = root / "revision.c"
+    source.write_text(f"__asm__({json.dumps(assembly)});\nint main(void) {{ return 0; }}\n")
+    binary = root / "law"
+    subprocess.run(["cc", "-s", "-o", binary, source], check=True)
+    return binary
+
+
 class NightlyReceipt(unittest.TestCase):
+    def test_release_revision_note_checks_its_type_and_size(self):
+        from vopr_nightly_receipt import code_revision
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            revision = bytes(range(32))
+            self.assertEqual(code_revision(revision_executable(root, revision)), revision.hex())
+            for payload, kind in ((revision, 3), (revision[:28], 4)):
+                with self.subTest(length=len(payload), kind=kind), self.assertRaises(ValueError):
+                    code_revision(revision_executable(root, payload, kind))
+
     def test_only_a_completed_full_seeded_receipt_refreshes_the_sweep(self):
         previous = {"night": "2026-11-28T011500Z-abcdef", "scope": "full", "phase": "finished",
                     "status": 3, "commit": "a" * 40, "finished_utc": "2026-11-28T06:00:00Z",
@@ -137,11 +160,7 @@ class NightlyReceipt(unittest.TestCase):
                 run = root / "night"
                 run.mkdir()
                 (run / "inventory").write_text(f"{law}\n{CANARY}\n")
-                source = root / "revision.c"
-                source.write_text("const unsigned char hirsel_code_revision[32] = {1};\n"
-                                  "int main(void) { return 0; }\n")
-                binary = root / "law"
-                subprocess.run(["cc", "-o", binary, source], check=True)
+                binary = revision_executable(root, b"\x01" + bytes(31))
                 manifest = root / "manifest.json"
                 manifest.write_text(json.dumps([
                     {"build": "commit", "law": name, "executable": str(binary), "recording": str(binary)}
@@ -190,13 +209,8 @@ class NightlyReceipt(unittest.TestCase):
             run = root / "night"
             run.mkdir()
             (run / "inventory").write_text(f"a\nb\n{CANARY}\n")
-            source = root / "revision.c"
-            source.write_text(
-                'const unsigned char hirsel_code_revision[32] = {1, 2, 3};\n'
-                'int main(void) { return 0; }\n'
-            )
-            binary = root / "law"
-            subprocess.run(["cc", "-o", binary, source], check=True)
+            revision = b"\x01\x02\x03" + bytes(29)
+            binary = revision_executable(root, revision)
             manifest = root / "manifest.json"
             manifest.write_text(json.dumps([
                 {"build": "commit", "law": law, "executable": str(binary), "recording": str(binary)}
@@ -223,8 +237,7 @@ class NightlyReceipt(unittest.TestCase):
                 sys.executable, tool, early, early / "absent", "parent", "build", "2"
             ]).returncode, 2)
             receipt, failure = map(json.loads, log.read_text().splitlines())
-            revision = (b"\x01\x02\x03" + bytes(29)).hex()
-            self.assertEqual(receipt["code_revision"]["a"], {"normal": revision, "recording": revision})
+            self.assertEqual(receipt["code_revision"]["a"], {"normal": revision.hex(), "recording": revision.hex()})
             self.assertEqual(receipt["laws_unprepared"], {"b": "refused"})
             self.assertEqual(receipt["seeds_executed"], 3)
             self.assertEqual(receipt["seeds_failed"], 1)
@@ -381,10 +394,7 @@ sys.exit(2)
         }
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            source = root / "revision.c"
-            source.write_text("const unsigned char hirsel_code_revision[32] = {7};\nint main(void) { return 0; }\n")
-            binary = root / "law"
-            subprocess.run(["cc", "-o", binary, source], check=True)
+            binary = revision_executable(root, b"\x07" + bytes(31))
 
             # Full run with both clean witnesses passes.
             run, manifest = prepare_night(root, "full-clean", second={"status": "clean"},
