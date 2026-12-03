@@ -303,14 +303,6 @@ fn request_nonuse(d: Deliveries, control: ControlTables, mut db: store.Db,
 
 pub type RemovalPhase: key + codec + send = Fencing | ReadyToErase | Erasing | Removed
 
-// Only the final order authorizes an erase receipt. Keep the existing removal table
-// readable when its catalog predates the first eraser designation.
-pub type EraseTarget: codec + send {
-    node: u64,
-    incarnation: u64,
-    generation: u64
-}
-
 pub type Removal: codec + send {
     generation: u64,
     phase: RemovalPhase,
@@ -533,18 +525,23 @@ fn receive_erased(mut db: store.Db, mut c: Control, orders: DeliveryTables, who:
     if removal.phase != Erasing || removal.outstanding != 0 || removal.generation != generation {
         return Ok(())
     }
-    let Some(target) = store.get(reader, snap, c.tables.erasers, who.place) ?=> |_| Storage else {
+    let Some(job) = store.get(reader, snap, c.tables.erase_orders, who.place) ?=> |_| Storage else {
         return Ok(())
     }
-    if target.node != who.node || target.incarnation != who.incarnation || target.generation !=
-        generation {
+    if job.order.place != who.place || job.order.node != who.node || job.order.incarnation !=
+        who.incarnation || job.order.generation != generation {
+        return Ok(())
+    }
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let claim = std.codec.decode(codec, job.claim) ?=> |_| Storage
+    if claim.step != FinishErase {
         return Ok(())
     }
     let Some(key) = store.get(reader, snap, orders.catalog_keys, who.node) ?=> |_| Storage else {
         return Ok(())
     }
-    if !ed25519.verify(key,
-        platform.remove_receipt_message(who.place, who.node, who.incarnation, generation), sig) {
+    if !ed25519.verify(key, platform.remove_receipt_message(host_assignment(job.order), job.claim),
+        sig) {
         return Ok(())
     }
     attach_head(mut c, who.place)?
@@ -559,15 +556,31 @@ fn receive_erased(mut db: store.Db, mut c: Control, orders: DeliveryTables, who:
     }
     let mut completed = take removal
     completed.phase = Removed
-    let ran = store.run(mut db, None, (store.copy_env(c.tables.removals), who.place,
-        take completed), fn(mut tx, e) -> Result[(), store.Error] {
-        store.put(mut tx, e.0, e.1, clone(e.2))
+    let ran = store.run(mut db, None, (store.copy_env(c.tables), who.place, take completed,
+        take job), fn(mut tx, e) -> Result[bool, store.Error] {
+        let Some(current) = store.fetch(tx, e.0.erase_orders, e.1)? else {
+            return Ok(false)
+        }
+        if current.order != e.3.order || current.claim != e.3.claim {
+            return Ok(false)
+        }
+        let Some(pending) = store.fetch(tx, e.0.removals, e.1)? else {
+            return Ok(false)
+        }
+        if pending.phase != Erasing || pending.generation != e.2.generation ||
+            pending.outstanding != 0 {
+            return Ok(false)
+        }
+        store.put(mut tx, e.0.removals, e.1, clone(e.2))?
+        Ok(true)
     }) ?=> |_| Storage
     let Committed(take done) = take ran else {
         return Error(Storage)
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    let _ = map.remove(mut c.erases, who.place)
+    if done.value {
+        let _ = map.remove(mut c.erases, who.place)
+    }
     Ok(())
 }
 
@@ -648,7 +661,7 @@ fn record_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, hub: host
     host.random(d.signer.random, mut attempt)
     let auth = store.ClaimAuth(expect: take pair, expect_progress: None, attempt: take attempt,
         class: Permit)
-    let claim = platform.EraseClaim(step, store: id, auth: take auth)
+    let claim = platform.EraseClaim(designation: 1u64, step, store: id, auth: take auth)
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let mut raw: Bytes = list.new()
     std.codec.encode(codec, mut raw, claim) ?=> |_| Storage
@@ -660,15 +673,11 @@ fn record_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, hub: host
     let dispatch = EraseDelivery(order: take order, claim: take raw, signature: take signature)
     let mut next = removal
     next.phase = Erasing
-    let ran = store.run(mut db, None, (store.copy_env(c.tables), place, take next, step ==
-        FinishErase, (clone(dispatch) : EraseDelivery)), fn(mut tx, e) -> Result[(), store.Error] {
+    let ran = store.run(mut db, None,
+        (store.copy_env(c.tables), place, take next, (clone(dispatch) : EraseDelivery)), fn(mut tx,
+        e) -> Result[(), store.Error] {
         store.put(mut tx, e.0.removals, e.1, clone(e.2))?
-        if e.3 {
-            let o = view e.4.order
-            store.put(mut tx, e.0.erasers, e.1,
-                EraseTarget(node: o.node, incarnation: o.incarnation, generation: o.generation))?
-        }
-        store.put(mut tx, e.0.erase_orders, e.1, clone(e.4))
+        store.put(mut tx, e.0.erase_orders, e.1, clone(e.3))
     }) ?=> |_| Storage
     let Committed(take done) = take ran else {
         return Error(Storage)
@@ -753,6 +762,7 @@ fn resume_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, place: u6
         return Ok(Some(take prior))
     }
     let mut final_claim = take claim
+    final_claim.designation = int.checked_add(final_claim.designation, 1u64) ?=> |_| Storage
     final_claim.step = FinishErase
     let mut raw: Bytes = list.new()
     std.codec.encode(codec, mut raw, final_claim) ?=> |_| Storage
@@ -760,13 +770,10 @@ fn resume_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, place: u6
         return Error(Storage)
     }
     let next = EraseDelivery(order: clone(prior.order), claim: take raw, signature: take sig)
-    let ran = store.run(mut db, None, (store.copy_env(c.tables.erasers), store.copy_env(
-        c.tables.erase_orders), place, (clone(next) : EraseDelivery)), fn(mut tx, e) -> Result[(),
-        store.Error] {
-        let o = view e.3.order
-        store.put(mut tx, e.0, e.2,
-            EraseTarget(node: o.node, incarnation: o.incarnation, generation: o.generation))?
-        store.put(mut tx, e.1, e.2, clone(e.3))
+    let ran = store.run(mut db, None,
+        (store.copy_env(c.tables.erase_orders), place, (clone(next) : EraseDelivery)), fn(mut tx,
+        e) -> Result[(), store.Error] {
+        store.put(mut tx, e.0, e.1, clone(e.2))
     }) ?=> |_| Storage
     let Committed(done) = ran else {
         return Error(Storage)

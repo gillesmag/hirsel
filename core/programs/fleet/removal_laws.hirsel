@@ -283,14 +283,11 @@ fn relay_deleted(mut cl: MoveCluster, clock: Clock, random: Random, wire: Bytes)
     }
 }
 
-fn law_deleted_message(who: live.GenesisRecipient, gen: u64, domain: String, key: Secret,
+fn law_deleted_message(who: live.GenesisRecipient, gen: u64, message: Bytes, key: Secret,
     random: Random) -> Bytes {
-    let mut message = string.into_bytes(string.from(domain))
-    list.push(mut message, 0u8)
     let mut wire: Bytes = list.new()
     list.put_word_le(mut wire, 10u32)
     for word in [who.place, who.node, who.incarnation, gen] {
-        list.put_word_le(mut message, word)
         list.put_word_le(mut wire, word)
     }
     let mut sig: Bytes = list.with_capacity(64)
@@ -298,6 +295,11 @@ fn law_deleted_message(who: live.GenesisRecipient, gen: u64, domain: String, key
     list.put_word_le(mut wire, 64u32)
     list.append(mut wire, sig)
     wire
+}
+
+fn law_erase_job(place: u64, raw: Bytes) -> live.EraseDelivery {
+    live.EraseDelivery(order: live.Order(group: "b", place, node: 1, incarnation: 6, generation: 2),
+        claim: clone(raw), signature: list.new())
 }
 
 @test
@@ -310,13 +312,21 @@ fn unbound_removal_requires_catalog_and_absent_head(network: Net, clock: Clock, 
     let mut relay_public: Bytes = list.with_capacity(32)
     let catalog = law_attestation(random, mut public)
     let relay = law_attestation(random, mut relay_public)
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let mut claim = platform.EraseClaim(designation: 2, step: FinishErase, store: None,
+        auth: store.ClaimAuth(expect: None, expect_progress: None, attempt: b"0123456789abcdef",
+        class: Permit))
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut raw, claim))
+    claim.designation = 1u64
+    let mut earlier: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut earlier, claim))
     let tables = (store.copy_env(cl.deliveries.tables.catalog_keys), store.copy_env(
-        cl.control.tables.removals), store.copy_env(cl.control.tables.erasers))
-    let fixture = result.unwrap(store.run(mut cl.db, None, (take tables, take public, who), fn(
-        mut tx, e) -> Result[(), store.Error] {
-        let target = live.EraseTarget(node: 1, incarnation: 6, generation: 2)
-        store.put(mut tx, e.0.2, 1u64, target)?
-        store.put(mut tx, e.0.2, e.2.place, target)?
+        cl.control.tables.removals), store.copy_env(cl.control.tables.erase_orders))
+    let fixture = result.unwrap(store.run(mut cl.db, None, (take tables, take public, who,
+        store.copy_env(raw)), fn(mut tx, e) -> Result[(), store.Error] {
+        store.put(mut tx, e.0.2, 1u64, law_erase_job(1, e.3))?
+        store.put(mut tx, e.0.2, e.2.place, law_erase_job(e.2.place, e.3))?
         store.put(mut tx, e.0.0, e.2.node, clone(e.1))?
         store.put(mut tx, e.0.1, 1u64, live.Removal(generation: 2, phase: Erasing, outstanding: 0))?
         store.put(mut tx, e.0.1, e.2.place,
@@ -326,17 +336,22 @@ fn unbound_removal_requires_catalog_and_absent_head(network: Net, clock: Clock, 
         fail("removal fixture")
     }
     result.unwrap(store.durable(mut cl.db, done.ticket))
-    let domain = "hirsel fleet remove receipt v1"
-    let genuine = law_deleted_message(who, 2, domain, catalog, random)
+    let a = platform.Assignment(group: "b", place: 2, node: 1, incarnation: 6, generation: 2)
+    let signed = platform.remove_receipt_message(a, raw)
+    let genuine = law_deleted_message(who, 2, signed, catalog, random)
     let occupied_place = live.GenesisRecipient(place: 1, node: 1, incarnation: 6)
-    relay_deleted(mut cl, clock, random,
-        law_deleted_message(occupied_place, 2, domain, catalog, random))
+    let mut occupied: platform.Assignment = clone(a)
+    occupied.place = 1u64
+    relay_deleted(mut cl, clock, random, law_deleted_message(occupied_place, 2,
+        platform.remove_receipt_message(occupied, raw), catalog, random))
     let RemovalRecorded(2u64, Erasing, 0u64) = operator_ask(mut cl, RemovePlace(1)) else {
         fail("a genuine receipt settled while the controller observed a head")
     }
-    for wire in [law_deleted_message(who, 2, domain, relay, random), law_deleted_message(who, 1,
-        domain, catalog, random), law_deleted_message(who, 2, "hirsel fleet fence receipt v1",
-        catalog, random)] {
+    for wire in [law_deleted_message(who, 2, signed, relay, random), law_deleted_message(who, 1,
+        signed, catalog, random), law_deleted_message(who, 2,
+        platform.fence_receipt_message(2, 1, 6, 2), catalog, random), law_deleted_message(who, 2,
+        platform.remove_receipt_message(a, earlier), catalog, random), law_deleted_message(who, 2,
+        platform.remove_message(a, raw), catalog, random)] {
         relay_deleted(mut cl, clock, random, wire)
         let RemovalRecorded(2u64, Erasing, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
             fail("unattested StoreDeleted settled an unbound removal")
@@ -374,7 +389,8 @@ fn unbound_erase_order_waits_for_fence(network: Net, clock: Clock, random: Rando
     let RemovalRecorded(2u64, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("erase order skipped an outstanding genesis recipient")
     }
-    let mut fence = law_deleted_message(who, 2, "hirsel fleet fence receipt v1", key, random)
+    let mut fence = law_deleted_message(who, 2, platform.fence_receipt_message(2, 1, 6, 2), key,
+        random)
     fence[0] = 9u8
     relay_deleted(mut cl, clock, random, fence)
     let first = next_erase_order(mut cl, clock, random)
@@ -391,9 +407,9 @@ fn unbound_erase_order_waits_for_fence(network: Net, clock: Clock, random: Rando
     }
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let claim = result.unwrap(std.codec.decode(codec, raw))
-    if claim.step != FinishErase || claim.store != None || claim.auth.expect != None ||
-        claim.auth.expect_progress != None || claim.auth.class != Permit || list.len(
-        claim.auth.attempt) != 16 {
+    if claim.designation != 1 || claim.step != FinishErase || claim.store != None ||
+        claim.auth.expect != None || claim.auth.expect_progress != None || claim.auth.class !=
+        Permit || list.len(claim.auth.attempt) != 16 {
         fail("absent genesis received an invalid erase claim")
     }
     cl.control = result.unwrap(live.control_open(cl.db, 0, clone(cl.control.tables),
@@ -520,7 +536,7 @@ fn bound_removal_case(network: Net, clock: Clock, random: Random, tasks: Tasks,
         return move_done(take cl)
     }
     let claimed = host.mono_ns(clock)
-    loop {
+    let final_raw: Bytes = loop {
         let next = next_erase_order(mut cl, clock, random)
         if next != first {
             let Some(EraseOrder(eraser, payload, _)) = live.decode(next) else {
@@ -528,16 +544,18 @@ fn bound_removal_case(network: Net, clock: Clock, random: Random, tasks: Tasks,
             }
             let final_job = result.unwrap(std.codec.decode(codec, payload))
             if eraser != order || final_job.step != FinishErase || final_job.auth != detach.auth ||
-                final_job.store != detach.store {
+                final_job.store != detach.store || final_job.designation != detach.designation + 1 {
                 fail("final erase changed the holder or its claim")
             }
-            break
+            break clone(payload)
         }
         check_time(clock, claimed, "final erase was never authorized after detachment and eviction")
     }
     result.unwrap(store.finish_erase(mut client, detach.store, detach.auth, 15000))
-    relay_deleted(mut cl, clock, random,
-        law_deleted_message(who, generation, "hirsel fleet remove receipt v1", key, random))
+    let a = platform.Assignment(group: clone(order.group), place: order.place, node: order.node,
+        incarnation: order.incarnation, generation: order.generation)
+    relay_deleted(mut cl, clock, random, law_deleted_message(who, generation,
+        platform.remove_receipt_message(a, final_raw), key, random))
     let RemovalRecorded(_, Removed, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("bound removal did not settle")
     }

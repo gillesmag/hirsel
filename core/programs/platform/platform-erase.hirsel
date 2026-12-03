@@ -13,7 +13,7 @@ type SeatRemoval: codec + send {
 fn read_erase_claim(raw: Bytes) -> Result[EraseClaim, Refused] {
     let co: std.codec.Codec[EraseClaim] = std.codec.of()
     let claim = std.codec.decode(co, raw) ?=> |_| Missing("removal claim")
-    if claim.auth.class != Permit || list.len(claim.auth.attempt) != 16 ||
+    if claim.designation == 0 || claim.auth.class != Permit || list.len(claim.auth.attempt) != 16 ||
         claim.auth.expect_progress != None || (claim.store == None) != (claim.auth.expect == None) {
         return Error(Missing("removal permit"))
     }
@@ -34,7 +34,7 @@ fn dispatch_seat_erase(h: Host, a: Assignment, job: SeatRemoval, mut out: List[l
         if claim.step == FinishErase {
             let mut public: Bytes = list.with_capacity(32)
             let key = catalog_signing_key(h, mut public)?
-            let message = remove_receipt_message(a.place, a.node, a.incarnation, a.generation)
+            let message = remove_receipt_message(a, job.claim)
             let mut sig: Bytes = list.with_capacity(64)
             if (secret.sign(key, Ed25519, h.random, message, mut sig) ?=> |_| Missing(
                 "catalog signature")) != 64 {
@@ -83,7 +83,8 @@ fn remove_assignment(mut h: Host, a: Assignment, raw: Bytes, signature: Bytes, m
             return dispatch_seat_erase(h, a, prior, mut out)
         }
         let previous = read_erase_claim(prior.claim)?
-        if !prior.done || previous.step != Detach || claim.step != FinishErase || previous.store !=
+        if !prior.done || previous.step != Detach || claim.step != FinishErase || int.checked_add(
+            previous.designation, 1u64) != Some(claim.designation) || previous.store !=
             claim.store || previous.auth != claim.auth {
             return Error(Denied("removal claim changed"))
         }

@@ -404,13 +404,14 @@ pub fn move_message(a: Assignment, claim: Bytes) -> Bytes {
 pub type EraseStep: key + codec + send = Detach | FinishErase
 
 pub type EraseClaim: codec + send {
+    designation: u64,
     step: EraseStep,
     store: Option[store.StoreId],
     auth: store.ClaimAuth
 }
 
 pub fn remove_message(a: Assignment, claim: Bytes) -> Bytes {
-    fleet_claim_message("hirsel platform remove v1", a, claim)
+    fleet_claim_message("hirsel platform remove v2", a, claim)
 }
 
 fn fleet_claim_message(context: String, a: Assignment, claim: Bytes) -> Bytes {
@@ -659,12 +660,8 @@ pub fn fence_receipt_message(place: u64, node: u64, incarnation: u64, generation
     message
 }
 
-pub fn remove_receipt_message(place: u64, node: u64, incarnation: u64, generation: u64) -> Bytes {
-    let mut message = b"hirsel fleet remove receipt v1\x00"
-    for word in [place, node, incarnation, generation] {
-        list.put_word_le(mut message, word)
-    }
-    message
+pub fn remove_receipt_message(a: Assignment, claim: Bytes) -> Bytes {
+    fleet_claim_message("hirsel fleet remove receipt v2", a, claim)
 }
 
 fn fence_genesis(mut h: Host, place: u64, node: u64, incarnation: u64, generation: u64,

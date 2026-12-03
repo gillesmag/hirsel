@@ -69,7 +69,7 @@ def catalog(control):
             # EraseSeat carries the exact controller-authorized unbound FinishErase.
             endpoint = Path("endpoint").read_bytes()
             seat = b"".join(map(field, (endpoint, b"us-east-1", b"drill", b"fleet/place/2/")))
-            claim = struct.pack("<IIII", 1, 0, 0, 0) + field(bytes(range(16))) + struct.pack("<I", 0)
+            claim = struct.pack("<QIIII", 1, 1, 0, 0, 0) + field(bytes(range(16))) + struct.pack("<I", 0)
             order = struct.pack("<IQQ", 28, 2, 8) + seat + field(claim)
             completion = struct.pack("<IQQ", 31, 2, 8) + field(claim)
             exchange(ctl, stream, order, completion)

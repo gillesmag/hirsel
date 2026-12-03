@@ -132,7 +132,6 @@ pub type ControlTables {
     incumbent_generations: store.Table[u64, u64],
     removals: store.Table[u64, Removal],
     fences: store.Table[GenesisRecipient, FenceEvidence],
-    erasers: store.Table[u64, EraseTarget],
     erase_orders: store.Table[u64, EraseDelivery],
     detached: store.Table[u64, DetachedHead],
     revoked_buckets: store.Table[u64, u64],
@@ -158,9 +157,6 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
     let evidence: std.codec.Codec[FenceEvidence] = std.codec.of()
     let fences = store.declare_table(mut d, "fleet.genesis_fences", take recipient_key,
         take evidence)?
-    let target_codec: std.codec.Codec[EraseTarget] = std.codec.of()
-    let erasers = store.declare_table(mut d, "fleet.erasers", std.codec.key_u64(),
-        take target_codec)?
     let erase_codec: std.codec.Codec[EraseDelivery] = std.codec.of()
     let dispatches = store.declare_table(mut d, "fleet.erase_orders", std.codec.key_u64(),
         take erase_codec)?
@@ -173,7 +169,6 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         std.codec.of_u64())?
     Ok(ControlTables(places, incumbent_generations: store.finish(mut d, take generations)?,
         removals: store.finish(mut d, take removals)?, fences: store.finish(mut d, take fences)?,
-        erasers: store.finish(mut d, take erasers)?,
         erase_orders: store.finish(mut d, take dispatches)?,
         detached: store.finish(mut d, take detached)?,
         revoked_buckets: store.finish(mut d, take revoked)?,
