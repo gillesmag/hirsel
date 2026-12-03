@@ -117,10 +117,11 @@ def time_rust_kernel(text, case):
 
 
 def build_rust(out, game, standard, s0=False, regimes=False, *,
-               prefix=(ROOT / "tools/capped",), jobs=2):
+               prefix=(ROOT / "tools/capped",), jobs=2, target=None):
     path = out / "rust"
     path.mkdir(exist_ok=True)
     crate = BENCH / "rust"
+    target = target or out / "cargo"
     if regimes:
         binaries = ["--bin", "regimes"]
     elif s0:
@@ -129,7 +130,7 @@ def build_rust(out, game, standard, s0=False, regimes=False, *,
         binaries = ["--bin", "runtime"]
     cargo = subprocess.check_output(
         [*prefix, "cargo", "build", "--release", "--locked", f"-j{jobs}",
-         "--manifest-path", str(crate / "Cargo.toml"), "--target-dir", str(out / "cargo"),
+         "--manifest-path", str(crate / "Cargo.toml"), "--target-dir", str(target),
          *binaries, "--message-format=json"],
         cwd=crate, env=os.environ | {"HIRSEL_MEMORY_LIMIT": "2G", "HIRSEL_JOBS": str(jobs)},
         text=True,
@@ -138,14 +139,14 @@ def build_rust(out, game, standard, s0=False, regimes=False, *,
     for line in cargo.splitlines():
         artifact = json.loads(line)
         if artifact["reason"] == "compiler-artifact":
-            target = artifact["target"]["name"]
+            name = artifact["target"]["name"]
             for file in artifact["filenames"]:
                 if file.endswith(".rlib"):
-                    externs[target] = file
-            if target == "runtime" and artifact["executable"]:
+                    externs[name] = file
+            if name == "runtime" and artifact["executable"]:
                 shutil.copy2(artifact["executable"], out / "tokio")
-            if target in {"s0", "regimes"} and artifact["executable"]:
-                shutil.copy2(artifact["executable"], path / target)
+            if name in {"s0", "regimes"} and artifact["executable"]:
+                shutil.copy2(artifact["executable"], path / name)
     if s0 or regimes:
         return
     rustc = subprocess.check_output(
@@ -160,7 +161,7 @@ def build_rust(out, game, standard, s0=False, regimes=False, *,
         deps = [arg for name in ("rayon", "bumpalo", "hashbrown")
                 for arg in ("--extern", f"{name}={externs[name]}")]
         run([rustc, src, "-C", "opt-level=3", "-C", "target-cpu=ivybridge", "-C", "codegen-units=1",
-             "-L", f"dependency={out / 'cargo/release/deps'}", *deps, "-o", path / case])
+             "-L", f"dependency={target / 'release/deps'}", *deps, "-o", path / case])
 
     if standard:
         src = out / "fasta.rs"
@@ -263,10 +264,15 @@ def build_hirsel(out, compiler, runtime, engine, s0=False, regimes=False, *,
     return succeeded
 
 
-def build_wire(out, *, prefix=(ROOT / "tools/capped",), jobs=2):
+def build_wire(out, *, prefix=(ROOT / "tools/capped",), jobs=2, target=None):
     env = os.environ | {"HIRSEL_MEMORY_LIMIT": "2G", "HIRSEL_JOBS": str(jobs)}
     run([*prefix, "cargo", "build", f"-j{jobs}", "--release", "--locked", "--bins",
-         "--manifest-path", ROOT / "bench/wire/Cargo.toml", "--target-dir", out / "wire"], env=env)
+         "--manifest-path", ROOT / "bench/wire/Cargo.toml", "--target-dir", target or out / "wire"], env=env)
+    if target is not None:
+        binaries = out / "wire/release"
+        binaries.mkdir(parents=True, exist_ok=True)
+        for name in ("wire-reference", "wire-load"):
+            shutil.copy2(target / "release" / name, binaries / name)
 
 
 def build_checkbox(out, compiler, runtime, *, prefix=(ROOT / "tools/capped",), jobs=2, wire=True):
@@ -307,6 +313,7 @@ def build_goose(out, compiler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--cargo-target", type=lambda path: Path(path).resolve())
     parser.add_argument("--game", type=Path, help=f"Benchmarks Game clone containing {GAME_REV}")
     parser.add_argument("--go", default="go")
     parser.add_argument("--goose", type=Path, help="Goose compiler built from d5ae5bbd")
@@ -338,7 +345,8 @@ def main():
     succeeded = True
     for language in dict.fromkeys(languages):
         if language == "rust":
-            build_rust(out, options.game, options.standard_rust, options.s0, options.regimes)
+            build_rust(out, options.game, options.standard_rust, options.s0, options.regimes,
+                       target=options.cargo_target)
         elif language == "go":
             build_go(out, options.game.resolve() if options.game else None, options.go)
         elif language == "hirsel":

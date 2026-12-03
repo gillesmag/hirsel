@@ -699,6 +699,50 @@ CrashingStore(sys.argv[1], clock=lambda: "2026-11-30T08:04:00Z").submit("store",
             "executed": [], "cached": ["driver"], "failed": ["packing"], "absent": ["bundle"],
         })
 
+    def test_sanitizer_failure_returns_report_and_log_without_cargo_outputs(self):
+        from perf_board.catalog import Catalog
+        from perf_board.check_jobs import Worker, main
+        from perf_board.store import Store
+
+        commit, suite = "c" * 40, "sanitizers-miri"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = Store(root)
+            catalog = Catalog({"hosts": {"controller": {}}, "suites": {suite: {
+                "owner": "verification", "shards": {
+                    "main": {"kind": "check", "hosts": ["controller"], "subjects": ["main"]},
+                },
+            }}})
+            booking = store.schedule(catalog, suite, "main", commit, "controller", 1, "1")
+            ticket = store.claim(catalog, "verification", suite, "main", commit, attempt_id=booking["attempt_id"])
+            work = root / "dispatch" / ticket["attempt_id"]
+            work.mkdir(parents=True)
+            request = work / "request.json"
+            request.write_text(json.dumps({"ticket": ticket, "sha": commit}))
+            evidence = work / "returned/perf-evidence"
+            targets = []
+
+            def cargo_failed(worker, argv):
+                target = Path(argv[argv.index("--target-dir") + 1])
+                targets.append(target)
+                (target / "debug").mkdir(parents=True)
+                (target / "debug/compiled").write_text("cargo output")
+                Path(argv[argv.index("--json") + 1]).write_text('{"ok": false}')
+                (worker.out / "run.log").write_text("sanitizer test failed\n")
+                return 1
+
+            with (patch.dict(os.environ, {"HIRSEL_PERF_EMIT": "", "HIRSEL_PERF_SUBMIT": ""}),
+                  patch.object(sys, "argv", ["perf-check-worker", str(request)]),
+                  patch.object(Worker, "command", cargo_failed)):
+                self.assertEqual(main(), 1)
+            target, = targets
+            self.assertFalse(target.is_relative_to(evidence), "Cargo wrote into returned evidence")
+            self.assertFalse(target.exists(), "the failed job left its scratch target behind")
+            self.assertEqual(json.loads((evidence / "sanitizers.json").read_text()), {"ok": False})
+            self.assertEqual((evidence / "run.log").read_text(), "sanitizer test failed\nfailed: exit 1\n")
+            status, = store.check_status(job=suite)
+            self.assertEqual(status["outcome"], "failed")
+
     def test_law_failure_reason_from_tests_jsonl_is_written_to_run_log_and_linked(self):
         from perf_board import wire
         from perf_board.catalog import Catalog

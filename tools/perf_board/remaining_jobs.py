@@ -7,6 +7,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import re
+import shutil
 from statistics import median
 import subprocess
 import sys
@@ -362,6 +363,15 @@ def weekly(w):
         cutoff = weekly_jobs.cutoff(datetime.now(timezone.utc))
     except ValueError as error:
         return Result("deferred", reason=str(error))
+    scratch = w.scratch("weekly-scratch")
+    scratch.mkdir()
+    try:
+        return weekly_stages(w, cutoff, scratch)
+    finally:
+        shutil.rmtree(scratch)
+
+
+def weekly_stages(w, cutoff, scratch):
     stages = WEEKLY_STAGES[w.job]
     peers = Path(w.request["peers"])
     go = Path(w.request.get("go", peers / f"{weekly_jobs.GO_VERSION}/bin/go"))
@@ -370,7 +380,7 @@ def weekly(w):
             raise Unavailable(f"weekly {weekly_jobs.GO_VERSION} is unavailable")
         version = subprocess.check_output([go, "version"], text=True).split()
         wire.require(version[2:] == [weekly_jobs.GO_VERSION, "linux/amd64"], "wrong weekly Go version")
-    run = weekly_jobs.WeeklyRun(w.out / "weekly", peers, go, w.env)
+    run = weekly_jobs.WeeklyRun(w.out / "weekly", peers, go, w.env, scratch)
     steps = {}
     if w.job in ("weekly-objstore", "weekly-http", "weekly-units"):
         run.env["HIRSEL_PERF_ARTIFACTS"] = w.prepared_outputs()

@@ -113,13 +113,14 @@ def printable(message):
 
 
 class Worker:
-    def __init__(self, request):
+    def __init__(self, request, *, work=None):
         self.request = request
         self.ticket = request["ticket"]
         self.job = self.ticket["suite"]
         self.subject = request.get("subject", self.ticket["shard"])
         self.expected_subjects = request.get("expected_subjects", self.ticket.get("subjects", []))
         self.out = Path(request["evidence_output"]).resolve()
+        self.work = work
         self.out.mkdir(parents=True, exist_ok=True)
         self.events = self.out / "events"
         self.events.mkdir(exist_ok=True)
@@ -199,6 +200,12 @@ class Worker:
                                       stdout=log, stderr=subprocess.STDOUT).returncode
             with output.open("wb") as stdout:
                 return subprocess.run(command, cwd=ROOT, env=env or self.env, stdout=stdout, stderr=log).returncode
+
+    def scratch(self, name):
+        path = self.work / name
+        if path.is_relative_to(self.out):
+            raise ValueError(f"{name} must be outside returned evidence")
+        return path
 
     def run(self, operation, *, check=True):
         (self.out / "run.log").touch()
@@ -522,8 +529,13 @@ def n1(w):
 
 
 def sanitizers(w):
-    code = w.command(python("tools/sanitizers/run.py", "all", "--defer-if-missing", "--clean-target",
-                            "--target-dir", w.out / "sanitizers-target", "--json", w.out / "sanitizers.json"))
+    scratch = w.scratch("sanitizers-target")
+    scratch.mkdir()
+    try:
+        code = w.command(python("tools/sanitizers/run.py", "all", "--defer-if-missing",
+                                "--target-dir", scratch, "--json", w.out / "sanitizers.json"))
+    finally:
+        shutil.rmtree(scratch)
     return Result("unavailable", reason="nightly/Miri toolchain unavailable") if code == 75 else verdict(code)
 
 
@@ -624,7 +636,7 @@ def main():
     if "evidence_output" not in request:
         request["evidence_output"] = args.request.resolve().parent / "returned/perf-evidence"
         request["evidence_dir"] = f"dispatch/{request['ticket']['attempt_id']}/returned/perf-evidence"
-    w = Worker(request)
+    w = Worker(request, work=args.request.resolve().parent)
     if request["sha"] != w.ticket["commit"]:
         raise ValueError("request SHA differs from ticket")
     if w.job in CHECKS:

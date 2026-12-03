@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -185,6 +186,7 @@ class Controller:
                 for incident, sha, regression in bisect_candidates(self.receiver.store):
                     if sha in distances:
                         self.schedule.select_bisect(job, sha, incident, regression, now)
+        self.reclaim()
         for request in self.schedule.claim(now):
             try:
                 index = distances.get(request["sha"])
@@ -196,6 +198,31 @@ class Controller:
                 self.launch(request, ancestors)
             except (OSError, subprocess.SubprocessError, ValueError) as error:
                 self.log_error(request["id"], error)
+
+    def reclaim(self):
+        retained = self.schedule.retire_artifacts()
+        for attempt, phase, suite in self.schedule.db.execute("""
+            SELECT a.id, s.phase, s.suite FROM dispatch_attempt a JOIN dispatch_selection s ON a.selection = s.number
+            WHERE a.ended IS NOT NULL AND (s.phase IN ('build', 'prepare') OR s.suite = 'sanitizers-miri'
+                OR s.suite GLOB 'weekly-*')
+        """):
+            work = attempt_dir(self.schedule.root, attempt)
+            if work.is_symlink():
+                continue
+            if phase != "measure":
+                snapshot = work / "artifacts"
+                paths = () if snapshot.absolute() in retained else (snapshot,)
+            elif suite == "sanitizers-miri":
+                # The selected revision can still run the previous sanitizer producer.
+                paths = (work / "sanitizers-target", work / "returned/perf-evidence/sanitizers-target")
+            else:
+                paths = (work / "weekly-scratch",)
+            for path in paths:
+                try:
+                    if path.is_dir() and path.resolve() == path.absolute():
+                        shutil.rmtree(path)
+                except OSError as error:
+                    self.log_error(attempt, error)
 
     def live_unit(self, attempt):
         unit = schedule_unit(attempt)

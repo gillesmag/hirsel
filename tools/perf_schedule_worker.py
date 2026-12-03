@@ -57,8 +57,12 @@ def select_checkout(checkout, repository, sha, deadline):
 
 def build(request, repository, work, deadline):
     checkout = Path(request["checkout"])
-    select_checkout(checkout, repository, request["sha"], deadline)
     canary = request["phase"] == "canary-prebuild"
+    buck = checkout / ".buck2/bin/buck2"
+    if not canary and buck.exists() and (checkout / "buck-out").exists():
+        # A killed worker can leave outputs before its final cleanup.
+        command([buck, "clean"], deadline, cwd=checkout)
+    select_checkout(checkout, repository, request["sha"], deadline)
     receipt = {"checkout": str(checkout), "sha": request["sha"]}
     try:
         execution = submit_inputs(checkout, work, deadline, request["targets"], materialize=not canary,
@@ -86,7 +90,9 @@ def build(request, repository, work, deadline):
                                        "checkout": str(checkout), "source": str(path)}
             compiler = complete.get("//:hirsel-cli-bin-hirsel")
             runtime = complete.get("//:hirsel-core-rt-archives")
-            if request["phase"] == "build" and compiler and runtime:
+            if compiler:
+                compiler["build_event_log"] = execution["event_log"]
+            if compiler and runtime:
                 platform = "x86_64-unknown-linux-gnu"
                 checks = command([sys.executable, checkout / "core/tools/measurement_artifacts.py",
                                   "--compiler", compiler["source"], "--compiler-profile", "release",
@@ -100,7 +106,6 @@ def build(request, repository, work, deadline):
                                          "sha256": receipt["shipping"][f"{kind}_archive_sha256"
                                                                         if kind == "runtime" else "compiler_sha256"]}
                 compiler["provenance"] = receipt["shipping"]
-                compiler["build_event_log"] = execution["event_log"]
             if any(Path(asset["path"]).is_file() and os.access(asset["path"], os.X_OK) for asset in complete.values()):
                 llvm = checkout / "tools/buck2/toolchains/llvm-files"
                 for directory in ("engine", "lib"):
@@ -117,11 +122,11 @@ def build(request, repository, work, deadline):
         receipt["reason"] = str(error)
         return ("build-error" if error.status == "unbuildable" else "infrastructure"), receipt
     finally:
-        buck = checkout / ".buck2/bin/buck2"
         if buck.exists():
-            # The checkout and its immutable outputs stay for consumers. Its daemon is per attempt.
-            command([buck, "kill"], Deadline(time.monotonic, time.monotonic() + BUCK_STOP_GRACE),
-                    cwd=checkout, check=False)
+            # Consumers use the snapshots. A full clean also stops this checkout's daemon.
+            cleanup, grace = ("kill", BUCK_STOP_GRACE) if canary else ("clean", RETURN_GRACE)
+            command([buck, cleanup], Deadline(time.monotonic, time.monotonic() + grace),
+                    cwd=checkout, check=not canary)
 
 
 def run_logged(argv, work, deadline, *, cwd=None, env=None, stdin=subprocess.DEVNULL):

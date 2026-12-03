@@ -134,7 +134,7 @@ def verify_sha(cache):
             raise ValueError(f"{name} has the wrong SHA-256 backend")
 
 
-def prepare(cache, commit, suites, cases):
+def prepare(cache, commit, suites, cases, cargo_scratch=None):
     path = cache / "binaries.json"
     manifest = read(path) if path.is_file() else {"commit": commit, "binary_sha256": {}}
     if manifest["commit"] != commit:
@@ -163,21 +163,23 @@ def prepare(cache, commit, suites, cases):
             for stage in ("hardware", "software", "hirsel"):
                 build_command([ROOT / "bench/units/build_scale.sh", cache / "a1",
                                compiler, runtime, "lang", stage], local=True,
-                              env={"UNITS_CARGO_TARGET": str(cache.parent / "cargo-a1")})
+                              env={"UNITS_CARGO_TARGET": str((cargo_scratch or cache.parent) / "cargo-a1")})
         else:
             bins = cache / "regimes"
             bins.mkdir(exist_ok=True)
             if family == "checkbox":
-                entries = ("b.build_wire(out, prefix=(), jobs=4)",
+                entries = ("b.build_wire(out, prefix=(), jobs=4, target=scratch / 'wire' if scratch else None)",
                            "b.build_checkbox(out, cc, rt, prefix=(), jobs=4, wire=False)")
             else:
-                entries = ("b.build_rust(out, None, False, regimes=True, prefix=(), jobs=4)",
+                entries = ("b.build_rust(out, None, False, regimes=True, prefix=(), jobs=4, "
+                           "target=scratch / 'regimes' if scratch else None)",
                            "sys.exit(not b.build_hirsel(out, cc, rt, 'llvm', regimes=True, prefix=(), jobs=4))")
             for entry in entries:
                 build_command([sys.executable, "-c",
                                "import sys; from pathlib import Path; from bench.multicore import build as b; "
-                               f"out, cc, rt = map(Path, sys.argv[1:]); {entry}",
-                               bins, compiler, runtime], local=True)
+                               "out, cc, rt = map(Path, sys.argv[1:4]); "
+                               f"scratch = Path(sys.argv[4]) if sys.argv[4] else None; {entry}",
+                               bins, compiler, runtime, str(cargo_scratch) if cargo_scratch else ""], local=True)
         recorded.update(hashes(cache, names))
         write(path, manifest)
     if "a1" in need:
@@ -553,6 +555,7 @@ def main():
     parser.add_argument("--regimes", help="comma-separated workloads from the multicore suite")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--cache", type=Path)
+    parser.add_argument("--cargo-scratch", type=lambda path: Path(path).resolve())
     for role, default in CPU_DEFAULTS.items():
         parser.add_argument(f"--{role}-cpus", type=cpu_list, default=default,
                             help=f"CPU list for {role}, default {mask(default)}")
@@ -605,7 +608,7 @@ def main():
         signal.signal(signal.SIGTERM, scale.stop_at_deadline)
     try:
         with measurement_slot(cache / "run.lock"):
-            report.data["binary_sha256"] = prepare(cache, commit, suites, cases)
+            report.data["binary_sha256"] = prepare(cache, commit, suites, cases, args.cargo_scratch)
             report.data["toolchain"] = read(cache / "toolchain.json")
             report.save()
             signal.signal(signal.SIGALRM, scale.stop_at_deadline)

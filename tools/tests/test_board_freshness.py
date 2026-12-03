@@ -227,6 +227,68 @@ class PerfScheduleLaw(unittest.TestCase):
             self.assertEqual((rebuild["phase"], rebuild["sha"]), ("build", next_sha))
             self.assertEqual(rebuild["checkout"], build["checkout"])
 
+    def test_tick_reclaims_shared_snapshot_after_last_consumer_expires(self):
+        sys.path.insert(0, str(TOOLS))
+        from perf_schedule import CANONICAL_TARGETS, Job, Schedule
+
+        runtime = runpy.run_path(str(TOOLS / "perf-schedule"))
+        sha, target, now = "1" * 40, CANONICAL_TARGETS[0], 3600
+        jobs = tuple(Job(suite, "main", "controller", 3600, 0, 10, targets=(needed,),
+                         owner="fixture", command=("external",), arguments={"external": True})
+                     for suite, needed in (("first", target), ("second", target), ("broken", "//:missing")))
+        suites = {job.suite: {"owner": job.owner, "shards": {"main": {
+            "kind": "check", "hosts": ["controller"], "subjects": ["main"],
+        }}} for job in jobs}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            schedule = Schedule(root)
+            self.addCleanup(schedule.close)
+            schedule.select(sha, jobs, now, {sha: 0})
+            build, = schedule.claim(now)
+            self.assertTrue(schedule.start(build["id"], now))
+            work = root / "dispatch" / build["id"]
+            snapshot = work / "artifacts"
+            snapshot.mkdir(parents=True)
+            executable = snapshot / "shared"
+            executable.write_text("shared build output")
+            for name in ("request.json", "result.json", "build.log"):
+                (work / name).write_text(name)
+            self.assertTrue(schedule.finish(build["id"], "build-error", now,
+                                            {"artifacts": {label: {"path": str(executable)}
+                                                           for label in CANONICAL_TARGETS}}))
+            catalog = root / "catalog.json"
+            catalog.write_text(json.dumps({"hosts": {"controller": {}}, "suites": suites}))
+            receiver = runtime["Receiver"](root, catalog)
+            receiver.store.clock = lambda: runtime["utc"](now)
+            controller = runtime["Controller"](schedule, root, receiver, clock=lambda: now)
+
+            now += 1
+            controller.tick(sha, None, jobs, {sha: 0}, canary=False)
+            first, = schedule.active()
+            first_work = root / "dispatch" / first["id"]
+            self.assertEqual(Path(json.loads((first_work / "request.json").read_text())["artifacts"][target]["path"]),
+                             executable)
+            (first_work / "result.json").write_text(json.dumps({"outcome": "failed-oracle", "ended": now, "detail": {}}))
+            now += 1
+            controller.tick(sha, None, jobs, {sha: 0}, canary=False)
+            second, = schedule.active()
+            self.assertEqual(second["suite"], "second")
+            self.assertEqual(executable.read_text(), "shared build output")
+
+            now = second["deadline"]
+            controller.tick(sha, None, jobs, {sha: 0}, canary=False)
+            self.assertEqual(receiver.terminal(second["id"])["state"], "fenced")
+            self.assertEqual(schedule.active(), [])
+            self.assertFalse(snapshot.exists(), "the last consumer expired but its snapshot stayed on disk")
+            for name in ("request.json", "result.json", "build.log"):
+                self.assertEqual((work / name).read_text(), name)
+            self.assertTrue((first_work / "result.json").is_file())
+
+            schedule.select(sha, jobs, 7200, {sha: 0}, canonical=(target,))
+            replacement, = schedule.claim(7200)
+            self.assertEqual((replacement["phase"], replacement["sha"], replacement["targets"]),
+                             ("prepare", sha, [target]))
+
     def test_suites_selected_across_a_moving_main_share_one_green_build(self):
         """A head lands every five minutes, the sentinel passes every third one fifteen minutes
         late, and one release build takes forty (11-30: 65 red builds, six suites on six SHAs).

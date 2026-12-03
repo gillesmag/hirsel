@@ -166,11 +166,18 @@ class Schedule:
         age = distance.get(built["sha"], len(distance)) if built else len(distance)
         failed = bool(self.db.execute("""
             SELECT 1 FROM dispatch_selection WHERE phase = 'build' AND sha = ? AND outcome = 'build-error'
-        """, (green,)).fetchone()) and bool(set(canonical) - self.artifacts(
-            build_address(green, RELEASE_PLATFORM, "release")).keys())
+        """, (green,)).fetchone()) and bool(set(canonical) - self.built_targets(green))
         if failed or age <= distance[green]:
             return built and built["sha"]
         return green
+
+    def built_targets(self, sha):
+        return {row[0] for row in self.db.execute("""
+            SELECT DISTINCT output.key FROM dispatch_selection s
+            JOIN dispatch_attempt a ON a.selection = s.number
+            JOIN json_each(a.result, '$.artifacts') output
+            WHERE s.sha = ? AND s.host = ? AND s.phase IN ('build', 'prepare')
+        """, (sha, RELEASE_PLATFORM))}
 
     def select(self, green, jobs, now, distance, *, canonical=CANONICAL_TARGETS, canary_target=None, canary_sha=None):
         """Snap each due release selection to the one build SHA of this tick.
@@ -228,8 +235,46 @@ class Schedule:
             self.plan_builds(sha, now, canonical, canary_target, canary_sha)
 
     def artifacts(self, address):
-        return {row["target"]: json.loads(row["artifact"]) for row in self.db.execute(
-            "SELECT target, artifact FROM dispatch_artifact WHERE address = ?", (address,))}
+        ready = {}
+        for row in self.db.execute("SELECT target, artifact FROM dispatch_artifact WHERE address = ?", (address,)):
+            artifact = json.loads(row["artifact"])
+            if "path" not in artifact or Path(artifact["path"]).exists():
+                ready[row["target"]] = artifact
+        return ready
+
+    def retire_artifacts(self):
+        """Detach unused snapshots before allowing the controller to remove their files."""
+        dispatch = self.root.absolute() / "dispatch"
+        with self.transaction():
+            needed = set()
+            for row in self.db.execute("""
+                SELECT sha, payload FROM dispatch_selection
+                WHERE phase = 'measure' AND state IN ('queued', 'leased', 'running')
+            """):
+                job = json.loads(row["payload"])
+                address = build_address(row["sha"], job["platform"], job["configuration"])
+                needed.update((address, target) for target in (*job["targets"], *job["prepare"]))
+
+            indexed = {}
+            retained = set()
+            for row in self.db.execute("SELECT address, target, artifact FROM dispatch_artifact"):
+                location = json.loads(row["artifact"]).get("path")
+                if location is None:
+                    continue
+                path = Path(location)
+                attempt, directory, *_ = path.relative_to(dispatch).parts
+                if directory != "artifacts":
+                    raise ValueError(f"invalid dispatch artifact path: {path}")
+                snapshot = dispatch / attempt / directory
+                key = (row["address"], row["target"])
+                available = path.exists()
+                indexed[key] = (snapshot, available)
+                if key in needed and available:
+                    retained.add(snapshot)
+            self.db.executemany("DELETE FROM dispatch_artifact WHERE address = ? AND target = ?",
+                                (key for key, (snapshot, available) in indexed.items()
+                                 if not available or snapshot not in retained))
+        return retained
 
     def supersede_removed(self, suites):
         """Retire queued measurements whose suite or shard has left the catalog."""
@@ -262,7 +307,8 @@ class Schedule:
                 scope = (build_address(*key[:3]), "canary" if phase == "canary-prebuild" else "materialized")
                 wanted_scopes.setdefault(scope, set()).update(targets)
 
-        require(head, RELEASE_PLATFORM, "release", "build", canonical, observed)
+        if set(canonical) - self.built_targets(head):
+            require(head, RELEASE_PLATFORM, "release", "build", canonical, observed)
         if canary_target and canary_sha:
             require(canary_sha, RELEASE_PLATFORM, "release", "canary-prebuild", (canary_target,), observed)
         for row in self.db.execute("""
@@ -292,10 +338,12 @@ class Schedule:
                 pending.setdefault(scope, set()).update(targets)
                 if row["state"] == "queued":
                     queued.setdefault((scope, row["phase"]), []).append(row)
-            elif row["outcome"] not in ("ok", "superseded", "deferred-capacity"):
+            elif row["outcome"] not in ("superseded", "deferred-capacity"):
                 by_target = broken.setdefault(scope, {})
+                built = json.loads(row["evidence"] or "{}").get("artifacts", {})
                 for target in targets:
-                    by_target.setdefault(target, (row["outcome"], row["slot"], row["evidence"]))
+                    failure = None if target in built else (row["outcome"], row["slot"], row["evidence"])
+                    by_target.setdefault(target, failure)
 
         for (sha, platform, configuration, phase), targets in wanted.items():
             address = build_address(sha, platform, configuration)
@@ -303,8 +351,8 @@ class Schedule:
             key = (sha, platform, configuration, phase)
             selected = latest_consumer[key]
             missing = targets - self.artifacts(scope_address(*scope)).keys() - pending.get(scope, set())
-            missing -= {target for target, (outcome, slot, _) in broken.get(scope, {}).items()
-                        if outcome == "build-error" or slot >= selected}
+            missing -= {target for target, failure in broken.get(scope, {}).items()
+                        if failure and (failure[0] == "build-error" or failure[1] >= selected)}
             # Additional targets requested after a canonical build use preparation slots.
             lane = phase
             if phase == "build" and self.db.execute("""
@@ -330,11 +378,12 @@ class Schedule:
             # Materialized artifacts share the same checkout path. Buck invocations
             # there must serialize until compiler source paths are checkout-independent.
             pool = "canary-prebuild" if lane == "canary-prebuild" else "build"
-            self.enqueue("kiln", digest, platform, lane, pool, sha, selected, now, payload, selected=place)
+            # A later consumer can need the same targets after the earlier snapshot retired.
+            self.enqueue("kiln", digest, platform, lane, pool, sha, now, now, payload, selected=place)
             queued[(scope, lane)] = [self.db.execute("""
                 SELECT * FROM dispatch_selection WHERE phase = ? AND suite = 'kiln' AND shard = ? AND host = ?
                 AND slot = ? AND sha = ?
-            """, (lane, digest, platform, selected, sha)).fetchone()]
+            """, (lane, digest, platform, now, sha)).fetchone()]
             pending.setdefault(scope, set()).update(missing)
 
         for row in list(self.db.execute("SELECT * FROM dispatch_selection WHERE phase = 'measure' AND state = 'queued'")):
