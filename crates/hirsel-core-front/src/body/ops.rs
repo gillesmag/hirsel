@@ -396,8 +396,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let c = self.kids(n);
         let (l, r) = (c[0], c[1]);
         if self.synthesises(l) {
-            let vector_hint = hint.filter(|w| self.vector_shape(w.ty).is_some());
-            let (lt, lv) = self.operand(l, vector_hint);
+            let left_hint = hint.or_else(|| self.infer_operand_from_sibling(n, l, r));
+            let (lt, lv) = self.operand(l, left_hint);
             if lt == NEVER || lt == ERROR {
                 if self.synthesises(r) {
                     self.operand(r, None);
@@ -408,7 +408,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return (lt, lv, rv);
         }
         if self.synthesises(r) {
-            let (rt, rv) = self.operand(r, None);
+            let (rt, rv) = self.operand(r, hint);
             if rt == NEVER || rt == ERROR {
                 return (rt, None, None);
             }
@@ -422,6 +422,27 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let (lt, lv) = self.expr(l, Some(h));
         let (_, rv) = self.expr(r, expect(lt));
         (lt, lv, rv)
+    }
+    /// A generic result whose type is open in the call header can take its type
+    /// from a closed sibling. Speculation leaves evaluation in source order.
+    fn infer_operand_from_sibling(
+        &mut self,
+        n: NodeId,
+        left: NodeId,
+        right: NodeId,
+    ) -> Option<Want> {
+        if !self.call_result_open(left) || !self.synthesises(right) {
+            return None;
+        }
+        let ((ty, _), clean, waiting) = self.probe(|probe| probe.operand(right, None));
+        if !clean || waiting || ty == NEVER {
+            return None;
+        }
+        // A vector shift count fixes its lane type, not the vector width.
+        if matches!(self.token_text(n), "<<" | ">>") && self.vector_shape(ty).is_some() {
+            return None;
+        }
+        expect(ty)
     }
     /// The operand after one of type `t`: a literal operand takes `t`; any other must
     /// have it, or operator `n` is refused (LANG-21, no mixed widths or kinds).

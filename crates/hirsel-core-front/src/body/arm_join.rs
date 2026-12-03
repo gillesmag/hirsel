@@ -199,6 +199,20 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.open_tail(&decl.generics, fields.iter().map(|f| f.ty))
     }
 
+    /// A call that needs its context to fix a generic result.
+    pub(super) fn call_result_open(&mut self, operand: NodeId) -> bool {
+        let n = self.arm_value(operand);
+        if self.kind(n) != NodeKind::Call {
+            return false;
+        }
+        let Some(f) = self.named_callee(self.kids(n)[0]) else {
+            return false;
+        };
+        let g = &self.p.fns[f];
+        has_param(&self.t, g.result)
+            && self.open_tail(&g.generics, g.params.iter().map(|pd| pd.ty)) == Tail::Open
+    }
+
     /// Open when a type parameter occurs in none of `operands`, the payload or
     /// parameter types that fix the others.
     fn open_tail(

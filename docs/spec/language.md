@@ -347,9 +347,11 @@ described below.
 - with none of those, what the earlier branches, arms or `break` values whose type is not
   `Never` have fixed, in source order: every later one, so `if c { Some(1u64) } else { None }`
   types; the branches of one `if` and the arms of one `match` are **joined**, as stated below;
-- a binary operator's left operand: its right operand; a literal operand takes the type of
-  the other operand ([LANG-21](#lang-21-operators)); the expected type of a unary `-` or
-  `~`: its operand;
+- binary operands take the operator's expected result type where it determines their
+  type. A generic call result on the left that its parameters leave open can take its
+  type from a right operand with a fixed type. A literal operand takes the type of the
+  other operand ([LANG-21](#lang-21-operators)). The expected type of a unary `-` or `~`
+  reaches its operand;
 - the expected type `T` of `e?`: `e`'s payload, and nothing else of `e`
   ([LANG-18](#lang-18-errors));
 - the expected type of a tuple, an `Inline` array or a `List` literal ([SEM-9](semantics.md#sem-9-inline-arrays)):
@@ -1157,8 +1159,12 @@ that does not fit, a zero divisor or any other failure is refused there
 place in the evaluation order, which stays left to right for every other operand. A binary operator
 checks an operand that is not a literal operand first, and checks a literal operand against
 that operand's type; of two operands that are not literal operands, the left is checked
-first and gives the right its expected type. When both are literal operands they take the expected type, for an
-operator whose result is its operand type, and are refused by LANG-11 otherwise. So `1 + x`
+first and gives the right its expected type. The operator's expected result reaches
+the operands where it determines their type. When a left call's parameter types
+leave its generic result open, the right operand can also supply a fixed type.
+Evaluation still runs left to right. When both operands are literals, they take the
+expected type for an operator whose result is its operand type, and LANG-11 refuses
+them otherwise. So `1 + x`
 and `(1 + 2) < x` type their literals from `x`, and `1 < 2` has no type.
 
 ```hirsel

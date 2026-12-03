@@ -1,0 +1,44 @@
+// expect: run pick(true,12) = 18
+// expect: run pick(false,12) = 30
+// expect: run multiply(1.5,4) = 6.0
+// expect: run add(1,40) = 41
+// expect: run context(12) = 36
+// expect: run ordered() = 22
+fn pick(here: bool, k: u64) -> i32 {
+    let step = 3i32
+    let (a, b): (i32, i32) = if here {
+        (0i32, int.narrow(k / 2) * step)
+    } else {
+        (12i32, step * int.narrow(k / 2))
+    }
+    a + b
+}
+
+fn multiply(x: f32, n: i32) -> f32 {
+    x * float.from_int(n)
+}
+
+fn add(x: i32, n: i8) -> i32 {
+    int.widen(n) + x
+}
+
+fn context(k: u64) -> i32 {
+    let a: i32 = int.narrow(k / 2) * 3
+    let b: i32 = 3 * int.narrow(k / 2)
+    a + b
+}
+
+fn mark[U: integer](mut state: u64) -> U {
+    state += 1
+    int.narrow(state)
+}
+
+fn snapshot(state: u64) -> i32 {
+    int.narrow(state * 10)
+}
+
+fn ordered() -> i32 {
+    let mut state = 1u64
+    let result = mark(mut state) + snapshot(state)
+    result
+}
