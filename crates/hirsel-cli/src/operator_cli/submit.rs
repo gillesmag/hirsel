@@ -1,11 +1,12 @@
 //! Bind deploy input to an observed incarnation or absence before saving and submitting it.
 use super::{
-    Approvals, Source, Upload, config,
+    Approvals, CodeStore, Source, Upload, config,
     context::Target,
     conversation::{Exchange, locate},
     decision::{self, DeployApprove},
     finite::{Envelope, Failure},
     receipt::{Inputs, Location, Receipt, digest},
+    source::Submission,
     submission,
     wait::Wait,
 };
@@ -44,13 +45,10 @@ impl Inputs {
         self.prepare(bounds, saved_digest, declaration)
     }
 
-    pub(super) fn prepare(
-        &self,
-        bounds: &crate::operator::Bounds,
-        saved_digest: Option<&str>,
-        declaration: config::GroupPlan,
-    ) -> Result<Prepared, Failure> {
-        let mut registration = declaration.registration;
+    fn recipe_for<'a>(
+        &'a self,
+        declaration: &'a config::GroupPlan,
+    ) -> Result<Option<&'a str>, Failure> {
         if let (Some(root), Some(recipe)) = (declaration.recipe.as_deref(), self.recipe.as_deref())
             && root != recipe
             && self.rollback.is_none()
@@ -61,41 +59,100 @@ impl Inputs {
             ));
         }
         let recipe = self.recipe.as_deref().or(declaration.recipe.as_deref());
-        if recipe.is_some() && self.source.is_some() {
+        if recipe.is_none() && self.code.is_some() {
             return Err(Failure::input(
-                "source",
-                "a Stack member declares its attested recipe",
+                "code-store",
+                "a code store requires an attested recipe",
             ));
         }
-        let (source_dir, operand, code) = if let Some(recipe) = recipe {
-            let code = match &self.code {
-                Some(path) => path.clone(),
-                None => hirsel_pkg::user_config::compiler_store()
-                    .map_err(Failure::io)?
-                    .join("code-store"),
-            };
-            (None, Some(recipe), Some(code))
-        } else {
-            if self.code.is_some() {
-                return Err(Failure::input(
-                    "code-store",
-                    "a code store requires an attested recipe",
-                ));
-            }
-            match &self.source {
-                Some(root) => (Some(root.clone()), self.package.as_deref(), None),
-                None => (self.manifest.parent().map(Path::to_owned), Some("."), None),
-            }
+        Ok(recipe)
+    }
+
+    fn attested_submission(
+        &self,
+        recipe: &str,
+        lines: &[String],
+        bounds: &crate::operator::Bounds,
+    ) -> Result<Submission, Failure> {
+        let read = |store| submission(None, Some(recipe), Some(store), lines, bounds, None);
+        let missing = |error: &super::Error| {
+            error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
         };
-        let (input, upload, source, approvals) = submission(
-            source_dir,
-            operand,
-            code,
-            declaration.approvals,
+        let invalid = |error| Failure::input("recipe", format!("recipe {recipe}: {error}"));
+        if let Some(path) = &self.code {
+            return read(CodeStore::new(path)).map_err(|error| {
+                Failure::input(
+                    "recipe",
+                    format!("recipe {recipe} in {}: {error}", path.display()),
+                )
+            });
+        }
+        let compiler = hirsel_pkg::user_config::compiler_store().map_err(Failure::io)?;
+        let loose = compiler.join("code-store");
+        match read(CodeStore::new(&loose)) {
+            Ok(submission) => return Ok(submission),
+            Err(error) if missing(&error) => (),
+            Err(error) => return Err(invalid(error)),
+        }
+        let packs = compiler.join("packs");
+        if packs.try_exists().map_err(Failure::io)? {
+            let store = CodeStore::cache(&compiler).map_err(Failure::io)?;
+            match read(store) {
+                Ok(submission) => return Ok(submission),
+                Err(error) if missing(&error) => (),
+                Err(error) => return Err(invalid(error)),
+            }
+        }
+        Err(Failure::recipe_not_local(format!(
+            "recipe {recipe} is absent from {} and {}; pass --code-store DIR containing it",
+            loose.display(),
+            packs.display()
+        )))
+    }
+
+    fn resolve_submission(
+        &self,
+        declaration: &config::GroupPlan,
+        bounds: &crate::operator::Bounds,
+        saved_digest: Option<&str>,
+    ) -> Result<Submission, Failure> {
+        if let Some(recipe) = self.recipe_for(declaration)? {
+            return self.attested_submission(recipe, &declaration.approvals, bounds);
+        }
+        let (dir, package) = match &self.source {
+            Some(root) => (Some(root.clone()), self.package.as_deref()),
+            None => (self.manifest.parent().map(Path::to_owned), Some(".")),
+        };
+        submission(
+            dir,
+            package,
+            None,
+            &declaration.approvals,
             bounds,
             saved_digest,
         )
-        .map_err(|e| Failure::input("input", e))?;
+        .map_err(|e| Failure::input("input", e))
+    }
+
+    pub(super) fn prepare(
+        &self,
+        bounds: &crate::operator::Bounds,
+        saved_digest: Option<&str>,
+        declaration: config::GroupPlan,
+    ) -> Result<Prepared, Failure> {
+        let submission = self.resolve_submission(&declaration, bounds, saved_digest)?;
+        self.prepare_registration(bounds, declaration, submission)
+    }
+
+    fn prepare_registration(
+        &self,
+        bounds: &crate::operator::Bounds,
+        declaration: config::GroupPlan,
+        (input, upload, source, approvals): Submission,
+    ) -> Result<Prepared, Failure> {
+        let mut registration = declaration.registration;
         if let Some(source) = &source {
             if source.manifest_digest != Some(declaration.manifest_digest) {
                 return Err(Failure::input(
@@ -209,7 +266,13 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             O::PlanOut(v) => plan_out = Some(abs(v)?),
             O::DeployApprove(v) => approve = Some(DeployApprove::parse(&v)?),
             O::Offline => offline = true,
-            O::Wait(w) => wait = Some(Wait::start(w)?),
+            O::Wait(limit) => {
+                wait = Some(if is_rollback {
+                    Wait::start(limit)?
+                } else {
+                    Wait::start_deploy(limit)?
+                });
+            }
             O::Revision(v) => revision = Some(v),
             O::Context(v) => context = Some(v),
             O::GroupName(v) => name = Some(v),
@@ -337,7 +400,7 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             ));
         }
     }
-    if inputs.source.is_some() && (inputs.recipe.is_some() || inputs.code.is_some()) {
+    if inputs.source.is_some() && inputs.recipe.is_some() {
         return Err(Failure::input(
             "input",
             "choose DIR [--source ROOT] or --recipe R [--code-store DIR]",
@@ -400,6 +463,12 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         "submit"
     };
     let declaration = config::Declaration::read(&inputs.manifest, &inputs.settings)?;
+    if inputs.source.is_some() && inputs.code.is_some() && !declaration.is_stack() {
+        return Err(Failure::input(
+            "code-store",
+            "a code store requires an attested recipe",
+        ));
+    }
     if offline {
         offline_plan(inputs, declaration, name.as_deref(), env)?;
         if let Some(path) = &plan_out {
@@ -506,7 +575,7 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         (None, [name]) => name,
         _ => return Err(Failure::input("group", "select a root")),
     };
-    let bounds = target.bounds(authority, wait.as_ref().map(|w| w.observer))?;
+    let bounds = target.bounds(authority, wait.as_ref().map(Wait::observer))?;
     let group = declaration
         .group(single, Path::new(&bounds.state))
         .map_err(|why| Failure::input("manifest", why))?;
@@ -733,48 +802,31 @@ fn offline_resolve_member(
     inputs: &Inputs,
     bounds: &crate::operator::Bounds,
     group: config::GroupPlan,
-) -> Result<(Registration, Option<String>, bool), Failure> {
-    if let (Some(root), Some(recipe)) = (group.recipe.as_deref(), inputs.recipe.as_deref())
-        && root != recipe
-        && inputs.rollback.is_none()
-    {
-        return Err(Failure::input(
-            "recipe",
-            "recipe differs from the declared member",
-        ));
+    plan: &mut Value,
+) -> Result<Registration, Failure> {
+    let recipe = inputs.recipe_for(&group)?;
+    plan["recipe"] = json!(recipe);
+    plan["recipe_resolved"] = json!(false);
+    let resolve_locally = recipe.is_some()
+        || inputs.source.is_some()
+        || inputs
+            .manifest
+            .file_name()
+            .is_some_and(|name| name == "hirsel.hcfg");
+    if !resolve_locally {
+        return Ok(group.registration);
     }
-    let recipe = inputs
-        .recipe
-        .as_deref()
-        .or(group.recipe.as_deref())
-        .map(str::to_owned);
-    if recipe.is_some() && inputs.source.is_some() {
-        return Err(Failure::input(
-            "source",
-            "a Stack member declares its attested recipe",
-        ));
-    }
-    if recipe.is_none() && inputs.code.is_some() {
-        return Err(Failure::input(
-            "code-store",
-            "a code store requires an attested recipe",
-        ));
-    }
-    let resolve_locally = if recipe.is_some() {
-        inputs.code.is_some()
-    } else {
-        inputs.source.is_some()
-            || inputs
-                .manifest
-                .file_name()
-                .is_some_and(|name| name == "hirsel.hcfg")
-    };
-    if resolve_locally {
-        let prepared = inputs.prepare(bounds, None, group)?;
-        let resolved = prepared.upload.is_some();
-        Ok((prepared.registration, recipe, resolved))
-    } else {
-        Ok((group.registration, recipe, false))
+    match inputs.resolve_submission(&group, bounds, None) {
+        Ok(submission) => {
+            let prepared = inputs.prepare_registration(bounds, group, submission)?;
+            plan["recipe_resolved"] = json!(prepared.upload.is_some());
+            Ok(prepared.registration)
+        }
+        Err(error) if error.is_recipe_not_local() => {
+            plan["recipe_unresolved"] = json!(error.to_string());
+            Ok(group.registration)
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -841,16 +893,14 @@ fn offline_plan(
                 .collect::<Vec<_>>();
             let mut member_inputs = inputs.clone();
             member_inputs.member = Some(member.to_owned());
-            let (registration, recipe, recipe_resolved) =
-                offline_resolve_member(&member_inputs, &bounds, group)?;
-            roots.push(json!({
+            let mut root = json!({
                 "group": member,
                 "role": if job { "Job" } else { "Root" },
-                "recipe": recipe,
-                "recipe_resolved": recipe_resolved,
                 "dependencies": dependencies,
-                "create": registration_json(&registration, pitr_days, spread.as_deref()),
-            }));
+            });
+            let registration = offline_resolve_member(&member_inputs, &bounds, group, &mut root)?;
+            root["create"] = registration_json(&registration, pitr_days, spread.as_deref());
+            roots.push(root);
         }
         let stack_name = declaration
             .stack_name
@@ -877,13 +927,12 @@ fn offline_plan(
     let desired = hex::encode(&group.desired_digest);
     let pitr_days = group.pitr_days;
     let spread = group.spread.clone();
-    let (registration, recipe, recipe_resolved) = offline_resolve_member(&inputs, &bounds, group)?;
-    env.result = json!({
+    let mut result = json!({
         "mode": "offline",
         "desired_digest": desired,
-        "recipe": recipe,
-        "recipe_resolved": recipe_resolved,
-        "create": registration_json(&registration, pitr_days, spread.as_deref()),
     });
+    let registration = offline_resolve_member(&inputs, &bounds, group, &mut result)?;
+    result["create"] = registration_json(&registration, pitr_days, spread.as_deref());
+    env.result = result;
     Ok(())
 }

@@ -31,7 +31,7 @@ pub(super) fn submit(
     env: &mut Envelope<'_>,
 ) -> Result<(), Failure> {
     let authority = target.authority()?;
-    let bounds = target.bounds(authority, wait.map(|w| w.observer))?;
+    let bounds = target.bounds(authority, wait.map(Wait::observer))?;
     let mut children = Vec::new();
     let mut roots = Vec::new();
     let mut desired = None;
@@ -301,7 +301,7 @@ pub(super) fn rollback(
                     (Input::Publication(recipe), None)
                 } else {
                     if cached_bounds.is_none() {
-                        cached_bounds = Some(target.bounds(authority, wait.map(|w| w.observer))?);
+                        cached_bounds = Some(target.bounds(authority, wait.map(Wait::observer))?);
                     }
                     let bounds = cached_bounds.as_ref().expect("bounds initialized");
                     let root_hash = hirsel_core_ids::ContentHash(

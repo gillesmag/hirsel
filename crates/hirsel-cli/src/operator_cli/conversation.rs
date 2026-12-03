@@ -124,7 +124,7 @@ impl Exchange<'_> {
         }
         let mut reader = self
             .target
-            .open(self.authority, self.wait.map(|w| w.observer))?;
+            .open(self.authority, self.wait.map(Wait::observer))?;
         if self.wait.is_none() {
             reader.set_read_timeout(None).map_err(Failure::io)?;
         }
@@ -143,6 +143,19 @@ impl Exchange<'_> {
                 .recv()
                 .map_err(Failure::io)?
                 .ok_or_else(Failure::disconnected)?;
+            let progress = match &ans {
+                Answer::Display(id, ..) | Answer::Need(id, ..) | Answer::State(id, ..) => {
+                    id == self.d
+                }
+                _ => false,
+            };
+            if progress
+                && let Some(wait) = self.wait
+                && let Some(observer) = wait.progress()?
+            {
+                reader.observe(observer).map_err(Failure::io)?;
+                out.lock().unwrap().observe(observer).map_err(Failure::io)?;
+            }
             match ans {
                 Answer::Error(c, v) => {
                     env.outcome["effect"] = json!("none");

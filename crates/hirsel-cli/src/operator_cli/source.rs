@@ -1,7 +1,9 @@
 //! `--source DIR`: a deploy or registration that sends a source tree by content (launch.md
 //! "Source by content").
-use super::{Approvals, Error, Upload, approvals};
+use super::{Approvals, Error, Upload, approvals, parse_root};
 use crate::operator::Input;
+use hirsel_core_driver::code_admission::read_stored_recipe;
+use hirsel_core_driver::code_store::CodeStore;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -138,36 +140,42 @@ fn walk(
     Ok(())
 }
 
+pub(super) type Submission = (Input, Option<Upload>, Option<Source>, Approvals);
+
 /// What a deploy or registration submits: with `--source DIR`, the tree's manifest, every
 /// `--grant` as the tree's grant and its Foreign and Exec ones also as approvals; otherwise
 /// the attested recipe R from `--code-store`, whose `--grant`s are approvals only.
 pub(super) fn submission(
     source: Option<PathBuf>,
     positional: Option<&str>,
-    code: Option<PathBuf>,
-    lines: Vec<String>,
+    code: Option<CodeStore>,
+    lines: &[String],
     bounds: &crate::operator::Bounds,
     saved_digest: Option<&str>,
-) -> Result<(Input, Option<Upload>, Option<Source>, Approvals), Error> {
+) -> Result<Submission, Error> {
     let mut grants = hirsel_pkg::package_dir::Grants::default();
-    let Some(dir) = source else {
-        for line in &lines {
-            if line.starts_with("Foreign=") || line.starts_with("Exec=") {
-                grants.grant(line)?;
-            }
-        }
-        let upload = Upload::open(positional, code, bounds)?;
-        let input = Input::Attested(upload.root.0.to_vec(), upload.recipe.encode());
-        return Ok((input, Some(upload), None, approvals(grants)));
-    };
-    if code.is_some() {
+    if source.is_some() && code.is_some() {
         return Err("--source sends the tree itself and takes no --code-store".into());
     }
-    for line in &lines {
+    for line in lines {
         if line.starts_with("Foreign=") || line.starts_with("Exec=") {
             grants.grant(line)?;
         }
     }
+    let Some(dir) = source else {
+        let root = parse_root(positional.ok_or("expected a recipe hash")?)?;
+        let store = code.ok_or("requires --code-store DIR")?;
+        let limits = bounds.admission()?;
+        let recipe = read_stored_recipe(&store, root, Some(limits.recipe_bytes))?;
+        let input = Input::Attested(root.0.to_vec(), recipe.encode());
+        let upload = Upload {
+            store,
+            root,
+            recipe,
+            limits,
+        };
+        return Ok((input, Some(upload), None, approvals(grants)));
+    };
     // A receipt reopens the original input. Its digest binds the files and grants;
     // the host decides whether this request was durably admitted before a policy change.
     let (content_limit, manifest_limit) = if saved_digest.is_some() {

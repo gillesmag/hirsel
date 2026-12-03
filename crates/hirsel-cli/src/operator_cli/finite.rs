@@ -143,6 +143,17 @@ impl Failure {
         }
     }
 
+    pub(super) fn recipe_not_local(detail: impl Display) -> Self {
+        Self {
+            code: "RecipeNotLocal",
+            ..Self::input("code-store", detail)
+        }
+    }
+
+    pub(super) fn is_recipe_not_local(&self) -> bool {
+        self.code == "RecipeNotLocal"
+    }
+
     pub(crate) fn needs_decision(&self) -> bool {
         self.code == "DecisionInputRequired"
     }

@@ -410,7 +410,7 @@ impl Target {
         if let Some(w) = wait {
             w.remaining()?;
         }
-        let mut conn = self.open(authority, wait.map(|w| w.observer))?;
+        let mut conn = self.open(authority, wait.map(super::wait::Wait::observer))?;
         self.send(&mut conn, authority, request)?;
         conn.recv()
             .map_err(Failure::io)?

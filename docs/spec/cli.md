@@ -386,8 +386,8 @@ authority, completion, receipt and output properties. Both work offline.
 reads the deployment from `DIR/hirsel.hcfg` (the current directory by default) or a direct `*.hcfg` manifest file.
 Pass `--plan --offline` (optionally with `--code-store DIR` and `--plan-out FILE`) to lower and validate a declaration locally with no host context or network calls.
 Pass `--plan-out FILE` to write the rendered JSON envelope to `FILE`, and `--approve held|all|@FILE` to approve held trigger decisions (`held`), every decision stage (`all`), or a saved plan/decision file (`@FILE`).
-The command uses the selected host context. A source deployment publishes that package. Supply `--source ROOT` to publish a member of a larger source tree.
-For an attested recipe, `--code-store DIR` selects its local object store. The Program declares its grants.
+The command uses the selected host context. A source deployment publishes that package. Supply `--source ROOT` to resolve the manifest and source packages relative to a larger tree. Stack members with a declared recipe keep their recipe when you supply `--source ROOT`.
+For an attested recipe, `--code-store DIR` selects its local object store. Without it, deploy looks in the user's compiler store for loose or packed recipes. An offline plan reports `recipe_resolved: true` when it reads and checks the recipe locally. If the default stores lack the recipe, the plan reports `recipe_resolved: false` and gives the hash and store paths in `recipe_unresolved`. The Program declares its grants.
 The operator admits an attested publisher with `--set deploy.trusted=true`, `--set deploy.trusted.MEMBER=true`, or `trusted: Some(true)` on a `Deploy`/`StackMember` declaration. The default author class admits source only.
 A Stack deploy uses a whole-host context. It saves the complete revision, then submits
 the roots and jobs whose dependencies the catalog has satisfied. The reply includes
@@ -418,6 +418,8 @@ blobs the host requests on demand, and the launcher stages them read-only into
 exchange uses the same frames, request ID and receipt as the Unix socket.
 An ordinary deployment can proceed as soon as policy clears its effects. A hold returns 75. An explicit plan returns 0 at the hold with effect `none`.
 If the target group is already active at the exact submitted recipe and desired release state (bindings, classes, approvals and desired row), the host answers `AlreadyAt { recipe, desired_digest }` immediately without opening an admission or creating a new operation; `hirsel deploy` (including `--wait`, `--json`, `--approve`, and unchanged members of a Stack deploy) exits `0` with outcome `AlreadyAt` and effect `none`. Submitting an already-recorded `--request-id` still replays that request's recorded outcome.
+
+For `hirsel deploy --wait`, the observer defaults to a ten-minute idle deadline. Use `--wait=DURATION` to set the idle window. Matching progress replies renew the window. An idle deadline detaches the observer and leaves the operation on the host.
 
 The host binds a loopback listener on an available port and uses `STATE/groups/NAME` as its working
 directory, with its store in `live` and recordings in `recordings`. Operator settings

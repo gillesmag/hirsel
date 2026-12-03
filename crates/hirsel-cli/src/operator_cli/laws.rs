@@ -36,23 +36,16 @@ fn source_walk_manifest_approvals_and_refusals() {
         let mut code = None;
         for pair in extra.chunks_exact(2) {
             match pair[0] {
-                "--code-store" => code = Some(pair[1].into()),
+                "--code-store" => code = Some(super::CodeStore::new(pair[1])),
                 "--grant" => lines.push(pair[1].to_owned()),
                 _ => unreachable!(),
             }
         }
-        super::submission(Some(source.into()), None, code, lines, &bounds(), None).map(|_| ())
+        super::submission(Some(source.into()), None, code, &lines, &bounds(), None).map(|_| ())
     };
     let grants = ["Clock", "Foreign=app@1/main/I", "Exec=tools.hcfg build"].map(str::to_owned);
-    let (input, upload, source, approvals) = super::submission(
-        Some(root.clone()),
-        None,
-        None,
-        grants.to_vec(),
-        &bounds(),
-        None,
-    )
-    .unwrap();
+    let (input, upload, source, approvals) =
+        super::submission(Some(root.clone()), None, None, &grants, &bounds(), None).unwrap();
     assert!(upload.is_none());
     let saved = super::receipt::digest(&input);
     let crate::operator::Input::Source(manifest) = input else {
@@ -173,7 +166,7 @@ fn source_walk_manifest_approvals_and_refusals() {
             Some(root.clone()),
             None,
             None,
-            grants.to_vec(),
+            &grants,
             &bounds(),
             Some(&saved),
         )

@@ -1,5 +1,6 @@
 //! Deadline and interruption belong to the local observer of the host operation.
 use super::finite::Failure;
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -26,19 +27,29 @@ impl Observer {
 }
 
 pub(crate) struct Wait {
-    pub observer: Observer,
+    observer: Cell<Observer>,
+    idle: Option<Duration>,
     previous: libc::sigaction,
+}
+
+fn deadline(limit: Duration) -> Result<Instant, Failure> {
+    Instant::now()
+        .checked_add(limit)
+        .ok_or_else(|| Failure::input("wait", "deadline out of range"))
 }
 
 impl Wait {
     pub fn start(limit: Option<Duration>) -> Result<Self, Failure> {
-        let end = limit
-            .map(|d| {
-                Instant::now()
-                    .checked_add(d)
-                    .ok_or_else(|| Failure::input("wait", "deadline out of range"))
-            })
-            .transpose()?;
+        Self::install(limit, None)
+    }
+
+    pub(super) fn start_deploy(limit: Option<Duration>) -> Result<Self, Failure> {
+        let idle = limit.unwrap_or(Duration::from_secs(10 * 60));
+        Self::install(Some(idle), Some(idle))
+    }
+
+    fn install(limit: Option<Duration>, idle: Option<Duration>) -> Result<Self, Failure> {
+        let end = limit.map(deadline).transpose()?;
         // SAFETY: sigaction writes the previous action to an initialized slot. The
         // process has one CLI invocation, and its handler only sets an atomic flag.
         unsafe {
@@ -51,17 +62,34 @@ impl Wait {
                 return Err(Failure::io(std::io::Error::last_os_error()));
             }
             Ok(Self {
-                observer: Observer(end),
+                observer: Cell::new(Observer(end)),
+                idle,
                 previous,
             })
         }
+    }
+
+    pub fn observer(&self) -> Observer {
+        self.observer.get()
+    }
+
+    /// Renew on validated request progress. The stream and its writer each have
+    /// a snapshot of the deadline and must use the renewed observer.
+    pub(super) fn progress(&self) -> Result<Option<Observer>, Failure> {
+        let Some(idle) = self.idle else {
+            return Ok(None);
+        };
+        self.remaining()?;
+        let observer = Observer(Some(deadline(idle)?));
+        self.observer.set(observer);
+        Ok(Some(observer))
     }
 
     pub fn remaining(&self) -> Result<Duration, Failure> {
         if INTERRUPTED.load(Ordering::Relaxed) {
             return Err(Failure::blocked("Interrupted", "observer detached"));
         }
-        match self.observer.0 {
+        match self.observer().0 {
             Some(end) => end
                 .checked_duration_since(Instant::now())
                 .filter(|d| !d.is_zero())

@@ -658,8 +658,8 @@ fn attested_submission_filters_grants_and_new_group_requires_trusted_flag() {
     let (_input, upload, source, approvals) = super::submission(
         None,
         Some(&recipe_hex),
-        Some(code_dir.clone()),
-        lines,
+        Some(CodeStore::new(&code_dir)),
+        &lines,
         &bounds,
         None,
     )

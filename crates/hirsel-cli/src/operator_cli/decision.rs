@@ -528,7 +528,7 @@ fn apply(
     {
         if let Some(receipt) = loc.read()? {
             let p = receipt.inputs.open(
-                &target.bounds(authority, wait.as_ref().map(|w| w.observer))?,
+                &target.bounds(authority, wait.as_ref().map(Wait::observer))?,
                 Some(&receipt.input_digest),
             )?;
             if digest(&p.input) != hex::encode(&plan.input_digest)

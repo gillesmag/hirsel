@@ -183,7 +183,7 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     }
     let target = Target::resolve(context.as_deref())?;
     let authority = target.authority()?;
-    let bounds = target.bounds(authority, wait.as_ref().map(|w| w.observer))?;
+    let bounds = target.bounds(authority, wait.as_ref().map(Wait::observer))?;
     let declaration = config::group(
         Path::new(&spec),
         None,

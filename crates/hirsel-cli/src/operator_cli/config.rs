@@ -687,7 +687,9 @@ impl Declaration {
                             }
                         }
                         policies.sort_by(|a, b| a.prefix.cmp(&b.prefix));
-                        args.extend(["--origin".into(), format!("https://{name}")]);
+                        if !name.starts_with("*.") {
+                            args.extend(["--origin".into(), format!("https://{name}")]);
+                        }
                         fronts.push(Front {
                             names: vec![front_name(name)],
                             forward: Forward::Http(policies),
