@@ -142,6 +142,7 @@ type DiskState {
     reader_holds: ReaderHolds,
     archiver: Option[ArchiveLane],
     bg_cut: Option[PendingBgCut],
+    bg_cut_ops: Option[BgCutOps],
     backend: Backend,
     tasks: Tasks,
     tiered: pager.DiskPagerState
@@ -614,7 +615,8 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
         archive_fields(archive_settings).hold_bytes, head.checkpoint.seq, list.new()),
         pending_binding: None,
         reader_holds: ReaderHolds(retained: take retained, requested: list.new()), archiver: None,
-        bg_cut: None, backend: ObjectBackend(take object), tasks, tiered: take tiered))
+        bg_cut: None, bg_cut_ops: None, backend: ObjectBackend(take object), tasks,
+        tiered: take tiered))
     let prepared_start = if binding_id == 0 {
         if let Some(configured) = policy {
             bind_initial_archive(mut db, take initial, configured)

@@ -168,6 +168,48 @@ type BgCutJob: send {
     unlink_from: Receiver[Option[journal.DiskRemovals]]
 }
 
+type BgCutOps {
+    spawn: fn(Tasks, u64, take BgCutJob) -> Result[Task[Result[(), types.Failure]], Capacity],
+    join: fn(take Task[Result[(), types.Failure]]) -> Result[(), types.Failure] waits
+}
+
+fn bg_cut_spawn(tasks: Tasks, grant: u64, take job: BgCutJob) -> Result[Task[Result[(),
+    types.Failure]], Capacity] {
+    match task.try_spawn(tasks, bytes grant, take job, bg_cut_worker) {
+        Ok(take running) => Ok(take running),
+        Error((problem, _)) => Error(problem),
+    }
+}
+
+fn bg_cut_join(take worker: Task[Result[(), types.Failure]]) -> Result[(), types.Failure] waits {
+    match task.join(take worker) {
+        Ok(Ok(())) => Ok(()),
+        Ok(Error(take rep)) => Error(take rep),
+        Error(_) => Error(Poisoned(Closed)),
+    }
+}
+
+fn bg_cut_ops() -> BgCutOps {
+    BgCutOps(spawn: bg_cut_spawn, join: bg_cut_join)
+}
+
+fn bg_cut_driver(db: Db) -> Option[BgCutOps] {
+    if !is_disk(db) {
+        return None
+    }
+    match disk_state(db).bg_cut_ops {
+        Some(ops) => Some(BgCutOps(spawn: ops.spawn, join: ops.join)),
+        None => None,
+    }
+}
+
+fn bg_cut_join_error(mut db: Db, take joined: Result[(), types.Failure]) -> Result[(), Error] {
+    match take joined {
+        Ok(()) => Ok(()),
+        Error(take rep) => Error(cut_io_error(mut db, failure_from_rep(take rep))),
+    }
+}
+
 type PendingBgCut =
     BgCutRunning(worker: Task[Result[(), types.Failure]], result: Receiver[Result[BgCutDone,
         types.Failure]], unlink: Sender[Option[journal.DiskRemovals]], cut_uncovered: u64,
@@ -185,6 +227,9 @@ fn bg_cut_eligible(db: Db) -> bool {
         return false
     }
     let state = disk_state(db)
+    let Some(_) = state.bg_cut_ops else {
+        return false
+    }
     if let Some(_) = state.preview {
         return false
     }
@@ -363,9 +408,13 @@ fn poll_bg_cut(mut db: Db) -> Result[(), Error] {
 }
 
 fn finish_bg_cut(mut db: Db) -> Result[(), Error] waits {
+    let Some(ops) = bg_cut_driver(db) else {
+        return Ok(())
+    }
     let Some(take pending) = take_bg_cut(mut db) else {
         return Ok(())
     }
+    let join = ops.join
     match take pending {
         BgCutRunning(worker: take worker, result: take result, unlink: take unlink, cut_uncovered,
             cut_resident_before, cut_changes) => {
@@ -378,32 +427,24 @@ fn finish_bg_cut(mut db: Db) -> Result[(), Error] waits {
                     Error(cut_io_error(mut db, Poisoned(Closed)))
                 },
             }
-            let joined = task.join(take worker)
+            let joined = join(take worker)
             installed?
-            match take joined {
-                Ok(Ok(())) => Ok(()),
-                Ok(Error(take rep)) => Error(cut_io_error(mut db, failure_from_rep(take rep))),
-                Error(_) => Error(cut_io_error(mut db, Poisoned(Closed))),
-            }
+            bg_cut_join_error(mut db, take joined)
         },
-        BgCutRemoving(worker: take worker) => match task.join(take worker) {
-            Ok(Ok(())) => Ok(()),
-            Ok(Error(take rep)) => Error(cut_io_error(mut db, failure_from_rep(take rep))),
-            Error(_) => Error(cut_io_error(mut db, Poisoned(Closed))),
-        },
+        BgCutRemoving(worker: take worker) => bg_cut_join_error(mut db, join(take worker)),
     }
 }
 
 fn start_bg_cut(mut db: Db) -> Result[(), Error] waits {
+    let Some(ops) = bg_cut_driver(db) else {
+        return Ok(())
+    }
+    let spawn = ops.spawn
+    let join = ops.join
     poll_bg_cut(mut db)?
     if let Some(take pending) = take_bg_cut(mut db) {
         match take pending {
-            BgCutRemoving(worker: take worker) => match task.join(take worker) {
-                Ok(Ok(())) => (),
-                Ok(Error(take rep)) => return Error(
-                    cut_io_error(mut db, failure_from_rep(take rep))),
-                Error(_) => return Error(cut_io_error(mut db, Poisoned(Closed))),
-            },
+            BgCutRemoving(worker: take worker) => bg_cut_join_error(mut db, join(take worker))?,
             take running => {
                 put_bg_cut(mut db, take running)
                 return Ok(())
@@ -479,9 +520,9 @@ fn start_bg_cut(mut db: Db) -> Result[(), Error] waits {
     let job = BgCutJob(d, store: store_key_to_rep(db.store), cut_plan: take cut_plan,
         buffers: take buffers, holders: take holders, meta: take meta, prev_first, seq,
         rotate_wait: take rotate_rx, result_to: take result_tx, unlink_from: take unlink_rx)
-    let worker = match task.try_spawn(tasks, bytes bg_grant, take job, bg_cut_worker) {
+    let worker = match spawn(tasks, bg_grant, take job) {
         Ok(take running) => take running,
-        Error((problem, _)) => return Error(Full(Allocation(problem))),
+        Error(problem) => return Error(Full(Allocation(problem))),
     }
     let previous = file_end(db)
     let cut_uncovered = queue_accounting(disk_state(db)).uncovered
@@ -500,7 +541,7 @@ fn start_bg_cut(mut db: Db) -> Result[(), Error] waits {
     }
     if closed {
         let _ = channel.try_send(unlink_tx, None)
-        let _ = task.join(take worker)
+        let _ = join(take worker)
         return failed_handoff(mut db)
     }
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
