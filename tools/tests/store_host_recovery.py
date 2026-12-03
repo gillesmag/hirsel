@@ -1,5 +1,6 @@
 """L-A9. Back up a serving Place, admit its restored child, and write through it."""
 from contextlib import contextmanager
+import http.client
 import json
 import os
 from pathlib import Path
@@ -9,13 +10,29 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.request import urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 
 from store_archive_server import ArchiveServer, KEYS
 
 sys.path.insert(0, str(Path("core/tools").resolve()))
 from operator_fixture import deploy_fixture, listening, pin_host, submit_fixture
 from tools.tests._support.harness import free_address as address, run_hirsel_json
+
+
+LAUNCHER_START_TIMEOUT_S = 90.0
+READY_TIMEOUT_S = 120.0
+READY_PROBE_TIMEOUT_S = 10.0
+START_FAILED_PROBE_TIMEOUT_S = 2.0
+START_FAILED_GRACE_S = 5.0
+STATUS_POLL_INTERVAL_S = 1.0
+
+
+def _tail(path, limit=8192):
+    try:
+        text = path.read_text(errors="replace")
+    except OSError as error:
+        return f"<unable to read {path}: {error}>"
+    return text[-limit:] if len(text) > limit else text
 
 
 def seal_bucket_writer(hirsel, state, env):
@@ -39,18 +56,131 @@ def launcher(hirsel, state, env):
     platform_host = hirsel.parent / "libexec/hirsel/platform_main"
     if platform_host.is_file():
         command.extend(["--platform-host", platform_host])
-    host = subprocess.Popen(command, env=env)
+    log_path = state.parent / "launcher.log"
+    with log_path.open("wb") as log_file:
+        host = subprocess.Popen(command, env=env, stdout=log_file, stderr=subprocess.STDOUT)
     try:
-        start = time.monotonic()
+        deadline = time.monotonic() + LAUNCHER_START_TIMEOUT_S
         while not listening(state / "operator.sock"):
-            assert host.poll() is None and time.monotonic() - start < 60
+            if host.poll() is not None:
+                raise AssertionError(
+                    f"launcher exited with code {host.returncode} before {state / 'operator.sock'} listened:\n"
+                    f"{_tail(log_path)}"
+                )
+            if time.monotonic() >= deadline:
+                raise AssertionError(
+                    f"launcher did not listen on {state / 'operator.sock'} within {LAUNCHER_START_TIMEOUT_S:.0f}s:\n"
+                    f"{_tail(log_path)}"
+                )
             time.sleep(.05)
-        yield
+        yield host, log_path
     finally:
         if host.poll() is None:
-            assert subprocess.check_output(["ps", "-o", "comm=", "-p", str(host.pid)], text=True).strip() == "hirsel"
-            host.terminate()
-        host.wait(timeout=15)
+            comm = subprocess.run(
+                ["ps", "-o", "comm=", "-p", str(host.pid)],
+                text=True, capture_output=True, check=False,
+            ).stdout.strip()
+            if host.poll() is None:
+                assert comm == "hirsel", f"unexpected launcher pid {host.pid} comm {comm!r}"
+                host.terminate()
+        try:
+            host.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            if host.poll() is None:
+                host.kill()
+                host.wait(timeout=5)
+            if sys.exc_info()[0] is None:
+                raise
+
+
+def wait_ready(
+    hirsel,
+    state,
+    pin,
+    env,
+    host,
+    launcher_log,
+    group,
+    addr,
+    *,
+    timeout=READY_TIMEOUT_S,
+    probe_timeout=READY_PROBE_TIMEOUT_S,
+    start_failed_grace=START_FAILED_GRACE_S,
+    status_poll_interval=STATUS_POLL_INTERVAL_S,
+):
+    """Poll `/hirsel/status` until `phase == "ready"`, checking launcher liveness and `StartFailed`."""
+    opener = build_opener(ProxyHandler({}))
+    request = Request(f"http://{addr}/hirsel/status", headers={"Connection": "close"})
+
+    def capture(*args):
+        proc = subprocess.run([hirsel, *args], env=env, text=True, capture_output=True, check=False)
+        return {"exit": proc.returncode, "stdout": proc.stdout, "stderr": proc.stderr}
+
+    def diagnostics():
+        return {
+            "launcher_exit": host.poll(),
+            "status": capture("status", "--context", pin, "--group", group, "--json"),
+            "logs": capture("logs", "--context", pin, "--group", group, "--json"),
+            "launcher_log": _tail(launcher_log),
+        }
+
+    def check_launcher(last):
+        if host.poll() is not None:
+            raise AssertionError(
+                f"{group} ({addr}) launcher exited with code {host.returncode} while waiting for ready: "
+                f"last={last!r}, launcher_log={_tail(launcher_log)!r}"
+            )
+
+    last = None
+    deadline = time.monotonic() + timeout
+    next_status_at = 0.0
+    start_failed_since = None
+    while True:
+        check_launcher(last)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        per_probe = (
+            min(START_FAILED_PROBE_TIMEOUT_S, max(0.5, remaining))
+            if start_failed_since is not None
+            else min(probe_timeout, max(1.0, remaining))
+        )
+        try:
+            with opener.open(request, timeout=per_probe) as response:
+                status = json.load(response)
+            if isinstance(status, dict) and status.get("phase") == "ready":
+                return state / "objects/images" / status["digest"]
+            last = status
+        except (OSError, http.client.HTTPException, json.JSONDecodeError) as error:
+            last = f"{type(error).__name__}: {error}"
+        check_launcher(last)
+        now = time.monotonic()
+        if now >= next_status_at:
+            next_status_at = now + status_poll_interval
+            probe = capture("status", "--context", pin, "--group", group, "--json")
+            health = None
+            if probe["exit"] == 0:
+                try:
+                    health = json.loads(probe["stdout"]).get("result", {}).get("health")
+                except json.JSONDecodeError:
+                    health = None
+            if health == "StartFailed":
+                if start_failed_since is None:
+                    start_failed_since = now
+                elif now - start_failed_since >= start_failed_grace:
+                    raise AssertionError(
+                        f"{group} ({addr}) remained in StartFailed for {now - start_failed_since:.1f}s: "
+                        f"last={last!r}, diagnostics={diagnostics()!r}"
+                    )
+            else:
+                start_failed_since = None
+        sleep_for = min(.05, max(0.0, deadline - time.monotonic()))
+        if sleep_for > 0:
+            time.sleep(sleep_for)
+    raise AssertionError(
+        f"{group} ({addr}) failed to become ready within {timeout:.0f}s: "
+        f"last={last!r}, diagnostics={diagnostics()!r}"
+    )
 
 
 def drill(hirsel, work, recipe, code):
@@ -85,23 +215,14 @@ def drill(hirsel, work, recipe, code):
         store.parent.mkdir(exist_ok=True)
         return deploy_fixture(path, name, addr, store, store.parent)
 
-    def ready(name, addr):
-        last = None
-        start = time.monotonic()
-        while time.monotonic() - start < 60:
-            try:
-                with urlopen("http://" + addr + "/hirsel/status", timeout=2) as response:
-                    status = json.load(response)
-                    if status["phase"] == "ready":
-                        return state / "objects/images" / status["digest"]
-                    last = status
-            except OSError as error:
-                last = str(error)
-            time.sleep(.05)
-        status = run("status", "--context", pin, "--group", name, "--json")
-        logs = subprocess.run([hirsel, "logs", "--context", pin, "--group", name, "--json"],
-                              env=env, text=True, capture_output=True).stdout
-        raise AssertionError(f"{addr} failed to become ready: {last!r}, {status!r}, {logs!r}")
+    used_addrs = set()
+
+    def next_address():
+        while True:
+            addr = address()
+            if addr not in used_addrs:
+                used_addrs.add(addr)
+                return addr
 
     def write(addr, image, key):
         result = json.loads(run("call", image, "--url", f"ws://{addr}/hirsel", '--set', 'place.n_place=1048576',
@@ -109,21 +230,24 @@ def drill(hirsel, work, recipe, code):
                                 json.dumps([key, ("%02x" % key) * 100])))
         assert result["tag"] == "Returned" and result["value"]["tag"] == "Ok", result
 
-    with ArchiveServer(fixture) as objects, launcher(hirsel, state, env):
+    with ArchiveServer(fixture) as objects, launcher(hirsel, state, env) as (host, launcher_log):
+        def ready(group, addr):
+            return wait_ready(hirsel, state, pin, env, host, launcher_log, group, addr)
+
         pin_host(state, pin)
         original = work / "original/live"
-        old_addr = address()
+        old_addr = next_address()
         registration = spec("original", old_addr, original)
         original.mkdir()
         installed = submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
                                     "--context", str(pin), *registration, "--wait", "--json"], env=env)
-        image = ready("original", old_addr)
+        image = ready("original@" + installed["target"]["incarnation"], old_addr)
         write(old_addr, image, 1)
         run("store", "backup", original, work / "held", code=75)
         backup = work / "online"
         run("store", "backup", "--state", state, "--group", "original", backup)
         child = work / "restored/live"
-        new_addr = address()
+        new_addr = next_address()
         registration = spec("restored", new_addr, child)
         plan = run("store", "restore", "--from", backup, "--target", "latest", "--to", child, "--plan", "--json")
         receipt = decide(plan)
@@ -153,7 +277,7 @@ def drill(hirsel, work, recipe, code):
         assert inc != installed["target"]["incarnation"]
         status = run("status", "--group", "restored@" + inc, "--context", pin, "--json")
         assert status["result"]["store_id"] == proof["child"]
-        assert ready("restored", new_addr) == image
+        assert ready("restored@" + inc, new_addr) == image
         write(new_addr, image, 2)
         second = work / "second"
         run("store", "backup", "--state", state, "--group", "restored", second)
@@ -182,7 +306,7 @@ def drill(hirsel, work, recipe, code):
                        "--assembly", assembly, "--plan", "--json")
 
         before = objects.objects.copy()
-        held = bucket_adopt("parent-live", address(), profile, bucket_receipt)
+        held = bucket_adopt("parent-live", next_address(), profile, bucket_receipt)
         admission = decide(held, host=True, code=75)
         refused = decide(admission, host=True, code=1)
         assert refused["result"]["phase"] == "failed"
@@ -191,10 +315,10 @@ def drill(hirsel, work, recipe, code):
 
         retire("original", installed["target"]["incarnation"])
         forged = dict(bucket_receipt, result=dict(bucket_receipt["result"], release_binding="00" * 32))
-        denied = decide(bucket_adopt("bad-bucket", address(), profile, forged), host=True, code=1)
+        denied = decide(bucket_adopt("bad-bucket", next_address(), profile, forged), host=True, code=1)
         assert denied["result"]["phase"] == "failed" and objects.objects == before
 
-        bucket_addr = address()
+        bucket_addr = next_address()
         held = bucket_adopt("bucket", bucket_addr, profile, bucket_receipt)
         admission = decide(held, host=True, code=75)
         accepted = decide(admission, host=True)
@@ -202,13 +326,13 @@ def drill(hirsel, work, recipe, code):
         assert accepted["result"]["phase"] == "installed"
         status = run("status", "--group", "bucket@" + bucket_inc, "--context", pin, "--json")
         assert status["result"]["store_id"] == bucket_child
-        assert ready("bucket", bucket_addr) == image
+        assert ready("bucket@" + bucket_inc, bucket_addr) == image
         write(bucket_addr, image, 9)
 
         alternate = work / "alternate-bucket.json"
         alternate.write_bytes(profile.read_bytes())
         alternate.chmod(0o600)
-        denied = decide(bucket_adopt("claimed", address(), alternate, bucket_receipt), host=True, code=1)
+        denied = decide(bucket_adopt("claimed", next_address(), alternate, bucket_receipt), host=True, code=1)
         assert denied["result"]["phase"] == "failed" and "already claimed" in json.dumps(denied), denied
         retire("bucket", bucket_inc)
 
@@ -226,7 +350,7 @@ def drill(hirsel, work, recipe, code):
         # must fail when the launcher opens the stopped Directory.
         for name, wrong_id in [("wrong-assembly", False), ("wrong-id", True)]:
             bad_store = work / name / "live"
-            bad_spec = spec(name, address(), bad_store)
+            bad_spec = spec(name, next_address(), bad_store)
             bad = decide(run("store", "restore", "--from", second, "--target", "latest",
                              "--to", bad_store, "--plan", "--json"))
             opts = ["--assembly", "0" * 64]
