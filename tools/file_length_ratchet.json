@@ -19,11 +19,6 @@
     "raise_revision": 14,
     "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },
-  "core/std/json.hirsel": {
-    "lines": 3844,
-    "raise_revision": 11,
-    "reason": "6389-decoder-dos: S10-F3 write_walked container depth and S10-F4 write_wire UTF-8 checks"
-  },
   "core/std/tests/codec.hirsel": {
     "lines": 3088,
     "raise_revision": 8,

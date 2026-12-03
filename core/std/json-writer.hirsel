@@ -1,0 +1,266 @@
+/// Formatting state for a JSON writer. Each operation borrows its output for the call.
+pub type Writer {
+    pretty: bool
+}
+
+/// Separator state for the current array or object.
+pub type Items {
+    depth: u64,
+    first: bool
+}
+
+/// Builds one value with optional two-space indentation. Capacity preserves completed appends.
+/// Alloc: GROWTH of out and allocations made by build. Cost: O(output bytes).
+pub fn write(mut out: String, pretty: bool, build: scoped fn(json.Writer, mut String)) {
+    build(Writer(pretty), mut out)
+}
+
+/// Appends a quoted and escaped string.
+pub fn write_string_value(_w: json.Writer, mut out: String, s: String) {
+    push_quoted(mut out, s)
+}
+
+/// Appends the original spelling of a number accepted by the JSON reader.
+pub fn write_number_spelling(_w: json.Writer, mut out: String, spelling: String) {
+    string.push(mut out, spelling)
+}
+
+/// Appends a signed integer as JSON.
+pub fn write_i64(_w: json.Writer, mut out: String, n: i64) {
+    string.push_i64(mut out, n)
+}
+
+/// Appends an unsigned integer as JSON.
+pub fn write_u64(_w: json.Writer, mut out: String, value: u64) {
+    string.push_u64(mut out, value)
+}
+
+/// Appends raw only after checking that it contains one complete JSON value.
+pub fn write_raw(_w: json.Writer, mut out: String, raw: String) -> Result[(), Error] {
+    let _ = size(raw)?
+    string.push(mut out, raw)
+    Ok(())
+}
+
+/// Appends a binary64 using float.push_json_f64, including null for nonfinite.
+pub fn write_f64(_w: json.Writer, mut out: String, n: f64) {
+    float.push_json_f64(mut out, n)
+}
+
+/// Appends the JSON spelling of a boolean.
+pub fn write_bool(_w: json.Writer, mut out: String, b: bool) {
+    if b {
+        string.push(mut out, "true")
+    } else {
+        string.push(mut out, "false")
+    }
+}
+
+/// Appends JSON null.
+pub fn write_null(_w: json.Writer, mut out: String) {
+    string.push(mut out, "null")
+}
+
+cold fn indent_line(mut out: String, depth: u64) {
+    string.push(mut out, "\n")
+    for _ in 0u64 .. depth {
+        string.push(mut out, "  ")
+    }
+}
+
+fn container(w: json.Writer, mut out: String, depth: u64, open: String, close: String,
+    body: scoped fn(json.Writer, mut String, mut Items)) {
+    string.push(mut out, open)
+    let mut items = Items(depth: depth + 1, first: true)
+    body(w, mut out, mut items)
+    if w.pretty && !items.first {
+        indent_line(mut out, depth)
+    }
+    string.push(mut out, close)
+}
+
+/// At root depth zero or a parent's items.depth, calls body to emit elements.
+pub fn array(w: json.Writer, mut out: String, depth: u64, body: scoped fn(json.Writer, mut String,
+    mut Items)) {
+    container(w, mut out, depth, "[", "]", body)
+}
+
+/// Uses array's depth convention. Call write_member before each value.
+pub fn object(w: json.Writer, mut out: String, depth: u64, body: scoped fn(json.Writer, mut String,
+    mut Items)) {
+    container(w, mut out, depth, "{", "}", body)
+}
+
+/// Writes the separator and any indentation before the next array value.
+pub fn element(w: json.Writer, mut out: String, mut items: Items) {
+    if !items.first {
+        string.push(mut out, ",")
+    }
+    if w.pretty {
+        indent_line(mut out, items.depth)
+    }
+    items.first = false
+}
+
+/// Writes the separator, escaped key, and colon before the next member value.
+pub fn write_member(w: json.Writer, mut out: String, mut items: Items, key: String) {
+    element(w, mut out, mut items)
+    push_quoted(mut out, key)
+    if w.pretty {
+        string.push(mut out, ": ")
+    } else {
+        string.push(mut out, ":")
+    }
+}
+
+// Compact scalar members with a plain key have a single punctuation-and-key suffix.
+// Pretty members and escaped keys use the same separator and escape policy as write_member.
+fn field_key(w: json.Writer, mut out: String, mut items: Items, key: String) {
+    let end = string.byte_len(key)
+    if w.pretty || json_scan.next_quote_escape(string.as_bytes(key), 0, end) != end {
+        return write_member(w, mut out, mut items, key)
+    }
+    let open = if items.first {
+        "\""
+    } else {
+        ",\""
+    }
+    string.push(mut out, "\(open)\(key)\":")
+    items.first = false
+}
+
+/// Writes a String object member, escaping the key.
+pub fn field_string(w: json.Writer, mut out: String, mut items: Items, key: String, value: String) {
+    field_key(w, mut out, mut items, key)
+    push_quoted(mut out, value)
+}
+
+/// Writes a u64 object member, escaping the key.
+pub fn field_u64(w: json.Writer, mut out: String, mut items: Items, key: String, value: u64) {
+    field_key(w, mut out, mut items, key)
+    write_u64(w, mut out, value)
+}
+
+/// Writes a signed integer object member, escaping the key.
+pub fn field_i64(w: json.Writer, mut out: String, mut items: Items, key: String, value: i64) {
+    field_key(w, mut out, mut items, key)
+    write_i64(w, mut out, value)
+}
+
+/// Writes a binary64 object member, escaping the key.
+pub fn field_f64(w: json.Writer, mut out: String, mut items: Items, key: String, value: f64) {
+    field_key(w, mut out, mut items, key)
+    write_f64(w, mut out, value)
+}
+
+/// Writes a bool object member, escaping the key.
+pub fn field_bool(w: json.Writer, mut out: String, mut items: Items, key: String, value: bool) {
+    field_key(w, mut out, mut items, key)
+    write_bool(w, mut out, value)
+}
+
+/// Appends compact JSON, with members and duplicates in document order. Numbers keep
+/// their original spelling; strings escape controls, quotes and backslashes (RFC 8259).
+/// Raises Capacity at the first refused append. Prefix: all earlier appends stay
+/// in s, possibly an unfinished JSON value; the refused append changes nothing.
+/// Alloc: GROWTH of s. Cost: O(encoded bytes). Ex: std.json.push_json(mut s, doc)
+pub fn push_json(mut s: String, x: Json) {
+    write(mut s, false, scoped fn(w: json.Writer, mut w_out: String) {
+        write_document(w, mut w_out, x, 0, false)
+    })
+}
+
+/// Indents two spaces with the ObjectIndex duplicate policy. Capacity preserves completed appends.
+/// Alloc: GROWTH of s plus an index per object. Cost: O(encoded bytes) plus indexing.
+pub fn push_pretty(mut s: String, x: Json) {
+    write(mut s, true, scoped fn(w: json.Writer, mut w_out: String) {
+        write_document(w, mut w_out, x, 0, true)
+    })
+}
+
+fn write_document(w: json.Writer, mut out: String, x: Json, depth: u64, unique: bool) {
+    match x {
+        Null => write_null(w, mut out),
+        False => write_bool(w, mut out, false),
+        True => write_bool(w, mut out, true),
+        Num(t) => write_number_spelling(w, mut out, text.as_string(t)),
+        Str(t) => write_string_value(w, mut out, text.as_string(t)),
+        Arr(xs) => array(w, mut out, depth, scoped fn(w2, mut w2_out, mut items) {
+            for v in xs {
+                element(w2, mut w2_out, mut items)
+                write_document(w2, mut w2_out, v, items.depth, unique)
+            }
+        }),
+        Obj(ms) => if unique {
+            let order = index(ms)
+            object(w, mut out, depth, scoped fn(w2, mut w2_out, mut items) {
+                for i in 0u64 .. seq.len(ms) {
+                    if let Some((key, value)) = shown(order, i) {
+                        write_member(w2, mut w2_out, mut items, key)
+                        write_document(w2, mut w2_out, value, items.depth, true)
+                    }
+                }
+            })
+        } else {
+            object(w, mut out, depth, scoped fn(w2, mut w2_out, mut items) {
+                for m in ms {
+                    write_member(w2, mut w2_out, mut items, text.as_string(m.key))
+                    write_document(w2, mut w2_out, m.value, items.depth, false)
+                }
+            })
+        },
+    }
+}
+
+/// Appends a JSON string, including quotes. Fails: Capacity.
+pub fn push_quoted(mut out: String, value: String) {
+    string.push(mut out, "\"")
+    let b = string.as_bytes(value)
+    let end = list.len(b)
+    let first = json_scan.next_quote_escape(b, 0, end)
+    if first == end {
+        string.push(mut out, value)
+    } else {
+        push_escaped_runs(mut out, value, first)
+    }
+    string.push(mut out, "\"")
+}
+
+cold fn push_escaped_runs(mut out: String, value: String, first: u64) {
+    let b = string.as_bytes(value)
+    let end = list.len(b)
+    let mut start = 0u64
+    let mut i = first
+    while i < end {
+        if start != i {
+            string.push(mut out, string.slice(value, start, i))
+        }
+        string.push(mut out, json_scan.quoted_escape(json_scan.ESCAPES, b[i]))
+        start = i + 1
+        i = json_scan.next_quote_escape(b, start, end)
+    }
+    if start != end {
+        string.push(mut out, string.slice(value, start, end))
+    }
+}
+
+/// Appends a JSON string, including quotes, to a byte buffer.
+/// Fails: Capacity. Alloc: GROWTH of out only. Cost: O(bytes written).
+pub fn append_quoted(mut out: Bytes, value: String) {
+    list.push(mut out, b'"')
+    let b = string.as_bytes(value)
+    let end = list.len(b)
+    let mut start = 0u64
+    while start < end {
+        let i = json_scan.next_quote_escape(b, start, end)
+        if start != i {
+            list.append(mut out, list.slice(b, start, i))
+        }
+        if i == end {
+            break
+        }
+        list.append(mut out, string.as_bytes(json_scan.quoted_escape(json_scan.ESCAPES, b[i])))
+        start = i + 1
+    }
+    list.push(mut out, b'"')
+}
