@@ -452,6 +452,8 @@ A session answers a Ping at its next writable poll, ahead of credit and content 
 | slow reader | `budget` bytes per session, enforced by the publisher | a bounced output offer spends no strike: the subs are repaired, with at most one unsent repair per session. Content a later `Complete` of the same instance replaces is dropped first, so `budget` weighs only what the client will still see. Rows over `budget`: `Reset` with Outcomes, one counted per connection; a second counted overrun: `Close` 1008. `Dropped` is exempt |
 | subscription flood | max subscriptions and read-set limits per session, plus the per-session ceiling for pooled keys and arguments | `Refused(NotAllowed)` at the subscription count limit, `Refused(Overloaded)` on lease shortage, and `Ended(sub, Refused(Budget))` when a rerun exceeds read-set room |
 
+For direct HTTP/1 listeners, the Front reserves refusal capacity before accepting. A valid request accepted while the Front's physical connection seats are full receives an empty 503 with `Retry-After: 1` and `Connection: close`, without opening a Place exchange. When the enabled refusal capacity is occupied, the Front leaves arrivals in the listener backlog until a refusal slot is free.
+
 **Every queue, and the account it is charged to (L9).**
 
 | Queue | Bound | Account |

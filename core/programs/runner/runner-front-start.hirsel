@@ -294,8 +294,9 @@ fn front_socket_funding(connections: u64, max_frame: u64, h2_task: u64) -> Front
     // The link's reader and writer each hold a frame in hand and one in transit.
     // The Unit also holds its link inbox and, for local opens, the dial connection with
     // its credential room and the credential each opening dial holds.
-    let group = 262144u64 + 6u64 * frame + charged_task(reader + 2u64 * frame) + charged_task(
-        reader) + charged_task(writer + 2u64 * frame) + connections * (order.max(
+    let refusal = front_refusal_pool_bytes(std.http.defaults())
+    let group = 262144u64 + refusal + 6u64 * frame + charged_task(reader + 2u64 * frame) +
+        charged_task(reader) + charged_task(writer + 2u64 * frame) + connections * (order.max(
         charged_task(reader) + charged_task(writer), h2_task) + row + 2076u64 + bytes[Option[Sender[
         Option[bool]]]]) + front_link_bytes(frame) + 64u64 + connections * bytes[std.wsock.Dial] +
         2u64 * std.wsock.dial_room(connections)

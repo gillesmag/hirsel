@@ -882,3 +882,127 @@ fn relay_front_readiness(take job: (Receiver[u64], Sender[FrontEvent])) waits {
         }
     }
 }
+
+fn read_front_head(mut input: ReadHalf, mut data: Bytes, cfg: std.http.Config, until: Until) ->
+    Result[std.http1.Head, u16] waits {
+    let mut cursor = std.http1.cursor()
+    let mut head = std.http1.head()
+    loop {
+        let visible = order.min(list.len(data), cfg.head_max)
+        match std.http1.resume(list.slice(data, 0u64, visible), mut head, mut cursor) {
+            Complete => break,
+            Bad => return Error(400u16),
+            TooLarge => return Error(431u16),
+            Partial => {},
+        }
+        if visible == cfg.head_max {
+            return Error(431u16)
+        }
+        let allowance = order.min(cfg.head_max - visible, order.min(8192u64, cfg.pipeline_max +
+            1u64))
+        if let Error(_) = list.try_reserve(mut data, allowance) {
+            return Error(503u16)
+        }
+        match host.recv_bounded(mut input, mut data, allowance, until) {
+            Ok(0u64) => return Error(400u16),
+            Ok(_) => {},
+            Error(TimedOut) => return Error(408u16),
+            Error(_) => return Error(400u16),
+        }
+    }
+    if head.count > cfg.fields_max {
+        return Error(431u16)
+    }
+    Ok(head)
+}
+
+type FrontRefusalSocket = (Socket, u64)
+
+type FrontRefusalSlot {
+    to: Sender[FrontRefusalSocket],
+    running: Task[()],
+    busy: bool,
+}
+
+type FrontRefusalWorker: send {
+    jobs: Receiver[FrontRefusalSocket],
+    events: Sender[FrontEvent],
+    cfg: std.http.Config,
+    clock: Clock,
+    position: u64,
+}
+
+fn front_refusal_worker_bytes(cfg: std.http.Config) -> u64 noalloc {
+    int.saturating_add(cfg.head_max, 16384u64)
+}
+
+fn front_refusal_pool_bytes(cfg: std.http.Config) -> u64 {
+    let count = cfg.refuse_max
+    let row = option.unwrap(charge.channel(bytes[FrontRefusalSocket], 1u64)) + charged_task(
+        front_refusal_worker_bytes(cfg))
+    option.unwrap(charge.seq(bytes[FrontRefusalSlot], count)) + count * row
+}
+
+fn front_refusal_pool(cfg: std.http.Config, tasks: Tasks, clock: Clock, events: Sender[
+    FrontEvent]) -> Result[List[FrontRefusalSlot], NetError] {
+    let mut pool: List[FrontRefusalSlot] = list.new()
+    list.try_reserve(mut pool, cfg.refuse_max) ?=> |_| Exhausted
+    for position in 0u64 .. cfg.refuse_max {
+        let (take to, take jobs): (Sender[FrontRefusalSocket], Receiver[FrontRefusalSocket]) =
+            channel.new(1u64)
+        let running = task.try_spawn(tasks, bytes front_refusal_worker_bytes(cfg),
+            FrontRefusalWorker(jobs: take jobs, events: channel.sender(events), cfg: clone(cfg),
+            clock, position: position), run_front_refusals) ?=> |_| Exhausted
+        list.push(mut pool, FrontRefusalSlot(to: take to, running: take running, busy: false))
+    }
+    Ok(take pool)
+}
+
+fn front_refuse_socket(mut pool: List[FrontRefusalSlot], take socket: Socket, accepted: u64) ->
+    bool {
+    for position in 0u64 .. list.len(pool) {
+        if !pool[position].busy {
+            pool[position].busy = true
+            return match channel.try_send(pool[position].to, (take socket, accepted)) {
+                Ok(()) => true,
+                Error(_) => false,
+            }
+        }
+    }
+    false
+}
+
+fn front_refusal_status(raw: Bytes, head: std.http1.Head, maximum: u64) -> Result[(), u16] {
+    let (meta, fields) = std.http_connection_fields.request_policy(raw, view head)?
+    if meta.connect {
+        return Error(501u16)
+    }
+    let _ = std.http_connection_fields.frame_fields(raw, view head, fields,
+        maximum) ?=> |problem| problem.status
+    Ok(())
+}
+
+fn run_front_refusals(take job: FrontRefusalWorker) waits {
+    let FrontRefusalWorker(jobs: take jobs, events: take events, cfg: take cfg, clock, position) =
+        take job
+    let mut raw: Bytes = list.with_capacity(cfg.head_max)
+    while let Ok((take socket, accepted)) = channel.receive(jobs) {
+        let (take source, take sink) = net.split(take socket)
+        let mut reader = take source
+        let mut writer = take sink
+        let end = std.clock.deadline_after_ms(accepted, cfg.refuse_ms)
+        list.clear(mut raw)
+        let status = match read_front_head(mut reader, mut raw, cfg, At(clock, end)) {
+            Ok(head) => match front_refusal_status(raw, head, cfg.body_max) {
+                Ok(()) => 503u16,
+                Error(other) => other,
+            },
+            Error(other) => other,
+        }
+        let _ = std.http_writer.reply_error_until(mut writer, status, clock, end, None)
+        let _ = std.net.finish(take writer, take reader, clock, end)
+        if let Error(_) = channel.send(events, RefusalDone(position)) {
+            return
+        }
+    }
+}

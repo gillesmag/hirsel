@@ -1326,3 +1326,48 @@ fn front_upgrade_keeps_the_client_and_read_ahead(n: Net, c: Clock) -> Result[(),
     }
     Ok(())
 }
+
+@test
+fn front_listener_full_returns_empty_503(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    String] waits {
+    let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
+    let mut cfg = std.http.defaults()
+    cfg.sockets_max = 1u64
+    cfg.refuse_max = 1u64
+    let mut place = route_law_start_config(n, c, tasks, directory, 1u64, None, HolderRoute,
+        take cfg)
+    let mut held = swap_law_request(n, place.address, b"/hirsel/status")
+    let Open(session, ..) = swap_law_receive(mut place.input) else {
+        return Error("the first request did not occupy the listener's only seat")
+    }
+    let mut refused = swap_law_request(n, place.address, b"/hirsel/status")
+    let expected =
+        b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
+    let mut received: Bytes = list.with_capacity(list.len(expected))
+    if !read_exact(mut refused, mut received, list.len(expected), until) || received != expected {
+        return Error("the full listener did not return the exact empty 503")
+    }
+    if !route_law_ended(mut refused) {
+        return Error("the listener wrote a body after the 503")
+    }
+    route_law_write(mut place, session, route_law_ok())
+    swap_law_send(mut place.output, Close(session, 0u16))
+    if !route_law_got(mut held, route_law_ok()) || !route_law_ended(mut held) {
+        return Error("the admitted request did not release its socket")
+    }
+    let mut reopened = swap_law_request(n, place.address, b"/events")
+    let Open(session: next, uri: target, ..) = swap_law_receive(mut place.input) else {
+        return Error("the released seat did not admit the next request")
+    }
+    if next != session + 1u64 || target != b"/events" {
+        return Error("the listener opened a Place exchange for the refused request")
+    }
+    route_law_write(mut place, next, route_law_ok())
+    if !route_law_got(mut reopened, route_law_ok()) {
+        return Error("the released seat did not serve its request")
+    }
+    route_law_crash(take place)
+    let _ = task.cancel_join(take serving)
+    Ok(())
+}
