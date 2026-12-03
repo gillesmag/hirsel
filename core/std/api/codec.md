@@ -77,7 +77,8 @@ and `Arc` also satisfy:
 | a nominal record declared `key` whose fields are admitted | its fields in declaration order, as a tuple |
 | `Desc[T]`, T admitted | T's key bytes with every byte inverted (`b ^ 0xff`) |
 
-Any other K is refused at the call (`key_of` requires a type in the admitted set). A record with
+Any other K is refused at the call (`key_of` requires a type in the admitted set).
+Variant types are refused even as tuple or record components. A record with
 a defaulted or removed field is refused at the call: a key has no reader, so any edit
 to a key type states the old table with `former_table` and seeds
 the new one from it. The format is prefix-free (no key's bytes

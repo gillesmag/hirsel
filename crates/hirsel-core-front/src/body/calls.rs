@@ -1153,9 +1153,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
             }
             if ordered_codec::is_key_of(&p.fns[f].path)
-                && !ordered_codec::admitted(&p.decls, &mut self.t, t)
+                && let Some(message) = ordered_codec::refusal(&p.decls, &mut self.t, t)
             {
-                self.refuse("LANG-12", use_site, "the type has no ordered key codec");
+                self.refuse("LANG-12", use_site, message);
                 return;
             }
             let g = &p.fns[f].generics[i];

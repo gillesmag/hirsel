@@ -103,21 +103,46 @@ fn parts(
     }
 }
 
-pub(super) fn admitted(decls: &crate::Rows<TypeDecl>, t: &mut impl TyRead, ty: TyId) -> bool {
+fn first_unadmitted(decls: &crate::Rows<TypeDecl>, t: &mut impl TyRead, ty: TyId) -> Option<TyId> {
     match t.kind(ty) {
-        TyKind::Param(_) | TyKind::Unit => true,
-        TyKind::Scalar(s) => builtin(s.name()).is_some(),
-        TyKind::Adt(d, _) if decls[d.index()].role == Some(crate::decls::Role::String) => true,
+        TyKind::Param(_) | TyKind::Unit => None,
+        TyKind::Scalar(s) => builtin(s.name()).is_none().then_some(ty),
+        TyKind::Adt(d, _) if decls[d.index()].role == Some(crate::decls::Role::String) => None,
         TyKind::Adt(d, args) if decls[d.index()].role == Some(crate::decls::Role::List) => {
-            args.len() == 1
-                && matches!(
+            (args.len() != 1
+                || !matches!(
                     t.kind(args[0]),
                     TyKind::Param(_) | TyKind::Scalar(Scalar::U8)
-                )
+                ))
+            .then_some(ty)
         }
-        _ => parts(decls, t, ty)
-            .is_some_and(|(_, parts)| parts.into_iter().all(|part| admitted(decls, t, part))),
+        _ => match parts(decls, t, ty) {
+            Some((_, parts)) => parts
+                .into_iter()
+                .find_map(|part| first_unadmitted(decls, t, part)),
+            None => Some(ty),
+        },
     }
+}
+
+fn admitted(decls: &crate::Rows<TypeDecl>, t: &mut impl TyRead, ty: TyId) -> bool {
+    first_unadmitted(decls, t, ty).is_none()
+}
+
+pub(super) fn refusal(
+    decls: &crate::Rows<TypeDecl>,
+    t: &mut impl TyRead,
+    ty: TyId,
+) -> Option<String> {
+    let bad = first_unadmitted(decls, t, ty)?;
+    let name = crate::decls::layout_name(decls, t, bad);
+    let reason = match t.kind(bad) {
+        TyKind::Adt(d, _) if matches!(decls[d.index()].body, DeclBody::Variant(_)) => {
+            ": std.codec.key_of does not admit variant types"
+        }
+        _ => "",
+    };
+    Some(format!("`{name}` has no ordered key codec{reason}"))
 }
 
 pub(crate) fn composite(decls: &crate::Rows<TypeDecl>, t: &mut impl TyRead, ty: TyId) -> bool {

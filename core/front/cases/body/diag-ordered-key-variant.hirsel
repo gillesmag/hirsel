@@ -1,0 +1,19 @@
+// library: std
+
+type SeenKind: key + ordered = Scanned | Matched(u32)
+
+fn codec_for() -> std.codec.Key[(SeenKind, String)] {
+    std.codec.key_of()
+}
+// expect: refuse LANG-12 at 6:5
+// expect: message LANG-12 at 6:5 | `app@1/main/SeenKind` has no ordered key codec: std.codec.key_of does not admit variant types
+
+type SeenRow: key {
+    seen: SeenKind
+}
+
+fn nested_codec() -> std.codec.Key[(String, (u64, SeenRow))] {
+    std.codec.key_of()
+}
+// expect: refuse LANG-12 at 16:5
+// expect: message LANG-12 at 16:5 | `app@1/main/SeenKind` has no ordered key codec: std.codec.key_of does not admit variant types
