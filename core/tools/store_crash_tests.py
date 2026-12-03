@@ -185,7 +185,7 @@ def build_crash(root, compiler, runtime, bridge, cc, manifest, work, engine, ent
                        + shlex.quote(str(bridge.resolve())) + ' -I'
                        + shlex.quote(str(root / 'crates/hirsel-core-rt/include'))
                        + ' -Wl,--wrap=hirsel_core_os_run_with_sources'
-                       + ('\n' if adapter == 'runner_crash.c' else
+                       + (' -Wl,--wrap=hirsel_core_os_run_with_units\n' if adapter == 'runner_crash.c' else
                           ' -Wl,--wrap=hirsel_core_spawn -Wl,--wrap=hirsel_core_host_op'
                           ' -Wl,--wrap=hirsel_core_host_at -Wl,--wrap=hirsel_core_host_stat'
                           ' -Wl,--wrap=hirsel_core_host_rename -Wl,--wrap=hirsel_core_send'

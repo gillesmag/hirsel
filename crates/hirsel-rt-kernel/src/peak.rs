@@ -127,6 +127,9 @@ thread_local! {
     pub static LAST_REPORT: RefCell<String> = const { RefCell::new(String::new()) };
     static STACK_LIKE: Cell<bool> = const { Cell::new(false) };
 }
+// When a program launches inside the unit pool, the root unit finishes on a
+// worker thread while the launcher's exit report runs on the main thread.
+static UNIT_LAST: std::sync::Mutex<(u64, String)> = std::sync::Mutex::new((0, String::new()));
 #[derive(Default)]
 pub(crate) struct Stack(RefCell<Vec<Observation>>);
 
@@ -180,6 +183,11 @@ impl Run {
         });
         LAST.set(0);
         LAST_REPORT.with(|report| report.borrow_mut().clear());
+        if crate::units::running().is_some() {
+            let mut last = UNIT_LAST.lock().unwrap();
+            last.0 = 0;
+            last.1.clear();
+        }
         checkpoint("run_start");
         Self(std::marker::PhantomData)
     }
@@ -189,8 +197,14 @@ impl Drop for Run {
         with_active(|active| {
             let mut observation = active.borrow_mut().pop().unwrap();
             observation.checkpoint("run_end");
+            let json = observation.json();
             LAST.set(observation.peak.charged);
-            LAST_REPORT.with(|report| *report.borrow_mut() = observation.json());
+            if crate::units::running().is_some() {
+                let mut last = UNIT_LAST.lock().unwrap();
+                last.0 = observation.peak.charged;
+                last.1.clone_from(&json);
+            }
+            LAST_REPORT.with(|report| *report.borrow_mut() = json);
         });
     }
 }
@@ -305,7 +319,12 @@ pub extern "C" fn hirsel_core_observe_charge() {
 #[cfg(feature = "charge-observation")]
 #[unsafe(no_mangle)]
 pub extern "C" fn hirsel_core_peak_charge() -> u64 {
-    LAST.get()
+    let last = LAST.get();
+    if last != 0 {
+        last
+    } else {
+        UNIT_LAST.lock().unwrap().0
+    }
 }
 /// Borrow the last completed report's UTF-8 bytes until an observed run next
 /// starts or completes on this worker. No admission/event/failure status. `len` is an out pointer.
@@ -315,7 +334,13 @@ pub extern "C" fn hirsel_core_peak_charge() -> u64 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_memory_report(len: *mut usize) -> *const u8 {
     LAST_REPORT.with(|report| {
-        let report = report.borrow();
+        let mut report = report.borrow_mut();
+        if report.is_empty() {
+            let unit = UNIT_LAST.lock().unwrap();
+            if !unit.1.is_empty() {
+                report.clone_from(&unit.1);
+            }
+        }
         let text = if report.is_empty() {
             EMPTY_REPORT
         } else {

@@ -796,6 +796,33 @@ pub unsafe extern "C" fn hirsel_core_os_run_with_units(
     }
 }
 
+/// Run a custom [`Config`] inside the unit pool for a C test harness wrapping
+/// [`hirsel_core_os_run_with_units`]. Calls `hirsel_core_run` when `run` is null.
+///
+/// # Safety
+/// As [`hirsel_core_os_run_with_units`] and [`hirsel_core_run`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_os_run_config_with_units(
+    input: *const OsConfig,
+    config: *const Config,
+    entry: hirsel_rt_kernel::process::Entry,
+    run: Option<unsafe extern "C" fn(*const Config, hirsel_rt_kernel::process::Entry) -> u8>,
+) -> u8 {
+    struct Shared<T>(T);
+    // SAFETY: the caller pins input and config for the whole launch.
+    unsafe impl<T> Sync for Shared<T> {}
+    // SAFETY: input and config stay valid until launch returns.
+    let (os, shared) = unsafe { (&*input, Shared(config)) };
+    let w = hirsel_rt_kernel::units::resolve_workers(os.workers, 0);
+    hirsel_rt_kernel::units::launch(1, w, os.root_limit, os.stderr_fd, &|| unsafe {
+        let &Shared(cfg) = std::convert::identity(&shared);
+        match run {
+            Some(f) => f(cfg, entry),
+            None => hirsel_core_run(cfg, entry),
+        }
+    })
+}
+
 pub fn native_metadata(target: &str, n_place: u64, describe: bool) -> Metadata {
     if let Some(memory) = hirsel_rt_kernel::units::memory() {
         memory.native_metadata(target, n_place, describe)

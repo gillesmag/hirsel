@@ -312,7 +312,21 @@ fn link_recipe(
         let kept = support.join(format!("{}.o", crate::store::Bare::of(&bytes).address));
         if !kept.is_file() {
             std::fs::create_dir_all(&support)?;
-            std::fs::rename(&compiled_path, &kept)?;
+            if let Err(error) = std::fs::rename(&compiled_path, &kept) {
+                if error.kind() == io::ErrorKind::CrossesDevices {
+                    let mut staged = tempfile::NamedTempFile::new_in(&support)?;
+                    std::io::Write::write_all(&mut staged, &bytes)?;
+                    staged.persist_noclobber(&kept).or_else(|e| {
+                        if e.error.kind() == io::ErrorKind::AlreadyExists {
+                            Ok(e.file.into_file())
+                        } else {
+                            Err(e.error)
+                        }
+                    })?;
+                } else {
+                    return Err(error);
+                }
+            }
         }
         compiled_objects.insert(transient_output, kept);
         let source = PathBuf::from(source);

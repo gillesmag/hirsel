@@ -28,9 +28,9 @@ fn place(mut r: Calls) -> Result[(), runner.RegisterError] {
 
 fn k_named() -> Bytes {
     let carried: std.codec.Codec[Result[u64, u32]] = std.codec.of()
-    runner.entry_key(code.identity(code.describe(named)), result.unwrap(
-        std.codec.schema_fingerprint(std.codec.of_string())), result.unwrap(
-        std.codec.schema_fingerprint(carried)), Some(Recovered))
+    runner.entry_key(code.identity(code.describe(named)),
+        result.unwrap(std.codec.schema_fingerprint(std.codec.of_string())),
+        result.unwrap(std.codec.schema_fingerprint(carried)), Some(Recovered))
 }
 
 fn string_arg(n: u64, trailing: bool) -> Bytes {
@@ -78,16 +78,17 @@ fn drive(take d: D) -> () waits {
         d.random, take unbound, d.head, d.post, code.describe(place), requested, None, 1u64,
         2097152u64))
     let bad = string_arg(4096u64, true)
+    let birth = host.wall_ms(d.clock)
     for _ in 0u64 .. d.flood {
         let a: Bytes = clone(bad)
-        wire_client.send_call(cn, store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 4294967295u32,
+        wire_client.send_call(cn, store.StreamId(t: birth, n: 0u64), 0u64, 0u32, 4294967295u32,
             take a)
         match answer(cn) {
             Refused(Malformed(_)) => (),
             _ => fail("runner_rss: a malformed call not Refused(Malformed)"),
         }
     }
-    wire_client.send_call(cn, store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 4294967295u32,
+    wire_client.send_call(cn, store.StreamId(t: birth, n: 0u64), 0u64, 0u32, 4294967295u32,
         string_arg(4096u64, false))
     match answer(cn) {
         Returned(_) => (),
@@ -101,14 +102,14 @@ pub fn replay() -> runner.ReplayEntry[(), Hd] {
     runner.replay_entry(code.describe(place), code.describe(schema), 1048576u64)
 }
 
-pub fn main(clock: Clock, random: Random, tasks: Tasks, argv: Args, net: Net) -> Result[(),
-    Exit] waits {
+pub fn main(clock: Clock, random: Random, tasks: Tasks, argv: Args, net: Net,
+    trace_sink: Telemetry) -> Result[(), Exit] waits {
     let Some(m) = args.get(argv, 0) else {
         return Error(Exit(status: 2))
     }
     let flood = result.unwrap(std.int.parse_uint(m, 10u32))
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
-        1074790400u64, store.default_settings())))
+    let mut db = result.unwrap(store.memory(clock, random,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let _ = result.unwrap(store.bind_declaration(mut db, Migrate, schema))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
@@ -116,7 +117,8 @@ pub fn main(clock: Clock, random: Random, tasks: Tasks, argv: Args, net: Net) ->
         net: net, random: random)
     let driving = task.spawn(tasks, bytes 33554432u64, take d, drive)
     match runner.place_head(take db, code.describe(place), 1048576u64, code.describe(schema),
-        take inbox, take mail, tasks, 1048576u64) {
+        take inbox, take mail, tasks, 1048576u64,
+        runner.head_telemetry(trace_sink, random, 1000000u64)) {
         Ok(()) => (),
         Error(_) => return Error(Exit(status: 4)),
     }

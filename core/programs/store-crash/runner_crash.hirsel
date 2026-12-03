@@ -247,8 +247,8 @@ fn expected(x: Pos) -> runner.Outcome {
 fn positions(scenario: View[String]) -> List[Pos] {
     let mut xs: List[Pos] = list.new()
     if scenario == "runner-order" {
-        list.push(mut xs, Pos(from: 1u64, stream: 0u64, p: 1u64, body: 0u64, k: 5u64))
-        list.push(mut xs, Pos(from: 0u64, stream: 0u64, p: 0u64, body: 2u64, k: 0u64))
+        list.push(mut xs, Pos(from: 1u64, stream: 0u64, p: 2u64, body: 0u64, k: 5u64))
+        list.push(mut xs, Pos(from: 0u64, stream: 0u64, p: 1u64, body: 2u64, k: 0u64))
     } else {
         list.push(mut xs, Pos(from: 0u64, stream: 0u64, p: 0u64, body: 0u64, k: 1u64))
         list.push(mut xs, Pos(from: 1u64, stream: 0u64, p: 0u64, body: 0u64, k: 1u64))
@@ -262,9 +262,9 @@ fn positions(scenario: View[String]) -> List[Pos] {
 fn resends(scenario: View[String]) -> (List[Pos], u64) {
     let mut xs: List[Pos] = list.new()
     if scenario == "runner-order" {
-        list.push(mut xs, Pos(from: 0u64, stream: 0u64, p: 0u64, body: 2u64, k: 0u64))
-        list.push(mut xs, Pos(from: 0u64, stream: 0u64, p: 1u64, body: 0u64, k: 5u64))
-        (take xs, 1u64)
+        list.push(mut xs, Pos(from: 0u64, stream: 0u64, p: 1u64, body: 2u64, k: 0u64))
+        list.push(mut xs, Pos(from: 0u64, stream: 0u64, p: 2u64, body: 0u64, k: 5u64))
+        (take xs, 2u64)
     } else {
         list.push(mut xs, Pos(from: 0u64, stream: 0u64, p: 0u64, body: 0u64, k: 1u64))
         list.push(mut xs, Pos(from: 0u64, stream: 0u64, p: 1u64, body: 0u64, k: 3u64))
@@ -385,6 +385,7 @@ type Client {
     connections: List[runner.wire_client.Conn],
     calls: List[Pos],
     out: Stdout,
+    birth: u64,
     armed: bool
 }
 
@@ -403,12 +404,18 @@ fn later(calls: List[Pos], x: Pos) -> bool {
     false
 }
 
-fn send_call(cn: runner.wire_client.Conn, x: Pos, mut t: Tally) waits {
+fn send_call(cn: runner.wire_client.Conn, birth: u64, x: Pos, mut t: Tally) waits {
     let stream: u32 = int.narrow(x.stream)
     let slot: u32 = int.narrow(x.body)
     list.push(mut t.pending, clone(x))
-    runner.wire_client.send_call(cn, store.StreamId(t: 0u64, n: int.widen(stream)), x.p, slot,
-        4294967295u32, u64_bytes(x.k))
+    match runner.wire_client.try_send_call(cn, store.StreamId(t: birth, n: int.widen(stream)), x.p,
+        slot, 4294967295u32, u64_bytes(x.k)) {
+        Ok(()) => (),
+        Error(Gone) => (),
+        Error(WindowRefused(_, _)) => if t.bad == "" {
+            t.bad = "runner_crash: call refused by window"
+        },
+    }
 }
 
 fn accept_answer(mut pending: List[Pos], calls: List[Pos], session: u64, answer: runner.Done) ->
@@ -485,12 +492,13 @@ fn owes(pending: List[Pos], session: u64) -> bool {
 }
 
 fn client(take c: Client) -> String waits {
-    let Client(connections: take connections, calls: take calls, out: out, armed: armed) = take c
+    let Client(connections: take connections, calls: take calls, out: out, birth: birth,
+        armed: armed) = take c
     let mut t = Tally(floor: 0u64, pending: list.with_capacity(list.len(calls)), bad: "")
     if armed {
         result.unwrap(stdout.write(out, "ARM"))
         for x in calls {
-            send_call(connections[x.from], x, mut t)
+            send_call(connections[x.from], birth, x, mut t)
             while owes(t.pending, x.from) && t.bad == "" {
                 if !heard(connections[x.from], x.from, calls, out, mut t) {
                     break
@@ -502,7 +510,7 @@ fn client(take c: Client) -> String waits {
         }
     } else {
         for x in calls {
-            send_call(connections[x.from], x, mut t)
+            send_call(connections[x.from], birth, x, mut t)
         }
         for i in 0u64 .. list.len(connections) {
             while owes(t.pending, i) && t.bad == "" {
@@ -616,7 +624,8 @@ fn remember(out: Stdout, principal: Bytes) waits {
 }
 
 fn drive(c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, port: u16, sessions: u64,
-    take calls: List[Pos], take principal: Option[Bytes], armed: bool) -> String waits {
+    take calls: List[Pos], take principal: Option[Bytes], birth: u64, armed: bool,
+    allow_disconnect: bool) -> String waits {
     let mut connections: List[runner.wire_client.Conn] = list.new()
     let credential = match take principal {
         Some(take given) => take given,
@@ -628,15 +637,36 @@ fn drive(c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, port: u16, sess
             list.push(mut keys, body_key(body))
         }
         let until: Until = At(c, int.saturating_add(host.mono_ns(c), 5000000000u64))
-        let socket = result.unwrap(host.connect(n, std.net.localhost(port), until))
-        let cn = result.unwrap(runner.wire_client.connect_socket(tasks,
+        let socket = match host.connect(n, std.net.localhost(port), until) {
+            Ok(take connected) => take connected,
+            Error(_) => if allow_disconnect {
+                for take cn in connections {
+                    let _ = runner.wire_client.close(take cn)
+                }
+                return "unanswered"
+            } else {
+                fail("runner_crash: client socket connect failed")
+            },
+        }
+        let cn = match runner.wire_client.connect_socket(tasks,
             runner.client.worker_cost(SocketWorkers), take socket, c, r, keys,
             Some(runner_fixtures.ingress.presented_token(credential)),
-            std.wsock.defaults(std.http_origin.native_origin()), until, 5000u64))
+            std.wsock.defaults(std.http_origin.native_origin()), until, 5000u64) {
+            Ok(take connected) => take connected,
+            Error(_) => if allow_disconnect {
+                for take open in connections {
+                    let _ = runner.wire_client.close(take open)
+                }
+                return "unanswered"
+            } else {
+                fail("runner_crash: client handshake failed")
+            },
+        }
         remember(out, credential)
         list.push(mut connections, take cn)
     }
-    client(Client(connections: take connections, calls: take calls, out: out, armed: armed))
+    client(Client(connections: take connections, calls: take calls, out: out, birth: birth,
+        armed: armed))
 }
 
 fn arg_u64(text: View[String]) -> u64 {
@@ -954,8 +984,8 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
         keys, Some(runner_fixtures.ingress.presented_token(credential)), client_config))
     remember(out, credential)
     result.unwrap(stdout.write(out, "FREEZE WRITE"))
-    runner.wire_client.send_call(connection, store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 10000u32,
-        u64_bytes(9u64))
+    runner.wire_client.send_call(connection, store.StreamId(t: host.wall_ms(c), n: 0u64), 0u64,
+        0u32, 10000u32, u64_bytes(9u64))
     let watchdog = host.mono_ns(c) + 5000000000u64
     while let Error(_) = stdout.write(out, "FROZEN?") {
         let now = host.mono_ns(c)
@@ -1034,12 +1064,22 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, 
         let mode = option.unwrap(args.get(argv, 2u64))
         let port: u16 = int.narrow(arg_u64(option.unwrap(args.get(argv, 3u64))))
         let principal = decode_fixture_token(option.unwrap(args.get(argv, 4u64)))
+        let birth = match args.get(argv, 5u64) {
+            Some(text) => arg_u64(text),
+            None => host.wall_ms(c),
+        }
         if mode == "init" {
             runner_crash_answer_oracle()
-            clean(drive(c, r, tasks, n, out, port, 1u64, list.new(), take principal, false))
+            let mut seed: List[Pos] = list.new()
+            if scenario == "runner-order" {
+                // Establish stream 0 at p = 0 so p = 2 can wait behind p = 1 (STORE-SPEC §1.8).
+                list.push(mut seed, Pos(from: 0u64, stream: 0u64, p: 0u64, body: 0u64, k: 4u64))
+            }
+            clean(drive(c, r, tasks, n, out, port, 1u64, take seed, take principal, birth, false,
+                false))
         } else if mode == "write" {
             let verdict = drive(c, r, tasks, n, out, port, 2u64, positions(scenario),
-                take principal, scenario == "poison-segment")
+                take principal, birth, scenario == "poison-segment", scenario != "poison-segment")
             if verdict != "unanswered" {
                 clean(take verdict)
             } else if scenario != "poison-segment" {
@@ -1047,7 +1087,8 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, 
             }
         } else {
             let (again, _) = resends(scenario)
-            clean(drive(c, r, tasks, n, out, port, 1u64, take again, take principal, false))
+            clean(drive(c, r, tasks, n, out, port, 1u64, take again, take principal, birth, false,
+                false))
         }
         result.unwrap(stdout.write(out, "DONE"))
         return Ok(())

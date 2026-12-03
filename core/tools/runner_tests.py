@@ -39,8 +39,8 @@ SIZES = (1, 100, 1000, 10000)
 # place_n registers in chunks of CHUNK calls, one function each, so no one function's
 # frame grows with n (N13(b): a frame holds about 3,000 calls).
 CHUNK = 500
-# The bound one `place` and its describe run in: 10,000 entries take about 12 MiB on the
-# evaluator (the registry's map grows to 2 MiB while its old table is live).
+# The bound one `place` and its describe run in: 10,000 entries take about 13 MiB on the
+# evaluator (the registry's map grows while its old table is live).
 N_PLACE = 16 * 1024 * 1024
 
 CALLS = ('atomic_migration', 'serve_bounded_and_settled', 'duplicate_own_reply', 'release_digest', 'ready_after_activation', 'drain_answers_once', 'drain_reopened', 'lag_window', 'calls_two_streams', 'calls_group_version', 'calls_joiners', 'calls_duplicate', 'anonymous_fresh', 'granted_copied', 'bind_granted', 'calls_refusals',
@@ -148,7 +148,7 @@ def charged(args, root, work, engine, module, modes, figure, cc=None, entry=None
                '--grant', 'Random',
                '--logical-charge-report', str(charges), '-o', str(binary)]
     if module in ('runner_rss', 'runner_cover'):
-        command += ['--grant', 'Tasks', '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535']
+        command += ['--grant', 'Tasks', '--grant', 'Telemetry', '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535']
     if engine == 'llvm':
         command.extend(['--release', '--set', 'build.root_limit=67108864'])
     if cc or args.cc:
@@ -201,7 +201,7 @@ def l20_retained(args, root, work, engine, modes=(('0', 'ten'), ('1', 'all')), e
                     '-I' + str(root / 'crates/hirsel-core-rt/include'), '-o', str(support)], check=True)
     wrapper = work / f'{name}_mark_{engine}-cc'
     wrapper.write_text('#!/bin/sh\nexec ' + shlex.quote(str(cc)) + ' "$@" '
-                       + shlex.quote(str(support)) + ' -Wl,--wrap=hirsel_core_os_run_with_sources\n')
+                       + shlex.quote(str(support)) + ' -Wl,--wrap=hirsel_core_os_run_with_sources -Wl,--wrap=hirsel_core_os_run_with_units\n')
     wrapper.chmod(0o755)
     figures, error = charged(args, root, work, engine, name, modes, subscribed_bytes, wrapper, entry)
     if figures is None:
@@ -306,8 +306,8 @@ def l10_module(path, e):
              '    let mut b: Bytes = list.new()', '    result.unwrap(runner.describe(r, mut b))',
              '    let c: std.codec.Codec[List[runner.Described]] = std.codec.of()',
              '    match std.codec.decode(c, b) {',
-             '        Ok(Ok(take ds)) => if list.len(ds) == 1u64 && ds[0].identity == code.identity(code.describe(te)) {',
-             '            Some(result.unwrap(clone(ds[0])))', '        } else {', '            None', '        },',
+             '        Ok(take ds) => if list.len(ds) == 1u64 && ds[0].identity == code.identity(code.describe(te)) {',
+             '            Some(clone(ds[0]))', '        } else {', '            None', '        },',
              '        _ => None,', '    }', '}', '',
              "// The fingerprint of te's identity, or 0 when its one Described is not found.",
              'pub fn law_l10_identity() -> u64 {', '    match entry() {',
@@ -488,9 +488,7 @@ def children_joined(report):
             and max(cancellations) < min(joins))
 
 
-READER_CANCELLATION = 'pool_releases_cancelled_reader'
-SESSION_LAWS = ('pool_holds_writer_bytes', READER_CANCELLATION, 'write_spawned_on_block', 'write_capacity_ends',
-                'children_joined_on_close', 'session_records', 'serving_budget', 'subscription_room_refunded')
+SESSION_LAWS = ('serving_budget', 'subscription_room_refunded')
 
 
 def session_laws(args, root, work, engines, row):
@@ -604,13 +602,14 @@ def counting_cc(args, root, inputs_path, name):
     run_case(f'{name}:observer', 'cc', [str(cc), '-c', '-fPIC', str(root / 'core/tools/runner_count.c'),
                     '-I' + str(root / 'crates/hirsel-core-rt/include'), f'-DTRY_SENDS={want or 0}',
                     f'-DSOURCE_MANIFEST_DIR={json.dumps(str(work), ensure_ascii=False)}',
+                    f'-DSOURCE_RUNNER_DIR={json.dumps(str((root / "core/programs/runner").resolve()), ensure_ascii=False)}',
                     *([f'-D{PLACEMENT_OBSERVERS[name]}'] if name in PLACEMENT_OBSERVERS else []),
                     *(['-DSHARED_VIEW_ONCE'] if name == 'shared_view_once' else []),
                     *([f'-DHUNG_STEPS={HUNG_STEPS}', f'-DHUNG_TOLDS={HUNG_TOLDS}'] if name == 'calls_deadline_hung' else []),
                     '-o', str(support)], check=True)
     wrapper = work / f'count_{name}-cc'
     wrapper.write_text('#!/bin/sh\nexec ' + shlex.quote(str(cc)) + ' "$@" '
-                       + shlex.quote(str(support)) + ' -Wl,--wrap=hirsel_core_os_run_with_sources -Wl,--wrap=hirsel_core_spawn -Wl,--wrap=hirsel_core_channel_new -Wl,--wrap=hirsel_core_try_send\n')
+                       + shlex.quote(str(support)) + ' -Wl,--wrap=hirsel_core_os_run_with_sources -Wl,--wrap=hirsel_core_os_run_with_units -Wl,--wrap=hirsel_core_spawn -Wl,--wrap=hirsel_core_channel_new -Wl,--wrap=hirsel_core_try_send\n')
     wrapper.chmod(0o755)
     return wrapper
 

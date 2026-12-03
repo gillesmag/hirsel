@@ -10,7 +10,7 @@
    one allocation. All storage is borrowed immutably through reporting. No startup parse/index,
    source copy or successful-run read. Empty table16B on both64-bit targets. */
 typedef struct { size_t offset, len; } HirselCoreSourceView;
-typedef struct { HirselCoreSourceView path, source; uint64_t start; } HirselCoreSourceFile;
+typedef struct { HirselCoreSourceView path, source; uint64_t start; uint8_t digest[32]; } HirselCoreSourceFile;
 typedef struct { const HirselCoreSourceFile *files; size_t files_len; } HirselCoreSourceTable;
 /* Before run, bind or unbind(NULL) an explicitly constructed OS process.
    Failure101 reports Kind [or Fail("message")] at path:line:column, primary
@@ -22,6 +22,11 @@ void hirsel_core_os_process_set_sources(HirselCoreOsProcess *, const HirselCoreS
    Existing entry points and Config/OsConfig layouts are unchanged. */
 uint8_t hirsel_core_os_run_with_sources(const HirselCoreOsConfig *, const HirselCoreView *parameter_names,
                                       const HirselCoreSourceTable *, HirselCoreEntry);
+uint8_t hirsel_core_os_run_with_units(const HirselCoreOsConfig *, const HirselCoreView *parameter_names,
+                                      const HirselCoreSourceTable *, HirselCoreEntry, bool omit_digest);
+uint8_t hirsel_core_os_run_config_with_units(const HirselCoreOsConfig *, const HirselCoreProcessConfig *,
+                                             HirselCoreEntry,
+                                             uint8_t (*run)(const HirselCoreProcessConfig *, HirselCoreEntry));
 /* Native linker entry for a closed executable with no executable digest reader. */
 uint8_t hirsel_core_os_run_without_digest(const HirselCoreOsConfig *, const HirselCoreView *,
                                          const HirselCoreSourceTable *, HirselCoreEntry);

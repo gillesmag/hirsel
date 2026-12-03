@@ -16,6 +16,9 @@
 // marker's channel from native source sites. Count the lease wake on the head inbox.
 static const HirselCoreSourceTable *source_table;
 static const char source_dir[] = SOURCE_MANIFEST_DIR "/";
+#ifdef SOURCE_RUNNER_DIR
+static const char runner_dir[] = SOURCE_RUNNER_DIR "/";
+#endif
 static uint64_t head_task, publisher_task, retiring_task;
 static int publisher_spawn, observed, marker_send, retirement_send;
 static HirselCoreChannel *marker_channel, *head_channel;
@@ -33,6 +36,92 @@ static uint64_t place_task, status_root, phases, permit_id;
 // begins before that offset. Compact positions retain byte coordinates but omit
 // declaration text, so the file is read from disk, once per file row.
 static struct { char *bytes; size_t len; int read; } *file_cache;
+static uint64_t take_uleb(const uint8_t **p, const uint8_t *end) {
+    uint64_t value = 0;
+    unsigned shift = 0;
+    while (*p < end) {
+        uint8_t byte = *(*p)++;
+        value |= (uint64_t)(byte & 0x7fu) << shift;
+        if (byte < 0x80u) break;
+        shift += 7;
+    }
+    return value;
+}
+static size_t point_line(const uint8_t *points, size_t len, uint32_t ordinal) {
+    if (len < 5 || points[0] != 0xfe) return 0;
+    const uint8_t *p = points + 1;
+    size_t plen = len - 1;
+    uint32_t count = 0;
+    memcpy(&count, p, 4);
+    if (4u + (size_t)count * 12u > plen) return 0;
+    uint32_t target = ordinal / 64u;
+    size_t lo = 0, hi = count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        uint32_t blk = 0;
+        memcpy(&blk, p + 4u + mid * 12u, 4);
+        if (blk < target) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo == count) return 0;
+    uint32_t blk = 0;
+    uint64_t off = 0;
+    memcpy(&blk, p + 4u + lo * 12u, 4);
+    if (blk != target) return 0;
+    memcpy(&off, p + 8u + lo * 12u, 8);
+    if (off + 8u > plen) return 0;
+    uint64_t mask = 0;
+    memcpy(&mask, p + off, 8);
+    uint64_t bit = 1ull << (ordinal % 64u);
+    if ((mask & bit) == 0) return 0;
+    unsigned steps = (unsigned)__builtin_popcountll(mask & (bit - 1u)) + 1u;
+    const uint8_t *cur = p + off + 8u, *end = p + plen;
+    uint64_t line = 0;
+    for (unsigned s = 0; s < steps && cur < end; s++) {
+        uint64_t code = *cur++;
+        if (code == 0) {
+            uint64_t marker = take_uleb(&cur, end);
+            if (marker & 1u) {
+                line += marker >> 1;
+                (void)take_uleb(&cur, end);
+            }
+        } else if (code >= 64u) {
+            line += code / 64u;
+        }
+    }
+    return (size_t)line;
+}
+static FILE *open_source_path(const char *path_data, size_t path_len) {
+    const char *prefix = source_dir;
+    size_t prefix_len = path_data[0] == '/' ? 0 : sizeof(source_dir) - 1;
+#ifdef SOURCE_RUNNER_DIR
+    static const char toolchain_runner[] = "@toolchain/runner@1/";
+    static const char module_prefix[] = "@module/";
+    if (path_len > sizeof(toolchain_runner) - 1
+        && !memcmp(path_data, toolchain_runner, sizeof(toolchain_runner) - 1)) {
+        path_data += sizeof(toolchain_runner) - 1;
+        path_len -= sizeof(toolchain_runner) - 1;
+        if (path_len > sizeof(module_prefix) - 1
+            && !memcmp(path_data, module_prefix, sizeof(module_prefix) - 1)) {
+            path_data += sizeof(module_prefix) - 1;
+            path_len -= sizeof(module_prefix) - 1;
+            const char *slash = memchr(path_data, '/', path_len);
+            if (slash) {
+                size_t skip = (size_t)(slash - path_data) + 1u;
+                path_data += skip;
+                path_len -= skip;
+            }
+        }
+        prefix = runner_dir;
+        prefix_len = sizeof(runner_dir) - 1;
+    }
+#endif
+    char filename[prefix_len + path_len + 1];
+    memcpy(filename, prefix, prefix_len);
+    memcpy(filename + prefix_len, path_data, path_len);
+    filename[prefix_len + path_len] = '\0';
+    return fopen(filename, "rb");
+}
 static int item_named(uint64_t site, const char *name) {
     if (!source_table || !site) return 0;
     size_t row = 0;
@@ -42,17 +131,12 @@ static int item_named(uint64_t site, const char *name) {
     if (!file_cache) return 0;
     if (!file_cache[row].read) {
         file_cache[row].read = 1;
-        // Source names are relative to the fixture manifest.
+        // Source names are relative to the fixture manifest or @toolchain/runner@1/.
         HirselCoreSourceView path = source_table->files[row].path;
         if (!path.len) return 0;
         // Views are byte ranges from the start of the files allocation.
         const char *path_data = (const char *)source_table->files + path.offset;
-        size_t prefix_len = path_data[0] == '/' ? 0 : sizeof(source_dir) - 1;
-        char filename[prefix_len + path.len + 1];
-        memcpy(filename, source_dir, prefix_len);
-        memcpy(filename + prefix_len, path_data, path.len);
-        filename[prefix_len + path.len] = '\0';
-        FILE *file = fopen(filename, "rb");
+        FILE *file = open_source_path(path_data, path.len);
         if (!file) return 0;
         if (fseek(file, 0, SEEK_END) == 0) {
             long size = ftell(file);
@@ -69,10 +153,24 @@ static int item_named(uint64_t site, const char *name) {
     }
     const char *source = file_cache[row].bytes;
     uint64_t offset = site - source_table->files[row].start;
-    if (!source || offset >= file_cache[row].len) return 0;
+    if (!source) return 0;
+    size_t line = 0;
+    HirselCoreSourceView pos_view = source_table->files[row].source;
+    const uint8_t *pos_data = pos_view.len ? (const uint8_t *)source_table->files + pos_view.offset : NULL;
+    if (pos_data && pos_data[0] == 0xfe) {
+        size_t target_line = point_line(pos_data, pos_view.len, (uint32_t)offset);
+        if (!target_line) return 0;
+        size_t cur_line = 1;
+        while (cur_line < target_line && line < file_cache[row].len) {
+            if (source[line++] == '\n') cur_line++;
+        }
+        if (cur_line != target_line || line >= file_cache[row].len) return 0;
+    } else {
+        if (offset >= file_cache[row].len) return 0;
+        line = (size_t)offset;
+    }
     // Items begin at column 0; bodies, continuations and comments do not
     // begin with a letter there.
-    size_t line = (size_t)offset;
     for (;;) {
         while (line && source[line - 1] != '\n') line--;
         char c = source[line];
@@ -242,9 +340,8 @@ static void event(void *state, HirselCoreEvent e) {
 #ifdef HUNG_STEPS
 extern uint8_t hirsel_core_test_run_last(const HirselCoreProcessConfig *, HirselCoreEntry);
 #endif
-uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,
-    const HirselCoreView *names, const HirselCoreSourceTable *sources, HirselCoreEntry entry) {
-    (void)names;
+static uint8_t run_counted(const HirselCoreOsConfig *input, const HirselCoreSourceTable *sources,
+    HirselCoreEntry entry, int with_units) {
     source_table = sources;
     HirselCoreOpenProcess open = hirsel_core_os_process_new(input);
     if (!open.process) return HIRSEL_CORE_NOT_STARTED;
@@ -252,9 +349,13 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,
     HirselCoreProcessConfig cfg = *hirsel_core_os_process_config(open.process);
     cfg.scheduler.event = event;
 #ifdef HUNG_STEPS
-    uint8_t status = hirsel_core_test_run_last(&cfg, entry);
+    uint8_t status = with_units
+        ? hirsel_core_os_run_config_with_units(input, &cfg, entry, hirsel_core_test_run_last)
+        : hirsel_core_test_run_last(&cfg, entry);
 #else
-    uint8_t status = hirsel_core_run(&cfg, entry);
+    uint8_t status = with_units
+        ? hirsel_core_os_run_config_with_units(input, &cfg, entry, NULL)
+        : hirsel_core_run(&cfg, entry);
 #endif
     hirsel_core_os_process_free(open.process);
 #ifdef SHARED_VIEW_ONCE
@@ -293,4 +394,15 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,
     if (status) return status;
     return try_sends == TRY_SENDS ? 0 : 105;
 #endif
+}
+uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,
+    const HirselCoreView *names, const HirselCoreSourceTable *sources, HirselCoreEntry entry) {
+    (void)names;
+    return run_counted(input, sources, entry, 0);
+}
+uint8_t __wrap_hirsel_core_os_run_with_units(const HirselCoreOsConfig *input,
+    const HirselCoreView *names, const HirselCoreSourceTable *sources, HirselCoreEntry entry,
+    bool omit_digest) {
+    (void)names; (void)omit_digest;
+    return run_counted(input, sources, entry, 1);
 }

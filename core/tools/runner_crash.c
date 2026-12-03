@@ -33,7 +33,8 @@ typedef struct { pid_t pid; int fd,finished,status; } Child;
 static int rpc;
 static unsigned port;
 static char saved_token[33]="-";
-static int freeze_write, write_parked;
+static char saved_birth[32]="0";
+static int freeze_write, write_parked, use_units;
 static void transfer(int fd,void *data,size_t len,int writing) {
     uint8_t *p=data;
     while(len) {
@@ -108,7 +109,9 @@ static Child launch(const HirselCoreOsConfig *input,const HirselCoreSourceTable 
         for(size_t i=0;i<argc;i++) argv[i]=(HirselCoreBuffer){(uint8_t *)args[i],strlen(args[i]),0};
         cfg.capabilities=caps;cfg.args=argv;cfg.args_len=argc;
         if(argc>=2 && !strncmp(args[1],"runner-unavailable-",19)) cfg.launch=NULL;
-        uint8_t status=hirsel_core_run(&cfg,entry);
+        uint8_t status=use_units
+            ? hirsel_core_os_run_config_with_units(input,&cfg,entry,NULL)
+            : hirsel_core_run(&cfg,entry);
         hirsel_core_os_process_free(open.process);
         close(rpc);_exit(status);
     }
@@ -203,8 +206,9 @@ static int phase(void *state,const HirselCoreOsConfig *input,const HirselCoreSou
         }
         if(port && client.pid==0) {
             char address[16];snprintf(address,sizeof address,"%u",port);
-            const char *client_args[]={"client",scenario,modes[number],address,saved_token,floor};
-            client=launch(input,sources,entry,client_args,!strncmp(scenario,"event-",6)?6:5,server.fd);
+            int is_event=!strncmp(scenario,"event-",6);
+            const char *client_args[]={"client",scenario,modes[number],address,saved_token,is_event?floor:saved_birth};
+            client=launch(input,sources,entry,client_args,6,server.fd);
         }
         Child *children[]={&server,&client};
         for(size_t i=0;i<2;i++) {
@@ -262,6 +266,10 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,c
     if(input->args[0].len>=sizeof scenario || input->args[1].len>=sizeof cut_text) return 120;
     memcpy(scenario,input->args[0].data,input->args[0].len);memcpy(cut_text,input->args[1].data,input->args[1].len);
     int uncut=!strcmp(cut_text,"count"),poison=!strcmp(scenario,"poison-segment");
+    struct timespec rt;
+    if(!clock_gettime(CLOCK_REALTIME,&rt)) {
+        snprintf(saved_birth,sizeof saved_birth,"%llu",(unsigned long long)rt.tv_sec*1000ULL+(unsigned long long)(rt.tv_nsec/1000000L));
+    }
     uint64_t cut=uncut||poison?UINT64_MAX:strtoull(cut_text,NULL,10);
     void *state=store_crash_new(cut);store_crash_sync_failure(state,poison?7:0);
     uint8_t status=0;
@@ -279,4 +287,9 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,c
     }
     if(!status) printf("cuts %llu\n",(unsigned long long)store_crash_events(state));
     store_crash_free(state);return status;
+}
+uint8_t __wrap_hirsel_core_os_run_with_units(const HirselCoreOsConfig *input,const HirselCoreView *names,const HirselCoreSourceTable *sources,HirselCoreEntry entry,bool omit_digest) {
+    (void)omit_digest;
+    use_units=1;
+    return __wrap_hirsel_core_os_run_with_sources(input,names,sources,entry);
 }
