@@ -753,6 +753,17 @@ pub fn main(d: Dir, c: Clock, input: Stdin, out: Stdout, err: Stderr, argv: Args
     let Some(verb) = args.get(argv, 0u64) else {
         return Error(Exit(status: 2u8))
     }
+    if verb == "fleet-status" {
+        let selected = platform.bucket_attachment(d, c) ?=> |_| Exit(status: 74)
+        let mut line = string.new()
+        match selected {
+            Some(id) => std.hex.encode(mut line, id),
+            None => string.push(mut line, "directory"),
+        }
+        string.push(mut line, "\n")
+        stdout.write(out, line) ?=> |_| Exit(status: 74)
+        return Ok(())
+    }
     if string.starts_with(verb, "served-") {
         return served(verb, input, out, err, argv)
     }

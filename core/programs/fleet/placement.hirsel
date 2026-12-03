@@ -12,20 +12,37 @@ fn placement_declare(mut d: store.Declare) -> Result[store.Table[Bytes, Placemen
 
 fn placement_capacity(c: Control, hub: host_links.HostLinks, m: fleet_kernel.roster.Member) ->
     Result[(u64, u64), MoveError] {
-    if m.node == c.me || m.status != Serving {
+    if m.status != Serving {
         return Error(TargetNotServing)
     }
-    if !reachable(hub, m.node) {
-        return Error(TargetUnhealthy)
-    }
-    let Some(seen) = fresh_witness(c, hub, m.node) else {
-        return Error(TargetUnhealthy)
+    let slots = if m.node == c.me {
+        let Some((_, count)) = c.founder else {
+            return Error(TargetNotServing)
+        }
+        count
+    } else {
+        if !reachable(hub, m.node) {
+            return Error(TargetUnhealthy)
+        }
+        let Some(seen) = fresh_witness(c, hub, m.node) else {
+            return Error(TargetUnhealthy)
+        }
+        seen.slots
     }
     let used = reserved(c, m.node)
-    if used >= seen.slots {
+    if used >= slots {
         return Error(TargetFull)
     }
-    Ok((used, seen.slots - used))
+    Ok((used, slots - used))
+}
+
+fn placement_incarnation(c: Control, m: fleet_kernel.roster.Member) -> u64 {
+    if m.node == c.me {
+        if let Some((inc, _)) = c.founder {
+            return inc
+        }
+    }
+    m.incarnation
 }
 
 // Prefer the least occupied eligible host, then spare slots, then the lower node ID.
@@ -37,7 +54,7 @@ fn placement_target(c: Control, hub: host_links.HostLinks, command: platform.ope
                 return Error(TargetNotServing)
             }
             let _ = placement_capacity(c, hub, m)?
-            return Ok((m.node, m.incarnation))
+            return Ok((m.node, placement_incarnation(c, m)))
         }
     }
     let mut best: Option[(u64, u64, u64, u64)] = None
@@ -59,7 +76,7 @@ fn placement_target(c: Control, hub: host_links.HostLinks, command: platform.ope
                 continue
             }
         }
-        best = Some((used, free, m.node, m.incarnation))
+        best = Some((used, free, m.node, placement_incarnation(c, m)))
     }
     match best {
         Some(chosen) => Ok((chosen.2, chosen.3)),
@@ -122,6 +139,10 @@ pub fn place_command(mut c: Control, mut d: Deliveries, mut db: store.Db, hub: h
             return Error(PlacementConflict)
         }
         return clone(earlier.verdict)
+    }
+    if c.bucket != None && store.get(reader, store.snapshot(db), d.tables.catalog_keys,
+        c.me) ?=> |_| Storage != None {
+        let _ = founder_enroll(mut c, d, mut db, hub)
     }
     let prepared = plan_placement(mut c, d, mut db, hub, command)
     let (take edit, verdict): (Option[PlacementEdit], Result[(u64, u64), MoveError]) =

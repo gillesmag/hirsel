@@ -84,6 +84,7 @@ type HeadSource {
 /// never reused, and the table holds a row for each deployed Place, not a fixed set of slots.
 pub type Control {
     dns: Option[steering.State],
+    founder: Option[(u64, u64)],
     policy: fleet_kernel.move_kernel.Policy,
     me: u64,
     tables: ControlTables,
@@ -226,10 +227,10 @@ pub fn control_open(db: store.Db, me: u64, take tables: ControlTables,
             map.insert(mut erases, place, row.generation)
         }
     }
-    Ok(Control(dns: None, policy, me, tables: take tables, rows: take rows, fencing: take fencing,
-        fences_sent_ns: 0, erases: take erases, erases_sent_ns: 0, inventory: map.new(),
-        sent_at: map.new(), heads: map.new(), read_at: map.new(), source: None, witness: map.new(),
-        bucket: None))
+    Ok(Control(dns: None, founder: None, policy, me, tables: take tables, rows: take rows,
+        fencing: take fencing, fences_sent_ns: 0, erases: take erases, erases_sent_ns: 0,
+        inventory: map.new(), sent_at: map.new(), heads: map.new(), read_at: map.new(),
+        source: None, witness: map.new(), bucket: None))
 }
 
 /// Give the controller the bucket client it reads `place`'s head with. A Place
@@ -260,9 +261,9 @@ fn head_client(c: Control, place: u64) -> Result[Option[s3.Client], MoveError] w
     }
     let deadline = std.clock.deadline_after_ms(host.mono_ns(src.clock), HEAD_OP_MS)
     let client = s3.start(src.at.net, src.tasks, platform.fleet_place_bucket(src.at.bucket, place),
-        std.cred.from_secret(clone(src.at.access), secret.share(src.at.key), ""), None, System,
-        src.clock, src.random, s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
-        deadline) ?=> |_| NoHead
+        std.cred.from_secret(clone(src.at.access), secret.share(src.at.key),
+        clone(src.at.session_token)), None, System, src.clock, src.random,
+        s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64), deadline) ?=> |_| NoHead
     Ok(Some(take client))
 }
 
@@ -590,6 +591,9 @@ pub type OperatorAsk: codec + send =
     | Registered(u64, platform.operator.RegistrationKey)
     | RemovePlace(u64)
     | ConfirmBucketRevoked(u64)
+    | BucketRecipients
+    | EnrollFounder
+    | PlaceRestored(RestorePlacement)
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
@@ -614,6 +618,9 @@ pub type OperatorAnswer: codec + send =
     | HistoryUnavailable
     | BucketRevocationRecorded(u64, u64)
     | MustRevokeNode(u64)
+    | RecipientList(List[(u64, Bytes)])
+    | MissingRecipient(u64)
+    | FounderEnrolled(u64, u64)
 
 /// Answer one operator request. `DrainNode` commits the roster's drain intent before it
 /// answers, and the same request again returns the same receipt. `DrainRecord` answers
@@ -626,6 +633,33 @@ pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: ho
     let me = host_links.local_node(hub)
     let incarnation = host_links.local_incarnation(hub)
     match ask {
+        BucketRecipients => {
+            if !host_links.can_configure(hub) {
+                return NotController
+            }
+            match host_links.load(db, cell) {
+                Ok(take roster) => worker_recipients(db, roster, me, d.tables.worker_recipients),
+                Error(_) => DeployRefused(Storage),
+            }
+        },
+        PlaceRestored(input) => {
+            if !host_links.can_configure(hub) {
+                return NotController
+            }
+            match place_restored(mut c, mut d, mut db, hub, input) {
+                Ok((node, inc)) => Deployed(node, inc),
+                Error(e) => DeployRefused(e),
+            }
+        },
+        EnrollFounder => {
+            if !host_links.can_configure(hub) {
+                return NotController
+            }
+            match founder_enroll(mut c, d, mut db, hub) {
+                Ok((node, inc)) => FounderEnrolled(node, inc),
+                Error(e) => DeployRefused(e),
+            }
+        },
         ConfirmBucketRevoked(node) => {
             if !host_links.can_configure(hub) {
                 return NotController

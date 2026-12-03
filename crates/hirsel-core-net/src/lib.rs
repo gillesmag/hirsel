@@ -470,7 +470,7 @@ mod cred_grant;
 pub mod host_envelope;
 pub mod key_agreement;
 pub mod key_wrap;
-pub use cred_grant::{CredGrant, CredSource, StsSource};
+pub use cred_grant::{CredGrant, CredSource, StsSource, credential_expiration_ns};
 pub mod p256_key;
 pub mod packet_aead;
 pub mod packet_cipher;

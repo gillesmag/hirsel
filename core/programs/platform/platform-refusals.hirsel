@@ -46,7 +46,7 @@ fn class_of(e: Refused) -> operator.Class {
     }
 }
 
-fn refused_text(e: Refused) -> String {
+pub fn refused_text(e: Refused) -> String {
     match e {
         Full(_) => "full",
         Busy(_) => "busy",

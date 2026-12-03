@@ -169,6 +169,11 @@ impl Vault {
         )
         .map_err(|_| refused())
     }
+    pub(crate) fn open_envelope(&self, name: &str, bytes: &[u8]) -> io::Result<PrivateBytes> {
+        validate(name)?;
+        let value: Value = serde_json::from_slice(bytes).map_err(|_| refused())?;
+        Self::open_value(&self.host()?.open(self.config.as_deref())?, name, &value)
+    }
     pub(crate) fn resolve(&self, name: &str) -> io::Result<PrivateBytes> {
         let path = self.path(name)?;
         Self::open_value(
@@ -194,6 +199,36 @@ impl Vault {
     pub(crate) fn fleet_worker_envelope(&self, recipient: &Key) -> io::Result<Vec<u8>> {
         let bytes = self.resolve(FLEET_WORKER)?;
         encrypt(FLEET_WORKER, 1, recipient, &bytes)
+    }
+
+    pub(crate) fn worker_attached(&self) -> io::Result<bool> {
+        self.dir.join("worker-attached").try_exists()
+    }
+
+    pub(crate) fn attach_worker(&self, bytes: &[u8]) -> io::Result<()> {
+        match self.install(FLEET_WORKER, bytes, false) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                // A restart may replay the exact grant after installing the value.
+                let saved: Value = read(&self.path(FLEET_WORKER)?)?;
+                let received: Value = serde_json::from_slice(bytes).map_err(|_| refused())?;
+                let root = self.host()?.open(self.config.as_deref())?;
+                if saved.generation != received.generation
+                    || Self::open_value(&root, FLEET_WORKER, &saved)?[..]
+                        != Self::open_value(&root, FLEET_WORKER, &received)?[..]
+                {
+                    return Err(refused());
+                }
+            }
+            Err(error) => return Err(error),
+        }
+        let marker = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.dir.join("worker-attached"))?;
+        marker.sync_all()?;
+        File::open(&self.dir)?.sync_all()
     }
 
     pub(crate) fn recipient(&self) -> io::Result<Key> {

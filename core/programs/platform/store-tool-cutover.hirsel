@@ -1,0 +1,66 @@
+fn cutover_inventory(dir: Dir) -> Result[List[operator.BucketSource], Exit] waits {
+    let mut raw: Bytes = list.new()
+    std.file.read(dir, mut raw, "inventory") ?=> |_| Exit(status: 74)
+    let co: std.codec.Codec[operator.Answer] = std.codec.of()
+    let Ok(BucketSourcesAnswer(take list)) = std.codec.decode(co, raw) else {
+        return Error(usage())
+    }
+    Ok(take list)
+}
+
+pub fn fleet_bucket_command(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random,
+    out: Stdout, err: Stderr, input: Stdin, take dest: BucketAccess, verb: String, argv: Args) ->
+    Result[(), Exit] waits {
+    let BucketAccess(location: take root, credentials: take credentials) = take dest
+    let mut dst = open_tool_bucket(net, tasks, c, r, clone(root), take credentials, err)?
+    let inventory = cutover_inventory(work)?
+    if verb == "fleet-copy" {
+        let i = count_arg(argv, 1)?
+        let place = count_arg(argv, 2)?
+        if i >= list.len(inventory) || place == 0 {
+            return Error(usage())
+        }
+        let _ = s3.set_prefix(mut dst, clone(platform.fleet_place_bucket(root, place).prefix))
+        let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+        let scratch = host.mkdtemp(work, mut name) ?=> |_| Exit(status: 74)
+        let selected = platform.copy_bucket_child(tasks, from, scratch, c, r, inventory[i], place,
+            mut dst, ARCHIVE_OP_MS)
+        let _ = host.remove_tree(work, name)
+        let (take child, take owner) = match take selected {
+            Ok(take found) => take found,
+            Error(take why) => return refused(err, platform.refused_text(take why)),
+        }
+        let co: std.codec.Codec[platform.BucketChild] = std.codec.of()
+        let mut raw: Bytes = list.new()
+        std.codec.encode(co, mut raw, child) ?=> |_| Exit(status: 74)
+        std.file.write(work, "child-\(i)", raw) ?=> |_| Exit(status: 74)
+        stdout.write(out, "verified\n") ?=> |_| Exit(status: 74)
+        // EOF on the private pipe releases this predecessor even when the CLI dies.
+        let mut byte: Bytes = list.with_capacity(1)
+        let _ = stdin.read(input, mut byte, Never)
+        store.close(take owner) ?=> |_| Exit(status: 74)
+        return Ok(())
+    }
+    if verb != "fleet-commit" {
+        return Error(usage())
+    }
+    let mut rows: List[platform.BucketChild] = list.with_capacity(list.len(inventory))
+    let co: std.codec.Codec[platform.BucketChild] = std.codec.of()
+    for i in 0u64 .. list.len(inventory) {
+        let mut raw: Bytes = list.new()
+        std.file.read(work, mut raw, "child-\(i)") ?=> |_| Exit(status: 74)
+        let child = std.codec.decode(co, raw) ?=> |_| usage()
+        list.push(mut rows, take child)
+    }
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.create = Some(false)
+    let mut db = store.open(tasks, from, c, r, options) ?=> |_| Exit(status: 74)
+    let id = attempt_arg(argv, 1)?
+    let decision = platform.install_bucket_cutover(mut db, mut dst, r, take rows,
+        clone(bytebuf.view_inline(id, 0, 16)), ARCHIVE_OP_MS)
+    store.close(take db) ?=> |_| Exit(status: 74)
+    match take decision {
+        Ok(()) => Ok(()),
+        Error(take why) => refused(err, platform.refused_text(take why)),
+    }
+}

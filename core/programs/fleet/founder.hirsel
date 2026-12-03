@@ -1,0 +1,171 @@
+// The founder's Catalog is a separate process at the controller's private local
+// socket. It proves its own identity using the same signed enrollment as a worker.
+fn local_catalog(c: Control, ask: platform.operator.Ask) -> Result[platform.operator.Answer,
+    MoveError] waits {
+    let Some(src) = view c.source else {
+        return Error(NoHead)
+    }
+    let due = At(src.clock, std.clock.deadline_after_ms(host.mono_ns(src.clock), HEAD_OP_MS))
+    match platform.operator.exchange(src.at.net, "fleet", "operator.sock", ask, 1048576u64, due) {
+        Some(take reply) => Ok(take reply),
+        None => Error(TargetUnhealthy),
+    }
+}
+
+fn founder_enroll(mut c: Control, d: Deliveries, mut db: store.Db, hub: host_links.HostLinks) ->
+    Result[(u64, u64), MoveError] waits {
+    c.founder = None
+    let Some(own) = host_links.member(hub, c.me) else {
+        return Error(TargetNotServing)
+    }
+    if own.status != Serving || c.bucket == None {
+        return Error(TargetNotServing)
+    }
+    let CatalogAttestationAnswer(key) = local_catalog(c, CatalogAttestationAsk)? else {
+        return Error(TargetUnhealthy)
+    }
+    if list.len(key) != 32 {
+        return Error(PlacementConflict)
+    }
+    let candidate = join_seed(c, d, own)
+    let NodeAnswer(current) = local_catalog(c, NodeAsk)? else {
+        return Error(TargetUnhealthy)
+    }
+    let seed = match current.seed {
+        Some(prior) if current.enrolled == Some(own.node) && prior.fleet_key ==
+            candidate.fleet_key && prior.bucket == candidate.bucket => clone(prior),
+        Some(_) => return Error(PlacementConflict),
+        None => take candidate,
+    }
+    let pin = fleet_kernel.roster.pin_digest(own.pin)
+    let held: Bytes = clone(bytebuf.view_inline(pin, 0, 32))
+    let attested = platform.operator.enrollment_message(own.node, held,
+        platform.operator.seed_digest(seed), key)
+    let Some(take signature) = sign_bytes(d.signer, attested) else {
+        return Error(Storage)
+    }
+    let ran = store.run(mut db, None, (store.copy_env(d.tables.catalog_keys), own.node,
+        store.copy_env(key)), fn(mut tx, e) -> Result[bool, store.Error] {
+        if let Some(prior) = store.fetch(tx, e.0, e.1)? {
+            return Ok(prior == e.2)
+        }
+        store.put(mut tx, e.0, e.1, clone(e.2))?
+        Ok(true)
+    }) ?=> |_| Storage
+    let Committed(done) = ran else {
+        return Error(Storage)
+    }
+    if !done.value {
+        return Error(PlacementConflict)
+    }
+    store.durable(mut db, done.ticket) ?=> |_| Storage
+    let NodeAnswer(node) = local_catalog(c,
+        EnrollAsk(own.node, clone(seed), take held, take signature))? else {
+        return Error(PlacementConflict)
+    }
+    if node.enrolled != Some(own.node) || node.seed != Some(seed) {
+        return Error(PlacementConflict)
+    }
+    c.founder = Some((node.incarnation, node.max_places))
+    Ok((own.node, node.incarnation))
+}
+
+fn restored_order(o: Order, seat: platform.operator.RestoredSeat) ->
+    platform.operator.RestoredAssignment {
+    platform.operator.RestoredAssignment(group: clone(o.group), place: o.place, node: o.node,
+        incarnation: o.incarnation, generation: o.generation, seat: clone(seat))
+}
+
+pub type RestorePlacement: codec + send {
+    group: String,
+    place: u64,
+    node: u64,
+    child: store.StoreId,
+    boundary: String,
+    branch: u32,
+    version: u64,
+    at: u64,
+    main_version: u64,
+    main_at: u64,
+    activation: u64,
+    binding: Inline[u8, 32],
+    attempt: Inline[u8, 16],
+}
+
+// Sign only the verified child's first writer order. The Place table and the
+// deliverable order survive the same commit, including a lost local reply.
+fn place_restored(mut c: Control, mut d: Deliveries, mut db: store.Db, hub: host_links.HostLinks,
+    input: RestorePlacement) -> Result[(u64, u64), MoveError] waits {
+    if input.place == 0 || input.activation == 0 || string.byte_len(input.group) == 0 ||
+        string.byte_len(input.group) > GROUP_BYTES {
+        return Error(InvalidRequest)
+    }
+    let Some(m) = host_links.member(hub, input.node) else {
+        return Error(TargetNotServing)
+    }
+    if let Some(sent) = map.get(d.rows, input.place) {
+        if let Some(seat) = view sent.restored {
+            if sent.order.node == input.node && sent.order.group == input.group && seat.hi ==
+                input.child.hi && seat.lo == input.child.lo {
+                return Ok((m.node, sent.order.incarnation))
+            }
+        }
+        return Error(PlacementConflict)
+    }
+    if map.contains(c.rows, input.place) {
+        return Error(Busy)
+    }
+    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    if let Some(_) = store.get(reader, store.snapshot(db), c.tables.removals,
+        input.place) ?=> |_| Storage {
+        return Error(Busy)
+    }
+    if m.node == c.me {
+        let _ = founder_enroll(mut c, d, mut db, hub)?
+    }
+    let _ = placement_capacity(c, hub, m)?
+    let Some(token) = store.decode_restore_token(input.boundary) else {
+        return Error(InvalidRequest)
+    }
+    let Some(take client) = head_client(c, input.place)? else {
+        return Error(NoHead)
+    }
+    let mut dst = take client
+    let restored = store.Restored(child: input.child, point: store.RestorePoint(token,
+        branch: input.branch, version: input.version, at: input.at,
+        main_version: input.main_version, main_at: input.main_at, activation: input.activation,
+        binding: input.binding), attempt: input.attempt)
+    let pair = store.verify_restored_bucket(mut dst, restored, HEAD_OP_MS) ?=> |_| NoHead
+    let incarnation = if m.node == c.me {
+        let (catalog_inc, _) = option.unwrap(c.founder)
+        catalog_inc
+    } else {
+        m.incarnation
+    }
+    let (take base, take unsigned) = assignment_rows(mut c, d, input.place, input.group, m.node,
+        incarnation)?
+    let mut row = take base
+    row.head_store = Some(input.child)
+    let mut sent = take unsigned
+    let seat = platform.operator.RestoredSeat(hi: input.child.hi, lo: input.child.lo,
+        epoch: pair.epoch, holder: clone(pair.holder))
+    let body = platform.operator.restored_assignment_message(restored_order(sent.order, seat))
+    let Some(take signature) = sign_bytes(d.signer, body) else {
+        return Error(Storage)
+    }
+    sent.signature = take signature
+    sent.restored = Some(take seat)
+    let ran = store.run(mut db, None, (store.copy_env(c.tables.places), store.copy_env(d.tables),
+        store.copy_env(row), store.copy_env(sent)), fn(mut tx, e) -> Result[(), store.Error] {
+        store.put(mut tx, e.0, e.3.order.place, clone(e.2))?
+        put_delivery(mut tx, e.1, e.3)
+    }) ?=> |_| Storage
+    let Committed(done) = ran else {
+        return Error(Storage)
+    }
+    store.durable(mut db, done.ticket) ?=> |_| Storage
+    map.insert(mut c.rows, input.place, take row)
+    map.insert(mut d.rows, input.place, take sent)
+    map.insert(mut d.sent_at, input.place, 0u64)
+    Ok((m.node, incarnation))
+}

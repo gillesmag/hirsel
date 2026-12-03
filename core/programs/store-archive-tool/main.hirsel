@@ -22,14 +22,14 @@ fn field(vars: Env, prefix: String, suffix: String) -> Result[String, Exit] {
 }
 
 fn coordinates(vars: Env, prefix: String) -> Result[s3.Bucket, Exit] {
-    Ok(s3.Bucket(endpoint: field(vars, prefix, "_ENDPOINT")?, aws_region: field(vars, prefix,
-        "_REGION")?, bucket: field(vars, prefix, "_BUCKET")?, prefix: field(vars, prefix,
-        "_PREFIX")?, style: Path))
+    Ok(s3.Bucket(endpoint: field(vars, prefix, "_ENDPOINT")?,
+        aws_region: field(vars, prefix, "_REGION")?, bucket: field(vars, prefix, "_BUCKET")?,
+        prefix: field(vars, prefix, "_PREFIX")?, style: Path))
 }
 
 fn credentials(vars: Env, prefix: String, key: Secret) -> Result[std.cred.Credentials, Exit] {
-    Ok(std.cred.from_secret(field(vars, prefix, "_ACCESS")?, secret.share(key), field(vars, prefix,
-        "_TOKEN")?))
+    Ok(std.cred.from_secret(field(vars, prefix, "_ACCESS")?, secret.share(key),
+        field(vars, prefix, "_TOKEN")?))
 }
 
 fn optional_coordinate(vars: Env, prefix: String) -> Result[Option[s3.Bucket], Exit] {
@@ -40,10 +40,17 @@ fn optional_coordinate(vars: Env, prefix: String) -> Result[Option[s3.Bucket], E
 }
 
 pub fn bucket_main(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random, out: Stdout,
-    err: Stderr, reader: Secret, writer: Secret, vars: Env, argv: Args) -> Result[(), Exit] waits {
+    err: Stderr, reader: Secret, writer: Secret, vars: Env, argv: Args, input: Stdin) -> Result[(),
+    Exit] waits {
     let dest = platform.store_tool.BucketAccess(location: coordinates(vars, "HIRSEL_CHILD")?,
         credentials: credentials(vars, "HIRSEL_CHILD", writer)?)
     let parent = archive_setting(vars, "HIRSEL_ARCHIVE_PARENT")?
+    if let Some(verb) = args.get(argv, 0) {
+        if string.starts_with(verb, "fleet-") {
+            return platform.store_tool.fleet_bucket_command(from, work, net, tasks, c, r, out, err,
+                input, take dest, verb, argv)
+        }
+    }
     let archive: Option[(platform.store_tool.BucketAccess, String)] = if parent == "" {
         None
     } else {
@@ -51,6 +58,7 @@ pub fn bucket_main(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r: Ra
             credentials: credentials(vars, "HIRSEL_ARCHIVE", reader)?), parent))
     }
     platform.store_tool.bucket_command(from, work, net, tasks, c, r, out, err, take dest,
-        take archive, optional_coordinate(vars, "HIRSEL_SOURCE_PLACE")?, optional_coordinate(vars,
-        "HIRSEL_HOST_STREAM")?, archive_setting(vars, "HIRSEL_CHILD_LEVEL")?, argv)
+        take archive, optional_coordinate(vars, "HIRSEL_SOURCE_PLACE")?,
+        optional_coordinate(vars, "HIRSEL_HOST_STREAM")?,
+        archive_setting(vars, "HIRSEL_CHILD_LEVEL")?, argv)
 }

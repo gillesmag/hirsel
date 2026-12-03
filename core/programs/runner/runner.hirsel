@@ -997,7 +997,7 @@ pub fn compute[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
         Some(checked_argument(ca, n, s)), take row)
 }
 
-fn current_description(db: store.Db) -> Result[Option[Bytes], store.Error] waits {
+pub fn current_description(db: store.Db) -> Result[Option[Bytes], store.Error] waits {
     let Some(take raw) = activation_description_at(db, 0u8)? else {
         return Ok(None)
     }

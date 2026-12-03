@@ -30,8 +30,17 @@ fn write_row(mut tx: store.Tx, h: Handles, _caller: runner.Caller, take row: (u6
     Ok(())
 }
 
+fn row_matches(tx: store.Tx, h: Handles, take row: (u64, Bytes)) -> Result[runner.Answer[bool],
+    Capacity] {
+    let (key, take expected) = take row
+    let found = result.unwrap(store.fetch(tx, h.rows, key))
+    Ok(runner.Answer(value: found == Some(take expected), covers: runner.covers()))
+}
+
 fn place(mut registry: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
     runner.allow_bucket_cutover(mut registry)
+    runner.query(mut registry, code.describe(row_matches), runner.slots(), 65536u64,
+        runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut registry, code.describe(write_row), 65536u64,
         runner.DEFAULT_STEPS)
 }

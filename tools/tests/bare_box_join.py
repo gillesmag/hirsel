@@ -45,6 +45,15 @@ def exercise(hirsel):
         def roster():
             return json.loads(run(hirsel, 'fleet', 'status', '--state', control, '--json', env=env))['nodes']
 
+        local_env = {name: value for name, value in env.items()
+                     if not name.startswith('HIRSEL_FLEET_BUCKET_')}
+        with process([hirsel, 'fleet', 'control', '--state', control, '--listen', '127.0.0.2:7444'],
+                     local_env, control / 'fleet.sock'):
+            before = roster()
+            up(invite(), refused='run hirsel fleet bucket')
+            assert [(n['node'], n['incarnation']) for n in roster()] == [
+                (n['node'], n['incarnation']) for n in before]
+
         with process([hirsel, 'fleet', 'control', '--state', control, '--listen', '127.0.0.2:7444'],
                      env, control / 'fleet.sock'):
             before = [(n['node'], n['incarnation']) for n in roster()]

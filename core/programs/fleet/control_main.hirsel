@@ -250,11 +250,27 @@ fn dns_steering(encoded: String, clock: Clock) -> Option[DnsSteering] {
         edges: take edges))
 }
 
+fn controller_schema(mut db: store.Db, mode: store.Mode) -> Result[(store.Cell[
+    fleet_kernel.roster.Roster], live.ControlTables, live.DeliveryTables, store.Table[u64, bool],
+    store.Cell[u64]), store.Error] waits {
+    let mut decl = store.declare(db, mode)?
+    let roster = host_links.declare(mut decl)?
+    let control = live.control_declare(mut decl)?
+    let delivery = live.delivery_declare(mut decl, store.snapshot(db))?
+    let intents = steering.declare(mut decl)?
+    let epoch = store.declare_cell(mut decl, "fleet.controller_incarnation", std.codec.of_u64())?
+    store.seal(mut db, take decl)?
+    Ok((roster, take control, take delivery, intents, epoch))
+}
+
 pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args, err: Stderr,
     vars: Env, input: Stdin, sealer_out: Stdout) -> Result[(), Exit] waits {
     let node = 1u64
     let Some(listen_text) = args.get(argv, 0u64) else {
         return Error(refuse(err, "control", "expected LISTEN", 64u8))
+    }
+    if listen_text == "--hold-worker-roster" {
+        return hold_worker_roster(tasks, d, c, r, node, input, sealer_out, err)
     }
     let Ok(listen) = std.net.parse_addr(listen_text) else {
         return Error(refuse(err, "control", "--listen expects IP:PORT", 64u8))
@@ -274,7 +290,7 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         return Error(
             refuse(err, "control", "STATE/identity/cert.der has no usable public key", 66u8))
     }
-    let places = match live.fleet_bucket(n, bucket_settings(vars, keys)) {
+    let places = match controller_places(n, vars, keys) {
         Ok(take found) => take found,
         Error(name) => {
             let mut why = string.from("Missing(\"")
@@ -292,18 +308,8 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         return Error(refuse(err, "control", "cannot open STATE/store", 74u8))
     }
     let mut db = take opened
-    let Ok(take first) = store.declare(db, Migrate) else {
-        return Error(refuse(err, "control", "cannot declare STATE/store", 74u8))
-    }
-    let mut decl = take first
-    let words: std.codec.Codec[u64] = std.codec.of()
-    let (Ok(take cell), Ok(take table), Ok(take sent), Ok(take intents), Ok(take epoch)) = (
-        host_links.declare(mut decl), live.control_declare(mut decl), live.delivery_declare(
-        mut decl, store.snapshot(db)), steering.declare(mut decl), store.declare_cell(mut decl,
-        "fleet.controller_incarnation", take words)) else {
-        return Error(refuse(err, "control", "cannot declare STATE/store", 74u8))
-    }
-    if let Error(_) = store.seal(mut db, take decl) {
+    let Ok((cell, take table, take sent, intents, epoch)) = controller_schema(mut db,
+        Migrate) else {
         return Error(refuse(err, "control", "cannot declare STATE/store", 74u8))
     }
     let Some(incarnation) = next_incarnation(mut db, epoch) else {
@@ -370,6 +376,7 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         return Error(refuse(err, "control", "cannot read the delivery table", 74u8))
     }
     let mut deliveries = take opened_deliveries
+    deliveries.local_catalog_net = Some(n)
     if let Some(text) = setting(vars, "HIRSEL_FLEET_WORKER_RECOVERY") {
         let mut recovery: Bytes = list.new()
         if !std.hex.decode(mut recovery, string.as_bytes(text)) || list.len(recovery) != 32 {
@@ -408,6 +415,13 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
                     let _ = host_links.admit(mut hub, mut db, cell, req)
                 },
                 Message(node: from_node, incarnation: inc, data: data, ..) => {
+                    if let Some(WorkerBucketRead(at)) = live.decode(data) {
+                        if let Error(_) = live.serve_worker_bucket(control, deliveries, db, mut hub,
+                            keys, from_node, inc, at) {
+                            return Error(refuse(err, "control", "cannot read worker grant", 74u8))
+                        }
+                        continue
+                    }
                     if let Error(Storage) = live.control_message(mut control, mut db, mut hub,
                         from_node, inc, data) {
                         return Error(refuse(err, "control", "the control table failed", 74u8))
@@ -730,17 +744,73 @@ fn ask_invite(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr
     }
 }
 
+fn write_recipients(take received: Option[live.OperatorAnswer], out: Stdout, err: Stderr) -> Result[
+    (), Exit] waits {
+    match received {
+        Some(RecipientList(rows)) => {
+            let mut line = string.from("[")
+            for i in 0u64 .. list.len(rows) {
+                if i != 0 {
+                    string.push(mut line, ",")
+                }
+                string.push(mut line, "{\"node\":")
+                string.push_u64(mut line, rows[i].0)
+                string.push(mut line, ",\"recipient\":\"")
+                std.hex.encode(mut line, rows[i].1)
+                string.push(mut line, "\"}")
+            }
+            string.push(mut line, "]\n")
+            let _ = stdout.write(out, line)
+            Ok(())
+        },
+        Some(MissingRecipient(node)) => {
+            let mut why = string.from("authenticate a BB-6 recipient for serving node ")
+            string.push_u64(mut why, node)
+            Error(refuse(err, "bucket", why, 65u8))
+        },
+        _ => Error(refuse(err, "bucket", "cannot read the controller's worker recipients", 75u8)),
+    }
+}
+
+// The maintenance process keeps its pipe open from preflight through Catalog
+// retirement. Holding this Db also excludes a separately started controller.
+fn hold_worker_roster(tasks: Tasks, d: Dir, clock: Clock, random: Random, me: u64, input: Stdin,
+    out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+    let mut op = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    op.settings.create = Some(false)
+    let mut db = store.open(tasks, d, clock, random, op) ?=> |_| refuse(err, "bucket",
+        "cannot lock the controller Store", 75)
+    let (roster, _, take delivery, _, _) = controller_schema(mut db, Open) ?=> |_| Exit(status: 74)
+    let rows = host_links.load(db, roster) ?=> |_| Exit(status: 74)
+    write_recipients(Some(live.worker_recipients(db, rows, me, delivery.worker_recipients)), out,
+        err)?
+    let mut byte: Bytes = list.with_capacity(1)
+    let _ = stdin.read(input, mut byte, Never)
+    store.close(take db) ?=> |_| Exit(status: 74)
+    Ok(())
+}
+
 // `status FORMAT`, `drain FORMAT NODE MODE LIMIT_MS` or `invite ...`, as
 // `hirsel fleet` passes them: FORMAT
 // is `json` or `text`, MODE is `wait` or `once`, and a zero limit waits without end. A drain
 // prints its acceptance at once. A wait then rereads the record by its receipt, one
 // connection per read, until the record is completed, so a lost connection costs one poll
 // and a restarted controller refuses the old receipt instead of answering for it.
-pub fn ask(n: Net, c: Clock, argv: Args, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+pub fn ask(n: Net, c: Clock, argv: Args, out: Stdout, err: Stderr, input: Stdin) -> Result[(),
+    Exit] waits {
     let (Some(verb), Some(format)) = (args.get(argv, 0u64), args.get(argv, 1u64)) else {
         return Error(refuse(err, "status", "expected status or drain and a format", 64u8))
     }
     let json = format == "json"
+    if verb == "bucket-founder" {
+        return match exchange(n, c, EnrollFounder) {
+            Some(FounderEnrolled(1u64, _)) => Ok(()),
+            _ => Error(refuse(err, verb, "controller refused founder enrollment", 75)),
+        }
+    }
+    if verb == "bucket-open" {
+        return open_bucket_child(n, c, input, err)
+    }
     if verb == "status" {
         return match exchange(n, c, FleetStatus) {
             Some(FleetRecord(all)) => {
@@ -750,6 +820,9 @@ pub fn ask(n: Net, c: Clock, argv: Args, out: Stdout, err: Stderr) -> Result[(),
             Some(other) => Error(refuse(err, verb, refusal(other), 1u8)),
             None => Error(refuse(err, verb, "no controller answers on STATE/fleet.sock", 75u8)),
         }
+    }
+    if verb == "bucket-recipients" {
+        return write_recipients(exchange(n, c, BucketRecipients), out, err)
     }
     if verb == "invite" {
         return ask_invite(n, c, argv, json, out, err)

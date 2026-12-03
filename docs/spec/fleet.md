@@ -961,6 +961,20 @@ the same Place on its own Store.
   Forwarding a network client's or group's exchange over the same link confers no
   ingress grant.
 
+A Bare-Box host joining with `hirsel up --join` needs a Bucket in its invitation.
+On a Fleet of one, run `hirsel fleet bucket s3://…` before inviting the second
+box. The installer checks the invitation before redeeming it or publishing host
+state. Low-level enrollment can omit a Bucket. When a host supplies its BB-6
+recipient, the controller commits the signed recipient with the node and Catalog
+attestation before acknowledging the enrollment.
+
+Bucket attachment checks each serving worker's enrolled recipient before
+retiring a Directory. A missing recipient identifies the node that needs
+authenticated re-attestation. A previously enrolled worker receives its sealed
+credential and coordinates over the pinned link. Its Catalog verifies the Fleet
+signature binding the node, Catalog attestation, coordinates and ciphertext.
+The launcher must open that envelope before the Catalog pins the Bucket.
+
 **What enrollment carries.** The token carries the controller’s pinned link address
 and identity, the assignment public key, public bucket coordinates, an absolute expiry
 in Unix milliseconds and a fresh 32-byte secret. The operator transfers the token
@@ -1094,6 +1108,30 @@ Rejected: `host.bucket.endpoint`, `.name` and `.prefix` as host settings mirrori
 `fleet.bucket.*`. A host whose prefix differed from the controller's would open a Store
 the controller never reads, and every move would end `NoHead` with nothing naming the
 cause.
+
+### Attaching the founder's Places
+
+On the installed founder, `sudo hirsel fleet bucket s3://BUCKET[/PREFIX]`
+moves the Fleet's managed Directory groups together. The command uses the host's
+sealed `fleet_bucket` credential. To initialize one, supply `AWS_ACCESS_KEY_ID`
+and `AWS_SECRET_ACCESS_KEY` in the command environment. A session token requires
+`AWS_SESSION_TOKEN` and `AWS_CREDENTIAL_EXPIRATION`. An uninitialized host also
+requires its public `HIRSEL_FLEET_RECOVERY_RECIPIENT`. `AWS_REGION` and
+`AWS_ENDPOINT_URL_S3` select the region and endpoint.
+
+The founder checks every group's admitted backing capability before stopping
+service. During maintenance it holds the Directory writers, captures their
+acknowledged heads, and verifies a fresh StoreId in a fresh Place prefix for
+each group. The Catalog checks the same inventory and switches ownership for
+all groups in one durable transaction. A refused write or verification leaves
+the Directory groups authoritative. Retrying captures their current heads.
+
+The founder enrolls its Catalog and signs the first assignment for each verified
+child. The Catalog permits Bucket routing after the assigned Place reports its
+matching open. Group names, incarnations and releases survive the change.
+Repeating the command with the selected coordinates resumes delivery of any
+pending first seats. The Catalog's durable attachment identifies the receipts
+to resume after interruption.
 
 ### The seat
 

@@ -398,6 +398,7 @@ pub type Request: codec + send =
     | SuspendServing(Child)
     | RestoreOperation(u64, Bytes)
     | EraseSeat(u64, u64, Seat, Bytes)
+    | InstallWorkerBucket(u64, Bytes)
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
 // Place is registered under it (never registered, or removed), the Place is registered and
@@ -491,6 +492,7 @@ pub type Event: codec + send =
     | OperatorOffer(u64, Bytes, bool)
     | RestoreResult(u64, Bytes)
     | SeatStoreDeleted(u64, u64, Bytes)
+    | WorkerBucketInstalled(u64, bool)
 
 pub fn role_of(m: Mode) -> Role noalloc {
     match m {
@@ -945,6 +947,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         PlaceFound(_, _) => (),
         // A test reads the start from the requests it returned and answers `LinkEnded`.
         StartLink(_, _, _, _) => (),
+        InstallWorkerBucket(_, _) => (),
         EdgeRoutes(_) => (),
         StartJournal(..) => (),
         JournalDecision(..) => (),

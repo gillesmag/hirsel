@@ -36,7 +36,8 @@ type AssignmentRow: codec + send {
     place: u64,
     incarnation: u64,
     generation: u64,
-    journal_store: Option[store.StoreId]
+    journal_store: Option[store.StoreId],
+    restored: Option[operator.RestoredSeat],
 }
 
 // Place slots fleet@1 holds on this node for a move of `group` (§14.12.3), until the
@@ -118,7 +119,13 @@ pub fn enrolled(h: Host) -> Option[u64] noalloc {
 // The join seed this host pinned at enrollment, or None before enrollment.
 pub fn pinned_seed(h: Host) -> Option[operator.Seed] {
     match h.node.enrolled {
-        Some(e) => Some(clone(e.seed)),
+        Some(e) => {
+            let mut effective: operator.Seed = clone(e.seed)
+            if let Some(coords) = view h.attached_bucket {
+                effective.bucket = Some(clone(coords))
+            }
+            Some(take effective)
+        },
         None => None,
     }
 }
@@ -163,6 +170,70 @@ fn enroll_turn(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refuse
         h.node = take row
     }
     done
+}
+
+// The signed grant can attach a previously unseated worker once. Its coordinates
+// become authoritative only after its launcher has opened the BB-6 envelope.
+fn receive_worker_bucket(mut h: Host, conn: u64, grant: operator.WorkerBucket, sig: Bytes,
+    mut out: List[launcher.Request]) waits {
+    let Ok(key) = catalog_public_key(h) else {
+        refuse(mut h, conn, StoreClass, "cannot read Catalog attestation")
+        return
+    }
+    if enrolled(h) != Some(grant.node) || key != grant.catalog || !fleet_signed(h,
+        operator.worker_bucket_message(grant), sig) {
+        refuse(mut h, conn, DeniedClass, "wrong Fleet worker grant")
+        return
+    }
+    if let Some(already) = fleet_bucket(h) {
+        if already != grant.coordinates {
+            refuse(mut h, conn, DeniedClass, "another Bucket is pinned")
+        } else {
+            let observed = node_view(h)
+            answer_observation(mut h, conn, take observed)
+        }
+        return
+    }
+    if h.pending_bucket != None {
+        refuse(mut h, conn, BusyClass, "installing worker credential")
+        return
+    }
+    h.pending_bucket = Some((conn, clone(grant.coordinates)))
+    list.push(mut out, InstallWorkerBucket(conn, clone(grant.envelope)))
+}
+
+fn worker_bucket_installed(mut h: Host, conn: u64, opened: bool) waits {
+    let waiting_conn = match h.pending_bucket {
+        Some((id, _)) => Some(id),
+        None => None,
+    }
+    if waiting_conn != Some(conn) {
+        return
+    }
+    let Some((_, take coordinates)) = replace(mut h.pending_bucket, None) else {
+        return
+    }
+    if !opened {
+        refuse(mut h, conn, DeniedClass, "launcher refused the worker envelope")
+        return
+    }
+    let r = store.run(mut h.db, None,
+        (store.copy_env(h.t.worker_bucket), store.copy_env(coordinates)), fn(mut tx, e) -> Result[
+        (), Refused] {
+        st(store.cell_set(mut tx, e.0, clone(e.1)))
+    })
+    let observed = match decided(mut h, take r) {
+        Ok(()) => {
+            h.attached_bucket = Some(take coordinates)
+            h.policy.bucket_credential = Some("Fleet seat Cred sealed:fleet_bucket kdf")
+            match synced(mut h) {
+                Ok(()) => node_view(h),
+                Error(e) => Error(clone(e)),
+            }
+        },
+        Error(e) => Error(clone(e)),
+    }
+    answer_observation(mut h, conn, take observed)
 }
 
 // Asks the launcher to run the `fleet_link` helper for this incarnation, when the host is
@@ -309,7 +380,7 @@ fn assign_turn(mut h: Host, a: Assignment, sig: Bytes) -> Result[List[launcher.R
     if !fleet_signed(h, assignment_message(a), sig) {
         return Error(Denied("assignment signature"))
     }
-    accept(mut h, a, list.new())
+    accept(mut h, a, list.new(), None)
 }
 
 const MOVE_CONTEXT: String = "hirsel platform move v2"
@@ -516,7 +587,7 @@ fn move_turn(mut h: Host, a: Assignment, claim: Bytes, sig: Bytes) -> Result[Lis
     if permit_epoch(claim) == None {
         return Error(Missing("claim_auth"))
     }
-    accept(mut h, a, clone(claim))
+    accept(mut h, a, clone(claim), None)
 }
 
 // The Place another group of this host's catalog holds as `place`, which `group` then cannot
@@ -544,7 +615,10 @@ pub fn group_place(h: Host, group: String) -> Result[Option[u64], Refused] waits
 
 fn fleet_bucket(h: Host) -> Option[operator.BucketCoordinates] {
     match h.node.enrolled {
-        Some(e) => clone(e.seed.bucket),
+        Some(e) => match h.attached_bucket {
+            Some(coords) => Some(clone(coords)),
+            None => clone(e.seed.bucket),
+        },
         None => None,
     }
 }
@@ -623,15 +697,30 @@ fn fence_genesis(mut h: Host, place: u64, node: u64, incarnation: u64, generatio
 }
 
 fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] waits {
-    let Some(coords) = fleet_bucket(h) else {
-        return Ok(None)
-    }
     let reader = st(store.reader(h.db, 0u64))?
     let snap = store.snapshot(h.db)
+    let Some(group) = st(store.get(reader, snap, h.t.groups, name))? else {
+        return Error(Unknown)
+    }
+    let required = st(store.get(reader, snap, h.t.bucket_places, group.incarnation))?
+    let Some(coords) = fleet_bucket(h) else {
+        if !is_none(required) {
+            return Error(Denied("restored Place is waiting for its Fleet seat"))
+        }
+        return Ok(None)
+    }
     let Some(assignment) = st(store.get(reader, snap, h.t.assignments, name))? else {
+        if !is_none(required) {
+            return Error(Denied("restored Place is waiting for its Fleet assignment"))
+        }
         return Ok(None)
     }
     let place = assignment.place
+    if let Some(expected) = required {
+        if expected != place {
+            return Error(Denied("assignment differs from restored Place"))
+        }
+    }
     if let Some(floor) = st(store.get(reader, snap, h.t.genesis_floors, place))? {
         if assignment.generation < floor {
             return Error(Stale(floor))
@@ -673,8 +762,21 @@ fn serving_launch(name: String, g: GroupRow, gen: u64, activation: u64, assembly
 
 // A verified assignment. `claim` is the move's claim, or empty when the group was not
 // moved: the launch this assignment starts opens under exactly that.
-fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Request],
-    Refused] waits {
+fn accept_restored(mut h: Host, order: operator.RestoredAssignment, signature: Bytes) -> Result[
+    List[launcher.Request], Refused] waits {
+    if !fleet_signed(h, operator.restored_assignment_message(order), signature) {
+        return Error(Denied("restored assignment signature"))
+    }
+    if is_none(fleet_bucket(h)) {
+        return Error(Denied("a restored assignment needs a pinned Bucket"))
+    }
+    let a = Assignment(group: clone(order.group), place: order.place, node: order.node,
+        incarnation: order.incarnation, generation: order.generation)
+    accept(mut h, a, list.new(), Some(clone(order.seat)))
+}
+
+fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.RestoredSeat]) ->
+    Result[List[launcher.Request], Refused] waits {
     if enrolled(h) != Some(a.node) {
         return Error(Denied("assignment for another node"))
     }
@@ -689,7 +791,7 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
     let bucket_host = !is_none(fleet_bucket(h))
     let credentials = h.policy.bucket_credential != None
     let row = AssignmentRow(place: a.place, incarnation: a.incarnation, generation: a.generation,
-        journal_store: None)
+        journal_store: None, restored: clone(restored))
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(a.group), store.copy_env(row), store.copy_env(
@@ -723,6 +825,9 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
                     return Error(Stale(prior.generation))
                 }
                 if prior.generation == call_env.1.generation {
+                    if prior.restored != call_env.1.restored {
+                        return Error(Denied("conflicting restored assignment"))
+                    }
                     return Ok(None)
                 }
             }
@@ -731,7 +836,17 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
             // relay's retry after the row is `Clean` takes it whole. A plain assignment to a
             // running group only records its generation.
             let w = st(store.fetch(tx, call_env.3.wake, call_env.0))? ?=> |_| Unknown
-            if call_env.5 && is_none(recorded) && (w.gen != 0u64 || !is_none(found.store_id)) {
+            if let Some(seat) = view call_env.1.restored {
+                let expected = st(store.fetch(tx, call_env.3.bucket_places, found.incarnation))?
+                if expected != Some(call_env.1.place) || found.store_id != Some((seat.hi,
+                    seat.lo)) || found.store_claim != Some(
+                    (w.gen, (seat.epoch, clone(seat.holder)))) || is_none(
+                    st(store.fetch(tx, call_env.3.restored_groups, found.incarnation))?) {
+                    return Error(
+                        Denied("restored assignment does not match the verified Bucket child"))
+                }
+            } else if call_env.5 && is_none(recorded) && (w.gen != 0u64 || !is_none(
+                found.store_id)) {
                 return Error(Denied("a Fleet seat requires a group registered without a Store"))
             }
             let clean = match w.wake {
@@ -742,13 +857,15 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
                 return Error(Busy(w.gen))
             }
             let mut assignment: AssignmentRow = clone(call_env.1)
-            if let Some(prior) = recorded {
+            if let Some(seat) = view assignment.restored {
+                assignment.journal_store = Some(store.StoreId(hi: seat.hi, lo: seat.lo))
+            } else if let Some(prior) = recorded {
                 assignment.journal_store = prior.journal_store
             }
             // An unclaimed signed assignment authorizes a genesis seat. Record the
             // possibility of its conditional PUT in the same commit, before any Start
             // leaves the catalog. Keep it even if the group disappears or a head binds.
-            if call_env.5 && list.len(call_env.4) == 0u64 {
+            if call_env.5 && is_none(assignment.restored) && list.len(call_env.4) == 0u64 {
                 if let Some(starts) = call_env.3.genesis_starts {
                     st(store.put(mut tx, starts, assignment.place, 1u8))?
                 }

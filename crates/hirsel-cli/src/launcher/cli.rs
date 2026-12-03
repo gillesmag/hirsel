@@ -118,7 +118,8 @@ pub(crate) fn run(
             .parse::<std::net::SocketAddr>()
             .map_err(|_| format!("{}: expects IP:PORT", settings::FLEET_LISTEN))?;
     }
-    if enrollment.is_some_and(|e| e.bucket) {
+    if enrollment.is_some_and(|e| e.bucket) || (service && state_arg.join("fleet-bucket").is_dir())
+    {
         settings.insert(&format!(
             "host.bucket.cred=sealed:{}",
             crate::sealed_store::FLEET_WORKER

@@ -838,3 +838,46 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
     expect(verified, "restarted catalog did not attest the completed removal")
     Ok(())
 }
+
+@test
+fn worker_bucket_requires_signature_and_launcher_open(c: Clock, rnd: Random) -> Result[(),
+    ()] waits {
+    let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
+    let config = settings(Some(4u64), Some(1000u64))
+    let db = result.unwrap(
+        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let (take opened, _) = must(open(take db, rnd, config), "open")
+    let mut h = take opened
+    let mut seed = join_seed()
+    seed.bucket = None
+    must(enroll(mut h, 7u64, seed), "enroll")
+    let proto = operator.WorkerBucket(node: 7, catalog: must(catalog_public_key(h), "attestation"),
+        coordinates: operator.BucketCoordinates(endpoint: "https://bucket.test",
+        aws_region: "region", name: "work", prefix: "fleet/"), envelope: b"sealed bytes")
+    let signature = fleet_signed_by_key(rnd, operator.worker_bucket_message(proto))
+    let mut wrong: operator.WorkerBucket = clone(proto)
+    wrong.coordinates.prefix = "another/"
+    let bad = operator.ask_bytes(WorkerBucketAsk(take wrong, clone(signature)))
+    let rejected = link_asked(mut h, 10, bad, now)
+    for req in rejected {
+        if let InstallWorkerBucket(..) = req {
+            fail("altered Bucket coordinates reached the launcher")
+        }
+    }
+    let request = operator.ask_bytes(WorkerBucketAsk(clone(proto), take signature))
+    for conn in [11u64, 12u64] {
+        let grants = link_asked(mut h, conn, request, now)
+        let mut requested = false
+        for req in grants {
+            if let InstallWorkerBucket(id, sealed) = req {
+                requested = id == conn && sealed == proto.envelope
+            }
+        }
+        expect(requested && fleet_bucket(h) == None, "Catalog granted a seat before BB-6 open")
+        let _ = event(mut h, WorkerBucketInstalled(conn, conn == 12), now)
+    }
+    let (take resumed, _) = must(open(close(take h), rnd, config), "reopen")
+    expect(enrolled(resumed) == Some(7) && fleet_bucket(resumed) == Some(clone(proto.coordinates)),
+        "restarting lost the worker's pinned Bucket or its original node")
+    Ok(())
+}

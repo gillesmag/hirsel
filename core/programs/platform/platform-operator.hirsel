@@ -30,6 +30,8 @@ fn fleet_operator(mut h: Host, conn: u64, ask: operator.Ask, now: Now, mut out: 
             let observed = remove_assignment(mut h, assignment, raw, sig, mut out)
             answer_observation(mut h, conn, take observed)
         },
+        WorkerBucketAsk(grant, signature) => receive_worker_bucket(mut h, conn, grant, signature,
+            mut out),
         FenceGenesisAsk(place, node, incarnation, generation, sig) => {
             let observed = fence_genesis(mut h, place, node, incarnation, generation, sig)
             answer_observation(mut h, conn, take observed)
@@ -43,6 +45,20 @@ fn fleet_operator(mut h: Host, conn: u64, ask: operator.Ask, now: Now, mut out: 
             answer_observation(mut h, conn, take observed)
         },
         // An assignment launches, so it waits for the reconciled inventory as a deploy does.
+        AssignRestoredAsk(_, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+            "the host is reconciling with the launcher"),
+        AssignRestoredAsk(order, signature) => {
+            let observed = match accept_restored(mut h, order, signature) {
+                Ok(assigned_launches) => {
+                    for launch in assigned_launches {
+                        list.push(mut out, clone(launch))
+                    }
+                    node_view(h)
+                },
+                Error(e) => Error(clone(e)),
+            }
+            answer_observation(mut h, conn, take observed)
+        },
         AssignAsk(_, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
         AssignAsk(group, place, node, incarnation, generation, sig) => {
@@ -271,11 +287,17 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             answer_observation(mut h, conn, take observed)
         },
         RemoveAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
+        WorkerBucketAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         FenceGenesisAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         RegistrationAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
         NodeAsk => fleet_operator(mut h, conn, ask, now, mut out),
+        AssignRestoredAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         AssignAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         MoveAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
+        BucketOpenedAsk(name, incarnation, child) => {
+            let observed = cutover_opened(h, name, incarnation, child)
+            answer_observation(mut h, conn, take observed)
+        },
         BucketSourcesAsk => {
             let observed = bucket_cutover_sources(h)
             answer_observation(mut h, conn, take observed)

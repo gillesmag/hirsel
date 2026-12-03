@@ -318,34 +318,14 @@ pub opaque type Host {
     // This open's node row: its incarnation is fixed for the life of the process.
     node: NodeRow,
     attestation_seed: Bytes,
+    attached_bucket: Option[operator.BucketCoordinates],
+    pending_bucket: Option[(u64, operator.BucketCoordinates)],
     link: LinkState,
     placement: Option[Sender[PlacementCall]],
     // The last encoded edge routing table sent to the launcher in this process.
     routes_sent: Option[Bytes],
     listeners: Map[String, (u64, String)],
     journal: JournalState,
-}
-
-fn put_due(k: DueKey, out: std.codec.KeySink) {
-    std.key_sink.write_u64(k.at, out)
-    std.key_sink.write_string(k.name, out)
-}
-
-fn take_due(raw: Bytes, mut at: u64) -> Result[DueKey, std.codec.DecodeError] {
-    let t = std.codec.take_key_u64(raw, mut at)?
-    let name = std.codec.take_key_string(raw, mut at)?
-    Ok(DueKey(at: t, name: take name))
-}
-
-fn due_schema(mut s: std.codec.Schema) -> Result[(), std.codec.EncodeError] {
-    std.codec.schema_tuple(mut s, 2u64)?
-    std.codec.schema_u64(mut s)
-    std.codec.schema_string(mut s)
-    Ok(())
-}
-
-fn due_key() -> std.codec.Key[DueKey] {
-    std.codec.key_make(code.describe(put_due), code.describe(take_due), code.describe(due_schema))
 }
 
 // The host's tables, declared into the caller's declaration: one store may hold the host
@@ -428,18 +408,6 @@ fn attempt_bytes(a: launcher.Attempt) -> Bytes {
     list.put_word_le(mut b, a.hi)
     list.put_word_le(mut b, a.lo)
     b
-}
-
-fn group_row(h: Host, name: String) -> Result[Option[GroupRow], Refused] waits {
-    st(store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.groups, name))
-}
-
-fn host_config(h: Host) -> Result[LiveLimits, Refused] waits {
-    match st(
-        store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.config, 0u64))? {
-        Some(c) => Ok(c),
-        None => Error(Missing("config"))
-    }
 }
 
 pub fn wake_row(h: Host, name: String) -> Option[WakeRow] waits {
@@ -714,6 +682,11 @@ type Cause = Arrival | Due(u64) | Operator
 fn wake_cause(mut h: Host, name: String, cause: Cause, now: Now, mut out: List[launcher.Request]) ->
     Result[(), Refused] waits {
     let g = group_row(h, name)? ?=> |_| Unknown
+    let reader = st(store.reader(h.db, 0u64))?
+    if !is_none(st(store.get(reader, store.snapshot(h.db), h.t.bucket_places, g.incarnation))?) &&
+        is_none(group_place(h, name)?) {
+        return Ok(())
+    }
     if !open_child_runnable(h, g)? {
         return Error(Denied("the class no longer holds the child's template"))
     }
@@ -1466,6 +1439,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         JournalOffered(transfer, take child) => list.push(mut h.journal.offers, (transfer,
             take child)),
         JournalEnded(incarnation, _) => journal_ended(mut h, incarnation, now.mono_ns),
+        WorkerBucketInstalled(conn, opened) => worker_bucket_installed(mut h, conn, opened),
         OperatorOffer(_, _, _) => (), // platform_main opens the private handoff.
         RestoreResult(conn, raw) => restore_reply(mut h, conn, raw),
         LinkEnded(incarnation, fin) => link_ended(mut h, incarnation, fin, now.mono_ns),

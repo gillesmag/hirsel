@@ -11,6 +11,14 @@ pub(super) struct Credentials {
 }
 
 impl Credentials {
+    pub(super) fn attach(state: &Path, envelope: &[u8]) -> io::Result<Self> {
+        let vault = crate::sealed_store::Vault::at(state);
+        vault.attach_worker(envelope)?;
+        Ok(Self {
+            name: crate::sealed_store::FLEET_WORKER.into(),
+        })
+    }
+
     pub(super) fn resolve(
         settings: &mut Assignments,
         file: Option<BucketCredentials>,
@@ -22,7 +30,11 @@ impl Credentials {
             file.map(|bucket| bucket.cred),
         )?
         else {
-            return Ok(None);
+            return Ok(crate::sealed_store::Vault::at(state)
+                .worker_attached()?
+                .then(|| Self {
+                    name: crate::sealed_store::FLEET_WORKER.into(),
+                }));
         };
         let Ok(CredSource::Sealed(name)) = CredSource::parse(&source) else {
             return Err("host.bucket.cred requires sealed:NAME".into());

@@ -152,24 +152,28 @@ impl Controller {
                 hirsel_core_net::resolver::SLOT,
             ));
         }
-        let dns_right = crate::launch_settings::fleet_dns(state, &mut cmd)?
-            .map(|right| {
-                let delivery = SecretDelivery::prepare(
-                    poll,
-                    &mut cmd,
-                    &mut slots,
-                    hirsel_core_ids::launch::FIRST_INHERITED_FD,
-                    &[right],
-                )?;
-                let mut delivery = delivery;
-                if delivery.send()? {
-                    return Ok::<_, io::Error>(None);
-                }
+        let mut rights = Vec::new();
+        rights.extend(crate::launch_settings::fleet_dns(state, &mut cmd)?);
+        rights.extend(crate::operator_cli::fleet_bucket::controller_right(
+            state, &mut cmd,
+        )?);
+        let dns_right = if rights.is_empty() {
+            None
+        } else {
+            let mut delivery = SecretDelivery::prepare(
+                poll,
+                &mut cmd,
+                &mut slots,
+                hirsel_core_ids::launch::FIRST_INHERITED_FD,
+                &rights,
+            )?;
+            if delivery.send()? {
+                None
+            } else {
                 delivery.watch.set(WRITE)?;
-                Ok(Some(delivery))
-            })
-            .transpose()?
-            .flatten();
+                Some(delivery)
+            }
+        };
         let process = spawn::start(&cmd, state, slots, None, false)?;
         let watch = poll.watch_exit(&process).inspect_err(|_| {
             let _ = process.signal(libc::SIGKILL);

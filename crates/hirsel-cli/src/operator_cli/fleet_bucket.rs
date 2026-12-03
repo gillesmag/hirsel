@@ -1,0 +1,502 @@
+//! Attach the founder's Places under the launcher lifetime lock. Every source writer
+//! remains pinned until all children have verified and the Catalog commits the batch.
+use super::{archive::Coordinates, installed, store_process};
+use crate::{
+    launcher,
+    launcher::session::Wire,
+    operator::{self, Answer, Ask},
+    sealed_store::{self, FLEET_WORKER, Vault},
+};
+use hirsel_core_ids::hex;
+use hirsel_core_net::{
+    host_envelope::PrivateBytes,
+    secret_rights::{self, SecretRight},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    env,
+    fs::{self, File},
+    io::{self, BufRead, BufReader, Write},
+    os::unix::{
+        fs::{MetadataExt, PermissionsExt},
+        process::CommandExt,
+    },
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+};
+
+type Error = Box<dyn std::error::Error>;
+const PHASE: &str = "HIRSEL_FLEET_BUCKET_PHASE";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Plan {
+    coordinates: Coordinates,
+    attachment: String,
+    places: Vec<u64>,
+    recipients: Vec<Recipient>,
+}
+#[derive(Eq, PartialEq, Serialize, Deserialize)]
+struct Recipient {
+    node: u64,
+    recipient: String,
+}
+
+fn profile(dir: &Path) -> PathBuf {
+    dir.join("fleet-bucket")
+}
+fn pending(dir: &Path) -> PathBuf {
+    dir.join("fleet-bucket-pending")
+}
+fn plan(dir: &Path) -> Result<Plan, Error> {
+    Ok(serde_json::from_reader(File::open(dir.join("plan"))?)?)
+}
+fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    File::open(path.parent().unwrap())?.sync_all()
+}
+fn coordinates(uri: &str) -> Result<Coordinates, Error> {
+    let key = uri
+        .strip_prefix("s3://")
+        .ok_or("expected s3://BUCKET[/PREFIX]")?;
+    let (bucket, prefix) = key.split_once('/').unwrap_or((key, ""));
+    if bucket.is_empty()
+        || !bucket
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
+        || key.contains(['?', '#'])
+        || prefix.split('/').any(|p| matches!(p, "." | ".."))
+        || prefix.chars().any(char::is_control)
+    {
+        return Err("invalid Fleet Bucket name or prefix".into());
+    }
+    let region = env::var("AWS_REGION")
+        .or_else(|_| env::var("AWS_DEFAULT_REGION"))
+        .unwrap_or_else(|_| "us-east-1".into());
+    let endpoint = env::var("AWS_ENDPOINT_URL_S3")
+        .or_else(|_| env::var("AWS_ENDPOINT_URL"))
+        .unwrap_or_else(|_| format!("https://s3.{region}.amazonaws.com"));
+    let prefix = if prefix.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", prefix.trim_end_matches('/'))
+    };
+    let location = Coordinates {
+        endpoint,
+        region,
+        bucket: bucket.to_owned(),
+        prefix,
+    };
+    location.validate()?;
+    Ok(location)
+}
+
+#[derive(Deserialize)]
+struct Credential<'a> {
+    #[serde(rename = "AccessKeyId")]
+    access: &'a str,
+    #[serde(rename = "SecretAccessKey")]
+    key: &'a str,
+    #[serde(rename = "Token")]
+    token: &'a str,
+    #[serde(rename = "Expiration")]
+    expiration: &'a str,
+}
+
+impl<'a> Credential<'a> {
+    fn parse(raw: &'a [u8]) -> Result<Self, Error> {
+        let cred: Self = serde_json::from_slice(raw)?;
+        if cred.access.is_empty() || cred.key.is_empty() {
+            return Err("the sealed Fleet credential needs an access key and secret".into());
+        }
+        if cred.expiration == "never" && cred.token.is_empty() {
+            return Ok(cred);
+        }
+        let expiry = hirsel_core_net::credential_expiration_ns(cred.expiration.as_bytes())
+            .ok_or("invalid expiration in the sealed Fleet credential")?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+        if u128::from(expiry) <= now.as_nanos() {
+            return Err("the sealed Fleet credential has expired".into());
+        }
+        Ok(cred)
+    }
+}
+
+fn provision(state: &Path, stage: &Path) -> Result<(), Error> {
+    let vault = Vault::at(state);
+    if !state.join("sealed/host").try_exists()? {
+        let recovery = env::var("HIRSEL_FLEET_RECOVERY_RECIPIENT")
+            .map_err(|_| "initialize the host with hirsel secret init --recovery-recipient HEX, or supply HIRSEL_FLEET_RECOVERY_RECIPIENT")?;
+        let key = hex::decode(&recovery)
+            .and_then(|b| b.try_into().ok())
+            .ok_or("invalid recovery recipient")?;
+        vault.init(key)?;
+    }
+    let installed = state.join("sealed/values").join(FLEET_WORKER);
+    if installed.try_exists()? {
+        let bytes = fs::read(installed)?;
+        Credential::parse(&vault.open_envelope(FLEET_WORKER, &bytes)?)?;
+        return Ok(put(&stage.join("credential"), &bytes)?);
+    }
+    let access = env::var("AWS_ACCESS_KEY_ID")?;
+    let key = env::var("AWS_SECRET_ACCESS_KEY")?;
+    let token = env::var("AWS_SESSION_TOKEN").unwrap_or_default();
+    let expiry = if token.is_empty() {
+        "never".to_owned()
+    } else {
+        env::var("AWS_CREDENTIAL_EXPIRATION")
+            .map_err(|_| "session credentials require AWS_CREDENTIAL_EXPIRATION")?
+    };
+    let bytes = PrivateBytes::new(serde_json::to_vec(&serde_json::json!({
+        "AccessKeyId":access,"SecretAccessKey":key,"Token":token,"Expiration":expiry,
+    }))?);
+    Credential::parse(&bytes)?;
+    let sealed = sealed_store::encrypt(FLEET_WORKER, 1, &vault.recipient()?, &bytes)?;
+    vault.open_envelope(FLEET_WORKER, &sealed)?;
+    Ok(put(&stage.join("credential"), &sealed)?)
+}
+
+pub(crate) fn controller_right(
+    state: &Path,
+    cmd: &mut Command,
+) -> Result<Option<SecretRight>, Error> {
+    let dir = profile(state);
+    if !dir.try_exists()? {
+        return Ok(None);
+    }
+    let p = plan(&dir)?;
+    let raw = Vault::at(state).resolve(FLEET_WORKER)?;
+    let cred = Credential::parse(&raw)?;
+    let c = p.coordinates;
+    cmd.env("HIRSEL_FLEET_BUCKET_NAME", c.bucket)
+        .env("HIRSEL_FLEET_BUCKET_ENDPOINT", c.endpoint)
+        .env("HIRSEL_FLEET_BUCKET_REGION", c.region)
+        .env("HIRSEL_FLEET_BUCKET_PREFIX", c.prefix)
+        .env("HIRSEL_FLEET_BUCKET_ACCESS", cred.access)
+        .env("HIRSEL_FLEET_BUCKET_TOKEN", cred.token);
+    Ok(Some(SecretRight {
+        label: secret_rights::label(secret_rights::FLEET_CONTROLLER, 0),
+        policy: "kdf".into(),
+        material: cred.key.as_bytes().to_vec().into(),
+    }))
+}
+
+fn client(state: &Path, verb: &str) -> Result<Command, Error> {
+    let helper = installed("fleet_ask")?;
+    let mut c = Command::new(&helper);
+    c.current_dir(state).args([verb, "json"]);
+    hirsel_launch::services(&helper)?.direct(&mut c)?;
+    Ok(c)
+}
+
+fn recipients(state: &Path) -> Result<Vec<Recipient>, Error> {
+    let output = client(state, "bucket-recipients")?.output()?;
+    if !output.status.success() {
+        return Err("Fleet worker recipient preflight failed".into());
+    }
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+fn random_id() -> Result<[u8; 16], Error> {
+    use ring::rand::{SecureRandom, SystemRandom};
+    let mut id = [0; 16];
+    SystemRandom::new()
+        .fill(&mut id)
+        .map_err(|_| "cannot allocate Bucket attachment ID")?;
+    Ok(id)
+}
+
+fn sources(state: &Path) -> Result<Answer, Error> {
+    let mut conn = operator::connect(state)?;
+    conn.send(&Ask::BucketSources)?;
+    match conn.recv()? {
+        Some(answer @ Answer::BucketSources(_)) => Ok(answer),
+        Some(Answer::Error(_, why)) => Err(why.into()),
+        _ => Err("expected the Catalog's Bucket source inventory".into()),
+    }
+}
+
+fn prepare(state: &Path, location: Coordinates) -> Result<(), Error> {
+    if profile(state).try_exists()? {
+        return matches_uri(&profile(state), &location);
+    }
+    let dir = pending(state);
+    if dir.try_exists()? {
+        return matches_uri(&dir, &location);
+    }
+    let inventory = sources(state)?;
+    let workers = recipients(state)?;
+    let Answer::BucketSources(rows) = &inventory else {
+        unreachable!()
+    };
+    let stage = tempfile::Builder::new()
+        .prefix(".bucket-")
+        .tempdir_in(state)?;
+    provision(state, stage.path())?;
+    let p = Plan {
+        coordinates: location,
+        attachment: hex::encode(&random_id()?),
+        places: vec![0; rows.len()],
+        recipients: workers,
+    };
+    put(&stage.path().join("plan"), &serde_json::to_vec(&p)?)?;
+    put(&stage.path().join("inventory"), &inventory.encode())?;
+    fs::rename(stage.path(), &dir)?;
+    File::open(state)?.sync_all()?;
+    Ok(())
+}
+fn matches_uri(dir: &Path, location: &Coordinates) -> Result<(), Error> {
+    if plan(dir)?.coordinates != *location {
+        return Err("the Fleet already selected different Bucket coordinates".into());
+    }
+    Ok(())
+}
+
+fn tool(
+    source: &Path,
+    work: &Path,
+    p: &Plan,
+    material: &PrivateBytes,
+    verb: &str,
+) -> Result<Command, Error> {
+    let mut c = store_process::command("bucket_tool", &File::open(source)?, &File::open(work)?)?;
+    let cred = Credential::parse(material)?;
+    p.coordinates.configure(&mut c, "HIRSEL_CHILD");
+    c.env("HIRSEL_CHILD_SECRET", cred.key)
+        .env("HIRSEL_CHILD_ACCESS", cred.access)
+        .env("HIRSEL_CHILD_TOKEN", cred.token)
+        .env("HIRSEL_CHILD_LEVEL", "bucket")
+        .env("HIRSEL_ARCHIVE_PARENT", "")
+        .env("HIRSEL_ARCHIVE_SECRET", "unused")
+        .env("HIRSEL_SOURCE_PLACE_ENDPOINT", "")
+        .env("HIRSEL_HOST_STREAM_ENDPOINT", "")
+        .arg(verb);
+    Ok(c)
+}
+
+fn stage_workers(
+    state: &Path,
+    workers: &[Recipient],
+    material: &PrivateBytes,
+) -> Result<(), Error> {
+    let dir = state.join("identity/bucket-workers");
+    fs::create_dir_all(&dir)?;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    for worker in workers {
+        let recipient: [u8; 32] = hex::decode(&worker.recipient)
+            .and_then(|b| b.try_into().ok())
+            .ok_or("invalid Fleet worker recipient")?;
+        put(
+            &dir.join(format!("{}-{}", worker.node, hex::encode(&recipient))),
+            &sealed_store::encrypt(FLEET_WORKER, 1, &recipient, material)?,
+        )?;
+    }
+    File::open(state.join("identity"))?.sync_all()?;
+    Ok(())
+}
+
+struct Writers(Vec<Child>);
+impl Drop for Writers {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            drop(child.stdin.take());
+        }
+        for child in &mut self.0 {
+            let _ = child.wait();
+        }
+    }
+}
+
+fn held_roster(state: &Path, writers: &mut Writers) -> Result<Vec<Recipient>, Error> {
+    let helper = installed("fleet_control")?;
+    let mut cmd = Command::new(&helper);
+    cmd.current_dir(state)
+        .arg("--hold-worker-roster")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    hirsel_launch::services(&helper)?.direct(&mut cmd)?;
+    writers.0.push(cmd.spawn()?);
+    let mut line = Vec::new();
+    BufReader::new(writers.0.last_mut().unwrap().stdout.take().unwrap())
+        .read_until(b'\n', &mut line)?;
+    Ok(serde_json::from_slice(&line)?)
+}
+
+fn cutover(state: &Path, recovering: bool) -> Result<(), Error> {
+    let _exclusive = launcher::lock(state)?;
+    if profile(state).try_exists()? {
+        return Ok(());
+    }
+    let dir = pending(state);
+    let catalog = state.join("catalog");
+    let status = {
+        let lock = File::open(catalog.join("LOCK"))?;
+        lock.try_lock()?;
+        store_process::desk_command(&File::open(&catalog)?)?
+            .arg("fleet-status")
+            .output()?
+    };
+    if !status.status.success() {
+        return Err("cannot read the Catalog attachment".into());
+    }
+    let id = std::str::from_utf8(&status.stdout)?.trim();
+    if id == "directory" && recovering {
+        fs::remove_dir_all(&dir)?;
+        File::open(state)?.sync_all()?;
+        return Ok(());
+    }
+    let mut p = plan(&dir)?;
+    let vault = Vault::at(state);
+    let sealed = fs::read(dir.join("credential"))?;
+    let material = vault.open_envelope(FLEET_WORKER, &sealed)?;
+    if id == "directory" {
+        let Answer::BucketSources(rows) = Answer::decode(&fs::read(dir.join("inventory"))?)? else {
+            return Err("invalid stored Bucket inventory".into());
+        };
+        if rows.len() != p.places.len() {
+            return Err("invalid stored Place allocation".into());
+        }
+        let mut writers = Writers(Vec::new());
+        p.recipients = held_roster(state, &mut writers)?;
+        let mut selected = std::collections::BTreeSet::new();
+        while selected.len() < rows.len() {
+            let place = u64::from_le_bytes(random_id()?[..8].try_into()?);
+            if place != 0 {
+                selected.insert(place);
+            }
+        }
+        p.places = selected.into_iter().collect();
+        put(&dir.join("plan"), &serde_json::to_vec(&p)?)?;
+        for (i, (row, place)) in rows.iter().zip(&p.places).enumerate() {
+            let child = tool(Path::new(&row.directory), &dir, &p, &material, "fleet-copy")?
+                .arg(i.to_string())
+                .arg(place.to_string())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()?;
+            writers.0.push(child);
+            let mut answer = String::new();
+            BufReader::new(writers.0.last_mut().unwrap().stdout.take().unwrap())
+                .read_line(&mut answer)?;
+            if answer != "verified\n" {
+                return Err(format!("could not verify Bucket child for {}", row.group.name).into());
+            }
+        }
+        let credential_path = state.join("sealed/values").join(FLEET_WORKER);
+        if credential_path.try_exists()? && fs::read(credential_path)? != sealed {
+            return Err("the sealed Fleet credential changed during cutover".into());
+        }
+        if !tool(&catalog, &dir, &p, &material, "fleet-commit")?
+            .arg(&p.attachment)
+            .status()?
+            .success()
+        {
+            return Err("Catalog refused the Bucket cutover".into());
+        }
+    } else if id != p.attachment {
+        return Err("Catalog owns another Bucket attachment".into());
+    }
+    let credential_path = state.join("sealed/values").join(FLEET_WORKER);
+    if credential_path.try_exists()? {
+        if fs::read(credential_path)? != sealed {
+            return Err(
+                "the installed Fleet credential differs from the verified credential".into(),
+            );
+        }
+    } else {
+        vault.install(FLEET_WORKER, &sealed, false)?;
+    }
+    stage_workers(state, &p.recipients, &material)?;
+    fs::rename(&dir, profile(state))?;
+    File::open(state)?.sync_all()?;
+    Ok(())
+}
+
+fn finish(state: &Path) -> Result<(), Error> {
+    let dir = profile(state);
+    let p = plan(&dir)?;
+    if !client(state, "bucket-founder")?.status()?.success() {
+        return Err("the controller could not enroll the founder's Catalog".into());
+    }
+    for (i, _) in p.places.iter().enumerate() {
+        let status = client(state, "bucket-open")?
+            .stdin(File::open(dir.join(format!("child-{i}")))?)
+            .status()?;
+        if !status.success() {
+            return Err("Bucket published; repeat the command to resume the restored seat".into());
+        }
+    }
+    Ok(())
+}
+
+fn systemctl(action: &str) -> Result<(), Error> {
+    let mut c = Command::new("/usr/bin/systemctl");
+    c.args([action, "hirsel.service"]);
+    if action == "stop" {
+        c.args([
+            "hirsel-http.socket",
+            "hirsel-https.socket",
+            "hirsel-quic.socket",
+        ]);
+    }
+    if !c.status()?.success() {
+        return Err(format!("systemctl {action} hirsel.service failed").into());
+    }
+    Ok(())
+}
+
+pub(crate) fn run(state: &Path, uri: &str) -> Result<(), Error> {
+    let where_to = coordinates(uri)?;
+    if let Some(phase) = env::var_os(PHASE) {
+        operator::check_state(state)?;
+        return match phase.to_str() {
+            Some("preflight") => prepare(state, where_to),
+            Some("commit") => cutover(state, false),
+            Some("recover") => cutover(state, true),
+            Some("open") => finish(state),
+            _ => Err("invalid Fleet maintenance phase".into()),
+        };
+    }
+    if state != Path::new(launcher::up::STATE) || operator::operator_uid() != 0 {
+        return Err("run sudo hirsel fleet bucket on the founder's installed host service".into());
+    }
+    let meta = fs::symlink_metadata(state)?;
+    if !meta.is_dir() || meta.mode() & 0o077 != 0 {
+        return Err("the founder state is not private".into());
+    }
+    let guard = File::open(state)?;
+    guard
+        .try_lock()
+        .map_err(|_| "another Bucket cutover is in progress")?;
+    let exe = hirsel_host_tools::compiler_executable()?;
+    let phase = |name| -> Result<(), Error> {
+        let status = Command::new(&exe)
+            .args(["fleet", "bucket", uri])
+            .uid(meta.uid())
+            .gid(meta.gid())
+            .env("XDG_CONFIG_HOME", launcher::up::KEY_CONFIG)
+            .env(PHASE, name)
+            .status()?;
+        if !status.success() {
+            return Err(format!("Fleet Bucket {name} failed").into());
+        }
+        Ok(())
+    };
+    let offline = |name| -> Result<(), Error> {
+        let switched = systemctl("stop").and_then(|_| phase(name));
+        let restarted = systemctl("start");
+        restarted?;
+        switched
+    };
+    if pending(state).try_exists()? {
+        offline("recover")?;
+    }
+    phase("preflight")?;
+    if !profile(state).try_exists()? {
+        offline("commit")?;
+    }
+    phase("open")
+}

@@ -641,8 +641,8 @@ fn fleet_move_under_started_controller(network: Net, clock: Clock, random: Rando
     cl.control = result.unwrap(live.control_start(cl.db, 0, clone(cl.control.tables),
         fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
         barrier_window_ms: None), Some(live.FleetBucket(net: network,
-        bucket: fleet_root(take endpoint), access: "AKIAFLEETMOVE", key: secret.share(cl.key))),
-        tasks, clock, random))
+        bucket: fleet_root(take endpoint), access: "AKIAFLEETMOVE", key: secret.share(cl.key),
+        session_token: "")), tasks, clock, random))
     let reported = host.mono_ns(clock)
     while !map.contains(cl.control.witness, 1) || !map.contains(cl.control.witness, 2) {
         move_step(mut cl, clock, random)

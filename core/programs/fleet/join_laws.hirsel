@@ -10,6 +10,10 @@ fn fleet_join_token_admits_once(network: Net, clock: Clock, random: Random, task
     let key = cluster_key(random)
     let pin = result.unwrap(host_links.identity_pin(key))
     let listen = fleet_kernel.roster.listen_addr(at)
+    match operator_ask(mut cl, BucketRecipients) {
+        MissingRecipient(node) if node == 1 || node == 2 => (),
+        _ => fail("a serving worker without a BB-6 recipient passed Bucket preflight"),
+    }
     let before = roster_image(cl)
     let expiry = host.wall_ms(clock) + 60000
     let Invitation(first) = operator_ask(mut cl, MintInvite(Some(expiry))) else {
@@ -54,7 +58,9 @@ fn fleet_join_token_admits_once(network: Net, clock: Clock, random: Random, task
     let JoinDenied(Invalid) = redeem_request(mut cl, mut peer, clock, random, redirected) else {
         fail("join accepted a substituted credential recipient")
     }
-    let request = option.unwrap(live.join_request(first, key, listen, catalog, list.new(), random))
+    let mut recipient: Bytes = list.with_capacity(32)
+    host.random(random, mut recipient)
+    let request = option.unwrap(live.join_request(first, key, listen, catalog, recipient, random))
     let Joined(node, attestation, _, _) = redeem_request(mut cl, mut peer, clock, random,
         request) else {
         fail("the controller refused a new host")
@@ -73,6 +79,11 @@ fn fleet_join_token_admits_once(network: Net, clock: Clock, random: Random, task
         store.get(reader, store.snapshot(cl.db), cl.deliveries.tables.catalog_keys, node))
     if installed_key != Some(clone(catalog)) {
         fail("controller enrolled the wrong catalog key")
+    }
+    let saved = result.unwrap(
+        store.get(reader, store.snapshot(cl.db), cl.deliveries.tables.worker_recipients, node))
+    if saved != Some(clone(recipient)) {
+        fail("controller did not retain the signed host sealing recipient")
     }
     let installed = roster_image(cl)
     let stranger = cluster_key(random)

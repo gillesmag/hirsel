@@ -156,7 +156,7 @@ def staging_catalog(hirsel, state, env, settings=()):
                     "--operator-listen", state / "operator.sock", *settings], env, state / "operator.sock")
 
 
-def redeem_host(hirsel, worker, control, listen, env, bucket=False, settings=()):
+def redeem_host(hirsel, worker, control, listen, env, bucket=False, settings=(), recipient=None):
     invite = subprocess.check_output([hirsel, "fleet", "invite", "--state", control, "--json"],
                                      text=True, env=env)
     token = json.loads(invite)["token"]
@@ -168,8 +168,9 @@ def redeem_host(hirsel, worker, control, listen, env, bucket=False, settings=())
         info = subprocess.check_output([hirsel, "secret", "init", "--state", worker,
                                         "--recovery-recipient", recovery.decode().strip()], text=True, env=env)
         recipient = dict(word.split("=") for word in info.split())["recipient"]
+    if recipient is not None:
         args.append(recipient)
-    with staging_catalog(hirsel, worker, env, settings) if bucket else nullcontext():
+    with staging_catalog(hirsel, worker, env, settings) if recipient is not None else nullcontext():
         reply = subprocess.check_output(args, input=token.encode(), cwd=worker, env=env)
     request_size, = struct.unpack_from("<I", reply)
     signed = reply[4:4 + request_size]
@@ -345,6 +346,7 @@ def seal_writer(hirsel, state, env):
     assert not (state / "sealed/values/fleet_bucket").exists()
     secret("set", "fleet_bucket", "--state", state, data=credential)
     assert KEYS["expiry"] not in (state / "sealed/values/fleet_bucket").read_bytes()
+    return credential
 
 
 def refuse_legacy_seat(hirsel, work):
@@ -373,6 +375,15 @@ def fleet_host_seat_opens_under_claim(hirsel, work, recipe, code):
     without.mkdir()
     with ArchiveServer(fixture) as objects:
         drill(hirsel, without, recipe, code, objects, credentials=False)
+    retrofit = work / "retrofit"
+    retrofit.mkdir()
+    with ArchiveServer(fixture) as objects:
+        objects.RequestHandlerClass = SeatHandler
+        objects.conditions = []
+        objects.controller_reads = []
+        objects.writer_responses = []
+        objects.uploads = {}
+        drill(hirsel, retrofit, recipe, code, objects, retrofit=True)
     (work / "proof").mkdir()
     standalone = work / "standalone"
     subprocess.run([hirsel, "build", "--recipe", recipe, "--code-store", code, "-o", standalone],
@@ -382,7 +393,7 @@ def fleet_host_seat_opens_under_claim(hirsel, work, recipe, code):
     print("fleet_host_seat_opens_under_claim")
 
 
-def drill(hirsel, work, recipe, code, objects=None, credentials=True):
+def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=False):
     state, control = work / "host", work / "controlling"
     state.mkdir(mode=0o700)
     control.mkdir(mode=0o700)
@@ -406,20 +417,27 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True):
         reader_key = control / "identity" / "bucket.key"
         reader_key.write_bytes(KEYS["reader"])
         reader_key.chmod(0o600)
-        seal_writer(hirsel, control, env)
-        if credentials:
+        worker_material = seal_writer(hirsel, control, env)
+        if credentials and not retrofit:
             launcher.extend(["--set", "host.bucket.cred=sealed:fleet_bucket"])
         control_env.update(HIRSEL_FLEET_BUCKET_ENDPOINT=f"http://127.0.0.1:{objects.server_port}",
                            HIRSEL_FLEET_BUCKET_REGION="us-east-1", HIRSEL_FLEET_BUCKET_NAME="drill",
                            HIRSEL_FLEET_BUCKET_PREFIX="fleet/", HIRSEL_FLEET_BUCKET_ACCESS="reader")
     with ExitStack() as stack:
         catalog = stack.enter_context(controlling_host(hirsel, control, env))
-        stack.enter_context(process([hirsel, "fleet", "control", "--state", control, "--listen", control_addr],
-                                    control_env, control / "fleet.sock"))
+        controllers = stack.enter_context(ExitStack())
+        controller = [hirsel, "fleet", "control", "--state", control, "--listen", control_addr]
+        controllers.enter_context(process(controller, env if retrofit else control_env, control / "fleet.sock"))
+        recipient = None
+        if retrofit:
+            recovery = subprocess.check_output([hirsel, "secret", "recovery-public"], input=os.urandom(32), env=env)
+            status = run("secret", "init", "--state", state, "--recovery-recipient", recovery.decode().strip())
+            recipient = dict(word.split("=") for word in status.split())["recipient"]
         receipt = None
         if objects is not None:
-            receipt = redeem_host(hirsel, state, control, host_addr, env, bucket=True,
-                                  settings=("--set", "host.max_places=4", "--set", "host.idle_ms=2000"))
+            receipt = redeem_host(hirsel, state, control, host_addr, env, bucket=not retrofit,
+                                  settings=("--set", "host.max_places=4", "--set", "host.idle_ms=2000"),
+                                  recipient=recipient)
         host = stack.enter_context(process(launcher, env, state / "operator.sock"))
         pin_host(state, pin)
 
@@ -427,7 +445,7 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True):
             enroll_host(state, receipt if receipt is not None else redeem_host(hirsel, state, control, host_addr, env))
             enrolled = run("host", "show", "--context", pin, "--json")
             assert enrolled["result"]["node"] == "2" and enrolled["result"]["fleet_key"] == fleet_key, enrolled
-            assert (enrolled["result"]["bucket"] is None) == (objects is None), enrolled
+            assert (enrolled["result"]["bucket"] is None) == (objects is None or retrofit), enrolled
             assert enrolled["result"]["assignments"] == [], enrolled
             return enrolled["result"]["incarnation"]
 
@@ -451,6 +469,31 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True):
 
         if objects is not None:
             incarnation = enroll()
+            if retrofit:
+                def serving_worker():
+                    status = run("fleet", "status", "--state", control, "--json")
+                    return any(n["node"] == 2 and n["state"] == "serving" for n in status["nodes"])
+
+                until("pre-Bucket worker did not join the roster", serving_worker)
+                helper = hirsel.parent / "libexec/hirsel/fleet_ask"
+                keys = json.loads(subprocess.check_output([helper, "bucket-recipients", "json"], cwd=control, env=env))
+                assert keys == [dict(node=2, recipient=recipient)], keys
+                controllers.close()
+                path = control / "identity/bucket-workers"
+                path.mkdir(mode=0o700)
+                encrypted = subprocess.check_output([hirsel, "secret", "encrypt", "fleet_bucket",
+                    "--recipient", recipient, "--generation", "1"], input=worker_material, env=env)
+                assert len(encrypted) > 1024 and KEYS["expiry"] not in encrypted
+                (path / f"2-{recipient}").write_bytes(encrypted)
+                controllers.enter_context(process(controller, control_env, control / "fleet.sock"))
+
+                def pinned_bucket():
+                    node = run("host", "show", "--context", pin, "--json")["result"]
+                    assert node["node"] == "2" and node["incarnation"] == incarnation
+                    return node["bucket"]
+
+                assert until("existing Catalog did not pin the signed Bucket", pinned_bucket)
+                assert (state / "sealed/values/fleet_bucket").read_bytes() == encrypted.rstrip(b"\n")
             register("web", group_addr, [f"127.0.0.1:{objects.server_port}"])
             row = run("status", "--group", "web", "--context", pin, "--json")["result"]
             assert row["activation"] == "0" and row["store_id"] is None, row

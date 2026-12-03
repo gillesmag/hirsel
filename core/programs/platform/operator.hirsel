@@ -339,6 +339,9 @@ pub type Ask: codec + send =
     | RestoreDecideAsk(Bytes, Bytes, bool)
     | BucketSourcesAsk
     | RemoveAsk(String, u64, u64, u64, u64, Bytes, Bytes)
+    | AssignRestoredAsk(RestoredAssignment, Bytes)
+    | BucketOpenedAsk(String, u64, CatalogStore)
+    | WorkerBucketAsk(WorkerBucket, Bytes)
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -377,6 +380,31 @@ pub type NodeAssignment: codec + send {
     generation: u64
 }
 
+// A restored seat binds the assignment to the verified child and the exact
+// genesis pair that its first open must supersede.
+pub type RestoredSeat: codec + key + send {
+    hi: u64,
+    lo: u64,
+    epoch: u64,
+    holder: Bytes,
+}
+
+pub type RestoredAssignment: codec + key + send {
+    group: String,
+    place: u64,
+    node: u64,
+    incarnation: u64,
+    generation: u64,
+    seat: RestoredSeat,
+}
+
+pub fn restored_assignment_message(order: RestoredAssignment) -> Bytes {
+    let co: std.codec.Codec[RestoredAssignment] = std.codec.of()
+    let mut message = string.into_bytes(string.from("hirsel fleet restored assignment v1\x00"))
+    result.unwrap(std.codec.encode(co, mut message, order))
+    take message
+}
+
 // A Directory activation observed before Fleet Bucket cutover.
 pub type BucketSource: codec + send {
     group: launcher.Group,
@@ -394,6 +422,21 @@ pub type BucketCoordinates: codec + key + send {
     aws_region: String,
     name: String,
     prefix: String
+}
+
+// A signed Day-2 grant to exactly one previously enrolled catalog.
+pub type WorkerBucket: codec + key + send {
+    node: u64,
+    catalog: Bytes,
+    coordinates: BucketCoordinates,
+    envelope: Bytes
+}
+
+pub fn worker_bucket_message(grant: WorkerBucket) -> Bytes {
+    let co: std.codec.Codec[WorkerBucket] = std.codec.of()
+    let mut body = string.into_bytes(string.from("hirsel fleet worker bucket v1\x00"))
+    result.unwrap(std.codec.encode(co, mut body, grant))
+    take body
 }
 
 // The public seed carried in a join token and pinned at enrollment

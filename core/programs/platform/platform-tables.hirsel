@@ -3,6 +3,8 @@ pub opaque type Tables {
     name_generations: store.Table[String, u64],
     groups: store.Table[String, GroupRow],
     restored_groups: store.Table[u64, RestoredLaunch],
+    bucket_places: store.Table[u64, u64],
+    bucket_attachment: store.Table[u64, Bytes],
     activations: store.Table[(u64, u64), Bytes],
     wake: store.Table[String, WakeRow],
     dirty: store.Table[String, u64],
@@ -27,6 +29,7 @@ pub opaque type Tables {
     blobs: store.Table[Bytes, Bytes],
     attestation: store.Table[u64, Bytes],
     node: store.Table[u64, NodeRow],
+    worker_bucket: store.Cell[operator.BucketCoordinates],
     genesis_floors: store.Table[u64, u64],
     genesis_starts: Option[store.Table[u64, u8]],
     seat_removals: store.Table[u64, SeatRemoval],
@@ -59,6 +62,10 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
         groups: declared(mut d, "platform.groups", std.codec.key_string(), std.codec.of())?,
         restored_groups: declared(mut d, "platform.restored_groups", std.codec.key_u64(),
             std.codec.of())?,
+        bucket_places: declared(mut d, "platform.bucket_places", std.codec.key_u64(),
+            std.codec.of_u64())?,
+        bucket_attachment: declared(mut d, "platform.bucket_attachment", std.codec.key_u64(),
+            std.codec.of_bytes())?,
         activations: declared(mut d, "platform.activations", activation_key(),
             std.codec.of_bytes())?,
         wake: declared(mut d, "platform.wake", std.codec.key_string(), std.codec.of())?,
@@ -86,6 +93,7 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
         blobs: declared(mut d, "platform.blobs", std.codec.key_bytes(), std.codec.of_bytes())?,
         attestation: declared(mut d, "platform.attestation", std.codec.key_u64(), std.codec.of())?,
         node: declared(mut d, "platform.node", std.codec.key_u64(), std.codec.of())?,
+        worker_bucket: store.declare_cell(mut d, "platform.worker_bucket", std.codec.of())?,
         genesis_floors: declared(mut d, "platform.genesis_floors", std.codec.key_u64(),
             std.codec.of_u64())?,
         genesis_starts: take starts,
@@ -123,7 +131,7 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
     let mut fresh: Bytes = list.with_capacity(32)
     host.random(random, mut fresh)
     let made = store.run(mut db, None, (store.copy_env(limits), store.copy_env(t), take fresh), fn(
-        mut tx, call_env) -> Result[(NodeRow, Bytes), Refused] {
+        mut tx, call_env) -> Result[(NodeRow, Bytes, Option[operator.BucketCoordinates]), Refused] {
         if let Some(counts) = st(store.fetch(tx, call_env.1.meta, 0u64))? {
             if counts.dirty > call_env.0.max_places {
                 return Error(Busy(counts.dirty))
@@ -141,7 +149,8 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
                 clone(call_env.2)
             },
         }
-        Ok((next_node(mut tx, call_env.1)?, take seed))
+        Ok((next_node(mut tx, call_env.1)?, take seed, st(
+            store.cell_fetch(tx, call_env.1.worker_bucket))?))
     })
     let mut h = Host(db: take db, random: random, policy: clone(first), t: take t, vol: map.new(),
         queue: list.new(), probes: 0u64, due_wakes: 0u64, arrival_wakes: 0u64, binds_sent: false,
@@ -151,13 +160,39 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
         next_backup: 1u64, desks: map.new(), next_desk: 1u64, publishes: list.new(),
         upgrades: map.new(), next_publish: 1u64, toolchain: list.new(),
         node: NodeRow(enrolled: None, incarnation: 0u64), attestation_seed: list.new(),
-        link: link_idle(), placement: None, routes_sent: None, listeners: map.new(),
-        journal: journal_idle())
-    let (take node, take seed) = decided(mut h, take made)?
+        attached_bucket: None, pending_bucket: None, link: link_idle(), placement: None,
+        routes_sent: None, listeners: map.new(), journal: journal_idle())
+    let (take node, take seed, take attached) = decided(mut h, take made)?
     h.node = take node
+    h.attached_bucket = take attached
+    if h.attached_bucket != None {
+        h.policy.bucket_credential = Some("Fleet seat Cred sealed:fleet_bucket kdf")
+    }
     h.attestation_seed = take seed
     synced(mut h)?
     let mut out: List[launcher.Request] = list.new()
     list.push(mut out, Hello)
     Ok((take h, take out))
+}
+
+fn put_due(k: DueKey, out: std.codec.KeySink) {
+    std.key_sink.write_u64(k.at, out)
+    std.key_sink.write_string(k.name, out)
+}
+
+fn take_due(raw: Bytes, mut at: u64) -> Result[DueKey, std.codec.DecodeError] {
+    let t = std.codec.take_key_u64(raw, mut at)?
+    let name = std.codec.take_key_string(raw, mut at)?
+    Ok(DueKey(at: t, name: take name))
+}
+
+fn due_schema(mut s: std.codec.Schema) -> Result[(), std.codec.EncodeError] {
+    std.codec.schema_tuple(mut s, 2u64)?
+    std.codec.schema_u64(mut s)
+    std.codec.schema_string(mut s)
+    Ok(())
+}
+
+fn due_key() -> std.codec.Key[DueKey] {
+    std.codec.key_make(code.describe(put_due), code.describe(take_due), code.describe(due_schema))
 }

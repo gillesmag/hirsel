@@ -118,6 +118,17 @@ pub(crate) fn controller(
             FleetOption::Json => json = true,
         }
     }
+    if name == "fleet bucket" {
+        let uri = invocation
+            .positional
+            .as_deref()
+            .ok_or("fleet bucket requires s3://BUCKET[/PREFIX]")?;
+        crate::operator_cli::fleet_bucket::run(
+            std::path::Path::new(crate::launcher::up::STATE),
+            uri,
+        )?;
+        return Ok(Outcome::Exit(0));
+    }
     let state = state.ok_or_else(|| format!("{name} requires --state DIR"))?;
     let (helper, input, arguments) = match name {
         "fleet control" => {

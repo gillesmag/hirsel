@@ -36,7 +36,12 @@ impl Enrollment {
         conn.send(&request)?;
         match conn.recv()? {
             Some(Answer::Node(node))
-                if node.enrolled == Some(id) && node.seed.as_ref() == Some(seed) =>
+                if node.enrolled == Some(id)
+                    && node.seed.as_ref().is_some_and(|pinned| {
+                        pinned.controller == seed.controller
+                            && pinned.fleet_key == seed.fleet_key
+                            && (pinned.bucket == seed.bucket || seed.bucket.is_none())
+                    }) =>
             {
                 Ok(())
             }
@@ -149,7 +154,7 @@ pub(super) fn install(state: &Path, token: &str) -> Result<(), Error> {
     fs::set_permissions(&fleet, fs::Permissions::from_mode(0o700))?;
     super::found::link_identity(&fleet)?;
     let helper = crate::operator_cli::installed("fleet_redeem")?;
-    let ip = redeem(&helper, &host, &["controller-ip"], token)?;
+    let ip = redeem(&helper, &host, &["up-controller-ip"], token)?;
     let peer: IpAddr = std::str::from_utf8(&ip)?.parse()?;
     let route = UdpSocket::bind(if peer.is_ipv4() {
         "0.0.0.0:0"
@@ -170,21 +175,21 @@ pub(super) fn install(state: &Path, token: &str) -> Result<(), Error> {
     let Ask::Enroll(_, seed, _, _) = Ask::decode(request)? else {
         return Err("invalid Fleet enrollment response".into());
     };
-    let bucket = seed.bucket.is_some();
-    if bucket {
+    if seed.bucket.is_none() {
+        return Err("joined Fleet has no Bucket".into());
+    }
+    {
         let (recovery, envelope) = delivery
             .split_at_checked(32)
             .ok_or("missing Fleet worker credential")?;
         let vault = crate::sealed_store::Vault::staging(&host, stage.path());
         vault.init_root(recovery.try_into()?, &root[..])?;
         vault.install(crate::sealed_store::FLEET_WORKER, envelope, false)?;
-    } else if !delivery.is_empty() {
-        return Err("unexpected Fleet worker credential".into());
     }
     let receipt = Enrollment {
         invitation,
         listen,
-        bucket,
+        bucket: true,
         request: request.to_vec(),
     };
     let mut file = File::create_new(fleet.join("enrollment"))?;
@@ -193,14 +198,10 @@ pub(super) fn install(state: &Path, token: &str) -> Result<(), Error> {
     File::open(&fleet)?.sync_all()?;
     File::open(stage.path())?.sync_all()?;
     File::open(&host)?.sync_all()?;
-    if bucket {
-        publish(stage.path(), config)?;
-        File::open(parent)?.sync_all()?;
-        publish(&pending, state)?;
-        File::open(config)?.sync_all()?;
-    } else {
-        publish(&host, state)?;
-    }
+    publish(stage.path(), config)?;
+    File::open(parent)?.sync_all()?;
+    publish(&pending, state)?;
+    File::open(config)?.sync_all()?;
     File::open(parent)?.sync_all()?;
     Ok(())
 }

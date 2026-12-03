@@ -49,6 +49,9 @@ pub type Wire: codec + key + send =
     | FencedGenesis(GenesisRecipient, u64, Bytes)
     | ErasedPlace(GenesisRecipient, u64, Bytes)
     | EraseOrder(Order, Bytes, Bytes)
+    | WorkerBucketRead(u64)
+    | WorkerBucketPart(u64, u64, Inline[u8, 32], Bytes)
+    | RestoredOrder(platform.operator.RestoredAssignment, Bytes)
 
 /// Where a host opens Places' Stores: `bucket` is the Fleet's bucket at its root prefix, and
 /// Place P's Store is `platform.fleet_place_bucket(bucket, P)`.
@@ -86,7 +89,8 @@ pub type FleetBucket {
     net: Net,
     bucket: s3.Bucket,
     access: String,
-    key: Secret
+    key: Secret,
+    session_token: String
 }
 
 /// The Fleet's bucket as `settings` name it. `Ok(None)` with no endpoint; otherwise the
@@ -115,7 +119,8 @@ pub fn fleet_bucket(net: Net, take settings: BucketSettings) -> Result[Option[Fl
         None => string.from(""),
     }
     Ok(Some(FleetBucket(net: net, bucket: s3.Bucket(endpoint: take at, aws_region: take signing,
-        bucket: take bucket, prefix: take root, style: Path), access: take id, key: take sealed)))
+        bucket: take bucket, prefix: take root, style: Path), access: take id, key: take sealed,
+        session_token: string.new())))
 }
 
 /// Place `place`'s Store in the Fleet bucket `at`, opened as `at` is.

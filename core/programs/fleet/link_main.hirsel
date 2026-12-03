@@ -48,14 +48,6 @@ fn ask_host(n: Net, c: Clock, ask: platform.operator.Ask) -> Option[
         At(c, std.clock.deadline_after_ms(host.mono_ns(c), HOST_MS)))
 }
 
-// The place slots the host offers, or None when no host answers.
-fn host_slots(n: Net, c: Clock) -> Option[u64] waits {
-    match ask_host(n, c, NodeAsk)? {
-        NodeAnswer(node) => Some(node.max_places),
-        _ => None,
-    }
-}
-
 fn word(argv: Args, i: u64) -> Option[u64] {
     let text = args.get(argv, i)?
     match int.parse_uint(text, 10u32) {
@@ -133,13 +125,20 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
     let mut pending: Option[live.RegistrationOffer] = None
     // The controller places only on a host whose slots it heard lately (FLT-4 capacity).
     let mut slots = 0u64
+    let mut needs_bucket = false
+    let mut incoming_grant: Bytes = list.new()
+    let mut grant_id: Option[Inline[u8, 32]] = None
     let mut checked = 0u64
     let mut reported = 0u64
     loop {
         if checked == 0u64 || host.mono_ns(c) - checked >= NODE_POLL_NS {
             checked = host.mono_ns(c)
-            if let Some(now_slots) = host_slots(n, c) {
-                slots = now_slots
+            if let Some(NodeAnswer(status)) = ask_host(n, c, NodeAsk) {
+                slots = status.max_places
+                needs_bucket = match status.seed {
+                    Some(seed) => seed.bucket == None,
+                    None => false,
+                }
             }
         }
         if let Error(_) = host_links.drive(mut hub, mut socket, c, host.mono_ns(c) + TURN_NS,
@@ -165,6 +164,34 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
                     }
                     continue
                 }
+                if let Some(WorkerBucketPart(at, size, digest, part)) = live.decode(data) {
+                    if !needs_bucket || size > live.REGISTRATION_FRAME || at >= size || list.len(
+                        part) == 0 || list.len(part) > size - at {
+                        continue
+                    }
+                    if grant_id != Some(digest) {
+                        grant_id = Some(digest)
+                        list.clear(mut incoming_grant)
+                    }
+                    if list.len(incoming_grant) == at {
+                        list.append(mut incoming_grant, part)
+                    }
+                    if list.len(incoming_grant) == size {
+                        if std.sha256.hash(incoming_grant) == digest {
+                            if let Some(WorkerBucketAsk(take grant,
+                                take sig)) = platform.operator.decode_ask(incoming_grant) {
+                                if let Some(NodeAnswer(accepted)) = ask_host(n, c,
+                                    WorkerBucketAsk(take grant, take sig)) {
+                                    if let Some(seed) = accepted.seed {
+                                        needs_bucket = seed.bucket == None
+                                    }
+                                }
+                            }
+                        }
+                        list.clear(mut incoming_grant)
+                    }
+                    continue
+                }
                 if let Some(FenceGenesis(who, generation, take sig)) = live.decode(data) {
                     if who.node == node && who.incarnation <= incarnation {
                         let query: platform.operator.Ask = FenceGenesisAsk(who.place, who.node,
@@ -172,6 +199,24 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
                         if let Some(FenceReceiptAnswer(take receipt)) = ask_host(n, c, query) {
                             live.send(mut hub, controller, 0,
                                 FencedGenesis(who, generation, take receipt))
+                        }
+                    }
+                    continue
+                }
+                if let Some(RestoredOrder(order, sig)) = live.decode(data) {
+                    if from == controller && order.node == node && order.incarnation ==
+                        incarnation {
+                        let query: platform.operator.Ask = AssignRestoredAsk(clone(order),
+                            clone(sig))
+                        if let Some(reply) = ask_host(n, c, take query) {
+                            match reply {
+                                NodeAnswer(_) => live.assign_answer(mut hub, controller,
+                                    order.place, order.generation, Taken),
+                                ErrorAnswer(BusyClass, _) => (),
+                                ErrorAnswer(_, why) => live.assign_answer(mut hub, controller,
+                                    order.place, order.generation, Refusal(clone(why))),
+                                _ => (),
+                            }
                         }
                     }
                     continue
@@ -215,6 +260,9 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
         }
         if host.mono_ns(c) - reported >= REPORT_NS {
             reported = host.mono_ns(c)
+            if needs_bucket {
+                live.send(mut hub, controller, 0, WorkerBucketRead(list.len(incoming_grant)))
+            }
             let report: live.Wire = MoveReport(slots, 0u64)
             live.send(mut hub, controller, 0u64, report)
             if let None = pending {
@@ -257,7 +305,11 @@ pub fn redeem(keys: Dir, clock: Clock, random: Random, network: Net, argv: Args,
     }
     let codec: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
     let controller = std.codec.decode(codec, token.seed.controller) ?=> |_| Exit(status: 64)
-    if args.get(argv, 0) == Some("controller-ip") {
+    if args.get(argv, 0) == Some("up-controller-ip") {
+        if token.seed.bucket == None {
+            return Error(
+                refuse(err, "run hirsel fleet bucket s3://… before joining another host", 64))
+        }
         let address = fleet_kernel.roster.socket_addr(controller.listen)
         let mut ip = string.new()
         std.net.push_ip(mut ip, address.ip)

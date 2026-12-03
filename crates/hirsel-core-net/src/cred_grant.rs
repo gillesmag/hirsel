@@ -158,3 +158,41 @@ impl CredGrant {
         })
     }
 }
+
+/// `YYYY-MM-DDTHH:MM:SSZ` as nanoseconds since the Unix epoch.
+pub fn credential_expiration_ns(text: &[u8]) -> Option<u64> {
+    let shape = b"dddd-dd-ddTdd:dd:ddZ";
+    if text.len() != shape.len()
+        || !text.iter().zip(shape).all(|(&b, &s)| {
+            if s == b'd' {
+                b.is_ascii_digit()
+            } else {
+                b == s
+            }
+        })
+    {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| {
+        text[r]
+            .iter()
+            .fold(0i64, |v, &d| v * 10 + i64::from(d - b'0'))
+    };
+    let (y, m, d) = (n(0..4), n(5..7), n(8..10));
+    let (hh, mm, ss) = (n(11..13), n(14..16), n(17..19));
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 59 {
+        return None;
+    }
+    // Days from the civil date (H. Hinnant's algorithm).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let seconds = days * 86_400 + hh * 3600 + mm * 60 + ss;
+    u64::try_from(seconds)
+        .ok()
+        .and_then(|s| s.checked_mul(1_000_000_000))
+}

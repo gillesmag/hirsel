@@ -213,6 +213,7 @@ pub(crate) enum Request {
     SuspendServing(Child),
     RestoreOperation(u64, Vec<u8>),
     EraseSeat(u64, u64, Seat, Vec<u8>),
+    InstallWorkerBucket(u64, Vec<u8>),
 }
 
 /// What the host says of a key under which no Place is live.
@@ -320,6 +321,7 @@ pub(crate) enum Event {
     OperatorOffer(u64, Vec<u8>, bool),
     RestoreResult(u64, Vec<u8>),
     SeatStoreDeleted(u64, u64, Vec<u8>),
+    WorkerBucketInstalled(u64, bool),
 }
 
 pub(crate) fn malformed(what: &'static str) -> io::Error {
@@ -705,11 +707,9 @@ session_wire!(Request, "request tag", w, r;
         Self::EdgeRoutes(table)
     },
     26 => SuspendServing(child) { child.put(w); } => Self::SuspendServing(Child::get(r)?),
-    27 => RestoreOperation(conn, ask) { w.u64(*conn); w.bytes(ask); }
-        => Self::RestoreOperation(r.u64()?, r.bytes()?),
-    28 => EraseSeat(place, generation, seat, claim) {
-        w.u64(*place); w.u64(*generation); seat.put(w); w.bytes(claim);
-    } => Self::EraseSeat(r.u64()?, r.u64()?, Seat::get(r)?, r.bytes()?),
+    27 => RestoreOperation(conn, ask) { w.u64(*conn); w.bytes(ask); } => Self::RestoreOperation(r.u64()?, r.bytes()?),
+    28 => EraseSeat(place, generation, seat, claim) { w.u64(*place); w.u64(*generation); seat.put(w); w.bytes(claim); } => Self::EraseSeat(r.u64()?, r.u64()?, Seat::get(r)?, r.bytes()?),
+    29 => InstallWorkerBucket(conn, envelope) { w.u64(*conn); w.bytes(envelope); } => Self::InstallWorkerBucket(r.u64()?, r.bytes()?),
 );
 
 impl Wire for End {
@@ -969,14 +969,10 @@ session_wire!(Event, "event tag", w, r;
         a.put(w); w.bytes(key); w.u64(*image_bytes); w.u64(*recipe_bytes); w.bytes(describe);
     } => Self::PublishAssembled(Attempt::get(r)?, r.bytes()?, r.u64()?, r.u64()?, r.bytes()?),
     28 => TelemetryRefusedSettings => Self::TelemetryRefusedSettings,
-    29 => OperatorOffer(slot, key, pairing) {
-        w.u64(*slot); w.bytes(key); w.bool(*pairing);
-    } => Self::OperatorOffer(r.u64()?, r.bytes()?, r.bool()?),
-    30 => RestoreResult(conn, answer) { w.u64(*conn); w.bytes(answer); }
-        => Self::RestoreResult(r.u64()?, r.bytes()?),
-    31 => SeatStoreDeleted(place, generation, claim) {
-        w.u64(*place); w.u64(*generation); w.bytes(claim);
-    } => Self::SeatStoreDeleted(r.u64()?, r.u64()?, r.bytes()?),
+    29 => OperatorOffer(slot, key, pairing) { w.u64(*slot); w.bytes(key); w.bool(*pairing); } => Self::OperatorOffer(r.u64()?, r.bytes()?, r.bool()?),
+    30 => RestoreResult(conn, answer) { w.u64(*conn); w.bytes(answer); } => Self::RestoreResult(r.u64()?, r.bytes()?),
+    31 => SeatStoreDeleted(place, generation, claim) { w.u64(*place); w.u64(*generation); w.bytes(claim); } => Self::SeatStoreDeleted(r.u64()?, r.u64()?, r.bytes()?),
+    32 => WorkerBucketInstalled(conn, opened) { w.u64(*conn); w.bool(*opened); } => Self::WorkerBucketInstalled(r.u64()?, r.bool()?),
 );
 
 #[path = "session_mode.rs"]
