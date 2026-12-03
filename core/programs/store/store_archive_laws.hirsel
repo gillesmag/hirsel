@@ -727,7 +727,7 @@ fn la6_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     let mut stale_sink = arch_law_sink_client(sim, tasks, 604, string.from("la6-dir/"))?
     let due = s3.deadline_after_ms(stale_sink, DF_OP_MS)
     match failure_result_from_rep(history.archive_step_directory(r, dir1, store_key_to_rep(
-        store_id), 1, false, mut stale_sink, due)) {
+        store_id), 1, ArchiveResume, mut stale_sink, due)) {
         Error(Fenced(_)) => (),
         _ => fail("L-A6: stale Directory archiver was not fenced"),
     }
@@ -784,7 +784,7 @@ fn la6_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     let mut stale_obj_sink = arch_law_sink_client(sim, tasks, 610, string.from("la6-obj-sink/"))?
     let due2 = s3.deadline_after_ms(stale_obj_sink, DF_OP_MS)
     match failure_result_from_rep(history.archive_step_objects(r, take stale_src_tx,
-        store_key_to_rep(obj_id), 1, obj_ep1, false, mut stale_obj_sink, due2)) {
+        store_key_to_rep(obj_id), 1, obj_ep1, ArchiveResume, mut stale_obj_sink, due2)) {
         Error(Fenced(ep)) if ep == obj_ep1 => (),
         _ => fail("L-A6: stale objects@1 archiver was not fenced"),
     }
@@ -925,8 +925,8 @@ fn la1_inside_cut_settle(r: Random, src: Dir, id: StoreId, mut sink: s3.Client) 
     let mut steps = 0u64
     while steps < 16 limit 16 {
         let due = s3.deadline_after_ms(sink, DF_OP_MS)
-        let step = failure_result_from_rep(
-            history.archive_step_directory(r, src, store_key_to_rep(id), 42, false, mut sink, due))?
+        let step = failure_result_from_rep(history.archive_step_directory(r, src,
+            store_key_to_rep(id), 42, ArchiveResume, mut sink, due))?
         if !step.advanced {
             return Ok(())
         }

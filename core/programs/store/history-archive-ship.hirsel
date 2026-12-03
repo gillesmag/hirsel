@@ -229,7 +229,7 @@ fn dir_verify_sink_base_intact(mut sink: s3.Client, store: types.StoreKey, inc: 
     }
 }
 
-fn archive_incarnation(r: Random) -> Result[Inline[u8, 16], types.Failure] {
+pub fn archive_incarnation(r: Random) -> Result[Inline[u8, 16], types.Failure] {
     let mut raw: Bytes = list.new()
     types.capacity(list.try_reserve(mut raw, 16))?
     host.random(r, mut raw)
@@ -461,9 +461,41 @@ fn retire_preview_tick(mut sink: s3.Client, head: format.ArchiveHeadRep, tag: s3
     Ok(true)
 }
 
+pub type ArchiveShipAccess: send =
+    ArchiveResume
+    | ArchiveRebind
+    | ManagedArchiveIncarnation(Inline[u8, 16], Bytes)
+
+pub fn archive_ship_head_matches(head: format.ArchiveHeadRep, access: ArchiveShipAccess) -> Result[
+    (), types.Failure] {
+    match (view access, view head.protection) {
+        (ManagedArchiveIncarnation(inc, binding), Some(record)) if inc == head.incarnation &&
+            binding == record.binding => Ok(()),
+        (ArchiveResume, None) => Ok(()),
+        (ArchiveRebind, None) => Ok(()),
+        _ => Error(Foreign),
+    }
+}
+
+fn shipping_head(r: Random, mut sink: s3.Client, store: types.StoreKey, kind: u8, binding_id: u64,
+    holder_epoch: u64, access: ArchiveShipAccess, deadline: u64) -> Result[(format.ArchiveHeadRep,
+    s3.ETag), types.Failure] waits {
+    let (take head, tag) = match archive_head_fetch(mut sink, store, deadline)? {
+        Some(take found) => take found,
+        None => {
+            if let ManagedArchiveIncarnation(..) = access {
+                return Error(Lost)
+            }
+            archive_create_head(r, mut sink, store, kind, binding_id, holder_epoch, deadline)?
+        },
+    }
+    archive_ship_head_matches(head, access)?
+    Ok((take head, tag))
+}
+
 // Performs one bounded archive step for a Directory (`log@1`) store.
 pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_id: u64,
-    allow_rebind: bool, mut sink: s3.Client, deadline: u64) -> Result[ArchiveStepResult,
+    access: ArchiveShipAccess, mut sink: s3.Client, deadline: u64) -> Result[ArchiveStepResult,
     types.Failure] waits {
     let trace: List[ArchiveTraceEvent] = list.new()
     let (take cur_raw, take cur_manifest, take cur_path) = read_dir_manifest_candidate(d, store,
@@ -471,10 +503,11 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
     if cur_manifest.binding_id != binding_id {
         return Error(Fenced(0))
     }
-    let (take prev_head, tag) = match archive_head_fetch(mut sink, store, deadline)? {
-        Some(take found) => take found,
-        None => archive_create_head(r, mut sink, store, format.ARCHIVE_SOURCE_LOG, binding_id, 0,
-            deadline)?,
+    let (take prev_head, tag) = shipping_head(r, mut sink, store, format.ARCHIVE_SOURCE_LOG,
+        binding_id, 0, access, deadline)?
+    let allow_rebind = match access {
+        ArchiveRebind => true,
+        _ => false
     }
     let inc = prev_head.incarnation
     if prev_head.source_kind != format.ARCHIVE_SOURCE_LOG {
@@ -993,14 +1026,15 @@ fn archive_publish_objects_base(reader: ArchiveObjectReader, mut sink: s3.Client
 
 // Performs one bounded archive step for an `objects@1` (Bucket) store.
 pub fn archive_step_objects(r: Random, source: Sender[ArchiveFetchReq], store: types.StoreKey,
-    binding_id: u64, holder_epoch: u64, allow_rebind: bool, mut sink: s3.Client, deadline: u64) ->
-    Result[ArchiveStepResult, types.Failure] waits {
+    binding_id: u64, holder_epoch: u64, access: ArchiveShipAccess, mut sink: s3.Client,
+    deadline: u64) -> Result[ArchiveStepResult, types.Failure] waits {
     let trace: List[ArchiveTraceEvent] = list.new()
     let src_head = objects_check_holder_still_valid(source, store, holder_epoch, deadline)?
-    let (take prev_head, tag) = match archive_head_fetch(mut sink, store, deadline)? {
-        Some(take found) => take found,
-        None => archive_create_head(r, mut sink, store, format.ARCHIVE_SOURCE_OBJECTS, binding_id,
-            holder_epoch, deadline)?,
+    let (take prev_head, tag) = shipping_head(r, mut sink, store, format.ARCHIVE_SOURCE_OBJECTS,
+        binding_id, holder_epoch, access, deadline)?
+    let allow_rebind = match access {
+        ArchiveRebind => true,
+        _ => false
     }
     if prev_head.source_kind != format.ARCHIVE_SOURCE_OBJECTS {
         return Error(format.disk_fault("archive-head", 72, Malformed))

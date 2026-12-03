@@ -1,0 +1,145 @@
+fn serving_archive_access(db: Db, mut arch: ArchiveAttachConfig, op_ms: u64) -> Result[
+    history.ArchiveShipAccess, Error] waits {
+    let Some(granted) = view arch.managed else {
+        return Ok(ArchiveResume)
+    }
+    let id = store_key_to_rep(db.store)
+    let installed = archive_binding_id(db)
+    if installed != 0 && installed != granted.id {
+        return Error(Foreign)
+    }
+    match manifest.independent_source(manifest.pack_restore_origin(disk_state(db).packs)) {
+        Ok(()) => (),
+        Error(PreviewSource) => return Error(UnsupportedArchiveBacking),
+        Error(take problem) => return Error(failure_from_rep(take problem)),
+    }
+    if let Existing(expected) = granted.target {
+        if expected != db.store {
+            return Error(Foreign)
+        }
+    }
+    let coords = s3.bucket_config(arch.sink)
+    if coords.endpoint != granted.sink.endpoint || coords.aws_region != granted.sink.aws_region ||
+        coords.bucket != granted.sink.bucket || coords.prefix != granted.sink.prefix {
+        return Error(Foreign)
+    }
+    let mut enrolled: ArchiveBinding = clone(granted)
+    enrolled.target = Existing(db.store)
+    let co: std.codec.Codec[ArchiveBinding] = std.codec.of()
+    let mut binding_bytes: Bytes = list.new()
+    std.codec.encode(co, mut binding_bytes, enrolled) ?=> |_| Limit(Manifest)
+    let due = s3.deadline_after_ms(arch.sink, op_ms)
+    let (kind, epoch) = match disk_state(db).backend {
+        DirBackend(_) => (format.ARCHIVE_SOURCE_LOG, 0u64),
+        ObjectBackend(writer) => (format.ARCHIVE_SOURCE_OBJECTS, object_writer.claim_pair(
+            writer).epoch),
+    }
+    let head = match failure_result_from_rep(history.archive_head_fetch(mut arch.sink, id, due))? {
+        Some((take existing, _)) => take existing,
+        None => {
+            if installed != 0 {
+                return Error(Lost)
+            }
+            let candidate = format.ArchiveHeadRep(store: id, source_kind: kind,
+                binding_id: enrolled.id, holder_epoch: epoch, rev: 1, open_gap: false,
+                through: None, floor_base: None, index_tail: None, intervals: list.new(),
+                incarnation: failure_result_from_rep(
+                history.archive_incarnation(disk_state(db).random))?, holds: list.new(),
+                protection: Some(format.ManagedProtection(fleet: clone(enrolled.fleet),
+                binding: clone(binding_bytes), installed: None, installed_rev: 0,
+                residuals: list.new(), clock: None)))
+            match failure_result_from_rep(
+                history.archive_head_cas(mut arch.sink, id, Absent, candidate, due))? {
+                ArchiveCasApplied(_) => take candidate,
+                ArchiveCasConflict(take existing, _) => take existing,
+                ArchiveCasUncertain => return Error(Undecided),
+            }
+        },
+    }
+    let Some(record) = view head.protection else {
+        return Error(Foreign)
+    }
+    if head.source_kind != kind || policy_binding(head, record, arch.sink)? != enrolled ||
+        record.binding != binding_bytes || head.holder_epoch > epoch {
+        return Error(Foreign)
+    }
+    let _ = managed_floor(head, arch.sink)?
+    Ok(ManagedArchiveIncarnation(head.incarnation, take binding_bytes))
+}
+
+// The serving writer already owns the archive lane. Verify its retained base
+// through the launcher's independent reader before reporting the actual StoreId.
+pub fn verify_serving_archive(mut db: Db, mut source_client: s3.Client, requested: ArchiveOpen,
+    scratch: Dir) -> Result[ArchiveActivationReceipt, Error] waits {
+    let parent = db.store
+    if !is_disk(db) || requested.op_ms == 0 || archive_binding_id(db) != requested.binding.id {
+        return Error(Foreign)
+    }
+    let _ = archive_step(mut db)?
+    let (take head, _) = preview_head(mut source_client, parent,
+        s3.deadline_after_ms(source_client, requested.op_ms))?
+    let Some(record) = view head.protection else {
+        return Error(Foreign)
+    }
+    let mut expected: ArchiveBinding = clone(requested.binding)
+    if let Existing(wanted) = expected.target {
+        if wanted != parent {
+            return Error(Foreign)
+        }
+    }
+    expected.target = Existing(parent)
+    if policy_binding(head, record, source_client)? != expected {
+        return Error(Foreign)
+    }
+    let Some(floor) = view head.floor_base else {
+        return Error(Missing("archive base"))
+    }
+    let checked = verify_activation_base(mut source_client, head, floor, scratch, requested.op_ms)
+    match view checked {
+        Error(Remote(NotFound)) => (),
+        Error(HistoryMissing(_, _)) => (),
+        Error(problem) => return Error(clone(problem)),
+        Ok(()) => (),
+    }
+    let Some((take latest_head, _)) = failure_result_from_rep(history.archive_head_fetch(
+        mut source_client, head.store, s3.deadline_after_ms(source_client,
+        requested.op_ms)))? else {
+        return Error(Lost)
+    }
+    if latest_head.incarnation != head.incarnation || latest_head.binding_id != head.binding_id {
+        return Error(Foreign)
+    }
+    let Some(retained) = view latest_head.floor_base else {
+        return Error(Lost)
+    }
+    if retained.base_ordinal > floor.base_ordinal {
+        return Error(Undecided)
+    }
+    if !restore_same_base(retained, floor) {
+        return Error(Lost)
+    }
+    if let Error(_) = checked {
+        return Error(Lost)
+    }
+    Ok(ArchiveActivationReceipt(binding: clone(requested.binding), store_id: parent,
+        base_ordinal: floor.base_ordinal, base_digest: floor.digest))
+}
+
+fn verify_activation_base(mut source_client: s3.Client, head: format.ArchiveHeadRep,
+    floor: format.ArchiveBaseRowRep, scratch: Dir, op_ms: u64) -> Result[(), Error] waits {
+    let parent = store_key_from_rep(head.store)
+    let idx = failure_result_from_rep(
+        history.archive_restore_index(mut source_client, head, EachRequest(op_ms)))?
+    let rows = restore_base_rows(mut source_client, head, idx, op_ms)?
+    if list.len(rows) == 0 || !restore_same_base(rows[0u64], floor) {
+        return Error(Lost)
+    }
+    let mut name = string.with_capacity(64)
+    string.push(mut name, "activation-")
+    let dir = failure_result_from_rep(manifest.disk_io(host.mkdtemp(scratch, mut name)))?
+    let mut held: Map[String, ()] = map.new()
+    let verified = expiry_base_work(mut source_client, head, idx, parent, floor, dir, mut held,
+        true, op_ms)
+    failure_result_from_rep(manifest.disk_io(host.remove_tree(scratch, name)))?
+    take verified
+}

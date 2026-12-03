@@ -80,7 +80,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
     let mut sink = arch_law_sink_client(sim, tasks, 701, "direct/")?
     let due = s3.deadline_after_ms(sink, DF_OP_MS)
     let _ = failure_result_from_rep(
-        history.archive_step_directory(r, src, owner, 42, false, mut sink, due))?
+        history.archive_step_directory(r, src, owner, 42, ArchiveResume, mut sink, due))?
     let (take base, base_etag) = preview_head(mut sink, id, due)?
     let idx = failure_result_from_rep(
         history.archive_restore_index(mut sink, base, EachRequest(DF_OP_MS)))?
@@ -129,7 +129,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
         fail("failed backup published its stamp")
     }
     let _ = failure_result_from_rep(
-        history.archive_step_directory(r, src, owner, 42, false, mut sink, due))?
+        history.archive_step_directory(r, src, owner, 42, ArchiveResume, mut sink, due))?
     let (take accepted, base_tag) = preview_head(mut sink, id, due)?
     if option.unwrap(accepted.through).sub != 72 || option.unwrap(accepted.through).main_version !=
         v {
@@ -139,7 +139,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
     let rel = format.archive_log_pack_rel(place.pack, place.digest)
     let dst = format.archive_key(owner, base.incarnation, rel)
     arch_law_put_garbage(mut sink, dst, 77, place.pack_len, DF_OP_MS)?
-    if let Ok(_) = history.archive_step_directory(r, src, owner, 42, false, mut sink, due) {
+    if let Ok(_) = history.archive_step_directory(r, src, owner, 42, ArchiveResume, mut sink, due) {
         fail("archive advanced over divergent pack PUT")
     }
     let (_, still) = preview_head(mut sink, id, due)?
@@ -158,7 +158,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
         fail("verified payload or previous follower snapshot changed")
     }
     let _ = failure_result_from_rep(
-        history.archive_step_directory(r, src, owner, 42, false, mut sink, due))?
+        history.archive_step_directory(r, src, owner, 42, ArchiveResume, mut sink, due))?
     // Resume the eraser which observed this floor before the pack arrived.
     if map.contains(prior_packs, rel) || place.pack != floor.frontier.next_pack {
         fail("late eraser fixture did not introduce a pack at its old frontier")
@@ -185,7 +185,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
     failure_result_from_rep(
         manifest.disk_write_synced(src, end_path, journal_end_bytes(id, seq, list.len(log))))?
     let _ = failure_result_from_rep(
-        history.archive_step_directory(r, src, owner, 42, false, mut sink, due))?
+        history.archive_step_directory(r, src, owner, 42, ArchiveResume, mut sink, due))?
     let (take head, _) = preview_head(mut sink, id, due)?
     let RestorePresent(interior) = plan_archive_restore(mut sink, id, Version(0, v + 1),
         DF_OP_MS)? else {
@@ -245,7 +245,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
     }
     let _ = failure_result_from_rep(manifest.disk_remove_optional(src, path))?
     let (_, before_gap) = preview_head(mut sink, id, due)?
-    match history.archive_step_directory(r, src, owner, 42, false, mut sink, due) {
+    match history.archive_step_directory(r, src, owner, 42, ArchiveResume, mut sink, due) {
         Error(Lost) => (),
         _ => fail("budget gap masked a promised missing pack"),
     }
@@ -405,7 +405,8 @@ fn direct_bucket_archive_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
     // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
         let advanced = failure_result_from_rep(history.archive_step_objects(r,
-            channel.sender(source), start.store, 42, start.pair.epoch, false, mut sink, due))?
+            channel.sender(source), start.store, 42, start.pair.epoch, ArchiveResume, mut sink,
+            due))?
         if !advanced.advanced {
             break
         }
@@ -436,7 +437,7 @@ fn direct_bucket_archive_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
         return Error(Undecided)
     }
     if let Ok(_) = history.archive_step_objects(r, channel.sender(source), start.store, 42,
-        start.pair.epoch, false, mut sink, due) {
+        start.pair.epoch, ArchiveResume, mut sink, due) {
         fail("promised a GROUP whose overwritten direct pack was missing")
     }
     let (_, unchanged) = preview_head(mut sink, id, due)?
@@ -463,7 +464,7 @@ fn direct_bucket_archive_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
         fail("GROUP receipt double-charged a shared key")
     }
     let _ = failure_result_from_rep(history.archive_step_objects(r, channel.sender(source),
-        start.store, 42, start.pair.epoch, false, mut sink, due))?
+        start.store, 42, start.pair.epoch, ArchiveResume, mut sink, due))?
     let (take head, _) = preview_head(mut sink, id, due)?
     if head.incarnation != initial.incarnation || option.unwrap(head.through).main_version != ver +
         2 {
@@ -503,7 +504,7 @@ fn direct_bucket_archive_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Ta
     }
     direct_law_advance(mut writer, direct_law_commit(key, wrong, ver + 3, wall, false)?)?
     match history.archive_step_objects(r, channel.sender(source), start.store, 42, start.pair.epoch,
-        false, mut sink, due) {
+        ArchiveResume, mut sink, due) {
         Error(Corrupt(types.FaultRep(why: Header, ..))) => (),
         Error(take e) => return Error(failure_from_rep(take e)),
         Ok(_) => fail("archive accepted a pack sealed by another authority"),

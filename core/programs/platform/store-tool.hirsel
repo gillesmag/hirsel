@@ -33,6 +33,7 @@ fn store_refusal(e: store.Error) -> String {
         PreviewExpired => "PreviewExpired",
         BelowFloor => "BelowFloor",
         PitrWindowConflict => "PitrWindowConflict",
+        UnsupportedArchiveBacking => "UnsupportedArchiveBacking",
         Lost => "Lost",
         Foreign => "Foreign",
         ExportDirectory => "ExportDirectory",

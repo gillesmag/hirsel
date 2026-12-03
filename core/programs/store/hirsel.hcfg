@@ -45,6 +45,7 @@ pkg_v1.Package(
         ("archive-expiry.hirsel", "store"),
         ("archive-expiry-window.hirsel", "store"),
         ("archive-managed-protection.hirsel", "store"),
+        ("archive-managed-serving.hirsel", "store"),
         ("archive-expiry-verify.hirsel", "store"),
         ("transfer-builder.hirsel", "transfer"),
         ("transfer-child.hirsel", "transfer"),

@@ -278,7 +278,7 @@ fn preview_recreation_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks
     let key = store_key_to_rep(id)
     let due = s3.deadline_after_ms(sink, DF_OP_MS)
     let _ = failure_result_from_rep(
-        history.archive_step_directory(r, src, key, 42, false, mut sink, due))?
+        history.archive_step_directory(r, src, key, 42, ArchiveResume, mut sink, due))?
     let RestorePresent(at) = plan_archive_restore(mut sink, id, Latest, DF_OP_MS)? else {
         fail("no initial base")
     }
@@ -309,7 +309,7 @@ fn preview_recreation_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks
         s3.erase(mut sink, name, due) ?=> Remote
     }
     let _ = failure_result_from_rep(
-        history.archive_step_directory(r, src, key, 42, false, mut sink, due))?
+        history.archive_step_directory(r, src, key, 42, ArchiveResume, mut sink, due))?
     let RestorePresent(again) = plan_archive_restore(mut sink, id, Latest, DF_OP_MS)? else {
         fail("no recreated base")
     }
@@ -412,7 +412,7 @@ fn preview_eraser_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
         s3.erase(mut inspect, name, due) ?=> Remote
     }
     let _ = failure_result_from_rep(history.archive_step_directory(r, src, before.store,
-        before.binding_id, false, mut inspect, due))?
+        before.binding_id, ArchiveResume, mut inspect, due))?
     let RestorePresent(recreated) = plan_archive_restore(mut inspect, id, Latest, DF_OP_MS)? else {
         fail("no recreated base")
     }

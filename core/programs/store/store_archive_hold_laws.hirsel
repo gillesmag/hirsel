@@ -297,7 +297,7 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
         op_ms: Some(DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(need_both),
         task_bytes: None)
     let (policy, take grant) = prepare_granted_archive(tasks, Some(config), 42)?
-    start_archive_lane(mut probe_db, take sink, policy, take grant, false)
+    start_archive_lane(mut probe_db, take sink, policy, take grant, ArchiveResume)
     let control = archive_control_sender(probe_db)?
     // The first tick publishes the base and the second ships its journal header.
     for _ in 0u64 .. 2 {

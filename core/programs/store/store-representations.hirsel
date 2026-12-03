@@ -143,6 +143,7 @@ fn failure_to_rep(take value: Error) -> types.Failure {
         PlanMismatch(take digest) => PlanMismatch(take digest),
         ValidationFailed(take line) => ValidationFailed(take line),
         PitrWindowConflict => PitrWindowConflict,
+        UnsupportedArchiveBacking => UnsupportedArchiveBacking,
         NewStore(item) => NewStore(match item {
             FormatWord(stored, release) => FormatWord(stored, release),
             DescribeLayout(stored, release) => DescribeLayout(stored, release),
@@ -207,6 +208,7 @@ fn failure_from_rep(take value: types.Failure) -> Error {
         PlanMismatch(take digest) => PlanMismatch(take digest),
         ValidationFailed(take line) => ValidationFailed(take line),
         PitrWindowConflict => PitrWindowConflict,
+        UnsupportedArchiveBacking => UnsupportedArchiveBacking,
         NewStore(item) => NewStore(match item {
             FormatWord(stored, release) => FormatWord(stored, release),
             DescribeLayout(stored, release) => DescribeLayout(stored, release),

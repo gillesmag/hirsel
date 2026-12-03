@@ -89,6 +89,7 @@ pub type Failure: shareable + cross =
     | PlanMismatch(Bytes)
     | ValidationFailed(String)
     | PitrWindowConflict
+    | UnsupportedArchiveBacking
     | NewStore(PlatformNumberRep)
 
 pub type PlatformNumberRep: shareable + cross = FormatWord(u64, u64) | DescribeLayout(u64, u64)

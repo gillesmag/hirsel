@@ -114,6 +114,8 @@ fn push_store_error(mut line: String, problem: store.Error) {
         Fenced(_) => string.push(mut line, "another writer claimed the bucket store"),
         Lost => string.push(mut line, "the bucket store writer claim was lost"),
         BelowFloor => string.push(mut line, "the archive floor passed the boundary being read"),
+        UnsupportedArchiveBacking => string.push(mut line,
+            "the selected Store backing cannot provide an independent archive"),
         PitrWindowConflict => string.push(mut line,
             "the requested floor would break the archive recovery window"),
         Superseded(actual, _, _) => {

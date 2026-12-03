@@ -51,7 +51,7 @@ pub const BUILD_ROOT: Number = Number {
     max: u64::MAX,
     default: Some(DEVELOPMENT_ROOT),
     omitted: "Required for release builds.",
-    effect: "Sets the executable's root allowance. The limit contributes to its identity.",
+    effect: "Sets the executable's root allowance. The limit contributes to its identity. A managed Store writer funds its archive worker from this allowance.",
 };
 pub const STACK_RESERVE: Number = Number {
     key: "build.stack.reserve_bytes",

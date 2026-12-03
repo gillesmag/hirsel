@@ -522,7 +522,7 @@ fn la14_ship_suffix(r: Random, src: Dir, parent: StoreId, mut sink: s3.Client, d
     (), Error] waits {
     for _ in 0u64 .. 2 {
         let shipped = failure_result_from_rep(history.archive_step_directory(r, src,
-            store_key_to_rep(parent), 42, false, mut sink, due))?
+            store_key_to_rep(parent), 42, ArchiveResume, mut sink, due))?
         if !shipped.advanced {
             return Error(Missing("expected archive base and journal suffix"))
         }
@@ -755,9 +755,8 @@ fn preview_dropped_head_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tas
     deploy_result(close(take db))?
     let mut sink = deploy_result(arch_law_sink_client(sim, tasks, 39762, RESTORE_LAW_PREFIX))?
     let due = s3.deadline_after_ms(sink, DF_OP_MS)
-    let _ = deploy_result(failure_result_from_rep(
-        history.archive_step_directory(r, src, store_key_to_rep(parent), 42, false, mut sink,
-        due)))?
+    let _ = deploy_result(failure_result_from_rep(history.archive_step_directory(r, src,
+        store_key_to_rep(parent), 42, ArchiveResume, mut sink, due)))?
     let RestorePresent(point) = deploy_result(
         plan_archive_restore(mut sink, parent, Version(kept.id, version(base)), DF_OP_MS))? else {
         fail("missing archived branch boundary")
@@ -809,7 +808,7 @@ fn held_rehearsal_matches_install(d: Dir, sim: s3.bucket.Bucket, r: Random, task
     let mut archive = deploy_result(arch_law_sink_client(sim, tasks, 39772, prefix))?
     let due = s3.deadline_after_ms(archive, DF_OP_MS)
     let _ = deploy_result(failure_result_from_rep(history.archive_step_directory(r, source,
-        store_key_to_rep(parent), 42, false, mut archive, due)))?
+        store_key_to_rep(parent), 42, ArchiveResume, mut archive, due)))?
     let RestorePresent(point) = deploy_result(
         plan_archive_restore(mut archive, parent, Version(0, base_version), DF_OP_MS))? else {
         fail("EV-9: the written version is absent from the archive")

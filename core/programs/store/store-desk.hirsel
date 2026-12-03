@@ -431,6 +431,7 @@ pub fn refusal_name(e: Error) -> String {
         Lost => "Lost",
         BelowFloor => "BelowFloor",
         PitrWindowConflict => "PitrWindowConflict",
+        UnsupportedArchiveBacking => "UnsupportedArchiveBacking",
         Tiered(_) => "Tiered",
         Remote(_) => "Remote",
         Decode(_) => "Decode",

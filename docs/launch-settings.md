@@ -72,7 +72,7 @@ The source lowerer refuses a traversal beyond this depth before constructing the
 
 Accepts a `u64` in bytes from 288 through 18446744073709551615. Development Place builds and the local dev Place profile default to 1610612736 bytes. Other development builds default to 67108864 bytes. Required for release builds.
 
-Sets the executable's root allowance. The limit contributes to its identity.
+Sets the executable's root allowance. The limit contributes to its identity. A managed Store writer funds its archive worker from this allowance.
 
 <a id="build-stack-reserve-bytes"></a>
 

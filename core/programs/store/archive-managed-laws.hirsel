@@ -134,9 +134,12 @@ fn managed_policy_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
         fail("L-A7: a new recovery window failed to keep its oldest base")
     }
     let review = review_archive(mut operator, id, VerifyGraphs, work, DF_OP_MS)?
-    let Some(window) = view review.recovery_window else { fail("missing window observation") }
+    let Some(window) = view review.recovery_window else {
+        fail("missing window observation")
+    }
     if window.revision != 1 || window.days != Some(7u32) || window.building_window != Some(true) ||
-        window.in_gap != Some(false) || window.required_from_ms != Some(window_start(initial_ms, 7)) {
+        window.in_gap != Some(false) || window.required_from_ms != Some(window_start(initial_ms,
+        7)) {
         fail("L-A7: verified recovery window did not report young coverage")
     }
     let hold = result.unwrap(
@@ -231,5 +234,165 @@ fn managed_policy_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
         format.managed_time(swept) != Some(clock_late.sample.lower_ms) {
         fail("L-A7: floor CAS lost its signed policy or time proof")
     }
-    close(take db)
+    close(take db)?
+    managed_serving_law(d, sim, r, tasks, grant, key)
+}
+
+fn law_serving_open(tasks: Tasks, source: Dir, sim: s3.bucket.Bucket, r: Random,
+    selected: ArchiveBinding, settings: ArchiveSettings) -> Result[Db, Error] waits {
+    let sink = arch_law_sink_client(sim, tasks, 2190, selected.sink.prefix)?
+    let authority = attach_archive(log_authority(source), take sink, selected.id,
+        Some(clone(selected)))?
+    let mut supplied = archive_hold_settings(true)
+    supplied.archive = Some(settings)
+    let request = writer_opening(Directory, directory_writer_need(supplied), supplied)
+    Ok(open_authority(tasks, take authority, sim.time, r, request) ?=> |refusal| clone(
+        refusal.error))
+}
+
+fn managed_serving_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks,
+    grant: ArchiveBinding, key: Secret) -> Result[(), Error] waits {
+    let src = disk_test_directory(d)
+    let mut selected: ArchiveBinding = clone(grant)
+    selected.target = Genesis
+    selected.sink.prefix = "managed-serving/"
+    let mut client = arch_law_sink_client(sim, tasks, 2191, selected.sink.prefix)?
+    let settings = ArchiveSettings(probe_deadline_ns: None, binding: Some(selected.id),
+        op_ms: Some(DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64),
+        task_bytes: None)
+    let mut unfunded: ArchiveSettings = clone(settings)
+    unfunded.task_bytes = Some(0u64)
+    match law_serving_open(tasks, src, sim, r, selected, unfunded) {
+        Error(Missing(reason)) if reason == "store.archive.task_bytes" => (),
+        _ => fail("unfunded managed serving open started a writer"),
+    }
+    let mut db = law_serving_open(tasks, src, sim, r, selected, settings)?
+    let id = db.store
+    let handle = ArchiveGrantHandle(recipient: clone(selected.fleet), generation: 1)
+    let mut request = ArchiveOpen(binding: clone(selected),
+        policy: ArchiveRetentionPolicy(revision: 1, pitr_days: Some(7u32)), read: clone(handle),
+        write: clone(handle), op_ms: DF_OP_MS)
+    let receipt = verify_serving_archive(mut db, mut client, request, disk_test_directory(d))?
+    if receipt.store_id != id || receipt.binding != selected || receipt.base_ordinal == 0 {
+        fail("managed Directory genesis did not prove its actual independent base")
+    }
+    close(take db)?
+    selected.target = Existing(id)
+    request.binding = clone(selected)
+    let mut resumed = law_serving_open(tasks, src, sim, r, selected, settings)?
+    let reopened = verify_serving_archive(mut resumed, mut client, request, disk_test_directory(d))?
+    if reopened.store_id != id || reopened.binding != selected || reopened.base_ordinal !=
+        receipt.base_ordinal || reopened.base_digest != receipt.base_digest {
+        fail("matched open did not resume the verified binding")
+    }
+    let decision = law_policy_proof(key, r, selected, id, 11, Some(4u32), 110)
+    let _ = install_archive_policy(mut client, id, decision, DF_OP_MS)?
+    let sample = law_time_proof(key, r, selected.fleet, 115)
+    record_archive_time(mut client, id, sample, DF_OP_MS)?
+    let _ = archive_hold_table(mut resumed)?
+    let base_cut = checkpoint(mut resumed)?
+    durable(mut resumed, base_cut)?
+    let _ = archive_drain(mut resumed, 16)?
+    let (take before_gap, _) = preview_head(mut client, id, s3.deadline_after_ms(client, DF_OP_MS))?
+    let co: std.codec.Codec[Option[format.ManagedProtection]] = std.codec.of()
+    let mut previous_bytes: Bytes = list.new()
+    result.unwrap(std.codec.encode(co, mut previous_bytes, before_gap.protection))
+    close(take resumed)?
+    let mut conflicting: ArchiveBinding = clone(selected)
+    conflicting.attachment_epoch += 1
+    match law_serving_open(tasks, src, sim, r, conflicting, settings) {
+        Error(Foreign) => (),
+        _ => fail("conflicting managed epoch reopened the serving writer"),
+    }
+    let mut offline = open_directory_bound_funded(tasks, src, sim.time, r,
+        archive_hold_options(false), selected.id, Some(1024u64))?
+    let t = table(mut offline, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    for i in [2u64, 3u64, 4u64] {
+        let _ = archive_hold_put(mut offline, t, i, 0x41, 1600)?
+        let checkpointed = checkpoint(mut offline)?
+        durable(mut offline, checkpointed)?
+    }
+    close(take offline)?
+    let mut returning = law_serving_open(tasks, src, sim, r, selected, settings)?
+    let _ = archive_step(mut returning)?
+    let (take gapped, _) = preview_head(mut client, id, s3.deadline_after_ms(client, DF_OP_MS))?
+    let mut gap_bytes: Bytes = list.new()
+    result.unwrap(std.codec.encode(co, mut gap_bytes, gapped.protection))
+    if !gapped.open_gap || gap_bytes != previous_bytes {
+        fail("managed Directory Gap dropped or rewrote protection")
+    }
+    let _ = archive_drain(mut returning, 16)?
+    let (take healed, _) = preview_head(mut client, id, s3.deadline_after_ms(client, DF_OP_MS))?
+    let mut healed_bytes: Bytes = list.new()
+    result.unwrap(std.codec.encode(co, mut healed_bytes, healed.protection))
+    if healed.open_gap || healed_bytes != previous_bytes {
+        fail("managed Directory base after a gap lost protection")
+    }
+    s3.erase(mut client, format.archive_head_key(store_key_to_rep(id)),
+        s3.deadline_after_ms(client, DF_OP_MS)) ?=> Remote
+    match archive_step(mut returning) {
+        Error(Lost) => (),
+        _ => fail("managed shipper recreated its missing enrolled head"),
+    }
+    close(take returning)?
+    match law_serving_open(tasks, src, sim, r, selected, settings) {
+        Error(Lost) => (),
+        _ => fail("matched reopen recreated its missing enrolled head"),
+    }
+    if option.is_some(archive_read_head(mut client, id, DF_OP_MS)?) {
+        fail("managed retry resurrected an archive")
+    }
+    selected.sink.prefix = "managed-bucket-archive/"
+    selected.target = Genesis
+    request.binding = clone(selected)
+    let mut bucket_reader = arch_law_sink_client(sim, tasks, 2192, selected.sink.prefix)?
+    let place = arch_law_sink_client(sim, tasks, 2193, "managed-bucket-place/")?
+    let destination = arch_law_sink_client(sim, tasks, 2194, selected.sink.prefix)?
+    let auth = attach_archive(object_authority(take place, "bucket", DF_OP_MS), take destination,
+        selected.id, Some(clone(selected)))?
+    let mut bucket_db = open_authority_funded(tasks, take auth, sim.time, r,
+        archive_law_plan(exit_open_opts(true, 4), settings)) ?=> |refusal| clone(refusal.error)
+    let bucket_id = bucket_db.store
+    let bucket_receipt = verify_serving_archive(mut bucket_db, mut bucket_reader, request,
+        disk_test_directory(d))?
+    if bucket_receipt.store_id != bucket_id || bucket_receipt.binding != selected ||
+        bucket_receipt.base_ordinal == 0 {
+        fail("managed Bucket did not verify its initial independent base")
+    }
+    let mut selected_bucket: ArchiveBinding = clone(selected)
+    selected_bucket.target = Existing(bucket_id)
+    let bucket_decision = law_policy_proof(key, r, selected_bucket, bucket_id, 12, Some(5u32), 110)
+    let _ = install_archive_policy(mut bucket_reader, bucket_id, bucket_decision, DF_OP_MS)?
+    record_archive_time(mut bucket_reader, bucket_id, sample, DF_OP_MS)?
+    let _ = bucket_law_rows_table(mut bucket_db)?
+    bucket_law_commit(mut bucket_db, 1)?
+    let cut = checkpoint(mut bucket_db)?
+    durable(mut bucket_db, cut)?
+    let _ = archive_drain(mut bucket_db, 16)?
+    let (take before_damage, _) = preview_head(mut bucket_reader, bucket_id,
+        s3.deadline_after_ms(bucket_reader, DF_OP_MS))?
+    let Some(persisted) = view before_damage.protection else {
+        fail("Bucket shipment dropped managed protection")
+    }
+    let Some(signed_policy) = view persisted.installed else {
+        fail("Bucket lost its installed policy")
+    }
+    if policy_proof(signed_policy, selected_bucket, bucket_id)? != bucket_decision.decision ||
+        format.managed_time(persisted) != Some(115u64) {
+        fail("Bucket archiver replaced the installed policy/time")
+    }
+    let Some(base) = view before_damage.floor_base else {
+        fail("missing Bucket floor")
+    }
+    let mark_key = failure_result_from_rep(history.history_read_key("e-", restore_base_ref(base)))?
+    s3.erase(mut bucket_reader,
+        format.archive_key(before_damage.store, before_damage.incarnation, mark_key),
+        s3.deadline_after_ms(bucket_reader, DF_OP_MS)) ?=> Remote
+    match verify_serving_archive(mut bucket_db, mut bucket_reader, request, disk_test_directory(
+        d)) {
+        Error(Lost) => (),
+        Error(take e) => return Error(take e),
+        Ok(_) => fail("damaged Bucket MARK produced an activation receipt"),
+    }
+    close(take bucket_db)
 }

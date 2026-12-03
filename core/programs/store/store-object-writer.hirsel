@@ -217,8 +217,7 @@ pub fn open_authority(tasks: Tasks, take authority: Authority, c: Clock, r: Rand
                 Error(take problem) => return Error(
                     Refusal(error: take problem, authority: LogAuthority(d, Some(take arch)))),
             }
-            let ArchiveAttachConfig(sink: take sink, ..) = take arch
-            start_bound_archive(take db, d, take sink, arch_opts, take grant)
+            start_bound_archive(take db, d, take arch, arch_opts, take grant)
         },
         ObjectAuthority(take config) => open_bucket_request(tasks, take config, c, r, input, 1,
             None),
@@ -244,8 +243,7 @@ fn open_authority_funded(tasks: Tasks, take authority: Authority, c: Clock, r: R
                 Error(take problem) => return Error(
                     Refusal(error: take problem, authority: LogAuthority(d, Some(take arch)))),
             }
-            let ArchiveAttachConfig(sink: take sink, ..) = take arch
-            start_bound_archive(take db, d, take sink, arch_opts, take grant)
+            start_bound_archive(take db, d, take arch, arch_opts, take grant)
         },
         ObjectAuthority(take config) => open_object_writer(tasks, take config, c, r, options, 1,
             None),
@@ -260,18 +258,30 @@ fn prepare_granted_archive(tasks: Tasks, settings: Option[ArchiveSettings], gran
     Ok((policy, take grant))
 }
 
-fn start_bound_archive(take opened: Db, d: Dir, take sink: s3.Client, arch_opts: ArchivePolicy,
-    take grant: ArchiveWorkerGrant) -> Result[Db, Refusal] waits {
+fn start_bound_archive(take opened: Db, d: Dir, take archive: ArchiveAttachConfig,
+    arch_opts: ArchivePolicy, take grant: ArchiveWorkerGrant) -> Result[Db, Refusal] waits {
     let mut db = take opened
-    if archive_binding_id(db) == 0 {
-        if let Error(take problem) = bind_archive_hold(mut db, arch_opts.binding_id,
-            arch_opts.hold_bytes) {
+    let mut arch = take archive
+    let access = match serving_archive_access(db, mut arch, arch_opts.op_ms) {
+        Ok(take checked) => take checked,
+        Error(take problem) => {
             let _ = close(take db)
-            return Error(Refusal(error: take problem, authority: LogAuthority(d,
-                Some(ArchiveAttachConfig(sink: take sink, binding: arch_opts.binding_id)))))
+            return Error(Refusal(error: take problem, authority: LogAuthority(d, Some(take arch))))
+        },
+    }
+    if archive_binding_id(db) == 0 {
+        let bind_result = bind_archive_hold(mut db, arch_opts.binding_id, arch_opts.hold_bytes)
+        let settled = match take bind_result {
+            Ok(ticket) => durable(mut db, ticket),
+            Error(take problem) => Error(take problem),
+        }
+        if let Error(take problem) = take settled {
+            let _ = close(take db)
+            return Error(Refusal(error: take problem, authority: LogAuthority(d, Some(take arch))))
         }
     }
-    start_archive_lane(mut db, take sink, arch_opts, take grant, false)
+    let ArchiveAttachConfig(sink: take sink, ..) = take arch
+    start_archive_lane(mut db, take sink, arch_opts, take grant, take access)
     Ok(take db)
 }
 
@@ -617,14 +627,26 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
         reader_holds: ReaderHolds(retained: take retained, requested: list.new()), archiver: None,
         bg_cut: None, bg_cut_ops: None, backend: ObjectBackend(take object), tasks,
         tiered: take tiered))
-    let prepared_start = if binding_id == 0 {
-        if let Some(configured) = policy {
-            bind_initial_archive(mut db, take initial, configured)
-        } else {
-            Ok(take initial)
-        }
-    } else {
-        Ok(take initial)
+    let mut attached = take archive
+    let access_result: Result[history.ArchiveShipAccess, Error] = match attached {
+        Some(mut arch) => serving_archive_access(db, mut arch, option.unwrap(policy).op_ms),
+        None => Ok(ArchiveResume),
+    }
+    let mut access: history.ArchiveShipAccess = ArchiveResume
+    let prepared_start = match take access_result {
+        Error(take problem) => Error((take problem, take initial)),
+        Ok(take checked) => {
+            access = take checked
+            if binding_id == 0 {
+                if let Some(configured) = policy {
+                    bind_initial_archive(mut db, take initial, configured)
+                } else {
+                    Ok(take initial)
+                }
+            } else {
+                Ok(take initial)
+            }
+        },
     }
     let activation: Result[(), (Error, object_writer.ObjectJournalStart)] =
         match take prepared_start {
@@ -645,7 +667,7 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
         return Error(Refusal(error: take problem, authority: wrap_object_authority(
             ObjectAuthorityConfig(client: take restored, level_name: take level_name, op_ms,
             sim: take sim, stream: take stream, stream_root: take stream_root, cache,
-            archive: take archive), authority_kind)))
+            archive: take attached), authority_kind)))
     }
     // Forced open-time cut (§12.11.5 step 7, AP16): a refused cut does not fail open.
     if force_open_cut {
@@ -653,10 +675,10 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
             let _ = durable(mut db, cut_ticket)
         }
     }
-    if let Some(take arch) = take archive {
+    if let Some(take arch) = take attached {
         let ArchiveAttachConfig(sink: take sink, ..) = take arch
         let arch_opts = option.unwrap(policy)
-        start_archive_lane(mut db, take sink, arch_opts, option.unwrap(take grant), false)
+        start_archive_lane(mut db, take sink, arch_opts, option.unwrap(take grant), take access)
     }
     Ok(take db)
 }
