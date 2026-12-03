@@ -393,6 +393,77 @@ fn record_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, hub: host
     Ok(Some(take dispatch))
 }
 
+// A kernel that has never allocated a move attempt has sent serving authority only to
+// the genesis recipients. Each has proved it never launched or has been evicted and
+// Bucket-revoked. A kernel with move history needs separate stream cleanup evidence.
+fn resume_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, place: u64) -> Result[Option[
+    EraseDelivery], MoveError] waits {
+    let reader = store.reader(db, 1048576u64) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let Some(prior) = store.get(reader, snap, c.tables.erase_orders, place) ?=> |_| Storage else {
+        return Ok(None)
+    }
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let claim = std.codec.decode(codec, prior.claim) ?=> |_| Storage
+    if claim.step == FinishErase {
+        return Ok(Some(take prior))
+    }
+    let Some(active) = store.get(reader, snap, c.tables.places, place) ?=> |_| Storage else {
+        return Ok(Some(take prior))
+    }
+    let holder = GenesisRecipient(place, node: active.kernel.incumbent_node,
+        incarnation: active.kernel.incumbent_incarnation)
+    if active.kernel.next_attempt_seq != 1 || !(genesis_history_complete(snap) ?=> |_| Storage) ||
+        (store.get(reader, snap, d.tables.genesis, holder) ?=> |_| Storage) == None {
+        return Ok(Some(take prior))
+    }
+    let Some(id) = claim.store else {
+        return Error(Storage)
+    }
+    let epoch = match claim.auth.expect {
+        Some(pair) => pair.epoch,
+        None => return Error(Storage)
+    }
+    attach_head(mut c, place)?
+    let Some(take held) = map.remove(mut c.heads, place) else {
+        return Ok(Some(take prior))
+    }
+    let mut client = take held
+    let seen = store.head_view(mut client, Some(id), HEAD_OP_MS)
+    map.insert(mut c.heads, place, take client)
+    let Ok(head) = seen else {
+        return Ok(Some(take prior))
+    }
+    let Some(origin) = view head.origin else {
+        return Ok(Some(take prior))
+    }
+    if Some(head.claim.epoch) != int.checked_add(epoch, 1u64) || origin.epoch != head.claim.epoch ||
+        origin.class != Permit || origin.attempt != claim.auth.attempt {
+        return Ok(Some(take prior))
+    }
+    let mut final_claim = take claim
+    final_claim.step = FinishErase
+    let mut raw: Bytes = list.new()
+    std.codec.encode(codec, mut raw, final_claim) ?=> |_| Storage
+    let Some(take sig) = sign_remove(d.signer, prior.order, raw) else {
+        return Error(Storage)
+    }
+    let next = EraseDelivery(order: clone(prior.order), claim: take raw, signature: take sig)
+    let ran = store.run(mut db, None, (store.copy_env(c.tables.erasers), store.copy_env(
+        c.tables.erase_orders), place, (clone(next) : EraseDelivery)), fn(mut tx, e) -> Result[(),
+        store.Error] {
+        let o = view e.3.order
+        store.put(mut tx, e.0, e.2,
+            EraseTarget(node: o.node, incarnation: o.incarnation, generation: o.generation))?
+        store.put(mut tx, e.1, e.2, clone(e.3))
+    }) ?=> |_| Storage
+    let Committed(done) = ran else {
+        return Error(Storage)
+    }
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    Ok(Some(take next))
+}
+
 pub fn erase_pump(mut c: Control, d: Deliveries, mut db: store.Db, mut hub: host_links.HostLinks,
     clock: Clock) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
@@ -412,7 +483,7 @@ pub fn erase_pump(mut c: Control, d: Deliveries, mut db: store.Db, mut hub: host
         }
         let work = match removal.phase {
             ReadyToErase => record_erase_order(mut c, d, mut db, hub, place, removal)?,
-            Erasing => store.get(reader, snap, c.tables.erase_orders, place) ?=> |_| Storage,
+            Erasing => resume_erase_order(mut c, d, mut db, place)?,
             _ => None,
         }
         if let Some(take dispatch) = take work {

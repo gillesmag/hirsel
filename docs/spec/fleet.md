@@ -1377,6 +1377,13 @@ the Fleet signed for that purpose.
      be evicted. A returning stream can observe that head and apply `ClearEpoch`
      (STORE-SPEC §12.11). A 404, a disconnected host, or an incomplete inventory of
      implicated streams keeps final erase closed.
+     A Fleet kernel that has never allocated a move attempt has issued writer
+     authority only to its recorded genesis recipients. If its bound incumbent is
+     among them and each recipient either proved it never launched or was evicted
+     with confirmed Bucket revocation, every possible stream host is accounted for.
+     The controller rereads the pinned Store and checks the removal permit's attempt
+     and successor epoch before recording the final order. A kernel with move
+     history needs separate evidence for its stream hosts.
   3. Once all implicated streams have cleared or been evicted, the controller authorizes
      the single eraser to finish. It verifies its installed removal head again. It
      lists the prefix and erases every object but the head, repeating until a list

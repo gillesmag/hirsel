@@ -414,3 +414,101 @@ fn next_erase_order(mut cl: MoveCluster, clock: Clock, random: Random) -> Bytes 
         check_time(clock, start, "no erase order reached the fenced host")
     }
 }
+
+@test
+fn bound_removal_rechecks_detached_head(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    bound_removal_case(network, clock, random, tasks, true)?
+    bound_removal_case(network, clock, random, tasks, false)
+}
+
+fn bound_removal_case(network: Net, clock: Clock, random: Random, tasks: Tasks,
+    earlier_move: bool) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let who = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
+    let mut public: Bytes = list.with_capacity(32)
+    let key = law_attestation(random, mut public)
+    let written = result.unwrap(store.run(mut cl.db, None,
+        (store.copy_env(cl.deliveries.tables.catalog_keys), take public), fn(mut tx, e) -> Result[
+        (), store.Error] {
+        store.put(mut tx, e.0, 1u64, clone(e.1))
+    }))
+    let Committed(saved) = written else {
+        fail("catalog enrollment fixture")
+    }
+    result.unwrap(store.durable(mut cl.db, saved.ticket))
+    relay_registration(mut cl, clock, random, platform.operator.RegistrationRow(
+        at: GroupRegistration("b"), version: 1, facts: Some(RegisteredGroup(1, None))))
+    let Deployed(2u64, 7u64) = operator_ask(mut cl,
+        PlaceCommand(placement(1, 2, Some(2), "b", false))) else {
+        fail("failed to assign genesis")
+    }
+    let cfg = lease_directory.DirectoryConfig(partition_id: 2, drift_ppm: 200,
+        default_lease_ns: 50000000, max_lease_cap_ns: 60000000000, first_renew_ns: 50000000,
+        wait_unit: Nanoseconds)
+    let _ = result.unwrap(live.worker_genesis(mut cl.w2, clock, random, 2, cfg, 0u64, 999u64))
+    let start = host.mono_ns(clock)
+    while live.route(cl.control, 2) != Some((2u64, 1u64)) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "controller did not bind genesis head")
+    }
+    if earlier_move {
+        let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1))
+    }
+    let RemovalRecorded(generation, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("missing genesis fence")
+    }
+    let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, Revoke(2)))
+    let BucketRevocationRecorded(2u64, _) = operator_ask(mut cl, ConfirmBucketRevoked(2)) else {
+        fail("missing eviction proof")
+    }
+    let first = next_erase_order(mut cl, clock, random)
+    let Some(EraseOrder(order, raw, _)) = live.decode(first) else {
+        fail("missing detach order")
+    }
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let detach = result.unwrap(std.codec.decode(codec, raw))
+    if detach.step != Detach || order.node != 1 || detach.store == None || detach.auth.expect ==
+        None {
+        fail("bound removal must depose the writer first")
+    }
+    if next_erase_order(mut cl, clock, random) != first {
+        fail("final erase preceded the removal head")
+    }
+    let mut client = result.unwrap(
+        live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    result.unwrap(store.prepare_erase(mut client, random, detach.store, detach.auth, 15000))
+    if earlier_move {
+        if next_erase_order(mut cl, clock, random) != first {
+            fail("missing stream inventory authorized final erase")
+        }
+        let remains = result.unwrap(store.head_view(mut client, detach.store, 15000))
+        if remains.claim.epoch != 2u64 {
+            fail("detached head was lost with a stream fence unresolved")
+        }
+        return move_done(take cl)
+    }
+    let claimed = host.mono_ns(clock)
+    loop {
+        let next = next_erase_order(mut cl, clock, random)
+        if next != first {
+            let Some(EraseOrder(eraser, payload, _)) = live.decode(next) else {
+                fail("lost final erase order")
+            }
+            let final_job = result.unwrap(std.codec.decode(codec, payload))
+            if eraser != order || final_job.step != FinishErase || final_job.auth != detach.auth ||
+                final_job.store != detach.store {
+                fail("final erase changed the holder or its claim")
+            }
+            break
+        }
+        check_time(clock, claimed, "final erase was never authorized after detachment and eviction")
+    }
+    result.unwrap(store.finish_erase(mut client, detach.store, detach.auth, 15000))
+    relay_deleted(mut cl, clock, random,
+        law_deleted_message(who, generation, "hirsel fleet remove receipt v1", key, random))
+    let RemovalRecorded(_, Removed, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("bound removal did not settle")
+    }
+    move_done(take cl)
+}
