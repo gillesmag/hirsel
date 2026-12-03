@@ -227,8 +227,10 @@ def distribution_gates(out, call, Raw, reads, slots):
                                         '"core/programs/store/**", "tools/ci/ios_gate/*.hirsel"])'),
                             exec_compatible_with=Raw('[special_budget("ios_gate_inputs")]')))
     packages = toolchain_packages(reads, reads.root)
+    package_deps = {}
     for package in packages:
         archive, deps = toolchain_package(reads, package, packages)
+        package_deps[package] = deps
         out.append("\n" + call("hirsel_toolchain_package", name=f"toolchain-package-{package}",
                                 hirsel="//:hirsel-cli-bin-hirsel", package=package, archive=archive,
                                 deps=[f":toolchain-package-{dep}" for dep in deps]))
@@ -316,6 +318,20 @@ def distribution_gates(out, call, Raw, reads, slots):
                                 prof_helper="//:hirsel-prof-bin-hirsel-prof",
                                 toolchain_packages="//:toolchain-packages",
                                 visibility=["PUBLIC"]))
+    land_packages = {"runner", "platform"}
+    pending = list(land_packages)
+    while pending:
+        for dep in package_deps[pending.pop()]:
+            if dep not in land_packages:
+                land_packages.add(dep)
+                pending.append(dep)
+    land_sources = ["core/core/**/*.hirsel", "core/std/**/*.hirsel", "core/std/hirsel.hcfg"]
+    land_sources += [f"core/programs/{package}/**/{pattern}" for package in sorted(land_packages)
+                     for pattern in ("*.hirsel", "*.hcfg")]
+    out.append("\n" + call("hirsel_script_test", name="land-combined-tree", script="tools/tests/land_combined_tree.py",
+                            args=sorted(land_packages),
+                            data=Raw(f'glob({land_sources!r}, exclude = ["core/core/tests/**", "core/std/tests/**"])'),
+                            files_env={"HIRSEL_LAND_BASE": "//:hirsel-toolchain-base"}, needs_llvm=False))
     out.append("\n" + call("hirsel_script_test", name="operator-ingress", script="tools/tests/operator_ingress.py",
                             host=True, data=[], files_env={"HIRSEL_PLACE_TEST_HOST": "//:toolchain-helpers[platform_main]"}))
     out.append("\n" + call("hirsel_script_test", name="operator-remote", script="tools/tests/operator_remote.py",
