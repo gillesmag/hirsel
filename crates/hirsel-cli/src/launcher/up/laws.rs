@@ -6,11 +6,12 @@ use crate::launcher::session::Wire;
 use crate::operator::{Answer, Ask};
 use crate::operator_cli::pairing;
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::net::SocketAddr;
 use std::os::unix::net::UnixListener;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 fn unit_map(list: Vec<(String, String)>) -> BTreeMap<String, String> {
@@ -78,7 +79,7 @@ fn up_config_defaults_and_exclusions() {
     assert_eq!(default.units, PathBuf::from(DEFAULT_UNITS));
     assert_eq!(default.ports, Ports::DEFAULT);
     assert_eq!(default.fleet_listen, None);
-    assert!(!default.print_pin);
+    assert!(default.invitation.is_none());
     assert!(!default.runner);
 
     let custom = UpConfig::parse(&[
@@ -86,7 +87,7 @@ fn up_config_defaults_and_exclusions() {
         UpOption::UpUnits("/tmp/systemd-units".into()),
         UpOption::UpPorts("8080".into()),
         UpOption::UpFleetListen("10.0.0.1:7443".into()),
-        UpOption::PrintPin,
+        UpOption::Invitation("invite".into()),
     ])
     .unwrap();
     assert_eq!(custom.state, PathBuf::from("/var/lib/cenote"));
@@ -103,7 +104,7 @@ fn up_config_defaults_and_exclusions() {
         custom.fleet_listen,
         Some("10.0.0.1:7443".parse::<SocketAddr>().unwrap())
     );
-    assert!(custom.print_pin);
+    assert_eq!(custom.invitation, Some(PathBuf::from("invite")));
 
     // Runner conflicts with serving flags; join conflicts with founder --fleet-listen.
     assert!(
@@ -113,7 +114,13 @@ fn up_config_defaults_and_exclusions() {
         ])
         .is_err()
     );
-    assert!(UpConfig::parse(&[UpOption::HostRole("runner".into()), UpOption::PrintPin,]).is_err());
+    assert!(
+        UpConfig::parse(&[
+            UpOption::HostRole("runner".into()),
+            UpOption::Invitation("invite".into()),
+        ])
+        .is_err()
+    );
     assert!(
         UpConfig::parse(&[
             UpOption::HostRole("runner".into()),
@@ -331,7 +338,7 @@ fn idempotent_managed_unit_upgrade_and_foreign_refusal() {
 }
 
 #[test]
-fn print_pin_reads_code_from_existing_pairing_socket_and_refuses_when_missing() {
+fn invitation_reads_file_from_existing_pairing_socket_and_refuses_when_missing() {
     let state = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
@@ -339,41 +346,36 @@ fn print_pin_reads_code_from_existing_pairing_socket_and_refuses_when_missing() 
     fs::set_permissions(state.path(), fs::Permissions::from_mode(0o700)).unwrap();
 
     // Missing socket reports actionable configuration message.
-    let missing = read_pairing_code(state.path(), Duration::from_millis(200)).unwrap_err();
+    let missing = read_invitation(state.path(), Duration::from_millis(200))
+        .err()
+        .unwrap();
     assert!(
         missing.to_string().contains("host.operator_listen"),
         "unexpected error: {missing}"
     );
 
-    // Bind the real pairing socket path using the exact pairing::Codes custody generator.
     let sock_path = state.path().join(pairing::LOCAL_SOCKET);
     let listener = UnixListener::bind(&sock_path).unwrap();
     fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600)).unwrap();
-
-    let codes = Arc::new(Mutex::new(pairing::Codes::default()));
-    let issued = Arc::new(Mutex::new(String::new()));
-    let codes_srv = codes.clone();
-    let issued_srv = issued.clone();
+    let invitation = pairing::Invitations::default()
+        .issue(&vec![7; hirsel_core_net::mldsa65::KEY_LEN])
+        .unwrap();
+    let bytes = invitation.encode();
     let server = std::thread::spawn(move || {
-        // First connection simulates brief empty EOF before broker session attaches;
-        // second connection issues the real SPAKE2 code.
-        let (stream1, _) = listener.accept().unwrap();
-        drop(stream1);
-        let (mut stream2, _) = listener.accept().unwrap();
-        let code = codes_srv.lock().unwrap().issue(Instant::now()).unwrap();
-        *issued_srv.lock().unwrap() = code.clone();
-        stream2.write_all(code.as_bytes()).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        drop(stream);
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.write_all(&bytes).unwrap();
     });
-
-    let got = read_pairing_code(state.path(), Duration::from_secs(2)).unwrap();
+    let got = read_invitation(state.path(), Duration::from_secs(2)).unwrap();
     server.join().unwrap();
-    let expected = issued.lock().unwrap().clone();
-    assert_eq!(got, expected);
-    assert!(is_valid_pairing_code(&got));
+    assert!(got.encode() == invitation.encode());
 
     // Insecure socket permissions (0644) must be refused.
     fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o644)).unwrap();
-    let bad_mode = read_pairing_code(state.path(), Duration::from_millis(200)).unwrap_err();
+    let bad_mode = read_invitation(state.path(), Duration::from_millis(200))
+        .err()
+        .unwrap();
     assert!(
         bad_mode.to_string().contains("0600"),
         "unexpected error: {bad_mode}"
@@ -657,12 +659,16 @@ fn published_custom_join_state_is_transferred_before_start() {
 }
 
 #[test]
-fn print_pin_waits_for_the_pairing_listener() {
+fn invitation_waits_for_the_pairing_listener() {
     let state = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .unwrap();
     let path = state.path().join(pairing::LOCAL_SOCKET);
+    let invite = pairing::Invitations::default()
+        .issue(&vec![3; hirsel_core_net::mldsa65::KEY_LEN])
+        .unwrap();
+    let bytes = invite.encode();
     drop(UnixListener::bind(&path).unwrap());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     let server = std::thread::spawn(move || {
@@ -674,12 +680,10 @@ fn print_pin_waits_for_the_pairing_listener() {
         fs::set_permissions(&staged, fs::Permissions::from_mode(0o600)).unwrap();
         fs::rename(staged, path).unwrap();
         let (mut client, _) = listener.accept().unwrap();
-        client
-            .write_all(b"0123456789abcdef0123456789abcdef-12345678")
-            .unwrap();
+        client.write_all(&bytes).unwrap();
     });
-    let code = read_pairing_code(state.path(), Duration::from_secs(2)).unwrap();
-    assert_eq!(code, "0123456789abcdef0123456789abcdef-12345678");
+    let received = read_invitation(state.path(), Duration::from_secs(2)).unwrap();
+    assert!(received.encode() == invite.encode());
     server.join().unwrap();
 }
 

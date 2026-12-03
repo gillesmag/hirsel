@@ -1725,8 +1725,10 @@ configured with `--ports HTTP[,HTTPS[,QUIC]]`, `--state DIR` and `--units DIR` (
 example, `--ports 8080` behind a TLS-terminating ingress). Passing `--fleet-listen IP:PORT`
 installs a managed founder controller unit (`hirsel-fleet-control.service`) running
 `hirsel fleet control --state DIR --listen IP:PORT --founder` alongside
-`hirsel host run --external-controller`. Passing `--invitation FILE`<!-- doc-ref: planned --> writes a single-use
-operator invitation to a new mode-0600 file once the service is ready. The service runs
+`hirsel host run --external-controller`. Passing `--invitation FILE` writes a single-use
+operator invitation to a new mode-0600 file once the service is ready. The
+invoking user owns the file (root under `sudo`) and other users must have no
+write access to its directory. The service runs
 `hirsel host run` with an empty capability bounding set. With activation metadata, the
 launcher checks the PID, socket names, protocol, listening state and bound addresses.
 Without that metadata, it binds the configured public ports on the same dual-stack
@@ -1891,10 +1893,23 @@ UID. Each file contains a format identifier, a random 128-bit slot, the expiry
 The issuer creates a new regular file with mode 0600. The workstation reads an
 owned regular file of that mode. Transfer the invitation over a confidential,
 authenticated out-of-band channel. Neither endpoint logs or echoes its contents.
-Only a proof under the secret travels on the public pairing connection.
+The public connection carries a proof of secret possession.
+
+Each endpoint creates its pairing identity on first use as a mode-0600,
+seed-only RFC 9881 PKCS#8 file named `operator-pair-mldsa65.pk8`. The founder
+keeps it in STATE and the workstation in its login configuration directory.
+Login disables core dumps before reading the invitation. It clears its
+in-memory invitation secret when the exchange ends and removes the consumed
+file after saving the context. A claimed or expired invitation grants no
+further access. Restarting the founder invalidates every outstanding copy.
 
 The founder retains up to 32 live slots in memory for 120 seconds. Restart
-forgets them. Claiming a slot atomically consumes it before the founder replies.
+forgets them. The founder records the Unix expiry and a monotonic deadline at
+issue. Either deadline ends the invitation, so moving the wall clock back
+cannot extend the slot. Only the founder evaluates these deadlines. A claim
+atomically removes the slot and its secret before the founder replies. The
+founder clears the raw secret at claim and retains the HMAC verifier for that exchange. The founder discards unclaimed
+secrets at the monotonic deadline.
 Both endpoints have a private ML-DSA-65 pairing identity. The pairing transcript
 binds the protocol version, slot, expiry, both pairing public keys, both
 Ed25519 transport keys, a fresh 256-bit nonce from each endpoint and the catalog
@@ -1902,8 +1917,30 @@ StoreId. Fixed-width fields and distinct founder challenge, workstation
 redemption and founder acknowledgment domains identify each signed message.
 The workstation verifies the founder's challenge against its invitation before
 sending an ML-DSA-65 signature and an HMAC-SHA-256 proof under the secret.
-The founder verifies both proofs and checks the deadline before offering the
+The founder verifies the HMAC and both endpoint signatures and checks the deadline before offering the
 bound workstation transport key for enrollment.
+
+The file is the concatenation of ASCII `HOPAIR02`, the slot, the little-endian
+u64 expiry, the 1952-byte founder public key and the 32-byte secret. Each TCP
+frame has a little-endian u32 length and an exact-size payload. The workstation
+hello contains the slot, workstation nonce, workstation transport key and
+workstation pairing key, in order. The founder hello contains the founder nonce,
+founder transport key and little-endian u128 StoreId. The transcript is ASCII
+`hirsel-operator-pair/2`, one role byte, the file expiry, the founder pairing
+key, the workstation hello and the founder hello, concatenated. The HMAC and
+every signature take the whole transcript as input. The founder uses its own
+slot record, key and catalog identity. The founder signs with ML-DSA-65 for
+roles `H` (challenge) and `A` (acknowledgment) and with its Ed25519 transport
+key for role `h`. The workstation computes its HMAC and ML-DSA-65 signature
+for role `C` and signs with its Ed25519 transport key for role `c`. Pure
+ML-DSA-65 (FIPS 204) uses an empty context string and fresh signing randomness.
+Pairing keys sign only these messages. Each peer validates the canonical,
+prime-order Ed25519 key in the hello and checks proof of possession under it.
+The founder sends its hello, its ML-DSA challenge and its Ed25519 signature
+in separate frames. The workstation sends its MAC, its ML-DSA signature and
+its Ed25519 signature in separate frames. The last frame carries the founder
+acknowledgment. The listener accepts only this version. Any other hello size
+is refused. A refusal sends a single zero byte in a frame or closes the exchange.
 
 | Condition | Required result |
 | --- | --- |
@@ -1911,7 +1948,8 @@ bound workstation transport key for enrollment.
 | Expired at claim or before enrollment | Refuse enrollment. |
 | Founder challenge fails under the pinned founder key | Withhold workstation proofs and refuse login. |
 | Malformed invitation, modified expiry or incorrect secret | Refuse pairing and leave the context untouched. |
-| Workstation proof belongs to another endpoint or transcript | Refuse enrollment, including when the secret proof is valid. |
+| Workstation HMAC or signature belongs to another endpoint or transcript | Refuse enrollment. All three proofs must verify over the founder's transcript with their assigned roles. |
+| Founder transport proof fails | Withhold workstation proofs and refuse login. |
 | Catalog refuses enrollment or the founder acknowledgment fails verification | Refuse login and leave the context untouched. |
 
 The launcher offers the authenticated transport key with `pairing = true`.
@@ -1919,9 +1957,22 @@ The host commits and syncs enrollment and returns `OperatorKeyAnswer(key, true)`
 Only then does the founder sign its acknowledgment of this transcript. The
 workstation verifies the acknowledgment before saving the context. A lost
 acknowledgment can be recovered by issuing a new invitation for the same keys.
-The catalog and subsequent operator RPCs use their enrolled Ed25519 transport
-identities. The ML-DSA-65 credentials authenticate pairing. Tenants receive
-none of the control, handoff, pairing or operator sockets.
+The invitation pin authenticates the founder's ML-DSA-65 key. The secret
+authorizes its holder to enroll. The workstation proves possession of its own
+ML-DSA-65 key. The catalog enrolls the workstation's Ed25519 key and the
+workstation saves the founder's Ed25519 pin. Subsequent operator sessions
+authenticate with these transport keys. Neither endpoint stores its peer's
+ML-DSA-65 public key as an operator credential.
+
+For each claim the founder writes the public slot, peer address and outcome
+to the service journal, including the SHA-256 transport key fingerprint for a
+confirmed enrollment. An interrupted catalog handoff can have an unconfirmed
+outcome. Journal records exclude secrets and proof bytes.
+
+Remote enrollment requires an invitation. After revocation the catalog refuses
+the key before decoding its next Ask, including Data, EndInput, Confirm or Decide
+in an open exchange. Tenants receive none of the control, handoff, pairing or
+operator sockets.
 
 #### The Fleet link listener
 

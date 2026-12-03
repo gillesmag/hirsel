@@ -351,7 +351,8 @@ fn bare_box_host_entrypoints() {
         "8080,8443",
         "--fleet-listen",
         "127.0.0.1:7443",
-        "--print-pin",
+        "--invitation",
+        "invite",
     ])
     .unwrap() else {
         panic!("expected up invocation");
@@ -363,7 +364,7 @@ fn bare_box_host_entrypoints() {
             UpOption::UpUnits("/tmp/units".into()),
             UpOption::UpPorts("8080,8443".into()),
             UpOption::UpFleetListen("127.0.0.1:7443".into()),
-            UpOption::PrintPin,
+            UpOption::Invitation("invite".into()),
         ]
     );
     assert!(parse(&["up", "--state", "/a", "--state", "/b"]).is_err());
@@ -379,7 +380,7 @@ fn bare_box_host_entrypoints() {
         ])
         .is_err()
     );
-    assert!(parse(&["up", "--print-pin", "--print-pin"]).is_err());
+    assert!(parse(&["up", "--invitation", "a", "--invitation", "b"]).is_err());
 
     let Action::Invoke(Invocation::Host(host_run)) = parse(&[
         "host",
@@ -549,13 +550,16 @@ fn deployment_rejects_operator_documents_and_creation_switch() {
 }
 
 #[test]
-fn operator_login_takes_one_host_and_one_code() {
+fn operator_login_takes_one_host_and_one_invitation() {
     let accepts = |args: &[&str]| parse(args.iter().map(|arg| arg.to_string())).is_ok();
+    assert!(accepts(&["host", "pair", "invite", "--context", "local"]));
+    assert!(!accepts(&["login", "host", "--code", "12345678"]));
+    assert!(!accepts(&["up", "--print-pin"]));
     assert!(accepts(&[
         "login",
         "example.org:4433",
-        "--code",
-        "3-741852"
+        "--invitation",
+        "workstation.invite"
     ]));
     assert!(accepts(&[
         "host",
@@ -571,16 +575,16 @@ fn operator_login_takes_one_host_and_one_code() {
     assert!(!accepts(&[
         "login",
         "example.org:4433",
-        "--code",
+        "--invitation",
         "a",
-        "--code",
+        "--invitation",
         "b"
     ]));
     assert!(!accepts(&[
         "login",
         "example.org:4433",
         "second",
-        "--code",
+        "--invitation",
         "a"
     ]));
     assert!(!accepts(&[
@@ -588,7 +592,7 @@ fn operator_login_takes_one_host_and_one_code() {
         "example.org:4433",
         "--state",
         "dir",
-        "--code",
+        "--invitation",
         "a"
     ]));
 }

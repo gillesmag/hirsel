@@ -6,6 +6,7 @@ use crate::operator_cli::{
     context, pairing,
     transport::{self, CONNECT_TIMEOUT, tls},
 };
+use hirsel_core_net::sign_key::Generated;
 use std::collections::BTreeMap;
 use std::io;
 use std::net::SocketAddr;
@@ -13,7 +14,6 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UnixStream};
 use tokio::sync::{Semaphore, oneshot, watch};
@@ -138,6 +138,7 @@ impl Remote {
         handoff.set_nonblocking(true)?;
         local.set_nonblocking(true)?;
         let host = context::identity(state)?;
+        let founder = Arc::new(context::pairing_identity(state)?);
         let tcp = std::net::TcpListener::bind(addr)?;
         let addr = tcp.local_addr()?;
         tcp.set_nonblocking(true)?;
@@ -177,7 +178,8 @@ impl Remote {
                                 tcp,
                                 local,
                                 handoff,
-                                host: host.public_key,
+                                host: Arc::new(host),
+                                founder,
                                 state,
                                 broker,
                             }
@@ -250,7 +252,8 @@ struct Server {
     tcp: TcpListener,
     local: tokio::net::UnixListener,
     handoff: tokio::net::UnixListener,
-    host: [u8; 32],
+    host: Arc<tls::Identity>,
+    founder: Arc<Generated>,
     state: PathBuf,
     broker: Arc<Broker>,
 }
@@ -260,9 +263,16 @@ impl Server {
         let quic = Arc::new(Semaphore::new(CONNECTIONS));
         let pairing = Arc::new(Semaphore::new(CONNECTIONS));
         let handoff = Arc::new(Semaphore::new(PENDING));
-        let codes = Arc::new(Mutex::new(pairing::Codes::default()));
+        let invitations = Arc::new(Mutex::new(pairing::Invitations::default()));
         loop {
+            let deadline = invitations.lock().unwrap().next_deadline();
             tokio::select! {
+                _ = async {
+                    match deadline {
+                        Some(at) => tokio::time::sleep_until(at.into()).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => invitations.lock().unwrap().expire(),
                 _ = &mut stopped => break,
                 Some(incoming) = self.quic.accept() => {
                     let profile = self.profile;
@@ -274,9 +284,10 @@ impl Server {
                     let Ok(permit) = pairing.clone().try_acquire_owned() else { continue; };
                     let broker = self.broker.clone();
                     let state = self.state.clone();
-                    let codes = codes.clone();
-                    let host = self.host;
-                    tokio::spawn(async move { let _permit = permit; let _ = pair(socket, &broker, &state, &codes, host).await; });
+                    let invitations = invitations.clone();
+                    let host = self.host.clone();
+                    let founder = self.founder.clone();
+                    tokio::spawn(async move { let _permit = permit; let _ = pair(socket, &broker, &state, &invitations, &founder, &host).await; });
                 }
                 Ok((socket, _)) = self.handoff.accept() => {
                     let Ok(permit) = handoff.clone().try_acquire_owned() else { continue; };
@@ -287,11 +298,11 @@ impl Server {
                     if socket.peer_cred().is_ok_and(|cred| cred.uid() == crate::operator::operator_uid())
                         && self.broker.session.borrow().is_some()
                     {
-                        let code = codes.lock().unwrap().issue(Instant::now());
-                        if let Ok(code) = code && let Ok(permit) = handoff.clone().try_acquire_owned() {
+                        if let Ok(permit) = handoff.clone().try_acquire_owned()
+                            && let Ok(invitation) = invitations.lock().unwrap().issue(&self.founder.public) {
                             tokio::spawn(async move {
                                 let _permit = permit;
-                                let _ = tokio::time::timeout(CONNECT_TIMEOUT, socket.write_all(code.as_bytes())).await;
+                                let _ = tokio::time::timeout(CONNECT_TIMEOUT, socket.write_all(&invitation.encode())).await;
                             });
                         }
                     }
@@ -358,8 +369,9 @@ async fn pair(
     socket: tokio::net::TcpStream,
     broker: &Broker,
     state: &Path,
-    codes: &Mutex<pairing::Codes>,
-    host: [u8; 32],
+    invitations: &Mutex<pairing::Invitations>,
+    founder: &Generated,
+    host: &tls::Identity,
 ) -> io::Result<()> {
     let mut sessions = broker.session.clone();
     let session = sessions
@@ -367,7 +379,7 @@ async fn pair(
         .ok_or(io::ErrorKind::NotConnected)?;
     tokio::select! {
         _ = sessions.changed() => Err(io::ErrorKind::ConnectionAborted.into()),
-        result = pairing::serve(socket, codes, host, async || catalog(state).await, async |key| {
+        result = pairing::serve(socket, invitations, founder, host, async || catalog(state).await, async |key| {
             let mut handoff = broker.offer(session, key, true).await?;
             match read_answer(&mut handoff).await? {
                 Answer::OperatorKey(confirmed, true) if confirmed == key => Ok(()),

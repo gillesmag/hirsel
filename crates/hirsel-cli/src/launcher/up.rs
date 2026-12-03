@@ -1,6 +1,7 @@
 //! Install the service and its public sockets in the system manager.
+use crate::operator_cli::pairing::Invitation;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
@@ -15,7 +16,7 @@ pub(crate) const DEFAULT_UNITS: &str = "/etc/systemd/system";
 pub(crate) const FLEET_CONTROL_UNIT: &str = "hirsel-fleet-control.service";
 const HTTP_SOCKET: &str = "hirsel-http.socket";
 const MANAGED_HEADER: &str = "# Managed by hirsel up\n";
-const PIN_WAIT: Duration = Duration::from_secs(5);
+const INVITATION_WAIT: Duration = Duration::from_secs(5);
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Public edge ports installed for socket activation.
@@ -110,7 +111,7 @@ struct UpConfig {
     units: PathBuf,
     ports: Ports,
     fleet_listen: Option<SocketAddr>,
-    print_pin: bool,
+    invitation: Option<PathBuf>,
     join: Option<String>,
     runner: bool,
 }
@@ -122,7 +123,7 @@ impl UpConfig {
         let mut units: Option<PathBuf> = None;
         let mut ports: Option<Ports> = None;
         let mut fleet_listen: Option<SocketAddr> = None;
-        let mut print_pin = false;
+        let mut invitation = None;
         let mut join: Option<String> = None;
         let mut runner = false;
 
@@ -142,7 +143,7 @@ impl UpConfig {
                         addr.parse().map_err(|_| "--fleet-listen expects IP:PORT")?;
                     fleet_listen = Some(parsed);
                 }
-                UpOption::PrintPin => print_pin = true,
+                UpOption::Invitation(path) => invitation = Some(PathBuf::from(path)),
                 UpOption::Join(token) => join = Some(token.clone()),
                 UpOption::HostRole(role) if role == "runner" => runner = true,
                 UpOption::HostRole(_) => return Err("unknown host role (expected runner)".into()),
@@ -153,9 +154,10 @@ impl UpConfig {
             if join.is_some() {
                 return Err("--role runner and --join cannot be combined".into());
             }
-            if state.is_some() || ports.is_some() || fleet_listen.is_some() || print_pin {
+            if state.is_some() || ports.is_some() || fleet_listen.is_some() || invitation.is_some()
+            {
                 return Err(
-                    "--role runner cannot be combined with --state, --ports, --fleet-listen or --print-pin"
+                    "--role runner cannot be combined with --state, --ports, --fleet-listen or --invitation"
                         .into(),
                 );
             }
@@ -169,7 +171,7 @@ impl UpConfig {
             units: units.unwrap_or_else(|| PathBuf::from(DEFAULT_UNITS)),
             ports: ports.unwrap_or(Ports::DEFAULT),
             fleet_listen,
-            print_pin,
+            invitation,
             join,
             runner,
         })
@@ -629,20 +631,7 @@ impl Drop for EffectiveUserGuard {
     }
 }
 
-fn is_valid_pairing_code(code: &str) -> bool {
-    if code.len() != 41 {
-        return false;
-    }
-    let Some((slot, password)) = code.split_once('-') else {
-        return false;
-    };
-    slot.len() == 32
-        && slot.bytes().all(|b| b.is_ascii_hexdigit())
-        && password.len() == 8
-        && password.bytes().all(|b| b.is_ascii_digit())
-}
-
-fn read_pairing_code(state: &Path, timeout: Duration) -> Result<String, Error> {
+fn read_invitation(state: &Path, timeout: Duration) -> Result<Invitation, Error> {
     let sock_path = state.join(crate::operator_cli::pairing::LOCAL_SOCKET);
     let deadline = Instant::now() + timeout;
     loop {
@@ -653,7 +642,7 @@ fn read_pairing_code(state: &Path, timeout: Duration) -> Result<String, Error> {
                     continue;
                 }
                 return Err(format!(
-                    "cannot print pairing code: {} not found; configure host.operator_listen before using --print-pin",
+                    "cannot issue pairing invitation: {} not found; configure host.operator_listen before using --invitation",
                     sock_path.display()
                 )
                 .into());
@@ -694,16 +683,15 @@ fn read_pairing_code(state: &Path, timeout: Duration) -> Result<String, Error> {
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         socket.set_read_timeout(Some(remaining.max(Duration::from_millis(1))))?;
-        let mut code = String::new();
-        socket.take(64).read_to_string(&mut code)?;
-        if is_valid_pairing_code(&code) {
-            return Ok(code);
-        }
+        crate::host::disable_pairing_core_dumps()?;
+        let result = Invitation::read(socket);
         drop(guard);
-        if code.is_empty() && wait_for_pairing(deadline) {
-            continue;
+        match result {
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && wait_for_pairing(deadline) => {
+                continue;
+            }
+            result => return Ok(result?),
         }
-        return Err("host did not issue a valid pairing code".into());
     }
 }
 
@@ -787,9 +775,8 @@ pub(crate) fn install(options: &[hirsel_cli_args::UpOption]) -> Result<(), Error
     reconcile::reconcile_units(dir, &desired, changes, |args| {
         run("/usr/bin/systemctl", args)
     })?;
-    if config.print_pin {
-        let code = read_pairing_code(&config.state, PIN_WAIT)?;
-        println!("{code}");
+    if let Some(path) = &config.invitation {
+        read_invitation(&config.state, INVITATION_WAIT)?.save(path)?;
     }
     Ok(())
 }

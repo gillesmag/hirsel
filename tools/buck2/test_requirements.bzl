@@ -203,6 +203,8 @@ OPENAT2_TEST_CASES = {
     ],
     "hirsel-cli-unittest": [
         "launcher::source_laws::publication_laws::restored_publication_keeps_its_member_and_refuses_private_hashes",
+        "operator_cli::pairing::laws::consumed_file_removal_preserves_a_replacement",
+        "operator_cli::pairing::laws::pairing_refuses_modified_file_fields_and_protects_the_file",
         "operator_cli::laws::slice1_resolve_identify_read",
         "operator_cli::laws::slice1_ready_age_survives_backward_wall_step",
         "native::tests::foreign_deploy_and_recording_registration_refuse_before_payloads",

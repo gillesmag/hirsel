@@ -16,7 +16,7 @@ flags! {
     SetupCatalog ["--catalog"] "DIR" => "Read signed release statements from this directory instead of the network.";
     SettingsFile ["--settings"] "FILE" => "Read the host settings for this command from a typed settings file.";
     Setting ["--set"] "KEY=VALUE" => "Set a qualified launch setting. See hirsel settings describe.";
-    PairCode ["--code"] "CODE" => "Use the single-use code issued by hirsel host pair.";
+    Invitation ["--invitation"] "FILE" => "Use a private operator invitation file (create with up, redeem with login).";
     LocalOperator ["--local"] => "Select the host state directory on this machine.";
     Plan ["--plan"] => "Stop at a reviewable plan before activating the release.";
     PlanOut ["--plan-out"] "FILE" => "Write the rendered plan or decision envelope as JSON to FILE.";
@@ -210,7 +210,6 @@ flags! {
     UpUnits ["--units"] "DIR" => "Systemd unit directory (default /etc/systemd/system).";
     UpPorts ["--ports"] "HTTP[,HTTPS[,QUIC]]" => "Public edge ports. Defaults to 80,443,443. Pass HTTP alone behind TLS-terminating ingress.";
     UpFleetListen ["--fleet-listen"] "IP:PORT" => "Install a managed founder Fleet controller unit listening on IP:PORT.";
-    PrintPin ["--print-pin"] => "Wait for startup and print a single-use operator pairing code to standard output.";
     ExternalController ["--external-controller"] => "Do not start the embedded Fleet controller; a separate controller unit owns fleet.sock.";
     WakePhases ["--hirsel-wake-phases"] => "Emit monotonic cold-wake phase timelines and Store-open replay counters.";
     FleetFounder ["--founder"] => "Initialize founder identity on first start and enable founder enrollment.";

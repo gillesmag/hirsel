@@ -84,20 +84,29 @@ def law(driver, root):
                     break
             assert host.poll() is None and time.monotonic() < deadline, (root / "host.log").read_text()
             time.sleep(.05)
-        live = run(local, "host", "pair")
-        slot, password = live.split("-")
-        wrong = f"{slot}-{(int(password) + 1) % 100_000_000:08d}"
-        run(remote, "login", address, "--code", wrong, exit_code=None)
-        run(remote, "login", address, "--code", live, exit_code=None)
+        run(local, "host", "pair", exit_code=None)
+        invite = root / "operator.invite"
+        assert not run(local, "host", "pair", invite)
+        assert invite.stat().st_mode & 0o777 == 0o600
+        original = invite.read_bytes()
+        invite.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+        run(remote, "login", address, "--invitation", invite, exit_code=None)
+        invite.write_bytes(original)
+        run(remote, "login", address, "--invitation", invite, exit_code=None)
         saved = Path(remote["XDG_CONFIG_HOME"]) / "hirsel/contexts.json"
-        assert not saved.exists(), "wrong or replayed code wrote a context"
-        code = run(local, "host", "pair")
-        run(remote, "login", address, "--code", code)
-        run(remote, "login", address, "--code", code, exit_code=None)
+        assert not saved.exists(), "tampered or replayed invitation wrote a context"
+        invite.unlink()
+        assert not run(local, "host", "pair", invite)
+        replay = root / "operator.replay"
+        shutil.copyfile(invite, replay)
+        replay.chmod(0o600)
+        run(remote, "login", address, "--invitation", invite)
+        assert not invite.exists(), "saved context left the consumed invitation on disk"
+        run(remote, "login", address, "--invitation", replay, exit_code=None)
         pin = json.loads(saved.read_text())["entries"][address]
         assert pin["kind"] == "host" and pin["addr"] == address and len(pin["pin"]) == 64
         assert set(pin) == {"kind", "addr", "pin", "authority"}
-        run(unaffiliated, "login", address, "--code", code, exit_code=None)
+        run(unaffiliated, "login", address, "--invitation", replay, exit_code=None)
         wrong_pin = root / "wrong-pin.json"
         distrust = json.loads(saved.read_text())
         distrust["entries"][address]["pin"] = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"

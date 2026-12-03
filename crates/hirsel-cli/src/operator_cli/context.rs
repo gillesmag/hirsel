@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
@@ -84,7 +85,7 @@ fn configuration() -> Result<PathBuf, Failure> {
         .ok_or_else(|| Failure::context("no workstation configuration directory"))
 }
 
-fn read_private(path: &Path) -> io::Result<File> {
+pub(super) fn read_private(path: &Path) -> io::Result<File> {
     read_private_for_uid(path, operator::operator_uid())
 }
 
@@ -156,30 +157,60 @@ fn load(path: &Path) -> Result<Contexts, Failure> {
     serde_json::from_slice(&bytes).map_err(Failure::context)
 }
 
-pub(crate) fn identity(dir: &Path) -> io::Result<transport::tls::Identity> {
-    use ring::signature::Ed25519KeyPair;
-    let path = dir.join("operator-ed25519.pk8");
+fn identity_file(
+    dir: &Path,
+    name: &str,
+    generate: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<File> {
+    let path = dir.join(name);
     trusted_path(&path, operator::operator_uid()).map_err(io::Error::other)?;
-    let file = match read_private(&path) {
-        Ok(file) => file,
+    match read_private(&path) {
+        Ok(file) => Ok(file),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let key = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
-                .map_err(|_| io::Error::other("Ed25519 key generation failed"))?;
             let mut staged = tempfile::NamedTempFile::new_in(dir)?;
-            staged.write_all(key.as_ref())?;
+            staged
+                .as_file()
+                .set_permissions(fs::Permissions::from_mode(0o600))?;
+            generate(staged.as_file_mut())?;
             staged.as_file().sync_all()?;
             match staged.persist_noclobber(&path) {
                 Ok(_) => File::open(dir)?.sync_all()?,
                 Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => (),
                 Err(e) => return Err(e.error),
             }
-            read_private(&path)?
+            read_private(&path)
         }
-        Err(e) => return Err(e),
-    };
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn identity(dir: &Path) -> io::Result<transport::tls::Identity> {
+    use ring::signature::Ed25519KeyPair;
+    let file = identity_file(dir, "operator-ed25519.pk8", |file| {
+        let key = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
+            .map_err(|_| io::Error::other("Ed25519 key generation failed"))?;
+        file.write_all(key.as_ref())
+    })?;
     let mut bytes = Vec::new();
     file.take(256).read_to_end(&mut bytes)?;
     transport::tls::Identity::from_pkcs8(bytes)
+}
+
+pub(crate) fn pairing_identity(dir: &Path) -> io::Result<hirsel_core_net::sign_key::Generated> {
+    use hirsel_core_net::{key_wrap::SignAlg, mldsa65, sign_key};
+    let file = identity_file(dir, "operator-pair-mldsa65.pk8", |file| {
+        let key = sign_key::generate_host(SignAlg::MlDsa65)
+            .map_err(|_| io::Error::other("pairing key generation failed"))?;
+        file.write_all(&key.document)
+    })?;
+    let mut document = zeroize::Zeroizing::new(Vec::with_capacity(mldsa65::DOCUMENT_LEN + 1));
+    file.take(mldsa65::DOCUMENT_LEN as u64 + 1)
+        .read_to_end(&mut document)?;
+    let seed = mldsa65::seed(&document).ok_or_else(|| io::Error::other("invalid pairing key"))?;
+    Ok(sign_key::Generated {
+        public: mldsa65::public(seed),
+        document,
+    })
 }
 
 fn save(dir: &Path, name: String, pin: Pin) -> Result<(), Failure> {
@@ -219,6 +250,7 @@ pub(crate) fn login(
         .ok_or_else(|| Failure::input("host", "name the host or local state directory"))?;
     let dir = configuration()?;
     private_home(&dir)?;
+    let mut consumed = None;
     let (name, authority, endpoint) = match req.options.as_slice() {
         [LocalOperator] => {
             let state = std::path::absolute(&target).map_err(Failure::io)?;
@@ -226,9 +258,15 @@ pub(crate) fn login(
             let authority = identify(&mut conn)?;
             ("local".into(), authority, Endpoint::Local { state })
         }
-        [PairCode(code)] => {
+        [Invitation(path)] => {
+            crate::host::disable_pairing_core_dumps().map_err(Failure::io)?;
             let key = identity(&dir).map_err(Failure::io)?;
-            let paired = pairing::connect(&target, code, key.public_key).map_err(Failure::io)?;
+            let path = std::path::absolute(path).map_err(Failure::io)?;
+            let (invitation, file) = pairing::Invitation::open(&path).map_err(Failure::io)?;
+            consumed = Some((path, file));
+            let identity = pairing_identity(&dir).map_err(Failure::io)?;
+            let paired =
+                pairing::connect(&target, invitation, &identity, &key).map_err(Failure::io)?;
             let pin = hex::encode(&paired.host_key);
             let endpoint = Endpoint::Host {
                 addr: target.clone(),
@@ -238,8 +276,8 @@ pub(crate) fn login(
         }
         _ => {
             return Err(Failure::input(
-                "code",
-                "use login HOST --code CODE or login STATE --local",
+                "invitation",
+                "use login HOST --invitation FILE or login STATE --local",
             ));
         }
     };
@@ -250,12 +288,19 @@ pub(crate) fn login(
             endpoint,
             authority: format!("{authority:032x}"),
         },
-    )
+    )?;
+    if let Some((path, file)) = consumed {
+        pairing::remove_consumed_file(&path, file).map_err(Failure::io)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn pair(
     req: hirsel_cli_args::Request<hirsel_cli_args::HostPairOption>,
 ) -> Result<(), Failure> {
+    let path = req
+        .positional
+        .ok_or_else(|| Failure::input("file", "host pair requires FILE"))?;
     let name = req
         .options
         .first()
@@ -266,16 +311,10 @@ pub(crate) fn pair(
     socket
         .set_read_timeout(Some(PIN_WAIT))
         .map_err(Failure::io)?;
-    let mut code = String::new();
-    socket
-        .take(64)
-        .read_to_string(&mut code)
-        .map_err(Failure::io)?;
-    if code.len() != 41 {
-        return Err(Failure::context("host did not issue a pairing code"));
-    }
-    println!("{code}");
-    Ok(())
+    crate::host::disable_pairing_core_dumps().map_err(Failure::io)?;
+    pairing::Invitation::read(socket)
+        .and_then(|invite| invite.save(Path::new(&path)))
+        .map_err(Failure::io)
 }
 
 fn local_socket(state: &Path, leaf: &str) -> Result<std::os::unix::net::UnixStream, Failure> {

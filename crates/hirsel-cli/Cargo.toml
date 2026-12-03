@@ -37,7 +37,7 @@ bytes = "1"
 curve25519-dalek = { version = "=5.0.0", default-features = false }
 quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 quinn-proto = { version = "=0.11.19", default-features = false, features = ["__rustls-post-quantum-test"] }
-spake2 = { version = "=0.5.0-pre.0", features = ["getrandom"] }
+zeroize = "=1.9.2"
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 httparse = "1.10.1"
 ring = "=0.17.14"

@@ -5,7 +5,7 @@ the options accepted by a command.
 
 ## Install a host
 
-`sudo hirsel up [--state DIR] [--units DIR] [--ports HTTP[,HTTPS[,QUIC]]] [--fleet-listen IP:PORT] [--invitation FILE]`<!-- doc-ref: planned -->
+`sudo hirsel up [--state DIR] [--units DIR] [--ports HTTP[,HTTPS[,QUIC]]] [--fleet-listen IP:PORT] [--invitation FILE]`
 installs and starts the system service. The defaults are `--state /var/lib/hirsel`,
 `--units /etc/systemd/system` and `--ports 80,443,443`. Passing a single port
 (for example `--ports 8080`) installs only the HTTP socket unit for deployments
@@ -13,8 +13,10 @@ behind a TLS-terminating load balancer or ingress. Passing `--fleet-listen IP:PO
 installs a managed founder controller unit (`hirsel-fleet-control.service`) running
 `hirsel fleet control --state DIR --listen IP:PORT --founder` and starts
 `hirsel host run` with `--external-controller` so `hirsel.service` waits on its
-`fleet.sock`. Passing `--invitation FILE`<!-- doc-ref: planned --> creates a mode-0600 pairing invitation once the service is ready (requires `host.operator_listen` in
-`/etc/hirsel/host.hcfg`). Repeating `hirsel up` preserves an unchanged running
+`fleet.sock`. Passing `--invitation FILE` creates a mode-0600 pairing invitation once
+the service is ready. The invoking user owns the file (root under `sudo`). Use a
+directory that other users cannot write. This requires `host.operator_listen` in
+`/etc/hirsel/host.hcfg`. Repeating `hirsel up` preserves an unchanged running
 service, updates Hirsel-managed unit files in place when options or the binary
 path change, and refuses to overwrite foreign unit files. `hirsel host ready [--state DIR]`
 runs as `ExecStartPost` and fails immediately if `$MAINPID` exits before readiness.
@@ -354,17 +356,18 @@ identifies the first submitter as `{"uid":1001}` or `{"key":"<64 hex digits>"}`.
 An authorized operator reading or replaying the same request on another transport
 sees that same attribution.
 
-Set `host.operator_listen` to `IP:PORT` in the host settings and
-its usual host options. On the host, `hirsel login STATE --local` checks the
+Set `host.operator_listen` to `IP:PORT` in the host settings. On the host, `hirsel login STATE --local` checks the
 owner, permissions and peer UID of the local operator socket and records the
 catalog identity. `hirsel host pair FILE [--context local]` creates a new,
 operator-owned mode-0600 file. Transfer it privately over an authenticated
-out-of-band channel. On the workstation, `hirsel login HOST:PORT --invitation FILE`<!-- doc-ref: planned -->
+out-of-band channel. On the workstation, `hirsel login HOST:PORT --invitation FILE`
 uses the founder's pinned ML-DSA-65 key and proves possession of the invitation
 secret and the workstation's pairing key. After the catalog enrolls the
 workstation's transport key, login saves the host address, transport pin and
 catalog identity. The CLI never prints the secret or takes it as an argument.
-An invitation expires after 120 seconds and can be claimed once.
+The founder expires the invitation after 120 seconds. Anyone with a copy can
+claim it first. Login deletes its file after saving the context. A refusal
+after the hello directs the user to the founder's operator inventory.
 
 `hirsel host operators [--context local] [--json]` lists each enrolled Ed25519
 operator key by the lowercase hex SHA-256 digest of its 32 public bytes.

@@ -217,19 +217,10 @@ pub enum FleetOption {
     Json,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoginOption {
-    PairCode(String),
+    Invitation(String),
     LocalOperator,
-}
-
-impl std::fmt::Debug for LoginOption {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str(match self {
-            Self::PairCode(_) => "PairCode(<redacted>)",
-            Self::LocalOperator => "LocalOperator",
-        })
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -249,7 +240,7 @@ pub enum UpOption {
     UpUnits(String),
     UpPorts(String),
     UpFleetListen(String),
-    PrintPin,
+    Invitation(String),
     Join(String),
     HostRole(String),
 }

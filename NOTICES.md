@@ -63,8 +63,8 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 | argon2-0.6.0 | MIT OR Apache-2.0 | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `134c52ddac6d63c576bef8168db10c83c49c26444ecbc68060fef078925a901c` |
 | async-trait-0.1.92 | MIT OR Apache-2.0 | none | `82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667` |
 | autocfg-1.5.1 | Apache-2.0 OR MIT | none | `f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53` |
-| aws-lc-rs-1.19.0 | ISC AND (Apache-2.0 OR ISC) | `hirsel` | `048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53` |
-| aws-lc-sys-0.47.0 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | `hirsel` | `8bfbe32ac36b3c428696ce315464181bc4029d689fd58e3f2a4e58c252242f52` |
+| aws-lc-rs-1.19.0 | ISC AND (Apache-2.0 OR ISC) | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53` |
+| aws-lc-sys-0.47.0 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `8bfbe32ac36b3c428696ce315464181bc4029d689fd58e3f2a4e58c252242f52` |
 | base16ct-1.0.0 | Apache-2.0 OR MIT | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `fd307490d624467aa6f74b0eabb77633d1f758a7b25f12bceb0b22e08d9726f6` |
 | base64-0.23.1 | MIT OR Apache-2.0 | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5` |
 | base64ct-1.8.3 | Apache-2.0 OR MIT | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06` |
@@ -266,7 +266,6 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 | slab-0.4.12 | MIT | `hirsel` | `0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5` |
 | smallvec-1.16.3 | MIT OR Apache-2.0 | `hirsel`, `libexec/hirsel/prof`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `5b3dc8af474f516a851ff4bd12db780f948b9250ad37211e4eec0bccea54e01b` |
 | socket2-0.6.5 | MIT OR Apache-2.0 | `hirsel` | `c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4` |
-| spake2-0.5.0-pre.0 | MIT OR Apache-2.0 | `hirsel` | `7d5601a88f45d069ad786f75c4fb13e7f127b0aadda913fb2cd65948d3c9a561` |
 | spki-0.8.1 | Apache-2.0 OR MIT | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `7ef958a98b9d5da290cfc78946e9f3e61e1e62a18db0d92cac0b83cc161491a9` |
 | stable_deref_trait-1.2.1 | MIT OR Apache-2.0 | `libexec/hirsel/prof` | `6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596` |
 | stringprep-0.1.5 | MIT/Apache-2.0 | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `7b4df3d392d81bd458a8a621b8bffbd2302a12ffe288a9d931670948749463b1` |
@@ -553,7 +552,9 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "crate": "aws-lc-rs-1.19.0",
    "license": "ISC AND (Apache-2.0 OR ISC)",
    "linked": [
-    "hirsel"
+    "hirsel",
+    "runtime/*/*/hirsel-exec-helper",
+    "runtime/*/*/libhirsel_core_rt.a"
    ]
   },
   {
@@ -561,7 +562,9 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "crate": "aws-lc-sys-0.47.0",
    "license": "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)",
    "linked": [
-    "hirsel"
+    "hirsel",
+    "runtime/*/*/hirsel-exec-helper",
+    "runtime/*/*/libhirsel_core_rt.a"
    ]
   },
   {
@@ -2254,14 +2257,6 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
   {
    "checksum": "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4",
    "crate": "socket2-0.6.5",
-   "license": "MIT OR Apache-2.0",
-   "linked": [
-    "hirsel"
-   ]
-  },
-  {
-   "checksum": "7d5601a88f45d069ad786f75c4fb13e7f127b0aadda913fb2cd65948d3c9a561",
-   "crate": "spake2-0.5.0-pre.0",
    "license": "MIT OR Apache-2.0",
    "linked": [
     "hirsel"

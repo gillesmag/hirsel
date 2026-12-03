@@ -37,6 +37,15 @@ fn bad_key() -> Error {
 }
 
 impl Identity {
+    pub(crate) fn sign_pairing(&self, message: &[u8]) -> io::Result<Vec<u8>> {
+        self.signer
+            .key
+            .choose_scheme(&[SignatureScheme::ED25519])
+            .ok_or_else(|| io::Error::other("missing Ed25519 pairing signer"))?
+            .sign(message)
+            .map_err(io::Error::other)
+    }
+
     pub(crate) fn from_pkcs8(material: Vec<u8>) -> io::Result<Self> {
         let key = rustls::crypto::aws_lc_rs::sign::any_supported_type(
             &PrivatePkcs8KeyDer::from(material).into(),

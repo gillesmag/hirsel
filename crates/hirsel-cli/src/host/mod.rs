@@ -19,6 +19,23 @@ pub(crate) mod fixtures;
 #[path = "darwin/mod.rs"]
 pub(crate) mod fixtures;
 
+pub(crate) fn disable_pairing_core_dumps() -> std::io::Result<()> {
+    let limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: setrlimit reads one initialized limit for the calling process.
+    if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // A piped Linux core handler may ignore RLIMIT_CORE.
+    #[cfg(target_os = "linux")]
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0usize, 0usize, 0usize, 0usize) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Linux's fd path is short. A Darwin runtime directory can fill sun_path
 /// by itself, so name only the leaf on a thread rooted at the held directory.
 pub(crate) fn with_socket_path<T: Send>(

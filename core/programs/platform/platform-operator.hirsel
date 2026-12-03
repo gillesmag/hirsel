@@ -850,7 +850,7 @@ fn operator_keys(h: Host) -> Result[operator.Answer, Refused] waits {
     Ok(OperatorKeysAnswer(take keys))
 }
 
-// Pairing calls this only after the launcher authenticates the PAKE transcript.
+// Pairing calls this only after the launcher verifies the invitation and endpoint proofs.
 // Both enroll and revoke acknowledge the catalog's durable commit.
 pub fn set_operator_key(mut h: Host, key: Bytes, enabled: bool) -> operator.Answer waits {
     if ed25519.weak_point(key) {
