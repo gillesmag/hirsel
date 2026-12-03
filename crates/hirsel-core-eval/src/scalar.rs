@@ -177,7 +177,7 @@ pub(super) fn bits(t: Ty, f: f64) -> u64 {
 
 /// The `k`th NaN [`Nans::Scrambled`] stores: quiet, never canonical, its sign
 /// alternating and its payload counting up from 1.
-pub(super) fn scrambled(t: Ty, k: u64) -> u64 {
+fn scrambled(t: Ty, k: u64) -> u64 {
     if is_f32(t) {
         0x7fc0_0000 | (k & 1) << 31 | (1 + k % ((1 << 22) - 1))
     } else {

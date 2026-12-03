@@ -45,7 +45,7 @@ mod frame;
 mod scalar;
 use blocks::Blocks;
 use footprint::Footprint;
-use scalar::{bits, float, float_binary, int_binary, is_f32, scrambled};
+use scalar::{bits, float, float_binary, int_binary, is_f32};
 mod host;
 mod key_share;
 mod launch;

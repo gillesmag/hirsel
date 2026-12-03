@@ -379,12 +379,8 @@ impl<'m> Machine<'m, Pure<'m>> {
     /// `Op::Store` of `x`.
     #[inline(always)]
     fn flat_store(&mut self, places: &[(u64, At)], address: u32, mut x: u64, ty: Ty) {
-        if let Some(k) = self.scrambled.as_mut()
-            && ty.is_float()
-            && float(ty, x).is_nan()
-        {
-            x = scrambled(ty, *k);
-            *k += 1;
+        if ty.is_float() {
+            x = self.float_store_word(ty, x);
         }
         let (p, held) = get(places, address);
         let n = bytes_of(ty);
