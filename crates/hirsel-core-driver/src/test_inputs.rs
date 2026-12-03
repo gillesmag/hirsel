@@ -59,6 +59,8 @@ fn outside(callee: Callee) -> Option<&'static str> {
         | RtOp::RunnerTransactAttempt { .. }
         | RtOp::RunnerQuery { .. }
         | RtOp::RunnerFencedAttempt { .. }
+        | RtOp::ClassInstallFields { .. }
+        | RtOp::ClassInstallReply
         | RtOp::ServingFields { .. }
         | RtOp::DescribeEmit => Some("launch metadata"),
         RtOp::CodeLoad | RtOp::CodeBind => Some("loaded code"),

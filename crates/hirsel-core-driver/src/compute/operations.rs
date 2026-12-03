@@ -146,6 +146,8 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::RunnerTransactAttempt { .. }
         | RtOp::RunnerQuery { .. }
         | RtOp::RunnerFencedAttempt { .. }
+        | RtOp::ClassInstallFields { .. }
+        | RtOp::ClassInstallReply
         | RtOp::ServingFields { .. }
         | RtOp::TelemetryEmit
         | RtOp::TelemetryOpen

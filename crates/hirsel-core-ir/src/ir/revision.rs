@@ -159,7 +159,10 @@ impl Module {
 }
 /// The code revision of a compiler-implemented core definition.
 pub fn intrinsic_revision(root: &Identity) -> ContentHash {
-    crate::code_revision(crate::builtin_address(root).expect("intrinsic has a semantics number"))
+    crate::code_revision(
+        crate::builtin_address(root)
+            .unwrap_or_else(|| panic!("intrinsic {} has no semantics number", root.definition)),
+    )
 }
 
 /// The rows of a spawnable function's entry: `x`, the task input row

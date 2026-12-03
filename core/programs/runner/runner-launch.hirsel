@@ -6,6 +6,13 @@
 pub fn store_place[G: send, H: shareable + inert + send, A: send](process: Process, errors: Stderr,
     tasks: Tasks, configure: scoped fn() -> Result[PlaceSetup[G, H, A], MainError] waits) -> Result[
     (), Exit] waits {
+    if class_install_projection() {
+        let setup = match configure() {
+            Ok(take setup) => take setup,
+            Error(take problem) => return class_install_exit(Error(take problem)),
+        }
+        return class_install_exit(run_class_install(local_place_run(store_config(take setup))))
+    }
     serve_main(process, errors, tasks, scoped fn(take _stop: Receiver[()]) -> Result[Ended,
         MainError] waits {
         run_store_place(local_place_run(store_config(configure()?)), Some(errors))
@@ -15,7 +22,36 @@ pub fn store_place[G: send, H: shareable + inert + send, A: send](process: Proce
 /// Run a hosted Place's executable install, preview or prepare without a diagnostic grant.
 pub fn store_hosted[G: send, H: shareable + inert + send, A: send](take config: HostedConfig[G, H,
     (), A]) -> Result[(), Exit] waits {
+    if class_install_projection() {
+        return class_install_exit(run_class_install(hosted_place_run(take config)))
+    }
     hosted_exit(run_store_place(hosted_place_run(take config), None), None)
+}
+
+fn class_install_exit(take ended: Result[Ended, MainError]) -> Result[(), Exit] {
+    match take ended {
+        Ok(Unstarted) => Ok(()),
+        Error(Usage(exit)) => Error(exit),
+        _ => Error(Exit(status: 1u8)),
+    }
+}
+
+fn run_class_install[G: send, H: shareable + inert + send, A: send](take configured: PlaceRun[G, H,
+    (), A]) -> Result[Ended, MainError] waits {
+    let fields = class_install_fields(configured.clock) ?=> Start
+    let n_place = fields.image.n_place
+    let mut made = activate_place(configured.place, n_place)
+    let shape = activation_shape(made)
+    let head = head_owner(activation_owners(mut made))
+    let reservation = reserve_place_store(shape, operator.defaults(), configured, n_place, n_place,
+        true, scoped fn(_short: store.Shortage, _cap: Capacity) -> () {})
+    let installed = match take reservation {
+        Ok((take options, _, _, _, _)) => operate_install(take head, take configured, take options,
+            ClassInstall(fields.activation), n_place),
+        Error(take problem) => Error(take problem),
+    }
+    release_activation(take made)
+    Ok(finish_install(take installed) ?=> Start)
 }
 
 fn run_store_place[G: send, H: shareable + inert + send, A: send](take configured: PlaceRun[G, H,

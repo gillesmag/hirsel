@@ -18,6 +18,7 @@ pub use leases::{RegistrationLease, StageRefusal, StagedRegistration};
 #[derive(Default)]
 pub(crate) struct Runner {
     pub(crate) startup: std::sync::OnceLock<std::sync::Arc<ServingStartup>>,
+    install: std::sync::OnceLock<ClassInstall>,
     generations: leases::Generations,
     adopted: std::sync::OnceLock<Box<adopted::Directory>>,
     own: std::sync::OnceLock<Arc<own::Table>>,
@@ -60,6 +61,113 @@ impl ServingExecution for Execution {
         let runner = installed(self)?;
         runner.startup.get().map(Arc::as_ref)
     }
+}
+
+/// Candidate and predecessor facts supplied by the supervisor of one cold Install.
+pub struct ClassInstallInput {
+    pub digest: ContentHash,
+    pub factory_revision: ContentHash,
+    pub target: String,
+    pub allowance: u64,
+    pub store_id: (u64, u64),
+    pub claim: Vec<u8>,
+    pub predecessor_activation: u64,
+    pub predecessor_binding: ContentHash,
+    pub candidate_binding: ContentHash,
+}
+
+/// The view remains live until this Execution retires. Only its owner harvests the answer.
+pub struct ClassInstall {
+    fields: Box<[u8]>,
+    reply_max: usize,
+    reply: std::sync::OnceLock<Box<[u8]>>,
+    invalid_reply: std::sync::atomic::AtomicBool,
+}
+
+impl ClassInstall {
+    pub fn bind(
+        execution: &Execution,
+        input: ClassInstallInput,
+        reply_max: usize,
+    ) -> io::Result<&Self> {
+        use hirsel_core_ids::launch::Metadata;
+        let mut fields =
+            Metadata::embedded(Some(input.digest.0), &input.target, input.allowance, false)
+                .with_launch_identity(Some(input.factory_revision.0), true)
+                .with_store_id(Some(input.store_id))
+                .with_move_envelope(input.claim)
+                .serving_fields();
+        fields.extend_from_slice(&input.predecessor_activation.to_le_bytes());
+        for binding in [input.predecessor_binding, input.candidate_binding] {
+            fields.extend_from_slice(&32u32.to_le_bytes());
+            fields.extend_from_slice(&binding.0);
+        }
+        let slot = &runner(execution).install;
+        slot.set(Self {
+            fields: fields.into_boxed_slice(),
+            reply_max,
+            reply: Default::default(),
+            invalid_reply: false.into(),
+        })
+        .map_err(|_| io::ErrorKind::AlreadyExists)?;
+        Ok(slot.get().expect("installed above"))
+    }
+
+    /// The supervisor reads this after all Units retire. A second or oversized
+    /// write invalidates the first answer as well.
+    pub fn answer(&self) -> Option<&[u8]> {
+        (!self
+            .invalid_reply
+            .load(std::sync::atomic::Ordering::Acquire))
+        .then(|| self.reply.get().map(Box::as_ref))
+        .flatten()
+    }
+}
+
+/// # Safety
+/// The checked Runner lends its live context and a fresh view carrier.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_class_install_fields(
+    context: *const Context,
+    output: *mut hirsel_rt_kernel::provider::Buffer,
+) {
+    let fields = owner(unsafe { &*context })
+        .and_then(installed)
+        .and_then(|runner| runner.install.get())
+        .map_or(&[][..], |install| &install.fields);
+    unsafe {
+        output.write(hirsel_rt_kernel::provider::Buffer {
+            data: fields.as_ptr().cast_mut(),
+            len: fields.len(),
+            capacity: 0,
+        });
+    }
+}
+
+/// # Safety
+/// The checked Runner lends its live context and an immutable Bytes value for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_class_install_reply(
+    context: *const Context,
+    reply: *const hirsel_rt_kernel::provider::Buffer,
+) -> bool {
+    let Some(install) = owner(unsafe { &*context })
+        .and_then(installed)
+        .and_then(|runner| runner.install.get())
+    else {
+        return false;
+    };
+    let reply = unsafe { &*reply };
+    if reply.len != 0 && reply.len <= install.reply_max && install.reply.get().is_none() {
+        let bytes = unsafe { std::slice::from_raw_parts(reply.data, reply.len) };
+        if install.reply.set(bytes.into()).is_ok() {
+            return true;
+        }
+    }
+    install
+        .invalid_reply
+        .store(true, std::sync::atomic::Ordering::Release);
+    false
 }
 
 /// PACK-15 operand places lent by the checked Runner caller. The write call

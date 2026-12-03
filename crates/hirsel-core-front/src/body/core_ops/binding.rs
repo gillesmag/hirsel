@@ -638,6 +638,8 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
         return Some(match f.path.0.name.as_str() {
             "launch_word" => u16::MAX,
             "launch_text" => u16::MAX - 1,
+            "class_install_fields_view" => u16::MAX - 21,
+            "class_install_reply" => u16::MAX - 22,
             "launch_emit" => u16::MAX - 2,
             "lifecycle_session" => u16::MAX - 3,
             "startup_scratch" => u16::MAX - 4,

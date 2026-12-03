@@ -9,6 +9,9 @@ pub(super) fn finish_bindings(
 ) -> Result<(), String> {
     if activation {
         let binding = binding.ok_or("an activation has no binding table")?;
+        if let Some(descriptor) = binding.class_install.as_ref() {
+            append_install_descriptor(image, descriptor)?;
+        }
         // An adapter the Place's code never names has no descriptor and no row.
         let texts: FxHashMap<ContentHash, u32> = image
             .entries
@@ -60,6 +63,45 @@ pub(super) fn finish_bindings(
         };
         image.append_bindings(&mut rows, table)?;
     }
+    Ok(())
+}
+
+/// The private entry has the checked Serve identity, a revision carrier and a
+/// code distance to the Install wrapper. No ordinary callable names this row.
+fn append_install_descriptor(
+    image: &mut Image,
+    pin: &hirsel_mod::PinnedDescriptor,
+) -> Result<(), String> {
+    let entry = image
+        .entries
+        .iter_mut()
+        .find(|entry| entry.role == hirsel_mod::EntryRole::ClassInstall)
+        .ok_or("missing class Install root")?;
+    image.data.resize(image.data.len().next_multiple_of(8), 0);
+    let at = image.data.len();
+    let offset = offset32(
+        (at + image.imports.len() * 8) as u64,
+        "class Install descriptor",
+    )?;
+    let revision = (hirsel_mod::DESCRIPTOR + pin.identity.len()).next_multiple_of(8);
+    image.data.extend_from_slice(&0u64.to_le_bytes());
+    image
+        .data
+        .extend_from_slice(&(pin.identity.len() as u64).to_le_bytes());
+    image
+        .data
+        .extend_from_slice(&(revision as u64).to_le_bytes());
+    image.data.extend_from_slice(&pin.identity);
+    image.data.resize(at + revision, 0);
+    image.data.extend_from_slice(&32u64.to_le_bytes());
+    image.data.extend_from_slice(&pin.revision.0);
+    image.data_fixups.push(Fixup {
+        site: offset,
+        kind: Kind::Rel64Text,
+        bias: 0,
+        addend: i64::from(entry.text),
+    });
+    entry.descriptor = offset;
     Ok(())
 }
 

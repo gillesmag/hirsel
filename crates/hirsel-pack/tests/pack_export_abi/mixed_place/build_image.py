@@ -63,7 +63,7 @@ def build(backend, kind, output, base, packages):
         package = work / "mixed"
         package.mkdir()
         for name in ("main.hirsel", "hirsel.hcfg"):
-            shutil.copy(fixture / name, package / name)
+            shutil.copyfile(fixture / name, package / name)
         subprocess.run([driver, "lock", package], check=True, cwd=work, env=env)
         if kind == "exe":
             subprocess.run([driver, "build", package, "--backend", backend, "--locked", "--grant",
@@ -80,12 +80,25 @@ def build(backend, kind, output, base, packages):
             if not target.is_file():
                 raise RuntimeError("mixed Place caller compilation produced no module")
         elif kind == "place":
-            with (output / "place.json").open("wb") as audit:
-                subprocess.run([driver, "build", *options, "--locked", "--json", "--entry",
-                                "local/mixed@1/main/main", "--grant", "Clock", "--grant", "Random",
-                                "--code-store", output / "release",
-                                "-o", output / "place.mod"], check=True, cwd=work, env=env,
-                               stdout=audit)
+            def place(entry, name, release, grants):
+                built = subprocess.run([driver, "build", *options, "--locked", "--json", "--entry",
+                                        f"local/mixed@1/main/{entry}", *grants, "--code-store",
+                                        output / release, "-o", output / f"{name}.mod"],
+                                       cwd=work, env=env, stdout=subprocess.PIPE)
+                if built.returncode:
+                    sys.stderr.buffer.write(built.stdout)
+                    built.check_returncode()
+                (output / f"{name}.json").write_bytes(built.stdout)
+
+            place("main", "place", "release", ["--grant", "Clock", "--grant", "Random"])
+            source = package / "main.hirsel"
+            original = source.read_text()
+            for capture in (37, 53):
+                source.write_text(original.replace("let captured = 37u8",
+                                                   f"let captured = {capture}u8"))
+                name = f"class-{capture}"
+                place("class_main", name, f"{name}-release", ["--grant", "Clock"])
+            source.write_text(original)
             with (output / "program.json").open("wb") as audit:
                 subprocess.run([driver, "build", *options, "--locked", "--json", "--entry",
                                 "local/mixed@1/main/program", "-o", output / "program.mod"],

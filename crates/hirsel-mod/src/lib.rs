@@ -13,8 +13,8 @@ pub mod slab;
 mod write;
 
 pub use read::{
-    ACTIVATOR, BindingCandidate, BindingOperation, BindingTable, Descriptor, Handoff, Malformed,
-    Module, PinnedDescriptor, RegistrationKind, ServingRecipe, has_bindings_getter,
+    ACTIVATOR, BindingCandidate, BindingOperation, BindingTable, Descriptor, Handoff, InstallEntry,
+    Malformed, Module, PinnedDescriptor, RegistrationKind, ServingRecipe, has_bindings_getter,
 };
 pub use rows::{ROWS, private_runner_row};
 
@@ -123,7 +123,8 @@ pub fn rows_digest() -> ContentHash {
 /// Revision 16 identifies each binding operation and its closed capture type.
 /// Revision 17 binds the same-image serving handoff to its closed result.
 /// Revision 18 freezes the reusable-slot byte-bound fast path offsets in Context and SlotState.
-pub const ABI: u32 = 18;
+/// Revision 19 binds the private class Install entry to the checked Serve member.
+pub const ABI: u32 = 19;
 
 /// The runtime ABI digest of this build: [`ABI`] and the row table.
 pub fn abi() -> ContentHash {
@@ -278,6 +279,7 @@ pub struct Fixup {
     pub addend: i64,
 }
 
+pub const CLASS_INSTALL: &str = "hirsel_pack_class_install";
 pub const SERVING_FACTORY: &str = "hirsel_pack_serve";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -288,6 +290,7 @@ pub enum EntryRole {
     LocalCallable = 2,
     Program = 3,
     ServingFactory = 4,
+    ClassInstall = 5,
 }
 
 impl EntryRole {
@@ -298,6 +301,7 @@ impl EntryRole {
             2 => Self::LocalCallable,
             3 => Self::Program,
             4 => Self::ServingFactory,
+            5 => Self::ClassInstall,
             _ => return None,
         })
     }

@@ -40,6 +40,8 @@ pub(crate) fn visit(
                 | RtOp::SeatRight
                 | RtOp::LifecycleSession
                 | RtOp::StartupScratch
+                | RtOp::ClassInstallFields { .. }
+                | RtOp::ClassInstallReply
                 | RtOp::ServingFields { .. }
                 | RtOp::InstalledBindings { .. } => require(Requirement::StartupGetter)?,
                 RtOp::AdoptBindings { .. } | RtOp::ReleaseBindings => {

@@ -135,6 +135,32 @@ fn serving_pool_refuses_a_mask_that_admits_exec() {
     assert_eq!(refused.err(), Some(Refusal::Unsupported));
 }
 
+/// A wider host mask must never lend its launch imports to a serving installation.
+#[test]
+fn serving_mask_applies_before_interning() {
+    let installer = ServingInstaller::new(Config {
+        mask: Mask::of(&[Class::Launch]),
+        ..config()
+    })
+    .unwrap();
+    let row = hirsel_mod::row("hirsel_core_launch_word").unwrap();
+    let mut module = image(1);
+    module.imports[0] = Import::Row(row);
+    let bytes = module.encode();
+    let digest = hirsel_mod::digest(&bytes);
+    assert_eq!(
+        installer.install(&bytes, digest).err(),
+        Some(Refusal::Import(row))
+    );
+    let loader = installer.loader();
+    loader.admit_module(&bytes).unwrap();
+    let _ordinary = loader.image(&bytes, true).unwrap();
+    assert_eq!(
+        installer.install(&bytes, digest).err(),
+        Some(Refusal::Import(row))
+    );
+}
+
 #[test]
 fn guest_loaders_refuse_private_runner_rows() {
     let installer = ServingInstaller::new(Config {
@@ -181,6 +207,8 @@ fn guest_loaders_refuse_private_runner_rows() {
     }
     let mut expected = vec![
         "hirsel_core_adopt_bindings",
+        "hirsel_core_class_install_fields",
+        "hirsel_core_class_install_reply",
         "hirsel_core_front_session",
         "hirsel_core_installed_bindings",
         "hirsel_core_lifecycle_session",

@@ -159,6 +159,12 @@ pub enum RtOp {
     ServingFields {
         view: TypeId,
     },
+    /// Borrow the class Install input pinned by this Execution.
+    ClassInstallFields {
+        view: TypeId,
+    },
+    /// Deliver Runner's bounded class Install answer to this Execution.
+    ClassInstallReply,
     /// Write a Bytes carrier through the private describe transport.
     DescribeEmit,
     /// Owner flow operation with pointers to its fixed operand and result words.
@@ -700,8 +706,10 @@ impl RtOp {
                 params.extend(row.params);
                 (params, row.results)
             }
-            RtOp::LaunchTarget { view } | RtOp::ServingFields { view } => (vec![out(view)], vec![]),
-            RtOp::DescribeEmit => (vec![V(p)], vec![bool_]),
+            RtOp::LaunchTarget { view }
+            | RtOp::ServingFields { view }
+            | RtOp::ClassInstallFields { view } => (vec![out(view)], vec![]),
+            RtOp::DescribeEmit | RtOp::ClassInstallReply => (vec![V(p)], vec![bool_]),
             RtOp::Flow(_) => (vec![V(p), V(p), V(p)], vec![]),
             RtOp::StepRoom => (vec![V(u64_)], vec![bool_]),
             RtOp::StepPaid => (vec![V(u64_)], vec![]),
@@ -855,7 +863,9 @@ impl RtOp {
             | RtOp::SharedNew { item }
             | RtOp::SharedRelease { item } => rewrite(item),
             RtOp::ByteCapacity { carrier } => rewrite(carrier),
-            RtOp::LaunchTarget { view } | RtOp::ServingFields { view } => rewrite(view),
+            RtOp::LaunchTarget { view }
+            | RtOp::ServingFields { view }
+            | RtOp::ClassInstallFields { view } => rewrite(view),
             RtOp::Cancel
             | RtOp::CheckCancel
             | RtOp::ChannelSender
@@ -920,6 +930,7 @@ impl RtOp {
             | RtOp::LifecycleSession
             | RtOp::StartupScratch
             | RtOp::SecretShare
+            | RtOp::ClassInstallReply
             | RtOp::DescribeEmit
             | RtOp::Flow(_)
             | RtOp::Host(_)

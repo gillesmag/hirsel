@@ -48,6 +48,7 @@ fn runtime_place_projection_reads_each_selected_pack_once() {
                     values: Vec::new(),
                     annex: Arc::new(annex),
                     builtins: Vec::new(),
+                    dependencies: Vec::new(),
                 },
             );
             if name != 'e' {

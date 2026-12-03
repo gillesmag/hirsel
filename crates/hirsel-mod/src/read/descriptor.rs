@@ -15,7 +15,17 @@ pub struct ServingRecipe {
     pub root: hirsel_core_ids::ContentHash,
     pub registration: PinnedDescriptor,
     pub factory: PinnedDescriptor,
+    pub install: InstallEntry,
+
     pub schema: hirsel_core_ids::ContentHash,
+}
+
+#[derive(Clone, Debug)]
+pub struct InstallEntry {
+    pub member: hirsel_core_ids::ContentHash,
+    pub signature: hirsel_core_ids::ContentHash,
+    pub descriptor: PinnedDescriptor,
+    pub waits: bool,
 }
 
 #[derive(Clone, Debug)]

@@ -9,8 +9,12 @@ use hirsel_native_link::module_link;
 mod cold;
 use cold::{ColdBytes, ColdInput, PlaceInputs, ReadOnlyMap};
 
+#[path = "place_image/class_install.rs"]
+mod class_install;
+use class_install::serving_recipe_from_root;
 #[path = "place_image/runtime.rs"]
 mod runtime;
+use runtime::launch_plan;
 pub use runtime::{read_packed_launch, read_serve_services};
 #[path = "place_image/describe.rs"]
 mod describe;
@@ -127,9 +131,16 @@ impl VerifiedRelease {
         let Role::Serve(wire::Serve::Place(placement)) = &main.role else {
             return Ok(None);
         };
-        let (body, _) = self.serve_body();
-        serving_recipe_from_root(self.root(), self.recipe(), placement, &body.module, budget)
-            .map(Some)
+        let (body, annex) = self.serve_body();
+        serving_recipe_from_root(
+            self.root(),
+            self.recipe(),
+            placement,
+            &body.module,
+            annex,
+            budget,
+        )
+        .map(Some)
     }
 
     /// The grants this release's Serve entry starts with, from the admitted
@@ -211,9 +222,25 @@ impl VerifiedRelease {
             options.optimize = true;
         }
         let phase = crate::meter::trace::span("Place verified projection");
-        let export = self
-            .place_image(std::convert::identity)
-            .expect("verified Place projection");
+        let ordinary = self.place_bodies().expect("verified Place projection");
+        let main = self
+            .recipe()
+            .serve()
+            .expect("verified Serve")
+            .identity
+            .clone();
+        let source = self.source();
+        let serving = self.serving();
+        let mut export = class_install::ordinary(&serving, &ordinary, &source);
+        let install = class_install::project(
+            &main,
+            &placement,
+            &self.recipe().toolchain,
+            &serving,
+            &source,
+            &mut export,
+        )?;
+        drop(serving);
         drop(phase);
         let root = self.root();
         let toolchain = self.recipe().toolchain.clone();
@@ -224,6 +251,7 @@ impl VerifiedRelease {
             &toolchain,
             &placement,
             &serving_recipe,
+            (&main, &install),
             export,
             &decl,
             options,
@@ -236,46 +264,13 @@ impl VerifiedRelease {
     }
 }
 
-fn serving_recipe_from_root(
-    root: ContentHash,
-    recipe: &Recipe,
-    placement: &wire::Placement,
-    module: &Module,
-    budget: &Debit<'_>,
-) -> Result<hirsel_mod::ServingRecipe, AdmissionError> {
-    let descriptors = crate::placement::from_root(
-        module,
-        FuncId(0),
-        |p| recipe.toolchain.binary_search(p).is_ok(),
-        budget,
-    )?
-    .ok_or(AdmissionError::Binding("missing placement in Serve entry"))?;
-    let pin = |descriptor: &crate::placement::Descriptor<'_>, address| {
-        budget.allocation::<u8>(descriptor.name.len())?;
-        Ok::<_, AdmissionError>(hirsel_mod::PinnedDescriptor {
-            identity: descriptor.name.to_vec(),
-            revision: hirsel_core_ir::code_revision(address),
-        })
-    };
-    Ok(hirsel_mod::ServingRecipe {
-        root,
-        registration: pin(&descriptors[0], placement.registration.address)?,
-        schema: hirsel_mod::Descriptor {
-            identity: descriptors[1].name,
-            revision: Some(&hirsel_core_ir::code_revision(placement.schema.address).0),
-        }
-        .schema_fingerprint()
-        .expect("pinned revision"),
-        factory: pin(&descriptors[2], placement.factory.address)?,
-    })
-}
-
 #[expect(clippy::too_many_arguments, reason = "shared Place module assembler")]
 fn assemble_place_closure(
     root: ContentHash,
     toolchain: &[hirsel_core_ids::PackageId],
     placement: &wire::Placement,
     serving_recipe: &hirsel_mod::ServingRecipe,
+    (main, install): (&Identity, &Identity),
     export: crate::code_admission::ExportClosure<crate::code_admission::AdmittedModule>,
     decl: &EntryDecl,
     options: NativeOptions,
@@ -320,10 +315,39 @@ fn assemble_place_closure(
         &options,
     )?;
     let error = |msg: String| NativeStop::Link(format!("Place module: {msg}"));
+    let install_module = export.units[install].module.module();
+    let (install_abi, cleanup) =
+        super::super::bound_entry_abi(decl, &install.definition, install_module, FuncId(0))
+            .map_err(NativeStop::Entry)?;
+    if cleanup.is_some() {
+        return Err(NativeStop::Entry(
+            "class Install must return Result[(), Exit]".into(),
+        ));
+    }
+    let install_plan = crate::native_entry::Plan::new(
+        install.symbol(),
+        install.definition.to_string(),
+        &install_abi,
+        None,
+        false,
+        &launch,
+        &options,
+    )?;
     let wrapper = members.support(
         retained.as_deref(),
-        key("hirsel.place-factory.v1", &(target.triple(), &plan))?,
-        || plan.emit_serving_factory(target).map_err(|e| e.to_string()),
+        key(
+            "hirsel.place-entries.v1",
+            &(
+                target.triple(),
+                &plan,
+                &install_plan,
+                EntryRole::ClassInstall as u32,
+            ),
+        )?,
+        || {
+            plan.emit_place_entries(target, &install_plan)
+                .map_err(|e| e.to_string())
+        },
     )?;
     let server_adapter_id = crate::program_exports::adapter_identity(entry);
     let server_adapter = export.units[&server_adapter_id].module.module();
@@ -359,6 +383,14 @@ fn assemble_place_closure(
             signature: declaration.adapter,
             waits: declaration.waits,
         },
+        module_link::Root {
+            role: EntryRole::ClassInstall,
+            identity: Some(serving_recipe.install.member),
+            symbol: hirsel_mod::CLASS_INSTALL,
+            descriptor: None,
+            signature: serving_recipe.install.signature,
+            waits: serving_recipe.install.waits,
+        },
     ];
     let header = hirsel_mod::Header {
         target,
@@ -375,6 +407,7 @@ fn assemble_place_closure(
     };
     let mut table = module_link::Binding {
         schema,
+        class_install: Some(serving_recipe.install.descriptor.clone()),
         ..Default::default()
     };
     let store = Store::cas(&options.cas)?;
@@ -394,7 +427,11 @@ fn assemble_place_closure(
         let mut ordered: Vec<_> = export.units.into_iter().collect();
         ordered.sort_by_key(|(_, unit)| unit.code.pack);
         let mut units: BTreeMap<Identity, Unit> = BTreeMap::new();
-        let mut entered = vec![placement.activation.identity.clone(), server_adapter_id];
+        let mut entered = vec![
+            placement.activation.identity.clone(),
+            server_adapter_id,
+            install.clone(),
+        ];
         for (identity, unit) in ordered {
             let module = if unit.module.is_owned() {
                 Cow::Borrowed(unit.module.module())
@@ -467,6 +504,7 @@ fn assemble_place_closure(
                 environment,
                 options.instance_limit,
                 &entered,
+                EntryRole::ClassInstall as u32,
             ),
         )?;
         let emitted = release::release_objects(
@@ -517,13 +555,12 @@ fn assemble_place_closure(
         let facts: Vec<_> = if let Some(mut precomputed) = precomputed_facts {
             export
                 .units
-                .keys()
-                .map(|identity| {
-                    precomputed
-                        .remove(identity)
-                        .expect("every runtime Place unit fact was computed during projection")
+                .iter()
+                .map(|(id, unit)| match precomputed.remove(id) {
+                    Some(facts) => Ok(facts),
+                    None => members.facts(retained.as_deref(), unit.code.body.hash, &unit.module),
                 })
-                .collect()
+                .collect::<Result<_, NativeStop>>()?
         } else {
             // Each packed chunk is opened once. A hit needs only its body hash,
             // and a miss holds a decoding just long enough to derive its facts.
@@ -802,7 +839,9 @@ fn assemble_place_closure(
             .and_then(|module| {
                 crate::native::placement::check_serving_pack7(&module)?;
                 Ok(crate::native::placement::ModulePlacement::place(
-                    &module, placement,
+                    &module,
+                    placement,
+                    &main.definition,
                 ))
             });
         drop(mapped);
@@ -860,24 +899,6 @@ fn installed_std_library(compiler: hirsel_core_ids::CompilerIdentity) -> Option<
         .product(compiler, "std")
         .ok()?
         .map(|image| image.store_root())
-}
-
-fn launch_plan(
-    recipe: &Recipe,
-    annex: &Annex,
-    options: &NativeOptions,
-) -> Result<hirsel_core_net::LaunchPlan, NativeStop> {
-    let main = recipe.serve().expect("admitted Serve");
-    let entry = match &main.role {
-        Role::Serve(wire::Serve::Place(placement)) => &placement.factory.identity,
-        _ => &main.identity,
-    };
-    let parameters = annex
-        .1
-        .as_deref()
-        .ok_or_else(|| NativeStop::Entry("Serve lacks startup parameters".into()))?;
-    let (options, _) = launch_options(recipe, parameters, None, options)?;
-    crate::native_entry::launch_plan(&entry.definition.to_string(), parameters, &options)
 }
 
 pub use hirsel_core_eval::PlaceProgram as EvaluatorPlace;

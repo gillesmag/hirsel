@@ -417,12 +417,16 @@ impl Members {
             };
             if product.is_none() {
                 let pending = match published {
-                    Some(source) => PendingUnit::Stored {
-                        source,
-                        code: unit.code,
-                        values: unit.values,
-                    },
-                    None => PendingUnit::Decoded(unit),
+                    Some(source)
+                        if !unit.module.is_owned() || unit.module.module().functions.is_empty() =>
+                    {
+                        PendingUnit::Stored {
+                            source,
+                            code: unit.code,
+                            values: unit.values,
+                        }
+                    }
+                    _ => PendingUnit::Decoded(unit),
                 };
                 misses.push((
                     placed.len(),

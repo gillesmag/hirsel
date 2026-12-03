@@ -346,6 +346,10 @@ impl<'e> Join<'e> {
             };
             let Some(mut body) = body else { continue };
             let function = &module.functions[i];
+            if let Some(revision) = module.descriptor_revisions.get(&FuncId(i as u32)) {
+                out.descriptor_revisions
+                    .insert(map.functions[i], revision.clone());
+            }
             renumber::body(&mut map, &mut body);
             let row = &mut out.functions[map.functions[i].index()];
             if let Some(prior) = &row.body {

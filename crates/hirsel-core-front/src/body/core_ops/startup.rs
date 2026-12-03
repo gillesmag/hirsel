@@ -210,18 +210,24 @@ impl Cx<'_, '_, '_> {
                 _ => self.optional_handle(word, result, n),
             };
         }
-        if binding == u16::MAX - 2 {
+        if matches!(u16::MAX - binding, 2 | 22) {
+            let op = if binding == u16::MAX - 2 {
+                RtOp::DescribeEmit
+            } else {
+                RtOp::ClassInstallReply
+            };
             return Some(
-                self.runtime_row(RtOp::DescribeEmit, &[Arg::Value(vals[0]?)], n)
+                self.runtime_row(op, &[Arg::Value(vals[0]?)], n)
                     .map(|v| v[0]),
             );
         }
-        if matches!(u16::MAX - binding, 1 | 7) {
+        if matches!(u16::MAX - binding, 1 | 7 | 21) {
             let view = self.runtime_type(result, n)?;
             let output = self.new_slot(PlaceTy::Declared(view), n);
             let op = match u16::MAX - binding {
                 1 => RtOp::LaunchTarget { view },
-                _ => RtOp::ServingFields { view },
+                7 => RtOp::ServingFields { view },
+                _ => RtOp::ClassInstallFields { view },
             };
             self.runtime_row(op, &[Arg::Address(output)], n)?;
             return Some(Some(self.pointer(output, n)));

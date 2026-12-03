@@ -61,6 +61,7 @@ pub struct Binding {
     /// The table's `fact`, `key` and `release` adapters.
     pub accessors: [Option<ContentHash>; 3],
     pub schema: Option<ContentHash>,
+    pub class_install: Option<hirsel_mod::PinnedDescriptor>,
     /// The table's size and alignment.
     pub table: (u32, u32),
     pub table_type: Option<ContentHash>,

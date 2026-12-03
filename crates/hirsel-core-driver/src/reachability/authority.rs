@@ -137,6 +137,8 @@ impl Node {
             | RtOp::RunnerTransactAttempt { .. }
             | RtOp::RunnerQuery { .. }
             | RtOp::RunnerFencedAttempt { .. }
+            | RtOp::ClassInstallFields { .. }
+            | RtOp::ClassInstallReply
             | RtOp::ServingFields { .. }
             | RtOp::DescribeEmit
             | RtOp::Flow(_)

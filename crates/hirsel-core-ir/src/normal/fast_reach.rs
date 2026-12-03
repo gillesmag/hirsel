@@ -647,7 +647,9 @@ impl FastReachState<'_, '_> {
             | RtOp::HeldNew { item }
             | RtOp::HeldTake { item }
             | RtOp::ResourceOrigin { item } => self.visit_type(item.index(), false),
-            RtOp::LaunchTarget { view } | RtOp::ServingFields { view } => {
+            RtOp::LaunchTarget { view }
+            | RtOp::ServingFields { view }
+            | RtOp::ClassInstallFields { view } => {
                 self.visit_type(view.index(), false);
             }
             RtOp::InstalledBindings { output } | RtOp::AdoptBindings { output } => {
@@ -762,6 +764,7 @@ impl FastReachState<'_, '_> {
             | RtOp::WorkSteps
             | RtOp::ByteGrant { .. }
             | RtOp::LaunchWord
+            | RtOp::ClassInstallReply
             | RtOp::DescribeEmit
             | RtOp::Flow(_)
             | RtOp::Sha1Blocks

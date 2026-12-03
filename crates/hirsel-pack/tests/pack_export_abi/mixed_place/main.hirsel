@@ -474,3 +474,30 @@ pub fn exercise_query(binding: u64, dispatch: Code[fn(u64, runner.PackedRead[Han
         _ => fail("packed query did not project its slot"),
     }
 }
+
+// Class Install must run the captured setup with empty arguments. An argument
+// exercises a factory selected through the very same placement descriptor.
+pub fn class_main(a: Args, clock: Clock, process: Process, errors: Stderr, tasks: Tasks) -> Result[
+    (), Exit] waits {
+    let Some(factory) = runner.launch_factory(clock, code.describe(place), code.describe(schema),
+        code.describe(class_serve))? else {
+        return Ok(())
+    }
+    if args.len(a) != 0u64 {
+        return (code.callable(factory))(a, clock, process, errors, tasks)
+    }
+    let captured = 37u8
+    runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[(), Handles,
+        ()], runner.MainError] {
+        Error(Usage(Exit(status: captured)))
+    })
+}
+
+fn class_serve(a: Args, clock: Clock, _process: Process, _errors: Stderr, _tasks: Tasks) -> Result[
+    (), Exit] waits {
+    if args.len(a) == 0u64 {
+        return Error(Exit(status: 71u8))
+    }
+    host.sleep_until(clock, host.mono_ns(clock))
+    Ok(())
+}

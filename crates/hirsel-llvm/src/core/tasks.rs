@@ -330,8 +330,12 @@ impl FunctionEmitter<'_> {
             RtOp::SecretShare => {
                 self.native_call(hirsel_core_secret_share, &[U], &[ptr(CONTEXT), u(&args[0])])
             }
-            RtOp::DescribeEmit => self.native_call(
-                hirsel_core_describe_emit,
+            RtOp::DescribeEmit | RtOp::ClassInstallReply => self.native_call(
+                if op == RtOp::ClassInstallReply {
+                    hirsel_core_class_install_reply
+                } else {
+                    hirsel_core_describe_emit
+                },
                 &[B],
                 &[ptr(CONTEXT), p(&args[0])],
             ),

@@ -19,7 +19,7 @@ pub(crate) struct AdmittedModule {
 }
 
 impl AdmittedModule {
-    fn new(
+    pub(crate) fn new(
         source: Arc<BodySource>,
         code: BodyRef,
         values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
@@ -110,6 +110,7 @@ pub(crate) struct AssemblyUnit<M> {
     pub values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
     pub annex: Arc<Annex>,
     pub builtins: Vec<u32>,
+    pub dependencies: Vec<ContentHash>,
 }
 
 pub(crate) struct ExportClosure<M> {
@@ -140,7 +141,10 @@ impl VerifiedRelease {
         self.project(main, |_| ())
     }
 
-    fn runtime_place(&self, held: &Debit<'_>) -> Result<Option<RuntimePlace>, AdmissionError> {
+    fn place_bodies_with(
+        &self,
+        held: &Debit<'_>,
+    ) -> Result<Option<Vec<ContentHash>>, AdmissionError> {
         let Some(groups) = &self.place_groups else {
             return Ok(None);
         };
@@ -151,6 +155,18 @@ impl VerifiedRelease {
             bodies.extend(members.iter().map(|member| member.body));
         }
         bodies.sort_unstable();
+        Ok(Some(bodies))
+    }
+
+    pub(crate) fn place_bodies(&self) -> Option<Vec<ContentHash>> {
+        self.place_bodies_with(&Debit::unlimited())
+            .expect("unlimited verified projection")
+    }
+
+    fn runtime_place(&self, held: &Debit<'_>) -> Result<Option<RuntimePlace>, AdmissionError> {
+        let Some(bodies) = self.place_bodies_with(held)? else {
+            return Ok(None);
+        };
         let recipe = self
             .serving_recipe_with_budget(held)?
             .expect("verified Place projection belongs to a Place");
@@ -245,6 +261,17 @@ impl VerifiedRelease {
                 identity,
                 AssemblyUnit {
                     code,
+                    dependencies: member
+                        .slots
+                        .iter()
+                        .filter_map(|binding| match binding {
+                            Binding::External(address) => Some(*address),
+                            Binding::Internal(i) => {
+                                Some(Group::member_address(self.group_hashes[index], *i))
+                            }
+                            _ => None,
+                        })
+                        .collect(),
                     module: module(admitted),
                     values,
                     annex,

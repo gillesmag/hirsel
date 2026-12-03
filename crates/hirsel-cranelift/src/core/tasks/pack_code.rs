@@ -11,8 +11,12 @@ impl Function<'_, '_, '_> {
         outputs: &mut [Value],
     ) -> Result<usize> {
         Ok(match op {
-            RtOp::LaunchTarget { .. } | RtOp::ServingFields { .. } => {
-                let symbol = if matches!(op, RtOp::ServingFields { .. }) {
+            RtOp::LaunchTarget { .. }
+            | RtOp::ServingFields { .. }
+            | RtOp::ClassInstallFields { .. } => {
+                let symbol = if matches!(op, RtOp::ClassInstallFields { .. }) {
+                    hirsel_core_class_install_fields
+                } else if matches!(op, RtOp::ServingFields { .. }) {
                     hirsel_core_serving_fields
                 } else {
                     hirsel_core_launch_target

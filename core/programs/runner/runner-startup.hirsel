@@ -31,6 +31,33 @@ type ServingFields: codec + shareable + send {
     seated: bool,
 }
 
+// The Place assembler folds this branch only in checked toolchain Runner bodies.
+fn class_install_projection() -> bool {
+    false
+}
+
+type ClassInstallFields: codec + shareable + send {
+    image: ServingFields,
+    activation: u64,
+    predecessor: Bytes,
+    candidate: Bytes,
+}
+
+fn class_install_fields_view[T](anchor: T) -> View[Bytes] in anchor {
+    fail("class Install requires an Execution")
+}
+
+fn class_install_fields[T](anchor: T) -> Result[ClassInstallFields, StartError] {
+    let codec: std.codec.Codec[ClassInstallFields] = std.codec.of()
+    let fields = std.codec.decode(codec, class_install_fields_view(anchor)) ?=> |_| Missing(
+        "class Install fields")
+    Ok(take fields)
+}
+
+fn class_install_reply(payload: Bytes) -> bool {
+    fail("class Install requires a reply channel")
+}
+
 type LifecycleStartup: send {
     stream: Socket,
     scratch: Dir,

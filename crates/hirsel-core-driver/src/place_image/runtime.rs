@@ -92,7 +92,7 @@ impl crate::code_admission::RuntimeRelease {
         let server_adapter_id =
             crate::program_exports::adapter_identity(&placement.factory.identity);
         let mut precomputed_facts = (options.backend != Backend::Llvm).then(BTreeMap::new);
-        let export = project_place(
+        let mut export = project_place(
             &self.closure.export,
             &place.bodies,
             &body_source,
@@ -123,6 +123,14 @@ impl crate::code_admission::RuntimeRelease {
                 }))
             },
         )?;
+        let install = class_install::project(
+            &main.identity,
+            placement,
+            &self.recipe().toolchain,
+            &self.closure.export,
+            &body_source,
+            &mut export,
+        )?;
         crate::working_sets::release_unused_pages();
         drop(phase);
         let library = installed_std_library(options.compiler);
@@ -131,6 +139,7 @@ impl crate::code_admission::RuntimeRelease {
             &self.recipe().toolchain,
             placement,
             &place.recipe,
+            (&main.identity, &install),
             export,
             &decl,
             options,
@@ -143,7 +152,7 @@ impl crate::code_admission::RuntimeRelease {
     }
 }
 
-fn project_place(
+pub(super) fn project_place(
     serving: &ExportClosure<()>,
     bodies: &[ContentHash],
     source: &BodySource,
@@ -186,6 +195,7 @@ fn project_place(
                 values: unit.values.clone(),
                 annex: Arc::clone(&unit.annex),
                 builtins: unit.builtins.clone(),
+                dependencies: unit.dependencies.clone(),
             },
         );
     }
@@ -228,8 +238,9 @@ pub fn read_packed_launch(
     if serving_executor(true, &plan) != ServingExecutor::Packed {
         return Err("the release serves in a dedicated process".into());
     }
-    let serving = serving_recipe_from_root(root, &recipe, placement, &body, &Debit::unlimited())
-        .map_err(|error| error.to_string())?;
+    let serving =
+        serving_recipe_from_root(root, &recipe, placement, &body, &annex, &Debit::unlimited())
+            .map_err(|error| error.to_string())?;
     Ok((serving, plan))
 }
 
@@ -309,4 +320,22 @@ fn find_member_body(
         }
     }
     Err(format!("recipe has no group member at {address}"))
+}
+
+pub(super) fn launch_plan(
+    recipe: &Recipe,
+    annex: &Annex,
+    options: &NativeOptions,
+) -> Result<hirsel_core_net::LaunchPlan, NativeStop> {
+    let main = recipe.serve().expect("admitted Serve");
+    let entry = match &main.role {
+        Role::Serve(wire::Serve::Place(placement)) => &placement.factory.identity,
+        _ => &main.identity,
+    };
+    let parameters = annex
+        .1
+        .as_deref()
+        .ok_or_else(|| NativeStop::Entry("Serve lacks startup parameters".into()))?;
+    let (options, _) = launch_options(recipe, parameters, None, options)?;
+    crate::native_entry::launch_plan(&entry.definition.to_string(), parameters, &options)
 }

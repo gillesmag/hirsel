@@ -171,9 +171,13 @@ impl Function<'_, '_, '_> {
                 )?[0];
                 1
             }
-            RtOp::DescribeEmit => {
+            RtOp::DescribeEmit | RtOp::ClassInstallReply => {
                 outputs[0] = self.c_call(
-                    hirsel_core_describe_emit,
+                    if op == RtOp::ClassInstallReply {
+                        hirsel_core_class_install_reply
+                    } else {
+                        hirsel_core_describe_emit
+                    },
                     &[P, P],
                     &[B],
                     &[self.context, args[0]],
@@ -769,6 +773,7 @@ impl Function<'_, '_, '_> {
             | RtOp::RunnerTransactAttempt { .. }
             | RtOp::RunnerFencedAttempt { .. }
             | RtOp::LaunchTarget { .. }
+            | RtOp::ClassInstallFields { .. }
             | RtOp::ServingFields { .. }
             | RtOp::FrontSession
             | RtOp::IngressRight

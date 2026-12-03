@@ -94,8 +94,12 @@ impl ModulePlacement {
         )
     }
 
-    pub(crate) fn place(module: &Module<'_>, binding: &Placement) -> Self {
-        let roots = [
+    pub(crate) fn place(
+        module: &Module<'_>,
+        binding: &Placement,
+        install: &hirsel_core_ids::DefPath,
+    ) -> Self {
+        let mut roots: Vec<_> = [
             ("registration", &binding.registration.identity),
             ("serving_factory", &binding.factory.identity),
         ]
@@ -106,6 +110,15 @@ impl ModulePlacement {
             role,
         })
         .collect();
+        let entry = module
+            .entries()
+            .find(|row| row.role == hirsel_mod::EntryRole::ClassInstall)
+            .expect("parsed Place");
+        roots.push(Root {
+            name: install.to_string(),
+            identity: entry.identity.to_string(),
+            role: "class_install",
+        });
         Self::new(roots, module)
     }
 

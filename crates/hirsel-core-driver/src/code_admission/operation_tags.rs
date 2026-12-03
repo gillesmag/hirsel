@@ -50,6 +50,8 @@ fn runtime_probes() -> Module {
         RtOp::LaunchWord,
         RtOp::LaunchTarget { view: ITEM },
         RtOp::ServingFields { view: ITEM },
+        RtOp::ClassInstallFields { view: ITEM },
+        RtOp::ClassInstallReply,
         RtOp::DescribeEmit,
         RtOp::Sha1Blocks,
         RtOp::Sha1Compress,

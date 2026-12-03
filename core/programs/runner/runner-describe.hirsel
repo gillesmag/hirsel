@@ -339,6 +339,9 @@ fn describe_response[G: send, H: shareable + inert + send](launch: LaunchEnv, pl
 pub fn launch_factory[G: send, H: shareable + inert + send, F](clock: Clock, place: StaticFn[fn(
     mut Registry[G, H]) -> Result[(), RegisterError]], schema: StaticFn[fn(mut store.Declare) ->
     Result[H, store.Error]], factory: StaticFn[F]) -> Result[Option[StaticFn[F]], Exit] {
+    if class_install_projection() {
+        return Ok(Some(factory))
+    }
     let launch = launch_env()
     if launch.describe {
         describe_launch(launch, place, clock, schema)?

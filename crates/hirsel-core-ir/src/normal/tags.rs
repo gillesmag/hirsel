@@ -510,6 +510,8 @@ tags!(RtOp {
     137 => TelemetryCell,
     138 => Mldsa65Verify,
     139 => SeatRight,
+    140 => ClassInstallFields { view },
+    141 => ClassInstallReply,
 });
 
 tags!(Wait {

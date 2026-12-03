@@ -13,7 +13,7 @@ pub use binding::{
     has_bindings_getter,
 };
 mod descriptor;
-pub use descriptor::{Descriptor, PinnedDescriptor, ServingRecipe};
+pub use descriptor::{Descriptor, InstallEntry, PinnedDescriptor, ServingRecipe};
 
 /// Why bytes are not a well-formed version 1 module.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -196,6 +196,7 @@ impl<'a> Module<'a> {
         let starts: Vec<u32> = self.spans().map(|span| span.start).collect();
         let mut activation_descriptor = None;
         let mut factory_descriptor = None;
+        let mut install_descriptor = None;
         for record in entries.chunks_exact(ENTRY) {
             let role = EntryRole::decode(u32_at(record, 76)).ok_or(Malformed::Entries)?;
             let entry = entry(record, role);
@@ -213,7 +214,10 @@ impl<'a> Module<'a> {
                 || u32_at(record, 72) > 1
                 || (matches!(
                     role,
-                    EntryRole::LocalCallable | EntryRole::Activation | EntryRole::ServingFactory
+                    EntryRole::LocalCallable
+                        | EntryRole::Activation
+                        | EntryRole::ServingFactory
+                        | EntryRole::ClassInstall
                 ) && entry.descriptor == NO_DESCRIPTOR)
             {
                 return Err(Malformed::Entries);
@@ -229,6 +233,11 @@ impl<'a> Module<'a> {
                         return Err(Malformed::Entries);
                     }
                 }
+                EntryRole::ClassInstall => {
+                    if install_descriptor.replace(entry.descriptor).is_some() {
+                        return Err(Malformed::Entries);
+                    }
+                }
                 EntryRole::LocalCallable
                     if entry.signature != ContentHash([0; 32]) || entry.waits =>
                 {
@@ -239,17 +248,25 @@ impl<'a> Module<'a> {
             last = Some(key);
         }
 
-        if factory_descriptor.is_some()
-            && (activation_descriptor.is_none() || factory_descriptor == activation_descriptor)
+        let private = [
+            activation_descriptor,
+            factory_descriptor,
+            install_descriptor,
+        ];
+        if factory_descriptor.is_some() != install_descriptor.is_some()
+            || (factory_descriptor.is_some()
+                && (activation_descriptor.is_none()
+                    || activation_descriptor == factory_descriptor
+                    || activation_descriptor == install_descriptor
+                    || factory_descriptor == install_descriptor))
         {
             return Err(Malformed::Entries);
         }
         if activation_descriptor.is_some()
-            && (self.entries().len() != 1 + usize::from(factory_descriptor.is_some())
-                || self.entry_records().any(|r| {
-                    r.role.bindable()
-                        && [activation_descriptor, factory_descriptor].contains(&Some(r.descriptor))
-                }))
+            && (self.entries().len() != private.into_iter().flatten().count()
+                || self
+                    .entry_records()
+                    .any(|r| r.role.bindable() && private.contains(&Some(r.descriptor))))
         {
             return Err(Malformed::Entries);
         }
@@ -274,6 +291,26 @@ impl<'a> Module<'a> {
         }
         if from != bytes.len() {
             return Err(Malformed::Names);
+        }
+        if let Some(install) = self
+            .entries()
+            .find(|row| row.role == EntryRole::ClassInstall)
+        {
+            let at = starts
+                .binary_search(&install.text)
+                .map_err(|_| Malformed::Entries)?;
+            if self.name(at) != crate::CLASS_INSTALL
+                || !self.data_fixups().any(|fixup| {
+                    fixup.site == install.descriptor
+                        && fixup.kind == Kind::Rel64Text
+                        && fixup.addend == i64::from(install.text)
+                })
+                || self
+                    .entry_records()
+                    .any(|row| row.role != EntryRole::ClassInstall && row.text == install.text)
+            {
+                return Err(Malformed::Entries);
+            }
         }
         self.binding_candidates()?;
         Ok(())

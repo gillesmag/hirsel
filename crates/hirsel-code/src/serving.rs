@@ -8,11 +8,17 @@ use std::sync::Arc;
 pub struct ServingInstallation {
     root: ContentHash,
     bindings: Arc<Bindings>,
+    class_install: usize,
 }
 
 impl ServingInstallation {
     pub fn release(&self) -> ContentHash {
         self.root
+    }
+
+    /// Host entry in the process-entry ABI, pinned through this installation.
+    pub fn class_install(&self) -> usize {
+        self.class_install
     }
 
     pub fn bindings(&self) -> &Arc<Bindings> {
@@ -86,10 +92,24 @@ impl ServingInstaller {
         {
             return Err(Refusal::Mismatch("Store schema"));
         }
+        let install = module
+            .entry(&recipe.install.member)
+            .filter(|entry| {
+                entry.role == hirsel_mod::EntryRole::ClassInstall
+                    && entry.signature == recipe.install.signature
+                    && entry.waits == recipe.install.waits
+            })
+            .ok_or(Refusal::Mismatch("class Install entry"))?;
+        if module.descriptor(&install).map_err(Refusal::Malformed)?
+            != Some(recipe.install.descriptor.descriptor())
+        {
+            return Err(Refusal::Mismatch("class Install descriptor"));
+        }
         let installed = self.install(bytes, assembly_digest)?;
         let bindings = installed.bindings(bytes)?.ok_or(Refusal::NoEntry)?;
         Ok(ServingInstallation {
             root: recipe.root,
+            class_install: installed.0.text + install.text as usize,
             bindings: Arc::new(bindings),
         })
     }

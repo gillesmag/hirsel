@@ -196,6 +196,10 @@ fn read_place(
         [
             ("registration", definition(recipe.registration.descriptor())),
             ("serving_factory", definition(recipe.factory.descriptor())),
+            (
+                "class_install",
+                definition(recipe.install.descriptor.descriptor()),
+            ),
         ],
     );
     (bytes, recipe, release)
@@ -402,6 +406,132 @@ fn exercise_own_process(backend: &str, image: &Path) {
     );
 }
 
+fn exercise_class_install(artifacts: &Path) {
+    use hirsel_code::Refusal;
+    use hirsel_rt_host::runner_bindings::{ClassInstall, ClassInstallInput};
+    use hirsel_rt_kernel::process::Entry;
+    let mut previous = None;
+    for capture in [37u8, 53] {
+        let name = format!("class-{capture}");
+        let (bytes, recipe, _) = read_place(
+            &artifacts.join(format!("{name}.mod")),
+            &artifacts.join(format!("{name}-release")),
+            &std::fs::read(artifacts.join(format!("{name}.json"))).unwrap(),
+            &input("HIRSEL_PREPARED_INSTALL"),
+        );
+        let digest = hirsel_mod::digest(&bytes);
+        if let Some((prior_digest, factory, install)) = previous {
+            assert_ne!(digest, prior_digest);
+            assert_eq!(recipe.factory.revision, factory);
+            assert_ne!(recipe.install.descriptor.revision, install);
+        }
+        previous = Some((
+            digest,
+            recipe.factory.revision,
+            recipe.install.descriptor.revision,
+        ));
+        let installer = place_installer();
+        let admit = |recipe: &hirsel_mod::ServingRecipe, bytes: &[u8]| {
+            installer.install_place(recipe, bytes, digest)
+        };
+        let installed = admit(&recipe, &bytes).unwrap();
+        let mut wrong = recipe.clone();
+        wrong.install.signature.0[0] ^= 1;
+        assert_eq!(
+            admit(&wrong, &bytes).err(),
+            Some(Refusal::Mismatch("class Install entry"))
+        );
+        let mut altered = bytes.clone();
+        // PACK-2 text starts at the offset in section directory row zero.
+        let word = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        altered[word(128)] ^= 1;
+        assert_eq!(admit(&recipe, &altered).err(), Some(Refusal::NotAdmitted));
+        let module = Module::parse(&bytes).unwrap();
+        let entries = word(128 + 8 * 5);
+        for (old, new) in [
+            (
+                hirsel_mod::EntryRole::ClassInstall,
+                hirsel_mod::EntryRole::Callable,
+            ),
+            (
+                hirsel_mod::EntryRole::ServingFactory,
+                hirsel_mod::EntryRole::ClassInstall,
+            ),
+        ] {
+            let at = entries + module.entries().position(|row| row.role == old).unwrap() * 80 + 76;
+            let mut changed = bytes.clone();
+            changed[at..at + 4].copy_from_slice(&(new as u32).to_le_bytes());
+            assert_eq!(
+                admit(&recipe, &changed).err(),
+                Some(Refusal::Malformed(hirsel_mod::Malformed::Entries))
+            );
+        }
+        for has_arg in [false, true] {
+            let execution = Execution::contained();
+            let startup = ClassInstall::bind(
+                &execution,
+                ClassInstallInput {
+                    digest,
+                    factory_revision: recipe.factory.revision,
+                    target: "x86_64-unknown-linux-gnu".into(),
+                    allowance: 262144,
+                    store_id: (1, 2),
+                    claim: vec![],
+                    predecessor_activation: 3,
+                    predecessor_binding: ContentHash([4; 32]),
+                    candidate_binding: ContentHash([5; 32]),
+                },
+                128,
+            )
+            .unwrap();
+            let mut result = MainResult::default();
+            let mut refusal = Vec::new();
+            let status = configured_worker(
+                64 << 20,
+                &[],
+                |ctx| {
+                    // The initializer pins the five checked startup words and the Args vector;
+                    // the admitted role specifies the same Entry ABI as a program launch.
+                    let entry: Entry = unsafe { std::mem::transmute(installed.class_install()) };
+                    let status = unsafe { entry(ctx, (*ctx).run, &mut result) };
+                    if status != 0 {
+                        let chain = unsafe { &(*ctx).causes };
+                        if let Some(message) = chain.iter().find_map(|cause| cause.message()) {
+                            refusal.extend_from_slice(unsafe {
+                                std::slice::from_raw_parts(message.data, message.len as usize)
+                            });
+                        }
+                    }
+                    0
+                },
+                |cfg, trampoline| {
+                    let grants = [0u64; 5];
+                    let arg = hirsel_rt_kernel::provider::Buffer {
+                        data: b"x".as_ptr().cast_mut(),
+                        len: 1,
+                        capacity: 0,
+                    };
+                    let cfg = hirsel_rt_kernel::process::Config {
+                        grants: grants.as_ptr(),
+                        grants_len: grants.len(),
+                        args: &arg,
+                        args_len: usize::from(has_arg),
+                        ..*cfg
+                    };
+                    unsafe { run_contained_worker(&execution, &cfg, trampoline) }
+                },
+            );
+            assert_eq!(status, Ok(0));
+            if has_arg {
+                assert_eq!(refusal, b"ClassInstallCallsServingFactory");
+            } else {
+                assert_eq!((result.kind, result.exit), (2, capture));
+            }
+            assert!(startup.answer().is_none());
+        }
+    }
+}
+
 fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
     let _alone = alone();
     let root = hirsel_core_driver::ExportSelection::plain(
@@ -413,6 +543,7 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
         let artifact = |kind| input(&format!("HIRSEL_MIXED_{}_{kind}", backend.to_uppercase()));
         exercise_own_process(backend, &artifact("EXE").join("place"));
         let place = artifact("PLACE");
+        exercise_class_install(&place);
         let read = |name| std::fs::read(place.join(name)).unwrap();
         placement::assert_placement(
             &read("program.mod"),
@@ -456,19 +587,24 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
                 }
             }
         }
+        let mut roots = module
+            .entries()
+            .map(|row| {
+                let descriptor = module.descriptor(&row).unwrap().unwrap();
+                let selected =
+                    hirsel_compiler::ExportSelection::from_descriptor(descriptor.identity).unwrap();
+                (selected.definition.0.name.clone(), row.role)
+            })
+            .collect::<Vec<_>>();
+        roots.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(
-            module.entries().len(),
-            2,
-            "{backend} needs exactly the registration and factory"
-        );
-        let factory = module.serving_factory().unwrap().unwrap();
-        assert_eq!(
-            hirsel_compiler::ExportSelection::from_descriptor(factory.identity)
-                .unwrap()
-                .definition
-                .0
-                .name,
-            "serve"
+            roots,
+            [
+                ("main".into(), hirsel_mod::EntryRole::ClassInstall),
+                ("place".into(), hirsel_mod::EntryRole::Activation),
+                ("serve".into(), hirsel_mod::EntryRole::ServingFactory),
+            ],
+            "{backend} must bind the mixed Place roots to their checked members"
         );
         let candidates = module
             .binding_candidates()
@@ -576,22 +712,25 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
 
         // The serving install does not create an ordinary Loader admission.
         loader.admit_module(&bytes).unwrap();
-        let server = module
-            .entries()
-            .find(|entry| entry.role == hirsel_mod::EntryRole::ServingFactory)
-            .unwrap();
-        assert_eq!(
-            loader
-                .load_entry_raw(
-                    &bytes,
-                    &server.identity,
-                    &server.signature,
-                    server.waits,
-                    true
-                )
-                .err(),
-            Some(hirsel_code::Refusal::NoEntry)
-        );
+        for server in module.entries().filter(|row| {
+            matches!(
+                row.role,
+                hirsel_mod::EntryRole::ClassInstall | hirsel_mod::EntryRole::ServingFactory
+            )
+        }) {
+            assert_eq!(
+                loader
+                    .load_entry_raw(
+                        &bytes,
+                        &server.identity,
+                        &server.signature,
+                        server.waits,
+                        true
+                    )
+                    .err(),
+                Some(hirsel_code::Refusal::NoEntry)
+            );
+        }
         drop(slot);
         drop(image);
         let installed = loader.image(&bytes, true).unwrap();

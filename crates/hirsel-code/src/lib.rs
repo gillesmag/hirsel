@@ -643,10 +643,13 @@ impl Loader {
             return Err(Refusal::Mismatch("policy"));
         }
         let private_runner_row = module.private_runner_import();
-        if serving.is_none()
-            && let Some(row) = private_runner_row
-        {
-            return Err(Refusal::Import(row));
+        for import in module.imports() {
+            if let hirsel_mod::Import::Row(row) = import
+                && (!config.mask.admits_row(row, serving.is_some())
+                    || (serving.is_some() && !hirsel_mod::Mask::PROVIDER.admits_row(row, true)))
+            {
+                return Err(Refusal::Import(row));
+            }
         }
         if config.band_bytes == 0 {
             return self.prelinked_image(&header.key(), want);
@@ -670,7 +673,7 @@ impl Loader {
         let held = slab.images.get(&digest).and_then(|held| held.1.upgrade());
         let image = match held {
             Some(held) => held,
-            None => self.install(&mut slab, &module, digest, serving, private_runner_row)?,
+            None => self.install(&mut slab, &module, digest, private_runner_row)?,
         };
         shared.settled(slab, image, flush)
     }

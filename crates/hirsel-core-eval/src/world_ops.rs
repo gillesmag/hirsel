@@ -303,6 +303,9 @@ impl Machine<'_> {
                     vec![0]
                 }
             }
+            RtOp::ClassInstallFields { .. } | RtOp::ClassInstallReply => {
+                return Err(Stop::Cause("no class Install Execution"));
+            }
             RtOp::ServingFields { .. } => {
                 let (data, len) = std::mem::take(&mut self.host.world.startup.fields);
                 self.store(a[0], 8, data);

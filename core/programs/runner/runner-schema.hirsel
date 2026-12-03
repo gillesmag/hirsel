@@ -450,6 +450,10 @@ fn selection_of(take s: Selecting) -> Result[Selection, Exit] {
 
 // Keep these options in Args so they are also present during Run tape replay.
 pub fn launch_selection(a: Args) -> Result[Selection, Exit] {
+    if class_install_projection() {
+        let fields = class_install_fields(a) ?=> |_| Exit(status: 1u8)
+        return Ok(ClassInstall(fields.activation))
+    }
     let mut s = selecting()
     let mut i = 0u64
     let mut plan: Option[Bytes] = None
@@ -504,26 +508,40 @@ fn operate_install[G: send, H: shareable + inert + send, S: send, A: send](take 
     if typed && !persistent {
         return Error(Missing("disk store"))
     }
-    let expected = launch_env().store_id
     let mut opening = options
-    launch_open_auth(mut opening) ?=> |problem| Open(Store(take problem))
+    let (take fields, take predecessor) = if class_install_projection() {
+        let fields = class_install_fields(clock)?
+        opening.claim_auth = decode_claim_auth(fields.image.move_envelope) ?=> |problem| Open(
+            Store(take problem))
+        opening.settings.create = Some(false)
+        opening.evolution = Some(store.EvolutionOpen(describe_magic: DESCRIBE_MAGIC,
+            describe_layout: describe_version(), plan: None))
+        let image: ServingFields = clone(fields.image)
+        let prior: Bytes = clone(fields.predecessor)
+        (take image, Some(take prior))
+    } else {
+        launch_open_auth(mut opening) ?=> |problem| Open(Store(take problem))
+        let digest = match selection {
+            PlannedInstall(_, expected_digest) => {
+                let image = launch_digest() ?=> |_| Open(IdentityUnknown)
+                if list.len(image) != 32u64 {
+                    return Error(Open(IdentityUnknown))
+                }
+                opening.settings.create = Some(false)
+                let wanted: Bytes = clone(expected_digest)
+                Some((take image, take wanted))
+            },
+            _ => None,
+        }
+        opening.evolution = Some(store.EvolutionOpen(describe_magic: DESCRIBE_MAGIC,
+            describe_layout: describe_version(), plan: take digest))
+        let launch = launch_env()
+        (standalone_fields(launch), predecessor_bytes(launch))
+    }
+    let expected = fields.store_id
     if let Some((hi, lo)) = expected {
         opening.expect = Some(store.StoreId(hi, lo))
     }
-    let digest = match selection {
-        PlannedInstall(_, expected_digest) => {
-            let image = launch_digest() ?=> |_| Open(IdentityUnknown)
-            if list.len(image) != 32u64 {
-                return Error(Open(IdentityUnknown))
-            }
-            opening.settings.create = Some(false)
-            let wanted: Bytes = clone(expected_digest)
-            Some((take image, take wanted))
-        },
-        _ => None,
-    }
-    opening.evolution = Some(store.EvolutionOpen(describe_magic: DESCRIBE_MAGIC,
-        describe_layout: describe_version(), plan: take digest))
     let (take db, take temporary) = open_selected(take backing, opening, tasks, clock,
         random) ?=> backing_start_error
     let mut opened = take db
@@ -534,8 +552,9 @@ fn operate_install[G: send, H: shareable + inert + send, S: send, A: send](take 
             return Error(Open(StoreMismatch(id, actual)))
         }
     }
-    let installed: Result[u64, StartError] = match head_prepare_registered(mut opened, selection,
-        persistent, take head, schema, n_place, tasks, None) {
+    let mut migrated = false
+    let installed: Result[u64, StartError] = match head_prepare_for(mut opened, selection,
+        persistent, take head, schema, n_place, tasks, None, fields, predecessor, mut migrated) {
         Ok(_) => if persistent {
             match activation_version(opened) {
                 Ok(version) => Ok(version),
@@ -554,6 +573,13 @@ fn operate_install[G: send, H: shareable + inert + send, S: send, A: send](take 
     take installed
 }
 
+fn emit_install_reply(payload: Bytes) -> bool {
+    if class_install_projection() {
+        return class_install_reply(payload)
+    }
+    launch_emit(payload)
+}
+
 fn finish_install(take result: Result[u64, StartError]) -> Result[Ended, StartError] {
     // A failed durability barrier or close can leave the activation on disk.
     // Let a recovery open decide it if we reached the cut without proof.
@@ -566,7 +592,7 @@ fn finish_install(take result: Result[u64, StartError]) -> Result[Ended, StartEr
         let mut out: Bytes = list.new()
         if let Ok(()) = std.codec.encode(codec, mut out,
             PlaceDeposed(actual.epoch, clone(actual.holder), clone(origin))) {
-            let _ = launch_emit(out)
+            let _ = emit_install_reply(out)
         }
         return Ok(Deposed(clone(actual), take origin))
     }
@@ -593,7 +619,7 @@ fn finish_install(take result: Result[u64, StartError]) -> Result[Ended, StartEr
         let codec: std.codec.Codec[HostReply] = std.codec.of()
         let mut answer: Bytes = list.with_capacity(16u64)
         let _ = std.codec.encode(codec, mut answer, value) ?=> |_| Missing("install answer")
-        if !launch_emit(answer) {
+        if !emit_install_reply(answer) {
             return Error(Missing("install answer"))
         }
     }
