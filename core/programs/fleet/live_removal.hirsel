@@ -176,17 +176,27 @@ fn streams_proven(db: store.Db, orders: DeliveryTables, place: u64) -> Result[bo
     if !(stream_history_complete(snap) ?=> |_| Storage) {
         return Ok(false)
     }
-    let Some(end) = int.checked_add(place, 1u64) else {
-        return Ok(false)
-    }
+    Ok(next_stream(db, orders, place, None)? == None)
+}
+
+// Seek by the full inventory key. A frozen Place cannot gain entries while a waiter
+// pages through it. Each response fits the same frame as the grant for that entry.
+fn next_stream(db: store.Db, orders: DeliveryTables, place: u64, after: Option[
+    platform.operator.StreamEntry]) -> Result[Option[platform.operator.StreamEntry],
+    MoveError] waits {
     let reader = store.reader(db, 1048576u64) ?=> |_| Storage
-    let first = platform.operator.StreamEntry(place, node: 0, incarnation: 0, root: string.new(),
-        stream_hi: 0, stream_lo: 0)
-    let last = platform.operator.StreamEntry(place: end, node: 0, incarnation: 0,
-        root: string.new(), stream_hi: 0, stream_lo: 0)
-    let mut entries = store.scan(reader, snap, orders.streams, Included(first), Excluded(
-        last)) ?=> |_| Storage
-    Ok((store.next(reader, mut entries) ?=> |_| Storage) == None)
+    let from: store.Bound[platform.operator.StreamEntry] = match after {
+        Some(entry) if entry.place == place => Excluded(clone(entry)),
+        Some(_) => return Error(UnknownPlace),
+        None => Included(platform.operator.StreamEntry(place, node: 0, incarnation: 0,
+            root: string.new(), stream_hi: 0, stream_lo: 0)),
+    }
+    let mut entries = store.scan(reader, store.snapshot(db), orders.streams, from,
+        Unbounded) ?=> |_| Storage
+    match store.next(reader, mut entries) ?=> |_| Storage {
+        Some((entry, _)) if entry.place == place => Ok(Some(clone(entry))),
+        _ => Ok(None),
+    }
 }
 
 pub type RemovalPhase: key + codec + send = Fencing | ReadyToErase | Erasing | Removed

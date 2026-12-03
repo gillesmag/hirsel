@@ -689,7 +689,26 @@ fn fleet_stream_grant_precedes_use(network: Net, clock: Clock, random: Random, t
     if law_inventory(cl) != 3u64 {
         fail("checkpoint and reopening the declaration lost an inventory entry")
     }
-    let (_, first, _, detach) = bound_removal_order(mut cl, clock, random)
+    let (detach_generation, first, _, detach) = bound_removal_order(mut cl, clock, random)
+    let mut cursor: Option[platform.operator.StreamEntry] = None
+    let granted_destination = option.unwrap(take destination)
+    let granted_changed = option.unwrap(take changed)
+    let expected_streams: List[platform.operator.StreamEntry] = [clone(granted_destination.entry),
+        clone(genesis.entry), clone(granted_changed.entry)]
+    for expected in expected_streams {
+        let PendingStream(Some(take entry)) = operator_ask(mut cl,
+            RemovalStream(2, detach_generation, take cursor)) else {
+            fail("the removal report lost an outstanding stream")
+        }
+        if entry != expected {
+            fail("the removal report named a different node, incarnation, root or stream")
+        }
+        cursor = Some(take entry)
+    }
+    let PendingStream(None) = operator_ask(mut cl, RemovalStream(2, detach_generation,
+        take cursor)) else {
+        fail("the removal report repeated an outstanding stream")
+    }
     let late = law_grant(mut cl, law_stream_request(random, key, 2, 2, 7, 1, 256))
     let retry = law_grant(mut cl, genesis)
     if late != None || retry != None || law_inventory(cl) != 3u64 {

@@ -614,6 +614,7 @@ pub type OperatorAsk: codec + send =
     | EnrollFounder
     | PlaceRestored(RestorePlacement)
     | ReadFleetTime
+    | RemovalStream(u64, u64, Option[platform.operator.StreamEntry])
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
@@ -643,6 +644,7 @@ pub type OperatorAnswer: codec + send =
     | FounderEnrolled(u64, u64)
     | FleetTime(store.FleetTimeProof)
     | TimeUnavailable
+    | PendingStream(Option[platform.operator.StreamEntry])
 
 /// Answer one operator request. `DrainNode` commits the roster's drain intent before it
 /// answers, and the same request again returns the same receipt. `DrainRecord` answers
@@ -697,6 +699,25 @@ pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: ho
             }
             match confirm_bucket_revoked(mut db, c.tables, cell, node) {
                 Ok(take answer) => take answer,
+                Error(e) => DeployRefused(e),
+            }
+        },
+        RemovalStream(place, generation, after) => {
+            if !host_links.can_configure(hub) {
+                return NotController
+            }
+            let Ok(reader) = store.reader(db, 0u64) else {
+                return DeployRefused(Storage)
+            }
+            let Ok(Some(row)) = store.get(reader, store.snapshot(db), c.tables.removals,
+                place) else {
+                return HistoryUnavailable
+            }
+            if row.generation != generation {
+                return HistoryUnavailable
+            }
+            match next_stream(db, d.tables, place, after) {
+                Ok(take entry) => PendingStream(take entry),
                 Error(e) => DeployRefused(e),
             }
         },

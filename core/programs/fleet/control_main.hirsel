@@ -729,7 +729,7 @@ fn refusal(a: live.OperatorAnswer) -> String {
 }
 
 fn removal_reply(place: u64, generation: u64, phase: live.RemovalPhase, outstanding: u64,
-    json: bool) -> String {
+    streams: List[platform.operator.StreamEntry], json: bool) -> String {
     let name = match phase {
         Fencing => "Fencing",
         ReadyToErase => "ReadyToErase",
@@ -744,6 +744,28 @@ fn removal_reply(place: u64, generation: u64, phase: live.RemovalPhase, outstand
                 std.json.field_u64(w2, mut obj_out, mut items, "generation", generation)
                 std.json.field_string(w2, mut obj_out, mut items, "phase", name)
                 std.json.field_u64(w2, mut obj_out, mut items, "outstanding", outstanding)
+                std.json.field_string(w2, mut obj_out, mut items, "state", if phase == Removed {
+                    "Removed"
+                } else {
+                    "Removing"
+                })
+                std.json.write_member(w2, mut obj_out, mut items, "outstanding_streams")
+                std.json.array(w2, mut obj_out, items.depth, scoped fn(w3, mut arr, mut elements) {
+                    for entry in streams {
+                        std.json.element(w3, mut arr, mut elements)
+                        std.json.object(w3, mut arr, elements.depth, scoped fn(w4, mut item,
+                            mut fields) {
+                            std.json.field_u64(w4, mut item, mut fields, "node", entry.node)
+                            std.json.field_u64(w4, mut item, mut fields, "incarnation",
+                                entry.incarnation)
+                            std.json.field_string(w4, mut item, mut fields, "root", entry.root)
+                            std.json.field_u64(w4, mut item, mut fields, "stream_hi",
+                                entry.stream_hi)
+                            std.json.field_u64(w4, mut item, mut fields, "stream_lo",
+                                entry.stream_lo)
+                        })
+                    }
+                })
             })
         })
         string.push(mut line, "\n")
@@ -756,6 +778,18 @@ fn removal_reply(place: u64, generation: u64, phase: live.RemovalPhase, outstand
         string.push_u64(mut line, generation)
         string.push(mut line, ", outstanding genesis recipients ")
         string.push_u64(mut line, outstanding)
+        for entry in streams {
+            string.push(mut line, "\nRemoving: outstanding stream at node ")
+            string.push_u64(mut line, entry.node)
+            string.push(mut line, " incarnation ")
+            string.push_u64(mut line, entry.incarnation)
+            string.push(mut line, " root ")
+            string.push(mut line, entry.root)
+            string.push(mut line, " stream ")
+            string.push_u64(mut line, entry.stream_hi)
+            string.push(mut line, "/")
+            string.push_u64(mut line, entry.stream_lo)
+        }
         string.push(mut line, "\n")
     }
     line
@@ -764,16 +798,34 @@ fn removal_reply(place: u64, generation: u64, phase: live.RemovalPhase, outstand
 fn ask_remove(n: Net, c: Clock, place: u64, wait: bool, limit_ms: u64, json: bool, out: Stdout,
     err: Stderr) -> Result[(), Exit] waits {
     let started = host.mono_ns(c)
-    let mut previous: Option[(u64, live.RemovalPhase, u64)] = None
+    let mut previous: Option[(u64, live.RemovalPhase, u64, List[platform.operator.StreamEntry])] =
+        None
     let outcome: Result[(), Exit] = loop {
         match exchange(n, c, RemovePlace(place)) {
             Some(RemovalRecorded(generation, phase, outstanding)) => {
-                let current = (generation, phase, outstanding)
-                if !json && previous != Some(current) {
-                    let _ = stdout.write(out,
-                        removal_reply(place, generation, phase, outstanding, false))
+                let mut streams: List[platform.operator.StreamEntry] = list.new()
+                let mut after: Option[platform.operator.StreamEntry] = None
+                loop {
+                    match exchange(n, c, RemovalStream(place, generation, take after)) {
+                        Some(PendingStream(Some(take entry))) => {
+                            after = Some(clone(entry))
+                            list.push(mut streams, take entry)
+                        },
+                        Some(PendingStream(None)) => break,
+                        _ => return Error(
+                            refuse(err, "remove", "cannot read outstanding streams", 75u8)),
+                    }
                 }
-                previous = Some(current)
+                let current = (generation, phase, outstanding, take streams)
+                let changed = match view previous {
+                    Some(prior) => prior != current,
+                    None => true,
+                }
+                if !json && changed {
+                    let _ = stdout.write(out,
+                        removal_reply(place, generation, phase, outstanding, current.3, false))
+                }
+                previous = Some(take current)
                 if phase == Removed || !wait {
                     break Ok(())
                 }
@@ -790,8 +842,9 @@ fn ask_remove(n: Net, c: Clock, place: u64, wait: bool, limit_ms: u64, json: boo
         std.clock.sleep_ns(c, POLL_NS)
     }
     if json {
-        if let Some((generation, phase, outstanding)) = previous {
-            let _ = stdout.write(out, removal_reply(place, generation, phase, outstanding, true))
+        if let Some((generation, phase, outstanding, streams)) = previous {
+            let _ = stdout.write(out,
+                removal_reply(place, generation, phase, outstanding, streams, true))
         }
     }
     outcome
