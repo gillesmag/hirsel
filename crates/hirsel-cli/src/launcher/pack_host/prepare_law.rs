@@ -54,7 +54,7 @@ impl Candidate {
         let child = super::super::spawn::start(
             &command,
             export,
-            [
+            vec![
                 (fates.into(), PackedPrepare::Stdin),
                 (null.into(), PackedPrepare::Stdout),
                 (

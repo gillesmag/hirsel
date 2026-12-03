@@ -78,7 +78,7 @@ fn prepare(compiler: hirsel_core_ids::CompilerIdentity, args: &[OsString]) -> Re
     let execution = Arc::new(Execution::in_pool(pool).ok_or("unregistered Prepare execution")?);
 
     let mut fates = Vec::new();
-    let limit = crate::launcher::protocol::MAX_FRAME;
+    let limit = super::super::session::MAX_FRAME;
     io::stdin()
         .lock()
         .take(limit as u64 + 1)
