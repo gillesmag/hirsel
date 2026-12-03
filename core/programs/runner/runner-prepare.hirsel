@@ -62,11 +62,11 @@ fn prepare_ended(take prepared: Result[(), PrepareError]) -> Result[Ended, Start
 }
 
 fn prepare_projection() -> bool {
-    prepare_mode(code.describe(prepare_preflight))
+    select_packed_prepare(code.describe(prepare_preflight))
 }
 
 // The checked dependency supplies the preflight the private process wrapper calls.
-fn prepare_mode(_check: StaticFn[fn() -> Result[(), Exit]]) -> bool {
+fn select_packed_prepare(_check: StaticFn[fn() -> Result[(), Exit]]) -> bool {
     false
 }
 
