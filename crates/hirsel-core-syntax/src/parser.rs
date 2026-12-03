@@ -1065,7 +1065,9 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             let t = self.bump();
             return self.node(s, NodeKind::Literal, Some(t), &[]);
         }
-        if self.token(0).kind == TokenKind::Ident {
+        if self.token(0).kind == TokenKind::Ident
+            && !(self.at(sym::BOUND) && matches!(self.word(1), sym::BYTES | sym::STEPS))
+        {
             return self.path_inner(NodeKind::Path, true);
         }
 
@@ -1249,16 +1251,13 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             let b = self.block()?;
             return self.node(s, NodeKind::Region, Some(n), &[b]);
         }
-        if self.eat(sym::BOUND) {
-            let unit = if self.at(sym::STEPS) {
-                Some(self.bump())
-            } else {
-                self.expect(sym::BYTES)?;
-                None
-            };
+        if self.at(sym::BOUND) && matches!(self.word(1), sym::BYTES | sym::STEPS) {
+            self.bump();
+            let steps = self.at(sym::STEPS);
+            let unit = self.bump();
             let value = self.expr(0)?;
             let body = self.block()?;
-            return self.node(s, NodeKind::Bound, unit, &[value, body]);
+            return self.node(s, NodeKind::Bound, steps.then_some(unit), &[value, body]);
         }
         if self.at(sym::FN) && self.word(1) != sym::LPAREN {
             return self.fail("LANG-5", "expected expression before next function");

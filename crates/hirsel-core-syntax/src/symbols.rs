@@ -684,7 +684,6 @@ pub fn keyword_symbol(s: Symbol) -> bool {
             | sym::RESOURCE
             | sym::SCOPED
             | sym::REGION
-            | sym::BOUND
             | sym::PUB
             | sym::OPAQUE
             | sym::CONST

@@ -1266,10 +1266,6 @@
               },
               {
                 "type": "STRING",
-                "value": "bound"
-              },
-              {
-                "type": "STRING",
                 "value": "pub"
               },
               {
@@ -1295,6 +1291,10 @@
               {
                 "type": "STRING",
                 "value": "bytes"
+              },
+              {
+                "type": "STRING",
+                "value": "bound"
               }
             ]
           },
@@ -3756,6 +3756,15 @@
           "name": "identifier"
         },
         {
+          "type": "ALIAS",
+          "content": {
+            "type": "STRING",
+            "value": "bound"
+          },
+          "named": true,
+          "value": "identifier"
+        },
+        {
           "type": "SYMBOL",
           "name": "parenthesized_expression"
         },
@@ -6164,10 +6173,6 @@
       {
         "type": "STRING",
         "value": "region"
-      },
-      {
-        "type": "STRING",
-        "value": "bound"
       },
       {
         "type": "STRING",

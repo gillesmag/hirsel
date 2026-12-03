@@ -3,7 +3,7 @@
 const keywords = [
   'fn', 'let', 'mut', 'match', 'if', 'else', 'loop', 'while', 'for', 'in',
   'break', 'continue', 'return', 'take', 'copy', 'view', 'type', 'resource',
-  'scoped', 'region', 'bound', 'pub', 'opaque', 'const', 'where', 'true',
+  'scoped', 'region', 'pub', 'opaque', 'const', 'where', 'true',
   'false', 'bytes',
 ];
 const bounds = [
@@ -154,7 +154,7 @@ module.exports = (name, entry, data = false) => grammar({
     former_path: $ => seq('was', $.identifier, repeat(seq('.', $.identifier))),
     earlier_name: $ => seq('was', field('name', $.identifier)),
     _field_earlier_name: $ => seq('was', field('name', $._member_name)),
-    _member_name: $ => choice($.identifier, alias(choice(...keywords), $.identifier)),
+    _member_name: $ => choice($.identifier, alias(choice(...keywords, 'bound'), $.identifier)),
     grant: $ => seq('grant', 'bytes', $.integer_literal),
     fields: $ => seq('{', separated($.field_definition, choice(',', $._entry_newline)), '}'),
     field_definition: $ => seq(
@@ -254,6 +254,7 @@ module.exports = (name, entry, data = false) => grammar({
 
     _primary: $ => choice(
       $._literal, ...(data ? [] : [$.format_literal, $.raw_string_lines]), $.identifier,
+      alias('bound', $.identifier),
       $.parenthesized_expression, $.ascription_expression, $.bytes_expression,
       $.tuple_expression, $.array_expression, $.repeat_array_expression,
       $.block, $.labelled_expression, $._loop, $.if_expression, $.match_expression,

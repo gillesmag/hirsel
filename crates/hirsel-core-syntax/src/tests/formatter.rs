@@ -243,3 +243,15 @@ fn read() -> u8 {{
         assert_eq!(declaration.diagnostics[0].rule, "LANG-2", "{word}");
     }
 }
+
+#[test]
+fn bound_is_contextual_in_primary_expressions() {
+    formatted(
+        "type Action = Run(steps: u64, bound: u64) | Stop\n\
+         fn bound(bound: u64) -> Action {\n\
+         bound bytes 8 { bound steps 20 { Run(steps: 2, bound: bound) } }\n\
+         }\n\
+         fn repeat() -> Action { bound(1) }",
+        ParseMode::Source,
+    );
+}
