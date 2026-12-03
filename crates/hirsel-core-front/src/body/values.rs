@@ -530,21 +530,33 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return self.construct(n, r, None, fields, true, args, want);
         }
         let Some((case, fields, labelled)) = found else {
-            let a = self.shown(want.map_or(ERROR, |w| w.ty));
-            let message = format!("expected `{a}`, found variant `{text}`");
-            self.push_refusal(
-                refusal("LANG-11", self.cause(n), message)
-                    .with_comparison(text, a)
-                    .with_unresolved(
-                        text,
-                        self.op_span(if self.kind(n) == NodeKind::Call {
-                            self.kids(n)[0]
-                        } else {
-                            n
-                        }),
-                        NameScope::Variant(decl.path.clone()),
-                    ),
-            );
+            let at = if self.kind(n) == NodeKind::Call {
+                self.kids(n)[0]
+            } else {
+                n
+            };
+            let diagnostic = if matches!(decl.body, DeclBody::Variant(_))
+                && decl.representation_visible_from(p.index, from)
+            {
+                refusal(
+                    "LANG-7",
+                    self.cause(at),
+                    format!("name `{text}` was not found"),
+                )
+            } else {
+                let a = self.shown(want.map_or(ERROR, |w| w.ty));
+                refusal(
+                    "LANG-11",
+                    self.cause(n),
+                    format!("expected `{a}`, found variant `{text}`"),
+                )
+                .with_comparison(text, a)
+            };
+            self.push_refusal(diagnostic.with_unresolved(
+                text,
+                self.op_span(at),
+                NameScope::Variant(decl.path.clone()),
+            ));
             return (ERROR, None);
         };
         self.out.constructor_types.insert(decl.path.clone());

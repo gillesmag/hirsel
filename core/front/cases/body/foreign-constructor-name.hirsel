@@ -1,0 +1,8 @@
+// expect: refuse LANG-7 at 6:25
+// expect: refuse LANG-7 at 7:26
+type Choice = Yes | No(u64)
+type Unrelated = Gone | Other
+fn reject() {
+    let first: Choice = Gone
+    let second: Choice = MissingConstructor6453
+}
