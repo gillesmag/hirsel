@@ -247,39 +247,6 @@ fn only_selected_closed_compute_roots_are_admitted() {
             "{name}: {err}"
         );
     }
-    let mut broad = request.clone();
-    let dependency_dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dependency_dir.path().join("main.hirsel"),
-        "pub fn unused() {}",
-    )
-    .unwrap();
-    let mut unused = hirsel_core_resolve::PackageManifest::directory(
-        dependency_dir.path(),
-        package("unused"),
-        false,
-    )
-    .unwrap();
-    unused.namespace = Some(hirsel_core_resolve::PackageNamespace {
-        version: None,
-        root: None,
-        foreign: ContentHash::default(),
-        published_bindings: BTreeMap::new(),
-        aliases: BTreeMap::new(),
-        foreign_inputs: BTreeMap::new(),
-        program_exports: BTreeMap::new(),
-        stated_loops: false,
-        authority: vec![(package("local/app"), "app dependencies.unused".into(), 1)],
-    });
-    broad.inputs.packages[0]
-        .dependencies
-        .push(unused.package.clone());
-    broad.inputs.packages.push(unused);
-    let err = check(&broad, &["identity"], None).unwrap_err().to_string();
-    assert!(
-        err.contains("dependencies.unused") && err.contains("nonempty"),
-        "{err}"
-    );
     use hirsel_core_resolve::Containment;
     for (containment, reason) in [
         (
@@ -510,6 +477,96 @@ pub fn probe() -> u64 { native.count(token()) }"#,
         .to_string();
     assert!(err.contains("stale compute descriptor"), "{err}");
     assert_eq!(std::fs::read(sentinel).unwrap(), b"existing output");
+}
+
+#[test]
+fn compute_admits_pure_exports_with_transitive_authority_ceilings() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path();
+    std::fs::write(
+        workspace.join("hirsel.hcfg"),
+        r#"pkg_v1.Workspace(members: ["app", "bridge", "leaf"])"#,
+    )
+    .unwrap();
+    let bridge_edge = r#"[("leaf", Path(package: "fixture.test/leaf", major: 1,
+        path: "../leaf", authority: [Clock]))]"#;
+    for (name, dependencies, source) in [
+        (
+            "app",
+            r#"[("bridge", Path(package: "fixture.test/bridge", major: 1,
+                path: "../bridge", authority: [])), ("std", Toolchain(package: "std", major: 1, authority: []))]"#,
+            "pub fn selected(x: u64) -> u64 { bridge.api.pure(x) + 1u64 }",
+        ),
+        (
+            "bridge",
+            bridge_edge,
+            "pub fn pure(x: u64) -> u64 { leaf.api.pure(x) + 1u64 }",
+        ),
+        (
+            "leaf",
+            "[]",
+            "pub fn pure(x: u64) -> u64 { x + 1u64 }\npub fn clock_value(c: Clock) -> u64 { host.mono_ns(c) }",
+        ),
+    ] {
+        let member = workspace.join(name);
+        std::fs::create_dir(&member).unwrap();
+        std::fs::write(member.join("api.hirsel"), source).unwrap();
+        std::fs::write(
+            member.join("hirsel.hcfg"),
+            format!(
+                r#"pkg_v1.Package(name: "fixture.test/{name}", version: "1.0.0",
+                    min_hirsel: "0.4.4", charge: ChargeV1,
+                    sources: [("api.hirsel", "api")], dependencies: {dependencies})"#
+            ),
+        )
+        .unwrap();
+    }
+    let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
+    let store = workspace.join("store");
+    let app = workspace.join("app");
+    let request = || {
+        let mut request = CheckRequest::program(&app, &libraries, &store).unwrap();
+        request.entry = None;
+        request
+    };
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    let mut meter = Meter::new(false);
+    let package = package("fixture.test/app");
+    let roots = [DefPath::from_full("fixture.test/app@1/api/selected").unwrap()];
+    let descriptor = driver
+        .check_compute(request(), &package, &roots, None, &[], None, &mut meter)
+        .unwrap();
+    let admitted: Vec<_> = descriptor
+        .bodies
+        .iter()
+        .map(|(body, _)| body.definition.to_string())
+        .collect();
+    assert!(
+        admitted
+            .iter()
+            .any(|name| name == "fixture.test/leaf@1/api/pure"),
+        "{admitted:?}"
+    );
+    assert!(
+        admitted
+            .iter()
+            .all(|name| name != "fixture.test/leaf@1/api/clock_value"),
+        "{admitted:?}"
+    );
+
+    let bridge = workspace.join("bridge/hirsel.hcfg");
+    let denied = std::fs::read_to_string(&bridge)
+        .unwrap()
+        .replace("authority: [Clock]", "authority: []");
+    std::fs::write(bridge, denied).unwrap();
+    let err = driver
+        .check_compute(request(), &package, &roots, None, &[], None, &mut meter)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("dependencies.leaf") && err.contains("Clock"),
+        "{err}"
+    );
 }
 
 /// Bug class: the compute ABI describes a codec-derivable type differently from

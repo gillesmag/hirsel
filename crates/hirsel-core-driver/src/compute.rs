@@ -416,7 +416,7 @@ impl Selection<'_> {
         if let Some(image) = &product.image {
             tests.extend(&image.directory()?.test_sources);
         }
-        self.check(program, &product, inputs, &tests)?;
+        self.check(program, &product, &tests)?;
         Ok(product)
     }
 
@@ -424,36 +424,8 @@ impl Selection<'_> {
         &mut self,
         program: &Program<'_>,
         product: &CheckProduct,
-        inputs: &CorpusManifest,
         tests: &BTreeSet<hirsel_core_resolve::SourceId>,
     ) -> io::Result<()> {
-        let first = &self.roots[0];
-        let mut pending = vec![self.package];
-        let mut packages = BTreeSet::new();
-        while let Some(id) = pending.pop() {
-            if !packages.insert(id) {
-                continue;
-            }
-            let package = inputs
-                .packages
-                .iter()
-                .find(|p| &p.package == id)
-                .ok_or_else(|| {
-                    io::Error::other(format!("{first}: unresolved package {}", id.name))
-                })?;
-            pending.extend(&package.dependencies);
-        }
-        for package in &inputs.packages {
-            if let Some(ns) = &package.namespace {
-                for (consumer, edge, mask) in &ns.authority {
-                    if packages.contains(consumer) && *mask != 0 {
-                        return Err(io::Error::other(format!(
-                            "{first} -> {edge}: nonempty dependency authority"
-                        )));
-                    }
-                }
-            }
-        }
         let mut exports = BTreeMap::new();
         let mut proof = walk::Proof::new(program, product, self.target, self.units.as_deref_mut());
         let mut state = self
