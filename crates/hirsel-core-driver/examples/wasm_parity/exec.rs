@@ -176,12 +176,26 @@ pub struct CallSpec {
     pub limit: u64,
 }
 
+fn scalar_word(ty: Ty, word: u64) -> u64 {
+    match ty {
+        Ty::Scalar(scalar) if scalar.size() < 8 => word & ((1u64 << (scalar.size() * 8)) - 1),
+        _ => word,
+    }
+}
+
 pub fn run_eval(module: &IrModule, calls: &[CallSpec]) -> Vec<Outcome> {
     calls
         .iter()
         .map(|call| {
             let sig = &module.signatures[module.functions[call.func.index()].signature.index()];
-            let run = eval::run(module, call.func, &call.args, call.limit);
+            // Native and Wasm entry points narrow each scalar to its ABI width.
+            let mut args = call.args.clone();
+            for (arg, param) in args.iter_mut().zip(&sig.params) {
+                if let Param::Value(ty) = *param {
+                    *arg = scalar_word(ty, *arg);
+                }
+            }
+            let run = eval::run(module, call.func, &args, call.limit);
             match run.outcome {
                 EvalOutcome::Returned(words) => Outcome::Returned(
                     words
@@ -676,13 +690,7 @@ pub fn run_source_batch(
                     words
                         .iter()
                         .zip(&sig.results)
-                        .map(|(&w, &ty)| {
-                            let masked = match ty {
-                                Ty::Scalar(s) if s.size() < 8 => w & ((1u64 << (s.size() * 8)) - 1),
-                                _ => w,
-                            };
-                            eval::observed(ty, masked)
-                        })
+                        .map(|(&word, &ty)| eval::observed(ty, scalar_word(ty, word)))
                         .collect(),
                 ),
                 other => other.clone(),
