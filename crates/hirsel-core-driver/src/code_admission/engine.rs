@@ -112,10 +112,10 @@ impl Requirement {
         self,
         member: &Identity,
         recipe: &Recipe,
-        semantics: &impl BackendSemantics,
+        supports_tag: &mut impl FnMut(EngineTag) -> bool,
     ) -> Result<(), AdmissionError> {
         match self {
-            Self::Tag(tag) if !semantics.supports_tag(recipe.launch.backend, tag) => {
+            Self::Tag(tag) if !supports_tag(tag) => {
                 Err(AdmissionError::Unsupported("engine operation tag"))
             }
             Self::CurrentByteGrant | Self::StartupGetter | Self::InstalledBinding => {

@@ -368,6 +368,9 @@ fn explicit_closure_tuples_preserve_published_identity() {
         closure.hash.0.as_slice(),
         hex("9debaf6b4ea25b29f5812ee89b1043a97472e3787299e459bf95c5ee563c5254")
     );
+    let projected =
+        metered_closure_hash(&module, TypeId(0), ClosureKind::Full, &Debit::unlimited()).unwrap();
+    assert_eq!(projected, closure.hash);
 }
 
 #[test]

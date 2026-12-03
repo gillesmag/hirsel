@@ -54,6 +54,15 @@ impl<'a> Frames<'a> {
         }
     }
 
+    pub(super) fn previous(&self) -> Option<&'a DevFrames> {
+        self.previous
+    }
+
+    pub(super) fn merge_bodies(&mut self, other: DevFrames) {
+        self.next.bodies.extend(other.bodies);
+        self.next.annexes.extend(other.annexes);
+    }
+
     pub(super) fn group(
         &mut self,
         object: &ObjectRef,
@@ -79,7 +88,7 @@ impl<'a> Frames<'a> {
         pair: &BodyRef,
         recipe: &Recipe,
         budget: &Debit<'_>,
-        semantics: &impl BackendSemantics,
+        supports_tag: &mut impl FnMut(EngineTag) -> bool,
         verify_core: &VerifyCore<'_>,
         trusted: Option<&PreparedObjects>,
         prepared: Option<&PreparedObjects>,
@@ -93,10 +102,10 @@ impl<'a> Frames<'a> {
         let annex_key = key(&pair.annex);
         let pair_key = (core_key, annex_key);
 
-        let check_requirement = |req: engine::Requirement,
-                                 identity: &Identity,
-                                 seen_tags: &mut [u8; engine::ROW],
-                                 first_engine_err: &mut Option<AdmissionError>|
+        let mut check_requirement = |req: engine::Requirement,
+                                     identity: &Identity,
+                                     seen_tags: &mut [u8; engine::ROW],
+                                     first_engine_err: &mut Option<AdmissionError>|
          -> Result<(), AdmissionError> {
             budget.check()?;
             if let engine::Requirement::Tag(_) = req {
@@ -105,7 +114,7 @@ impl<'a> Frames<'a> {
                 }
             }
             if first_engine_err.is_none()
-                && let Err(err) = req.check(identity, recipe, semantics)
+                && let Err(err) = req.check(identity, recipe, supports_tag)
             {
                 *first_engine_err = Some(err);
             }
@@ -158,7 +167,7 @@ impl<'a> Frames<'a> {
             wire_scratch,
             recipe,
             budget,
-            semantics,
+            supports_tag,
             verify_core,
             trusted,
             prepared,
@@ -179,7 +188,7 @@ impl<'a> Frames<'a> {
         pack_entry: usize,
         recipe: &Recipe,
         budget: &Debit<'_>,
-        semantics: &impl BackendSemantics,
+        supports_tag: &mut impl FnMut(EngineTag) -> bool,
         verify_core: &VerifyCore<'_>,
         trusted: Option<&PreparedObjects>,
         prepared: Option<&PreparedObjects>,
@@ -205,7 +214,7 @@ impl<'a> Frames<'a> {
             wire_scratch,
             recipe,
             budget,
-            semantics,
+            supports_tag,
             verify_core,
             trusted,
             prepared,
@@ -227,7 +236,7 @@ impl<'a> Frames<'a> {
         wire_scratch: Debit<'_>,
         recipe: &Recipe,
         budget: &Debit<'_>,
-        semantics: &impl BackendSemantics,
+        supports_tag: &mut impl FnMut(EngineTag) -> bool,
         verify_core: &VerifyCore<'_>,
         trusted: Option<&PreparedObjects>,
         prepared: Option<&PreparedObjects>,
@@ -240,10 +249,10 @@ impl<'a> Frames<'a> {
         let annex_key = key(&pair.annex);
         let pair_key = (core_key, annex_key);
 
-        let check_requirement = |req: engine::Requirement,
-                                 identity: &Identity,
-                                 seen_tags: &mut [u8; engine::ROW],
-                                 first_engine_err: &mut Option<AdmissionError>|
+        let mut check_requirement = |req: engine::Requirement,
+                                     identity: &Identity,
+                                     seen_tags: &mut [u8; engine::ROW],
+                                     first_engine_err: &mut Option<AdmissionError>|
          -> Result<(), AdmissionError> {
             budget.check()?;
             if let engine::Requirement::Tag(_) = req {
@@ -252,7 +261,7 @@ impl<'a> Frames<'a> {
                 }
             }
             if first_engine_err.is_none()
-                && let Err(err) = req.check(identity, recipe, semantics)
+                && let Err(err) = req.check(identity, recipe, supports_tag)
             {
                 *first_engine_err = Some(err);
             }

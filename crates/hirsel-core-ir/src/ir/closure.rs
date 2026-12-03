@@ -39,147 +39,148 @@ impl Closure {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum ClosureKind {
     Full,
     Abi,
 }
 
-impl Module {
-    /// The closure of row `root` ([`Closure`]).
-    pub fn closure(&self, root: TypeId) -> Closure {
-        self.closure_impl(root, ClosureKind::Full, None)
-            .expect("unmetered closure")
+impl ClosureKind {
+    pub(crate) fn hooks(self, shape: &Shape) -> [Option<FuncRef>; 4] {
+        let full = matches!(self, Self::Full);
+        [
+            shape.finalizer,
+            shape.clone,
+            shape.codec.filter(|_| full),
+            shape.key_codec.filter(|_| full),
+        ]
+    }
+}
+
+/// First-visit numbering shared by the materialized closure and its wire projection.
+pub(crate) struct ClosureOrder {
+    pub(crate) rows: Vec<TypeId>,
+    numbers: HashMap<u32, u32>,
+}
+
+impl ClosureOrder {
+    pub(crate) fn number(&self, ty: u32) -> u32 {
+        self.numbers[&ty]
     }
 
-    pub(crate) fn closure_impl(
-        &self,
+    pub(crate) fn build(
+        module: &Module,
         root: TypeId,
         kind: ClosureKind,
-        budget: Option<&Debit<'_>>,
-    ) -> DecodeResult<Closure> {
-        use std::collections::hash_map::Entry;
-        let mut order = HashMap::<u32, u32>::new();
-        let mut held = 0; // What `budget` holds for the table of `order`.
-        let mut rows: Vec<Option<ClosureRow>> = Vec::new();
-        let mut pending = Vec::new();
-        let visit = |r: u32,
-                     order: &mut HashMap<u32, u32>,
-                     rows: &mut Vec<Option<ClosureRow>>,
-                     pending: &mut Vec<u32>,
-                     held: &mut usize| {
-            if let Some(&number) = order.get(&r) {
-                return Ok(number);
-            }
-            if let Some(budget) = budget {
-                budget.reserve(rows, 1)?;
-                budget.reserve(pending, 1)?;
-                if order.len() == order.capacity() {
-                    // This accounts for the growing hash table, including
-                    // bucket control bytes and unused load-factor capacity.
-                    let bytes = order.capacity().max(4).saturating_mul(32);
-                    budget.regrow(*held, bytes, || order.try_reserve(1).is_ok())?;
-                    *held = bytes;
-                }
-            }
-            let next = order.len() as u32;
-            let Entry::Vacant(entry) = order.entry(r) else {
-                unreachable!()
-            };
-            entry.insert(next);
-            rows.push(None);
-            pending.push(r);
-            Ok(next)
+        budget: &Debit<'_>,
+    ) -> DecodeResult<Self> {
+        let mut order = Self {
+            rows: Vec::new(),
+            numbers: HashMap::new(),
         };
-        visit(root.0, &mut order, &mut rows, &mut pending, &mut held)?;
-        while let Some(t) = pending.pop() {
-            let original = &self.types[t as usize];
-            if let Some(budget) = budget {
-                crate::normal::charge_shape(original, budget)?;
-            }
-            let mut shape = Shape::clone(original);
-            let mut error = None;
-            shape.map_refs(
-                &mut |r| match visit(r.0, &mut order, &mut rows, &mut pending, &mut held) {
-                    Ok(number) => TypeRef(number),
-                    Err(refused) => {
-                        error = Some(refused);
-                        r
-                    }
-                },
-            );
-            if let Some(error) = error {
-                return Err(error);
-            }
-            let mut hook = |f: Option<FuncRef>| -> DecodeResult<Option<ClosureHook>> {
-                let Some(f) = f else { return Ok(None) };
-                let f = &self.functions[f.0 as usize];
-                let key = &self.instances[f.instance.index()];
-                let original = &self.signatures[f.signature.index()];
-                if let Some(budget) = budget {
-                    crate::normal::charge_identity(&key.definition, &key.dictionaries, budget)?;
-                    budget.allocation::<u32>(key.arguments.len())?;
-                    budget.allocation::<Param>(original.params.len())?;
-                    budget.allocation::<Ty>(original.results.len())?;
+        let mut pending = Vec::new();
+        let mut table_bytes = 0;
+        let mut visit =
+            |id: TypeId, order: &mut Self, pending: &mut Vec<TypeId>| -> DecodeResult<()> {
+                if order.numbers.contains_key(&id.0) {
+                    return Ok(());
                 }
-                let mut arguments = Vec::with_capacity(key.arguments.len());
-                for argument in &key.arguments {
-                    arguments.push(visit(
-                        argument.0,
-                        &mut order,
-                        &mut rows,
-                        &mut pending,
-                        &mut held,
-                    )?);
+                if order.numbers.len() == order.numbers.capacity() {
+                    let bytes = order.numbers.capacity().max(4).saturating_mul(32);
+                    budget.regrow(table_bytes, bytes, || order.numbers.try_reserve(1).is_ok())?;
+                    table_bytes = bytes;
                 }
-                let mut signature = original.clone();
-                for param in &mut signature.params {
+                budget.reserve(&mut order.rows, 1)?;
+                budget.reserve(pending, 1)?;
+                order.numbers.insert(id.0, order.rows.len() as u32);
+                order.rows.push(id);
+                pending.push(id);
+                Ok(())
+            };
+        visit(root, &mut order, &mut pending)?;
+        while let Some(ty) = pending.pop() {
+            budget.check()?;
+            let shape = &module.types[ty.index()];
+            let mut result = Ok(());
+            shape.for_each_ref(&mut |r| {
+                if result.is_ok() {
+                    result = visit(TypeId(r.0), &mut order, &mut pending);
+                }
+            });
+            result?;
+            for hook in kind.hooks(shape).into_iter().flatten() {
+                let f = &module.functions[hook.0 as usize];
+                let key = &module.instances[f.instance.index()];
+                let signature = &module.signatures[f.signature.index()];
+                for &argument in &key.arguments {
+                    visit(argument, &mut order, &mut pending)?;
+                }
+                for param in &signature.params {
                     if let Param::Address {
-                        place: PlaceTy::Declared(id),
+                        place: PlaceTy::Declared(ty),
                         ..
                     } = param
                     {
-                        *id = TypeId(visit(id.0, &mut order, &mut rows, &mut pending, &mut held)?);
+                        visit(*ty, &mut order, &mut pending)?;
                     }
                 }
-                if let Some(id) = &mut signature.dest {
-                    *id = TypeId(visit(id.0, &mut order, &mut rows, &mut pending, &mut held)?);
+                if let Some(ty) = signature.dest {
+                    visit(ty, &mut order, &mut pending)?;
                 }
-                Ok(Some(ClosureHook {
-                    definition: key.definition.clone(),
-                    dictionaries: key.dictionaries.clone(),
-                    arguments,
-                    signature,
-                }))
-            };
-            // A codec maker is selected by the checking context. It is type
-            // metadata and contributes no layout or calling-convention facts.
-            let codec = shape.codec.take();
-            let key_codec = shape.key_codec.take();
-            let hooks = [
-                hook(shape.finalizer.take())?,
-                hook(shape.clone.take())?,
-                match kind {
-                    ClosureKind::Full => hook(codec)?,
-                    ClosureKind::Abi => None,
-                },
-                match kind {
-                    ClosureKind::Full => hook(key_codec)?,
-                    ClosureKind::Abi => None,
-                },
-            ];
-            rows[order[&t] as usize] = Some(ClosureRow { shape, hooks });
+            }
         }
-        if let Some(budget) = budget {
-            budget.allocation::<ClosureRow>(rows.len())?;
-        }
-        let rows: Vec<_> = rows
-            .into_iter()
-            .map(|r| r.expect("every visited row is filled"))
-            .collect();
-        let hash = match budget {
-            Some(budget) => crate::normal::decoded_closure_hash(&rows, budget)?,
-            None => crate::normal::closure_hash(&rows),
+        Ok(order)
+    }
+}
+
+impl Module {
+    /// The closure of row `root` ([`Closure`]).
+    pub fn closure(&self, root: TypeId) -> Closure {
+        let order = ClosureOrder::build(self, root, ClosureKind::Full, &Debit::unlimited())
+            .expect("unmetered closure");
+        let hook = |f: FuncRef| {
+            let f = &self.functions[f.0 as usize];
+            let key = &self.instances[f.instance.index()];
+            let mut signature = self.signatures[f.signature.index()].clone();
+            for param in &mut signature.params {
+                if let Param::Address {
+                    place: PlaceTy::Declared(ty),
+                    ..
+                } = param
+                {
+                    ty.0 = order.number(ty.0);
+                }
+            }
+            if let Some(ty) = &mut signature.dest {
+                ty.0 = order.number(ty.0);
+            }
+            ClosureHook {
+                definition: key.definition.clone(),
+                dictionaries: key.dictionaries.clone(),
+                arguments: key
+                    .arguments
+                    .iter()
+                    .map(|arg| order.number(arg.0))
+                    .collect(),
+                signature,
+            }
         };
-        Ok(Closure { rows, hash })
+        let rows = order
+            .rows
+            .iter()
+            .map(|ty| {
+                let mut shape = Shape::clone(&self.types[ty.index()]);
+                shape.map_refs(&mut |r| TypeRef(order.number(r.0)));
+                let hooks = [
+                    shape.finalizer.take(),
+                    shape.clone.take(),
+                    shape.codec.take(),
+                    shape.key_codec.take(),
+                ]
+                .map(|f| f.map(hook));
+                ClosureRow { shape, hooks }
+            })
+            .collect();
+        Closure::new(rows)
     }
 }

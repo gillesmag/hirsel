@@ -1,0 +1,29 @@
+//! Hash a borrowed projection in closure order.
+use super::*;
+
+/// The hash of row `ty`'s closure, its working set charged only while it is live.
+pub(super) fn metered_closure_hash(
+    module: &Module,
+    ty: TypeId,
+    kind: ClosureKind,
+    budget: &Debit<'_>,
+) -> DecodeResult<ContentHash> {
+    let meter = PlanMeter::new(budget);
+    let numbering = crate::ir::ClosureOrder::build(module, ty, kind, &meter.work)?;
+    let map = |t| Some(numbering.number(t));
+    let empty = Module::default();
+    let mut order = ModuleOrder::metered(&empty, Some(&meter));
+    let mut out = Write::module(&mut order);
+    out.closure = true;
+    out.type_map = Some(&map);
+    out.count(numbering.rows.len());
+    for id in &numbering.rows {
+        meter.work.check()?;
+        let shape = &module.types[id.index()];
+        wire::shape::write_closure_shape(shape, [None; 4], &mut out);
+        wire::shape::write_closure_hooks(module, kind.hooks(shape), &mut out);
+    }
+    let hash = ContentHash::of_parts("hirsel.core-closure.v1", [&out.bytes[..]]);
+    meter.settle()?;
+    Ok(hash)
+}

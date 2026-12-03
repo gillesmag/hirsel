@@ -570,9 +570,11 @@ impl PackedClosure {
         let output = scratch.scratch();
         let map_scratch = scratch.scratch();
         let pool_to_local = self.build_pool_map(entry, &map_scratch)?;
+        let local = |pool| pool_to_local.get(pool);
         let empty = Module::default();
         let mut order = ModuleOrder::new(&empty);
         let mut out = Write::raw_writer(&mut order);
+        out.type_map = Some(&local);
         output.reserve(&mut out.bytes, expected_len)?;
         out.raw_limit = Some(expected_len);
         out.raw(BODY_MAGIC);
@@ -591,12 +593,8 @@ impl PackedClosure {
             } else {
                 [None; 4]
             };
-            if !wire::shape::write_raw_shape_remapped(
-                &self.types[pool_idx as usize],
-                hooks,
-                &mut |r| pool_to_local.get(r.0).map(TypeRef),
-                &mut out,
-            ) {
+            wire::shape::write_raw_shape(&self.types[pool_idx as usize], hooks, &mut out);
+            if out.unmapped {
                 return Err(wire::invalid("packed type references unmapped pool entry"));
             }
         }
@@ -606,13 +604,12 @@ impl PackedClosure {
                 return Ok(None);
             }
             scratch.check()?;
-            let mut sig = self.signatures[pool_idx as usize].clone();
-            if !remap_signature_checked(&mut sig, |pool| pool_to_local.get(pool)) {
+            self.signatures[pool_idx as usize].write(&mut out);
+            if out.unmapped {
                 return Err(wire::invalid(
                     "packed signature references unmapped pool type",
                 ));
             }
-            sig.write(&mut out);
         }
         out.raw(&entry.statics_bytes);
         out.count(entry.inst_indices.len());
@@ -622,12 +619,8 @@ impl PackedClosure {
             }
             scratch.check()?;
             let (base_key, closures) = &self.instances[pool_idx as usize];
-            if !wire::shape::write_raw_instance_remapped(
-                base_key,
-                closures,
-                &mut |pool| pool_to_local.get(pool),
-                &mut out,
-            ) {
+            wire::shape::write_raw_instance(base_key, closures, &mut out);
+            if out.unmapped {
                 return Err(wire::invalid(
                     "packed instance references unmapped pool type",
                 ));

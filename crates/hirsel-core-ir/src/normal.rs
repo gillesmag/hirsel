@@ -33,25 +33,6 @@ pub(crate) fn closure_hash(rows: &[ClosureRow]) -> ContentHash {
     ContentHash::of_parts("hirsel.core-closure.v1", [&out.bytes[..]])
 }
 
-pub(crate) fn decoded_closure_hash(
-    rows: &[ClosureRow],
-    budget: &Debit<'_>,
-) -> DecodeResult<ContentHash> {
-    let empty = Module::default();
-    let meter = PlanMeter::new(budget);
-    let bytes = {
-        let mut order = ModuleOrder::metered(&empty, Some(&meter));
-        let mut out = Write::module(&mut order);
-        wire::encode_closure(rows, &mut out);
-        out.bytes
-    };
-    meter.settle()?;
-    Ok(ContentHash::of_parts(
-        "hirsel.core-closure.v1",
-        [&bytes[..]],
-    ))
-}
-
 pub const VERSION: u16 = 6;
 pub const BODY_HASH_DOMAIN: &str = "hirsel.code-body.v6";
 pub const ANNEX_HASH_DOMAIN: &str = "hirsel.code-annex.v8";
@@ -600,16 +581,8 @@ fn planned_closure(
     }
 }
 
-/// The hash of row `ty`'s closure, its working set charged only while it is live.
-fn metered_closure_hash(
-    module: &Module,
-    ty: TypeId,
-    kind: ClosureKind,
-    budget: &Debit<'_>,
-) -> DecodeResult<ContentHash> {
-    let work = budget.scratch();
-    Ok(module.closure_impl(ty, kind, Some(&work))?.hash)
-}
+mod closure_hash;
+use closure_hash::metered_closure_hash;
 
 fn write_function<'m>(
     order: &mut ModuleOrder<'m>,
@@ -807,7 +780,8 @@ impl DecodedBody {
         }
         let meter = PlanMeter::new(budget);
         let bytes = {
-            let mut order = ModuleOrder::metered(&self.module, Some(&meter));
+            let empty = Module::default();
+            let mut order = ModuleOrder::metered(&empty, Some(&meter));
             let mut out = Write::module(&mut order);
             out.abi = true;
             out.abi_closures = Some(&self.abi_closures);

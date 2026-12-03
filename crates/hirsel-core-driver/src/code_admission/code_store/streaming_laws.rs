@@ -360,6 +360,26 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
     let verified = admit_local(COMPILER, &store, root, &streaming_limits, &NativeSemantics)
         .expect("packed closure admits under streaming decode budget");
     assert_eq!(verified.body_count(), count);
+    // A cold local pack must still consult the embedding engine after the
+    // independent body checks. Both the shared-budget and local paths refuse
+    // the return terminator, including when a worker has seen that tag before.
+    let no_return = TestSemantics {
+        version: 1,
+        disabled: Some(EngineTag::Terminator(
+            hirsel_core_ir::normal::terminator_tag(&hirsel_core_ir::Terminator::Return(
+                hirsel_core_ir::PoolRange::new(0, 0),
+            )),
+        )),
+    };
+    for limits in [
+        streaming_limits,
+        crate::code_admission::limits::local_admission_limits(),
+    ] {
+        assert!(matches!(
+            admit_local_serving(COMPILER, &store, root, &limits, &no_return),
+            Err(AdmissionError::Unsupported("engine operation tag"))
+        ));
+    }
     let _pub_from_verified = crate::Publication::from_verified(verified);
     let _pub_open = crate::Publication::open(COMPILER, &store, root, &streaming_limits)
         .expect("Publication::open unpacks packed closure");

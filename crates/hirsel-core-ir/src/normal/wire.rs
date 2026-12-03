@@ -7,6 +7,8 @@ pub(crate) struct Write<'order, 'm, 'b> {
     pub(super) closure: bool,
     pub(super) abi: bool,
     pub(super) raw_ids: bool,
+    pub(super) type_map: Option<&'m dyn Fn(u32) -> Option<u32>>,
+    pub(super) unmapped: bool,
     pub(super) raw_limit: Option<usize>,
     pub(super) raw_overflow: bool,
     pub(super) abi_closures: Option<&'m [Option<ContentHash>]>,
@@ -22,6 +24,8 @@ impl<'order, 'm, 'b> Write<'order, 'm, 'b> {
             closure: false,
             abi: false,
             raw_ids: false,
+            type_map: None,
+            unmapped: false,
             raw_limit: None,
             raw_overflow: false,
             abi_closures: None,
@@ -521,19 +525,24 @@ macro_rules! rows {
     ($($ty:ident : $global:literal, $kind:literal => $visit:expr),* $(,)?) => {$(
         impl Wire for $ty {
             fn write(&self, out: &mut Write<'_, '_, '_>) {
+                let mut id = self.0;
+                if $global && $kind == 0 && let Some(map) = out.type_map {
+                    let Some(mapped) = map(id) else {
+                        out.unmapped = true;
+                        return;
+                    };
+                    id = mapped;
+                }
                 if out.closure {
-                    self.0.write(out);
+                    id.write(out);
                 } else if out.raw_ids {
-                    out.count(self.0 as usize);
+                    out.count(id as usize);
                 } else if out.abi {
                     let hash = match out.abi_closures {
                         Some(closures) => closures[self.0 as usize].expect("ABI shape hash"),
-                        None => out
-                            .module
-                            .module
-                            .closure_impl(TypeId(self.0), ClosureKind::Abi, None)
-                            .expect("unmetered ABI closure")
-                            .hash,
+                        None => super::metered_closure_hash(
+                            out.module.module, TypeId(self.0), ClosureKind::Abi, &Debit::unlimited()
+                        ).expect("unmetered ABI closure"),
                     };
                     hash.write(out);
                 } else {
@@ -956,16 +965,7 @@ impl Wire for CompactRoot {
     }
 }
 
-// The two bits name the optional codec makers. Shapes with only a value
-// codec keep the encoding of its Option.
-fn write_codecs<T: Wire>(codec: &Option<T>, key: &Option<T>, out: &mut Write<'_, '_, '_>) {
-    let flags = u8::from(codec.is_some()) | (u8::from(key.is_some()) << 1);
-    flags.write(out);
-    for maker in codec.iter().chain(key) {
-        maker.write(out);
-    }
-}
-
+use shape::write_codecs;
 pub(super) mod shape;
 
 impl Wire for Site {

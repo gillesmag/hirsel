@@ -220,6 +220,7 @@ pub(super) fn stream_verify_bodies(
     entry_candidate: &mut Option<(usize, DecodedBody, Arc<Annex>)>,
     load: &mut impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
 ) -> Result<Vec<BodySummary>, AdmissionError> {
+    let mut supports_tag = |tag| semantics.supports_tag(recipe.launch.backend, tag);
     let mut seen_tags = [0u8; engine::ROW];
     charge_rows::<BodySummary>(budget, recipe.bodies.len())
         .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::Body), None))?;
@@ -242,7 +243,7 @@ pub(super) fn stream_verify_bodies(
             pair,
             recipe,
             budget,
-            semantics,
+            &mut supports_tag,
             verify_core,
             trusted,
             prepared,
@@ -271,44 +272,73 @@ pub(super) fn stream_verify_bodies(
             e.with_limit_context(Some(root), Some(ObjectKind::Body), Some(pack_ref.hash))
         })?;
         drop(compressed);
-        let mut seen_in_pack = vec![false; pack.len()];
-        let target_pack = pack_idx as u32;
+        let mut members = Vec::new();
         for (idx, pair) in recipe.bodies.iter().enumerate() {
-            if pair.pack != Some(target_pack) {
-                continue;
+            if pair.pack == Some(pack_idx as u32) {
+                chunk_scratch.reserve(&mut members, 1)?;
+                members.push(idx);
             }
-            budget.check().map_err(|e| {
-                AdmissionError::from(e).with_limit_context(
-                    Some(root),
-                    Some(ObjectKind::Body),
-                    Some(pair.body.hash),
-                )
-            })?;
-            let entry = pack
-                .find_body(pair.body.hash)
-                .ok_or(AdmissionError::Missing(pair.body.hash))?;
-            seen_in_pack[entry] = true;
-            let summary = frames.stream_packed_body(
-                root,
-                idx,
-                pair,
-                &pack,
-                entry,
-                recipe,
-                budget,
-                semantics,
-                verify_core,
-                trusted,
-                prepared,
-                &mut seen_tags,
-                first_engine_err,
-                first_wf_err,
-                entry_candidate,
-            )?;
-            slots[idx] = Some(summary);
         }
-        if let Some(unclaimed) = seen_in_pack.iter().position(|&seen| !seen) {
-            return Err(AdmissionError::Extra(pack.body_hash(unclaimed)));
+        let parallel = parallel::verify_chunk(
+            root,
+            recipe,
+            &pack,
+            &members,
+            budget,
+            frames,
+            verify_core,
+            prepared,
+            &mut supports_tag,
+            &mut seen_tags,
+            first_engine_err,
+            first_wf_err,
+            entry_candidate,
+            &mut slots,
+        )?;
+        if !parallel {
+            for &idx in &members {
+                let pair = &recipe.bodies[idx];
+                budget.check().map_err(|e| {
+                    AdmissionError::from(e).with_limit_context(
+                        Some(root),
+                        Some(ObjectKind::Body),
+                        Some(pair.body.hash),
+                    )
+                })?;
+                let entry = pack
+                    .find_body(pair.body.hash)
+                    .ok_or(AdmissionError::Missing(pair.body.hash))?;
+                slots[idx] = Some(frames.stream_packed_body(
+                    root,
+                    idx,
+                    pair,
+                    &pack,
+                    entry,
+                    recipe,
+                    budget,
+                    &mut supports_tag,
+                    verify_core,
+                    trusted,
+                    prepared,
+                    &mut seen_tags,
+                    first_engine_err,
+                    first_wf_err,
+                    entry_candidate,
+                )?);
+            }
+        }
+        // Both tables have unique, sorted body hashes. Each recipe member above
+        // was found, so only a cardinality mismatch can leave an extra pack row.
+        if members.len() != pack.len() {
+            for entry in 0..pack.len() {
+                let hash = pack.body_hash(entry);
+                if members
+                    .binary_search_by_key(&hash, |&i| recipe.bodies[i].body.hash)
+                    .is_err()
+                {
+                    return Err(AdmissionError::Extra(hash));
+                }
+            }
         }
         drop((pack, chunk_scratch));
     }
@@ -394,3 +424,5 @@ pub(super) fn decode_body_for<'b>(
         )
     })
 }
+
+mod parallel;

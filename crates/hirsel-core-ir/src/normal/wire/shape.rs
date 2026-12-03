@@ -44,21 +44,14 @@ impl Wire for Shape {
             send,
             held,
         } = self;
+        if out.closure {
+            write_closure_shape(self, [*finalizer, *clone, *codec, *key_codec], out);
+            return;
+        }
         name.write(out);
         repr.write(out);
         carried.write(out);
         body.write(out);
-        if out.closure {
-            finalizer.write(out);
-            clone.write(out);
-            write_codecs(codec, key_codec, out);
-            grant.write(out);
-            // Diagnostics belong to the checked body. Closure identity names
-            // the underlying type and does not depend on its presentation.
-            send.write(out);
-            held.write(out);
-            return;
-        }
         held.write(out);
         if out.raw_ids {
             finalizer.write(out);
@@ -149,48 +142,38 @@ fn write_shape_flags(send: bool, presentation: &Presentation, out: &mut Write<'_
     }
 }
 
-pub(in crate::normal) fn write_raw_shape_remapped(
+pub(in crate::normal) fn write_closure_shape(
     shape: &Shape,
-    hooks: [Option<hirsel_core_layout::FuncRef>; 4],
-    remap: &mut impl FnMut(hirsel_core_layout::TypeRef) -> Option<hirsel_core_layout::TypeRef>,
+    hooks: [Option<FuncRef>; 4],
     out: &mut Write<'_, '_, '_>,
-) -> bool {
-    let mut missing = false;
-    let mut map = |r: hirsel_core_layout::TypeRef| match remap(r) {
-        Some(local) => local,
-        None => {
-            missing = true;
-            r
-        }
-    };
-    let mut body = shape.body.clone();
-    match &mut body {
-        hirsel_core_layout::Body::Record(fields) => {
-            fields.iter_mut().for_each(|f| f.ty.map_refs(&mut map));
-        }
-        hirsel_core_layout::Body::Variant(cases) => cases
-            .iter_mut()
-            .flat_map(|c| &mut c.fields)
-            .for_each(|f| f.ty.map_refs(&mut map)),
-    }
-    let mut held = shape.held.clone();
-    if let Some(held) = &mut held {
-        held.map_refs(&mut map);
-    }
-    if missing {
-        return false;
-    }
+) {
     shape.name.write(out);
     shape.repr.write(out);
     shape.carried.write(out);
-    body.write(out);
-    held.write(out);
+    shape.body.write(out);
+    hooks[0].write(out);
+    hooks[1].write(out);
+    write_codecs(&hooks[2], &hooks[3], out);
+    shape.grant.write(out);
+    shape.send.write(out);
+    shape.held.write(out);
+}
+
+pub(in crate::normal) fn write_raw_shape(
+    shape: &Shape,
+    hooks: [Option<FuncRef>; 4],
+    out: &mut Write<'_, '_, '_>,
+) {
+    shape.name.write(out);
+    shape.repr.write(out);
+    shape.carried.write(out);
+    shape.body.write(out);
+    shape.held.write(out);
     hooks[0].write(out);
     hooks[1].write(out);
     write_codecs(&hooks[2], &hooks[3], out);
     shape.grant.write(out);
     write_shape_flags(shape.send, &shape.presentation, out);
-    true
 }
 
 pub(in crate::normal) fn write_raw_instance(
@@ -207,24 +190,44 @@ pub(in crate::normal) fn write_raw_instance(
     key.arguments.write(out);
 }
 
-pub(in crate::normal) fn write_raw_instance_remapped(
-    key: &InstanceKey,
-    closures: &[ContentHash],
-    remap: &mut impl FnMut(u32) -> Option<u32>,
+/// Write a hook directly from its function, with type arguments and signature
+/// references numbered by the containing closure's writer.
+pub(in crate::normal) fn write_closure_hooks(
+    module: &Module,
+    hooks: [Option<FuncRef>; 4],
     out: &mut Write<'_, '_, '_>,
-) -> bool {
-    key.definition.write(out);
-    key.dictionaries.write(out);
-    out.count(closures.len());
-    for hash in closures {
-        hash.write(out);
+) {
+    fn hook(module: &Module, f: FuncRef, out: &mut Write<'_, '_, '_>) {
+        let f = &module.functions[f.0 as usize];
+        let key = &module.instances[f.instance.index()];
+        key.definition.write(out);
+        key.dictionaries.write(out);
+        key.arguments.write(out);
+        module.signatures[f.signature.index()].write(out);
     }
-    out.count(key.arguments.len());
-    for &arg in &key.arguments {
-        let Some(local) = remap(arg.0) else {
-            return false;
-        };
-        TypeId(local).write(out);
+    for f in &hooks[..2] {
+        f.is_some().write(out);
+        if let Some(f) = f {
+            hook(module, *f, out);
+        }
     }
-    true
+    let flags = u8::from(hooks[2].is_some()) | (u8::from(hooks[3].is_some()) << 1);
+    flags.write(out);
+    for f in hooks[2..].iter().flatten() {
+        hook(module, *f, out);
+    }
+}
+
+// The two bits name the optional codec makers. Shapes with only a value
+// codec keep the encoding of its Option.
+pub(super) fn write_codecs<T: Wire>(
+    codec: &Option<T>,
+    key: &Option<T>,
+    out: &mut Write<'_, '_, '_>,
+) {
+    let flags = u8::from(codec.is_some()) | (u8::from(key.is_some()) << 1);
+    flags.write(out);
+    for maker in codec.iter().chain(key) {
+        maker.write(out);
+    }
 }
