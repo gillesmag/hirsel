@@ -117,6 +117,15 @@ fn review_text(v: store.ArchiveReview) -> Result[String, Exit] {
                     }
                 })
             }
+            if let Some(window) = view v.recovery_window {
+                counter_field(obj, mut obj_out, mut fields, "policy_revision", window.revision)
+                if let Some(days) = window.days { counter_field(obj, mut obj_out, mut fields, "pitr_days", int.widen(days)) }
+                if let Some(t) = window.required_from_ms { counter_field(obj, mut obj_out, mut fields, "required_from_ms", t) }
+                if let Some(building) = window.building_window {
+                    std.json.field_bool(obj, mut obj_out, mut fields, "building_window", building)
+                }
+                if let Some(gap) = window.in_gap { std.json.field_bool(obj, mut obj_out, mut fields, "in_gap", gap) }
+            }
             archive_holds(obj, mut obj_out, mut fields, "holds", v.head.holds)
             std.json.write_member(obj, mut obj_out, mut fields, "intervals")
             std.json.array(obj, mut obj_out, 1, scoped fn(a: std.json.Writer, mut a_out: String,

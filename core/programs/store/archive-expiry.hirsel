@@ -153,6 +153,18 @@ fn expiry_erase(mut src: s3.Client, kind: u8, floor: format.ArchiveBaseRowRep, h
 
 pub fn archive_expire(mut src: s3.Client, parent: StoreId, settings: ArchiveExpirySettings,
     approved: Option[ExpiryPlan], scratch: Dir, op_ms: u64) -> Result[ExpiryResult, Error] waits {
+    expire_archive_head(mut src, parent, Some(settings.keep_from), approved, scratch, op_ms)
+}
+
+// The maintenance owner reads its live claim before requesting a fresh plan.
+// Apply takes the exact ETag and boundaries it approved under that claim.
+pub fn managed_archive_expire(mut src: s3.Client, parent: StoreId, approved: Option[ExpiryPlan],
+    scratch: Dir, op_ms: u64) -> Result[ExpiryResult, Error] waits {
+    expire_archive_head(mut src, parent, None, approved, scratch, op_ms)
+}
+
+fn expire_archive_head(mut src: s3.Client, parent: StoreId, manual: Option[ExpiryCutoff],
+    approved: Option[ExpiryPlan], scratch: Dir, op_ms: u64) -> Result[ExpiryResult, Error] waits {
     let id = store_key_to_rep(parent)
     let Some((take head, tag)) = failure_result_from_rep(
         history.archive_head_fetch(mut src, id, s3.deadline_after_ms(src, op_ms)))? else {
@@ -162,7 +174,18 @@ pub fn archive_expire(mut src: s3.Client, parent: StoreId, settings: ArchiveExpi
         history.archive_restore_index(mut src, head, EachRequest(op_ms)))?
     let rows = restore_base_rows(mut src, head, idx, op_ms)?
     let protection = managed_floor(head, src)?
-    let requested = match settings.keep_from {
+    let cutoff = match manual {
+        Some(wanted) => wanted,
+        None => {
+            if option.is_none(head.protection) { return Error(Foreign) }
+            match protection {
+                KeepFloor => return Error(PitrWindowConflict),
+                KeepWindow(t) => KeepFromTime(t),
+                NoWindow => KeepFromBase(18446744073709551615),
+            }
+        },
+    }
+    let requested = match cutoff {
         KeepFromBase(v) => expiry_select(rows, v)?,
         KeepFromTime(t) => expiry_window_floor(mut src, head, rows, t, 18446744073709551615,
             op_ms)?,
@@ -173,14 +196,15 @@ pub fn archive_expire(mut src: s3.Client, parent: StoreId, settings: ArchiveExpi
         }
     }
     if let KeepWindow(t) = protection {
-        if let KeepFromTime(wanted) = settings.keep_from {
+        if let KeepFromTime(wanted) = cutoff {
             if wanted > t {
                 return Error(PitrWindowConflict)
             }
         }
-        let protected = expiry_window_floor(mut src, head, rows, t, requested.base_ordinal, op_ms)?
-        if requested.base_ordinal > protected.base_ordinal {
-            return Error(PitrWindowConflict)
+        let exact_cutoff = match cutoff { KeepFromTime(wanted) => wanted == t, _ => false }
+        if !exact_cutoff {
+            let protected = expiry_window_floor(mut src, head, rows, t, requested.base_ordinal, op_ms)?
+            if requested.base_ordinal > protected.base_ordinal { return Error(PitrWindowConflict) }
         }
     }
     let kept = failure_result_from_rep(history.kept_preview_holds(head, src))?
@@ -198,7 +222,7 @@ pub fn archive_expire(mut src: s3.Client, parent: StoreId, settings: ArchiveExpi
         return Error(Lost)
     }
     let floor = if floor_ordinal < requested.base_ordinal {
-        match settings.keep_from {
+        match cutoff {
             KeepFromTime(t) => expiry_window_floor(mut src, head, rows, t, floor_ordinal, op_ms)?,
             KeepFromBase(_) => take clamped,
         }

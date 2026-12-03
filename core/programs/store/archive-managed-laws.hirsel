@@ -96,6 +96,10 @@ fn managed_policy_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
     if receipt != retry || receipt.decision != first.decision || list.len(receipt.head_etag) == 0 {
         fail("L-A7: repeated decision changed the installed head")
     }
+    match managed_archive_expire(mut operator, id, None, work, DF_OP_MS) {
+        Error(PitrWindowConflict) => (),
+        _ => fail("L-A7: maintenance minted a plan without signed time"),
+    }
     let settings = ArchiveExpirySettings(
         keep_from: KeepFromBase(physical[1].token.boundary.base_ordinal))
     match archive_expire(mut operator, id, settings, None, work, DF_OP_MS) {
@@ -125,6 +129,16 @@ fn managed_policy_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
     }
     let until_ms = initial_ms + 1000
     let child = StoreId(hi: 771, lo: 11)
+    let managed_plan = managed_archive_expire(mut operator, id, None, work, DF_OP_MS)?
+    if managed_plan.plan.floor != managed_plan.plan.previous {
+        fail("L-A7: a new recovery window failed to keep its oldest base")
+    }
+    let review = review_archive(mut operator, id, VerifyGraphs, work, DF_OP_MS)?
+    let Some(window) = view review.recovery_window else { fail("missing window observation") }
+    if window.revision != 1 || window.days != Some(7u32) || window.building_window != Some(true) ||
+        window.in_gap != Some(false) || window.required_from_ms != Some(window_start(initial_ms, 7)) {
+        fail("L-A7: verified recovery window did not report young coverage")
+    }
     let hold = result.unwrap(
         preview_admit(mut operator, child, physical[0].token, PreviewSettings(until_ms), DF_OP_MS))
     let (take with_hold, _) = preview_head(mut operator, id,
@@ -195,6 +209,10 @@ fn managed_policy_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
     }
     let clock_late = law_time_proof(key, r, grant.fleet, initial_ms + 7 * 86400000 + 2)
     record_archive_time(mut operator, id, clock_late, DF_OP_MS)?
+    let retired_plan = managed_archive_expire(mut operator, id, None, work, DF_OP_MS)?
+    if retired_plan.plan.floor.boundary.base_ordinal != physical[1].token.boundary.base_ordinal {
+        fail("L-A7: maintenance did not release an expired residual")
+    }
     let after_residual = archive_expire(mut operator, id, settings, None, work, DF_OP_MS)?
     if after_residual.plan.floor.boundary.base_ordinal != physical[1].token.boundary.base_ordinal {
         fail("L-A7: signed time beyond the residual horizon did not release its floor")
