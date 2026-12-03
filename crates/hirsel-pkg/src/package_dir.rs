@@ -176,6 +176,8 @@ struct Run {
 pub struct TestRuns {
     package: Run,
     named: BTreeMap<DefPath, Run>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub fixtures: BTreeMap<String, String>,
 }
 
 impl TestRuns {
@@ -189,6 +191,7 @@ impl TestRuns {
                 open_places: Vec::new(),
             },
             named: BTreeMap::new(),
+            fixtures: BTreeMap::new(),
         }
     }
 
@@ -374,7 +377,11 @@ impl TestRuns {
                 },
             );
         }
-        Ok(Self { package, named })
+        Ok(Self {
+            package,
+            named,
+            fixtures: BTreeMap::new(),
+        })
     }
 }
 

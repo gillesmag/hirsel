@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify tools/install-cargo-toolchain.sh populates the Darwin foreign kit."""
+"""Verify the Cargo installer stages the Darwin foreign kit and every package."""
 import hashlib
 import json
 import os
@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / 'tools/buck2'))
 
 import apple_records
 import darwin_foreign
+import hcfg
 import link_kit
 
 TARGET = 'aarch64-apple-darwin'
@@ -87,16 +88,31 @@ class InstallCargoToolchainDarwin(unittest.TestCase):
             hirsel_py.write_text(
                 'import json, sys\n'
                 'from pathlib import Path\n'
+                f'sys.path.insert(0, {str(ROOT)!r})\n'
+                'from tools.lib import hcfg\n'
                 f'log = Path({str(invocations)!r})\n'
                 'with log.open("a", encoding="utf-8") as handle:\n'
                 '    handle.write(json.dumps(sys.argv[1:]) + "\\n")\n'
-                'stage = Path(sys.argv[sys.argv.index("--install") + 1])\n'
-                'stage.mkdir(parents=True, exist_ok=True)\n'
-                '(stage / "hirsel").write_bytes(b"stub hirsel")\n'
-                '(stage / "hirsel-core-toolchain.json").write_text("{}\\n", encoding="utf-8")\n',
+                'if sys.argv[1:3] == ["config", "export"]:\n'
+                '    print(json.dumps(hcfg.project(sys.argv[3])))\n'
+                'elif sys.argv[1] == "--stage-toolchain-package":\n'
+                '    print((Path(sys.argv[2]) / "hirsel.hcfg").read_text(), end="")\n'
+                'elif sys.argv[1] == "pack":\n'
+                '    archive = Path(sys.argv[sys.argv.index("--output") + 1])\n'
+                '    archive.write_bytes((Path(sys.argv[2]) / "hirsel.hcfg").read_bytes())\n'
+                'else:\n'
+                '    stage = Path(sys.argv[sys.argv.index("--install") + 1])\n'
+                '    stage.mkdir(parents=True, exist_ok=True)\n'
+                '    (stage / "core-packages").mkdir(exist_ok=True)\n'
+                '    target = stage / "hirsel"\n'
+                '    target.write_bytes(Path(sys.argv[0]).with_name("hirsel-wrapper").read_bytes())\n'
+                '    target.chmod(0o755)\n'
+                '    (stage / "hirsel-core-toolchain.json").write_text("{}\\n", encoding="utf-8")\n',
                 encoding='utf-8',
             )
             hirsel_wrapper = f'#!/bin/sh\nexec {real_python} {shlex.quote(str(hirsel_py))} "$@"\n'
+
+            write_executable(tmp / 'hirsel-wrapper', hirsel_wrapper)
 
             cargo_py = tmp / 'cargo_stub.py'
             cargo_py.write_text(
@@ -215,8 +231,18 @@ class InstallCargoToolchainDarwin(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(stub.read_bytes()).hexdigest(), digest)
 
             calls = [json.loads(line) for line in invocations.read_text(encoding='utf-8').splitlines()]
-            self.assertEqual([call[0] for call in calls], ['core-product', 'std-product'])
+            self.assertEqual([call[0] for call in calls[:2]], ['core-product', 'std-product'])
             self.assertEqual(calls[1][calls[1].index('--target') + 1], TARGET)
+            programs = ROOT / 'core/programs'
+            names = hcfg.read(programs / 'toolchain-packages.hcfg', 'toolchain_v1.Packages')['packages']
+            expected = {}
+            for name in names:
+                manifest = programs / name / 'hirsel.hcfg'
+                package = hcfg.read(manifest, 'pkg_v1.Package')
+                major = package['version'].split('.')[0]
+                expected[f'{package["name"]}-{major}.hpkg'] = manifest.read_bytes()
+            installed = {path.name: path.read_bytes() for path in (prefix / 'core-packages').glob('*.hpkg')}
+            self.assertEqual(installed, expected)
 
 
 if __name__ == '__main__':

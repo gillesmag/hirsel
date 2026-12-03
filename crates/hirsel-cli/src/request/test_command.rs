@@ -421,19 +421,34 @@ pub(super) fn refusal_rows(
 /// PROG-4: each test's run configuration, from the package's manifest when it declares
 /// one, else from the command line.
 pub(super) fn runs(
+    test: bool,
+    entry: &mut Option<hirsel_core_ids::DefPath>,
     manifest: Option<TestRuns>,
     grants: &Grants,
     root_limit: Option<u64>,
-) -> Result<TestRuns, Box<dyn std::error::Error>> {
+    fixtures: std::collections::BTreeMap<String, String>,
+    remote: Option<&super::remote_test::TargetRequest>,
+) -> Result<Option<TestRuns>, Box<dyn std::error::Error>> {
     use crate::launch_settings as settings;
-    Ok(match manifest {
-        Some(runs) => {
+    if !test {
+        return Ok(None);
+    }
+    *entry = None;
+    let mut runs = match manifest {
+        Some(mut runs) => {
             let mut configured = grants.clone();
             configured.foreign.clear();
             configured.exec.clear();
             if root_limit.is_some() || !configured.is_empty() {
                 return Err("this package declares tests in hirsel.hcfg. Set tests.root_limit, dirs and grants there".into());
             }
+            runs.try_grants(|run| {
+                run.foreign.extend(grants.foreign.iter().cloned());
+                if run.exec.is_empty() {
+                    run.exec.clone_from(&grants.exec);
+                }
+                Ok::<_, Box<dyn std::error::Error>>(())
+            })?;
             runs
         }
         None => {
@@ -445,7 +460,12 @@ pub(super) fn runs(
                 grants.clone(),
             )
         }
-    })
+    };
+    runs.fixtures = fixtures;
+    if let Some(remote) = remote {
+        runs.try_grants(|grants| remote.bind_grants(grants))?;
+    }
+    Ok(Some(runs))
 }
 
 pub(super) fn rounds(

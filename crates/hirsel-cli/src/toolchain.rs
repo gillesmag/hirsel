@@ -195,11 +195,9 @@ pub(crate) fn diagnostic(error: &(dyn Error + 'static)) -> String {
                 alternative: "",
             }
             .render(),
-            PackageRefusal::MissingArchive { package, path } => Refusal::MissingInstalledInput {
-                input: &format!("archive for {package}"),
-                path,
-            }
-            .render(),
+            PackageRefusal::MissingArchive { .. } => format!(
+                "{refusal}. Restore the archive from the build that supplied this toolchain."
+            ),
         };
     }
     error.to_string()

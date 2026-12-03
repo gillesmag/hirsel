@@ -26,7 +26,7 @@ pub(super) fn requested(request: &Request<Opt>) -> bool {
     request
         .options
         .iter()
-        .any(|option| matches!(option, Opt::TestRemote(_) | Opt::TestFixture(_)))
+        .any(|option| matches!(option, Opt::TestRemote(_)))
 }
 
 pub(super) fn admit_plan(tests: usize, rounds: u64) -> Result<(), Error> {

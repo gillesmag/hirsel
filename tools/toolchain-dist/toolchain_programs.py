@@ -102,18 +102,26 @@ def pack(compiler, sources, output, work, names, installed=()):
                        stdout=subprocess.DEVNULL, check=True)
         for archive in installed:
             shutil.copyfile(archive, prefix / 'core-packages' / archive.name)
-        libraries = prefix / 'libraries'
-        (libraries / 'programs').mkdir(parents=True)
-        for library in ('core', 'std'):
-            (libraries / library).symlink_to((sources.parent / library).resolve(), target_is_directory=True)
-        for name in names:
-            staged = work / name
-            (libraries / 'programs' / name).symlink_to(staged.resolve(), target_is_directory=True)
-            bound, major = place(prefix / 'hirsel', sources / name, staged, libraries)
-            archive = output / f"{bound}-{major}.hpkg"
-            subprocess.run([prefix / 'hirsel', 'pack', staged, '--libraries', libraries, '--package-store', work / 'packages',
-                            '--output', archive], stdout=subprocess.DEVNULL, check=True)
-            shutil.copyfile(archive, prefix / 'core-packages' / archive.name)
+        pack_into(prefix, sources, output, work, names)
+
+
+def pack_into(prefix, sources, output, work, names):
+    """Pack in dependency order with the compiler registered in prefix."""
+    compiler = prefix / 'hirsel'
+    libraries = work / 'libraries'
+    (libraries / 'programs').mkdir(parents=True)
+    for library in ('core', 'std'):
+        (libraries / library).symlink_to((sources.parent / library).resolve(), target_is_directory=True)
+    for name in names:
+        staged = work / name
+        (libraries / 'programs' / name).symlink_to(staged.resolve(), target_is_directory=True)
+        bound, major = place(compiler, sources / name, staged, libraries)
+        archive = output / f"{bound}-{major}.hpkg"
+        subprocess.run([compiler, 'pack', staged, '--libraries', libraries, '--package-store', work / 'packages',
+                        '--output', archive], stdout=subprocess.DEVNULL, check=True)
+        installed = prefix / 'core-packages' / archive.name
+        if archive != installed:
+            shutil.copyfile(archive, installed)
 
 
 def store_tool_root(product):

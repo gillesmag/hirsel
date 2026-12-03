@@ -152,6 +152,19 @@ build="$target_dir/$target/release"
 "$build/hirsel" core-product --install "$stage"
 "$build/hirsel" std-product --install "$stage" --target "$target" \
     --runtime "$target_dir/$target/$runtime_profile/libhirsel_core_rt.a" --link-kit "$work/kit"
+python3 -B - "$stage" "$work/packs" <<'PY_PACKAGES'
+from pathlib import Path
+import sys
+
+sys.path.insert(0, "tools/toolchain-dist")
+from hcfg import read
+from toolchain_programs import pack_into
+
+prefix, work = map(Path, sys.argv[1:])
+sources = Path("core/programs").resolve()
+names = read(sources / "toolchain-packages.hcfg", "toolchain_v1.Packages", prefix / "hirsel")["packages"]
+pack_into(prefix, sources, prefix / "core-packages", work, names)
+PY_PACKAGES
 if [[ "$target" == aarch64-apple-darwin ]]; then
     python3 -B tools/toolchain-dist/darwin_foreign.py \
         "$stage/libexec/hirsel/darwin-foreign" "$work/kit" \

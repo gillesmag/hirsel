@@ -1676,6 +1676,13 @@ strings. `hirsel test` exits 0 when every selected test and every case passes,
 1 when any fails, and 2 when the package has neither a selected test nor a
 refusal case.
 
+A local `hirsel test --fixture NAME=DIR` makes an existing directory available
+to a test's `Dir` parameter named `NAME`, with read-only authority. A manifest's
+`ReadOnlyDir("NAME")` can also refer to the binding. A relative `DIR` resolves
+from the invoking directory. A workspace test passes explicit `--grant Exec=…`
+and `--grant Foreign=…` options to each member. Contained foreign bindings in a
+member's test manifest use the FFI-14 approval rule.
+
 ## Registry publication and routing
 
 Phase 1 routes each scoped package by longest whole-component prefix in the invoking user's

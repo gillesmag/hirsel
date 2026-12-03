@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
+mod batch;
 mod consent;
 pub(crate) mod edit;
 pub(crate) mod git;
@@ -23,6 +24,7 @@ pub(crate) mod git;
 mod laws_registry;
 pub(crate) mod options;
 pub(crate) mod paths;
+mod prepare;
 mod report;
 use hirsel_pkg::registry_select;
 
@@ -43,9 +45,14 @@ struct Capture {
     chose: Option<String>,
 }
 
-fn acquire(options: &Options, workspace: &Workspace, cwd: &Path) -> Result<Capture, Failure> {
+fn acquire(
+    source: &Source,
+    options: &Options,
+    workspace: &Workspace,
+    cwd: &Path,
+) -> Result<Capture, Failure> {
     let (archive, locator, len, fetched, chose) =
-        acquire_any(&options.source, &options.store, workspace, cwd)?;
+        acquire_any(source, &options.store, workspace, cwd)?;
     if let (Some(expected), Some(locator)) = (options.expected, &locator)
         && expected != archive.head
     {
@@ -206,14 +213,14 @@ pub(crate) fn current_scope_for(
 
 /// One manifest operation: the bytes captured before the edit and the bytes
 /// to publish. Each operation leaves a valid workspace by itself.
-struct ManifestWrite<'a> {
-    directory: &'a File,
+struct ManifestWrite {
+    directory: File,
     relative: PathBuf,
     before: Captured,
     proposed: Captured,
 }
 
-impl ManifestWrite<'_> {
+impl ManifestWrite {
     fn path(&self) -> PathBuf {
         self.relative.join(MANIFEST)
     }
@@ -228,8 +235,8 @@ impl ManifestWrite<'_> {
         open_directory(&at)
             .ok()
             .and_then(|dir| identity(&dir).ok())
-            .is_some_and(|dir| identity(self.directory).ok() == Some(dir))
-            && read_manifest(self.directory, &at).ok().flatten().as_ref() == Some(&self.before)
+            .is_some_and(|dir| identity(&self.directory).ok() == Some(dir))
+            && read_manifest(&self.directory, &at).ok().flatten().as_ref() == Some(&self.before)
     }
 }
 
@@ -294,7 +301,7 @@ fn settle(
 fn commit(
     cwd: &Path,
     scope: &File,
-    writes: &[ManifestWrite<'_>],
+    writes: &[ManifestWrite],
     trial: Resolution,
     before: &Workspace,
     previous_lock: Option<&Captured>,
@@ -333,9 +340,9 @@ fn commit(
     }
     for (index, write) in changing.iter().enumerate() {
         let path = write.path();
-        let staged = stage(write.directory, MANIFEST, &write.proposed.bytes)?;
+        let staged = stage(&write.directory, MANIFEST, &write.proposed.bytes)?;
         if !write.current(&workspace_path)
-            || !fs::symlink_metadata(fd_path(write.directory)?.join(MANIFEST))
+            || !fs::symlink_metadata(fd_path(&write.directory)?.join(MANIFEST))
                 .is_ok_and(|metadata| metadata.is_file())
         {
             let written = if report.committed.is_empty() {
@@ -345,7 +352,7 @@ fn commit(
             };
             return Err(format!("{} changed while hirsel add ran{written}", path.display()).into());
         }
-        let file = publish(staged, write.directory, MANIFEST, path.clone(), report)?;
+        let file = publish(staged, &write.directory, MANIFEST, path.clone(), report)?;
         checkpoint(Checkpoint::ManifestCommitted);
         let published = Captured {
             bytes: write.proposed.bytes.clone(),
@@ -355,7 +362,7 @@ fn commit(
         (store, libraries) = settle(
             cwd,
             scope,
-            Some((write.directory, &published, &path)),
+            Some((&write.directory, &published, &path)),
             store,
             libraries,
             report,
@@ -417,7 +424,12 @@ pub(crate) fn execute(
     let mut registry = registry_select::Registry::new(&options.store)?;
     let mut authority_refusal = None;
     loop {
-        match add(
+        let run = if options.sources.len() > 1 {
+            batch::add
+        } else {
+            add
+        };
+        match run(
             compiler,
             &options,
             cwd,
@@ -465,386 +477,35 @@ fn add(
     checkpoint: &mut dyn FnMut(Checkpoint),
     receipt: &mut EditReceipt,
 ) -> Result<Attempt, Failure> {
-    let root_manifest = workspace.directory.join(MANIFEST);
-    let root_captured = workspace
-        .captured_manifest(scope)?
-        .cloned()
-        .ok_or("the workspace changed while hirsel add ran")?;
-    let selected = workspace.member.clone();
-    if selected.is_none() && !options.workspace {
-        return Err(format!(
-            "{}: no package manifest here; pass --workspace to declare it for the workspace",
-            root_manifest.display()
-        )
-        .into());
-    }
-    let member = selected.as_ref().map(|id| &workspace.members[id]);
-    let shared = if options.workspace {
-        let declared = Manifest::parse_tolerant(&root_captured.bytes, &root_manifest)?;
-        Some(declared.workspace.ok_or_else(|| {
-            format!(
-                "{}: no workspace record; hirsel add does not create a workspace boundary",
-                member
-                    .map_or(&root_manifest, |member| &member.manifest_path)
-                    .display()
-            )
-        })?)
-    } else {
-        None
-    };
-    let member_target = member
-        .map(|member| -> Result<File, Failure> {
-            Ok(open_directory(&fd_path(
-                &walk(&workspace.root, &member.directory)
-                    .and_then(|file| file.directory())
-                    .map_err(|error| error.explain("workspace", "a directory"))?,
-            )?)?)
-        })
-        .transpose()?;
-    let old_lock = Lock::capture(&workspace)?;
-
-    let (mut fetched_early, mut chose) = (Vec::new(), None);
-    let (archive, locator, _len, local) = match &options.source {
-        Source::Registry(query) => {
-            let libs = hirsel_pkg::package_resolve::registry_inputs(
-                workspace,
-                registry.store(),
-                BTreeMap::new(),
-                &mut BTreeSet::new(),
-            )?;
-            let chosen = registry
-                .add_candidate(
-                    query,
-                    &libs,
-                    options.alias.as_deref(),
-                    options.workspace,
-                    workspace,
-                )
-                .map_err(|error| options.cooldown(error))?;
-            let root = chosen.root;
-            let len = chosen.library.encoded.len();
-            let locator = SourceLocation::Registry(chosen.origin);
-            let archive = PackageArchive {
-                head: root,
-                entries: [(root, chosen.library)].into(),
-            };
-            (Some(archive), Some(locator), len, None)
-        }
-        Source::Toolchain(id) => {
-            if toolchain_major(&id.name) != Some(id.major) {
-                return Err(crate::toolchain::no_supplier(id).into());
-            }
-            (None, None, 0, Some((id.clone(), None)))
-        }
-        Source::Member(path) => {
-            let (id, found) = find_member(workspace, cwd, path)?;
-            (
-                None,
-                None,
-                0,
-                Some((id.clone(), Some(found.directory.clone()))),
-            )
-        }
-        _ => {
-            let capture = acquire(options, workspace, cwd)?;
-            fetched_early = capture.fetched;
-            chose = capture.chose;
-            (Some(capture.archive), capture.locator, capture.len, None)
-        }
-    };
-    checkpoint(Checkpoint::ArchiveCaptured);
-    let root = archive.as_ref().map(|archive| archive.head);
-    let id = match (&archive, &local) {
-        (Some(archive), _) => archive.entries[&archive.head].content.id.clone(),
-        (None, Some((id, _))) => id.clone(),
-        (None, None) => unreachable!("every source names an archive or a local package"),
-    };
-    if let (Some(source), Some(root)) = (&locator, root) {
-        edit::check_source(workspace, source, root, &id)?;
-    }
-
-    // A head with a local name is refused: only a workspace member has one (packages.md section 7).
-    if local.is_none() && hirsel_pkg::package_manifest::name::local(&id.name) {
-        return Err(format!("{id} has a local name; only a workspace member can have one").into());
-    }
-    let alias = options
-        .alias
-        .as_deref()
-        .unwrap_or_else(|| hirsel_core_resolve::short_name(&id.name));
-    if matches!(options.source, Source::Toolchain(_)) && alias != id.name {
-        return Err(format!("a toolchain package must use its bare name {id}").into());
-    }
-    let prior = member.and_then(|member| member.package.dependencies.get(alias));
-    let bound = member.and_then(|member| {
-        let bound = member.aliases.get(alias)?;
-        member.edges.get_key_value(bound)
-    });
-    if let Some((name, _)) = bound
-        && let Some(member) = member
-        && *name != id
-    {
-        return Err(edit::alias_taken(
-            &member.manifest_path,
-            "dependencies",
-            alias,
-            name,
-        ));
-    }
-    let bound_root = bound.and_then(|(_, edge)| match edge {
-        Edge::Published(root, _) => Some(*root),
-        _ => None,
-    });
-    let directory = local
-        .as_ref()
-        .and_then(|(_, directory)| directory.as_deref());
-    let edge = match (directory, root) {
-        (Some(_), _) => Edge::Member,
-        (None, Some(root)) => Edge::Published(root, locator.clone()),
-        (None, None) => Edge::Toolchain,
-    };
-    // Every add writes the binding's ceiling as exactly the `--allow` set; a toolchain
-    // binding has none.
-    let ceiling = (!matches!(edge, Edge::Toolchain)).then_some(options.allow);
-    let mut writes = Vec::new();
-    let (updated, previous_root, needs_package);
-    if let Some(shared) = &shared {
-        let entry = shared.dependencies.get(alias);
-        let same = match (entry, &edge) {
-            (
-                Some(Dependency::Published(declared, old_root, old_source, mask)),
-                Edge::Published(..),
-            ) => {
-                *declared == id
-                    && Some(*old_root) == root
-                    && old_source.as_ref().and_then(root_relative) == locator
-                    && *mask == options.allow
-            }
-            (Some(Dependency::Member(declared, _, mask)), Edge::Member) => {
-                *declared == id && *mask == options.allow
-            }
-            (Some(Dependency::Toolchain(declared)), Edge::Toolchain) => *declared == id,
-            _ => false,
-        };
-        if let Some(entry) = entry {
-            let removed = matches!(
-                entry,
-                Dependency::Toolchain(old) if toolchain_major(&old.name) != Some(old.major)
-            );
-            let existing = match entry {
-                Dependency::Toolchain(id)
-                | Dependency::Member(id, ..)
-                | Dependency::Published(id, ..) => id,
-                Dependency::Inherited => unreachable!("workspace rows cannot inherit"),
-            };
-            if !removed && *existing != id {
-                return Err(edit::alias_taken(
-                    &root_manifest,
-                    "workspace.dependencies",
-                    alias,
-                    existing,
-                ));
-            }
-        }
-        let authority = |dependency: &Dependency| match dependency {
-            Dependency::Published(_, _, _, mask) | Dependency::Member(_, _, mask) => *mask,
-            _ => 0,
-        };
-        let own = prior.filter(|dependency| !matches!(dependency, Dependency::Inherited));
-        if let (Some(dependency), Some(member), Some((name, old))) = (own, member, bound)
-            && (old != &edge || authority(dependency) != entry.map_or(0, authority))
-        {
-            return Err(format!(
-                "{}: dependencies.{} differs from the workspace binding; edit the local binding before inheriting it
-  {} = {}
-  {} = {}",
-                member.manifest_path.display(),
-                alias,
-                member.manifest_path.display(),
-                edit::spelling(name, old),
-                root_manifest.display(),
-                edit::spelling(&id, &edge),
-            )
-            .into());
-        }
-        let root_package = member.is_some_and(|member| member.directory.as_os_str().is_empty());
-        let path = directory.map(|directory| relative_to(Path::new(""), directory));
-        let proposed = if same && (!root_package || matches!(prior, Some(Dependency::Inherited))) {
-            root_captured.clone()
-        } else {
-            Captured {
-                bytes: edit::shared(
-                    &root_captured.bytes,
-                    alias,
-                    &id,
-                    &edit::form(path.as_deref(), root, locator.as_ref()),
-                    ceiling,
-                    root_package,
-                )?
-                .into_bytes()
-                .into(),
-                identity: root_captured.identity,
-            }
-        };
-        writes.push(ManifestWrite {
-            directory: scope,
-            relative: PathBuf::new(),
-            before: root_captured.clone(),
-            proposed,
-        });
-        if let (Some(member), Some(target)) = (member, &member_target)
-            && !root_package
-        {
-            let before = workspace
-                .captured_manifest(target)?
-                .expect("the selected manifest was captured")
-                .clone();
-            let proposed = if matches!(prior, Some(Dependency::Inherited)) {
-                before.clone()
-            } else {
-                Captured {
-                    bytes: edit::inherit(&before.bytes, alias)?.into_bytes().into(),
-                    identity: before.identity,
-                }
-            };
-            writes.push(ManifestWrite {
-                directory: target,
-                relative: member.directory.clone(),
-                before,
-                proposed,
-            });
-        }
-        let replaced = match entry {
-            Some(Dependency::Published(_, old_root, ..)) if !same => Some(*old_root),
-            _ => None,
-        };
-        previous_root = replaced.or(own.and(bound_root));
-        updated = (entry.is_some() && !same) || own.is_some();
-        needs_package = member.is_some();
-    } else {
-        let member = member.expect("a package was selected");
-        let target = member_target.as_ref().expect("a package was selected");
-        let relative = &member.directory;
-        let declared = match &locator {
-            Some(SourceLocation::Archive(path)) => Some(SourceLocation::Archive(relative_to(
-                relative,
-                Path::new(path),
-            ))),
-            other => other.clone(),
-        };
-        let path = directory.map(|directory| relative_to(relative, directory));
-        let inherited = matches!(prior, Some(Dependency::Inherited));
-        let unchanged = match (prior, &edge) {
-            (Some(Dependency::Inherited), _)
-            | (Some(Dependency::Toolchain(_)), Edge::Toolchain) => true,
-            (Some(Dependency::Published(_, _, _, mask)), Edge::Published(..))
-            | (Some(Dependency::Member(_, _, mask)), Edge::Member) => *mask == options.allow,
-            _ => false,
-        } && bound.is_some_and(|(_, existing)| *existing == edge);
-        if inherited && !unchanged {
-            return Err(format!(
-                "{}: dependencies.{} inherits the workspace binding; pass --workspace to change its declaration or run hirsel update {alias}",
-                member.manifest_path.display(),
-                alias
-            )
-            .into());
-        }
-        let before = workspace
-            .captured_manifest(target)?
-            .expect("the selected manifest was captured")
-            .clone();
-        let proposed = if unchanged {
-            before.clone()
-        } else {
-            Captured {
-                bytes: edit::binding(
-                    &before.bytes,
-                    alias,
-                    &id,
-                    &edit::form(path.as_deref(), root, declared.as_ref()),
-                    ceiling,
-                )?
-                .into_bytes()
-                .into(),
-                identity: before.identity,
-            }
-        };
-        writes.push(ManifestWrite {
-            directory: target,
-            relative: relative.clone(),
-            before,
-            proposed,
-        });
-        previous_root = bound_root;
-        updated = prior.is_some();
-        needs_package = true;
-    }
+    let old_lock = Lock::capture(workspace)?;
+    let source = &options.sources[0];
+    let prepare::Prepared {
+        id,
+        root,
+        locator,
+        ceiling,
+        needs_package,
+        entries,
+        writes,
+        mut report,
+    } = prepare::binding(source, options, cwd, scope, workspace, registry, checkpoint)?;
+    let alias = report.alias.as_str();
     let unchanged = writes.iter().all(|write| !write.changes());
-
-    let mut report = Report {
-        result: if unchanged {
-            "unchanged"
-        } else if updated {
-            "updated"
-        } else {
-            "added"
-        },
-        alias: alias.to_owned(),
-        id: id.to_string(),
-        root: root.map(|root| root.to_string()),
-        source: match (&locator, &local) {
-            (Some(locator), _) => locator.to_string(),
-            (None, Some((_, None))) => "toolchain".into(),
-            (None, Some((_, Some(directory)))) => {
-                let dir = directory.to_str().ok_or("member directory is not UTF-8")?;
-                format!("member:{}", if dir.is_empty() { "." } else { dir })
-            }
-            (None, None) => "store".into(),
-        },
-        committed: Vec::new(),
-        pending: Vec::new(),
-        previous_root: previous_root.map(|root| root.to_string()),
-        registry: BTreeMap::new(),
-        cache: "complete",
-        fetched: fetched_early.into_iter().collect(),
-        closure: Vec::new(),
-        chose,
-    };
-    let mut entries = BTreeMap::<Root, Library>::new();
-    for (entry_root, library) in archive.into_iter().flat_map(|archive| archive.entries) {
-        let new = if locator.is_some() {
-            options
-                .store
-                .install_entry(entry_root, &library.encoded)
-                .map_err(|error| format!("package store: {error}\n  cache: partial"))?
-        } else {
-            false
-        };
-        report.closure.push(ClosureRow {
-            id: library.content.id.to_string(),
-            root: entry_root.to_string(),
-            new,
-        });
-        entries.insert(entry_root, library);
-    }
-    if let (Some(source), Some(root)) = (&locator, root) {
-        let recorded = options.store.record(&source.to_string(), root);
-        recorded.map_err(|error| format!("package store: {error}\n  cache: partial"))?;
-    }
     let edits: Vec<(&File, &Captured)> = writes
         .iter()
         .filter(|write| write.changes())
-        .map(|write| (write.directory, &write.proposed))
+        .map(|write| (&write.directory, &write.proposed))
         .collect();
     let overlay = workspace
         .with_manifests_for(cwd, &edits, needs_package, options.workspace)?
         .ok_or("the workspace changed while hirsel add ran")?;
-    let named_root = root.filter(|_| matches!(options.source, Source::Registry(_)));
+    let named_root = root.filter(|_| matches!(source, Source::Registry(_)));
     let trial = registry
         .resolve_add(entries, named_root, overlay, &mut report.fetched)
         .map_err(|error| report.with_fetches(error))?;
     let mut checked = None;
     if let (Source::Registry(_), Some(SourceLocation::Registry(origin)), Some(root)) =
-        (&options.source, &locator, root)
+        (source, &locator, root)
     {
         let (findings, audit) = crate::package_audit::registry::check_add(
             compiler,
@@ -853,19 +514,28 @@ fn add(
             &id,
             root,
             origin,
-            shared.as_ref().map(|_| options.allow),
+            options.workspace.then_some(options.allow),
             alias,
         )?;
         report.registry = findings;
         let card = audit.cards.get(&id.compiler_id());
         let facts = registry.release_facts(&id.name, origin, root)?;
         let version = trial.libraries[&root].content.version.to_string();
+        let shared = if options.workspace {
+            let captured = workspace
+                .captured_manifest(scope)?
+                .ok_or("missing workspace manifest")?;
+            Manifest::parse_tolerant(&captured.bytes, &workspace.directory.join(MANIFEST))?
+                .workspace
+        } else {
+            None
+        };
         let names = consent::bound_names(workspace, shared.as_ref());
         let card_view = consent::Consent::new(&id, version, root, facts, card, &names);
         receipt.consent(serde_json::to_value(&card_view)?, card_view.text());
         if !audit.authority.is_empty() {
             let error = consent::refusal(&id, card, options.allow, &audit.authority);
-            if matches!(&options.source, Source::Registry(query) if query.exact.is_none()) {
+            if matches!(source, Source::Registry(query) if query.exact.is_none()) {
                 return Ok(Attempt::Denied(root, error));
             }
             return Err(error);
@@ -938,7 +608,7 @@ fn add(
         return Ok(Attempt::Complete);
     }
     let mut pending: Vec<_> = plan.paths().map(Path::to_path_buf).collect();
-    if matches!(options.source, Source::Registry(_)) {
+    if matches!(source, Source::Registry(_)) {
         if let Some(failure) = crate::package_update::transaction::commit(
             "add",
             cwd,
@@ -947,7 +617,7 @@ fn add(
             writes
                 .iter()
                 .filter(|w| w.changes())
-                .map(|w| (w.directory, &w.before, &w.proposed)),
+                .map(|w| (&w.directory, &w.before, &w.proposed)),
             old_lock.as_ref(),
             &lock,
         )? {

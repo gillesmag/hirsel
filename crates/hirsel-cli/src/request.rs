@@ -105,6 +105,7 @@ fn run_compiler_request(
         mut n_place,
         place_timeout,
         schema_limits,
+        test_fixtures,
         test_filter,
         test_exact,
         test_jobs,
@@ -596,16 +597,15 @@ fn run_compiler_request(
         print!("{text}");
         return conclude(Outcome::Exit(0));
     }
-    let test_runs = if test_command {
-        request.entry = None;
-        let mut runs = test_command::runs(manifest_runs, &grants, root_limit)?;
-        if let Some(remote) = &remote_test {
-            runs.try_grants(|grants| remote.bind_grants(grants))?;
-        }
-        Some(runs)
-    } else {
-        None
-    };
+    let test_runs = test_command::runs(
+        test_command,
+        &mut request.entry,
+        manifest_runs,
+        &grants,
+        root_limit,
+        test_fixtures,
+        remote_test.as_ref(),
+    )?;
     flags::run_grants(command, &grants, compiler_args, &mut run_args)?;
     if test_command && let Some(path) = &mut logical_charge_report {
         *path = std::path::absolute(&*path)?;

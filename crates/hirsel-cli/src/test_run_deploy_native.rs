@@ -284,3 +284,107 @@ fn invalid_stack_is_refused_before_a_host_request() {
     assert_eq!(std::fs::read(state.join("admission")).unwrap(), envelope);
     assert!(!state.join("catalog").exists());
 }
+
+#[test]
+fn local_test_fixture_binds_the_named_directory_read_only() {
+    let law = PackageLaw::new();
+    law.app(
+        "app",
+        r#"dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+           tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [], runs: [])),"#,
+    );
+    law.write("testdata/assets/answer.txt", b"fixture contents");
+    law.write(
+        "app/main.hirsel",
+        r#"
+@test
+fn reads_assets(assets: Dir) -> Result[(), ()] waits {
+    let mut data: Bytes = list.new()
+    let Ok(()) = std.file.read(assets, mut data, "answer.txt") else { return Error(()) }
+    if data != b"fixture contents" {
+        return Error(())
+    }
+    match std.file.write(assets, "unexpected.txt", b"should not write") {
+        Ok(_) => Error(()),
+        Error(_) => Ok(()),
+    }
+}
+"#,
+    );
+    let stdout = PackageLaw::pass(law.run(&[
+        "test",
+        "app",
+        "--fixture",
+        "assets=testdata/assets",
+        "--json",
+    ]));
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        report["tests"][0]["definition"],
+        "local/app@1/main/reads_assets"
+    );
+    assert_eq!(report["tests"][0]["passed"], true, "{report}");
+    assert!(!law.path("testdata/assets/unexpected.txt").exists());
+}
+
+#[test]
+fn workspace_test_grants_contained_foreign_and_explicit_exec() {
+    use hirsel_pkg::package_content::archive_digest;
+    let law = PackageLaw::new();
+    law.write("hirsel.hcfg", r#"pkg_v1.Workspace(members: ["app"])"#);
+    law.write(
+        "app/hirsel.hcfg",
+        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", min_hirsel: "0.4.4",
+           charge: ChargeV1, sources: [("laws.hirsel", "laws"), ("native.hirsel", "native")],
+           dependencies: [],
+           foreign: Some([("native", Contained(
+               symbols: "hwl_", file: "box.wasm",
+               sha256: "3114870b9be53676e3e932272e06ba8205f1865da56902d6ff7a37c99b36afc7"
+           ))]),
+           tests: Some(Tests(sources: [("tests.hirsel", "tests")], root_limit: Some(67108864),
+               grants: [Foreign("local/app@1/laws/Box")], runs: [])))"#,
+    );
+    law.write("app/laws.hirsel", "pub opaque type Box {}\n");
+    law.write(
+        "app/native.hirsel",
+        "pub fn straight(f: Foreign[laws.Box]) -> i32\n",
+    );
+    law.write(
+        "app/box.wasm",
+        std::fs::read(law.libraries.join("programs/wasm_laws/box.wasm")).unwrap(),
+    );
+    law.write(
+        "app/tests.hirsel",
+        r#"
+@test
+fn contained(f: Foreign[laws.Box]) -> Result[(), ()] {
+    if native.straight(f) == 2000i32 { Ok(()) } else { Error(()) }
+}
+
+@test
+fn explicit_exec(e: Exec) -> Result[(), ()] { Ok(()) }
+"#,
+    );
+    let image = std::fs::canonicalize("/bin/true").unwrap();
+    let pin = hirsel_core_ids::hex::encode(&archive_digest(&std::fs::read(&image).unwrap()));
+    let work = law.dir.path();
+    law.write("profiles.hcfg", format!(
+        r#"exec_v1.Policy(profiles: [("tool", Profile(image: {image:?}, sha256: "{pin}", argv0: "true",
+        args: [[]], env: [], dirs: [("work", {work:?})]))])"#
+    ));
+    let stdout = PackageLaw::pass(law.run(&[
+        "test",
+        ".",
+        "--workspace",
+        "--grant",
+        "Exec=profiles.hcfg tool",
+    ]));
+    assert!(
+        stdout.contains("pass executed local/app@1/tests/contained"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("pass executed local/app@1/tests/explicit_exec"),
+        "{stdout}"
+    );
+}

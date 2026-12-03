@@ -143,7 +143,7 @@ fn toolchain_diagnostics_corpus() {
         &compiler,
         &["check", "."],
         format!(
-            "the installed archive for store@1 is missing at {}. Reinstall the Hirsel toolchain with `{installer}`.",
+            "the installed archive for store@1 is missing at {}. Restore the archive from the build that supplied this toolchain.",
             prefix.join("core-packages/store-1.hpkg").display()
         ),
     );

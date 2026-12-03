@@ -315,3 +315,40 @@ to take it, run: hirsel update wrap",
         manifest_text(&law, "named")
     );
 }
+
+#[test]
+fn batch_add_resolves_linked_git_sources_before_publishing() {
+    let law = PackageLaw::new();
+    let server = GitServer::start(&law);
+    server.serve("github.com/o/r", Repo::r1());
+    app_at(&law, "app");
+    PackageLaw::pass(law.run(&["lock", "app"]));
+    let state = || {
+        ["hirsel.hcfg", "hirsel.lock"]
+            .map(|file| fs::read(law.path(&format!("app/{file}"))).unwrap())
+    };
+    let before = state();
+    let wrap = "github:o/r/wrap@v1";
+    let json = "github:o/r/json@v1";
+    let (status, stdout, stderr) = server.add(&law, "app", &[wrap, "github:o/r/json@missing"]);
+    assert_ne!(status, Some(0), "{stdout}\n{stderr}");
+    assert!(stderr.contains("missing"), "{stdout}\n{stderr}");
+    assert_eq!(state(), before);
+
+    PackageLaw::pass(server.add(&law, "app", &[wrap, json]));
+    let manifest = manifest_text(&law, "app");
+    assert!(holds(&manifest, L23_BINDING), "{manifest}");
+    assert!(
+        holds(
+            &manifest,
+            r#"("json", Published(package: "fixture.test/json", major: 1"#
+        ),
+        "{manifest}"
+    );
+    let lock = fs::read_to_string(law.path("app/hirsel.lock")).unwrap();
+    assert!(
+        lock.contains(PACKAGE_W) && lock.contains(PACKAGE_X),
+        "{lock}"
+    );
+    PackageLaw::pass(law.run(&["check", "app", "--frozen"]));
+}

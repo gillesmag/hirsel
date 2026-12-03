@@ -611,7 +611,7 @@ impl Registry {
     pub fn resolve_add(
         &mut self,
         entries: Libraries,
-        named_root: Option<Root>,
+        named_roots: impl IntoIterator<Item = Root>,
         overlay: Workspace,
         fetched: &mut BTreeSet<String>,
     ) -> Result<Resolution, Failure> {
@@ -619,7 +619,10 @@ impl Registry {
         // consumer selects a different effective root. Those claims are known
         // before resolving the rest of the graph.
         let mut pins = Pins::new();
-        if let Some(lib) = named_root.and_then(|root| entries.get(&root)) {
+        for lib in named_roots
+            .into_iter()
+            .filter_map(|root| entries.get(&root))
+        {
             for (id, binding) in lib.content.bindings.values() {
                 if let Binding::Floor {
                     tested,

@@ -43,7 +43,7 @@ pub(in crate::request) fn client(
             Opt::TestRemote(endpoint) => Some(endpoint.as_str()),
             _ => None,
         })
-        .ok_or("test --fixture requires --remote")?;
+        .ok_or("remote test requires --remote")?;
     let token = std::env::var(TOKEN)
         .ok()
         .filter(|value| {

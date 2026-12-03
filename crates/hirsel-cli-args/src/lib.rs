@@ -125,8 +125,8 @@ commands! {
             Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator,
             Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
     #[first_day]
-    "add", "add SOURCE [--as ALIAS] [--allow KIND,...] [--root sha256:HEX] [--workspace] [--plan] [--offline] [--package-store DIR] [--json]", "Bind a verified library in the current package.";
-        [PackageEdit] Add(AddOption), One: Setting as Repeatable, AddAs, AddAllow, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Offline, Frozen, HELP, Json;
+    "add", "add SOURCE... [--as ALIAS] [--allow KIND,...] [--root sha256:HEX] [--workspace] [--plan] [--offline] [--package-store DIR] [--json]", "Bind verified libraries in the current package.";
+        [PackageEdit] Add(AddOption), Many: Setting as Repeatable, AddAs, AddAllow, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Offline, Frozen, HELP, Json;
     #[first_day]
     "dev", "dev [DIR] [--member NAME] [--link] [--record] [--json] [options] [-- arguments...]", "Serve local Places, rebuild on edits and restore open subscriptions.";
         [DevStream] Dev(DevOption), Tail: DevMember as Repeatable, Setting as Repeatable, SettingsFile as Once,

@@ -32,6 +32,7 @@ pub(super) struct CompilerFlags {
     pub(super) release_manifest: Option<PathBuf>,
     pub(super) n_place: Option<u64>,
     pub(super) place_timeout: Duration,
+    pub(super) test_fixtures: std::collections::BTreeMap<String, String>,
     pub(super) test_filter: Option<String>,
     pub(super) test_exact: Vec<String>,
     pub(super) test_jobs: Option<std::num::NonZeroUsize>,
@@ -222,6 +223,31 @@ impl CompilerFlags {
                     flags.grants.directories.push(slot);
                 }
                 Opt::Grant(value) => flags.grants.grant(&value)?,
+                Opt::TestFixture(value) => {
+                    let (name, path) =
+                        value.split_once('=').ok_or("--fixture requires NAME=DIR")?;
+                    if name.is_empty()
+                        || matches!(name, "." | "..")
+                        || name.contains(['/', '\\', '\0'])
+                    {
+                        return Err("test fixture name must be one path component".into());
+                    }
+                    if path.is_empty() {
+                        return Err("--fixture requires NAME=DIR".into());
+                    }
+                    let directory = std::fs::canonicalize(path)?;
+                    if !directory.is_dir() {
+                        return Err(
+                            format!("test fixture {name}: {path} is not a directory").into()
+                        );
+                    }
+                    let slot = hirsel_core_ids::launch::read_only_dir_slot(
+                        directory.to_str().ok_or("fixture path is not UTF-8")?,
+                    )?;
+                    if flags.test_fixtures.insert(name.to_owned(), slot).is_some() {
+                        return Err(format!("duplicate test fixture {name}").into());
+                    }
+                }
                 Opt::Filter(value) => flags.test_filter = Some(value),
                 Opt::TestExact(value) => flags.test_exact.push(value),
                 Opt::TestJobs(value) => {
@@ -313,7 +339,6 @@ impl CompilerFlags {
                 | Opt::Transitive
                 | Opt::Unused
                 | Opt::TestRemote(_)
-                | Opt::TestFixture(_)
                 | Opt::Workspace => unreachable!("CLI early command option"),
             }
         }

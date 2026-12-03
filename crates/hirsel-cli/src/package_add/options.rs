@@ -65,7 +65,7 @@ impl Source {
 }
 
 pub(super) struct Options {
-    pub(super) source: Source,
+    pub(super) sources: Vec<Source>,
     pub(super) expected: Option<Root>,
     pub(super) store: PackageStore,
     pub(super) alias: Option<String>,
@@ -129,28 +129,37 @@ impl Options {
                 Opt::PackageStore(value) => store = Some(PathBuf::from(value)),
             }
         }
-        let source = Source::parse(invocation.positional.ok_or("add requires SOURCE")?)?;
-        let instead = match &source {
-            Source::Registry(_) => Some(
-                "a registry release is bound to its logged root, so name it exactly as NAME@VERSION",
-            ),
-            Source::Store(_) => Some("a sha256: source already names its root"),
-            Source::Toolchain(_) | Source::Member(_) => {
-                Some("a toolchain package or member fetches nothing")
-            }
-            Source::Url(_) | Source::Archive(_) | Source::Git(_) => None,
-        };
-        if allow != 0 && matches!(source, Source::Toolchain(_)) {
-            return Err("--allow: a toolchain binding takes no authority".into());
+        let first = invocation.positional.ok_or("add requires SOURCE")?;
+        let sources = std::iter::once(first)
+            .chain(invocation.arguments)
+            .map(Source::parse)
+            .collect::<Result<Vec<_>, _>>()?;
+        if sources.len() > 1 && (alias.is_some() || expected.is_some()) {
+            return Err("--as and --root require a single SOURCE".into());
         }
-        if let (Some(_), Some(instead)) = (expected, instead) {
-            return Err(format!(
-                "--root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https:// or github: source; {instead}"
-            )
-            .into());
+        for source in &sources {
+            let instead = match source {
+                Source::Registry(_) => Some(
+                    "a registry release is bound to its logged root, so name it exactly as NAME@VERSION",
+                ),
+                Source::Store(_) => Some("a sha256: source already names its root"),
+                Source::Toolchain(_) | Source::Member(_) => {
+                    Some("a toolchain package or member fetches nothing")
+                }
+                Source::Url(_) | Source::Archive(_) | Source::Git(_) => None,
+            };
+            if allow != 0 && matches!(source, Source::Toolchain(_)) {
+                return Err("--allow: a toolchain binding takes no authority".into());
+            }
+            if let (Some(_), Some(instead)) = (expected, instead) {
+                return Err(format!(
+                    "--root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https:// or github: source; {instead}"
+                )
+                .into());
+            }
         }
         Ok(Self {
-            source,
+            sources,
             expected,
             store: PackageStore::with_transport(
                 store,

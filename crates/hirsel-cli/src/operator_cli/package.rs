@@ -243,7 +243,7 @@ struct Intent {
 impl Intent {
     fn new<T>(cwd: &Path, req: &Request<T>, option: impl Fn(&T, &mut Vec<String>)) -> Self {
         let mut arguments = vec![req.command.name.to_owned()];
-        arguments.extend(req.positional.iter().cloned());
+        arguments.extend(req.positional.iter().chain(&req.arguments).cloned());
         for value in &req.options {
             option(value, &mut arguments);
         }

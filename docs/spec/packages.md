@@ -1301,6 +1301,12 @@ or their own toolchain shipped.
 
 ## 11. Dependency authority
 
+`hirsel add SOURCE...` accepts several sources as one edit. It resolves and checks
+the proposed bindings together before writing the manifest and lock. A refused
+source leaves both files unchanged. With several sources, each uses its default
+alias and `--allow` applies to every source. `--as` and `--root` take a single
+source.
+
 Each dependency row's `authority` bounds the kinds its package may reach.
 Omitting the list gives an empty ceiling. Check every command that lowers CoreIR,
 including `check` and `pack`, with the same verdict on reused images and records

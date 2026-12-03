@@ -71,6 +71,11 @@ pub(super) fn configure(
         grant_env(property_corpus::ENV);
     }
     if let Some(Ok(decl)) = product.test_entry(test) {
+        bind_fixtures(
+            &decl.parameters,
+            &runs.fixtures,
+            &mut test_options.directories,
+        )?;
         let exec = decl
             .parameters
             .iter()
@@ -115,4 +120,54 @@ pub(super) fn configure(
         .output
         .join(ContentHash::of_bytes(test.to_string().as_bytes()).to_string());
     Ok(test_options)
+}
+
+fn bind_fixtures(
+    parameters: &[hirsel_core_ir::normal::EntryParameter],
+    fixtures: &std::collections::BTreeMap<String, String>,
+    directories: &mut Vec<String>,
+) -> Result<(), NativeStop> {
+    use hirsel_core_ids::launch::read_only_dir_path;
+
+    if fixtures.is_empty() {
+        return Ok(());
+    }
+    let original = std::mem::take(directories);
+    let mut existing = original.into_iter().peekable();
+    let mut missing = None;
+    for parameter in parameters.iter().filter(|parameter| {
+        hirsel_pkg::grant::kind_of_type(&parameter.ty) == hirsel_pkg::grant::kind("Dir")
+    }) {
+        let configured = existing.peek().and_then(|slot| {
+            let name = read_only_dir_path(slot)?;
+            fixtures.get(name).map(|path| (name, path))
+        });
+        let named = fixtures.get(&parameter.name);
+        let directory = if let Some(path) = named {
+            if configured.is_some_and(|(name, _)| name == parameter.name) {
+                existing.next();
+            }
+            Some(path.clone())
+        } else if let Some((_, path)) = configured {
+            let path = path.clone();
+            existing.next();
+            Some(path)
+        } else {
+            existing.next()
+        };
+        match directory {
+            Some(path) if missing.is_none() => directories.push(path),
+            Some(_) => {
+                return Err(NativeStop::Entry(format!(
+                    "not granted: directory parameter {} preceding fixture {}",
+                    missing.unwrap_or(""),
+                    parameter.name
+                )));
+            }
+            None => {
+                missing.get_or_insert(parameter.name.as_str());
+            }
+        }
+    }
+    Ok(())
 }
