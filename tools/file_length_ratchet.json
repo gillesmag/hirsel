@@ -62,11 +62,6 @@
     "raise_revision": 2,
     "reason": "runner-place-provenance-2819"
   },
-  "crates/hirsel-core-driver/src/reuse.rs": {
-    "lines": 1059,
-    "raise_revision": 2,
-    "reason": "runner-place-provenance-2819"
-  },
   "crates/hirsel-core-driver/src/test_run_native.rs": {
     "lines": 1414,
     "raise_revision": 22,
@@ -147,12 +142,6 @@
     "lines": 1199,
     "raise_revision": 3,
     "reason": "runner-place-provenance-2819"
-  },
-  "crates/hirsel-core-front/src/types.rs": {
-    "lines": 1153
-  },
-  "crates/hirsel-core-ids/src/published.rs": {
-    "lines": 1165
   },
   "crates/hirsel-core-ir/src/ir.rs": {
     "lines": 1017,

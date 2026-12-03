@@ -369,6 +369,20 @@ impl Symbols {
             has_pkg_qualifier: false,
         })
     }
+    pub fn publish_outward(
+        &self,
+        writer: &mut impl hirsel_core_ids::published::Publisher,
+        outward: &[bool],
+        indexed: &[bool],
+    ) -> std::io::Result<Self> {
+        let known = Self::default();
+        Ok(Self {
+            strings: writer.outward_indexed_table(&self.strings, outward, indexed)?,
+            index: known.index,
+            single: known.single,
+            has_pkg_qualifier: false,
+        })
+    }
     #[inline(always)]
     pub fn has_own_pkg_qualifier(&self) -> bool {
         self.has_pkg_qualifier

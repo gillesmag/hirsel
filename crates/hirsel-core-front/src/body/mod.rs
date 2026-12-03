@@ -1213,14 +1213,13 @@ struct Cx<'c, 'a, 'e> {
 }
 
 pub(crate) const SILENT_HALT: &str = "emission halted without a reported reason";
-
 impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     fn new(p: &'c Program<'a>, f: usize, e: &'e mut Emitter) -> Self {
         crate::cost_scope!("phase", "body setup");
         let fd = &p.fns[f];
+        p.prepare_item_uses(fd.at);
         let item = p.item(fd.at);
         let info = &p.items[fd.at.module as usize][fd.at.item as usize];
-        // A syntax refusal of this item poisons the statements it lost (PROG-8).
         let refused = !info.resolution.diagnostics.is_empty() || item.range.has_errors;
         let binder_at = info
             .resolution

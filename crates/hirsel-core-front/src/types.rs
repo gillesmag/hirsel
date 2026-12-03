@@ -3,7 +3,7 @@
 //! A type parameter is `Param(i)`, the i-th generic of the definition being read; it
 //! is rigid (OWN-23) and means nothing outside that definition.
 
-use hirsel_core_ids::published::{Map, Publisher, Table};
+use hirsel_core_ids::published::{Publisher, Table};
 use hirsel_core_layout::{Scalar, Vector};
 use rustc_hash::FxHashMap as HashMap;
 use std::hash::BuildHasher;
@@ -106,13 +106,16 @@ impl TypeFlags {
     const PARAM: u8 = 1;
     const HOLE: u8 = 2;
     const ERROR: u8 = 4;
+    const REGION: u8 = 8;
     fn of(t: &impl TyRead, kind: &TyKind) -> Self {
         let flags = match kind {
-            TyKind::Param(_) | TyKind::Region(Root::Generic(_)) => Self::PARAM,
+            TyKind::Param(_) => Self::PARAM,
+            TyKind::Region(Root::Generic(_)) => Self::PARAM | Self::REGION,
+            TyKind::Region(_) => Self::REGION,
             TyKind::Hole => Self::HOLE,
             TyKind::Error => Self::ERROR,
             TyKind::Tuple(xs) | TyKind::Adt(_, xs) => xs.iter().fold(0, |f, &x| f | t.flags(x).0),
-            TyKind::Anchored(x, r) => t.flags(*x).0 | t.flags(*r).0,
+            TyKind::Anchored(x, r) => Self::REGION | t.flags(*x).0 | t.flags(*r).0,
             TyKind::View(x) | TyKind::Array(x, _) => t.flags(*x).0,
             TyKind::Fn(ps, r, _, _) => ps.iter().fold(t.flags(*r).0, |f, &(_, x)| f | t.flags(x).0),
             _ => 0,
@@ -132,7 +135,7 @@ impl TypeEntry {
     }
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Debug, Default, serde::Serialize)]
 pub struct Types {
     base: Option<std::sync::Arc<Types>>,
     #[serde(skip)]
@@ -140,10 +143,24 @@ pub struct Types {
     kinds: Table<TypeEntry>,
     #[serde(skip)]
     map: hashbrown::HashTable<(TyId, u64)>,
-    published_map: Map<TyKind, TyId>,
+    #[serde(skip)]
+    published_answers: Option<Box<std::sync::Mutex<HashMap<TyKind, Option<TyId>>>>>,
     /// One past the largest declaration a published kind names: a kind naming
     /// a later declaration was interned after publication and is not probed.
     published_decls: u32,
+}
+impl Clone for Types {
+    fn clone(&self) -> Self {
+        let has_published = self.published_root().kinds.base_len() > 0;
+        Self {
+            base: self.base.clone(),
+            base_len: self.base_len,
+            kinds: self.kinds.clone(),
+            map: self.map.clone(),
+            published_answers: has_published.then(Box::default),
+            published_decls: self.published_decls,
+        }
+    }
 }
 impl<'de> serde::Deserialize<'de> for Types {
     fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
@@ -151,7 +168,6 @@ impl<'de> serde::Deserialize<'de> for Types {
         struct Wire {
             base: Option<std::sync::Arc<Types>>,
             kinds: Table<TypeEntry>,
-            published_map: Map<TyKind, TyId>,
             published_decls: u32,
         }
         let wire: Wire = serde::Deserialize::deserialize(decoder)?;
@@ -167,25 +183,56 @@ impl<'de> serde::Deserialize<'de> for Types {
             base_len,
             kinds: wire.kinds,
             map,
-            published_map: wire.published_map,
+            published_answers: None,
             published_decls: wire.published_decls,
         })
     }
 }
 impl Types {
+    #[inline(always)]
+    fn published_root(&self) -> &Self {
+        let mut root = self;
+        while let Some(base) = root.base.as_deref() {
+            root = base;
+        }
+        root
+    }
     pub fn publish(&self, writer: &mut impl Publisher) -> std::io::Result<Self> {
+        self.publish_inner(writer, None)
+    }
+    pub fn publish_filtered(
+        &self,
+        writer: &mut impl Publisher,
+        outward: &[bool],
+        indexed: &[bool],
+    ) -> std::io::Result<Self> {
+        self.publish_inner(writer, Some((outward, indexed)))
+    }
+    fn publish_inner(
+        &self,
+        writer: &mut impl Publisher,
+        keep: Option<(&[bool], &[bool])>,
+    ) -> std::io::Result<Self> {
         let rows: Table<TypeEntry> = (0..self.len())
             .map(|i| self.entry(TyId(i as u32)).clone())
             .collect::<Vec<_>>()
             .into();
-        let map: Map<TyKind, TyId> = rows
-            .iter()
-            .enumerate()
-            .map(|(i, k)| (k.kind.clone(), TyId(i as u32)))
-            .collect();
+        let (out_marks, idx_marks): (Vec<bool>, Vec<bool>) = match keep {
+            Some((out, idx)) => (
+                (0..rows.len())
+                    .map(|i| out.get(i).copied().unwrap_or(false))
+                    .collect(),
+                (0..rows.len())
+                    .map(|i| idx.get(i).copied().unwrap_or(false))
+                    .collect(),
+            ),
+            None => (vec![true; rows.len()], vec![true; rows.len()]),
+        };
         let published_decls = rows
             .iter()
-            .filter_map(|k| match k.kind {
+            .enumerate()
+            .filter(|&(i, _)| idx_marks[i])
+            .filter_map(|(_, entry)| match entry.kind {
                 TyKind::Adt(d, _) => Some(d.0 + 1),
                 _ => None,
             })
@@ -194,9 +241,9 @@ impl Types {
         Ok(Self {
             base: None,
             base_len: 0,
-            kinds: writer.table(&rows)?,
+            kinds: writer.outward_keyed_table(&rows, |e| &e.kind, &out_marks, &idx_marks)?,
             map: hashbrown::HashTable::new(),
-            published_map: writer.map(&map)?,
+            published_answers: None,
             published_decls,
         })
     }
@@ -213,10 +260,9 @@ impl Types {
     }
     pub fn overlay(base: std::sync::Arc<Types>) -> Self {
         let base_len = base.len();
+        let has_published = base.published_root().kinds.base_len() > 0;
         Self {
-            // The base's published kinds, asked through this overlay's own
-            // clone, so its answers live as long as the overlay.
-            published_map: base.published_map.clone(),
+            published_answers: has_published.then(Box::default),
             published_decls: base.published_decls,
             base: Some(base),
             base_len,
@@ -239,7 +285,8 @@ impl Types {
     /// declarations published with them, so a kind naming a later one is
     /// absent without a probe.
     fn find_published(&self, k: &TyKind) -> Option<TyId> {
-        let types = self.published_map.len();
+        let published = self.published_root();
+        let types = published.kinds.base_len();
         if types == 0 {
             return None;
         }
@@ -262,7 +309,15 @@ impl Types {
         if !named {
             return None;
         }
-        self.published_map.get(k).copied()
+        if let Some(answers) = &self.published_answers {
+            if let Some(&answer) = answers.lock().unwrap().get(k) {
+                return answer;
+            }
+            let answer = published.kinds.find_published_key(k).map(TyId);
+            answers.lock().unwrap().insert(k.clone(), answer);
+            return answer;
+        }
+        published.kinds.find_published_key(k).map(TyId)
     }
     /// A kind interned in this table or its bases, not in a published prefix:
     /// an overlay asks its own clone of the base's published kinds. A loop, so
@@ -612,6 +667,9 @@ fn subst_open(t: &mut impl TyRead, ty: TyId, args: &[TyId], depth: u32) -> TyId 
 /// Replace the root `from` by the root type `to` (a call's Region parameter by the
 /// region its argument names, MEM-6).
 pub fn reroot(t: &mut impl TyRead, ty: TyId, from: Root, to: TyId) -> TyId {
+    if !has_region(t, ty) {
+        return ty;
+    }
     match t.kind(ty).clone() {
         TyKind::Region(r) if r == from => to,
         TyKind::Anchored(x, root) => {
@@ -649,13 +707,16 @@ pub fn reroot(t: &mut impl TyRead, ty: TyId, from: Root, to: TyId) -> TyId {
 
 /// Close a function/closure declaration's formal roots over its callable binder.
 pub fn bind_callable_roots(t: &mut impl TyRead, ty: TyId) -> TyId {
+    if !has_region(t, ty) {
+        return ty;
+    }
     callable_signature_roots(t, ty, 0, RootSubstitution::Bind)
 }
 
 /// Open only the invoked callable binder. Lexical roots and roots bound by a
 /// nested returned callable remain untouched.
 pub fn open_callable_roots(t: &mut impl TyRead, ty: TyId, roots: &[Option<TyId>]) -> TyId {
-    if roots.iter().all(Option::is_none) {
+    if !has_region(t, ty) || roots.iter().all(Option::is_none) {
         return ty;
     }
     callable_roots(t, ty, 0, RootSubstitution::Open(roots))
@@ -674,6 +735,9 @@ fn callable_roots(
     depth: u32,
     operation: RootSubstitution<'_>,
 ) -> TyId {
+    if !has_region(t, ty) {
+        return ty;
+    }
     match t.kind(ty) {
         TyKind::Region(Root::Parameter(index)) if matches!(operation, RootSubstitution::Bind) => {
             let index = *index;
@@ -806,348 +870,14 @@ pub(crate) fn mentions_error(t: &impl TyRead, ty: TyId) -> bool {
     t.flags(ty).0 & TypeFlags::ERROR != 0
 }
 
-#[cfg(test)]
-mod interner_tests {
-    use super::*;
-
-    #[test]
-    fn type_flags_follow_arguments_roots_and_local_arenas() {
-        let mut t = Types::new();
-        let param = t.intern(TyKind::Param(0));
-        let generic = t.intern(TyKind::Region(Root::Generic(0)));
-        let lexical = t.intern(TyKind::Region(Root::Parameter(0)));
-        let anchored = t.intern(TyKind::Anchored(UNIT, generic));
-        let concrete = t.intern(TyKind::Anchored(UNIT, lexical));
-        let pair = t.intern(TyKind::Tuple(vec![param, HOLE]));
-        let nominal = t.intern(TyKind::Adt(DeclId(0), vec![pair]));
-        let callable = t.intern(TyKind::Fn(
-            vec![(Mode::View, nominal)],
-            UNIT,
-            Marks::NONE,
-            Callable::Scoped,
-        ));
-        for ty in [param, generic, anchored, pair, nominal, callable] {
-            assert!(has_param(&t, ty));
-        }
-        for ty in [UNIT, lexical, concrete, HOLE] {
-            assert!(!has_param(&t, ty));
-        }
-        for ty in [HOLE, pair, nominal, callable] {
-            assert!(has_hole(&t, ty));
-        }
-        for ty in [UNIT, param, generic, lexical, anchored, concrete] {
-            assert!(!has_hole(&t, ty));
-        }
-        let mut a = Local::new(&t);
-        let mut b = Local::new(&t);
-        let x = a.intern(TyKind::Array(pair, 2));
-        let y = b.intern(TyKind::Array(UNIT, 2));
-        assert_eq!(x, y);
-        assert!(has_param(&a, x) && has_hole(&a, x));
-        assert!(!has_param(&b, y) && !has_hole(&b, y));
-        let decoded: Types = serde_json::from_value(serde_json::to_value(&t).unwrap()).unwrap();
-        for i in 0..t.len() {
-            let ty = TyId(i as u32);
-            assert_eq!(has_param(&t, ty), has_param(&decoded, ty));
-            assert_eq!(has_hole(&t, ty), has_hole(&decoded, ty));
-        }
-    }
-
-    #[test]
-    fn querying_type_flags_does_not_walk_the_type_graph() {
-        struct Counted<'a> {
-            types: &'a Types,
-            reads: std::cell::Cell<usize>,
-        }
-        impl TyRead for Counted<'_> {
-            fn kind(&self, ty: TyId) -> &TyKind {
-                self.reads.set(self.reads.get() + 1);
-                self.types.kind(ty)
-            }
-            fn mk(&mut self, _: TyKind) -> TyId {
-                unreachable!()
-            }
-            fn flags(&self, ty: TyId) -> TypeFlags {
-                self.types.flags(ty)
-            }
-        }
-        let mut t = Types::new();
-        let mut ty = t.intern(TyKind::Param(0));
-        for _ in 0..64 {
-            ty = t.intern(TyKind::View(ty));
-        }
-        let counted = Counted {
-            types: &t,
-            reads: Default::default(),
-        };
-        assert!(has_param(&counted, ty));
-        assert!(!has_hole(&counted, ty));
-        assert_eq!(
-            counted.reads.get(),
-            0,
-            "a predicate re-walked the type graph"
-        );
-    }
-
-    #[test]
-    fn local_type_index_survives_growth_and_compares_full_keys() {
-        let base = Types::new();
-        let mut local = Local::new(&base);
-        let mut ids = vec![];
-        for n in 0..256 {
-            ids.push(local.intern(TyKind::Tuple(vec![UNIT; n])));
-        }
-        for (n, &id) in ids.iter().enumerate().rev() {
-            assert_eq!(local.intern(TyKind::Tuple(vec![UNIT; n])), id);
-            assert!(matches!(local.kind(id), TyKind::Tuple(xs) if xs.len() == n));
-        }
-        assert_eq!(local.len(), base.len() + 256);
-        assert_eq!(local.intern(TyKind::Unit), UNIT);
-        assert_eq!(local.len(), base.len() + 256);
-        let arguments = vec![UNIT; 1024];
-        let address = arguments.as_ptr();
-        let id = local.intern(TyKind::Tuple(arguments));
-        let TyKind::Tuple(stored) = local.kind(id) else {
-            panic!("tuple")
-        };
-        assert_eq!(stored.as_ptr(), address, "interner cloned its vector key");
-    }
-
-    #[test]
-    fn published_type_names_are_shared_between_body_arenas() {
-        let (index, modules) = crate::tests::program_inputs("type Local { n: u64 }\n");
-        let p = crate::Program::declare(&index, &modules);
-        let id = p
-            .types
-            .kinds
-            .own_iter()
-            .enumerate()
-            .find_map(|(i, entry)| {
-                matches!(entry.kind, TyKind::Adt(_, _)).then_some(TyId(i as u32))
-            })
-            .unwrap();
-        let first = Local::with_program(&p);
-        let ptr = first.with_layout_name(&p.decls, id, |name| name.as_ptr());
-        let second = Local::with_program(&p);
-        second.with_layout_name(&p.decls, id, |name| {
-            assert!(matches!(name, std::borrow::Cow::Borrowed(_)));
-            assert_eq!(name.as_ptr(), ptr);
-            assert_eq!(
-                name,
-                crate::decls::uncached_layout_name(&p.decls, &second, id)
-            );
-        });
-    }
-
-    #[test]
-    fn layout_names_reuse_shared_argument_spellings() {
-        let (index, modules) = crate::tests::program_inputs("type Local { n: u64 }\n");
-        let p = crate::Program::declare(&index, &modules);
-        let mut local = Local::with_decls(&p.types, &p.decls);
-        let pair = local.intern(TyKind::Tuple(vec![
-            scalar(Scalar::U32),
-            scalar(Scalar::Bool),
-        ]));
-        let array = local.intern(TyKind::Array(pair, 4));
-        assert_eq!(local.layout_name(&p.decls, array), "Inline[(u32, bool), 4]");
-        local.with_layout_name(&p.decls, pair, |name| {
-            assert!(matches!(name, std::borrow::Cow::Borrowed(_)));
-            assert_eq!(name, "(u32, bool)");
-        });
-        let viewed = local.intern(TyKind::View(pair));
-        assert_eq!(local.layout_name(&p.decls, viewed), "View[(u32, bool)]");
-    }
-
-    #[test]
-    fn layout_names_are_local_to_the_arena_and_declarations() {
-        let (index, modules) = crate::tests::program_inputs("type Local { n: u64 }\n");
-        let p = crate::Program::declare(&index, &modules);
-        let d = p
-            .decls
-            .iter()
-            .position(|d| d.path.0.name == "Local")
-            .unwrap();
-        let mut renamed = p.decls.clone();
-        renamed[d].path.0.name = "Other".into();
-        let mut first = Local::with_decls(&p.types, &p.decls);
-        let nominal = first.intern(TyKind::Adt(DeclId(d as u32), vec![]));
-        let expected = p.decls[d].path.to_string();
-        assert_eq!(first.layout_name(&p.decls, nominal), expected);
-        first.with_layout_name(&p.decls, nominal, |name| {
-            assert!(matches!(name, std::borrow::Cow::Borrowed(_)));
-            assert_eq!(name, expected);
-        });
-        first.with_layout_name(&renamed, nominal, |name| {
-            assert!(matches!(name, std::borrow::Cow::Owned(_)));
-            assert_eq!(name, renamed[d].path.to_string());
-        });
-        assert_eq!(first.layout_name(&p.decls, nominal), expected);
-        assert_eq!(
-            first.layout_name(&renamed, nominal),
-            renamed[d].path.to_string()
-        );
-        assert_eq!(first.layout_name(&p.decls, nominal), expected);
-        let a = first.intern(TyKind::Array(nominal, 2));
-        let mut second = Local::with_decls(&p.types, &p.decls);
-        assert_eq!(
-            second.intern(TyKind::Adt(DeclId(d as u32), vec![])),
-            nominal
-        );
-        let b = second.intern(TyKind::Array(nominal, 3));
-        assert_eq!(a, b);
-        assert_eq!(
-            first.layout_name(&p.decls, a),
-            format!("Inline[{expected}, 2]")
-        );
-        assert_eq!(
-            second.layout_name(&p.decls, b),
-            format!("Inline[{expected}, 3]")
-        );
-        let anchor = first.intern(TyKind::Region(Root::Local(4)));
-        let anchored = first.intern(TyKind::Anchored(a, anchor));
-        assert_eq!(
-            first.layout_name(&p.decls, anchored),
-            first.layout_name(&p.decls, a)
-        );
-        let view = first.intern(TyKind::View(anchored));
-        assert_eq!(
-            first.layout_name(&p.decls, view),
-            format!("View[Inline[{expected}, 2]]")
-        );
-    }
-
-    #[test]
-    fn overlay_ids_do_not_grow_suffixes_or_escape_local_arenas() {
-        let mut base = Types::new();
-        let tuple = TyKind::Tuple(vec![scalar(Scalar::U64)]);
-        let id = base.intern(tuple.clone());
-        let base = std::sync::Arc::new(base);
-        let mut program = Types::overlay(base.clone());
-        let start = program.len();
-        for _ in 0..3 {
-            assert_eq!(program.intern(tuple.clone()), id);
-            assert_eq!(program.len(), start);
-            assert_eq!(program.kind(id), &tuple);
-        }
-        let pair = TyKind::Tuple(vec![id, id]);
-        let pair_id = program.intern(pair.clone());
-        assert_eq!(pair_id, TyId(start as u32));
-        assert_eq!(program.intern(pair), pair_id);
-        assert_eq!(program.len(), start + 1);
-        let mut first = Local::new(&program);
-        for _ in 0..3 {
-            assert_eq!(first.intern(tuple.clone()), id);
-            assert_eq!(first.len(), program.len());
-        }
-        let two = TyKind::Array(pair_id, 2);
-        let first_id = first.intern(two.clone());
-        assert_eq!(first_id, TyId(program.len() as u32));
-        assert_eq!(first.intern(two.clone()), first_id);
-        assert_eq!(first.len(), program.len() + 1);
-        let mut second = Local::new(&program);
-        assert_eq!(second.intern(tuple), id);
-        let three = TyKind::Array(pair_id, 3);
-        let second_id = second.intern(three.clone());
-        assert_eq!(first_id, second_id);
-        assert_eq!(first.kind(first_id), &two);
-        assert_eq!(second.kind(second_id), &three);
-        assert_eq!(program.find_interned(&two, None), None);
-        assert_eq!(base.len(), start);
-        let wire = serde_json::to_value(&program).unwrap();
-        assert_eq!(
-            wire.as_object()
-                .unwrap()
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            ["base", "kinds", "published_decls", "published_map"]
-        );
-        let decoded: Types = serde_json::from_value(wire).unwrap();
-        assert_eq!(decoded.len(), program.len());
-        for i in 0..program.len() {
-            assert_eq!(decoded.kind(TyId(i as u32)), program.kind(TyId(i as u32)));
-        }
-        let mut nested = Types::overlay(std::sync::Arc::new(decoded));
-        let before = nested.len();
-        let added = nested.intern(TyKind::Array(pair_id, 7));
-        assert_eq!(added, TyId(before as u32));
-        assert_eq!(nested.len(), before + 1);
-        assert_eq!(nested.kind(pair_id), program.kind(pair_id));
-        assert_eq!(nested.kind(added), &TyKind::Array(pair_id, 7));
-    }
+/// Whether `ty` mentions a region root or anchored type anywhere.
+#[inline(always)]
+pub(crate) fn has_region(t: &impl TyRead, ty: TyId) -> bool {
+    t.flags(ty).0 & TypeFlags::REGION != 0
 }
 
 #[cfg(test)]
-mod callable_roots_tests {
-    use super::*;
-    #[test]
-    fn unchanged_callable_roots_do_not_reintern_composites() {
-        struct Existing<'a>(&'a Types);
-        impl TyRead for Existing<'_> {
-            fn kind(&self, ty: TyId) -> &TyKind {
-                self.0.kind(ty)
-            }
-            fn mk(&mut self, _: TyKind) -> TyId {
-                panic!("unchanged root substitution must reuse the interned type")
-            }
-        }
-        let mut t = Types::new();
-        let region = t.intern(TyKind::Region(Root::Generic(0)));
-        let anchored = t.intern(TyKind::Anchored(UNIT, region));
-        let view = t.intern(TyKind::View(anchored));
-        let array = t.intern(TyKind::Array(view, 2));
-        let tuple = t.intern(TyKind::Tuple(vec![array, scalar(Scalar::U64)]));
-        let nominal = t.intern(TyKind::Adt(DeclId(0), vec![tuple]));
-        let nested = t.intern(TyKind::Fn(
-            vec![(Mode::View, nominal)],
-            tuple,
-            Marks::NONE,
-            Callable::Scoped,
-        ));
-        let outer = t.intern(TyKind::Fn(
-            vec![(Mode::Mut, nested)],
-            nominal,
-            Marks::WAITS,
-            Callable::Plain,
-        ));
-        let mut existing = Existing(&t);
-        assert_eq!(bind_callable_roots(&mut existing, outer), outer);
-        assert_eq!(
-            open_callable_roots(&mut existing, outer, &[Some(region)]),
-            outer
-        );
-    }
+mod interner_tests;
 
-    #[test]
-    fn opening_a_callable_preserves_a_nested_binder() {
-        let mut t = Types::new();
-        let lexical = t.intern(TyKind::Region(Root::Parameter(0)));
-        let inner = t.intern(TyKind::Region(Root::CallableParameter {
-            depth: 0,
-            index: 0,
-        }));
-        let a = t.intern(TyKind::Anchored(scalar(Scalar::U64), lexical));
-        let b = t.intern(TyKind::Anchored(scalar(Scalar::U64), inner));
-        let pair = t.intern(TyKind::Tuple(vec![a, b]));
-        let nested = t.intern(TyKind::Fn(vec![], pair, Marks::NONE, Callable::Plain));
-        let outer = t.intern(TyKind::Fn(vec![], nested, Marks::NONE, Callable::Plain));
-        let closed = bind_callable_roots(&mut t, outer);
-        let TyKind::Fn(_, nested, _, _) = t.kind(closed) else {
-            unreachable!()
-        };
-        let nested = *nested;
-        let actual = t.intern(TyKind::Region(Root::Local(99)));
-        let opened = open_callable_roots(&mut t, nested, &[Some(actual)]);
-        let TyKind::Fn(_, pair, _, _) = t.kind(opened) else {
-            unreachable!()
-        };
-        let TyKind::Tuple(xs) = t.kind(*pair) else {
-            unreachable!()
-        };
-        assert_eq!(
-            t.kind(xs[0]),
-            &TyKind::Anchored(scalar(Scalar::U64), actual)
-        );
-        assert_eq!(t.kind(xs[1]), &TyKind::Anchored(scalar(Scalar::U64), inner));
-    }
-}
+#[cfg(test)]
+mod callable_roots_tests;

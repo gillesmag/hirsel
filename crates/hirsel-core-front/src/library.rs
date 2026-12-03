@@ -50,6 +50,13 @@ impl<T> Rows<T> {
     pub fn reserve(&mut self, additional: usize) {
         self.own.reserve(additional);
     }
+    pub(crate) fn extend_own(&mut self, rows: Vec<T>) {
+        if self.own.is_empty() {
+            self.own = rows;
+        } else {
+            self.own.extend(rows);
+        }
+    }
     /// Drop own rows from `len` on; library rows stay.
     pub fn truncate(&mut self, len: usize) {
         self.own.truncate(len - self.base_len);
@@ -113,18 +120,243 @@ pub struct Library {
     pub definitions: Arc<Table<Option<Def>>>,
 }
 impl Library {
+    /// Types transitively reachable from outward definitions, built-in roles,
+    /// core/codec helpers, and constants. Value types (params, results, fields)
+    /// are packed outward first; bare `fd.callable` signatures stay indexed in
+    /// the tail so declaration work does not read unused callable rows.
+    fn reachable_rows(&self, outward: &[bool]) -> (Vec<bool>, Vec<bool>, Vec<bool>, Vec<bool>) {
+        let mut ty_seen = vec![false; self.types.len()];
+        let mut decl_seen = vec![false; self.decls.len()];
+        let mut fn_seen = vec![false; self.fns.len()];
+        let mut ty_work = Vec::new();
+        let mut decl_work = Vec::new();
+        let mut fn_work = Vec::new();
+        let mark_ty = |seen: &mut [bool], work: &mut Vec<TyId>, t: TyId| {
+            let i = t.0 as usize;
+            if i < seen.len() && !seen[i] {
+                seen[i] = true;
+                work.push(t);
+            }
+        };
+        let mark_decl = |seen: &mut [bool], work: &mut Vec<DeclId>, d: DeclId| {
+            let i = d.index();
+            if i < seen.len() && !seen[i] {
+                seen[i] = true;
+                work.push(d);
+            }
+        };
+        let mark_fn = |seen: &mut [bool], work: &mut Vec<usize>, f: usize| {
+            if f < seen.len() && !seen[f] {
+                seen[f] = true;
+                work.push(f);
+            }
+        };
+        for i in 0..self.types.len() {
+            let t = TyId(i as u32);
+            if matches!(
+                self.types.kind(t),
+                TyKind::Error
+                    | TyKind::Never
+                    | TyKind::Unit
+                    | TyKind::Scalar(_)
+                    | TyKind::Region(_)
+                    | TyKind::Param(_)
+                    | TyKind::Hole
+                    | TyKind::Vector(_)
+            ) {
+                mark_ty(&mut ty_seen, &mut ty_work, t);
+            }
+        }
+        for c in self.constants.iter() {
+            mark_ty(&mut ty_seen, &mut ty_work, c.ty);
+            if let Some(v) = c.value {
+                mark_ty(&mut ty_seen, &mut ty_work, v.ty);
+            }
+            if let Some(targets) = c.targets {
+                for v in targets {
+                    mark_ty(&mut ty_seen, &mut ty_work, v.ty);
+                }
+            }
+        }
+        for p in self.constant_parts.iter() {
+            mark_ty(&mut ty_seen, &mut ty_work, p.ty);
+        }
+        for (i, &is_out) in outward.iter().enumerate() {
+            if is_out && let Some(def) = self.definitions.get(i).copied().flatten() {
+                match def {
+                    Def::Type(d) => mark_decl(&mut decl_seen, &mut decl_work, d),
+                    Def::Fn(f) => mark_fn(&mut fn_seen, &mut fn_work, f as usize),
+                }
+            }
+        }
+        for (d, decl) in self.decls.iter().enumerate() {
+            if decl.visibility.is_public()
+                || decl.role.is_some()
+                || decl.structural
+                || decl.path.package_is("core", "1")
+            {
+                mark_decl(&mut decl_seen, &mut decl_work, DeclId(d as u32));
+            }
+        }
+        for (f, fd) in self.fns.iter().enumerate() {
+            if fd.visibility.is_public()
+                || fd.drop_of.is_some()
+                || fd.clone_of.is_some()
+                || self.core_operations.get(f).copied().flatten().is_some()
+                || fd.path.package_is("core", "1")
+                || fd.path.0.modules.first().map(String::as_str) == Some("codec")
+            {
+                mark_fn(&mut fn_seen, &mut fn_work, f);
+            }
+        }
+        let drain = |decl_seen: &mut [bool],
+                     fn_seen: &mut [bool],
+                     ty_seen: &mut [bool],
+                     decl_work: &mut Vec<DeclId>,
+                     fn_work: &mut Vec<usize>,
+                     ty_work: &mut Vec<TyId>| {
+            while !decl_work.is_empty() || !fn_work.is_empty() || !ty_work.is_empty() {
+                while let Some(d) = decl_work.pop() {
+                    let decl = &self.decls[d.index()];
+                    match &decl.body {
+                        DeclBody::Record(fields) => {
+                            for f in fields {
+                                mark_ty(ty_seen, ty_work, f.ty);
+                            }
+                        }
+                        DeclBody::Variant(cases) => {
+                            for c in cases {
+                                for f in &c.fields {
+                                    mark_ty(ty_seen, ty_work, f.ty);
+                                }
+                            }
+                        }
+                        DeclBody::Alias(ty) => mark_ty(ty_seen, ty_work, *ty),
+                    }
+                    if let Some(f) = decl.finalizer {
+                        mark_fn(fn_seen, fn_work, f as usize);
+                    }
+                    if let Some(f) = decl.clone_body {
+                        mark_fn(fn_seen, fn_work, f as usize);
+                    }
+                    if let Some(extra) = &decl.extra {
+                        if let Some(codec) = &extra.codec {
+                            if let Some(maker) = codec.maker {
+                                mark_fn(fn_seen, fn_work, maker as usize);
+                            }
+                            if let Some(via) = &codec.via {
+                                mark_ty(ty_seen, ty_work, via.ty);
+                            }
+                            for r in &codec.removed {
+                                for f in &r.fields {
+                                    mark_ty(ty_seen, ty_work, f.ty);
+                                }
+                            }
+                        }
+                        if let Some(validate) = &extra.validate
+                            && let Some(f) = validate.function
+                        {
+                            mark_fn(fn_seen, fn_work, f as usize);
+                        }
+                    }
+                }
+                while let Some(f) = fn_work.pop() {
+                    let fd = &self.fns[f];
+                    mark_ty(ty_seen, ty_work, fd.result);
+                    for p in &fd.params {
+                        mark_ty(ty_seen, ty_work, p.ty);
+                    }
+                    for &r in &fd.region_anchors {
+                        mark_ty(ty_seen, ty_work, r);
+                    }
+                    for &(a, b) in &fd.outlives {
+                        mark_ty(ty_seen, ty_work, a);
+                        mark_ty(ty_seen, ty_work, b);
+                    }
+                }
+                while let Some(t) = ty_work.pop() {
+                    match self.types.kind(t) {
+                        TyKind::Tuple(xs) => {
+                            for &x in xs {
+                                mark_ty(ty_seen, ty_work, x);
+                            }
+                        }
+                        TyKind::Array(x, _) | TyKind::View(x) => {
+                            mark_ty(ty_seen, ty_work, *x);
+                        }
+                        TyKind::Anchored(x, r) => {
+                            mark_ty(ty_seen, ty_work, *x);
+                            mark_ty(ty_seen, ty_work, *r);
+                        }
+                        TyKind::Adt(d, xs) => {
+                            mark_decl(decl_seen, decl_work, *d);
+                            for &x in xs {
+                                mark_ty(ty_seen, ty_work, x);
+                            }
+                        }
+                        TyKind::Fn(ps, r, _, _) => {
+                            for &(_, x) in ps {
+                                mark_ty(ty_seen, ty_work, x);
+                            }
+                            mark_ty(ty_seen, ty_work, *r);
+                        }
+                        TyKind::Error
+                        | TyKind::Never
+                        | TyKind::Unit
+                        | TyKind::Scalar(_)
+                        | TyKind::Region(_)
+                        | TyKind::Param(_)
+                        | TyKind::Hole
+                        | TyKind::Vector(_) => {}
+                    }
+                }
+            }
+        };
+        drain(
+            &mut decl_seen,
+            &mut fn_seen,
+            &mut ty_seen,
+            &mut decl_work,
+            &mut fn_work,
+            &mut ty_work,
+        );
+        let ty_outward = ty_seen.clone();
+        for (f, &seen) in fn_seen.iter().enumerate() {
+            if seen {
+                mark_ty(&mut ty_seen, &mut ty_work, self.fns[f].callable);
+            }
+        }
+        drain(
+            &mut decl_seen,
+            &mut fn_seen,
+            &mut ty_seen,
+            &mut decl_work,
+            &mut fn_work,
+            &mut ty_work,
+        );
+        (decl_seen, fn_seen, ty_outward, ty_seen)
+    }
+
     /// `outward` marks the definitions other packages can name.
     pub fn publish(&self, writer: &mut impl Publisher, outward: &[bool]) -> std::io::Result<Self> {
+        let (outward_decls, outward_fns, _outward_types, indexed_types) =
+            self.reachable_rows(outward);
         Ok(Self {
             has_test_functions: self.has_test_functions,
-            types: Arc::new(self.types.publish(writer)?),
-            decls: Arc::new(writer.table(&self.decls)?),
-            fns: Arc::new(writer.table(&self.fns)?),
+            types: Arc::new(
+                self.types
+                    .publish_filtered(writer, &indexed_types, &indexed_types)?,
+            ),
+            decls: Arc::new(writer.outward_table(&self.decls, &outward_decls)?),
+            fns: Arc::new(writer.outward_table(&self.fns, &outward_fns)?),
             constants: Arc::new(writer.table(&self.constants)?),
-            constant_parts: Arc::new(writer.table(&self.constant_parts)?),
+            constant_parts: Arc::new(writer.cold_table(&self.constant_parts)?),
             constant_strings: Arc::new(writer.table(&self.constant_strings)?),
             constant_ids: Arc::new(writer.table(&self.constant_ids)?),
-            paths: writer.map(&self.paths)?,
+            paths: writer.outward_indexed_map(&self.paths, &|def| match *def {
+                Def::Type(d) => outward_decls.get(d.index()).copied().unwrap_or(false),
+                Def::Fn(f) => outward_fns.get(f as usize).copied().unwrap_or(false),
+            })?,
             modules: self.modules,
             definitions: Arc::new(writer.outward_table(&self.definitions, outward)?),
             core_operations: Arc::new(writer.table(&self.core_operations)?),

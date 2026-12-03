@@ -825,20 +825,20 @@ impl Driver {
             inputs,
             stamps,
             index: Arc::new(product.index.publish(&mut writer)?),
-            files: writer.table(&files.into())?,
-            sources: writer.map(&sources)?,
+            files: writer.cold_table(&files.into())?,
+            sources: writer.cold_map(&sources)?,
             headers: Arc::new(
                 product
                     .headers
                     .seal(&product.index)?
                     .publish(&mut writer, &outward)?,
             ),
-            anchors: writer.map(&anchors)?,
-            offsets: writer.map(&offsets)?,
+            anchors: writer.cold_map(&anchors)?,
+            offsets: writer.cold_map(&offsets)?,
             declarations: store.put(&encode(&library.publish(&mut writer, &outward)?)?)?,
-            definitions: writer.map(&definitions)?,
+            definitions: writer.cold_map(&definitions)?,
             columns: writer.map(&product.columns.requirements.clone().into_iter().collect())?,
-            values: writer.map(&values)?,
+            values: writer.cold_map(&values)?,
             diagnostics: writer.table(&product.diagnostics.clone().into())?,
             incomplete: writer.table(&product.incomplete.clone().into())?,
             resources: writer.table(&product.resources.clone().into())?,

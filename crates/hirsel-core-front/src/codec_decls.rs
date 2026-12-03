@@ -84,12 +84,15 @@ impl Program<'_> {
     /// Binds each codec declaration of this program to its derived maker, the function
     /// `<Name>$codec` the syntax derive generated beside it in the same module.
     pub(crate) fn bind_codec_makers(&mut self) {
-        let mut makers = std::collections::HashMap::new();
+        let mut makers = rustc_hash::FxHashMap::default();
         for f in self.fns.base_len()..self.fns.len() {
             let path = &self.fns[f].path.0;
             if let Some(owner) = path.name.strip_suffix("$codec") {
                 makers.insert((&path.package, &path.modules, owner), f as u32);
             }
+        }
+        if makers.is_empty() {
+            return;
         }
         let mut bound = vec![];
         for d in self.decls.base_len()..self.decls.len() {

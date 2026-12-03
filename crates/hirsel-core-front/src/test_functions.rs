@@ -3,7 +3,7 @@
 use crate::{Def, ERROR, ItemRef, Mode, Program, TyId, TyKind, UNIT, refusal};
 use hirsel_core_resolve::Target;
 use hirsel_core_syntax::NodeKind;
-use std::collections::HashSet;
+use rustc_hash::FxHashSet as HashSet;
 
 /// The capability types the host grants (CAP-4). A test takes any of them; an entry
 /// takes these and `Args`.

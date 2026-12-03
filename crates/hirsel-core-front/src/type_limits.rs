@@ -123,6 +123,20 @@ impl<'d> Expansion<'d> {
     }
 
     fn extent_at(&mut self, t: &mut impl TyRead, ty: TyId, level: u32) -> Result<Extent, TooDeep> {
+        match t.kind(ty) {
+            TyKind::Error
+            | TyKind::Never
+            | TyKind::Unit
+            | TyKind::Scalar(_)
+            | TyKind::Region(_)
+            | TyKind::Param(_)
+            | TyKind::Fn(..)
+            | TyKind::View(_)
+            | TyKind::Hole
+            | TyKind::Vector(_) => return Ok(Extent::LEAF),
+            TyKind::Adt(d, _) if self.decls[d.index()].role.is_some() => return Ok(Extent::LEAF),
+            _ => {}
+        }
         if let Some(&e) = self.counted.get(&ty) {
             return Ok(e);
         }
@@ -133,19 +147,62 @@ impl<'d> Expansion<'d> {
             return Ok(Extent::LEAF);
         }
         let mut e = Extent::LEAF;
-        let mut result = Ok(());
-        for part in self.parts(t, ty) {
-            match self.extent_at(t, part, level + 1) {
-                Ok(p) => e.include(p),
-                Err(deep) => {
-                    result = Err(deep);
-                    break;
+        let result = match t.kind(ty) {
+            TyKind::Array(x, _) | TyKind::Anchored(x, _) => {
+                let x = *x;
+                match self.extent_at(t, x, level + 1) {
+                    Ok(p) => {
+                        e.include(p);
+                        Ok(())
+                    }
+                    Err(deep) => Err(deep),
                 }
             }
-            if self.stop_at_limit && !e.within() {
-                break;
+            TyKind::Adt(d, args) if args.is_empty() => {
+                let decl = &self.decls[d.index()];
+                match &decl.body {
+                    DeclBody::Alias(x) => match self.extent_at(t, *x, level + 1) {
+                        Ok(p) => {
+                            e.include(p);
+                            Ok(())
+                        }
+                        Err(deep) => Err(deep),
+                    },
+                    _ => {
+                        let mut res = Ok(());
+                        for f in decl.all_fields() {
+                            match self.extent_at(t, f.ty, level + 1) {
+                                Ok(p) => e.include(p),
+                                Err(deep) => {
+                                    res = Err(deep);
+                                    break;
+                                }
+                            }
+                            if self.stop_at_limit && !e.within() {
+                                break;
+                            }
+                        }
+                        res
+                    }
+                }
             }
-        }
+            _ => {
+                let mut res = Ok(());
+                for part in self.parts(t, ty) {
+                    match self.extent_at(t, part, level + 1) {
+                        Ok(p) => e.include(p),
+                        Err(deep) => {
+                            res = Err(deep);
+                            break;
+                        }
+                    }
+                    if self.stop_at_limit && !e.within() {
+                        break;
+                    }
+                }
+                res
+            }
+        };
         self.open.remove(&ty);
         result?;
         self.counted.insert(ty, e);

@@ -287,12 +287,13 @@ pub struct NameIndex {
 impl NameIndex {
     pub fn publish(&self, writer: &mut impl Publisher) -> std::io::Result<Self> {
         let mut result = self.clone();
-        result.symbols = Arc::new(self.symbols.publish(writer)?);
+        let outward = self.outward();
+        let (out_syms, idx_syms) = self.outward_symbols(&outward);
+        result.symbols = Arc::new(self.symbols.publish_outward(writer, &out_syms, &idx_syms)?);
         result.modules = writer.table(&self.modules)?;
         result.packages = writer.table(&self.packages)?;
-        let outward = self.outward();
         result.definitions = writer.outward_table(&self.definitions, &outward)?;
-        result.members = writer.outward_map(&self.members, &|d: &DefinitionId| {
+        result.members = writer.outward_indexed_map(&self.members, &|d: &DefinitionId| {
             outward.get(d.0 as usize).copied().unwrap_or(false)
         })?;
         result.occurrences = writer.map(&self.occurrences)?;
@@ -310,7 +311,15 @@ impl NameIndex {
         for &(s, d) in &self.variants {
             variants.entry(s).or_default().push(d);
         }
-        result.published_variants = writer.map(&variants.into_iter().collect())?;
+        result.published_variants =
+            writer.outward_indexed_map(&variants.into_iter().collect(), &|defs: &Vec<
+                DefinitionId,
+            >| {
+                defs.iter().any(|d| {
+                    outward.get(d.0 as usize).copied().unwrap_or(false)
+                        && !self.definitions[d.0 as usize].opaque
+                })
+            })?;
         result.variants.clear();
         Ok(result)
     }

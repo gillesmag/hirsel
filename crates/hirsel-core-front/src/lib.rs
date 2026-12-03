@@ -112,8 +112,8 @@ pub(crate) fn refusal(rule: &str, primary: Site, message: impl Into<String>) -> 
 
 pub(crate) struct ItemInfo {
     pub resolution: std::sync::Arc<Resolution>,
-    /// Node index to its entry in `resolution.names`, or `u32::MAX`.
-    pub uses: Vec<u32>,
+    /// Node index to its entry in `resolution.names`, or `u32::MAX`, built on first lookup.
+    pub uses: std::sync::OnceLock<Vec<u32>>,
 }
 
 struct TupleCodecProtocol {
@@ -738,23 +738,16 @@ impl<'a> Program<'a> {
     ) -> Self {
         let (library, library_data) = library.unzip();
         let mut refusals = index.diagnostics.clone();
-        let items = modules
-            .iter()
-            .zip(resolutions)
-            .map(|(m, rows)| {
-                m.syntax
-                    .items()
-                    .zip(rows)
-                    .map(|(item, resolution)| {
+        let items = resolutions
+            .into_iter()
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|resolution| {
                         refusals.extend(resolution.diagnostics.iter().cloned());
-                        let mut uses = vec![
-                            u32::MAX;
-                            (item.range.nodes.end - item.range.nodes.start) as usize
-                        ];
-                        for (k, u) in resolution.names.iter().enumerate() {
-                            uses[(u.node.0 - item.range.nodes.start) as usize] = k as u32;
+                        ItemInfo {
+                            resolution,
+                            uses: std::sync::OnceLock::new(),
                         }
-                        ItemInfo { resolution, uses }
                     })
                     .collect()
             })
@@ -855,12 +848,25 @@ impl<'a> Program<'a> {
     pub(crate) fn target(&self, at: ItemRef, n: NodeId) -> Option<&Target> {
         Some(&self.resolved(at, n)?.target)
     }
+    pub(crate) fn prepare_item_uses(&self, at: ItemRef) {
+        let info = &self.items[at.module as usize][at.item as usize];
+        info.uses.get_or_init(|| {
+            let range = &self.item(at).range.nodes;
+            let mut uses = vec![u32::MAX; (range.end - range.start) as usize];
+            for (k, u) in info.resolution.names.iter().enumerate() {
+                uses[(u.node.0 - range.start) as usize] = k as u32;
+            }
+            uses
+        });
+    }
     pub(crate) fn resolved(&self, at: ItemRef, n: NodeId) -> Option<&ResolvedUse> {
         let info = &self.items[at.module as usize][at.item as usize];
-        let k = *info
-            .uses
-            .get((n.0 - self.item(at).range.nodes.start) as usize)?;
-        (k != u32::MAX).then(|| &info.resolution.names[k as usize])
+        if let Some(uses) = info.uses.get() {
+            let range = &self.item(at).range.nodes;
+            let k = *uses.get((n.0 - range.start) as usize)?;
+            return (k != u32::MAX).then(|| &info.resolution.names[k as usize]);
+        }
+        info.resolution.names.iter().find(|u| u.node == n)
     }
 
     pub(crate) fn is_core_never(&self, id: DefinitionId) -> bool {

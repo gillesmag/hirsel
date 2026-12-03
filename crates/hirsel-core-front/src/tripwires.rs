@@ -21,6 +21,7 @@ impl Program<'_> {
         let Some(body) = function.body else {
             return (Vec::new(), Vec::new());
         };
+        self.prepare_item_uses(function.at);
         let tree = self.item(function.at).tree;
         let mut sites = Vec::new();
         let mut fails = Vec::new();

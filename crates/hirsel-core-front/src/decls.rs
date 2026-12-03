@@ -428,8 +428,11 @@ impl Program<'_> {
         self.by_path.reserve(items, |&d| {
             rustc_hash::FxBuildHasher.hash_one(crate::def_path(decls, fns, d))
         });
-        self.fns.reserve(items);
-        self.decls.reserve(items);
+        if functions {
+            self.fns.reserve(items);
+        } else {
+            self.decls.reserve(items);
+        }
         for (m, module) in self.modules.iter().enumerate().skip(self.library_modules) {
             let mut module_path = None;
             for (i, item) in module.syntax.items().enumerate() {
@@ -2674,37 +2677,7 @@ pub(crate) fn scoped_payload(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty:
     }
 }
 
-/// Scoped roots are part of a callable's result contract; expression values keep
-/// them in anchor facts instead. Nested callable signatures retain their contracts.
-pub(crate) fn erase_scoped_result(
-    decls: &crate::Rows<TypeDecl>,
-    t: &mut impl TyRead,
-    ty: TyId,
-) -> TyId {
-    if !scoped_payload(decls, t, ty) {
-        return ty;
-    }
-    match t.kind(ty).clone() {
-        TyKind::Anchored(x, _) => erase_scoped_result(decls, t, x),
-        TyKind::Tuple(mut xs) => {
-            for x in &mut xs {
-                *x = erase_scoped_result(decls, t, *x);
-            }
-            t.mk(TyKind::Tuple(xs))
-        }
-        TyKind::Adt(d, mut xs) => {
-            for x in &mut xs {
-                *x = erase_scoped_result(decls, t, *x);
-            }
-            t.mk(TyKind::Adt(d, xs))
-        }
-        TyKind::Array(x, n) => {
-            let x = erase_scoped_result(decls, t, x);
-            t.mk(TyKind::Array(x, n))
-        }
-        _ => ty,
-    }
-}
+pub(crate) use type_queries::erase_scoped_result;
 
 /// Every scoped result component must retain its declared region contract.
 pub(crate) fn scoped_result_rooted(

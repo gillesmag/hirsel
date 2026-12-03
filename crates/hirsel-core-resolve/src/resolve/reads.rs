@@ -192,8 +192,8 @@ impl ResolutionScratch {
         self.recorded.resize(index.symbols.len(), [0; 10]);
         self.module_heads.resize(index.symbols.len(), None);
         if self.paths1.is_empty() {
-            self.paths1.resize(32, Path1Entry::default());
-            self.paths2.resize(64, Path2Entry::default());
+            self.paths1.resize(128, Path1Entry::default());
+            self.paths2.resize(128, Path2Entry::default());
         }
         if self.seen.generation == 1 {
             self.recorded.fill([0; 10]);
@@ -277,5 +277,75 @@ impl ResolutionScratch {
         r.scratch.labels.clear();
         r.scratch.loops.clear();
         r.out
+    }
+}
+
+impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
+    pub(super) fn use_simple_path<
+        const TYPE_CONTEXT: bool,
+        const CONSTRUCT: bool,
+        const CALLEE: bool,
+    >(
+        &mut self,
+        n: NodeId,
+        token: TokenId,
+        flags: u8,
+        generation: u32,
+    ) {
+        let name = self.name(token);
+        if TYPE_CONTEXT && builtin(name) {
+            self.out.names.push(ResolvedUse {
+                node: n,
+                target: Target::Builtin(name),
+                projections: Span::default(),
+            });
+            return;
+        }
+        if !RECORD_LOCAL {
+            let ns = if TYPE_CONTEXT {
+                Namespace::Type
+            } else {
+                Namespace::Value
+            };
+            if let Some(target) = self.local_target(n, name, ns) {
+                self.out.names.push(ResolvedUse {
+                    node: n,
+                    target,
+                    projections: Span::default(),
+                });
+                return;
+            }
+        }
+        let slot = name.0 as usize & 127;
+        let cached = self.scratch.paths1[slot];
+        if cached.generation == generation
+            && (!RECORD_LOCAL || cached.scope == self.scope_id)
+            && cached.name == name
+            && cached.flags == flags
+        {
+            self.out.names.push(ResolvedUse {
+                node: n,
+                target: cached.target,
+                projections: Span::default(),
+            });
+            return;
+        }
+        let before = self.out.diagnostics.len();
+        let target = self.bare_target::<TYPE_CONTEXT, CONSTRUCT>(n, name);
+        let target = self.foreign_use(n, token, target, CALLEE);
+        if !self.lost && self.out.diagnostics.len() == before && target != Target::Missing {
+            self.scratch.paths1[slot] = Path1Entry {
+                generation,
+                scope: self.scope_id,
+                name,
+                flags,
+                target,
+            };
+        }
+        self.out.names.push(ResolvedUse {
+            node: n,
+            target,
+            projections: Span::default(),
+        });
     }
 }

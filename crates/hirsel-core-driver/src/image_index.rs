@@ -16,18 +16,21 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A section's page size class. A hash-probed section of small rows, and a
-/// section with outward rows, is read densely and takes large pages; any
-/// other is read at a few scattered rows and takes small ones.
-#[derive(Clone, Copy)]
+/// section with outward rows, is read densely and takes large pages; cold
+/// tables and private tails pack into large cold pages to keep `Sections` small;
+/// any other is read at a few scattered rows and takes small ones.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Class {
     Small,
     Large,
+    Cold,
 }
 impl Class {
     fn size(self) -> usize {
         match self {
             Class::Small => 2048,
-            Class::Large => 8192,
+            Class::Large => 6144,
+            Class::Cold => 57344,
         }
     }
 }
@@ -40,6 +43,7 @@ const DENSE_ROW: usize = 17;
 pub(crate) struct Sections {
     pub pages: Vec<ContentHash>,
     pub tables: Vec<Section>,
+    pub outwards: Vec<Outward>,
 }
 impl Sections {
     /// The record the image root names.
@@ -51,7 +55,7 @@ impl Sections {
 pub(crate) struct Section {
     rows: Run,
     slots: Option<Slots>,
-    outward: Option<Outward>,
+    outward: Option<u32>,
 }
 
 /// Items on consecutive pages. The first page is `first`, where the run starts
@@ -92,14 +96,38 @@ fn home(hash: u64, homes: u32) -> u32 {
 }
 
 /// The marked rows sit first, in row order, and the rest after them, in row
-/// order. `ranks[w]` counts the marked rows before row `64 * w`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// order. `ranks[w]` counts the marked rows before row `64 * w`, rebuilt on load
+/// so `Sections` does not store derived rank words.
+#[derive(Clone, Debug)]
 struct Outward {
     bits: Vec<u8>,
     ranks: Vec<u32>,
     count: u32,
 }
+impl Serialize for Outward {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        (&self.bits, self.count).serialize(serializer)
+    }
+}
+impl<'de> Deserialize<'de> for Outward {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (bits, count): (Vec<u8>, u32) = Deserialize::deserialize(deserializer)?;
+        let ranks = Self::build_ranks(&bits);
+        Ok(Self { bits, ranks, count })
+    }
+}
 impl Outward {
+    fn build_ranks(bits: &[u8]) -> Vec<u32> {
+        let mut ranks = Vec::with_capacity(bits.len().div_ceil(8));
+        let mut count = 0u32;
+        for chunk in bits.chunks(8) {
+            ranks.push(count);
+            let mut bytes = [0u8; 8];
+            bytes[..chunk.len()].copy_from_slice(chunk);
+            count += u64::from_le_bytes(bytes).count_ones();
+        }
+        ranks
+    }
     fn new(marks: &[bool]) -> io::Result<Self> {
         let mut bits = vec![0u8; marks.len().div_ceil(8)];
         let mut ranks = Vec::with_capacity(marks.len().div_ceil(64));
@@ -184,8 +212,9 @@ pub(crate) struct Writer {
     /// Each page's item count and the offset of every `STRIDE`th item.
     items: Vec<(u16, Vec<u16>)>,
     /// The page still taking items in each class.
-    open: [Option<u32>; 2],
+    open: [Option<u32>; 3],
     tables: Vec<Section>,
+    outwards: Vec<Outward>,
 }
 impl Writer {
     /// The written tables read back through `reader`, the published image's own.
@@ -194,22 +223,59 @@ impl Writer {
             reader,
             pages: Vec::new(),
             items: Vec::new(),
-            open: [None; 2],
+            open: [None; 3],
             tables: Vec::new(),
+            outwards: Vec::new(),
         }
+    }
+    fn intern_outward(&mut self, outward: Outward) -> io::Result<u32> {
+        if let Some(pos) = self
+            .outwards
+            .iter()
+            .position(|o| o.count == outward.count && o.bits == outward.bits)
+        {
+            return Ok(pos as u32);
+        }
+        let id = u32::try_from(self.outwards.len()).map_err(|_| too_large())?;
+        self.outwards.push(outward);
+        Ok(id)
     }
     /// Place `items` in order. A run that fills a page starts on a fresh one;
     /// a smaller run shares the class's open page. An item larger than a page
-    /// is a page of its own.
-    fn run(&mut self, class: Class, items: &[&[u8]]) -> io::Result<Run> {
-        let size = class.size();
+    /// is a page of its own. When `tail` splits outward rows from a private
+    /// tail, the tail begins on a fresh page of `tail_class` (`Class::Small`)
+    /// so occasional private hits never pull in a large or cold page.
+    fn run(
+        &mut self,
+        class: Class,
+        items: &[&[u8]],
+        tail: Option<(usize, Class)>,
+    ) -> io::Result<Run> {
+        let split = tail.filter(|&(s, _)| s < items.len());
+        let first_class = match split {
+            Some((0, tail_class)) => tail_class,
+            _ => class,
+        };
+        let split_at = match split {
+            Some((s, tail_class)) if s > 0 => Some((s, tail_class)),
+            _ => None,
+        };
+        let first_size = first_class.size();
         let total: usize = items.iter().map(|i| varint_len(i.len()) + i.len()).sum();
-        if total >= size {
-            self.open[class as usize] = None;
+        if split_at.is_some() || total >= first_size {
+            self.open[first_class as usize] = None;
         }
         let mut run = Run::default();
         let mut current = None;
+        let mut active = first_class;
         for (position, item) in items.iter().enumerate() {
+            if let Some((s, tail_class)) = split_at
+                && position == s
+            {
+                active = tail_class;
+                self.open[tail_class as usize] = None;
+            }
+            let size = active.size();
             let position = u32::try_from(position).map_err(|_| too_large())?;
             let need = varint_len(item.len()) + item.len();
             let fits = |p: u32| {
@@ -217,7 +283,7 @@ impl Writer {
                 n < usize::from(u16::MAX)
                     && self.pages[p as usize].len() + need + trailer(n + 1) <= size
             };
-            let page = match self.open[class as usize].filter(|&p| fits(p)) {
+            let page = match self.open[active as usize].filter(|&p| fits(p)) {
                 Some(page) => page,
                 None => {
                     let page = u32::try_from(self.pages.len()).map_err(|_| too_large())?;
@@ -226,7 +292,7 @@ impl Writer {
                     page
                 }
             };
-            self.open[class as usize] = (need + trailer(1) <= size).then_some(page);
+            self.open[active as usize] = (need + trailer(1) <= size).then_some(page);
             let bytes = &mut self.pages[page as usize];
             let (count, marks) = &mut self.items[page as usize];
             let index = u32::from(*count);
@@ -249,24 +315,34 @@ impl Writer {
             }
             current = Some(page);
         }
+        if let Some((_, tail_class)) = split_at {
+            self.open[tail_class as usize] = None;
+        }
         Ok(run)
     }
     /// `keys[i]` is the length of row `i`'s leading key bytes, for a map;
-    /// `outward` marks the rows placed first.
+    /// `outward` marks the rows placed first; `indexed` marks the rows entered
+    /// into `slots` (all rows when `None`).
     fn section(
         &mut self,
         rows: &[Vec<u8>],
         keys: Option<&[usize]>,
         outward: Option<&[bool]>,
+        indexed: Option<&[bool]>,
+        cold: bool,
     ) -> io::Result<Descriptor> {
         let len = u32::try_from(rows.len()).map_err(|_| too_large())?;
         let bytes: usize = rows.iter().map(Vec::len).sum();
-        let class = if outward.is_some() || (keys.is_some() && bytes <= DENSE_ROW * rows.len()) {
+        let class = if cold {
+            Class::Cold
+        } else if (outward.is_some() && bytes <= 24 * rows.len())
+            || (keys.is_some() && bytes <= DENSE_ROW * rows.len())
+        {
             Class::Large
         } else {
             Class::Small
         };
-        let order: Vec<&[u8]> = match outward {
+        let (order, outward_count): (Vec<&[u8]>, Option<usize>) = match outward {
             Some(marks) => {
                 if marks.len() != rows.len() {
                     return Err(io::Error::other(
@@ -279,19 +355,34 @@ impl Writer {
                         .filter(move |&(_, &m)| m == want)
                         .map(|(r, _)| &r[..])
                 };
-                marked(true).chain(marked(false)).collect()
+                let count = marks.iter().filter(|&&m| m).count();
+                (marked(true).chain(marked(false)).collect(), Some(count))
             }
-            None => rows.iter().map(|r| &r[..]).collect(),
+            None => (rows.iter().map(|r| &r[..]).collect(), None),
         };
-        let rows_run = self.run(class, &order)?;
+        let cold_tail = indexed.is_some() || bytes > 64 * rows.len();
+        let tail = outward_count.and_then(|c| {
+            if cold_tail {
+                Some((c, Class::Cold))
+            } else if class == Class::Large {
+                Some((c, Class::Small))
+            } else {
+                None
+            }
+        });
+        let rows_run = self.run(class, &order, tail)?;
         let slots = match keys {
-            Some(keys) => Some(self.slots(class, rows, keys)?),
+            Some(keys) => Some(self.slots(class, rows, keys, indexed)?),
             None => None,
         };
+        let outward = outward
+            .filter(|_| outward_count.is_some_and(|c| c < rows.len()))
+            .map(|marks| Outward::new(marks).and_then(|o| self.intern_outward(o)))
+            .transpose()?;
         self.tables.push(Section {
             rows: rows_run,
             slots,
-            outward: outward.map(Outward::new).transpose()?,
+            outward,
         });
         Ok(Descriptor {
             namespace: self.reader.namespace(),
@@ -299,16 +390,24 @@ impl Writer {
             len,
         })
     }
-    fn slots(&mut self, class: Class, rows: &[Vec<u8>], keys: &[usize]) -> io::Result<Slots> {
-        // Nine slots in ten are full: a sorted search stops at a greater tag.
-        let homes = u32::try_from((rows.len() * 10).div_ceil(9).max(1)).map_err(|_| too_large())?;
+    fn slots(
+        &mut self,
+        class: Class,
+        rows: &[Vec<u8>],
+        keys: &[usize],
+        indexed: Option<&[bool]>,
+    ) -> io::Result<Slots> {
         let wide = u16::try_from(rows.len()).is_err();
         let mut hashed: Vec<(u64, u64)> = rows
             .iter()
             .zip(keys)
             .enumerate()
+            .filter(|&(row, _)| indexed.is_none_or(|marks| marks[row]))
             .map(|(row, (bytes, &key))| (key_hash(&bytes[..key]), row as u64))
             .collect();
+        // Nine slots in ten are full: a sorted search stops at a greater tag.
+        let homes =
+            u32::try_from((hashed.len() * 10).div_ceil(9).max(1)).map_err(|_| too_large())?;
         hashed.sort_unstable();
         let mut slots = Slots {
             run: Run::default(),
@@ -338,7 +437,7 @@ impl Writer {
             })
             .collect();
         let items: Vec<&[u8]> = chunks.iter().map(|c| &c[..]).collect();
-        slots.run = self.run(class, &items)?;
+        slots.run = self.run(class, &items, None)?;
         slots.len = u32::try_from(words.len()).map_err(|_| too_large())?;
         slots.per = per as u32;
         Ok(slots)
@@ -360,6 +459,7 @@ impl Writer {
             Sections {
                 pages: hashes,
                 tables: self.tables,
+                outwards: self.outwards,
             },
             pages,
         ))
@@ -400,7 +500,7 @@ impl Publisher for Writer {
         &mut self,
         table: &Table<T>,
     ) -> io::Result<Table<T>> {
-        let descriptor = self.section(&encode_rows(table.iter())?, None, None)?;
+        let descriptor = self.section(&encode_rows(table.iter())?, None, None, None, false)?;
         self.reader.table(descriptor)
     }
     fn indexed_table<T: Clone + Serialize + serde::de::DeserializeOwned + Send + Sync + 'static>(
@@ -409,8 +509,68 @@ impl Publisher for Writer {
     ) -> io::Result<Table<T>> {
         let rows = encode_rows(table.iter())?;
         let keys = rows.iter().map(Vec::len).collect::<Vec<_>>();
-        let descriptor = self.section(&rows, Some(&keys), None)?;
+        let descriptor = self.section(&rows, Some(&keys), None, None, false)?;
         self.reader.table(descriptor)
+    }
+    fn outward_indexed_table<
+        T: Clone + Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
+    >(
+        &mut self,
+        table: &Table<T>,
+        outward: &[bool],
+        indexed: &[bool],
+    ) -> io::Result<Table<T>> {
+        let rows = encode_rows(table.iter())?;
+        let keys = rows.iter().map(Vec::len).collect::<Vec<_>>();
+        let descriptor = self.section(&rows, Some(&keys), Some(outward), Some(indexed), false)?;
+        self.reader.table(descriptor)
+    }
+    fn outward_keyed_table<
+        T: Clone + Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
+        K: Serialize,
+    >(
+        &mut self,
+        table: &Table<T>,
+        key: impl Fn(&T) -> &K,
+        outward: &[bool],
+        indexed: &[bool],
+    ) -> io::Result<Table<T>> {
+        let mut rows = Vec::with_capacity(table.len());
+        let mut keys = Vec::with_capacity(table.len());
+        for row in table.iter() {
+            let encoded = encode_row(row)?;
+            let key_bytes = encode_row(key(row))?;
+            debug_assert!(encoded.starts_with(&key_bytes));
+            keys.push(key_bytes.len());
+            rows.push(encoded);
+        }
+        let descriptor = self.section(&rows, Some(&keys), Some(outward), Some(indexed), false)?;
+        self.reader.table(descriptor)
+    }
+    fn cold_table<T: Clone + Serialize + serde::de::DeserializeOwned + Send + Sync + 'static>(
+        &mut self,
+        table: &Table<T>,
+    ) -> io::Result<Table<T>> {
+        let descriptor = self.section(&encode_rows(table.iter())?, None, None, None, true)?;
+        self.reader.table(descriptor)
+    }
+    fn cold_map<
+        K: Clone
+            + Ord
+            + std::hash::Hash
+            + Serialize
+            + serde::de::DeserializeOwned
+            + Send
+            + Sync
+            + 'static,
+        V: Clone + Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
+    >(
+        &mut self,
+        map: &Map<K, V>,
+    ) -> io::Result<Map<K, V>> {
+        let (rows, keys, _) = map_rows(map)?;
+        let descriptor = self.section(&rows, Some(&keys), None, None, true)?;
+        self.reader.map(descriptor)
     }
     fn map<
         K: Clone
@@ -427,7 +587,7 @@ impl Publisher for Writer {
         map: &Map<K, V>,
     ) -> io::Result<Map<K, V>> {
         let (rows, keys, _) = map_rows(map)?;
-        let descriptor = self.section(&rows, Some(&keys), None)?;
+        let descriptor = self.section(&rows, Some(&keys), None, None, false)?;
         self.reader.map(descriptor)
     }
     fn outward_table<T: Clone + Serialize + serde::de::DeserializeOwned + Send + Sync + 'static>(
@@ -435,7 +595,13 @@ impl Publisher for Writer {
         table: &Table<T>,
         outward: &[bool],
     ) -> io::Result<Table<T>> {
-        let descriptor = self.section(&encode_rows(table.iter())?, None, Some(outward))?;
+        let descriptor = self.section(
+            &encode_rows(table.iter())?,
+            None,
+            Some(outward),
+            None,
+            false,
+        )?;
         self.reader.table(descriptor)
     }
     fn outward_map<
@@ -455,7 +621,27 @@ impl Publisher for Writer {
     ) -> io::Result<Map<K, V>> {
         let (rows, keys, values) = map_rows(map)?;
         let marks: Vec<bool> = values.into_iter().map(outward).collect();
-        let descriptor = self.section(&rows, Some(&keys), Some(&marks))?;
+        let descriptor = self.section(&rows, Some(&keys), Some(&marks), None, false)?;
+        self.reader.map(descriptor)
+    }
+    fn outward_indexed_map<
+        K: Clone
+            + Ord
+            + std::hash::Hash
+            + Serialize
+            + serde::de::DeserializeOwned
+            + Send
+            + Sync
+            + 'static,
+        V: Clone + Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
+    >(
+        &mut self,
+        map: &Map<K, V>,
+        outward: &dyn Fn(&V) -> bool,
+    ) -> io::Result<Map<K, V>> {
+        let (rows, keys, values) = map_rows(map)?;
+        let marks: Vec<bool> = values.into_iter().map(outward).collect();
+        let descriptor = self.section(&rows, Some(&keys), Some(&marks), Some(&marks), false)?;
         self.reader.map(descriptor)
     }
 }
@@ -651,66 +837,18 @@ impl DiskIndex {
             .item(index)
             .ok_or_else(|| damaged(pages))
     }
-    pub fn checked_pages(&self) -> usize {
-        self.checked.load(Ordering::Relaxed)
-    }
-    pub fn decoded_rows(&self) -> usize {
-        self.rows.load(Ordering::Relaxed)
-    }
-}
-#[cold]
-fn damaged(pages: &Pages) -> io::Error {
-    io::Error::other(format!(
-        "core image {} is damaged: a section reference is outside its pages; rebuild the image",
-        pages.image
-    ))
-}
-fn section(pages: &Pages, table: Descriptor) -> io::Result<&Section> {
-    pages
-        .sections
-        .tables
-        .get(table.table as usize)
-        .ok_or_else(|| damaged(pages))
-}
-/// Row `index`'s bytes, which the caller has checked is below the table's length.
-fn row_bytes<'a>(
-    index: &DiskIndex,
-    pages: &'a Pages,
-    section: &Section,
-    row: u32,
-) -> io::Result<&'a [u8]> {
-    let position = match &section.outward {
-        None => row,
-        Some(outward) => outward.position(row).ok_or_else(|| damaged(pages))?,
-    };
-    index.item(pages, &section.rows, position)
-}
-impl Source for DiskIndex {
-    fn row(&self, table: Descriptor, index: u32) -> io::Result<Vec<u8>> {
-        let _image = crate::meter::ImageIndex::start(crate::meter::ImageIndexKind::Row);
-        let pages = self.installed()?;
-        if index >= table.len {
-            return Err(damaged(pages));
-        }
-        let bytes = row_bytes(self, pages, section(pages, table)?, index)?.to_vec();
-        self.rows.fetch_add(1, Ordering::Relaxed);
-        Ok(bytes)
-    }
-    /// A row starts with its key's encoding. Every query encodes as the table's
-    /// key type, whose encoding is prefix-free, so a matching prefix is an
-    /// exact key match.
-    fn find(&self, table: Descriptor, key: &[u8]) -> io::Result<Option<u32>> {
-        let _image = crate::meter::ImageIndex::start(crate::meter::ImageIndexKind::Probe);
-        let pages = self.installed()?;
-        let section = section(pages, table)?;
-        let slots = section
-            .slots
-            .as_ref()
-            .ok_or_else(|| io::Error::other("published table has no key index"))?;
+    fn probe_slots(
+        &self,
+        pages: &Pages,
+        table: Descriptor,
+        section: &Section,
+        slots: &Slots,
+        key: &[u8],
+        hash: u64,
+    ) -> io::Result<Option<u32>> {
         if slots.per == 0 {
             return Err(damaged(pages));
         }
-        let hash = key_hash(key);
         let row_bits = slots.row_bits();
         let row_mask = (1u64 << row_bits) - 1;
         let tag = hash >> (64 - row_bits);
@@ -752,242 +890,71 @@ impl Source for DiskIndex {
         }
         Ok(None)
     }
+    pub fn checked_pages(&self) -> usize {
+        self.checked.load(Ordering::Relaxed)
+    }
+    pub fn decoded_rows(&self) -> usize {
+        self.rows.load(Ordering::Relaxed)
+    }
+}
+#[cold]
+fn damaged(pages: &Pages) -> io::Error {
+    io::Error::other(format!(
+        "core image {} is damaged: a section reference is outside its pages; rebuild the image",
+        pages.image
+    ))
+}
+fn section(pages: &Pages, table: Descriptor) -> io::Result<&Section> {
+    pages
+        .sections
+        .tables
+        .get(table.table as usize)
+        .ok_or_else(|| damaged(pages))
+}
+/// Row `index`'s bytes, which the caller has checked is below the table's length.
+fn row_bytes<'a>(
+    index: &DiskIndex,
+    pages: &'a Pages,
+    section: &Section,
+    row: u32,
+) -> io::Result<&'a [u8]> {
+    let position = match section.outward {
+        None => row,
+        Some(id) => pages
+            .sections
+            .outwards
+            .get(id as usize)
+            .and_then(|outward| outward.position(row))
+            .ok_or_else(|| damaged(pages))?,
+    };
+    index.item(pages, &section.rows, position)
+}
+impl Source for DiskIndex {
+    fn row(&self, table: Descriptor, index: u32) -> io::Result<Vec<u8>> {
+        let _image = crate::meter::ImageIndex::start(crate::meter::ImageIndexKind::Row);
+        let pages = self.installed()?;
+        if index >= table.len {
+            return Err(damaged(pages));
+        }
+        let bytes = row_bytes(self, pages, section(pages, table)?, index)?.to_vec();
+        self.rows.fetch_add(1, Ordering::Relaxed);
+        Ok(bytes)
+    }
+    /// A row starts with its key's encoding. Every query encodes as the table's
+    /// key type, whose encoding is prefix-free, so a matching prefix is an
+    /// exact key match.
+    fn find(&self, table: Descriptor, key: &[u8]) -> io::Result<Option<u32>> {
+        let _image = crate::meter::ImageIndex::start(crate::meter::ImageIndexKind::Probe);
+        let pages = self.installed()?;
+        let section = section(pages, table)?;
+        let slots = section
+            .slots
+            .as_ref()
+            .ok_or_else(|| io::Error::other("published table has no key index"))?;
+        let hash = key_hash(key);
+        self.probe_slots(pages, table, section, slots, key, hash)
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use hirsel_core_ids::{DefPath, published::decode_row};
-
-    /// Two string keys whose hashes agree in the compact tag, so in a small map
-    /// they share a home slot and a tag and only the row bytes tell them apart.
-    fn colliding() -> (String, String) {
-        let mut seen = std::collections::HashMap::new();
-        for i in 0u64.. {
-            let key = format!("k{i}");
-            let hash = key_hash(&encode_row(&key).unwrap());
-            if let Some(other) = seen.insert(hash >> 48, key.clone()) {
-                return (other, key);
-            }
-        }
-        unreachable!()
-    }
-
-    /// Law: a query encodes as the stored key it names, for every published
-    /// key type and the type it is queried by; a new pair belongs here.
-    #[test]
-    fn queries_encode_as_their_stored_keys() {
-        use hirsel_core_front::{TyId, TyKind};
-        use hirsel_core_ids::published::with_lookup_key;
-        use hirsel_core_resolve::ModuleId;
-        use hirsel_core_syntax::Symbol;
-        fn same<K: Serialize, Q: Serialize + ?Sized>(stored: &K, query: &Q) {
-            let bytes = encode_row(stored).unwrap();
-            assert_eq!(with_lookup_key(stored, <[u8]>::to_vec), bytes);
-            assert_eq!(with_lookup_key(query, <[u8]>::to_vec), bytes);
-        }
-        let text: Arc<str> = Arc::from("library\0é");
-        same(&text, &*text);
-        let path = DefPath::from_full("library@1/parent/child").unwrap();
-        same(&path, &path);
-        same(&ModuleId(3), &ModuleId(3));
-        same(&Symbol(9), &Symbol(9));
-        same(&(ModuleId(3), Symbol(9)), &(ModuleId(3), Symbol(9)));
-        same(&(ModuleId(3), 4u32), &(ModuleId(3), 4u32));
-        same(&(Symbol(1), Symbol(2)), &(Symbol(1), Symbol(2)));
-        let kind = TyKind::Tuple(vec![TyId(1), TyId(2)]);
-        same(&kind, &kind);
-    }
-
-    /// Law: every query against the published sections answers what a linear
-    /// scan of the published rows answers: the row with that key, or none.
-    #[test]
-    fn section_lookups_agree_with_a_linear_scan_of_the_rows() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::image(dir.path()).unwrap();
-        let namespace = ContentHash::of_bytes(b"section-lookup-law");
-        let index = Arc::new(DiskIndex::new(dir.path()).unwrap());
-        let reader = Reader::new(namespace, index.clone());
-        let (a, b) = colliding();
-        let big = vec![7u8; 3 * Class::Large.size() + 5];
-        let strings: Vec<(String, Vec<u8>)> = ["a", "ab", "", "a\0"]
-            .into_iter()
-            .map(String::from)
-            .chain([a.clone(), b.clone()])
-            .enumerate()
-            .map(|(i, k)| {
-                (
-                    k,
-                    if i == 1 {
-                        big.clone()
-                    } else {
-                        vec![i as u8; 900]
-                    },
-                )
-            })
-            .collect();
-        let parent = DefPath::from_full("library@1/parent").unwrap();
-        let child = DefPath::from_full("library@1/parent/child").unwrap();
-        let paths = vec![(parent.clone(), 1u32), (child.clone(), 2)];
-        let numbers: Vec<(u64, u64)> = (0..3000).map(|i| (i * 7919, i)).collect();
-        let lone = vec![(a.clone(), vec![1u8])];
-        let rows: Vec<Vec<u8>> = (0..40).map(|i| vec![i as u8; 1000 + i]).collect();
-
-        let mut writer = Writer::new(reader.clone());
-        writer.map::<String, Vec<u8>>(&Map::default()).unwrap();
-        writer
-            .map(&strings.iter().cloned().collect::<Map<_, _>>())
-            .unwrap();
-        writer
-            .map(&paths.iter().cloned().collect::<Map<_, _>>())
-            .unwrap();
-        writer
-            .map(&numbers.iter().cloned().collect::<Map<_, _>>())
-            .unwrap();
-        writer
-            .map(&lone.iter().cloned().collect::<Map<_, _>>())
-            .unwrap();
-        writer.table(&Table::<Vec<u8>>::default()).unwrap();
-        writer.table(&Table::from(rows.clone())).unwrap();
-        writer.table(&Table::from(vec![big.clone()])).unwrap();
-        let spellings = [b.as_str(), "aa", "", a.as_str(), "a"];
-        let names = writer
-            .indexed_table(&Table::from(spellings.map(Arc::<str>::from).to_vec()))
-            .unwrap();
-        // Outward rows move ahead of the others within and across words of 64
-        // marks, and an entry is found by its key wherever its row is placed.
-        let marks: Vec<bool> = (0..200)
-            .map(|i| i % 3 == 0 || (64..70).contains(&i))
-            .collect();
-        let marked: Vec<Vec<u8>> = (0..200).map(|i| vec![i as u8; 1 + i % 40]).collect();
-        let outward = writer
-            .outward_table(&Table::from(marked.clone()), &marks)
-            .unwrap();
-        let outward_map = writer
-            .outward_map(
-                &numbers.iter().cloned().collect::<Map<_, _>>(),
-                &|v: &u64| v % 5 == 0,
-            )
-            .unwrap();
-        let (sections, _) = writer.finish(&store).unwrap();
-        let hash = store.put(&sections.encode().unwrap()).unwrap();
-        // Read back through the store, as an opened image is.
-        index.open(hash, hash);
-        let lens: Vec<u32> = [0, strings.len(), 2, numbers.len(), 1, 0, rows.len(), 1]
-            .map(|n| n as u32)
-            .into();
-        let d = |table: usize| Descriptor {
-            namespace,
-            table: table as u32,
-            len: lens[table],
-        };
-
-        fn check<K, V>(index: &DiskIndex, d: Descriptor, rows: &[(K, V)], queries: &[K])
-        where
-            K: Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
-            V: serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
-        {
-            for query in rows.iter().map(|(k, _)| k).chain(queries) {
-                let expected = rows.iter().find(|(k, _)| k == query).map(|(_, v)| v);
-                let found = index
-                    .find(d, &encode_row(query).unwrap())
-                    .unwrap()
-                    .map(|i| {
-                        decode_row::<(K, V)>(&index.row(d, i).unwrap())
-                            .expect("a published row decodes")
-                    });
-                match (&found, expected) {
-                    (Some((k, v)), Some(e)) => assert!(k == query && v == e, "{query:?}"),
-                    (None, None) => {}
-                    _ => panic!("{query:?}: found {found:?}, a scan finds {expected:?}"),
-                }
-            }
-        }
-        let absent: Vec<String> = ["b", "abc", "\0", "aa"].map(String::from).into();
-        check::<String, Vec<u8>>(&index, d(0), &[], &absent);
-        check(&index, d(1), &strings, &absent);
-        let other = DefPath::from_full("library@1/parent/other").unwrap();
-        check(&index, d(2), &paths, &[other]);
-        check(&index, d(3), &numbers, &[1, 7918, u64::MAX]);
-        check(&index, d(4), &lone, &[b.clone()]);
-        for (i, row) in rows.iter().enumerate() {
-            assert_eq!(index.row(d(6), i as u32).unwrap(), encode_row(row).unwrap());
-        }
-        assert_eq!(index.row(d(7), 0).unwrap(), encode_row(&big).unwrap());
-        for (ordinal, spelling) in spellings.iter().enumerate() {
-            assert_eq!(names.find_published(*spelling), Some(ordinal as u32));
-            assert_eq!(&*names[ordinal], *spelling);
-        }
-        assert_eq!(names.find_published("ab"), None);
-        for (i, row) in marked.iter().enumerate() {
-            assert_eq!(&outward[i], row, "outward row {i}");
-        }
-        for &(key, value) in numbers.iter().step_by(7) {
-            assert_eq!(outward_map.get(&key), Some(&value));
-        }
-        assert_eq!(outward_map.get(&1), None);
-    }
-
-    #[test]
-    fn a_wide_slot_preserves_a_row_ordinal_above_the_compact_range() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::image(dir.path()).unwrap();
-        let namespace = ContentHash::of_bytes(b"wide-slot-law");
-        let index = Arc::new(DiskIndex::new(dir.path()).unwrap());
-        let reader = Reader::new(namespace, index.clone());
-        let mut writer = Writer::new(reader);
-        let high_row = u32::from(u16::MAX);
-        let map = writer
-            .map(&(0..=high_row).map(|key| (key, key * 3)).collect())
-            .unwrap();
-        let (sections, _) = writer.finish(&store).unwrap();
-        let hash = store.put(&sections.encode().unwrap()).unwrap();
-        index.open(hash, hash);
-        assert_eq!(map.get(&0), Some(&0));
-        assert_eq!(map.get(&high_row), Some(&(high_row * 3)));
-        assert_eq!(map.get(&(high_row + 1)), None);
-    }
-
-    /// Law: lookups racing from several threads on a cold image answer what
-    /// the published rows say, the first decode of a row winning for all,
-    /// whether they ask the image's map or race one request's clone of it.
-    #[test]
-    fn concurrent_lookups_on_a_cold_image_answer_as_the_rows() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::image(dir.path()).unwrap();
-        let namespace = ContentHash::of_bytes(b"concurrent-lookup-law");
-        let index = Arc::new(DiskIndex::new(dir.path()).unwrap());
-        let reader = Reader::new(namespace, index.clone());
-        let numbers: Vec<(u64, u64)> = (0..3000).map(|i| (i * 7919, i * i)).collect();
-        let names: Vec<String> = (0..500).map(|i| format!("name {i}")).collect();
-        let mut writer = Writer::new(reader.clone());
-        let map = writer
-            .map(&numbers.iter().cloned().collect::<Map<_, _>>())
-            .unwrap();
-        let table = writer.table(&Table::from(names.clone())).unwrap();
-        let (sections, _) = writer.finish(&store).unwrap();
-        let hash = store.put(&sections.encode().unwrap()).unwrap();
-        index.open(hash, hash);
-        let expected: Vec<Option<u64>> = (0..3000 * 7919)
-            .step_by(7919 / 3)
-            .map(|k| numbers.iter().find(|(n, _)| *n == k).map(|(_, v)| *v))
-            .collect();
-        let request = map.clone();
-        std::thread::scope(|scope| {
-            for t in 0..8 {
-                let map = if t % 2 == 0 { &request } else { &map };
-                let (table, expected, names) = (&table, &expected, &names);
-                scope.spawn(move || {
-                    let keys: Vec<u64> = (0..3000 * 7919).step_by(7919 / 3).collect();
-                    for n in 0..keys.len() {
-                        let i = (n + t * 997) % keys.len();
-                        assert_eq!(map.get(&keys[i]).copied(), expected[i], "key {}", keys[i]);
-                        let row = (n * 7 + t) % names.len();
-                        assert_eq!(table[row], names[row]);
-                    }
-                });
-            }
-        });
-        assert!(expected.iter().any(Option::is_some) && expected.iter().any(Option::is_none));
-    }
-}
+mod tests;

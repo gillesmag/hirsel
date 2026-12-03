@@ -12,8 +12,24 @@ impl Program<'_> {
         let target = self.target(at, path).copied();
         let decl = match target {
             Some(Target::Builtin(name)) => {
-                let Some(s) = Scalar::from_name(self.index.symbols.text(name)) else {
-                    if name == hirsel_core_syntax::sym::SIMD {
+                use hirsel_core_syntax::sym;
+                let scalar_ty = match name {
+                    sym::BOOL => Some(Scalar::Bool),
+                    sym::CHAR => Some(Scalar::Char),
+                    sym::I8 => Some(Scalar::I8),
+                    sym::I16 => Some(Scalar::I16),
+                    sym::I32 => Some(Scalar::I32),
+                    sym::I64 => Some(Scalar::I64),
+                    sym::U8 => Some(Scalar::U8),
+                    sym::U16 => Some(Scalar::U16),
+                    sym::U32 => Some(Scalar::U32),
+                    sym::U64 => Some(Scalar::U64),
+                    sym::F32 => Some(Scalar::F32),
+                    sym::F64 => Some(Scalar::F64),
+                    _ => None,
+                };
+                let Some(s) = scalar_ty else {
+                    if name == sym::SIMD {
                         self.refusals.push(refusal(
                             "SEM-11",
                             site,
@@ -93,17 +109,10 @@ impl Program<'_> {
             });
         }
         if !d.structural {
+            let check_element = role == Some(Role::Cell)
+                && !crate::element::exempt(self.index, self.modules[at.module as usize].id);
             for (i, (t, s)) in args.iter().enumerate() {
-                let element = (role == Some(Role::Cell)
-                    && !crate::element::exempt(self.index, self.modules[at.module as usize].id))
-                .then(|| generics.iter().map(|g| g.bounds).collect());
-                self.pending.push(Pending::NotScoped {
-                    ty: *t,
-                    site: *s,
-                    element,
-                });
                 if d.generics[i].region {
-                    self.pending.pop();
                     if !matches!(self.types.kind(*t), TyKind::Region(_)) && *t != ERROR {
                         self.refusals.push(refusal(
                             "MEM-6",
@@ -113,7 +122,16 @@ impl Program<'_> {
                     }
                     continue;
                 }
-                if matches!(self.types.kind(*t), TyKind::Region(_)) {
+                if check_element || t.0 >= HOLE.0 {
+                    let element =
+                        check_element.then(|| generics.iter().map(|g| g.bounds).collect());
+                    self.pending.push(Pending::NotScoped {
+                        ty: *t,
+                        site: *s,
+                        element,
+                    });
+                }
+                if t.0 >= HOLE.0 && matches!(self.types.kind(*t), TyKind::Region(_)) {
                     self.refusals.push(
                         refusal("LANG-12", *s, "a type parameter takes a type, not a region")
                             .with_comparison("region", "type"),

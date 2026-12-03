@@ -11,7 +11,7 @@ mod private_access;
 mod qualified;
 mod reads;
 pub use reads::ResolutionScratch;
-use reads::{ReadSet, ReadWord, lookup_key};
+use reads::lookup_key;
 
 /// Expression nesting the resolver walks before it refuses the item as a resource
 /// refusal (PROG-6).
@@ -503,47 +503,12 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
         let flags = u8::from(type_context) | (u8::from(construct) << 1) | (u8::from(CALLEE) << 2);
         let generation = self.scratch.seen.generation;
         if simple {
-            let token = node.token.unwrap();
-            let name = self.name(token);
-            if type_context && builtin(name) {
-                self.out.names.push(ResolvedUse {
-                    node: n,
-                    target: Target::Builtin(name),
-                    projections: Span::default(),
-                });
-                return;
-            }
-            let slot = name.0 as usize & 31;
-            let cached = self.scratch.paths1[slot];
-            if cached.generation == generation
-                && cached.scope == self.scope_id
-                && cached.name == name
-                && cached.flags == flags
-            {
-                self.out.names.push(ResolvedUse {
-                    node: n,
-                    target: cached.target,
-                    projections: Span::default(),
-                });
-                return;
-            }
-            let before = self.out.diagnostics.len();
-            let target = self.bare_target::<TYPE_CONTEXT, CONSTRUCT>(n, name);
-            let target = self.foreign_use(n, token, target, CALLEE);
-            if !self.lost && self.out.diagnostics.len() == before && target != Target::Missing {
-                self.scratch.paths1[slot] = Path1Entry {
-                    generation,
-                    scope: self.scope_id,
-                    name,
-                    flags,
-                    target,
-                };
-            }
-            self.out.names.push(ResolvedUse {
-                node: n,
-                target,
-                projections: Span::default(),
-            });
+            self.use_simple_path::<TYPE_CONTEXT, CONSTRUCT, CALLEE>(
+                n,
+                node.token.unwrap(),
+                flags,
+                generation,
+            );
             return;
         }
         let tokens = &self.item.tree.tokens;

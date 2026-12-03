@@ -177,6 +177,9 @@ pub(crate) struct Headers {
     /// The hash over the core prelude types' closures, sealed with an image
     /// that holds core (`Keys::prelude_closure`).
     prelude: Option<ContentHash>,
+    /// The combined prelude + std codec reads hash, sealed with an image that
+    /// holds both core and std (`Keys::prelude_reads`).
+    prelude_reads: Option<ContentHash>,
 }
 impl Headers {
     pub(crate) fn get(&self, path: &DefPath) -> Option<&Header> {
@@ -223,39 +226,15 @@ impl Headers {
             true => None,
             false => Some(keys.prelude_closure(index)?),
         };
+        sealed.prelude_reads = match keys.prelude.is_empty() {
+            true => None,
+            false => Some(keys.prelude_reads(index)?),
+        };
         sealed.closures = closures.into();
         Ok(sealed)
     }
 }
-// Request-owned IDs get direct slots; the installed prefix is sparse and is
-// allocated only as a request names it. Each semantic lookup is performed once.
-struct Demand<T> {
-    base: usize,
-    own: Vec<std::sync::OnceLock<T>>,
-    prefix: hirsel_core_ids::published::Sparse<T>,
-}
-impl<T> Demand<T> {
-    fn new(base: usize, len: usize) -> Self {
-        Self {
-            base,
-            own: (base..len).map(|_| std::sync::OnceLock::new()).collect(),
-            prefix: Default::default(),
-        }
-    }
-    fn get_or_try_init(&self, id: u64, f: impl FnOnce() -> io::Result<T>) -> io::Result<&T> {
-        let id = id as usize;
-        if id < self.base {
-            return self.prefix.get_or_try_init(id as u64, f);
-        }
-        let cell = &self.own[id - self.base];
-        if let Some(value) = cell.get() {
-            return Ok(value);
-        }
-        let value = f()?;
-        let _ = cell.set(value);
-        Ok(cell.get().unwrap())
-    }
-}
+use image::Demand;
 /// The core prelude types' definitions (`hirsel_core_front::PRELUDE`), when
 /// the index has core.
 fn prelude(index: &NameIndex) -> Vec<usize> {
@@ -496,37 +475,31 @@ impl Keys {
     /// A definition's identity: its canonical path, under its own domain so
     /// no module or package identity can share an input with it.
     fn definition_identity(&self, index: &NameIndex, id: DefinitionId) -> io::Result<ContentHash> {
-        self.definitions
-            .get_or_try_init(id.0 as u64, || {
-                self.hash_encoded(
-                    "hirsel.key-identity.definition.v1",
-                    &index.definition_path_ref(id),
-                )
-            })
-            .copied()
+        self.definitions.get_or_try_init(id.0 as u64, || {
+            self.hash_encoded(
+                "hirsel.key-identity.definition.v1",
+                &index.definition_path_ref(id),
+            )
+        })
     }
     fn module_identity(&self, index: &NameIndex, id: ModuleId) -> io::Result<ContentHash> {
-        self.modules
-            .get_or_try_init(id.0 as u64, || {
-                self.hash_encoded("hirsel.key-identity.module.v1", &index.module_path(id))
-            })
-            .copied()
+        self.modules.get_or_try_init(id.0 as u64, || {
+            self.hash_encoded("hirsel.key-identity.module.v1", &index.module_path(id))
+        })
     }
     fn package_identity(
         &self,
         index: &NameIndex,
         id: hirsel_core_resolve::PackageKey,
     ) -> io::Result<ContentHash> {
-        self.packages
-            .get_or_try_init(id.0 as u64, || {
-                let p = &index.packages[id.0 as usize];
-                let package = PackageId {
-                    name: index.symbols.text(p.name).into(),
-                    version: index.symbols.text(p.version).into(),
-                };
-                self.hash_encoded("hirsel.key-identity.package.v1", &package)
-            })
-            .copied()
+        self.packages.get_or_try_init(id.0 as u64, || {
+            let p = &index.packages[id.0 as usize];
+            let package = PackageId {
+                name: index.symbols.text(p.name).into(),
+                version: index.symbols.text(p.version).into(),
+            };
+            self.hash_encoded("hirsel.key-identity.package.v1", &package)
+        })
     }
     /// A module's contextual constructor candidates for `name`, in index order.
     fn constructors(
@@ -692,6 +665,14 @@ impl Keys {
         if let Some(hash) = self.prelude_reads.get() {
             return Ok(*hash);
         }
+        if let Some(hash) = self.headers.prelude_reads
+            && !index
+                .packages
+                .own_iter()
+                .any(|p| index.symbols.text(p.name) == "std")
+        {
+            return Ok(*self.prelude_reads.get_or_init(|| hash));
+        }
         let prelude = self.prelude_closure(index)?;
         let makers: Vec<_> = codec_reads(index)
             .map(|id| id.map(|id| self.closure(index, id.0 as usize)).transpose())
@@ -751,16 +732,35 @@ impl Keys {
             hirsel_core_front::cost_scope!("key work", "signature closure");
             let mut components = self.components_buf.borrow_mut();
             components.clear();
+            let base = self.headers.closures.len();
+            let check_forms = !self.form_bits.is_empty();
+            let mut own_closures = self.closures.borrow();
             for &id in pending.iter() {
-                if self
-                    .form_bits
-                    .get(id >> 6)
-                    .is_some_and(|w| w >> (id & 63) & 1 != 0)
+                if check_forms
+                    && self
+                        .form_bits
+                        .get(id >> 6)
+                        .is_some_and(|w| w >> (id & 63) & 1 != 0)
                 {
                     named.push(id);
                 }
-                components.push(self.closure(index, id)?);
+                let hash = if id < base {
+                    self.headers.closures[id]
+                } else {
+                    own_closures.get(id - base).copied().flatten()
+                };
+                let hash = match hash {
+                    Some(h) => h,
+                    None => {
+                        drop(own_closures);
+                        let h = self.closure(index, id)?;
+                        own_closures = self.closures.borrow();
+                        h
+                    }
+                };
+                components.push(hash);
             }
+            drop(own_closures);
             components.push(self.prelude_reads(index)?);
             components.sort_unstable();
             components.dedup();
@@ -769,10 +769,19 @@ impl Keys {
                 crate::meter::Count::BodyKeyBytes,
                 32 * components.len() as u64,
             );
-            ContentHash::of_parts(
-                "hirsel.signature-closure.v3",
-                components.iter().map(|c| &c.0[..]),
-            )
+            let mut buf = self.encode_buf.borrow_mut();
+            buf.clear();
+            buf.reserve(components.len() * 40);
+            let mut chunk = [0u8; 40];
+            chunk[..8].copy_from_slice(&32u64.to_le_bytes());
+            for c in components.iter() {
+                chunk[8..].copy_from_slice(&c.0);
+                buf.extend_from_slice(&chunk);
+            }
+            ContentHash::of_parts_stream("hirsel.signature-closure.v3", |parts| {
+                parts.framed_parts(&buf);
+                Ok(())
+            })?
         };
         drop(pending);
         let lookups = {
@@ -848,16 +857,38 @@ impl Keys {
             row.clear();
             row.extend_from_slice(&[0; 8]);
             let mut count = 0u64;
+            let mut last_mod: Option<(ModuleId, ContentHash)> = None;
+            let mut last_pkg: Option<(hirsel_core_resolve::PackageKey, ContentHash)> = None;
+            let mut mod_id = |m: ModuleId| -> io::Result<ContentHash> {
+                if let Some((prev, h)) = last_mod
+                    && prev == m
+                {
+                    return Ok(h);
+                }
+                let h = self.module_identity(index, m)?;
+                last_mod = Some((m, h));
+                Ok(h)
+            };
+            let mut pkg_id = |p: hirsel_core_resolve::PackageKey| -> io::Result<ContentHash> {
+                if let Some((prev, h)) = last_pkg
+                    && prev == p
+                {
+                    return Ok(h);
+                }
+                let h = self.package_identity(index, p)?;
+                last_pkg = Some((p, h));
+                Ok(h)
+            };
             for r in &resolution.reads {
                 let (kind, scope) = match r.scope {
                     LookupScope::Local(_) | LookupScope::Bind(_) | LookupScope::Label(_) => {
                         continue;
                     }
-                    LookupScope::Module(m) => (0u8, self.module_identity(index, m)?),
-                    LookupScope::Prelude(p) => (1, self.package_identity(index, p)?),
-                    LookupScope::Modules(p) => (2, self.package_identity(index, p)?),
-                    LookupScope::Children(m) => (3, self.module_identity(index, m)?),
-                    LookupScope::Variants(m) => (4, self.module_identity(index, m)?),
+                    LookupScope::Module(m) => (0u8, mod_id(m)?),
+                    LookupScope::Prelude(p) => (1, pkg_id(p)?),
+                    LookupScope::Modules(p) => (2, pkg_id(p)?),
+                    LookupScope::Children(m) => (3, mod_id(m)?),
+                    LookupScope::Variants(m) => (4, mod_id(m)?),
                 };
                 count += 1;
                 row.push(match r.namespace {
@@ -961,99 +992,4 @@ fn header_end(item: Item<'_>) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn identity_follows_moved_items_and_tracks_their_own_bytes() {
-        let parse = |source: &str| {
-            hirsel_core_syntax::parse_bytes(
-                source.as_bytes(),
-                hirsel_core_syntax::ParseMode::Source,
-                &mut hirsel_core_syntax::Symbols::default(),
-            )
-            .syntax
-        };
-        // Item 1 is `main`. Moving it (item 0 gains lines) keeps its bytes and
-        // a comment line above it is owned trivia outside its body key, while
-        // the item-relative sites continue to bind from the first token.
-        let original = parse("fn a() -> u64 { 1 }\nfn main() -> u64 {\n    7u64\n}\n");
-        let moved = parse("fn a() -> u64 {\n    1\n}\nfn main() -> u64 {\n    7u64\n}\n");
-        let commented =
-            parse("fn a() -> u64 { 1 }\n// above main\nfn main() -> u64 {\n    7u64\n}\n");
-        let changed = parse("fn a() -> u64 { 1 }\nfn main() -> u64 {\n    8u64\n}\n");
-        let (o, m, c, x) = (
-            original.item(1),
-            moved.item(1),
-            commented.item(1),
-            changed.item(1),
-        );
-        let mut framed = shape::HeaderTokens::default();
-        let mut header = |item| framed.encode(item, header_tokens(item, header_end(item)));
-        assert_eq!(header(o), header(m));
-        assert_eq!(body_identity(o), body_identity(m));
-        assert_eq!(header(o), header(c));
-        assert_eq!(body_identity(o), body_identity(c));
-        assert_eq!(header(o), header(x));
-        assert_ne!(body_identity(o), body_identity(x));
-    }
-
-    #[test]
-    fn compiler_link_id_changes_identity_and_missing_notes_keep_full_hashing() {
-        // Minimal ELF64 executable: one PT_NOTE at byte 120, a GNU build ID of
-        // twenty bytes. The note and ELF field offsets are from the ELF ABI.
-        let mut elf = vec![0u8; 156];
-        elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-        elf[16..18].copy_from_slice(&2u16.to_le_bytes());
-        elf[18..20].copy_from_slice(&62u16.to_le_bytes());
-        elf[20..24].copy_from_slice(&1u32.to_le_bytes());
-        elf[32..40].copy_from_slice(&64u64.to_le_bytes());
-        elf[52..54].copy_from_slice(&64u16.to_le_bytes());
-        elf[54..56].copy_from_slice(&56u16.to_le_bytes());
-        elf[56..58].copy_from_slice(&1u16.to_le_bytes());
-        elf[58..60].copy_from_slice(&64u16.to_le_bytes());
-        elf[64..68].copy_from_slice(&4u32.to_le_bytes());
-        elf[72..80].copy_from_slice(&120u64.to_le_bytes());
-        elf[96..104].copy_from_slice(&36u64.to_le_bytes());
-        elf[104..112].copy_from_slice(&36u64.to_le_bytes());
-        elf[112..120].copy_from_slice(&4u64.to_le_bytes());
-        elf[120..124].copy_from_slice(&4u32.to_le_bytes());
-        elf[124..128].copy_from_slice(&20u32.to_le_bytes());
-        elf[128..132].copy_from_slice(&3u32.to_le_bytes());
-        elf[132..136].copy_from_slice(b"GNU\0");
-        for (i, b) in elf[136..].iter_mut().enumerate() {
-            *b = i as u8;
-        }
-        // Independent SHA-256 of the domain and ID, each framed by u64 LE length.
-        assert_eq!(
-            hirsel_native_link::link_identity::read(&mut io::Cursor::new(&elf))
-                .unwrap()
-                .0,
-            [
-                169, 29, 73, 236, 7, 183, 253, 11, 157, 25, 184, 241, 93, 180, 53, 99, 6, 172, 106,
-                55, 33, 198, 174, 102, 215, 24, 56, 121, 46, 189, 104, 222
-            ]
-        );
-        elf[136] = 255;
-        assert_eq!(
-            hirsel_native_link::link_identity::read(&mut io::Cursor::new(&elf))
-                .unwrap()
-                .0,
-            [
-                178, 69, 107, 16, 225, 205, 99, 73, 2, 221, 87, 102, 200, 207, 27, 15, 58, 15, 242,
-                147, 200, 57, 12, 20, 206, 186, 7, 15, 122, 208, 179, 22
-            ]
-        );
-        assert_eq!(
-            hirsel_native_link::link_identity::read(&mut io::Cursor::new(
-                b"compiler-without-a-note"
-            ))
-            .unwrap()
-            .0,
-            [
-                88, 28, 171, 172, 129, 86, 81, 147, 24, 134, 60, 221, 161, 178, 132, 193, 24, 62,
-                80, 145, 143, 22, 81, 140, 69, 22, 97, 225, 130, 98, 156, 238
-            ]
-        );
-    }
-}
+mod tests;

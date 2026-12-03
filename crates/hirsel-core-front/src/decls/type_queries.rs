@@ -147,6 +147,9 @@ impl LayoutKinds {
 
 /// Region roots of a type. The caller supplies and reuses the output arena.
 pub fn collect_roots(t: &impl TyRead, ty: TyId, out: &mut Vec<TyId>) {
+    if !has_region(t, ty) {
+        return;
+    }
     collect_roots_inner(t, ty, out, &mut rustc_hash::FxHashSet::default());
 }
 
@@ -156,7 +159,7 @@ fn collect_roots_inner(
     out: &mut Vec<TyId>,
     seen: &mut rustc_hash::FxHashSet<TyId>,
 ) {
-    if !seen.insert(ty) {
+    if !has_region(t, ty) || !seen.insert(ty) {
         return;
     }
     match t.kind(ty) {
@@ -183,7 +186,7 @@ pub(super) fn declaration_region_params(t: &impl TyRead, decl: &TypeDecl) -> Vec
     let mut roots = vec![];
     let mut seen = rustc_hash::FxHashSet::default();
     let mut collect = |ty| {
-        if has_param(t, ty) {
+        if has_param(t, ty) && has_region(t, ty) {
             collect_roots_inner(t, ty, &mut roots, &mut seen);
         }
     };
@@ -248,4 +251,36 @@ pub fn holds_vector(decls: &crate::Rows<TypeDecl>, t: &impl TyRead, ty: TyId) ->
         }
     }
     walk(decls, t, ty, &mut Vec::new())
+}
+
+/// Scoped roots are part of a callable's result contract; expression values keep
+/// them in anchor facts instead. Nested callable signatures retain their contracts.
+pub(crate) fn erase_scoped_result(
+    decls: &crate::Rows<TypeDecl>,
+    t: &mut impl TyRead,
+    ty: TyId,
+) -> TyId {
+    if !has_region(t, ty) || !scoped_payload(decls, t, ty) {
+        return ty;
+    }
+    match t.kind(ty).clone() {
+        TyKind::Anchored(x, _) => erase_scoped_result(decls, t, x),
+        TyKind::Tuple(mut xs) => {
+            for x in &mut xs {
+                *x = erase_scoped_result(decls, t, *x);
+            }
+            t.mk(TyKind::Tuple(xs))
+        }
+        TyKind::Adt(d, mut xs) => {
+            for x in &mut xs {
+                *x = erase_scoped_result(decls, t, *x);
+            }
+            t.mk(TyKind::Adt(d, xs))
+        }
+        TyKind::Array(x, n) => {
+            let x = erase_scoped_result(decls, t, x);
+            t.mk(TyKind::Array(x, n))
+        }
+        _ => ty,
+    }
 }
