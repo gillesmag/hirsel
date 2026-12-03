@@ -1,5 +1,6 @@
 //! Stable native handles. A page stays in its pool after its last live slot
-//! ends, so no release unmaps one: libc maps each aligned page on its own.
+//! ends. Pages share aligned backing allocations so the allocator needs
+//! alignment padding only once per batch.
 //! Each optional payload is reserved beside the hot array, so reserving
 //! a handle leaves the payload's pages untouched until it is written.
 use std::{
@@ -14,7 +15,8 @@ const PAGE: usize = 64 * 1024;
 const END: u16 = u16::MAX;
 #[repr(align(65536))]
 struct Extent([MaybeUninit<u8>; PAGE]);
-const LAYOUT: Layout = Layout::new::<Extent>();
+// Grow a busy pool by at most one MiB of contiguous slots per allocation.
+const MAX_BATCH: usize = (1 << 20) / PAGE;
 
 struct Page {
     previous: *mut Page,
@@ -24,21 +26,55 @@ struct Page {
     live: u16,
 }
 
-struct Available(*mut Page);
+struct Available {
+    head: *mut Page,
+    batch: usize,
+}
 // SAFETY: only the arena mutex grants access to page headers and vacant slots.
 // Owners access exclusively claimed hot slots and their corresponding payloads.
 unsafe impl Send for Available {}
 
 impl Available {
+    unsafe fn refill(&mut self) {
+        let pages = loop {
+            let layout = Layout::array::<Extent>(self.batch).unwrap();
+            // SAFETY: this process-lived pool exclusively owns the allocation.
+            let pages = unsafe { alloc(layout) };
+            if !pages.is_null() {
+                break pages;
+            }
+            if self.batch == 1 {
+                handle_alloc_error(layout);
+            }
+            self.batch /= 2;
+        };
+        for i in 0..self.batch {
+            // SAFETY: each page starts at its required alignment, has room for
+            // the header and both slot arrays, and is published under the lock.
+            unsafe {
+                let page = pages.add(i * PAGE).cast::<Page>();
+                page.write(Page {
+                    previous: ptr::null_mut(),
+                    next: ptr::null_mut(),
+                    fresh: 0,
+                    free: END,
+                    live: 0,
+                });
+                self.insert(page);
+            }
+        }
+        self.batch = (self.batch * 2).min(MAX_BATCH);
+    }
+
     unsafe fn insert(&mut self, page: *mut Page) {
         // SAFETY: caller holds the lock and this page is outside the list.
         unsafe {
             (*page).previous = ptr::null_mut();
-            (*page).next = self.0;
-            if !self.0.is_null() {
-                (*self.0).previous = page;
+            (*page).next = self.head;
+            if !self.head.is_null() {
+                (*self.head).previous = page;
             }
-            self.0 = page;
+            self.head = page;
         }
     }
 
@@ -47,7 +83,7 @@ impl Available {
         unsafe {
             let (previous, next) = ((*page).previous, (*page).next);
             if previous.is_null() {
-                self.0 = next;
+                self.head = next;
             } else {
                 (*previous).next = next;
             }
@@ -76,7 +112,10 @@ impl<T, D: Copy> SlotPool<T, D> {
 
     pub const fn new() -> Self {
         Self {
-            available: Mutex::new(Available(ptr::null_mut())),
+            available: Mutex::new(Available {
+                head: ptr::null_mut(),
+                batch: 1,
+            }),
             types: PhantomData,
         }
     }
@@ -88,21 +127,10 @@ impl<T, D: Copy> SlotPool<T, D> {
         // SAFETY: the lock grants exclusive access to the free list and to the
         // claimed vacant slot. The allocation's provenance spans both arrays.
         unsafe {
-            if list.0.is_null() {
-                let page = alloc(LAYOUT).cast::<Page>();
-                if page.is_null() {
-                    handle_alloc_error(LAYOUT);
-                }
-                page.write(Page {
-                    previous: ptr::null_mut(),
-                    next: ptr::null_mut(),
-                    fresh: 0,
-                    free: END,
-                    live: 0,
-                });
-                list.0 = page;
+            if list.head.is_null() {
+                list.refill();
             }
-            let page = list.0;
+            let page = list.head;
             let hot = page.cast::<u8>().add(Self::START).cast::<MaybeUninit<T>>();
             let slot = if (*page).free == END {
                 let index = (*page).fresh;
