@@ -264,9 +264,36 @@ pub struct ProgramGrants {
     grants: Grants,
 }
 
+fn resolve_test_secret_files(grants: &mut Grants, manifest_path: &Path) -> io::Result<()> {
+    let Some(base) = manifest_path.parent() else {
+        return Ok(());
+    };
+    let base = if base.as_os_str().is_empty() {
+        std::env::current_dir()?
+    } else {
+        std::path::absolute(base)?
+    };
+    for grant in &mut grants.secrets {
+        if let Some(raw) = grant.source.strip_prefix("file:") {
+            let candidate = Path::new(raw);
+            if candidate.is_relative() {
+                let resolved = base.join(candidate);
+                let text = resolved
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| io::Error::other("secret source path is not UTF-8"))?;
+                grant.source = format!("file:{text}");
+            }
+        }
+    }
+    Ok(())
+}
+
 impl TestRuns {
     pub fn from_config(config: &cfg::Tests, path: &Path) -> io::Result<Self> {
         let refuse = |message: String| io::Error::other(format!("{}: {message}", path.display()));
+        let mut package_grants = grants::decode(config.grants.iter().cloned()).map_err(refuse)?;
+        resolve_test_secret_files(&mut package_grants, path)?;
         let package = Run {
             place_seed: None,
             limit: config
@@ -275,13 +302,13 @@ impl TestRuns {
                 .transpose()
                 .map_err(refuse)?
                 .unwrap_or(hirsel_config_schema::launch::TEST_DEFAULT_ROOT),
-            grants: grants::decode(config.grants.iter().cloned()).map_err(refuse)?,
+            grants: package_grants,
         };
         let mut named = BTreeMap::new();
         for (name, run) in &config.runs {
             let test = DefPath::from_full(name)
                 .ok_or_else(|| refuse(format!("invalid test path {name}")))?;
-            let grants = match &run.grant_change {
+            let mut grants = match &run.grant_change {
                 None => package.grants.clone(),
                 Some(cfg::GrantChange::ReplaceAll(all)) => {
                     grants::decode(all.iter().cloned()).map_err(refuse)?
@@ -303,6 +330,7 @@ impl TestRuns {
                     next
                 }
             };
+            resolve_test_secret_files(&mut grants, path)?;
             named.insert(
                 test,
                 Run {
@@ -780,5 +808,59 @@ impl crate::package_resolve::Resolution {
                 .map(|member| member.package.launch.clone())
                 .unwrap_or_default(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_runs_resolve_relative_secret_file_grants_against_manifest_dir() {
+        let manifest = PathBuf::from("/tmp/certs-pkg/hirsel.hcfg");
+        let secret = |parameter: &str, source: cfg::Binding| cfg::Grant::Secret {
+            parameter: parameter.to_owned(),
+            source,
+            policy: "wrap".to_owned(),
+        };
+        let config = cfg::Tests {
+            sources: Vec::new(),
+            root_limit: None,
+            grants: vec![
+                secret("rel_pkg", cfg::Binding::File("fixtures/pkg.key".to_owned())),
+                secret(
+                    "abs_pkg",
+                    cfg::Binding::File("/etc/certs/abs.key".to_owned()),
+                ),
+            ],
+            runs: vec![(
+                "local/pkg@1/laws/override_secret".to_owned(),
+                cfg::TestRun {
+                    root_limit: None,
+                    place_seed: None,
+                    grant_change: Some(cfg::GrantChange::ReplaceAll(vec![
+                        secret("rel_run", cfg::Binding::File("fixtures/run.key".to_owned())),
+                        secret("env_run", cfg::Binding::Environment("RUN_KEY".to_owned())),
+                    ])),
+                },
+            )],
+            refusals: None,
+        };
+
+        let parsed = TestRuns::from_config(&config, &manifest).expect("test runs decode");
+        assert_eq!(
+            parsed.package.grants.secrets[0].source,
+            "file:/tmp/certs-pkg/fixtures/pkg.key"
+        );
+        assert_eq!(
+            parsed.package.grants.secrets[1].source,
+            "file:/etc/certs/abs.key"
+        );
+        let run = &parsed.named[&DefPath::from_full("local/pkg@1/laws/override_secret").unwrap()];
+        assert_eq!(
+            run.grants.secrets[0].source,
+            "file:/tmp/certs-pkg/fixtures/run.key"
+        );
+        assert_eq!(run.grants.secrets[1].source, "env:RUN_KEY");
     }
 }

@@ -38,8 +38,8 @@ edges = ["std@1"]
 [[package]]
 id = "hirsel.ai/certs@1"
 version = "1.0.0"
-root = "sha256:21340dad587582284ac1d5d93f4874c18f6d586052ddd9702a2190a345972526"
-source = "git:https://github.com/hirsel-lang/certs#e7e28d94ef58e40df50b375c98d38311d2c14402/certs"
+root = "sha256:b5748a5d10b3aa59eb68a4ba85fad4b8c714b9ed72961888fb7d640435c9c41d"
+source = "git:https://github.com/hirsel-lang/certs#9ad6307948b48b11e405ef5e73c72caa2bca351e/certs"
 edges = ["hirsel.ai/acme@1", "hirsel.ai/dns_cloudflare@1", "hirsel.ai/dns_route53@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
@@ -64,14 +64,14 @@ edges = ["std@1"]
 id = "hirsel.ai/dns_cloudflare@1"
 version = "1.0.0"
 root = "sha256:ddc3f0a139584b3178fd575b876a50cfa969a21ede3d56f0ceb7c0405b14179d"
-source = "git:https://github.com/hirsel-lang/certs#e7e28d94ef58e40df50b375c98d38311d2c14402/dns_cloudflare"
+source = "git:https://github.com/hirsel-lang/certs#9ad6307948b48b11e405ef5e73c72caa2bca351e/dns_cloudflare"
 edges = ["std@1"]
 
 [[package]]
 id = "hirsel.ai/dns_route53@1"
 version = "1.0.0"
 root = "sha256:aeab5cd6cce18c6a9b13bf605135696e6bb6da39c0227ca71ba9ddbc7bfdc644"
-source = "git:https://github.com/hirsel-lang/certs#e7e28d94ef58e40df50b375c98d38311d2c14402/dns_route53"
+source = "git:https://github.com/hirsel-lang/certs#9ad6307948b48b11e405ef5e73c72caa2bca351e/dns_route53"
 edges = ["hirsel.ai/aws_sigv4@1", "std@1"]
 
 [[package]]

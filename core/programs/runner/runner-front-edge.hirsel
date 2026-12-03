@@ -31,10 +31,18 @@ pub type EdgeCertificate: codec + send {
     not_after_ms: u64,
 }
 
-/// Both tables at the same certificate Place snapshot.
+/// A wrapped fleet TLS 1.3 ticket key row in the edge snapshot. Issuance is Unix milliseconds.
+pub type EdgeTicket: codec + shareable + send {
+    key_wrap: Bytes,
+    kek_gen: u32,
+    issued_at: u64,
+}
+
+/// Certificates, challenges, and fleet ticket keys at the same certificate Place snapshot.
 pub type EdgeSnapshot: codec + send {
     certificates: List[EdgeCertificate],
     challenges: List[(String, Bytes)],
+    tickets: List[EdgeTicket],
 }
 
 pub type EdgeRead: codec + send = Snapshot(EdgeSnapshot) | Unreadable | TooLarge(u64, u64)
@@ -46,10 +54,24 @@ pub const EDGE_SNAPSHOT_MAX: u64 = WIRE_FRAME_MAX - SESSION_OUTPUT_C * (DEFAULT_
 pub opaque type EdgeProven {
     certificates: Map[String, EdgeCertificate],
     challenges: Map[String, ()],
+    tickets: List[EdgeTicket],
 }
 
 pub fn edge_proven() -> EdgeProven {
-    EdgeProven(certificates: map.new(), challenges: map.new())
+    EdgeProven(certificates: map.new(), challenges: map.new(), tickets: list.new())
+}
+
+fn edge_tickets_equal(a: List[EdgeTicket], b: List[EdgeTicket]) -> bool noalloc {
+    if list.len(a) != list.len(b) {
+        return false
+    }
+    for i in 0u64 .. list.len(a) {
+        if a[i].kek_gen != b[i].kek_gen || a[i].issued_at != b[i].issued_at || a[i].key_wrap !=
+            b[i].key_wrap {
+            return false
+        }
+    }
+    true
 }
 
 /// Apply a complete rows snapshot to the shared edge and its challenge directory.
@@ -57,7 +79,8 @@ pub fn apply_edge_rows(e: Edge, directory: FrontDirectory, mut held: EdgeProven,
     take snapshot: EdgeSnapshot, clock: Clock, random: Random) waits {
     let certificates = edge_certificates(e)
     let now = int.saturating_mul(host.wall_ms(clock), 1000000u64)
-    let EdgeSnapshot(certificates: take rows, challenges: take routes) = take snapshot
+    let EdgeSnapshot(certificates: take rows, challenges: take routes, tickets: take ticket_rows) =
+        take snapshot
     let mut previous = replace(mut held.certificates, map.new())
     for take row in take rows {
         let old = map.remove(mut previous, row.name)
@@ -104,6 +127,11 @@ pub fn apply_edge_rows(e: Edge, directory: FrontDirectory, mut held: EdgeProven,
         } else if let Some(name) = std.string.strip_prefix(route, "tls-alpn-01/") {
             clear_alpn_challenge(directory, name)
         }
+    }
+    if !edge_tickets_equal(held.tickets, ticket_rows) {
+        let published: List[EdgeTicket] = clone(ticket_rows)
+        held.tickets = take ticket_rows
+        latest.publish(e.tickets, arc.new(take published))
     }
 }
 
@@ -481,12 +509,18 @@ pub fn format_h3_alt_svc(port: u16) -> Bytes {
     string.into_bytes(take s)
 }
 
-/// The edge's certificate set, routes, and live HTTP/3 `Alt-Svc` advertisement, each read
-/// at connection or response time without disturbing exchanges in flight.
+/// The edge's certificate set, routes, fleet ticket keys, and live HTTP/3 `Alt-Svc`
+/// advertisement, each read at connection or response time without disturbing exchanges in flight.
 pub opaque type Edge: send {
     certs: std.https.Server,
     routes: Latest[EdgeRoutes],
+    tickets: Latest[List[EdgeTicket]],
     h3_alt_svc: Latest[Option[Bytes]],
+}
+
+/// Read the current fleet ticket key snapshot published on `e` (newest first, wrapped under edge KEKs).
+pub fn edge_tickets(e: Edge) -> List[EdgeTicket] {
+    clone(latest.read(e.tickets))
 }
 
 fn edge_alt_svc_handle(e: Edge) -> EdgeAltSvc {
@@ -626,10 +660,11 @@ fn start_handed_edge(mut group: FrontGroup, take arrival: EdgeArrival, out: Opti
 /// An edge serving `certs` (a `std.https.edge` set) with no routes yet and HTTP/3 inactive.
 pub fn front_edge(take certs: std.https.Server) -> Edge {
     let empty: List[EdgeRoute] = list.new()
+    let no_tickets: List[EdgeTicket] = list.new()
     let no_alt: Option[Bytes] = None
     Edge(certs: take certs,
         routes: latest.new(arc.new(EdgeRoutes(version: 0u64, items: arc.new(take empty)))),
-        h3_alt_svc: latest.new(arc.new(take no_alt)))
+        tickets: latest.new(arc.new(take no_tickets)), h3_alt_svc: latest.new(arc.new(take no_alt)))
 }
 
 /// Another holder of the edge's certificate set, through which certificates are
@@ -655,7 +690,7 @@ fn install_edge_routes(e: Edge, take routes: List[EdgeRoute]) {
 /// Another holder of the same edge, for one task.
 pub fn share_edge(e: Edge) -> Edge {
     Edge(certs: std.https.share(e.certs), routes: latest.handle(e.routes),
-        h3_alt_svc: latest.handle(e.h3_alt_svc))
+        tickets: latest.handle(e.tickets), h3_alt_svc: latest.handle(e.h3_alt_svc))
 }
 
 /// Answer TLS-ALPN-01 for `name` with the SHA-256 `digest` of its key authorisation
