@@ -79,7 +79,7 @@ fn runtime_place_projection_reads_each_selected_pack_once() {
             identity.definition
         );
         assert_eq!(projected.addresses[&identity], serving.addresses[&identity]);
-        canonical_order.push(identity.definition.0.name);
+        canonical_order.push(identity.definition.0.name.clone());
     }
     assert_eq!(canonical_order, ["a", "b", "c", "d"]);
     assert_eq!(projected.addresses.len(), canonical_order.len());
