@@ -222,7 +222,7 @@ impl Cx<'_, '_, '_> {
     ) -> (TyId, Option<ValueId>) {
         let c = self.kids(n);
         let selection = self.freezes.len();
-        let mut subject = self.subject(c[0], false, None);
+        let mut subject = self.subject(c[0], SubjectUse::Inspect, None);
         if let Some(expected) = c[1..]
             .iter()
             .find_map(|&arm| self.pattern_holder_payload(self.kids(arm)[0], subject.ty))

@@ -9,7 +9,9 @@ mod decision;
 mod destructure;
 mod matches;
 mod refused;
+mod subjects;
 pub(super) use matches::{MatchArms, erase_arms};
+use subjects::SubjectUse;
 
 /// How a name pattern binds (OWN-15): a view or copy, an owner (`take`), or the
 /// matched place itself, lent for the arm (`mut`).
@@ -557,106 +559,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         })
     }
 
-    /// A value used as a scrutinee is read in place. Only `take`, a destructuring
-    /// let, or the selected arm's take bindings consume a source slot (OWN-15).
-    fn subject(&mut self, n: NodeId, consume: bool, want: Option<Want>) -> Subject {
-        let at = match self.place(n) {
-            Ok(at) => at,
-            Err(()) => {
-                return Subject {
-                    anchors: 0,
-                    ty: ERROR,
-                    value: None,
-                    place: None,
-                    address: None,
-                    owned: false,
-                    viewed: false,
-                    writable: false,
-                };
-            }
-        };
-        if let Some(at) = at {
-            self.out.counts.nodes += 1;
-            self.out.counts.uses += 1;
-            let borrowed_index = self.borrowed_index(at);
-            if borrowed_index {
-                self.use_place(at, Use::View(Hold::View(Extent::Temp)), n);
-            } else if consume {
-                self.use_place(at, Use::Value, n);
-            } else {
-                self.need_live(at.place.slot, n);
-                self.check_holds(at.place, Act::Read, n);
-            }
-            let value = if matches!(self.rep(at.ty), Ok(Rep::Place(_))) {
-                self.place_ptr(at, n)
-            } else {
-                self.emit_place(at, n)
-            };
-            if let Some(w) = want {
-                let actual = if borrowed_index {
-                    self.t.mk(TyKind::View(at.ty))
-                } else {
-                    at.ty
-                };
-                self.coerce(actual, w, n);
-            }
-            let viewed = borrowed_index || matches!(self.t.kind(at.ty), TyKind::View(_));
-            let mut ty = match self.t.kind(at.ty) {
-                TyKind::View(t) => *t,
-                _ => at.ty,
-            };
-            if !matches!(self.t.kind(ty), TyKind::Anchored(..))
-                && self.type_kind(ty) == Kind::Region
-            {
-                // A bare stable parameter is a view for this call. Payloads retain
-                // that view's anchor even when its region is not named in the type.
-                let name = self.slot_name(at.place.slot);
-                let root = self
-                    .fd
-                    .params
-                    .iter()
-                    .position(|p| self.p.index.symbols.text(p.name) == name)
-                    .map_or(Root::Local(at.place.slot), |i| Root::Parameter(i as u32));
-                let root = self.t.mk(TyKind::Region(root));
-                ty = self.t.mk(TyKind::Anchored(ty, root));
-            }
-            let anchors = if self.anchor_tracked(at.ty) {
-                self.anchor_read(at)
-            } else {
-                0
-            };
-            let writable = !at.shared
-                && !matches!(self.t.kind(at.ty), TyKind::View(_))
-                && self.type_kind(at.ty) != Kind::Region
-                && self.var(at.place.slot).origin.writable();
-            return Subject {
-                anchors,
-                ty,
-                value,
-                place: Some(at),
-                address: None,
-                owned: consume && !viewed,
-                viewed,
-                writable,
-            };
-        }
-        let (ty, value) = self.expr(n, want);
-        let viewed = matches!(self.t.kind(ty), TyKind::View(_));
-        let ty = match self.t.kind(ty) {
-            TyKind::View(t) => *t,
-            _ => ty,
-        };
-        Subject {
-            anchors: self.anchor_expression(n),
-            ty,
-            value,
-            place: None,
-            address: None,
-            owned: !viewed,
-            viewed,
-            writable: false,
-        }
-    }
     fn pattern_takes(&self, id: u32) -> bool {
         if id == 0 {
             return false;
@@ -1134,7 +1036,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         other: Option<NodeId>,
     ) -> bool {
         let freezes = self.freezes.len();
-        let subject = self.subject(value, true, declared.and_then(expect));
+        let how = if other.is_some() {
+            SubjectUse::LetElse
+        } else {
+            SubjectUse::Consume
+        };
+        let subject = self.subject(value, how, declared.and_then(expect));
         let id = self.pattern(pat, subject.ty);
         self.check_lends(id, false);
         if let Some(other) = other {
@@ -1309,7 +1216,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let condition = self.kids(c[0]);
         let cond = self.owner_mark();
         let selection = self.freezes.len();
-        let subject = self.subject(condition[1], false, None);
+        let subject = self.subject(condition[1], SubjectUse::Inspect, None);
         let id = self.pattern(condition[0], subject.ty);
         self.check_lends(id, true);
         let selection = std::mem::replace(
@@ -1390,7 +1297,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let freezes = self.freezes.len();
         let cond = self.owner_mark();
         let selection = self.freezes.len();
-        let subject = self.subject(condition[1], false, None);
+        let subject = self.subject(condition[1], SubjectUse::Inspect, None);
         let id = self.pattern(condition[0], subject.ty);
         self.check_lends(id, true);
         let selection = std::mem::replace(
@@ -1543,7 +1450,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             w.view = false;
             w
         });
-        let subject = self.subject(operand, true, hint);
+        let subject = self.subject(operand, SubjectUse::Consume, hint);
         if subject.ty == ERROR || subject.ty == NEVER {
             return (subject.ty, None);
         }

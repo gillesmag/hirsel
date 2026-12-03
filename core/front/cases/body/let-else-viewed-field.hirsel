@@ -1,0 +1,17 @@
+// expect: run read() = 4
+type Record {
+    group: Option[String]
+}
+
+fn group_len(r: Record) -> u64 {
+    let Some(g) = r.group else {
+        return 0
+    }
+    string.byte_len(g)
+}
+
+fn read() -> u64 {
+    let text: String = "five"
+    let r = Record(group: Some(take text))
+    group_len(r)
+}
