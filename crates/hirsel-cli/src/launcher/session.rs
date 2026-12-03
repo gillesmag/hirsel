@@ -793,10 +793,10 @@ mod event_wire;
 #[path = "session_mode.rs"]
 mod mode;
 #[cfg(test)]
-pub(super) use mode::StoreControl;
-pub(crate) use mode::{End, InstallKind, Mode, Phase, Recording, Refusal, Seat, Status};
+use mode::MoveEnvelopeTooLarge;
 #[cfg(test)]
-use mode::{MoveEnvelopeTooLarge, Serve};
+pub(super) use mode::StoreControl;
+pub(crate) use mode::{End, InstallKind, Mode, Phase, Recording, Refusal, Seat, Serve, Status};
 
 #[path = "frame.rs"]
 mod frame;

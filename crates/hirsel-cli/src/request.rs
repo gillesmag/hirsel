@@ -157,24 +157,16 @@ fn run_compiler_request(
     let vector = dir
         .as_deref()
         .filter(|dir| test_explain && dir.join("test.hcfg").is_file());
-    let app_directory = if let Some(archive) = archive {
-        archive
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .map(Path::to_owned)
-    } else if let Some(vector) = vector {
-        vector.parent().map(Path::to_owned)
-    } else if dependency.is_some() {
-        Some(PathBuf::from("."))
-    } else {
-        dir.clone()
-    }
-    .or_else(|| {
-        (manifest.is_none()
-            && recipe_root.is_none()
-            && matches!(command, "check" | "build" | "run" | "test" | "debug bundle"))
-        .then(|| PathBuf::from("."))
-    });
+    let default_directory = manifest.is_none()
+        && recipe_root.is_none()
+        && matches!(command, "check" | "build" | "run" | "test" | "debug bundle");
+    let app_directory = packages::app_directory(
+        dir.as_deref(),
+        archive,
+        vector,
+        dependency,
+        default_directory,
+    );
     let mut remote_workspace = None;
     let mut remote_test = None;
     let (package_mode, package_store, mut workspace_app) = match package_input {
@@ -828,6 +820,14 @@ fn run_compiler_request(
     }
     let grant_lines = command == "run" && !grants.foreign.is_empty();
     let place_module = output_kind == OutputKind::Module && product.has_placement();
+    // Dev asks for a Place module; a program with no Place runs from an executable.
+    if output_kind == OutputKind::Module
+        && !place_module
+        && let Some(build) = dev.as_deref_mut()
+    {
+        build.not_a_place();
+        return conclude(Outcome::Exit(0));
+    }
     let use_recipe = place_module
         || output_kind != OutputKind::Module
             && (recipe_command

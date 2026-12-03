@@ -80,11 +80,9 @@ use cutovers::{Cutovers, Route};
 use hirsel_core_ids::hex;
 use lifecycle::ObjectLifecycle;
 use ready::{READ, Readiness, ReadyEvent, Watch};
-#[cfg(test)]
-use session::Launch;
 use session::{
-    Approvals, Attempt, Child, Event, Failure, Group, HostCommand, HostReply, Input, Refusal,
-    Request, Role, Status, Wire,
+    Approvals, Attempt, Child, Event, Failure, Group, HostCommand, HostReply, Input, Launch,
+    Refusal, Request, Role, Status, Wire,
 };
 use spawn::RunningChild;
 use std::collections::{BTreeMap, BTreeSet};
@@ -150,36 +148,6 @@ enum Artifact {
 }
 
 impl Image {
-    /// A Place release that only a pack host serves: admitted from the code store at
-    /// `code` exactly as the pack host admits it, with the launch services its plan
-    /// needs. Its digest is its Place module's, which the pack host installs it under.
-    pub(crate) fn packed(
-        identity: hirsel_core_ids::CompilerIdentity,
-        code: PathBuf,
-        root: hirsel_core_ids::ContentHash,
-        module: PathBuf,
-        assembly: [u8; 32],
-    ) -> Result<Self, String> {
-        let (release, plan) =
-            pack_host::admit_packed(identity, &code, root).map_err(|error| error.to_string())?;
-        let services = hirsel_core_driver::native_entry::launch_config::services(&plan);
-        if services.resolver.needed() {
-            return Err("the release needs the launcher's resolver in its own process".into());
-        }
-        let bytes = std::fs::read(&module).map_err(|e| format!("module: {e}"))?;
-        Ok(Self {
-            digest: hirsel_mod::digest(&bytes).0,
-            n_place: release.recipe().launch.n_place,
-            sealed: Vec::new(),
-            artifact: Artifact::Packed(PackedRelease { code, root, module }),
-            services,
-            assembly,
-            recording: false,
-            prefix: Vec::new(),
-            edge: None,
-        })
-    }
-
     /// Where a pack host finds the release, for an image one can serve.
     fn place(&self) -> Option<&PackedRelease> {
         match &self.artifact {
@@ -422,7 +390,6 @@ impl<I: Images> Launcher<I> {
     }
 
     /// The events not yet sent, for a caller that drives the launcher without a session.
-    #[cfg(test)]
     pub(crate) fn take_events(&mut self) -> Vec<Event> {
         self.session.take_events()
     }
@@ -474,9 +441,20 @@ impl<I: Images> Launcher<I> {
         self.supervisor.has_cgroup_root()
     }
 
-    #[cfg(test)]
-    pub(super) fn listener_addr(&self, group: &Group) -> Option<std::net::SocketAddr> {
+    /// The pack host's process id, while one runs.
+    pub(crate) fn pack_host_pid(&self) -> Option<libc::pid_t> {
+        self.supervisor.pack_host_pid()
+    }
+
+    pub(crate) fn listener_addr(&self, group: &Group) -> Option<std::net::SocketAddr> {
         self.supervisor.listener_addr(group)
+    }
+
+    /// Bind `group` to `listener`, which its caller already holds, as `Request::Bind`
+    /// binds an address.
+    pub(crate) fn bind_listener(&mut self, group: Group, listener: TcpListener) {
+        let event = self.supervisor.bind_listener(&self.poll, group, listener);
+        self.emit(event);
     }
 
     #[cfg(test)]
@@ -876,7 +854,7 @@ impl<I: Images> Launcher<I> {
     /// Run the host-side Front in an ingress Execution of the platform host at `program`.
     /// With an `edge`, the ingress also holds the host's shared TCP 443/80 and UDP 443 sockets.
     /// Fails fast if any configured `host.edge.kek` generation is missing or unreadable.
-    pub(super) fn supervise_ingress(
+    pub(crate) fn supervise_ingress(
         &mut self,
         program: PathBuf,
         cwd: PathBuf,
@@ -901,7 +879,7 @@ impl<I: Images> Launcher<I> {
     }
 
     /// Serve packed Places in a pack host process of the executable at `program`.
-    pub(super) fn supervise_pack_host(&mut self, program: PathBuf, cwd: PathBuf) {
+    pub(crate) fn supervise_pack_host(&mut self, program: PathBuf, cwd: PathBuf) {
         self.supervisor.supervise_pack_host(program, cwd);
     }
 

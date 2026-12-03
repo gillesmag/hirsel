@@ -82,11 +82,11 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         None => (wire_publisher_allowance(settings, p.publisher_bytes)?, 0u64),
     }
     let PlaceRun(startup: take startup, backing: take backing, sizes: take store_sizes,
-        check_seat: check_seat, selection: selection, schema: schema, session: take supplied_config,
-        max_sessions: limit, proxies: take proxies, listen: take listen, net: net, tasks: tasks,
-        clock: clock, random: random, telemetry: telemetry, stop: stop_config,
-        wire: take supplied_wire, grants: take place_grants, triggers: take trigger_config,
-        idle: configured_idle, http: take app_http, members: take granted_members, ..) = take p
+        selection: selection, schema: schema, session: take supplied_config, max_sessions: limit,
+        proxies: take proxies, listen: take listen, net: net, tasks: tasks, clock: clock,
+        random: random, telemetry: telemetry, stop: stop_config, wire: take supplied_wire,
+        grants: take place_grants, triggers: take trigger_config, idle: configured_idle,
+        http: take app_http, members: take granted_members, ..) = take p
     let mut local_handles = take granted_members
     let mut wire_config = take supplied_config
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
@@ -180,7 +180,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let activity = cut_activity()?
     let cut = latest.handle(activity.root)
     let recorder = flight_recorder(flight, hosting, clock)
-    let head_job = ManagedHead(recorder: take recorder, backing: take backing, check_seat,
+    let head_job = ManagedHead(recorder: take recorder, backing: take backing,
         options: take options, follower_plan: take follower_plan, selection: selection,
         tasks: tasks, clock: clock, random: random, telemetry: telemetry,
         head_registry: take head_registry, publisher_registry: take publisher_registry,

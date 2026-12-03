@@ -1,4 +1,5 @@
 use super::{CONTROL_POLL, Error, STOP, fallback_sources, link, source_state, sources, stopped};
+use crate::launcher::dev::DeskEndpoint;
 use crate::operator_cli::{
     finite::{Envelope, Failure},
     wait::Wait,
@@ -43,8 +44,6 @@ pub(super) fn edit_state(paths: &[PathBuf], state: &[super::directory::SourceSta
     }
     hirsel_core_ids::hex::encode(&hash.finalize())
 }
-
-type DeskEndpoint = Arc<Mutex<Option<crate::launcher::dev::DevEndpoint>>>;
 
 #[derive(Clone)]
 pub(super) struct State {
@@ -305,7 +304,7 @@ fn serve_desk(mut peer: UnixStream, state: &State, body: &[u8]) -> io::Result<()
     };
     let ask = state.desk_ask.fetch_add(1, Ordering::Relaxed) + 1;
     let frame = body[DESK_HEADER_BYTES..].to_vec();
-    match crate::launcher::dev::desk_exchange(&endpoint, ask, pin, target, frame, IO_WAIT) {
+    match endpoint.exchange(ask, pin, target, frame, IO_WAIT) {
         Ok((answered, reply)) => {
             peer.write_all(&[0u8])?;
             peer.write_all(&answered.to_be_bytes())?;
@@ -741,7 +740,7 @@ mod tests {
         // Attach a simulated serving Place HostControl socketpair.
         let (ours, mut theirs) = UnixStream::pair().unwrap();
         let endpoint = Arc::new(Mutex::new(Some(DevEndpoint::new(ours).unwrap())));
-        state.set_desk(Some(endpoint));
+        state.set_desk(Some(DeskEndpoint::Dedicated(endpoint)));
 
         let responder = thread::spawn(move || {
             for expected_target in [DeskTarget::Version(0, 5), DeskTarget::Latest] {

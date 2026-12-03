@@ -12,6 +12,28 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+pub(super) fn app_directory(
+    dir: Option<&Path>,
+    archive: Option<&Path>,
+    vector: Option<&Path>,
+    dependency: Option<&str>,
+    default_directory: bool,
+) -> Option<PathBuf> {
+    if let Some(archive) = archive {
+        archive
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(Path::to_owned)
+    } else if let Some(vector) = vector {
+        vector.parent().map(Path::to_owned)
+    } else if dependency.is_some() {
+        Some(PathBuf::from("."))
+    } else {
+        dir.map(Path::to_owned)
+    }
+    .or_else(|| default_directory.then(|| PathBuf::from(".")))
+}
+
 pub(super) fn prepare_closure(
     request: Request<PrepareClosureOption>,
 ) -> Result<(), Box<dyn std::error::Error>> {

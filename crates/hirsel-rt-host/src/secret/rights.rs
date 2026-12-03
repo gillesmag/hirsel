@@ -101,6 +101,10 @@ fn parse_journal_fd(record: SecretRight, secret_fd: i32) -> io::Result<i32> {
 }
 
 impl SeatRights {
+    pub(crate) fn has_endpoint(&self) -> bool {
+        !self.text[0].is_empty()
+    }
+
     fn load(mut records: Vec<SecretRight>, allow_fd: Option<i32>) -> io::Result<Self> {
         use secret_rights::*;
         let present = |set| records.iter().any(|r| r.label >> 32 == u64::from(set));

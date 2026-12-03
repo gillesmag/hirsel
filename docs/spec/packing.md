@@ -689,7 +689,7 @@ operations outside the toolchain Runner module.
 
 Runner reads launch words only at launch. A serving factory reaches no `launch` row: what
 serving needs of its launch (image digest, target, revision, allowance, Store identity,
-completion witness, generation) comes from the typed serving fields, and a resident
+completion witness, generation, seat presence) comes from the typed serving fields, and a resident
 generation switch takes the same witness. A serving image therefore loads under the
 Provider mask, and a factory that reached a launch word would be refused `Import(row)`.
 
@@ -1322,6 +1322,13 @@ published the checkout and routes. Only then does the head move its Registry, th
 publisher and the session pool to the candidate and resume writes. A host that is
 lost between the answer and `HostPublished` ends the head; the next open reads the
 durable activation. `HostPublished` with no installed candidate is ignored.
+
+Dev syncs the candidate artifact and records pending intent before sending
+`HostStage`. With a durable `PlaceStaged` reply it records the acknowledged
+activation before requesting publication. If the reply is lost or the Store
+reports uncertainty, dev retains both artifacts and probes NEW before OLD by
+opening the selected Store. Recovery remains pending until an opening reply
+proves the Store and its activation.
 
 A hosted head reports its opened release the same way: its `PlaceOpened` carries the
 encoded `Describe` of the release it opened, tables included, so a host reads each

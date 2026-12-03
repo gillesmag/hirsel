@@ -11,12 +11,10 @@ use super::session::{
 use super::spawn::{PreparedChild, RunningChild, cleanup_cgroup, spawn_child};
 use super::{Conn, Image, spawn};
 use hirsel_core_ids::hex;
-use listening::{Listening, Socket};
+use listening::Listening;
 use rustc_hash::FxHashMap;
 use std::fs::File;
 use std::io;
-use std::net::TcpListener;
-use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 
 /// Group admission availability for `Request::Admit`.
@@ -241,41 +239,6 @@ impl ChildSupervisor {
             self.sync_listener_watch(&child.group)?;
         }
         Ok(())
-    }
-
-    pub(super) fn bind(&mut self, poll: &Readiness, group: Group, address: &str) -> Event {
-        if let Some(held) = self.listeners.get(group.name.as_str()) {
-            return if held.incarnation != group.incarnation {
-                let held = held.incarnation;
-                Event::BindFailed(group, format!("the name is bound at incarnation {held}"))
-            } else {
-                self.bound(group)
-            };
-        }
-        if self.group_live_count(&group) > 0 {
-            return Event::BindFailed(group, "the group has live children".into());
-        }
-        // An empty address binds no listener: the group is reached by its Place route.
-        let socket = if address.is_empty() {
-            None
-        } else {
-            let listener = match TcpListener::bind(address) {
-                Ok(listener) => listener,
-                Err(error) => return Event::BindFailed(group, error.to_string()),
-            };
-            let watch = match poll.watch(listener.as_raw_fd(), READ) {
-                Ok(watch) => watch,
-                Err(error) => return Event::BindFailed(group, error.to_string()),
-            };
-            self.tokens
-                .insert(watch.token(), WatchTarget::Listener(group.clone()));
-            Some(Box::new(Socket { watch, listener }))
-        };
-        self.listeners.insert(
-            group.name.clone().into_boxed_str(),
-            Listening::new(group.incarnation, socket),
-        );
-        self.bound(group)
     }
 
     pub(super) fn close(&mut self, group: Group) -> Event {

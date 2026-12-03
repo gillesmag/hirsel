@@ -3,7 +3,9 @@
 
 use super::super::readable;
 use super::super::ready::{NONE, Watch};
-use super::{ChildSupervisor, Event, Group};
+use super::super::ready::{READ, Readiness};
+use super::{ChildSupervisor, Event, Group, WatchTarget};
+use std::io;
 use std::net::TcpListener;
 use std::os::fd::AsRawFd;
 
@@ -75,5 +77,75 @@ impl ChildSupervisor {
         self.listeners
             .get_mut(group.name.as_str())
             .filter(|l| l.incarnation == group.incarnation)
+    }
+}
+
+impl ChildSupervisor {
+    pub(in crate::launcher) fn bind(
+        &mut self,
+        poll: &Readiness,
+        group: Group,
+        address: &str,
+    ) -> Event {
+        // An empty address binds no listener: the group is reached by its Place route.
+        self.bind_with(poll, group, || {
+            (!address.is_empty())
+                .then(|| TcpListener::bind(address))
+                .transpose()
+        })
+    }
+
+    /// Bind `group` to a listener its caller already holds (dev's member listener).
+    pub(in crate::launcher) fn bind_listener(
+        &mut self,
+        poll: &Readiness,
+        group: Group,
+        listener: TcpListener,
+    ) -> Event {
+        self.bind_with(poll, group, || Ok(Some(listener)))
+    }
+
+    fn bind_with(
+        &mut self,
+        poll: &Readiness,
+        group: Group,
+        listener: impl FnOnce() -> io::Result<Option<TcpListener>>,
+    ) -> Event {
+        if let Some(held) = self.listeners.get(group.name.as_str()) {
+            return if held.incarnation != group.incarnation {
+                let held = held.incarnation;
+                Event::BindFailed(group, format!("the name is bound at incarnation {held}"))
+            } else {
+                self.bound(group)
+            };
+        }
+        if self.group_live_count(&group) > 0 {
+            return Event::BindFailed(group, "the group has live children".into());
+        }
+        let listener = match listener() {
+            Ok(listener) => listener,
+            Err(error) => return Event::BindFailed(group, error.to_string()),
+        };
+        let socket = if let Some(listener) = listener {
+            let watch = match poll.watch(listener.as_raw_fd(), READ) {
+                Ok(watch) => watch,
+                Err(error) => return Event::BindFailed(group, error.to_string()),
+            };
+            self.tokens
+                .insert(watch.token(), WatchTarget::Listener(group.clone()));
+            Some(Box::new(Socket { watch, listener }))
+        } else {
+            None
+        };
+        self.listeners.insert(
+            group.name.clone().into_boxed_str(),
+            Listening::new(group.incarnation, socket),
+        );
+        self.bound(group)
+    }
+
+    /// The pack host's process id, while one runs.
+    pub(in crate::launcher) fn pack_host_pid(&self) -> Option<libc::pid_t> {
+        self.pack.as_ref().and_then(super::packed::PackHost::pid)
     }
 }

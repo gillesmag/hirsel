@@ -31,11 +31,7 @@ fn checked(command: &mut Command) {
 /// takes minutes, so no law repeats it; each copies the relocatable
 /// installation, which its requests may write.
 fn installed(law: &PackageLaw) -> std::path::PathBuf {
-    let seed = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap())
-        .canonicalize()
-        .unwrap();
+    let seed = install_path();
     let copy = match hirsel_core_driver::host::HOST_TARGET.os() {
         hirsel_core_layout::Os::Linux => {
             "cp -R --reflink=auto \"$1\"/. \"$2\" && chmod -R u+w \"$2\""
@@ -50,6 +46,14 @@ fn installed(law: &PackageLaw) -> std::path::PathBuf {
             .arg(&prefix),
     );
     prefix.join("hirsel")
+}
+
+pub(super) fn install_path() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap())
+        .canonicalize()
+        .unwrap()
 }
 
 /// The platform host that `hirsel dev` starts as its ingress.
@@ -167,7 +171,10 @@ fn generated_place_builds_a_checked_serving_factory() {
 }
 
 fn starter(law: &PackageLaw) -> impl Fn(&str) -> Command {
-    let hirsel = installed(law);
+    starter_at(law, installed(law))
+}
+
+fn starter_at(law: &PackageLaw, hirsel: std::path::PathBuf) -> impl Fn(&str) -> Command {
     let empty_path = law.path("empty-path");
     fs::create_dir(&empty_path).unwrap();
     fs::create_dir(law.path("run")).unwrap();
@@ -191,23 +198,11 @@ fn starter(law: &PackageLaw) -> impl Fn(&str) -> Command {
 }
 
 fn start_dev(law: &PackageLaw, mut command: Command, link: bool) -> Dev {
-    command.arg("--platform-host").arg(platform_host());
     if link {
         command.arg("--link");
     }
-    let output = law.path("dev.stdout");
-    let error = law.path("dev.stderr");
     let starting = Instant::now();
-    let mut dev = Dev {
-        child: command
-            .args(["--", "--origin", "{origin}", "--origin", "http://127.0.0.1"])
-            .stdout(File::create(&output).unwrap())
-            .stderr(File::create(&error).unwrap())
-            .spawn()
-            .unwrap(),
-        output,
-        error,
-    };
+    let mut dev = launch_dev(law, command);
     dev.wait_for(PUBLIC);
     if link {
         dev.wait_for(LINK);
@@ -217,6 +212,90 @@ fn start_dev(law: &PackageLaw, mut command: Command, link: bool) -> Dev {
         starting.elapsed().as_secs_f64()
     );
     dev
+}
+
+fn launch_dev(law: &PackageLaw, mut command: Command) -> Dev {
+    let output = law.path("dev.stdout");
+    let error = law.path("dev.stderr");
+    Dev {
+        child: command
+            .arg("--platform-host")
+            .arg(platform_host())
+            .args(["--", "--origin", "{origin}", "--origin", "http://127.0.0.1"])
+            .stdout(File::create(&output).unwrap())
+            .stderr(File::create(&error).unwrap())
+            .spawn()
+            .unwrap(),
+        output,
+        error,
+    }
+}
+
+#[test]
+fn packed_dev_keeps_the_selected_store_on_a_body_edit() {
+    use std::os::unix::fs::MetadataExt;
+
+    let law = PackageLaw::new();
+    let cli = starter_at(&law, install_path().join("hirsel"));
+    let selected = law.path("selected-store");
+    let mut command = cli("dev");
+    command
+        .arg("--json")
+        .arg("--backend")
+        .arg("cranelift")
+        .arg("--store")
+        .arg(&selected);
+    let mut dev = launch_dev(&law, command);
+    dev.wait_for("\"service\":\"public\"");
+    let lock = selected.join("LOCK");
+    let inode = fs::metadata(&lock).unwrap().ino();
+    let first = law.path("app/.hirsel-dev/gen/1/place");
+    hirsel_mod::Module::parse(&fs::read(first).unwrap()).expect("dev served a packed Place");
+    assert!(!law.path("app/LOCK").exists());
+    let initial = serving_event(&dev);
+
+    let source = law.path("app/main.hirsel");
+    let text = fs::read_to_string(&source).unwrap();
+    assert_eq!(text.matches("owner: \"local\"").count(), 1);
+    fs::write(
+        &source,
+        text.replace("owner: \"local\"", "owner: \"edited\""),
+    )
+    .unwrap();
+    dev.wait_for("serving generation 2, activation");
+    checked(cli("dev").arg("wait").arg("--json"));
+
+    let updated = serving_event(&dev);
+    assert_eq!(initial["listen"], updated["listen"]);
+    assert_eq!(initial["pid"], updated["pid"]);
+    assert_ne!(initial["generation"], updated["generation"]);
+    let desk = cli("store").args(["inspect", "dev"]).output().unwrap();
+    assert!(
+        desk.status.success(),
+        "{}",
+        String::from_utf8_lossy(&desk.stderr)
+    );
+    let catalog = String::from_utf8(desk.stdout).unwrap();
+    assert!(
+        catalog.lines().any(|line| line == "table notes: 0 rows"),
+        "{catalog}"
+    );
+    assert_eq!(fs::metadata(lock).unwrap().ino(), inode);
+    assert!(!law.path("app/LOCK").exists());
+    dev.stop();
+}
+
+fn serving_event(dev: &Dev) -> Value {
+    let events = fs::read_to_string(&dev.output).unwrap();
+    let serving = events
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|event| event["payload"]["state"] == "Serving")
+        .last()
+        .expect("dev reported its serving executor");
+    let payload = serving["payload"].clone();
+    assert!(payload["pid"].as_u64().unwrap() > 0);
+    payload
 }
 
 fn address<'a>(output: &'a str, prefix: &str) -> &'a str {

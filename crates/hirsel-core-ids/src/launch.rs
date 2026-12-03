@@ -288,6 +288,7 @@ pub struct Metadata {
     install_predecessor: Option<[u8; 32]>,
     witness: Option<u64>,
     move_envelope: Vec<u8>,
+    seated: bool,
     /// Launch word 20: 0 serves, 1 `hirsel dry-run`, 2 `hirsel store verify`,
     /// 3 `hirsel store repair`, 4 and 5 `hirsel store snapshot` of a store and
     /// of a release, 6 `hirsel store rehearse --snapshot`.
@@ -335,6 +336,7 @@ impl Metadata {
             install_predecessor: None,
             witness: None,
             move_envelope: Vec::new(),
+            seated: false,
             store_op: 0,
             embedded: false,
         }
@@ -491,6 +493,11 @@ impl Metadata {
         self
     }
 
+    /// Record whether startup received a Fleet seat for this Execution.
+    pub fn set_seated(&mut self, seated: bool) {
+        self.seated = seated;
+    }
+
     /// Encode the fixed ServingFields value Runner reads when its factory starts.
     /// No environment or descriptor names enter the value.
     pub fn serving_fields(&self) -> Vec<u8> {
@@ -521,6 +528,7 @@ impl Metadata {
         out.extend_from_slice(&self.witness.unwrap_or(0).to_le_bytes());
         bytes(&mut out, &self.move_envelope);
         out.extend_from_slice(&self.serving_generation.to_le_bytes());
+        out.push(u8::from(self.seated));
         out
     }
 

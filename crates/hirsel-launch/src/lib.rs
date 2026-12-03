@@ -21,7 +21,7 @@ pub const ELF_SECTION: &str = ".hirsel_launch";
 pub const MACHO_SEGMENT_SECTION: &str = "__TEXT,__hirsel_launch";
 const MACHO_SECTION: &str = "__hirsel_launch";
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Services {
     pub resolver: resolver::Ceiling,
     pub compiler: bool,

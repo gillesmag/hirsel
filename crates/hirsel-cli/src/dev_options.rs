@@ -20,10 +20,13 @@ pub(super) struct Options {
     pub(super) link: bool,
     pub(super) record: bool,
     pub(super) platform_host: Option<PathBuf>,
+    /// The compiler this dev session runs, whose identity admits its packed Places.
+    pub(super) compiler: hirsel_core_ids::CompilerIdentity,
 }
 
 impl Options {
     pub(super) fn read(
+        compiler: hirsel_core_ids::CompilerIdentity,
         invocation: &Request<Opt>,
         server: PathBuf,
         name: String,
@@ -106,6 +109,7 @@ impl Options {
             link: false,
             record: false,
             platform_host: None,
+            compiler,
         };
         for option in invocation.options.iter().cloned() {
             let (flag, value) = match option {
@@ -229,6 +233,33 @@ impl Options {
         output: &Path,
         inputs: &Sources,
     ) -> Result<Vec<String>, Error> {
+        self.args(directory, output, inputs, &[])
+    }
+
+    /// Build the Place module that dev's pack host serves, its release in dev's code
+    /// store. A program that is not a Place answers `Program` instead.
+    pub(super) fn module_args(
+        &self,
+        directory: &directory::Directory,
+        output: &Path,
+        inputs: &Sources,
+    ) -> Result<Vec<String>, Error> {
+        let module = [
+            "--emit".into(),
+            "module".into(),
+            "--code-store".into(),
+            directory.code().into(),
+        ];
+        self.args(directory, output, inputs, &module)
+    }
+
+    fn args(
+        &self,
+        directory: &directory::Directory,
+        output: &Path,
+        inputs: &Sources,
+        emit: &[OsString],
+    ) -> Result<Vec<String>, Error> {
         [
             OsString::from("build"),
             self.server.clone().into(),
@@ -237,6 +268,7 @@ impl Options {
         ]
         .into_iter()
         .chain(self.grants(&directory.store, inputs))
+        .chain(emit.iter().cloned())
         .chain(["--output".into(), output.into()])
         .map(|arg| {
             arg.into_string()

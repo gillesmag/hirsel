@@ -46,9 +46,7 @@ impl Fixture {
             law.dir.path(),
         );
         let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata");
-        // The //:dev-fixture-cache action lays out this workspace with the same
-        // script and seeds the checked bodies and native objects for the dev
-        // child's builds.
+        // Match the workspace seeded by //:dev-fixture-cache.
         let laid = Command::new("/bin/sh")
             .arg(testdata.join("dev_fixture.sh"))
             .arg(&law.libraries)
@@ -94,11 +92,7 @@ impl Fixture {
         };
         let fixture = Self {
             law,
-            compiler: Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap())
-                .canonicalize()
-                .unwrap(),
+            compiler: place_starter::install_path().join("hirsel"),
             runtime: options.runtime.canonicalize().unwrap(),
             allowance: ALLOWANCE.to_string(),
             cc,

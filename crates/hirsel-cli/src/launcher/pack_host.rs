@@ -42,6 +42,45 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+impl super::Image {
+    /// Admit dev's Place module and retain its code store, root and exact digest for
+    /// the pack host's Start and Stage orders. Dev keys its assembly by that digest.
+    pub(crate) fn packed(
+        identity: hirsel_core_ids::CompilerIdentity,
+        code: PathBuf,
+        module: PathBuf,
+    ) -> Result<(Self, Vec<u8>, String), String> {
+        let bytes = std::fs::read(&module).map_err(|e| format!("module: {e}"))?;
+        let root = hirsel_mod::Module::parse(&bytes)
+            .map_err(|e| format!("module: {e:?}"))?
+            .header
+            .coreir;
+        let (release, plan) =
+            admit_packed(identity, &code, root).map_err(|error| error.to_string())?;
+        let services = hirsel_core_driver::native_entry::launch_config::services(&plan);
+        if services.resolver.needed() {
+            return Err("the release needs the launcher's resolver in its own process".into());
+        }
+        let recipe = release
+            .serving_recipe()
+            .map_err(|error| error.to_string())?
+            .ok_or("the release is no Place")?;
+        let digest = hirsel_mod::digest(&bytes).0;
+        let image = Self {
+            digest,
+            n_place: release.recipe().launch.n_place,
+            sealed: Vec::new(),
+            artifact: super::Artifact::Packed(super::PackedRelease { code, root, module }),
+            services,
+            assembly: digest,
+            recording: false,
+            prefix: Vec::new(),
+            edge: None,
+        };
+        Ok((image, recipe.factory.revision.0.to_vec(), plan.target))
+    }
+}
+
 /// The pack host's end of the launcher's order stream.
 pub(super) const ORDER_FD: RawFd = 3;
 
@@ -60,6 +99,8 @@ pub(super) struct Start {
     pub(super) places: bool,
     pub(super) resolver: Option<resolver::Instance>,
     pub(super) journal: bool,
+    /// Dev sends its already opened Store as the last descriptor in the order.
+    pub(super) dev_store: bool,
 }
 
 /// One replacement: the Place it replaces, and where the launcher keeps the
@@ -146,6 +187,7 @@ impl Wire for Order {
                 w.bool(start.places);
                 w.option(&start.resolver, |w, instance| w.bytes(instance));
                 w.bool(start.journal);
+                w.bool(start.dev_store);
             }
             Self::Stop(child) => {
                 w.u32(2);
@@ -191,6 +233,7 @@ impl Wire for Order {
                         .map_err(|_| malformed("resolver instance"))
                 })?,
                 journal: r.bool()?,
+                dev_store: r.bool()?,
             })),
             2 => Self::Stop(Child::get(r)?),
             3 => Self::Kill(Child::get(r)?),
@@ -445,6 +488,7 @@ impl Host<'_> {
         places: Option<OwnedFd>,
         seat: Option<SeatRights>,
         resolver: Resolver,
+        dev_store: Option<OwnedFd>,
     ) -> Result<(), Error> {
         let child = start.launch.child();
         let Mode::Serving(generation, serve) = &start.launch.mode else {
@@ -487,25 +531,24 @@ impl Host<'_> {
             .with_store_id(serve.store_id)
             .with_witness(serve.witness)
             .with_move_envelope(serve.move_envelope.clone());
-        let grants = ExecutionGrants::open_serving(
-            &plan,
-            ExecutionScope {
-                workdir: File::open(&start.launch.workdir)?.into(),
-                args: program_arguments(&start.launch, serve.activation),
-                launch,
-                // As for a dedicated child, whose standard streams are /dev/null.
-                stdout: Some(null()?),
-                stderr: Some(null()?),
-                serving: Some(ServingScope {
-                    front: UnixStream::from(front),
-                    control: UnixStream::from(control),
-                    places: places.map(UnixStream::from),
-                    scratch: start.scratch,
-                }),
-            },
-            seat,
-            resolver,
-        )
+        let scope = ExecutionScope {
+            workdir: File::open(&start.launch.workdir)?.into(),
+            args: program_arguments(&start.launch, serve.activation),
+            launch,
+            // As for a dedicated child, whose standard streams are /dev/null.
+            stdout: Some(null()?),
+            stderr: Some(null()?),
+            serving: Some(ServingScope {
+                front: UnixStream::from(front),
+                control: UnixStream::from(control),
+                places: places.map(UnixStream::from),
+                scratch: start.scratch,
+            }),
+        };
+        let grants = match dev_store {
+            Some(store) => ExecutionGrants::open_dev_serving(&plan, scope, store),
+            None => ExecutionGrants::open_serving(&plan, scope, seat, resolver),
+        }
         .map_err(|refusal| format!("grants: {refusal:?}"))?;
         let (stop, drain) = (place.stop_handle(), grants.stop_request());
         self.board
@@ -661,8 +704,16 @@ impl Host<'_> {
                         .places
                         .then(|| rights.next().ok_or_else(absent))
                         .transpose()?;
-                    let seated = matches!(&start.launch.mode, Mode::Serving(_, serve) if serve.seat.is_some() || serve.archive.is_some());
-                    let seat = seated
+                    let has_secret_rights = matches!(&start.launch.mode, Mode::Serving(_, serve) if serve.seat.is_some() || serve.archive.is_some());
+                    if start.dev_store
+                        && (start.places
+                            || has_secret_rights
+                            || start.resolver.is_some()
+                            || start.journal)
+                    {
+                        return Err(absent());
+                    }
+                    let seat = has_secret_rights
                         .then(|| rights.next().ok_or_else(absent))
                         .transpose()?;
                     let resolver = if let Some(instance) = start.resolver {
@@ -681,6 +732,10 @@ impl Host<'_> {
                             ))
                         })
                         .transpose()?;
+                    let dev_store = start
+                        .dev_store
+                        .then(|| rights.next().ok_or_else(absent))
+                        .transpose()?;
                     if rights.next().is_some() {
                         return Err(absent());
                     }
@@ -697,7 +752,9 @@ impl Host<'_> {
                         })
                         .map_err(Error::from)
                         .and_then(|seat| {
-                            self.start(runtime, *start, control, front, places, seat, resolver)
+                            self.start(
+                                runtime, *start, control, front, places, seat, resolver, dev_store,
+                            )
                         });
                     if let Err(error) = started {
                         let mut board = self.board.lock().unwrap();

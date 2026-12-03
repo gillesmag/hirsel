@@ -84,6 +84,8 @@ pub struct Build<'a> {
     active: Option<ContentHash>,
     candidate: Option<ContentHash>,
     unchanged: bool,
+    /// A module was asked for a program that is not a Place: it runs as an executable.
+    program: bool,
 }
 
 impl<'a> Build<'a> {
@@ -93,6 +95,7 @@ impl<'a> Build<'a> {
             active,
             candidate: None,
             unchanged: false,
+            program: false,
         }
     }
     pub fn discover_workspace(
@@ -126,6 +129,16 @@ impl<'a> Build<'a> {
     }
     pub fn unchanged(&self) -> bool {
         self.unchanged
+    }
+
+    /// Record that the module this request asked for names no Place, so the
+    /// program must be built as an executable.
+    pub fn not_a_place(&mut self) {
+        self.program = true;
+    }
+
+    pub fn program(&self) -> bool {
+        self.program
     }
 
     pub(crate) fn matches_active(

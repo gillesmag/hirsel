@@ -318,7 +318,7 @@ impl OsProcess {
                 isolated_store,
                 inherited_store,
                 env,
-                launch,
+                mut launch,
                 listener: inherited,
                 operator,
                 resolver: broker,
@@ -347,6 +347,7 @@ impl OsProcess {
             };
             let mut os = Box::new(OsProvider::from_streams(stdout, stderr));
             os.resolver = broker;
+            launch.set_seated(seat.as_ref().is_some_and(|seat| seat.has_endpoint()));
             os.seat = seat;
             if !describe_mode && isolated_store.is_none() {
                 *os.inherited_listener.get_mut().unwrap() = inherited;
@@ -358,18 +359,12 @@ impl OsProcess {
                 Some(ops) if isolated_store.is_some() || !describe_mode => {
                     use std::os::fd::AsFd;
                     let workdir = workdir.as_ref().map(|dir| dir.as_fd());
-                    (ops.open_slots)(
-                        &mut os,
-                        input,
-                        inherited_store.is_some(),
-                        isolated_store,
-                        workdir,
-                    )?
+                    (ops.open_slots)(&mut os, input, inherited_store, isolated_store, workdir)?
                 }
                 _ if isolated_store.is_some() => return Err(denied().into()),
                 _ => startup::DirectorySlots::default(),
             };
-            drop((inherited_store, workdir));
+            drop(workdir);
             let host_scratch = if host_control.is_some() {
                 let ops = directory_ops.ok_or_else(denied)?;
                 let path = scratch

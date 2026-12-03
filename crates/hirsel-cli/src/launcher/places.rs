@@ -28,7 +28,6 @@ impl session::Selection {
 }
 
 impl<I: Images> Launcher<I> {
-    #[cfg(test)]
     pub(crate) fn turn(&mut self, timeout: Duration) -> io::Result<()> {
         self.wait_turn(Some(timeout))
     }

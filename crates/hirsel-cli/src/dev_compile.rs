@@ -21,6 +21,8 @@ pub(crate) const WORKER: &str = "--dev-build-worker";
 #[derive(Serialize, Deserialize)]
 pub(super) enum ResultKind {
     Built(Option<ContentHash>),
+    /// The program names no Place: it is built again as an executable.
+    Program,
     Unchanged,
     Failed,
 }
@@ -142,6 +144,7 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
         });
         let answer = match result {
             Ok(Outcome::Exit(0)) if build.unchanged() => ResultKind::Unchanged,
+            Ok(Outcome::Exit(0)) if build.program() => ResultKind::Program,
             Ok(Outcome::Exit(0)) => ResultKind::Built(build.candidate()),
             Ok(_) => ResultKind::Failed,
             Err(error) => {

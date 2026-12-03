@@ -1,6 +1,6 @@
 use crate::launch_settings::DevTiming;
 use crate::launcher::{
-    dev::{self as launcher, DevChild, DevIngress, Open},
+    dev::{self as launcher, DevChild, DevIngress, Open, Packed, Packing},
     session::{HostReply, InstallRefusal, PlaceReady, Status},
     store_open::{CurrentStore, StoreId},
 };
@@ -75,78 +75,14 @@ extern "C" fn stop(_: libc::c_int) {
 #[path = "dev_options.rs"]
 mod options;
 use options::Options;
+#[path = "dev_packed.rs"]
+mod packed;
 #[path = "dev_workspace.rs"]
 mod workspace;
-
-#[derive(Clone, PartialEq)]
-struct Sources {
-    files: Vec<PathBuf>,
-    protected: Vec<PathBuf>,
-    has_grants: bool,
-    root_limit: Option<u64>,
-}
-
-fn sources(server: &Path) -> Result<Sources, Error> {
-    let workspace = Workspace::discover(server)?.ok_or("dev requires a Hirsel package")?;
-    let mut files = vec![workspace.directory.join(hirsel_pkg::package_dir::MANIFEST)];
-    let mut visited = std::collections::BTreeSet::new();
-    let mut pending = vec![workspace.selected()?];
-    while let Some(id) = pending.pop() {
-        if !visited.insert(id) {
-            continue;
-        }
-        let member = &workspace.members[id];
-        pending.extend(
-            member
-                .edges
-                .keys()
-                .filter(|id| workspace.members.contains_key(*id)),
-        );
-    }
-    let mut protected = files.clone();
-    for (id, member) in &workspace.members {
-        let mut paths = Vec::new();
-        paths.push(member.manifest_path.clone());
-        let directory = workspace.directory.join(&member.directory);
-        paths.extend(member.content.files.keys().map(|path| directory.join(path)));
-        paths.extend(member.tests.keys().map(|path| directory.join(path)));
-        for foreign in member.content.foreign.values() {
-            match &foreign.code {
-                hirsel_core_resolve::ForeignCode::Native { archives, .. } => paths.extend(
-                    archives
-                        .values()
-                        .map(|archive| directory.join(&archive.path)),
-                ),
-                hirsel_core_resolve::ForeignCode::Wasm(module) => {
-                    paths.push(directory.join(&module.path));
-                }
-            }
-        }
-        let canonical: Vec<_> = paths
-            .iter()
-            .filter_map(|path| path.canonicalize().ok())
-            .collect();
-        paths.extend(canonical);
-        if visited.contains(id) {
-            files.extend_from_slice(&paths);
-        }
-        protected.extend(paths);
-    }
-    files.sort();
-    files.dedup();
-    protected.sort();
-    protected.dedup();
-    let selected = workspace
-        .selected()
-        .ok()
-        .and_then(|id| workspace.members.get(id));
-    Ok(Sources {
-        files,
-        protected,
-        has_grants: selected.is_some_and(|m| m.package.program.is_some()),
-        root_limit: selected.and_then(|m| m.package.launch.root_limit),
-    })
-}
+use packed::Stageable;
+#[path = "dev_sources.rs"]
+mod sources;
+use sources::{Sources, fallback_sources, sources};
 
 use directory::source_state;
 
@@ -161,50 +97,8 @@ struct Image {
     reference: ImageRef,
     describe: Option<Arc<Describe>>,
     build: Option<ContentHash>,
-}
-
-impl Image {
-    fn read(path: &Path, options: &Options, number: u64, root_limit: u64) -> Result<Self, Error> {
-        let mut file = fs::File::open(path)?;
-        let (describe, identity) = if hirsel_launch::is_place(&file) {
-            let response = crate::sdk_command::describe_at(
-                path,
-                options.n_place,
-                Duration::from_secs(10),
-                Some(&options.workdir),
-            )?;
-            let (describe, identity) = Describe::read_with_identity(&response)?;
-            (Some(Arc::new(describe)), identity)
-        } else {
-            if !hirsel_launch::is_executable(&file) {
-                return Err("missing native launch metadata".into());
-            }
-            file.rewind()?;
-            let identity = ContentHash::of_stream(
-                "hirsel.dev.program.v1",
-                file.metadata()?.len(),
-                |mut out| io::copy(&mut file, &mut out).map(|_| ()),
-            )?;
-            (None, identity.0)
-        };
-        Ok(Self {
-            reference: ImageRef {
-                number,
-                identity,
-                root_limit,
-            },
-            describe,
-            build: None,
-        })
-    }
-
-    fn same_executable(&self, candidate: &Self) -> bool {
-        match (&self.describe, &candidate.describe) {
-            (Some(active), Some(next)) => active.digest == next.digest,
-            (None, None) => self.reference.identity == candidate.reference.identity,
-            _ => false,
-        }
-    }
+    /// A Place that dev's pack host serves.
+    packed: Option<Stageable>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -218,7 +112,8 @@ struct Pending {
 
 struct Serving {
     image: Image,
-    child: DevChild,
+    /// None for a Place dev's pack host serves.
+    child: Option<DevChild>,
     proof: Option<PlaceReady>,
 }
 
@@ -239,8 +134,12 @@ struct Supervisor<'a> {
     options: &'a Options,
     directory: &'a directory::Directory,
     listener: TcpListener,
-    /// Started for the member's first Place.
+    /// Started for the member's first Place that serves in a process of its own.
     ingress: Option<DevIngress>,
+    /// Started for the member's first packed Place.
+    packed: Option<Packed>,
+    /// The arguments that build the cycle's image as an executable.
+    executable_args: Vec<String>,
     public: SocketAddr,
     current: session::Current,
     active: Option<Serving>,
@@ -275,10 +174,13 @@ impl Supervisor<'_> {
 
     fn open(
         &mut self,
-        image: &Image,
+        image: &mut Image,
         store: Option<StoreId>,
         version: Option<u64>,
     ) -> Result<Open, Error> {
+        if image.packed.is_some() {
+            return self.open_packed(image, store, version);
+        }
         let executable = self.directory.image(image.reference.number);
         let tape = if self.options.record {
             let tapes = crate::launcher::private_dir(self.directory.root.join("tapes"))?;
@@ -301,7 +203,7 @@ impl Supervisor<'_> {
                     "program exited during launch: {status:?}"
                 )));
             }
-            return Ok(Open::Ready(child, None));
+            return Ok(Open::Ready(Some(child), None));
         }
         self.directory.verify_path()?;
         let generation = image.reference.number;
@@ -351,7 +253,7 @@ impl Supervisor<'_> {
     fn serve(
         &mut self,
         image: Image,
-        child: DevChild,
+        child: Option<DevChild>,
         proof: Option<PlaceReady>,
     ) -> Result<(), Error> {
         self.directory.sync_image(image.reference.number)?;
@@ -384,8 +286,14 @@ impl Supervisor<'_> {
                 self.options.name
             );
         }
-        let pid = child.pid();
-        let desk_endpoint = proof.is_some().then(|| child.endpoint());
+        let pid = match &child {
+            Some(child) => child.pid(),
+            None => self.packed.as_ref().map_or(0, Packed::pid),
+        };
+        let desk_endpoint = proof.as_ref().and_then(|_| match &child {
+            Some(child) => Some(child.desk_endpoint()),
+            None => self.packed.as_ref().and_then(Packed::desk_endpoint),
+        });
         self.active = Some(Serving {
             image,
             child,
@@ -458,17 +366,25 @@ impl Supervisor<'_> {
         Ok(())
     }
 
-    fn stop_place(&mut self) {
+    fn stop_place(&mut self) -> Result<(), Error> {
         self.current.lock().unwrap().publish(None);
         self.control.set_desk(None);
         self.control.active(None);
-        drop(self.active.take());
+        if let Some(active) = self.active.take()
+            && active.child.is_none()
+            && let Some(packed) = &mut self.packed
+        {
+            packed.stop(&stopped)?;
+        }
+        Ok(())
     }
 
     fn retained(&self, image: ImageRef) -> Result<Image, Error> {
-        let executable = self.directory.image(image.number);
-        let found = Image::read(&executable, self.options, image.number, image.root_limit)?;
-        if found.reference.identity != image.identity {
+        let mut found = self.load(image.number, image.root_limit)?;
+        if found.packed.is_some() {
+            // Its Place proves the identity when it opens.
+            found.reference.identity = image.identity;
+        } else if found.reference.identity != image.identity {
             return Err("retained executable has another release identity".into());
         }
         Ok(found)
@@ -494,24 +410,35 @@ impl Supervisor<'_> {
     }
 
     fn reap(&mut self) -> Result<(), Error> {
+        let packed_end = match &mut self.packed {
+            Some(packed) => packed.turn()?,
+            None => None,
+        };
         // A Place whose ingress ended has no Front left. It is stopped and started again.
         if let Some(ingress) = &mut self.ingress
             && ingress.lost()?
-            && let Some(active) = &self.active
+            && let Some(Serving {
+                child: Some(child), ..
+            }) = &self.active
         {
-            active.child.stop();
+            child.stop();
         }
-        if let Some(active) = self.active.as_mut()
-            && let Some(status) = active.child.exited()?
-        {
+        let ended = match self.active.as_mut() {
+            Some(Serving {
+                child: Some(child), ..
+            }) => child.exited()?,
+            Some(Serving { child: None, .. }) => packed_end,
+            None => None,
+        };
+        if let Some(status) = ended {
             let active = self.active.take().expect("exited Place");
             let (store, version) = active.store();
             drop(active.child);
-            self.stop_place();
+            self.stop_place()?;
             if self.ended(status)? && !stopped() {
                 match self.try_reopen(active.image, store, version)? {
                     Ok(()) => {
-                        let pid = self.active.as_ref().unwrap().child.pid();
+                        let pid = self.serving_pid();
                         self.lifecycle("Restarted", serde_json::json!({"pid":pid}))?;
                     }
                     Err(error) => {
@@ -537,13 +464,25 @@ impl Supervisor<'_> {
         Ok(true)
     }
 
+    /// The process that serves the active image.
+    fn serving_pid(&self) -> libc::pid_t {
+        match self
+            .active
+            .as_ref()
+            .and_then(|active| active.child.as_ref())
+        {
+            Some(child) => child.pid(),
+            None => self.packed.as_ref().map_or(0, Packed::pid),
+        }
+    }
+
     fn try_reopen(
         &mut self,
-        image: Image,
+        mut image: Image,
         store: Option<StoreId>,
         version: Option<u64>,
     ) -> Result<Result<(), String>, Error> {
-        let result = self.open(&image, store, version);
+        let result = self.open(&mut image, store, version);
         match result {
             Ok(Open::Ready(child, proof)) => {
                 self.serve(image, child, proof)?;
@@ -606,12 +545,25 @@ impl Supervisor<'_> {
         self.directory.sync_image(candidate.reference.number)?;
         self.locator.pending = Some(pending);
         self.directory.save(&self.locator)?;
-        self.stop_place();
+        self.stop_place()?;
         if stopped() {
             return Ok(());
         }
         self.directory.verify_path()?;
-        let executable = self.directory.image(candidate.reference.number);
+        // A packed candidate installs from its executable, built for this transition.
+        let executable = if candidate.packed.is_some() {
+            let number = candidate.reference.number;
+            let executable = self.directory.executable(number);
+            let args = std::mem::take(&mut self.executable_args);
+            if let Err(error) = self.compile_executable(&args) {
+                self.broken("install build failed", &error);
+                self.recover(pending, None)?;
+                return Ok(());
+            }
+            executable
+        } else {
+            self.directory.image(candidate.reference.number)
+        };
         let command = launcher::command(
             &executable,
             self.options.n_place,
@@ -660,7 +612,7 @@ impl Supervisor<'_> {
         Ok(())
     }
 
-    fn activate(&mut self, candidate: Image) -> Result<bool, Error> {
+    fn activate(&mut self, mut candidate: Image) -> Result<bool, Error> {
         self.reap()?;
         if let Some(active) = &mut self.active {
             if active.image.same_executable(&candidate) {
@@ -686,6 +638,11 @@ impl Supervisor<'_> {
             }
         }
         if let Some(active) = &self.active {
+            // An edit of a packed Place stages in its serving Runner.
+            if active.child.is_none() && candidate.packed.is_some() {
+                self.stage(candidate)?;
+                return Ok(false);
+            }
             let old = active.image.reference;
             if let Some(id) = active.store().0
                 && candidate.describe.is_some()
@@ -709,12 +666,13 @@ impl Supervisor<'_> {
             .as_ref()
             .map(|active| (active.image.reference, active.store()));
         let (store, version) = previous
-            .filter(|_| candidate.describe.is_some())
+            .filter(|_| candidate.is_place())
             .map_or((None, None), |(_, selection)| selection);
-        self.stop_place();
-        match self.open(&candidate, store, version) {
+        self.stop_place()?;
+        let packed = candidate.packed.is_some();
+        match self.open(&mut candidate, store, version) {
             Ok(Open::Ready(child, proof)) => self.serve(candidate, child, proof),
-            Ok(Open::Refused(HostReply::Current(_, read))) if version.is_none() => {
+            Ok(Open::Refused(HostReply::Current(_, read))) if version.is_none() || packed => {
                 match CurrentStore::read(&read) {
                     Ok(current) if current.binding != candidate.reference.identity => {
                         let old = self
@@ -772,7 +730,13 @@ impl Supervisor<'_> {
             return Ok(Cycle::Settled);
         }
         let (number, path) = self.directory.allocate()?;
-        let args = self.options.build_args(self.directory, &path, inputs)?;
+        // A Place builds as a module dev's pack host serves; a program builds as an
+        // executable it starts.
+        let args = self.options.module_args(self.directory, &path, inputs)?;
+        let program_args = self.options.build_args(self.directory, &path, inputs)?;
+        self.executable_args =
+            self.options
+                .build_args(self.directory, &self.directory.executable(number), inputs)?;
         if self.compiler.is_none() {
             self.compiler = Some(compiler::Compiler::start(self.options.timing)?);
         }
@@ -785,6 +749,12 @@ impl Supervisor<'_> {
         if matches!(answer, Ok(ResultKind::Unchanged)) && self.active.is_none() {
             // The image may have exited while the compiler captured inputs.
             answer = self.compiler.as_mut().unwrap().build(&args, None);
+            if stopped() {
+                return Ok(Cycle::Settled);
+            }
+        }
+        if matches!(answer, Ok(ResultKind::Program)) {
+            answer = self.compiler.as_mut().unwrap().build(&program_args, active);
             if stopped() {
                 return Ok(Cycle::Settled);
             }
@@ -803,7 +773,7 @@ impl Supervisor<'_> {
                         .build_root
                         .or(inputs.root_limit)
                         .unwrap_or(crate::launch_settings::DEV_PLACE_ROOT);
-                    Image::read(&path, self.options, number, root_limit)
+                    self.candidate(number, &path, &program_args, root_limit)
                 };
                 match image {
                     Ok(_) if changed() => {
@@ -825,6 +795,14 @@ impl Supervisor<'_> {
                         Ok(Cycle::Settled)
                     }
                 }
+            }
+            Ok(ResultKind::Program) => {
+                self.directory.discard(number)?;
+                self.broken(
+                    "build failed",
+                    "the program built as neither module nor executable",
+                );
+                Ok(Cycle::Settled)
             }
             Ok(ResultKind::Unchanged) => {
                 self.directory.discard(number)?;
@@ -860,9 +838,12 @@ fn open_problem(result: Result<Open, Error>) -> String {
     }
 }
 
-pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
+pub(in crate::request) fn run(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    invocation: Request<Opt>,
+) -> Result<i32, Error> {
     let structured = invocation.options.contains(&Opt::Json);
-    let result = supervise(invocation);
+    let result = supervise(compiler, invocation);
     if !structured {
         return result;
     }
@@ -884,7 +865,10 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     Ok(env.exit)
 }
 
-fn supervise(invocation: Request<Opt>) -> Result<i32, Error> {
+fn supervise(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    invocation: Request<Opt>,
+) -> Result<i32, Error> {
     hirsel_core_driver::diagnostics::DiagnosticPaths::from_env(
         invocation.options.contains(&Opt::Json),
     )?;
@@ -899,7 +883,7 @@ fn supervise(invocation: Request<Opt>) -> Result<i32, Error> {
             }
         }
     }
-    workspace::run(invocation)
+    workspace::run(compiler, invocation)
 }
 
 /// Serves one member. `current` is shared with the dev edges that route to
@@ -958,6 +942,8 @@ fn serve_place(
         directory: &directory,
         listener,
         ingress: None,
+        packed: None,
+        executable_args: Vec::new(),
         public: address,
         current,
         active: None,
@@ -970,8 +956,12 @@ fn serve_place(
         sdk_image: None,
         places: std::cell::OnceCell::new(),
     };
-    let result = watch(&mut dev, discovery);
-    dev.stop_place();
+    let mut result = watch(&mut dev, discovery);
+    if let Err(error) = dev.stop_place()
+        && result.is_ok()
+    {
+        result = Err(error);
+    }
     let interrupted = stopped();
     let proxy_result = proxy.stop();
     let link_result = relay.map_or(Ok(()), link::Relay::stop);
@@ -986,13 +976,6 @@ fn serve_place(
             Ok(1)
         }
     }
-}
-
-fn fallback_sources(server: &Path) -> Vec<PathBuf> {
-    server
-        .ancestors()
-        .map(|path| path.join(hirsel_pkg::package_dir::MANIFEST))
-        .collect()
 }
 
 fn image_ref_json(image: ImageRef) -> serde_json::Value {

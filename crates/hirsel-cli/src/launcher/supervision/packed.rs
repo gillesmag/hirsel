@@ -25,7 +25,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
@@ -41,6 +41,7 @@ struct Running {
 pub(in crate::launcher) struct PackHost {
     program: PathBuf,
     cwd: PathBuf,
+    dev_store: Option<OwnedFd>,
     sinks: Option<Sinks>,
     running: Option<Running>,
     /// Starts the pack host has not answered.
@@ -74,6 +75,7 @@ impl PackHost {
         Self {
             program,
             cwd,
+            dev_store: None,
             sinks,
             running: None,
             starting: FxHashMap::default(),
@@ -87,6 +89,11 @@ impl PackHost {
 
     pub(super) fn program(&self) -> &std::path::Path {
         &self.program
+    }
+
+    /// The running pack host's process id.
+    pub(in crate::launcher) fn pid(&self) -> Option<libc::pid_t> {
+        self.running.as_ref().map(|running| running.process.pid())
     }
 
     fn holds(&self, child: &Child) -> bool {
@@ -230,6 +237,7 @@ impl PackHost {
                     .iter()
                     .flat_map(|(data, control)| [data.as_raw_fd(), control.as_raw_fd()]),
             )
+            .chain(self.dev_store.iter().map(AsRawFd::as_raw_fd))
             .collect();
         let prepared = PreparedChild {
             secret_delivery,
@@ -262,6 +270,7 @@ impl PackHost {
             places: hub.is_some(),
             resolver: instance,
             journal: has_journal,
+            dev_store: self.dev_store.is_some(),
         }));
         if hirsel_rt_kernel::wake_phases::enabled()
             && let Mode::Serving(generation, serve) = &kept.mode
@@ -298,6 +307,17 @@ impl ChildSupervisor {
     /// Serve packed Places in a pack host process of the executable at `program`.
     pub(in crate::launcher) fn supervise_pack_host(&mut self, program: PathBuf, cwd: PathBuf) {
         self.pack = Some(PackHost::new(program, cwd, self.sinks.clone()));
+    }
+
+    pub(in crate::launcher) fn supervise_dev_pack_host(
+        &mut self,
+        program: PathBuf,
+        cwd: PathBuf,
+        store: OwnedFd,
+    ) {
+        let mut pack = PackHost::new(program, cwd, self.sinks.clone());
+        pack.dev_store = Some(store);
+        self.pack = Some(pack);
     }
 
     /// Order a serving start from the pack host when the image has a Place
@@ -389,6 +409,14 @@ impl ChildSupervisor {
             .as_slice()
             .try_into()
             .ok()
+    }
+
+    pub(in crate::launcher) fn packed_publication_pending(&self, child: &Child) -> bool {
+        self.pack.as_ref().is_some_and(|pack| {
+            pack.relays
+                .iter()
+                .any(|relay| &relay.child == child && relay.command == HostCommand::Published)
+        })
     }
 
     /// Order the step `command` names from the pack host: for Stage, the

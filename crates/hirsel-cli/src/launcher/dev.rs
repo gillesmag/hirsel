@@ -3,7 +3,7 @@ use crate::launcher::spawn::layout::Dev;
 use hirsel_core_ids::launch::LAUNCH_IMAGE_ENV;
 use hirsel_launch::places::Harness;
 use ingress::{Ingress, Notice};
-use session::{DeskAsker, DeskTarget, HostCommand, PlaceReady, write_frame};
+use session::{HostCommand, PlaceReady, write_frame};
 use std::io::Seek;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -13,8 +13,17 @@ use crate::request::launch::dev::telemetry as dev_telemetry;
 
 use super::store_open::StoreId;
 
+#[path = "dev_desk.rs"]
+mod desk;
+use desk::PackedDesk;
+#[path = "dev_images.rs"]
+mod images;
+pub(crate) use desk::{DeskEndpoint, DevEndpoint};
+use images::DevImages;
+
 pub(crate) enum Open {
-    Ready(DevChild, Option<PlaceReady>),
+    /// A child of its own, or none for a Place dev's pack host serves.
+    Ready(Option<DevChild>, Option<PlaceReady>),
     Refused(HostReply),
     Unproved(String),
     FrontRefused(AttachFailure),
@@ -24,47 +33,6 @@ pub(crate) enum Open {
 pub(crate) enum AttachFailure {
     Capacity { requested: u64, available: u64 },
     Unavailable(&'static str),
-}
-
-pub(crate) struct DevEndpoint {
-    stream: UnixStream,
-    input: Vec<u8>,
-    closed: bool,
-}
-
-impl DevEndpoint {
-    pub(crate) fn new(stream: UnixStream) -> io::Result<Self> {
-        stream.set_nonblocking(true)?;
-        Ok(Self {
-            stream,
-            input: Vec::new(),
-            closed: false,
-        })
-    }
-
-    fn fill(&mut self) {
-        let mut buffer = [0; 1 << 16];
-        loop {
-            match self.stream.read(&mut buffer) {
-                Ok(0) => return self.closed = true,
-                Ok(n) => self.input.extend_from_slice(&buffer[..n]),
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => return self.closed = true,
-            }
-        }
-    }
-
-    fn frame(&mut self) -> Option<Vec<u8>> {
-        let size = u32::from_le_bytes(self.input.get(..4)?.try_into().unwrap()) as usize;
-        if size > session::MAX_FRAME {
-            self.closed = true;
-            return None;
-        }
-        let body = self.input.get(4..4 + size)?.to_vec();
-        self.input.drain(..4 + size);
-        Some(body)
-    }
 }
 
 pub(crate) struct DevChild {
@@ -228,8 +196,8 @@ impl DevChild {
         self.child.process.pid()
     }
 
-    pub(crate) fn endpoint(&self) -> Arc<Mutex<Option<DevEndpoint>>> {
-        Arc::clone(&self.endpoint)
+    pub(crate) fn desk_endpoint(&self) -> DeskEndpoint {
+        DeskEndpoint::Dedicated(Arc::clone(&self.endpoint))
     }
 
     fn drain_telemetry(&mut self) {
@@ -263,63 +231,6 @@ impl DevChild {
     pub(crate) fn stop(&self) {
         let _ = self.child.signal(libc::SIGTERM);
     }
-}
-
-/// Sends one `HostCommand::DeskAt` frame over the live dev child's HostControl socketpair
-/// and waits for its matching `HostReply::Desk`.
-pub(crate) fn desk_exchange(
-    endpoint: &Arc<Mutex<Option<DevEndpoint>>>,
-    ask: u64,
-    pin: u64,
-    target: DeskTarget,
-    frame: Vec<u8>,
-    timeout: Duration,
-) -> Result<(u64, Vec<u8>), String> {
-    let mut guard = endpoint
-        .lock()
-        .map_err(|_| "Conflict: dev desk endpoint poisoned".to_owned())?;
-    let Some(conn) = guard.as_mut() else {
-        return Err("Conflict: no serving Place in dev session".to_owned());
-    };
-    if conn.closed {
-        return Err("Conflict: dev Place stopped".to_owned());
-    }
-    let deadline = Instant::now() + timeout;
-    let send = (|| -> io::Result<()> {
-        conn.stream.set_nonblocking(false)?;
-        hirsel_host_tools::socket_option(conn.stream.set_write_timeout(Some(timeout)))?;
-        write_frame(
-            &mut conn.stream,
-            &HostCommand::DeskAt(ask, DeskAsker::Operator, pin, target, frame),
-        )?;
-        conn.stream.set_nonblocking(true)?;
-        Ok(())
-    })();
-    if let Err(error) = send {
-        let _ = conn.stream.set_nonblocking(true);
-        return Err(format!("Conflict: dev desk send failed: {error}"));
-    }
-    while Instant::now() < deadline {
-        conn.fill();
-        while let Some(raw) = conn.frame() {
-            match HostReply::decode(&raw) {
-                Ok(HostReply::Desk(got_ask, answered, reply, _)) if got_ask == ask => {
-                    return Ok((answered, reply));
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    return Err(format!("Conflict: malformed dev desk reply: {error}"));
-                }
-            }
-        }
-        if conn.closed {
-            return Err("Conflict: dev Place stopped".to_owned());
-        }
-        std::thread::sleep(
-            Duration::from_millis(5).min(deadline.saturating_duration_since(Instant::now())),
-        );
-    }
-    Err("Busy: dev Place desk reply timed out".to_owned())
 }
 
 impl Drop for DevChild {
@@ -607,7 +518,7 @@ pub(crate) fn open(
                     if child.exited()?.is_some() {
                         return Ok(Open::Unproved("place exited after its open reply".into()));
                     }
-                    Ok(Open::Ready(child, Some(ready)))
+                    Ok(Open::Ready(Some(child), Some(ready)))
                 }
                 reply @ (HostReply::Current(..)
                 | HostReply::Refused(_)
@@ -659,4 +570,426 @@ pub(crate) fn install(
         std::thread::sleep(timing.poll);
     }
     Ok(None)
+}
+
+impl Image {
+    /// Whether the image's run takes the `places` stream, which only a host answers.
+    pub(crate) fn needs_places(&self) -> bool {
+        self.services.needs_places()
+    }
+
+    /// Another handle on a packed image, for an `Images` that answers it more than once.
+    pub(crate) fn copy(&self) -> Option<Self> {
+        let Artifact::Packed(place) = &self.artifact else {
+            return None;
+        };
+        Some(Self {
+            sealed: Vec::new(),
+            artifact: Artifact::Packed(PackedRelease {
+                code: place.code.clone(),
+                root: place.root,
+                module: place.module.clone(),
+            }),
+            services: self.services.clone(),
+            digest: self.digest,
+            assembly: self.assembly,
+            n_place: self.n_place,
+            recording: self.recording,
+            prefix: self.prefix.clone(),
+            edge: self.edge.clone(),
+        })
+    }
+}
+
+/// How a packed open or stage ended.
+pub(crate) enum Packing {
+    /// The Place opened, or staged and published the candidate: its report and Describe.
+    Ready(PlaceReady),
+    Staged(u64, Vec<u8>),
+    Refused(HostReply),
+    Unproved(String),
+}
+
+/// Dev's packed serving (docs/spec/launch.md "Serving executor"): an in-process launcher
+/// whose pack host serves the member's Place with one resident Runner, and whose ingress
+/// holds its Front on the member's listener. An edit stages the candidate in that Runner
+/// and publishes it, with no process start, link or describe child.
+pub(crate) struct Packed {
+    launcher: Launcher<DevImages>,
+    images: DevImages,
+    group: Group,
+    /// The serving child, once a start of it opened.
+    child: Option<Child>,
+    generation: u64,
+    desk: Option<PackedDesk>,
+    timing: DevTiming,
+    _staged: Option<tempfile::TempDir>,
+}
+
+impl Packed {
+    /// A launcher in `state` that serves on `listener` through the platform host at
+    /// `program`, or the one embedded in this executable, as its ingress.
+    pub(crate) fn start(
+        state: &Path,
+        listener: &TcpListener,
+        store_fd: RawFd,
+        program: Option<&Path>,
+        timing: DevTiming,
+    ) -> io::Result<Self> {
+        let (staged, program) = match program {
+            Some(program) => (None, std::path::absolute(program)?),
+            None => match embedded_host::stage()? {
+                Some((directory, program)) => (Some(directory), program),
+                None => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "the executable has no embedded platform host",
+                    ));
+                }
+            },
+        };
+        let state = private_dir(state.to_path_buf())?;
+        // The host image opens its one Dir grant, `catalog`, before it reads its mode. An
+        // ingress never creates a store in it.
+        let ingress = state.join("ingress");
+        std::fs::create_dir_all(ingress.join("catalog"))?;
+        let images = DevImages::default();
+        let opened = images.clone();
+        let mut launcher =
+            Launcher::new_with(&state, Lifecycle::Leader, || Ok(opened), cgroup::delegated)?;
+        launcher.supervise_ingress(program, ingress, None, Vec::new())?;
+        let pack_host = crate::operator_cli::installed("pack_host")
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        launcher.supervisor.supervise_dev_pack_host(
+            pack_host,
+            state,
+            above_launch_slots(store_fd)?,
+        );
+        let group = Group {
+            name: "dev".into(),
+            incarnation: 1,
+        };
+        launcher.bind_listener(group.clone(), listener.try_clone()?);
+        match launcher.take_events().as_slice() {
+            [Event::Bound(_, _)] => {}
+            events => return Err(io::Error::other(format!("dev bind: {events:?}"))),
+        }
+        Ok(Self {
+            launcher,
+            images,
+            group,
+            child: None,
+            generation: 0,
+            desk: None,
+            timing,
+            _staged: staged,
+        })
+    }
+
+    pub(crate) fn desk_endpoint(&self) -> Option<DeskEndpoint> {
+        self.desk.as_ref().map(PackedDesk::endpoint)
+    }
+
+    /// The launcher owns the packed control stream. Route desk replies even
+    /// when a stage or publication is waiting for its own answer.
+    fn events(&mut self) -> Vec<Event> {
+        self.launcher
+            .take_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Placed(child, HostReply::Desk(ask, pin, reply, _)) => {
+                    if self.child.as_ref() == Some(&child)
+                        && let Some(desk) = self.desk.as_mut()
+                    {
+                        desk.answer(ask, pin, reply);
+                    }
+                    None
+                }
+                event => Some(event),
+            })
+            .collect()
+    }
+
+    /// Turn the launcher once without waiting. Returns whether the serving child ended.
+    pub(crate) fn turn(&mut self) -> io::Result<Option<Status>> {
+        if let (Some(child), Some(desk)) = (&self.child, &mut self.desk) {
+            desk.forward(|command| self.launcher.supervisor.send_command(child, command));
+        }
+        self.launcher.turn(Duration::ZERO)?;
+        let mut ended = None;
+        for event in self.events() {
+            if let Event::Ended(child, end) = event
+                && self.child.as_ref() == Some(&child)
+            {
+                self.child = None;
+                self.desk = None;
+                ended = Some(end.status);
+            }
+        }
+        Ok(ended)
+    }
+
+    /// The Place's serving child's next answer, or why it gave none.
+    /// A child `cold` replaced ends before its replacement answers.
+    fn answer(
+        &mut self,
+        child: &Child,
+        cold: bool,
+        stopped: &impl Fn() -> bool,
+    ) -> io::Result<Result<HostReply, String>> {
+        let deadline = Instant::now() + self.timing.ready;
+        while !stopped() && Instant::now() < deadline {
+            for event in self.events() {
+                match event {
+                    Event::Placed(c, reply)
+                        if &c == child
+                            && !matches!(
+                                reply,
+                                HostReply::WriteAck(_) | HostReply::WakeReport(_)
+                            ) =>
+                    {
+                        return Ok(Ok(reply));
+                    }
+                    Event::Refused(c, why) if &c == child => {
+                        self.child = None;
+                        return Ok(Err(format!("start refused: {why:?}")));
+                    }
+                    Event::Ended(c, end) if &c == child && !cold => {
+                        self.child = None;
+                        return Ok(Err(format!("place ended: {:?}", end.status)));
+                    }
+                    _ => {}
+                }
+            }
+            let wait = self
+                .timing
+                .poll
+                .min(deadline.saturating_duration_since(Instant::now()));
+            self.launcher.wait_turn(Some(wait))?;
+        }
+        Ok(Err("the place did not answer".into()))
+    }
+
+    /// Start `image` serving over the Store at `activation` (0 for a new one), and select
+    /// it once `validate` accepts its open report.
+    pub(crate) fn open(
+        &mut self,
+        image: Image,
+        workdir: &Path,
+        arguments: &[String],
+        (store, activation): (Option<StoreId>, u64),
+        validate: impl FnOnce(&PlaceReady) -> Result<(), Box<dyn std::error::Error>>,
+        stopped: impl Fn() -> bool,
+    ) -> io::Result<Packing> {
+        self.stop(&stopped)?;
+        let digest = image.digest;
+        self.images.insert(image);
+        self.generation += 1;
+        let generation = self.generation;
+        let launch = Launch {
+            group: self.group.clone(),
+            assembly: digest.to_vec(),
+            workdir: workdir
+                .to_str()
+                .ok_or_else(|| io::Error::other("workdir is not UTF-8"))?
+                .into(),
+            args: arguments.to_vec(),
+            mode: session::Mode::Serving(
+                generation,
+                session::Serve {
+                    activation,
+                    idle: 0,
+                    candidate: None,
+                    store_id: store,
+                    witness: None,
+                    move_envelope: Vec::new(),
+                    // Dev's Packed only serves packed images: no process fallback.
+                    packed_only: true,
+                    seat: None,
+                },
+            ),
+            recording: None,
+        };
+        let child = launch.child();
+        self.launcher.handle(Request::Start(launch));
+        self.child = Some(child.clone());
+        let answer = self.answer(&child, false, &stopped)?;
+        let ready = match answer {
+            Ok(HostReply::Opened(ready)) => ready,
+            Ok(
+                reply @ (HostReply::Current(..)
+                | HostReply::Refused(_)
+                | HostReply::StoreMismatch(..)
+                | HostReply::Deposed(..)),
+            ) => {
+                self.stop(&stopped)?;
+                return Ok(Packing::Refused(reply));
+            }
+            Ok(reply) => {
+                self.stop(&stopped)?;
+                return Ok(Packing::Unproved(format!(
+                    "unexpected open reply: {reply:?}"
+                )));
+            }
+            Err(why) => {
+                self.stop(&stopped)?;
+                return Ok(Packing::Unproved(why));
+            }
+        };
+        if let Err(why) = validate(&ready) {
+            self.stop(&stopped)?;
+            return Ok(Packing::Unproved(why.to_string()));
+        }
+        self.launcher
+            .handle(Request::SelectServing(child.clone(), generation));
+        self.accept_store(child);
+        self.images.retain(digest);
+        Ok(Packing::Ready(ready))
+    }
+
+    fn accept_store(&mut self, child: Child) {
+        self.launcher
+            .handle(Request::Command(child.clone(), HostCommand::StoreAccepted));
+        if self.timing.desk_timeline_bytes > 0 {
+            self.launcher.supervisor.send_command(
+                &child,
+                &HostCommand::DeskTimeline(self.timing.desk_timeline_bytes),
+            );
+        }
+        self.desk = Some(PackedDesk::new());
+    }
+
+    /// Stage `image` over the serving Place's `activation`, whose Store holds
+    /// `predecessor`. The caller records the verdict before it orders publication.
+    pub(crate) fn stage(
+        &mut self,
+        image: Image,
+        (revision, target): (Vec<u8>, String),
+        (store, activation, predecessor): (StoreId, u64, [u8; 32]),
+        stopped: impl Fn() -> bool,
+    ) -> io::Result<Packing> {
+        let child = self
+            .child
+            .clone()
+            .ok_or_else(|| io::Error::other("no packed place serves"))?;
+        let digest = image.digest;
+        self.images.insert(image);
+        self.launcher.handle(Request::Command(
+            child.clone(),
+            HostCommand::Stage {
+                revision,
+                digest: digest.to_vec(),
+                target,
+                store,
+                activation,
+                predecessor: predecessor.to_vec(),
+                max_pause_ms: self.timing.ready.as_millis() as u64,
+            },
+        ));
+        let mut cold = false;
+        loop {
+            match self.answer(&child, cold, &stopped)? {
+                Ok(HostReply::Staged(version, describe)) if !cold => {
+                    return Ok(Packing::Staged(version, describe));
+                }
+                // Other grants: the launcher stops the head and starts the candidate in
+                // its place, under the same child.
+                Ok(HostReply::Refused(why)) if !cold && why.ends_with("replaced cold") => {
+                    cold = true;
+                }
+                Ok(HostReply::Opened(ready)) if cold => {
+                    let generation = self.generation;
+                    self.launcher
+                        .handle(Request::SelectServing(child.clone(), generation));
+                    self.accept_store(child);
+                    self.images.retain(digest);
+                    return Ok(Packing::Ready(ready));
+                }
+                Ok(reply @ HostReply::InstallRefused(_)) if !cold => {
+                    return Ok(Packing::Refused(reply));
+                }
+                Ok(HostReply::Refused(why))
+                    if !cold && matches!(why.as_str(), "StageBusy" | "StageExpired") =>
+                {
+                    return Ok(Packing::Refused(HostReply::Refused(why)));
+                }
+                Ok(reply) => return Ok(Packing::Unproved(format!("{reply:?}"))),
+                Err(why) => return Ok(Packing::Unproved(why)),
+            }
+        }
+    }
+
+    /// Stop the serving child, if one serves, and wait for its end.
+    pub(crate) fn stop(&mut self, stopped: &impl Fn() -> bool) -> io::Result<()> {
+        self.desk = None;
+        let Some(child) = self.child.clone() else {
+            return Ok(());
+        };
+        self.launcher.handle(Request::Stop(child.clone()));
+        let deadline = Instant::now() + self.timing.stop_grace;
+        while self.child.is_some() && Instant::now() < deadline && !stopped() {
+            if self.turn()?.is_some() {
+                return Ok(());
+            }
+            self.launcher.wait_turn(Some(self.timing.poll))?;
+        }
+        if let Some(child) = self.child.take() {
+            self.launcher.handle(Request::Kill(child.clone()));
+            let deadline = Instant::now() + self.timing.stop_grace;
+            while Instant::now() < deadline {
+                self.launcher.wait_turn(Some(self.timing.poll))?;
+                if self
+                    .launcher
+                    .take_events()
+                    .iter()
+                    .any(|e| matches!(e, Event::Ended(c, _) if c == &child))
+                {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn publish(
+        &mut self,
+        digest: [u8; 32],
+        stopped: impl Fn() -> bool,
+    ) -> io::Result<()> {
+        let child = self
+            .child
+            .clone()
+            .ok_or_else(|| io::Error::other("no packed place serves"))?;
+        self.launcher
+            .handle(Request::Command(child.clone(), HostCommand::Published));
+        let deadline = Instant::now() + self.timing.ready;
+        loop {
+            for event in self.events() {
+                match event {
+                    Event::Placed(c, HostReply::Refused(why)) if c == child => {
+                        return Err(io::Error::other(why));
+                    }
+                    Event::Ended(c, end) if c == child => {
+                        self.child = None;
+                        return Err(io::Error::other(format!("place ended: {:?}", end.status)));
+                    }
+                    _ => {}
+                }
+            }
+            if !self.launcher.supervisor.packed_publication_pending(&child) {
+                self.images.retain(digest);
+                return Ok(());
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if stopped() || left.is_zero() {
+                return Err(io::Error::other("the pack host did not publish the stage"));
+            }
+            self.launcher.wait_turn(Some(self.timing.poll.min(left)))?;
+        }
+    }
+
+    /// The process that serves the Place: the pack host.
+    pub(crate) fn pid(&self) -> libc::pid_t {
+        self.launcher.pack_host_pid().unwrap_or(0)
+    }
 }

@@ -210,6 +210,7 @@ def build_driver(destination, inputs):
         for suite in suites
     }
     compiler = cargo_executable(["cargo", "build", *cli_bin, "--bin", "hirsel"], env, test=False)
+    pack_host = cargo_executable(["cargo", "build", *cli_bin, "--bin", "hirsel-pack-host"], env, test=False)
     subprocess.run(
         ["cargo", "rustc", "--locked", "--profile", "checked", "-p", "hirsel-core-rt", "--lib",
          "--features", "testing,memcheck,charge-observation,record", "--crate-type", "staticlib"],
@@ -221,7 +222,7 @@ def build_driver(destination, inputs):
     destination.mkdir(parents=True)
     files = {
         "harness": harness, "cli": cli_harness, "grammar": grammar, "runner": runner, **integrations, "compiler_identity": identity, "compiler": compiler,
-        "scripted_record": checked / "libhirsel_core_rt.a",
+        "scripted_record": checked / "libhirsel_core_rt.a", "pack_host": pack_host,
     }
     for name, path in files.items():
         shutil.copy2(path, destination / name)
@@ -244,8 +245,9 @@ def build_driver(destination, inputs):
         runtime = inputs / f"{DRIVER_RUNTIMES['HIRSEL_CORE_RT_ARCHIVE']}.a"
         helper_env = dict(env, HIRSEL_JOBS="1", HIRSEL_CORE_RT_ARCHIVE=str(runtime),
                           HIRSEL_LINK_KIT=str(kit))
-        place_test_install(compiler, inputs, install, helper_env)
-        for name, folder in (("platform_main", "platform-host"), ("supervisor", "supervisor")):
+        place_test_install(compiler, inputs, install, helper_env, pack_host)
+        for name, folder in (("platform_main", "platform-host"), ("supervisor", "supervisor"),
+                             ("store_desk", "store_desk")):
             subprocess.run(
                 ["python3", ROOT / "tools/toolchain-dist/toolchain_programs.py", "helper",
                  ROOT / "tools/toolchain-dist/product.hcfg", install,
@@ -282,7 +284,7 @@ def seed_dev_cache(compiler, cache, env):
         shutil.move(dev / "compiler", Path(cache) / "compiler")
 
 
-def place_test_install(compiler, inputs, install, env):
+def place_test_install(compiler, inputs, install, env, pack_host):
     # The installation //:place-test-install makes on Linux, from this compiler.
     subprocess.run(
         [compiler, "std-product", "--install", install, "--runtime", env["HIRSEL_CORE_RT_ARCHIVE"],
@@ -291,6 +293,9 @@ def place_test_install(compiler, inputs, install, env):
     )
     for package in (inputs / "place-packages").glob("*.hpkg"):
         shutil.copyfile(package, install / "core-packages" / package.name)
+    helpers = install / "libexec/hirsel"
+    helpers.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(pack_host, helpers / "pack_host")
     subprocess.run([compiler, "toolchain-images", install], check=True, env=env, stdout=subprocess.DEVNULL)
 
 
@@ -386,15 +391,19 @@ def run_driver(source, inputs, shard=0, shards=1):
         raise SystemExit(f"Empty shard {shard} of {shards} for {len(all_cases)} driver cases")
     with tempfile.TemporaryDirectory(prefix="hirsel-ci-dev-cache-") as cache:
         env["HIRSEL_DEV_TEST_CACHE"] = cache
-        if any(case.startswith("native::tests::dev_laws::package_dev_") for case, _, _ in cases):
+        package_dev = any(case.startswith("native::tests::dev_laws::package_dev_") for case, _, _ in cases)
+        if package_dev:
             seed_dev_cache(source / "compiler", cache, env)
         install = Path(cache) / "place-install"
         env["HIRSEL_PLACE_TEST_INSTALL"] = str(install)
-        if any(case.startswith((PLACE_STARTER, "launcher::spawn::tests::")) for case, _, _ in cases):
-            place_test_install(source / "compiler", inputs, install, env)
+        uses_place_install = any(case.startswith((PLACE_STARTER, "launcher::spawn::tests::"))
+                                 or case == "launcher::laws::assembly_with_a_place_module_is_served_by_the_pack_host"
+                                 for case, _, _ in cases)
+        if package_dev or uses_place_install:
+            place_test_install(source / "compiler", inputs, install, env, source / "pack_host")
             libexec = install / "libexec/hirsel"
-            libexec.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source / "supervisor/supervisor", libexec / "supervisor")
+            for helper in ("supervisor", "store_desk"):
+                shutil.copy2(source / helper / helper, libexec / helper)
         failures = 0
         # Some tests launch the driver or mutate process state. Give each
         # case its own harness and keep APFS contention below the host CPU count.

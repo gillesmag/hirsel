@@ -67,6 +67,7 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
 
     out.append("\n" + call("hirsel_place_test_install", name="place-test-install", hirsel="//:hirsel-cli-bin-hirsel",
                            runtime="//:core-driver-runtime-pic", packages=":place-starter-packages",
+                           pack_host="//:hirsel-cli-bin-hirsel-pack-host",
                            visibility=["PUBLIC"]))
 
     out.append("\n" + call(

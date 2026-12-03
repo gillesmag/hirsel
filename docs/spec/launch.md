@@ -1120,12 +1120,11 @@ when serving. Arguments after `--` go to the candidate.
 
 ### The dev loop
 
-`hirsel dev` keeps one place serving the bytes on disk while the developer edits them. Each
-edit that changes what the place runs is an ordinary activation: the same stop, install and
-start a standalone upgrade uses ("Place activation"), against a store that persists across
-sessions. Dev speaks no wire protocol. The listener belongs to dev and each serving generation
-inherits it, and every client recovers across a swap by itself, as it does across a production
-restart (the SDK client restores its subscriptions).
+`hirsel dev` keeps one Place serving while the developer edits its sources. Dev owns the
+public listener and the Store directory it opened for the session. A compatible edit of a packed
+Place stages its checked module in the running executor and activates it at that Place's Store
+writer. A dedicated Place uses ordinary install and reopen ("Place activation"). The Store
+persists across dev sessions.
 
 Dev holds the public listener while it rebuilds and replays each client's Hello and
 Subscribe after the next Place serves. An upgraded Runner connection wakes when either
@@ -1218,14 +1217,16 @@ and one that is exactly `{origin}` becomes `http://` followed by it, so
 package directory unless `workdir` names another directory relative to the workspace root.
 Explicit `--link` and `--store` apply to a single selected Place.
 
-Each member has its own compiler and watcher. Dev reads the executable's Place
-bit before launch. A plain member is ready when its process starts and is still
+Each member has its own compiler and watcher. Dev builds a Place module for its pack host
+or an executable for a dedicated process. A plain member is ready when its process starts and is still
 running. It receives the inherited listener and program arguments. The public
 proxy passes its traffic through as bytes. Dev rebuilds and replaces the process
 on edits and reaps it on exit or shutdown. A rejected edit keeps the current
 process running.
 
-A Runner Place completes Describe and the Store-open handshake before it serves.
+A Runner Place completes the Store-open handshake before it serves. A packed Place's
+opening and staging replies report the Describe the checked registration produced. Its
+executor receives the pinned Store directory as a descriptor on the pack-host socket.
 TS/ESM and remote Swift packages for Places are written to workspace-relative output
 directories on first activation and when the serving image changes. The remote client
 validates the image digest during its handshake, including after a body-only edit.
@@ -1279,8 +1280,8 @@ list's digest) as the identity.
 | `dev.lock` | `flock` held by the running loop for this package |
 | `stores/<G>/` | dev-owned store generations. `<G>` is a decimal dev creates with `mkdir` and never reuses; each holds a `.hirsel-dev-owned` marker written at creation |
 | `stores/current` | a regular file naming the current `<G>`, written by temp file, rename and parent sync |
-| `gen/<N>/place` | immutable executables. Dev keeps the serving one, the candidate, and both OLD and NEW of any unresolved install |
-| `state.json` | a locator only: the store path, the last known OLD and NEW executable paths and identity digests, and an interrupted attempt. It never authorizes a migration or a deletion |
+| `gen/<N>/place` | Immutable modules or executables. Dev keeps the active artifact and both artifacts of an unresolved activation. |
+| `state.json` | The Store path and identity, the active artifact, and pending activation intent. Dev reopens the Store to prove the winning activation. |
 
 **Per-store supervisor lock.** `dev.lock` excludes only this package's loops, and another
 package's dev can name the same store with `--store`. Dev records its PID in
@@ -3492,7 +3493,9 @@ The serving fields include the child generation that the launcher assigned to
 this stream. Dev supplies its serving generation and a local Front uses its
 own generation. Runner uses that value for the acceptor fence. A Store
 activation version can persist across serving generations. A managed
-recording preserves the generation for replay.
+recording preserves the generation for replay. The fields also tell Runner
+whether startup received a Fleet seat. Runner refuses a seat backing without
+a seat and refuses any other backing when the launch supplies a seat.
 
 **Ingress rights.** The host-side Front runs in the ingress Execution, a second process
 of the platform host image that the launcher starts with the one argument `ingress`

@@ -44,7 +44,10 @@ struct Plan {
     edges: Vec<Edge>,
 }
 
-fn plan(invocation: Request<Opt>) -> Result<Plan, Error> {
+fn plan(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    invocation: Request<Opt>,
+) -> Result<Plan, Error> {
     let root = fs::canonicalize(invocation.positional.as_deref().unwrap_or("."))?;
     let file = hirsel_pkg::package_workspace::read_manifest(&fs::File::open(&root)?, &root)?;
     let manifest = file
@@ -79,7 +82,7 @@ fn plan(invocation: Request<Opt>) -> Result<Plan, Error> {
         let launch = hirsel_pkg::package_workspace::launch_settings(&root)?;
         return Ok(Plan {
             members: vec![Member {
-                options: Options::read(&invocation, root, name, false, &launch)?,
+                options: Options::read(compiler, &invocation, root, name, false, &launch)?,
                 arguments: Vec::new(),
             }],
             edges: Vec::new(),
@@ -118,6 +121,7 @@ fn plan(invocation: Request<Opt>) -> Result<Plan, Error> {
             .find(|m| m.directory == relative)
             .ok_or_else(|| format!("dev Place {name:?} has no package"))?;
         let mut options = Options::read(
+            compiler,
             &invocation,
             server,
             name.clone(),
@@ -231,8 +235,11 @@ fn plan(invocation: Request<Opt>) -> Result<Plan, Error> {
     })
 }
 
-pub(super) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
-    let Plan { members, edges } = plan(invocation)?;
+pub(super) fn run(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    invocation: Request<Opt>,
+) -> Result<i32, Error> {
+    let Plan { members, edges } = plan(compiler, invocation)?;
     let json = members.first().is_some_and(|member| member.options.json);
     // Every dev listener takes an OS-assigned loopback port; there is no fixed port.
     let bind = |name: &str| {

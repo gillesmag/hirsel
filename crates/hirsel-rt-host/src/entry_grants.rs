@@ -92,6 +92,25 @@ impl ExecutionGrants {
         seat: Option<crate::secret::rights::SeatRights>,
         resolver: crate::host::resolver::Resolver,
     ) -> Result<Self, ExecutionRefusal> {
+        Self::open_scoped(plan, scope, seat, resolver, None)
+    }
+
+    /// Open a dev Place with the Store directory the dev supervisor pinned.
+    pub fn open_dev_serving(
+        plan: &LaunchPlan,
+        scope: ExecutionScope,
+        store: OwnedFd,
+    ) -> Result<Self, ExecutionRefusal> {
+        Self::open_scoped(plan, scope, None, Default::default(), Some(store))
+    }
+
+    fn open_scoped(
+        plan: &LaunchPlan,
+        scope: ExecutionScope,
+        seat: Option<crate::secret::rights::SeatRights>,
+        resolver: crate::host::resolver::Resolver,
+        inherited_store: Option<OwnedFd>,
+    ) -> Result<Self, ExecutionRefusal> {
         const DEDICATED: [u8; 8] = [STDIN, ENV, SECRET, FOREIGN, EXEC, CRED, COMPILER, LOADER];
         let granted = |kind: u8| {
             plan.grant_mask & (1 << kind) != 0 || plan.parameters.iter().any(|p| p.kind == kind)
@@ -188,7 +207,7 @@ impl ExecutionGrants {
             describe: false,
             install: false,
             isolated_store: None,
-            inherited_store: None,
+            inherited_store,
             env: None,
             launch: Box::new(scope.launch),
             listener: None,

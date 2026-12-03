@@ -80,6 +80,7 @@ DEV_TEST_CASES = ["native::tests::dev_laws::" + case for case in [
     "place_starter::dev_compiles_guest_after_dependency_edit",
     "place_starter::generated_place_serves_authenticated_rows",
     "place_starter::nested_exec_dies_with_its_caller",
+    "place_starter::packed_dev_keeps_the_selected_store_on_a_body_edit",
     "place_starter::workspace_serves_edits_and_restarts",
     "package_dev_public_identity_vectors",
     "package_dev_releases_held_runs",

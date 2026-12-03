@@ -252,6 +252,7 @@ def _place_test_install_impl(ctx):
         '"$compiler" std-product --install "$root" --runtime "$runtime" --link-kit "$kit" > /dev/null',
         'cp "$packages"/*.hpkg "$root/core-packages/"',
         'mkdir -p "$root/libexec/hirsel"; cp "$7/supervisor" "$root/libexec/hirsel/supervisor"',
+        'cp "$8" "$root/libexec/hirsel/pack_host"; cp "$9/store_desk" "$root/libexec/hirsel/store_desk"',
         '"$compiler" toolchain-images "$root"',
     ])
     llvm = ctx.attrs._llvm[DefaultInfo].default_outputs[0]
@@ -261,6 +262,7 @@ def _place_test_install_impl(ctx):
                  ctx.attrs._link_kit[DefaultInfo].default_outputs[0],
                  ctx.attrs.packages[DefaultInfo].default_outputs[0], install.as_output(), llvm,
                  ctx.attrs._supervisor[DefaultInfo].default_outputs[0],
+                 ctx.attrs.pack_host[DefaultInfo].default_outputs[0], ctx.attrs._store_desk[DefaultInfo].default_outputs[0],
                  hidden = ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
         env = _product_env(ctx),
         category = "place_test_install",
@@ -270,6 +272,8 @@ def _place_test_install_impl(ctx):
 _place_test_install = rule(
     impl = _place_test_install_impl,
     attrs = {
+        "pack_host": attrs.dep(),
+        "_store_desk": attrs.dep(default = "root//:toolchain-helpers[store_desk]"),
         "product_jobs": attrs.int(),
         "hirsel": attrs.dep(),
         "runtime": attrs.dep(),

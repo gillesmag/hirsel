@@ -171,7 +171,6 @@ pub fn backing_kind(backing: Backing) -> store.Kind {
 type ManagedHead[G: send, H: shareable + inert + send, S: send, A: send]: send {
     recorder: Option[FlightRecorder],
     backing: Backing,
-    check_seat: Option[fn(Backing) -> Result[(), StartError]],
     options: store.Opening,
     follower_plan: Option[store.FollowerPlan],
     selection: Selection,
@@ -551,28 +550,21 @@ fn managed_head_error(take problem: OpenError) -> StartError {
     }
 }
 
-fn check_serving_seat(backing: Backing) -> Result[(), StartError] {
-    match backing.source {
-        Seat(..) if seat_text_len(0u64) == 0u64 => Error(NoSeat),
-        Seat(..) => Ok(()),
-        _ if seat_text_len(0u64) != 0u64 => Error(Seated),
-        _ => Ok(()),
-    }
-}
-
 fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](take job: ManagedHead[
     G, H, S, A]) -> Result[Option[ServingHead[G, H]], StartError] waits {
-    let ManagedHead(backing: take backing, check_seat: check_seat, options: take options,
-        follower_plan: take follower_plan, selection: requested, tasks: tasks, clock: clock,
-        random: random, telemetry: telemetry, head_registry: take head_registry,
-        publisher_registry: take publisher_registry, settings: take settings, schema: schema,
-        n_place: n_place, n_publisher: n_publisher, inbox: take inbox,
-        finish_from: take finish_from, to: take to, drain: take drain, head_to: take head_to,
-        cut: take cut, triggering: take triggering, granting: take granting, idle: idle,
-        fields: take fields, hosted: hosted, publishing: take reads, http: take app_http, ..) =
-        take job
-    if let Some(check) = check_seat {
-        check(backing)?
+    let ManagedHead(backing: take backing, options: take options, follower_plan: take follower_plan,
+        selection: requested, tasks: tasks, clock: clock, random: random, telemetry: telemetry,
+        head_registry: take head_registry, publisher_registry: take publisher_registry,
+        settings: take settings, schema: schema, n_place: n_place, n_publisher: n_publisher,
+        inbox: take inbox, finish_from: take finish_from, to: take to, drain: take drain,
+        head_to: take head_to, cut: take cut, triggering: take triggering, granting: take granting,
+        idle: idle, fields: take fields, hosted: hosted, publishing: take reads,
+        http: take app_http, ..) = take job
+    match backing.source {
+        Seat(..) if !fields.seated => return Error(NoSeat),
+        Seat(..) => (),
+        _ if fields.seated => return Error(Seated),
+        _ => (),
     }
     let managed = match backing.source {
         Disk(_, _, _, configured) => configured,

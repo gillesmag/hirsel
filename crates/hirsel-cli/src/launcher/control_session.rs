@@ -352,7 +352,6 @@ impl ControlSession {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn take_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.out)
     }

@@ -90,7 +90,6 @@ type PlaceStartup: send = LocalStartup(Option[LifecycleStartup]) | InstalledStar
 type PlaceRun[G: send, H: shareable + inert + send, S: send, A: send]: send {
     startup: PlaceStartup,
     backing: Backing,
-    check_seat: Option[fn(Backing) -> Result[(), StartError]],
     sizes: store.Settings,
     selection: Selection,
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
@@ -131,12 +130,11 @@ fn local_place_run[G: send, H: shareable + inert + send, S: send, A: send](take 
         Some(take attached) => InstalledStartup(take attached),
         None => LocalStartup(None),
     }
-    PlaceRun(startup: take run_startup, backing: take backing, check_seat: Some(check_serving_seat),
-        sizes: take sizes, selection: take selection, place, n_place, schema, session: take session,
-        max_sessions, proxies: take proxies, publisher_bytes, listen: Configured(take listen),
-        net: Some(net), tasks, clock, random, telemetry: Some(telemetry), stop,
-        wire: take served_wire, grants: take grants, triggers: take triggers, idle, http: take http,
-        members: take members)
+    PlaceRun(startup: take run_startup, backing: take backing, sizes: take sizes,
+        selection: take selection, place, n_place, schema, session: take session, max_sessions,
+        proxies: take proxies, publisher_bytes, listen: Configured(take listen), net: Some(net),
+        tasks, clock, random, telemetry: Some(telemetry), stop, wire: take served_wire,
+        grants: take grants, triggers: take triggers, idle, http: take http, members: take members)
 }
 
 fn hosted_place_run[G: send, H: shareable + inert + send, S: send, A: send](
@@ -145,9 +143,9 @@ fn hosted_place_run[G: send, H: shareable + inert + send, S: send, A: send](
         n_place, schema, session: take session, max_sessions, proxies: take proxies,
         publisher_bytes, tasks, clock, random, stop, wire: take served_wire, grants: take grants,
         triggers: take triggers, idle, http: take http, members: take members) = take config
-    PlaceRun(startup: LocalStartup(None), backing: disk_backing(directory), check_seat: None,
-        sizes: take sizes, selection: take selection, place, n_place, schema, session: take session,
-        max_sessions, proxies: take proxies, publisher_bytes, listen: Attached, net: None, tasks,
-        clock, random, telemetry: None, stop, wire: take served_wire, grants: take grants,
-        triggers: take triggers, idle, http: take http, members: take members)
+    PlaceRun(startup: LocalStartup(None), backing: disk_backing(directory), sizes: take sizes,
+        selection: take selection, place, n_place, schema, session: take session, max_sessions,
+        proxies: take proxies, publisher_bytes, listen: Attached, net: None, tasks, clock, random,
+        telemetry: None, stop, wire: take served_wire, grants: take grants, triggers: take triggers,
+        idle, http: take http, members: take members)
 }

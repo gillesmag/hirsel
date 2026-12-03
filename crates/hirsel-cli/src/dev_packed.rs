@@ -1,0 +1,362 @@
+//! Serving a dev Place from dev's own pack host: its module, its open and its
+//! staged edits.
+use super::*;
+
+/// A packed Place's module, and what a Stage of it names.
+pub(super) struct Stageable {
+    pub(super) digest: [u8; 32],
+    pub(super) revision: Vec<u8>,
+    pub(super) target: String,
+    /// The admitted image, until dev's launcher holds it.
+    pub(super) host: Option<crate::launcher::Image>,
+}
+
+/// A packed image's release identity before its Place reported its Describe.
+pub(super) const UNREPORTED: [u8; 32] = [0; 32];
+
+impl Image {
+    pub(super) fn read(
+        path: &Path,
+        options: &Options,
+        number: u64,
+        root_limit: u64,
+    ) -> Result<Self, Error> {
+        let mut file = fs::File::open(path)?;
+        let (describe, identity) = if hirsel_launch::is_place(&file) {
+            let response = crate::sdk_command::describe_at(
+                path,
+                options.n_place,
+                Duration::from_secs(10),
+                Some(&options.workdir),
+            )?;
+            let (describe, identity) = Describe::read_with_identity(&response)?;
+            (Some(Arc::new(describe)), identity)
+        } else {
+            if !hirsel_launch::is_executable(&file) {
+                return Err("missing native launch metadata".into());
+            }
+            file.rewind()?;
+            let identity = ContentHash::of_stream(
+                "hirsel.dev.program.v1",
+                file.metadata()?.len(),
+                |mut out| io::copy(&mut file, &mut out).map(|_| ()),
+            )?;
+            (None, identity.0)
+        };
+        Ok(Self {
+            reference: ImageRef {
+                number,
+                identity,
+                root_limit,
+            },
+            describe,
+            build: None,
+            packed: None,
+        })
+    }
+
+    pub(super) fn is_place(&self) -> bool {
+        self.describe.is_some() || self.packed.is_some()
+    }
+
+    pub(super) fn same_executable(&self, candidate: &Self) -> bool {
+        if let (Some(active), Some(next)) = (&self.packed, &candidate.packed) {
+            return active.digest == next.digest;
+        }
+        match (&self.describe, &candidate.describe) {
+            (Some(active), Some(next)) => active.digest == next.digest,
+            (None, None) => self.reference.identity == candidate.reference.identity,
+            _ => false,
+        }
+    }
+}
+
+impl Image {
+    /// The Place module at `path` as dev's pack host serves it, with its release admitted
+    /// from `code`; or why its Place serves in a process of its own.
+    pub(super) fn module(
+        compiler: hirsel_core_ids::CompilerIdentity,
+        path: &Path,
+        code: &Path,
+        number: u64,
+        root_limit: u64,
+    ) -> Result<Self, String> {
+        let (image, revision, target) =
+            crate::launcher::Image::packed(compiler, code.to_path_buf(), path.to_path_buf())?;
+        if image.needs_places() {
+            return Err("the Place takes the places stream".into());
+        }
+        let packed = Stageable {
+            digest: image.digest,
+            revision,
+            target,
+            host: Some(image),
+        };
+        Ok(Self {
+            reference: ImageRef {
+                number,
+                identity: UNREPORTED,
+                root_limit,
+            },
+            describe: None,
+            build: None,
+            packed: Some(packed),
+        })
+    }
+
+    /// Take the Describe a packed Place reported: its release identity and digest.
+    pub(super) fn reported(&mut self, describe: &[u8]) -> Result<(), Error> {
+        let (describe, identity) = Describe::read_with_identity(describe)?;
+        if self.reference.identity != UNREPORTED && self.reference.identity != identity {
+            return Err("the Place reported another release identity".into());
+        }
+        self.reference.identity = identity;
+        self.describe = Some(Arc::new(describe));
+        Ok(())
+    }
+}
+
+impl Supervisor<'_> {
+    /// The image of generation `number`: a Place module dev's pack host serves, or an
+    /// executable.
+    pub(super) fn load(&self, number: u64, root_limit: u64) -> Result<Image, Error> {
+        let path = self.directory.image(number);
+        let file = fs::File::open(&path)?;
+        if hirsel_launch::is_place(&file) || hirsel_launch::is_executable(&file) {
+            return Image::read(&path, self.options, number, root_limit);
+        }
+        Ok(Image::module(
+            self.options.compiler,
+            &path,
+            &self.directory.code(),
+            number,
+            root_limit,
+        )?)
+    }
+
+    /// The admitted image of `image`'s Place module, which dev's launcher serves.
+    pub(super) fn host_image(&self, image: &mut Image) -> Result<crate::launcher::Image, Error> {
+        let stageable = image.packed.as_mut().expect("packed image");
+        if let Some(host) = stageable.host.take() {
+            return Ok(host);
+        }
+        let path = self.directory.image(image.reference.number);
+        let mut found = Image::module(
+            self.options.compiler,
+            &path,
+            &self.directory.code(),
+            image.reference.number,
+            image.reference.root_limit,
+        )?;
+        let found = found.packed.take().and_then(|found| found.host);
+        found.ok_or_else(|| "the Place module was not admitted".into())
+    }
+
+    pub(super) fn open_packed(
+        &mut self,
+        image: &mut Image,
+        store: Option<StoreId>,
+        version: Option<u64>,
+    ) -> Result<Open, Error> {
+        self.directory.verify_path()?;
+        let host = self.host_image(image)?;
+        let expected = image.reference.identity;
+        let n_place = self.options.n_place;
+        let check = move |version: Option<u64>, store: Option<StoreId>| {
+            move |ready: &PlaceReady| -> Result<(), Error> {
+                let (_, identity) = Describe::read_with_identity(&ready.describe)?;
+                if expected != UNREPORTED && identity != expected {
+                    return Err("the Place opened another release".into());
+                }
+                ready.check_registration(version, store, n_place, identity)
+            }
+        };
+        let (workdir, arguments) = (&self.options.workdir, &self.options.arguments);
+        let packed = match &mut self.packed {
+            Some(packed) => packed,
+            packed => packed.insert(Packed::start(
+                &self.directory.root.join("launcher"),
+                &self.listener,
+                self.directory.store_fd(),
+                self.options.platform_host.as_deref(),
+                self.options.timing,
+            )?),
+        };
+        let mut opened = packed.open(
+            host,
+            workdir,
+            arguments,
+            (store, version.unwrap_or(0)),
+            check(version, store),
+            stopped,
+        )?;
+        // A Store this session has not opened is at its own activation: reopen it there.
+        if version.is_none()
+            && let Packing::Refused(HostReply::Current(current, read)) = &opened
+            && let Ok(found) = CurrentStore::read(read)
+            && store.is_none_or(|store| store == found.id)
+        {
+            let (current, id) = (*current, found.id);
+            let mut found = Image::module(
+                self.options.compiler,
+                &self.directory.image(image.reference.number),
+                &self.directory.code(),
+                image.reference.number,
+                image.reference.root_limit,
+            )?;
+            let host = found
+                .packed
+                .take()
+                .and_then(|found| found.host)
+                .ok_or("the Place module was not admitted")?;
+            let packed = self.packed.as_mut().expect("started above");
+            let reopened = packed.open(
+                host,
+                workdir,
+                arguments,
+                (Some(id), current),
+                check(Some(current), Some(id)),
+                stopped,
+            )?;
+            // A Store bound to another release keeps its first answer: dev installs over it.
+            if !matches!(reopened, Packing::Refused(_)) {
+                opened = reopened;
+            }
+        }
+        Ok(match opened {
+            Packing::Ready(ready) => {
+                image.reported(&ready.describe)?;
+                Open::Ready(None, Some(ready))
+            }
+            Packing::Refused(reply) => Open::Refused(reply),
+            Packing::Unproved(why) => Open::Unproved(why),
+            Packing::Staged(..) => Open::Unproved("a start answered as a stage".into()),
+        })
+    }
+
+    /// Stage `candidate` in the serving packed Place and publish it: the edit path.
+    pub(super) fn stage(&mut self, mut candidate: Image) -> Result<(), Error> {
+        let active = self.active.as_ref().expect("a packed Place serves");
+        let Some(proof) = active.proof.clone() else {
+            return Err("the packed Place has no open report".into());
+        };
+        let old = active.image.reference;
+        let store = (proof.store_hi, proof.store_lo);
+        let pending = Pending {
+            old: Some(old),
+            predecessor: old.identity,
+            new: candidate.reference,
+            store,
+            installed: None,
+        };
+        let host = self.host_image(&mut candidate)?;
+        let stageable = candidate.packed.as_ref().expect("packed candidate");
+        let facts = (stageable.revision.clone(), stageable.target.clone());
+        let digest = stageable.digest;
+        self.directory.sync_image(candidate.reference.number)?;
+        self.locator.pending = Some(pending);
+        self.directory.save(&self.locator)?;
+        let packed = self.packed.as_mut().expect("a packed Place serves");
+        let staged = packed.stage(host, facts, (store, proof.version, old.identity), stopped);
+        let staged = staged.unwrap_or_else(|error| Packing::Unproved(error.to_string()));
+        match staged {
+            Packing::Staged(version, describe) => {
+                if proof.version.checked_add(1) != Some(version) {
+                    return self.recover_stage(pending, "the stage reported another activation");
+                }
+                if let Err(error) = candidate.reported(&describe) {
+                    return self.recover_stage(pending, error);
+                }
+                let pending = Pending {
+                    new: candidate.reference,
+                    installed: Some(version),
+                    ..pending
+                };
+                self.locator.pending = Some(pending);
+                self.directory.save(&self.locator)?;
+                if stopped() {
+                    return Ok(());
+                }
+                if let Err(error) = packed.publish(digest, stopped) {
+                    return self.recover_stage(pending, error);
+                }
+                let proof = PlaceReady {
+                    version,
+                    release: digest.to_vec(),
+                    describe,
+                    ..proof
+                };
+                self.serve(candidate, None, Some(proof))
+            }
+            Packing::Ready(ready) => {
+                candidate.reported(&ready.describe)?;
+                self.serve(candidate, None, Some(ready))
+            }
+            Packing::Refused(reply) => {
+                self.locator.pending = None;
+                self.directory.save(&self.locator)?;
+                self.directory.discard(candidate.reference.number)?;
+                self.broken("stage refused", format!("{reply:?}"));
+                Ok(())
+            }
+            Packing::Unproved(why) => self.recover_stage(pending, why),
+        }
+    }
+
+    fn recover_stage(
+        &mut self,
+        pending: Pending,
+        detail: impl std::fmt::Display,
+    ) -> Result<(), Error> {
+        self.stop_place()?;
+        self.broken("stage outcome uncertain", detail);
+        if !stopped() {
+            self.recover(pending, None)?;
+        }
+        Ok(())
+    }
+
+    /// The image a build wrote at `path`: a Place module dev's pack host serves, an
+    /// executable, or, for a Place that serves in a process of its own, the executable
+    /// `program_args` build in its place.
+    pub(super) fn candidate(
+        &mut self,
+        number: u64,
+        path: &Path,
+        program_args: &[String],
+        root_limit: u64,
+    ) -> Result<Image, Error> {
+        let file = fs::File::open(path)?;
+        if hirsel_launch::is_executable(&file) || hirsel_launch::is_place(&file) {
+            return Image::read(path, self.options, number, root_limit);
+        }
+        drop(file);
+        match Image::module(
+            self.options.compiler,
+            path,
+            &self.directory.code(),
+            number,
+            root_limit,
+        ) {
+            Ok(image) => Ok(image),
+            Err(why) => {
+                eprintln!("hirsel dev: the Place serves in its own process: {why}");
+                self.compile_executable(program_args)?;
+                Image::read(path, self.options, number, root_limit)
+            }
+        }
+    }
+
+    /// Build the cycle's sources as an executable with `args`.
+    pub(super) fn compile_executable(&mut self, args: &[String]) -> Result<(), Error> {
+        use compiler::ResultKind;
+        let compiler = match &mut self.compiler {
+            Some(compiler) => compiler,
+            slot => slot.insert(compiler::Compiler::start(self.options.timing)?),
+        };
+        match compiler.build(args, None)? {
+            ResultKind::Built(_) => Ok(()),
+            _ => Err("the compiler did not build the executable".into()),
+        }
+    }
+}

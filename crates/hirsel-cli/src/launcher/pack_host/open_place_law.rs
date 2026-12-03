@@ -246,6 +246,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
         places: false,
         resolver: None,
         journal: false,
+        dev_store: false,
     };
     HostPool::scope(2, POOL_BYTES, move |pool| {
         let installer = hirsel_pack::start_serving(hirsel_pack::config(

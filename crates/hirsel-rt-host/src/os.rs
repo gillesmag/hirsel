@@ -40,7 +40,7 @@ pub struct DirectoryOperations {
         unsafe fn(
             &mut OsProvider,
             &crate::entry::OsConfig,
-            bool,
+            Option<OwnedFd>,
             Option<&Path>,
             Option<std::os::fd::BorrowedFd<'_>>,
         )

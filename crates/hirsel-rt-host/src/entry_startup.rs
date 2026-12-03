@@ -469,7 +469,7 @@ pub(crate) struct DirectorySlots {
 pub(crate) unsafe fn open_slots(
     os: &mut OsProvider,
     input: &super::OsConfig,
-    inherited: bool,
+    mut inherited_store: Option<OwnedFd>,
     isolated: Option<&std::path::Path>,
     workdir: Option<BorrowedFd<'_>>,
 ) -> Result<DirectorySlots, StartupError> {
@@ -507,18 +507,21 @@ pub(crate) unsafe fn open_slots(
     };
     let mut pending = Vec::new();
     for index in 0..input.directories_len {
-        let slot = if index == 0 && inherited {
-            hirsel_rt_kernel::host::sys::INHERITED_STORE
-        } else {
-            // SAFETY: this index names one pinned directory view.
-            unsafe { bytes(*input.directories.add(index)) }
-        };
+        // SAFETY: this index names one pinned directory view.
+        let slot = unsafe { bytes(*input.directories.add(index)) };
         let (slot, rights) = match slot.strip_prefix(READ_ONLY_DIR_PREFIX.as_bytes()) {
             Some(path) => (path, DIR_READ_ONLY),
             None => (slot, 0),
         };
         let handle = if let Some(handle) = isolated_handle {
-            handle | rights
+            handle
+        } else if index == 0
+            && let Some(dir) = inherited_store.take()
+        {
+            let path = Path::new("<dev store>");
+            exposes(&dir, path)?;
+            os.adopt(dir)
+                .map_err(|error| directory_error(path, error))?
         } else if slot == INHERITED_SLOT.as_bytes() {
             let fd = FIRST_INHERITED_FD + index as i32;
             let path = PathBuf::from(format!("/dev/fd/{fd}"));
@@ -526,13 +529,12 @@ pub(crate) unsafe fn open_slots(
             exposes(&dir, &path)?;
             os.adopt(dir)
                 .map_err(|error| directory_error(&path, error))?
-                | rights
         } else if rights != 0 {
             let path = Path::new(std::ffi::OsStr::from_bytes(slot));
             let fd = directory_grant::open_in(workdir, path)
                 .map_err(|error| read_only_error(path, error))?;
             exposes(&fd, path)?;
-            os.adopt(fd).map_err(|error| directory_error(path, error))? | rights
+            os.adopt(fd).map_err(|error| directory_error(path, error))?
         } else {
             let path = resolve_directory(slot)?;
             match Directory::prepare_in(workdir, &path)
@@ -552,7 +554,7 @@ pub(crate) unsafe fn open_slots(
                 }
             }
         };
-        slots.handles.push(handle);
+        slots.handles.push(handle | rights);
     }
     if !pending.is_empty() {
         slots.finish = Some(Box::new(move |process| {

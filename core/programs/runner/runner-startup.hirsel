@@ -28,6 +28,7 @@ type ServingFields: codec + shareable + send {
     witness: u64,
     move_envelope: Bytes,
     generation: u64,
+    seated: bool,
 }
 
 type LifecycleStartup: send {
@@ -94,7 +95,7 @@ fn standalone_fields(launch: LaunchEnv) -> ServingFields {
         Some(value) => value,
         None => 0u64
     }, store_id: launch.store_id, witness: launch.witness, move_envelope: take envelope,
-        generation: 1u64)
+        generation: 1u64, seated: seat_text_len(0u64) != 0u64)
 }
 
 fn predecessor_bytes(launch: LaunchEnv) -> Option[Bytes] {
