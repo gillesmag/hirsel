@@ -16,7 +16,10 @@ export function openPlace(path: string | URL, options: PlaceOptions): Promise<
     readonly discardedStorage: Client['discardedStorage'];
     observe: Client['observe'];
     observeState: Client['observeState'];
+    whenOpen: Client['whenOpen'];
     whenReady: Client['whenReady'];
+    pending: Client['pending'];
+    acknowledge: Client['acknowledge'];
     close(): Promise<void>;
   }
 >;

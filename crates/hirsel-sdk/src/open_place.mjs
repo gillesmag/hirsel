@@ -9,6 +9,7 @@ assert.equal(JSON.parse(readFileSync('package.json', 'utf8')).type, 'module');
 const url = new URL('https://place.test/');
 globalThis.location = url;
 const membership = {};
+const calls = [];
 const connection = {
   room(entry, bytes) {
     assert.equal(entry, want[2]);
@@ -17,6 +18,17 @@ const connection = {
   },
   observe() {},
   observeState() {},
+  whenOpen() {
+    calls.push(['whenOpen']);
+    return Promise.resolve();
+  },
+  pending(access) {
+    calls.push(['pending', access]);
+    return [];
+  },
+  async acknowledge(intent) {
+    calls.push(['acknowledge', intent]);
+  },
   async close() {},
 };
 await assert.rejects(openPlace('/hirsel'), {code: 'CredentialNeeded'});
@@ -31,6 +43,16 @@ const place = await openPlace('/hirsel', {
 });
 
 assert.equal(place.room?.berths.admit(17n), membership);
+await place.whenOpen();
+assert.deepEqual(place.pending(), []);
+assert.deepEqual(place.pending('arguments'), []);
+await place.acknowledge(7n);
+assert.deepEqual(calls, [
+  ['whenOpen'],
+  ['pending', undefined],
+  ['pending', 'arguments'],
+  ['acknowledge', 7n],
+]);
 
 function checkNamespace(actual, expected, path) {
   assert.equal(typeof actual, typeof expected, path);

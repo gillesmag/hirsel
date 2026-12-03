@@ -20,6 +20,18 @@ const entries: ReturnType<typeof bind> = place;
 entries.subscribeDecoded.main.board(undefined);
 const stop: () => void = place.observeState((state, code) => { void state; void code; });
 stop();
+const opened: Promise<void> = place.whenOpen();
+const intents = place.pending();
+const withArgs = place.pending('arguments');
+const argsBytes: Uint8Array | undefined = withArgs[0]?.arguments;
+void opened;
+void intents;
+void argsBytes;
+await place.acknowledge(0n);
+// @ts-expect-error pending without 'arguments' hides raw argument bytes.
+place.pending()[0]?.arguments;
+// @ts-expect-error pending only accepts 'arguments'.
+place.pending('args');
 // @ts-expect-error openPlace has no state callback; state comes from observeState.
 await openPlace('/hirsel', {profile: 'dev', onState: () => {}});
 // @ts-expect-error An option openPlace does not know is refused.

@@ -89,6 +89,8 @@ export async function openPlace(path, options = {}) {
   const http = bindHttp(connection, httpOptionsForClient);
   return {...entries, http, get lastCloseCode() { return connection.lastCloseCode; },
     discardedStorage: connection.discardedStorage,
-    observe: connection.observe.bind(connection), observeState: connection.observeState.bind(connection), whenReady: () => connection.whenReady(),
+    observe: connection.observe.bind(connection), observeState: connection.observeState.bind(connection),
+    whenOpen: () => connection.whenOpen(), whenReady: () => connection.whenReady(),
+    pending: connection.pending.bind(connection), acknowledge: connection.acknowledge.bind(connection),
     close: () => connection.close()};
 }
