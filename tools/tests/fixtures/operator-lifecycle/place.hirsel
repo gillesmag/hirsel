@@ -1,0 +1,55 @@
+type Tables: shareable + send {
+    rows: store.Table[u32, u32],
+}
+
+fn schema(mut declaration: store.Declare) -> Result[Tables, store.Error] {
+    let table = store.declare_table(mut declaration, "rows", std.codec.key_u32(),
+        std.codec.of_u32())?
+    Ok(Tables(rows: store.finish(mut declaration, take table)?))
+}
+
+fn put(mut tx: store.Tx, tables: Tables, _caller: runner.Caller, take key: u32) -> Result[u32,
+    Never] {
+    result.unwrap(store.put(mut tx, tables.rows, key, key + 100u32))
+    Ok(key)
+}
+
+fn row_table(tables: Tables) -> store.Table[u32, u32] {
+    clone(tables.rows)
+}
+
+fn rows(_tx: store.Tx, tables: Tables, take _input: ()) -> Result[runner.Answer[()], Capacity] {
+    runner.table_answer("rows", tables.rows, Unbounded, Unbounded)
+}
+
+fn register(mut registry: runner.Registry[(), Tables]) -> Result[(), runner.RegisterError] {
+    runner.transact_recovered(mut registry, code.describe(put), 65536u64, runner.DEFAULT_STEPS)?
+    let slots = runner.table_slot("rows", code.describe(row_table))?
+    runner.query(mut registry, code.describe(rows), take slots, 65536u64, runner.DEFAULT_STEPS)
+}
+
+fn setup(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Result[
+    runner.HostedConfig[(), Tables, (), ()], Exit] {
+    Ok(runner.HostedConfig(directory: dir, sizes: store.default_settings(),
+        selection: runner.launch_selection(args)?, place: code.describe(register),
+        n_place: 1048576u64, schema: code.describe(schema),
+        session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
+        max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(8388608u64), tasks: tasks,
+        clock: clock, random: random, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: None, grants: None, triggers: None, idle: None, http: None, members: None))
+}
+
+pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, _input: Stdin) ->
+    Result[(), Exit] waits {
+    let Some(_) = runner.launch_factory(clock, code.describe(register), code.describe(schema),
+        code.describe(serve))? else {
+        return Ok(())
+    }
+    runner.store_hosted(setup(dir, clock, random, tasks, args)?)
+}
+
+// Stdin gives this fixture the dedicated executor. The pack host law covers Packed publication.
+fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args, _input: Stdin) -> Result[
+    (), Exit] waits {
+    runner.serve_hosted(args, setup(dir, clock, random, tasks, args)?)
+}

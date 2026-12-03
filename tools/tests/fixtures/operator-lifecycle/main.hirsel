@@ -1,0 +1,150 @@
+type Command: codec + key {
+    verb: String,
+    operation: u64,
+}
+
+type Observation: codec + key {
+    reply: String,
+    predecessor: u64,
+    activation: u64,
+    release: u64,
+    rows: List[String],
+}
+
+type Entry: codec {
+    command: Command,
+    observation: Observation,
+}
+
+type Operation: key {
+    phase: String,
+    predecessor: u64,
+}
+
+type Ledger: key {
+    operations: List[Operation],
+    activation: u64,
+    release: u64,
+    rows: List[String],
+}
+
+fn actions(s: Ledger, mut out: List[Command]) {
+    for id in 0u64 .. 4u64 {
+        let phase = s.operations[id].phase
+        if phase == "" {
+            if id < 2 && s.activation == 0 || id == 2 && s.activation == 1 || id == 3 &&
+                s.activation == 2 {
+                list.push(mut out, Command(verb: "plan", operation: id))
+            }
+        } else if phase == "planned" {
+            list.push(mut out, Command(verb: "save", operation: id))
+        } else if phase == "saved" {
+            list.push(mut out, Command(verb: "apply", operation: id))
+            if s.activation == s.operations[id].predecessor {
+                list.push(mut out, Command(verb: "lose reply", operation: id))
+            }
+        } else if phase == "installed" {
+            list.push(mut out, Command(verb: "retry", operation: id))
+        }
+    }
+    if s.activation == 1 && list.len(s.rows) == 0 || s.activation == 2 && list.len(s.rows) == 1 {
+        list.push(mut out, Command(verb: "write", operation: s.release))
+    }
+}
+
+fn step(s: Ledger, c: Command) -> Ledger {
+    let mut next: Ledger = clone(s)
+    let id = c.operation
+    if c.verb == "apply" || c.verb == "lose reply" {
+        if s.activation == s.operations[id].predecessor {
+            next.operations[id].phase = "installed"
+            next.activation += 1
+            next.release = if id == 2 {
+                2u64
+            } else {
+                1u64
+            }
+        } else {
+            next.operations[id].phase = "conflict"
+        }
+        return take next
+    }
+    match c.verb {
+        "plan" => {
+            next.operations[id] = Operation(phase: "planned", predecessor: s.activation)
+        },
+        "save" => {
+            next.operations[id].phase = "saved"
+        },
+        "write" => {
+            list.push(mut next.rows, if s.release == 1 {
+                "00000001:101"
+            } else {
+                "00000002:202"
+            })
+        },
+        _ => {},
+    }
+    take next
+}
+
+fn observe(_before: Ledger, c: Command, after: Ledger) -> Option[Observation] {
+    let op = after.operations[c.operation]
+    let reply: String = match c.verb {
+        "lose reply" => "lost",
+        "write" => "acknowledged",
+        _ => string.from(op.phase),
+    }
+    let predecessor = if c.verb == "plan" || c.verb == "save" {
+        op.predecessor
+    } else {
+        0u64
+    }
+    Some(Observation(reply: take reply, predecessor: predecessor, activation: after.activation,
+        release: after.release, rows: clone(after.rows)))
+}
+
+fn show(c: Command, o: Observation, mut text: String) {
+    string.push(mut text,
+        "\(c.verb) \(c.operation): \(o.reply), predecessor \(o.predecessor), activation \(o.activation), release \(o.release), rows ")
+    for row in o.rows {
+        string.push(mut text, row)
+        string.push(mut text, " ")
+    }
+}
+
+fn rolled_back(s: Ledger) -> bool {
+    s.operations[3].phase == "installed" && s.release == 1
+}
+
+pub fn main(input: Stdin) -> Result[(), Exit] waits {
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.io.read_all(input, mut raw))
+    let format: std.json.Format[List[Entry]] = result.unwrap(std.json.interop())
+    let entries = result.unwrap(std.json.decode_typed(format, take raw, 1048576u64))
+    assert(list.len(entries) > 0)
+    let mut trace: List[std.model.Seen[Command, Observation]] = list.new()
+    for entry in entries {
+        list.push(mut trace,
+            std.model.Seen(hint: clone(entry.command), seen: clone(entry.observation)))
+    }
+    let mut operations: List[Operation] = list.new()
+    for _ in 0u64 .. 4u64 {
+        list.push(mut operations, Operation(phase: "", predecessor: 0))
+    }
+    let initial = Ledger(operations: take operations, activation: 0, release: 0, rows: list.new())
+    let model: std.model.Model[Ledger, Command] = std.model.Model(init: [take initial],
+        start: Command(verb: "", operation: 0), actions: actions, step: step, done: rolled_back,
+        always: [],
+        sometimes: [std.model.Sometimes(label: "rollback installed", holds: rolled_back)],
+        sometimes_step: [], show: fn(c: Command, mut out: String) {
+        string.push(mut out, c.verb)
+    })
+    let boundary: std.model.Boundary[Ledger, Command, Command, Observation] = std.model.Boundary(
+        label: fn(c: Command) -> Command {
+        clone(c)
+    }, observe: observe, show: show)
+    let bounds = std.model.Bounds(depth: 32, states: 8, step_steps: 200000, step_bytes: 1048576)
+    result.unwrap(std.model.conforms_check(model, bounds, boundary, trace))
+    Ok(())
+}

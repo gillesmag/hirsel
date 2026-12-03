@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Exercise login and durable deployment receipts through the production launcher."""
+"""Exercise login, deployment receipts and lifecycle conformance through the launcher."""
 from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import tempfile
 import time
+from urllib.request import urlopen
 
 
 @contextmanager
@@ -41,10 +43,11 @@ def law(driver, root):
     local = dict(os.environ, XDG_CONFIG_HOME=str(root / "local"), XDG_STATE_HOME=str(root / "ops"))
     remote = dict(local, XDG_CONFIG_HOME=str(root / "remote"))
     unaffiliated = dict(local, XDG_CONFIG_HOME=str(root / "unaffiliated"))
-    def run(env, *args, exit_code=0, input=None):
+    def run(env, *args, exit_code=0, input=None, timeout=30):
         proc = subprocess.run([driver, *args], env=env, cwd=root, text=True,
-                              capture_output=True, timeout=30, input=input)
-        assert (proc.returncode == exit_code if exit_code is not None else proc.returncode != 0), (
+                              capture_output=True, timeout=timeout, input=input)
+        codes = exit_code if isinstance(exit_code, tuple) else (exit_code,)
+        assert (proc.returncode in codes if exit_code is not None else proc.returncode != 0), (
             args[0], proc.returncode, proc.stderr, proc.stdout)
         return json.loads(proc.stdout) if "--json" in args else proc.stdout.strip()
 
@@ -135,6 +138,180 @@ def law(driver, root):
         assert invalid["outcome"] == {"kind": "Failed", "effect": "none", "phase": "failed"}, invalid
         assert invalid["result"]["class"] == "invalid", invalid
         assert invalid["result"]["detail"] == f"admission exchange: Hash({body.name})", invalid
+
+        lifecycle(driver, root, local, remote, run, host)
+
+
+def lifecycle(driver, root, local, remote, run, host):
+    name = "ledger"
+    app = root / name
+    fixture = Path(__file__).resolve().parent / "fixtures/operator-lifecycle"
+    app.mkdir()
+    manifest = app / "hirsel.hcfg"
+    shutil.copyfile(fixture / "place.hcfg", manifest)
+    source = app / "main.hirsel"
+    v1 = (fixture / "place.hirsel").read_text()
+    assert v1.count("key + 100u32") == 1
+    source.write_text(v1)
+    (app / "live").mkdir()
+    run(local, "lock", app)
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        address = f"127.0.0.1:{reservation.getsockname()[1]}"
+    origin = f"http://{address}"
+    bindings = [
+        "--set", "deploy.trusted=true",
+        "--set", f"deploy.listen={address}",
+        "--set", f"deploy.workdir={app}",
+        "--set", f"deploy.store={app / 'live'}",
+    ]
+    recipes = {}
+    stores = {}
+    for version, text in [(1, v1), (2, v1.replace("key + 100u32", "key + 200u32"))]:
+        source.write_text(text)
+        store = stores[version] = root / f"ledger-code-{version}"
+        recipes[version] = run(local, "build", app, "--backend", "cranelift",
+                               "--emit", "recipe", "--code-store", store, timeout=120)
+    assert recipes[1] != recipes[2]
+    trace = []
+    store_id = None
+    ready_bindings = {}
+
+    def call(entry, *args):
+        response = run(local, "call", "--url", f"ws://{address}/hirsel", "--", f"main/{entry}", *args)
+        return json.loads(response)
+
+    def observe(verb, op, reply, predecessor=0):
+        nonlocal store_id
+        groups = run(local, "ps", "--json")["result"]["groups"]
+        row = next((row for row in groups if row["group"] == name), None)
+        activation, release, rows = 0, 0, []
+        if row is not None:
+            status = run(local, "status", "--group", name, "--json")["result"]
+            activation = int(status["activation"])
+            release = next(v for v, recipe in recipes.items() if recipe == status["recipe"])
+            bound = ready_bindings.get(release)
+            deadline = time.monotonic() + 25
+            while True:
+                try:
+                    with urlopen(origin + "/hirsel/status", timeout=1) as f:
+                        ready = json.load(f)
+                    binding = ready["release"]
+                    if ready["phase"] == "ready" and binding and (
+                        binding == bound if bound else binding not in ready_bindings.values()
+                    ):
+                        ready_bindings[release] = binding
+                        break
+                except OSError:
+                    pass
+                assert host.poll() is None and time.monotonic() < deadline, status
+                time.sleep(.05)
+            if store_id is None:
+                store_id = status["store_id"]
+                assert store_id
+            assert status["store_id"] == store_id, status
+            cut = call("rows")
+            assert cut["tag"] == "Cut" and cut["complete"], cut
+            rows = [f"{row['key']}:{row['value']['value']}"
+                    for row in sorted(cut["rows"], key=lambda row: row["key"])]
+        else:
+            with socket.socket() as probe:
+                probe.settimeout(1)
+                assert probe.connect_ex(("127.0.0.1", int(address.split(":")[1]))) != 0
+        trace.append(dict(command=dict(verb=verb, operation=op),
+                          observation=dict(reply=reply, predecessor=predecessor,
+                                           activation=activation, release=release, rows=rows)))
+        return activation
+
+    def request(op):
+        return f"{64 + op:02x}" * 16
+
+    def plan(op, *command):
+        saved = root / f"plan-{op}.json"
+        args = [*command, "--request-id", request(op), "--plan", "--json"]
+        reply = run(local, *args, "--plan-out", saved)
+        assert reply["outcome"]["effect"] == "none", reply
+        assert reply["operation"]["request_id"] == request(op), reply
+        predecessor = int(reply["result"]["subject"]["predecessor"] or 0)
+        observe("plan", op, reply["outcome"]["kind"].lower(), predecessor)
+        assert json.loads(saved.read_text()) == reply, saved
+        inspected = run(local, "op", "inspect", "@" + str(saved), "--json")
+        assert inspected["operation"]["id"] == reply["operation"]["id"], inspected
+        assert inspected["result"]["plan_digest"] == reply["result"]["plan_digest"], inspected
+        observe("save", op, "saved", int(inspected["result"]["subject"]["predecessor"] or 0))
+        return args, reply, saved
+
+    def deploy(version):
+        return ["deploy", app, "--recipe", recipes[version], "--code-store", stores[version],
+                *bindings]
+
+    def apply(op, planned, *, lost=False, stale=False):
+        _, receipt, saved = planned
+        operation = receipt["operation"]["id"]
+        stages = set()
+        command = ["op", "decide", "@" + str(saved), "--wait", "--json"]
+        while True:
+            stage = receipt["result"]["facts"]["stage"]
+            assert stage not in stages, receipt
+            stages.add(stage)
+            digest = receipt["result"]["plan_digest"]
+            doc = f'host_v1.Decision(plan_digest: "{digest}", verdict: Approve, entries: [])'
+            args = [*command, "--decision", "-"]
+            if lost and stage == "admission":
+                discarded = subprocess.run([driver, *args], env=remote, cwd=root, input=doc,
+                                           text=True, stdout=subprocess.DEVNULL, timeout=120)
+                discarded.check_returncode()
+                observe("lose reply", op, "lost")
+                return
+            result = run(remote, *args, input=doc, exit_code=1 if stale else (0, 75),
+                         timeout=120)
+            assert result["operation"]["id"] == operation, result
+            if result["outcome"]["kind"] != "AwaitDecision":
+                assert result["outcome"]["kind"] == ("Failed" if stale else "Completed"), (
+                    result, (root / "host.log").read_text()[-8192:])
+                terminal = result["result"]
+                activation = observe("apply", op, terminal.get("class", terminal["phase"]))
+                if terminal["phase"] == "installed":
+                    assert int(terminal["activation"]) == activation, result
+                return
+            receipt = result
+            command = ["op", "decide", operation, "--wait", "--json"]
+
+    def retry(op, planned):
+        args, original, saved = planned
+        replayed = run(remote, *args)
+        assert replayed["operation"]["id"] == original["operation"]["id"], replayed
+        observed = run(local, "op", "get", "@" + str(saved), "--json")
+        assert replayed["result"] == observed["result"], (replayed, observed)
+        assert observed["result"]["request"] == request(op), observed
+        assert observed["result"]["activation"] == "2", observed
+        observe("retry", op, observed["result"]["phase"])
+
+    def write(version):
+        result = call("put", "--arg", str(version))
+        assert result["tag"] == "Returned" and result["value"] == {"tag": "Ok", "value": version}, result
+        observe("write", version, "acknowledged")
+
+    stale = plan(1, *deploy(1))
+    apply(0, plan(0, *deploy(1)))
+    apply(1, stale, stale=True)
+    write(1)
+    upgrade = plan(2, *deploy(2))
+    apply(2, upgrade, lost=True)
+    assert trace[-1]["command"]["verb"] == "lose reply", trace
+    retry(2, upgrade)
+    write(2)
+
+    # Rollback resolves the retained activation through a local host context.
+    (root / "hirsel.hcfg").write_text(manifest.read_text())
+    rollback = plan(3, "rollback", "1", "--group", name, *bindings)
+    apply(3, rollback)
+    model = root / "operator-lifecycle"
+    model.mkdir()
+    for filename in ("hirsel.hcfg", "main.hirsel"):
+        shutil.copyfile(fixture / filename, model / filename)
+    run(local, "run", model, "--backend", "cranelift", input=json.dumps(trace), timeout=120)
+    print(f"operator lifecycle: {len(trace)} checked observations", flush=True)
 
 
 if __name__ == "__main__":
