@@ -51,7 +51,7 @@ impl Source {
             .map(|(_, bytes)| Sha256::digest(bytes).into());
         let roots = match tree.files.iter().find(|(path, _)| path == "hirsel.lock") {
             Some((_, bytes)) => hirsel_pkg::package_lock::pinned_roots(bytes)
-                .ok_or("source contains an invalid hirsel.lock")?
+                .map_err(|error| format!("source contains an invalid hirsel.lock: {error}"))?
                 .into_iter()
                 .map(|(_, root, _)| root.0)
                 .collect(),

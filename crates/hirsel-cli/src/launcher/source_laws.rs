@@ -792,7 +792,29 @@ fn source_links_only_its_groups_package_roots() {
     let root = |byte: u8| format!("sha256:{}", format!("{byte:02x}").repeat(32));
     let lock = |pinned: &str| {
         format!(
-            "# hirsel.lock: written by hirsel; do not edit.\nversion = 2\n\n[[package]]\nid = \"local/app@1\"\nversion = \"1.0.0\"\nsource = \"member:.\"\nedges = [\"fixture.test/json@1\"]\n\n[[package]]\nid = \"fixture.test/json@1\"\nversion = \"1.0.0\"\nroot = \"{pinned}\"\nsource = \"archive:vendor/json.hpkg\"\nedges = []\n"
+            concat!(
+                "// hirsel.lock: written by hirsel; do not edit.\n",
+                "pkg_v1.Lock(\n",
+                "    packages: [\n",
+                "        (\"fixture.test/json@1\", LockRow(\n",
+                "            kind: Published(\n",
+                "                version: \"1.0.0\",\n",
+                "                root: \"{pinned}\",\n",
+                "                source: Archive(\"vendor/json.hpkg\"),\n",
+                "            ),\n",
+                "            edges: [],\n",
+                "        )),\n",
+                "        (\"local/app@1\", LockRow(\n",
+                "            kind: Member(\n",
+                "                version: \"1.0.0\",\n",
+                "                dir: \".\",\n",
+                "            ),\n",
+                "            edges: [\"fixture.test/json@1\"],\n",
+                "        )),\n",
+                "    ],\n",
+                ")\n",
+            ),
+            pinned = pinned
         )
     };
     let tree = |lock: &str| Tree {
@@ -812,14 +834,15 @@ fn source_links_only_its_groups_package_roots() {
         allowed(&pinned, &[[0xcd; 32], [0xab; 32]]),
         Ok(vec![[0xab; 32]])
     );
-    let unpinned = tree("# hirsel.lock: written by hirsel; do not edit.\nversion = 2\n");
+    let unpinned =
+        tree("// hirsel.lock: written by hirsel; do not edit.\npkg_v1.Lock(packages: [])\n");
     assert_eq!(allowed(&unpinned, &[]), Ok(Vec::new()));
     assert!(
         matches!(
-            allowed(&tree("version = 1\n"), &[]),
-            Err(Failure::Invalid(_))
+            allowed(&tree("version = 2\n"), &[]),
+            Err(Failure::Invalid(ref msg)) if msg.contains("TOML") && msg.contains("hirsel lock")
         ),
-        "an unreadable lock was not refused"
+        "a retired TOML lock was not refused with regeneration guidance"
     );
 }
 

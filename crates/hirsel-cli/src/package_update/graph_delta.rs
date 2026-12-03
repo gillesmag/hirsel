@@ -124,7 +124,7 @@ impl GraphDelta {
         let (direct, transitive) = binders
             .into_iter()
             .map(|(id, parents)| {
-                if !trial.workspace.members.contains_key(id) && rows[id].source != "toolchain" {
+                if !trial.workspace.members.contains_key(id) && !rows[id].is_toolchain() {
                     outside.push(id.to_string());
                 }
                 let mut path: Vec<_> = std::iter::successors(Some(id), |node| predecessor[node])

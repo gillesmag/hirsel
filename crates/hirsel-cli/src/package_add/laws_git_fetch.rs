@@ -493,7 +493,7 @@ fn l32_link_that_leaves_the_package() {
         let lock = fs::read_to_string(law.path(&format!("{name}/hirsel.lock"))).unwrap();
         assert!(
             lock.contains(&format!(
-                "id = \"fixture.test/json@1\"\nversion = \"1.0.0\"\nroot = \"{PACKAGE_X}\""
+                "(\"fixture.test/json@1\", LockRow(\n            kind: Published(\n                version: \"1.0.0\",\n                root: \"{PACKAGE_X}\","
             )),
             "{lock}"
         );

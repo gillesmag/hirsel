@@ -608,14 +608,7 @@ fn package_l13_explicit_image_uses_only_the_closure() {
 fn package_lock_fixture(root: &str, archive: &str) -> String {
     let version = if archive == "jy" { "1.0.1" } else { "1.0.0" };
     format!(
-        concat!(
-            "# hirsel.lock: written by hirsel; do not edit.\n",
-            "version = 2\n",
-            "\n[[package]]\nid = \"fixture.test/json@1\"\nversion = \"{}\"\nroot = \"{}\"\nsource = \"archive:vendor/{}.hpkg\"\nedges = []\n",
-            "\n[[package]]\nid = \"local/app@1\"\nversion = \"1.0.0\"\nsource = \"member:.\"\nedges = [\"fixture.test/json@1\", \"std@1\"]\n",
-            "\n[[package]]\nid = \"std@1\"\nsource = \"toolchain\"\nedges = []\n"
-        ),
-        version, root, archive
+        "// hirsel.lock: written by hirsel; do not edit.\npkg_v1.Lock(\n    packages: [\n        (\"fixture.test/json@1\", LockRow(\n            kind: Published(\n                version: \"{version}\",\n                root: \"{root}\",\n                source: Archive(\"vendor/{archive}.hpkg\"),\n            ),\n            edges: [],\n        )),\n        (\"local/app@1\", LockRow(\n            kind: Member(\n                version: \"1.0.0\",\n                dir: \".\",\n            ),\n            edges: [\"fixture.test/json@1\", \"std@1\"],\n        )),\n        (\"std@1\", LockRow(\n            kind: Toolchain,\n            edges: [],\n        )),\n    ],\n)\n"
     )
 }
 
@@ -805,12 +798,7 @@ fn package_l10_coalesced_member_keeps_the_published_obligation() {
     PackageLaw::pass(law.run(&["lock", "work"]));
     let lock = law.path("work/hirsel.lock");
     let original = format!(
-        concat!(
-            "# hirsel.lock: written by hirsel; do not edit.\nversion = 2\n",
-            "\n[[package]]\nid = \"fixture.test/json@1\"\nversion = \"1.0.0\"\nroot = \"{}\"\nsource = \"member:json\"\nedges = []\n",
-            "\n[[package]]\nid = \"local/app@1\"\nversion = \"1.0.0\"\nsource = \"member:app\"\nedges = [\"fixture.test/json@1\"]\n"
-        ),
-        PACKAGE_X
+        "// hirsel.lock: written by hirsel; do not edit.\npkg_v1.Lock(\n    packages: [\n        (\"fixture.test/json@1\", LockRow(\n            kind: Member(\n                version: \"1.0.0\",\n                dir: \"json\",\n                exact_root: Some(\"{PACKAGE_X}\"),\n            ),\n            edges: [],\n        )),\n        (\"local/app@1\", LockRow(\n            kind: Member(\n                version: \"1.0.0\",\n                dir: \"app\",\n            ),\n            edges: [\"fixture.test/json@1\"],\n        )),\n    ],\n)\n"
     );
     assert_eq!(std::fs::read_to_string(&lock).unwrap(), original);
 

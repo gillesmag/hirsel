@@ -117,9 +117,7 @@ pub(in crate::launcher) fn lock_roots_allowed(
     let Some((_, lock)) = tree.files.iter().find(|(path, _)| path == LOCK_FILE) else {
         return Ok(Vec::new());
     };
-    let Some(pinned) = hirsel_pkg::package_lock::pinned_roots(lock) else {
-        return Err(Failure::Invalid(format!("{LOCK_FILE} is not a lock file")));
-    };
+    let pinned = hirsel_pkg::package_lock::pinned_roots(lock).map_err(Failure::Invalid)?;
     match pinned
         .iter()
         .find(|(_, root, _)| !packages.contains(&root.0))

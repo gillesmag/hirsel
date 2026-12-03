@@ -84,13 +84,13 @@ pub(super) fn source(
     libraries: &Libraries,
     toolchain: &BTreeSet<Id>,
     root: Root,
-) -> String {
+) -> crate::package_lock::LockSource {
     if let Some((_, source)) = declared.get(&root) {
-        source.to_string()
+        crate::package_lock::LockSource::from(source)
     } else if let Some(id) = via(libraries, toolchain, root) {
-        format!("via:{id}")
+        crate::package_lock::LockSource::Via(id.clone())
     } else {
-        "store".into()
+        crate::package_lock::LockSource::Store
     }
 }
 

@@ -184,7 +184,7 @@ fn open_publish_memory_guard_stops_unbounded_allocation() {
             ),
             (
                 "hirsel.lock".into(),
-                b"# hirsel.lock: written by hirsel; do not edit.\nversion = 2\n\n[[package]]\nid = \"local/app@1\"\nversion = \"1.0.0\"\nsource = \"member:.\"\nedges = []\n".to_vec(),
+                b"// hirsel.lock: written by hirsel; do not edit.\npkg_v1.Lock(\n    packages: [\n        (\"local/app@1\", LockRow(\n            kind: Member(\n                version: \"1.0.0\",\n                dir: \".\",\n            ),\n            edges: [],\n        )),\n    ],\n)\n".to_vec(),
             ),
             ("main.hirsel".into(), large.into_bytes()),
         ],

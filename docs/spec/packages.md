@@ -912,78 +912,73 @@ reviewed and so that a locked command can say what changed. It is derived entire
 effective manifests and the bindings in the published `C`s. No command ever reads a binding
 from it, so it is never a second source of truth.
 
-**Rows.** The lock has one row per `name@major` of the closure, sorted by name bytewise and
-then by major numerically. `core@1` has no row and appears in no edge list. A row has:
+**Rows.** The lock is a typed `.hcfg` document with root `pkg_v1.Lock` (`packages: Map[String, LockRow]`). It has one entry per `name@major` of the closure, sorted by name bytewise and then by major numerically. `core@1` has no entry and appears in no edge list. Each `LockRow` has:
 
-- `id`, the `name@major`;
-- `version`, the package's version (section 1), for every row but a toolchain row: a published
-  package's from its decoded `C`, a member's from its manifest;
-- `root`, for a published library, the root its identity resolved to (section 5), and for a
-  member that coalesced with an exact published binding (section 6): the published root;
-- `source`, which is one of:
-  - `toolchain`;
-  - `member:<dir>`, the member's directory relative to the root, or `.` for the root;
-  - `archive:<path>`, relative to the root;
-  - `url:<url>`;
-  - `registry:<origin>`, for an explicitly routed registry declaration;
-  - `git:<git>#<rev>` or `git:<git>#<rev>/<dir>`, the source spelling of GIT-1;
-  - `store`;
-  - `via:<id>`;
-- `edges`, the row's bindings as `name@major` texts, sorted as the rows are. An alias never
-  appears: two aliases of one identity are one edge;
-- `tested`, only on a published row whose `C` records, for some edge, a root other than the
-  one the edge's identity resolved to: one text per such edge, `<name@major> <tested root>`,
-  sorted as the rows are. So the lock shows every library that is built against something other
-  than what it was published against, and a change of selection changes the lock.
+- `kind: LockRowKind`, an exhaustive sum eliminating cross-kind optional fields:
+  - `Toolchain`, for an installed toolchain package (no version, root, source, or `tested`);
+  - `Member(version, dir, exact_root)`, for a workspace member: `version` from its manifest (section 1), `dir` relative to the workspace root (or `.` for the root), and `exact_root: Some("sha256:...")` only when the member coalesced with an exact published binding (section 6);
+  - `Published(version, root, source, tested)`, for a published library: `version` from its decoded `C`, `root` the identity resolved to (section 5), `source: LockSource`, and `tested: Some([TestedOverride(edge, root), ...])` only when its `C` records, for some edge, a root other than the one the edge's identity resolved to (sorted as the rows are, never `Some([])`).
+- `source: LockSource` on `Published` rows is one of:
+  - `Archive(path)`, relative to the root;
+  - `Url(url)`;
+  - `Registry(origin)`, for an explicitly routed registry declaration;
+  - `Git(url, rev, dir)`, with `dir` omitted when absent (a Git reference name never enters the lock);
+  - `Store`;
+  - `Via(id)`.
+- `edges`, the row's bindings as `name@major` texts, sorted as the rows are. An alias never appears: two aliases of one identity are one edge.
 
 Source selection depends only on declarations and published bindings. Choose the
 first declared URL, archive, registry or Git source binding that root, in declaring
-package identity order. A root alone declares no source. Otherwise use `via:<id>`
+package identity order. A root alone declares no source. Otherwise use `Via(id)`
 for the first binder in identity order, a published package or a toolchain package that pins
-the root (section 5), or `store` if there is none.
-A Git reference name never enters the lock. Member rows use `member:<dir>`.
-Keep an exact coalesced pin visible as `root`. An ordinary member row has no root.
+the root (section 5), or `Store` if there is none.
+A Git reference name never enters the lock. Member rows use `Member(version, dir, exact_root)`.
+Keep an exact coalesced pin visible as `exact_root: Some(...)`. An ordinary member row omits `exact_root`.
 Use normalized `/` paths without trailing slash, `.` or `..` components, except
 `.` for the root member. Deriving the [lexical archive path](hcfg.md#dependency-bindings) performs no I/O.
 
-**Bytes.** The lock has exactly one encoding, so comparing locks is comparing bytes:
+**Bytes.** The lock has exactly one canonical `.hcfg` encoding, so comparing locks is comparing bytes:
 
-```text
-# hirsel.lock: written by hirsel; do not edit.
-version = 2
-
-[[package]]
-id = "fixture.test/json@1"
-version = "1.0.0"
-root = "sha256:7e901515569017a3661a4c9c126e7b544b15171f4ec63beb162a1f2c3d82be62"
-source = "archive:vendor/jx.hpkg"
-edges = []
-
-[[package]]
-id = "local/app@1"
-version = "1.0.0"
-source = "member:."
-edges = ["fixture.test/json@1", "std@1"]
-
-[[package]]
-id = "std@1"
-source = "toolchain"
-edges = []
+```hcfg
+// hirsel.lock: written by hirsel; do not edit.
+pkg_v1.Lock(
+    packages: [
+        ("fixture.test/json@1", LockRow(
+            kind: Published(
+                version: "1.0.0",
+                root: "sha256:7e901515569017a3661a4c9c126e7b544b15171f4ec63beb162a1f2c3d82be62",
+                source: Archive("vendor/jx.hpkg"),
+            ),
+            edges: [],
+        )),
+        ("local/app@1", LockRow(
+            kind: Member(
+                version: "1.0.0",
+                dir: ".",
+            ),
+            edges: ["fixture.test/json@1", "std@1"],
+        )),
+        ("std@1", LockRow(
+            kind: Toolchain,
+            edges: [],
+        )),
+    ],
+)
 ```
 
-The lock holds the comment line, `version = 2`, then one blank line before each row. A row's
-keys are always in the order `id`, `version`, `root`, `source`, `edges`, `tested`, a row
-without `tested` has none (never an empty list), and the file ends with one line feed. A TOML string is a basic string. In it `"` is written `\"`, `\` is written `\\`, each of
-U+0000 to U+001F and U+007F is written `\u` and four upper-case hex digits (`\u001B`), and
-every other character is written as itself, with no other escape. Lines end with a line feed
-alone.
+An empty lock writes `// hirsel.lock: written by hirsel; do not edit.\npkg_v1.Lock(packages: [])\n`.
+Every string uses the `.hcfg` canonical escapes (`\"`, `\\`, and `\u{...}` for control and
+bidirectional-formatting code points). Absent optional fields (`exact_root`, `tested`, `Git.dir`)
+are omitted rather than written as `None`, and lines end with a line feed alone.
 
-**Staleness.** Compare the bytes against the derived lock. On a difference,
-report changed rows in lock order. Prefix each line with two spaces and `<id>: `,
-then `added`, `removed` or `<field> <old> -> <new>`. Within a row report
-`version`, `root`, `source`, `edges`, then `tested`. Render an absent root
-as `none`. If the file cannot be parsed as a version 2 lock or parses to equal
-rows with different bytes, print only `  hirsel.lock is not in the form this hirsel writes`.
+**Staleness.** Compare the bytes against the derived lock. If the existing file is in the
+retired TOML lock format, `--locked` and `--frozen` refuse it and point directly to `hirsel lock`
+to regenerate `hirsel.lock` in `.hcfg` format, while update mode (including `hirsel lock`)
+regenerates it. Otherwise, on a difference, report changed rows in lock order. Prefix each line
+with two spaces and `<id>: `, then `added`, `removed` or `<field> <old> -> <new>`. Within a row
+report `version`, `root`, `source`, `edges`, then `tested`. Render an absent version or root as
+`none`. If the file cannot be parsed as a valid `pkg_v1.Lock` document or parses to equal rows
+with different bytes, print only `  hirsel.lock is not in the form this hirsel writes`.
 
 **Who writes it.** Concurrent workspace edits serialize: if two adds succeed,
 both bindings survive. A refused add cannot discard the other edit. Every

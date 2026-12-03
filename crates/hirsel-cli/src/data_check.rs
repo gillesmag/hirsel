@@ -73,6 +73,7 @@ pub(crate) fn select(path: &Path, root: Option<&DocumentRoot>) -> Selection {
                 pkg_v1::Stack::schema(),
             ]
         }
+        Some(hirsel_pkg::package_lock::NAME) => vec![pkg_v1::Lock::schema()],
         Some("config.hcfg") => vec![user_v1::Config::schema()],
         Some("product.hcfg") => vec![product_v1::Product::schema()],
         Some("toolchain-packages.hcfg") => vec![toolchain_v1::Packages::schema()],

@@ -325,7 +325,7 @@ impl LockArchive {
         input.end()?;
         let lock = lock.ok_or("no lock entry")?;
         let pinned = crate::package_lock::published_roots(&lock)
-            .ok_or("lock entry is not a version 2 hirsel.lock")?;
+            .map_err(|error| format!("lock entry is invalid: {error}"))?;
         for (root, id) in &pinned {
             let library = entries
                 .get(root)

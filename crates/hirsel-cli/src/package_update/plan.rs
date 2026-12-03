@@ -3,7 +3,7 @@ use hirsel_core_resolve::DefinitionKind;
 use hirsel_core_syntax::{NodeKind, ParseMode, Symbols, parse_bytes};
 use hirsel_pkg::package_content::{Content, Id, Root, archive_digest};
 use hirsel_pkg::package_files::Captured;
-use hirsel_pkg::package_lock::{Lock, NAME as LOCK, Row, make_rows, old_rows};
+use hirsel_pkg::package_lock::{Lock, NAME as LOCK, Row, make_rows, parse_rows};
 use hirsel_pkg::package_manifest::{Dependency, Manifest};
 use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_workspace::Workspace;
@@ -108,12 +108,12 @@ impl From<&Row> for LockRow {
     fn from(row: &Row) -> Self {
         Self {
             selection: Selection {
-                root: row.root.map(|root| root.to_string()),
-                version: row.version.clone(),
-                source: Some(row.source.clone()),
+                root: row.root().map(|root| root.to_string()),
+                version: row.version().map(ToString::to_string),
+                source: Some(row.source_display()),
             },
             edges: row.edges.iter().map(ToString::to_string).collect(),
-            tested: row.tested.clone(),
+            tested: row.tested().iter().map(ToString::to_string).collect(),
         }
     }
 }
@@ -194,7 +194,7 @@ impl Plan {
             files.push(file(path, Some(&old.bytes), &new.bytes));
         }
         let old_rows = prior_lock
-            .and_then(|lock| old_rows(&lock.bytes))
+            .and_then(|lock| parse_rows(&lock.bytes).ok())
             .unwrap_or_default();
         let new_rows = make_rows(trial);
         let graph_delta = before
@@ -258,7 +258,7 @@ impl Plan {
         let previous = |id: &Id| {
             old_rows
                 .get(id)
-                .and_then(|row| row.root)
+                .and_then(Row::root)
                 .or_else(|| baseline.and_then(|res| res.published.get(id).copied()))
         };
         let mut checks_authority = false;

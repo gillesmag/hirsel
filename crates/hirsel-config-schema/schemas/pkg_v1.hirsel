@@ -300,6 +300,34 @@ pub type StackMember: codec {
 
 pub type StackRole: key + codec = Root | Template | Job
 
+/// Canonical workspace lockfile (`hirsel.lock`, packages.md section 8).
+pub type Lock: codec {
+    packages: Map[String, LockRow],
+}
+
+pub type LockRow: codec {
+    kind: LockRowKind,
+    edges: List[String],
+}
+
+pub type LockRowKind: codec =
+    Toolchain
+    | Member(version: String, dir: String, exact_root: Option[String])
+    | Published(version: String, root: String, source: LockSource, tested: Option[List[TestedOverride]])
+
+pub type LockSource: codec =
+    Via(String)
+    | Registry(String)
+    | Store
+    | Archive(String)
+    | Url(String)
+    | Git(url: String, rev: String, dir: Option[String])
+
+pub type TestedOverride: codec {
+    edge: String,
+    root: String,
+}
+
 fn serve_names(s: Serve) -> View[List[String]] in s {
     match s {
         Http(names) => view names,

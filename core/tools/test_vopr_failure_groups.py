@@ -423,7 +423,7 @@ print(json.dumps({"tests": rows}))
             git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
             subprocess.run(git[:3] + ["init", "--quiet"], check=True)
             (repo / "hirsel.hcfg").write_text('pkg_v1.Workspace(members: ["dtls"])\n')
-            (repo / "hirsel.lock").write_text("version = 2\n")
+            (repo / "hirsel.lock").write_text("pkg_v1.Lock(packages: [])\n")
             (repo / "dtls/hirsel.hcfg").write_text("""pkg_v1.Package(
     name: "hirsel.ai/dtls",
     version: "1.0.0",

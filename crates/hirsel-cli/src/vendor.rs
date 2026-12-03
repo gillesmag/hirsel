@@ -171,7 +171,7 @@ fn directory_store(resolution: &Resolution, out: &Path) -> Result<(), Failure> {
     let records: Vec<_> = resolution
         .libraries
         .keys()
-        .map(|root| (resolution.source(*root), *root))
+        .map(|root| (resolution.source(*root).to_string(), *root))
         .collect();
     Ok(
         materialize(&resolution.libraries, &records, &parent, &parent.join(name))
@@ -238,8 +238,7 @@ fn import(directory: &Path, archive: &Path, store: &Path) -> Result<i32, Failure
         .parent()
         .ok_or("--package-store needs a directory name")?;
     std::fs::create_dir_all(parent)?;
-    let records: Vec<_> = hirsel_pkg::package_lock::pinned_roots(&lock.bytes)
-        .ok_or("hirsel.lock is not a version 2 lock")?
+    let records: Vec<_> = hirsel_pkg::package_lock::pinned_roots(&lock.bytes)?
         .into_iter()
         .map(|(_, root, source)| (source, root))
         .collect();

@@ -70,26 +70,32 @@ fn fetching(host: &str, repo: &str, want: &str) -> String {
     format!("{host} fetch /{repo}/git-upload-pack want {want}")
 }
 
-const L30_LOCK: &str = "# hirsel.lock: written by hirsel; do not edit.
-version = 2
-
-[[package]]
-id = \"fixture.test/json@1\"
-version = \"1.0.0\"
-root = \"sha256:605e02d107f5db0e3eca2716032b9e8ce9e29f0ffb0043f3c889c1621af0f803\"
-source = \"via:fixture.test/wrap@1\"
-edges = []
-
-[[package]]
-id = \"fixture.test/wrap@1\"
-version = \"1.0.0\"
-root = \"sha256:80a83ca8ae0190eecddd2e8c986ee5bf35049e9f947a41480d485b3bafc1e5c5\"
-source = \"git:https://alpha.test/r1#10db31da08f6c22e51d217d4502d215ca1b54582/wrap\"
-edges = [\"fixture.test/json@1\"]
-
-[[package]]
-id = \"local/app@1\"
-version = \"1.0.0\"
-source = \"member:.\"
-edges = [\"fixture.test/wrap@1\"]
+const L30_LOCK: &str = "// hirsel.lock: written by hirsel; do not edit.
+pkg_v1.Lock(
+    packages: [
+        (\"fixture.test/json@1\", LockRow(
+            kind: Published(
+                version: \"1.0.0\",
+                root: \"sha256:605e02d107f5db0e3eca2716032b9e8ce9e29f0ffb0043f3c889c1621af0f803\",
+                source: Via(\"fixture.test/wrap@1\"),
+            ),
+            edges: [],
+        )),
+        (\"fixture.test/wrap@1\", LockRow(
+            kind: Published(
+                version: \"1.0.0\",
+                root: \"sha256:80a83ca8ae0190eecddd2e8c986ee5bf35049e9f947a41480d485b3bafc1e5c5\",
+                source: Git(url: \"https://alpha.test/r1\", rev: \"10db31da08f6c22e51d217d4502d215ca1b54582\", dir: Some(\"wrap\")),
+            ),
+            edges: [\"fixture.test/json@1\"],
+        )),
+        (\"local/app@1\", LockRow(
+            kind: Member(
+                version: \"1.0.0\",
+                dir: \".\",
+            ),
+            edges: [\"fixture.test/wrap@1\"],
+        )),
+    ],
+)
 ";

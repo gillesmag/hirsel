@@ -218,7 +218,9 @@ fn l39_selection_rechecks_the_reader() {
     );
     let lock = fs::read_to_string(law.path("app/hirsel.lock")).unwrap();
     assert!(
-        lock.contains(&format!("tested = [\"fixture.test/num@0 {tested}\"]")),
+        lock.contains(&format!(
+            "TestedOverride(edge: \"fixture.test/num@0\", root: \"{tested}\")"
+        )),
         "{lock}"
     );
     let store =
@@ -410,11 +412,9 @@ fn l43_vendor_frozen_clone_and_exact_inventory() {
     ]
     .map(|name| law.path("repo").join(name));
     let before = inputs.each_ref().map(|path| fs::read(path).unwrap());
-    assert!(
-        std::str::from_utf8(&before[1])
-            .unwrap()
-            .contains(&format!("tested = [\"fixture.test/json@1 {PACKAGE_X}\"]"))
-    );
+    assert!(std::str::from_utf8(&before[1]).unwrap().contains(&format!(
+        "TestedOverride(edge: \"fixture.test/json@1\", root: \"{PACKAGE_X}\")"
+    )));
     let vendor = || law.run(&["vendor", "repo/app", "-o", "vendor"]);
     fs::remove_file(&inputs[1]).unwrap();
     PackageLaw::refuse(

@@ -908,7 +908,7 @@ impl Resolution {
         Ok(())
     }
 
-    pub fn source(&self, root: Root) -> String {
+    pub fn source(&self, root: Root) -> crate::package_lock::LockSource {
         source(&self.declarations, &self.libraries, &self.toolchain, root)
     }
 

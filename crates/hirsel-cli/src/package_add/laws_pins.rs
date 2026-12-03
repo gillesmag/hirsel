@@ -187,9 +187,11 @@ fn package_l60_toolchain_edge_resolves_to_the_member() {
     PackageLaw::pass(law.run(&["lock", "tw/programs", "--libraries", "tw"]));
     let lock = fs::read_to_string(law.path("tw/programs/hirsel.lock")).unwrap();
     // One replay row, the member's; std@1 alone stays a toolchain row.
-    assert_eq!(lock.matches("id = \"replay@1\"").count(), 1, "{lock}");
+    assert_eq!(lock.matches("(\"replay@1\", LockRow(").count(), 1, "{lock}");
     assert!(
-        lock.contains("id = \"replay@1\"\nversion = \"1.0.0\"\nsource = \"member:replay\""),
+        lock.contains(
+            "(\"replay@1\", LockRow(\n            kind: Member(\n                version: \"1.0.0\",\n                dir: \"replay\","
+        ),
         "{lock}"
     );
     PackageLaw::pass(law.run(&["check", "tw/programs/app", "--libraries", "tw", "--frozen"]));

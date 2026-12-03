@@ -83,8 +83,11 @@ fn published_toolchain_edge_reaches_the_source_workspace_member() {
     let selected = workspace.selected().unwrap().clone();
     let resolution = super::Resolution::resolve(workspace, store, true).unwrap();
     let rows = make_rows(&resolution);
-    assert_eq!(rows[&jwtbind].source, "member:jwtbind");
-    assert_eq!(rows[&mcp.id].edges, [jwtbind.clone()]);
+    assert_eq!(rows[&jwtbind].source_display(), "member:jwtbind");
+    assert_eq!(
+        rows[&mcp.id].edges,
+        std::collections::BTreeSet::from([jwtbind.clone()])
+    );
     assert_eq!(
         rows.into_keys().collect::<Vec<_>>(),
         [selected.clone(), mcp.id, jwtbind.clone()]
@@ -155,9 +158,15 @@ fn source_toolchain_member_uses_its_own_bindings_in_lock_and_pack() {
     let store = PackageStore::new(Some(dir.path().join("store"))).unwrap();
     let mut resolution = Resolution::resolve_pack(workspace, store, false, &selected).unwrap();
     let rows = make_rows(&resolution);
-    assert_eq!(rows[&jwtbind].source, "member:jwtbind");
-    assert_eq!(rows[&jwtbind].version.as_deref(), Some("1.0.0"));
-    assert_eq!(rows[&selected].edges, [jwtbind.clone()]);
+    assert_eq!(rows[&jwtbind].source_display(), "member:jwtbind");
+    assert_eq!(
+        rows[&jwtbind].version().map(ToString::to_string).as_deref(),
+        Some("1.0.0")
+    );
+    assert_eq!(
+        rows[&selected].edges,
+        std::collections::BTreeSet::from([jwtbind.clone()])
+    );
     assert_eq!(
         rows.into_keys().collect::<Vec<_>>(),
         [selected.clone(), jwtbind.clone()]
@@ -299,7 +308,20 @@ fn compiler_pin_preserves_package_content_and_lock() {
     let expected_root = Root::of(
         b"\x05\x00\x04\x04\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x00\x01\x0bdemo.hirsel\x01\x04demo\x00\x00",
     );
-    let expected_lock = "# hirsel.lock: written by hirsel; do not edit.\nversion = 2\n\n[[package]]\nid = \"fixture.test/demo@1\"\nversion = \"1.0.0\"\nsource = \"member:.\"\nedges = []\n";
+    let expected_lock = concat!(
+        "// hirsel.lock: written by hirsel; do not edit.\n",
+        "pkg_v1.Lock(\n",
+        "    packages: [\n",
+        "        (\"fixture.test/demo@1\", LockRow(\n",
+        "            kind: Member(\n",
+        "                version: \"1.0.0\",\n",
+        "                dir: \".\",\n",
+        "            ),\n",
+        "            edges: [],\n",
+        "        )),\n",
+        "    ],\n",
+        ")\n",
+    );
     for pin in [
         "",
         r#"toolchain: Some(ToolchainPin(request: "pre", release: "1.0.0-pre", record_sha256: "abababababababababababababababababababababababababababababababab")),"#,

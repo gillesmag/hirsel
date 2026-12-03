@@ -475,7 +475,7 @@ pub(crate) fn run(
     let mut bindings = bindings(&resolution);
     let mut packages = Vec::new();
     for (id, row) in make_rows(&resolution) {
-        let (Some(version), Some(bindings)) = (row.version, bindings.remove(&id)) else {
+        let (Some(version), Some(bindings)) = (row.version(), bindings.remove(&id)) else {
             continue;
         };
         let finding = findings.get(&id);
@@ -486,17 +486,20 @@ pub(crate) fn run(
         if selected == Some(&id) {
             continue;
         }
-        let root = row.root.map(|root: Root| root.to_string());
+        let version = version.to_string();
+        let root = row.root().map(|root: Root| root.to_string());
+        let source = row.source_display();
+        let tested: Vec<String> = row.tested().iter().map(ToString::to_string).collect();
         if json {
             packages.push(serde_json::json!({
-                "id": id.to_string(), "version": version, "root": root, "source": row.source,
-                "registry": finding, "bindings": bindings, "tested": row.tested, "card": card.as_ref().map(card_json),
+                "id": id.to_string(), "version": version, "root": root, "source": source,
+                "registry": finding, "bindings": bindings, "tested": tested, "card": card.as_ref().map(card_json),
             }));
         } else {
             println!(
                 "{id} {version} {} ({})",
                 root.as_deref().unwrap_or("member"),
-                row.source
+                source
             );
             for binding in bindings {
                 println!(
@@ -507,7 +510,7 @@ pub(crate) fn run(
                     })
                 );
             }
-            for tested in row.tested {
+            for tested in tested {
                 println!("  tested: {tested}");
             }
             if let Some(finding) = finding {

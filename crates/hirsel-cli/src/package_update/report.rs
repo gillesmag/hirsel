@@ -2,7 +2,7 @@ use super::{Captured, Id, Rebound, Resolution};
 use hirsel_core_driver::reachability::authority::card::{
     Card, Cards, Verdict, carried_names, names,
 };
-use hirsel_pkg::package_lock::{make_rows, old_rows};
+use hirsel_pkg::package_lock::{make_rows, parse_rows};
 use hirsel_pkg::package_manifest::Selections;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -208,7 +208,7 @@ impl Report {
         fetched: BTreeSet<String>,
     ) -> Self {
         let old = before_lock
-            .and_then(|lock| old_rows(&lock.bytes))
+            .and_then(|lock| parse_rows(&lock.bytes).ok())
             .or_else(|| baseline.map(make_rows))
             .unwrap_or_default();
         let next = make_rows(trial);
@@ -217,9 +217,9 @@ impl Report {
             .keys()
             .filter_map(|id| {
                 let new = &next[id];
-                let root = new.root?;
+                let root = new.root()?;
                 let prior = old.get(id);
-                if prior.is_some_and(|row| row.root == Some(root)) {
+                if prior.is_some_and(|row| row.root() == Some(root)) {
                     return None;
                 }
                 Some((
@@ -228,12 +228,12 @@ impl Report {
                         id: id.to_string(),
                         before: prior.and_then(|row| {
                             Some(RootVersion {
-                                version: row.version.clone()?,
-                                root: row.root?.to_string(),
+                                version: row.version()?.to_string(),
+                                root: row.root()?.to_string(),
                             })
                         }),
                         after: RootVersion {
-                            version: new.version.clone()?,
+                            version: new.version()?.to_string(),
                             root: root.to_string(),
                         },
                         diff: Diff::default(),
@@ -276,8 +276,8 @@ impl Report {
                 let before = version.unwrap_or_else(|| recorded.to_string());
                 let after = next
                     .get(child)
-                    .and_then(|row| row.version.as_deref())
-                    .unwrap_or("unknown");
+                    .and_then(|row| row.version().map(ToString::to_string))
+                    .unwrap_or_else(|| "unknown".into());
                 tested.push(format!(
                     "{id}: published against {child} {before}, built with {after}"
                 ));

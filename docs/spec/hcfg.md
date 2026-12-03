@@ -701,10 +701,11 @@ host_v1.PackSession(
 
 ## Other HCFG documents
 
-Other consumers choose their own roots. The [user CLI configuration](cli.md)
-and [operator settings](settings.md) have their own field and validation rules.
-Store's workload tools read `workloads.hcfg` with the
-[`workloads_v1.Config` root][workloads-schema].
+Other consumers choose their own roots. Workspace lockfiles (`hirsel.lock`) use
+the [`pkg_v1.Lock` root][pkg-schema] ([Packages §8](packages.md#8-hirsellock)).
+The [user CLI configuration](cli.md) and [operator settings](settings.md) have
+their own field and validation rules. Store's workload tools read `workloads.hcfg`
+with the [`workloads_v1.Config` root][workloads-schema].
 
 [input]: ../../crates/hirsel-core-syntax/src/parser/borrowed.rs
 [data-parser]: ../../crates/hirsel-core-syntax/src/parser/document.rs

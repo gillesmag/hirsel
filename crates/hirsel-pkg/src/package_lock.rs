@@ -1,16 +1,22 @@
 use crate::fs::atomic_write;
+use crate::origin::Origin;
 use crate::package_content::{Id, Root};
 use crate::package_files::{Captured, FileId, WalkError, open_directory, walk};
+use crate::package_manifest::{
+    SourceLocation, git_dir_rule, git_rev_rule, git_url_rule, name::Version,
+};
 use crate::package_resolve::Resolution;
-use crate::package_workspace::Workspace;
-use serde::Deserialize;
+use crate::package_workspace::{Workspace, archive_path};
+use hirsel_config_schema::{Config, Limits, pkg_v1 as cfg};
+use hirsel_data::quote;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write;
+use std::fmt::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub const NAME: &str = "hirsel.lock";
 pub const FROZEN_FLAG: &str = "--frozen";
-const PREFIX: &str = "# hirsel.lock: written by hirsel; do not edit.\nversion = 2\n";
+const HEADER: &str = "// hirsel.lock: written by hirsel; do not edit.\n";
+pub const LEGACY_TOML_REFUSAL: &str = "hirsel.lock uses the retired TOML format; run `hirsel lock` to regenerate hirsel.lock in .hcfg format";
 
 /// A request's package mode, with Cargo's meaning: `--locked` refuses a missing or stale lock and
 /// writes none, `--offline` makes no network connection and fetches nothing into the package
@@ -65,18 +71,129 @@ impl Mode {
     }
 }
 
-#[derive(Eq, PartialEq)]
-pub struct Row {
-    /// None on a toolchain row.
-    pub version: Option<String>,
-    pub root: Option<Root>,
-    pub source: String,
-    pub edges: Vec<Id>,
-    /// `<name@major> <tested root>` for each edge whose recorded root is not the resolved one.
-    pub tested: Vec<String>,
+/// Closed origin of a published row in `hirsel.lock`.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum LockSource {
+    Via(Id),
+    Registry(Origin),
+    Store,
+    Archive(String),
+    Url(String),
+    Git {
+        url: String,
+        rev: String,
+        dir: Option<String>,
+    },
 }
 
-type Rows = BTreeMap<Id, Row>;
+impl From<&SourceLocation> for LockSource {
+    fn from(source: &SourceLocation) -> Self {
+        match source {
+            SourceLocation::Archive(path) => Self::Archive(path.clone()),
+            SourceLocation::Url(url) => Self::Url(url.clone()),
+            SourceLocation::Registry(origin) => Self::Registry(origin.clone()),
+            SourceLocation::Git(git) => Self::Git {
+                url: git.url.clone(),
+                rev: git.rev.clone(),
+                dir: git.dir.clone(),
+            },
+        }
+    }
+}
+
+impl fmt::Display for LockSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Via(id) => write!(f, "via:{id}"),
+            Self::Registry(origin) => write!(f, "registry:{origin}"),
+            Self::Store => f.write_str("store"),
+            Self::Archive(path) => write!(f, "archive:{path}"),
+            Self::Url(url) => write!(f, "url:{url}"),
+            Self::Git { url, rev, dir } => match dir {
+                Some(dir) => write!(f, "git:{url}#{rev}/{dir}"),
+                None => write!(f, "git:{url}#{rev}"),
+            },
+        }
+    }
+}
+
+/// A published library's edge whose recorded root differs from the resolved root.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct TestedOverride {
+    pub edge: Id,
+    pub root: Root,
+}
+
+impl fmt::Display for TestedOverride {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.edge, self.root)
+    }
+}
+
+/// Exhaustive lock row kind eliminating cross-kind optional fields.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RowKind {
+    Toolchain,
+    Member {
+        version: Version,
+        dir: String,
+        exact_root: Option<Root>,
+    },
+    Published {
+        version: Version,
+        root: Root,
+        source: LockSource,
+        tested: Vec<TestedOverride>,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Row {
+    pub kind: RowKind,
+    pub edges: BTreeSet<Id>,
+}
+
+impl Row {
+    pub fn version(&self) -> Option<&Version> {
+        match &self.kind {
+            RowKind::Toolchain => None,
+            RowKind::Member { version, .. } | RowKind::Published { version, .. } => Some(version),
+        }
+    }
+
+    pub fn root(&self) -> Option<Root> {
+        match self.kind {
+            RowKind::Toolchain => None,
+            RowKind::Member { exact_root, .. } => exact_root,
+            RowKind::Published { root, .. } => Some(root),
+        }
+    }
+
+    pub fn is_toolchain(&self) -> bool {
+        matches!(self.kind, RowKind::Toolchain)
+    }
+
+    pub fn is_member(&self) -> bool {
+        matches!(self.kind, RowKind::Member { .. })
+    }
+
+    pub fn tested(&self) -> &[TestedOverride] {
+        match &self.kind {
+            RowKind::Published { tested, .. } => tested,
+            RowKind::Toolchain | RowKind::Member { .. } => &[],
+        }
+    }
+
+    pub fn source_display(&self) -> String {
+        match &self.kind {
+            RowKind::Toolchain => "toolchain".into(),
+            RowKind::Member { dir, .. } => format!("member:{dir}"),
+            RowKind::Published { source, .. } => source.to_string(),
+        }
+    }
+}
+
+pub type Rows = BTreeMap<Id, Row>;
 
 fn std_row(rows: &mut Rows) {
     let toolchain = Id {
@@ -87,11 +204,8 @@ fn std_row(rows: &mut Rows) {
         rows.insert(
             toolchain,
             Row {
-                version: None,
-                root: None,
-                source: "toolchain".into(),
-                edges: Vec::new(),
-                tested: Vec::new(),
+                kind: RowKind::Toolchain,
+                edges: BTreeSet::new(),
             },
         );
     }
@@ -127,15 +241,16 @@ pub fn make_rows(resolution: &Resolution) -> Rows {
         rows.insert(
             id.clone(),
             Row {
-                version: Some(member.package.version.to_string()),
-                root: resolution
-                    .published
-                    .get(id)
-                    .copied()
-                    .filter(|_| exact.contains(id)),
-                source: format!("member:{dir}"),
+                kind: RowKind::Member {
+                    version: member.package.version.clone(),
+                    dir: dir.to_owned(),
+                    exact_root: resolution
+                        .published
+                        .get(id)
+                        .copied()
+                        .filter(|_| exact.contains(id)),
+                },
                 edges: member.edges.keys().cloned().collect(),
-                tested: Vec::new(),
             },
         );
     }
@@ -147,20 +262,24 @@ pub fn make_rows(resolution: &Resolution) -> Rows {
         let edges = content.edges();
         let tested = edges
             .iter()
-            .filter_map(|(id, recorded)| {
+            .filter_map(|(edge, recorded)| {
                 let recorded = (*recorded)?;
-                (resolution.published.get(id) != Some(&recorded))
-                    .then(|| format!("{id} {recorded}"))
+                (resolution.published.get(edge) != Some(&recorded)).then(|| TestedOverride {
+                    edge: edge.clone(),
+                    root: recorded,
+                })
             })
             .collect();
         rows.insert(
             id.clone(),
             Row {
-                version: Some(content.version.to_string()),
-                root: Some(*root),
-                source: resolution.source(*root),
+                kind: RowKind::Published {
+                    version: content.version.clone(),
+                    root: *root,
+                    source: resolution.source(*root),
+                    tested,
+                },
                 edges: edges.into_keys().collect(),
-                tested,
             },
         );
     }
@@ -168,14 +287,11 @@ pub fn make_rows(resolution: &Resolution) -> Rows {
         rows.insert(
             id.clone(),
             Row {
-                version: None,
-                root: None,
-                source: "toolchain".into(),
+                kind: RowKind::Toolchain,
                 edges: crate::package_content::toolchain_bindings(id)
                     .expect("a resolved toolchain package is supplied")
                     .into_keys()
                     .collect(),
-                tested: Vec::new(),
             },
         );
     }
@@ -183,48 +299,105 @@ pub fn make_rows(resolution: &Resolution) -> Rows {
     rows
 }
 
-fn string(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{0}'..='\u{1f}' | '\u{7f}' => write!(out, "\\u{:04X}", u32::from(ch)).unwrap(),
-            _ => out.push(ch),
-        }
-    }
-    out.push('"');
-    out
-}
-
-fn list_text<T: ToString>(items: &[T]) -> String {
-    let items: Vec<_> = items.iter().map(|item| string(&item.to_string())).collect();
+fn list_text<T: ToString>(items: impl IntoIterator<Item = T>) -> String {
+    let items: Vec<_> = items
+        .into_iter()
+        .map(|item| quote(&item.to_string()))
+        .collect();
     format!("[{}]", items.join(", "))
 }
 
-fn encode(rows: &Rows) -> String {
-    let mut bytes = PREFIX.to_owned();
-    for (id, row) in rows {
-        writeln!(bytes, "\n[[package]]\nid = {}", string(&id.to_string())).unwrap();
-        if let Some(version) = &row.version {
-            writeln!(bytes, "version = {}", string(version)).unwrap();
-        }
-        if let Some(root) = row.root {
-            writeln!(bytes, "root = {}", string(&root.to_string())).unwrap();
-        }
-        writeln!(
-            bytes,
-            "source = {}\nedges = {}",
-            string(&row.source),
-            list_text(&row.edges)
-        )
-        .unwrap();
-        if !row.tested.is_empty() {
-            writeln!(bytes, "tested = {}", list_text(&row.tested)).unwrap();
-        }
+fn encode_source(source: &LockSource) -> String {
+    match source {
+        LockSource::Via(id) => format!("Via({})", quote(&id.to_string())),
+        LockSource::Registry(origin) => format!("Registry({})", quote(&origin.to_string())),
+        LockSource::Store => "Store".to_owned(),
+        LockSource::Archive(path) => format!("Archive({})", quote(path)),
+        LockSource::Url(url) => format!("Url({})", quote(url)),
+        LockSource::Git { url, rev, dir } => match dir {
+            Some(dir) => format!(
+                "Git(url: {}, rev: {}, dir: Some({}))",
+                quote(url),
+                quote(rev),
+                quote(dir)
+            ),
+            None => format!("Git(url: {}, rev: {})", quote(url), quote(rev)),
+        },
     }
-    bytes
+}
+
+pub fn encode(rows: &Rows) -> String {
+    let mut out = String::from(HEADER);
+    if rows.is_empty() {
+        out.push_str("pkg_v1.Lock(packages: [])\n");
+        return out;
+    }
+    out.push_str("pkg_v1.Lock(\n    packages: [\n");
+    for (id, row) in rows {
+        writeln!(out, "        ({}, LockRow(", quote(&id.to_string())).unwrap();
+        match &row.kind {
+            RowKind::Toolchain => {
+                writeln!(out, "            kind: Toolchain,").unwrap();
+            }
+            RowKind::Member {
+                version,
+                dir,
+                exact_root,
+            } => {
+                writeln!(out, "            kind: Member(").unwrap();
+                writeln!(
+                    out,
+                    "                version: {},",
+                    quote(&version.to_string())
+                )
+                .unwrap();
+                writeln!(out, "                dir: {},", quote(dir)).unwrap();
+                if let Some(root) = exact_root {
+                    writeln!(
+                        out,
+                        "                exact_root: Some({}),",
+                        quote(&root.to_string())
+                    )
+                    .unwrap();
+                }
+                writeln!(out, "            ),").unwrap();
+            }
+            RowKind::Published {
+                version,
+                root,
+                source,
+                tested,
+            } => {
+                writeln!(out, "            kind: Published(").unwrap();
+                writeln!(
+                    out,
+                    "                version: {},",
+                    quote(&version.to_string())
+                )
+                .unwrap();
+                writeln!(out, "                root: {},", quote(&root.to_string())).unwrap();
+                writeln!(out, "                source: {},", encode_source(source)).unwrap();
+                if !tested.is_empty() {
+                    writeln!(out, "                tested: Some([").unwrap();
+                    for item in tested {
+                        writeln!(
+                            out,
+                            "                    TestedOverride(edge: {}, root: {}),",
+                            quote(&item.edge.to_string()),
+                            quote(&item.root.to_string())
+                        )
+                        .unwrap();
+                    }
+                    writeln!(out, "                ]),").unwrap();
+                }
+                writeln!(out, "            ),").unwrap();
+            }
+        }
+        writeln!(out, "            edges: {},", list_text(&row.edges)).unwrap();
+        writeln!(out, "        )),").unwrap();
+    }
+    out.push_str("    ],\n)\n");
+    out
 }
 
 /// The lock of a fresh `local/app` binding `dependencies`, each a toolchain package: the rows
@@ -232,26 +405,27 @@ fn encode(rows: &Rows) -> String {
 /// toolchain's vendored store.
 pub fn scaffold(dependencies: &[&str]) -> String {
     use crate::package_content::{toolchain_bindings, toolchain_supply};
-    let edges: Vec<_> = dependencies
+    let edges: BTreeSet<_> = dependencies
         .iter()
         .map(|&name| Id {
             name: name.into(),
             major: 1,
         })
         .collect();
-    let (toolchain, libraries) =
-        toolchain_supply(edges.clone()).expect("the toolchain build checked its vendored store");
+    let (toolchain, libraries) = toolchain_supply(edges.iter().cloned().collect())
+        .expect("the toolchain build checked its vendored store");
     let mut rows = BTreeMap::from([(
         Id {
             name: "local/app".into(),
             major: 1,
         },
         Row {
-            version: Some("1.0.0".into()),
-            root: None,
-            source: "member:.".into(),
+            kind: RowKind::Member {
+                version: Version::parse("1.0.0").unwrap(),
+                dir: ".".into(),
+                exact_root: None,
+            },
             edges,
-            tested: Vec::new(),
         },
     )]);
     let published: BTreeMap<_, _> = libraries
@@ -263,9 +437,12 @@ pub fn scaffold(dependencies: &[&str]) -> String {
         let edges = content.edges();
         let tested = edges
             .iter()
-            .filter_map(|(id, recorded)| {
+            .filter_map(|(edge, recorded)| {
                 let recorded = (*recorded)?;
-                (published.get(id) != Some(&recorded)).then(|| format!("{id} {recorded}"))
+                (published.get(edge) != Some(&recorded)).then(|| TestedOverride {
+                    edge: edge.clone(),
+                    root: recorded,
+                })
             })
             .collect();
         let binder = crate::package_resolve::via(&libraries, &toolchain, *root)
@@ -273,11 +450,13 @@ pub fn scaffold(dependencies: &[&str]) -> String {
         rows.insert(
             id.clone(),
             Row {
-                version: Some(content.version.to_string()),
-                root: Some(*root),
-                source: format!("via:{binder}"),
+                kind: RowKind::Published {
+                    version: content.version.clone(),
+                    root: *root,
+                    source: LockSource::Via(binder.clone()),
+                    tested,
+                },
                 edges: edges.into_keys().collect(),
-                tested,
             },
         );
     }
@@ -286,11 +465,8 @@ pub fn scaffold(dependencies: &[&str]) -> String {
         rows.insert(
             id,
             Row {
-                version: None,
-                root: None,
-                source: "toolchain".into(),
+                kind: RowKind::Toolchain,
                 edges,
-                tested: Vec::new(),
             },
         );
     }
@@ -298,110 +474,228 @@ pub fn scaffold(dependencies: &[&str]) -> String {
     encode(&rows)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OldLock {
-    version: u32,
-    #[serde(default)]
-    package: Vec<OldRow>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OldRow {
-    id: String,
-    version: Option<String>,
-    root: Option<String>,
-    source: String,
-    edges: Vec<String>,
-    tested: Option<Vec<String>>,
-}
-
-fn id(text: &str) -> Option<Id> {
-    let (name, major) = text.split_once('@')?;
-    if !crate::package_manifest::name::any(name) || name == "core" {
-        return None;
+/// Detect retired TOML-formatted `hirsel.lock` content so callers can point the user directly
+/// to `hirsel lock` to regenerate it in `.hcfg` format.
+pub fn is_legacy_toml(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let mut saw_toml_comment = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            saw_toml_comment = true;
+            continue;
+        }
+        if trimmed == "[[package]]" || trimmed == "[packages]" {
+            return true;
+        }
+        if let Some(rest) = trimmed.strip_prefix("version")
+            && let Some(rhs) = rest.trim_start().strip_prefix('=')
+            && !rhs.trim().is_empty()
+            && rhs.trim().bytes().all(|b| b.is_ascii_digit())
+        {
+            return true;
+        }
+        return saw_toml_comment && trimmed.contains(" = ");
     }
-    Some(Id {
+    false
+}
+
+fn parse_id(text: &str) -> Result<Id, String> {
+    let (name, major) = text
+        .split_once('@')
+        .ok_or_else(|| format!("invalid package identity {text:?}"))?;
+    if !crate::package_manifest::name::any(name) || name == "core" {
+        return Err(format!("invalid package name {name:?}"));
+    }
+    let major = major
+        .parse()
+        .map_err(|_| format!("invalid major version in {text:?}"))?;
+    Ok(Id {
         name: name.to_owned(),
-        major: major.parse().ok()?,
+        major,
     })
 }
 
-pub fn old_rows(bytes: &[u8]) -> Option<Rows> {
-    let old = toml::from_str::<OldLock>(std::str::from_utf8(bytes).ok()?).ok()?;
-    if old.version != 2 {
-        return None;
+fn parse_version(id: &Id, text: &str) -> Result<Version, String> {
+    let version = Version::parse(text).ok_or_else(|| format!("{id}: invalid version {text:?}"))?;
+    if version.major != id.major {
+        return Err(format!(
+            "{id}: version {version} does not match major {}",
+            id.major
+        ));
     }
+    Ok(version)
+}
+
+fn check_normalized_relative_path(label: &str, path: &str) -> Result<(), String> {
+    if path.is_empty() || archive_path(Path::new(""), path).as_deref() != Some(path) {
+        return Err(format!(
+            "{label}: {path:?} is not a normalized relative path"
+        ));
+    }
+    Ok(())
+}
+
+fn parse_source(id: &Id, source: cfg::LockSource) -> Result<LockSource, String> {
+    match source {
+        cfg::LockSource::Via(binder) => Ok(LockSource::Via(parse_id(&binder)?)),
+        cfg::LockSource::Registry(origin) => Ok(LockSource::Registry(
+            Origin::parse(&origin).map_err(|e| format!("{id}: invalid registry origin: {e}"))?,
+        )),
+        cfg::LockSource::Store => Ok(LockSource::Store),
+        cfg::LockSource::Archive(path) => {
+            check_normalized_relative_path(&format!("{id}: archive"), &path)?;
+            Ok(LockSource::Archive(path))
+        }
+        cfg::LockSource::Url(url) => {
+            if !url.starts_with("https://") {
+                return Err(format!("{id}: url {url:?} is not an https:// URL"));
+            }
+            Ok(LockSource::Url(url))
+        }
+        cfg::LockSource::Git { url, rev, dir } => {
+            git_url_rule(&url).map_err(|e| format!("{id}: git url: {e}"))?;
+            if !git_rev_rule(&rev) {
+                return Err(format!("{id}: invalid git rev {rev:?}"));
+            }
+            if let Some(dir) = &dir {
+                git_dir_rule(dir).map_err(|e| format!("{id}: git dir {dir:?}: {e}"))?;
+            }
+            Ok(LockSource::Git { url, rev, dir })
+        }
+    }
+}
+
+/// Decode and validate a `.hcfg` `pkg_v1.Lock` document into typed rows.
+pub fn parse_rows(bytes: &[u8]) -> Result<Rows, String> {
+    if is_legacy_toml(bytes) {
+        return Err(LEGACY_TOML_REFUSAL.to_owned());
+    }
+    let lock = cfg::Lock::read(bytes, Limits::default())
+        .map_err(|report| report.render(Some(Path::new(NAME)), bytes))?;
     let mut rows = BTreeMap::new();
-    for row in old.package {
-        let id = id(&row.id)?;
-        let root = match row.root {
-            Some(root) => Some(Root::parse(&root)?),
-            None => None,
-        };
-        let edges = row
-            .edges
-            .iter()
-            .map(|edge| self::id(edge))
-            .collect::<Option<Vec<_>>>()?;
-        if row.source.strip_prefix("registry:").is_some_and(|origin| {
-            crate::origin::Origin::parse(origin).is_err()
-                || !crate::package_manifest::name::scoped(&id.name)
-                || root.is_none()
-        }) || row.tested.as_ref().is_some_and(Vec::is_empty)
-            || row.version.as_deref().is_some_and(|version| {
-                crate::package_manifest::name::Version::parse(version).is_none()
-            })
-        {
-            return None;
+    for (id_text, row) in lock.packages {
+        let id = parse_id(&id_text)?;
+        let mut edges = BTreeSet::new();
+        for edge_text in row.edges {
+            let edge = parse_id(&edge_text)?;
+            if !edges.insert(edge.clone()) {
+                return Err(format!("{id}: duplicate edge {edge}"));
+            }
         }
-        if rows
-            .insert(
-                id,
-                Row {
-                    version: row.version,
+        let kind = match row.kind {
+            cfg::LockRowKind::Toolchain => {
+                if !crate::package_manifest::name::identifier(&id.name) {
+                    return Err(format!("{id}: toolchain row must have a bare package name"));
+                }
+                RowKind::Toolchain
+            }
+            cfg::LockRowKind::Member {
+                version,
+                dir,
+                exact_root,
+            } => {
+                let version = parse_version(&id, &version)?;
+                if dir != "." {
+                    check_normalized_relative_path(&format!("{id}: member dir"), &dir)?;
+                }
+                let exact_root = match exact_root {
+                    Some(text) => Some(
+                        Root::parse(&text)
+                            .ok_or_else(|| format!("{id}: invalid exact_root {text:?}"))?,
+                    ),
+                    None => None,
+                };
+                RowKind::Member {
+                    version,
+                    dir,
+                    exact_root,
+                }
+            }
+            cfg::LockRowKind::Published {
+                version,
+                root,
+                source,
+                tested,
+            } => {
+                if !crate::package_manifest::name::scoped(&id.name) {
+                    return Err(format!(
+                        "{id}: published row must have a scoped package name"
+                    ));
+                }
+                let version = parse_version(&id, &version)?;
+                let root =
+                    Root::parse(&root).ok_or_else(|| format!("{id}: invalid root {root:?}"))?;
+                let source = parse_source(&id, source)?;
+                let tested = match tested {
+                    None => Vec::new(),
+                    Some(list) if list.is_empty() => {
+                        return Err(format!("{id}: tested list must be omitted when empty"));
+                    }
+                    Some(list) => {
+                        let mut seen = BTreeMap::new();
+                        for item in list {
+                            let edge = parse_id(&item.edge)?;
+                            let recorded = Root::parse(&item.root).ok_or_else(|| {
+                                format!("{id}: invalid tested root {:?}", item.root)
+                            })?;
+                            if seen.insert(edge.clone(), recorded).is_some() {
+                                return Err(format!("{id}: duplicate tested override for {edge}"));
+                            }
+                        }
+                        seen.into_iter()
+                            .map(|(edge, root)| TestedOverride { edge, root })
+                            .collect()
+                    }
+                };
+                RowKind::Published {
+                    version,
                     root,
-                    source: row.source,
-                    edges,
-                    tested: row.tested.unwrap_or_default(),
-                },
-            )
-            .is_some()
-        {
-            return None;
+                    source,
+                    tested,
+                }
+            }
+        };
+        if rows.insert(id.clone(), Row { kind, edges }).is_some() {
+            return Err(format!("duplicate lock entry for {id}"));
         }
     }
-    Some(rows)
+    Ok(rows)
 }
 
-/// Each package a lock file pins to a content root, as `(id, root, source)`; `None` when
-/// the bytes are no version 2 lock.
-pub fn pinned_roots(bytes: &[u8]) -> Option<Vec<(String, Root, String)>> {
-    Some(
-        old_rows(bytes)?
-            .into_iter()
-            .filter_map(|(id, row)| Some((id.to_string(), row.root?, row.source)))
-            .collect(),
-    )
+/// Each package a lock file pins to a content root, as `(id, root, source)`.
+pub fn pinned_roots(bytes: &[u8]) -> Result<Vec<(Id, Root, String)>, String> {
+    Ok(parse_rows(bytes)?
+        .into_iter()
+        .filter_map(|(id, row)| {
+            let source = row.source_display();
+            Some((id, row.root()?, source))
+        })
+        .collect())
 }
 
-/// The published content a lock pins, by root: every rooted row a workspace member does
-/// not supply. `None` when the bytes are no version 2 lock.
-pub fn published_roots(bytes: &[u8]) -> Option<BTreeMap<Root, Id>> {
-    Some(
-        old_rows(bytes)?
-            .into_iter()
-            .filter(|(_, row)| !row.source.starts_with("member:"))
-            .filter_map(|(id, row)| Some((row.root?, id)))
-            .collect(),
-    )
+/// The published content a lock pins, by root: every `RowKind::Published` row.
+pub fn published_roots(bytes: &[u8]) -> Result<BTreeMap<Root, Id>, String> {
+    Ok(parse_rows(bytes)?
+        .into_iter()
+        .filter_map(|(id, row)| match row.kind {
+            RowKind::Published { root, .. } => Some((root, id)),
+            RowKind::Toolchain | RowKind::Member { .. } => None,
+        })
+        .collect())
 }
 
 fn differences(old: &[u8], now: &Rows) -> Vec<String> {
     let mut out = Vec::new();
-    if let Some(old) = old_rows(old) {
+    if let Ok(old) = parse_rows(old) {
         let ids: BTreeSet<_> = old.keys().chain(now.keys()).collect();
+        let version_text =
+            |version: Option<&Version>| version.map_or_else(|| "none".into(), ToString::to_string);
         let root_text =
             |root: Option<Root>| root.map_or_else(|| "none".into(), |root| root.to_string());
         for id in ids {
@@ -409,25 +703,24 @@ fn differences(old: &[u8], now: &Rows) -> Vec<String> {
                 (None, Some(_)) => out.push(format!("  {id}: added")),
                 (Some(_), None) => out.push(format!("  {id}: removed")),
                 (Some(old), Some(new)) => {
-                    if old.version != new.version {
-                        let text = |version: &Option<String>| {
-                            version.clone().unwrap_or_else(|| "none".into())
-                        };
+                    if old.version() != new.version() {
                         out.push(format!(
                             "  {id}: version {} -> {}",
-                            text(&old.version),
-                            text(&new.version)
+                            version_text(old.version()),
+                            version_text(new.version())
                         ));
                     }
-                    if old.root != new.root {
+                    if old.root() != new.root() {
                         out.push(format!(
                             "  {id}: root {} -> {}",
-                            root_text(old.root),
-                            root_text(new.root)
+                            root_text(old.root()),
+                            root_text(new.root())
                         ));
                     }
-                    if old.source != new.source {
-                        out.push(format!("  {id}: source {} -> {}", old.source, new.source));
+                    let old_source = old.source_display();
+                    let new_source = new.source_display();
+                    if old_source != new_source {
+                        out.push(format!("  {id}: source {old_source} -> {new_source}"));
                     }
                     if old.edges != new.edges {
                         out.push(format!(
@@ -436,11 +729,11 @@ fn differences(old: &[u8], now: &Rows) -> Vec<String> {
                             list_text(&new.edges)
                         ));
                     }
-                    if old.tested != new.tested {
+                    if old.tested() != new.tested() {
                         out.push(format!(
                             "  {id}: tested {} -> {}",
-                            list_text(&old.tested),
-                            list_text(&new.tested)
+                            list_text(old.tested()),
+                            list_text(new.tested())
                         ));
                     }
                 }
@@ -495,6 +788,19 @@ impl Lock {
         let identity = captured.map(|lock| lock.identity);
         let pending = match captured {
             Some(prior) if prior.bytes.as_ref() == derived.as_bytes() => None,
+            Some(prior) if is_legacy_toml(&prior.bytes) => {
+                if let Some(flag) = mode.flag() {
+                    return Err(format!(
+                        "{NAME} uses the retired TOML format (refused under {flag}); run `hirsel lock` to regenerate {NAME} in .hcfg format"
+                    ));
+                }
+                Some((
+                    derived,
+                    format!(
+                        "updated {NAME}:\n  {NAME} uses the retired TOML format; regenerated in .hcfg format"
+                    ),
+                ))
+            }
             Some(prior) => {
                 let changes = differences(&prior.bytes, &rows).join("\n");
                 if let Some(flag) = mode.flag() {
@@ -591,3 +897,6 @@ impl PackOutput {
         Ok(output)
     }
 }
+
+#[cfg(test)]
+mod tests;

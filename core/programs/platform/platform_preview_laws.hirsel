@@ -966,7 +966,7 @@ fn open_publish_tree(source: String, grants: List[String]) -> Bytes {
     frame_field(mut tree, "hirsel.hcfg")
     frame_field(mut tree, source)
     frame_field(mut tree, "hirsel.lock")
-    frame_field(mut tree, "version = 2\n")
+    frame_field(mut tree, "pkg_v1.Lock(packages: [])\n")
     let mut request: Bytes = list.new()
     list.push(mut request, 5u8)
     list.put_word_le(mut request, list.len(tree))
