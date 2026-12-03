@@ -341,7 +341,8 @@ def pinned_runtime(w, path):
 
 WEEKLY_HARNESSES = {
     "weekly-objstore": ("bench/objstore/run.py", "bench/objstore/Cargo.lock"),
-    "weekly-http": ("bench/http/run.py", "bench/http/services.py", "bench/http/build.py"),
+    "weekly-http": ("bench/http/run.py", "bench/http/services.py", "bench/http/build.py",
+                    "bench/http/go/load/main.go"),
     "weekly-game": ("bench/multicore/run.py", "bench/multicore/build.py"),
     "weekly-units": ("bench/units/fair.py", "bench/units/contract.py", "bench/awfy/comparison_units.py"),
     "weekly-paired-aa": ("bench/awfy/receipt.py", "bench/awfy/receipt_identity.py"),
@@ -365,6 +366,11 @@ def weekly(w):
         cutoff = weekly_jobs.cutoff(datetime.now(timezone.utc))
     except ValueError as error:
         return Result("deferred", reason=str(error))
+    if "weekly_cutoff" in w.request:
+        cutoff = min(cutoff, datetime.fromisoformat(w.request["weekly_cutoff"]))
+        if cutoff <= datetime.now(timezone.utc):
+            return Result("timed-out", reason="booked weekly window expired before measurement")
+        w.request["host"] = weekly_jobs.host_identity(w.ticket["host_class"], w.job)
     scratch = w.scratch("weekly-scratch")
     scratch.mkdir()
     try:
@@ -383,6 +389,10 @@ def weekly_stages(w, cutoff, scratch):
         version = subprocess.check_output([go, "version"], text=True).split()
         wire.require(version[2:] == [weekly_jobs.GO_VERSION, "linux/amd64"], "wrong weekly Go version")
     run = weekly_jobs.WeeklyRun(w.out / "weekly", peers, go, w.env, scratch)
+    if "http_replay" in w.request:
+        path = run.out / "http-replay.json"
+        path.write_bytes(wire.canonical(weekly_jobs.http_replay(w.request["http_replay"])))
+        run.scripts["http"] += ["--replay", path]
     steps = {}
     if w.job in ("weekly-objstore", "weekly-http", "weekly-units"):
         run.env["HIRSEL_PERF_ARTIFACTS"] = w.prepared_outputs()
@@ -445,11 +455,18 @@ def weekly_stages(w, cutoff, scratch):
     path = f"{run.out.relative_to(w.out)}/metrics.json"
     (w.out / path).write_bytes(wire.canonical(values))
     pins = weekly_pins(w.job, w.ticket["commit"], go)
+    offered = {}
+    if "http" in stages:
+        tails = weekly_jobs.http_replay(receipt.read(run.out / "http/knees.json"))
+        for pair, row in tails.items():
+            for level, trial in row["tails"].items():
+                offered[key(f"HTTP/{pair}/p99_ns_at_{level}pct")] = sha256(wire.canonical(trial)).hexdigest()
     for name, recipe in rows.items():
         if name in by_id:
             engine, = recipe["engines"]
+            row_pins = pins | {"offered": offered[name]} if name in offered else pins
             # Weekly keys represent per-mode and per-engine observations, not an inferred peer pair.
-            sample(w, rows, name, engine, {"value": by_id[name]}, path, pins=pins)
+            sample(w, rows, name, engine, {"value": by_id[name]}, path, pins=row_pins)
     if by_id.keys() != rows.keys():
         missing = sorted(rows.keys() - by_id.keys())
         return Result("partial", len(by_id), len(rows), f"unqualified weekly rows: {', '.join(missing)}")

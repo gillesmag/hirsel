@@ -160,8 +160,18 @@ its seed and receipt ledgers.
 `tools/perf-check-vopr --state STATE --evidence-prefix PREFIX RECEIPTS`
 imports full-scope receipts with exact executed seed counts.
 
-Weekly workers use the existing Saturday UTC window, peer pins and repeat
-counts. A/A floors need three distinct acquisitions at the same SHA under
+Weekly suites require an explicit request. With Verification's controller
+deployment and a booked Saturday 22:00 to Sunday 02:45 UTC window, use
+`tools/perf-schedule --root STATE --catalog STATE/catalog.json weekly-manual weekly-http SHA --deployment DEPLOYMENT`
+or `weekly-release weekly-http TAG --deployment DEPLOYMENT --http-replay REFERENCE/knees.json`
+with the same global options. Use `weekly-units` in either mode to run the
+fixed 3,000 turns/s A1 cell and the existing regime matrix. An HTTP manual run
+can also take `--http-replay`. Each replay measures the candidate knee and
+tests tail latency at the reference's exact offered rates and durations.
+The resulting tail rows compare only when those offers match. A release
+request resolves an existing tag and queues measurement of its source.
+
+A/A floors need three distinct acquisitions at the same SHA under
 one row contract, host and pin set. The floor job reads those observations
 from the v2 store. The bisect job receives the two attempt IDs and one row,
 checks the runtime identity, then delegates the existing matched first-parent

@@ -41,6 +41,10 @@ class Job:
     cadence: str = "nightly"
 
 
+WEEKLY_REPLAY = ("weekly-http", "weekly-units")
+WEEKLY_SUITES = (*WEEKLY_REPLAY, "weekly-objstore", "weekly-game", "weekly-paired-aa")
+
+
 JOBS = {
     "fresh-bootstrap": Job(1800),
     "launcher-cgroup": Job(3600),
@@ -69,11 +73,11 @@ JOBS = {
     "counter-place-churn": Job(1800, (TOOLCHAIN,)),
     "place-density": Job(3600, (TOOLCHAIN,)),
     "build-diagnostics": Job(600, cadence="on shared build"),
-    "weekly-objstore": Job(17100, (COMPILER, SHIPPING_RUNTIME, ALLOCATION_RUNTIME), cadence="Sat 22:00 UTC"),
-    "weekly-http": Job(17100, (COMPILER, RUNTIME), cadence="Sat 22:00 UTC"),
-    "weekly-game": Job(17100, (COMPILER, SHIPPING_RUNTIME), cadence="Sat 22:00 UTC"),
-    "weekly-units": Job(17100, (COMPILER, SHIPPING_RUNTIME), cadence="Sat 22:00 UTC"),
-    "weekly-paired-aa": Job(17100, (COMPILER, SHIPPING_RUNTIME), cadence="Sat 22:00 UTC"),
+    "weekly-objstore": Job(17100, (COMPILER, SHIPPING_RUNTIME, ALLOCATION_RUNTIME), cadence="manual"),
+    "weekly-http": Job(17100, (COMPILER, RUNTIME), cadence="manual"),
+    "weekly-game": Job(17100, (COMPILER, SHIPPING_RUNTIME), cadence="manual"),
+    "weekly-units": Job(17100, (COMPILER, SHIPPING_RUNTIME), cadence="manual"),
+    "weekly-paired-aa": Job(17100, (COMPILER, SHIPPING_RUNTIME), cadence="manual"),
     "counter-aa": Job(17100, cadence="Sun 12:00 UTC (opt-in)"),
     "row-bisect": Job(7200, cadence="on confirmed comparable red"),
 }

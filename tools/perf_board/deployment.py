@@ -8,6 +8,7 @@ import sys
 from types import SimpleNamespace
 
 from perf_board.catalog import Catalog
+from perf_board.check_jobs import WEEKLY_REPLAY, WEEKLY_SUITES
 from perf_canary_feed import catalog as canary_catalog, specs
 from perf_schedule import BOAT_POOLS, CANONICAL_TARGETS, KILN_HOSTS, PROFILE
 
@@ -131,6 +132,10 @@ def check_plan(settings, manifest):
             yield suite, "nightly", spec["owner"], spec["shards"]["nightly"], None
             continue
         meta = jobs[suite]
+        if suite in WEEKLY_SUITES:
+            for shard, policy in spec["shards"].items():
+                yield suite, shard, spec["owner"], policy, None
+            continue
         placement = meta["placement"]
         configured = settings["checks"].get(suite, {})
         route = dict(settings["placements"][configured.get("placement", placement)])
@@ -155,8 +160,6 @@ def check_plan(settings, manifest):
         for shard, policy in spec["shards"].items():
             if cadence == "on shared build":
                 interval, offset = 1, 0
-            elif cadence.startswith("Sat"):
-                interval, offset = WEEK, 2 * 86400 + 22 * 3600
             else:
                 interval, offset = 86400, 3 * 3600 + 15 * 60
             job = route | dict(seconds=meta["seconds"], interval=interval, offset=offset,
@@ -168,11 +171,26 @@ def check_plan(settings, manifest):
                 ])
             if cadence == "on shared build":
                 job |= {"on_build": True, "targets": CANONICAL_TARGETS}
-            if cadence.startswith("Sat") or suite == "row-bisect":
+            if suite == "row-bisect":
                 job["arguments"] = {"peers": settings["peers"]}
             if "(opt-in)" in cadence or configured.get("enabled") is False:
                 job = None
             yield suite, shard, spec["owner"], policy, job
+
+
+def weekly_job(settings, suite):
+    from perf_board.check_jobs import JOBS
+    from perf_schedule import Job
+
+    if suite not in WEEKLY_REPLAY:
+        raise ValueError(f"{suite} has no manual or release replay")
+    spec = JOBS[suite]
+    placement = settings["checks"].get(suite, {}).get("placement", spec.placement)
+    route = settings["placements"][placement]
+    if route.get("resource", route["host"]) != "controller" or route.get("reservation"):
+        raise ValueError(f"{suite} requires the controller timing shield and fixed CPU topology")
+    return Job(suite, "main", **route, interval=WEEK, offset=0, seconds=spec.seconds, targets=spec.targets,
+               owner="verification", command=["tools/perf-check-worker"], arguments={"peers": settings["peers"]})
 
 
 def compose(settings):
@@ -197,8 +215,13 @@ def compose(settings):
     for suite, shard, rows, job in sr_plan(settings):
         book(suite, shard, "store-runner", rows, job)
     for suite, shard, owner, policy, job in check_plan(settings, manifest):
-        host = job["host"] if job else settings["placements"].get(
-            "receipt-owner" if suite == "vopr" else "controller")["host"]
+        if suite in WEEKLY_REPLAY:
+            host = weekly_job(settings, suite).host
+        elif job:
+            host = job["host"]
+        else:
+            placement = "receipt-owner" if suite == "vopr" else "controller"
+            host = settings["placements"][placement]["host"]
         suites.setdefault(suite, {"owner": owner, "shards": {}})["shards"][shard] = dict(policy, hosts=[host])
         if job:
             jobs.append(dict(job, suite=suite, shard=shard, owner=owner))

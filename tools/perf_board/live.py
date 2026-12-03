@@ -10,6 +10,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from perf_board import wire
 from perf_board.catalog import Catalog
+from perf_board.check_jobs import WEEKLY_SUITES
 from perf_board.page import Timing
 from perf_board.render import publish
 from perf_board.store import Store
@@ -95,6 +96,9 @@ def timings(state, catalog, deployment, now):
                 continue
             for host in policy["hosts"]:
                 slot = suite, shard, host
+                if suite in WEEKLY_SUITES:
+                    yield slot, Timing(8 * 86400, utc(deployment["activated_at"]), on_demand=True)
+                    continue
                 config = settings.get(slot, {})
                 interval = config.get("interval", 3600 if suite == "canary" else 86400)
                 offset = config.get("offset", 0)

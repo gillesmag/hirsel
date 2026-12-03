@@ -28,11 +28,14 @@ def main():
     parser.add_argument("--knee-only", action="store_true", help="sweep service knees without the soaks")
     parser.add_argument("--shared-timing-locks", action="store_true", help="shield the timed service sweep")
     parser.add_argument("--plan", action="store_true", help="list the service knees")
+    parser.add_argument("--replay", type=Path, help="replay the offered tail rates from reference knees")
     args = parser.parse_args()
     if args.check and args.stage == "b1":
         parser.error("--check probes the service routes")
     if (args.knee_only or args.shared_timing_locks) and (args.stage != "services" or args.check):
         parser.error("service sweep options require --stage services")
+    if args.replay and not args.knee_only:
+        parser.error("--replay requires --knee-only")
     if args.plan:
         if not args.knee_only:
             parser.error("--plan requires --knee-only")
@@ -69,6 +72,8 @@ def main():
         if args.stage in ("all", "services"):
             build_services(artifacts)
             options = ["--check"] if args.check else ["--soak-seconds", "0"] if args.knee_only else []
+            if args.replay:
+                options += ["--replay", args.replay.resolve()]
             with hold(*locks) if locks else nullcontext():
                 measure("services.py", "--artifacts", artifacts, *options)
 

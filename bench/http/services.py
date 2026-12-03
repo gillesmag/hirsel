@@ -20,6 +20,9 @@ from b1 import ALLOWED_CPUS, ready_line, stop
 SERVERS = ("hirsel", "axum", "go")
 ROUTES = ("plaintext", "json", "store")
 SOAK_ROUTES = ("plaintext", "store")
+TAIL_LEVELS = (50, 90)
+TAIL_SECONDS = 30
+MIN_TAIL_REQUESTS = 5000
 LATENCIES = (("p50", "P50NS"), ("p99", "P99NS"), ("p99.9", "P999NS"), ("max", "MaxNS"))
 
 
@@ -101,7 +104,7 @@ class ServiceSet:
             (self.out / f"{label}.json").write_text(json.dumps(row) + "\n")
             return row
 
-    def sweep(self, name, route, low_rate, max_rate, dwell, tail):
+    def sweep(self, name, route, low_rate, max_rate, dwell, tail, replay=None):
         def sweep_trial(rate):
             return self.trial(name, route, rate, dwell, f"{name}-{route}-sweep-{rate}")
 
@@ -129,9 +132,12 @@ class ServiceSet:
             else:
                 high = rate
         tails = {}
-        for level in (50, 90):
-            rate = max(1, low * level // 100)
-            duration = max(tail, math.ceil(5000 / rate))
+        for level in TAIL_LEVELS:
+            if replay is None:
+                rate = max(1, low * level // 100)
+                duration = max(tail, math.ceil(MIN_TAIL_REQUESTS / rate))
+            else:
+                rate, duration = replay[str(level)]["Rate"], replay[str(level)]["Seconds"]
             row = self.trial(name, route, rate, duration, f"{name}-{route}-{level}pct")
             if not healthy(row):
                 row["Censored"] = True
@@ -139,8 +145,28 @@ class ServiceSet:
         return {"knee": knee, "tails": tails}
 
 
+def replay_rates(knees):
+    expected = {f"{server}/{route}" for route in ROUTES for server in SERVERS}
+    if set(knees) != expected:
+        raise ValueError("HTTP replay requires all nine server and route pairs")
+    plan = {}
+    for pair, row in knees.items():
+        tails = row["tails"]
+        if set(tails) != {str(level) for level in TAIL_LEVELS}:
+            raise ValueError(f"HTTP replay requires both tail levels for {pair}")
+        plan[pair] = {"tails": {}}
+        for level, trial in tails.items():
+            rate, seconds = trial["Rate"], trial["Seconds"]
+            if (type(rate) is not int or not 1 <= rate <= 131072 or type(seconds) is not int
+                    or seconds < max(TAIL_SECONDS, math.ceil(MIN_TAIL_REQUESTS / rate))):
+                raise ValueError(f"invalid offered rate or duration for {pair} at {level}%")
+            plan[pair]["tails"][level] = {"Rate": rate, "Seconds": seconds}
+    return plan
+
+
 def healthy(row):
-    return (row["Offered"] > 0 and row["Completed"] == row["Offered"]
+    return (row["Offered"] > 0 and row["Offered"] == row["Rate"] * row["Seconds"]
+            and row["Completed"] == row["Offered"]
             and row["OnTime"] >= 0.99 * row["Offered"] and not row["Dropped"] and not row["Failed"])
 
 
@@ -241,7 +267,8 @@ def main():
     parser.add_argument("--client-cpu", type=int, default=1)
     parser.add_argument("--connections", type=int, default=64)
     parser.add_argument("--dwell", type=int, default=8)
-    parser.add_argument("--tail-seconds", type=int, default=30)
+    parser.add_argument("--tail-seconds", type=int, default=TAIL_SECONDS)
+    parser.add_argument("--replay", type=Path, help="reference knee-tail offered rates and durations")
     parser.add_argument("--minimum-rate", type=int, default=128)
     parser.add_argument("--maximum-rate", type=int, default=131072)
     parser.add_argument("--soak-seconds", type=int, default=7200)
@@ -252,6 +279,10 @@ def main():
         parser.error("select two distinct inherited CPUs within 0-11 or 16-27")
     if not 0 <= args.soak_seconds <= 7200 or args.soak_seconds % 60:
         parser.error("soak must be zero or a whole number of minutes up to two hours")
+    try:
+        replay = replay_rates(json.loads(args.replay.read_text())) if args.replay else {}
+    except (OSError, KeyError, ValueError, TypeError) as error:
+        parser.error(str(error))
     artifacts = args.artifacts.resolve()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -263,7 +294,7 @@ def main():
     if args.check:
         return
     knees = {(name, route): service.sweep(name, route, args.minimum_rate, args.maximum_rate,
-                                         args.dwell, args.tail_seconds)
+                                         args.dwell, args.tail_seconds, replay.get(f"{name}/{route}", {}).get("tails"))
              for route in ROUTES for name in SERVERS}
     (out / "knees.json").write_text(json.dumps({f"{name}/{route}": data
                                               for (name, route), data in knees.items()}, indent=2) + "\n")

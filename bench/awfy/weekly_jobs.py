@@ -14,13 +14,14 @@ import build
 import receipt
 from perf_language import PINS, git, source_check
 from bench.multicore.build import GAME_REV, GAME_ROWS
-from bench.units.contract import WEEKLY_REGIMES
-from timing_shield import BOARD
+from bench.units.contract import CPU_DEFAULTS, WEEKLY_REGIMES
+from timing_shield import BOARD, local_host
 
 ROOT = build.ROOT
 TOOLS = ROOT / "tools"
 GO_VERSION = "go1.26.4"
 BUILD_CPUS = "8-11"
+HTTP_CPUS = {"server": (16,), "load": (17,)}
 AA_ROWS = tuple(f"awfy/{row}" for row in awfy_measure.EXPECTED["AWFY original"])
 
 
@@ -39,7 +40,8 @@ def commands(out, peers, go, scratch):
                            "--hirsel", objstore / "client/hirsel", "--cert", objstore / "cert",
                            "--output", objstore / "time.jsonl"),
         "http": python("http/run.py", "--stage", "services", "--knee-only", "--shared-timing-locks",
-                       "--server-cpu", "16", "--client-cpu", "17", "--output", out / "http"),
+                       "--server-cpu", str(HTTP_CPUS["server"][0]),
+                       "--client-cpu", str(HTTP_CPUS["load"][0]), "--output", out / "http"),
         "aa-first": python("awfy/receipt.py", "sample", out / "aa-first", *aa_options),
         "aa-second": python("awfy/receipt.py", "sample", out / "aa-second", *aa_options),
         "aa-compare": python("awfy/receipt.py", "compare", out / "aa-first/pairs.json",
@@ -56,6 +58,31 @@ def commands(out, peers, go, scratch):
                              "--game", peers / "benchmarks-game", "--go", go,
                              "--goose", out / "goose-build/goose"),
     }
+
+
+def host_identity(host_class, suite):
+    from perf_board_guest import cpu_identity
+    from perf_producer import digest
+
+    if not local_host():
+        raise ValueError(f"{suite} requires the controller timing shield")
+    roles = HTTP_CPUS if suite == "weekly-http" else CPU_DEFAULTS
+    cpuinfo = Path("/proc/cpuinfo").read_text()
+    identities = [cpu_identity(cpuinfo, cpu) for cpu in sorted(set().union(*roles.values()))]
+    identity = identities[0]
+    if any(other != identity for other in identities):
+        raise ValueError(f"{suite} CPUs have different identities")
+    system = os.uname()
+    label = {"class": host_class, "id": system.nodename, "cpu_model": identity["model_name"],
+             "core_kind": "controller", "kernel": system.release, "cpus": roles}
+    return label | {"environment": digest(label | {"cpu": identity})}
+
+
+def http_replay(knees):
+    sys.path.insert(0, str(ROOT / "bench/http"))
+    from services import replay_rates
+
+    return replay_rates(knees)
 
 
 def cutoff(now):

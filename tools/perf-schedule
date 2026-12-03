@@ -2,15 +2,20 @@
 """Tick or execute the v2 perf scheduler against explicit registrations."""
 import argparse
 from contextlib import closing
+from dataclasses import asdict
+from datetime import datetime, timezone
 import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import time
 
+from perf_board import wire
+from perf_board.check_jobs import WEEKLY_REPLAY, WEEKLY_SUITES
 from perf_canary_runner import Deadline
 from perf_canary_state import TARGET as CANARY_TARGET, utc, write_json
 from perf_schedule import BOAT_POOLS, BOAT_TRANSFER_SECONDS, KILN_HOSTS, OUTCOMES, PROFILE, Job, Schedule
@@ -40,6 +45,8 @@ def control(argv, **kwargs):
 def registrations(path, catalog):
     result = []
     for registration in json.loads(path.read_text()):
+        if registration["suite"] in WEEKLY_SUITES:
+            continue
         profile = registration.pop("profile", None)
         if profile is not None:
             defaults = dict(zip(("interval", "offset", "seconds", "freshness"), PROFILE[profile], strict=True))
@@ -357,6 +364,47 @@ def worker(args, schedule, receiver):
     write_json(work / "result.json", {"outcome": outcome, "ended": int(time.time()), "detail": detail})
 
 
+def queue_weekly(args, receiver, now):
+    from perf_board.deployment import weekly_job
+    from perf_board.remaining_jobs import weekly_jobs
+
+    settings = json.loads(args.deployment.read_text())
+    job = weekly_job(settings, args.suite)
+    booked = receiver.catalog.shard(job.suite, job.shard)
+    if job.host not in booked["hosts"] or receiver.catalog.suites[job.suite]["owner"] != job.owner:
+        raise ValueError("weekly placement differs from the active catalog booking")
+    cutoff = weekly_jobs.cutoff(datetime.fromtimestamp(now, timezone.utc))
+    arguments = job.arguments | {"weekly_cutoff": cutoff.isoformat()}
+    revision = args.revision
+    if args.task == "weekly-release":
+        if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?", revision):
+            raise ValueError("weekly release replay requires an exact local release tag")
+        arguments["release_tag"] = revision
+        revision = f"refs/tags/{revision}"
+    else:
+        wire.digest(revision, "weekly source commit", (40,))
+    sha = control(["git", "-C", args.repository, "rev-parse", "--verify", f"{revision}^{{commit}}"],
+                  check=True).stdout.strip()
+    if control(["git", "-C", args.repository, "grep", "-q", "weekly_cutoff", sha,
+                 "--", "tools/perf_board/remaining_jobs.py"]).returncode:
+        raise ValueError("the selected source does not support booked weekly replay")
+    if args.http_replay:
+        if job.suite != "weekly-http":
+            raise ValueError("--http-replay applies to weekly-http")
+        arguments["http_replay"] = weekly_jobs.http_replay(json.loads(args.http_replay.read_text()))
+    elif args.task == "weekly-release" and job.suite == "weekly-http":
+        raise ValueError("weekly-http release replay requires --http-replay with the reference knees.json")
+    with closing(Schedule(args.root)) as schedule, schedule.transaction():
+        previous = schedule.db.execute("""
+            SELECT MAX(slot) FROM dispatch_selection
+            WHERE phase='measure' AND suite=? AND shard=? AND host=?
+        """, (job.suite, job.shard, job.host)).fetchone()[0]
+        slot = now if previous is None else max(now, previous + 1)
+        schedule.enqueue(job.suite, job.shard, job.host, "measure", job.pool, sha, slot, now,
+                         asdict(job) | {"arguments": arguments})
+    print(f"queued {job.suite} {sha}, slot {slot}, window ends {cutoff.isoformat()}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
@@ -370,10 +418,19 @@ def main():
                       default=Path.home() / ".local/share/hirsel-main-sentinel/state.json")
     work = commands.add_parser("worker")
     work.add_argument("attempt")
+    for mode in ("weekly-manual", "weekly-release"):
+        weekly = commands.add_parser(mode, help="queue one serving replay in a booked weekly window")
+        weekly.add_argument("suite", choices=WEEKLY_REPLAY)
+        weekly.add_argument("revision", help="full manual source SHA or exact release tag")
+        weekly.add_argument("--deployment", type=Path, required=True)
+        weekly.add_argument("--http-replay", type=Path, help="reference HTTP knees.json")
     args = parser.parse_args()
     args.root = args.root.resolve()
     args.repository = args.repository.resolve()
     receiver = Receiver(args.root, args.catalog.resolve())
+    if args.task in ("weekly-manual", "weekly-release"):
+        queue_weekly(args, receiver, int(time.time()))
+        return
     if args.task == "worker":
         with closing(Schedule(args.root)) as schedule:
             worker(args, schedule, receiver)

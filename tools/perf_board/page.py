@@ -53,6 +53,7 @@ class Timing:
     # A fallback class is measured only while its primary class is out of starts,
     # so its age is shown and never alerted.
     standby: bool = False
+    on_demand: bool = False
 
     @classmethod
     def for_cadence(cls, cadence, *, initial_due, next_due=None, tip_lag=None, standby=False):
@@ -328,7 +329,9 @@ def markdown(rows, attempts, checks, now, *, directory, evidence_root):
             labelled = [view for view in group if view.row.host == host]
             fresh = sum(engine in view.fresh for view in labelled for engine in view.row.required)
             total = sum(len(view.row.required) for view in labelled)
-            if all(view.row.timing.standby for view in labelled):
+            if all(view.row.timing.on_demand for view in labelled):
+                due = "on demand"
+            elif all(view.row.timing.standby for view in labelled):
                 due = "fallback"
             else:
                 due = "next due " + _utc(min((view.row.timing.next_due for view in labelled

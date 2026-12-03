@@ -1,12 +1,14 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
+import runpy
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
 from uuid import uuid4
+from unittest.mock import patch
 
 import comparison_units
 import receipt
@@ -65,6 +67,95 @@ class WeeklyBoard(unittest.TestCase):
                 self.assertEqual(weekly_changes(db, attempt), [
                     dict(row="knee", engine="hirsel", metric="value", direction=1, before=10, after=15),
                 ])
+
+    def test_weekly_entries_queue_exact_sources_and_recurring_registration_excludes_all_five(self):
+        from perf_board.check_jobs import WEEKLY_SUITES
+        from perf_board.deployment import check_plan
+        from perf_board.live import timings
+        from perf_producer import metric, row
+        from perf_schedule import Schedule
+
+        tools = Path(__file__).resolve().parents[2] / "tools"
+        runtime = runpy.run_path(str(tools / "perf-schedule"))
+        main = runtime["main"]
+        now = datetime(2026, 11, 28, 22, tzinfo=timezone.utc).timestamp()
+        sha = "a" * 40
+        requested = []
+
+        def git(command, **_kwargs):
+            requested.append(command)
+            return subprocess.CompletedProcess(command, 0, stdout=f"{sha}\n")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = root / "catalog.json"
+            rows = {"fixture": row(("hirsel",), {"value": metric("ns")}, "fixture")}
+            suites = {name: {"owner": "verification", "shards": {
+                "main": {"kind": "perf", "hosts": ["controller"], "rows": rows},
+            }} for name in WEEKLY_SUITES}
+            catalog.write_bytes(wire.canonical({"hosts": {"controller": {}}, "suites": suites}))
+            config = root / "deployment.json"
+            config.write_text(json.dumps({"checks": {},
+                                          "placements": {"controller": {"host": "controller"}},
+                                          "peers": str(root / "peers")}))
+            registrations = root / "registrations.json"
+            registrations.write_text(json.dumps([{"suite": name} for name in WEEKLY_SUITES]))
+            receiver = runtime["Receiver"](root, catalog)
+            self.assertEqual(runtime["registrations"](registrations, receiver.catalog), [])
+            enabled = {"checks": {name: {"enabled": True} for name in WEEKLY_SUITES}}
+            manifest = {"catalog": receiver.catalog.document, "jobs": dict.fromkeys(WEEKLY_SUITES, {})}
+            self.assertTrue(all(job is None for *_, job in check_plan(enabled, manifest)))
+            registrations.write_text("[]")
+            windows = dict(timings(root, receiver.catalog, {"activated_at": now}, now))
+            self.assertEqual(len(windows), len(WEEKLY_SUITES))
+            self.assertTrue(all(window.on_demand and window.next_due is None for window in windows.values()))
+            knobs = root / "knees.json"
+            reference = {
+                f"{engine}/{route}": {"tails": {"50": {"Rate": 1000, "Seconds": 31},
+                                               "90": {"Rate": 1800, "Seconds": 32}}}
+                for engine in ("hirsel", "axum", "go") for route in ("plaintext", "json", "store")
+            }
+            knobs.write_text(json.dumps(reference))
+            entry = [str(tools / "perf-schedule"), "--root", str(root), "--catalog", str(catalog)]
+            with (patch.dict(main.__globals__, {"control": git}), patch("time.time", return_value=now)):
+                with patch.object(sys, "argv", [*entry, "weekly-manual", "weekly-units", sha,
+                                                "--deployment", str(config)]):
+                    main()
+                with patch.object(sys, "argv", [*entry, "weekly-release", "weekly-http", "v1.2.3",
+                                                "--deployment", str(config), "--http-replay", str(knobs)]):
+                    main()
+            self.assertIn(f"{sha}^{{commit}}", requested[0])
+            self.assertIn("refs/tags/v1.2.3^{commit}", requested[2])
+            schedule = Schedule(root)
+            try:
+                units, http = list(schedule.db.execute("SELECT * FROM dispatch_selection ORDER BY number"))
+                self.assertEqual((units["suite"], http["suite"], http["sha"]), ("weekly-units", "weekly-http", sha))
+                arguments = json.loads(http["payload"])["arguments"]
+                self.assertEqual(arguments["release_tag"], "v1.2.3")
+                self.assertEqual(arguments["http_replay"], reference)
+            finally:
+                schedule.close()
+
+    def test_http_replays_reference_offers_after_a_slower_candidate_knee(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "http"))
+        from services import ServiceSet
+
+        service = object.__new__(ServiceSet)
+        calls = []
+
+        def trial(engine, route, rate, seconds, label):
+            calls.append((label, rate, seconds))
+            offered = rate * seconds
+            on_time = offered if rate <= 2000 else offered - offered // 4
+            return dict(Rate=rate, Seconds=seconds, Offered=offered, Completed=offered,
+                        Dropped=0, Failed=0, OnTime=on_time, P99NS=100)
+
+        replay = {"50": {"Rate": 1200, "Seconds": 31}, "90": {"Rate": 2160, "Seconds": 32}}
+        with patch.object(service, "trial", side_effect=trial):
+            measured = service.sweep("hirsel", "store", 1000, 8000, 8, 30, replay)
+        self.assertEqual(measured["knee"]["Rate"], 2000)
+        self.assertEqual(calls[-2:], [("hirsel-store-50pct", 1200, 31), ("hirsel-store-90pct", 2160, 32)])
+        self.assertTrue(measured["tails"][90]["Censored"])
 
     def test_weekly_deadline_is_the_existing_window_cutoff(self):
         start = datetime(2026, 11, 28, 22, tzinfo=timezone.utc)
