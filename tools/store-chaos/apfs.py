@@ -15,7 +15,8 @@ import time
 from history import History, require
 
 SLOTS = ('MANIFEST.a', 'MANIFEST.b')
-CASES = ('mirrored', '1-before', '1-after', '2-before', '2-after', 'enospc')
+CUTS = ('1-before', '1-after', '2-before', '2-after')
+CASES = ('mirrored', *CUTS, 'enospc')
 FILE_SYNC = 'FULLFSYNC MANIFEST.tmp file 0 0'
 DIR_SYNC = 'FULLFSYNC . directory 0 0'
 MINUTES = {'qualification': (0,), 'weekly': (75,), 'deep': (180, 180, 180)}
@@ -113,7 +114,7 @@ def check_cut(before, after, cut):
         require(after[slots[0]] == after[slots[1]] and after[slots[0]][0] == generation and
                 'MANIFEST.tmp' not in after, f'checkpoint did not mirror generation {generation}: {after}')
     else:
-        count = ('1-before', '1-after', '2-before', '2-after').index(cut) // 2
+        count = CUTS.index(cut) // 2
         if cut.endswith('after'):
             count += 1
         new = after.get('MANIFEST.tmp', (None,)) if cut.endswith('before') else after[slots[count - 1]]
@@ -122,6 +123,16 @@ def check_cut(before, after, cut):
                 f'cut left incorrect slots: {before} -> {after}')
         require(('MANIFEST.tmp' in after) == cut.endswith('before'), f'incorrect temp state: {after}')
     return slots
+
+
+def record_ack(history, op, reply):
+    require(sum(line.startswith('ACK ') for line in reply[1].splitlines()) == 1,
+            f'expected one durable reply for {op}: {reply[1]}')
+    journal = [e for e in reply[2] if e.startswith('FULLFSYNC j-') and e.endswith(' file 0 0')
+               and e.split()[1][2:].isdigit()]
+    require(journal, f'missing journal F_FULLFSYNC for {op}: {reply}')
+    history.returned(op, reply[1])
+    return journal
 
 
 def recovery_case(executable, witness, root, case, op):
@@ -138,38 +149,38 @@ def recovery_case(executable, witness, root, case, op):
         last = manifests(store)
         initial = last
         for offset in range(2 if case == 'mirrored' else 1):
-            # Two overlapping transactions before each checkpoint or cut.
-            for tx in (op + offset * 14, op + offset * 14 + 3):
-                history.invoke(tx)
-                reply = fixture(executable, witness, store, 'serve', bytes([tx]))
-                expect_exit(reply, 0)
-                require(sum(line.startswith('ACK ') for line in reply[1].splitlines()) == 1,
-                        f'expected one durable reply for {tx}: {reply[1]}')
-                journal = [e for e in reply[2] if e.startswith('FULLFSYNC j-') and
-                           e.endswith(' file 0 0') and not e.split()[1].endswith('.end')]
-                require(journal, f'missing journal F_FULLFSYNC for {tx}: {reply}')
-                journal_syncs.append(journal)
-                history.returned(tx, reply[1])
+            # The second overlapping transaction is acknowledged by the writer
+            # that then checkpoints, encounters ENOSPC, or exits at the cut.
+            first = op + offset * 14
+            history.invoke(first)
+            reply = fixture(executable, witness, store, 'serve', bytes([first]))
+            expect_exit(reply, 0)
+            journal_syncs.append(record_ack(history, first, reply))
+            second = first + 3
+            history.invoke(second)
+            cut = case if case in CUTS else None
+            pressure = case == 'enospc'
+            filler = volume / 'fill'
+            reply = fixture(executable, witness, store, 'pressure' if pressure else 'serve',
+                            bytes([second, 0]), CHAOS_CUT=cut or '',
+                            CHAOS_FILL=str(filler) if pressure else '')
+            expect_exit(reply, 4 if pressure else 86 if cut else 0)
+            journal_syncs.append(record_ack(history, second, reply))
+            status = [line for line in reply[1].splitlines() if not line.startswith(('FRAME ', 'ACK '))]
 
-            if case == 'enospc':
-                filler = volume / 'fill'
-                reply = fixture(executable, witness, store, 'pressure', b'\0', CHAOS_FILL=str(filler))
-                expect_exit(reply, 4)
+            if pressure:
                 fills = [e.split() for e in reply[2] if e.startswith('FILL ')]
                 require(len(fills) == 1 and int(fills[0][1]) == filler.stat().st_size > 0
                         and int(fills[0][2]) == errno.ENOSPC, f'no APFS fill ENOSPC: {reply}')
                 require(f'WRITE MANIFEST.tmp -1 {errno.ENOSPC}' in reply[2] and
-                        reply[1].splitlines() == ['READY', 'CHECKPOINT Poisoned'] and
+                        status == ['READY', 'CHECKPOINT Poisoned'] and
                         not any(e.startswith('RENAME ') for e in reply[2]),
                         f'checkpoint did not fail before manifest publication: {reply}')
                 traces.append(reply[2])
                 filler.unlink()
             else:
-                cut = None if case == 'mirrored' else case
-                reply = fixture(executable, witness, store, 'serve', b'\0', CHAOS_CUT=cut or '')
-                expect_exit(reply, 86 if cut else 0)
                 expected_output = ['READY'] if cut else ['READY', 'CUT']
-                require(reply[1].splitlines() == expected_output, f'incorrect checkpoint response: {reply}')
+                require(status == expected_output, f'incorrect checkpoint response: {reply}')
                 current = manifests(store)
                 slots = check_cut(last, current, cut)
                 traces.append(publication_trace(reply[2], slots, cut))
