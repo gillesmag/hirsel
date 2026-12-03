@@ -1223,7 +1223,14 @@ node: incarnation, `serving`, `draining` or `drained`, Places held, incoming per
 owed releases. `hirsel fleet drain NODE --state DIR [--wait[=DURATION]] [--json]` closes
 admission to NODE and prints `drain accepted` with the receipt. `--wait` returns once the
 record is completed, and exits 75 if the receipt went stale, the controller stopped
-answering or DURATION passed. `hirsel fleet invite --state DIR [--expires-at UNIX_MS] [--json]`
+answering or DURATION passed.
+
+`hirsel fleet remove --place P --state DIR [--wait[=DURATION]] [--json]` requests
+[Place removal](fleet.md#removing-a-place). With `--json`, the command prints one
+JSON object with the last removal record it received. With `--wait`, it writes the
+object when the wait ends. A wait that times out exits 75.
+
+`hirsel fleet invite --state DIR [--expires-at UNIX_MS] [--json]`
 prints a single-use `hj1_` bearer or a JSON object with a `token` field. Expiry
 defaults to 15 minutes from minting. The controller allocates the node when a
 host redeems the token. Placement plans use the controlling catalog's

@@ -28,6 +28,28 @@ def exchange(ctl, stream, request, completion):
         pass
 
 
+def remove_wait_json(hirsel, state, env):
+    state.mkdir(mode=0o700)
+    place, generation = 71, 8
+    command = [hirsel, "fleet", "remove", "--place", str(place), "--state", state,
+               "--wait=5s", "--json"]
+    with socket.socket(socket.AF_UNIX) as controller:
+        controller.bind(str(state / "fleet.sock"))
+        controller.listen()
+        controller.settimeout(10)
+        with subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) as client:
+            for phase, outstanding in [(0, 1), (3, 0)]:  # Fencing, Removed
+                peer, _ = controller.accept()
+                with peer, peer.makefile("rb") as stream:
+                    peer.settimeout(10)
+                    assert event(stream) == struct.pack("<IQ", 7, place)  # RemovePlace
+                    peer.sendall(field(struct.pack("<IQIQ", 16, generation, phase, outstanding)))
+            output, error = client.communicate(timeout=10)
+            assert client.returncode == 0, (output, error)
+    assert json.loads(output) == dict(place=place, generation=generation, phase="Removed", outstanding=0)
+
+
 def catalog(control):
     # The native launcher admits only its own catalog process to this socket.
     with socket.socket(socket.AF_UNIX) as ctl:
@@ -70,6 +92,7 @@ def main():
         fixture = work / "objects.json"
         fixture.write_text("{}")
         env = dict(os.environ, XDG_CONFIG_HOME=str(work / "config"), XDG_STATE_HOME=str(work / "operator"))
+        remove_wait_json(hirsel, work / "controller", env)
         recovery = subprocess.check_output([hirsel, "secret", "recovery-public"], input=os.urandom(32), env=env)
         subprocess.run([hirsel, "secret", "init", "--state", state, "--recovery-recipient",
                         recovery.decode().strip()], check=True, env=env)

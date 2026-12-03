@@ -9,7 +9,7 @@
 // `fleet.bucket.*` settings name one. Each start commits the next controller incarnation before it opens a link, so a
 // receipt an earlier process issued never names the process that answers now.
 //
-// `ask` is `hirsel fleet status`, `drain` and `invite`. Every exchange is one
+// `ask` is `hirsel fleet status`, `drain`, `remove` and `invite`. Every exchange is one
 // connection carrying one `live.OperatorAsk` frame and one `live.OperatorAnswer` frame.
 const FRAME: u64 = 1048576u64
 
@@ -749,30 +749,36 @@ fn ask_remove(n: Net, c: Clock, place: u64, wait: bool, limit_ms: u64, json: boo
     err: Stderr) -> Result[(), Exit] waits {
     let started = host.mono_ns(c)
     let mut previous: Option[(u64, live.RemovalPhase, u64)] = None
-    loop {
+    let outcome: Result[(), Exit] = loop {
         match exchange(n, c, RemovePlace(place)) {
             Some(RemovalRecorded(generation, phase, outstanding)) => {
                 let current = (generation, phase, outstanding)
-                if previous != Some(current) {
+                if !json && previous != Some(current) {
                     let _ = stdout.write(out,
-                        removal_reply(place, generation, phase, outstanding, json))
-                    previous = Some(current)
+                        removal_reply(place, generation, phase, outstanding, false))
                 }
+                previous = Some(current)
                 if phase == Removed || !wait {
-                    return Ok(())
+                    break Ok(())
                 }
             },
-            Some(HistoryUnavailable) => return Error(
+            Some(HistoryUnavailable) => break Error(
                 refuse(err, "remove", "the catalog lacks complete assignment history", 1u8)),
-            Some(other) => return Error(refuse(err, "remove", refusal(other), 1u8)),
-            None => return Error(
+            Some(other) => break Error(refuse(err, "remove", refusal(other), 1u8)),
+            None => break Error(
                 refuse(err, "remove", "no controller answers on STATE/fleet.sock", 75u8)),
         }
         if limit_ms > 0 && (host.mono_ns(c) - started) / 1000000u64 >= limit_ms {
-            return Error(refuse(err, "remove", "the removal is pending", 75u8))
+            break Error(refuse(err, "remove", "the removal is pending", 75u8))
         }
         std.clock.sleep_ns(c, POLL_NS)
     }
+    if json {
+        if let Some((generation, phase, outstanding)) = previous {
+            let _ = stdout.write(out, removal_reply(place, generation, phase, outstanding, true))
+        }
+    }
+    outcome
 }
 
 fn ask_invite(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr) -> Result[(),
