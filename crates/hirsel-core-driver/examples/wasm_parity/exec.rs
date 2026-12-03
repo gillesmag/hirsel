@@ -489,30 +489,30 @@ pub fn run_native(
     source.push_str("return 0;\n}\n");
 
     fs::write(scratch.path().join("caller.c"), &source)?;
+    let executable = scratch.path().join("run");
     let link = Command::new(cc)
-        .current_dir(scratch.path())
-        .args(["-fPIC", "caller.c", "input.o", "-I"])
-        .arg(scratch.path())
+        .arg(scratch.path().join("caller.c"))
+        .arg(scratch.path().join("input.o"))
+        .arg("-fPIC")
         .arg(runtime_archive)
-        .args([
-            "-lm",
-            "-ldl",
-            "-lpthread",
-            "-lrt",
-            "-lutil",
-            "-pie",
-            "-o",
-            "run",
-        ])
-        .output()?;
+        .args(["-lm", "-ldl", "-lpthread", "-lrt", "-lutil", "-pie", "-o"])
+        .arg(&executable)
+        .output()
+        .map_err(|error| format!("launch native linker {}: {error}", cc.display()))?;
     if !link.status.success() {
         return Err(format!(
-            "native link failed:\n{}",
+            "native link with {} failed:\n{}",
+            cc.display(),
             String::from_utf8_lossy(&link.stderr)
         )
         .into());
     }
-    let output = Command::new(scratch.path().join("run")).output()?;
+    let output = Command::new(&executable).output().map_err(|error| {
+        format!(
+            "run native parity executable {}: {error}",
+            executable.display()
+        )
+    })?;
     if !output.status.success() {
         return Err(format!(
             "native execution failed ({}): {}",

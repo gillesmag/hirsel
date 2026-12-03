@@ -13,6 +13,11 @@ use std::{error::Error, fs, path::PathBuf};
 
 hirsel_guard::install!();
 
+fn absolute_input(path: PathBuf) -> Result<PathBuf, Box<dyn Error>> {
+    path.canonicalize()
+        .map_err(|error| format!("{}: {error}", path.display()).into())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let mut checkout: Option<PathBuf> = None;
     let mut kit_path: Option<PathBuf> = None;
@@ -53,28 +58,33 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
-    let checkout = checkout
-        .or_else(|| std::env::var_os("HIRSEL_PARITY_CHECKOUT").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("."))
-        .canonicalize()?;
+    let checkout = absolute_input(
+        checkout
+            .or_else(|| std::env::var_os("HIRSEL_PARITY_CHECKOUT").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from(".")),
+    )?;
     let kit_dir = kit_path
         .or_else(|| std::env::var_os("HIRSEL_COMPUTE_KIT").map(PathBuf::from))
         .ok_or("missing --kit or HIRSEL_COMPUTE_KIT")?;
-    let runtime_archive = runtime_path
-        .or_else(|| std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").map(PathBuf::from))
-        .ok_or("missing --runtime or HIRSEL_CORE_RT_ARCHIVE")?
-        .canonicalize()?;
+    let runtime_archive = absolute_input(
+        runtime_path
+            .or_else(|| std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").map(PathBuf::from))
+            .ok_or("missing --runtime or HIRSEL_CORE_RT_ARCHIVE")?,
+    )?;
     let cc = cc_path
         .or_else(|| std::env::var_os("CC").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("cc"));
 
     let exclusions_path =
         checkout.join("crates/hirsel-core-driver/examples/wasm_parity/exclusions.json");
-    let exclusions: Exclusions = serde_json::from_str(&fs::read_to_string(&exclusions_path)?)?;
+    let exclusions = fs::read_to_string(&exclusions_path)
+        .map_err(|error| format!("{}: {error}", exclusions_path.display()))?;
+    let exclusions: Exclusions = serde_json::from_str(&exclusions)?;
 
     let env = ParityEnv {
         checkout,
-        kit: ComputeKit::open(&kit_dir)?,
+        kit: ComputeKit::open(&kit_dir)
+            .map_err(|error| format!("compute kit {}: {error}", kit_dir.display()))?,
         runtime_archive,
         cc,
     };

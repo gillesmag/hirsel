@@ -8,7 +8,12 @@
 #include "src/__support/FPUtil/generic/FMA.h"
 
 extern "C" double fma(double x, double y, double z) {
-    double result = hirsel_math::fputil::generic::fma<double>(x, y, z);
+    // A nonzero exact product plus zero rounds once, even when it rounds
+    // to negative zero. Keep the generic path for exact zero products,
+    // where the signs of both zeros determine the result.
+    double result = z == 0.0 && x != 0.0 && y != 0.0
+                        ? x * y
+                        : hirsel_math::fputil::generic::fma<double>(x, y, z);
     return __builtin_isnan(result) ? __builtin_nan("") : result;
 }
 
