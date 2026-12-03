@@ -18,6 +18,8 @@ pub struct Card {
 pub struct Export {
     pub carried: Carried,
     pub reached: Reached,
+    /// The invocation-allocation promise of a public callable, when there is one.
+    pub noalloc: Option<bool>,
 }
 
 #[derive(Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -122,6 +124,9 @@ impl Card {
             here.carried.takes |= export.carried.takes;
             here.carried.returns |= export.carried.returns;
             here.reached.merge(&export.reached);
+            if let Some(noalloc) = export.noalloc {
+                here.noalloc = Some(noalloc);
+            }
         }
     }
 }
@@ -184,10 +189,9 @@ pub(crate) fn carried(
         if !public.contains(&fun.path) || fun.is_test || fun.drop_of.is_some() {
             continue;
         }
-        card.exports
-            .entry(export_name(&fun.path))
-            .or_default()
-            .carried = Carried {
+        let export = card.exports.entry(export_name(&fun.path)).or_default();
+        export.noalloc = Some(fun.noalloc);
+        export.carried = Carried {
             takes: fun.params.iter().fold(0, |kinds, p| {
                 kinds | held(program, p.ty, &mut BTreeSet::new())
             }),

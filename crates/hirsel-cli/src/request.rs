@@ -209,17 +209,14 @@ fn run_compiler_request(
         package_mode.require_workspace(if name == "core" { "--core" } else { "--std" })?;
     } else if let Some(path) = archive {
         package_mode.require_workspace("an archive path")?;
-        let archive = hirsel_pkg::package_content::PackageArchive::open(path, false)?;
+        let archive = hirsel_pkg::package_content::PackageArchive::open(path, true)?;
         if let Some((module, _)) = inspect_foreign {
             foreign_symbols = Some(hirsel_core_driver::foreign_header::symbol_prefix(
                 archive.entries.values().map(|library| &library.content),
                 module,
             )?);
         }
-        workspace_app = Some(hirsel_pkg::package_dir::PackageDir::from_archive(
-            &archive,
-            installed_packages,
-        )?);
+        workspace_app = Some(packages::inspect_archive(&archive)?);
     } else if let Some(package_store) = package_store
         && matches!(
             command,

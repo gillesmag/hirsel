@@ -40,6 +40,15 @@ struct ExportDiff {
     provided: Delta,
     contained: Delta<String>,
     unresolved: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    noalloc: Option<NoallocChange>,
+}
+
+#[derive(Serialize)]
+struct NoallocChange {
+    before: bool,
+    after: bool,
+    breaking: bool,
 }
 
 #[derive(Default, Serialize)]
@@ -80,6 +89,7 @@ impl Diff {
             if let (Some(left), Some(right)) = (left, right)
                 && left.carried == right.carried
                 && left.reached.same_authority(&right.reached)
+                && left.noalloc == right.noalloc
             {
                 continue;
             }
@@ -91,6 +101,13 @@ impl Diff {
             let empty = Default::default();
             let left = left.unwrap_or(&empty);
             let right = right.unwrap_or(&empty);
+            let noalloc = left.noalloc.zip(right.noalloc).and_then(|(before, after)| {
+                (before != after).then_some(NoallocChange {
+                    before,
+                    after,
+                    breaking: before,
+                })
+            });
             let reached = Delta::of(left.reached.kinds, right.reached.kinds);
             let witness = right
                 .reached
@@ -122,6 +139,7 @@ impl Diff {
                             .collect(),
                     },
                     unresolved: right.reached.unresolved.clone(),
+                    noalloc,
                 },
             );
         }
@@ -139,10 +157,23 @@ impl Diff {
         self.exports.is_empty() && self.before == self.after
     }
 
+    pub(crate) fn removes_noalloc(&self) -> bool {
+        self.exports
+            .values()
+            .any(|delta| delta.noalloc.as_ref().is_some_and(|change| change.breaking))
+    }
+
     pub(crate) fn print(&self) {
         for (name, delta) in &self.exports {
             let mut parts = Vec::new();
             parts.extend(delta.change.map(str::to_owned));
+            if let Some(change) = &delta.noalloc {
+                parts.push(if change.breaking {
+                    "removed noalloc (breaking)".to_owned()
+                } else {
+                    "added noalloc (compatible)".to_owned()
+                });
+            }
             for (kind, values) in [
                 ("", &delta.reached),
                 ("takes", &delta.takes),

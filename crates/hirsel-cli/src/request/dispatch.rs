@@ -521,10 +521,7 @@ pub(super) fn run(
         Invocation::Compiler(request) if remote_test::requested(&request) => {
             conclude(Outcome::Exit(remote_test::client(compiler, request)?))
         }
-        Invocation::Compiler(request) if request.options.contains(&Opt::Workspace) => {
-            workspace::run(compiler, request)
-        }
-        Invocation::Compiler(request) => run_compiler(compiler, request, None, sdk_describe),
+        Invocation::Compiler(request) => workspace::route(compiler, request, sdk_describe),
     }
 }
 

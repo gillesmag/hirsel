@@ -234,8 +234,8 @@ workspace as follows:
    depending on where a command runs. If there is no such manifest, M's directory is a
    single-package workspace.
 3. If M has a workspace record without a root package, it is a root and not a package. A command that
-   needs one package (check, build, publish, run, test, inspect, replay, sdk, pack) is refused there.
-   `lock`, `fetch` and `vendor` act on the whole workspace.
+   needs one package (build, publish, run, test, inspect, replay, sdk, pack) is refused there.
+   `check`, `lock`, `fetch` and `vendor` act on the whole workspace.
 
 The lock is `hirsel.lock` in the workspace root's directory. Directories are compared by the
 identity of the directory opened (device and inode), never by the spelling of a path.
@@ -1430,6 +1430,7 @@ packages between a Git revision and the working tree (section 12).
 
 Inspect a dependency by its alias from the package that declares it.
 An archive supplies its head package and verified dependency closure.
+An explicit local archive path may have a toolchain package as its head.
 
 `--locked`, `--offline`, `--frozen` and `--package-store DIR` apply to `check`, `build`, `run`,
 `test`, `inspect`, `replay`, `sdk`, `lock`, `fetch`, `pack` and `audit`, when the command is given a
@@ -1687,7 +1688,7 @@ refuse; under `--offline` update fetches nothing. Update uses the same operator 
 ### Auditing dependencies
 
 `hirsel audit [DIR] [--json]` resolves the workspace as `check` does
-and prints, for every package of the closure other than toolchain packages: its identity,
+and prints, for every package reached without following toolchain bindings, its identity,
 version, root and source; the row that binds it and that row's `authority`; every edge whose
 recorded root differs from the effective one, as `tested` in the lock shows it (section 8);
 and its card (section 11). For registry sources, verify release inclusion and replay status
@@ -1707,15 +1708,19 @@ extracts REV's tree to a temporary directory without touching the checkout, reso
 the same package directory there with the same package store and input mode, and prints the
 per-export diff (section 11) of every member package whose card differs: the kinds each export
 newly reaches, each with its witness path, the kinds it no longer reaches, the changes in
-carried authority, and a changed verdict. A member's reach follows its calls into its
+carried authority, changes to public `noalloc` promises, and a changed verdict.
+Removing `noalloc` from a public function breaks callers that require the promise.
+Adding it is compatible. A member's reach follows its calls into its
 dependencies, so a dependency that changed between the two revisions shows in the member's
 diff. A member absent on one side counts as a package with no exports there. With `--json` the
 output is `{"since": REV, "packages": [{"id", "diff"}]}`, where `diff` has `before`, `after`
 and `exports`, and each export has `change`, `reached`, `witness`, `takes`, `returns`,
-`provided`, `contained` and `unresolved`; `reached` and the four after it but `unresolved` are
+`provided`, `contained` and `unresolved`. A changed public function promise adds
+`noalloc` with `before`, `after` and `breaking` Boolean fields.
+The `reached`, `takes`, `returns`, `provided` and `contained` fields are
 `{"added", "removed"}` lists and `witness` maps each added reached kind to its path. This
 mode reads no registry status and writes no manifest. The exit status is 2 when some export
-reaches a kind it did not reach at REV, when a member's reach is unresolved, or when a row's
+reaches a kind it did not reach at REV, loses a public `noalloc` promise, when a member's reach is unresolved, or when a row's
 list is exceeded in the working tree; otherwise it is 0. A REV that Git cannot resolve to a
 tree, or that does not check, refuses the command.
 

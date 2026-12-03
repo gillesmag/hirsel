@@ -105,9 +105,9 @@ commands! {
     "new", "new <package-dir> [--lib | --place]", "Create a runnable application, library, or Runner Place.";
         New(NewOption), One: HELP, Lib, Place;
     #[first_day]
-    "check", "check [package-dir] [options]", "Check a package or an explicit input manifest.";
+    "check", "check [package-dir | --workspace [DIR]] [options]", "Check a package, workspace, or explicit input manifest.";
         [Check] Compiler(CompilerOption), One: Setting as Repeatable,
-            PackageStore, Locked, Offline, Frozen, HELP, Json, SourceCore, SourceStd, CoreProduct, Entry, Libraries,
+            PackageStore, Locked, Offline, Frozen, HELP, Workspace, Json, SourceCore, SourceStd, CoreProduct, Entry, Libraries,
             Store, Inputs, Metrics, ProfileFront, Image, CheckAgainst as Once;
     #[first_day]
     "test", "test [package-dir | --workspace [DIR]] [options]", "Run each discovered @test in an independent process. When hirsel.hcfg declares tests, set limit, dirs and grants there.";
@@ -503,7 +503,7 @@ commands! {
         Compiler(CompilerOption), None: HELP, Json, CoreProduct, Runtime, Target;
     "fmt", "fmt [--check] [--signatures|--data] <FILE|DIR>... | --stdin", "Format source files, source directories, or standard input.";
         Fmt(FmtOption), Many: FmtCheck, FmtStdin, FmtData, Signatures, HELP;
-    "explain", "explain RULE|MODULE|debug-lines|primer | explain --list [--json]", "Explain specification rules and find library declarations.";
+    "explain", "explain RULE|MODULE|debug-lines|primer|first-day|cookbook | explain --list [--json]", "Explain specification rules, find library declarations, and read guides offline.";
         Explain(ExplainOption), One: ListRules, HELP, Json;
     "sdk", "sdk <ts|json|hirsel|swift|swift-remote|rust-remote|ts-protocol|rust-protocol>", "Export bindings or the schema for a place.";
         Simple(NoOption), Namespace: HELP;

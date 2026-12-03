@@ -202,19 +202,7 @@ fn audit_json_witnesses_the_refusal_path() {
 fn audit_since_diffs_own_packages_against_a_revision() {
     let law = PackageLaw::new();
     reach_workspace(&law, REACH_BASE, "[Net, Exec]");
-    let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
-            .current_dir(law.dir.path())
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{args:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap()
-    };
-    git(&["init", "-q"]);
-    git(&["add", "hirsel.hcfg", "app", "lib"]);
-    let tree = git(&["write-tree"]);
-    git(&["update-ref", "refs/tags/base", tree.trim()]);
+    audit_base(&law, &["hirsel.hcfg", "app", "lib"]);
     let since = |json: &[&str]| law.run(&[&["audit", "app", "--since", "base"], json].concat());
     assert_eq!(
         PackageLaw::pass(since(&[])),
@@ -251,6 +239,125 @@ fn audit_since_diffs_own_packages_against_a_revision() {
         serde_json::json!({"added": [], "removed": ["Exec"]})
     );
     assert_eq!(exports["lib/relay"]["witness"], serde_json::json!({}));
+}
+
+fn audit_base(law: &PackageLaw, paths: &[&str]) {
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(law.dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init", "-q"]);
+    git(&[&["add", "--"], paths].concat());
+    let tree = git(&["write-tree"]);
+    git(&["update-ref", "refs/tags/base", tree.trim()]);
+}
+
+#[test]
+fn audit_since_treats_removing_public_noalloc_as_breaking() {
+    use serde_json::{Value, json};
+    let law = PackageLaw::new();
+    law.library(
+        "api",
+        "local/api",
+        "1.0.0",
+        "pub fn value() -> u64 noalloc { 1u64 }\nfn hidden() -> u64 { 2u64 }\n",
+        "",
+    );
+    audit_base(&law, &["api"]);
+    let since = ["audit", "api", "--since", "base", "--offline"];
+    let only_private = "fn hidden() -> u64 noalloc { 2u64 }\n";
+    law.write(
+        "api/api.hirsel",
+        format!("pub fn value() -> u64 noalloc {{ 1u64 }}\n{only_private}"),
+    );
+    assert_eq!(
+        PackageLaw::pass(law.run(&since)),
+        "hirsel: authority unchanged since base\n"
+    );
+
+    for (before, after, status, message) in [
+        (true, false, 2, "removed noalloc (breaking)"),
+        (false, true, 0, "added noalloc (compatible)"),
+    ] {
+        let write = |promised| {
+            let mark = if promised { " noalloc" } else { "" };
+            law.write(
+                "api/api.hirsel",
+                format!("pub fn value() -> u64{mark} {{ 1u64 }}\n{only_private}"),
+            );
+        };
+        write(before);
+        audit_base(&law, &["api"]);
+        write(after);
+        let (actual, text, error) = law.run(&since);
+        assert_eq!(actual, Some(status), "{text}{error}");
+        assert_eq!(
+            text,
+            format!("local/api@1 since base\n  api/value: {message}\n")
+        );
+        let (actual, text, error) = law.run(&[&since[..], &["--json"]].concat());
+        assert_eq!(actual, Some(status), "{text}{error}");
+        let report: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            report["packages"][0]["diff"]["exports"]["api/value"]["noalloc"],
+            json!({"before": before, "after": after, "breaking": before})
+        );
+    }
+}
+
+#[test]
+fn audit_omits_runner_internal_packages_but_keeps_user_bindings() {
+    let law = PackageLaw::new();
+    let install = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap());
+    let run = |args: &[&str]| {
+        let output = Command::new(install.join("hirsel"))
+            .current_dir(law.dir.path())
+            .env("XDG_CACHE_HOME", law.path("cache"))
+            .args(args)
+            .args(["--package-store", law.path("packages").to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let runner = install.join("core-packages/runner-1.hpkg");
+    let output = run(&[
+        "inspect",
+        runner.to_str().unwrap(),
+        "--module",
+        "runner",
+        "--filter",
+        "Registry",
+    ]);
+    assert!(output.contains("runner@1/runner/Registry\t"), "{output}");
+    law.fixture_json();
+    law.library("app", "fixture.test/place", "1.0.0", "pub fn answer() -> u64 { json.version() }\n", &format!(r#"dependencies: [("runner", Toolchain(package: "runner", major: 1, authority: [])), ("json", Published(package: "fixture.test/json", major: 1, root: "{PACKAGE_X}", locator: Archive("json.hpkg"), authority: []))],"#));
+    std::fs::copy(law.path("vendor/jx.hpkg"), law.path("app/json.hpkg")).unwrap();
+    run(&["pack", "app", "--output", "place.hpkg"]);
+    let output = run(&["audit", "app", "--offline", "--json"]);
+    let report: serde_json::Value = serde_json::from_str(&output).unwrap();
+    let packages = report["packages"].as_array().unwrap();
+    assert_eq!(
+        packages
+            .iter()
+            .map(|pkg| pkg["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["fixture.test/json@1"],
+        "{output}"
+    );
+    assert_eq!(packages[0]["card"]["verdict"], "pure");
 }
 
 fn l38_aliases_share_nominal_identity() {

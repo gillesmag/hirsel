@@ -86,6 +86,24 @@ pub(super) fn toolchain_subject(
     Ok((Some(PathBuf::from(".")), PackageInput::Captured(app)))
 }
 
+pub(super) fn inspect_archive(
+    archive: &PackageArchive,
+) -> Result<PackageDir, Box<dyn std::error::Error>> {
+    use hirsel_core_driver::installation::installed_packages;
+    use hirsel_pkg::{installed::InstalledPackages, package_content::toolchain_major};
+
+    let mut app = PackageDir::from_archive(archive, installed_packages)?;
+    let head = &archive.entries[&archive.head].content.id;
+    // A name alone cannot authorize toolchain-only intrinsics such as Runner's bound_adapter.
+    if toolchain_major(&head.name) == Some(head.major)
+        && let Ok(content) = InstalledPackages::read(head, installed_packages)
+    {
+        let (installed, _) = content.inventory()?.encode()?;
+        app.package.toolchain = installed == archive.head;
+    }
+    Ok(app)
+}
+
 pub(super) fn options(
     invocation: &mut Request<Opt>,
     command: &str,

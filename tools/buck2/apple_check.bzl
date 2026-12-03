@@ -65,6 +65,8 @@ def apple_metadata_checks(targets):
         "Cargo.toml",
         "rust-toolchain.toml",
         "docs/PRIMER.md",
+        "docs/FIRST-DAY.md",
+        "docs/COOKBOOK.md",
         "docs/launch-settings.md",
         "docs/operator-settings.md",
         "deploy/pkg/config/registry.json",

@@ -1,5 +1,4 @@
-//! `hirsel build --workspace` and `hirsel test --workspace` (cli.md, Building a
-//! workspace): every member's request in one compiler session. The members run
+//! Workspace check, build and test: every member's request in one compiler session. The members run
 //! at once on the jobs pool and share the session's exact derivations
 //! ([`hirsel_core_driver::working_sets::share_workspace`]); each prints into
 //! its own capture ([`hirsel_guard::output`]), which prints in member order.
@@ -49,17 +48,72 @@ impl Turn {
     }
 }
 
-pub(super) fn run(
+pub(super) fn route(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    invocation: Request<Opt>,
+    sdk_describe: bool,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
+    if invocation.options.contains(&Opt::Workspace) {
+        run(compiler, invocation)
+    } else if let Some(manifest) = check_root(&invocation) {
+        run_manifest(compiler, invocation, manifest)
+    } else {
+        run_compiler(compiler, invocation, None, sdk_describe)
+    }
+}
+
+fn run(
     compiler: hirsel_core_ids::CompilerIdentity,
     invocation: Request<Opt>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
-    if invocation.options.iter().any(|option| {
+    if !member_options(&invocation) {
+        return Err(
+            "--workspace runs every member and refuses -o, --entry, --recipe, --inputs, --against, \
+                    --emit, --json, --resident, --metrics, --manifest, \
+                    --logical-charge-report, --coverage-out and --test-outputs"
+                .into(),
+        );
+    }
+    let root = invocation.positional.as_deref().unwrap_or(".");
+    let manifest = read_root(root)?.ok_or_else(|| {
+        format!(
+            "{root}/{MANIFEST}: --workspace needs a workspace root; this is no workspace manifest"
+        )
+    })?;
+    run_manifest(compiler, invocation, manifest)
+}
+
+fn read_root(root: &str) -> Result<Option<Manifest>, Box<dyn std::error::Error>> {
+    let directory = Path::new(root);
+    let manifest = hirsel_pkg::package_workspace::read_manifest(
+        &hirsel_pkg::package_files::open_directory(directory)
+            .map_err(|error| format!("{root}: {error}"))?,
+        directory,
+    )?
+    .map(|file| Manifest::parse(&file.bytes, &directory.join(MANIFEST)))
+    .transpose()?;
+    Ok(manifest.filter(|manifest| manifest.workspace.is_some()))
+}
+
+fn check_root(invocation: &Request<Opt>) -> Option<Manifest> {
+    if invocation.command.name != "check" || !member_options(invocation) {
+        return None;
+    }
+    // Let ordinary discovery report malformed manifests and invalid paths.
+    read_root(invocation.positional.as_deref().unwrap_or("."))
+        .ok()
+        .flatten()
+}
+
+fn member_options(invocation: &Request<Opt>) -> bool {
+    !invocation.options.iter().any(|option| {
         matches!(
             option,
             Opt::Output(_)
                 | Opt::Entry(_)
                 | Opt::Recipe(_)
                 | Opt::Inputs(_)
+                | Opt::CheckAgainst(_)
                 | Opt::Emit(_)
                 | Opt::Json
                 | Opt::Resident
@@ -69,34 +123,19 @@ pub(super) fn run(
                 | Opt::CoverageOut(_)
                 | Opt::TestOutputs(_)
         )
-    }) {
-        return Err(
-            "--workspace runs every member and refuses -o, --entry, --recipe, --inputs, \
-                    --emit, --json, --resident, --metrics, --manifest, \
-                    --logical-charge-report, --coverage-out and --test-outputs"
-                .into(),
-        );
-    }
+    })
+}
+
+fn run_manifest(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    invocation: Request<Opt>,
+    manifest: Manifest,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
     let root = invocation.positional.clone().unwrap_or_else(|| ".".into());
-    let manifest_path = Path::new(&root).join(MANIFEST);
-    let manifest = hirsel_pkg::package_workspace::read_manifest(
-        &std::fs::File::open(&root).map_err(|error| format!("{root}: {error}"))?,
-        Path::new(&root),
-    )?
-    .map(|file| Manifest::parse(&file.bytes, &manifest_path))
-    .transpose()?;
-    let Some(Manifest {
-        package,
-        workspace: Some(workspace),
-        ..
-    }) = manifest
-    else {
-        return Err(format!(
-            "{}: --workspace needs a workspace root; this is no workspace manifest",
-            manifest_path.display()
-        )
-        .into());
-    };
+    let Manifest {
+        package, workspace, ..
+    } = manifest;
+    let workspace = workspace.expect("workspace manifest");
     // A root that is also a package is its own first member.
     let mut members: Vec<String> = package
         .as_ref()
@@ -294,7 +333,9 @@ fn run_member(
             }) {
                 Ok(Outcome::Exit(code)) => (code, None),
                 Ok(Outcome::Test(session)) => (0, Some(session)),
-                Ok(Outcome::Launch(_)) => unreachable!("a build or test request launches nothing"),
+                Ok(Outcome::Launch(_)) => {
+                    unreachable!("a workspace member request launches nothing")
+                }
                 Err(error) => (report_request_error(error.as_ref()), None),
             }
         });
@@ -306,6 +347,50 @@ fn run_member(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_workspace_root_checks_every_member_and_keeps_member_selection() {
+        use hirsel_native_fixtures::PackageLaw;
+        let law = PackageLaw::new();
+        law.write(
+            "hirsel.hcfg",
+            "pkg_v1.Workspace(members: [\"bad\", \"good\"])\n",
+        );
+        law.library(
+            "good",
+            "local/good",
+            "1.0.0",
+            "pub fn good() -> u64 { 1u64 }\n",
+            "",
+        );
+        law.library(
+            "bad",
+            "local/bad",
+            "1.0.0",
+            "pub fn bad() -> u64 { true }\n",
+            "",
+        );
+
+        PackageLaw::pass(law.run(&["check", "good"]));
+        for args in [&["check"][..], &["check", "--workspace", "."]] {
+            let (status, out, err) = law.run(args);
+            assert_eq!(status, Some(1), "{out}{err}");
+            let rows: Vec<_> = out
+                .lines()
+                .map(|line| line.split(':').next().unwrap())
+                .collect();
+            assert_eq!(rows, ["== bad", "not accepted", "== good", "accepted"]);
+            assert!(err.contains("bad/bad.hirsel:1:"), "{err}");
+            assert!(err.contains("members that failed: bad (exit 1)"), "{err}");
+        }
+        law.write("bad/bad.hirsel", "pub fn bad() -> u64 { 2u64 }\n");
+        let out = PackageLaw::pass(law.run(&["check"]));
+        let rows: Vec<_> = out
+            .lines()
+            .map(|line| line.split(':').next().unwrap())
+            .collect();
+        assert_eq!(rows, ["== bad", "accepted", "== good", "accepted"]);
+    }
 
     #[test]
     fn member_has_tests_skips_testless_and_keeps_tested_or_broken() {

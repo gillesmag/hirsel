@@ -137,19 +137,22 @@ fn print_format_refusal(
     }
 }
 
-/// docs/PRIMER.md, which `hirsel explain primer` prints.
-const PRIMER: &str = include_str!("../../../docs/PRIMER.md");
+const GUIDES: &[(&str, &str)] = &[
+    ("primer", include_str!("../../../docs/PRIMER.md")),
+    ("first-day", include_str!("../../../docs/FIRST-DAY.md")),
+    ("cookbook", include_str!("../../../docs/COOKBOOK.md")),
+];
 
 pub fn explain(
     rule: Option<&str>,
     list: bool,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if rule == Some("primer") && !list {
+    if !list && let Some(&(name, text)) = GUIDES.iter().find(|(name, _)| Some(*name) == rule) {
         if json {
-            println!("{}", serde_json::json!({"name": "primer", "text": PRIMER}));
+            println!("{}", serde_json::json!({"name": name, "text": text}));
         } else {
-            print!("{PRIMER}");
+            print!("{text}");
         }
         return Ok(());
     }

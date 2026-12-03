@@ -617,6 +617,12 @@ diagnostics ([PROG-7](diagnostics.md#prog-7-one-rule-one-site)). It exits 0
 when the package is accepted, 1 when it has diagnostics, and 2 when the request
 is invalid or the compiler could not finish the check.
 
+At a workspace root, `hirsel check` checks every member in one session, including
+the root package if present. `hirsel check --workspace [DIR]` requires a workspace
+manifest in `DIR`, which defaults to the current directory. Name a member to
+check it alone. Workspace requests follow the member order and exit rules under
+[Workspace commands](#workspace-commands).
+
 With `--json` it writes the v1 document described under
 [Operator reads](#operator-reads), with contract `read`. A refused
 package sets `error.code` to `CheckRefused`. A request that cannot be made, or
@@ -744,17 +750,18 @@ checking source. Its `result` is `{ accepted, native }`.
 Its outcome kind is `Published` with effect `committed`, and its `result` is
 `{ recipe }`, the recipe's hash.
 
-### Building a workspace
+### Workspace commands
 
-`hirsel build --workspace [DIR]` and `hirsel test --workspace [DIR]` run the
+`hirsel check --workspace [DIR]`, `hirsel build --workspace [DIR]` and
+`hirsel test --workspace [DIR]` run the
 request for every member of the workspace whose root manifest is in DIR, the
 current directory by default, in one compiler session. A DIR without a
 workspace record is refused. The members are the root's `members` in the
 order listed, after the root itself when its manifest also has a package
 record ([packages](packages.md#4-workspaces)).
 
-Each member is built or tested as `hirsel build DIR/MEMBER` or
-`hirsel test DIR/MEMBER` with the same options builds or tests it, and a
+Each member is checked, built or tested with the same options as a direct
+request on `DIR/MEMBER`. A
 build delivers its executable to `program` in the member's directory. A
 member's outputs are the same bytes as that member's request alone, on any
 number of jobs. The members share the session's exact derivations, so the
@@ -770,7 +777,7 @@ on standard error, `hirsel: members that failed: MEMBER (exit CODE), ...`,
 names each member that exited nonzero, and the command exits with the first
 such member's code, or 0.
 
-`--workspace` refuses `-o`, `--entry`, `--recipe`, `--inputs`, `--emit`,
+`--workspace` refuses `-o`, `--entry`, `--recipe`, `--inputs`, `--against`, `--emit`,
 `--json`, `--resident`, `--metrics`, `--manifest`,
 `--logical-charge-report`, `--coverage-out` and `--test-outputs`, which
 name one package or one output.

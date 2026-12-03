@@ -5,7 +5,7 @@ use hirsel_core_driver::reachability::authority::card::{
     Card, Cards, Reached, carried_names, names,
 };
 use hirsel_core_driver::{CheckRequest, Driver};
-use hirsel_pkg::package_lock::{Lock, Mode, make_rows};
+use hirsel_pkg::package_lock::{Lock, Mode, Row, make_rows};
 use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::Workspace;
@@ -63,7 +63,7 @@ fn check_key(
         hirsel_core_driver::request_record::Limits::current(),
     ))?;
     Ok(Some(hirsel_core_ids::ContentHash::of_parts(
-        "hirsel.package-authority.v2",
+        "hirsel.package-authority.v3",
         [&inputs[..]],
     )))
 }
@@ -181,9 +181,29 @@ struct BindingRow {
     authority: Option<Vec<&'static str>>,
 }
 
-fn bindings(resolution: &Resolution) -> BTreeMap<Id, Vec<BindingRow>> {
+fn audited_packages<'a>(
+    rows: &'a BTreeMap<Id, Row>,
+    roots: impl IntoIterator<Item = &'a Id>,
+) -> BTreeSet<&'a Id> {
+    let mut pending: Vec<_> = roots.into_iter().collect();
+    let mut packages = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if let Some(row) = rows.get(id)
+            && !row.is_toolchain()
+            && packages.insert(id)
+        {
+            pending.extend(&row.edges);
+        }
+    }
+    packages
+}
+
+fn bindings(resolution: &Resolution, packages: &BTreeSet<&Id>) -> BTreeMap<Id, Vec<BindingRow>> {
     let mut rows = BTreeMap::<_, Vec<_>>::new();
-    for member in resolution.workspace.members.values() {
+    for (id, member) in &resolution.workspace.members {
+        if !packages.contains(id) {
+            continue;
+        }
         for (alias, id) in &member.aliases {
             rows.entry(id.clone()).or_default().push(BindingRow {
                 row: format!("{}: dependencies.{alias}", member.manifest_path.display()),
@@ -192,7 +212,7 @@ fn bindings(resolution: &Resolution) -> BTreeMap<Id, Vec<BindingRow>> {
         }
     }
     for (id, root) in &resolution.published {
-        if resolution.workspace.members.contains_key(id) {
+        if !packages.contains(id) || resolution.workspace.members.contains_key(id) {
             continue;
         }
         for (alias, (child, _)) in &resolution.libraries[root].content.bindings {
@@ -345,7 +365,7 @@ fn since(
     for id in head.keys().chain(base.keys()).collect::<BTreeSet<_>>() {
         let after = head.get(id).unwrap_or(&gone);
         let diff = crate::package_update::report::Diff::between(base.get(id), after);
-        refused |= diff.widens() || after.reached.unresolved.is_some();
+        refused |= diff.widens() || diff.removes_noalloc() || after.reached.unresolved.is_some();
         if diff.is_empty() {
             continue;
         }
@@ -472,18 +492,28 @@ pub(crate) fn run(
         .values()
         .any(|f| f.status != "active" || !f.advisories.is_empty());
     let mut checked = check(compiler, &resolution, selected)?;
-    let mut bindings = bindings(&resolution);
+    let rows = make_rows(&resolution);
+    let audited = audited_packages(
+        &rows,
+        resolution
+            .workspace
+            .members
+            .keys()
+            .filter(|id| selected.is_none_or(|selected| selected == *id)),
+    );
+    let mut bindings = bindings(&resolution, &audited);
     let mut packages = Vec::new();
-    for (id, row) in make_rows(&resolution) {
-        let (Some(version), Some(bindings)) = (row.version(), bindings.remove(&id)) else {
+    for id in audited {
+        let row = &rows[id];
+        let (Some(version), Some(bindings)) = (row.version(), bindings.remove(id)) else {
             continue;
         };
-        let finding = findings.get(&id);
+        let finding = findings.get(id);
         let card = checked.cards.remove(&id.compiler_id());
         if card.is_none() && finding.is_none() {
             continue;
         }
-        if selected == Some(&id) {
+        if selected == Some(id) {
             continue;
         }
         let version = version.to_string();
@@ -514,7 +544,7 @@ pub(crate) fn run(
                 println!("  tested: {tested}");
             }
             if let Some(finding) = finding {
-                crate::package_audit::registry::report(&finding, &id);
+                crate::package_audit::registry::report(finding, id);
             }
             if let Some(card) = card {
                 print_card(&card);

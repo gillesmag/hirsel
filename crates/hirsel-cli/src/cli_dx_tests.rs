@@ -149,6 +149,69 @@ fn explain_library_known_matches_the_module_aliases() {
 }
 
 #[test]
+fn explain_has_offline_first_day_and_cookbook_guides() {
+    use hirsel_native_fixtures::PackageLaw;
+    let law = PackageLaw::new();
+    for (topic, text) in [
+        ("first-day", include_str!("../../../docs/FIRST-DAY.md")),
+        ("cookbook", include_str!("../../../docs/COOKBOOK.md")),
+    ] {
+        assert_eq!(PackageLaw::pass(law.tool(&["explain", topic])), text);
+        let out = PackageLaw::pass(law.tool(&["explain", topic, "--json"]));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&out).unwrap(),
+            serde_json::json!({"name": topic, "text": text})
+        );
+    }
+}
+
+#[test]
+fn inspect_reads_a_local_toolchain_package_archive() {
+    use hirsel_native_fixtures::PackageLaw;
+    use hirsel_pkg::package_content::{Content, Id, Library, PackageArchive, Source};
+    use std::collections::BTreeMap;
+
+    let law = PackageLaw::new();
+    let content = Content {
+        id: Id {
+            name: "runner".into(),
+            major: 1,
+        },
+        version: hirsel_pkg::package_manifest::name::Version::parse("1.0.0").unwrap(),
+        min_hirsel: hirsel_core_ids::hirsel_version::Core::LOCAL,
+        bindings: BTreeMap::new(),
+        files: BTreeMap::from([(
+            "example.hirsel".into(),
+            Source {
+                module: vec!["example".into()],
+                bytes: bytes::Bytes::from_static(
+                    b"pub fn answer() -> u64 { 42u64 }\nfn hidden() -> u64 { 0u64 }\n",
+                ),
+            },
+        )]),
+        foreign: BTreeMap::new(),
+    };
+    let (head, encoded) = content.inventory().unwrap().encode().unwrap();
+    let archive = PackageArchive::encode(
+        head,
+        &BTreeMap::from([(
+            head,
+            Library {
+                content,
+                encoded: encoded.into(),
+            },
+        )]),
+    )
+    .unwrap();
+    law.write("runner.hpkg", archive);
+
+    assert_eq!(
+        PackageLaw::pass(law.run(&["inspect", "runner.hpkg"])),
+        "runner@1/example/answer\tpub fn answer() -> u64\n",
+    );
+}
+
+#[test]
 fn command_schemas_keep_documented_flag_ownership_and_defaults() {
     use hirsel_cli_args::{CompilerOption, Invocation, ServeOption};
     use hirsel_core_ids::prof_settings::MemMode;

@@ -66,6 +66,8 @@ hirsel op decide @deploy-plan.json --context "$HIRSEL_CONTEXT" --wait
 
 Approve only after checking the plan. Review any later held stage before deciding it.
 
+Run `hirsel explain first-day` or `hirsel explain cookbook` to read either guide offline.
+
 ## Publish a library
 
 Create a library with `hirsel new mylib --lib`, enter `mylib`, and set a scoped package name in `hirsel.hcfg`. For an enrolled scope, make your publisher or owner key available to the CLI.
