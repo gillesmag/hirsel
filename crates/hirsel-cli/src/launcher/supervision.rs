@@ -294,11 +294,10 @@ impl ChildSupervisor {
     ) {
         let child = launch.child();
         if let Err(error) = self.inc_active(&child) {
+            let refusal = Refusal::Spawn(error.to_string());
+            Self::log_certs_refusal(&child, &refusal);
             notices.push(ChildNotice::ClaimReleased(child.clone()));
-            notices.push(ChildNotice::Event(Event::Refused(
-                child,
-                Refusal::Spawn(error.to_string()),
-            )));
+            notices.push(ChildNotice::Event(Event::Refused(child, refusal)));
             return;
         }
         if self.pending.len() >= MAX_CONCURRENT_STARTS {
@@ -315,6 +314,7 @@ impl ChildSupervisor {
         refusal: Refusal,
         notices: &mut Vec<ChildNotice>,
     ) {
+        Self::log_certs_refusal(child, &refusal);
         let _ = self.dec_active(child);
         notices.push(ChildNotice::ClaimReleased(child.clone()));
         notices.push(ChildNotice::Event(Event::Refused(child.clone(), refusal)));
@@ -444,11 +444,10 @@ impl ChildSupervisor {
             &mut exits,
             notices,
         ) {
+            let refusal = Refusal::Spawn(error.to_string());
+            Self::log_certs_refusal(&child, &refusal);
             notices.push(ChildNotice::ClaimReleased(child.clone()));
-            notices.push(ChildNotice::Event(Event::Refused(
-                child.clone(),
-                Refusal::Spawn(error.to_string()),
-            )));
+            notices.push(ChildNotice::Event(Event::Refused(child.clone(), refusal)));
             self.check_retired(&child.group, notices);
             return;
         }
@@ -495,11 +494,10 @@ impl ChildSupervisor {
                     exits,
                     notices,
                 ) {
+                    let refusal = Refusal::Spawn(error.to_string());
+                    Self::log_certs_refusal(child, &refusal);
                     notices.push(ChildNotice::ClaimReleased(child.clone()));
-                    notices.push(ChildNotice::Event(Event::Refused(
-                        child.clone(),
-                        Refusal::Spawn(error.to_string()),
-                    )));
+                    notices.push(ChildNotice::Event(Event::Refused(child.clone(), refusal)));
                     self.check_retired(&child.group, notices);
                 }
                 Ok(())
@@ -519,11 +517,10 @@ impl ChildSupervisor {
                     cleanup_cgroup(group)?;
                 }
                 self.dec_active(child)?;
+                let refusal = Refusal::Spawn(error.to_string());
+                Self::log_certs_refusal(child, &refusal);
                 notices.push(ChildNotice::ClaimReleased(child.clone()));
-                notices.push(ChildNotice::Event(Event::Refused(
-                    child.clone(),
-                    Refusal::Spawn(error.to_string()),
-                )));
+                notices.push(ChildNotice::Event(Event::Refused(child.clone(), refusal)));
                 self.check_retired(&child.group, notices);
                 Ok(())
             }
@@ -933,6 +930,7 @@ impl ChildSupervisor {
             report,
             readable: sample,
         };
+        self.log_certs_exit(child, &end);
         if let Some(kept) = self.children.get_mut(child) {
             kept.state.phase = Phase::Exited(end.clone());
         }

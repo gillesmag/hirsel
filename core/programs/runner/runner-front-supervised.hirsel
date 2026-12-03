@@ -426,6 +426,36 @@ fn supervise_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random, take certs: 
         project_names, edge_limits())
 }
 
+// Cap HTTP/3's upfront task reservation inside `platform_main`'s 1 GiB root limit so HTTP,
+// HTTPS, feeds, H3, and attached Place Front groups always fit together.
+const INGRESS_H3_BUDGET_CAP: u64 = 268435456u64
+
+pub fn ingress_h3_limits(budget_cap: u64, connections_cap: u64) -> Option[(EdgeH3Limits, u64)] {
+    let mut h3_limits = edge_h3_limits()
+    let capped = order.min(int.widen(h3_limits.connections_max), order.max(connections_cap, 1u64))
+    h3_limits.connections_max = int.truncate(capped)
+    if h3_limits.unvalidated_max > h3_limits.connections_max {
+        h3_limits.unvalidated_max = h3_limits.connections_max
+    }
+    h3_limits.max_streams_bidi = order.min(h3_limits.max_streams_bidi, 64u64)
+    h3_limits.initial_max_data = order.min(h3_limits.initial_max_data, 1048576u64)
+    h3_limits.initial_max_stream_data = order.min(h3_limits.initial_max_stream_data, 131072u64)
+    loop {
+        if let Some(bytes_needed) = edge_h3_task_bytes(h3_limits) {
+            if bytes_needed <= budget_cap {
+                return Some((h3_limits, bytes_needed))
+            }
+        }
+        if h3_limits.connections_max <= 1u32 {
+            return None
+        }
+        h3_limits.connections_max = h3_limits.connections_max / 2u32
+        if h3_limits.unvalidated_max > h3_limits.connections_max {
+            h3_limits.unvalidated_max = h3_limits.connections_max
+        }
+    }
+}
+
 fn supervise_ingress_loop(take session: Socket, take directory: FrontDirectory, take to: Sender[
     IngressEvent], take from: Receiver[IngressEvent], take https_listener: Option[Listener],
     take http_listener: Option[Listener], take quic_socket: Option[UdpSocket], tasks: Tasks,
@@ -525,8 +555,8 @@ fn supervise_ingress_loop(take session: Socket, take directory: FrontDirectory, 
                         run_edge_https) ?=> |(cap, _)| hosting_shortage(cap)
                     list.push(mut edge_running, take serving)
                     if let Some(take quic_sock) = replace(mut pending_quic, None) {
-                        let h3_limits = edge_h3_limits()
-                        let Some(h3_bytes) = edge_h3_task_bytes(h3_limits) else {
+                        let Some((h3_limits, h3_bytes)) = ingress_h3_limits(INGRESS_H3_BUDGET_CAP,
+                            limits.connections_max) else {
                             return Error(Missing("edge h3 budget"))
                         }
                         let (h3_stop, h3_stopped): (Sender[u64], Receiver[u64]) = channel.new(1u64)

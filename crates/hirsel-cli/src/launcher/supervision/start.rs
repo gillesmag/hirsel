@@ -1,7 +1,7 @@
 use super::{
-    Child, ChildNotice, ChildProgram, ChildReport, ChildState, ChildSupervisor, Event, Kept, Mode,
-    PreparedChild, Process, Readiness, Refusal, Role, RunningChild, Watch, WatchTarget, front,
-    spawn, spawn_child,
+    Child, ChildNotice, ChildProgram, ChildReport, ChildState, ChildSupervisor, End, Event, Kept,
+    Mode, PreparedChild, Process, Readiness, Refusal, Role, RunningChild, Status, Watch,
+    WatchTarget, front, spawn, spawn_child,
 };
 use crate::launcher::{
     Images,
@@ -284,6 +284,37 @@ impl ChildSupervisor {
                 child.group.name
             );
             self.signal(child, libc::SIGKILL);
+        }
+    }
+
+    pub(super) fn log_certs_refusal(child: &Child, refusal: &Refusal) {
+        if child.group.name == "certs@1" {
+            eprintln!(
+                "hirsel launcher: certs@1 ({:?}) start refused: {refusal:?}",
+                child.role
+            );
+        }
+    }
+
+    pub(super) fn log_certs_exit(&self, child: &Child, end: &End) {
+        let store_accepted = self
+            .children
+            .get(child)
+            .is_some_and(|kept| kept.state.store_accepted);
+        if child.group.name == "certs@1"
+            && (!store_accepted || !matches!(end.status, Status::Code(0)))
+        {
+            eprintln!(
+                "hirsel launcher: certs@1 ({:?}) ended ({:?}, report={:?}, store_accepted={store_accepted}){}",
+                child.role,
+                end.status,
+                end.report,
+                if !store_accepted {
+                    " — failed before PlaceOpened (check certs_host stderr or stale Store schema across toolchain upgrade)"
+                } else {
+                    ""
+                }
+            );
         }
     }
 }

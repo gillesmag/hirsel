@@ -18,8 +18,8 @@ edges = ["std@1"]
 [[package]]
 id = "hirsel.ai/certs@1"
 version = "1.0.0"
-root = "sha256:b5748a5d10b3aa59eb68a4ba85fad4b8c714b9ed72961888fb7d640435c9c41d"
-source = "git:https://github.com/hirsel-lang/certs#9ad6307948b48b11e405ef5e73c72caa2bca351e/certs"
+root = "sha256:6008ce5db7789b0a82a9a01716ab11c9c2e609fb76298da0d473eb26576a2cef"
+source = "git:https://github.com/hirsel-lang/certs#05e545b9b8da1b71ff128a7db24ecf04192cd4a2/certs"
 edges = ["hirsel.ai/acme@1", "hirsel.ai/dns_cloudflare@1", "hirsel.ai/dns_route53@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "runner@1", "std@1", "store@1"]
 
 [[package]]

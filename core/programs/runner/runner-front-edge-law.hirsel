@@ -1111,6 +1111,7 @@ type SupervisedEdgeLawJob: send {
     from: Receiver[IngressEvent],
     https_listener: Option[Listener],
     http_listener: Option[Listener],
+    quic_socket: Option[UdpSocket],
     certs: std.https.Server,
     limits: EdgeLimits,
     tasks: Tasks,
@@ -1122,9 +1123,9 @@ type SupervisedEdgeLawJob: send {
 fn run_supervised_edge_law(take job: SupervisedEdgeLawJob) -> Result[(), StartError] waits {
     let SupervisedEdgeLawJob(session: take session, directory: take directory, to: take to,
         from: take from, https_listener: take https_listener, http_listener: take http_listener,
-        certs: take certs, limits, tasks, clock, n, r) = take job
+        quic_socket: take quic_socket, certs: take certs, limits, tasks, clock, n, r) = take job
     supervise_ingress_loop(take session, take directory, take to, take from, take https_listener,
-        take http_listener, None, tasks, clock, n, r, take certs, true, false, limits)
+        take http_listener, take quic_socket, tasks, clock, n, r, take certs, true, false, limits)
 }
 
 // P0-1: Port-80 ACME HTTP-01 and 308 redirects must serve immediately on supervised ingress
@@ -1154,7 +1155,7 @@ fn edge_supervised_http01_responds_before_rows_ready(r: Random, tasks: Tasks) ->
     let supervisor = task.spawn(tasks, bytes 33554432u64, SupervisedEdgeLawJob(
         session: take ctrl_server, directory: share_directory(directory), to: take to,
         from: take from, https_listener: Some(take https_l), http_listener: Some(take http_l),
-        certs: take certs, limits, tasks, clock, n, r), run_supervised_edge_law)
+        quic_socket: None, certs: take certs, limits, tasks, clock, n, r), run_supervised_edge_law)
     // Deliver a routes table while `rows_ready` stays false (no `certs@1` Place registered).
     let table = EdgeRoutesTable(catalog: store.StoreId(hi: 1u64, lo: 1u64), position: 1u64, rows: [
         EdgeFeedRow(group: "web", incarnation: 1u64,
@@ -1232,6 +1233,92 @@ fn edge_supervised_http01_responds_before_rows_ready(r: Random, tasks: Tasks) ->
     let _ = task.cancel_join(take dir_task)
     let _ = task.cancel_join(take sim_driver)
     Ok(())
+}
+
+// P0-1a (9232): Supervised ingress with public HTTP + HTTPS + QUIC sockets must keep its
+// HTTP/3 task allowance inside platform_main's 1 GiB root budget so `IngressRowsReady`
+// never crashes `supervise_ingress_loop` with `Error(Full(_))`.
+@test
+fn edge_supervised_h3_budget_fits_platform_root_and_survives_rows_ready(r: Random, tasks: Tasks) ->
+    Result[(), String] waits {
+    let Some((h3_limits, h3_bytes)) = ingress_h3_limits(INGRESS_H3_BUDGET_CAP,
+        edge_limits().connections_max) else {
+        return Error("ingress_h3_limits returned None for INGRESS_H3_BUDGET_CAP")
+    }
+    if h3_bytes > INGRESS_H3_BUDGET_CAP || h3_limits.connections_max == 0u32 {
+        return Error("ingress_h3_limits exceeded budget cap or dropped all connections")
+    }
+    let Some(http_bytes) = edge_http_task_bytes(edge_limits()) else {
+        return Error("edge_http_task_bytes returned None")
+    }
+    let Some(https_bytes) = edge_https_task_bytes(edge_limits()) else {
+        return Error("edge_https_task_bytes returned None")
+    }
+    if http_bytes + https_bytes + h3_bytes >= 536870912u64 {
+        return Error("combined HTTP + HTTPS + H3 task budgets do not fit inside platform_main")
+    }
+    let (clock, take clock_hand0) = provide.clock(1000000u64, 1700000000000u64)
+    let mut clock_hand = take clock_hand0
+    let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
+    let h3_env = h3_sim_env(tasks, 9232u64, 0u64)
+    let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
+    let (take ctrl_listener, ctrl_addr) = result.unwrap(
+        host.listen(n, std.net.localhost(9002u16), 4u16))
+    let mut ctrl_l = take ctrl_listener
+    let ctrl_client = result.unwrap(host.connect(n, ctrl_addr, Never))
+    let (take ctrl_server, _) = result.unwrap(host.accept(mut ctrl_l, Never))
+    let (take _ctrl_r, take ctrl_w0) = net.split(take ctrl_client)
+    let mut ctrl_w = take ctrl_w0
+    let (take https_l, https_addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 8u16))
+    let (take http_l, _) = result.unwrap(host.listen(n, std.net.localhost(80u16), 8u16))
+    let (take quic_udp, _) = result.unwrap(
+        host.udp_bind(h3_env.udp_net, std.net.localhost(443u16), h3_law_udp_opts()))
+    let (take e, roots) = edge_law_setup(r)
+    let certs = edge_certificates(e)
+    let (to, from): (Sender[IngressEvent], Receiver[IngressEvent]) = channel.new(64u64)
+    let rows_ready_tx = channel.sender(to)
+    let limits = EdgeLimits(connections_max: 4u64, handshakes_max: 2u64)
+    let supervisor = task.spawn(tasks, bytes 41943040u64, SupervisedEdgeLawJob(
+        session: take ctrl_server, directory: share_directory(directory), to: take to,
+        from: take from, https_listener: Some(take https_l), http_listener: Some(take http_l),
+        quic_socket: Some(take quic_udp), certs: take certs, limits, tasks, clock, n, r),
+        run_supervised_edge_law)
+    let table = EdgeRoutesTable(catalog: store.StoreId(hi: 1u64, lo: 1u64), position: 1u64, rows: [
+        EdgeFeedRow(group: "web", incarnation: 1u64,
+        names: [EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
+        forward: EdgeFeedHttp("web", edge_default_routes()))])
+    let encoded_table = option.unwrap(encode_edge_routes(table))
+    let mut routes_order: Bytes = list.with_capacity(9u64 + list.len(encoded_table))
+    std.codec.put_u8(mut routes_order, INGRESS_ROUTES)
+    std.codec.put_u64(mut routes_order, 1u64)
+    list.append(mut routes_order, encoded_table)
+    if !send_frame(mut ctrl_w, routes_order, INGRESS_ORDER_MAX, Never) {
+        return Error("failed to send INGRESS_ROUTES to supervised ingress")
+    }
+    let _ = channel.send(rows_ready_tx, IngressRowsReady)
+    let _ = core.clock.idle(mut clock_hand)
+    let Some((take _tls_r, take _tls_w)) = edge_law_dial_tls(n, https_addr, roots) else {
+        let _ = take ctrl_w
+        let _ = task.cancel_join(take supervisor)
+        let _ = task.cancel_join(take dir_task)
+        let _ = task.cancel_join(take sim_driver)
+        h3_sim_env_stop(take h3_env)
+        return Error("supervised ingress with QUIC died or refused 443 after IngressRowsReady")
+    }
+    let _ = take ctrl_w
+    let _ = core.clock.idle(mut clock_hand)
+    core.clock.advance_to(mut clock_hand, host.mono_ns(clock) + EDGE_STOP_GRACE_NS + 1000000000u64)
+    let outcome = task.join(take supervisor)
+    let _ = take directory
+    let _ = task.cancel_join(take dir_task)
+    let _ = task.cancel_join(take sim_driver)
+    h3_sim_env_stop(take h3_env)
+    match take outcome {
+        Ok(Ok(())) => Ok(()),
+        Ok(Error(Full(_))) => Error(
+            "supervise_ingress_loop exited with Full(capacity) when spawning H3"),
+        _ => Error("supervise_ingress_loop did not drain cleanly"),
+    }
 }
 
 // P0-2: TLS-ALPN-01 must accept `"acme-tls/1"` anywhere in the client's ALPN offer list

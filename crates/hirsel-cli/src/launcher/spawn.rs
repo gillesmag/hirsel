@@ -563,11 +563,19 @@ pub(super) fn spawn_child(
     let stdin = input.as_ref().unwrap_or(&null);
     let stdout = answer.as_ref().map_or(&null, |(out, _)| out);
     #[cfg(test)]
-    let stderr = stderr.unwrap_or(&null);
+    let stderr_fd = stderr.unwrap_or(&null).as_raw_fd();
     #[cfg(not(test))]
-    let stderr = &null;
-    for (source, target) in [(stdin, 0), (stdout, 1), (stderr, 2)] {
-        slots.push((above_launch_slots(source.as_raw_fd())?, target));
+    let stderr_fd = if image.edge.is_some() {
+        libc::STDERR_FILENO
+    } else {
+        null.as_raw_fd()
+    };
+    for (source_fd, target) in [
+        (stdin.as_raw_fd(), 0),
+        (stdout.as_raw_fd(), 1),
+        (stderr_fd, 2),
+    ] {
+        slots.push((above_launch_slots(source_fd)?, target));
     }
     let serving = matches!(launch.mode, Mode::Serving(..));
     let telemetry = super::telemetry::inherit(

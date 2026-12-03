@@ -9,8 +9,9 @@ use std::io;
 use std::net::{TcpListener, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
 
 use super::control_session::Conn;
@@ -83,6 +84,46 @@ pub(crate) struct Ingress {
 
 fn wrap_error(step: impl std::fmt::Display, error: io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{step}: {error}"))
+}
+
+fn try_wait_pid(pid: libc::pid_t) -> io::Result<Option<ExitStatus>> {
+    let mut status = 0;
+    loop {
+        // SAFETY: the caller owns this child and waitpid writes one status without blocking.
+        let result = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+        if result == pid {
+            return Ok(Some(ExitStatus::from_raw(status)));
+        }
+        if result == 0 {
+            return Ok(None);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+fn describe_exit_status(status: ExitStatus) -> String {
+    if let Some(code) = status.code() {
+        format!("exited with status {code}")
+    } else if let Some(signal) = status.signal() {
+        format!("terminated by signal {signal}")
+    } else {
+        format!("ended ({status})")
+    }
+}
+
+fn format_ingress_loss(
+    pid: libc::pid_t,
+    reason: &str,
+    outcome: &str,
+    restart_delay: Duration,
+) -> String {
+    format!(
+        "hirsel launcher: ingress (pid {pid}) lost ({reason}; {outcome}); restarting in {}ms",
+        restart_delay.as_millis()
+    )
 }
 
 fn sealed_host_path(state: &Path) -> PathBuf {
@@ -471,7 +512,12 @@ impl Ingress {
         events: &[ReadyEvent],
         notices: &mut Vec<Notice>,
     ) -> io::Result<bool> {
-        let mut lost = false;
+        let mut loss_reason: Option<String> = None;
+        let mut set_lost = |reason: String| {
+            if loss_reason.is_none() {
+                loss_reason = Some(reason);
+            }
+        };
         if let Some(running) = &mut self.running {
             if let Some(delivery) = running.secret_delivery.as_mut()
                 && delivery.watch.fired(events)
@@ -482,7 +528,7 @@ impl Ingress {
                     Err(error) => {
                         eprintln!("hirsel launcher: cannot deliver ingress secret rights: {error}");
                         running.secret_delivery = None;
-                        lost = true;
+                        set_lost(format!("secret rights delivery failed: {error}"));
                     }
                 }
             }
@@ -497,7 +543,7 @@ impl Ingress {
                         }
                     }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                    Err(_) => lost = true,
+                    Err(error) => set_lost(format!("rights confirmation failed: {error}")),
                 }
             }
             running.control.flush();
@@ -519,17 +565,26 @@ impl Ingress {
                     (Some(4), Some(transfer), true) => notices.push(Notice::Ended(transfer)),
                     (Some(5), Some(0), false) => match std::str::from_utf8(rest) {
                         Ok(key) => notices.push(Notice::Sought(key.to_owned())),
-                        Err(_) => lost = true,
+                        Err(_) => set_lost("invalid UTF-8 in Sought frame from ingress".into()),
                     },
-                    _ => lost = true,
+                    _ => set_lost(format!(
+                        "invalid control frame (tag={:?}, len={})",
+                        frame.first(),
+                        frame.len()
+                    )),
                 }
             }
-            lost |= running.control.closed || running.exit.fired(events);
-            if !lost {
+            if running.exit.fired(events) {
+                set_lost("process exited".into());
+            } else if running.control.closed {
+                set_lost("control stream closed".into());
+            }
+            if loss_reason.is_none() {
                 running.control.watch()?;
             }
         }
-        if lost {
+        let lost = loss_reason.is_some();
+        if let Some(reason) = loss_reason {
             let running = self.running.take().expect("checked above");
             let Running {
                 process,
@@ -538,10 +593,34 @@ impl Ingress {
                 control,
                 ..
             } = running;
+            let pid = process.pid();
             drop((exit, rights, control));
-            let _ = process.signal(libc::SIGKILL);
-            let _ = wait_pid(process.pid());
-            self.due = Some(Instant::now() + self.delay);
+            let outcome = match try_wait_pid(pid) {
+                Ok(Some(status)) => describe_exit_status(status),
+                Ok(None) => {
+                    let _ = process.signal(libc::SIGKILL);
+                    match wait_pid(pid) {
+                        Ok(status) => format!("sent SIGKILL ({})", describe_exit_status(status)),
+                        Err(error) => format!("sent SIGKILL (waitpid failed: {error})"),
+                    }
+                }
+                Err(error) => {
+                    let _ = process.signal(libc::SIGKILL);
+                    match wait_pid(pid) {
+                        Ok(status) => format!(
+                            "waitpid check failed ({error}); sent SIGKILL ({})",
+                            describe_exit_status(status)
+                        ),
+                        Err(_) => format!("waitpid failed ({error}); sent SIGKILL"),
+                    }
+                }
+            };
+            let restart_delay = self.delay;
+            eprintln!(
+                "{}",
+                format_ingress_loss(pid, &reason, &outcome, restart_delay)
+            );
+            self.due = Some(Instant::now() + restart_delay);
             self.delay = (self.delay * 2).clamp(Duration::from_millis(250), RESTART_MAX);
         }
         if self.running.is_none() && self.due.is_some_and(|at| at <= Instant::now()) {
@@ -755,6 +834,71 @@ mod tests {
             msg.contains("unseal edge KEK generation 1")
                 && msg.contains(&edge_kek_path(state, 1).display().to_string()),
             "expected unseal step and edge.1 path in error: {msg}"
+        );
+    }
+
+    #[test]
+    fn ingress_loss_formats_exit_status_and_sigkill_reasons() {
+        let exited = format_ingress_loss(
+            4242,
+            "process exited",
+            &describe_exit_status(ExitStatus::from_raw(75 << 8)),
+            Duration::from_millis(250),
+        );
+        assert!(
+            exited.contains("pid 4242")
+                && exited.contains("process exited")
+                && exited.contains("exited with status 75")
+                && exited.contains("restarting in 250ms"),
+            "unexpected exit loss log: {exited}"
+        );
+
+        let killed = format_ingress_loss(
+            4243,
+            "control stream closed",
+            &format!(
+                "sent SIGKILL ({})",
+                describe_exit_status(ExitStatus::from_raw(libc::SIGKILL))
+            ),
+            Duration::from_millis(500),
+        );
+        assert!(
+            killed.contains("pid 4243")
+                && killed.contains("control stream closed")
+                && killed.contains("sent SIGKILL (terminated by signal 9)")
+                && killed.contains("restarting in 500ms"),
+            "unexpected sigkill loss log: {killed}"
+        );
+
+        // Live child exiting with status 75 is detected and reaped cleanly via `Ingress::turn`.
+        let dir = tempfile::tempdir().unwrap();
+        let helper = dir.path().join("exit75.sh");
+        fs::write(&helper, "#!/bin/sh\nexit 75\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let poll = Readiness::new().unwrap();
+        let mut ingress = Ingress::new(helper, dir.path().to_path_buf(), None, Vec::new(), None);
+        let mut notices = Vec::new();
+        assert!(!ingress.turn(&poll, &[], &mut notices).unwrap());
+        assert!(ingress.running.is_some());
+        let mut events = [ReadyEvent::EMPTY; 8];
+        let mut lost = false;
+        for _ in 0..10 {
+            let count = poll
+                .wait(Some(Duration::from_secs(2)), &mut events)
+                .unwrap();
+            if ingress.turn(&poll, &events[..count], &mut notices).unwrap() {
+                lost = true;
+                break;
+            }
+        }
+        assert!(lost, "exiting ingress child must be reported as lost");
+        assert!(
+            ingress.delay >= Duration::from_millis(250),
+            "restart backoff must advance after ingress loss"
         );
     }
 }

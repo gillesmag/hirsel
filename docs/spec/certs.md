@@ -55,7 +55,7 @@ pub fn carrier(take line: Line, tasks: Tasks, take ca: Receiver[Exchange], take 
 | `orders` | the order's step, its URLs, the new key as a `wrap` blob, `attempt`, `retry_at`, and whether it carries `replaces` | at most one live order per name |
 | `challenges` | `Http01(token)` → key authorisation, or `TlsAlpn01(name)` → the 32-byte digest | present only while an authorisation is pending |
 | `budget` | per `Budget` key, the commit times of the counted events inside its window | read before an order starts (CERT-3) |
-| `dns` | zone → the granted provider entry that answers DNS-01 for it | written by the operator |
+| `dns` | zone → the granted provider entry that answers DNS-01 for it (`"*"` is the default entry when a host grants one `host.certs.dns` provider) | synced from `host.certs.dns` or written by the operator |
 | `kek` | `{ gen, asked, refused, seq }` | one row: the generation new keys wrap under, the generation a rewrap was last asked for, and the one last refused (CERT-6) |
 
 - **One certificate per name.** Each `FrontName` has its own certificate, key and order.
@@ -228,8 +228,12 @@ back to another, because each failed validation counts against the CA's failure 
   when the authorisation settles. Each provider is one package: a credential and an HTTP
   API. Both calls are outside steps (CERT-2).
   - The zone is the `dns` row of the longest zone suffix of the name (a wildcard's `*.`
-    dropped). The row names a provider entry granted to the Place. A row naming an entry
-    the Place was not granted fails the attempt with `Ungranted`.
+    dropped), falling back to the host default key `"*"` (`DEFAULT_DNS_ZONE`) when
+    present. When a host configures a single `host.certs.dns` entry, `certs@1` syncs
+    `"*"` to that entry automatically; entries whose name is a valid DNS zone also
+    populate that zone unless overridden by an explicit operator `set_dns` row. The row
+    names a provider entry granted to the Place. A row naming an entry the Place was not
+    granted fails the attempt with `Ungranted`.
   - `present` runs before the challenge is marked ready. The challenge is not marked ready
     if `present` fails, and the attempt fails with cause `dns`. `clear` runs once the order
     moves past the authorisation or ends. A failed `clear` leaves the record and changes
