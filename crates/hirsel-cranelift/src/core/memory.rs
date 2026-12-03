@@ -184,6 +184,16 @@ impl Function<'_, '_, '_> {
                 align,
             } => {
                 let ctx = self.context;
+                if place == AllocPlace::ConstantCharge {
+                    let skipped = self
+                        .b
+                        .ins()
+                        .iconst(types::I64, hirsel_core_ir::CONSTANT_CHARGE_SKIPPED as i64);
+                    let zero = self.b.ins().iconst(types::I64, 0);
+                    self.set(result, skipped);
+                    self.set(available, zero);
+                    return Ok(());
+                }
                 let native_kind = match kind.cleanup(&self.input.types, self.layouts) {
                     Some(
                         hirsel_core_layout::Cleanup::Terminal | hirsel_core_layout::Cleanup::Fixed,

@@ -369,6 +369,7 @@ tags!(AllocPlace {
     6 => ByteTail(part0),
     7 => FileBuffer,
     8 => FilePartner(part0),
+    9 => ConstantCharge,
 });
 
 tags!(Counted {

@@ -713,14 +713,13 @@ impl FunctionEmitter<'_> {
                 align,
             } => {
                 let payer = match place {
-                    AllocPlace::Current
-                    | AllocPlace::Like(_)
-                    | AllocPlace::LentFrame(_)
-                    | AllocPlace::FileBuffer
-                    | AllocPlace::FilePartner(_)
-                    | AllocPlace::ByteHead
-                    | AllocPlace::ByteTail(_) => Payer::Current,
+                    AllocPlace::ConstantCharge => {
+                        self.put(result, &self.literal(result, CONSTANT_CHARGE_SKIPPED));
+                        self.put(available, &int(0));
+                        return Ok(());
+                    }
                     AllocPlace::Region(r) => Payer::Region(self.numeric(r)),
+                    _ => Payer::Current,
                 };
                 let (charge, size) = (self.numeric(charge), self.numeric(size));
                 let (block, room) = if let AllocPlace::LentFrame(frame) = place {

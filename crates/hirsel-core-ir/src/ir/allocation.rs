@@ -109,7 +109,15 @@ pub enum AllocPlace {
     FileBuffer,
     /// Partner of an exclusively lent first sequence, paid independently.
     FilePartner(ValueId),
+    /// A zero-sized receipt for an elided allocation's current-limit charge
+    /// during computed-constant evaluation (MEM-34). Other runs return
+    /// `CONSTANT_CHARGE_SKIPPED` instead of a block.
+    ConstantCharge,
 }
+
+/// The non-null result of a successful constant-only admission outside MEM-34.
+/// It is never a pointer to storage and must not be freed.
+pub const CONSTANT_CHARGE_SKIPPED: u64 = 1;
 
 impl AllocPlace {
     /// Runtime entry and optional first-buffer operand for a paired byte allocation.

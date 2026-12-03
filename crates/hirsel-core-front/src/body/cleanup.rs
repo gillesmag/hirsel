@@ -21,11 +21,11 @@ pub(super) enum Owner {
     },
     /// Remaining rows of a cut `Columns` (MEM-24): its row `column_drains` entry.
     Columns(u32),
-    /// A destructured resource's block, freed with its charge once its omitted
-    /// fields are cleaned (T3.7).
+    /// A destructured resource's block or a borrowed literal's MEM-34 receipt.
     Free {
         block: ValueId,
         charge: ValueId,
+        constant_only: bool,
     },
 }
 /// A statement temporary: an own value no consumer has taken yet.
@@ -409,8 +409,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.clean_drain(data, next, end, elem, n);
                 return;
             }
-            Owner::Free { block, charge } => {
-                self.inst(Inst::Free { block, charge }, n);
+            Owner::Free {
+                block,
+                charge,
+                constant_only,
+            } => {
+                if constant_only {
+                    self.refund_literal_charge(block, charge, n);
+                } else {
+                    self.inst(Inst::Free { block, charge }, n);
+                }
                 return;
             }
             Owner::Columns(i) => {
@@ -457,7 +465,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if let Some(charge) = self.e.resource_charge(id)
                 && let Some(charge) = self.konst(Ty::Scalar(Scalar::U64), charge, n)
             {
-                self.owners.push(Owner::Free { block, charge });
+                self.owners.push(Owner::Free {
+                    block,
+                    charge,
+                    constant_only: false,
+                });
                 self.changed();
             }
         }
@@ -911,7 +923,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn clean_temps(&mut self, mark: usize, n: NodeId) {
         let saved = self.edge;
         for i in (mark..self.owners.len()).rev() {
-            if let o @ Owner::Temp(_) = self.owners[i] {
+            if let o @ (Owner::Temp(_)
+            | Owner::Free {
+                constant_only: true,
+                ..
+            }) = self.owners[i]
+            {
                 self.edge = Some(Edge {
                     from: i,
                     keep: None,

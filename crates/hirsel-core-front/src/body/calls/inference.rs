@@ -18,7 +18,7 @@ pub(in crate::body) struct DiscoveryState {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(in crate::body) enum OpenDiscoveryKey {
     ExprNone(NodeId),
-    ExprHinted(NodeId, TyId, bool, u32),
+    ExprHinted(NodeId, Want),
     CallHinted(NodeId, TyId),
 }
 
@@ -515,6 +515,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
+    pub(super) fn lends_byte_literal(&self, g: &FnDecl, i: usize, n: NodeId) -> bool {
+        g.params[i].mode == Mode::View
+            && !g.params[i].bytes
+            && !g.anchors.contains(&(i as u32))
+            && self.byte_argument_literal(n)
+    }
+
     fn open_argument_key(
         &mut self,
         e: NodeId,
@@ -525,8 +532,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         roots: &[Option<TyId>],
     ) -> OpenDiscoveryKey {
         let pt = g.params[i].ty;
+        let borrow = self.lends_byte_literal(g, i, e);
         if let Some(hint) = want.and_then(|w| self.payload_argument(g.result, pt, w)) {
-            OpenDiscoveryKey::ExprHinted(e, hint.ty, hint.view, hint.payload)
+            OpenDiscoveryKey::ExprHinted(e, hint.borrowing_bytes(borrow))
+        } else if borrow && let Some(bytes) = self.byte_literal_ty() {
+            OpenDiscoveryKey::ExprHinted(e, Want::new(bytes).borrowing_bytes(true))
         } else if self.structured_argument(e, pt)
             || matches!(self.kind(e), NodeKind::Closure | NodeKind::ScopedClosure)
             || self.kind(e) == NodeKind::Path
@@ -534,7 +544,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     if matches!(self.p.by_definition[id.0 as usize], Some(Def::Fn(_))))
         {
             let ty = self.partial_rooted(pt, found, roots);
-            OpenDiscoveryKey::ExprHinted(e, ty, false, 0)
+            OpenDiscoveryKey::ExprHinted(e, Want::new(ty))
         } else if self.kind(e) == NodeKind::Call {
             let ty = self.partial_rooted(pt, found, roots);
             OpenDiscoveryKey::CallHinted(e, ty)
@@ -546,9 +556,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     fn eval_open_key(&mut self, key: OpenDiscoveryKey) -> (TyId, Option<ValueId>) {
         match key {
             OpenDiscoveryKey::ExprNone(e) => self.expr(e, None),
-            OpenDiscoveryKey::ExprHinted(e, ty, view, payload) => {
-                self.expr_hinted(e, Some(Want { ty, view, payload }))
-            }
+            OpenDiscoveryKey::ExprHinted(e, want) => self.expr_hinted(e, Some(want)),
             OpenDiscoveryKey::CallHinted(e, ty) => {
                 self.out.counts.nodes += 1;
                 self.call(e, expect(ty))

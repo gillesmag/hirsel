@@ -619,14 +619,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let ty = self.bare(ty);
         if let Some(f) = self.emit_callback(a) {
             let fty = self.writer_fn(writer, ty)?;
-            let (_, fv) = self.expr(
-                f,
-                Some(Want {
-                    ty: fty,
-                    view: false,
-                    payload: 0,
-                }),
-            );
+            let (_, fv) = self.expr(f, Some(Want::new(fty)));
             return self.run_callback(state, ty, fty, fv?, sinks, a);
         }
         if let Some((d, _)) = self.compact_adt(ty) {
@@ -720,15 +713,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let list = self.t.mk(TyKind::Adt(list, vec![elem]));
         let mark = self.owner_mark();
         let (t, v) = self.operand(a, expect(list));
-        self.coerce(
-            t,
-            Want {
-                ty: list,
-                view: false,
-                payload: 0,
-            },
-            a,
-        );
+        self.coerce(t, Want::new(list), a);
         let xs = v?;
         let Some(packed) = self.packed_plain_size(elem) else {
             self.unencoded_element(elem, a);
@@ -936,15 +921,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let string = self.prelude("String", a)?;
         let string = self.t.mk(TyKind::Adt(string, vec![]));
         let (t, v) = self.operand(a, expect(string));
-        self.coerce(
-            t,
-            Want {
-                ty: string,
-                view: false,
-                payload: 0,
-            },
-            a,
-        );
+        self.coerce(t, Want::new(string), a);
         v
     }
     fn push_bytes(
@@ -1421,15 +1398,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         let typed = |cx: &mut Self, want: TyId| -> Option<ValueId> {
             let (t, v) = cx.expr(a, expect(want));
-            cx.coerce(
-                t,
-                Want {
-                    ty: want,
-                    view: false,
-                    payload: 0,
-                },
-                a,
-            );
+            cx.coerce(t, Want::new(want), a);
             v
         };
         if let Some((Role::Link, args)) = self.role_of(ty) {

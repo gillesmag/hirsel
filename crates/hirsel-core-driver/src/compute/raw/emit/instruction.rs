@@ -234,6 +234,21 @@ impl Code<'_> {
             Inst::Alloc {
                 result,
                 available,
+                place: AllocPlace::ConstantCharge,
+                ..
+            } => {
+                writeln!(
+                    self.out,
+                    "{} = {}ull; {} = 0;",
+                    self.registers.value(result),
+                    hirsel_core_ir::CONSTANT_CHARGE_SKIPPED,
+                    self.registers.value(available)
+                )
+                .unwrap();
+            }
+            Inst::Alloc {
+                result,
+                available,
                 kind: AllocKind::Own { ref edge },
                 ..
             } if **edge == FieldTy::FrozenBytes => {

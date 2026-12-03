@@ -35,6 +35,8 @@ pub(super) fn parse(l: &mut Line<'_>, defs: &[ValueId]) -> R<Inst> {
         AllocPlace::ByteHead
     } else if l.eat("byte_tail") {
         AllocPlace::ByteTail(l.value()?)
+    } else if l.eat("constant_charge") {
+        AllocPlace::ConstantCharge
     } else {
         AllocPlace::Current
     };
@@ -59,6 +61,7 @@ pub(super) fn parse(l: &mut Line<'_>, defs: &[ValueId]) -> R<Inst> {
 pub(super) fn format_place(place: AllocPlace) -> String {
     match place {
         AllocPlace::Current => String::new(),
+        AllocPlace::ConstantCharge => " constant_charge".into(),
         AllocPlace::Like(b) => format!(" like v{}", b.0),
         AllocPlace::Region(r) => format!(" in v{}", r.0),
         AllocPlace::LentFrame(r) => format!(" lent_frame v{}", r.0),

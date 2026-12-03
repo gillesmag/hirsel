@@ -511,6 +511,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
                 _ => arg,
             };
+            let borrow = mode == Mode::View
+                && !abi.is_some_and(|a| a.scoped_result)
+                && self.byte_argument_literal(arg);
             let mode = if bytes || mode == Mode::Steps {
                 Mode::View
             } else {
@@ -527,16 +530,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 &[],
             ) {
                 let expected = self.partial(pt, &scratch.found);
-                scratch.vals[i] = self
-                    .expr(
-                        arg,
-                        Some(Want {
-                            ty: expected,
-                            view: mode == Mode::View,
-                            payload: 0,
-                        }),
-                    )
-                    .1;
+                let want = Want {
+                    view: mode == Mode::View,
+                    ..Want::new(expected)
+                }
+                .borrowing_bytes(borrow);
+                scratch.vals[i] = self.expr(arg, Some(want)).1;
             }
             self.activate(scratch.vals[i], call, arg);
         }

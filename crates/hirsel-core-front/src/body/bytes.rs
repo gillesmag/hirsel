@@ -1,8 +1,187 @@
-//! Read-only byte storage. Its descriptor has the same size and capacity
+//! Byte literals and byte carriers. FrozenBytes has the same size and capacity
 //! niche as Bytes, but word 1 holds an encoded length or an odd static tag.
 use super::*;
+use hirsel_core_syntax::quoted_bytes;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
+    pub(super) fn byte_literal_ty(&mut self) -> Option<TyId> {
+        let list = self.p.core_decl("List")?;
+        Some(self.t.mk(TyKind::Adt(list, vec![scalar(Scalar::U8)])))
+    }
+
+    // Only the literal itself reaches the call. A block, branch or call can
+    // also produce an owned Bytes and must use ordinary ownership lowering.
+    pub(super) fn byte_argument_literal(&self, mut n: NodeId) -> bool {
+        while matches!(self.kind(n), NodeKind::Group | NodeKind::Ascription) {
+            n = self.kids(n)[0];
+        }
+        self.kind(n) == NodeKind::Literal && self.token_kind(n) == Some(TokenKind::Bytes)
+    }
+
+    pub(super) fn byte_string(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
+        let (Some(bytes), Some(list)) = (
+            quoted_bytes(self.token_text(n), true),
+            self.byte_literal_ty(),
+        ) else {
+            return self.gap_ty(n, "byte string literal form is not built");
+        };
+        let frozen = want
+            .filter(|w| w.payload == 0)
+            .and_then(|w| match self.t.kind(w.ty) {
+                TyKind::Adt(d, _) if self.p.decls[d.index()].role == Some(Role::FrozenBytes) => {
+                    Some(w.ty)
+                }
+                _ => None,
+            });
+        let ty = frozen.unwrap_or(list);
+        let borrowed = frozen.is_none() && want.is_some_and(|w| w.borrow_bytes && w.ty == ty);
+        let frozen = frozen.is_some();
+        let list_id = match self.rep(ty) {
+            Ok(Rep::Place(a)) => a,
+            Err(what) => return self.gap_ty(n, what),
+            _ => return (ty, None),
+        };
+        if !self.live() {
+            return (ty, None);
+        }
+        let to = self.new_slot(PlaceTy::Declared(list_id), n);
+        let u64t = Ty::Scalar(Scalar::U64);
+        let len = bytes.len() as u64;
+        let (Some(length), Some(null)) = (self.konst(u64t, len, n), self.konst(Ty::Ptr, 0, n))
+        else {
+            return (ty, None);
+        };
+        // Both carriers have the same capacity and occupy three words.
+        let ok = |cx: &mut Self, data: ValueId, payer: Option<ValueId>| {
+            let fields = [
+                (data, Ty::Ptr),
+                payer.map_or((length, u64t), |payer| (payer, Ty::Ptr)),
+                (length, u64t),
+            ];
+            for (k, (value, word_ty)) in fields.into_iter().enumerate() {
+                let Some(at) = cx.byte_word(AddressBase::Address(to), k as u64, word_ty, n) else {
+                    return;
+                };
+                cx.inst(Inst::Store { address: at, value }, n);
+            }
+        };
+        if bytes.is_empty() {
+            ok(self, null, None);
+        } else {
+            let Some(charge) = self.konst(u64t, len.next_multiple_of(8), n) else {
+                return (ty, None);
+            };
+            // MEM-24 gives the reference charge for both carriers.
+            let block = self.value(Ty::Ptr);
+            let Some(size) = (if frozen || borrowed {
+                self.konst(u64t, 0, n)
+            } else {
+                Some(charge)
+            }) else {
+                return (ty, None);
+            };
+            let available = self.value(u64t);
+            self.inst(
+                Inst::Alloc {
+                    result: block,
+                    available,
+                    region_entry: None,
+                    kind: AllocKind::own(if frozen {
+                        FieldTy::FrozenBytes
+                    } else {
+                        FieldTy::Seq(Box::new(FieldTy::Scalar(Scalar::U8)))
+                    }),
+                    place: if borrowed {
+                        AllocPlace::ConstantCharge
+                    } else {
+                        AllocPlace::Current
+                    },
+                    charge,
+                    overflow: None,
+                    size,
+                    align: 8,
+                },
+                n,
+            );
+            let admitted = self.value(Ty::Scalar(Scalar::Bool));
+            self.inst(
+                Inst::Compare {
+                    result: admitted,
+                    op: CompareOp::Ne,
+                    left: block,
+                    right: null,
+                },
+                n,
+            );
+            self.raise_unless(admitted, charge, available, n);
+            let source = self.byte_literal_source(&bytes, n);
+            if frozen {
+                let Some((data, meta)) = self.static_frozen_literal(source, block, length, n)
+                else {
+                    return (ty, None);
+                };
+                ok(self, data, Some(meta));
+            } else if borrowed {
+                // The caller owns only the constant evaluator's charge receipt.
+                // The callee observes the length and capacity of an owned literal.
+                self.owners.push(cleanup::Owner::Free {
+                    block,
+                    charge,
+                    constant_only: true,
+                });
+                self.changed();
+                ok(self, source, None);
+            } else {
+                let byte = PlaceTy::Value(Ty::Scalar(Scalar::U8));
+                let from = self.address(AddressBase::Value(source), &[], byte, n);
+                let to = self.address(AddressBase::Value(block), &[], byte, n);
+                self.inst(
+                    Inst::Copy {
+                        to,
+                        from,
+                        bytes: length,
+                    },
+                    n,
+                );
+                ok(self, block, None);
+            }
+        }
+        let v = self.pointer(to, n);
+        if !borrowed {
+            self.temp(ty, Some(v));
+        }
+        (ty, Some(v))
+    }
+
+    pub(super) fn refund_literal_charge(&mut self, block: ValueId, charge: ValueId, n: NodeId) {
+        let Some(skipped) = self.konst(Ty::Ptr, hirsel_core_ir::CONSTANT_CHARGE_SKIPPED, n) else {
+            return;
+        };
+        let charged = self.value(Ty::Scalar(Scalar::Bool));
+        self.inst(
+            Inst::Compare {
+                result: charged,
+                op: CompareOp::Ne,
+                left: block,
+                right: skipped,
+            },
+            n,
+        );
+        let (refund, next) = (self.new_block(&[]), self.new_block(&[]));
+        self.runtime_branch(charged, refund, next, n);
+        self.start(refund);
+        self.inst(Inst::Free { block, charge }, n);
+        self.jump(next, &[], n);
+        self.start(next);
+    }
+
+    fn byte_literal_source(&mut self, bytes: &[u8], n: NodeId) -> ValueId {
+        let data = self.e.static_bytes(bytes);
+        let result = self.value(Ty::Ptr);
+        self.inst(Inst::ReadStatic { result, data }, n);
+        result
+    }
+
     pub(super) fn byte_word(
         &mut self,
         base: AddressBase,

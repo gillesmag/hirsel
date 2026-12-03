@@ -210,3 +210,68 @@ fn static_bytes_preserve_budget_law() {
 
 #[path = "support/shared_cleanup.rs"]
 mod shared_cleanup;
+
+#[path = "support/borrowed_byte_arguments.rs"]
+mod borrowed_byte_arguments;
+
+#[test]
+fn borrowed_byte_arguments_need_no_heap() {
+    let (program, runs) = borrowed_byte_arguments::fixture();
+    let entity_run = borrowed_byte_arguments::CASES
+        .iter()
+        .position(|(name, args, ..)| *name == "render_entities" && *args == [4])
+        .unwrap();
+    check_constant_budget(&program, runs[entity_run].0);
+    let reports: Vec<_> = runs
+        .iter()
+        .map(|(f, args)| eval::run(&program, *f, args, 4096))
+        .collect();
+    let object = program.cranelift_object(NATIVE_TARGET, true, false, false);
+    eprintln!(
+        "Cranelift text: {} bytes",
+        borrowed_byte_arguments::text_bytes(&object)
+    );
+    execute_reports(&program, &runs, true, 4096, None, Some(&reports));
+    for ((name, args, ..), report) in borrowed_byte_arguments::CASES.iter().zip(&reports) {
+        eprintln!(
+            "Evaluator and Cranelift {name}{args:?}: {:?}, {} admissions",
+            report.outcome, report.admissions
+        );
+    }
+    for ((name, args, value, count), report) in borrowed_byte_arguments::CASES.iter().zip(&reports)
+    {
+        assert_eq!(
+            report.outcome,
+            eval::Outcome::Returned(vec![*value]),
+            "{name}{args:?}"
+        );
+        assert_eq!(report.used, 0, "{name}{args:?}");
+        assert_eq!(report.admissions, *count, "{name}{args:?}");
+    }
+}
+
+fn check_constant_budget(program: &c::Module, render: FuncId) {
+    let pure = eval::PureModule::new(program);
+    let run = |limit| {
+        eval::run_pure(
+            &pure,
+            render,
+            &[4],
+            eval::PureInput {
+                limit,
+                ..eval::PureInput::constant()
+            },
+        )
+    };
+    // Four entity pairs preallocate 36 bytes, rounded to 40. An argument
+    // charges 8 while borrowed and pays that back before the next statement.
+    // A terminal refusal stops before cleanup, with only the output admitted.
+    for (limit, expected, used) in [
+        (47, eval::Outcome::Stopped(eval::PureStop::Capacity), 40),
+        (48, eval::Outcome::Returned(vec![2944]), 0),
+    ] {
+        let got = run(limit);
+        assert_eq!(got.outcome, expected, "constant limit {limit}");
+        assert_eq!(got.used, used, "constant limit {limit}");
+    }
+}

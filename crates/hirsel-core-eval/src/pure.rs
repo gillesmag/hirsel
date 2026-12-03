@@ -566,6 +566,9 @@ impl<'m> Machine<'m, Pure<'m>> {
 
 impl<'m> Host<'m> for Pure<'m> {
     const PURE: bool = true;
+    fn constant_budget(&self) -> bool {
+        self.budget
+    }
     fn admit_operation(&self, operation: PureOperation) -> X<()> {
         self.admit(operation)
     }

@@ -838,7 +838,10 @@ impl<'a> Seal<'a> {
                     | AllocPlace::LentFrame(v)
                     | AllocPlace::ByteTail(v)
                     | AllocPlace::FilePartner(v) => self.used(v, Use::Other),
-                    AllocPlace::Current | AllocPlace::ByteHead | AllocPlace::FileBuffer => {}
+                    AllocPlace::Current
+                    | AllocPlace::ByteHead
+                    | AllocPlace::FileBuffer
+                    | AllocPlace::ConstantCharge => {}
                 }
                 self.used(charge, Use::Other);
                 self.used(size, Use::Other);

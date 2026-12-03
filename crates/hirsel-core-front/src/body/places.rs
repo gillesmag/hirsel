@@ -1273,15 +1273,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if expected.is_none()
                 && let Some(elem) = elem
             {
-                self.coerce(
-                    ty,
-                    Want {
-                        ty: elem,
-                        view: false,
-                        payload: 0,
-                    },
-                    child,
-                );
+                self.coerce(ty, Want::new(elem), child);
             }
             let elem = *elem.get_or_insert(ty);
             if i == 0 && self.type_kind(elem) == Kind::Scoped {

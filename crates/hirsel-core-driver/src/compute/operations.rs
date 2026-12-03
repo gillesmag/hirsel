@@ -198,7 +198,8 @@ pub(super) fn instruction(inst: &Inst, body: &Body) -> Result<(), String> {
             | AllocPlace::Region(_)
             | AllocPlace::LentFrame(_)
             | AllocPlace::ByteHead
-            | AllocPlace::ByteTail(_) => Ok(()),
+            | AllocPlace::ByteTail(_)
+            | AllocPlace::ConstantCharge => Ok(()),
         },
         // A plain fn(take X) item carries spawn signature metadata even when
         // called synchronously. Task operations themselves are refused above.

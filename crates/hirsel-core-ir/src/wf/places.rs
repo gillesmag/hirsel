@@ -117,9 +117,19 @@ pub(super) fn address(
     Ok(())
 }
 
-pub(super) fn check_byte_backing(place: AllocPlace, align: u64, edge: Option<&FieldTy>) -> R {
+pub(super) fn check_byte_backing(
+    place: AllocPlace,
+    align: u64,
+    edge: Option<&FieldTy>,
+    overflow: Option<ValueId>,
+) -> R {
+    if place == AllocPlace::ConstantCharge {
+        need(overflow.is_none(), || {
+            "a byte literal has a fixed charge".into()
+        })?;
+    }
     if let Some(required) = match place {
-        AllocPlace::ByteHead | AllocPlace::ByteTail(_) => Some(8),
+        AllocPlace::ByteHead | AllocPlace::ByteTail(_) | AllocPlace::ConstantCharge => Some(8),
         AllocPlace::FileBuffer | AllocPlace::FilePartner(_) => Some(4096),
         _ => None,
     } {

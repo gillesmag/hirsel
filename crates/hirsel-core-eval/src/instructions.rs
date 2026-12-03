@@ -398,6 +398,11 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 size,
                 align,
             } => {
+                if place == AllocPlace::ConstantCharge && !self.host.constant_budget() {
+                    vals[result.index()] = hirsel_core_ir::CONSTANT_CHARGE_SKIPPED;
+                    vals[available.index()] = 0;
+                    return Ok(());
+                }
                 let l = t.limits.last().unwrap().clone();
                 if let Some(token) = region_entry {
                     vals[token.index()] = 0;
@@ -433,7 +438,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                             }),
                             _ => None,
                         };
-                        let p = self.block(vals[size.index()], Some(l.clone()), n, res);
+                        let size = if place == AllocPlace::ConstantCharge {
+                            0
+                        } else {
+                            vals[size.index()]
+                        };
+                        let p = self.block(size, Some(l.clone()), n, res);
                         self.mem[split(p).0].align = align;
                         if let AllocKind::Environment { ty } = kind {
                             self.store(p, 8, ENV_BASE + u64::from(ty.0));

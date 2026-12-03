@@ -231,6 +231,7 @@ impl FastVec<'_> {
                         self.u8_u(7);
                         self.var_u32_u(v.0);
                     }
+                    AllocPlace::ConstantCharge => self.u8_u(8),
                 }
                 self.var_u32_u(charge.0);
                 self.opt_u32_u(overflow.map(|v| v.0));

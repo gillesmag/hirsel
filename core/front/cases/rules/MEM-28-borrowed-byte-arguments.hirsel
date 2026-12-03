@@ -1,0 +1,68 @@
+// library: std
+fn inspect(data: Bytes) -> u64 {
+    list.capacity(data) * 1000 + list.len(data) * 100 + int.widen(data[2])
+}
+
+fn read_literal() -> u64 {
+    inspect(br#"a"z"#) + list.len(b"xy") + list.len(b"")
+}
+
+fn read_view(data: View[Bytes]) -> u64 {
+    let first: u64 = int.widen(data[0])
+    first + int.widen(data[1])
+}
+
+fn read_anchored() -> u64 {
+    read_view(list.slice(b"x\x00z", 1, 3))
+}
+
+fn read_other_calls() -> u64 {
+    let read: fn(Bytes) -> u64 = inspect
+    read((b"xyz" : Bytes)) + option.unwrap(std.list.find_byte(b"xy\x00", 0, 3, 0u8))
+}
+
+fn rewrite(take data: Bytes) -> u64 {
+    data[2] = b'Z'
+    int.widen(data[2])
+}
+
+fn owned_mutation() -> u64 {
+    rewrite(b"xyz") + inspect(b"xyz")
+}
+
+fn keep(take data: Bytes) -> Bytes {
+    data
+}
+
+fn owned_escape() -> u64 {
+    let mut saved = keep(b"xyz")
+    let mut other = keep(b"xyz")
+    saved[2] = b'Z'
+    other[0] = b'X'
+    let changed: u64 = int.widen(saved[2])
+    changed * 1000 + int.widen(other[2])
+}
+
+fn render_entities(rounds: u64) -> u64 {
+    let mut out: Bytes = list.with_capacity(rounds * 9)
+    let mut i: u64 = 0
+    while i < rounds {
+        list.append(mut out, b"&amp;")
+        list.append(mut out, b"&lt;")
+        i += 1
+    }
+    let mut total: u64 = 0
+    let entity = string.as_bytes("&amp;&lt;")
+    i = 0
+    while i < rounds {
+        let start = i * 9
+        if list.slice(out, start, start + 9) != entity {
+            return 0
+        }
+        i += 1
+    }
+    for b in out {
+        total += int.widen(b)
+    }
+    total
+}

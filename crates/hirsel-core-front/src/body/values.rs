@@ -1,5 +1,4 @@
 use super::*;
-use hirsel_core_syntax::quoted_bytes;
 mod tuple;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
@@ -122,138 +121,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
             },
         )
-    }
-    fn byte_string(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
-        let p = self.p;
-        let (Some(bytes), Some(list)) =
-            (quoted_bytes(self.token_text(n), true), p.core_decl("List"))
-        else {
-            return self.gap_ty(n, "byte string literal form is not built");
-        };
-        let frozen = want
-            .filter(|w| w.payload == 0)
-            .and_then(|w| match self.t.kind(w.ty) {
-                TyKind::Adt(d, _) if self.p.decls[d.index()].role == Some(Role::FrozenBytes) => {
-                    Some(w.ty)
-                }
-                _ => None,
-            });
-        let ty = frozen.unwrap_or_else(|| self.t.mk(TyKind::Adt(list, vec![scalar(Scalar::U8)])));
-        let frozen = frozen.is_some();
-        let list_id = match self.rep(ty) {
-            Ok(Rep::Place(a)) => a,
-            Err(what) => return self.gap_ty(n, what),
-            _ => return (ty, None),
-        };
-        if !self.live() {
-            return (ty, None);
-        }
-        let to = self.new_slot(PlaceTy::Declared(list_id), n);
-        let u64t = Ty::Scalar(Scalar::U64);
-        let len = bytes.len() as u64;
-        let (Some(length), Some(null)) = (self.konst(u64t, len, n), self.konst(Ty::Ptr, 0, n))
-        else {
-            return (ty, None);
-        };
-        // Both carriers have the same capacity and occupy three words.
-        let ok = |cx: &mut Self, data: ValueId, payer: Option<ValueId>| {
-            let carrier = to;
-            let fields = [
-                (data, Ty::Ptr),
-                payer.map_or((length, u64t), |payer| (payer, Ty::Ptr)),
-                (length, u64t),
-            ];
-            for (k, (value, word_ty)) in fields.into_iter().enumerate() {
-                let Some(offset) = cx.konst(u64t, 8 * k as u64, n) else {
-                    return;
-                };
-                let at = cx.address(
-                    AddressBase::Address(carrier),
-                    &[Step::Byte(offset)],
-                    PlaceTy::Value(word_ty),
-                    n,
-                );
-                cx.inst(Inst::Store { address: at, value }, n);
-            }
-        };
-        if bytes.is_empty() {
-            ok(self, null, None);
-        } else {
-            let Some(charge) = self.konst(u64t, len.next_multiple_of(8), n) else {
-                return (ty, None);
-            };
-            // MEM-24 gives the reference charge for both carriers.
-            let block = self.value(Ty::Ptr);
-            let Some(size) = (if frozen {
-                self.konst(u64t, 0, n)
-            } else {
-                Some(charge)
-            }) else {
-                return (ty, None);
-            };
-            let available = self.value(u64t);
-            self.inst(
-                Inst::Alloc {
-                    result: block,
-                    available,
-                    region_entry: None,
-                    kind: AllocKind::own(if frozen {
-                        FieldTy::FrozenBytes
-                    } else {
-                        FieldTy::Seq(Box::new(FieldTy::Scalar(Scalar::U8)))
-                    }),
-                    place: AllocPlace::Current,
-                    charge,
-                    overflow: None,
-                    size,
-                    align: 8,
-                },
-                n,
-            );
-            let admitted = self.value(Ty::Scalar(Scalar::Bool));
-            self.inst(
-                Inst::Compare {
-                    result: admitted,
-                    op: CompareOp::Ne,
-                    left: block,
-                    right: null,
-                },
-                n,
-            );
-            self.raise_unless(admitted, charge, available, n);
-            let data = self.e.static_bytes(&bytes);
-            let source = self.value(Ty::Ptr);
-            self.inst(
-                Inst::ReadStatic {
-                    result: source,
-                    data,
-                },
-                n,
-            );
-            if frozen {
-                let Some((data, meta)) = self.static_frozen_literal(source, block, length, n)
-                else {
-                    return (ty, None);
-                };
-                ok(self, data, Some(meta));
-            } else {
-                let byte = PlaceTy::Value(Ty::Scalar(Scalar::U8));
-                let from = self.address(AddressBase::Value(source), &[], byte, n);
-                let to = self.address(AddressBase::Value(block), &[], byte, n);
-                self.inst(
-                    Inst::Copy {
-                        to,
-                        from,
-                        bytes: length,
-                    },
-                    n,
-                );
-                ok(self, block, None);
-            }
-        }
-        let v = self.pointer(to, n);
-        self.temp(ty, Some(v));
-        (ty, Some(v))
     }
     /// A string literal is static (core.md "Literals"): a `String` whose carrier is
     /// `{static data, byte length, capacity 0}`. It admits nothing, is never charged and
@@ -879,15 +746,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                             "a type parameter is determined twice differently",
                         );
                     } else if let Some(t) = self.known(f.ty, &found) {
-                        self.coerce(
-                            at,
-                            Want {
-                                ty: t,
-                                view: false,
-                                payload: 0,
-                            },
-                            e,
-                        );
+                        self.coerce(at, Want::new(t), e);
                     }
                     v
                 }

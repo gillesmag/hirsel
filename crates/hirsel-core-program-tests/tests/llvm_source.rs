@@ -4526,35 +4526,7 @@ fn metered(s: u64, n: u64, cap: u64) -> u64 {
     }
 }
 
-#[test]
-fn static_bytes_preserve_budget_law() {
-    let source = include_str!("../../../core/front/cases/rules/MEM-28-static-bytes.hirsel");
-    let (program, names) = hirsel_core_program_tests::SourceProgram::lower(source, None);
-    let cases = [
-        ("literal_refusal", vec![0], 1615, 32),
-        ("refusal_after_handover", vec![0], 800, 32),
-        ("refund_after_handover", vec![0], 90, 0),
-        ("refund_after_handover", vec![1], 90, 0),
-        ("empty_is_free", vec![], 0, 0),
-        ("cloned_and_counted", vec![], 18, 0),
-        ("static_and_clone", vec![32], 1, 0),
-        ("static_and_clone", vec![0], 1, 0),
-        ("inline_capacity", vec![], 311, 0),
-    ];
-    let runs = cases.each_ref().map(|(name, args, _, _)| Case {
-        function: names[*name],
-        args: args.clone(),
-        limit: 4096,
-        injection: None,
-    });
-    for (report, (name, args, expected, used)) in execute(&program, &runs).iter().zip(cases) {
-        assert_eq!(
-            report.outcome,
-            eval::Outcome::Returned(vec![expected]),
-            "{name}{args:?}"
-        );
-        assert_eq!(report.used, used, "{name}{args:?}");
-    }
-}
-
+#[path = "support/borrowed_byte_arguments.rs"]
+mod borrowed_byte_arguments;
 include!("support/llvm_simd.rs");
+include!("support/borrowed_byte_arguments_llvm.rs");

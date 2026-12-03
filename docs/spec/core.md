@@ -246,8 +246,14 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   (`list.set`, `xs[i] = x`), so an own `List` that has elements always owns its storage:
   capacity 0 means length 0, and no `List` is static. A byte-string literal (`b".."`,
   `br#".."#`) therefore has type `Bytes`: it admits its length as `List[u8]` storage and
-  copies its bytes, and a refusal raises `Capacity`. When the expected type is
-  `FrozenBytes`, the literal uses read-only static storage.
+  copies its bytes, and a refusal raises `Capacity`. A byte-string literal passed
+  directly to an unmarked `Bytes` parameter can use read-only static backing when
+  the result does not borrow from the parameter. Parentheses and a `Bytes`
+  ascription preserve this use. The borrowed list has length and capacity equal
+  to the literal's byte count. Static backing charges nothing during ordinary
+  execution. A computed constant pays the literal's logical charge (MEM-34).
+  When the expected type is `FrozenBytes`, the literal uses read-only static
+  storage.
   The reference evaluator admits the same charge and refunds it on drop.
   An engine can omit that charge under [MEM-28](budgets.md#mem-28-charges-are-an-upper-bound).
   `bytebuf.freeze(take b)` transfers the existing charge, length and

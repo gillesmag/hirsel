@@ -468,10 +468,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     let view = g.params[i].mode == Mode::View
                         && !matches!(self.t.kind(t), TyKind::View(_));
                     let w = Want {
-                        ty: t,
                         view,
-                        payload: 0,
-                    };
+                        ..Want::new(t)
+                    }
+                    .borrowing_bytes(self.lends_byte_literal(g, i, e));
                     let place = if i == 1
                         && flags & crate::FN_CORE_LIST_PUSH != 0
                         && let Some(header) = vals[0]
@@ -548,9 +548,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         self.coerce(
                             at,
                             Want {
-                                ty: t,
                                 view,
-                                payload: 0,
+                                ..Want::new(t)
                             },
                             e,
                         );
@@ -975,9 +974,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.coerce(
                     at,
                     Want {
-                        ty: t,
                         view,
-                        payload: 0,
+                        ..Want::new(t)
                     },
                     e,
                 );

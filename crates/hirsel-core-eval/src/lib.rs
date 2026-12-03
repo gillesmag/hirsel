@@ -569,6 +569,9 @@ struct WorldHost<'m> {
 /// task and no world ([`Pure`]).
 trait Host<'m>: Sized {
     const PURE: bool = false;
+    fn constant_budget(&self) -> bool {
+        false
+    }
     fn admit_operation(&self, _: PureOperation) -> X<()> {
         Ok(())
     }

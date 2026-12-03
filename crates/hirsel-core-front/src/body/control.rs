@@ -1045,15 +1045,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let fixed = self.frames.last().unwrap().ty;
                 let ty = match fixed {
                     Some(f) if t != NEVER => {
-                        self.coerce(
-                            t,
-                            Want {
-                                ty: f,
-                                view: false,
-                                payload: 0,
-                            },
-                            e,
-                        );
+                        self.coerce(t, Want::new(f), e);
                         f
                     }
                     Some(f) => f,
@@ -1073,11 +1065,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
 
     pub(super) fn return_(&mut self, n: NodeId) -> (TyId, Option<ValueId>) {
-        let w = Want {
-            ty: self.fd.result,
-            view: false,
-            payload: 0,
-        };
+        let w = Want::new(self.fd.result);
         let v = match self.kids(n).first() {
             Some(&e) => self.return_operand(e),
             None => {

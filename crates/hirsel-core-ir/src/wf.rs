@@ -1087,7 +1087,7 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                     "lent frame bytes back only sequence storage".into()
                 })?;
             }
-            places::check_byte_backing(place, align, edge)?;
+            places::check_byte_backing(place, align, edge, overflow)?;
             // Region storage is stable and stable storage is in a region (crate docs,
             // "Cleanup classes"); an own block names the edge that will own it.
             need(

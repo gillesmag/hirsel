@@ -2,6 +2,41 @@
 //! the expression that makes it so no layer copies the value into it.
 use super::*;
 
+/// What an expression is checked against; every mismatch is LANG-11, at the innermost
+/// expression the expected type reached.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct Want {
+    pub(super) ty: TyId,
+    /// An argument for a view parameter: a view of `ty` is also accepted (OWN-7).
+    pub(super) view: bool,
+    /// The entire argument is a byte literal lent for the call, with no result borrowing it.
+    pub(super) borrow_bytes: bool,
+    /// Number of success payloads expected by enclosing `?` operators. This
+    /// constrains neither Result/Option shape nor any propagated error type.
+    pub(super) payload: u32,
+}
+pub(super) fn expect(ty: TyId) -> Option<Want> {
+    Some(Want::new(ty))
+}
+
+impl Want {
+    pub(super) fn new(ty: TyId) -> Self {
+        Self {
+            ty,
+            view: false,
+            borrow_bytes: false,
+            payload: 0,
+        }
+    }
+
+    pub(super) fn borrowing_bytes(self, borrow_bytes: bool) -> Self {
+        Self {
+            borrow_bytes,
+            ..self
+        }
+    }
+}
+
 /// A `bound bytes` or `bound steps` whose body is lowered before its type is known.
 /// The expression at `node` that makes an aggregate value of type `T` makes the
 /// bound's `Result[T, error]` in `built` and writes `T` into its case 0.

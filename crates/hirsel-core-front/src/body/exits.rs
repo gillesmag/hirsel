@@ -123,15 +123,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Some(e) => self.expr(e, self.arm_want(self.frames[i].hint, fixed)),
             None => {
                 if let Some(f) = fixed {
-                    self.coerce(
-                        UNIT,
-                        Want {
-                            ty: f,
-                            view: false,
-                            payload: 0,
-                        },
-                        n,
-                    );
+                    self.coerce(UNIT, Want::new(f), n);
                 }
                 (UNIT, None)
             }

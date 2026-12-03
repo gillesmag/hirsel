@@ -54,7 +54,7 @@ mod control;
 mod debug_rows;
 mod depth_steps;
 mod destinations;
-use destinations::Wrapping;
+use destinations::{Want, Wrapping, expect};
 mod editor;
 use editor::EditorType;
 mod exits;
@@ -872,25 +872,6 @@ impl Program<'_> {
             ));
         }
     }
-}
-
-/// What an expression is checked against; every mismatch is LANG-11, at the innermost
-/// expression the expected type reached.
-#[derive(Clone, Copy)]
-struct Want {
-    ty: TyId,
-    /// An argument for a view parameter: a view of `ty` is also accepted (OWN-7).
-    view: bool,
-    /// Number of success payloads expected by enclosing `?` operators. This
-    /// constrains neither Result/Option shape nor any propagated error type.
-    payload: u32,
-}
-fn expect(ty: TyId) -> Option<Want> {
-    Some(Want {
-        ty,
-        view: false,
-        payload: 0,
-    })
 }
 
 /// A local's value: an immutable binding holds its value, a `let mut` binding a slot.
@@ -2454,7 +2435,8 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                             if self.b.addresses[to.index()].ty == PlaceTy::Declared(id))
                 });
                 let (address, fresh) = to.map_or((None, false), |(_, to, fresh)| (Some(to), fresh));
-                self.expr_into_field(c[0], expect(ty), address, fresh)
+                let hint = Want::new(ty).borrowing_bytes(want.is_some_and(|w| w.borrow_bytes));
+                self.expr_into_field(c[0], Some(hint), address, fresh)
             }
             NodeKind::Literal | NodeKind::Unary | NodeKind::Binary
                 if let Some(w) = want
