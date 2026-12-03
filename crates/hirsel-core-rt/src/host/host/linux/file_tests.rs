@@ -426,3 +426,66 @@ fn device_reader_reports_support_and_reads_unaligned_eof() {
         IoError::OK
     );
 }
+
+#[test]
+fn tied_write_close_releases_flock_immediately() {
+    use hirsel_rt_host::provider::{OPEN, TRY_LOCK, TRY_LOCK_SHARED};
+
+    crate::openat2_required::require();
+    if !hirsel_core_net::reactor().unwrap().completes_files() {
+        assert!(std::env::var_os("HIRSEL_TEST_REQUIRE_FILE_RING").is_none());
+        return;
+    }
+    const THREADS: usize = 4;
+    const ITERS_PER_THREAD: usize = 5_000;
+    const LEN: usize = DIRECT_ALIGNMENT as usize;
+
+    // Closing on a fresh tied thread before any ring write must work without
+    // initializing TIED.
+    std::thread::spawn(|| {
+        assert!(!hirsel_rt_kernel::unit::untied());
+        let mut f = Fixture::new();
+        let ro = f.open(b"stdout", 0);
+        assert_eq!(f.simple(CLOSE, ro, b"", 0).error, IoError::OK);
+    })
+    .join()
+    .unwrap();
+
+    std::thread::scope(|scope| {
+        for worker in 0..THREADS {
+            scope.spawn(move || {
+                assert!(!hirsel_rt_kernel::unit::untied());
+                let mut f = Fixture::new();
+                let mut pair = hirsel_core_net::file_ring::FileBuffers::new(LEN).unwrap();
+                pair.buffer(0).fill(0x5a);
+                register_file_buffers(&pair).unwrap();
+                for iter in 0..ITERS_PER_THREAD {
+                    let writer = f.open(b"j-2", MODE_DIRECT);
+                    let ex = f.simple(TRY_LOCK, writer, b"", 0);
+                    assert_eq!((ex.error, ex.value), (IoError::OK, 1));
+                    let fixed_before = FIXED_WRITES.get();
+                    let (wrote, _) = f.call(
+                        WRITE_AT,
+                        writer,
+                        &0u64.to_le_bytes(),
+                        MODE_DIRECT,
+                        pair.buffer(0),
+                        LEN,
+                    );
+                    assert_eq!((wrote.error, wrote.written), (IoError::OK, LEN as u64));
+                    assert_eq!(FIXED_WRITES.get(), fixed_before + 1);
+                    assert_eq!(f.simple(CLOSE, writer, b"", 0).error, IoError::OK);
+
+                    let reader = f.open(b"j-2", 0);
+                    let shared = f.simple(TRY_LOCK_SHARED, reader, b"", 0);
+                    assert_eq!(
+                        (shared.error, shared.value),
+                        (IoError::OK, 1),
+                        "orphaned flock after tied write+close (worker {worker}, iter {iter})"
+                    );
+                    assert_eq!(f.simple(CLOSE, reader, b"", 0).error, IoError::OK);
+                }
+            });
+        }
+    });
+}

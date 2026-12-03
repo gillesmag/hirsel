@@ -337,8 +337,15 @@ impl OsProvider {
                 ));
             }
             CLOSE => {
-                let fd = self.tables().files.remove(&request.handle).unwrap().fd;
-                close_file(fd)?;
+                let file = self.tables().files.remove(&request.handle).unwrap();
+                if file.locked {
+                    // Release any advisory flock synchronously before closing so
+                    // an async io-wq file reference cannot extend the lock past
+                    // CLOSE.
+                    // SAFETY: fd is live and owned exclusively by this close.
+                    let _ = unsafe { libc::flock(file.fd.as_raw_fd(), libc::LOCK_UN) };
+                }
+                close_file(file.fd)?;
             }
             TRY_LOCK | TRY_LOCK_SHARED | UNLOCK => {
                 let fd = self.file(request.handle);
@@ -356,6 +363,7 @@ impl OsProvider {
                     out.value = 0;
                 } else {
                     syscall(rc as isize)?;
+                    self.set_file_locked(request.handle, request.operation != UNLOCK);
                     out.value = 1;
                 }
             }

@@ -36,6 +36,9 @@ pub(super) struct OpenFile {
     peer_wait: bool,
     /// Whether writes wait for room first (`host::file::takes_room`).
     room: bool,
+    /// Whether this descriptor currently holds an advisory flock acquired
+    /// through `OsProvider`.
+    pub(super) locked: bool,
 }
 
 #[cfg(feature = "unit-check")]
@@ -92,6 +95,12 @@ impl OsProvider {
         self.tables().files[&handle].peer_wait
     }
 
+    pub(super) fn set_file_locked(&self, handle: u64, locked: bool) {
+        if let Some(file) = self.tables().files.get_mut(&handle) {
+            file.locked = locked;
+        }
+    }
+
     pub(super) fn insert_file(&self, fd: OwnedFd) -> u64 {
         let id = self.id();
         let peer_wait = (crate::host::TIED_FILE_WRITES || hirsel_rt_kernel::unit::untied())
@@ -104,6 +113,7 @@ impl OsProvider {
                 fd,
                 peer_wait,
                 room,
+                locked: false,
             },
         );
         id

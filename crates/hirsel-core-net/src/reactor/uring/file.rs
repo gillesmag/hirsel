@@ -214,8 +214,9 @@ impl FileRing {
         );
     }
 
-    /// DEFER_TASKRUN can leave the CQ empty until the issuer enters.
-    /// Linux signals a registered eventfd as soon as it queues local work.
+    /// COOP_TASKRUN can leave the CQ empty while the issuer sleeps on the
+    /// readiness ring. Linux signals a registered eventfd as soon as file work
+    /// completes so the readiness wait returns and runs task work.
     pub(super) fn work_event(&self) -> io::Result<OwnedFd> {
         let fd = super::super::sys::eventfd()?;
         self.ring.notify_via(fd.as_raw_fd())?;
@@ -268,12 +269,30 @@ impl FileRing {
         }
     }
 
+    /// Drain pending deferred task work (such as `io-wq` request cleanup and
+    /// `fput`) or CQ overflow when the kernel has flagged it on this ring.
+    fn flush_deferred(&self) -> io::Result<()> {
+        while self.ring.taskrun() || self.ring.overflowed() {
+            match self.ring.submit(0, None) {
+                Ok(_) if !self.ring.taskrun() => return Ok(()),
+                Ok(_) => {}
+                Err(e) if e.raw_os_error() == Some(libc::EINTR) => continue,
+                Err(e) if matches!(e.raw_os_error(), Some(libc::EBUSY | libc::EAGAIN)) => {
+                    return Ok(());
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
     /// Submit queued entries and dispatch CQEs in kernel order. A tied
     /// caller can wait here. A pool worker waits on its readiness descriptor.
     pub fn drive(&self, wait: bool) -> io::Result<usize> {
         self.check_owner();
         let mut state = self.state.borrow_mut();
         if state.free.len() == state.slots.len() {
+            self.flush_deferred()?;
             if state
                 .registered
                 .as_ref()
@@ -310,6 +329,9 @@ impl FileRing {
             unsafe { FileRequest::finish(node, cqe.result()) };
         }
         self.publish(&mut state);
+        if state.free.len() == state.slots.len() {
+            self.flush_deferred()?;
+        }
         Ok(completed)
     }
 
@@ -393,6 +415,7 @@ impl FileRing {
         } {
             self.drive(true)?;
         }
+        self.flush_deferred()?;
         let mut state = self.state.borrow_mut();
         if state.registered.is_some() {
             self.ring.unregister_file_buffers()?;
@@ -407,6 +430,95 @@ impl Drop for FileRing {
         let state = self.state.get_mut();
         if state.free.len() != state.slots.len() && self.drain().is_err() {
             std::process::abort();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::IntoRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    fn run_one(ring: &FileRing, entry: squeue::Entry) -> io::Result<i32> {
+        unsafe fn finish(ctx: *const (), result: i32) {
+            // SAFETY: the stack cell outlives the request.
+            unsafe { (*ctx.cast::<Cell<Option<i32>>>()).set(Some(result)) };
+        }
+        let result: Cell<Option<i32>> = Cell::new(None);
+        let req = FileRequest::new(entry, (&raw const result).cast(), finish);
+        // SAFETY: req and its operands remain pinned until completion.
+        unsafe { ring.queue(&req) };
+        while result.get().is_none() {
+            ring.drive(true)?;
+        }
+        let rc = result.get().unwrap();
+        if rc < 0 {
+            Err(io::Error::from_raw_os_error(-rc))
+        } else {
+            Ok(rc)
+        }
+    }
+
+    #[test]
+    fn file_ring_close_and_idle_drive_never_orphan_fput() {
+        struct Unlink(std::path::PathBuf);
+        impl Drop for Unlink {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+
+        let Ok(ring) = FileRing::new(32) else {
+            return;
+        };
+        let path = Unlink(std::env::temp_dir().join(format!(
+            "hirsel-file-ring-fput-{}-{:?}.journal",
+            std::process::id(),
+            thread::current().id()
+        )));
+        let mut pair = FileBuffers::new(4096).unwrap();
+        pair.buffer(0).fill(0x3c);
+        ring.register_buffers(&pair).unwrap();
+
+        for iter in 0..4_000 {
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .custom_flags(libc::O_DSYNC)
+                .open(&path.0)
+                .unwrap();
+            let fd = file.into_raw_fd();
+            assert_eq!(
+                unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) },
+                0,
+                "LOCK_EX failed at iter {iter}"
+            );
+            let write = ring.write_entry(fd, pair.buffer(0), 0);
+            assert_eq!(write.get_opcode(), u32::from(opcode::WriteFixed::CODE));
+            assert_eq!(run_one(&ring, write).unwrap(), 4096);
+            // Close via libc::close without entering the FileRing again: under
+            // COOP_TASKRUN, any deferred io-wq fput runs on syscall returns
+            // rather than deadlocking forever waiting for GETEVENTS.
+            assert_eq!(unsafe { libc::close(fd) }, 0);
+
+            let reader = std::fs::File::open(&path.0).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            loop {
+                if unsafe { libc::flock(reader.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
+                    break;
+                }
+                let err = io::Error::last_os_error();
+                assert_eq!(err.raw_os_error(), Some(libc::EWOULDBLOCK));
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "orphaned flock after write+close without GETEVENTS at iter {iter}"
+                );
+                thread::yield_now();
+            }
+            assert_eq!(ring.drive(false).unwrap(), 0);
+            assert!(!ring.due(), "deferred work still pending at iter {iter}");
         }
     }
 }

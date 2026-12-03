@@ -26,7 +26,6 @@ const SETUP_CLAMP: u32 = 1 << 4;
 const SETUP_COOP_TASKRUN: u32 = 1 << 8;
 const SETUP_TASKRUN_FLAG: u32 = 1 << 9;
 const SETUP_SINGLE_ISSUER: u32 = 1 << 12;
-const SETUP_DEFER_TASKRUN: u32 = 1 << 13;
 const SETUP_NO_MMAP: u32 = 1 << 14;
 const SETUP_NO_SQARRAY: u32 = 1 << 16;
 const FEAT_NODROP: u32 = 1 << 1;
@@ -265,8 +264,16 @@ impl Ring {
         )
     }
 
+    /// A single-issuer file ring using `COOP_TASKRUN | TASKRUN_FLAG`.
+    ///
+    /// `DEFER_TASKRUN` is avoided here: an `io-wq` completion (e.g. `O_DSYNC`
+    /// `WRITE_FIXED`) can commit its CQE before queuing `io_free_req_work`
+    /// (`fput`), stranding `struct file` and any advisory `flock` until the
+    /// thread next enters this specific ring with `GETEVENTS`. Under
+    /// `COOP_TASKRUN`, that work runs cooperatively on any syscall return on
+    /// the owning thread without IPIs.
     pub(super) fn file(depth: u32) -> io::Result<Self> {
-        match Self::setup(depth, depth, SETUP_SINGLE_ISSUER | SETUP_DEFER_TASKRUN) {
+        match Self::setup(depth, depth, SETUP_SINGLE_ISSUER | SETUP_COOP_TASKRUN) {
             Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::EOPNOTSUPP)) => {
                 Self::new(depth, depth, false)
             }
