@@ -144,6 +144,7 @@ impl Substitution<'_> {
         let compact = matches!(shape.repr, hirsel_core_layout::Repr::Compact(_));
         // The generic row states a hint per field, or none: then no instance
         // of it states one either (`Shapes::presentation`).
+        let structural = self.type_names[&old].structural;
         let stated = !shape.presentation.fields.is_empty();
         let mut position = 0;
         let mut hints = Vec::new();
@@ -160,6 +161,12 @@ impl Substitution<'_> {
                 }
                 position += 1;
                 x.ty = s.field(&x.ty, compact);
+                if structural
+                    && shape.repr == hirsel_core_layout::Repr::Own
+                    && scoped_field(&x.ty, s.module)
+                {
+                    shape.repr = hirsel_core_layout::Repr::Scoped;
+                }
             }
         };
         match &mut shape.body {
@@ -197,5 +204,14 @@ impl Substitution<'_> {
             (FieldTy::View(field), _) => self.presentation_hint(field, hint),
             _ => hint.clone(),
         }
+    }
+}
+
+fn scoped_field(field: &FieldTy, module: &Module) -> bool {
+    match field {
+        FieldTy::Borrow | FieldTy::View(_) => true,
+        FieldTy::Inline(row) => module.types[row.index()].repr == hirsel_core_layout::Repr::Scoped,
+        FieldTy::Array(element, _) => scoped_field(element, module),
+        _ => false,
     }
 }

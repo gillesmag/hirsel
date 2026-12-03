@@ -106,6 +106,7 @@ fn recipes(template: &GenericTemplate, reached: &mut BTreeSet<String>) {
     let parts = template
         .types
         .values()
+        .map(|ty| &ty.name)
         .chain(template.calls.values().flat_map(|c| &c.dictionaries));
     for recipe in parts {
         for part in &recipe.0 {

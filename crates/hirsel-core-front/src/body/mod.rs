@@ -132,7 +132,7 @@ pub struct Emitter {
     recipes: Vec<RecipeRow>,
     recipe_scratch: hirsel_core_layout::RecipeScratch,
     layout_error: Option<hirsel_core_layout::LayoutError>,
-    generic_names: std::collections::BTreeMap<TypeId, NameRecipe>,
+    generic_names: std::collections::BTreeMap<TypeId, templates::TypeRecipe>,
     generic_codecs: std::collections::BTreeMap<TypeId, templates::CodecRecipe>,
     generic_key_codecs: std::collections::BTreeMap<TypeId, (DefPath, codec_glue::Rows)>,
     generic_calls: std::collections::BTreeMap<FuncId, GenericCall>,
@@ -464,10 +464,8 @@ impl Emitter {
         ty: TyId,
         rep: Rep,
     ) -> Option<PlaceTy> {
-        match rep {
-            Rep::Scalar(s) => Some(PlaceTy::Value(s)),
-            _ => self.type_row(p, t, ty).map(PlaceTy::Declared),
-        }
+        rep.stored()
+            .or_else(|| self.type_row(p, t, ty).map(PlaceTy::Declared))
     }
     /// `ty` as a field, with the rows it names added to the module.
     fn field_ty(&mut self, p: &Program, t: &mut impl TyRead, ty: TyId) -> Option<FieldTy> {

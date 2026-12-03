@@ -19,6 +19,14 @@ pub struct TypeTextSite {
     pub recipe: crate::identity::DescriptorRecipe,
 }
 
+/// A symbolic layout row. Tuples and structural variants take the scope of
+/// their fields when the instance closes their type parameters.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct TypeRecipe {
+    pub name: NameRecipe,
+    pub(super) structural: bool,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct GenericTemplate {
     pub signatures: BTreeMap<SigId, scalar_abi::SignatureAbi>,
@@ -31,7 +39,7 @@ pub struct GenericTemplate {
     pub nested: BTreeMap<FuncId, GenericTemplate>,
     pub descriptor_adapter: Option<FuncId>,
     pub descriptors: IdentityRecipes,
-    pub types: BTreeMap<TypeId, NameRecipe>,
+    pub types: BTreeMap<TypeId, TypeRecipe>,
     pub calls: BTreeMap<FuncId, GenericCall>,
     pub codecs: BTreeMap<TypeId, CodecRecipe>,
     pub key_codecs: BTreeMap<TypeId, (DefPath, codec_glue::Rows)>,
@@ -136,7 +144,7 @@ impl Emitter {
         if !has_param(t, ty) {
             return;
         }
-        while let TyKind::Anchored(x, _) | TyKind::View(x) = *t.kind(ty) {
+        while let TyKind::Anchored(x, _) = *t.kind(ty) {
             ty = x;
             if !has_param(t, ty) {
                 return;
@@ -148,7 +156,7 @@ impl Emitter {
         let Some(row) = row else {
             let arguments = match t.kind(ty).clone() {
                 TyKind::Tuple(xs) | TyKind::Adt(_, xs) => xs,
-                TyKind::Array(x, _) => vec![x],
+                TyKind::Array(x, _) | TyKind::View(x) => vec![x],
                 _ => vec![],
             };
             for x in arguments {
@@ -160,11 +168,20 @@ impl Emitter {
         if self.generic_names.contains_key(&row) {
             return;
         }
-        self.generic_names.insert(row, NameRecipe::of(p, t, ty));
+        let structural = matches!(t.kind(ty), TyKind::Tuple(_))
+            || matches!(t.kind(ty), TyKind::Adt(d, _) if p.decls[d.index()].structural);
+        self.generic_names.insert(
+            row,
+            TypeRecipe {
+                name: NameRecipe::of(p, t, ty),
+                structural,
+            },
+        );
         if let Some(recipe) = self.ordered_codec_rows(p, t, ty, row) {
             self.generic_key_codecs.insert(row, recipe);
         }
         let arity = self.generic_names[&row]
+            .name
             .0
             .iter()
             .filter_map(|part| {

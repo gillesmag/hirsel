@@ -546,3 +546,75 @@ fn root(xs: List[String]) -> u64 { via(xs) }\n",
     let built = instance("fn root(xs: List[String]) -> u64 { keep(xs) }\n");
     assert_eq!(substituted, built);
 }
+
+fn option_view_program(dir: &Path) -> (Arc<CheckProduct>, DefPath) {
+    let source = r#"
+fn present(x: Option[Bytes]) -> bool { option.is_some(x) }
+fn borrowed[T](x: Option[View[T]]) -> bool { option.is_some(x) }
+fn accepts[T](x: T) -> bool { true }
+fn absent(x: Option[View[Bytes]]) -> bool {
+    if let Some(value) = x { return !accepts(value) }
+    !borrowed(x)
+}
+fn main() -> Result[(), ()] { assert(!present(None) && absent(None)); Ok(()) }
+"#;
+    let app = dir.join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(app.join("main.hirsel"), source).unwrap();
+    let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
+    let request = CheckRequest::program(&app, &libraries, &dir.join("store")).unwrap();
+    let entry = request.entry.clone().unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    (product, entry)
+}
+
+#[test]
+fn reachability_keeps_borrowed_and_owned_generic_arguments_distinct() {
+    let dir = tempfile::tempdir().unwrap();
+    let (product, entry) = option_view_program(dir.path());
+    let reached = product.reachable(&entry, 256).unwrap();
+    let predicate = DefPath::from_full("core@1/option/is_some").unwrap();
+    let instances = reached.require().unwrap();
+    let addresses = reached.materialized.addresses(instances, None).unwrap();
+    let mut by_argument = BTreeMap::new();
+    for key in instances.iter().filter(|key| key.definition == predicate) {
+        let body = reached.materialized.get(key);
+        let module = body.ir().unwrap();
+        let function = &module.functions[body.function.index()];
+        let argument = module.instances[function.instance.index()].arguments[0];
+        by_argument.insert(module.type_name(argument), addresses[key]);
+    }
+    let bytes = "core@1/core/List[u8]";
+    assert_ne!(
+        by_argument[bytes],
+        by_argument[format!("View[{bytes}]").as_str()]
+    );
+    assert_eq!(
+        reached.address(&entry).unwrap(),
+        addresses[&Identity::plain(entry)]
+    );
+}
+
+#[test]
+fn release_publication_binds_the_same_borrowed_option_as_development() {
+    let dir = tempfile::tempdir().unwrap();
+    let (product, entry) = option_view_program(dir.path());
+    let mut options = crate::test_fixtures::native_options(
+        hirsel_compiler_id::IDENTITY,
+        Backend::Llvm,
+        dir.path(),
+    );
+    options.optimize = true;
+    let dev = product.reachable(&entry, 256).unwrap();
+    let reached = product.reachable_recipe(&entry, &options).unwrap();
+    let store = crate::code_store::CodeStore::new(dir.path().join("code"));
+    let publication = product
+        .publish_release(&entry, &reached, &options, &store, 0)
+        .unwrap();
+    assert_eq!(
+        publication.recipe.exports[0].address,
+        dev.address(&entry).unwrap()
+    );
+}

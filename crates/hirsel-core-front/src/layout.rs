@@ -5,6 +5,8 @@
 //! ordinary variant rows, one per instantiation).
 
 mod presentation;
+mod views;
+pub(crate) use views::{view_field, view_row, view_target};
 
 use crate::Program;
 use crate::decls::{DeclBody, LayoutKinds, Repr, Role};
@@ -180,10 +182,13 @@ impl<T: TyRead> Shapes<'_, T> {
     /// field type for some part of it (recorded as a gap by the caller).
     pub fn shape(&mut self, ty: TyId) -> Option<TypeRef> {
         crate::cost_scope!("query", "shape lookup");
-        // A view is held as its type's own bytes (FORM #56); an anchor only bounds where
-        // a value may go.
-        if let TyKind::Anchored(x, _) | TyKind::View(x) = *self.types.kind(ty) {
+        // An anchor restricts lifetime without changing the type's storage.
+        if let TyKind::Anchored(x, _) = *self.types.kind(ty) {
             return self.shape(x);
+        }
+        if let TyKind::View(inner) = *self.types.kind(ty) {
+            let target = self.shape(inner)?;
+            return Some(view_row(self.shapes, self.of, target));
         }
         let name = match self.with_name(ty, |name| {
             self.of
@@ -765,15 +770,6 @@ pub(crate) fn word_carriage(shapes: &mut [Row], row: usize) {
         let carried = hirsel_core_layout::word(shapes, &shapes[row])
             .map_or(Carried::Address, |s| Carried::Value(Ty::Scalar(s)));
         Row::make_mut(&mut shapes[row]).carried = carried;
-    }
-}
-
-/// The field holding a view of a value held as `inner`: its bytes again when `inner`
-/// already is a view.
-pub(crate) fn view_field(inner: FieldTy) -> FieldTy {
-    match inner {
-        FieldTy::View(_) => inner,
-        _ => FieldTy::View(Box::new(inner)),
     }
 }
 

@@ -114,7 +114,7 @@ impl NameRecipe {
         }
     }
     pub(in crate::body) fn of(p: &Program, t: &impl TyRead, mut ty: TyId) -> Self {
-        while let TyKind::Anchored(x, _) | TyKind::View(x) = *t.kind(ty) {
+        while let TyKind::Anchored(x, _) = *t.kind(ty) {
             ty = x;
         }
         let mut name = Self::default();

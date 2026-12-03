@@ -8,7 +8,7 @@ use hirsel_core_layout::{Body as ShapeBody, FieldTy, FuncRef};
 use std::collections::BTreeMap;
 
 mod collect;
-pub use collect::{GenericTemplate, IdentityRecipes, TypeTextSite};
+pub use collect::{GenericTemplate, IdentityRecipes, TypeRecipe, TypeTextSite};
 
 /// Potential codec hooks are recorded without creating a constrained function
 /// instance. Once closed, a recipe is admitted only when all its arguments are codec.
@@ -43,6 +43,7 @@ mod descriptors;
 pub(super) mod dispatch;
 pub use dispatch::{CallOperation, GenericCall};
 mod names;
+mod signatures;
 use names::names_of;
 pub use names::{NamePart, NameRecipe};
 
@@ -366,7 +367,7 @@ struct Substitution<'a> {
     parameters: &'a [Option<TypeId>],
     arguments: &'a [TypeId],
     names: Vec<String>,
-    type_names: &'a BTreeMap<TypeId, NameRecipe>,
+    type_names: &'a BTreeMap<TypeId, TypeRecipe>,
     call_names: &'a BTreeMap<FuncId, GenericCall>,
     nested: &'a BTreeMap<FuncId, GenericTemplate>,
     owner: FuncId,
@@ -387,11 +388,17 @@ impl Substitution<'_> {
         if let Some(i) = self.parameters.iter().position(|p| *p == Some(old)) {
             return self.arguments[i];
         }
-        let Some(name) = self.type_names.get(&old) else {
+        let Some(recipe) = self.type_names.get(&old) else {
             return old;
         };
+        if let Some(target) = crate::layout::view_target(&self.module.types[old.index()]) {
+            let target = self.ty(TypeId(target.0));
+            let row = crate::layout::view_row(&mut self.module.types, self.rows, TypeRef(target.0));
+            self.types.insert(old, TypeId(row.0));
+            return TypeId(row.0);
+        }
         let mut shape = hirsel_core_layout::Shape::clone(&self.module.types[old.index()]);
-        shape.name = name.render(&self.names);
+        shape.name = recipe.name.render(&self.names);
         let (row, added) =
             crate::layout::intern_shape(&mut self.module.types, self.rows, shape.clone());
         let row = TypeId(row.0);
@@ -532,35 +539,6 @@ impl Substitution<'_> {
         if let PlaceTy::Declared(id) = ty {
             *id = self.ty(*id);
         }
-    }
-    fn signature(&mut self, old: SigId) -> SigId {
-        if let Some(&id) = self.signatures.get(&old) {
-            return id;
-        }
-        let mut sig = self.module.signatures[old.index()].clone();
-        for param in &mut sig.params {
-            if let Param::Address {
-                place: PlaceTy::Declared(id),
-                ..
-            } = param
-            {
-                *id = self.ty(*id);
-            }
-        }
-        sig.dest = sig.dest.map(|id| self.ty(id));
-        let abi = self.signature_abis.get(&old).cloned().unwrap_or_default();
-        let plan = scalar_abi::Plan::signature(self.module, &mut sig, &abi);
-        self.plans.insert(old, plan);
-        let row = self.module.signatures.iter().position(|old| *old == sig);
-        if let Some(row) = row {
-            let id = SigId(row as u32);
-            self.signatures.insert(old, id);
-            return id;
-        }
-        let id = SigId(self.module.signatures.len() as u32);
-        self.module.signatures.push(sig);
-        self.signatures.insert(old, id);
-        id
     }
     fn call_key(&mut self, mut key: InstanceKey, call: &GenericCall) -> InstanceKey {
         for ty in &mut key.arguments {
