@@ -60,7 +60,6 @@ use chan::{Chan, End};
 use crc::{crc_combine, crc_zero_byte};
 use sha256::sha256_blocks;
 mod serving;
-mod sha512;
 mod signature;
 mod simd;
 mod step_accounts;
@@ -3788,7 +3787,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         *word = u64::from_le_bytes(*bytes);
                     }
                     let data = self.get(a[1], (a[2] * 128) as usize);
-                    sha512::compress(&mut h, data.as_chunks::<128>().0);
+                    hirsel_core_net::sha512::compress(&mut h, data.as_chunks::<128>().0);
                     let mut encoded = [0; 64];
                     for (word, bytes) in h.into_iter().zip(encoded.as_chunks_mut::<8>().0) {
                         *bytes = word.to_le_bytes();

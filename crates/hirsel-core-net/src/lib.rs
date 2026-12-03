@@ -486,6 +486,7 @@ mod secret_grant;
 pub mod secret_kdf;
 pub mod secret_redact;
 pub mod secret_rights;
+pub mod sha512;
 pub mod sign_key;
 pub mod srtp_cipher;
 pub mod tls_kdf;

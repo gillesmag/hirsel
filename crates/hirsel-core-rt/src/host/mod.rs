@@ -96,6 +96,10 @@ mod secret {
     }
 }
 #[cfg(test)]
+mod sha512 {
+    mod tests;
+}
+#[cfg(test)]
 mod tls {
     use hirsel_rt_host::tls::*;
     mod tests;
