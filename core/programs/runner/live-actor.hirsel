@@ -214,8 +214,8 @@ fn flush_out[B: shareable + send, P: send](mut a: ActorState[B, P]) {
 
 fn emit_notice[B: shareable + send, P: send](mut a: ActorState[B, P], take ctrl: Control,
     include_pending: bool) {
-    let pending_snap: Option[List[PendingIntent]] = if include_pending {
-        Some(visible_pending(a))
+    let pending_snap: Option[(List[PendingIntent], Map[u64, Bytes])] = if include_pending {
+        Some((visible_pending(a), visible_pending_args(a)))
     } else {
         None
     }
@@ -239,6 +239,21 @@ fn visible_pending[B: shareable + send, P: send](a: ActorState[B, P]) -> List[Pe
             list.push(mut out, PendingIntent(intent: f.intent, queue: clone(f.queue),
                 order: f.order, slot: f.slot, entry_key: clone(f.entry_key),
                 phase: clone_phase(f.phase)))
+        }
+    }
+    take out
+}
+
+fn visible_pending_args[B: shareable + send, P: send](a: ActorState[B, P]) -> Map[u64, Bytes] {
+    let mut out: Map[u64, Bytes] = map.new()
+    for f in a.intents {
+        let visible = match (view f.caller, view a.active_caller) {
+            (None, _) => true,
+            (Some(_), None) => true,
+            (Some(fc), Some(ac)) => fc == ac,
+        }
+        if visible {
+            map.insert(mut out, f.intent.id, clone(f.arg))
         }
     }
     take out
@@ -309,6 +324,7 @@ fn make_release_guard[B: shareable + send, P: send](a: ActorState[B, P], page_id
 fn publish_unit[B: shareable + send, P: send](mut a: ActorState[B, P], take unit: Unit,
     cost: Budget, is_reserve: bool) -> Result[(), String] {
     let pending_now = visible_pending(a)
+    let pending_args = visible_pending_args(a)
     let current_b = arc.share(a.book)
     let (take next_b, take payload) = (a.project)(current_b, take unit, clone(
         pending_now)) ?=> |_| string.from("projection decode failed")
@@ -321,7 +337,8 @@ fn publish_unit[B: shareable + send, P: send](mut a: ActorState[B, P], take unit
     a.charged = budget_add(a.charged, cost)
     map.insert(mut a.held_pages, page_id, cost)
     let page = PreparedPage(page_id, cost, next_book: take next_book,
-        next_pending: take pending_now, payload: take payload, guard: take guard)
+        next_pending: take pending_now, next_pending_args: take pending_args, payload: take payload,
+        guard: take guard)
     deque.push_back(mut a.pending_out, EnvPage(take page))
     flush_out(mut a)
     let _ = is_reserve
@@ -655,12 +672,14 @@ fn adopt_welcome_caller[B: shareable + send, P: send](mut a: ActorState[B, P],
                     item.caller = Some(clone(next_caller))
                 },
                 PhasePersisted(_) => {
+                    item.caller = Some(clone(next_caller))
                     item.phase = PhaseRetained(FateLocallyUnknown)
                     item.stream = None
                     item.p = None
                     list.push(mut fates, Fate(intent: item.intent, outcome: FateLocallyUnknown))
                 },
                 PhaseSent(_) => {
+                    item.caller = Some(clone(next_caller))
                     item.phase = PhaseRetained(FateLocallyUnknown)
                     item.stream = None
                     item.p = None
@@ -917,11 +936,12 @@ fn open_impl[B: shareable + send, P: send](tasks: Tasks, clock: Clock, random: R
     }
     match channel.receive(ready_rx) {
         Ok(Ok(())) => Ok(Session(current_book: take initial_book, current_pending: list.new(),
-            staged_head: None, out_rx: take out_rx, cmd_tx: take cmd_tx,
-            cmd_done_rx: take cmd_done_rx, cmd_inflight_slots: 0u64, cmd_inflight_bytes: 0u64,
-            cmd_slots_max: limits.command_slots, cmd_bytes_max: limits.command_bytes, entry_count,
-            stop_tx: take stop_tx, actor_wake: take actor_wake_tx, actor: take actor,
-            next_ticket: 0u64, next_intent: 0u64, closed: false)),
+            current_pending_args: map.new(), staged_head: None, out_rx: take out_rx,
+            cmd_tx: take cmd_tx, cmd_done_rx: take cmd_done_rx, cmd_inflight_slots: 0u64,
+            cmd_inflight_bytes: 0u64, cmd_slots_max: limits.command_slots,
+            cmd_bytes_max: limits.command_bytes, entry_count, stop_tx: take stop_tx,
+            actor_wake: take actor_wake_tx, actor: take actor, next_ticket: 0u64, next_intent: 0u64,
+            closed: false)),
         Ok(Error(take err)) => {
             let _ = task.join(take actor)
             Error(take err)
@@ -955,8 +975,9 @@ pub fn pull[B: shareable + send, P: send](mut s: Session[B, P], budget: Budget) 
             if let Some(take b) = take maybe_book {
                 s.current_book = take b
             }
-            if let Some(take p) = take maybe_pending {
+            if let Some((take p, take args)) = take maybe_pending {
                 s.current_pending = take p
+                s.current_pending_args = take args
             }
             Notice(take ctrl)
         },
@@ -967,10 +988,11 @@ pub fn pull[B: shareable + send, P: send](mut s: Session[B, P], budget: Budget) 
                 return NeedBudget(required)
             }
             let PreparedPage(page_id, cost, next_book: take next_book,
-                next_pending: take next_pending, payload: take payload, guard: take guard) =
-                take page
+                next_pending: take next_pending, next_pending_args: take next_pending_args,
+                payload: take payload, guard: take guard) = take page
             s.current_book = take next_book
             s.current_pending = take next_pending
+            s.current_pending_args = take next_pending_args
             Page(Held(page_id, cost, payload: take payload, guard: take guard))
         },
     }
@@ -983,6 +1005,11 @@ pub fn book[B: shareable + send, P: send](s: Session[B, P]) -> View[B] in s noal
 pub fn pending[B: shareable + send, P: send](s: Session[B, P]) -> View[List[
     PendingIntent]] in s noalloc {
     view s.current_pending
+}
+
+pub fn pending_arguments_authorized[B: shareable + send, P: send](s: Session[B, P],
+    intent: IntentId) -> Option[View[Bytes]] in s noalloc {
+    map.get(s.current_pending_args, intent.id)
 }
 
 pub fn publication[P: send](p: Held[P]) -> View[P] in p noalloc {

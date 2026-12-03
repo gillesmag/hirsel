@@ -216,13 +216,14 @@ type PreparedPage[B: shareable + send, P: send]: send {
     cost: Budget,
     next_book: Arc[B],
     next_pending: List[PendingIntent],
+    next_pending_args: Map[u64, Bytes],
     payload: P,
     guard: ReleaseGuard,
 }
 
 type Envelope[B: shareable + send, P: send]: send =
     EnvPage(PreparedPage[B, P])
-    | EnvNotice(Control, Option[Arc[B]], Option[List[PendingIntent]])
+    | EnvNotice(Control, Option[Arc[B]], Option[(List[PendingIntent], Map[u64, Bytes])])
 
 type Command: send =
     CmdSubscribe(Ticket, u32, u32, Bytes)
@@ -235,6 +236,7 @@ type Command: send =
 pub opaque type Session[B: shareable + send, P: send] {
     current_book: Arc[B],
     current_pending: List[PendingIntent],
+    current_pending_args: Map[u64, Bytes],
     staged_head: Option[Envelope[B, P]],
     out_rx: Receiver[Envelope[B, P]],
     cmd_tx: Sender[Command],

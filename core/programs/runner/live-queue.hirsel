@@ -10,7 +10,7 @@ fn can_admit_frame[B: shareable + send, P: send](a: ActorState[B, P], cost: Budg
 fn validate_and_extract_groups[B: shareable + send, P: send](a: ActorState[B, P], groups: List[
     runner.Group]) -> Result[(List[ImageUpdate], List[EventDelivery]), String] {
     let mut updates: List[ImageUpdate] = list.new()
-    let mut events: List[EventDelivery] = list.new()
+    let mut wire_events: List[(u32, EventDelivery)] = list.new()
     let mut completed: Map[u32, ()] = map.new()
     let mut last_order: Map[u32, u32] = map.new()
     for group in groups {
@@ -53,21 +53,26 @@ fn validate_and_extract_groups[B: shareable + send, P: send](a: ActorState[B, P]
                         }
                     }
                     map.insert(mut last_order, handle, occ.order)
-                    list.push(mut events,
-                        EventDelivery(handle, order: occ.order, payload: clone(occ.payload)))
+                    list.push(mut wire_events, (wire_id, EventDelivery(handle, order: occ.order,
+                        payload: clone(occ.payload))))
                 }
                 list.push(mut updates, ImageUpdate(handle, replace: false, currency: Current,
                     value: clone(value), rows: clone(rows)))
             },
         }
     }
-    std.list.sort(mut events, fn(x: EventDelivery, y: EventDelivery) -> Order {
-        if x.order == y.order {
-            std.order.compare(x.handle, y.handle)
+    std.list.sort(mut wire_events, fn(x: (u32, EventDelivery), y: (u32, EventDelivery)) -> Order {
+        if x.1.order == y.1.order {
+            std.order.compare(x.0, y.0)
         } else {
-            std.order.compare(x.order, y.order)
+            std.order.compare(x.1.order, y.1.order)
         }
     })
+    let mut events: List[EventDelivery] = list.with_capacity(list.len(wire_events))
+    for take pair in take wire_events {
+        let (_, take ev) = take pair
+        list.push(mut events, take ev)
+    }
     Ok((take updates, take events))
 }
 
@@ -832,8 +837,41 @@ fn dispatch_queues[B: shareable + send, P: send](mut a: ActorState[B, P]) waits 
             }
             return
         }
-        let empty = wire_client.report_window(mut w, wire_client.IDLE_WINDOW, want)
-        if let Error(_) = client.client_write_frame(mut a.client, take empty) {
+        let mut rem_calls = 0u64
+        let mut rem_bytes = 0u64
+        let mut rem_head = 0u64
+        for j in (i + 1u64) .. list.len(a.intents) {
+            let fj = view a.intents[j]
+            let eligible = match fj.phase {
+                PhaseQueued => true,
+                PhasePersisted(_) => true,
+                _ => false,
+            }
+            if eligible {
+                let sz = (if fj.local {
+                    runner.LOCAL_ITEM_HEADER_BYTES
+                } else {
+                    runner.CALL_ITEM_HEADER_BYTES
+                }) + list.len(fj.arg)
+                rem_calls += 1u64
+                rem_bytes = int.saturating_add(rem_bytes, sz)
+                if rem_head == 0u64 {
+                    rem_head = sz
+                }
+            }
+        }
+        let report_want = if rem_calls > 0u64 {
+            runner.WindowWant(calls: int.narrow(order.min(rem_calls, 4294967295u64)),
+                byte_count: rem_bytes, head_bytes: int.narrow(order.min(rem_head, 4294967295u64)))
+        } else {
+            wire_client.IDLE_WINDOW
+        }
+        let keep_want = runner.WindowWant(
+            calls: int.narrow(order.min(1u64 + rem_calls, 4294967295u64)),
+            byte_count: int.saturating_add(amount, rem_bytes),
+            head_bytes: int.narrow(order.min(amount, 4294967295u64)))
+        let report_frame = wire_client.report_window(mut w, report_want, keep_want)
+        if let Error(_) = client.client_write_frame(mut a.client, take report_frame) {
             handle_disconnect(mut a)
             return
         }
