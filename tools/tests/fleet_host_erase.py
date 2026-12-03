@@ -45,9 +45,15 @@ def remove_wait_json(hirsel, state, env):
                     peer.settimeout(10)
                     assert event(stream) == struct.pack("<IQ", 7, place)  # RemovePlace
                     peer.sendall(field(struct.pack("<IQIQ", 16, generation, phase, outstanding)))
+                peer, _ = controller.accept()
+                with peer, peer.makefile("rb") as stream:
+                    peer.settimeout(10)
+                    assert event(stream) == struct.pack("<IQQI", 13, place, generation, 0)  # RemovalStream
+                    peer.sendall(field(struct.pack("<II", 25, 0)))  # PendingStream(None)
             output, error = client.communicate(timeout=10)
             assert client.returncode == 0, (output, error)
-    assert json.loads(output) == dict(place=place, generation=generation, phase="Removed", outstanding=0)
+    assert json.loads(output) == dict(place=place, generation=generation, phase="Removed",
+                                     outstanding=0, state="Removed", outstanding_streams=[])
 
 
 def catalog(control):
