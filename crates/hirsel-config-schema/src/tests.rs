@@ -147,7 +147,8 @@ fn launch_settings_law() {
     for setting in launch::NUMERIC {
         let allows_zero = matches!(
             setting.key,
-            "host.compiler.retired_code_bytes"
+            "evolve.pause_rows"
+                | "host.compiler.retired_code_bytes"
                 | "host.compiler.resident.budget"
                 | "host.compiler.resident.pressure"
                 | "host.compiler.resident.remembered_links"
