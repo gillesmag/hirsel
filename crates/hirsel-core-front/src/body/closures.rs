@@ -947,6 +947,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 Callable::Plain
             },
         ));
+        // A scoped closure's written or expected header fixes its type before its
+        // body is checked. Discovery has no captures to lower: the real argument
+        // check still checks its body and descriptor in source order. Probing that
+        // body here would rediscover every nested callback before each real check.
+        let infers_noalloc = !fd.noalloc
+            && expected.is_some_and(
+                |ty| matches!(self.t.kind(ty), TyKind::Fn(_, _, marks, _) if marks.noalloc),
+            );
+        if scoped && self.discovery.active.is_some() && !infers_noalloc {
+            return (ty, None);
+        }
         fd.callable = ty;
         // The public closure type already distinguishes invocation roots from
         // lexical roots. Its child body uses ordinary formal/outer-slot roots.
@@ -2728,41 +2739,4 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 }
 
 #[cfg(test)]
-mod cache_tests {
-    use super::*;
-
-    #[test]
-    fn callable_abi_cache_occupies_only_mentioned_types() {
-        let (index, modules) = crate::tests::program_inputs("fn only() -> u64 { 42 }\n");
-        let p = Program::declare(&index, &modules);
-        let f = p.fns.iter().position(|f| f.path.0.name == "only").unwrap();
-        let mut emitter = Emitter::new();
-        let mut cx = Cx::new(&p, f, &mut emitter);
-        for n in 1..65 {
-            cx.t.mk(TyKind::Array(UNIT, n));
-        }
-        let value = scalar(Scalar::U64);
-        let callable = cx.t.mk(TyKind::Fn(
-            vec![(Mode::View, value)],
-            value,
-            Marks::NONE,
-            Callable::Plain,
-        ));
-        assert!(callable.0 >= 64);
-        let mut scratch = CallScratch {
-            params: vec![(Mode::View, value)],
-            ..Default::default()
-        };
-        let n = cx.item.root;
-        let first = cx.value_call_abi(callable, value, n, &mut scratch).unwrap();
-        assert_eq!(
-            cx.callable_signatures.len(),
-            1,
-            "unused types took callable-cache slots"
-        );
-        let again = cx.value_call_abi(callable, value, n, &mut scratch).unwrap();
-        assert_eq!(again.signature, first.signature);
-        assert_eq!(cx.callable_reps.len(), 1);
-        assert_eq!(cx.callable_signatures.len(), 1);
-    }
-}
+mod cache_tests;

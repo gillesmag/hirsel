@@ -1,6 +1,15 @@
 use super::*;
 
 pub(super) fn check_doubling() {
+    for shape in ["scoped-callback", "scoped-writer"] {
+        let (four, ..) = work(shape, 4);
+        let (eight, ..) = work(shape, 8);
+        eprintln!("{shape}: work {four} to {eight}");
+        assert!(
+            eight <= four * 3,
+            "{shape}: work grew from {four} to {eight}"
+        );
+    }
     for shape in [
         "size",
         "nesting",
@@ -68,6 +77,46 @@ pub(super) fn work(shape: &str, n: usize) -> (u64, u64, usize) {
                 &mut s,
                 format!("fn f(x: u64) -> u64 {{ x + ({}) }}", terms.join(" + ")),
             );
+        }
+        "scoped-callback" => {
+            line(&mut s, "fn scope[R: plain, A: plain](callback: scoped fn() -> R, marker: A) -> R { callback() }".into());
+            line(&mut s, "fn f() -> u64 {".into());
+            for i in 0..n {
+                line(&mut s, format!("let v{i} = scope(scoped fn() -> u64 {{"));
+            }
+            line(&mut s, "7u64".into());
+            for i in (0..n).rev() {
+                line(&mut s, format!("}}, 0u64); v{i}"));
+            }
+            line(&mut s, "}".into());
+        }
+
+        "scoped-writer" => {
+            line(&mut s, "type Writer { value: u64 }".into());
+            line(&mut s, "type Attrs { count: u64 }".into());
+            line(&mut s, "fn tag(mut w: Writer, attrs: scoped fn(mut Attrs), children: scoped fn(mut Writer)) {".into());
+            line(
+                &mut s,
+                "let mut a = Attrs(count: 0); attrs(mut a); children(mut w) }".into(),
+            );
+            line(
+                &mut s,
+                "fn f(input: u64) -> u64 { let mut w0 = Writer(value: 0)".into(),
+            );
+            for i in 0..n {
+                line(
+                    &mut s,
+                    format!(
+                        "tag(mut w{i}, scoped fn(mut a) {{ a.count += input }}, scoped fn(mut w{}) {{",
+                        i + 1
+                    ),
+                );
+            }
+            line(&mut s, format!("w{n}.value = input"));
+            for _ in 0..n {
+                line(&mut s, "})".into());
+            }
+            line(&mut s, "w0.value }".into());
         }
         "generic-inferred" => {
             let open = "keep(".repeat(n);
