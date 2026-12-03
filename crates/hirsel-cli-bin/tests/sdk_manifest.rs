@@ -1,7 +1,7 @@
 hirsel_guard::install!();
 
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn run(command: &mut Command) -> Vec<u8> {
@@ -351,13 +351,35 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
     );
 }
 
-#[test]
-fn swift_sdk_writes_one_projection_and_refuses_target_dependent_entries() {
-    use hirsel_core_ids::embed::binding_projection;
+struct SwiftSdkFixture {
+    work: tempfile::TempDir,
+    root: PathBuf,
+    path: PathBuf,
+    source: String,
+}
+
+impl SwiftSdkFixture {
+    fn command(&self, output: &Path) -> Command {
+        let work = self.work.path();
+        let mut command = Command::new(work.join("prefix/hirsel"));
+        command
+            .current_dir(&self.root)
+            .env("XDG_CACHE_HOME", work.join("cache"))
+            .args(["sdk", "swift"])
+            .arg(self.path.parent().unwrap())
+            .arg("--libraries")
+            .arg(work.join("workspace/libraries"))
+            .arg("--store")
+            .arg(work.join("compiler-store"))
+            .args(["--set", "build.root_limit=1073741824", "-o"])
+            .arg(output);
+        command
+    }
+}
+
+fn swift_sdk_fixture() -> SwiftSdkFixture {
     use hirsel_core_layout::Target;
-    use sha2::{Digest, Sha256};
-    use std::fs;
-    use std::os::unix::fs::symlink;
+    use std::{fs, os::unix::fs::symlink};
 
     let package_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = package_dir.join("../..").canonicalize().unwrap();
@@ -376,8 +398,7 @@ fn swift_sdk_writes_one_projection_and_refuses_target_dependent_entries() {
     let mac_embed = input("HIRSEL_SWIFT_MAC_EMBED");
     let mac_runtime = input("HIRSEL_SWIFT_MAC_RUNTIME");
     let ios = input("HIRSEL_SWIFT_IOS_EMBED");
-    let apple_targets: Vec<_> = Target::ALL.into_iter().filter_map(Target::apple).collect();
-    for apple in &apple_targets {
+    for apple in Target::ALL.into_iter().filter_map(Target::apple) {
         let mut install = Command::new(&hirsel);
         install
             .current_dir(&root)
@@ -418,44 +439,36 @@ fn swift_sdk_writes_one_projection_and_refuses_target_dependent_entries() {
         copy_tree(&root.join("core/programs").join(name), &staged);
         symlink(staged, programs.join(name)).unwrap();
     }
-    fs::write(
-        package.join("hirsel.hcfg"),
-        r#"pkg_v1.Package(
-    name: "swift_law",
-    version: "1.0.0",
-    charge: ChargeV1,
-    sources: [("main.hirsel", "main")],
-    dependencies: [
-        ("std", Toolchain(package: "std", major: 1, authority: [])),
-        ("store", Path(package: "store", major: 1, path: "../store", authority: [])),
-        ("runner", Path(package: "runner", major: 1, path: "../runner", authority: [])),
-    ],
-)
-"#,
-    )
-    .unwrap();
+    let manifest = fs::read_to_string(root.join("sdk/client/tests/packed_consumer.hcfg"))
+        .unwrap()
+        .replace("name: \"local/sdk_test\"", "name: \"local/swift_law\"")
+        .replace(
+            "(\"main.hirsel\", \"packed_consumer\")",
+            "(\"main.hirsel\", \"main\")",
+        );
+    fs::write(package.join("hirsel.hcfg"), manifest).unwrap();
     let source = fs::read_to_string(root.join("sdk/client/tests/packed_consumer.hirsel")).unwrap();
     let path = package.join("main.hirsel");
     fs::write(&path, &source).unwrap();
-    let cache = work.path().join("cache");
-    let store = work.path().join("compiler-store");
-    let out = work.path().join("out");
-    let command = |output: &Path| {
-        let mut command = Command::new(prefix.join("hirsel"));
-        command
-            .current_dir(&root)
-            .env("XDG_CACHE_HOME", &cache)
-            .args(["sdk", "swift"])
-            .arg(&package)
-            .arg("--libraries")
-            .arg(&libraries)
-            .arg("--store")
-            .arg(&store)
-            .args(["--set", "build.root_limit=1073741824", "-o"])
-            .arg(output);
-        command
-    };
-    run(&mut command(&out));
+    SwiftSdkFixture {
+        work,
+        root,
+        path,
+        source,
+    }
+}
+
+#[test]
+fn swift_sdk_writes_one_projection() {
+    use hirsel_core_ids::embed::binding_projection;
+    use hirsel_core_layout::Target;
+    use sha2::{Digest, Sha256};
+    use std::fs;
+
+    let fixture = swift_sdk_fixture();
+    let out = fixture.work.path().join("out");
+    run(&mut fixture.command(&out));
+    let apple_targets = Target::ALL.into_iter().filter_map(Target::apple);
 
     let projection = fs::read(out.join("projection.json")).unwrap();
     let decoded: Value = serde_json::from_slice(&projection).unwrap();
@@ -522,14 +535,19 @@ fn swift_sdk_writes_one_projection_and_refuses_target_dependent_entries() {
         assert!(module.contains("link framework \"CoreFoundation\""));
         assert!(module.contains("link framework \"Security\""));
     }
-    let changed = source.replace(
+}
+
+#[test]
+fn swift_sdk_refuses_target_dependent_entries() {
+    let fixture = swift_sdk_fixture();
+    let changed = fixture.source.replace(
         "    runner.compute(mut registry, code.describe(packed_reply), 1024u64, runner.DEFAULT_STEPS)?",
         "    if target.os == (Macos : target.Os) {\n        runner.compute(mut registry, code.describe(packed_reply), 1024u64, runner.DEFAULT_STEPS)?\n    }",
     );
-    assert_ne!(changed, source);
-    fs::write(path, changed).unwrap();
-    let refused = work.path().join("refused");
-    let result = command(&refused).output().unwrap();
+    assert_ne!(changed, fixture.source);
+    std::fs::write(&fixture.path, changed).unwrap();
+    let refused = fixture.work.path().join("refused");
+    let result = fixture.command(&refused).output().unwrap();
     assert!(!result.status.success());
     let error = String::from_utf8_lossy(&result.stderr);
     assert!(
