@@ -44,7 +44,7 @@ prints located rule diagnostics and exits unsuccessfully without formatted outpu
 
 `format_paths(inputs, FormatAction::{Check, Write})` takes `(PathBuf, ParseMode)`
 inputs. A file input is a source; a directory input contributes every `.hirsel` file
-below it, recursively, and symlink directories are not followed. It returns
+below it, recursively, skipping `.git` directories and directory symlinks. It returns
 `FormatReport { files, differing, refused }`
 in sorted path order. A `FormatRefusal` contains its path, syntax diagnostics and
 optional resource refusal. Check never writes. Write prepares every input first and

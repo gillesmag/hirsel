@@ -45,6 +45,8 @@ is the text the span held in the source the request checked. An insertion has
 an empty span and an empty `old`. A deletion has an empty `text`. All edits of
 one fix apply to the same checked source. Each fix is a separate suggestion. A
 fix whose edit lies in a source the request did not read is not reported.
+The terminal shows each edit's starting `file:line:column` and a short preview
+of the text it inserts, replaces or deletes.
 
 Applicability is `safe`, `maybe` or `placeholder`. A fix is `safe` only when
 all three of these hold:

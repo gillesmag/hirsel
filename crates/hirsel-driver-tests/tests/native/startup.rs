@@ -35,9 +35,14 @@ fn startup_refusals(backend: Backend) {
         .unwrap()
     );
 
-    for (missing, directories, grants) in [
-        ("files", vec![], 1 << 4),
-        ("output", vec![effects.display().to_string()], 0),
+    for (missing, hint, directories, grants) in [
+        ("files", "--dir PATH", vec![], 1 << 4),
+        (
+            "output",
+            "--grant Stdout",
+            vec![effects.display().to_string()],
+            0,
+        ),
     ] {
         options.directories = directories;
         options.grant_mask = grants;
@@ -45,7 +50,9 @@ fn startup_refusals(backend: Backend) {
         let built = product.build(&entry, &options).unwrap();
         assert_not_started(
             &Command::new(built.executable).output().unwrap(),
-            &format!("not started: grant `{missing}` is not in the run's configuration\n"),
+            &format!(
+                "not started: grant `{missing}` is not in the run's configuration; pass {hint}\n"
+            ),
         );
         assert_eq!(std::fs::read_dir(&effects).unwrap().count(), 0);
     }
@@ -70,9 +77,9 @@ fn startup_refusals(backend: Backend) {
     let built = three.build(&entry, &options).unwrap();
     assert_not_started(
         &Command::new(built.executable).output().unwrap(),
-        "not started: grant `files` is not in the run's configuration\n\
-         not started: grant `key` is not in the run's configuration\n\
-         not started: grant `output` is not in the run's configuration\n",
+        "not started: grant `files` is not in the run's configuration; pass --dir PATH\n\
+         not started: grant `key` is not in the run's configuration; for example, pass --grant 'Secret:key=env:APP_KEY verify'\n\
+         not started: grant `output` is not in the run's configuration; pass --grant Stdout\n",
     );
 
     // Bug: run directly, a Compiler grant started and every compiler call then
@@ -182,7 +189,7 @@ fn startup_refusals(backend: Backend) {
     let built = telemetry.build(&entry, &options).unwrap();
     assert_not_started(
         &Command::new(built.executable).output().unwrap(),
-        "not started: grant `t` is not in the run's configuration\n",
+        "not started: grant `t` is not in the run's configuration; pass --grant Telemetry\n",
     );
 
     // Only Linux exposes openat2 and allows its denial via seccomp.

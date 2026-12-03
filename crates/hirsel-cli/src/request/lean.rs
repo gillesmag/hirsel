@@ -35,6 +35,8 @@ mod residue;
 mod snapshot;
 mod stmt;
 mod syntax;
+#[cfg(test)]
+mod tests;
 
 use bindings::{BUILTINS, PRELUDE_CTORS, PRELUDE_FNS, PreludeFn};
 use checks::{audit, check_body, type_audit};
@@ -64,11 +66,11 @@ fn check(
             &mut Meter::new(false),
         )
         .map_err(|e| e.to_string())?;
-    if !product.diagnostics.is_empty() {
+    if let Some(first) = product.diagnostics.first() {
+        let rendered = product.render_refusal(first).map_err(|e| e.to_string())?;
         bail!(
-            "the package does not check: {} refusals, first {:?}",
-            product.diagnostics.len(),
-            product.diagnostics[0]
+            "the package does not check ({} refusals)\n{rendered}",
+            product.diagnostics.len()
         );
     }
     Ok(product)

@@ -117,7 +117,7 @@ const START_UNDER_LAUNCHER: &str = "; start it with `hirsel run` or `hirsel laun
 /// One parameter of main that the run cannot grant, by its index.
 pub(crate) enum Missing {
     /// The run's configuration has no grant for it.
-    Grant(usize),
+    Grant { index: usize, kind: u8 },
     /// Its Secret grant's source is missing, unreadable or empty: the
     /// refusal names that environment variable or file.
     Secret(usize, Box<str>),
@@ -211,7 +211,7 @@ impl Services {
                 }
             };
             if let Err(detail) = binding {
-                unread.push(Missing::unbound(i, detail));
+                unread.push(Missing::unbound(i, requirement.kind, detail));
             }
         }
         unread
@@ -220,16 +220,16 @@ impl Services {
 
 impl Missing {
     /// A grant the binding refused, with its Secret source's refusal if any.
-    pub(crate) fn unbound(index: usize, detail: Option<Box<str>>) -> Self {
+    fn unbound(index: usize, kind: u8, detail: Option<Box<str>>) -> Self {
         match detail {
             Some(detail) => Self::Secret(index, detail),
-            None => Self::Grant(index),
+            None => Self::Grant { index, kind },
         }
     }
 
     fn index(&self) -> usize {
         match self {
-            Self::Grant(index) | Self::Secret(index, _) | Self::Launcher(index, _) => *index,
+            Self::Grant { index, .. } | Self::Secret(index, _) | Self::Launcher(index, _) => *index,
         }
     }
 }
@@ -313,11 +313,36 @@ pub unsafe fn report_startup(error: StartupError, stderr: i32, names: *const Vie
             for missing in missing {
                 line.extend_from_slice(b"not started: grant `");
                 // SAFETY: emitter supplies one valid UTF-8 name per main parameter.
-                line.extend_from_slice(unsafe { bytes(*names.add(missing.index())) });
+                let name = unsafe { bytes(*names.add(missing.index())) };
+                line.extend_from_slice(name);
                 line.push(b'`');
                 match missing {
-                    Missing::Grant(_) => {
-                        line.extend_from_slice(b" is not in the run's configuration")
+                    Missing::Grant { kind, .. } => {
+                        line.extend_from_slice(b" is not in the run's configuration");
+                        match kind {
+                            super::DIR => line.extend_from_slice(b"; pass --dir PATH"),
+                            NET => line.extend_from_slice(
+                                b"; for example, pass --grant 'Net=Connect 127.0.0.1/32 8080-8080'",
+                            ),
+                            SECRET => {
+                                line.extend_from_slice(b"; for example, pass --grant 'Secret:");
+                                line.extend_from_slice(name);
+                                line.extend_from_slice(b"=env:APP_KEY verify'");
+                            }
+                            super::ENV => {
+                                line.extend_from_slice(b"; for example, pass --grant 'Env=APP_*'")
+                            }
+                            super::CLOCK => line.extend_from_slice(b"; pass --grant Clock"),
+                            super::RANDOM => line.extend_from_slice(b"; pass --grant Random"),
+                            super::STDOUT => line.extend_from_slice(b"; pass --grant Stdout"),
+                            super::STDERR => line.extend_from_slice(b"; pass --grant Stderr"),
+                            super::STDIN => line.extend_from_slice(b"; pass --grant Stdin"),
+                            super::PROCESS => line.extend_from_slice(b"; pass --grant Process"),
+                            super::TASKS => line.extend_from_slice(b"; pass --grant Tasks"),
+                            super::TELEMETRY => line.extend_from_slice(b"; pass --grant Telemetry"),
+                            COMPILER => line.extend_from_slice(b"; pass --grant Compiler"),
+                            _ => {}
+                        }
                     }
                     Missing::Secret(_, detail) => {
                         line.push(b' ');
@@ -617,7 +642,10 @@ impl super::OsProcess {
             } {
                 // A previous unread record can shift a later Cred or Secret's ordinal.
                 0 if !describe_mode && matches!(requirement.kind, SECRET | CRED) => {}
-                0 => missing.push(Missing::Grant(n)),
+                0 => missing.push(Missing::Grant {
+                    index: n,
+                    kind: requirement.kind,
+                }),
                 handle => self.grants.push(handle),
             }
         }

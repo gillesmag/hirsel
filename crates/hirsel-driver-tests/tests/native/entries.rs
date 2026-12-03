@@ -28,9 +28,15 @@ fn capability_entry(backend: Backend, kind: &str, expected_kind: u8) {
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     if expected_kind != 10 {
         let refused = product.build(&entry, &options).unwrap();
+        let hint = match kind {
+            "Dir" => "pass --dir PATH".to_owned(),
+            "Net" => "for example, pass --grant 'Net=Connect 127.0.0.1/32 8080-8080'".to_owned(),
+            "Env" => "for example, pass --grant 'Env=APP_*'".to_owned(),
+            _ => format!("pass --grant {kind}"),
+        };
         assert_not_started(
             &Command::new(refused.executable).output().unwrap(),
-            "not started: grant `cap` is not in the run's configuration\n",
+            &format!("not started: grant `cap` is not in the run's configuration; {hint}\n"),
         );
     }
     // Numbers come from hirsel_core_rt_host.h, independently of grant_kind.
@@ -291,7 +297,7 @@ fn exercise(backend: Backend) {
     let refused = product.build(&entry, &options).unwrap();
     assert_not_started(
         &Command::new(refused.executable).output().unwrap(),
-        "not started: grant `out` is not in the run's configuration\n",
+        "not started: grant `out` is not in the run's configuration; pass --grant Stdout\n",
     );
     options.grant_mask = 1 << grant_kind("Stdout").unwrap();
     let granted = product.build(&entry, &options).unwrap();
@@ -326,7 +332,7 @@ fn exercise(backend: Backend) {
     let refused = product.build(&entry, &options).unwrap();
     assert_not_started(
         &Command::new(refused.executable).output().unwrap(),
-        "not started: grant `other` is not in the run's configuration\n",
+        "not started: grant `other` is not in the run's configuration; pass --dir PATH\n",
     );
     // The entries below take no parameters, and a grant without a
     // matching parameter is refused, so they run with no grants.

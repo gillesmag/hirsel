@@ -7,6 +7,14 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             let a = self.pos - 1;
             let n = self.name()?;
             let word = self.tokens[n.0 as usize].symbol;
+            if word == sym::NOALLOC {
+                self.diagnostics.push(Diagnostic::error(
+                    "LANG-5",
+                    self.tokens[n.0 as usize].span,
+                    "write `noalloc` after the callable signature, for example `fn f() noalloc {}`",
+                ));
+                return Err(());
+            }
             if word == sym::COMPACT {
                 self.expect(sym::LPAREN)?;
                 if !matches!(self.word(0), sym::U16 | sym::U32 | sym::U64) {

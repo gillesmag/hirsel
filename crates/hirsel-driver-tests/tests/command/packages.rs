@@ -922,19 +922,35 @@ fn lang_7_names_the_other_file_and_the_dependency_module() {
     let (status, _, check) = law.run(&["check", "w/app"]);
     assert_eq!(status, Some(1), "{check}");
     for expected in [
-        "w/app/main.hirsel:1:13-21: LANG-7 name `x11.Rect` was not found\n  \
-         replace main.hirsel bytes 12..15 with \"x11.wire\" (pub type Rect { w: u64, h: u64 })\n",
-        "w/app/main.hirsel:2:4-10: LANG-7 duplicate definition of `helper`: \
-         every file of a module shares one namespace\n  \
-         declared here: w/app/extra.hirsel:1:4-10\n",
-        "w/app/extra.hirsel:3:9-13: LANG-7 `size` shadows a visible name: \
-         the function `size` of this module\n  \
-         declared here: w/app/main.hirsel:3:8-12\n",
+        concat!(
+            "w/app/main.hirsel:1:13-21: LANG-7 name `x11.Rect` was not found\n\n",
+            "    fn alias(r: x11.Rect) -> u64 { 0 }\n",
+            "                ^\n",
+            "  replace \"x11\" at w/app/main.hirsel:1:13 with \"x11.wire\" (pub type Rect { w: u64, h: u64 })\n",
+        ),
+        concat!(
+            "w/app/main.hirsel:2:4-10: LANG-7 duplicate definition of `helper`: ",
+            "every file of a module shares one namespace\n\n",
+            "    fn helper() -> u64 { 1 }\n",
+            "       ^\n",
+            "  declared here: w/app/extra.hirsel:1:4-10\n",
+        ),
+        concat!(
+            "w/app/extra.hirsel:3:9-13: LANG-7 `size` shadows a visible name: ",
+            "the function `size` of this module\n\n",
+            "        let size = 3u64\n",
+            "            ^\n",
+            "  declared here: w/app/main.hirsel:3:8-12\n",
+        ),
         // The test source is one more file of the module: its private function
         // meets the module's, and both files are named.
-        "w/app/main_law.hirsel:1:4-9: LANG-7 duplicate definition of `probe`: \
-         every file of a module shares one namespace\n  \
-         declared here: w/app/main.hirsel:4:4-9\n",
+        concat!(
+            "w/app/main_law.hirsel:1:4-9: LANG-7 duplicate definition of `probe`: ",
+            "every file of a module shares one namespace\n\n",
+            "    fn probe() -> u64 { 6 }\n",
+            "       ^\n",
+            "  declared here: w/app/main.hirsel:4:4-9\n",
+        ),
     ] {
         assert!(check.contains(expected), "{expected}\n{check}");
     }

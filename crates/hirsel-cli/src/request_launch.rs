@@ -235,9 +235,11 @@ pub(super) fn render_diagnostics(
         for cause in &d.causal {
             eprintln!("  {}: {}", cause.role.label(), sources.render(&cause.site));
         }
-        for suggestion in
-            hirsel_core_driver::diagnostics::render_suggestions(&d.fixes, &d.available_members)
-        {
+        for suggestion in hirsel_core_driver::diagnostics::render_suggestions(
+            &d.fixes,
+            &d.available_members,
+            |edit| sources.render_edit(edit),
+        ) {
             eprintln!("  {suggestion}");
         }
         if hirsel_core_diag::rule(&d.rule).is_some() {

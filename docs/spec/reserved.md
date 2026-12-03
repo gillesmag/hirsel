@@ -151,7 +151,8 @@ for `Committed` before using that value. The [Store transaction spec](../../core
 defines the commit and reply-stream outcomes.
 
 **R14.** A callable signature carries an invocation-allocation promise, `noalloc`
-([LANG-8](language.md#lang-8-signatures)); omission permits allocation. Cleanup allocation is
+([LANG-8](language.md#lang-8-signatures)); omission permits allocation. Write it after the
+signature, as in `fn f() noalloc {}`. The `@noalloc` attribute spelling is invalid. Cleanup allocation is
 the computed bound `noalloc_drop` ([OWN-4](ownership.md#own-4-bounds)). Absence of
 `Capacity` in a `Result` proves nothing. *Specified in LANG-8, LANG-13, OWN-4 and MEM-21.*
 

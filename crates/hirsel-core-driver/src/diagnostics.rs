@@ -163,15 +163,16 @@ pub struct Fix {
 pub fn render_suggestions(
     fixes: &[Fix],
     members: &[AvailableMember],
+    location: impl Fn(&Edit) -> String,
 ) -> impl Iterator<Item = String> {
-    let edits = fixes.iter().filter_map(|fix| {
+    let edits = fixes.iter().filter_map(move |fix| {
         if fix.edits.is_empty() {
             return None;
         }
         let description = fix
             .edits
             .iter()
-            .map(Edit::description)
+            .map(|edit| edit.description(&location(edit)))
             .collect::<Vec<_>>()
             .join("; ");
         Some(match &fix.signature {
@@ -196,23 +197,25 @@ pub struct Edit {
     pub text: String,
 }
 impl Edit {
-    pub fn description(&self) -> String {
+    fn description(&self, location: &str) -> String {
         if self.text.is_empty() {
-            format!(
-                "delete {} bytes {}..{}",
-                self.module, self.span.start, self.span.end
-            )
+            format!("delete {} at {location}", snippet(&self.old))
         } else if self.span.is_empty() {
-            format!(
-                "insert {:?} at {} byte {}",
-                self.text, self.module, self.span.start
-            )
+            format!("insert {} at {location}", snippet(&self.text))
         } else {
             format!(
-                "replace {} bytes {}..{} with {:?}",
-                self.module, self.span.start, self.span.end, self.text
+                "replace {} at {location} with {}",
+                snippet(&self.old),
+                snippet(&self.text)
             )
         }
+    }
+}
+
+fn snippet(text: &str) -> String {
+    match text.char_indices().nth(64) {
+        Some((end, _)) => format!("{:?}…", &text[..end]),
+        None => format!("{text:?}"),
     }
 }
 
@@ -314,7 +317,19 @@ impl CheckProduct {
             .unwrap();
         }
         let (fixes, members) = self.suggestions(refusal)?;
-        for suggestion in render_suggestions(&fixes, &members) {
+        for suggestion in render_suggestions(&fixes, &members, |edit| {
+            self.edit_file(edit).map_or_else(
+                || edit.module.clone(),
+                |file| {
+                    self.diagnostic_paths.render_edit(
+                        Path::new(&edit.module),
+                        self.diagnostic_files.get(&file.file).map(PathBuf::as_path),
+                        self.source_bytes(file),
+                        edit.span,
+                    )
+                },
+            )
+        }) {
             write!(text, "\n  {suggestion}").unwrap();
         }
         if hirsel_core_diag::rule(&refusal.rule).is_some() {
@@ -449,12 +464,9 @@ impl CheckProduct {
         // request did not read has no such text and is not a suggestion.
         fixes.retain_mut(|fix| {
             fix.edits.iter_mut().all(|edit| {
-                let old = self.files.iter().find_map(|file| {
-                    let module = self.index.module_path(file.module);
-                    (source_name(file.name.as_deref(), &module) == edit.module)
-                        .then(|| self.source_bytes(file))
-                });
-                let old = old
+                let old = self
+                    .edit_file(edit)
+                    .map(|file| self.source_bytes(file))
                     .and_then(|bytes| bytes.get(edit.span.start as usize..edit.span.end as usize))
                     .and_then(|bytes| std::str::from_utf8(bytes).ok());
                 old.is_some_and(|old| {
@@ -473,6 +485,13 @@ impl CheckProduct {
             }
         }
         Ok((fixes, members))
+    }
+
+    fn edit_file(&self, edit: &Edit) -> Option<&FileProduct> {
+        self.files.iter().map(Arc::as_ref).find(|file| {
+            let module = self.index.module_path(file.module);
+            source_name(file.name.as_deref(), &module) == edit.module
+        })
     }
 
     fn fixes(&self, r: &Refusal) -> io::Result<Vec<Fix>> {
@@ -762,6 +781,17 @@ impl DiagnosticPaths {
             format!("{path}:{line}:{column}-{end_line}:{end_column}")
         }
     }
+
+    fn render_edit(
+        &self,
+        label: &Path,
+        disk_path: Option<&Path>,
+        text: &[u8],
+        span: Span,
+    ) -> String {
+        let (line, column) = line_column(text, span.start as usize);
+        format!("{}:{line}:{column}", self.display(label, disk_path))
+    }
 }
 
 /// A refusal's first line: its primary site, rule code and message.
@@ -820,6 +850,16 @@ impl SourceFiles {
         let disk_path = (*on_disk && site.request_file).then_some(path.as_path());
         self.paths.render_span(path, disk_path, text, site.span)
     }
+
+    pub fn render_edit(&self, edit: &Edit) -> String {
+        let Some((_, path, on_disk, text)) =
+            self.files.iter().find(|(name, ..)| *name == edit.module)
+        else {
+            return edit.module.clone();
+        };
+        self.paths
+            .render_edit(path, on_disk.then_some(path), text, edit.span)
+    }
 }
 
 /// The 1-based line and column of byte `offset` (docs/spec/diagnostics.md,
@@ -845,151 +885,4 @@ pub fn line_column(text: &[u8], offset: usize) -> (usize, usize) {
 pub mod interface;
 
 #[cfg(test)]
-mod tests {
-    use crate::{Driver, Meter, tests::request};
-
-    #[test]
-    fn prog7_terminal_sites_count_scalar_columns_and_crlf_lines() {
-        // Bugs: a column that counts bytes, and a CR before LF counted as a column.
-        // Oracle: positions counted by hand below (docs/spec/diagnostics.md,
-        // "Terminal sites"). On line 3, 49 scalars (55 bytes) precede the refused
-        // `n`, so it is column 50; a byte count would say 56.
-        let dir = tempfile::tempdir().unwrap();
-        let source = "// \u{fc}\r\nfn good() -> u64 { 42 }\r\nfn bad() -> u64 { let _ = \"\u{e9}\u{2192}\u{1f600}\"; let n: u16 = 7; n }\r\n";
-        let mut req = request(source, dir.path());
-        req.capture_sources().unwrap();
-        let files = super::SourceFiles::of(&req, super::DiagnosticPaths::default());
-        let path = req.inputs.packages[0].sources[0].file.clone();
-        let result = Driver::new(hirsel_compiler_id::IDENTITY)
-            .check(req, &mut Meter::new(false))
-            .unwrap();
-        let diagnostics = result.machine_diagnostics().unwrap();
-        let refusal = diagnostics.iter().find(|d| d.rule == "LANG-11").unwrap();
-        assert_eq!(
-            files.render(&refusal.primary),
-            format!("{}:3:50-51", path.display())
-        );
-        // "// \u{fc}" is four scalars: its CR is the line end, so the LF is column 5.
-        let lf = source.find('\n').unwrap();
-        assert_eq!(super::line_column(source.as_bytes(), lf), (1, 5));
-        assert_eq!(super::line_column(source.as_bytes(), lf + 1), (2, 1));
-    }
-
-    #[test]
-    fn frame_renders_the_source_line_and_a_caret_at_the_scalar_column() {
-        // Tabs pass through the indent so a terminal's tab stop keeps the caret
-        // under the column. Each scalar before the column is one indent cell.
-        let site = super::SourceSite {
-            module: "app@1/main".into(),
-            span: hirsel_core_syntax::Span { start: 0, end: 0 },
-            line: Some(1),
-            column: Some(3),
-            line_text: Some("\tlet x = 1".into()),
-            request_file: true,
-        };
-        assert_eq!(
-            super::render_frame(&site).as_deref(),
-            Some("\n    \tlet x = 1\n    \t ^")
-        );
-
-        let wide = super::SourceSite {
-            column: Some(2),
-            line_text: Some("\u{2192} = 1".into()),
-            ..site
-        };
-        assert_eq!(
-            super::render_frame(&wide).as_deref(),
-            Some("\n    \u{2192} = 1\n     ^")
-        );
-    }
-
-    #[test]
-    fn frame_skips_unavailable_and_blank_lines() {
-        let site = super::SourceSite {
-            module: "app@1/main".into(),
-            span: hirsel_core_syntax::Span { start: 0, end: 0 },
-            line: Some(1),
-            column: Some(1),
-            line_text: Some("  \t".into()),
-            request_file: true,
-        };
-        assert_eq!(super::render_frame(&site), None);
-        let none = super::SourceSite {
-            line_text: None,
-            ..site.clone()
-        };
-        assert_eq!(super::render_frame(&none), None);
-        let empty = super::SourceSite {
-            line_text: Some(String::new()),
-            ..site
-        };
-        assert_eq!(super::render_frame(&empty), None);
-    }
-
-    #[test]
-    fn refusal_renders_the_frame_then_the_explain_hint_only_for_catalogued_rules() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = "fn f() -> u64 { let n: u16 = 7; n }\n";
-        let mut req = request(source, dir.path());
-        req.capture_sources().unwrap();
-        let product = Driver::new(hirsel_compiler_id::IDENTITY)
-            .check(req, &mut Meter::new(false))
-            .unwrap();
-        let refusal = product
-            .diagnostics
-            .iter()
-            .find(|r| r.rule == "LANG-11")
-            .unwrap();
-        let text = product.render_refusal(refusal).unwrap();
-        assert!(
-            text.contains("\n    fn f() -> u64 { let n: u16 = 7; n }\n"),
-            "got:\n{text}"
-        );
-        assert!(
-            text.contains("\n  hint: hirsel explain LANG-11"),
-            "got:\n{text}"
-        );
-
-        // Gap and resource rows are not refusals; a synthetic rule must stay silent.
-        let mut synthetic = refusal.clone();
-        synthetic.rule = "SYNTH-999".into();
-        let text = product.render_refusal(&synthetic).unwrap();
-        assert!(!text.contains("hint: hirsel explain"), "got:\n{text}");
-
-        let known = serde_json::to_value(&product.diagnostics_for([refusal]).unwrap()[0]).unwrap();
-        let entry = hirsel_core_diag::rule("LANG-11").unwrap();
-        assert_eq!(
-            (&known["kind"], &known["explain"]),
-            (&"refusal".into(), &"hirsel explain LANG-11".into())
-        );
-        let url = known["spec_url"].as_str().unwrap();
-        assert!(
-            url.ends_with(&format!("/{}#{}", entry.spec_file, entry.anchor)),
-            "{url}"
-        );
-
-        let unknown =
-            serde_json::to_value(&product.diagnostics_for([&synthetic]).unwrap()[0]).unwrap();
-        assert_eq!(unknown["kind"], "refusal");
-        assert!(unknown.get("explain").is_none() && unknown.get("spec_url").is_none());
-
-        let site = product.source_site(&refusal.primary).unwrap();
-        let gap = serde_json::to_value(super::IncompleteDiagnostic {
-            kind: super::DiagnosticKind::Gap,
-            primary: site.clone(),
-            causal: vec![],
-            message: "gap",
-        })
-        .unwrap();
-        let res = serde_json::to_value(super::ResourceDiagnostic {
-            kind: super::DiagnosticKind::Resource,
-            primary: site,
-            message: "limit",
-        })
-        .unwrap();
-        assert_eq!(
-            (&gap["kind"], &res["kind"]),
-            (&"gap".into(), &"resource".into())
-        );
-    }
-}
+mod tests;

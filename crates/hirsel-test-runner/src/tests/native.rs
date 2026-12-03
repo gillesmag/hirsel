@@ -121,7 +121,7 @@ fn prog4_runs(backend: Backend) {
             0,
             103,
             "",
-            "not started: grant `out` is not in the run's configuration\n",
+            "not started: grant `out` is not in the run's configuration; pass --grant Stdout\n",
         ),
         ("granted", 4096, 1 << 4, 0, "test ran\n", ""),
         // A stop and every other failed outcome leave this last run unaffected.

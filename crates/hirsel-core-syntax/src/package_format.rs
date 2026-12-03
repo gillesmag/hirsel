@@ -36,8 +36,8 @@ pub fn format_paths(
 
 /// The sources `paths` name, in path order. A file input is a source in its
 /// given mode. A directory input contributes every .hirsel source below it,
-/// recursively, in the directory's mode: file symlinks are sources; directory
-/// symlinks are not followed. Diagnostic fixtures are sources too: any
+/// recursively, in the directory's mode. Traversal skips `.git` directories
+/// and directory symlinks. File symlinks are sources. Diagnostic fixtures are sources too: any
 /// exemptions belong to the caller. Repeated paths are one source; giving two
 /// modes for one path is invalid.
 pub fn source_inputs(paths: &[(PathBuf, ParseMode)]) -> io::Result<Vec<(PathBuf, ParseMode)>> {
@@ -51,7 +51,9 @@ pub fn source_inputs(paths: &[(PathBuf, ParseMode)]) -> io::Result<Vec<(PathBuf,
             let path = entry.path();
             let kind = entry.file_type()?;
             if kind.is_dir() {
-                discover(&path, mode, out)?;
+                if entry.file_name() != ".git" {
+                    discover(&path, mode, out)?;
+                }
             } else if path.extension().is_some_and(|e| e == "hirsel") && path.is_file() {
                 out.push((path, mode));
             }
@@ -170,6 +172,24 @@ mod tests {
             assert_eq!(fs::read(a).unwrap(), b"fn a(){1}");
             assert_eq!(fs::read(b).unwrap(), bad);
         }
+    }
+
+    #[test]
+    fn package_format_skips_git_metadata_at_every_level() {
+        let dir = Directory::new();
+        fs::create_dir(dir.0.path().join(".git")).unwrap();
+        fs::create_dir(dir.0.path().join("nested/.git")).unwrap();
+        let broken = b"fn broken(";
+        let git = dir.write(".git/toolchain.hirsel", broken);
+        let nested_git = dir.write("nested/.git/toolchain.hirsel", broken);
+        let source = dir.write("nested/checked.hirsel", b"fn f(){1}");
+
+        let report = dir.format(ParseMode::Source, FormatAction::Write).unwrap();
+        assert!(report.refused.is_empty());
+        assert_eq!(report.files, [source.clone()]);
+        assert_eq!(fs::read_to_string(source).unwrap(), "fn f() {\n    1\n}\n");
+        assert_eq!(fs::read(git).unwrap(), broken);
+        assert_eq!(fs::read(nested_git).unwrap(), broken);
     }
     #[test]
     fn core_signature_mode_and_io_errors_are_explicit() {
