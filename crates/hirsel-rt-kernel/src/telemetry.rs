@@ -14,8 +14,8 @@ use crate::unit;
 use std::cell::Cell;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
-use std::sync::RwLock;
-use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{OnceLock, RwLock};
 
 const RELAXED: Ordering = Ordering::Relaxed;
 
@@ -91,15 +91,6 @@ impl Config {
         }
     }
 
-    /// One sink's words: its control words, ring, span table and cells.
-    fn sink_words(&self) -> Option<usize> {
-        CONTROL
-            .checked_add(self.ring_words()?)?
-            .checked_add(self.span_slots()?.checked_mul(2)?)?
-            .checked_add(self.counters as usize)?
-            .checked_add((self.histograms as usize).checked_mul(HISTOGRAM)?)
-    }
-
     /// The six geometry words a sink region's header and the launcher's `Attach` carry
     /// (launch.md "The Telemetry Unit"), in field order.
     pub fn words(&self) -> [u64; 6] {
@@ -131,11 +122,42 @@ impl Config {
     /// A sink region's size: its header of geometry words, the process words, then
     /// every sink. `None` when the sum does not fit.
     pub fn region_bytes(&self) -> Option<u64> {
-        let sinks = (self.units as usize).checked_add(self.tied as usize)?;
-        let words = (REGION_HEADER as usize / 8)
-            .checked_add(PROCESS_WORDS)?
-            .checked_add(self.sink_words()?.checked_mul(sinks)?)?;
-        u64::try_from(words).ok()?.checked_mul(8)
+        Geometry::new(*self)?.bytes()
+    }
+}
+
+/// Validated word counts for a region and its identically sized sinks.
+struct Geometry {
+    config: Config,
+    words: usize,
+    ring: usize,
+    spans: usize,
+    sink: usize,
+}
+
+impl Geometry {
+    fn new(config: Config) -> Option<Self> {
+        let ring = config.ring_words()?;
+        let spans = config.span_slots()?;
+        let sink = CONTROL
+            .checked_add(ring)?
+            .checked_add(spans.checked_mul(2)?)?
+            .checked_add(config.counters as usize)?
+            .checked_add((config.histograms as usize).checked_mul(HISTOGRAM)?)?;
+        let sinks = (config.units as usize).checked_add(config.tied as usize)?;
+        let words =
+            (REGION_HEADER as usize / 8 + PROCESS_WORDS).checked_add(sink.checked_mul(sinks)?)?;
+        Some(Self {
+            config,
+            words,
+            ring,
+            spans,
+            sink,
+        })
+    }
+
+    fn bytes(&self) -> Option<u64> {
+        u64::try_from(self.words).ok()?.checked_mul(8)
     }
 }
 
@@ -201,7 +223,7 @@ fn bump(cell: &AtomicU64, by: u64) {
 }
 
 /// A sink region: its header, the process words, then the unit sinks by directory
-/// slot and the tied ones, each laid out as [`Config::sink_words`] says.
+/// slot and the tied ones, all with the same geometry.
 #[derive(Clone, Copy)]
 pub struct Region<'a> {
     words: &'a [AtomicU64],
@@ -212,22 +234,6 @@ pub struct Region<'a> {
 }
 
 impl<'a> Region<'a> {
-    /// The region of `config` over `words`, the whole mapping from its header on.
-    /// `None` when `words` is not exactly that region's size. The header is not read.
-    pub fn new(words: &'a [AtomicU64], config: Config) -> Option<Self> {
-        let bytes = config.region_bytes()?;
-        (words.len() as u64)
-            .checked_mul(8)
-            .filter(|&b| b == bytes)?;
-        Some(Self {
-            words,
-            config,
-            ring: config.ring_words()?,
-            spans: config.span_slots()?,
-            sink: config.sink_words()?,
-        })
-    }
-
     pub fn config(&self) -> Config {
         self.config
     }
@@ -558,15 +564,19 @@ impl Sink<'_> {
 
 /// A mapped sink region, unmapped when dropped.
 pub struct Mapping {
+    memory: MappedMemory,
+    geometry: Geometry,
+}
+
+struct MappedMemory {
     base: *mut AtomicU64,
     len: usize,
-    config: Config,
 }
 
 // SAFETY: the mapping is shared memory of atomics; every access is atomic.
-unsafe impl Send for Mapping {}
+unsafe impl Send for MappedMemory {}
 // SAFETY: as above.
-unsafe impl Sync for Mapping {}
+unsafe impl Sync for MappedMemory {}
 
 fn refused(detail: &str) -> io::Error {
     io::Error::new(
@@ -583,7 +593,7 @@ impl Mapping {
             .ok_or_else(|| refused("size overflow"))?;
         let fd = crate::host::sys::shared_memory(bytes)?;
         let mapping = Self::open(fd.as_fd(), Some(config))?;
-        for (word, value) in mapping.words().iter().zip(config.words()) {
+        for (word, value) in mapping.region().words.iter().zip(config.words()) {
             word.store(value, RELAXED);
         }
         Ok(fd)
@@ -625,51 +635,59 @@ impl Mapping {
         if base == libc::MAP_FAILED {
             return Err(io::Error::last_os_error());
         }
-        let mut mapping = Self {
+        let memory = MappedMemory {
             base: base.cast(),
             len,
-            config: Config::from_words([0; 6]).expect("zero fits"),
         };
         let config = match config {
             Some(config) => config,
             None => {
-                let header = std::array::from_fn(|i| mapping.words()[i].load(RELAXED));
-                Config::from_words(header).ok_or_else(|| refused("a header out of range"))?
+                // SAFETY: the header fits in the mapped object. Load it once.
+                let header = unsafe { &*memory.base.cast::<[AtomicU64; 6]>() };
+                let words = header.each_ref().map(|word| word.load(RELAXED));
+                Config::from_words(words).ok_or_else(|| refused("a header out of range"))?
             }
         };
-        let bytes = config
-            .region_bytes()
+        let geometry =
+            Geometry::new(config).ok_or_else(|| refused("a size past the address space"))?;
+        let bytes = geometry
+            .bytes()
             .ok_or_else(|| refused("a size past the address space"))?;
-        if size != crate::host::sys::shared_memory_size(bytes) {
+        if bytes > size || size != crate::host::sys::shared_memory_size(bytes) {
             return Err(refused("not the size its geometry states"));
         }
-        mapping.config = config;
-        Ok(mapping)
-    }
-
-    fn words(&self) -> &[AtomicU64] {
-        // SAFETY: the mapping holds `len` bytes of page-aligned shared memory until drop.
-        unsafe { std::slice::from_raw_parts(self.base, self.len / 8) }
+        Ok(Self { memory, geometry })
     }
 
     pub fn region(&self) -> Region<'_> {
-        let bytes = self.config.region_bytes().expect("checked at open") as usize;
-        Region::new(&self.words()[..bytes / 8], self.config).expect("checked at open")
+        let Geometry {
+            config,
+            words,
+            ring,
+            spans,
+            sink,
+        } = self.geometry;
+        // SAFETY: open checked that the region fits the mapping, which self owns.
+        let words = unsafe { std::slice::from_raw_parts(self.memory.base, words) };
+        Region {
+            words,
+            config,
+            ring,
+            spans,
+            sink,
+        }
     }
 }
 
-impl Drop for Mapping {
+impl Drop for MappedMemory {
     fn drop(&mut self) {
         // SAFETY: the mapping is this value's and no view outlives it.
         unsafe { libc::munmap(self.base.cast(), self.len) };
     }
 }
 
-/// The process's region, mapped for the process by [`bootstrap`]: its first word and
-/// geometry. A null base is a process with no sink.
-static BASE: AtomicPtr<AtomicU64> = AtomicPtr::new(std::ptr::null_mut());
-static WORDS: AtomicUsize = AtomicUsize::new(0);
-static GEOMETRY: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+/// The inherited mapping, published before any guest code runs.
+static PROCESS_REGION: OnceLock<Mapping> = OnceLock::new();
 
 thread_local! {
     /// This thread's tied sink: unassigned, an index, or `NO_SINK`.
@@ -679,14 +697,7 @@ const UNASSIGNED: u32 = u32::MAX;
 const NO_SINK: u32 = u32::MAX - 1;
 
 fn region() -> Option<Region<'static>> {
-    let base = BASE.load(Ordering::Acquire);
-    if base.is_null() {
-        return None;
-    }
-    let config = Config::from_words(GEOMETRY.each_ref().map(|w| u64::from(w.load(RELAXED))))?;
-    // SAFETY: `bootstrap` mapped these words for the rest of the process.
-    let words = unsafe { std::slice::from_raw_parts(base, WORDS.load(RELAXED)) };
-    Region::new(words, config)
+    PROCESS_REGION.get().map(Mapping::region)
 }
 
 /// Map the region the launcher gave this process, named in
@@ -723,15 +734,9 @@ pub unsafe fn bootstrap() -> io::Result<()> {
     // SAFETY: the launcher transferred this descriptor to the process alone.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
     let mapping = Mapping::open(fd.as_fd(), None)?;
-    let region = mapping.region();
-    for (word, value) in GEOMETRY.iter().zip(region.config.words()) {
-        word.store(value as u32, RELAXED);
-    }
-    WORDS.store(region.words.len(), RELAXED);
-    BASE.store(region.words.as_ptr().cast_mut(), Ordering::Release);
-    // The process keeps the mapping and lets the descriptor go.
-    std::mem::forget(mapping);
-    Ok(())
+    PROCESS_REGION
+        .set(mapping)
+        .map_err(|_| refused("a region is already mapped"))
 }
 
 /// Let the replay reader distinguish an empty stream from an uninstrumented image.
