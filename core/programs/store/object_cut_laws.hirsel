@@ -674,8 +674,11 @@ fn object_prepared_install_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s
     let refused_digest = stage_object_preparation(mut writer, d, c, tasks, too_small, 1)?
     let _ = deploy_result(failure_result_from_rep(
         history.history_fetch(mut witness, "head", mut workspace.witness, deadline)))?
-    if let Error(BucketCatchUpUnsupported) = advance_export(mut writer, d, too_small) {} else {
-        fail("Bucket catch-up must refuse an unchanged, leased head explicitly")
+    let Tail(take unchanged_tail) = advance_export(mut writer, d, too_small)? else {
+        fail("Bucket catch-up must advance an unchanged leased head without renewing")
+    }
+    if tail_head(unchanged_tail) != 3 {
+        fail("Bucket catch-up reported the wrong head on an unchanged lease")
     }
     let refused = Cutover(attempt: take too_small, digest: refused_digest,
         deadline: 0xffffffffffffffffu64)

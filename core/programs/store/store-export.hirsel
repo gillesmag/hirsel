@@ -55,7 +55,6 @@ pub opaque type ExportCopy: send {
 
 pub type DeployError: send =
     UnsupportedResidency
-    | BucketCatchUpUnsupported
     | Store(Error)
     | Scratch(Error)
     | ExportMismatch
@@ -176,14 +175,14 @@ fn begin_copy(mut db: Db, take into: transfer.ExportInto, take attempt: Bytes, a
     if let Target(target) = into {
         transfer_result(transfer.require_empty(target, "backup target"))?
     }
-    if object_writer_open(db) {
-        return begin_object_export_copy(mut db, take into, take attempt, activation)
-    }
     // An owner-3 pin here is an orphan (a kept import needs a lease, and a hot
     // build holds `mut db`): cut every one away so the copied MANIFEST never
     // carries one (§3.5a "Orphans").
     if list.len(orphan_owner3_pins(db)) != 0 {
         let _ = deploy_result(checkpoint(mut db))?
+    }
+    if object_writer_open(db) {
+        return begin_object_export_copy(mut db, take into, take attempt, activation)
     }
     let final_item = Ticket(store: db.store, open: open_number(db),
         mark: Journal(db.frame_seq, 0, 0))
@@ -236,7 +235,7 @@ pub fn release_export(mut db: Db, attempt: Bytes) {
 // previous round's end, through the head this round's barrier made durable.
 pub opaque type ExportTail: send {
     frame_batch: u64,
-    from: Dir,
+    source: transfer.ExportTailSource,
     stamp: ExportStamp,
     terminal: u64,
     end: u64,
@@ -269,10 +268,7 @@ pub fn advance_export(mut db: Db, scratch: Dir, attempt: Bytes) -> Result[Export
         return Error(ExportMismatch)
     }
     if object_writer_open(db) {
-        if object_writer.export_drifted(object_state(db)) {
-            return Error(Drift)
-        }
-        return Error(BucketCatchUpUnsupported)
+        return advance_object_export(mut db, scratch, attempt, lease)
     }
     let final_item = Ticket(store: db.store, open: open_number(db),
         mark: Journal(db.frame_seq, 0, 0))
@@ -318,20 +314,36 @@ pub fn advance_export(mut db: Db, scratch: Dir, attempt: Bytes) -> Result[Export
         manifest.ExportLease]) {
         transfer.move_lease(mut state.transfer, take advanced, steps)
     })
-    Ok(Tail(ExportTail(frame_batch: disk_state(db).options.frame_batch, from: from,
+    Ok(Tail(ExportTail(frame_batch: disk_state(db).options.frame_batch, source: TailLog(from),
         stamp: take stamp, terminal: lease.terminal, end: lease.end, steps: take steps)))
 }
 
 // Appends the tail to the export directory, writes the round's STEPS, then
-// rewrites EXPORT with the round's stamp: the rest of the previous terminal
-// segment, every segment a rotation started, and the new terminal segment
-// through its end.
+// rewrites EXPORT with the round's stamp: on Directory the rest of the
+// previous terminal segment and every rotated segment through its end; on
+// Bucket the resealed GROUP frames from the entries committed since the
+// previous round (including across checkpoints) plus any direct blob packs.
 pub fn copy_export_tail(take tail: ExportTail, to: Dir) -> Result[u64, DeployError] waits {
-    let ExportTail(frame_batch, from: from, stamp: take stamp, terminal: terminal, end: end,
-        steps: take steps) = take tail
+    let ExportTail(frame_batch, source: take source, stamp: take stamp, terminal: terminal,
+        end: end, steps: take steps) = take tail
     let id = StoreId(hi: stamp.store_hi, lo: stamp.store_lo)
-    let total = transfer_result(transfer.copy_tail(from, to, store_key_to_rep(id), terminal, end,
-        stamp.terminal, stamp.end))?
+    let total = match take source {
+        TailLog(from) => transfer_result(transfer.copy_tail(from, to, store_key_to_rep(id),
+            terminal, end, stamp.terminal, stamp.end))?,
+        TailObject(take plan) => {
+            let copied = transfer_result(transfer.copy_object_tail(plan, to, store_key_to_rep(id),
+                terminal, end, stamp.terminal, stamp.end))?
+            if copied != 0 {
+                deploy_result(restore_direct_prefix_from(to, store_key_to_rep(id), terminal, end,
+                    stamp.terminal, stamp.end, true, scoped fn(place: format.DirectBlob) -> Result[
+                    Bytes, Error] waits {
+                    failure_result_from_rep(
+                        transfer.object_tail_fetch(plan, "p-", history.direct_history_ref(place)))
+                }))?
+            }
+            copied
+        },
+    }
     scratch_result(failure_result_from_rep(transfer.write_steps(to, frame_batch,
         store_key_to_rep(id), stamp.head, stamp.terminal, stamp.end, steps)))?
     let raw_stamp = scratch_result(export_bytes(stamp))?

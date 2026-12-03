@@ -6,7 +6,6 @@ pub opaque type ObjectWriterState {
     archive_observed: Latest[ArchiveObservedState],
     unhealthy: Option[Receiver[()]],
     export_lifetime: Option[Sender[()]],
-    export_drifted: bool,
     watch: Option[Task[()]],
     terminal: Sender[()],
     locator: history.HistoryLocator,
@@ -128,8 +127,9 @@ pub fn prepare_worker(tasks: Tasks, c: Clock, group_room: u64, group_commits: u6
     let actor = ObjectJournalTask(ready: take starting, receive: take queued,
         acks: take journal_acks, notices: channel.sender(written_send), synced: take synced_send,
         group_bytes: group_room, group_commits: group_commits, idle: take idle_requests,
-        health_signal: Some(ObjectHealthSignal(value: latest.handle(health_state),
-        terminal: channel.sender(health_tx))), reclaims: Some(latest.handle(reclaims_state)),
+        health_signal: Some(
+        ObjectHealthSignal(value: latest.handle(health_state), terminal: channel.sender(
+        health_tx))), reclaims: Some(latest.handle(reclaims_state)),
         archive_observed: Some(latest.handle(archive_observed_state)), clock: Some(c))
     let worker_room = object_writer_journal_room(group_room)
     let work = match task.try_spawn(tasks, bytes worker_room, take actor, object_journal_worker) {
@@ -207,15 +207,15 @@ pub fn stage_worker(take opening: ObjectWorkerOpen, take requests: s3.Requests,
     let object = ObjectWriterState(workers: take workers, source_bucket: take src_bucket,
         health: take health_state, reclaims: take reclaims_state,
         archive_observed: take archive_observed_state, unhealthy: Some(take health_rx),
-        export_lifetime: None, export_drifted: false, watch: None, terminal: take health_tx,
-        locator: take locator, levels: take names_in_order, weak: take waiters, pair: head.pair,
+        export_lifetime: None, watch: None, terminal: take health_tx, locator: take locator,
+        levels: take names_in_order, weak: take waiters, pair: head.pair,
         authority_kind: head.authority_kind, origin: head.origin, recovered: head.checkpoint,
         installed_checkpoint: head.checkpoint, entries: head.entry.seq - head.checkpoint.seq,
         failed: None, stream: attached_sid, attached, has_sealed, drop_attach_on_cut: false, cache,
         head_entry_seq: head.entry.seq, draft_offset: 72, journal: take frames,
         acks: take journal_received, accounting: journal.queue_accounting(uncovered),
-        written: take written_receive, written_send: take written_send, synced: Some(
-        take synced_receive), writer: take work, timer: take timer)
+        written: take written_receive, written_send: take written_send,
+        synced: Some(take synced_receive), writer: take work, timer: take timer)
     (take object, force_open_cut, take start, take startup)
 }
 
@@ -424,20 +424,10 @@ pub fn weak_waiters(writer: ObjectWriterState) -> View[Option[WeakWaiters]] in w
 }
 
 pub fn set_export_lifetime(mut writer: ObjectWriterState, take lifetime: Option[Sender[()]]) {
-    writer.export_drifted = false
     writer.export_lifetime = take lifetime
 }
 
-pub fn export_drifted(writer: ObjectWriterState) -> bool {
-    writer.export_drifted
-}
-
-pub fn install_cut(mut writer: ObjectWriterState, take cut: PublishedCut, schema_drift: bool) {
-    if schema_drift {
-        if let Some(_) = writer.export_lifetime {
-            writer.export_drifted = true
-        }
-    }
+pub fn install_cut(mut writer: ObjectWriterState, take cut: PublishedCut) {
     let PublishedCut(checkpoint, locator: take locator, sid, dropped_attach) = take cut
     writer.accounting.uncovered = 0
     writer.accounting.since_cut = 0

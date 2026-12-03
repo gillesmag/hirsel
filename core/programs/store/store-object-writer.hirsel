@@ -860,10 +860,9 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
     let slots = prepare_holder_slot(mut db, delta)?
     let old = object_writer.paused_head(lane)
     let seq = failure_result_from_rep(history.history_next_id(old.entry.seq))?
-    let (activation, schema_drift) = match delta {
-        ReplaceMain(main, _) => (main.activation, main.step_drift && main.head !=
-            pages.holder_heads(db.holders)[0].head),
-        _ => (None, false),
+    let activation = match delta {
+        ReplaceMain(main, _) => main.activation,
+        _ => None,
     }
     let now = object_writer.paused_deadline(lane)
     let (take previous, _) = failure_result_from_rep(
@@ -1005,7 +1004,7 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
             state.archive_hold.binding_id = next_binding
         }
         if let ObjectBackend(mut writer) = state.backend {
-            object_writer.install_cut(mut writer, take installed_cut, schema_drift)
+            object_writer.install_cut(mut writer, take installed_cut)
         }
         state.reader_holds = ReaderHolds(retained: take captures, requested: list.new())
     })
@@ -1019,6 +1018,7 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
     db.accounting.resident = base.account
     db.accounting.page_resident = resident_pages
     db.accounting.settled = db.accounting.changes
+    let leased_step = build_leased_step(db, delta)
     let held_delta = install_tiered_holders(mut db, take delta, take staged)
     pages.install_head_slots(mut db.holders, take slots)
     install_holder_delta(mut db, take held_delta)
@@ -1026,6 +1026,7 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
     if let Some(take bases) = take tails {
         pages.set_holder_bases(mut db.holders, Some(take bases))
     }
+    record_leased_step(mut db, take leased_step)
     publish_cut_snapshot(db, take event)
     let authority = object_state(db)
     object_writer.schedule_reclaim(mut lane, object_writer.recovered_checkpoint(authority),

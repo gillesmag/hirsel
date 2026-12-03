@@ -238,7 +238,6 @@ fn send_control(mut output: WriteHalf, host_result: HostReply) -> bool waits {
 fn host_refusal(why: store.DeployError) -> String {
     match why {
         UnsupportedResidency => "UnsupportedResidency",
-        BucketCatchUpUnsupported => "Bucket journal-tail catch-up requires Directory backing",
         Store(Full(_)) => "Full",
         Store(Missing(_)) => "Missing",
         Store(Exists(_)) => "Exists",

@@ -1,5 +1,7 @@
 type ObjectExportLease: send {
     names: Map[String, ()],
+    tail_floor: pages.HistoryRef,
+    tail_cursor: pages.HistoryRef,
     lifetime: Receiver[()]
 }
 
@@ -22,6 +24,12 @@ pub fn read_export_suffix(mut lane: ObjectJournalSession, head: history.HistoryH
     history.history_suffix(mut lane.client, head, head.checkpoint, deadline)
 }
 
+pub fn read_export_tail_suffix(mut lane: ObjectJournalSession, head: history.HistoryHead,
+    from: pages.HistoryRef, deadline: u64) -> Result[List[history.HistoryLink],
+    types.Failure] waits {
+    history.history_suffix(mut lane.client, head, from, deadline)
+}
+
 pub fn read_export_frame(mut lane: ObjectJournalSession, key: String, item: pages.HistoryRef,
     deadline: u64) -> Result[format.DiskFrameHead, types.Failure] waits {
     history.history_range(mut lane.client, key, item, 112, 128, mut lane.buffers.compare, deadline)?
@@ -29,6 +37,20 @@ pub fn read_export_frame(mut lane: ObjectJournalSession, key: String, item: page
 }
 
 pub fn hold_export(mut lane: ObjectJournalSession, take names: Map[String, ()],
-    take lifetime: Receiver[()]) {
-    lane.export_lease = Some(ObjectExportLease(names: take names, lifetime: take lifetime))
+    tail_from: pages.HistoryRef, take lifetime: Receiver[()]) {
+    lane.export_lease = Some(ObjectExportLease(names: take names, tail_floor: tail_from,
+        tail_cursor: tail_from, lifetime: take lifetime))
+}
+
+pub fn export_tail_cursor(lane: ObjectJournalSession) -> Option[pages.HistoryRef] {
+    match lane.export_lease {
+        Some(leased) => Some(leased.tail_cursor),
+        None => None,
+    }
+}
+
+pub fn advance_export_cursor(mut lane: ObjectJournalSession, next: pages.HistoryRef) {
+    if let Some(mut leased) = lane.export_lease {
+        leased.tail_cursor = next
+    }
 }

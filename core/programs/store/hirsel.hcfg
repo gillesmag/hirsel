@@ -524,6 +524,7 @@ pkg_v1.Package(
             ("store_scrub_origin_law.hirsel", "store"),
             ("store_sim_disk_laws.hirsel", "store"),
             ("store_layout_laws.hirsel", "store"),
+            ("bucket_catchup_laws.hirsel", "store"),
         ],
         root_limit: Some(67108864),
         grants: [
@@ -640,6 +641,9 @@ pkg_v1.Package(
             ("store@1/store/bucket_test_m2_retention_witness", TestRun(root_limit: Some(268435456))),
             ("store@1/store/bucket_test_m2_standalone_import", TestRun(root_limit: Some(134217728))),
             ("store@1/store/bucket_test_m2_prepared_install", TestRun(root_limit: Some(134217728))),
+            ("store@1/store/bucket_test_se_r5b_prepared_catchup_and_install", TestRun(root_limit: Some(268435456))),
+            ("store@1/store/bucket_test_se_r5b_cross_checkpoint_and_reclaim", TestRun(root_limit: Some(268435456))),
+            ("store@1/store/bucket_test_se_r5b_steps_and_refusals", TestRun(root_limit: Some(268435456))),
             ("store@1/store/bucket_test_m2_binding", TestRun(root_limit: Some(134217728))),
             ("store@1/store/bucket_test_m2_replication", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_test_m2_follower_overlap", TestRun(root_limit: Some(134217728))),

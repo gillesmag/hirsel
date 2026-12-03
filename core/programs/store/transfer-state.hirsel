@@ -43,6 +43,25 @@ pub fn take_steps(mut state: TransferState) -> List[LeaseStep] {
     replace(mut state.steps, list.new())
 }
 
+pub fn has_drift_step(state: TransferState) -> bool {
+    for step in state.steps {
+        if let StepDrift = step {
+            return true
+        }
+    }
+    false
+}
+
+pub fn leased_step_bytes(state: TransferState) -> u64 {
+    let mut total = 0u64
+    for step in state.steps {
+        if let StepReady(ready) = step {
+            total = int.saturating_add(total, export_step_bytes(ready))
+        }
+    }
+    total
+}
+
 pub fn record_step(mut state: TransferState, take step: LeaseStep) {
     list.push(mut state.steps, take step)
 }

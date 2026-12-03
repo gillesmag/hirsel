@@ -28,7 +28,8 @@ pub fn catch_up_rows(d: Dir, mut source: Preparation, mut staged: StagedMigratio
     let stamp = read_export_stamp(d)?
     let base: ExportStamp = clone(source.stamp)
     if stamp.attempt != base.attempt || stamp.store_hi != base.store_hi || stamp.store_lo !=
-        base.store_lo || stamp.opened != base.opened || stamp.activation != base.activation {
+        base.store_lo || stamp.opened != base.opened || stamp.activation != base.activation ||
+        stamp.binding != base.binding {
         return Error(ExportMismatch)
     }
     if stamp.terminal < base.terminal || (stamp.terminal == base.terminal && stamp.end <

@@ -172,8 +172,8 @@ fn reclaim_chain(mut client: s3.Client, fixed: ObjectReclaimCapture, mark: histo
     let chain = manifest.disk_allocation(scoped fn() -> Result[List[history.HistoryLink],
         types.Failure] {
         let mut refs: List[history.HistoryLink] = list.with_capacity(1 + list.len(suffix))
-        list.push(mut refs, history.HistoryLink(epoch: first.epoch, len: first.len,
-            digest: first.digest))
+        list.push(mut refs,
+            history.HistoryLink(epoch: first.epoch, len: first.len, digest: first.digest))
         for item in suffix {
             list.push(mut refs, item)
         }
@@ -246,8 +246,8 @@ pub fn sweep_start() -> manifest.SweepCursor {
 }
 
 pub fn history_entry_cursor(mark: manifest.SweepCursor) -> String {
-    history.history_key("e-", pages.HistoryRef(seq: mark.position, epoch: mark.epoch, len: 0,
-        digest: mark.digest))
+    history.history_key("e-",
+        pages.HistoryRef(seq: mark.position, epoch: mark.epoch, len: 0, digest: mark.digest))
 }
 
 fn history_sweep_entries(mut lane: ObjectJournalSession, pass: ReclaimPass, mut members: List[
@@ -345,19 +345,25 @@ fn add_lease_names(mut lane: ObjectJournalSession, read_packs: ReadPackMaps, mut
             },
         }
     }
-    let released = match lane.export_lease {
+    let (released, tail_floor): (bool, Option[pages.HistoryRef]) = match lane.export_lease {
         Some(leased) => {
             if let Error(Empty) = channel.try_receive(leased.lifetime) {
                 types.capacity(map.try_reserve(mut names, map.len(leased.names)))?
                 for (name, _) in leased.names {
                     map.insert(mut names, string.from(name), ())
                 }
-                false
+                (false, Some(leased.tail_floor))
             } else {
-                true
+                (true, None)
             }
         },
-        None => false,
+        None => (false, None),
+    }
+    if let Some(floor_ref) = tail_floor {
+        if head.entry.seq > floor_ref.seq {
+            let _ = history.retained_entry_names(mut lane.client, head.store, head.entry, floor_ref,
+                map.new(), mut names, deadline)?
+        }
     }
     if released && drop_released {
         lane.export_lease = None
@@ -416,11 +422,11 @@ pub fn history_execute_reclaim(mut lane: ObjectJournalSession, fixed: ObjectRecl
         Ok(list.with_capacity(int.widen(s3.LIST_PAGE_MAX)))
     })?
     history_sweep_entries(mut lane, pass, mut members, deadline)?
-    let start_live = history_entry_cursor(manifest.SweepCursor(position: pass.floor, epoch: 0,
-        digest: 0))
+    let start_live = history_entry_cursor(
+        manifest.SweepCursor(position: pass.floor, epoch: 0, digest: 0))
     history_reclaim_prefix(mut lane, pass, "e-", take start_live, mut members, deadline)?
     history_abort_reclaimed_uploads(mut lane, pass, deadline)?
-    for lead in["m-", "l-", "p-"] {
+    for lead in ["m-", "l-", "p-"] {
         history_reclaim_prefix(mut lane, pass, lead, string.new(), mut members, deadline)?
     }
     Ok(())

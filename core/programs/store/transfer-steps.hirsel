@@ -74,16 +74,21 @@ fn step_collections_covered(before: pages.PageTree, after: pages.PageTree, ids: 
     true
 }
 
+fn export_step_bytes(step: ExportStep) -> u64 {
+    let mut total = list.len(step.superseded) * 4u64
+    for op in step.catalog {
+        total = int.saturating_add(total, op_bytes(op))
+    }
+    for op in step.rows {
+        total = int.saturating_add(total, op_bytes(op))
+    }
+    total
+}
+
 pub fn step_bytes(steps: List[ExportStep]) -> u64 {
     let mut total = 0u64
     for step in steps {
-        total = int.saturating_add(total, list.len(step.superseded) * 4u64)
-        for op in step.catalog {
-            total = int.saturating_add(total, op_bytes(op))
-        }
-        for op in step.rows {
-            total = int.saturating_add(total, op_bytes(op))
-        }
+        total = int.saturating_add(total, export_step_bytes(step))
     }
     total
 }
@@ -141,8 +146,9 @@ pub fn discard_replayed_collection(mut tree: pages.PageTree, id: u32) -> Result[
             if let None = std.omap.root(collections) {
                 return Ok(None)
             }
-            Ok(Some(arc.new(pages.ReplayBranch(collections: take collections, fork_time: clone(
-                previous.fork_time), ids: ids, charged: previous.charged - removed.charged))))
+            Ok(Some(arc.new(pages.ReplayBranch(collections: take collections,
+                fork_time: clone(previous.fork_time), ids: ids, charged: previous.charged -
+                removed.charged))))
         })?
     }
     tree.replay = take replacement
@@ -183,8 +189,8 @@ pub fn apply_steps(file: String, mut replay: pager.JournalReplay, steps: List[Re
                     for take effect in take effects {
                         if let FoldDropped(take target) = take effect {
                             types.capacity(list.try_reserve(mut replay.deferred_frees, 1))?
-                            list.push(mut replay.deferred_frees, manifest.DeferredFree(
-                                branch_id: 0u32, target: take target))
+                            list.push(mut replay.deferred_frees,
+                                manifest.DeferredFree(branch_id: 0u32, target: take target))
                         }
                     }
                     let _ = catalog.remove_store_collection(
@@ -217,8 +223,8 @@ pub fn write_steps(to: Dir, frame_batch: u64, id: types.StoreKey, head: u64, ter
     let ctx = format.DiskContext(store: id, role: STEPS_ROLE, seq: head)
     let mut file = open_frames(to, "STEPS", ctx, frame_batch)?
     let meta_codec: std.codec.Codec[StepsMeta] = std.codec.of()
-    write_prepared_frame(mut file, 0x0088, meta_codec, StepsMeta(head: head, terminal: terminal,
-        end: end, steps: list.len(steps)))?
+    write_prepared_frame(mut file, 0x0088, meta_codec,
+        StepsMeta(head: head, terminal: terminal, end: end, steps: list.len(steps)))?
     let step_codec: std.codec.Codec[ExportStep] = std.codec.of()
     for step in steps {
         write_prepared_frame(mut file, 0x0089, step_codec, step)?
