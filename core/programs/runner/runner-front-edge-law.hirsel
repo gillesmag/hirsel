@@ -973,3 +973,133 @@ fn edge_tls_handoff_waits_for_room(watchdog: Clock, r: Random, tasks: Tasks) -> 
     let _ = task.cancel_join(take hold_clock)
     Ok(())
 }
+
+@test
+fn edge_tls_full_returns_empty_503(watchdog: Clock, r: Random, tasks: Tasks) -> Result[(),
+    String] waits {
+    let (clock, _clock_hand) = provide.clock(1000000u64, 1700000000000u64)
+    let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
+    let (take e, roots) = edge_law_setup(r)
+    let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
+    let (take front, take place) = local_front_link()
+    let (take place_source, take place_sink) = split_front_link(take place)
+    let mut place_in = take place_source
+    let mut place_out = take place_sink
+    let mut table: List[(String, String)] = list.new()
+    list.push(mut table, ("GET", "/first"))
+    list.push(mut table, ("GET", "/second"))
+    list.push(mut table, ("GET", "/third"))
+    let _ = write_front_frame(mut place_out, option.unwrap(encode_front_output(Routes(take table))),
+        16384u64)
+    let (take control, take commands) = front_group_control(8u64)
+    let group = task.spawn(tasks, bytes 4194304u64, (take front, take commands, tasks, clock), fn(
+        take job) -> Result[(), NetError] waits {
+        let (take link, take inbox, t, c) = take job
+        let mut cfg = std.http.defaults()
+        cfg.sockets_max = 1u64
+        cfg.refuse_max = 1u64
+        run_front_group(RoutedOnly, take link, t, c, take cfg, GroupLimits(generation: 1u64,
+            frame: 16384u64, reader_bytes: 131072u64, writer_bytes: 65536u64, scratch: 16384u64),
+            Some(take inbox), None)
+    })
+    let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(4u64)
+    let handoff_task = task.spawn(tasks, bytes 65536u64, (take arrivals, take control), fn(
+        take job: (Receiver[EdgeArrival], FrontControl)) waits {
+        let (take incoming, take target) = take job
+        while let Ok(take arrival) = channel.receive(incoming) {
+            let _ = hand_front_edge_client(target, take arrival)
+        }
+    })
+    let limits = EdgeLimits(connections_max: 4u64, handshakes_max: 4u64)
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 4u16))
+    let server = task.spawn(tasks, bytes option.unwrap(edge_https_task_bytes(limits)),
+        EdgeLawHttpsJob(listener: take listener, edge: take e, directory: share_directory(
+        directory), handoff: take handoff, limits, stop: None, n, r, clock, tasks),
+        run_edge_law_https)
+    let until = At(watchdog, std.clock.deadline_after_ms(host.mono_ns(watchdog), 5000u64))
+    let Some((take held_read, take held_write)) = edge_law_dial_tls(n, addr, roots) else {
+        return Error("first TLS client did not connect")
+    }
+    let mut held_r = take held_read
+    let mut held_w = take held_write
+    if !edge_law_send_all(mut held_w, b"GET /first HTTP/1.1\r\nHost: web.test\r\n\r\n", until) {
+        return Error("first TLS client failed to send")
+    }
+    let Some(Open(session: first_session, ..)) = decode_front_input(
+        option.unwrap(next_front_frame(mut place_in, 16384u64))) else {
+        return Error("first TLS request did not occupy the sole seat")
+    }
+    let Some((take refused_read, take refused_write)) = edge_law_dial_tls(n, addr, roots) else {
+        return Error("second TLS client did not connect")
+    }
+    let mut refused_r = take refused_read
+    let mut refused_w = take refused_write
+    if !edge_law_send_all(mut refused_w, b"GET /second HTTP/1.1\r\nHost: web.test\r\n\r\n", until) {
+        return Error("second TLS client failed to send")
+    }
+    let expected_503 =
+        b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    let mut got_503: Bytes = list.with_capacity(list.len(expected_503))
+    if !read_exact(mut refused_r, mut got_503, list.len(expected_503), until) || got_503 !=
+        expected_503 {
+        return Error("full TLS Front did not return exact empty 503")
+    }
+    let mut trailing: Bytes = list.with_capacity(8u64)
+    match host.recv_bounded(mut refused_r, mut trailing, 8u64, until) {
+        Ok(0u64) => {},
+        _ => return Error("full TLS Front did not close cleanly after 503"),
+    }
+    let ok_reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+    let mut spans: List[(u64, u64)] = list.with_capacity(1u64)
+    list.push(mut spans, (first_session, list.len(ok_reply)))
+    let _ = write_front_frame(mut place_out,
+        option.unwrap(encode_front_output(Frames(take spans, clone(ok_reply)))), 16384u64)
+    let _ = next_front_frame(mut place_in, 16384u64)
+    let _ = write_front_frame(mut place_out,
+        option.unwrap(encode_front_output(Close(first_session, 0u16))), 16384u64)
+    let mut held_ans: Bytes = list.with_capacity(list.len(ok_reply))
+    if !read_exact(mut held_r, mut held_ans, list.len(ok_reply), until) || held_ans != ok_reply {
+        return Error("first TLS client did not receive its 200 OK")
+    }
+    let mut held_eof: Bytes = list.with_capacity(8u64)
+    match host.recv_bounded(mut held_r, mut held_eof, 8u64, until) {
+        Ok(0u64) => {},
+        _ => return Error("first TLS client did not release its seat"),
+    }
+    let Some((take third_read, take third_write)) = edge_law_dial_tls(n, addr, roots) else {
+        return Error("third TLS client did not connect")
+    }
+    let mut third_r = take third_read
+    let mut third_w = take third_write
+    if !edge_law_send_all(mut third_w, b"GET /third HTTP/1.1\r\nHost: web.test\r\n\r\n", until) {
+        return Error("third TLS client failed to send")
+    }
+    let Some(Open(session: next_session, uri: target, ..)) = decode_front_input(
+        option.unwrap(next_front_frame(mut place_in, 16384u64))) else {
+        return Error("released TLS seat did not admit third request")
+    }
+    if next_session != first_session + 1u64 || target != b"/third" {
+        return Error("refused TLS request opened a Place exchange")
+    }
+    let mut spans3: List[(u64, u64)] = list.with_capacity(1u64)
+    list.push(mut spans3, (next_session, list.len(ok_reply)))
+    let _ = write_front_frame(mut place_out,
+        option.unwrap(encode_front_output(Frames(take spans3, clone(ok_reply)))), 16384u64)
+    let _ = next_front_frame(mut place_in, 16384u64)
+    let mut third_ans: Bytes = list.with_capacity(list.len(ok_reply))
+    if !read_exact(mut third_r, mut third_ans, list.len(ok_reply), until) || third_ans != ok_reply {
+        return Error("third TLS client did not receive 200 OK")
+    }
+    let _ = take held_r
+    let _ = take held_w
+    let _ = take refused_r
+    let _ = take refused_w
+    let _ = take third_r
+    let _ = take third_w
+    let _ = task.cancel_join(take server)
+    let _ = task.cancel_join(take handoff_task)
+    let _ = task.cancel_join(take group)
+    let _ = task.cancel_join(take dir_task)
+    let _ = task.cancel_join(take sim_driver)
+    Ok(())
+}

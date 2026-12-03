@@ -585,6 +585,8 @@ type FrontGroup {
     routing: Option[FrontRouting],
     h2: H2FrontPool,
     draining_work: Map[u64, DrainingWork],
+    refusals: List[FrontRefusalSlot],
+    refusing: u64,
 }
 
 type DialReadJob: send {
@@ -706,8 +708,18 @@ fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writ
 fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepted: u64, out: Option[
     Sender[FrontIn]]) -> bool waits {
     if front_sockets_full(group) || map.len(group.connections) >= group.cfg.sockets_max {
-        if let LocalClient(take dial, _, _, _) = take arrival {
-            let _ = std.wsock.try_refuse(take dial, 503u16)
+        match take arrival {
+            NetworkClient(take socket, _) => {
+                let _ = front_try_refuse_socket(mut group, take socket, accepted)
+            },
+            EdgeClient(take reader, take writer, _, _, _, _, take prior, _) => {
+                let _ = front_try_refuse_halves(mut group, take reader, take writer, take prior,
+                    accepted)
+            },
+            LocalClient(take dial, _, _, _) => {
+                let _ = std.wsock.try_refuse(take dial, 503u16)
+            },
+            EdgeH2Client(..) => {},
         }
         return true
     }
@@ -723,9 +735,15 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
             let job = FrontWriteJob(sink: Stream(take writer), clock: group.clock,
                 write_ms: group.cfg.write_ms, refuse_ms: group.cfg.refuse_ms, orders: take frames,
                 events: channel.sender(group.events), stop: None, alt_svc: None)
-            let Ok(take writing) = task.try_spawn(group.tasks, bytes group.limits.writer_bytes, (id,
-                take job), front_write_until_close) else {
-                return true
+            let writing = match task.try_spawn(group.tasks, bytes group.limits.writer_bytes, (id,
+                take job), front_write_until_close) {
+                Ok(take handle) => take handle,
+                Error((_, (_, FrontWriteJob(sink: Stream(take recovered), ..)))) => {
+                    let _ = front_try_refuse_halves(mut group, take reader, take recovered,
+                        list.new(), accepted)
+                    return true
+                },
+                Error(_) => return true,
             }
             map.insert(mut group.connections, id, FrontConnection(session: None, outstanding: 0u64,
                 orders: H1Read(id, 0u64, channel.sender(group.events)),
@@ -740,9 +758,15 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
             let job = FrontWriteJob(sink: Stream(take writer), clock: group.clock,
                 write_ms: group.cfg.write_ms, refuse_ms: group.cfg.refuse_ms, orders: take frames,
                 events: channel.sender(group.events), stop: take write_stop, alt_svc: take alt_svc)
-            let Ok(take writing) = task.try_spawn(group.tasks, bytes group.limits.writer_bytes, (id,
-                take job), front_write_until_close) else {
-                return true
+            let writing = match task.try_spawn(group.tasks, bytes group.limits.writer_bytes, (id,
+                take job), front_write_until_close) {
+                Ok(take handle) => take handle,
+                Error((_, (_, FrontWriteJob(sink: Stream(take recovered), ..)))) => {
+                    let _ = front_try_refuse_halves(mut group, take reader, take recovered,
+                        take prior, accepted)
+                    return true
+                },
+                Error(_) => return true,
             }
             map.insert(mut group.connections, id, FrontConnection(session: None, outstanding: 0u64,
                 orders: H1Read(id, 0u64, channel.sender(group.events)),
@@ -1313,12 +1337,15 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
         NetworkListener(_) => true,
         _ => false,
     }
-    let mut refusals = if network_intake {
+    let has_refusals = match intake {
+        LocalDials(..) => false,
+        _ => true,
+    }
+    let refusals = if has_refusals {
         front_refusal_pool(cfg, tasks, clock, to)?
     } else {
         list.new()
     }
-    let mut refusing = 0u64
     let accepting = task.spawn(tasks, bytes limits.reader_bytes, FrontAcceptJob(intake: take intake,
         permits: take accept_next, interrupt, clock, events: channel.sender(to)), front_accept)
     let (notes, noted): (Sender[u64], Receiver[u64]) = channel.new(1u64)
@@ -1335,6 +1362,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
     register_front_place(routing, to)
     let mut group = new_front_group(tasks, clock, take cfg, limits, take index, take routing,
         take shared, take to)?
+    group.refusals = take refusals
     let mut pending = false
     let mut parked = false
     let mut withdrawn = false
@@ -1353,10 +1381,11 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             }
             needs_ack = false
         }
-        if (released || unlistened) && map.len(group.connections) == 0u64 && refusing == 0u64 {
+        if (released || unlistened) && map.len(group.connections) == 0u64 && group.refusing ==
+            0u64 {
             break
         }
-        let refusal_room = refusing < list.len(refusals)
+        let refusal_room = group.refusing < list.len(group.refusals)
         let normal_room = !front_sockets_full(group) && map.len(group.connections) <
             group.cfg.sockets_max
         let arrival_room = normal_room || (network_intake && refusal_room)
@@ -1408,21 +1437,13 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             RelayedRowPiece(s, take data) => front_relayed_row_piece(mut group, s, data, out),
             RelayedRowEnd(s) => front_row_end(mut group, s, out),
             RefusalDone(position) => {
-                refusals[position].busy = false
-                refusing -= 1u64
+                group.refusals[position].busy = false
+                group.refusing -= 1u64
                 true
             },
             AcceptedClient(take arrival, accepted) => {
                 pending = false
-                match take arrival {
-                    NetworkClient(take socket, _) if (front_sockets_full(group) || map.len(
-                        group.connections) >= group.cfg.sockets_max) && refusal_room => {
-                        refusing += 1u64
-                        front_refuse_socket(mut refusals, take socket, accepted)
-                    },
-                    take other => start_front_client(mut group, take other, accepted,
-                        Some(channel.sender(out))),
-                }
+                start_front_client(mut group, take arrival, accepted, Some(channel.sender(out)))
             },
             HandedEdge(take arrival) => start_handed_edge(mut group, take arrival,
                 Some(channel.sender(out))),
@@ -1533,7 +1554,8 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
     if let Some(take relay) = take relaying {
         let _ = task.cancel_join(take relay)
     }
-    for take entry in take refusals {
+    let mut closing_refusals = replace(mut group.refusals, list.new())
+    for take entry in take closing_refusals {
         let FrontRefusalSlot(running: take refusal_task, ..) = take entry
         let _ = task.cancel_join(take refusal_task)
     }

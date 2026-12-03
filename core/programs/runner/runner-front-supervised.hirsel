@@ -296,6 +296,7 @@ fn start_ingress_h2(directory: FrontDirectory, tasks: Tasks, clock: Clock, conne
     let mut group = new_front_group(tasks, clock, take cfg, limits, take index,
         front_routing(directory, 0u64, None, HolderRoute), Some(take shared), channel.sender(
         to)) ?=> |e| Listen(e)
+    group.refusals = front_refusal_pool(group.cfg, tasks, clock, to) ?=> |e| Listen(e)
     group.last_connection = INGRESS_H2_ID_BASE
     let forwarding = task.try_spawn(tasks, bytes 65536u64, (take from, channel.sender(events)),
         forward_ingress_h2) ?=> |(cap, _)| hosting_shortage(cap)
@@ -331,6 +332,10 @@ fn on_ingress_h2(mut edge: IngressH2, take ev: FrontEvent) waits {
         ClientFinished(id) => {
             let _ = stop_front_client(mut edge.group, id)
         },
+        RefusalDone(position) => {
+            edge.group.refusals[position].busy = false
+            edge.group.refusing -= 1u64
+        },
         _ => {},
     }
 }
@@ -359,6 +364,11 @@ fn drain_ingress_h2(take edge: IngressH2, from: Receiver[IngressEvent], deadline
     }
     for id in ids {
         let _ = stop_front_client(mut h2.group, id)
+    }
+    let mut closing_refusals = replace(mut h2.group.refusals, list.new())
+    for take entry in take closing_refusals {
+        let FrontRefusalSlot(running: take refusal_task, ..) = take entry
+        let _ = task.cancel_join(take refusal_task)
     }
     h2_close_all(mut h2.group)
     let IngressH2(forwarding: take forwarding, readiness: take readiness, ..) = take h2
