@@ -65,14 +65,13 @@ def bundle_inputs(reads, root: pathlib.Path):
     directories.update(helper["package"] for helper in helpers.values() if "package" in helper)
     paths = [
         "core/core/**/*.hirsel",
-        "core/std/**/*.hirsel",
+        "core/std/hirsel.hcfg",
         TOOLCHAIN_MANIFEST,
         "core/programs/runner/frame-schema.bin",
         "core/vendor/**",
     ]
     paths.extend(f"core/programs/{name}/hirsel.hcfg" for name in sorted(directories))
-    for name in ("store", "runner"):
-        directory = f"core/programs/{name}"
+    for directory in ("core/std", "core/programs/store", "core/programs/runner"):
         manifest = f"{directory}/hirsel.hcfg"
         reads.bytes(root / manifest)
         sources = hcfg.read(root / manifest, "pkg_v1.Package")["sources"]

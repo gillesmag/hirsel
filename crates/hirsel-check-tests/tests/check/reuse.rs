@@ -147,6 +147,7 @@ fn session_id_changes_reuse_and_rebind_cached_refusals() {
         req.inputs.packages[0]
             .sources
             .push(hirsel_core_resolve::ModuleSource {
+                package_path: None,
                 foreign: None,
                 captured: None,
                 file: earlier.clone(),

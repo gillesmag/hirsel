@@ -409,8 +409,10 @@ toolchain is built, and an in-tree package checked, with no network.
 `core/tools/toolchain_pins.py HIRSEL --add PACKAGE SOURCE` binds a pin in that member's
 directory under `core/programs` with `hirsel add` (section 12), records it with
 `hirsel lock`, and rewrites `core/vendor` from every in-tree pin with `hirsel vendor`; run
-without a package and source, it only rewrites the store. `std@1` binds nothing but `core@1`: no manifest names `std`, and a
-manifest that does is refused, so std never binds a published package.
+without a package and source, it only rewrites the store. The toolchain's
+`std@1` source inventory maps each package-relative file to a module. Multiple
+files can name the same module. `std@1` binds only `core@1`. An ordinary package
+manifest claiming the name `std` is refused.
 
 **Toolchain packages and images.** Resolve X's closure before choosing an image.
 A core-only member has no `std` on either the source or installed path. An image must

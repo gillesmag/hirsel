@@ -17,6 +17,7 @@ fn one_name_does_not_walk_unrelated_library_rows() {
                 package: package("core"),
                 dependencies: vec![],
                 sources: vec![hirsel_core_resolve::ModuleSource {
+                    package_path: None,
                     foreign: None,
                     captured: None,
                     file,

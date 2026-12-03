@@ -23,6 +23,10 @@ def hirsel_script_test(name, script, data, args = [], bin_exes = {}, front_obser
         # store_tests reads the packages core/programs pins from the vendored store.
         data = data + [path for path in native.glob(["core/vendor/**"]) if path not in data]
         files_env = dict(files_env, HIRSEL_CONFIG_EXPORTER = "//:hirsel-config-export-bin-hirsel-config-export")
+    if "core/std/hirsel.hcfg" in data or "core/tools/contract_exec.py" in data or "core/tools/m1.py" in data:
+        if "core/std/hirsel.hcfg" not in data:
+            data = data + ["core/std/hirsel.hcfg"]
+        files_env = dict(files_env, HIRSEL_CONFIG_EXPORTER = "//:hirsel-config-export-bin-hirsel-config-export")
     binary = name + "-script"
     _script_binary(name = binary, script = script)
     _rust_test(

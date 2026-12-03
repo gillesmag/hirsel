@@ -43,21 +43,6 @@ ACTIVE_CASES = QNS_CASES
 UNSUPPORTED_CASES = ()
 
 
-def _library_sources(name: str, extra: tuple[str, ...] = ()) -> list[dict]:
-    base = ROOT / 'core' / name
-    files = sorted(base.glob('*.hirsel')) + [
-        f for sub in extra for f in sorted((base / sub).glob('*.hirsel'))
-    ]
-    return [
-        {
-            'file': str(f),
-            'modules': list(f.relative_to(base).with_suffix('').parts),
-            'signatures': name == 'core',
-        }
-        for f in files
-    ]
-
-
 def _manifest_sources(pkg_dir: Path, compiler: Path) -> list[dict]:
     manifest = hcfg.package(pkg_dir, compiler)
     return [
@@ -91,8 +76,9 @@ def _build_hq_binary(
         for file, module in (('tls_status.hirsel', 'handshake'), ('quic_status.hirsel', 'quic'))
     ]
     packages = [
-        {'package': core, 'dependencies': [], 'sources': _library_sources('core')},
-        {'package': std, 'dependencies': [core], 'sources': _library_sources('std', ('sim', 'json'))},
+        {'package': core, 'dependencies': [], 'sources': hcfg.library_sources(ROOT / 'core/core', True)},
+        {'package': std, 'dependencies': [core],
+         'sources': hcfg.library_sources(ROOT / 'core/std', False, compiler=compiler)},
         {'package': bitpack, 'dependencies': [core, std], 'sources': _manifest_sources(bitpack_dir, compiler)},
         {'package': quic, 'dependencies': [core, std, bitpack], 'sources': quic_sources},
         {'package': h3, 'dependencies': [core, std, quic, bitpack], 'sources': _manifest_sources(h3_dir, compiler)},

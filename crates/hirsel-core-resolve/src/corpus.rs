@@ -55,11 +55,9 @@ impl CorpusManifest {
             .any(|p| p.package.package_is("std", "1"))
     }
     /// The one traversal order of a request's sources: packages by identity,
-    /// each package's dependencies sorted, its sources by module, then name,
-    /// then mode. A source's name is its path relative to the manifest in
-    /// `root` (what a request's key holds), else its path, so the order is
-    /// the same however the manifest spells the paths. Files of one module
-    /// are traversed in this order. Every producer that checks, images or keys
+    /// each package's dependencies sorted, its sources by module, inventory path,
+    /// diagnostic name, file path, and mode. A manifest-relative diagnostic name
+    /// compares before the file path. Every producer that checks, images or keys
     /// sources normalises first and takes path-free stamps in traversal order.
     pub fn normalise(&mut self, root: Option<&Path>) {
         self.packages.sort_by(|a, b| a.package.cmp(&b.package));
@@ -68,12 +66,14 @@ impl CorpusManifest {
             p.sources.sort_by(|a, b| {
                 a.modules.cmp(&b.modules).then_with(|| {
                     (
+                        &a.package_path,
                         a.name(root).ok().flatten(),
                         &a.file,
                         a.signatures,
                         a.foreign,
                     )
                         .cmp(&(
+                            &b.package_path,
                             b.name(root).ok().flatten(),
                             &b.file,
                             b.signatures,

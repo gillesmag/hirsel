@@ -410,12 +410,13 @@ pub fn run_front_cases(
             hirsel_core_driver::package("core"),
             true,
         )?];
-        let mut std_pkg =
-            PackageManifest::directory(&std_dir, hirsel_core_driver::package("std"), false)?;
-        std_pkg
-            .dependencies
-            .push(hirsel_core_driver::package("core"));
-        packages.push(std_pkg);
+        packages.push(PackageManifest::mapped(
+            &std_dir,
+            hirsel_core_driver::package("std"),
+            hirsel_config_schema::std_sources(&std_dir)?,
+            false,
+            vec![hirsel_core_driver::package("core")],
+        ));
         if uses_std {
             deps.push(hirsel_core_driver::package("std"));
         }
@@ -425,6 +426,7 @@ pub fn run_front_cases(
             package: app_pkg_id.clone(),
             dependencies: deps,
             sources: vec![ModuleSource {
+                package_path: None,
                 file: app_file,
                 modules: vec!["main".into()],
                 signatures: false,
@@ -672,6 +674,7 @@ pub fn run_std_laws(
             let file = temp.path().join(format!("{module}.hirsel"));
             fs::write(&file, source)?;
             std_pkg.sources.push(ModuleSource {
+                package_path: None,
                 file,
                 modules: vec![module.clone()],
                 signatures: false,

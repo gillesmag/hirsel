@@ -566,6 +566,7 @@ fn bodied_core_operations(backend: Backend) {
     request.inputs.packages[1]
         .sources
         .push(hirsel_core_resolve::ModuleSource {
+            package_path: None,
             foreign: None,
             captured: None,
             file,

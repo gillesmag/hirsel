@@ -10,42 +10,40 @@ use std::{
 #[path = "src/vendor.rs"]
 mod vendor;
 
-fn sources(root: &Path, dir: &Path, paths: &mut Vec<(String, PathBuf)>) {
+fn core_sources(root: &Path, dir: &Path, paths: &mut Vec<(String, String)>) {
     for entry in fs::read_dir(dir).unwrap() {
         let entry = entry.unwrap();
         let path = entry.path();
         if entry.file_type().unwrap().is_dir() {
             if dir != root || entry.file_name() != "tests" {
-                sources(root, &path, paths);
+                core_sources(root, &path, paths);
             }
         } else if path.extension().is_some_and(|e| e == "hirsel") {
-            let relative = path.strip_prefix(root).unwrap().with_extension("");
-            let module = relative
-                .components()
-                .map(|c| c.as_os_str().to_str().unwrap())
-                .collect::<Vec<_>>()
-                .join("/");
-            paths.push((module, path));
+            let file = path.strip_prefix(root).unwrap().to_str().unwrap();
+            let module = file.strip_suffix(".hirsel").unwrap();
+            paths.push((file.replace('\\', "/"), module.replace('\\', "/")));
         }
     }
 }
 
-fn package(root: &Path, symbol: &str, generated: &mut String) -> [u8; 32] {
+fn package(
+    root: &Path,
+    symbol: &str,
+    files: &[(String, String)],
+    generated: &mut String,
+) -> [u8; 32] {
     println!("cargo:rerun-if-changed={}", root.display());
-    let mut files = Vec::new();
-    sources(root, root, &mut files);
-    files.sort();
     let mut hash = Sha256::new();
-    hash.update(b"hirsel.bundled-library.v1");
+    hash.update(b"hirsel.bundled-library.v2");
     hash.update(symbol.as_bytes());
-    generated.push_str(&format!("pub const {symbol}: &[(&str, &str)] = &[\n"));
-    for (module, path) in files {
-        let source = fs::read_to_string(&path).unwrap();
-        hash.update((module.len() as u64).to_le_bytes());
-        hash.update(module.as_bytes());
-        hash.update((source.len() as u64).to_le_bytes());
-        hash.update(source.as_bytes());
-        generated.push_str(&format!("({module:?}, {source:?}),\n"));
+    generated.push_str(&format!("pub const {symbol}: &[LibrarySource] = &[\n"));
+    for (file, module) in files {
+        let source = fs::read_to_string(root.join(file)).unwrap();
+        for part in [file, module, &source] {
+            hash.update((part.len() as u64).to_le_bytes());
+            hash.update(part.as_bytes());
+        }
+        writeln!(generated, "({file:?}, {module:?}, {source:?}),").unwrap();
     }
     generated.push_str("];\n");
     hash.finalize().into()
@@ -181,7 +179,7 @@ fn toolchain_packages(
     let inventory: toolchain_v1::Packages = manifest(&programs.join("toolchain-packages.hcfg"));
     assert!(
         !inventory.packages.iter().any(|name| name == "std"),
-        "toolchain-packages.hcfg: std@1 is dependency-free: it has no manifest and binds no published package"
+        "toolchain-packages.hcfg: std@1 has its own source inventory and binds no published package"
     );
     generated.push_str(
         "type ToolchainId = (&'static str, u32);\n\
@@ -228,8 +226,18 @@ fn main() {
     let root = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../core");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut generated = String::new();
-    let core = package(&root.join("core"), "SOURCES", &mut generated);
-    let std = package(&root.join("std"), "STD_SOURCES", &mut generated);
+    let core_root = root.join("core");
+    let mut core_sources_list = Vec::new();
+    core_sources(&core_root, &core_root, &mut core_sources_list);
+    core_sources_list.sort_unstable_by(|a, b| a.1.cmp(&b.1));
+    let core = package(&core_root, "SOURCES", &core_sources_list, &mut generated);
+    let std_root = root.join("std");
+    let mut std_sources = hirsel_config_schema::std_sources(&std_root)
+        .unwrap_or_else(|error| panic!("{}: {error}", std_root.display()));
+    for (_, module) in &mut std_sources {
+        *module = module.replace('.', "/");
+    }
+    let std = package(&std_root, "STD_SOURCES", &std_sources, &mut generated);
     for (name, symbol) in [("store", "STORE_SOURCES"), ("runner", "RUNNER_SOURCES")] {
         let directory = root.join("programs").join(name);
         let manifest: pkg_v1::Package = manifest(&directory.join("hirsel.hcfg"));

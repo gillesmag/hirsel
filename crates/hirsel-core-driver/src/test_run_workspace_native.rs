@@ -137,6 +137,15 @@ pub fn token() -> Token { Token(amount: 271) }
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(source.file, target).unwrap();
     }
+    let std_inventory = std::fs::read_to_string(law.libraries.join("std/hirsel.hcfg")).unwrap();
+    law.write(
+        "core/std/hirsel.hcfg",
+        std_inventory.replacen(
+            "sources: [",
+            "sources: [\n        (\"source_probe.hirsel\", \"source_probe\"),",
+            1,
+        ),
+    );
     law.libraries = law.path("core");
     law.app(
         "app",

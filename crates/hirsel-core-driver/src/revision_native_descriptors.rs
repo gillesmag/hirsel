@@ -157,6 +157,13 @@ fn revision_described_generic_instance() {
     let dir = tempfile::tempdir().unwrap();
     let std = dir.path().join("std");
     copy_tree(&core_sources().with_file_name("std"), &std);
+    let inventory = std.join("hirsel.hcfg");
+    let mappings = std::fs::read_to_string(&inventory).unwrap().replacen(
+        "sources: [",
+        "sources: [\n        (\"descriptor.hirsel\", \"descriptor\"),",
+        1,
+    );
+    std::fs::write(inventory, mappings).unwrap();
     std::fs::write(
         std.join("descriptor.hirsel"),
         r#"

@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ModuleSource {
     pub file: PathBuf,
+    /// A physical path relative to the package root, independent of the module and diagnostic name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_path: Option<String>,
     pub modules: Vec<String>,
     pub signatures: bool,
     /// A foreign interface module (FFI-1) and how its code runs.
@@ -21,12 +24,22 @@ pub struct CapturedSource {
     pub name: Option<String>,
     /// Whether `ModuleSource::file` names a disk file rather than a synthetic label.
     pub on_disk: bool,
-    /// The path in a package inventory, independent of its diagnostic label.
-    pub package_path: Option<String>,
     pub test: bool,
 }
 
 impl ModuleSource {
+    /// A disk file named by an explicit module without a package-relative path.
+    pub fn disk(file: PathBuf, modules: Vec<String>, signatures: bool) -> Self {
+        Self {
+            file,
+            modules,
+            signatures,
+            package_path: None,
+            foreign: None,
+            captured: None,
+        }
+    }
+
     pub fn mode(&self) -> ParseMode {
         if self.foreign.is_some() {
             ParseMode::Foreign
@@ -252,11 +265,9 @@ impl PackageManifest {
         let toolchain = self.toolchain
             || self.package.package_is("std", "1")
             || self.package.package_is("core", "1");
-        let inventory_path = source
-            .captured
-            .as_ref()
-            .and_then(|capture| capture.package_path.as_deref());
-        let relative = inventory_path
+        let relative = source
+            .package_path
+            .as_deref()
             .or_else(|| {
                 manifest_name.filter(|path| {
                     !toolchain
@@ -287,6 +298,34 @@ impl PackageManifest {
         hirsel_core_ids::source::split(&name)
             .ok_or_else(|| std::io::Error::other("source has no logical package identity"))?;
         Ok(name)
+    }
+
+    /// Make a manifest from the physical paths and dotted modules of a package inventory.
+    pub fn mapped(
+        root: &Path,
+        package: PackageId,
+        mapping: Vec<(String, String)>,
+        signatures: bool,
+        dependencies: Vec<PackageId>,
+    ) -> Self {
+        let sources = mapping
+            .into_iter()
+            .map(|(path, module)| ModuleSource {
+                file: root.join(&path),
+                package_path: Some(path),
+                modules: module.split('.').map(str::to_owned).collect(),
+                signatures,
+                foreign: None,
+                captured: None,
+            })
+            .collect();
+        Self {
+            package,
+            sources,
+            dependencies,
+            namespace: None,
+            toolchain: false,
+        }
     }
 
     /// Explicit directory-tool convention: relative path components name modules.
@@ -332,6 +371,7 @@ impl PackageManifest {
                     out.push(ModuleSource {
                         foreign: None,
                         captured: None,
+                        package_path: None,
                         file: path,
                         modules,
                         signatures,
@@ -341,13 +381,7 @@ impl PackageManifest {
             Ok(())
         }
         let mut sources = vec![];
-        walk(
-            root,
-            root,
-            &mut sources,
-            signatures,
-            matches!(package.name.as_str(), "core" | "std"),
-        )?;
+        walk(root, root, &mut sources, signatures, package.name == "core")?;
         Ok(Self {
             package,
             sources,

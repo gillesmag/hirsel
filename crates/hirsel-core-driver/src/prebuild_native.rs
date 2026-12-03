@@ -19,6 +19,7 @@ fn prebuild_libraries(image: &CoreImage) -> Vec<PackageId> {
 fn prebuild_corpus(image: &Arc<CoreImage>, store: &Path) -> (Arc<CheckProduct>, Option<DefPath>) {
     let m1 = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/programs/m1");
     let source = |file: PathBuf, module: &str| hirsel_core_resolve::ModuleSource {
+        package_path: None,
         foreign: None,
         captured: None,
         file,

@@ -43,12 +43,12 @@ fn runner_request(directory: &Path, runner_override: Option<&Path>) -> CheckRequ
     }
     let file = root.join("crates/hirsel-core-driver/src/testdata/runner_launch.hirsel");
     runner.sources.push(hirsel_core_resolve::ModuleSource {
+        package_path: None,
         foreign: None,
         captured: Some(hirsel_core_resolve::CapturedSource {
             bytes: std::fs::read(&file).unwrap().into(),
             name: None,
             on_disk: true,
-            package_path: None,
             test: true,
         }),
         file,

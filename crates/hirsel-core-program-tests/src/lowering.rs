@@ -111,6 +111,7 @@ fn sibling_main_wrapper_executes_the_sibling_body() {
         sources: ["main", "matched"]
             .into_iter()
             .map(|name| ModuleSource {
+                package_path: None,
                 foreign: None,
                 captured: None,
                 file: name.into(),

@@ -16,6 +16,7 @@ fn revision_cross_module_and_recursive_bindings() {
         request.inputs.packages[0]
             .sources
             .push(hirsel_core_resolve::ModuleSource {
+                package_path: None,
                 foreign: None,
                 captured: None,
                 file,

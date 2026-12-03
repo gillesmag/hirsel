@@ -7,7 +7,7 @@ use std::path::PathBuf;
 pub struct SourceRoots {
     pub explicit: Option<PathBuf>,
     pub workspace: BTreeMap<String, PathBuf>,
-    pub std: &'static [(&'static str, &'static str)],
+    pub std: &'static [hirsel_bundled::LibrarySource],
     /// A run can snapshot foreign debug sources in the command's source tree.
     pub foreign: Option<PathBuf>,
 }
@@ -43,10 +43,9 @@ impl SourceRoots {
             .or_else(|| std::fs::read(self.workspace.get(package)?.join(relative)).ok());
         let bundled = || {
             if toolchain && package == "std@1" {
-                let module = relative.strip_suffix(".hirsel")?;
                 self.std
                     .iter()
-                    .find_map(|&(name, text)| (name == module).then_some(text.as_bytes()))
+                    .find_map(|&(path, _, text)| (path == relative).then_some(text.as_bytes()))
             } else {
                 None
             }

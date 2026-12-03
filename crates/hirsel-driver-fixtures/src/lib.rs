@@ -31,6 +31,7 @@ pub fn request_inputs(source: &str, dir: &Path) -> CorpusManifest {
             namespace: None,
             package: PackageId::v1("app"),
             sources: vec![ModuleSource {
+                package_path: None,
                 foreign: None,
                 captured: None,
                 file: source_file,
@@ -52,6 +53,7 @@ pub fn native_source_inputs(source: &str, dir: &Path) -> CorpusManifest {
         namespace: None,
         package: PackageId::v1("core"),
         sources: vec![hirsel_core_resolve::ModuleSource {
+            package_path: None,
             foreign: None,
             captured: None,
             file: core,
@@ -472,6 +474,7 @@ pub fn corpus_files(dir: &Path, tests: bool) -> Vec<hirsel_core_resolve::ModuleS
             let rel = p.strip_prefix(dir).unwrap().with_extension("");
             let modules: Vec<String> = rel.iter().map(|m| m.to_string_lossy().into()).collect();
             (tests || modules[0] != "tests").then_some(hirsel_core_resolve::ModuleSource {
+                package_path: None,
                 foreign: None,
                 captured: None,
                 file: p,

@@ -2,6 +2,7 @@
 //! The bundled source identity is fixed when Cargo/Buck constructs the toolchain.
 use super::*;
 use crate::image::ImageInput;
+use hirsel_bundled::LibrarySource;
 use hirsel_core_resolve::ModuleSource;
 
 /// The ordinary package-image mechanism accepts core today and core+std unchanged.
@@ -29,7 +30,7 @@ impl PackageProduct {
     fn manifest(
         root: &Path,
         name: &str,
-        sources: &[(&str, &str)],
+        sources: &[LibrarySource],
         dependencies: Vec<PackageId>,
     ) -> PackageManifest {
         PackageManifest {
@@ -38,16 +39,16 @@ impl PackageProduct {
             dependencies,
             sources: sources
                 .iter()
-                .map(|(module, text)| ModuleSource {
+                .map(|&(file, module, text)| ModuleSource {
+                    package_path: Some(file.to_owned()),
                     foreign: None,
                     captured: Some(hirsel_core_resolve::CapturedSource {
                         bytes: bytes::Bytes::copy_from_slice(text.as_bytes()),
                         name: None,
                         on_disk: false,
-                        package_path: Some(format!("{module}.hirsel")),
                         test: false,
                     }),
-                    file: root.join(format!("{module}.hirsel")),
+                    file: root.join(file),
                     modules: module.split('/').map(str::to_owned).collect(),
                     signatures: true,
                 })
@@ -92,7 +93,7 @@ impl PackageProduct {
         compiler: hirsel_core_ids::CompilerIdentity,
         root: &Path,
         meter: &mut Meter,
-        std: Option<&[(&str, &str)]>,
+        std: Option<&[LibrarySource]>,
     ) -> io::Result<Self> {
         let digest = match std {
             None => Self::bundled_digest(),
@@ -100,10 +101,10 @@ impl PackageProduct {
                 Self::bundled_std_digest()
             }
             Some(texts) => ContentHash::of_parts(
-                "hirsel.bundled-std-selection.v1",
+                "hirsel.bundled-std-selection.v2",
                 [
                     &Self::bundled_std_digest().0[..],
-                    &encode(&texts.iter().map(|(name, _)| name).collect::<Vec<_>>())?[..],
+                    &encode(&texts.iter().map(|&(file, _, _)| file).collect::<Vec<_>>())?[..],
                 ],
             ),
         };
@@ -125,9 +126,9 @@ impl PackageProduct {
         }
         for (name, texts, dependencies) in selected {
             let sources = directory.join("sources").join(name);
-            for (module, text) in texts {
+            for &(file, _, text) in texts {
                 use std::io::Write;
-                let path = sources.join(format!("{module}.hirsel"));
+                let path = sources.join(file);
                 let parent = path
                     .parent()
                     .expect("a bundled source has a parent directory");
@@ -322,7 +323,7 @@ impl Driver {
             .iter()
             .find(|p| p.package == std_package);
         let standard = if is_bundled && matches!(libraries, ProductLibraries::BundledStd) {
-            std.and_then(bundled_std_selection)
+            std.and_then(|manifest| bundled_std_selection(manifest, hirsel_bundled::STD_SOURCES))
         } else {
             None
         };
@@ -358,7 +359,10 @@ impl Driver {
 
 // An explicit manifest may select fewer installed modules than the current
 // toolchain publishes. Its image must preserve that namespace, not add names.
-fn bundled_std_selection(input: &PackageManifest) -> Option<Vec<(&'static str, &'static str)>> {
+fn bundled_std_selection(
+    input: &PackageManifest,
+    inventory: &[LibrarySource],
+) -> Option<Vec<LibrarySource>> {
     if input.package != package("std") || input.dependencies != [package("core")] {
         return None;
     }
@@ -368,23 +372,23 @@ fn bundled_std_selection(input: &PackageManifest) -> Option<Vec<(&'static str, &
         if !source.signatures || source.foreign.is_some() {
             return None;
         }
-        let name = source.modules.join("/");
-        let at = hirsel_bundled::STD_SOURCES
-            .binary_search_by_key(&name.as_str(), |(module, _)| module)
+        let path = source.package_path.as_deref()?;
+        let at = inventory
+            .binary_search_by_key(&path, |&(file, _, _)| file)
             .ok()?;
-        let expected = hirsel_bundled::STD_SOURCES[at];
+        let expected = inventory[at];
         if source
             .modules
             .iter()
             .map(String::as_str)
-            .ne(expected.0.split('/'))
-            || !matches_source(source, expected.1, &mut bytes)
+            .ne(expected.1.split('/'))
+            || !matches_source(source, expected.2, &mut bytes)
         {
             return None;
         }
         selected.push(expected);
     }
-    selected.sort_unstable_by_key(|(name, _)| *name);
+    selected.sort_unstable_by_key(|&(file, _, _)| file);
     if selected.windows(2).any(|w| w[0].0 == w[1].0) {
         return None;
     }
@@ -394,7 +398,7 @@ fn bundled_std_selection(input: &PackageManifest) -> Option<Vec<(&'static str, &
 fn matches_bundle(
     input: &PackageManifest,
     name: &str,
-    sources: &[(&str, &str)],
+    sources: &[LibrarySource],
     dependencies: &[PackageId],
 ) -> bool {
     if input.package != package(name)
@@ -413,7 +417,7 @@ fn matches_bundle(
     selected
         .into_iter()
         .zip(sources)
-        .all(|((_, source), (module, text))| {
+        .all(|((_, source), (_, module, text))| {
             source.signatures
                 && source.foreign.is_none()
                 && source
@@ -472,7 +476,7 @@ mod tests {
     #[test]
     fn bundled_std_selection_uses_content_identity() {
         let dir = tempfile::tempdir().unwrap();
-        let (name, text) = hirsel_bundled::STD_SOURCES[0];
+        let (path, name, text) = hirsel_bundled::STD_SOURCES[0];
         let file = dir.path().join("elsewhere.hirsel");
         std::fs::write(&file, text).unwrap();
         let manifest = PackageManifest {
@@ -480,6 +484,7 @@ mod tests {
             package: package("std"),
             dependencies: vec![package("core")],
             sources: vec![ModuleSource {
+                package_path: Some(path.into()),
                 foreign: None,
                 captured: None,
                 file: file.clone(),
@@ -488,9 +493,9 @@ mod tests {
             }],
             toolchain: false,
         };
-        assert!(bundled_std_selection(&manifest).is_some());
+        assert!(bundled_std_selection(&manifest, hirsel_bundled::STD_SOURCES).is_some());
         std::fs::write(&file, format!("{text} ")).unwrap();
-        assert!(bundled_std_selection(&manifest).is_none());
+        assert!(bundled_std_selection(&manifest, hirsel_bundled::STD_SOURCES).is_none());
     }
 
     fn library(source: &str, dir: &Path) -> CorpusManifest {
@@ -503,6 +508,7 @@ mod tests {
                 package: package("core"),
                 dependencies: vec![],
                 sources: vec![ModuleSource {
+                    package_path: None,
                     foreign: None,
                     captured: None,
                     file,
@@ -530,6 +536,7 @@ mod tests {
                 let file = dir.path().join(format!("{i}.hirsel"));
                 std::fs::write(&file, text).unwrap();
                 core.sources.push(ModuleSource {
+                    package_path: None,
                     foreign: None,
                     captured: None,
                     file,
@@ -927,6 +934,7 @@ mod tests {
         let mut std = PackageProduct::bundled_std_manifest(&source_root.join("core/std"));
         std.toolchain = false;
         std.sources.push(ModuleSource {
+            package_path: None,
             foreign: None,
             captured: None,
             file: std_file,

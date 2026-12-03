@@ -35,6 +35,7 @@ fn image_definition_requires_available_source() {
                 toolchain: true,
                 namespace: None,
                 sources: vec![ModuleSource {
+                    package_path: None,
                     file: temporary.join("lib.hirsel"),
                     modules: vec!["lib".into()],
                     signatures: true,
@@ -43,7 +44,6 @@ fn image_definition_requires_available_source() {
                         bytes: lib_text.into(),
                         name: Some("lib.hirsel".into()),
                         on_disk: false,
-                        package_path: None,
                         test: false,
                     }),
                 }],

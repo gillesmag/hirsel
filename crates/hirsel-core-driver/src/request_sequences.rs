@@ -249,13 +249,7 @@ fn materialize(
             }
             now.insert(file.canonicalize().unwrap());
             let modules: Vec<String> = s.modules.split('/').map(str::to_owned).collect();
-            let source = hirsel_core_resolve::ModuleSource {
-                foreign: None,
-                captured: None,
-                file,
-                modules,
-                signatures: s.signatures,
-            };
+            let source = hirsel_core_resolve::ModuleSource::disk(file, modules, s.signatures);
             match manifest.sources[..bundled]
                 .iter_mut()
                 .find(|b| b.modules == source.modules)

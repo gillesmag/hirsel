@@ -97,8 +97,15 @@ def test_module(root, file, source):
     package, module = match.groups()
     if file.parent != root / 'core' / package / 'tests':
         raise ValueError(f'{file}: test-of must name its own library package')
-    library = root / 'core' / package / (module + '.hirsel')
-    if not library.is_file():
+    directory = root / 'core' / package
+    if package == 'std':
+        from contract_exec import library_sources
+        files = [Path(source['file']) for source in library_sources(directory, False)
+                 if source['modules'] == [module]]
+    else:
+        library = directory / (module + '.hirsel')
+        files = [library] if library.is_file() else []
+    if not files:
         raise ValueError(f'{file}: test-of module does not exist')
     if not re.search(r'^// test-reason: \S.+', source, re.M):
         raise ValueError(f'{file}: marked test needs // test-reason: why public API cannot express it')
@@ -110,7 +117,7 @@ def test_module(root, file, source):
     if any('{' not in masked[f.end():functions[i+1].start() if i+1 < len(functions) else len(masked)]
            for i, f in enumerate(functions)):
         raise ValueError(f'{file}: marked helper functions must have bodies')
-    original = {name for _, name in declared_names(library.read_text())}
+    original = {name for path in files for _, name in declared_names(path.read_text())}
     additions = [name for _, name in names]
     if len(additions) != len(set(additions)) or original.intersection(additions):
         raise ValueError(f'{file}: test-of declaration name collision')

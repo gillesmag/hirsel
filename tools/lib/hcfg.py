@@ -107,6 +107,27 @@ def workspace(directory, members):
         'pkg_v1.Workspace(members: ' + json.dumps(list(members), ensure_ascii=False) + ')\n')
 
 
+@lru_cache(maxsize=4)
+def std_sources(path, identity, compiler):
+    return sorted(read(path, 'pkg_v1.Package', compiler)['sources'])
+
+
+def library_sources(directory, signatures, *, compiler=None):
+    """The sources of an installed library, in package path order."""
+    directory = Path(directory)
+    if directory.name == 'std':
+        path = directory / 'hirsel.hcfg'
+        stat = path.stat()
+        inventory = std_sources(path, (stat.st_ino, stat.st_mtime_ns, stat.st_size), compiler)
+        return [dict(file=str((directory / file).absolute()), package_path=file,
+                     modules=module.split('.'), signatures=signatures)
+                for file, module in inventory]
+    return [dict(file=str(file.resolve()), modules=list(relative.with_suffix('').parts),
+                 signatures=signatures)
+            for file in sorted(directory.rglob('*.hirsel'))
+            if (relative := file.relative_to(directory)).parts[0] != 'tests']
+
+
 def package(directory, compiler=None):
     """Index the checked fields used when assembling compiler inputs."""
     return package_fields(read(directory / 'hirsel.hcfg', 'pkg_v1.Package', compiler))

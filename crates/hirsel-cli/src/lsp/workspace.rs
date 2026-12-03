@@ -590,6 +590,7 @@ impl EditorSession {
         request.inputs.packages.push(PackageManifest {
             package: package.clone(),
             sources: vec![ModuleSource {
+                package_path: None,
                 file: path.to_owned(),
                 modules: vec![module.into_owned()],
                 signatures: false,
@@ -598,7 +599,6 @@ impl EditorSession {
                     bytes: text.bytes.clone(),
                     name: Some(name.clone()),
                     on_disk: true,
-                    package_path: None,
                     test: false,
                 }),
             }],

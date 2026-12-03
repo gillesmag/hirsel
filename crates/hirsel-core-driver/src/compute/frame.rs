@@ -35,6 +35,7 @@ pub(super) fn install(
     request.inputs.packages.push(PackageManifest {
         package,
         sources: vec![ModuleSource {
+            package_path: None,
             modules: vec!["frame".into()],
             file: "frame.hirsel".into(),
             foreign: None,
@@ -43,7 +44,6 @@ pub(super) fn install(
                 bytes: source.into_bytes().into(),
                 name: Some("frame.hirsel".into()),
                 on_disk: false,
-                package_path: None,
                 test: false,
             }),
         }],

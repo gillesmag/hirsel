@@ -429,6 +429,7 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
         let file = files.path().join(format!("{sample}.hirsel"));
         fs::write(&file, &fence.source).unwrap();
         let source = ModuleSource {
+            package_path: None,
             foreign: None,
             captured: None,
             file,
@@ -445,6 +446,7 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
             hosted = Some((
                 pkg,
                 ModuleSource {
+                    package_path: None,
                     captured: None,
                     file,
                     ..host.clone()

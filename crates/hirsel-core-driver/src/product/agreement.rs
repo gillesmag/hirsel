@@ -116,6 +116,7 @@ fn front_cases_agree_with_published_core(part: usize) {
                     package: package("app"),
                     dependencies: vec![package("core")],
                     sources: vec![ModuleSource {
+                        package_path: None,
                         foreign: None,
                         captured: None,
                         file: file.clone(),
@@ -191,5 +192,110 @@ fn m1_closures_agree_with_published_core() {
             &dir.path().join(format!("m1{i}")),
             &cache,
         );
+    }
+}
+
+#[test]
+fn std_image_preserves_both_files_of_a_module() {
+    use hirsel_core_ir::Identity;
+
+    const SOURCES: &[LibrarySource] = &[
+        (
+            "math-extra.hirsel",
+            "math",
+            "pub fn base() -> u64 { 40u64 }\n",
+        ),
+        (
+            "math.hirsel",
+            "math",
+            "pub fn answer() -> u64 { base() + 2u64 }\n",
+        ),
+    ];
+    let directory = tempfile::tempdir().unwrap();
+    let std = directory.path().join("std");
+    let mut inventory = hirsel_bundled::STD_SOURCES.to_vec();
+    inventory.extend_from_slice(SOURCES);
+    inventory.sort_unstable_by_key(|&(file, _, _)| file);
+    let rows = inventory
+        .iter()
+        .map(|&(file, module, _)| format!("({file:?}, {:?})", module.replace('/', ".")))
+        .collect::<Vec<_>>()
+        .join(", ");
+    for &(file, _, text) in &inventory {
+        let file = std.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    std::fs::write(
+        std.join("hirsel.hcfg"),
+        format!(
+            r#"pkg_v1.Package(name: "std", version: "1.0.0", charge: ChargeV1,
+                sources: [{rows}], dependencies: [])"#
+        ),
+    )
+    .unwrap();
+    let manifest = CheckRequest::source_std(&std).unwrap();
+    let selected = bundled_std_selection(&manifest, &inventory).unwrap();
+    let compiler = hirsel_compiler_id::IDENTITY;
+    let root = directory.path().join("products");
+    let mut meter = Meter::new(false);
+    let source = PackageProduct::sources(
+        compiler,
+        CorpusManifest {
+            core: package("core"),
+            packages: vec![
+                PackageProduct::bundled_manifest(Path::new("core/core")),
+                manifest,
+            ],
+        },
+        &root,
+        &mut meter,
+    )
+    .unwrap();
+    let request = PackageProduct::request(
+        CorpusManifest {
+            core: package("core"),
+            packages: vec![
+                PackageProduct::bundled_manifest(Path::new("core/core")),
+                PackageProduct::manifest(
+                    Path::new("core/std"),
+                    "std",
+                    &inventory,
+                    vec![package("core")],
+                ),
+            ],
+        },
+        root.clone(),
+    );
+    let bundled =
+        PackageProduct::bundled_libraries(compiler, &root, &mut meter, Some(&selected)).unwrap();
+    let materialized = bundled.image.store_root().join("sources/std");
+    for &(file, _, text) in SOURCES {
+        assert_eq!(
+            std::fs::read_to_string(materialized.join(file)).unwrap(),
+            text
+        );
+    }
+    std::fs::remove_dir_all(&materialized).unwrap();
+    let reused =
+        PackageProduct::bundled_libraries(compiler, &root, &mut meter, Some(&selected)).unwrap();
+    assert!(!reused.rebuilt);
+    let mut driver = Driver::new(compiler);
+    for image in [&source.image, &bundled.image, &reused.image] {
+        let mut request = request.clone();
+        assert!(request.use_image(image.clone()).unwrap());
+        let product = driver.check(request, &mut meter).unwrap();
+        assert!(product.accepted(), "{:?}", product.diagnostics);
+        for (name, value) in [("std@1/math/base", 40), ("std@1/math/answer", 42)] {
+            let entry = Identity::plain(DefPath::from_full(name).unwrap());
+            let units = product.units(vec![entry.clone()], 64).unwrap();
+            let (module, function) =
+                hirsel_core_materialize::join(&units.modules().unwrap(), &entry).unwrap();
+            let result = hirsel_core_eval::run(&module, function, &[], 1_000_000);
+            assert_eq!(
+                result.outcome,
+                hirsel_core_eval::Outcome::Returned(vec![value])
+            );
+        }
     }
 }

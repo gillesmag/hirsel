@@ -784,6 +784,7 @@ fn failure_sites_two_files(backend: Backend) {
         request.manifest = manifest.then(|| dir.path().to_owned());
         request.inputs.packages[0].sources = [&a, &b]
             .map(|file| hirsel_core_resolve::ModuleSource {
+                package_path: None,
                 foreign: None,
                 captured: None,
                 file: file.clone(),

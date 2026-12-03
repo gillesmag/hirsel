@@ -57,6 +57,7 @@ fn compile(
                     namespace: None,
                     package: package("builtin"),
                     sources: vec![ModuleSource {
+                        package_path: None,
                         foreign: None,
                         captured: None,
                         file,

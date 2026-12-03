@@ -31,7 +31,7 @@ fn package_l57_vendored_copy_hashes_to_its_pin() {
     );
 }
 
-/// L58: std@1 is dependency-free, so no manifest may name it, least of all one binding a
+/// L58: an ordinary package cannot claim toolchain std@1 or give it a
 /// published package.
 /// bug: a std manifest binding a published package resolves, and std's closure stops being
 /// the toolchain's alone.
@@ -53,7 +53,7 @@ fn package_l58_std_binds_no_published_package() {
     assert_eq!(status, Some(2), "{stdout}\n{stderr}");
     assert!(
         stderr.contains(
-            "package.name: std@1 is dependency-free: it has no manifest and binds no published package"
+            "package.name: std@1 is reserved for the toolchain and binds no published package"
         ),
         "{stderr}"
     );

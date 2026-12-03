@@ -1209,12 +1209,12 @@ fn recovered_header_cases() -> Vec<String> {
             packages.extend(crate::load_libraries([id.clone()]));
             let store = packages.iter_mut().find(|p| p.package == id).unwrap();
             store.sources.push(ModuleSource {
+                package_path: None,
                 foreign: None,
                 captured: Some(hirsel_core_resolve::CapturedSource {
                     bytes: source.into_bytes().into(),
                     name: None,
                     on_disk: true,
-                    package_path: None,
                     test: true,
                 }),
                 file: path,
@@ -1228,13 +1228,7 @@ fn recovered_header_cases() -> Vec<String> {
                 namespace: None,
                 package: package("app"),
                 dependencies: vec![package("core"), package("std")],
-                sources: vec![ModuleSource {
-                    foreign: None,
-                    captured: None,
-                    file: path,
-                    modules: vec!["main".into()],
-                    signatures: false,
-                }],
+                sources: vec![ModuleSource::disk(path, vec!["main".into()], false)],
                 toolchain: false,
             });
             ("app", "main", DefPath::from_full("app@1/main/main"))
@@ -1305,13 +1299,7 @@ fn flow_transform_rejects() {
         namespace: None,
         package: package("dep"),
         dependencies: vec![package("core")],
-        sources: vec![ModuleSource {
-            foreign: None,
-            captured: None,
-            file: dep.clone(),
-            modules: vec!["api".into()],
-            signatures: false,
-        }],
+        sources: vec![ModuleSource::disk(dep.clone(), vec!["api".into()], false)],
         toolchain: false,
     });
     let mut driver = Driver::new(crate::FIXTURE_COMPILER);
@@ -1378,13 +1366,7 @@ pub fn worker() -> u64 { 0 }
         .map(|(module, source)| {
             let file = files.path().join(format!("{module}.hirsel"));
             std::fs::write(&file, source).unwrap();
-            ModuleSource {
-                foreign: None,
-                captured: None,
-                file,
-                modules: vec![module.into()],
-                signatures: false,
-            }
+            ModuleSource::disk(file, vec![module.into()], false)
         })
         .collect();
     inputs.packages.push(PackageManifest {
@@ -1522,13 +1504,8 @@ fn callable_value() { let _ = bad_callback }
     let file = files.path().join("signatures.hirsel");
     std::fs::write(&file, source).unwrap();
     let mut std = crate::std_manifest();
-    std.sources.push(ModuleSource {
-        foreign: None,
-        captured: None,
-        file,
-        modules: vec!["signatures".into()],
-        signatures: false,
-    });
+    std.sources
+        .push(ModuleSource::disk(file, vec!["signatures".into()], false));
     let checked = Checked::check(
         CorpusManifest {
             core: package("core"),
@@ -1610,6 +1587,7 @@ pub fn release(f: Foreign[main.Law], take p: foreign.Ptr[main.Obj]) -> i32 waits
         .unwrap()
         .sources
         .push(ModuleSource {
+            package_path: None,
             foreign: Some(Containment::Native(ForeignThread::Any)),
             captured: None,
             file: native,

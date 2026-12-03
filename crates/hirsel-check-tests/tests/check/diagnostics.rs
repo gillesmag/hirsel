@@ -14,6 +14,7 @@ fn prog8_unrelated_parse_failure_does_not_suppress_other_results() {
     req.inputs.packages[0]
         .sources
         .push(hirsel_core_resolve::ModuleSource {
+            package_path: None,
             foreign: None,
             captured: None,
             file: bad,
@@ -257,6 +258,7 @@ const EVENT_BYTES_MAX: u64 = 65536",
             dependencies: vec![],
             toolchain: true,
             sources: vec![ModuleSource {
+                package_path: None,
                 foreign: None,
                 captured: None,
                 file,

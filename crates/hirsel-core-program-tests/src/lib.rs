@@ -28,8 +28,13 @@ pub fn package(name: &str) -> hirsel_core_ids::PackageId {
 mod numeric_oracle;
 
 fn std_manifest() -> PackageManifest {
-    let mut manifest =
-        PackageManifest::directory(&repo().join("core/std"), package("std"), false).unwrap();
+    let mut manifest = PackageManifest::mapped(
+        &repo().join("core/std"),
+        package("std"),
+        hirsel_config_schema::std_sources(&repo().join("core/std")).unwrap(),
+        false,
+        vec![],
+    );
     manifest.dependencies.push(package("core"));
     manifest
 }
@@ -58,6 +63,7 @@ pub(crate) fn source_manifest(
         package: package("app"),
         dependencies,
         sources: vec![ModuleSource {
+            package_path: None,
             foreign: None,
             captured: None,
             file: path,
@@ -143,12 +149,12 @@ fn fixture_packages(source: &str, inputs: &mut CorpusManifest) {
         let text = section(at + 1, end);
         std::fs::write(&file, &text).unwrap();
         let row = ModuleSource {
+            package_path: None,
             foreign: None,
             captured: Some(hirsel_core_resolve::CapturedSource {
                 bytes: text.into_bytes().into(),
                 name: None,
                 on_disk: true,
-                package_path: None,
                 test,
             }),
             file,
@@ -281,6 +287,7 @@ pub(crate) fn checked_inputs(
                 toolchain: false,
             });
         package.sources.push(ModuleSource {
+            package_path: None,
             foreign: None,
             captured: None,
             file,

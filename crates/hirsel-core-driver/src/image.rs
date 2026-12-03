@@ -648,6 +648,7 @@ fn source_package_image_uses_the_captured_text_and_name() {
                 dependencies: vec![],
                 namespace,
                 sources: vec![ModuleSource {
+                    package_path: None,
                     file: file.clone(),
                     modules: vec!["core".into()],
                     signatures: true,
@@ -658,7 +659,6 @@ fn source_package_image_uses_the_captured_text_and_name() {
                             .into(),
                         name: Some(name.into()),
                         on_disk: true,
-                        package_path: None,
                         test: false,
                     }),
                 }],

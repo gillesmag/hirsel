@@ -236,6 +236,7 @@ fn runner_request(
         namespace: None,
         package: package("runner"),
         sources: vec![hirsel_core_resolve::ModuleSource {
+            package_path: None,
             foreign: None,
             captured: None,
             file: runner.to_owned(),

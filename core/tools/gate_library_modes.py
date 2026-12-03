@@ -632,12 +632,8 @@ def main():
                     (nested / 'no_header.hirsel').write_text('deliberately malformed test fixture\n')
                 core_id, std_id, app_id = [dict(name=name, version='1') for name in ['core', 'std', 'app']]
                 def sources(package):
-                    root = ROOT / 'core' / package
-                    def source(p):
-                        relative = p.relative_to(root).with_suffix('')
-                        return dict(file=str(p), modules=list(relative.parts), signatures=True)
-                    return [source(p) for p in sorted(root.rglob('*.hirsel'))
-                            if p.relative_to(root).parts[0] != 'tests']
+                    from contract_exec import library_sources
+                    return library_sources(ROOT / 'core' / package, True)
                 inputs = work / 'inputs.json'
                 inputs.write_text(json.dumps(dict(core=core_id, packages=[
                     dict(package=core_id, sources=sources('core'), dependencies=[]),
@@ -676,6 +672,9 @@ def main():
                     print('image: accepted, zero diagnostics', flush=True)
                 # Structural exclusion must not conceal a refusal in library code.
                 (libraries / 'std' / 'user_refused.hirsel').write_text('pub fn bad() -> u64 { true }\n')
+                inventory = libraries / 'std' / 'hirsel.hcfg'
+                inventory.write_text(inventory.read_text().replace(
+                    'sources: [', 'sources: [\n        ("user_refused.hirsel", "user_refused"),', 1))
                 result = self.progress.run([str(compiler), 'check', str(app), '--libraries', str(libraries),
                                          '--store', str(work / 'bad-source'), '--json'],
                                         cwd=ROOT, capture_output=True, text=True)

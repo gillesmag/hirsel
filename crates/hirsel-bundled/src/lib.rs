@@ -1,4 +1,7 @@
 //! Source and settings shipped with the toolchain.
+/// A bundled library file's physical path, module path and source.
+pub type LibrarySource = (&'static str, &'static str, &'static str);
+
 include!(concat!(env!("OUT_DIR"), "/core_sources.rs"));
 
 pub mod vendor;

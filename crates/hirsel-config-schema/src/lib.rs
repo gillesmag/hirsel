@@ -108,6 +108,53 @@ pub fn read_bounded(input: impl std::io::Read) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// The source inventory of the toolchain's std@1 package, in physical path order.
+pub fn std_sources(root: &std::path::Path) -> std::io::Result<Vec<(String, String)>> {
+    use std::io::{Error, ErrorKind};
+    let path = root.join("hirsel.hcfg");
+    let bytes = read_bounded(std::fs::File::open(&path)?)?;
+    let manifest = pkg_v1::Package::structure(&bytes)
+        .map_err(|report| Error::new(ErrorKind::InvalidData, report.render(Some(&path), &bytes)))?;
+    if manifest.name != "std" || manifest.version != "1.0.0" || !manifest.dependencies.is_empty() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "the std source inventory must describe the dependency-free std@1 package",
+        ));
+    }
+    let mut sources = manifest.sources;
+    sources.sort_unstable();
+    for (file, module) in &sources {
+        let path_part = |part: &str| {
+            let mut bytes = part.bytes();
+            bytes
+                .next()
+                .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+                && bytes.all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        };
+        let module_part = |part: &str| {
+            let mut bytes = part.bytes();
+            bytes
+                .next()
+                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        };
+        if !file.ends_with(".hirsel")
+            || file.starts_with("tests/")
+            || !file.split('/').all(path_part)
+            || !module.split('.').all(module_part)
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!(
+                    "{}: invalid source mapping {file:?} to {module:?}",
+                    path.display()
+                ),
+            ));
+        }
+    }
+    Ok(sources)
+}
+
 /// Read a file against one pinned, built-in descriptor.
 pub fn read_file<T: Config>(path: &std::path::Path) -> Result<T, Box<dyn std::error::Error>> {
     let bytes = read_bounded(std::fs::File::open(path)?)?;

@@ -83,12 +83,12 @@ fn check_app(
                 package: pkg("app"),
                 dependencies: vec![pkg("core")],
                 sources: vec![ModuleSource {
+                    package_path: None,
                     foreign: None,
                     captured: Some(hirsel_core_resolve::CapturedSource {
                         bytes: source.as_bytes().to_vec().into(),
                         name: Some("main.hirsel".into()),
                         on_disk: false,
-                        package_path: None,
                         test: false,
                     }),
                     file: app_file,

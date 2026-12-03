@@ -133,6 +133,7 @@ pub(super) fn replay(
     let file = temp.path().join(format!("{module}.hirsel"));
     fs::write(&file, source)?;
     std.sources.push(ModuleSource {
+        package_path: None,
         file,
         modules: vec![module.clone()],
         signatures: false,

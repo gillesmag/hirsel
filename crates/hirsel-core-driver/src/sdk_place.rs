@@ -52,15 +52,12 @@ impl Driver {
         let mut file = format!("@sdk/{}.hirsel", entry.path.0.name);
         while package.sources.iter().any(|source| {
             source.file == std::path::Path::new(&file)
-                || source
-                    .captured
-                    .as_ref()
-                    .and_then(|c| c.package_path.as_deref())
-                    == Some(file.as_str())
+                || source.package_path.as_deref() == Some(file.as_str())
         }) {
             file.insert_str(file.len() - ".hirsel".len(), "_");
         }
         package.sources.push(ModuleSource {
+            package_path: Some(file.clone()),
             file: file.clone().into(),
             modules: entry.path.0.modules.clone(),
             signatures: false,
@@ -69,7 +66,6 @@ impl Driver {
                 bytes: entry.source.into(),
                 name: Some(file.clone()),
                 on_disk: false,
-                package_path: Some(file),
                 test: false,
             }),
         });

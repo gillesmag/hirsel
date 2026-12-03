@@ -15,10 +15,18 @@ pub(crate) fn inputs_for_package(
 pub(crate) fn inputs_with_std(source: &str, module: &str) -> (NameIndex, Vec<ModuleInput>) {
     let dir = core_dir();
     let core = PackageManifest::directory(&dir, package("core"), true).unwrap();
-    let std_dir = dir.with_file_name("std");
-    let mut std = PackageManifest::directory(&std_dir, package("std"), true).unwrap();
-    std.dependencies.push(core.package.clone());
+    let std = standard_library(&dir.with_file_name("std"));
     inputs_with_libraries(source, module, "app", false, vec![core, std])
+}
+
+pub(super) fn standard_library(root: &Path) -> PackageManifest {
+    PackageManifest::mapped(
+        root,
+        package("std"),
+        hirsel_config_schema::std_sources(root).unwrap(),
+        true,
+        vec![package("core")],
+    )
 }
 
 fn inputs_with_libraries(
@@ -33,6 +41,7 @@ fn inputs_with_libraries(
         namespace: None,
         package: package(name),
         sources: vec![ModuleSource {
+            package_path: None,
             foreign: None,
             captured: None,
             file: PathBuf::from("input.hirsel"),

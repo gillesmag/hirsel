@@ -372,9 +372,13 @@ fn revision_cases() -> Vec<RevisionCase> {
 fn revision_request(app: &str, std: Option<&Path>, dir: &Path) -> CheckRequest {
     let mut request = record_request(app, &core_sources(), dir, "store");
     if let Some(std) = std {
-        let mut manifest = PackageManifest::directory(std, package("std"), false).unwrap();
-        manifest.sources.retain(|s| s.modules[0] != "tests");
-        manifest.dependencies = vec![package("core")];
+        let manifest = PackageManifest::mapped(
+            std,
+            package("std"),
+            hirsel_config_schema::std_sources(std).unwrap(),
+            false,
+            vec![package("core")],
+        );
         request.inputs.packages[0].dependencies.push(package("std"));
         request.inputs.packages.push(manifest);
     }
@@ -471,6 +475,7 @@ fn revision_admits_same_basename_in_distinct_modules() {
         request.inputs.packages[0]
             .sources
             .push(hirsel_core_resolve::ModuleSource {
+                package_path: None,
                 file,
                 modules: vec![module.into()],
                 signatures: false,

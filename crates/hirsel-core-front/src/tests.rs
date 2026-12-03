@@ -277,9 +277,7 @@ fn m1_program_manifest() {
     }
     let core =
         PackageManifest::directory(&workspace.join("core/core"), package("core"), true).unwrap();
-    let mut std =
-        PackageManifest::directory(&workspace.join("core/std"), package("std"), true).unwrap();
-    std.dependencies.push(package("core"));
+    let std = inputs::standard_library(&workspace.join("core/std"));
     manifest.packages.splice(..0, [core, std]);
     let corpus = manifest.load().unwrap();
     let parsed = corpus.parse();

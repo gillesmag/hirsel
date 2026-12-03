@@ -602,6 +602,7 @@ impl PackageDir {
                     format!("{}/{file}", content.id)
                 };
                 ModuleSource {
+                    package_path: Some(file.clone()),
                     foreign: content
                         .foreign
                         .get(&source.module)
@@ -613,7 +614,6 @@ impl PackageDir {
                         bytes: source.bytes.clone(),
                         name: Some(logical),
                         on_disk: false,
-                        package_path: Some(file.clone()),
                         test,
                     }),
                 }
@@ -773,7 +773,7 @@ impl crate::package_resolve::Resolution {
                 let directory = self.workspace.directory.join(&member.directory);
                 for source in &mut package.sources {
                     let capture = source.captured.as_mut().unwrap();
-                    source.file = directory.join(capture.package_path.as_ref().unwrap());
+                    source.file = directory.join(source.package_path.as_ref().unwrap());
                     capture.on_disk = true;
                 }
             }

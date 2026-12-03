@@ -48,13 +48,9 @@ fn packages(sources: &[(&str, &str, &str)], mut symbols: Symbols) -> (NameIndex,
             .iter_mut()
             .find(|p| p.package.name == pkg)
             .unwrap();
-        manifest.sources.push(ModuleSource {
-            foreign: None,
-            captured: None,
-            file: m.into(),
-            modules: vec![m.into()],
-            signatures: false,
-        });
+        manifest
+            .sources
+            .push(ModuleSource::disk(m.into(), vec![m.into()], false));
     }
     for m in &mut manifests {
         if m.package.name == "app" {
@@ -424,26 +420,22 @@ fn clean_measurement_keeps_valid_members_of_a_partly_refused_module() {
         PackageManifest {
             namespace: None,
             package: package("core"),
-            sources: vec![ModuleSource {
-                foreign: None,
-                captured: None,
-                file: "string.hirsel".into(),
-                modules: vec!["string".into()],
-                signatures: false,
-            }],
+            sources: vec![ModuleSource::disk(
+                "string.hirsel".into(),
+                vec!["string".into()],
+                false,
+            )],
             dependencies: vec![],
             toolchain: false,
         },
         PackageManifest {
             namespace: None,
             package: package("app"),
-            sources: vec![ModuleSource {
-                foreign: None,
-                captured: None,
-                file: "main.hirsel".into(),
-                modules: vec!["main".into()],
-                signatures: false,
-            }],
+            sources: vec![ModuleSource::disk(
+                "main.hirsel".into(),
+                vec!["main".into()],
+                false,
+            )],
             dependencies: vec![package("core")],
             toolchain: false,
         },
@@ -736,13 +728,7 @@ fn clean_measurement_preserves_module_ids_after_removing_a_whole_file() {
         ),
     ] {
         let file = std::path::PathBuf::from(format!("{name}.hirsel"));
-        let source = ModuleSource {
-            foreign: None,
-            captured: None,
-            file: file.clone(),
-            modules: vec![name.into()],
-            signatures: false,
-        };
+        let source = ModuleSource::disk(file.clone(), vec![name.into()], false);
         if pkg == "core" {
             core.sources.push(source);
         } else {
@@ -1104,13 +1090,11 @@ fn lang_1_prog_7_columns_count_scalars_and_one_per_tab() {
                 PackageManifest {
                     namespace: None,
                     package: package("app"),
-                    sources: vec![ModuleSource {
-                        foreign: None,
-                        captured: None,
-                        file: "positions.hirsel".into(),
-                        modules: vec!["m".into()],
-                        signatures: false,
-                    }],
+                    sources: vec![ModuleSource::disk(
+                        "positions.hirsel".into(),
+                        vec!["m".into()],
+                        false,
+                    )],
                     dependencies: vec![],
                     toolchain: false,
                 },

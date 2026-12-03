@@ -7,12 +7,20 @@ Shared by the std contract walker (std_native.py) and the containment fuzz drive
 import contextlib
 import json
 import os
+from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 
 from case_progress import Case
+
+try:
+    from tools.lib.hcfg import library_sources
+except ModuleNotFoundError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from tools.lib.hcfg import library_sources
 
 
 class Evaluator:
@@ -84,14 +92,6 @@ class Evaluator:
         self.errors.close()
 
 
-def library_sources(directory, signatures):
-    return [
-        {'file': str(p.resolve()), 'modules': list(relative.with_suffix('').parts), 'signatures': signatures}
-        for p in sorted(directory.rglob('*.hirsel'))
-        if (relative := p.relative_to(directory)).parts[0] != 'tests'
-    ]
-
-
 def source_manifest(root, package, modules, source, *, replace=False):
     core = {'name': 'core', 'version': '1'}
     std = {'name': 'std', 'version': '1'}
@@ -103,7 +103,9 @@ def source_manifest(root, package, modules, source, *, replace=False):
         packages = inputs(root, package='runner')['packages']
     files = next(p['sources'] for p in packages if p['package']['name'] == package)
     if replace:
-        original = next(f for f in files if f['modules'] == modules)
+        physical = '/'.join(modules) + '.hirsel'
+        original = next(f for f in files if f['modules'] == modules
+                        and f.get('package_path', physical) == physical)
         original.update(file=str(source), signatures=package == 'core')
     else:
         files.append({'file': str(source), 'modules': modules, 'signatures': False})

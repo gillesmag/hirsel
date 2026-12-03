@@ -16,8 +16,7 @@ pub struct CheckRequest {
     /// The directory of the explicit manifest `inputs` was read from. A
     /// diagnostic and a native site name a file of the request by its path
     /// relative to it, so two files of one module have two names. Without a
-    /// manifest a file is named by its module, as the directory convention
-    /// gives each file a module of its own.
+    /// manifest, diagnostics use the module name.
     pub manifest: Option<PathBuf>,
 }
 impl CheckRequest {
@@ -29,7 +28,6 @@ impl CheckRequest {
                         on_disk: true,
                         bytes: source.read()?,
                         name: source.name(self.manifest.as_deref())?,
-                        package_path: None,
                         test: false,
                     });
                 }
@@ -38,9 +36,13 @@ impl CheckRequest {
         Ok(())
     }
     pub fn source_std(root: &Path) -> io::Result<PackageManifest> {
-        let mut manifest = PackageManifest::directory(root, package("std"), true)?;
-        manifest.dependencies.push(package("core"));
-        Ok(manifest)
+        Ok(PackageManifest::mapped(
+            root,
+            package("std"),
+            hirsel_config_schema::std_sources(root)?,
+            true,
+            vec![package("core")],
+        ))
     }
 
     fn library_packages(

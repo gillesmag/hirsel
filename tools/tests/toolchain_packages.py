@@ -13,18 +13,11 @@ ROOT = Path(__file__).resolve().parents[2]
 from tools.lib import hcfg
 
 
-def library(name):
-    directory = ROOT / 'core' / name
-    return [{'file': str(file), 'modules': list(relative.with_suffix('').parts), 'signatures': name == 'core'}
-            for file in sorted(directory.rglob('*.hirsel'))
-            if (relative := file.relative_to(directory)).parts[0] != 'tests']
-
-
 def source_inputs(work, root_package):
     """A --source-core inputs file: core, std and the root package's path dependencies."""
     core, std = {'name': 'core', 'version': '1'}, {'name': 'std', 'version': '1'}
-    packages = [{'package': core, 'dependencies': [], 'sources': library('core')},
-                {'package': std, 'dependencies': [core], 'sources': library('std')}]
+    packages = [{'package': core, 'dependencies': [], 'sources': hcfg.library_sources(ROOT / 'core/core', True)},
+                {'package': std, 'dependencies': [core], 'sources': hcfg.library_sources(ROOT / 'core/std', False)}]
     done = {}
 
     def visit(directory):

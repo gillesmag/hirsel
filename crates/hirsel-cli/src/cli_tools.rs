@@ -262,10 +262,10 @@ fn library_known(name: &str) -> bool {
     let prefix = format!("{module}/");
     SOURCES
         .iter()
-        .any(|(path, _)| *path == module || path.starts_with(&prefix))
+        .any(|&(_, path, _)| path == module || path.starts_with(&prefix))
         || STD_SOURCES
             .iter()
-            .any(|(path, _)| *path == module || path.starts_with(&prefix))
+            .any(|&(_, path, _)| path == module || path.starts_with(&prefix))
 }
 
 fn explain_library(name: &str, json: bool) -> Result<(), Box<dyn std::error::Error>> {
@@ -287,10 +287,10 @@ fn explain_library(name: &str, json: bool) -> Result<(), Box<dyn std::error::Err
     let prefix = format!("{module}/");
     let core = SOURCES
         .iter()
-        .any(|(path, _)| *path == module || path.starts_with(&prefix));
+        .any(|&(_, path, _)| path == module || path.starts_with(&prefix));
     let std = STD_SOURCES
         .iter()
-        .any(|(path, _)| *path == module || path.starts_with(&prefix));
+        .any(|&(_, path, _)| path == module || path.starts_with(&prefix));
     if !core && !std {
         return Err(format!(
             "unknown rule `{name}`; use `hirsel explain --list` for rule IDs or `hirsel inspect --core --interface` and `hirsel inspect --std --module <name> --interface` (or `--filter <text>`) for declarations"

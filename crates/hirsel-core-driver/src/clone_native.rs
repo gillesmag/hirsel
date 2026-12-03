@@ -15,6 +15,7 @@ fn core_request(main: &str, probes: &[(&str, &str)], dir: &Path) -> CheckRequest
         let file = dir.join(format!("{name}.hirsel"));
         std::fs::write(&file, source).unwrap();
         core.sources.push(hirsel_core_resolve::ModuleSource {
+            package_path: None,
             foreign: None,
             captured: None,
             file,

@@ -47,6 +47,7 @@ fn sources(dir: &Path, prefix: &[&str], signatures: bool) -> Vec<ModuleSource> {
             let mut modules: Vec<String> = prefix.iter().map(|s| s.to_string()).collect();
             modules.push(stem.to_string());
             ModuleSource {
+                package_path: None,
                 foreign: None,
                 captured: None,
                 file,
@@ -124,9 +125,14 @@ fn core_contract_directory_is_not_part_of_the_std_seed() {
 fn manifest() -> CorpusManifest {
     let root = repo();
     let core = package("core");
-    let mut std = PackageManifest::directory(&root.join("core/std"), package("std"), false)
-        .expect("std source directory reads");
-    std.dependencies.push(core.clone());
+    let std_root = root.join("core/std");
+    let mut std = PackageManifest::mapped(
+        &std_root,
+        package("std"),
+        hirsel_config_schema::std_sources(&std_root).expect("std source inventory reads"),
+        false,
+        vec![core.clone()],
+    );
     std.sources
         .extend(sources(&root.join("core/std/tests"), &["tests"], false));
     CorpusManifest {

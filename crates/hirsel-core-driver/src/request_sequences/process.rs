@@ -87,6 +87,7 @@ fn checkout_for(root: &Path, step: &Step) -> PathBuf {
     for (file, module, text) in &step.files {
         std::fs::write(app.join(file), text).unwrap();
         sources.push(hirsel_core_resolve::ModuleSource {
+            package_path: None,
             foreign: None,
             captured: None,
             file: if step.relative.contains(file) {

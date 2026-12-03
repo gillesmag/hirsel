@@ -539,6 +539,12 @@ fn hirsel_inspect_std_module_json_and_filter_return_docs_and_examples() {
     std::fs::create_dir_all(checkout.path().join("core/core")).unwrap();
     std::fs::create_dir_all(checkout.path().join("core/std")).unwrap();
     std::fs::write(
+        checkout.path().join("core/std/hirsel.hcfg"),
+        r#"pkg_v1.Package(name: "std", version: "1.0.0", charge: ChargeV1,
+            sources: [("json.hirsel", "json")], dependencies: [])"#,
+    )
+    .unwrap();
+    std::fs::write(
         checkout.path().join("core/std/json.hirsel"),
         "pub fn decoy() -> u64 { 1 }\n",
     )

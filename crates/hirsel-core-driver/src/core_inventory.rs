@@ -142,12 +142,11 @@ mod tests {
 
     /// core or std as installed, by the driver's own library discovery.
     fn installed(root: &Path, name: &str) -> PackageManifest {
-        let mut manifest =
-            PackageManifest::directory(&root.join("core").join(name), package(name), true).unwrap();
-        if name != "core" {
-            manifest.dependencies.push(package("core"));
+        if name == "std" {
+            CheckRequest::source_std(&root.join("core/std")).unwrap()
+        } else {
+            PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap()
         }
-        manifest
     }
 
     fn check(
@@ -198,6 +197,7 @@ mod tests {
             package: package("lib"),
             dependencies: vec![package("core"), package("std")],
             sources: vec![ModuleSource {
+                package_path: None,
                 foreign: None,
                 captured: None,
                 file,

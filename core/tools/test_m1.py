@@ -32,6 +32,11 @@ class Milestone(unittest.TestCase):
         self.corpus = self.root / 'core/corpus/m1/example'
         (self.corpus / 'inputs').mkdir(parents=True)
         (self.corpus / 'EXPECTED').mkdir()
+        std = self.root / 'core/std'
+        std.mkdir()
+        (std / 'hirsel.hcfg').write_text(
+            'pkg_v1.Package(name: "std", version: "1.0.0", charge: ChargeV1, '
+            'sources: [], dependencies: [])')
         self.manifest = {
             'core': {'name': 'core', 'version': '1'},
             'packages': [
@@ -210,6 +215,9 @@ print(json.dumps({'linked': True, 'tests': [
         (core / 'tests').mkdir()
         (core / 'tests/refused.hirsel').write_text('// expected refusal OWN-9')
         (core / 'core.hirsel').write_text('pub fn identity(x: u64) -> u64 { x }')
+        (std / 'hirsel.hcfg').write_text(
+            'pkg_v1.Package(name: "std", version: "1.0.0", charge: ChargeV1, '
+            'sources: [("values.hirsel", "values")], dependencies: [])')
         source = std / 'values.hirsel'
         source.write_text('pub fn value() -> u64 { 7u64 }')
         # The fake compiler's refusal is input driven, so including this fixture

@@ -254,13 +254,11 @@ fn prog1_prog6_transitive_type_reads_and_discovery_order_have_stable_results() {
         let mut req = request(text, dir.path());
         req.inputs.packages[0]
             .sources
-            .push(hirsel_core_resolve::ModuleSource {
-                foreign: None,
-                captured: None,
-                file: other.clone(),
-                modules: vec!["other".into()],
-                signatures: false,
-            });
+            .push(hirsel_core_resolve::ModuleSource::disk(
+                other.clone(),
+                vec!["other".into()],
+                false,
+            ));
         req
     };
     let a = "type Number = u64\nfn callee() -> Number { 1 }\nfn caller() -> u64 { callee() }\nfn independent() -> u64 { 42 }\n";
@@ -755,13 +753,11 @@ fn reachable_census_retains_a_named_function_without_a_native_body() {
     req.inputs.packages.push(PackageManifest {
         namespace: None,
         package: package("core"),
-        sources: vec![hirsel_core_resolve::ModuleSource {
-            foreign: None,
-            captured: None,
-            file: library,
-            modules: vec!["core".into()],
-            signatures: true,
-        }],
+        sources: vec![hirsel_core_resolve::ModuleSource::disk(
+            library,
+            vec!["core".into()],
+            true,
+        )],
         dependencies: vec![],
         toolchain: false,
     });
@@ -985,13 +981,11 @@ fn lowered_runtime_operation_needs_no_outside_body() {
     req.inputs.packages.push(PackageManifest {
         namespace: None,
         package: package("core"),
-        sources: vec![hirsel_core_resolve::ModuleSource {
-            foreign: None,
-            captured: None,
-            file: core,
-            modules: vec!["task".into()],
-            signatures: true,
-        }],
+        sources: vec![hirsel_core_resolve::ModuleSource::disk(
+            core,
+            vec!["task".into()],
+            true,
+        )],
         dependencies: vec![],
         toolchain: false,
     });
@@ -1098,13 +1092,11 @@ fn indexed_combined_libraries_keep_existing_module_extensions() {
             namespace: None,
             package: package(name),
             dependencies: deps,
-            sources: vec![hirsel_core_resolve::ModuleSource {
-                foreign: None,
-                captured: None,
+            sources: vec![hirsel_core_resolve::ModuleSource::disk(
                 file,
-                modules: vec![module.into()],
-                signatures: name != "app",
-            }],
+                vec![module.into()],
+                name != "app",
+            )],
             toolchain: false,
         }
     }
@@ -1266,6 +1258,11 @@ fn prog4_source_std_excludes_contract_directory() {
         "pub type Result[T, E] = Ok(T) | Error(E)\n",
     )
     .unwrap();
+    std::fs::write(
+        std.join("hirsel.hcfg"),
+        r#"pkg_v1.Package(name: "std", version: "1.0.0", charge: ChargeV1, sources: [("probe.hirsel", "probe")], dependencies: [])"#,
+    )
+    .unwrap();
     let library = std.join("probe.hirsel");
     std::fs::write(&library, "pub fn answer() -> u64 { 7 }\n").unwrap();
     std::fs::write(
@@ -1390,13 +1387,11 @@ fn program_request(kind: &str, dir: &Path, store: &Path) -> CheckRequest {
         std::fs::write(&file, text).unwrap();
         req.inputs.packages[0]
             .sources
-            .push(hirsel_core_resolve::ModuleSource {
-                foreign: None,
-                captured: None,
+            .push(hirsel_core_resolve::ModuleSource::disk(
                 file,
-                modules: vec![name.into()],
-                signatures: false,
-            });
+                vec![name.into()],
+                false,
+            ));
     }
     req
 }
@@ -1766,13 +1761,11 @@ fn modules_request(files: &[(&str, &str)], dir: &Path, store: &Path) -> CheckReq
         };
         req.inputs.packages[at]
             .sources
-            .push(hirsel_core_resolve::ModuleSource {
-                foreign: None,
-                captured: None,
+            .push(hirsel_core_resolve::ModuleSource::disk(
                 file,
-                modules: vec![module.to_string()],
-                signatures: false,
-            });
+                vec![module.to_string()],
+                false,
+            ));
     }
     req
 }

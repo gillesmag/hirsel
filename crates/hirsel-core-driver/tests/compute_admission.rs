@@ -295,6 +295,7 @@ fn only_selected_closed_compute_roots_are_admitted() {
             foreign.inputs.packages[0]
                 .sources
                 .push(hirsel_core_resolve::ModuleSource {
+                    package_path: None,
                     file: fixture.join(format!("{name}.hirsel")),
                     modules: vec![name.into()],
                     signatures: false,
@@ -312,6 +313,7 @@ pub fn probe() -> u64 { native.count(token()) }"#,
         foreign.inputs.packages[0]
             .sources
             .push(hirsel_core_resolve::ModuleSource {
+                package_path: None,
                 file: helper,
                 modules: vec!["zzforeign".into()],
                 signatures: false,

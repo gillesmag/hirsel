@@ -31,6 +31,7 @@ fn websocket_world_reply() {
         .find(|p| p.package == package("std"))
         .unwrap();
     std.sources.push(ModuleSource {
+        package_path: None,
         file: libraries.join("std/tests/websocket_upgrade.hirsel"),
         modules: vec!["tests".into(), "websocket_upgrade".into()],
         signatures: false,

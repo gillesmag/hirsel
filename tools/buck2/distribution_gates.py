@@ -237,7 +237,7 @@ def distribution_gates(out, call, Raw, reads, slots):
     out.append("\n" + call("hirsel_toolchain_packages", name="place-starter-packages",
                             packages=[f":toolchain-package-{package}" for package in ("store", "runner", "jwtbind")]))
     out.append("\n" + call("hirsel_script_test", name="test-toolchain-packages", script="tools/tests/toolchain_packages.py",
-                            data=Raw('glob(["core/core/**/*.hirsel", "core/std/**/*.hirsel"], exclude = ["core/std/tests/**"]) + ["//tools/toolchain-dist:hcfg.py", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg"]'),
+                            data=Raw('glob(["core/core/**/*.hirsel", "core/std/**/*.hirsel", "core/std/hirsel.hcfg"], exclude = ["core/std/tests/**"]) + ["//tools/toolchain-dist:hcfg.py", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg"]'),
                             files_env={"HIRSEL_PACK_COMPILER": "//:hirsel-cli-bin-hirsel",
                                        "HIRSEL_PACK_PROGRAMS": "//tools/toolchain-dist:toolchain_programs.py",
                                        "HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"},
@@ -252,13 +252,13 @@ def distribution_gates(out, call, Raw, reads, slots):
     helper_packages = {helper.get('package', 'platform') for helper in helpers}
     helper_packages.update(member for helper in helpers
                            for member in helper.get('source_workspace', []))
-    helper_patterns = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"]
+    helper_patterns = ["core/core/**/*.hirsel", "core/std/**/*.hirsel", "core/std/hirsel.hcfg"]
     helper_patterns.extend(f"core/programs/{package}/**/{file}" for package in sorted(helper_packages)
                            for file in ("*.hirsel", "hirsel.hcfg"))
     helper_patterns.extend(f"core/{helper['source_package']}/{file}" for helper in helpers
                            if 'source_package' in helper for file in ("*.hirsel", "hirsel.hcfg", "hirsel.lock"))
     platform_sources = Raw(f'glob({helper_patterns!r}, exclude = ["core/core/tests/**", "core/std/tests/**"])')
-    retain_patterns = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"] + [
+    retain_patterns = ["core/core/**/*.hirsel", "core/std/**/*.hirsel", "core/std/hirsel.hcfg"] + [
         f"core/programs/{package}/**/*.{ext}"
         for package in ("platform", "runner", "store") for ext in ("hirsel", "hcfg")
     ]

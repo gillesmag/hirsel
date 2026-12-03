@@ -42,12 +42,12 @@ pub fn request(base: &CheckRequest, owner: &PackageId, case: &RefusalCase) -> Ch
         package: package(CASE_PACKAGE),
         dependencies,
         sources: vec![ModuleSource {
+            package_path: None,
             foreign: None,
             captured: Some(CapturedSource {
                 on_disk: true,
                 bytes: case.bytes.clone(),
                 name: Some(case.path.clone()),
-                package_path: None,
                 test: false,
             }),
             file,

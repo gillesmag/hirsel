@@ -145,7 +145,7 @@ _toolchain_package = rule(
 )
 
 def hirsel_toolchain_package(name, hirsel, package, archive, deps):
-    sources = native.glob(["core/core/**/*.hirsel", "core/std/**/*.hirsel"], exclude = ["core/std/tests/**"])
+    sources = native.glob(["core/core/**/*.hirsel", "core/std/**/*.hirsel", "core/std/hirsel.hcfg"], exclude = ["core/std/tests/**"])
     sources += native.glob(["core/programs/{}/**/*.hirsel".format(package)]) + ["core/programs/{}/hirsel.hcfg".format(package)]
     _toolchain_package(name = name, hirsel = _arm_cross_dep(hirsel),
                        llvm_libraries = _arm_cross_dep("toolchains//:llvm-libraries"),

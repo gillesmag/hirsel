@@ -762,6 +762,7 @@ fn dependency_syntax_refusal_keeps_its_span_across_targets() {
         namespace: None,
         package: dep,
         sources: vec![hirsel_core_resolve::ModuleSource {
+            package_path: None,
             foreign: None,
             captured: None,
             file: dep_file.clone(),

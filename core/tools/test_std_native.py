@@ -12,6 +12,14 @@ from unittest.mock import patch
 from std_native import Contract, discover, first_stop, observation, owner, wrapper, test_module, manifest, evaluator_observation, test_observation, run
 
 
+def std_inventory(root, sources='[]'):
+    directory = root / 'core/std'
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / 'hirsel.hcfg').write_text(
+        'pkg_v1.Package(name: "std", version: "1.0.0", charge: ChargeV1, '
+        f'sources: {sources}, dependencies: [])')
+
+
 def guest_stream(output, definition, stream, data):
     path = output / (definition + '.' + stream)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -49,6 +57,7 @@ class Walker(unittest.TestCase):
             tests = root / 'core/std/tests'
             tests.mkdir(parents=True)
             (root / 'core/core').mkdir()
+            std_inventory(root)
             (tests / 'codec.hirsel').write_text('// expect: run ts_codec_vectors() = true\nfn ts_codec_vectors()->bool { true }')
             cases = discover(root, ['codec:ts_codec_vectors'])
             def missing_node(argv, **kwargs):
@@ -74,6 +83,7 @@ class Walker(unittest.TestCase):
             tests = root / 'core/std/tests'
             tests.mkdir(parents=True)
             (root / 'core/core').mkdir()
+            std_inventory(root)
             (tests / 'task_law.hirsel').write_text(
                 '// expect: run reader(tasks) = true\n'
                 'fn reader(tasks:Tasks)->bool waits { true }')
@@ -176,6 +186,7 @@ class Walker(unittest.TestCase):
             tests = root / 'core/std/tests'
             tests.mkdir(parents=True)
             (root / 'core/core').mkdir()
+            std_inventory(root)
             (tests / 'law.hirsel').write_text(
                 '// expect: run positive() = true\nfn positive()->bool {true}\n'
                 '// expect: run negative() = fail Bounds\nfn negative()->u64 {1}')
@@ -207,6 +218,7 @@ class Walker(unittest.TestCase):
             tests = root / 'core/std/tests'
             tests.mkdir(parents=True)
             (root / 'core/core').mkdir()
+            std_inventory(root)
             (tests / 'law.hirsel').write_text('// expect: run one() = true\nfn one()->bool {true}\n// expect: run two() = fail Bounds\nfn two()->u64 {1}')
             commands = []
             reported_engine = 'llvm'
@@ -288,6 +300,9 @@ class Walker(unittest.TestCase):
             tests = library / 'tests'
             tests.mkdir(parents=True)
             (root / 'core/core').mkdir()
+            std_inventory(root, '[("pool-extra.hirsel", "pool"), ("pool.hirsel", "pool")]')
+            sibling = library / 'pool-extra.hirsel'
+            sibling.write_text('fn sibling()->u64 {8}')
             (library / 'pool.hirsel').write_text('const SECRET:u64=7\nfn original()->u64 {SECRET}')
             source = '// test-of: std.pool\n// test-reason: private state cannot be reached publicly\n// expect: run probe() = 7\nfn probe()->u64 {SECRET}'
             file = tests / 'private.hirsel'
@@ -296,7 +311,14 @@ class Walker(unittest.TestCase):
             self.assertEqual(case.test_of, 'pool')
             built = manifest(root, case, Path('/tmp/combined.hirsel'))
             sources = built['packages'][1]['sources']
-            self.assertEqual(sources, [{'file': '/tmp/combined.hirsel', 'modules': ['pool'], 'signatures': False}])
+            self.assertEqual(sources, [
+                dict(file=str(sibling.absolute()), package_path='pool-extra.hirsel',
+                     modules=['pool'], signatures=False),
+                dict(file='/tmp/combined.hirsel', package_path='pool.hirsel',
+                     modules=['pool'], signatures=False),
+            ])
+            with self.assertRaisesRegex(ValueError, 'collision'):
+                test_module(root, file, source.replace('probe', 'sibling'))
             with self.assertRaisesRegex(ValueError, 'collision'):
                 test_module(root, file, source.replace('probe', 'original'))
             with self.assertRaisesRegex(ValueError, 'test-reason'):
@@ -312,7 +334,7 @@ class Walker(unittest.TestCase):
             library = root / 'core/core'
             tests = library / 'tests'
             tests.mkdir(parents=True)
-            (root / 'core/std').mkdir()
+            std_inventory(root)
             (library / 'slots.hirsel').write_text('fn hidden()->u64 {7}')
             marked = tests / 'slots_internal.hirsel'
             marked.write_text('// test-of: core.slots\n// test-reason: only private slots can express this law\n// expect: run law() = 7\nfn law()->u64 {hidden()}')
@@ -337,7 +359,7 @@ class Walker(unittest.TestCase):
             root = Path(temp)
             tests = root / 'core/core/tests'
             tests.mkdir(parents=True)
-            (root / 'core/std').mkdir()
+            std_inventory(root)
             file = tests / 'misuse.hirsel'
             file.write_text('// test-backend: evaluator\n// test-reason: native slot operations deliberately have no misuse guards\n// expect: run bad() = fault "take of the empty slot at +0"\nfn bad()->u64 {7}')
             cases = discover(root, ['core.misuse'])
@@ -388,6 +410,7 @@ class Walker(unittest.TestCase):
             tests = root / 'core/std/tests'
             tests.mkdir(parents=True)
             (root / 'core/core').mkdir()
+            std_inventory(root)
             (tests / 'plain.hirsel').write_text('// expect: run good() = true\nfn good()->bool {true}\n// expect: run host(out) = true\nfn host(out:Stdout)->bool {true}')
             evaluator = root / 'eval'
             evaluator.write_text('#!/usr/bin/env python3\nimport sys\nfor line in sys.stdin:\n print(\'{"outcome":{"kind":"returned","values":[1]},"used":0}\', flush=True)\n')
@@ -410,6 +433,7 @@ class Walker(unittest.TestCase):
             tests = root / 'core/std/tests'
             tests.mkdir(parents=True)
             (root / 'core/core').mkdir()
+            std_inventory(root)
             evaluator = root / 'eval'
             for kind, allowed in (
                 ('budget', {'kind': 'fault', 'message': 'evaluator instruction budget exhausted'}),
@@ -448,6 +472,7 @@ class Walker(unittest.TestCase):
             tests = root / 'core/std/tests'
             tests.mkdir(parents=True)
             (root / 'core/core').mkdir()
+            std_inventory(root)
             (tests / 'bad.hirsel').write_text('// expect: run law() = 7\nfn law()->u64 {7}')
             evaluator = root / 'eval'
             for message, expected_owner in [('write to lent place', 'core-form-883'),

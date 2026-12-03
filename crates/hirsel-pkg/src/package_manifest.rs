@@ -380,12 +380,10 @@ impl Manifest {
     }
 
     fn package(mut package: cfg::Package, tolerant: bool) -> Result<Package, String> {
-        // std@1 is dependency-free: the toolchain builds it from no manifest, so none names it,
-        // and it binds no published package (section 5).
+        // The toolchain owns std@1's source inventory and binds it only to core@1.
         if package.name == "std" {
             return Err(
-                "package.name: std@1 is dependency-free: it has no manifest and binds no \
-                 published package"
+                "package.name: std@1 is reserved for the toolchain and binds no published package"
                     .into(),
             );
         }

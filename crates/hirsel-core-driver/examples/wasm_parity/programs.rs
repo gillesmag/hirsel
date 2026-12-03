@@ -201,6 +201,7 @@ pub fn run_packages(
             let path = temp.path().join(&fname);
             fs::write(&path, &code)?;
             pkg_dir.package.sources.push(ModuleSource {
+                package_path: None,
                 file: path,
                 modules,
                 signatures: false,
@@ -209,7 +210,6 @@ pub fn run_packages(
                     bytes: code.into_bytes().into(),
                     name: Some(fname),
                     on_disk: true,
-                    package_path: None,
                     test: false,
                 }),
             });
@@ -355,6 +355,7 @@ pub fn run_awfy(
                 let out_p = temp.path().join("harness.hirsel");
                 fs::write(&out_p, src)?;
                 sources.push(ModuleSource {
+                    package_path: None,
                     file: out_p,
                     modules: vec!["harness".into()],
                     signatures: false,
@@ -363,6 +364,7 @@ pub fn run_awfy(
                 });
             } else {
                 sources.push(ModuleSource {
+                    package_path: None,
                     file: p,
                     modules: vec![stem],
                     signatures: false,
@@ -375,6 +377,7 @@ pub fn run_awfy(
     let wrapper_file = temp.path().join("parity_awfy.hirsel");
     fs::write(&wrapper_file, &wrapper)?;
     sources.push(ModuleSource {
+        package_path: None,
         file: wrapper_file,
         modules: vec!["parity_awfy".into()],
         signatures: false,
@@ -542,6 +545,7 @@ pub fn run_langarena(
                 let stem = p.file_stem().unwrap().to_string_lossy().to_string();
                 if stem == "helper" || stem == "harness" || stem == module {
                     sources.push(ModuleSource {
+                        package_path: None,
                         file: p,
                         modules: vec![stem],
                         signatures: false,
@@ -554,6 +558,7 @@ pub fn run_langarena(
         let wrapper_file = temp.path().join("parity_arena.hirsel");
         fs::write(&wrapper_file, &wrapper)?;
         sources.push(ModuleSource {
+            package_path: None,
             file: wrapper_file,
             modules: vec!["parity_arena".into()],
             signatures: false,

@@ -479,6 +479,7 @@ fn idle_websocket_readers_return_their_stacks() {
         .find(|p| p.package == package("std"))
         .unwrap();
     std.sources.push(hirsel_core_resolve::ModuleSource {
+        package_path: None,
         file: root.join("core/std/tests/websocket_upgrade.hirsel"),
         modules: vec!["tests".into(), "websocket_upgrade".into()],
         signatures: false,
