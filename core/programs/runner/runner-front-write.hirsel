@@ -350,17 +350,34 @@ fn front_writer_binding_close(mut group: FrontGroup, id: u64, mut w: FrontConnWr
             None => false,
         },
     }
-    // Hirsel gap: host.shared_send on a provided Net submits a detached SEND_PAIR that
-    // cannot be withdrawn without host.shared_remove_writer (crates/hirsel-rt-host/src/net/shared/served.rs:461).
-    // Ending the connection immediately withdraws the pending Send so zero private bytes leak.
-    if w.blocked && front_writer_is_served(w.sink) {
-        front_writer_notify_leg_gone(act)
-        act.current = None
-        act.pending = deque.new()
-        return Ok(false)
-    }
-    if let LocalClientWrite(_) = w.sink {
-        front_writer_clear_blocked(mut group, id, mut w)
+    if w.blocked {
+        match w.sink {
+            SharedStreamWrite(served) => {
+                let probe = match group.shared {
+                    Some(mut shared) => host.shared_send(mut shared, h1_shared_key(id), b"", b""),
+                    None => Error(Denied),
+                }
+                match probe {
+                    Ok(_) => front_writer_clear_blocked(mut group, id, mut w),
+                    Error(TimedOut) => {
+                        if served {
+                            front_writer_notify_leg_gone(act)
+                            act.current = None
+                            act.pending = deque.new()
+                            return Ok(false)
+                        }
+                    },
+                    Error(_) => {
+                        front_writer_notify_leg_gone(act)
+                        act.current = None
+                        act.pending = deque.new()
+                        return Ok(false)
+                    },
+                }
+            },
+            LocalClientWrite(_) => front_writer_clear_blocked(mut group, id, mut w),
+            WriteLegPending(_) => {},
+        }
     }
     act.pending = deque.new()
     if notified && at_boundary {

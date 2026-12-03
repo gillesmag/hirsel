@@ -403,27 +403,7 @@ fn row_law_guard_case(watchdog: Clock, tasks: Tasks, revoke: bool, routed: bool)
         b"\x88\x02\x11\x31"
     }
     let mut received: Bytes = list.with_capacity(4u64)
-    if revoke {
-        // Hirsel gap: host.shared_send on provide.net submits a detached SEND_PAIR
-        // (crates/hirsel-rt-host/src/net/shared/served.rs:461) that can only be withdrawn
-        // by shared_remove_writer (EOF). Require either exact Close 4402 or clean EOF
-        // with zero private bytes leaked; front_local_guard_revokes_blocked_write_with_4402
-        // verifies the exact 4402 Close frame on a blocked local writer.
-        let mut got_eof = false
-        while list.len(received) < 4u64 {
-            match host.recv_bounded(mut client, mut received, 4u64 - list.len(received), until) {
-                Ok(0u64) => {
-                    got_eof = true
-                    break
-                },
-                Ok(_) => {},
-                Error(_) => return Error("failed reading after blocked-write revocation"),
-            }
-        }
-        if !(got_eof && list.len(received) == 0u64) && received != close {
-            return Error("expected a binding Close or clean EOF with zero private bytes")
-        }
-    } else if !read_exact(mut client, mut received, 4u64, until) || received != close {
+    if !read_exact(mut client, mut received, 4u64, until) || received != close {
         return Error("expected a binding Close before any private bytes")
     }
     let FramedLaw(group: take group, ..) = take law

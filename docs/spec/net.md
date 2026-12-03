@@ -1829,8 +1829,12 @@ task waiting on them, on storage it owns, and each call's reply is its one compl
   reply. `shared_writable` returns it once as `(key, n)`, where `n` is the count the
   server committed of the bytes that send offered, and the holder continues after them. A
   `Failed` reply is the wake `(key, 0)`, and that error is what every later send on the
-  half returns. A send while the wake is owed returns `Error(TimedOut)` and issues
-  nothing. `shared_commit` returns `Error(Other(EINVAL))`.
+  half returns. A send while an unsettled `Send` is still with the server withdraws that
+  `Send` under the port lock (a later reply to it is `Withdrawn`): two empty buffers clear
+  the owed wake and return `Ok(0)`, and non-empty buffers replace it with a new `Send` and
+  return `Error(TimedOut)`. Once the previous `Send` has settled, any send before its wake
+  is collected returns `Error(TimedOut)` (or its failure) and issues nothing.
+  `shared_commit` returns `Error(Other(EINVAL))`.
 - Removing a member or a half ends its pending call and frees that call's storage. A
   reply the server gives afterwards is `Withdrawn`, and it is no piece or wake of a
   member later added under the same name.

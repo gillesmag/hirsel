@@ -440,6 +440,12 @@ impl Set {
 
     /// A send on the served lent half `name`: its bytes go to the server on
     /// the set's own storage, and the reply is the half's wake.
+    ///
+    /// If a previous send is still unsettled with the server, withdraw it under
+    /// the port lock before deciding this call: two empty buffers clear the
+    /// blocked send (`Committed(0)`), and non-empty bytes replace it with a new
+    /// `SEND_PAIR`. If the server already committed the previous send, preserve
+    /// that wake for `shared_writable` without issuing a replacement.
     pub(super) unsafe fn send_served(
         &mut self,
         name: u64,
@@ -450,7 +456,6 @@ impl Set {
         self.settle_served();
         let writer = self.writers.get_mut(&name).expect("a lent half");
         let carrier = writer.carrier;
-        let owed = writer.blocked;
         let sender = writer.served.as_mut().expect("a served half");
         if whole {
             return Answer::Failed(crate::os_net::error(libc::EINVAL));
@@ -458,8 +463,29 @@ impl Set {
         if let Some(outcome) = sender.failed {
             return Answer::Failed(outcome);
         }
-        if owed {
-            return Answer::Blocked;
+        if writer.blocked {
+            let Some(call) = sender.pending.take() else {
+                return Answer::Blocked;
+            };
+            self.served.calls.remove(&call.token);
+            // SAFETY: the call pins its request through collection.
+            if let Some(outcome) = unsafe {
+                crate::port::detached_collect(&call.provider, &call.request, call.token, true)
+            } {
+                let committed = if ok(outcome) {
+                    outcome.value
+                } else {
+                    sender.failed = Some(outcome);
+                    0
+                };
+                self.served.woken.push_back((name, committed));
+                return if let Some(failed) = sender.failed {
+                    Answer::Failed(failed)
+                } else {
+                    Answer::Blocked
+                };
+            }
+            writer.blocked = false;
         }
         if prefix.is_empty() && tail.is_empty() {
             return Answer::Committed(0);
