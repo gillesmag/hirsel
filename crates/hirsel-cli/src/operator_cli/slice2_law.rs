@@ -194,6 +194,22 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
     assert_eq!(plan.spread.as_deref(), Some(&["fr-par".to_owned()][..]));
     assert!(plan.registration.record.is_none());
 
+    let region_manifest = root.join("region.hcfg");
+    let boundary = "é".repeat(64);
+    fs::write(&region_manifest, manifest.replace("fr-par", &boundary)).unwrap();
+    assert!(config::Declaration::read(&region_manifest, &[]).is_ok());
+    for invalid in [
+        boundary + "a",
+        "eu\u{2028}west".into(),
+        "eu\u{2029}west".into(),
+    ] {
+        fs::write(&region_manifest, manifest.replace("fr-par", &invalid)).unwrap();
+        let error = config::Declaration::read(&region_manifest, &[])
+            .err()
+            .expect("invalid region reached deployment planning");
+        assert!(error.to_string().contains("spread region"), "{error}");
+    }
+
     // 2. Multi-region spread on a single host is still explicitly refused.
     let multi_manifest = root.join("multi.hcfg");
     fs::write(

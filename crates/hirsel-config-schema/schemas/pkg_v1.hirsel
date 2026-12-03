@@ -795,6 +795,10 @@ fn deploy_problem(d: Deploy) -> Option[String] {
             return Some("spread needs at least one region")
         }
         for label in regions {
+            if string.byte_len(label) > 128 || std.string.contains(label, "\u{2028}") ||
+                std.string.contains(label, "\u{2029}") {
+                return Some("spread region must be a single line of at most 128 UTF-8 bytes")
+            }
             if !single_line(label) || map.contains(seen, label) {
                 return Some("empty or duplicate spread region")
             }
