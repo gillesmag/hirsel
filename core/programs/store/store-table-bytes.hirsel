@@ -167,6 +167,72 @@ fn pop_edge_commit(mut tx: Tx, id: u32, schema: u16, take staged: PopEdgeStaged)
     Ok(())
 }
 
+fn next_prefix_key(tx: Tx, mut cursor: Option[pages.CollectionCursor], mut tiered: Option[
+    txn.TxTieredRows]) -> Result[Option[Bytes], Error] {
+    if let Some(mut c) = cursor {
+        return Ok(page_layout.cursor_read(mut c.walk, scoped fn(suffix: Bytes, _raw: Bytes) ->
+            Bytes {
+            clone(suffix)
+        }))
+    }
+    if let Some(mut t) = tiered {
+        match next_tiered_in(txn.tx_roots(tx.inner).collections, txn.tx_attempt(tx.inner),
+            txn.tx_pins(tx.inner), t.collection, t.staged, mut t.from, mut t.to, false)? {
+            Some((key, _raw)) => return Ok(Some(clone(list.slice(key, 4, list.len(key))))),
+            None => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
+fn delete_prefix_bytes(mut tx: Tx, id: u32, schema: u16, registered: List[(u64, indexes.Catalog)],
+    take low: Bytes, take high: Bytes, limit: u64) -> Result[PrefixDeleted, Error] {
+    let (take keys, take next_key) = {
+        let (take cursor0, take tiered0) = failure_result_from_rep(
+            txn.open_range_bounds(tx.inner, id, low, high, false))?
+        let mut cursor = take cursor0
+        let mut tiered = take tiered0
+        let mut keys: List[Bytes] = list.new()
+        for _ in 0u64 .. limit {
+            match next_prefix_key(tx, mut cursor, mut tiered)? {
+                Some(take suffix) => list.push(mut keys, take suffix),
+                None => break,
+            }
+        }
+        let next_key = if list.len(keys) == limit {
+            next_prefix_key(tx, mut cursor, mut tiered)?
+        } else {
+            None
+        }
+        (take keys, take next_key)
+    }
+    let complete = match next_key {
+        Some(extra) => {
+            let mut end = failure_result_from_rep(catalog.logical_key(id, extra))?
+            list.push(mut end, 0u8)
+            failure_result_from_rep(txn.note_read(tx.inner, Span(take low, take end)))?
+            false
+        },
+        None => {
+            failure_result_from_rep(txn.note_read(tx.inner, Span(take low, take high)))?
+            true
+        },
+    }
+    if list.len(keys) == 0 {
+        return Ok(PrefixDeleted(deleted: 0, complete: true))
+    }
+    let deleted = rollback_writes_on_error(mut tx, scoped fn(mut draft: Tx) -> Result[u64, Error] {
+        let mut removed = 0u64
+        for key in keys {
+            if failure_result_from_rep(remove_indexed(mut draft, id, schema, registered, key))? {
+                removed += 1
+            }
+        }
+        Ok(removed)
+    })?
+    Ok(PrefixDeleted(deleted: deleted, complete: complete))
+}
+
 fn check_snapshot_table_read(r: Reader, s: Snapshot, store_id: StoreId, id: u32, catalog_key: Bytes,
     catalog_page: Bytes) -> Result[(), Error] waits {
     read_access(r, s)?

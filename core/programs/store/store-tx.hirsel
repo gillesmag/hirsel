@@ -164,6 +164,24 @@ pub fn rollback_writes_on_overrun[R, E](mut tx: Tx, steps: u64, body: scoped[vie
     }
 }
 
+/// Outcome of a bounded prefix deletion.
+pub type PrefixDeleted: codec + key + shareable + cross {
+    deleted: u64,
+    complete: bool
+}
+
+/// Delete up to `limit` rows whose key starts with the typed prefix `q`.
+pub fn delete_prefix[K, V, Q](mut tx: Tx, t: Table[K, V], q: Q, take key: std.codec.Key[Q],
+    limit: u64) -> Result[PrefixDeleted, Error] {
+    let indexes = check_table_write_bytes(tx, t.store, t.id, t.catalog_key, t.catalog_page,
+        t.readers.current)?
+    if limit == 0 {
+        return Error(Missing("rows"))
+    }
+    let (take low, take high) = prefix_limits(t.id, t.key, key, q)?
+    delete_prefix_bytes(mut tx, t.id, t.readers.current, indexes, take low, take high, limit)
+}
+
 /// Delete and return the first row in the table's encoded key order.
 pub fn pop_first[K, V](mut tx: Tx, t: Table[K, V]) -> Result[Option[(K, V)], Error] {
     pop_table_edge(mut tx, t, false)

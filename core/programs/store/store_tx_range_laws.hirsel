@@ -328,8 +328,9 @@ fn ascending_draft_slots() -> Result[(), Error] {
                 return Error(Missing("ascending draft allocated a slot map"))
             }
             for at in 0u64 .. i + 1 {
-                if pages.op_slot(ops, failure_result_from_rep(catalog.logical_key(1, types.key_word(
-                    at + 2)))?) != Some(at) {
+                if pages.op_slot(ops,
+                    failure_result_from_rep(catalog.logical_key(1, types.key_word(at + 2)))?) !=
+                    Some(at) {
                     return Error(Missing("ascending draft lost a staged key"))
                 }
             }
@@ -355,9 +356,393 @@ fn ascending_draft_slots() -> Result[(), Error] {
         }
     }
     if pages.op_slot(ops, failure_result_from_rep(catalog.logical_key(1, types.key_word(1)))?) !=
-        Some(999u64) || pages.op_slot(ops, failure_result_from_rep(catalog.logical_key(1,
-        types.key_word(0)))?) != None {
+        Some(999u64) || pages.op_slot(ops,
+        failure_result_from_rep(catalog.logical_key(1, types.key_word(0)))?) != None {
         return Error(Missing("the slot map disagrees with the staged key set"))
     }
     Ok(())
+}
+
+fn prefix_delete_tag_keys(_k: (u8, u64), v: u64) -> Result[List[u64], Capacity] {
+    let mut keys: List[u64] = list.new()
+    list.push(mut keys, v % 10)
+    Ok(take keys)
+}
+
+fn prefix_delete_unique_keys(_k: (u8, u64), v: u64) -> Result[List[u64], Capacity] {
+    let mut keys: List[u64] = list.new()
+    list.push(mut keys, v)
+    Ok(take keys)
+}
+
+fn prefix_delete_fixture_at(c: Clock, store_id: StoreId) -> Result[(Db, Table[(u8, u64), u64],
+    Index[u64, (u8, u64), u64, ()], Index[u64, (u8, u64), u64, ()]), Error] waits {
+    let mut opts = result.unwrap(bind_settings(Memory, 1074790400u64, default_settings()))
+    opts.resident_limit = 1073741824
+    let mut db = memory_at(c, store_id, opts)
+    let key: std.codec.Key[(u8, u64)] = std.codec.key_of()
+    let value = std.codec.of_u64()
+    let mut schema = declare(db, Migrate)?
+    let mut decl = declare_table(mut schema, "prefixed_items", key, value)?
+    let by_tag = index(mut schema, mut decl, "by_tag", Many, code.describe(prefix_delete_tag_keys),
+        std.codec.key_u64())?
+    let by_unique = index(mut schema, mut decl, "by_unique", Unique,
+        code.describe(prefix_delete_unique_keys), std.codec.key_u64())?
+    let items = finish(mut schema, take decl)?
+    let _ = seal(mut db, take schema)?
+    Ok((take db, take items, take by_tag, take by_unique))
+}
+
+fn prefix_delete_fixture(c: Clock) -> Result[(Db, Table[(u8, u64), u64], Index[u64, (u8, u64), u64,
+    ()], Index[u64, (u8, u64), u64, ()]), Error] waits {
+    prefix_delete_fixture_at(c, StoreId(hi: 1, lo: 2))
+}
+
+fn read_span_matches(reads: List[Read], low: Bytes, high: Bytes) -> bool {
+    if list.len(reads) != 1 {
+        return false
+    }
+    match reads[0] {
+        Span(lo, hi) => lo == low && hi == high,
+        _ => false,
+    }
+}
+
+fn collect_prefix_rows(tx: Tx, t: Table[(u8, u64), u64], prefix: u8) -> Result[List[((u8, u64),
+    u64)], Error] {
+    let mut rows = range_prefix(tx, t, prefix, std.codec.key_u8())?
+    let mut out: List[((u8, u64), u64)] = list.new()
+    // Unbounded: walks the prefix cursor until exhausted.
+    while let Some(row) = next_in(tx, mut rows)? forever {
+        list.push(mut out, row)
+    }
+    Ok(take out)
+}
+
+fn collect_index_rows(tx: Tx, ix: Index[u64, (u8, u64), u64, ()], at: u64) -> Result[List[((u8,
+    u64), u64)], Error] {
+    let mut rows = lookup(tx, ix, Included(at), Included(at))?
+    let mut out: List[((u8, u64), u64)] = list.new()
+    // Unbounded: walks the index cursor until exhausted.
+    while let Some(row) = next_indexed(mut rows)? forever {
+        list.push(mut out, row)
+    }
+    Ok(take out)
+}
+
+@test
+fn tx_delete_prefix_exact_and_indexes(c: Clock) -> Result[(), Error] waits {
+    let (take db0, t, by_tag, by_unique) = prefix_delete_fixture(c)?
+    let mut db = take db0
+    let (take other_db0, other_t, _, _) = prefix_delete_fixture_at(c, StoreId(hi: 9, lo: 9))?
+    let mut other_db = take other_db0
+    let seeded = run(mut db, None, copy_env(t), fn(mut tx, env) -> Result[(), Error] {
+        for i in 1u64 .. 4 {
+            put(mut tx, env, (0u8, i), 100 + i)?
+        }
+        for i in 1u64 .. 6 {
+            put(mut tx, env, (1u8, i), 200 + i)?
+        }
+        for i in 1u64 .. 4 {
+            put(mut tx, env, (2u8, i), 300 + i)?
+        }
+        Ok(())
+    })?
+    if let Committed(_) = seeded {} else {
+        return Error(Missing("prefix delete seed failed"))
+    }
+    let validated = run(mut db, None, (copy_env(t), copy_env(other_t)), fn(mut tx, env) -> Result[
+        (), Error] {
+        match delete_prefix(mut tx, env.0, 1u8, std.codec.key_u8(), 0) {
+            Error(Missing(name)) if name == "rows" => (),
+            _ => return Error(Missing("zero limit must fail with Missing(rows)")),
+        }
+        match delete_prefix(mut tx, env.0, 1u64, std.codec.key_u64(), 10) {
+            Error(Schema(0)) => (),
+            _ => return Error(Missing("mismatched prefix codec must fail with Schema(0)")),
+        }
+        match delete_prefix(mut tx, env.1, 1u8, std.codec.key_u8(), 10) {
+            Error(Foreign) => (),
+            _ => return Error(Missing("foreign table must fail with Foreign")),
+        }
+        Ok(())
+    })?
+    if let Committed(_) = validated {} else {
+        return Error(Missing("prefix delete validation failed"))
+    }
+    let deleted = run(mut db, None, (copy_env(t), copy_env(by_tag), copy_env(by_unique)), fn(mut tx,
+        env) -> Result[PrefixDeleted, Error] {
+        put(mut tx, env.0, (1u8, 6u64), 206u64)?
+        put(mut tx, env.0, (2u8, 4u64), 304u64)?
+        let res = delete_prefix(mut tx, env.0, 1u8, std.codec.key_u8(), 100)?
+        if res != PrefixDeleted(deleted: 6, complete: true) {
+            return Error(Missing("expected 6 deleted rows and complete=true"))
+        }
+        if list.len(collect_prefix_rows(tx, env.0, 1u8)?) != 0 {
+            return Error(Missing("deleted prefix still has rows"))
+        }
+        if list.len(collect_prefix_rows(tx, env.0, 0u8)?) != 3 || list.len(
+            collect_prefix_rows(tx, env.0, 2u8)?) != 4 {
+            return Error(Missing("sibling prefixes were modified"))
+        }
+        for v in 201u64 .. 207 {
+            if list.len(collect_index_rows(tx, env.2, v)?) != 0 {
+                return Error(Missing("unique index retained deleted prefix entry"))
+            }
+        }
+        for tag in 1u64 .. 4 {
+            let found = collect_index_rows(tx, env.1, tag)?
+            if list.len(found) != 2 {
+                return Error(Missing("many index lost sibling or retained deleted row"))
+            }
+            for ((prefix, _), _) in found {
+                if prefix == 1u8 {
+                    return Error(Missing("many index returned deleted prefix row"))
+                }
+            }
+        }
+        if list.len(collect_index_rows(tx, env.1, 5u64)?) != 0 || list.len(
+            collect_index_rows(tx, env.1, 6u64)?) != 0 {
+            return Error(Missing("many index retained deleted-only tag"))
+        }
+        // Reusing a unique key freed by delete_prefix must succeed.
+        put(mut tx, env.0, (2u8, 5u64), 201u64)?
+        Ok(res)
+    })?
+    if let Committed(_) = deleted {} else {
+        return Error(Missing("prefix delete commit failed"))
+    }
+    let version_before = version(snapshot(db))
+    let (expected_low, expected_high) = prefix_limits(t.id, t.key, std.codec.key_u8(), 1u8)?
+    let empty_run = run(mut db, None, copy_env(t), fn(mut tx, env) -> Result[PrefixDeleted, Error] {
+        delete_prefix(mut tx, env, 1u8, std.codec.key_u8(), 10)
+    })?
+    match take empty_run {
+        Committed(Done(value: res, reads: reads, ..)) => {
+            if res != PrefixDeleted(deleted: 0, complete: true) {
+                return Error(Missing("empty prefix delete did not report 0/complete"))
+            }
+            if version(snapshot(db)) != version_before {
+                return Error(Missing("empty prefix delete advanced version"))
+            }
+            if !read_span_matches(reads, expected_low, expected_high) {
+                return Error(Missing("empty prefix delete recorded unexpected read span"))
+            }
+        },
+        _ => return Error(Missing("empty prefix delete did not settle")),
+    }
+    close(take other_db)?
+    close(take db)
+}
+
+@test
+fn tx_delete_prefix_continuation(c: Clock) -> Result[(), Error] waits {
+    let (take db0, t, by_tag, by_unique) = prefix_delete_fixture(c)?
+    let mut db = take db0
+    let seeded = run(mut db, None, copy_env(t), fn(mut tx, env) -> Result[(), Error] {
+        for i in 0u64 .. 2 {
+            put(mut tx, env, (0u8, i), 100 + i)?
+        }
+        for i in 0u64 .. 7 {
+            put(mut tx, env, (1u8, i), 200 + i)?
+        }
+        for i in 0u64 .. 5 {
+            put(mut tx, env, (2u8, i), 300 + i)?
+        }
+        Ok(())
+    })?
+    if let Committed(_) = seeded {} else {
+        return Error(Missing("continuation seed failed"))
+    }
+    // Batch 1: 7 rows, limit 3 -> deleted=3, complete=false; read span ends right after (1, 3).
+    let (expected_low, _) = prefix_limits(t.id, t.key, std.codec.key_u8(), 1u8)?
+    let mut expected_mid = failure_result_from_rep(
+        catalog.logical_key(t.id, failure_result_from_rep(catalog.encode_key(t.key, (1u8,
+        3u64)))?))?
+    list.push(mut expected_mid, 0u8)
+    let b1 = run(mut db, None, copy_env(t), fn(mut tx, env) -> Result[PrefixDeleted, Error] {
+        delete_prefix(mut tx, env, 1u8, std.codec.key_u8(), 3)
+    })?
+    match take b1 {
+        Committed(Done(value: res, reads: reads, ..)) => {
+            if res != PrefixDeleted(deleted: 3, complete: false) {
+                return Error(Missing("batch 1 expected 3/false"))
+            }
+            if !read_span_matches(reads, expected_low, expected_mid) {
+                return Error(Missing("batch 1 recorded unexpected read span"))
+            }
+        },
+        _ => return Error(Missing("batch 1 did not commit")),
+    }
+    // Batch 2: 4 rows left, limit 3 -> deleted=3, complete=false.
+    let b2 = run(mut db, None, copy_env(t), fn(mut tx, env) -> Result[PrefixDeleted, Error] {
+        delete_prefix(mut tx, env, 1u8, std.codec.key_u8(), 3)
+    })?
+    match take b2 {
+        Committed(Done(value: res, ..)) if res == PrefixDeleted(deleted: 3, complete: false) => (),
+        _ => return Error(Missing("batch 2 expected 3/false")),
+    }
+    // Batch 3: exact boundary (1 row left, limit 1) -> deleted=1, complete=true.
+    let b3 = run(mut db, None, copy_env(t), fn(mut tx, env) -> Result[PrefixDeleted, Error] {
+        delete_prefix(mut tx, env, 1u8, std.codec.key_u8(), 1)
+    })?
+    match take b3 {
+        Committed(Done(value: res, ..)) if res == PrefixDeleted(deleted: 1, complete: true) => (),
+        _ => return Error(Missing("batch 3 exact boundary expected 1/true")),
+    }
+    // Multi-batch pagination inside a single Tx on prefix 2 (5 rows).
+    let in_one_tx = run(mut db, None, (copy_env(t), copy_env(by_tag), copy_env(by_unique)), fn(
+        mut tx, env) -> Result[(), Error] {
+        let s1 = delete_prefix(mut tx, env.0, 2u8, std.codec.key_u8(), 2)?
+        let s2 = delete_prefix(mut tx, env.0, 2u8, std.codec.key_u8(), 2)?
+        let s3 = delete_prefix(mut tx, env.0, 2u8, std.codec.key_u8(), 2)?
+        if s1 != PrefixDeleted(deleted: 2, complete: false) || s2 != PrefixDeleted(deleted: 2,
+            complete: false) || s3 != PrefixDeleted(deleted: 1, complete: true) {
+            return Error(Missing("in-tx pagination returned unexpected counts"))
+        }
+        if list.len(collect_prefix_rows(tx, env.0, 1u8)?) != 0 || list.len(
+            collect_prefix_rows(tx, env.0, 2u8)?) != 0 || list.len(
+            collect_prefix_rows(tx, env.0, 0u8)?) != 2 {
+            return Error(Missing("unexpected remaining rows after continuation"))
+        }
+        for v in 200u64 .. 207 {
+            if list.len(collect_index_rows(tx, env.2, v)?) != 0 {
+                return Error(Missing("unique index retained paginated-out prefix 1 row"))
+            }
+        }
+        for v in 300u64 .. 305 {
+            if list.len(collect_index_rows(tx, env.2, v)?) != 0 {
+                return Error(Missing("unique index retained paginated-out prefix 2 row"))
+            }
+        }
+        for v in 100u64 .. 102 {
+            if list.len(collect_index_rows(tx, env.2, v)?) != 1 {
+                return Error(Missing("unique index lost sibling prefix 0 row"))
+            }
+        }
+        if list.len(collect_index_rows(tx, env.1, 0u64)?) != 1 || list.len(
+            collect_index_rows(tx, env.1, 1u64)?) != 1 {
+            return Error(Missing("many index disagrees with surviving prefix 0 rows"))
+        }
+        Ok(())
+    })?
+    if let Committed(_) = in_one_tx {} else {
+        return Error(Missing("in-tx continuation commit failed"))
+    }
+    close(take db)
+}
+
+@test
+fn tx_delete_prefix_rollback(c: Clock) -> Result[(), Error] waits {
+    let (take db0, t, by_tag, by_unique) = prefix_delete_fixture(c)?
+    let mut db = take db0
+    let seeded = run(mut db, None, copy_env(t), fn(mut tx, env) -> Result[(), Error] {
+        for i in 0u64 .. 5 {
+            put(mut tx, env, (1u8, i), 200 + i)?
+        }
+        for i in 0u64 .. 2 {
+            put(mut tx, env, (2u8, i), 300 + i)?
+        }
+        Ok(())
+    })?
+    if let Committed(_) = seeded {} else {
+        return Error(Missing("rollback seed failed"))
+    }
+    // Arm A: frame-limit error mid-batch rolls back all partial deletions and index edits,
+    // while preserving earlier staged writes in the same Tx.
+    let frame_arm = run(mut db, None, (copy_env(t), copy_env(by_tag), copy_env(by_unique)), fn(
+        mut tx, env) -> Result[(), Error] {
+        put(mut tx, env.0, (2u8, 9u64), 309u64)?
+        let prev_frame = txn.tx_frame_bytes(tx.inner)
+        let prev_extra = txn.tx_extra_bytes(tx.inner)
+        let prev_rows = txn.tx_rows(tx.inner)
+        let prev_resident = txn.tx_resident(tx.inner)
+        let tx_cap = types.transaction_limit(txn.tx_limits(tx.inner))
+        // Allow ~140 bytes so the first row (primary + 2 index deletes) succeeds and a later
+        // row in the 5-row prefix trips Limit(Transaction).
+        txn.set_tx_frame_bytes(mut tx.inner, Some(42u64))
+        txn.set_tx_extra_bytes(mut tx.inner, tx_cap - 140)
+        let failed = delete_prefix(mut tx, env.0, 1u8, std.codec.key_u8(), 5)
+        txn.set_tx_frame_bytes(mut tx.inner, prev_frame)
+        txn.set_tx_extra_bytes(mut tx.inner, prev_extra)
+        match take failed {
+            Error(Limit(Transaction)) => (),
+            _ => return Error(Missing("expected Limit(Transaction) mid-batch")),
+        }
+        if txn.tx_rows(tx.inner) != prev_rows || txn.tx_resident(tx.inner) != prev_resident {
+            return Error(Missing("rollback did not restore tx row/resident accounting"))
+        }
+        if list.len(collect_prefix_rows(tx, env.0, 1u8)?) != 5 {
+            return Error(Missing("prefix 1 lost rows after Limit(Transaction) rollback"))
+        }
+        for v in 200u64 .. 205 {
+            if list.len(collect_index_rows(tx, env.2, v)?) != 1 {
+                return Error(Missing("unique index drifted after Limit(Transaction) rollback"))
+            }
+        }
+        if fetch(tx, env.0, (2u8, 9u64))? != Some(309u64) {
+            return Error(Missing("earlier staged write was lost on delete_prefix rollback"))
+        }
+        Ok(())
+    })?
+    if let Committed(_) = frame_arm {} else {
+        return Error(Missing("frame rollback arm did not commit"))
+    }
+    // Verify unique constraint on first row (200) is still enforced after commit.
+    let dup = run(mut db, None, copy_env(t), fn(mut tx, env) -> Result[(), Error] {
+        put(mut tx, env, (2u8, 50u64), 200u64)
+    })?
+    match take dup {
+        Aborted(Undone(value: Conflict(name), ..)) if name == "by_unique" => (),
+        _ => return Error(Missing("unique index constraint drifted after rollback")),
+    }
+    // Arm B: step budget exhaustion mid-batch via rollback_writes_on_overrun leaves zero drift.
+    let mut high = 1u64
+    // Unbounded: doubles until the full 5-row delete_prefix finishes inside an aborted probe.
+    loop forever {
+        let probe = run(mut db, None, (copy_env(t), copy_env(high)), fn(mut tx, env) -> Result[bool,
+            Error] {
+            let outcome = rollback_writes_on_overrun(mut tx, env.1, scoped fn(mut work) -> Result[
+                PrefixDeleted, Error] {
+                delete_prefix(mut work, env.0, 1u8, std.codec.key_u8(), 5)
+            })
+            match take outcome {
+                Ok(Ok(_)) => Error(NotFound),
+                Error(_) => Error(Foreign),
+                _ => Error(Missing("unexpected probe result")),
+            }
+        })?
+        match take probe {
+            Aborted(Undone(value: NotFound, ..)) => break,
+            Aborted(Undone(value: Foreign, ..)) => {
+                high *= 2
+            },
+            _ => return Error(Missing("step probe did not settle")),
+        }
+    }
+    let mid_budget = high / 2
+    let overrun_arm = run(mut db, None, (copy_env(t), copy_env(by_unique), copy_env(mid_budget)),
+        fn(mut tx, env) -> Result[(), Error] {
+        let outcome = rollback_writes_on_overrun(mut tx, env.2, scoped fn(mut work) -> Result[
+            PrefixDeleted, Error] {
+            delete_prefix(mut work, env.0, 1u8, std.codec.key_u8(), 5)
+        })
+        match take outcome {
+            Error(_) => (),
+            Ok(_) => return Error(Missing("mid-batch step budget should have overrun")),
+        }
+        if list.len(collect_prefix_rows(tx, env.0, 1u8)?) != 5 {
+            return Error(Missing("prefix 1 lost rows after step overrun rollback"))
+        }
+        for v in 200u64 .. 205 {
+            if list.len(collect_index_rows(tx, env.1, v)?) != 1 {
+                return Error(Missing("unique index drifted after step overrun rollback"))
+            }
+        }
+        Ok(())
+    })?
+    if let Committed(_) = overrun_arm {} else {
+        return Error(Missing("step overrun verification failed"))
+    }
+    close(take db)
 }
