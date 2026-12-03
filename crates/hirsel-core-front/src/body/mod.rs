@@ -904,8 +904,11 @@ struct Var {
     anchors: anchors::Fact,
     /// A borrowed mut parameter, including an alias captured by a nested callback.
     mut_anchor: bool,
-    /// For a `mut` pattern binding, the scrutinee place it names (OWN-15).
-    lent: Option<Place>,
+    /// The possible scrutinee projections of a mutable pattern binding (OWN-15).
+    /// The selected branch supplies its address. Each projection also bounds
+    /// the anchors the arm may store there.
+    /// The range indexes `Patterns::loans`.
+    lent: PoolRange<(Place, anchors::Fact)>,
 }
 
 /// A place and its type.
@@ -1217,11 +1220,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     fn token_kind(&self, n: NodeId) -> Option<TokenKind> {
         let t = self.item.tree.node(n).token?;
         Some(self.item.tree.tokens[t.0 as usize].kind)
-    }
-    #[inline(always)]
-    fn binder(&self, n: NodeId) -> Option<u32> {
-        let s = self.item.tree.node(n).origin.span;
-        self.binder_at.get(&(s.start, s.end)).copied()
     }
     /// `ty` as a refusal shows it, each region root by its source name (PROG-7).
     fn shown(&self, ty: TyId) -> String {

@@ -222,6 +222,7 @@ fn guarded_pattern_selection() {
     for path in [
         "patterns/or-pattern.hirsel",
         "patterns/or-pattern-binder.hirsel",
+        "patterns/or-pattern-slots.hirsel",
         "patterns/or-pattern-missing.hirsel",
         "patterns/or-pattern-product.hirsel",
         "patterns/if-let-guard.hirsel",

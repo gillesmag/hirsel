@@ -146,7 +146,6 @@ struct Resolver<'a, 's, const RECORD_LOCAL: bool> {
     /// (PROG-8): it may have bound names, so a bare value name found nowhere
     /// is poisoned rather than refused.
     lost: bool,
-    in_or_pattern: bool,
     refused_bindings: Vec<(Symbol, Namespace)>,
     scope_id: u32,
     next_scope: u32,
@@ -308,17 +307,6 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
     }
     fn bind(&mut self, n: NodeId, t: TokenId, kind: BinderKind) {
         let name = self.name(t);
-        if self.in_or_pattern {
-            let mut d = Refusal::new(
-                "LANG-17",
-                self.site(n),
-                "an or-pattern alternative binds no name",
-            );
-            d.primary.span = self.item.token_span(t);
-            self.out.diagnostics.push(d);
-            self.refused_bindings.push((name, Namespace::Value));
-            return;
-        }
         let ns = if kind == BinderKind::TypeParameter {
             Namespace::Type
         } else {

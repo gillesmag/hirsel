@@ -803,7 +803,9 @@ binding.
 
 An or-pattern `P1 | P2` tests alternatives from left to right against the same value.
 Its coverage is the union of their coverage. Each alternative must match the scrutinee
-type and bind no names. Binders elsewhere in an enclosing pattern remain in scope.
+type and bind the same set of names, with the same type and binding mode for each
+name. Each name denotes one local. The first matching alternative supplies its value
+or place.
 An arm guard runs once after the first matching alternative. A false guard continues
 at the next arm. In a mapper arm, group an outer alternation as `|(A | B)|`.
 

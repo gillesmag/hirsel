@@ -1607,7 +1607,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.halt();
             self.vars[slot as usize] = Some(Var {
                 ty: ERROR,
-                lent: None,
+                lent: PoolRange::EMPTY,
                 ..original
             });
             return;
@@ -1717,7 +1717,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             depth: if owning { 0 } else { original.depth },
             // A capture is its callback's own slot; the capture itself held the
             // scrutinee place a `mut` pattern binding names (OWN-15).
-            lent: None,
+            lent: PoolRange::EMPTY,
             ..original
         });
         if kind(&self.p.decls, &self.t, original.ty, &self.params) == Kind::Region {
@@ -1749,7 +1749,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         avail: Avail::Live,
                         holds: 0,
                         own: None,
-                        lent: None,
+                        lent: PoolRange::EMPTY,
                         ..original
                     });
                 }

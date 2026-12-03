@@ -1,6 +1,25 @@
-// Named alternatives must refuse at the binder even inside a constructor.
-fn bind(o: Option[u64]) {
+// All alternatives contribute the same bindings to the arm.
+fn names(o: Option[u64]) {
     match o { None | Some(take x) => (), _ => () }
 }
 // expect: refuse LANG-17 at 3:32
-// expect: message LANG-17 at 3:32 | an or-pattern alternative binds no name
+
+fn modes(p: (u64, u64)) {
+    match p { (take n, _) | (_, n) => () }
+}
+// expect: refuse LANG-17 at 8:33
+
+fn types(p: (bool, u64)) {
+    match p { (n, _) | (_, n) => () }
+}
+// expect: refuse LANG-17 at 13:28
+
+fn overlapping(mut pair: (bool, u64, u64)) {
+    if let (true, mut x, _) | (false, _, mut x) = pair {
+        pair = (true, 0, 0)
+        x = 1
+    }
+}
+// expect: refuse OWN-9 at 19:9
+// expect: compared LANG-17 at 13:28 | u64 | bool
+// expect: cause OWN-9 at 19:9 from 18:42

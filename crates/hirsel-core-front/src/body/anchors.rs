@@ -599,8 +599,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let v = self.var(place.slot);
                 (matches!(v.avail, Avail::Live | Avail::Maybe)
                     && !self.copies(v.ty)
-                    && v.lent.is_none())
-                .then_some(place.slot)
+                    && v.lent.len == 0)
+                    .then_some(place.slot)
             }
             _ => None,
         });
@@ -720,11 +720,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
     pub(super) fn anchor_root(&mut self, place: Place) -> Fact {
         // A place of a `mut` pattern binding is a place of its scrutinee (OWN-15).
-        let place = match self.var(place.slot).lent {
-            Some(lent) => self.unalias(place, lent),
-            None => place,
-        };
-        self.anchors.node(Node::Root(Root::Place(place)))
+        let loans = self.var(place.slot).lent;
+        if loans.len == 0 {
+            return self.anchors.node(Node::Root(Root::Place(place)));
+        }
+        let mut fact = 0;
+        for i in loans.start..loans.start + loans.len {
+            let source = self.unalias(place, self.patterns.loans[i as usize].0);
+            let root = self.anchor_root(source);
+            fact = self.anchors.union(fact, root);
+        }
+        fact
     }
     /// A `mut` pattern binding is held as a `mut` parameter is: what is installed
     /// through it reads only the anchors its scrutinee place has (OWN-11, OWN-15).
@@ -811,7 +817,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
         if let Some(&allowed) = self.anchors.mut_params.get(&at.place.slot) {
-            if !self.anchors.permits(allowed, actual, &self.steps) {
+            let loans = self.var(at.place.slot).lent;
+            if !self.anchors.permits(allowed, actual, &self.steps)
+                || loans
+                    .get(&self.patterns.loans)
+                    .unwrap()
+                    .iter()
+                    .any(|&(_, source)| !self.anchors.permits(source, actual, &self.steps))
+            {
                 let cause = self.declared_at(at.place.slot);
                 self.refuse_from(
                     "OWN-11",

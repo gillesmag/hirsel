@@ -3,6 +3,7 @@
 use super::*;
 use hirsel_core_ir::RtOp;
 
+mod alternatives;
 mod bound;
 mod coverage;
 mod decision;
@@ -45,6 +46,9 @@ pub(super) struct Pat {
 #[derive(Default)]
 pub(super) struct Patterns {
     pats: Vec<Pat>,
+    named: HashMap<u32, Vec<u32>>,
+    choices: HashMap<u32, AddressId>,
+    pub(super) loans: Vec<(Place, anchors::Fact)>,
     pub(super) erasures: Vec<MatchArms>,
     pub(super) fields: Vec<u32>,
     order: Vec<u32>,
@@ -167,7 +171,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     self.patterns.fields[fields.start as usize + i] = child;
                 }
                 self.patterns.in_alternative = outer;
-                self.pat_push(n, ty, Head::Or, fields)
+                self.alternative_pattern(n, ty, fields)
             }
             NodeKind::Wildcard => self.pat_push(n, declared, Head::Any, PoolRange::EMPTY),
             NodeKind::BindPattern | NodeKind::TakePattern | NodeKind::MutPattern
@@ -606,7 +610,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.refuse_marks(id, false);
             return false;
         }
-        if matches!(self.pat_head(id), Head::Bind(_, Mode::Mut)) {
+        if self.whole_mut(id) {
             self.refuse(
                 "LANG-17",
                 site,
@@ -874,6 +878,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
             }
             Head::Any => self.bind_refused(id),
+            Head::Or if self.patterns.named.contains_key(&id) => {
+                self.bind_alternative(id, subject, mutable)
+            }
             Head::Or if subject.owned && subject.place.is_some() => {
                 self.temp(subject.ty, subject.value);
             }
@@ -926,15 +933,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.declare(b, pat.ty, binding, Origin::MutParam, pat.site);
             self.scope_slots.push(b);
         }
-        self.vars[b as usize].as_mut().unwrap().lent = Some(at.place);
+        let mut allowed = 0;
         if self.anchor_tracked(pat.ty) {
             let fact = if subject.anchors == 0 {
                 self.anchor_read(at)
             } else {
                 subject.anchors
             };
+            allowed = fact;
             self.lend_anchors(b, fact);
         }
+        self.vars[b as usize].as_mut().unwrap().lent =
+            PoolRange::push(&mut self.patterns.loans, [(at.place, allowed)]);
     }
     /// The payload transfer of an owned destructure (OWN-14, OWN-15, T3.7): the bound
     /// parts are owners now, so the source is consumed whole and the omitted fields
@@ -949,44 +959,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
         subject
-    }
-
-    fn bind_chosen_arm(
-        &mut self,
-        id: u32,
-        subject: Subject,
-        pattern: NodeId,
-        guard: Option<NodeId>,
-        no: Option<BlockId>,
-    ) {
-        if let Some(predicate) = guard {
-            let owners = self.owner_mark();
-            let holds = self.freezes.len();
-            let guarding = std::mem::replace(&mut self.patterns.guarding, true);
-            self.bind_pattern(
-                id,
-                Subject {
-                    owned: false,
-                    ..subject
-                },
-                false,
-            );
-            self.patterns.guarding = guarding;
-            let outer = std::mem::replace(&mut self.patterns.guard, true);
-            let (_, result) = self.expr(predicate, expect(BOOL));
-            self.patterns.guard = outer;
-            self.end_owners(owners, None, true, predicate);
-            if let (Some(value), Some(no)) = (result, no)
-                && self.live()
-            {
-                self.pattern_branch(value, no, predicate);
-            }
-            self.unfreeze(holds, |_| None);
-        }
-        let chosen = self.chosen_pattern(id, subject, pattern);
-        let outer = std::mem::replace(&mut self.patterns.rebind, guard.is_some());
-        self.bind_pattern(id, chosen, false);
-        self.patterns.rebind = outer;
     }
 
     pub(super) fn for_pattern(

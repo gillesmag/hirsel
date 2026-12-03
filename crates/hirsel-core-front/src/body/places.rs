@@ -30,7 +30,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             own: None,
             anchors: 0,
             mut_anchor: false,
-            lent: None,
+            lent: PoolRange::EMPTY,
         });
         self.born += 1;
         self.set(b, Avail::Live, n);
@@ -421,11 +421,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         // A hold on a `mut` pattern binding holds the scrutinee place it names, so a
         // freeze anchored to it outlives the arm (OWN-15, OWN-20). An assignment's
         // reservation through it needs no copy: the loan already excludes the rest.
-        if let Some(lent) = lent
-            && f.hold != Hold::Assign
-        {
-            let place = self.unalias(f.place, lent);
-            self.refreeze(Freeze { place, ..f });
+        if f.hold != Hold::Assign {
+            for i in lent.start..lent.start + lent.len {
+                let place = self.unalias(f.place, self.patterns.loans[i as usize].0);
+                self.refreeze(Freeze { place, ..f });
+            }
         }
     }
     /// The scrutinee place a place of `mut` pattern binding names, `lent` being the
@@ -1506,7 +1506,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 // A `mut` pattern binding owns nothing, so nothing is dropped with it.
                 if matches!(v.avail, Avail::Live | Avail::Maybe)
                     && !self.copies(v.ty)
-                    && v.lent.is_none()
+                    && v.lent.len == 0
                 {
                     self.check_holds_at(Place::whole(s), Act::Write, self.close_brace(n));
                 }

@@ -54,18 +54,30 @@ impl Cx<'_, '_, '_> {
         let pat = self.pat(id);
         match pat.head {
             Head::Or => {
-                let Some(no) = no.filter(|_| self.live()) else {
+                let named = self.patterns.named.contains_key(&id);
+                if !self.live() || no.is_none() && !named {
                     return;
-                };
+                }
+                let choice = named.then(|| {
+                    let slot = self.entry_slot(PlaceTy::Value(Ty::Scalar(Scalar::U32)), pat.site);
+                    self.patterns.choices.insert(id, slot);
+                    slot
+                });
                 let yes = self.new_block(&[]);
                 for i in 0..pat.fields.len {
                     let alt = self.patterns.fields[(pat.fields.start + i) as usize];
                     let last = i + 1 == pat.fields.len;
-                    let next = if last { no } else { self.new_block(&[]) };
-                    self.pattern_tests(alt, subject, Some(next));
+                    let next = if last { no } else { Some(self.new_block(&[])) };
+                    self.pattern_tests(alt, subject, next);
+                    if let Some(address) = choice
+                        && let Some(value) =
+                            self.konst(Ty::Scalar(Scalar::U32), u64::from(i), pat.site)
+                    {
+                        self.inst(Inst::Store { address, value }, pat.site);
+                    }
                     self.jump(yes, &[], pat.site);
                     if !last {
-                        self.start(next);
+                        self.start(next.unwrap());
                     }
                 }
                 self.start(yes);
@@ -167,5 +179,42 @@ impl Cx<'_, '_, '_> {
             }
             _ => {}
         }
+    }
+    pub(super) fn bind_chosen_arm(
+        &mut self,
+        id: u32,
+        subject: Subject,
+        pattern: NodeId,
+        guard: Option<NodeId>,
+        no: Option<BlockId>,
+    ) {
+        if let Some(predicate) = guard {
+            let owners = self.owner_mark();
+            let holds = self.freezes.len();
+            let guarding = std::mem::replace(&mut self.patterns.guarding, true);
+            self.bind_pattern(
+                id,
+                Subject {
+                    owned: false,
+                    ..subject
+                },
+                false,
+            );
+            self.patterns.guarding = guarding;
+            let outer = std::mem::replace(&mut self.patterns.guard, true);
+            let (_, result) = self.expr(predicate, expect(BOOL));
+            self.patterns.guard = outer;
+            self.end_owners(owners, None, true, predicate);
+            if let (Some(value), Some(no)) = (result, no)
+                && self.live()
+            {
+                self.pattern_branch(value, no, predicate);
+            }
+            self.unfreeze(holds, |_| None);
+        }
+        let chosen = self.chosen_pattern(id, subject, pattern);
+        let outer = std::mem::replace(&mut self.patterns.rebind, guard.is_some());
+        self.bind_pattern(id, chosen, false);
+        self.patterns.rebind = outer;
     }
 }

@@ -1,0 +1,121 @@
+// Both alternatives can match. Only the first supplies the guard and owns
+// its selected string. A rejected guard leaves both strings in the tuple.
+// expect: accept
+// expect: run select(true,2) = 12
+// expect: run select(false,4) = 14
+// expect: run select(true,4) = 26
+// expect: run select(false,2) = 26
+// expect: run project(true) = 79
+// expect: run project(false) = 37
+// expect: run nested(true,false) = 58
+// expect: run nested(false,true) = 85
+// expect: run views(true) = 2
+// expect: run views(false) = 4
+// expect: run reorder(true) = 39
+// expect: run reorder(false) = 93
+// expect: run named_for() = 13
+fn select(first: bool, wanted: u64) -> u64 {
+    let owned = (first, string.from("aa"), string.from("bbbb"))
+    if let (true, take payload, _) | (_, _, take payload) = owned && string.byte_len(payload) ==
+        wanted {
+        10 + string.byte_len(payload)
+    } else {
+        let (_, left, right) = owned
+        20 + string.byte_len(left) + string.byte_len(right)
+    }
+}
+
+fn project(first: bool) -> u64 {
+    let mut pair = (first, 3u64, 9u64)
+    match pair {
+        (true, mut x, _) | (false, _, mut x) => {
+            x = 7
+        },
+    }
+    let (_, left, right) = pair
+    10 * left + right
+}
+
+type Side = Left(u64, u64) | Right(u64, u64)
+
+fn nested(a: bool, b: bool) -> u64 {
+    let left = if a {
+        Left(5, 1)
+    } else {
+        Right(1, 8)
+    }
+    let right = if b {
+        Left(5, 1)
+    } else {
+        Right(1, 8)
+    }
+    let (Left(x, _) | Right(_, x), Left(y, _) | Right(_, y)) = (left, right)
+    10 * x + y
+}
+
+fn read(p: (bool, String, String)) -> u64 {
+    match p {
+        (true, s, _) | (false, _, s) => string.byte_len(s),
+    }
+}
+
+fn views(first: bool) -> u64 {
+    let p = (first, string.from("aa"), string.from("bbbb"))
+    read(p)
+}
+
+fn reorder(first: bool) -> u64 {
+    let pair = (first, 3u64, 9u64)
+    match pair {
+        (true, x, y) | (false, y, x) => 10 * x + y,
+    }
+}
+
+fn named_for() -> u64 {
+    let mut sides: List[Side] = list.new()
+    list.push(mut sides, Left(5, 1))
+    list.push(mut sides, Right(1, 8))
+    let mut sum = 0u64
+    for Left(x, _) | Right(_, x) in sides {
+        sum = sum + x
+    }
+    sum
+}
+
+// Named alternatives inside an owned tuple must transfer one list and refund
+// the other. The source harness checks that both allocations have been refunded.
+// expect: run owned_field(true) = 11
+// expect: run owned_field(false) = 12
+fn owned_field(first: bool) -> u64 {
+    let mut left: List[u64] = list.new()
+    list.push(mut left, 1)
+    let mut right: List[u64] = list.new()
+    list.push(mut right, 2)
+    list.push(mut right, 3)
+    let source = ((first, take left, take right), 10u64)
+    let ((true, take xs, _) | (false, _, take xs), base) = source
+    base + list.len(xs)
+}
+
+// The selected alternative still supplies its binder when specialization
+// makes the other constructor uninhabited.
+// expect: run specialized(17) = 17
+fn generic[T](r: Result[(u64, T), u64]) -> u64 {
+    match r {
+        Ok((n, _)) | Error(n) => n,
+    }
+}
+
+fn specialized(n: u64) -> u64 {
+    let r: Result[(u64, Never), u64] = Error(n)
+    generic(r)
+}
+
+// expect: run holder(true) = 3
+// expect: run holder(false) = 9
+fn holder(first: bool) -> u64 {
+    let b: Box[(bool, u64, u64)] = box.new((first, 3, 9))
+    match b {
+        (true, n, _) | (false, _, n) => n,
+    }
+}

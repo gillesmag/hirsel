@@ -50,6 +50,21 @@ pub(super) struct CxScratch {
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
     #[inline(always)]
+    pub(super) fn binder(&self, n: NodeId) -> Option<u32> {
+        let s = self.item.tree.node(n).origin.span;
+        self.binder_at.get(&(s.start, s.end)).copied().or_else(|| {
+            if matches!(
+                self.kind(n),
+                NodeKind::BindPattern | NodeKind::MutPattern | NodeKind::TakePattern
+            ) && let Target::Binder(b) = self.resolved(n)?.target
+            {
+                Some(b)
+            } else {
+                None
+            }
+        })
+    }
+    #[inline(always)]
     pub(super) fn resolved(&self, n: NodeId) -> Option<&'c hirsel_core_resolve::ResolvedUse> {
         let k = *self.uses.get((n.0 - self.node_start) as usize)?;
         (k != u32::MAX).then(|| &self.resolution.names[k as usize])

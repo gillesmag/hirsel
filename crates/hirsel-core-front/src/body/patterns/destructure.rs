@@ -42,8 +42,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             // A literal tests the field without taking ownership of it.
             if matches!(
                 self.pat_head(child),
-                Head::Any | Head::Or | Head::Range(..) | Head::String | Head::Bytes
-            ) {
+                Head::Any | Head::Range(..) | Head::String | Head::Bytes
+            ) || self.pat_head(child) == Head::Or && !self.patterns.named.contains_key(&child)
+            {
                 let ty = self.pattern_field_ty(pat.ty, case, i as usize);
                 if self.drop_id(ty).is_some() {
                     let field = self.pattern_at(subject, case, i, ty, pat.site);
@@ -56,7 +57,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if !c.viewed
                 && matches!(
                     c.head,
-                    Head::Product(_) | Head::Bind(_, Mode::View | Mode::Take)
+                    Head::Or | Head::Product(_) | Head::Bind(_, Mode::View | Mode::Take)
                 )
             {
                 self.temp(c.ty, field.value);

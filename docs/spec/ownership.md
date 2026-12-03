@@ -621,9 +621,11 @@ the result owns the value, and scope cleanup skips the moved scrutinee (OWN-18).
 
 An `if let` guard sees the bindings as views. A taking pattern moves the scrutinee
 only on the branch where the pattern matches and the guard holds. Testing alternatives
-creates no mutable loan. A mutable binding outside an alternation lends only its
-matched projection after selection. Simultaneous loans of overlapping projections
-are refused under OWN-9.
+creates no mutable loan. A mutable binding lends the projection selected by the
+first matching alternative. Within an alternative, simultaneous loans of overlapping
+projections are refused under OWN-9. A direct access to the scrutinee must be valid
+for every projection that the chosen binding could name. Storing through the binding
+must respect the original anchors of each possible destination.
 
 `let p = e` with an owning `e` is a whole destructure; with a view, its bindings
 are views, and `take` under a view is refused. An arm that reads through a holder (OWN-8)

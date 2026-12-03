@@ -283,7 +283,10 @@ impl Cx<'_, '_, '_> {
                 arms.push(Arm {
                     gate,
                     next: no,
-                    tests: (!guarded && from != to).then_some((from, to)),
+                    tests: (!guarded
+                        && from != to
+                        && (self.patterns.named.is_empty() || !self.has_choice(id)))
+                    .then_some((from, to)),
                     constructors,
                 });
             }

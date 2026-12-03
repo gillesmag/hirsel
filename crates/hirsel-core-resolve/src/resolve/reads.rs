@@ -228,7 +228,6 @@ impl ResolutionScratch {
                     | NodeKind::ScopedType
             ),
             lost: false,
-            in_or_pattern: false,
             refused_bindings: Vec::new(),
             scope_id: 0,
             next_scope: 1,

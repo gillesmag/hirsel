@@ -343,9 +343,23 @@ impl<'a, 'm> Fx<'a, 'm> {
                 let guard = s.kids(n).get(2).map(|&g| self.cond(g)).transpose()?;
                 if s.kind(pattern) == K::OrPattern {
                     let alternatives = self.arm_pattern(pattern)?;
-                    let accepted =
-                        guard.map_or("true".into(), |g| format!("(if {g} then true else false)"));
-                    format!("(match {e} with | {alternatives} => {accepted} | _ => false)")
+                    let mut names = Vec::new();
+                    self.pattern_names(pattern, &mut names);
+                    if names.is_empty() {
+                        let accepted = guard
+                            .map_or("true".into(), |g| format!("(if {g} then true else false)"));
+                        format!("(match {e} with | {alternatives} => {accepted} | _ => false)")
+                    } else {
+                        let payload = format!("({})", names.join(", "));
+                        let some = format!("some {payload}");
+                        let accepted = guard.map_or_else(
+                            || some.clone(),
+                            |g| format!("if {g} then {some} else none"),
+                        );
+                        format!(
+                            "let some {payload} := (match {e} with | {alternatives} => {accepted} | _ => none)"
+                        )
+                    }
                 } else {
                     let pat = self.pattern(pattern)?;
                     if let Some(g) = guard {
@@ -528,6 +542,20 @@ impl<'a, 'm> Fx<'a, 'm> {
 
     // ---- patterns ----
 
+    fn pattern_names(&self, n: NodeId, names: &mut Vec<String>) {
+        let s = self.s;
+        match s.kind(n) {
+            K::OrPattern => self.pattern_names(s.kids(n)[0], names),
+            K::BindPattern if matches!(self.m.ctors.get(s.tok(n)), Some((_, Some(0), _))) => {}
+            K::BindPattern | K::TakePattern | K::MutPattern => names.push(mangle(s.tok(n))),
+            _ => {
+                for &child in s.kids(n) {
+                    self.pattern_names(child, names);
+                }
+            }
+        }
+    }
+
     pub(super) fn arm_pattern(&mut self, n: NodeId) -> R<String> {
         if self.s.kind(n) == K::OrPattern {
             return self
@@ -544,6 +572,7 @@ impl<'a, 'm> Fx<'a, 'm> {
     pub(super) fn pattern(&mut self, n: NodeId) -> R<String> {
         let s = self.s;
         Ok(match s.kind(n) {
+            K::Group => self.pattern(s.kid(n, 0)?)?,
             K::Wildcard => "_".into(),
             K::LiteralPattern => self.literal(n)?,
             K::TuplePattern => {
