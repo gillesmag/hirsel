@@ -2957,7 +2957,11 @@ The rest of this section is objects@1. sim@1 is the same protocol over a `s3.sim
 
 The Bucket object names and grammar (§12.2) are defined in [the Store format reference](STORE-FORMAT.md#bucket-objects).
 
-**HEAD rules.** These are checked on every head read, and each failure is `Corrupt(Malformed)`:
+The key `head` holds either a serving head or a terminal `PlaceTombstone`.
+A decoder distinguishes them by the MUST frame immediately after HEADER.
+The terminal grammar and the removal protocol are in §12.3.
+
+**HEAD rules.** These are checked on every serving head read, and each failure is `Corrupt(Malformed)`:
 - `epoch ≥ 1`, `position ≥ 1`, `1 ≤ entry_epoch ≤ epoch`, `1 ≤ c_epoch ≤ epoch`, `1 ≤ floor ≤ c_position ≤ position`;
 - `len` and `c_len` are at least 72 + 40 and at most `ENTRY_READ_LIMIT` (below);
 - **when `position = c_position`, (`entry_epoch`, `len`, `digest`) = (`c_epoch`, `c_len`, `c_digest`)**: the latest entry *is* the checkpoint;
@@ -2974,7 +2978,7 @@ Before writing a head, a holder computes `epoch + 1` (a claim) or `position + 1`
   - an **advance** (a CLAIM entry or a direct-service entry) copies ATTACH;
   - a **settle** head write moves `live.from` past exactly the frames its entry holds and raises `settles` by 1, so it never repeats a head body;
   - a **cut** sets `sealed := []` and `live := (its stream, inc, (next seq, 0))`;
-  - **close**'s last head write drops ATTACH; nothing else does (§12.11.11).
+  - **close**'s last head write drops ATTACH; this is the only serving transition that drops ATTACH (§12.11.11).
 
 So the latest entry's name is always in HEAD: after any number of claims with no advance between them, the latest entry is still `e-<position>-<entry_epoch>-<digest>`.
 
@@ -3049,7 +3053,7 @@ Retirement on objects@1 follows §12.6, including the direct packs of retained G
 2. a **linearizable GET of `head`**, whose body and tag come from the same response;
 3. a **validator that does not recur** for distinct bodies while an old request can still arrive, under the residual assumption stated above;
 4. **create-if-absent** for entries, MANIFESTs, packs and chunks (`If-None-Match: *` on PUT and on multipart `complete`);
-5. **read-after-write** by exact key for every acknowledged object, and a LIST that shows every object created before it was issued. LIST is used only by genesis's empty check, by recovery and followers as a fetch hint (§12.3), and as reclaim's candidate source. A lagging LIST only slows a fetch or leaves garbage.
+5. **read-after-write** by exact key for every acknowledged object, and a LIST that shows every object created before it was issued. Genesis uses LIST to check the namespace. Recovery and followers use it as a fetch hint, and reclaim and the removal sweeps use it to find keys to delete. A lagging LIST only slows a fetch or leaves garbage.
 
 A host stream (§12.11.3) extends items 1–3 to its register `reg` and item 4 to its batch, TERM, XINDEX and `probe` objects.
 
@@ -3084,17 +3088,18 @@ The authority issues head PUTs with `store_if_issue` and receives their replies 
 
 ### 12.3 Claim, advance and the head poll
 
-**The Q5 rule (one rule for every head write, genesis included).** A head write sends body B with precondition P (`Absent` at genesis, `Match(t)` otherwise):
+**The Q5 rule (one rule for every head write, genesis included).** A head write sends body B with precondition P (`Absent` to create the head, `Match(t)` to replace it):
 - `Applied` → done. The new tag is the response's.
 - `Uncertain` → resend exactly (B, P), within the client's retry budget and the operation's deadline. The bytes and precondition are the same, never a fresh tag.
 - `Mismatch` → GET `head` once:
   - if its bytes are exactly B, the write is done, continuing from the GET's tag (an earlier send applied);
-  - if they are any other bytes, **this holder's precondition is gone for good**. The current head is not P's, the head is never erased and tags never recur, so no later copy of B can apply. B **may already have applied** before the intervening write (a claim keeps the position, so the history then holds B's entry). The result is `Fenced(e)` for an advance. For a claim, the claim loop below reads the GET's bytes: another (epoch, holder) than the claim's pair (step 1) is `Lost`, and the claim's pair at another position means the incumbent advanced, so the claimant catches up privately and tries again. No *outstanding* ticket is acked. Whether an advance's group is in the history is decided by the next claim's head, exactly as for `Undecided`.
+  - a validated `PlaceTombstone` ends serving operations with `PlaceRemoved` as specified below. Removal resolves its own writes by the removal rules below.
+  - for any other serving head, **this holder's precondition is gone for good**. The current head is not P's, the head is never erased and tags never recur, so no later copy of B can apply. B **may already have applied** before the intervening write (a claim keeps the position, so the history then holds B's entry). The result is `Fenced(e)` for an advance. For a claim, the claim loop below reads the GET's bytes: another (epoch, holder) than the claim's pair (step 1) is `Lost`, and the claim's pair at another position means the incumbent advanced, so the claimant catches up privately and tries again. No *outstanding* ticket is acked. Whether an advance's group is in the history is decided by the next claim's head, exactly as for `Undecided`.
 - If the budget or deadline runs out, or the GET itself fails, the result is `Undecided`:
   - for an advance this is sticky: the claim is dead, and the group is never acked by this open;
   - for a claim, `open` returns `Undecided` having written no entry.
 
-**Safety.** Only this holder produces B: it holds `holder` and a position no one else writes at this epoch. Once B is the head, every later head reaches it through LINK. So "the head is B" proves B is in the history permanently, and acking on that evidence is not "retrying a failed barrier into success" (Q5). The Tigris probe saw exactly these outcomes for injected client timeouts (`tigris-cas-1925`):
+**Safety.** Only this holder produces B: it holds `holder` and a position no one else writes at this epoch. Once B is the serving head, every later serving head reaches its entry through LINK. So "the head is B" proves B was published, and acking on that evidence is not "retrying a failed barrier into success" (Q5). The Tigris probe saw exactly these outcomes for injected client timeouts (`tigris-cas-1925`):
 - applied, then 412 with own bytes;
 - not applied, then 200 on resend;
 - an intervening writer, then 412 with other bytes.
@@ -3107,7 +3112,7 @@ The authority issues head PUTs with `store_if_issue` and receives their replies 
 
 **Genesis** (no head and `o.create`):
 1. GET `head` returns NotFound. Without `o.create` the result is `NotFound`. Run §12.1's checks for the no-head case, which refuse `o.expect = Some(_)` and `o.activation = Some(v ≠ 0)`. This all happens before any write. A racing `Lost` later can never switch an open that failed these checks onto the claim path.
-2. **Empty namespace, ignoring genesis debris.** LIST the prefix page by page. A key shaped as genesis debris is skipped: `e-<1>-<1>-<digest>`, `m-<1>-<1>-<digest>`, `p-<seq>-<1>-<digest>` or `l-<1>-<1>-<digest>`, with `<1>` the zero-padded 1. Any other key is `Exists("authority")`, and nothing is written.
+2. **Empty namespace, ignoring genesis debris.** LIST the prefix page by page. A key shaped as genesis debris is skipped: `e-<1>-<1>-<digest>`, `m-<1>-<1>-<digest>`, `p-<seq>-<1>-<digest>` or `l-<1>-<1>-<digest>`, with `<1>` the zero-padded 1. If the listing encounters `head` after step 1's 404, GET it and check for a tombstone before reporting a conflict. Any other non-debris key is `Exists("authority")`, and nothing is written.
    - Debris is what an earlier genesis or import left when it crashed or lost before its head create.
    - A concurrent creator's debris that appears between the GET and the LIST is skipped the same way. Concurrent creators are decided in step 6.
    - Clearing a prefix that holds other keys is an operator act.
@@ -3116,11 +3121,11 @@ The authority issues head PUTs with `store_if_issue` and receives their replies 
 5. Create entry 1, `e-1-1-<d₁>`: HEADER(seq 1, epoch 1), LINK(0, 0, 0), MARK{generation 1, epoch 1, the MANIFEST's len and digest; floor 1; depth; no earlier retained}, and the LOCATE root (empty for a plain genesis). **The base is an ordinary CHECKPOINT.**
    5a.  Send entry 1's bytes to its key with `If-None-Match: *`, then with `If-Match` on a tag no object carries. Both must be refused, else `Endpoint(IgnoresIfNoneMatch)` or `Endpoint(IgnoresIfMatch)` (§12.2). A streamed genesis skips this step because its host stream's service probed the endpoint (§12.11.3 rule 7, §12.11.5 "Streamed genesis").
 6. Create `head` with `Absent`: HEAD{epoch 1, holder, activation 0, position 1, entry_epoch 1, len₁, d₁, c = (1, 1, len₁, d₁), floor 1, binding all-zero}, and the grant's AUTHORITY. Apply the Q5 rule.
-   - A losing creator with an explicit genesis choice validates it against the winning head's selected MANIFEST. A different limit returns `LimitsDiffer(recorded)`. A different stream count returns `Changed("streams_max")`. Matching choices and omission return `Lost`. The loser never claims the winning Store.
+   - A losing creator reads the winning head. A tombstone returns `PlaceRemoved` before any history read. With a serving head, a loser with an explicit genesis choice validates it against that head's selected MANIFEST. A different limit returns `LimitsDiffer(recorded)`. A different stream count returns `Changed("streams_max")`. Matching choices and omission return `Lost`. The loser never claims the winning Store.
    - The loser's objects are epoch-1 debris that reclaim removes (§12.6) or a later genesis skips.
 7. The first advance is the CLAIM entry at position 2 (below).
 
-So every head names a CHECKPOINT, and HEAD has no "absent checkpoint" encoding. Recovery always starts from a MANIFEST. A crash or `Undecided` anywhere before step 6 leaves only debris, and the next `open` with `create` finishes genesis with no operator. A delayed `Absent` request of the crashed attempt can still apply. That is an ordinary genesis race, and the second opener resolves the mismatch under step 6.
+So every serving head names a CHECKPOINT, and HEAD has no "absent checkpoint" encoding. Recovery always starts from a MANIFEST. A crash or `Undecided` anywhere before step 6 leaves only debris, and the next `open` with `create` finishes genesis with no operator. A delayed `Absent` request of the crashed attempt can still apply. That is an ordinary genesis race, and the second opener resolves the mismatch under step 6.
 
 **Claim** (every writer `open` of an existing store, Delta #5). **A claim fences only the exact head it has already recovered and admitted.** For a standalone Place, every step before the replace writes nothing, and a claimant that cannot serve the admitted head never deposes the incumbent. A claim of a Place attached to a host stream (its head carries ATTACH) follows §12.11.5 instead: it writes exactly one thing before the replace, a revocable `Held` row in the stream's register, and the second half of the rule holds for it unchanged. The steps below are the standalone claim:
 1. **GET `head`**: its bytes and tag. **Check** the live client's transport (§12.2), once for this open; no later step repeats it. This GET's (epoch e, holder) is **the claim's pair**, fixed for the whole open (Check #2). A rebase or catch-up changes the admitted head A, never the pair.
@@ -3179,6 +3184,89 @@ pub type ClaimAuth: codec + key + shareable + cross { expect: Option[Claim], exp
 - **O4.** `class` ≤ 2. A Permit has `permit_epoch = epoch` and `permit_attempt = attempt`. A Continue or Adopt has `permit_epoch < epoch`; `permit_epoch = 0` comes with an all-zero `permit_attempt`, and any other `permit_epoch` is at least 2.
 
 A violation is `Corrupt(Fault)` (`Malformed`, or `Flags` for O2's flags). VP1 (`bucket_law_head_history`) checks every Bucket law's head history: at one epoch the holder, the authority bytes and ORIGIN never change, and an ATTACH-only update leaves the checkpoint, floor, activation and binding unchanged.
+
+**Removal of a Bucket Place.** A standalone Place, a seated Place and a class
+child use the same terminal head. The eraser installs the detached removal
+claim as a `PlaceTombstone` in one conditional PUT to the Place's exact
+`head` key. The head has no successor. No eraser, janitor or lifecycle rule
+may delete or expire it. The prefix P belongs to this removal forever.
+
+The wire grammar is HEADER ‖ TOMBSTONE ‖ AUTHORITY ‖ ORIGIN, with the usual
+§2.1 frame seals. TOMBSTONE is kind `0x00A1`, flags MUST, payload exactly
+16 bytes containing the removal holder in HEAD's two-u64 little-endian order. HEADER
+has role 7, seq and prev_end zero. Its epoch and the removal holder form the
+detached pair. ORIGIN is the existing 49-byte Permit frame with that epoch
+and the removal attempt in both attempt fields. The eraser draws the holder
+once per candidate. There is no HEAD, ATTACH, checkpoint or reference to
+Store data. Validate the entire record, including the namespace in AUTHORITY,
+before treating it as terminal evidence. A malformed record supplies none.
+
+- For an existing Store, copy its HEADER identity, authority kind and exact
+  AUTHORITY bytes. Set the epoch to the predecessor's checked epoch plus one.
+  The standalone removal owner issues the local removal permit. A Fleet eraser
+  obtains it through the designated removal order. Check the StoreId, permit
+  and predecessor, recover the admitted head
+  under the ordinary standalone or attached claim rules, and replace only
+  that head with `If-Match` on its final GET's tag. This claim never opens
+  a serving writer or publishes a CLAIM entry.
+- For an authorized unbound removal, a definite GET 404 permits a tombstone
+  create with `If-None-Match: *`, even with a genesis PUT in flight. Use
+  epoch 1, all-zero HEADER identity (no Store was founded), and the authority
+  kind and AUTHORITY of the removal grant. This terminal form carries ORIGIN
+  at epoch 1. A 404 for a pinned Store supplies no removal or clearance proof.
+
+| Conditional PUT reply | Eraser action |
+|---|---|
+| Applied | The tombstone is installed. Preserve the removal identity for redelivery and independent readback. |
+| Mismatch / Exists (412) | GET the head. Exact candidate bytes prove an earlier copy applied. On redelivery, recover an installed terminal pair only for the same namespace, Store binding and removal Permit ORIGIN, matching the recorded pair once pinned. A different tombstone stays terminal and gives this order no receipt. If genesis won the absent create, validate the winning Store, obtain removal authority for its StoreId and actual pair, then take the existing-Store path under `If-Match`. For an incumbent advance within the authorized pair, recover and recheck the new head before another CAS. A superseding claim requires a new permit. |
+| Uncertain | Within the operation budget, resend the identical bytes and precondition. At exhaustion or failed conflict readback return `Undecided`. Leave the removal pending. |
+| 409 | Retry the same bytes and precondition within budget (§12.2). Exhaustion leaves the order pending. A 409 supplies no head observation and authorizes no sweep. |
+
+Store returns `PlaceRemoved` on a validated tombstone at open, genesis,
+claim, advance, follower open or refresh, import and restore. This check also
+applies on witness and conflict reads, before interpreting a pair change or
+fetching referenced data. A parked genesis create fails on the permanently
+occupied key. An older holder's `If-Match` cannot apply because its tag never
+recurs. Late immutable PUTs may apply, but the terminal head names none of
+their bytes. No Store reader follows them. Recreating a class child with the
+same PlaceKey, or enrolling a new Fleet on the same Bucket namespace, cannot
+reopen P. Store enforces `PlaceRemoved` on P independently of the caller's
+catalog. An independent Place needs a fresh prefix.
+
+**Removal calls and evidence.**
+
+| Site | Required behavior |
+|---|---|
+| `core/programs/store/store-erase.hirsel` | `erase_head` and `prepare_erase` install or recover the terminal record. `removal_head_view` verifies it without fetching history. `finish_erase` rechecks it against the authorized order. `store_erase` and `erase_store_objects` drain only non-head keys under that proof. There is no head DELETE or absent-head finish. |
+| `core/programs/platform/local-bucket.hirsel` | `erase_session_objects` uses the terminal protocol for the drained standalone session, including restart and janitor ownership. |
+| `crates/hirsel-cli/src/launcher/seat_erasure.rs` | Run the designated helper and report completion only on its successful exit for that job. |
+| `core/programs/platform/store-tool.hirsel` and `core/programs/runner/runner-managed-head.hirsel` | The two `erase_seat` entry points carry the exact removal step and permit through the scoped seat to Store. |
+| `core/programs/platform/platform-erase.hirsel` | The catalog persists and dispatches the authorized step, matches launcher completion to that job and signs the final receipt only after Finish succeeds. |
+| `core/programs/fleet/live_removal.hirsel` | `record_erase_order` orders a tombstone even for an unbound prefix. `recheck_detached` and `resume_erase_order` pin and recheck the terminal record across stream clearance. `receive_erased` settles only on the designated receipt and an independent fresh GET of the matching tombstone after the authorized sweep. A 404 never settles removal. |
+
+Direct head DELETEs in `bucket_claim_auth_janitor_laws.hirsel`,
+`bucket_stream_gc_laws.hirsel`, `bucket_stream_service_laws.hirsel` and
+`follower_laws.hirsel` simulate provider faults. A missing head in those
+schedules must still fail closed. Normal removal laws exercise the conditional
+tombstone write through the eraser.
+
+Install fences the Place immediately. The first destructive sweep still waits
+for the applicable genesis and stream barriers (§12.11.8) and final removal
+authority. The eraser pages through P, deletes every current key except the
+exact `head`, and lists again from the beginning until a complete pass sees
+only that head. This also removes `warm` and restore debris, without reading
+their contents. Store never sweeps a shared stream root or a sibling prefix.
+
+The tombstone is a durable obligation to keep P empty except for its head.
+The removal owner keeps the authorized prefix discoverable by its janitor
+across restart and handoff, including after settlement. An interrupted finish
+resumes from the recorded order and tombstone. The janitor repeats the same
+idempotent sweep forever. Start promptly, back off after empty passes to a
+finite periodic LIST, and reset the backoff on finding debris. The janitor settings `tombstone_sweep_initial_ms` and
+`tombstone_sweep_period_ms` set the positive initial and maximum intervals.
+Double the interval on each empty pass up to the configured period. Section 12.2 gives no maximum lifetime for an admitted
+request: even a PUT accepted before credential revocation can land after any
+empty pass. A clean pass proves only what its LIST observed.
 
 **HeadView and Permit settlement.**
 
@@ -3480,7 +3568,7 @@ This needs the provider contract (§12.2): with a non-linearizable head, two hol
   - the terminal EXPORT fields name `j-<c>` and its end offset.
 
   So the unchanged prepare opener (R1, R3) and AP21 read it through their normal entry point. A `Fenced` interruption restarts the whole attempt.
-- **Export and backup of an attached Place.** First, with `sealed` empty, the holder settles its live tail as GROUP entries (§12.11.11), which keeps ATTACH and is never refused for memory; with `sealed` non-empty it runs a cut and returns the cut's refusal if it is refused. Either way the head it then captures has no frame outside its entries, so P_x and the scratch above are unchanged. Only close drops ATTACH.
+- **Export and backup of an attached Place.** First, with `sealed` empty, the holder settles its live tail as GROUP entries (§12.11.11), which keeps ATTACH and is never refused for memory; with `sealed` non-empty it runs a cut and returns the cut's refusal if it is refused. Either way the head it then captures has no frame outside its entries, so P_x and the scratch above are unchanged. Only close drops ATTACH on a serving head.
 - **Prepared install is one activation CHECKPOINT advance on the exact validated head.** §3.5a's V3–V6 and C1–C7 run on the holder unchanged, through AP1b, AP21, the exact account, the target limits, the attempt and the digest.
   - **The activation commit version t** is the exported main head + 1, the version the cut writes main at and the key of its `releases` row (RUNNER §6, whose deploy calls it `v`; `install_prepared`'s `release_at`). It is not OLD's activation + 1: with OLD's activation at 3 and the exported head at 9, t is 10 (Delta #3).
   - The point of no return is no longer the MANIFEST rename. It is **the head write of the CHECKPOINT entry that names the activation cut**, with `Match(own last tag)`, setting HEAD `activation` to t and HEAD `binding` to NEW's identity digest.
@@ -3500,7 +3588,7 @@ This needs the provider contract (§12.2): with a non-linearizable head, two hol
   - **On log@1  the capture is the probe's own writer open.** A log@1 follower needs the writer excluded (§12.5), so the read is taken under the probe's `LOCK` instead: a probe refused at the runner's post-open activation and `Describe` comparison keeps `LOCK` and, before it releases it and without opening any application handle, checks the store identity against the recorded one (as every hosted open does, RUNNER §14.5) and reads, from the state its recovery published, the activation version a, `current` and `releases[t]`. It binds those rows with the runner's own codecs, as the comparison already binds the activation table, so the read appends no schema and writes nothing beyond the open's own recovery. The identity digest of `current`'s `Describe`, which HEAD `binding` holds on objects@1, is the capture's binding; log@1 has no pair. **Installed** and **Not installed** are as above, and there is no Unknown: an absent row is final, because recovery's directory barrier (§3.4 step 2b) made the state it read durable, and `LOCK` is free only once OLD's process has closed the store or ended, so no write of OLD's lands after the read. `Held`, another identity, or a failed bind or read decides nothing and is retried. Selection then follows the rules above.
 
   Why a witness and not the image digest: `ReleaseRecord.digest` is the executable image digest I, while the attempt's evidence is D, so comparing the two kinds  reads an applied, overtaken install as absent. Comparing bindings on both sides would instead read any install of the same release at t as this attempt's, though a standalone `Install` or another attempt of the same release can write t with another `Describe` (`n_place`) or other target limits and prepared rows. D binds every PREPARED frame, so equal `prepared` means this attempt. RUNNER-SPEC §14.3's `Undecided` path does this through its probe: an open, or after a refused open the probe's read, a follower on objects@1 and its own `LOCK` on log@1 (RUNNER).
-- **Standalone import** is a separate operation. It creates a new store, with a new identity, in a namespace granted for it, **through genesis with the imported base** (§12.3 steps 4–6): its validated packs, chunks, MANIFEST and CHECKPOINT entry 1 are created at epoch 1 and resealed for the new identity, and the head create publishes them. So there is no intermediate empty store an opener could take. A crash before the head create leaves genesis debris, and a restarted import skips it and finishes. Import never writes into an existing store's head.
+- **Standalone import** is a separate operation. It creates a new store, with a new identity, in a namespace granted for it, **through genesis with the imported base** (§12.3 steps 4–6): its validated packs, chunks, MANIFEST and CHECKPOINT entry 1 are created at epoch 1 and resealed for the new identity, and the head create publishes them. So there is no intermediate empty store an opener could take. A crash before the head create leaves genesis debris, and a restarted import skips it and finishes. Import refuses a tombstoned destination with `PlaceRemoved`, including when the tombstone wins the genesis CAS.
 - Every byte read from an authority is outside input (§2.8). Install's orphan objects after a crash before the head write are epoch-e names below no retained checkpoint, which the next reclaim of a later epoch removes.
 
 ### 12.8 Composition
@@ -3579,6 +3667,7 @@ No oracle reads the store under test. Each law names the bug that turns it red, 
 | **L61 a rejected candidate writes nothing, and export replays** | While OLD serves at v, an open with `Current(v)` and another binding, a `Reopen` with another binding, an open with another `expect`, an open of an empty namespace with `expect` set, and an open whose step-3 recovery (before the replace) is refused for memory each return their refusal (`NotCurrent`, `Foreign`, `NotFound`, `Full`) with the register history unchanged, and OLD stays healthy. **Growth during recovery (Delta #5):** B recovers OLD's head at 20 with one resident byte to spare, and OLD advances a GROUP at 21 whose rows need more. B's final GET sees 21, its private catch-up is refused `Full`, and B returns `Full` with no claimant head write in the register history; OLD's next advance at 22 is Advanced. **Checkpoint crossing:** B admits head 20; OLD advances a GROUP at 21, then a `retain` 1 CHECKPOINT at 22 whose cut changes a row, and reclaims 21 and C20. B's final GET sees 22, B rebases on C22 without reading 21, claims, and its rows equal the hand-derived state at 22. An `Install` with `o.binding = None` over activation 3 with the main head at 9 claims and installs at 10. An export at c = 20 with (i) an empty suffix, (ii) one GROUP, and (iii) a suffix holding a CLAIM is prepared through the normal prepare entry point, and the prepared heads equal the hand-derived state. **The Authority comes back:** each refusal above (`NotCurrent`, `Foreign`, `NotFound`, `Full`) returns a `Refusal` whose Authority, moved into `follower` on a fresh slot with `expect` = the store's ID, reads OLD's head (activation, pair) from the same lanes, with no second `s3.start` in the sim's request log. A claimant whose replace applied and whose CLAIM advance is then fenced (L52's case) returns `Lost` with its Authority, and a second `open` with it claims at the next epoch. After each refusal the opener's room is its room before the call, less only the error's storage. | register history; hand-derived state; the sim's request log; the opener's room before and after | a check made after the replace; an open that drops its Authority on a refusal, or hands it back split or with its lanes stopped; a refusal that keeps a reservation or a task; a Describe check left to the runner after open; an export whose `first_live` and segment disagree; a claim that fences before catching up and admitting the head it replaces; a catch-up that needs a reclaimed entry |
 | **L85 the follower apply worker** | Values are hand-derived from MEM-24 (`task` = 256 + result + 32 + n) and §12.9's table; "room" is the free bytes at the named admission after every other live charge. **Bounded open and catch-up:** a service started in `main`, a slot moved into a task under `bound steps b`, where b is the caller's measured cost for a one-GROUP catch-up on this build (its own request, wait and result handling); a catch-up over 128 GROUPs under the same b returns `Ok` with the applied position at the 128th, and only the worker's steps grow. A second `catch_up` and a `follower_floor` under b give the worker no new fuel and also succeed. **log@1 floor:** `follower_floor` under the same bound on a log@1 follower succeeds (it must not recover inline on the caller). **Exhausted grant:** N = 8,192, Q admitted, service room 8,479: the slot request is `Full(Allocation({requested: 8,480, available: 8,479}))`, Q is released, and no recovery read is issued; at room 8,480 it is admitted. **Failed open:** after spawn, identity validation fails (or the first checkpoint is lost): no handle, no follower number drawn, the worker retired, and the service's room returns to its value before the slot. **Retained roots:** N = 8,192, Snapshots retaining 320 and 192 worker-funded bytes and a capture of 600, transient scratch freed: room 7,080; a second share of the 320-byte node adds 0; dropping its last share gives 7,400. **Overlap:** old and private AP15 accounts 354 each under a ceiling of 707 give sticky `Full(Resident({requested: 708, available: 707}))` whatever N's room; an unchanged head builds no second state. **Close and reopen:** close with only the 320 + 192 bytes surviving; from 50,000 otherwise free bytes the next open has 49,488; the last release of the old shares refunds 512 to the old record's live ancestor. **Suffix past the grant:** room 4,096 at the chain allocation: 171 missing links are `Full(Allocation({requested: 4,104, available: 4,096}))` before the first prefix GET; 170 links admit 4,080. A replay that fails on its last root discards the whole candidate, and the published head, position, watermark and roots are unchanged. **One byte short:** for a class-0/1 pack of length p, room round8(p) − 1 gives `Full(Allocation({requested: round8(p), available: round8(p) − 1}))` before its GET, as for a MANIFEST of length m; at round8(·) the GET issues. **Cancellation:** cancelled before acceptance, no job is queued; after acceptance and before the reply, the worker finishes or discards under its grant and nothing publishes; after the reply is queued and before the swap, the candidate is dropped and nothing publishes; after the swap, the new capture is visible. **Gone worker:** a `catch_up` after `close_follower_service` is `Io(Closed)` and the published capture stays readable. **The starter's figure:** `follower_starter_bytes()` = 1,899 = 288 + max(128, 1,611, 664) at the current build's types (§12.5). A starter in `main` with exactly `service_bytes([plan])` + 1,899 free runs `follower_service`, `follower_owner`, `follower_slot`, `follower` and three `fresh` calls, then `close_follower_service`, and its room after each call returns is: 1,899 − 288 = 1,611 above `bytes` while the service runs, and its room before the service after the close. Measured just after a `fresh` returns, the room is the same as just before it, so the reply channel is already refunded. | MEM-24 arithmetic and §12.9's table by hand; the sim's object map and request log; the published Position before and after | a worker spawned under the caller's bound (the m2-finish-2021 red: `Io(Closed)` at 128 GROUPs); a log@1 floor recovered inline; a worker that publishes its own capture; a refund made at batch end while roots survive; a task charge of N alone or 288 + 2N; a buffer admitted after its GET; a partial catch-up published; a starter charge outside `follower_starter_bytes()` (a reply channel still held after its call returns, a plan copy that allocates, a request box kept past its reply) |
 | **L101 claim authority and ORIGIN** | `bucket_claim_auth_laws.hirsel`, `bucket_claim_auth_entry_laws.hirsel`, `bucket_claim_auth_janitor_laws.hirsel`; Q4 in `bucket_stream_claim_laws.hirsel`. (a) A delayed A→B move whose B open meets C's claim ends `Superseded(C)` with 0 PUTs after B starts; (b) a deposed local retry with the same auth is `Superseded` with 0 PUTs; (c) a stale janitor ask on a moved Place is `Superseded(pair_B)` with 0 PUTs to X's head and S_B's `reg` in its window while B keeps committing, a janitor whose cause is gone is `JanitorCleaned` with zero writes, and one at a different Store is `Foreign`; (d) one Permit delivered twice to the production opener under a held head PUT yields exactly one claim; (e) a standalone `Continue(pair_a)` retry after B took the Place onto a stream is `Superseded(pair_b)`, never `Attached`, with 0 PUTs; (f) ORIGIN survives advance, cut, settle and close-settle (VP1 in every Bucket law), and `settle_permit` moves Open → Won → Won after the winner's Continue → Dead with one GET each, a regressed head being an error; (g) O1–O4 violations are `Corrupt`, and a format-10 HEADER is `Unsupported(10)`; (h) Q4: a failure after the hold abandons the row, and the original token appears in Hold, Abandon and the service's removal | the sim's request log and object map; hand-derived pairs; independent head decode | an open that skips the auth check on a later loop iteration or on the attached path; a holder derived from the attempt; ORIGIN dropped or rewritten by a same-epoch write; Won on a cached or stale view, or without `permit_epoch = e + 1`; a janitor claim not bound to its observed pair; a post-hold candidate error that skips the abandon |
+| **L54 removal, specified** | In `bucket_order_laws.hirsel`, park a duplicate genesis create. In one schedule, erase wins the absent create. In the other, genesis wins first; park an immutable PUT and a head update with the live tag, and erase through the bound claim. Lose the tombstone reply. After Finish lists only the tombstone, deliver each parked request and restart the janitor. | The provider map keeps exactly the installed tombstone bytes and tag throughout. Both parked head writes fail their conditions. Only the immutable key appears. Open, claim, follower, restore and import return `PlaceRemoved`; the request log has zero GETs of the late object. The next sweep deletes it, leaves just the tombstone, and another clean pass still schedules a LIST. | deleting the head, accepting a 404 as settlement, or retiring the sweep after an empty LIST |
 
 **L58b, a case of L58:** A's entry PUT is delayed past B's reclaim of its name and then lands. The re-created orphan is never on B's chain or in a retained locator, B's recovery and a cold follower never read it, and B's next reclaim removes it. It is checked against the register and the object map.
 
@@ -3751,7 +3840,7 @@ A response authorizes only batches whose create completed before its request was
 
 #### 12.11.5 Claim of an attached Place (Q4)
 
-For a Place X whose head carries ATTACH, use these steps for §12.3 steps 3–5.
+A terminal head returns `PlaceRemoved` before slot attachment or a register hold. For a Place X whose serving head carries ATTACH, use these steps for §12.3 steps 3–5.
 - `live = (S_A, inc_A, from)` and `inc_A` equals S_A's current register inc, with `kind` Serving: steps 1–7 below.
 - `inc_A` below the register's inc: the old incarnation never acks again. Use §12.11.7's **no-hold rule**, which skips steps 3 and 4.
 - No ATTACH (a standalone head opened through `streamed`): §12.3's claim, unchanged, and its replace writes ATTACH{`settles` 0, `live := (S_B, inc_B, (next seq, 0))`, `sealed := []`}.
@@ -3843,7 +3932,7 @@ request to the service on its private control connection, even when the Place ha
 no slot or register row. It supplies the assigned prefix, StoreId, stream identity
 and exact detached removal pair and ORIGIN. The service fences further work for
 that Place, drains or fences outstanding batch creates, and reads the head after
-those writes. It checks all those bindings and the absence of ATTACH. A missing
+those writes. It verifies all those bindings in the terminal `PlaceTombstone` (§12.3). A missing
 head (including a 404), wrong Store, failed read or different claim supplies no
 release evidence. The ordinary orphan and pin polls keep their fail-closed rule.
 
@@ -3870,8 +3959,8 @@ Only the current stream holder can report the applied checkpoint to its launcher
 for attestation. The result identifies the requested removal, stream incarnation
 and committed register revision. After a lost reply or election, the current
 holder can verify the request and perform the clearance again. The catalog
-persists its signed receipt before delivery. This uses the stream's register and
-index and the Fleet catalogs. Removal writes no Bucket tombstone.
+persists its signed receipt before delivery. The clearance proof uses the stream's register and
+index, the Fleet catalogs and the permanent Place head (§12.3).
 
 **Index checkpoint.** Every `index_every` batches the holder conditionally creates
 `x-<k+1>` and publishes it by register CAS. The CAS sets `index`, advances `low`
@@ -4121,7 +4210,7 @@ Which slots of a snapshot are Hot is fixed when the snapshot is captured. No lat
   - it is never a pack: no inventory row, account, scrub tour or `store verify` counts it;
   - export, backup, archive, restore and install never read or copy it (§15.1). A restored or installed Place starts with none;
   - only its Place's holder writes it, by overwriting it. Nothing frees it while the Place exists;
-  - a `warm` that outlived its history never refuses a prefix. The cut that queued it can store it after the prefix was wiped, because the PUT is unconditional, and an erase by history name leaves it. So the empty-prefix checks of genesis, import and restore pass over the key `warm`. Genesis and import leave it for the new holder to overwrite. A restore erases it when it reserves the destination, because it names packs the child never has. A path that erases a whole prefix erases every key it lists, `warm` included.
+  - a `warm` that outlived its history never refuses a prefix. The cut that queued it can store it after the prefix was wiped, because the PUT is unconditional, and an erase by history name leaves it. So the empty-prefix checks of genesis, import and restore pass over the key `warm`. Genesis and import leave it for the new holder to overwrite. A restore erases it when it reserves the destination, because it names packs the child never has. The removal sweep deletes `warm` on every pass and preserves the tombstone head (§12.3).
 - **The budget is explicit.** `warmup_budget_bytes` on the cache grant has no default. With 0 the pager keeps no heat, reads no hint and fetches nothing, and the holder writes no hint. Otherwise a warm-up requests at most min(`warmup_budget_bytes`, `capacity_bytes`) bytes from the bucket.
 - **Heat.** The pager keeps a fixed table of at most `WARM_PACKS` = 256 class-3 and class-4 packs: each pack's full name (seq, epoch, len, digest), its class and a count of at most 2^32 − 1. A pack enters at count 1 when the pager first looks for one of its frames outside its RAM cache, on NVMe or in the bucket. Each frame of a tracked pack that the pager serves, from its RAM cache or by a read, adds 1, saturating. Every `WARM_DECAY` = 4,096 additions halve every count. A pack whose count has reached 0 stays in the table but is not written to the hint. A new pack that finds the table full replaces the pack with the lowest count (the lowest seq among equals). A cache hit therefore costs one map update, and the table never grows.
 - **Writing.** At each Advanced CHECKPOINT the holder's Db task asks the pager for the hint body, and the journal worker stores it with one unconditional PUT when it is next idle or at close. An answer the pager has not given by then is dropped. The pager gives no body before its own warm-up has ended or when its table is empty. It also gives none for the rest of an open whose read of `warm` failed without saying whether a hint exists (a transport failure, a deadline), so that open never replaces a hint it has not read. The journal worker does not send a body equal to the last one it stored. A failed PUT is dropped and never retried: the next cut writes again. A deposed holder's late PUT can replace a newer hint, which costs the next opener some of its warm-up and nothing else. A follower never writes.
@@ -5662,7 +5751,7 @@ Verify, reseal and stream a frame at a time. Each child frame binds its child St
 | R4 | Run read-only bounded recovery and graph verification at the destination. Check child identity, boundary, provenance and release binding against the plan. A failure leaves the fence in place. |
 | R5 | Remove the fence and sync the directory last. A crash admits only a fenced destination or the fully verified child. Reconcile an uncertain completion by reading the committed provenance. |
 
-**Bucket destination.** Reserve a fresh non-root prefix. Refuse overlapping namespaces, existing foreign keys or an unrelated attempt. Retry may adopt only the same attempt's exact bytes and child identity. Create the child packs, locator, MANIFEST and standalone genesis CHECKPOINT, then verify every exact reference and the release binding through the destination endpoint. Create `head` last with `If-None-Match: *`. On an ambiguous reply use §12.3 Q5 readback. A committed head for this attempt, child and boundary completes the same restore. Another head is a conflict. No ordinary open can observe a partial child. A streamed destination first publishes this standalone child, then follows RUNNER §14.5. A failed or expired plan cannot partially replace an existing store.
+**Bucket destination.** Check the destination head before reserving a fresh non-root prefix. A tombstone at that check or at publication readback returns `PlaceRemoved` (§12.3). Refuse overlapping namespaces, existing foreign keys or an unrelated attempt. Retry may adopt only the same attempt's exact bytes and child identity. Create the child packs, locator, MANIFEST and standalone genesis CHECKPOINT, then verify every exact reference and the release binding through the destination endpoint. Create `head` last with `If-None-Match: *`. On an ambiguous reply use §12.3 Q5 readback. A committed head for this attempt, child and boundary completes the same restore. Another serving head is a conflict. No ordinary open can observe a partial child. A streamed destination first publishes this standalone child, then follows RUNNER §14.5. A failed or expired plan cannot partially replace an existing store.
 
 `verify_restored_bucket` reads the published successor through a scoped object client. It checks the genesis head and absence of claim ORIGIN, the child StoreId and release binding, and the checkpoint graph and restore provenance against the receipt. It refuses an already-claimed head. It writes no objects and returns the exact predecessor pair for a subsequent conditional claim.
 
