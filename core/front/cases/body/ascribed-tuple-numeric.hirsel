@@ -4,6 +4,10 @@
 // expect: run add(1,40) = 41
 // expect: run context(12) = 36
 // expect: run ordered() = 22
+// expect: run reply(41) = 41
+// expect: run digit(134,2) = 98
+// expect: run digit(127,2) = 55
+// expect: run nested_context(12) = 19
 fn pick(here: bool, k: u64) -> i32 {
     let step = 3i32
     let (a, b): (i32, i32) = if here {
@@ -41,4 +45,31 @@ fn ordered() -> i32 {
     let mut state = 1u64
     let result = mark(mut state) + snapshot(state)
     result
+}
+
+fn reply_plan(sessions: Map[Bytes, u64]) -> (u64, u32) {
+    (option.unwrap(map.get(sessions, b"/photo.png")) + 0u64, 8u32)
+}
+
+fn reply(value: u64) -> u64 {
+    let mut sessions: Map[Bytes, u64] = map.new()
+    let route: Bytes = b"/photo.png"
+    map.insert(mut sessions, take route, value)
+    let (id, _) = reply_plan(sessions)
+    let left_literal = 0 + option.unwrap(map.get(sessions, b"/photo.png"))
+    let left_typed = 0u64 + option.unwrap(map.get(sessions, b"/photo.png"))
+    assert(left_literal == id)
+    assert(left_typed == id)
+    id
+}
+
+fn digit(bits: u16, pending: u16) -> u8 {
+    let alphabet = string.as_bytes("abcdefghijklmnopqrstuvwxyz234567")
+    let mut out: Bytes = list.new()
+    list.push(mut out, alphabet[(bits >> pending) & 31])
+    out[0]
+}
+
+fn nested_context(k: u64) -> i32 {
+    (int.narrow(k / 2) * 3) + 1
 }

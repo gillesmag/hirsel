@@ -444,6 +444,30 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         expect(ty)
     }
+    /// A scalar expectation supplies a missing operand type. A group with a
+    /// closed type or a call that already returns a view keeps that type, so
+    /// the operator can read it before checking its own operand types.
+    fn operand_hint(&mut self, e: NodeId, hint: Option<Want>) -> Option<Want> {
+        let want = hint?;
+        if want.payload != 0 || !self.is_numeric(want.ty) {
+            return hint;
+        }
+        match self.kind(e) {
+            // A nested operator applies the expectation to its own operands.
+            NodeKind::Binary => hint,
+            NodeKind::Path | NodeKind::Literal | NodeKind::Ascription => None,
+            NodeKind::Call if self.call_result_open(e) => hint,
+            NodeKind::Call
+                if self
+                    .named_callee(self.kids(e)[0])
+                    .is_some_and(|f| !has_param(&self.t, self.p.fns[f].result)) =>
+            {
+                None
+            }
+            _ => self.needs_operand_context(e).then_some(want),
+        }
+    }
+
     /// The operand after one of type `t`: a literal operand takes `t`; any other must
     /// have it, or operator `n` is refused (LANG-21, no mixed widths or kinds).
     /// An operand that synthesises its type. An operator reads its operands: a place of
@@ -476,6 +500,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 };
             }
             Ok(None) => {
+                let hint = self.operand_hint(e, hint);
                 let (t, v) = self.expr_hinted(e, hint);
                 return match self.t.kind(t) {
                     TyKind::View(x) => {

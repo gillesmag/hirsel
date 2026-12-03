@@ -1166,9 +1166,10 @@ that does not fit, a zero divisor or any other failure is refused there
 place in the evaluation order, which stays left to right for every other operand. A binary operator
 checks an operand that is not a literal operand first, and checks a literal operand against
 that operand's type; of two operands that are not literal operands, the left is checked
-first and gives the right its expected type. The operator's expected result reaches
-the operands where it determines their type. When a left call's parameter types
-leave its generic result open, the right operand can also supply a fixed type.
+first and gives the right its expected type. The operator's expected result can
+supply an operand type that needs context. A closed scalar or view keeps its
+type. When a left call's parameter types leave its generic result open, the right
+operand can also supply a fixed type.
 Evaluation still runs left to right. When both operands are literals, they take the
 expected type for an operator whose result is its operand type, and LANG-11 refuses
 them otherwise. So `1 + x`

@@ -319,6 +319,19 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
+    pub(in crate::body) fn needs_operand_context(&mut self, n: NodeId) -> bool {
+        let key = OpenDiscoveryKey::ExprNone(n);
+        let found = if let Some(&entry) = self.discovery.open.get(&key) {
+            entry
+        } else {
+            let ((ty, _), clean, waiting) = self.probe(|probe| probe.expr(n, None));
+            let entry = OpenDiscoveryResult { ty, clean, waiting };
+            self.discovery.open.insert(key, entry);
+            entry
+        };
+        !found.clean || found.waiting || found.ty == ERROR || has_hole(&self.t, found.ty)
+    }
+
     /// Type with `check` in a scratch checker, in discovery. It shares this
     /// checker's type arena so its types remain valid; its ownership changes,
     /// diagnostics and any IR stay private. Also returns whether it refused
