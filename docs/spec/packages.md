@@ -1675,7 +1675,9 @@ Only `update` writes selections. Use the same workspace transaction as `add`.
    selects the candidate of that version, and is refused when no eligible candidate has that version. An exact version bypasses only the [registry selection age policy](registry.md#5-client-selection-and-transport).
    A retired pin with a sole otherwise eligible young fix refuses and prints its exact upgrade command. No candidate
    accepted by every edge is the `diamond` refusal, naming the exact edges whose binders must
-   be republished. An identity a member provides is never selected: the member is its root.
+   be republished. When a retained exact edge blocks a registry candidate in selection, the
+   command names the candidate, the binder, and the pinned root. An identity a member provides
+   is never selected: the member is its root.
 3. **Write selections.** A row of `selections` is written for each identity whose selected
    root differs from what some edge records, with the selected root and a source that holds it;
    rows no edge needs any more are removed. A selection row never names a member.

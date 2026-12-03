@@ -111,7 +111,7 @@ struct Candidate {
 
 /// Incoming edges in the proposed graph, excluding manifest rows the command may rebind.
 #[derive(Default)]
-pub struct Constraints(BTreeMap<Id, Vec<Binding>>);
+pub struct Constraints(BTreeMap<Id, Vec<(Id, Binding)>>);
 
 impl Constraints {
     pub fn from_graph(
@@ -119,7 +119,7 @@ impl Constraints {
         libs: &Libraries,
         mutable: impl Fn(&Id, &str) -> bool,
     ) -> Self {
-        let mut edges = BTreeMap::<Id, Vec<Binding>>::new();
+        let mut edges = BTreeMap::<Id, Vec<(Id, Binding)>>::new();
         for (member_id, member) in &workspace.members {
             for (alias, id) in &member.aliases {
                 if !mutable(member_id, alias)
@@ -128,14 +128,17 @@ impl Constraints {
                     edges
                         .entry(id.clone())
                         .or_default()
-                        .push(Binding::Exact(*root));
+                        .push((member_id.clone(), Binding::Exact(*root)));
                 }
             }
         }
         for lib in libs.values() {
             for (id, binding) in lib.content.bindings.values() {
                 if binding.root().is_some() {
-                    edges.entry(id.clone()).or_default().push(*binding);
+                    edges
+                        .entry(id.clone())
+                        .or_default()
+                        .push((lib.content.id.clone(), *binding));
                 }
             }
         }
@@ -143,9 +146,28 @@ impl Constraints {
     }
 
     pub fn accepts(&self, id: &Id, root: Root, version: &Version) -> bool {
-        self.0
-            .get(id)
-            .is_none_or(|edges| edges.iter().all(|b| b.accepts(root, version)))
+        self.0.get(id).is_none_or(|edges| {
+            edges
+                .iter()
+                .all(|(_, binding)| binding.accepts(root, version))
+        })
+    }
+
+    /// The first exact pin that displaces the candidate, ordered by binder identity.
+    pub fn blocking_exact(&self, id: &Id, root: Root) -> Option<String> {
+        let (binder, pin) = self
+            .0
+            .get(id)?
+            .iter()
+            .filter_map(|(binder, binding)| match binding {
+                Binding::Exact(pin) if *pin != root => Some((binder, *pin)),
+                _ => None,
+            })
+            .min()?;
+        Some(crate::package_resolve::exact_pin(
+            &[binder.clone(), id.clone()],
+            pin,
+        ))
     }
 }
 
@@ -367,7 +389,7 @@ impl Registry {
         &mut self,
         query: &Query,
         pin: Option<(&Origin, Root, &str)>,
-        accepts: impl Fn(Root, &Version) -> bool,
+        mut accepts: impl FnMut(Root, &Version) -> bool,
     ) -> Result<Selection, Failure> {
         let name = &query.name;
         let origin = self.open(name, pin.map(|p| p.0))?;
@@ -399,10 +421,10 @@ impl Registry {
                 || before
                     .is_some_and(|(old, _, _)| v < old || (old.major == 0 && old.minor != v.minor))
                 || self.denied.contains(&candidate.leaf.root())
-                || !accepts(candidate.leaf.root(), v)
                 || statuses
                     .state(candidate.leaf.root())
                     .is_some_and(|s| s.disposition != Disposition::Active)
+                || !accepts(candidate.leaf.root(), v)
             {
                 continue;
             }

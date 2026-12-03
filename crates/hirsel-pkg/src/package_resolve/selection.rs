@@ -157,8 +157,17 @@ pub fn select(
             } else if let Err(error) = bind(&id, &edges, &libraries, None) {
                 refusal.get_or_insert(error);
             } else if let Some(version) = version {
-                refusal
-                    .get_or_insert_with(|| format!("no edge names {id} version {version}").into());
+                refusal.get_or_insert_with(|| {
+                    let mut reason = format!("no edge names {id} version {version}");
+                    if let Some(edge) = edges
+                        .iter()
+                        .find(|e| matches!(e.binding, Binding::Exact(_)))
+                    {
+                        reason.push('\n');
+                        reason.push_str(&exact_pin(&edge.path, edge.root));
+                    }
+                    reason.into()
+                });
             }
         }
         if next == selections {

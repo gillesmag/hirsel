@@ -176,6 +176,62 @@ fn snapshot(dir: &Path) -> [Option<Vec<u8>>; 2] {
 }
 
 #[test]
+fn update_plan_names_exact_pin_even_when_binder_hints_are_missing() {
+    let server = Server::start();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    config(dir, false);
+    fs::write(dir.join("hirsel.hcfg"), "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n").unwrap();
+    fs::write(dir.join("main.hirsel"), APP).unwrap();
+    let mut catalog = Catalog {
+        server: &server,
+        rows: Vec::new(),
+        hints: BTreeMap::new(),
+    };
+    let old = catalog.publish(NAME, "1.0.0", LIB, NOW - WAIT - 1, BTreeMap::new());
+    serve_log(&server, Log::Status, &[], true);
+    invoke(&server, dir, NOW, &["add", NAME, "--as", "j"], 0);
+    let next = catalog.publish(NAME, "1.0.1", LIB, NOW - WAIT, BTreeMap::new());
+    let bindings: BTreeMap<_, _> = [(
+        "json".into(),
+        (
+            Id {
+                name: NAME.into(),
+                major: 1,
+            },
+            Binding::Exact(old),
+        ),
+    )]
+    .into();
+    let binder = "fixture.test/wrap";
+    let (_, _, wrap, frame) = library(binder, "1.0.0", LIB, bindings.clone());
+    server.serve(HOST, &frame_path(wrap), compress(&frame, 1, false));
+    let manifest = dir.join("hirsel.hcfg");
+    let wrapped = fs::read_to_string(&manifest).unwrap().replace(
+        "dependencies: [",
+        &format!("dependencies: [(\"wrap\", Published(package: \"{binder}\", major: 1, root: \"{wrap}\", locator: Registry(\"https://alpha.test\"), authority: [])), "),
+    );
+    fs::write(manifest, wrapped).unwrap();
+    let before = snapshot(dir);
+    let args = ["update", "j", "--plan"];
+    let blocker = format!(
+        "{NAME}@1 1.0.1 {next} is blocked because {binder}@1 -> {NAME}@1 pins {old} exactly"
+    );
+    let refused = invoke(&server, dir, NOW, &args, 2);
+    assert!(refused.contains(&blocker), "{refused}");
+    assert!(
+        refused.contains("no version hints for fixture.test/wrap"),
+        "{refused}"
+    );
+    assert_eq!(snapshot(dir), before);
+
+    assert_eq!(catalog.publish(binder, "1.0.0", LIB, NOW, bindings), wrap);
+    let planned = invoke(&server, dir, NOW, &args, 0);
+    assert!(planned.contains(&blocker), "{planned}");
+    assert_eq!(snapshot(dir), before);
+}
+
+#[test]
 fn g6_cli_named_add_update_audit() {
     let server = Server::start();
     let scratch = tempfile::tempdir().unwrap();
@@ -297,12 +353,17 @@ fn g6_cli_named_add_update_audit() {
     let constrained_manifest = original.replace("dependencies: [",&format!("dependencies: [(\"wrap\", Published(package: \"fixture.test/wrap\", major: 1, root: \"{wrap}\", locator: Registry(\"https://alpha.test\"), authority: [])), "));
     fs::write(&manifest, constrained_manifest).unwrap();
     let constrained = snapshot(dir);
-    let rejected = run(&["update", "j@0.3.1"], 2);
-    assert!(
-        rejected.contains("no eligible registry release"),
-        "{rejected}"
-    );
-    assert_eq!(snapshot(dir), constrained);
+    for operand in ["j@0.3.1", "j"] {
+        let rejected = run(&["update", operand, "--plan"], 2);
+        assert!(
+            rejected.contains("no eligible registry release")
+                && rejected.contains(&format!(
+                    "fixture.test/wrap@1 -> fixture.test/json@0 pins {old} exactly"
+                )),
+            "{rejected}"
+        );
+        assert_eq!(snapshot(dir), constrained);
+    }
     fs::write(&manifest, &original).unwrap();
     run(&["update", "j@0.3.1"], 0);
     assert!(

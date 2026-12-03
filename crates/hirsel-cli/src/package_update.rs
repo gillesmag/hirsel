@@ -103,6 +103,7 @@ struct Rebound {
 struct Refresh<'a> {
     registry: hirsel_pkg::registry_select::Registry,
     constraints: hirsel_pkg::registry_select::Constraints,
+    blocked: BTreeMap<Id, String>,
     choices: BTreeMap<Id, BTreeSet<Root>>,
     editable: BTreeSet<(PathBuf, String, bool)>,
     workspace: &'a Workspace,
@@ -195,11 +196,32 @@ impl Refresh<'_> {
                     major: Some(id.major),
                     exact,
                 };
+                let mut blocked = None;
                 let choice = self.registry.select(
                     &query,
                     Some((origin, *before, if alias_scope { alias } else { &id.name })),
-                    |r, v| self.constraints.accepts(id, r, v),
-                )?;
+                    |root, version| {
+                        let accepts = self.constraints.accepts(id, root, version);
+                        if !accepts && blocked.is_none() {
+                            blocked = self.constraints.blocking_exact(id, root).map(|pin| {
+                                format!("{id} {version} {root} is blocked because {pin}")
+                            });
+                        }
+                        accepts
+                    },
+                );
+                let choice = match (choice, blocked) {
+                    (Ok(choice), Some(blocked)) => {
+                        self.blocked.insert(id.clone(), blocked);
+                        choice
+                    }
+                    (Err(error), Some(blocked))
+                        if error.is::<hirsel_pkg::registry_select::NoEligible>() =>
+                    {
+                        return Err(format!("{error}\n{blocked}").into());
+                    }
+                    (result, _) => result?,
+                };
                 let choice = choice.for_trial(self.store, young)?;
                 self.choices
                     .entry(id.clone())
@@ -353,6 +375,7 @@ pub(crate) fn execute(
         choices: Default::default(),
         editable: Default::default(),
         constraints: Default::default(),
+        blocked: Default::default(),
         workspace: &workspace,
         store: &store,
         fetched: BTreeSet::new(),
@@ -381,6 +404,7 @@ pub(crate) fn execute(
     let mut tried = BTreeSet::new();
     let (mut edits, rebound, young) = loop {
         refresh.choices.clear();
+        refresh.blocked.clear();
         refresh.rebound.clear();
         let mut young = YoungTrials::default();
         let mut root = Edit::new(&workspace, scope.try_clone()?, PathBuf::new())?;
@@ -501,7 +525,14 @@ pub(crate) fn execute(
     {
         return Err(format!("no dependency binds {name}").into());
     }
-    let mut findings = refresh.registry.graph(&trial, None)?;
+    let blocked: Vec<_> = refresh.blocked.into_values().collect();
+    let mut findings = refresh.registry.graph(&trial, None).map_err(|error| {
+        if blocked.is_empty() {
+            error
+        } else {
+            format!("{}\n{error}", blocked.join("\n")).into()
+        }
+    })?;
     hirsel_pkg::registry_select::require_active(&findings)?;
     let mut checked = crate::package_audit::check(compiler, &trial, None)?;
     if let Some(shared) = Manifest::parse(
@@ -563,6 +594,7 @@ pub(crate) fn execute(
         .into_iter()
         .map(|(id, f)| (id.to_string(), f))
         .collect();
+    report.blocked = blocked;
     let prior = old
         .as_ref()
         .filter(|old| report.matches_previous(old))

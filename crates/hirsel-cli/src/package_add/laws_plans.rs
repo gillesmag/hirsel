@@ -149,6 +149,37 @@ fn package_edit_plans_match_applied_files() {
 }
 
 #[test]
+fn update_plan_names_a_transitive_exact_pin_without_a_direct_row() {
+    let law = PackageLaw::new();
+    law.fixture_json();
+    wrap(&law, "app/wrap.hpkg");
+    law.app(
+        "app",
+        &format!("dependencies: [{}],", exact_row("wrap", 1, PACKAGE_W)),
+    );
+    PackageLaw::pass(law.run(&["lock", "app"]));
+    let before = fs::read(law.path("app/hirsel.lock")).unwrap();
+    let (status, out, error) = result(
+        invocation_command(
+            &law,
+            "app",
+            "update",
+            &["fixture.test/json@1.0.1", "--offline", "--plan"],
+        )
+        .output()
+        .unwrap(),
+    );
+    assert_eq!(status, Some(2), "{out}\n{error}");
+    assert!(
+        error.contains(&format!(
+            "local/app@1 -> fixture.test/wrap@1 -> fixture.test/json@1 pins {PACKAGE_X} exactly"
+        )),
+        "{error}"
+    );
+    assert_eq!(fs::read(law.path("app/hirsel.lock")).unwrap(), before);
+}
+
+#[test]
 fn package_edit_rebinds_an_unreadable_locked_root() {
     use serde_json::json;
     for (command, damaged) in [("add", false), ("update", true)] {

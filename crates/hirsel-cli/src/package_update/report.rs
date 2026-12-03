@@ -222,6 +222,7 @@ fn verdict(value: Option<&Verdict>) -> String {
 
 pub(super) struct Report {
     pub(super) registry: BTreeMap<String, hirsel_pkg::registry_select::Finding>,
+    pub(super) blocked: Vec<String>,
     changes: BTreeMap<Id, Change>,
     written: BTreeMap<String, String>,
     removed: Vec<String>,
@@ -319,6 +320,7 @@ impl Report {
         tested.dedup();
         Self {
             registry: Default::default(),
+            blocked: Vec::new(),
             changes,
             written,
             removed,
@@ -355,10 +357,14 @@ impl Report {
             "registry": self.registry,
             "changed": self.changes.values().collect::<Vec<_>>(),
             "tested": self.tested, "fetched": self.fetched,
+            "blocked": self.blocked,
         })
     }
 
     pub(super) fn print(&self, result: &str) {
+        for reason in &self.blocked {
+            println!("{reason}");
+        }
         for (id, finding) in &self.registry {
             crate::package_audit::registry::report(&finding, id);
         }
