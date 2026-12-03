@@ -1881,6 +1881,7 @@ dependencies = [
  "hirsel-core-net",
  "hirsel-rt-kernel",
  "hirsel-tape-format",
+ "hirsel-tls",
  "io-uring",
  "libc",
  "ring",

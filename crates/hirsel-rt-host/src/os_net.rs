@@ -841,6 +841,11 @@ unsafe fn client_stream(state: &mut HandshakeState) -> Result<Stream, Outcome> {
             Stream::platform(name, alpn, presenting, tx_capacity)
         });
     }
+    let auth = if matches!(state.pin, hirsel_core_net::TlsTrust::Roots(_)) {
+        hirsel_tls::PeerAuth::PrivatePkix
+    } else {
+        hirsel_tls::PeerAuth::PublicPkix
+    };
     let roots = match state.roots.take() {
         Some(roots) => roots,
         None => off_slot(HostCall::Bounded, || {
@@ -855,7 +860,7 @@ unsafe fn client_stream(state: &mut HandshakeState) -> Result<Stream, Outcome> {
             Some(presenting) => cache.presenting_config(roots, alpn, presenting.clone()),
             None => cache.client_config(roots, alpn, cacheable),
         };
-        config.and_then(|config| Stream::new(name, config, presenting, tx_capacity))
+        config.and_then(|config| Stream::new(name, config, auth, presenting, tx_capacity))
     })
 }
 

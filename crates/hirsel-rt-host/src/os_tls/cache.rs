@@ -401,12 +401,11 @@ impl Cache {
         {
             return Ok(config.clone());
         }
-        let mut config =
-            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .map_err(protocol_error)?
-                .with_root_certificates(roots.clone())
-                .with_no_client_auth();
+        let mut config = ClientConfig::builder_with_provider(hirsel_tls::public_provider())
+            .with_safe_default_protocol_versions()
+            .map_err(protocol_error)?
+            .with_root_certificates(roots.clone())
+            .with_no_client_auth();
         #[cfg(all(feature = "unit-check", target_vendor = "apple"))]
         if let Some(now) = super::platform::test_trust().and_then(|test| test.now) {
             config.time_provider = Arc::new(super::platform::ProviderClock { now: Some(now) });
@@ -442,12 +441,11 @@ impl Cache {
         alpn: Vec<Vec<u8>>,
         presenting: Arc<super::Presenting>,
     ) -> Result<Arc<ClientConfig>, Outcome> {
-        let mut config =
-            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_protocol_versions(&[&rustls::version::TLS13])
-                .map_err(protocol_error)?
-                .with_root_certificates(roots)
-                .with_client_cert_resolver(presenting);
+        let mut config = ClientConfig::builder_with_provider(hirsel_tls::public_provider())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(protocol_error)?
+            .with_root_certificates(roots)
+            .with_client_cert_resolver(presenting);
         #[cfg(all(feature = "unit-check", target_vendor = "apple"))]
         if let Some(now) = super::platform::test_trust().and_then(|test| test.now) {
             config.time_provider = Arc::new(super::platform::ProviderClock { now: Some(now) });

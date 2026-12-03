@@ -49,6 +49,8 @@ pub(crate) enum Handshake {
 }
 
 pub struct Stream {
+    name: Name,
+    auth: hirsel_tls::PeerAuth,
     trust: Option<platform::Job>,
     tls: rustls_stream::RustlsStream,
     verifier: Option<Arc<platform::Deferred>>,
@@ -61,10 +63,11 @@ impl Stream {
     pub(crate) fn new(
         name: Name,
         config: Arc<ClientConfig>,
+        auth: hirsel_tls::PeerAuth,
         presenting: Option<Arc<Presenting>>,
         tx_capacity: usize,
     ) -> Result<Self, Outcome> {
-        Self::with_config(name, config, None, presenting, tx_capacity)
+        Self::with_config(name, config, auth, None, presenting, tx_capacity)
     }
 
     pub(crate) fn platform(
@@ -74,12 +77,20 @@ impl Stream {
         tx_capacity: usize,
     ) -> Result<Self, Outcome> {
         let (config, verifier) = platform::configure(alpn, presenting.clone())?;
-        Self::with_config(name, config, Some(verifier), presenting, tx_capacity)
+        Self::with_config(
+            name,
+            config,
+            hirsel_tls::PeerAuth::PublicPkix,
+            Some(verifier),
+            presenting,
+            tx_capacity,
+        )
     }
 
     fn with_config(
         name: Name,
         config: Arc<ClientConfig>,
+        auth: hirsel_tls::PeerAuth,
         verifier: Option<Arc<platform::Deferred>>,
         presenting: Option<Arc<Presenting>>,
         tx_capacity: usize,
@@ -93,6 +104,8 @@ impl Stream {
         let connection =
             UnbufferedClientConnection::new(config, server_name).map_err(protocol_error)?;
         Ok(Self {
+            name,
+            auth,
             tls: rustls_stream::RustlsStream::new(connection),
             verifier,
             presenting,
@@ -145,6 +158,13 @@ impl Stream {
             self.tls.shutdown(fd);
             return Err(outcome);
         }
+        let evidence = hirsel_tls::PeerEvidence::from_tls(
+            &self.tls.connection,
+            hirsel_tls::TlsProfile::PublicWeb1,
+            self.auth,
+            Some(self.name.text()),
+        )
+        .map_err(|_| tls_failure(4, 0))?;
         let chosen = self.tls.connection.alpn_protocol().unwrap_or_default();
         let len = chosen.len();
         protocol[..len].copy_from_slice(chosen);
@@ -163,8 +183,10 @@ impl Stream {
                     kernel,
                     self.tls.rx,
                     self.tx_capacity,
+                    evidence,
                 )?)
             } else {
+                self.tls.evidence = Some(evidence);
                 Box::new(self.tls)
             };
         Ok((len, binding, stream))

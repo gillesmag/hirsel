@@ -379,3 +379,73 @@ pub(super) fn committed_final_slot(run: &mut Run, first_slot: usize) {
         peer.join().unwrap();
     }
 }
+
+pub(super) fn resumption(run: &mut Run, second: HandshakeKind) {
+    const PROTOCOL: &[u8] = b"http/1.1";
+    let listener = listener();
+    let port = listener.local_addr().unwrap().port();
+    let config = Arc::new(certificate_config(&[PROTOCOL]));
+    let peer = thread::spawn(move || {
+        let kinds = std::array::from_fn::<_, 2, _>(|_| {
+            let socket = crate::loopback::accept_local(&listener).unwrap();
+            let mut server =
+                StreamOwned::new(ServerConnection::new(config.clone()).unwrap(), socket);
+            server_handshake(&mut server).unwrap();
+            server.write_all(b"!").unwrap();
+            server.conn.handshake_kind().unwrap()
+        });
+        let wrong = certificate_for(
+            include_bytes!("../../../../testdata/tls/beta.pem"),
+            include_bytes!("../../../../testdata/tls/beta.key.pem"),
+            &[PROTOCOL],
+        );
+        // A replacement server has no corresponding session and must present its leaf.
+        let socket = crate::loopback::accept_local(&listener).unwrap();
+        let mut server = StreamOwned::new(ServerConnection::new(Arc::new(wrong)).unwrap(), socket);
+        assert!(server_handshake(&mut server).is_err());
+        kinds
+    });
+    let digest = ALPHA_DIGEST.trim();
+    let expected =
+        std::array::from_fn(|i| u64::from_str_radix(&digest[i * 16..][..16], 16).unwrap());
+    for expected_kind in [HandshakeKind::Full, second] {
+        let key = run.connect(port);
+        let result = run.upgrade(key, b"alpha.test", Some(CA), &[PROTOCOL]);
+        assert_eq!(
+            (result.outcome.error, result.outcome.written),
+            (IoError::OK, 1)
+        );
+        assert_eq!(result.peer, expected);
+        let receipt = run.files.tls_peer_evidence(result.outcome.value).unwrap();
+        assert_eq!(receipt.version, rustls::ProtocolVersion::TLSv1_3);
+        assert_eq!(receipt.group, Some(rustls::NamedGroup::X25519));
+        assert_eq!(receipt.name.as_deref(), Some("alpha.test"));
+        assert_eq!(receipt.alpn.as_deref(), Some(PROTOCOL));
+        assert_eq!(receipt.resumed, expected_kind == HandshakeKind::Resumed);
+        // The first application read also processes any pending TLS 1.3 tickets.
+        let mut byte = 0;
+        let mut buffer = Buffer {
+            data: &mut byte,
+            len: 0,
+            capacity: 1,
+        };
+        let out = unsafe {
+            hirsel_core_host_recv_bounded(
+                &raw mut *run.context,
+                key | 1,
+                &mut buffer,
+                1,
+                0,
+                0,
+                0,
+                3,
+            )
+        };
+        assert_eq!((out.error, out.value, byte), (IoError::OK, 1, b'!'));
+        run.release_halves(key);
+    }
+    let key = run.connect(port);
+    let result = run.upgrade(key, b"alpha.test", Some(CA), &[PROTOCOL]);
+    assert_error(result.outcome, tls_failure(0, 1));
+    assert_eq!(peer.join().unwrap(), [HandshakeKind::Full, second]);
+}

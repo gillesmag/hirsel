@@ -691,6 +691,11 @@ unsafe fn unit_detach(
 }
 
 impl Files {
+    /// Verified metadata for either half of an installed OS TLS stream.
+    pub fn tls_peer_evidence(&self, key: u64) -> Option<&hirsel_tls::PeerEvidence> {
+        self.tls_sessions.get(&(key & !3))?.peer_evidence()
+    }
+
     pub fn handle(&mut self) -> *mut hirsel_core_net::Sockets {
         std::ptr::from_mut(self).cast()
     }

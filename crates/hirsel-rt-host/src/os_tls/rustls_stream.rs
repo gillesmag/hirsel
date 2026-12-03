@@ -4,6 +4,7 @@ use rustls::unbuffered::{ConnectionState, EncryptError};
 /// Drives the handshake for both versions and keeps rustls in charge of TLS 1.2
 /// application records. TLS 1.3 only uses its receive slot after the handshake.
 pub(super) struct RustlsStream {
+    pub(super) evidence: Option<hirsel_tls::PeerEvidence>,
     pub(super) connection: UnbufferedClientConnection,
     pub(super) rx: Slot,
     tx: Slot,
@@ -17,6 +18,7 @@ impl RustlsStream {
     pub(super) fn new(connection: UnbufferedClientConnection) -> Self {
         Self {
             connection,
+            evidence: None,
             rx: Slot::bulk(),
             tx: Slot::new(MAX_WIRE * 2),
             offered: 0,
@@ -236,6 +238,10 @@ impl crate::net::Commit for RustlsStream {
 }
 
 impl SecureStream for RustlsStream {
+    fn peer_evidence(&self) -> Option<&hirsel_tls::PeerEvidence> {
+        self.evidence.as_ref()
+    }
+
     fn receive(&mut self, fd: i32, plaintext: &mut [u8]) -> Option<Outcome> {
         if plaintext.is_empty() {
             return Some(self.read_end.unwrap_or_else(|| count(0)));

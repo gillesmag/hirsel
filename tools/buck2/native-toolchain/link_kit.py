@@ -97,9 +97,26 @@ LINUX_LIBRARIES = {
 }
 DARWIN_BANNED = {"_fsync": "fcntl(F_FULLFSYNC)", "_fdatasync": "fcntl(F_FULLFSYNC)"}
 LOADER_NAMES = {"dlopen", "dlsym", "dlvsym", "dlmopen", "__libc_dlopen_mode", "__libc_dlsym"}
-# The compiler worker uses dlsym to resolve pinned guest exports. No foreign
-# archive's base list includes it.
-DARWIN_RUNTIME_EXPORTS = ("_dlsym",)
+# The compiler worker uses dlsym to resolve pinned guest exports. The hosted
+# TLS provider uses AWS-LC, which links these libc and pthread entry points.
+# Keep both sets of imports outside the foreign archive base list.
+DARWIN_RUNTIME_EXPORTS = (
+    "___cxa_atexit",
+    "___memcpy_chk",
+    "___memset_chk",
+    "_bsearch",
+    "_dlsym",
+    "_pthread_getspecific",
+    "_pthread_key_create",
+    "_pthread_rwlock_destroy",
+    "_pthread_rwlock_init",
+    "_pthread_rwlock_rdlock",
+    "_pthread_rwlock_unlock",
+    "_pthread_rwlock_wrlock",
+    "_pthread_setspecific",
+    "_sscanf",
+    "_strtol",
+)
 
 CRT_FLAGS = ["-std=c11", "-O2", "-fPIC", "-DCRT_HAS_INITFINI_ARRAY", "-Wno-pedantic"]
 # LLVM's own static libunwind configuration (libunwind/CMakeLists.txt defaults

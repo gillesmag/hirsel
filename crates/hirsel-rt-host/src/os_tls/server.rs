@@ -464,7 +464,7 @@ static PROVIDER: std::sync::OnceLock<Arc<rustls::crypto::CryptoProvider>> =
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     PROVIDER
-        .get_or_init(|| Arc::new(rustls::crypto::ring::default_provider()))
+        .get_or_init(|| hirsel_tls::public_provider())
         .clone()
 }
 
@@ -712,6 +712,20 @@ impl Handshake {
             .peer_certificates()
             .and_then(|chain| chain.first())
             .cloned();
+        let (auth, name) = match &client_leaf {
+            Some(leaf) => (
+                hirsel_tls::PeerAuth::PrivatePkix,
+                client_name(leaf.as_ref()).map(|name| name.text()),
+            ),
+            None => (hirsel_tls::PeerAuth::NoClientCertificate, None),
+        };
+        let evidence = hirsel_tls::PeerEvidence::from_tls(
+            &self.connection,
+            hirsel_tls::TlsProfile::PublicWeb1,
+            auth,
+            name,
+        )
+        .map_err(|_| tls_failure(4, 0))?;
         let (secrets, kernel) = self
             .connection
             .dangerous_into_kernel_connection()
@@ -720,7 +734,7 @@ impl Handshake {
             protocol,
             client_leaf,
             stream: Box::new(super::records::Records::new(
-                secrets, kernel, self.rx, capacity,
+                secrets, kernel, self.rx, capacity, evidence,
             )?),
         })
     }

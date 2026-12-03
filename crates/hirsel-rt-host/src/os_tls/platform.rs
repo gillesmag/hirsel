@@ -108,7 +108,7 @@ pub(super) fn configure(
     alpn: Vec<Vec<u8>>,
     presenting: Option<Arc<super::Presenting>>,
 ) -> Result<(Arc<ClientConfig>, Arc<Deferred>), Outcome> {
-    let crypto = Arc::new(rustls::crypto::ring::default_provider());
+    let crypto = hirsel_tls::public_provider();
     #[cfg(all(feature = "unit-check", target_vendor = "apple"))]
     let test = test_trust();
     let clock = Arc::new(ProviderClock {

@@ -246,6 +246,10 @@ fn served(run: &mut Run, server: &Server, name: &str, offered: &[&[u8]], alpn: &
     let secret = run.serving_key(name, b"tls_serve");
     let accepted = run.serve(hello.value, &[&leaf], secret, alpn);
     assert_eq!(accepted.error, IoError::OK, "{name}");
+    let receipt = run.files.tls_peer_evidence(accepted.value).unwrap();
+    assert_eq!(receipt.version, rustls::ProtocolVersion::TLSv1_3);
+    assert_eq!(receipt.group, Some(rustls::NamedGroup::X25519));
+    assert!(receipt.name.is_none());
     let sent = unsafe {
         hirsel_core_host_send_pair(
             &raw mut *run.context,

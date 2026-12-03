@@ -460,6 +460,7 @@ impl Drop for ZcTx {
 }
 
 pub(super) struct Records<D: Side> {
+    evidence: hirsel_tls::PeerEvidence,
     handshake: PostHandshake<D>,
     tx_key: TrafficKey,
     rx_key: TrafficKey,
@@ -484,6 +485,7 @@ impl<D: Side> Records<D> {
         kernel: KernelConnection<D>,
         rx: Slot,
         capacity: usize,
+        evidence: hirsel_tls::PeerEvidence,
     ) -> Result<Self, Outcome> {
         let limit = kernel
             .negotiated_cipher_suite()
@@ -495,6 +497,7 @@ impl<D: Side> Records<D> {
         #[cfg(feature = "unit-check")]
         let tx_limit = TX_TEST_LIMIT.take().unwrap_or(tx_limit);
         Ok(Self {
+            evidence,
             handshake: PostHandshake {
                 kernel,
                 fragment: Vec::new(),
@@ -795,6 +798,10 @@ impl<D: Side> crate::net::Commit for Records<D> {
 }
 
 impl<D: Side> SecureStream for Records<D> {
+    fn peer_evidence(&self) -> Option<&hirsel_tls::PeerEvidence> {
+        Some(&self.evidence)
+    }
+
     fn receive(&mut self, fd: i32, destination: &mut [u8]) -> Option<Outcome> {
         if destination.is_empty() {
             return Some(self.read_end.unwrap_or_else(|| count(0)));

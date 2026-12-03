@@ -56,12 +56,11 @@ fn sts_config(roots: Option<&str>) -> Result<Arc<ClientConfig>, Outcome> {
         ),
     };
     // TLS 1.3 only: its records are opened in this exchange's own buffers.
-    let mut config =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .map_err(|e| tls_net(crate::os_tls::protocol_error(e)))?
-            .with_root_certificates(store)
-            .with_no_client_auth();
+    let mut config = ClientConfig::builder_with_provider(hirsel_tls::public_provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| tls_net(crate::os_tls::protocol_error(e)))?
+        .with_root_certificates(store)
+        .with_no_client_auth();
     config.enable_secret_extraction = true;
     let config = Arc::new(config);
     // A rotated roots file replaces its earlier configuration.
@@ -130,7 +129,7 @@ pub(super) fn assume_role(
         &body,
     ]);
     drop(body);
-    let (reply, range) = tls_exchange(connection, tcp, &post, deadline)?;
+    let (reply, range) = tls_exchange(connection, tcp, source, &post, deadline)?;
     let credentials = element(&reply[range], b"Credentials")?;
     let secret = text(element(credentials, b"SecretAccessKey")?)?;
     if secret.is_empty() {
@@ -155,6 +154,7 @@ const TLS_WIRE: usize = 5 + 16 * 1024 + 2048;
 fn tls_exchange(
     mut connection: UnbufferedClientConnection,
     mut tcp: TcpStream,
+    source: &StsSource,
     request: &[u8],
     deadline: Option<u64>,
 ) -> Result<(Zeroizing<Vec<u8>>, std::ops::Range<usize>), Outcome> {
@@ -225,6 +225,19 @@ fn tls_exchange(
             return Err(tls(5));
         }
     }
+    let auth = if source.roots.is_some() {
+        hirsel_tls::PeerAuth::PrivatePkix
+    } else {
+        hirsel_tls::PeerAuth::PublicPkix
+    };
+    hirsel_tls::PeerEvidence::from_tls(
+        &connection,
+        hirsel_tls::TlsProfile::PublicWeb1,
+        auth,
+        Some(source.host.clone()),
+    )
+    .map_err(|_| tls(4))?
+    .trace();
     let mut records = crate::os_tls::OwnedRecords::new(connection).map_err(tls_net)?;
     records.seal(&mut outgoing, request).map_err(tls_net)?;
     send(&mut tcp, &mut outgoing)?;
