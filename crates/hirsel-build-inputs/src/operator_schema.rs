@@ -2,14 +2,25 @@
 use hirsel_core_syntax::{NodeId, NodeKind, ParseMode, Symbols, SyntaxFile, parse};
 use std::fmt::Write;
 
-pub fn generate(source: &str) -> String {
+pub fn generate(operator_source: &str, edge_policy_source: &str) -> String {
+    let mut out = String::new();
+    generate_operator(&mut out, operator_source);
+    generate_external_wire(
+        &mut out,
+        "edge-policy-schema.hirsel",
+        edge_policy_source,
+        "hirsel_config_schema::pkg_v1",
+    );
+    out
+}
+
+fn generate_operator(out: &mut String, source: &str) {
     let parsed = parse(source, ParseMode::Source, &mut Symbols::default());
     assert!(
         parsed.diagnostics.is_empty() && parsed.resource_refusal.is_none(),
         "cannot parse operator.hirsel: {:?}",
         parsed.diagnostics
     );
-    let mut out = String::new();
     let file = &parsed.syntax;
     for item in file.items() {
         if file.tree.node(item.root).kind != NodeKind::TypeDecl {
@@ -20,21 +31,14 @@ pub fn generate(source: &str) -> String {
             offset: item.file_offset as usize,
         };
         let children = file.tree.children(item.root);
-        if !children.iter().any(|&n| {
-            schema.kind(n) == NodeKind::Bounds
-                && file
-                    .tree
-                    .children(n)
-                    .iter()
-                    .any(|&b| schema.name(b) == "codec")
-        }) {
+        if !schema.has_codec_bound(children) {
             continue;
         }
         let name = schema.name(item.root);
         for &node in children {
             match schema.kind(node) {
-                NodeKind::Fields => schema.record(&mut out, name, node),
-                NodeKind::Variants => schema.sum(&mut out, name, node),
+                NodeKind::Fields => schema.record(out, name, node),
+                NodeKind::Variants => schema.sum(out, name, node),
                 NodeKind::Generics | NodeKind::CodecVia => {
                     panic!("unsupported operator codec declaration {name}");
                 }
@@ -42,7 +46,41 @@ pub fn generate(source: &str) -> String {
             }
         }
     }
-    out
+}
+
+fn generate_external_wire(out: &mut String, label: &str, source: &str, module_path: &str) {
+    let parsed = parse(source, ParseMode::Source, &mut Symbols::default());
+    assert!(
+        parsed.diagnostics.is_empty() && parsed.resource_refusal.is_none(),
+        "cannot parse {label}: {:?}",
+        parsed.diagnostics
+    );
+    let file = &parsed.syntax;
+    for item in file.items() {
+        if file.tree.node(item.root).kind != NodeKind::TypeDecl {
+            continue;
+        }
+        let schema = Schema {
+            file,
+            offset: item.file_offset as usize,
+        };
+        let children = file.tree.children(item.root);
+        if !schema.has_codec_bound(children) {
+            continue;
+        }
+        let name = schema.name(item.root);
+        let target = format!("{module_path}::{name}");
+        for &node in children {
+            match schema.kind(node) {
+                NodeKind::Fields => schema.external_record(out, name, &target, node),
+                NodeKind::Variants => schema.external_sum(out, name, &target, node),
+                NodeKind::Generics | NodeKind::CodecVia => {
+                    panic!("unsupported {label} codec declaration {name}");
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 struct Schema<'a> {
@@ -58,6 +96,18 @@ impl<'a> Schema<'a> {
     fn name(&self, node: NodeId) -> &'a str {
         let token = self.file.tree.node(node).token.expect("schema name");
         self.file.tree.token_text(&self.file.source, token)
+    }
+
+    fn has_codec_bound(&self, children: &[NodeId]) -> bool {
+        children.iter().any(|&n| {
+            self.kind(n) == NodeKind::Bounds
+                && self
+                    .file
+                    .tree
+                    .children(n)
+                    .iter()
+                    .any(|&b| self.name(b) == "codec")
+        })
     }
 
     fn ty(&self, node: NodeId) -> String {
@@ -127,20 +177,139 @@ impl<'a> Schema<'a> {
         for (field, ty) in &fields {
             writeln!(out, "    pub(crate) {field}: {ty},").unwrap();
         }
-        writeln!(out, "}}\nimpl Wire for {name} {{").unwrap();
-        writeln!(out, "    fn put(&self, w: &mut Writer) {{").unwrap();
-        for (field, _) in &fields {
-            writeln!(out, "        self.{field}.put(w);").unwrap();
+        writeln!(out, "}}").unwrap();
+        let field_names: Vec<_> = fields.iter().map(|(field, _)| *field).collect();
+        write_record_wire(out, name, &field_names);
+    }
+
+    fn external_record(&self, out: &mut String, name: &str, target: &str, node: NodeId) {
+        let fields: Vec<_> = self
+            .file
+            .tree
+            .children(node)
+            .iter()
+            .copied()
+            .filter(|&field| self.kind(field) != NodeKind::Was)
+            .map(|field| {
+                assert_eq!(self.kind(field), NodeKind::Field, "{name}");
+                assert!(
+                    !self.file.tree.children(field).is_empty(),
+                    "expected a field type in {name}"
+                );
+                self.name(field)
+            })
+            .collect();
+        write_record_wire(out, target, &fields);
+    }
+
+    fn external_sum(&self, out: &mut String, name: &str, target: &str, node: NodeId) {
+        enum ExternalVariant<'a> {
+            Unit(&'a str),
+            Positional(&'a str, usize),
+            Labelled(&'a str, Vec<&'a str>),
+        }
+        let variants: Vec<_> = self
+            .file
+            .tree
+            .children(node)
+            .iter()
+            .map(|&variant| {
+                assert_eq!(self.kind(variant), NodeKind::Variant, "{name}");
+                let variant_name = self.name(variant);
+                let payloads: Vec<_> = self
+                    .file
+                    .tree
+                    .children(variant)
+                    .iter()
+                    .copied()
+                    .filter(|&child| self.kind(child) != NodeKind::Was)
+                    .collect();
+                if payloads.is_empty() {
+                    ExternalVariant::Unit(variant_name)
+                } else if self.file.tree.node(payloads[0]).token.is_some() {
+                    let fields = payloads.into_iter().map(|f| self.name(f)).collect();
+                    ExternalVariant::Labelled(variant_name, fields)
+                } else {
+                    ExternalVariant::Positional(variant_name, payloads.len())
+                }
+            })
+            .collect();
+        writeln!(out, "impl Wire for {target} {{").unwrap();
+        writeln!(
+            out,
+            "    fn put(&self, w: &mut Writer) {{\n        match self {{"
+        )
+        .unwrap();
+        for (tag, variant) in variants.iter().enumerate() {
+            match variant {
+                ExternalVariant::Unit(variant_name) => {
+                    writeln!(
+                        out,
+                        "            Self::{variant_name} => {{\n                w.u32({tag});\n            }}"
+                    )
+                    .unwrap();
+                }
+                ExternalVariant::Positional(variant_name, count) => {
+                    let bindings: Vec<_> = (0..*count).map(|i| format!("x{i}")).collect();
+                    writeln!(
+                        out,
+                        "            Self::{variant_name}({}) => {{\n                w.u32({tag});",
+                        bindings.join(", ")
+                    )
+                    .unwrap();
+                    for binding in &bindings {
+                        writeln!(out, "                {binding}.put(w);").unwrap();
+                    }
+                    writeln!(out, "            }}").unwrap();
+                }
+                ExternalVariant::Labelled(variant_name, fields) => {
+                    writeln!(
+                        out,
+                        "            Self::{variant_name} {{ {} }} => {{\n                w.u32({tag});",
+                        fields.join(", ")
+                    )
+                    .unwrap();
+                    for field in fields {
+                        writeln!(out, "                {field}.put(w);").unwrap();
+                    }
+                    writeln!(out, "            }}").unwrap();
+                }
+            }
         }
         writeln!(
             out,
-            "    }}\n    fn get(r: &mut Reader<'_>) -> io::Result<Self> {{"
+            "        }}\n    }}\n    fn get(r: &mut Reader<'_>) -> io::Result<Self> {{"
         )
         .unwrap();
-        writeln!(out, "        Ok(Self {{").unwrap();
-        for (field, _) in &fields {
-            writeln!(out, "            {field}: Wire::get(r)?,").unwrap();
+        writeln!(out, "        Ok(match r.u32()? {{").unwrap();
+        for (tag, variant) in variants.iter().enumerate() {
+            match variant {
+                ExternalVariant::Unit(variant_name) => {
+                    writeln!(out, "            {tag} => Self::{variant_name},").unwrap();
+                }
+                ExternalVariant::Positional(variant_name, count) => {
+                    let reads = vec!["Wire::get(r)?"; *count].join(", ");
+                    writeln!(out, "            {tag} => Self::{variant_name}({reads}),").unwrap();
+                }
+                ExternalVariant::Labelled(variant_name, fields) => {
+                    let reads = fields
+                        .iter()
+                        .map(|field| format!("{field}: Wire::get(r)?"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    writeln!(
+                        out,
+                        "            {tag} => Self::{variant_name} {{ {reads} }},"
+                    )
+                    .unwrap();
+                }
+            }
         }
+        let error = match name {
+            "Exposure" => "invalid route exposure".into(),
+            _ => format!("edge policy {} tag", name.to_ascii_lowercase()),
+        };
+        writeln!(out, "            _ => return Err(malformed({error:?})),").unwrap();
         writeln!(out, "        }})\n    }}\n}}").unwrap();
     }
 
@@ -233,6 +402,24 @@ impl<'a> Schema<'a> {
     }
 }
 
+fn write_record_wire(out: &mut String, target: &str, fields: &[&str]) {
+    writeln!(out, "impl Wire for {target} {{").unwrap();
+    writeln!(out, "    fn put(&self, w: &mut Writer) {{").unwrap();
+    for field in fields {
+        writeln!(out, "        self.{field}.put(w);").unwrap();
+    }
+    writeln!(
+        out,
+        "    }}\n    fn get(r: &mut Reader<'_>) -> io::Result<Self> {{"
+    )
+    .unwrap();
+    writeln!(out, "        Ok(Self {{").unwrap();
+    for field in fields {
+        writeln!(out, "            {field}: Wire::get(r)?,").unwrap();
+    }
+    writeln!(out, "        }})\n    }}\n}}").unwrap();
+}
+
 fn rust_variant<'a>(ty: &str, written: &'a str) -> &'a str {
     if (ty, written) == ("Class", "NotInstalledClass") {
         return "NotInstalledAfterRecovery";
@@ -261,5 +448,34 @@ fn constructor(ty: &str, variant: &str, fields: &[String]) -> String {
         variant.into()
     } else {
         format!("{variant}({})", fields.join(", "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn generates_external_edge_policy_wire_and_skips_non_codec_types() {
+        let operator = r#"
+pub type Forward: codec + send = Http(List[runner.EdgePolicy]) | Stream
+"#;
+        let edge_policy = r#"
+pub type EdgePeer: codec + shareable + send {
+    cidrs: List[String],
+    header: String,
+}
+pub type Exposure: key + codec + shareable + send = Public | Private
+pub opaque type CompiledEdgePolicy: shareable + send {
+    prefix: Option[String],
+}
+"#;
+        let out = super::generate(operator, edge_policy);
+        assert!(out.contains("impl Wire for hirsel_config_schema::pkg_v1::EdgePeer {"));
+        assert!(out.contains("self.cidrs.put(w);\n        self.header.put(w);"));
+        assert!(out.contains("impl Wire for hirsel_config_schema::pkg_v1::Exposure {"));
+        assert!(out.contains("0 => Self::Public,"));
+        assert!(out.contains("1 => Self::Private,"));
+        assert!(!out.contains("struct EdgePeer"));
+        assert!(!out.contains("enum Exposure"));
+        assert!(!out.contains("CompiledEdgePolicy"));
     }
 }

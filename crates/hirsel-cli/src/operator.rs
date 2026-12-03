@@ -1,6 +1,7 @@
 //! The operator wire on `STATE/operator.sock` (launch.md "The operator socket"), as the CLI
 //! speaks it. The build derives the types and codecs from the declarations in
-//! `core/programs/platform/operator.hirsel`. One connection carries one exchange.
+//! `core/programs/platform/operator.hirsel` and `core/programs/runner/edge-policy-schema.hirsel`.
+//! One connection carries one exchange.
 use crate::launcher::session::{
     Attempt, Grants, Group, Reader, Wire, Writer, get_object_key, malformed, put_object_key,
 };
