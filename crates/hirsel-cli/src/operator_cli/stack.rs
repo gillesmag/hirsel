@@ -3,6 +3,7 @@ use super::{
     config::Declaration,
     context::Target,
     conversation::{Exchange, locate},
+    decision::{self, DeployApprove},
     finite::{Envelope, Failure},
     receipt::{Inputs, Location},
     submit::save_intent,
@@ -17,12 +18,14 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn submit(
     inputs: Inputs,
     declaration: Declaration,
     target: &Target,
     request: &[u8],
     plan: bool,
+    approve: Option<&DeployApprove>,
     wait: Option<&Wait>,
     env: &mut Envelope<'_>,
 ) -> Result<(), Failure> {
@@ -150,6 +153,19 @@ pub(super) fn submit(
             plan,
         }
         .run(&ask, &mut child)?;
+        if let Some(approve) = approve {
+            decision::auto_approve(
+                target,
+                authority,
+                &id,
+                &loc,
+                upload.as_ref(),
+                None,
+                wait,
+                approve,
+                &mut child,
+            )?;
+        }
         env.exit = match (env.exit, child.exit) {
             (1, _) | (_, 1) => 1,
             (n, m) => n.max(m),

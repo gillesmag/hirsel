@@ -370,11 +370,13 @@ authority, completion, receipt and output properties. Both work offline.
 
 ### Submitting a release
 
-`hirsel deploy [DIR] [--source ROOT | --recipe R] [--plan] [--wait[=DURATION]] [--request-id D]`
-reads the deployment from `DIR/hirsel.hcfg` (the current directory by default).
+`hirsel deploy [DIR|FILE] [--source ROOT | --recipe R] [--plan [--offline]] [--plan-out FILE] [--approve held|all|@FILE] [--wait[=DURATION]] [--request-id D]`
+reads the deployment from `DIR/hirsel.hcfg` (the current directory by default) or a direct `*.hcfg` manifest file.
+Pass `--plan --offline` (optionally with `--code-store DIR` and `--plan-out FILE`) to lower and validate a declaration locally with no host context or network calls.
+Pass `--plan-out FILE` to write the rendered JSON envelope to `FILE`, and `--approve held|all|@FILE` to approve held trigger decisions (`held`), every decision stage (`all`), or a saved plan/decision file (`@FILE`).
 The command uses the selected host context. A source deployment publishes that package. Supply `--source ROOT` to publish a member of a larger source tree.
 For an attested recipe, `--code-store DIR` selects its local object store. The Program declares its grants.
-The operator admits an attested publisher with `--set deploy.trusted=true`. The default author class admits source only.
+The operator admits an attested publisher with `--set deploy.trusted=true`, `--set deploy.trusted.MEMBER=true`, or `trusted: Some(true)` on a `Deploy`/`StackMember` declaration. The default author class admits source only.
 A Stack deploy uses a whole-host context. It saves the complete revision, then submits
 the roots and jobs whose dependencies the catalog has satisfied. The reply includes
 each child operation ID and the names of any dependencies still blocking submission.
@@ -401,7 +403,7 @@ An ordinary deployment can proceed as soon as policy clears its effects. A hold 
 
 The host binds a loopback listener on an available port and uses `STATE/groups/NAME` as its working
 directory, with its store in `live` and recordings in `recordings`. Operator settings
-`deploy.listen`, `deploy.workdir`, `deploy.store` and `deploy.recordings` select these local bindings.
+`deploy.listen`, `deploy.workdir`, `deploy.store`, `deploy.arguments` and `deploy.recordings` select these local bindings globally or per member (`deploy.<field>.MEMBER`).
 Use `--set deploy.memory_bytes.MEMBER=BYTES` to set the release allowance for a stack member or a
 standalone package's full name. Dev uses the same setting and checked declaration. `deploy.target` selects an explicit
 target triple. `deploy.arguments` takes a JSON array of additional host-local arguments.
@@ -423,7 +425,7 @@ Before submission the client saves the request identity, original precondition, 
 
 Both `hirsel op get` and `hirsel op decide` accept `@PLAN.json` in place of a host or Store operation ID. The file must be a v1 plan reply with exit 0, effect `none`, an operation ID and a plan digest. Invalid input identifies the field in error. `hirsel op inspect @PLAN.json [--json]` reads the saved reply offline. It shows the operation ID, plan kind and digest, and the review facts for that kind, including the destination, parent, release binding and selected version or boundary for recovery.
 
-`hirsel op decide @PLAN.json --approve FILE` writes a new `host_v1.Decision` with the saved digest, an explicit approval and empty entries, then submits it. The command refuses an existing output file. Every decision made using a saved plan requires that plan to match the held plan. For decisions with held entries, use `--decision FILE`. Each later stage requires its own review and decision.
+`hirsel op decide @PLAN.json --approve FILE` writes a new `host_v1.Decision` with the saved digest, an explicit approval and every held trigger path from the saved plan set to `Release` (or `entries: []` when none are held), then submits it. `hirsel op decide OP --approve @PLAN.json` submits the same approval directly without writing a file. The command refuses an existing output file. Every decision made using a saved plan requires that plan to match the held plan. For custom per-entry fates, use `--decision FILE`. Each later stage requires its own review and decision.
 
 A wait ends on install, failure, decision, ambiguity, deadline or local interruption. Duration suffixes are `ms`, `s`, `m` and `h`. Interruption leaves the host operation running.
 

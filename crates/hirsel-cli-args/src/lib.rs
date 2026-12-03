@@ -133,8 +133,8 @@ commands! {
             HELP, SourceCore, SourceStd, Dir as Repeatable, Grant as Repeatable, Backend, Runtime, Libraries, Fresh,
             Store, Link, DevRecord, PlatformHost, Json;
     #[first_day]
-    "deploy", "deploy [DIR|FILE] [--source ROOT | --recipe R] [--plan [--offline]] [--wait[=DURATION]] [--request-id D]", "Submit a release to a pinned group, or propose its creation.";
-        [Deploy] Deploy(DeployOption), One: HELP, Recipe as Once, SourceDir as Once, CodeStore as Once, Setting as Repeatable, Plan as Once, Offline as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;
+    "deploy", "deploy [DIR|FILE] [--source ROOT | --recipe R] [--plan [--offline]] [--plan-out FILE] [--approve held|all|@FILE] [--wait[=DURATION]] [--request-id D]", "Submit a release to a pinned group, or propose its creation.";
+        [Deploy] Deploy(DeployOption), One: HELP, Recipe as Once, SourceDir as Once, CodeStore as Once, Setting as Repeatable, Plan as Once, PlanOut as Once, DeployApprove as Once, Offline as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;
     #[first_day]
     "publish", "publish [DIR] [--workspace] [--key PATH | --agent-key FINGERPRINT] [--json] [--dry-run] [--no-recovery --yes]", "Check, sign and publish a library to its routed registry, enrolling an unclaimed scope.";
         Publish(PublishOption), One:

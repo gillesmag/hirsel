@@ -267,6 +267,8 @@ pub enum DeployOption {
     CodeStore(String),
     Setting(String),
     Plan,
+    PlanOut(String),
+    DeployApprove(String),
     Offline,
     Wait(Option<std::time::Duration>),
     RequestId(String),

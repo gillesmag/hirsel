@@ -84,6 +84,20 @@ impl<'a> SavedPlan<'a> {
         })
     }
 
+    pub fn held_paths(&self) -> Vec<String> {
+        let mut held = std::collections::BTreeSet::new();
+        if let Some(rows) = self.result["facts"]["triggers"]["rows"].as_array() {
+            for row in rows {
+                if row["class"] == "held"
+                    && let Some(path) = row["path"].as_str()
+                {
+                    held.insert(path.to_owned());
+                }
+            }
+        }
+        held.into_iter().collect()
+    }
+
     pub fn check(&self, held: &Value) -> Result<(), Failure> {
         if held["plan_digest"] != self.digest {
             return Err(Failure::input(

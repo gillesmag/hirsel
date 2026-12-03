@@ -19,8 +19,10 @@ flags! {
     PairCode ["--code"] "CODE" => "Use the single-use code issued by hirsel host pair.";
     LocalOperator ["--local"] => "Select the host state directory on this machine.";
     Plan ["--plan"] => "Stop at a reviewable plan before activating the release.";
+    PlanOut ["--plan-out"] "FILE" => "Write the rendered plan or decision envelope as JSON to FILE.";
     DeleteStore ["--delete-store"] => "Delete the retired group's store directory once the group has drained.";
     Approve ["--approve"] "FILE" => "Write an approval for the saved plan to a new file and submit it.";
+    DeployApprove ["--approve"] "held|all|@FILE" => "Approve held decisions automatically: held (prepared trigger holds), all (every stage), or @FILE (saved plan or decision).";
     DecisionFile ["--decision"] "FILE|-" => "Read a host_v1.Decision document from a file or standard input.";
     Context ["--context"] "NAME|/FILE" => "Select a trusted workstation context or absolute job pin file.";
     RegistryDryRun ["--dry-run"] => "Check and plan the registry operation without signing or publishing.";

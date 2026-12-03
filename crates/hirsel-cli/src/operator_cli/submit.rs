@@ -3,6 +3,7 @@ use super::{
     Approvals, Source, Upload, config,
     context::Target,
     conversation::{Exchange, locate},
+    decision::{self, DeployApprove},
     finite::{Envelope, Failure},
     receipt::{Inputs, Location, Receipt, digest},
     submission,
@@ -201,12 +202,16 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         code: None,
     };
     let mut plan = false;
+    let mut plan_out: Option<PathBuf> = None;
+    let mut approve: Option<DeployApprove> = None;
     let mut offline = false;
     for o in req.options {
         let abs = |v: String| std::path::absolute(v).map_err(Failure::io);
         match o {
             O::Json => (),
             O::Plan => plan = true,
+            O::PlanOut(v) => plan_out = Some(abs(v)?),
+            O::DeployApprove(v) => approve = Some(DeployApprove::parse(&v)?),
             O::Offline => offline = true,
             O::Wait(w) => wait = Some(Wait::start(w)?),
             O::Context(v) => context = Some(v),
@@ -218,7 +223,19 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             O::SourceDir(v) => inputs.source = Some(abs(v)?),
         }
     }
+    if approve.is_some() && plan {
+        return Err(Failure::input(
+            "approve",
+            "--approve cannot be combined with --plan",
+        ));
+    }
     if offline {
+        if approve.is_some() {
+            return Err(Failure::input(
+                "approve",
+                "--approve cannot be combined with --offline",
+            ));
+        }
         if !plan {
             return Err(Failure::input(
                 "offline",
@@ -302,7 +319,11 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     };
     let declaration = config::Declaration::read(&inputs.manifest, &inputs.settings)?;
     if offline {
-        return offline_plan(inputs, declaration, name.as_deref(), env);
+        offline_plan(inputs, declaration, name.as_deref(), env)?;
+        if let Some(path) = &plan_out {
+            write_plan_out(path, env)?;
+        }
+        return Ok(());
     }
     let d = super::request_id(request).map_err(|e| Failure::input("request-id", e))?;
     if context.as_deref() == Some("dev") {
@@ -319,7 +340,20 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
                 "a stack deployment requires a whole-host context and includes every root",
             ));
         }
-        return super::stack::submit(inputs, declaration, &target, &d, plan, wait.as_ref(), env);
+        super::stack::submit(
+            inputs,
+            declaration,
+            &target,
+            &d,
+            plan,
+            approve.as_ref(),
+            wait.as_ref(),
+            env,
+        )?;
+        if let Some(path) = &plan_out {
+            write_plan_out(path, env)?;
+        }
+        return Ok(());
     }
     inputs.member = super::observe::selection(name.as_deref())?.map(|(name, _)| name.to_owned());
     let authority = target.authority()?;
@@ -459,7 +493,42 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         wait: wait.as_ref(),
         plan,
     }
-    .run(&ask, env)
+    .run(&ask, env)?;
+    if let Some(approve) = approve.as_ref() {
+        decision::auto_approve(
+            &target,
+            authority,
+            &d,
+            &loc,
+            prepared.upload.as_ref(),
+            prepared.source.as_ref(),
+            wait.as_ref(),
+            approve,
+            env,
+        )?;
+    }
+    if let Some(path) = &plan_out {
+        write_plan_out(path, env)?;
+    }
+    Ok(())
+}
+
+fn write_plan_out(path: &Path, env: &Envelope<'_>) -> Result<(), Failure> {
+    use std::io::Write as _;
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).map_err(Failure::io)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(Failure::io)?;
+    let mut bytes = serde_json::to_vec_pretty(env).map_err(|e| Failure::input("plan-out", e))?;
+    bytes.push(b'\n');
+    file.write_all(&bytes).map_err(Failure::io)?;
+    file.as_file().sync_all().map_err(Failure::io)?;
+    file.persist(path).map_err(|e| Failure::io(e.error))?;
+    std::fs::File::open(dir)
+        .and_then(|dir| dir.sync_all())
+        .map_err(Failure::io)
 }
 
 pub(super) fn save_intent(

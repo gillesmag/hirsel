@@ -50,6 +50,8 @@ pub(crate) mod tape_capture;
 pub(crate) use decision::decide;
 pub(crate) use submit::deploy;
 mod conversation;
+#[cfg(test)]
+mod deploy_ergonomics_law;
 pub(crate) mod finite;
 #[cfg(test)]
 mod grants_law;

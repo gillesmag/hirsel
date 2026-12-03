@@ -246,6 +246,8 @@ pub type Deploy: codec {
     readiness: Option[List[Readiness]],
     jobs: Option[List[String]],
     edge_policy: Option[List[RoutePolicy]],
+    tenant: Option[String],
+    trusted: Option[bool],
 }
 
 pub type Serve: codec = Http(List[String]) | Stream(List[String]) | Turn(List[String], u32)
@@ -292,6 +294,8 @@ pub type StackMember: codec {
     target: Option[String],
     /// Local secret names keyed by the Program's Secret parameter, never secret bytes.
     secrets: Option[Map[String, String]],
+    tenant: Option[String],
+    trusted: Option[bool],
 }
 
 pub type StackRole: key + codec = Root | Template | Job
@@ -314,6 +318,11 @@ fn readiness_name(r: Readiness) -> View[String] in r {
 }
 
 fn deploy_problem(d: Deploy) -> Option[String] {
+    if let Some(tenant) = d.tenant {
+        if !single_line(tenant) {
+            return Some("invalid deploy tenant")
+        }
+    }
     if d.memory_bytes == Some(0u64) {
         return Some("memory_bytes must be positive")
     }
@@ -488,6 +497,23 @@ fn stack_problem(s: Stack) -> Option[String] {
         }
         let Some(d) = member.package.deploy else {
             return Some("stack member requires Deploy")
+        }
+        if let Some(tenant) = member.tenant {
+            if !single_line(tenant) {
+                return Some("invalid stack member tenant")
+            }
+            if let Some(deploy_tenant) = d.tenant {
+                if tenant != deploy_tenant {
+                    return Some("conflicting stack member and deploy tenant")
+                }
+            }
+        }
+        if let Some(member_trusted) = member.trusted {
+            if let Some(deploy_trusted) = d.trusted {
+                if member_trusted != deploy_trusted {
+                    return Some("conflicting stack member and deploy trusted")
+                }
+            }
         }
         if let Some(fronts) = d.serve {
             for serve in fronts {

@@ -30,6 +30,16 @@ impl Assignments {
         self.0.remove(key)
     }
 
+    pub fn take_scoped(&mut self, base: &str, scope: &str) -> Option<String> {
+        let scoped = self.0.remove(&format!("{base}.{scope}"));
+        let fallback = self.0.remove(base);
+        scoped.or(fallback)
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
     pub fn recording(&mut self) -> Result<Option<bool>, String> {
         self.take(RECORDING)
             .map(|value| {

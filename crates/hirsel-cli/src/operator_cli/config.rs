@@ -169,9 +169,20 @@ fn group_name<'a>(id: &'a str, row: &serde_json::Value) -> &'a str {
     }
 }
 
+#[derive(Default)]
+struct MemberSettings {
+    workdir: Option<String>,
+    store: Option<String>,
+    listen: Option<String>,
+    arguments: Option<String>,
+    recordings: Option<String>,
+    trusted: Option<bool>,
+}
+
 pub(crate) struct Declaration {
     desired: hirsel_config_schema::deployment::DesiredPlan,
     settings: hirsel_config_schema::launch::Assignments,
+    member_settings: std::collections::BTreeMap<String, MemberSettings>,
     trusted: bool,
     challenges: std::collections::BTreeMap<String, FrontChallenge>,
     pub stack_name: Option<String>,
@@ -276,7 +287,9 @@ impl Declaration {
                     || deploy.jobs.is_some()
                     || deploy.readiness.is_some()
                     || deploy.edge_policy.is_some()
-                    || deploy.memory_bytes.is_some())
+                    || deploy.memory_bytes.is_some()
+                    || deploy.tenant.is_some()
+                    || deploy.trusted.is_some())
             {
                 return Err(format!(
                     "{member}: class resources belong in the parent's class declaration"
@@ -339,9 +352,48 @@ impl Declaration {
                 })
                 .transpose()?;
         }
+        let known_members: std::collections::BTreeSet<String> = desired
+            .rows
+            .iter()
+            .filter(|(_, row)| row["role"] != "Template")
+            .map(|(id, row)| group_name(id, row).to_owned())
+            .collect();
+        let mut member_settings: std::collections::BTreeMap<String, MemberSettings> =
+            std::collections::BTreeMap::new();
+        let remaining_keys: Vec<String> = settings.keys().map(str::to_owned).collect();
+        for key in remaining_keys {
+            let scoped = [
+                "deploy.workdir.",
+                "deploy.store.",
+                "deploy.listen.",
+                "deploy.arguments.",
+                "deploy.recordings.",
+                "deploy.trusted.",
+            ]
+            .into_iter()
+            .find_map(|prefix| key.strip_prefix(prefix).map(|member| (prefix, member)));
+            let Some((prefix, member)) = scoped else {
+                continue;
+            };
+            if !known_members.contains(member) {
+                return Err(format!("{key}: setting refers to unknown member {member}").into());
+            }
+            let value = settings.take(&key).expect("present assignment");
+            let entry = member_settings.entry(member.to_owned()).or_default();
+            match prefix {
+                "deploy.workdir." => entry.workdir = Some(value),
+                "deploy.store." => entry.store = Some(value),
+                "deploy.listen." => entry.listen = Some(value),
+                "deploy.arguments." => entry.arguments = Some(value),
+                "deploy.recordings." => entry.recordings = Some(value),
+                "deploy.trusted." => entry.trusted = Some(value.parse::<bool>()?),
+                _ => unreachable!(),
+            }
+        }
         Ok(Self {
             desired,
             settings,
+            member_settings,
             trusted,
             challenges,
             stack_name,
@@ -581,20 +633,27 @@ impl Declaration {
             None => None,
         };
         let pitr_days = deploy.keep.as_ref().and_then(|k| k.pitr_days);
+        let member = self.member_settings.get(name);
         let group_dir = state.join("groups").join(name);
-        let workdir = settings
-            .take("deploy.workdir")
+        let global_workdir = settings.take("deploy.workdir");
+        let workdir = member
+            .and_then(|m| m.workdir.clone())
+            .or(global_workdir)
             .map(PathBuf::from)
             .unwrap_or_else(|| group_dir.clone());
-        let store = settings
-            .take("deploy.store")
+        let global_store = settings.take("deploy.store");
+        let store = member
+            .and_then(|m| m.store.clone())
+            .or(global_store)
             .map(PathBuf::from)
             .unwrap_or_else(|| workdir.join("live"));
         if !workdir.is_absolute() || !store.is_absolute() {
             return Err("host binding paths must be absolute".into());
         }
-        let listen = settings
-            .take("deploy.listen")
+        let global_listen = settings.take("deploy.listen");
+        let listen = member
+            .and_then(|m| m.listen.clone())
+            .or(global_listen)
             .unwrap_or_else(|| "127.0.0.1:0".into())
             .parse::<std::net::SocketAddr>()?;
         let front_name = |name: String| FrontName {
@@ -652,11 +711,17 @@ impl Declaration {
             return Err("serving a front requires a reachable deploy.listen binding".into());
         }
         args.extend(["--origin".into(), "{origin}".into()]);
-        if let Some(raw) = settings.take("deploy.arguments") {
-            args.extend(serde_json::from_str::<Vec<String>>(&raw)?);
+        let global_args = settings.take("deploy.arguments");
+        if let Some(raw) = member
+            .and_then(|m| m.arguments.as_deref())
+            .or(global_args.as_deref())
+        {
+            args.extend(serde_json::from_str::<Vec<String>>(raw)?);
         }
-        let tape_dir = settings
-            .take("deploy.recordings")
+        let global_recordings = settings.take("deploy.recordings");
+        let tape_dir = member
+            .and_then(|m| m.recordings.clone())
+            .or(global_recordings)
             .map(PathBuf::from)
             .unwrap_or_else(|| group_dir.join("recordings"));
         let record = deploy
@@ -693,17 +758,22 @@ impl Declaration {
                     optional: false,
                 }),
         );
+        let tenant = deploy.tenant.unwrap_or_else(|| name.into());
+        let trusted = member
+            .and_then(|m| m.trusted)
+            .or(deploy.trusted)
+            .unwrap_or(self.trusted);
         Ok(GroupPlan {
             dependencies,
             job: row["role"] == "Job",
             registration: Registration {
                 desired: desired.canonical.clone(),
                 name: name.into(),
-                tenant: name.into(),
+                tenant,
                 listen: listen.to_string(),
                 store: store.to_str().ok_or("non-UTF-8 store path")?.into(),
                 workdir: workdir.to_str().ok_or("non-UTF-8 workdir")?.into(),
-                trusted: self.trusted,
+                trusted,
                 memory: deploy.memory_bytes,
                 args,
                 packages,

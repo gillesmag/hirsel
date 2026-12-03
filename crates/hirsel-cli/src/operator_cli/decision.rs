@@ -1,6 +1,6 @@
 //! The controlling terminal and data file both produce a host_v1.Decision.
 use super::{
-    config,
+    Source, Upload, config,
     context::Target,
     conversation::{Exchange, current, locate, plan_json},
     finite::{Envelope, Failure},
@@ -16,7 +16,7 @@ use std::{
     collections::BTreeSet,
     fs::{File, OpenOptions},
     io::{self, BufRead, BufReader, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 fn paths(plan: &DeployPlan) -> BTreeSet<&[u8]> {
@@ -160,10 +160,148 @@ pub(super) fn frame(
         },
     ))
 }
-pub(super) enum DecisionSource<'a> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum DeployApprove {
+    Held,
+    All,
+    File(PathBuf),
+}
+
+impl DeployApprove {
+    pub(super) fn parse(raw: &str) -> Result<Self, Failure> {
+        match raw {
+            "held" => Ok(Self::Held),
+            "all" => Ok(Self::All),
+            _ => match raw.strip_prefix('@').filter(|p| !p.is_empty()) {
+                Some(path) => Ok(Self::File(PathBuf::from(path))),
+                None => Err(Failure::input("approve", "expected held, all or @FILE")),
+            },
+        }
+    }
+}
+
+pub(super) fn approve_plan_decision(
+    plan: &DeployPlan,
+    hash: &[u8],
+) -> Result<h::Decision, Failure> {
+    let mut entries = Vec::new();
+    for path in paths(plan) {
+        let name = std::str::from_utf8(path).map_err(Failure::damaged)?;
+        entries.push((name.to_owned(), h::Fate::Release));
+    }
+    Ok(h::Decision {
+        plan_digest: hex::encode(hash),
+        verdict: h::Verdict::Approve,
+        all: None,
+        entries,
+    })
+}
+
+pub(super) fn load_approval_file(
+    path: &Path,
+    plan: &DeployPlan,
+    hash: &[u8],
+) -> Result<h::Decision, Failure> {
+    let bytes = std::fs::read(path).map_err(Failure::io)?;
+    if let Ok(reply) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+        let saved = SavedPlan::parse(&reply)?;
+        let current_json = plan_json(plan, hash);
+        saved.check(&current_json)?;
+        return Ok(h::Decision {
+            plan_digest: saved.digest.to_owned(),
+            verdict: h::Verdict::Approve,
+            all: None,
+            entries: saved
+                .held_paths()
+                .into_iter()
+                .map(|p| (p, h::Fate::Release))
+                .collect(),
+        });
+    }
+    config::decode(bytes.as_slice())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn auto_approve(
+    target: &Target,
+    authority: u128,
+    d: &[u8],
+    loc: &Location,
+    upload: Option<&Upload>,
+    source: Option<&Source>,
+    wait: Option<&Wait>,
+    approve: &DeployApprove,
+    env: &mut Envelope<'_>,
+) -> Result<(), Failure> {
+    for _ in 0..8 {
+        if env.outcome["kind"] != "AwaitDecision" {
+            break;
+        }
+        let (plan, hash) = current(target, authority, d, wait)?;
+        let doc = match approve {
+            DeployApprove::All => approve_plan_decision(&plan, &hash)?,
+            DeployApprove::Held => {
+                let pure_held = plan.facts.stage == DecisionStage::Prepared
+                    && plan.facts.grants.added.is_empty()
+                    && plan.facts.approvals.is_none()
+                    && plan.facts.classes.is_empty();
+                if !pure_held {
+                    break;
+                }
+                approve_plan_decision(&plan, &hash)?
+            }
+            DeployApprove::File(path) => load_approval_file(path, &plan, &hash)?,
+        };
+        let decide_ask = frame(d, &plan, &hash, doc)?;
+        loc.decision(&decide_ask)?;
+        loc.announce()?;
+        if matches!(decide_ask, Ask::Decide(_, _, Verdict::Approve(_)))
+            && let Some(display) = &plan.facts.approvals
+        {
+            if let Some(upload) = upload {
+                let expected = crate::launcher::deploy_foreign_lines(&upload.recipe, upload.root);
+                if upload.root.0.as_slice() != display.r || !display.text.starts_with(&expected) {
+                    return Err(Failure::damaged(
+                        "host display contradicts the attested recipe",
+                    ));
+                }
+            }
+            loc.save_display(&display.r, &display.text)?;
+        }
+        if plan.facts.stage == DecisionStage::Creation
+            && matches!(decide_ask, Ask::Decide(_, _, Verdict::Approve(_)))
+            && let Some(record) = plan.create.as_ref().and_then(|c| c.record.as_ref())
+        {
+            crate::launcher::private_dir(record.dir.clone().into()).map_err(Failure::io)?;
+        }
+        env.next.clear();
+        env.text.clear();
+        Exchange {
+            target,
+            authority,
+            d,
+            upload,
+            source,
+            location: loc,
+            wait,
+            plan: false,
+        }
+        .run(&decide_ask, env)?;
+        if matches!(approve, DeployApprove::File(_)) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+pub(super) enum DecisionSource {
     Terminal,
     File(String),
-    Approve { path: String, digest: &'a str },
+    Approve {
+        path: Option<String>,
+        digest: String,
+        held: Vec<String>,
+    },
 }
 
 pub(super) struct Approval {
@@ -190,19 +328,25 @@ impl Approval {
     }
 }
 
-impl DecisionSource<'_> {
+impl DecisionSource {
     pub(super) fn read(
         self,
         interactive: impl FnOnce(&mut BufReader<File>, &mut File) -> Result<h::Decision, Failure>,
     ) -> Result<(h::Decision, Option<Approval>), Failure> {
         let decision = match self {
-            Self::Approve { path, digest } => {
+            Self::Approve { path, digest, held } => {
+                let entries = held
+                    .iter()
+                    .map(|entry| format!("({}, Release)", hirsel_config_schema::quote(entry)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 let contents = format!(
-                    "host_v1.Decision(plan_digest: \"{}\", verdict: Approve, entries: [])\n",
+                    "host_v1.Decision(plan_digest: \"{}\", verdict: Approve, entries: [{entries}])\n",
                     digest
                 );
                 let doc = config::decode(contents.as_bytes())?;
-                return Ok((doc, Some(Approval { path, contents })));
+                let approval = path.map(|path| Approval { path, contents });
+                return Ok((doc, approval));
             }
             Self::File(path) if path == "-" => config::decode(io::stdin().lock())?,
             Self::File(path) => config::decode(File::open(path).map_err(Failure::io)?)?,
@@ -272,6 +416,7 @@ fn apply(
 ) -> Result<(), Failure> {
     let op = req.positional.as_deref();
     let mut source = DecisionSource::Terminal;
+    let mut approve_plan_reply = None;
     let mut context = None;
     let mut wait = None;
     for option in req.options {
@@ -284,12 +429,30 @@ fn apply(
             }
             O::DecisionFile(path) => source = DecisionSource::File(path),
             O::Approve(path) => {
-                let plan = saved
-                    .ok_or_else(|| Failure::input("approve", "--approve requires @PLAN.json"))?;
-                source = DecisionSource::Approve {
-                    path,
-                    digest: plan.digest,
-                };
+                if let Some(plan) = saved {
+                    source = DecisionSource::Approve {
+                        path: Some(path),
+                        digest: plan.digest.to_owned(),
+                        held: plan.held_paths(),
+                    };
+                } else if let Some(plan_path) = path.strip_prefix('@').filter(|p| !p.is_empty()) {
+                    let reply = saved_plan::read(plan_path)?;
+                    let plan = SavedPlan::parse(&reply)?;
+                    if op.is_some_and(|expected| expected != plan.id) {
+                        return Err(Failure::input(
+                            "approve",
+                            "saved plan names another operation",
+                        ));
+                    }
+                    source = DecisionSource::Approve {
+                        path: None,
+                        digest: plan.digest.to_owned(),
+                        held: plan.held_paths(),
+                    };
+                    approve_plan_reply = Some(reply);
+                } else {
+                    return Err(Failure::input("approve", "--approve requires @PLAN.json"));
+                }
             }
             O::Context(value) => context = Some(value),
             O::Wait(value) => {
@@ -299,6 +462,11 @@ fn apply(
             O::Json => (),
         }
     }
+    let approve_plan = approve_plan_reply
+        .as_ref()
+        .map(SavedPlan::parse)
+        .transpose()?;
+    let saved = saved.or(approve_plan.as_ref());
     if let Some(op) = op.filter(|s| s.starts_with("store/")) {
         if let Some(context) = context {
             return super::pitr_decision::decide_host(

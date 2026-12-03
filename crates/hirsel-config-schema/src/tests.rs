@@ -275,6 +275,38 @@ fn deployment_stack_checks_dependencies_and_routes() {
     }
     let stack = include_str!("../fixtures/stack.hcfg");
     check(stack.to_owned()).unwrap();
+    check(stack.replace(
+        "role: Root,",
+        r#"role: Root, tenant: Some("acme"), trusted: Some(true),"#,
+    ))
+    .unwrap();
+    for (bad_member, reason) in [
+        (
+            stack.replace("role: Root,", r#"role: Root, tenant: Some(""),"#),
+            "tenant",
+        ),
+        (
+            stack
+                .replace("role: Root,", r#"role: Root, tenant: Some("a"),"#)
+                .replace("places: [],", r#"places: [], tenant: Some("b"),"#),
+            "conflicting",
+        ),
+        (
+            stack
+                .replace("role: Root,", r#"role: Root, trusted: Some(true),"#)
+                .replace("places: [],", r#"places: [], trusted: Some(false),"#),
+            "conflicting",
+        ),
+    ] {
+        let refusal = check(bad_member).unwrap_err();
+        assert!(
+            refusal
+                .issues
+                .iter()
+                .any(|issue| issue.message.contains(reason)),
+            "{refusal:?}"
+        );
+    }
     let pin = pkg_v1::ToolchainPin {
         request: "stable".into(),
         release: "0.4.4".into(),

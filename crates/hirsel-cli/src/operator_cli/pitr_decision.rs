@@ -182,7 +182,7 @@ pub(super) fn get(req: Request<OpGetOption>, env: &mut Envelope<'_>) -> Result<(
 pub(super) fn decide(
     op: &str,
     saved: Option<&SavedPlan<'_>>,
-    source: DecisionSource<'_>,
+    source: DecisionSource,
     wait: Option<&Wait>,
     env: &mut Envelope<'_>,
 ) -> Result<(), Failure> {
@@ -233,7 +233,7 @@ pub(super) fn decide_host(
     context: &str,
     op: &str,
     saved: Option<&SavedPlan<'_>>,
-    source: DecisionSource<'_>,
+    source: DecisionSource,
     wait: Option<&Wait>,
     env: &mut Envelope<'_>,
 ) -> Result<(), Failure> {

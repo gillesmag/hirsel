@@ -43,13 +43,15 @@ pub fn lower(bytes: &[u8], settings: &Settings) -> Result<DesiredPlan, String> {
                 Some(&member["recipe"]),
                 some(&member["target"]).or_else(|| some(&value["target"])),
                 some(&member["secrets"]),
+                some(&member["tenant"]),
+                some(&member["trusted"]),
                 settings,
             )?;
             rows.insert(name.to_owned(), row);
         }
     } else {
         let name = value["name"].as_str().expect("package name");
-        let row = row(name, value, "Root", None, None, None, settings)?;
+        let row = row(name, value, "Root", None, None, None, None, None, settings)?;
         let deploy = &row["package"]["deploy"]["fields"][0];
         if ["jobs", "readiness"].iter().any(|key| {
             some(&deploy[key])
@@ -80,6 +82,7 @@ pub fn lower(bytes: &[u8], settings: &Settings) -> Result<DesiredPlan, String> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row(
     name: &str,
     package: &Value,
@@ -87,6 +90,8 @@ fn row(
     recipe: Option<&Value>,
     target: Option<&Value>,
     secrets: Option<&Value>,
+    tenant: Option<&Value>,
+    trusted: Option<&Value>,
     settings: &Settings,
 ) -> Result<Value, String> {
     let mut package = package.clone();
@@ -94,6 +99,16 @@ fn row(
         return Err(format!(
             "{name}: a deployable member requires Program and Deploy"
         ));
+    }
+    if let Some(tenant) = tenant
+        && some(&package["deploy"]["fields"][0]["tenant"]).is_none()
+    {
+        package["deploy"]["fields"][0]["tenant"] = json!({"case":"Some","fields":[tenant]});
+    }
+    if let Some(trusted) = trusted
+        && some(&package["deploy"]["fields"][0]["trusted"]).is_none()
+    {
+        package["deploy"]["fields"][0]["trusted"] = json!({"case":"Some","fields":[trusted]});
     }
     if let Some(bytes) = settings.memory_bytes.get(name) {
         if *bytes == 0 {
