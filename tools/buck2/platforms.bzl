@@ -6,10 +6,13 @@ on this host instead. Otherwise actions go to the remote-execution pool that
 below, plus the pool's own `hirsel.remote_properties`, and reserves the
 requested CPUs and memory for the action.
 
-A budget is (CPU, memory, CPU class). Only the critical-path compiles named in
-CPU_CLASSES (tools/buck2/action_sizes_from_log.py), the std precheck
-(PRECHECK_REQUEST) and the TEST_REQUESTS rows marked fast ask for
-`cpu_class=fast`; every other compile, test run and gate shard runs on any worker.
+A budget is (CPU, memory, CPU class). Pool actions default to `cpu_class=fast`
+(pool_execution.bzl), which the scheduler matches as a soft priority preference:
+fast workers take work first and actions spill immediately to standard workers
+when fast workers are full. `-c hirsel.cpu_class=any` omits the default
+preference; explicit per-target classes in CPU_CLASSES
+(tools/buck2/action_sizes_from_log.py), PRECHECK_REQUEST and TEST_REQUESTS
+override the default.
 
 Hirsel lanes queue remote compiles and tests at priority 50, below the pool's
 ordinary lane class (100), and main runs at 40. Warming work at 0 never

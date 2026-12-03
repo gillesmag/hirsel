@@ -86,13 +86,15 @@ class TestExecutor(unittest.TestCase):
 
 
 class CpuRequests(unittest.TestCase):
-    def platforms(self, mode, priority=None):
+    def platforms(self, mode, priority=None, cpu_class=None, remote_properties='executor_runtime=fixture-runtime'):
         source_dir = ROOT / 'tools/buck2'
         paths = {name: Path(os.environ.get('HIRSEL_TEST_' + name.upper(), source_dir / (name + '.bzl')))
                  for name in ('platforms', 'test_sizes', 'exec_sizes', 'pool_execution')}
-        config = {'tests': mode, 'remote_properties': 'executor_runtime=fixture-runtime'}
+        config = {'tests': mode, 'remote_properties': remote_properties}
         if priority is not None:
             config['priority'] = str(priority)
+        if cpu_class is not None:
+            config['cpu_class'] = cpu_class
         def fail(message):
             raise ValueError(message)
         namespace = dict(read_root_config=lambda section, key, default: config.get(key, default),
@@ -110,6 +112,30 @@ class CpuRequests(unittest.TestCase):
         # production request functions; Buck2 cquery also validates Starlark.
         exec(paths['platforms'].read_text(), namespace)
         return namespace
+
+    def test_cpu_class_default_and_overrides_reach_the_executors(self):
+        default = self.platforms('pool')
+        self.assertEqual(default['pool_properties'](1, 1048576)['cpu_class'], 'fast')
+        self.assertEqual(default['test_executor'](1, 2097152, '')['remote_execution_properties']['cpu_class'], 'fast')
+        self.assertEqual(default['doctest_properties']()['capabilities']['cpu_class'], 'fast')
+        self.assertEqual(default['pool_properties'](1, 1048576, 'standard')['cpu_class'], 'standard')
+
+        for opt_out in ('any', ''):
+            with self.subTest(cpu_class=opt_out):
+                module = self.platforms('pool', cpu_class=opt_out)
+                self.assertNotIn('cpu_class', module['pool_properties'](1, 1048576))
+                self.assertEqual(module['pool_properties'](1, 1048576, 'fast')['cpu_class'], 'fast')
+
+        standard = self.platforms('pool', cpu_class='standard')
+        self.assertEqual(standard['pool_properties'](1, 1048576)['cpu_class'], 'standard')
+        self.assertEqual(standard['pool_properties'](1, 1048576, 'fast')['cpu_class'], 'fast')
+
+        remote_override = self.platforms('pool', remote_properties='executor_runtime=fixture-runtime,cpu_class=standard')
+        self.assertEqual(remote_override['pool_properties'](1, 1048576)['cpu_class'], 'standard')
+        self.assertEqual(remote_override['pool_properties'](1, 1048576, 'fast')['cpu_class'], 'fast')
+
+        with self.assertRaisesRegex(ValueError, 'hirsel.cpu_class'):
+            self.platforms('pool', cpu_class='bogus')
 
     def test_priority_bounds_reach_the_executors(self):
         for priority in (None, 0, 40, 50, 99):

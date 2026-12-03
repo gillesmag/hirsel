@@ -436,10 +436,12 @@ reachable import off `tools/native-toolchain/darwin/*.symbols` fails the link.
 - `platforms.bzl`: one remote execution platform per measured `(CPU, memory,
   CPU class)` budget, with a 1 CPU/1 GiB compile default, 1 CPU/512 MiB Clippy
   twins and measured test requests (below), carrying the pool's platform
-  properties. Only the critical-path compiles named in `CPU_CLASSES`
-  (`action_sizes_from_log.py`) and the std precheck (`PRECHECK_REQUEST`, 1 CPU
-  and 2 GiB) ask for `cpu_class=fast`; other tests
-  and gate shards run on any worker. Hirsel lanes queue remote compiles and
+  properties. Pool actions default to `cpu_class=fast` (`pool_execution.bzl`),
+  which the scheduler treats as a soft priority preference (fast workers first,
+  immediate spillover to standard workers when full); `-c hirsel.cpu_class=any`
+  omits the default preference, while explicit classes in `CPU_CLASSES`
+  (`action_sizes_from_log.py`), `PRECHECK_REQUEST` and `TEST_REQUESTS` override
+  it. Hirsel lanes queue remote compiles and
   tests at priority 50, below the pool's ordinary lane class (100), above
   its warming class (0), which gets no reserved worker. The scheduler merges
   identical actions at the first submitter's priority. `-c hirsel.priority=N`
