@@ -524,11 +524,12 @@ fn operate_with_report[G: send, H: shareable + inert + send, S: send, A: send](m
 }
 
 fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: send](
-    launch: LaunchEnv, mut made: Activation[G, H], take p: PlaceRun[G, H, S, A],
+    launch: LaunchEnv, mut made: Activation[G, H], take config: PlaceRun[G, H, S, A],
     take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]],
     take observer: Option[StatusObserver], report: Option[Stderr], take probe: Option[Sender[
     PlaceChargeProbe]], kept: u64, settings: operator.BoundPlace) -> Result[Ended,
     StartError] waits {
+    let mut p = take config
     if stores_only(launch, p.selection) {
         let shape = activation_shape(made)
         return store_launch(launch, shape, head_owner(activation_owners(mut made)), take p, report,
@@ -543,14 +544,19 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: se
     if let Some(take problem) = serving_grant_refusal(shape, p) {
         return Error(Open(take problem))
     }
+    // A launcher can supply a lifecycle stream to a Place that binds its own listener.
+    // Charge its host tasks before assigning the Store its share of the root grant.
+    if let LocalStartup(None) = p.startup {
+        p.startup = LocalStartup(execution_lifecycle()?)
+    }
     let (take options, _, store_bytes, take follower_plan, (claims, rooms)) = reserve_place_store(
         shape, settings, p, n_place, kept, true, scoped fn(short: store.Shortage, cap: Capacity) ->
         () waits {
         report_store_shortage(report, short, cap)
     })?
     let supplied: ServingFields = match p.startup {
-        Some(startup) => clone(startup.fields),
-        None => standalone_fields(launch),
+        InstalledStartup(startup) => clone(startup.fields),
+        LocalStartup(_) => standalone_fields(launch),
     }
     let ServingActivation(registries: take registries, ..) = activation_owners(
         mut made) ?=> |problem| Open(Place(take problem))

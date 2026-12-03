@@ -40,8 +40,8 @@ pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock
     tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(), Exit] waits {
     // The mode is the place's serving argument: an install needs none.
     let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd, ()], runner.MainError] {
-        let mut settings = managed_setup(d, c, r, tasks, n, std.net.localhost(0u16), runner.Stop(
-            lag_ms: 0u64, grace_ms: 1000u64), trace_sink)
+        let mut settings = managed_setup(d, c, r, tasks, n, std.net.localhost(0u16),
+            runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), trace_sink)
         settings.selection = runner.launch_selection(a) ?=> Usage
         Ok(take settings)
     }
@@ -62,6 +62,11 @@ pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock
     }
     runner.launch_server(a, c, code.describe(place), code.describe(schema), scoped fn() -> Result[
         (), Exit] waits {
+        match runner.launch_selection(a)? {
+            Install(_) => return runner.store_place(process, err, tasks, configure),
+            PlannedInstall(_, _) => return runner.store_place(process, err, tasks, configure),
+            _ => (),
+        }
         runner.serve_main(process, err, tasks, scoped fn(take stop: Receiver[()]) -> Result[
             runner.Ended, runner.MainError] waits {
             let configured = configure()?
@@ -132,13 +137,13 @@ pub fn law_calls_store_refusal(c: Clock, r: Random, tasks: Tasks, n: Net, trace_
     bool waits {
     let mut settings = store.default_settings()
     settings.resident_limit = Some(1048576u64)
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 2147483648u64,
-        settings)))
+    let mut db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 2147483648u64, settings)))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let _ = result.unwrap(refusal_schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))
-    let pad = result.unwrap(store.table(mut db, "padding", std.codec.key_u64(),
-        std.codec.of_bytes()))
+    let pad = result.unwrap(
+        store.table(mut db, "padding", std.codec.key_u64(), std.codec.of_bytes()))
     let len = 1048576u64 - 32768u64 - store.accounts(db).logical - store.resident_row_bytes(8, 4)
     let seeded = result.unwrap(store.run(mut db, None, (pad, len), fn(mut tx, seed) -> Result[(),
         store.Error] {
@@ -308,8 +313,8 @@ fn holding(take h: Holding) -> () waits {
             ReadStreamTime(take to, _) => {
                 let _ = channel.try_send(to, runner.StreamTime(now_ms: host.wall_ms(h.clock),
                     retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64,
-                    caller_max: 256u64, position: store.Position(store: store.StoreId(hi: 0u64,
-                    lo: 0u64), branch: 0u32, version: 0u64)))
+                    caller_max: 256u64, position: store.Position(
+                    store: store.StoreId(hi: 0u64, lo: 0u64), branch: 0u32, version: 0u64)))
             },
             take other => {
                 let _ = channel.send(h.hold, take other)
@@ -353,13 +358,13 @@ pub fn law_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> bool wa
     let (head, from): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let (held_to, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(
         64u64)
-    let mut holder = task.spawn(tasks, bytes 65536u64, Holding(from: take from, hold: take held_to,
-        clock: c), holding)
+    let mut holder = task.spawn(tasks, bytes 65536u64,
+        Holding(from: take from, hold: take held_to, clock: c), holding)
     let mail = result.unwrap(runner.mailbox(1u64, RowsOnly))
     let post = runner.post(mail)
     let credential = ingress_fixture.credential(r)
-    let db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let d = Drive(head: channel.sender(head), post: runner.share_post(post), clock: c, tasks: tasks,
         net: n, sockets: HostSockets, random: r, token: clone(credential), accepted: None,
         birth: host.wall_ms(c))
@@ -568,16 +573,16 @@ pub fn law_atomic_migration(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sin
     let db = result.unwrap(store.open(tasks, d, c, r, options))
     let (_, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(1)
     let mail = result.unwrap(runner.mailbox(1, RowsOnly))
-    let opened = runner.place_head(take db, code.describe(place), N_PLACE, code.describe(
-        schema_refuses_late), take inbox, take mail, tasks, 1048576, runner.head_telemetry(
-        trace_sink, r, 1000000))
+    let opened = runner.place_head(take db, code.describe(place), N_PLACE,
+        code.describe(schema_refuses_late), take inbox, take mail, tasks, 1048576,
+        runner.head_telemetry(trace_sink, r, 1000000))
     if let Error(Migrate(MigrationFault)) = opened {} else {
         return false
     }
     let reopened = result.unwrap(store.open(tasks, d, c, r, options))
     let snapshot = store.snapshot(reopened)
-    let unchanged = store.version(snapshot) == 0 && !result.unwrap(store.has_table(snapshot,
-        "data"))
+    let unchanged = store.version(snapshot) == 0 && !result.unwrap(
+        store.has_table(snapshot, "data"))
     result.unwrap(store.close(take reopened))
     unchanged
 }
@@ -684,8 +689,8 @@ fn drive_notes(take d: NoteDriver) -> () waits {
 
 pub fn law_duplicate_own_reply(c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
     bool waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())))
+    let mut db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let hd = result.unwrap(note_schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))
@@ -699,11 +704,11 @@ pub fn law_duplicate_own_reply(c: Clock, r: Random, tasks: Tasks, trace_sink: Te
     }
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(4u64)
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
-    let driving = task.spawn(tasks, bytes 1048576u64, NoteDriver(head: take head,
-        birth: store.keyed_time(db)), drive_notes)
-    let ended = runner.place_head(take db, code.describe(note_place), N_PLACE, code.describe(
-        note_schema), take inbox, take mail, tasks, 1048576u64, runner.head_telemetry(trace_sink, r,
-        1000000))
+    let driving = task.spawn(tasks, bytes 1048576u64,
+        NoteDriver(head: take head, birth: store.keyed_time(db)), drive_notes)
+    let ended = runner.place_head(take db, code.describe(note_place), N_PLACE,
+        code.describe(note_schema), take inbox, take mail, tasks, 1048576u64,
+        runner.head_telemetry(trace_sink, r, 1000000))
     let drove = task.join(take driving)
     match (take ended, take drove) {
         (Ok(()), Ok(())) => true,

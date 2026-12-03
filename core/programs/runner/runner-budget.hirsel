@@ -488,9 +488,13 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send, A: send](m
     settings: operator.BoundPlace, p: PlaceRun[G, H, S, A], n_place: u64, held: u64, opening: bool,
     report: scoped fn(store.Shortage, Capacity) -> () waits) -> Result[(store.Opening, u64, u64,
     Option[store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
+    let hosted = match p.startup {
+        InstalledStartup(_) => true,
+        LocalStartup(control) => !none(control),
+    }
     reserve_store(made, settings, p.backing, p.clock, p.sizes, p.session, p.grants, p.wire, p.http,
-        p.max_sessions, p.publisher_bytes, has_listener(p.listen), !none(p.startup), n_place, held,
-        opening, report)
+        p.max_sessions, p.publisher_bytes, has_listener(p.listen), hosted, n_place, held, opening,
+        report)
 }
 
 fn reserve_store[G: send, H: shareable + inert + send, S: send, A: send](made: Shape[G],

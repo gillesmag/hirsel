@@ -105,9 +105,9 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let (to, inbox): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(12u64)
     let (head_to, inbox_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(65u64)
     let (take stream, take lifecycle) = match take startup {
-        Some(ServingStartup(front: take front, lifecycle: take control, ..)) => (Some(take front),
-            Some(take control)),
-        None => (None, execution_lifecycle()?),
+        InstalledStartup(ServingStartup(front: take front, lifecycle: take control, ..)) => (Some(
+            take front), Some(take control)),
+        LocalStartup(take control) => (None, take control),
     }
     let routes_to_readers = !none(stream)
     let (stage_to, staged_from): (Sender[Box[StagedGeneration[G, H]]], Receiver[Box[
