@@ -11,6 +11,25 @@ GUARD = runpy.run_path(str(Path(__file__).with_name('check-cost.py')))
 FRONT = runpy.run_path(str(Path(__file__).with_name('front-cost.py')))
 
 
+class HybridCounters(unittest.TestCase):
+    def test_efficiency_core_counter_keeps_the_csv_event_name(self):
+        from unittest.mock import patch
+        from measure import counted_events
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for pmu, cpus in [('cpu_core', '0-15'), ('cpu_atom', '16-31')]:
+                (root / pmu).mkdir()
+                (root / pmu / 'cpus').write_text(cpus)
+            events = 'instructions:u,duration_time'
+            with patch('measure.Path', side_effect=lambda path: root / Path(path).parent.name / 'cpus'):
+                self.assertEqual(counted_events(events, {16}),
+                                 'cpu_atom/instructions,name=instructions:u/u,duration_time')
+                self.assertEqual(counted_events(events, {8}),
+                                 'cpu_core/instructions,name=instructions:u/u,duration_time')
+                self.assertEqual(counted_events(events, {8, 16}), events)
+
+
 class FrontStageCeiling(unittest.TestCase):
     def row(self):
         return dict(source_bytes=500, tokens=100,

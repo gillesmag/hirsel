@@ -21,26 +21,25 @@ TARGET = 'x86_64-unknown-linux-gnu'
 def counted_events(events, cpus=None):
     """The perf event list to count on these CPUs, reported under the names given.
 
-    A hybrid Intel kernel reports instructions:u as cpu_core/instructions/u beside an
-    uncounted cpu_atom twin. On P-cores each event opens on cpu_core alone and keeps the
-    requested name, so a producer reads one spelling on every machine class."""
-    core = Path('/sys/bus/event_source/devices/cpu_core/cpus')
+    A hybrid Intel kernel reports one event per PMU under different names.
+    When the CPUs share a PMU, open the event there under the requested name."""
     cpus = os.sched_getaffinity(0) if cpus is None else set(cpus)
-    if not core.is_file():
-        return events
-    p_cores = set()
-    for part in core.read_text().strip().split(','):
-        first, _, last = part.partition('-')
-        p_cores.update(range(int(first), int(last or first) + 1))
-    if not cpus <= p_cores:
-        return events
+    for pmu in ('cpu_core', 'cpu_atom'):
+        mask = Path(f'/sys/bus/event_source/devices/{pmu}/cpus')
+        if not mask.is_file():
+            continue
+        available = set()
+        for part in mask.read_text().strip().split(','):
+            first, _, last = part.partition('-')
+            available.update(range(int(first), int(last or first) + 1))
+        if cpus <= available:
+            def named(match):
+                event, _, modifier = match[0].partition(':')
+                return f'{pmu}/{event},name={match[0]}/{modifier}'
 
-    def named(match):
-        event, _, modifier = match[0].partition(':')
-        return f'cpu_core/{event},name={match[0]}/{modifier}'
-
-    return re.sub(r'(?<![\w/=-])(?:instructions|cycles|cache-misses|dTLB-load-misses)(?::[uk])?(?![\w/-])',
-                  named, events)
+            return re.sub(r'(?<![\w/=-])(?:instructions|cycles|cache-misses|dTLB-load-misses)(?::[uk])?(?![\w/-])',
+                          named, events)
+    return events
 
 
 def parse_json(data, source):
