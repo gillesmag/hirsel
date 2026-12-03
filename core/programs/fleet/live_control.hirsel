@@ -599,6 +599,15 @@ pub type DrainReceipt: codec + key + send {
     controller_incarnation: u64
 }
 
+// Pinned once by the fenced maintenance process. Every mint verifies the same
+// controller incarnation and, on shared control, the same object writer claim.
+pub type MaintenanceClaim: codec + key + send {
+    control: store.StoreId,
+    node: u64,
+    incarnation: u64,
+    writer: Option[store.Claim]
+}
+
 /// One operator request to the controller (FLT-4 "Operator requests").
 pub type OperatorAsk: codec + send =
     FleetStatus
@@ -615,6 +624,8 @@ pub type OperatorAsk: codec + send =
     | PlaceRestored(RestorePlacement)
     | ReadFleetTime
     | RemovalStream(u64, u64, Option[platform.operator.StreamEntry])
+    | ReadMaintenanceClaim(u64, u64)
+    | CheckMaintenanceClaim(MaintenanceClaim)
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
@@ -645,6 +656,8 @@ pub type OperatorAnswer: codec + send =
     | FleetTime(store.FleetTimeProof)
     | TimeUnavailable
     | PendingStream(Option[platform.operator.StreamEntry])
+    | MaintenanceCurrent(MaintenanceClaim)
+    | MaintenanceFenced
 
 /// Answer one operator request. `DrainNode` commits the roster's drain intent before it
 /// answers, and the same request again returns the same receipt. `DrainRecord` answers
@@ -657,6 +670,9 @@ pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: ho
     let me = host_links.local_node(hub)
     let incarnation = host_links.local_incarnation(hub)
     match ask {
+        // The controller process checks this request against its open authority.
+        ReadMaintenanceClaim(_, _) => MaintenanceFenced,
+        CheckMaintenanceClaim(_) => MaintenanceFenced,
         ReadFleetTime => {
             if !host_links.can_configure(hub) {
                 return NotController

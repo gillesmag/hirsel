@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import pwd
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,7 @@ from threading import Event
 from urllib.parse import parse_qs, urlsplit
 
 from bare_box_up import HTTP_SOCKET, STATE, UNITS, run
-from fleet_deploy_delivery import SeatHandler, descendants, link_identity, process, staging_catalog, until
+from fleet_deploy_delivery import SeatHandler, descendants, exchange, link_identity, process, staging_catalog, until
 from store_archive_server import ArchiveServer, KEYS
 
 
@@ -56,6 +57,19 @@ class ControlBucket(SeatHandler):
 def credential(role):
     return json.dumps(dict(AccessKeyId=role, SecretAccessKey=KEYS[role].decode(), Token='',
                            Expiration='never')).encode()
+
+
+def read_claim(state, tenure, store_id):
+    # The controller service is node 1. Its writer claim must identify this
+    # published Store and tenure before the maintenance task can mint a plan.
+    body = exchange(state / 'fleet.sock', struct.pack('<IQQ', 14, 1, tenure))
+    prefix = struct.pack('<IQQQQI', 26, *store_id, 1, tenure, 1)
+    assert body.startswith(prefix) and len(body) > len(prefix), body.hex()
+    return body[4:]
+
+
+def check_claim(state, claim):
+    return exchange(state / 'fleet.sock', struct.pack('<I', 15) + claim)
 
 
 def exercise(hirsel):
@@ -118,6 +132,11 @@ def exercise(hirsel):
             assert not (worker / 'sealed/values/fleet_control_write').exists()
             before = status(STATE, env=host_env, **user)
             assert [r['node'] for r in before['nodes']] == [1, 2], before
+            old = read_claim(STATE, before['controller_incarnation'], boot['store'])
+            start = len(objects.requests)
+            assert check_claim(STATE, old) == struct.pack('<I', 26) + old
+            assert any(role == 'active' and verb == 'GET' and key.endswith('/head')
+                       for role, verb, key, _ in objects.requests[start:])
             replica = work / 'standby'
             replica.mkdir(mode=0o700)
             shutil.copytree(STATE / 'identity', replica / 'identity')
@@ -154,6 +173,9 @@ def exercise(hirsel):
                 until('standby never became controller', lambda: (replica / 'fleet.sock').exists())
                 after = status(replica, env=env)
                 assert after['controller_incarnation'] > before['controller_incarnation']
+                assert check_claim(replica, old) == struct.pack('<I', 27)
+                current = read_claim(replica, after['controller_incarnation'], boot['store'])
+                assert current != old and check_claim(replica, current) == struct.pack('<I', 26) + current
                 assert [(r['node'], r['incarnation']) for r in before['nodes'] if r['node'] != 1] == [
                     (r['node'], r['incarnation']) for r in after['nodes'] if r['node'] != 1]
                 late.release.set()

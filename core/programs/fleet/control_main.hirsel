@@ -292,13 +292,17 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
         BucketControl(cfg) => Some(cfg.beat_ms),
     }
     let opened = match take authority {
-        LocalControl(d) => store.open(tasks, d, c, r,
-            store.writer_opening(Directory, 2147483648u64, store.default_settings())),
+        LocalControl(d) => match store.open(tasks, d, c, r,
+            store.writer_opening(Directory, 2147483648u64, store.default_settings())) {
+            Ok(take owner) => Ok((take owner, None)),
+            Error(take reason) => Error(take reason),
+        },
         BucketControl(take cfg) => open_shared_control(cfg, n, tasks, c, r),
     }
-    let Ok(take owner) = take opened else {
+    let Ok((take owner, take observed)) = take opened else {
         return Error(refuse(err, "control", "cannot open the controller Store", 74u8))
     }
+    let mut observer = take observed
     let mut db = take owner
     let Ok((cell, take table, take sent, intents, epoch, beat)) = controller_schema(mut db,
         Migrate) else {
@@ -307,6 +311,15 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
     let Some(incarnation) = next_incarnation(mut db, epoch) else {
         return Error(refuse(err, "control", "cannot commit the controller incarnation", 74u8))
     }
+    let pinned = live.MaintenanceClaim(control: store.identity(db), node, incarnation,
+        writer: match observer {
+        None => None,
+        Some(_) => match store.claim_of(db) {
+            Ok(take claim) => Some(take claim),
+            Error(_) => return Error(
+                refuse(err, "control", "the controller lost its writer claim", 75)),
+        },
+    })
     let Ok(take known) = host_links.load(db, cell) else {
         return Error(refuse(err, "control", "cannot read the roster", 74u8))
     }
@@ -481,7 +494,13 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
         while let Ok(take req) = channel.try_receive(from) {
             let Request(ask: take asked, output: take output) = take req
             let mut w = take output
-            let answer = live.operator(mut control, mut deliveries, mut db, mut hub, cell, asked)
+            let answer: live.OperatorAnswer = match asked {
+                ReadMaintenanceClaim(who, tenure) if who == node && tenure == incarnation =>
+                    current_archive_owner(mut observer, pinned),
+                CheckMaintenanceClaim(expected) if expected == pinned => current_archive_owner(
+                    mut observer, pinned),
+                _ => live.operator(mut control, mut deliveries, mut db, mut hub, cell, asked),
+            }
             if let DeployRefused(Storage) = answer {
                 return Error(refuse(err, "control", "the placement transaction failed", 74u8))
             }

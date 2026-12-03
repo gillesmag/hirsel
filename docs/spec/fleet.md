@@ -1726,3 +1726,18 @@ error, rounding the lower endpoint down. An unsynchronized sample, unknown
 error, or disagreement with elapsed monotonic time produces `TimeUnavailable`.
 The controller cannot issue a proof on that observation. A replay of an older
 proof can only attest its original lower bound.
+
+The controller exposes its maintenance claim on the local Fleet socket. The
+maintenance process pins its launching node and incarnation. A Directory
+controller holds the control Store writer lock throughout that tenure. A
+shared controller also reads the control head on every claim check and
+compares its StoreId and writer claim with the ones it acquired at election.
+An unavailable head, a restarted controller or a different writer fences
+the check.
+
+For each active or retired lineage, the owner presents Fleet time to the
+archive, checks its pinned claim, and asks Store to calculate an exact expiry
+plan. The plan carries the archive head ETag. Election after minting allows
+the plan to settle if its conditional write succeeds. After a conflict or
+an undecided result, the owner must check its claim again before minting
+another plan.

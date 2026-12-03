@@ -70,8 +70,8 @@ fn control_window(cfg: SharedControl, r: Random) -> u64 {
 // The first observation starts suspicion. Any committed progress or unhealthy
 // observer interval starts a new window. The final Store CAS checks the same
 // two witnesses as the probes, including a beat committed after the last GET.
-fn open_shared_control(cfg: SharedControl, n: Net, tasks: Tasks, c: Clock, r: Random) -> Result[
-    store.Db, store.Error] waits {
+fn open_shared_control(cfg: SharedControl, n: Net, tasks: Tasks, c: Clock, r: Random) -> Result[(
+    store.Db, Option[s3.Client]), store.Error] waits {
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let mut observer = control_client(cfg, n, tasks, c, r, lanes)?
     let mut prior: Option[(store.Claim, u64)] = None
@@ -107,7 +107,7 @@ fn open_shared_control(cfg: SharedControl, n: Net, tasks: Tasks, c: Clock, r: Ra
                 expect_progress: Some(seen.progress), attempt: take attempt, class: Adopt))
             match store.open_authority(tasks, store.object_authority(take client, "bucket", 5000),
                 c, r, opening) {
-                Ok(take owner) => return Ok(take owner),
+                Ok(take owner) => return Ok((take owner, Some(take observer))),
                 Error(store.Refusal(error: Superseded(..), ..)) => {
                     prior = None
                 },
@@ -180,4 +180,56 @@ pub fn publish_main(source: Dir, work: Dir, credential: Cred, n: Net, tasks: Tas
     let _ = stdin.read(input, mut ack, Never)
     store.close(take parent) ?=> |_| Exit(status: 74)
     Ok(())
+}
+
+// The Directory controller owns the local lifetime lock. The Bucket controller
+// also verifies the claim that it acquired at election against a fresh head.
+fn current_archive_owner(mut observer: Option[s3.Client], pinned: live.MaintenanceClaim) ->
+    live.OperatorAnswer waits {
+    match observer {
+        Some(mut client) => match store.head_view(mut client, Some(pinned.control), 5000) {
+            Ok(head) if Some((clone(head.claim) : store.Claim)) == pinned.writer =>
+                MaintenanceCurrent(clone(pinned)),
+            _ => MaintenanceFenced,
+        },
+        None => MaintenanceCurrent(clone(pinned)),
+    }
+}
+
+// The maintenance process pins the node and incarnation supplied by its launch.
+pub fn read_maintenance_claim(n: Net, c: Clock, node: u64, incarnation: u64) -> Option[
+    live.MaintenanceClaim] waits {
+    match exchange(n, c, ReadMaintenanceClaim(node, incarnation)) {
+        Some(MaintenanceCurrent(take claim)) if claim.node == node && claim.incarnation ==
+            incarnation => Some(take claim),
+        _ => None,
+    }
+}
+
+// Only the same local controller process and a current shared-head GET can
+// confirm its pinned claim. Never refresh the expected claim from this reply.
+pub fn check_maintenance_claim(n: Net, c: Clock, expected: live.MaintenanceClaim) -> bool waits {
+    match exchange(n, c, CheckMaintenanceClaim(clone(expected))) {
+        Some(MaintenanceCurrent(observed)) => observed == expected,
+        _ => false,
+    }
+}
+
+// The controller that launched this maintenance task supplies its expected
+// tenure once. Each active or retired lineage goes through the same Store head.
+pub fn expire_archive_lineage(n: Net, c: Clock, expected: live.MaintenanceClaim,
+    mut sink: s3.Client, parent: store.StoreId, scratch: Dir, op_ms: u64) -> Result[
+    store.ExpiryResult, store.Error] waits {
+    if op_ms == 0 {
+        return Error(Missing("managed archive operation budget"))
+    }
+    let Some(take proof) = read_fleet_time(n, c) else {
+        return Error(Missing("Fleet time lower bound"))
+    }
+    store.record_archive_time(mut sink, parent, take proof, op_ms)?
+    if !check_maintenance_claim(n, c, expected) {
+        return Error(Conflict("Fleet archive maintenance owner changed"))
+    }
+    let proposed = store.managed_archive_expire(mut sink, parent, None, scratch, op_ms)?
+    store.managed_archive_expire(mut sink, parent, Some(take proposed.plan), scratch, op_ms)
 }
