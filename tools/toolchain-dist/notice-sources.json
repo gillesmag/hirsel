@@ -75,6 +75,9 @@
     "libexec/hirsel/archive_tool": {
       "contents": "the Hirsel archive inspection and recovery tool, linked with the shipped runtime archive"
     },
+    "libexec/hirsel/store_erase": {
+      "contents": "the Fleet Bucket eraser, linked with the shipped runtime archive"
+    },
     "libexec/hirsel/store_tool": {
       "contents": "the Hirsel store backup and restore tool, linked with the shipped runtime archive"
     },

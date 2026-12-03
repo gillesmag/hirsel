@@ -36,6 +36,7 @@ mod ready;
 mod recovery;
 mod restoring;
 mod seat;
+mod seat_erasure;
 mod secret_rights;
 
 pub(crate) mod sealed;
@@ -249,6 +250,7 @@ pub(crate) struct Launcher<I> {
     cutovers: Cutovers,
     deleting: deleting::Deletions,
     restoring: restoring::Restoring,
+    erasures: seat_erasure::Erasures,
     /// The Fleet link helper the host starts (fleet.md FLT-10).
     link: link::Link,
     controller: Option<found::Controller>,
@@ -363,6 +365,7 @@ impl<I: Images> Launcher<I> {
             poll,
             deleting,
             restoring,
+            erasures: seat_erasure::Erasures::new(state),
             supervisor: ChildSupervisor::new(cgroup_root, scratch),
             objects: ObjectLifecycle::new(images),
             session: ControlSession::default(),
@@ -558,6 +561,18 @@ impl<I: Images> Launcher<I> {
             Request::CollectAbort => {
                 self.objects.unfence();
                 self.emit(Event::Collected(0));
+            }
+            Request::EraseSeat(place, generation, seat, claim) => {
+                if let Err(e) = self.erasures.start(
+                    &self.poll,
+                    place,
+                    generation,
+                    &seat,
+                    claim,
+                    self.supervisor.bucket.as_ref(),
+                ) {
+                    eprintln!("hirsel launcher: cannot start seat eraser for Place {place}: {e}");
+                }
             }
             Request::DeleteStore(name, store) => self.deleting.delete(name, store),
             Request::RestoreOperation(conn, ask) => {
@@ -850,6 +865,7 @@ impl<I: Images> Launcher<I> {
         {
             self.session.emit(event);
         }
+        self.session.extend(self.erasures.turn(events));
         let ended = self.link.turn(events);
         self.session.extend(ended);
         let policy = self

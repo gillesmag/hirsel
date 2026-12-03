@@ -1356,14 +1356,14 @@ the Fleet signed for that purpose.
   It sends the order to the Place's holder, or when that node is gone or draining to any
   member that has the group registered. Removal reserves no slot. `RemoveAsk` applies it
   on the host as `MoveAsk` applies a move: verified, bound to the incarnation and floored
-  by the group's generations. The transaction writes the claim on the group's row
-  (`GroupRow.removed`), marks the group `Retiring`, and owes the launcher a delete. The
-  host stops the group's serving child before it asks for the delete.
-- **The eraser.** `DeleteStore(name, store)` names either a directory, which the launcher
-  removes as it does today, or a seat with its removal claim. For a seat the launcher
-  starts the helper `store_erase` (package `store`, installed as
-  `libexec/hirsel/store_erase`) as an Execution with the seat's rights, a clock and
-  nothing else. The catalog host and the launcher hold no S3 client.
+  by the group's generations. In the retirement transaction the catalog floors the
+  Place's generation and records the group incarnation, designated node, generation,
+  and exact claim in a durable per-Place job. It retires that group with local
+  disposal `Keep`. Once the group incarnation has retired, it can dispatch the job.
+- **The eraser.** The catalog sends `EraseSeat(place, generation, seat, claim)` to
+  the launcher. The launcher starts the installed `libexec/hirsel/store_erase` helper
+  with the seat's endpoint and Bucket rights, a clock, randomness and tasks.
+  A directory retirement uses the existing `DeleteStore(name, store)` request.
   1. The eraser reads the head. A definite absence permits a standalone removal to
      proceed to prefix cleanup after the controller authorizes the final erase. A
      missing head cannot prove that a stream has cleared its pin.
@@ -1391,11 +1391,12 @@ the Fleet signed for that purpose.
   last list or the bucket's lifecycle policy removes. In a bucket with versioning or
   object lock (FLT-6), an erase writes delete markers and the operator's lifecycle policy
   expires the versions.
-- **Settlement.** The launcher answers `StoreDeleted(name)` when the eraser reported
-  done, and the host deletes the group's rows in that transaction. `Superseded` is
-  answered as `StoreKept(name)`: the host deletes the group's rows and owes nothing more.
-  With no answer the host asks again at every start (RUNNER-SPEC §14.5), and the rerun
-  presents the same claim. The controller settles removal as it settles a move, from the
+- **Settlement.** A successful helper exit yields
+  `SeatStoreDeleted(place, generation, claim)`. The catalog durably marks the
+  matching job step done. It issues the designated erase receipt only for the final
+  step. A directory completion, a failed helper, and a completion for a different
+  claim leave the job pending. On redelivery the catalog resumes its recorded job.
+  The controller settles removal from the
   head. The eraser's designated node, incarnation and removal generation must match
   the durable final erase order. Settlement requires a definite absent-head read after
   the genesis and stream barriers. Unbound genesis also requires the catalog's

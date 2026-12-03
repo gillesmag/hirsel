@@ -29,6 +29,7 @@ pub opaque type Tables {
     node: store.Table[u64, NodeRow],
     genesis_floors: store.Table[u64, u64],
     genesis_starts: Option[store.Table[u64, u8]],
+    seat_removals: store.Table[u64, SeatRemoval],
     assignments: store.Table[String, AssignmentRow],
     reservations: store.Table[String, ReservationRow],
     // Place classes and the index of each class's children by PlaceKey (launch.md "Place
@@ -88,6 +89,8 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
         genesis_floors: declared(mut d, "platform.genesis_floors", std.codec.key_u64(),
             std.codec.of_u64())?,
         genesis_starts: take starts,
+        seat_removals: declared(mut d, "platform.seat_removals", std.codec.key_u64(),
+            std.codec.of())?,
         assignments: declared(mut d, "platform.assignments", std.codec.key_string(),
             std.codec.of())?,
         reservations: declared(mut d, "platform.reservations", std.codec.key_string(),

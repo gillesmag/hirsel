@@ -151,6 +151,20 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
                 continue
             }
             if from == controller {
+                if let Some(EraseOrder(order, take raw, take sig)) = live.decode(data) {
+                    if order.node == node && order.incarnation <= incarnation {
+                        let query: platform.operator.Ask = RemoveAsk(clone(order.group),
+                            order.place, order.node, order.incarnation, order.generation, take raw,
+                            take sig)
+                        if let Some(RemoveReceiptAnswer(take receipt)) = ask_host(n, c, query) {
+                            let who = live.GenesisRecipient(place: order.place, node: order.node,
+                                incarnation: order.incarnation)
+                            live.send(mut hub, controller, 0,
+                                ErasedPlace(who, order.generation, take receipt))
+                        }
+                    }
+                    continue
+                }
                 if let Some(FenceGenesis(who, generation, take sig)) = live.decode(data) {
                     if who.node == node && who.incarnation <= incarnation {
                         let query: platform.operator.Ask = FenceGenesisAsk(who.place, who.node,

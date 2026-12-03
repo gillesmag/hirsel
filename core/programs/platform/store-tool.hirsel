@@ -10,7 +10,7 @@
 // the driver points at fd 8.
 fn id_hex(hi: u64, lo: u64) -> String {
     let mut raw: Bytes = list.with_capacity(16)
-    for word in[hi, lo] {
+    for word in [hi, lo] {
         for i in 0u64 .. 8 {
             list.push(mut raw, int.truncate(word >> (56u64 - i * 8u64)))
         }
@@ -211,8 +211,8 @@ fn verify_image(d: Dir, c: Clock, out: Stdout, err: Stderr) -> Result[(), Exit] 
             "bootstrap"),
         Error(Corrupt(take found)) => {
             verify_fault(out, found) ?=> |_| Exit(status: 1u8)
-            return verify_done(out, store.CheckTotals(scrubbed: 0, pages: 0, journal: 0, faults: 1,
-                repeats: 0))
+            return verify_done(out,
+                store.CheckTotals(scrubbed: 0, pages: 0, journal: 0, faults: 1, repeats: 0))
         },
         Error(Io(Other(24))) => return refused(err, "Io(Other(24)): EMFILE, 0 open packs"),
         Error(e) => return refused(err, store_refusal(e)),
@@ -278,4 +278,20 @@ pub fn main(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, 
         return publication_action(verb, from, to, c, r, tasks, out, err, argv)
     }
     Error(Exit(status: 2u8))
+}
+
+pub fn erase_seat(argv: Args, clock: Clock, random: Random, tasks: Tasks) -> Result[(),
+    Exit] waits {
+    let Some(argument) = args.get(argv, 0) else {
+        return Error(Exit(status: 64))
+    }
+    let mut raw: Bytes = list.new()
+    if args.len(argv) != 1 || string.byte_len(argument) > 2048 || !std.hex.decode(mut raw,
+        string.as_bytes(argument)) {
+        return Error(Exit(status: 64))
+    }
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let order = std.codec.decode(codec, raw) ?=> |_| Exit(status: 64)
+    Ok(runner.erase_seat(tasks, clock, random, order.store, order.auth, order.step ==
+        FinishErase) ?=> |_| Exit(status: 74))
 }

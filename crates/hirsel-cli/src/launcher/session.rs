@@ -55,14 +55,6 @@ pub(crate) struct Child {
     pub(crate) role: Role,
 }
 
-/// A recorded serving launch: the 16-byte recording ID whose catalog pin the host made
-/// durable before this start, and the designated recording destination.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Recording {
-    pub(crate) id: Vec<u8>,
-    pub(crate) destination: String,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Launch {
     pub(crate) group: Group,
@@ -220,6 +212,7 @@ pub(crate) enum Request {
     EdgeRoutes(Vec<u8>),
     SuspendServing(Child),
     RestoreOperation(u64, Vec<u8>),
+    EraseSeat(u64, u64, Seat, Vec<u8>),
 }
 
 /// What the host says of a key under which no Place is live.
@@ -326,6 +319,7 @@ pub(crate) enum Event {
     TelemetryRefusedSettings,
     OperatorOffer(u64, Vec<u8>, bool),
     RestoreResult(u64, Vec<u8>),
+    SeatStoreDeleted(u64, u64, Vec<u8>),
 }
 
 pub(crate) fn malformed(what: &'static str) -> io::Error {
@@ -713,6 +707,9 @@ session_wire!(Request, "request tag", w, r;
     26 => SuspendServing(child) { child.put(w); } => Self::SuspendServing(Child::get(r)?),
     27 => RestoreOperation(conn, ask) { w.u64(*conn); w.bytes(ask); }
         => Self::RestoreOperation(r.u64()?, r.bytes()?),
+    28 => EraseSeat(place, generation, seat, claim) {
+        w.u64(*place); w.u64(*generation); seat.put(w); w.bytes(claim);
+    } => Self::EraseSeat(r.u64()?, r.u64()?, Seat::get(r)?, r.bytes()?),
 );
 
 impl Wire for End {
@@ -977,13 +974,16 @@ session_wire!(Event, "event tag", w, r;
     } => Self::OperatorOffer(r.u64()?, r.bytes()?, r.bool()?),
     30 => RestoreResult(conn, answer) { w.u64(*conn); w.bytes(answer); }
         => Self::RestoreResult(r.u64()?, r.bytes()?),
+    31 => SeatStoreDeleted(place, generation, claim) {
+        w.u64(*place); w.u64(*generation); w.bytes(claim);
+    } => Self::SeatStoreDeleted(r.u64()?, r.u64()?, r.bytes()?),
 );
 
 #[path = "session_mode.rs"]
 mod mode;
 #[cfg(test)]
 pub(super) use mode::StoreControl;
-pub(crate) use mode::{InstallKind, Mode};
+pub(crate) use mode::{InstallKind, Mode, Recording, Seat};
 #[cfg(test)]
 use mode::{MoveEnvelopeTooLarge, Serve};
 

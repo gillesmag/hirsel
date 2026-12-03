@@ -397,6 +397,7 @@ pub type Request: codec + send =
     | JournalDecision(u64, Child, Option[String])
     | SuspendServing(Child)
     | RestoreOperation(u64, Bytes)
+    | EraseSeat(u64, u64, Seat, Bytes)
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
 // Place is registered under it (never registered, or removed), the Place is registered and
@@ -489,6 +490,7 @@ pub type Event: codec + send =
     | TelemetryRefusedSettings
     | OperatorOffer(u64, Bytes, bool)
     | RestoreResult(u64, Bytes)
+    | SeatStoreDeleted(u64, u64, Bytes)
 
 pub fn role_of(m: Mode) -> Role noalloc {
     match m {
@@ -946,6 +948,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         EdgeRoutes(_) => (),
         StartJournal(..) => (),
         JournalDecision(..) => (),
+        EraseSeat(..) => (),
         RestoreOperation(conn, _) => push_event(mut out, restore_unavailable(conn)),
     }
     take out

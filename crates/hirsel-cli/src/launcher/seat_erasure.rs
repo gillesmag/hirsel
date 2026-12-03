@@ -1,0 +1,139 @@
+//! A removal helper owns only the authorized seat descriptor and its Bucket client.
+//! The catalog resends the durable permit after a failed helper or launcher restart.
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use super::ready::{Readiness, ReadyEvent, Watch};
+use super::seat::Credentials;
+use super::secret_rights::SecretDelivery;
+use super::session::{Event, Seat};
+use super::{above_launch_slots, spawn, wait_pid};
+
+struct Running {
+    generation: u64,
+    claim: Vec<u8>,
+    process: spawn::Spawned,
+    exit: Watch,
+    delivery: Option<SecretDelivery>,
+}
+
+pub(super) struct Erasures {
+    state: PathBuf,
+    running: BTreeMap<u64, Running>,
+}
+
+impl Erasures {
+    pub(super) fn new(state: &Path) -> Self {
+        Self {
+            state: state.into(),
+            running: BTreeMap::new(),
+        }
+    }
+
+    pub(super) fn start(
+        &mut self,
+        poll: &Readiness,
+        place: u64,
+        generation: u64,
+        seat: &Seat,
+        claim: Vec<u8>,
+        credentials: Option<&Credentials>,
+    ) -> io::Result<()> {
+        if self.running.contains_key(&place) {
+            return Ok(());
+        }
+        let program = crate::operator_cli::installed("store_erase")
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        let mut services = hirsel_launch::services(&program)?;
+        let records =
+            super::seat::bucket_rights(seat, credentials, &mut services.resolver, &self.state)?;
+        let mut command = Command::new(&program);
+        command.arg(hirsel_core_ids::hex::encode(&claim));
+        spawn::clear_activation(&mut command);
+        command.env_remove(super::bootstrap::OPERATOR_ENV);
+        services.designate(&mut command)?;
+        let null = File::options().read(true).write(true).open("/dev/null")?;
+        let mut slots = Vec::new();
+        for fd in [0, 1, 2] {
+            slots.push((above_launch_slots(null.as_raw_fd())?, fd));
+        }
+        if services.resolver.needed() {
+            let channel = services.resolver.start(&mut command, None)?;
+            slots.push((
+                above_launch_slots(channel.as_raw_fd())?,
+                hirsel_core_net::resolver::SLOT,
+            ));
+        }
+        let mut delivery = SecretDelivery::prepare(poll, &mut command, &mut slots, 5, &records)?;
+        delivery.watch.set(super::ready::WRITE)?;
+        let process = spawn::start(&command, &self.state, slots, None, false)?;
+        let exit = match poll.watch_exit(&process) {
+            Ok(exit) => exit,
+            Err(error) => {
+                let _ = process.signal(libc::SIGKILL);
+                let _ = wait_pid(process.pid());
+                return Err(error);
+            }
+        };
+        self.running.insert(
+            place,
+            Running {
+                generation,
+                claim,
+                process,
+                exit,
+                delivery: Some(delivery),
+            },
+        );
+        Ok(())
+    }
+
+    pub(super) fn turn(&mut self, events: &[ReadyEvent]) -> Vec<Event> {
+        let mut completed = Vec::new();
+        self.running.retain(|place, job| {
+            if let Some(delivery) = job.delivery.as_mut()
+                && delivery.watch.fired(events)
+            {
+                match delivery.send() {
+                    Ok(false) => {}
+                    Ok(true) => job.delivery = None,
+                    Err(_) => {
+                        job.delivery = None;
+                        let _ = job.process.signal(libc::SIGKILL);
+                    }
+                }
+            }
+            if !job.exit.fired(events) {
+                return true;
+            }
+            match wait_pid(job.process.pid()) {
+                Ok(status) if status.success() => completed.push(Event::SeatStoreDeleted(
+                    *place,
+                    job.generation,
+                    std::mem::take(&mut job.claim),
+                )),
+                Ok(status) => {
+                    eprintln!("hirsel launcher: seat eraser for Place {place} ended with {status}")
+                }
+                Err(error) => {
+                    eprintln!("hirsel launcher: waiting for seat eraser for Place {place}: {error}")
+                }
+            }
+            false
+        });
+        completed
+    }
+}
+
+impl Drop for Erasures {
+    fn drop(&mut self) {
+        for job in self.running.values() {
+            let _ = job.process.signal(libc::SIGKILL);
+            let _ = wait_pid(job.process.pid());
+        }
+    }
+}

@@ -144,20 +144,22 @@ pub(super) fn emit(
         f.constant(0)
     };
     let net_kind = grant_kind("Net").unwrap();
-    let socket_activation = if plan.replay.is_none() && plan.grant_mask & (1 << net_kind) != 0 {
-        let activation = f
-            .object
-            .declare_data(
-                "hirsel_core_os_socket_activation",
-                Linkage::Import,
-                false,
-                false,
-            )
-            .map_err(error)?;
-        f.address(activation)
-    } else {
-        f.constant(0)
-    };
+    // A seat's Net and resolver arrive on private launcher descriptors.
+    let socket_activation =
+        if plan.replay.is_none() && (plan.grant_mask & (1 << net_kind) != 0 || uses.reads_seat) {
+            let activation = f
+                .object
+                .declare_data(
+                    "hirsel_core_os_socket_activation",
+                    Linkage::Import,
+                    false,
+                    false,
+                )
+                .map_err(error)?;
+            f.address(activation)
+        } else {
+            f.constant(0)
+        };
     let secret_ops = if plan.replay.is_none() && !plan.secret_grants.is_empty() {
         let operations = f
             .object

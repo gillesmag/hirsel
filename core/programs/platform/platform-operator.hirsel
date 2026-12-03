@@ -25,6 +25,11 @@ pub fn link_asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launche
 fn fleet_operator(mut h: Host, conn: u64, ask: operator.Ask, now: Now, mut out: List[
     launcher.Request]) waits {
     match ask {
+        RemoveAsk(group, place, node, incarnation, generation, raw, sig) => {
+            let assignment = Assignment(group: clone(group), place, node, incarnation, generation)
+            let observed = remove_assignment(mut h, assignment, raw, sig, mut out)
+            answer_observation(mut h, conn, take observed)
+        },
         FenceGenesisAsk(place, node, incarnation, generation, sig) => {
             let observed = fence_genesis(mut h, place, node, incarnation, generation, sig)
             answer_observation(mut h, conn, take observed)
@@ -265,6 +270,7 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             let observed = historical(h, name, incarnation, activation)
             answer_observation(mut h, conn, take observed)
         },
+        RemoveAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         FenceGenesisAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         RegistrationAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
         NodeAsk => fleet_operator(mut h, conn, ask, now, mut out),

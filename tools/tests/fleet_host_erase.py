@@ -1,0 +1,103 @@
+"""Exercise the installed launcher's directory and Fleet Bucket erasers."""
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+def field(value):
+    return struct.pack("<I", len(value)) + value
+
+
+def event(stream):
+    header = stream.read(4)
+    assert len(header) == 4, "launcher closed its catalog session before completion"
+    width, = struct.unpack("<I", header)
+    body = stream.read(width)
+    assert len(body) == width, "truncated launcher event"
+    return body
+
+
+def exchange(ctl, stream, request, completion):
+    ctl.sendall(field(request))
+    while event(stream) != completion:
+        pass
+
+
+def catalog(control):
+    # The native launcher admits only its own catalog process to this socket.
+    with socket.socket(socket.AF_UNIX) as ctl:
+        ctl.settimeout(20)
+        ctl.connect(control)
+        with ctl.makefile("rb") as stream:
+            ctl.sendall(field(struct.pack("<I", 0)))  # Hello
+            assert event(stream).startswith(struct.pack("<I", 0)), "expected Inventory"
+
+            # A class child with a Disk store owes its directory after drain.
+            directory = Path("child-store").resolve()
+            name = field(b"child")
+            delete_store = struct.pack("<I", 19) + name
+            exchange(ctl, stream, delete_store + field(os.fsencode(directory)), delete_store)
+            assert not directory.exists(), "StoreDeleted preceded directory removal"
+
+            # EraseSeat carries the exact controller-authorized unbound FinishErase.
+            endpoint = Path("endpoint").read_bytes()
+            seat = b"".join(map(field, (endpoint, b"us-east-1", b"drill", b"fleet/place/2/")))
+            claim = struct.pack("<IIII", 1, 0, 0, 0) + field(bytes(range(16))) + struct.pack("<I", 0)
+            order = struct.pack("<IQQ", 28, 2, 8) + seat + field(claim)
+            completion = struct.pack("<IQQ", 31, 2, 8) + field(claim)
+            exchange(ctl, stream, order, completion)
+            Path("completed").touch()
+
+
+def main():
+    from store_archive_server import ArchiveServer, KEYS
+
+    hirsel = (Path(os.environ["HIRSEL_TOOLCHAIN_BUNDLE"]) / "hirsel").resolve()
+    with tempfile.TemporaryDirectory(dir=os.environ.get("HIRSEL_OPERATOR_TEST_ROOT")) as root:
+        work = Path(root)
+        state = work / "host"
+        state.mkdir(mode=0o700)
+        (state / "ctl").symlink_to(Path(__file__).resolve())
+        (state / "ingress").write_text("import signal\nsignal.pause()\n")
+        directory = state / "child-store"
+        directory.mkdir()
+        (directory / "data").write_bytes(b"retired")
+        fixture = work / "objects.json"
+        fixture.write_text("{}")
+        env = dict(os.environ, XDG_CONFIG_HOME=str(work / "config"), XDG_STATE_HOME=str(work / "operator"))
+        recovery = subprocess.check_output([hirsel, "secret", "recovery-public"], input=os.urandom(32), env=env)
+        subprocess.run([hirsel, "secret", "init", "--state", state, "--recovery-recipient",
+                        recovery.decode().strip()], check=True, env=env)
+        credential = json.dumps({"AccessKeyId": "expiry", "SecretAccessKey": KEYS["expiry"].decode(),
+                                 "Token": "erase-test", "Expiration": "2099-01-01T00:00:00Z"}).encode()
+        subprocess.run([hirsel, "secret", "set", "fleet_bucket", "--state", state], input=credential,
+                       check=True, env=env)
+        with ArchiveServer(fixture) as objects:
+            objects.objects.update({"fleet/place/2/orphan": b"remove", "fleet/place/3/keep": b"keep"})
+            (state / "endpoint").write_text(f"http://127.0.0.1:{objects.server_port}")
+            result = subprocess.run([
+                hirsel, "dev", "launcher", "--control", state / "launcher.sock", "--state", state,
+                "--operator-listen", state / "operator.sock", "--platform-host", sys.executable,
+                "--set", "host.max_places=1", "--set", "host.bucket.cred=sealed:fleet_bucket",
+            ], timeout=40, env=env)
+            assert result.returncode == 64 and (state / "completed").is_file(), (result.returncode, objects.requests)
+            assert objects.objects == {"fleet/place/3/keep": b"keep"}, objects.objects
+            assert not objects.denied, objects.denied
+            assert any(r[:3] == ("expiry", "DELETE", "fleet/place/2/orphan") for r in objects.requests)
+
+
+if __name__ == "__main__":
+    if Path(sys.argv[0]).name == "ctl":
+        try:
+            catalog(sys.argv[1])
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            sys.exit(74)
+        sys.exit(64)
+    main()

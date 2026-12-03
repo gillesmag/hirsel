@@ -28,6 +28,7 @@ fn link_name(format: hirsel_core_layout::ObjectFormat, name: &[u8]) -> &[u8] {
 pub(crate) struct RuntimeUses {
     pub(crate) spawns_units: bool,
     pub(crate) reads_secret: bool,
+    pub(crate) reads_seat: bool,
 }
 
 /// Keep the runtime binders used by the actual link inputs and report which
@@ -168,6 +169,7 @@ fn filter(sources: &SourceMap, scans: &[Referenced]) -> (std::sync::Arc<SourceMa
     let uses = RuntimeUses {
         spawns_units: scans.iter().any(|scan| scan.uses.spawns_units),
         reads_secret: scans.iter().any(|scan| scan.uses.reads_secret),
+        reads_seat: scans.iter().any(|scan| scan.uses.reads_seat),
     };
     if sources.items.is_empty() {
         return (std::sync::Arc::new(sources.clone()), uses);
@@ -274,6 +276,7 @@ fn referenced(input: &[u8]) -> std::io::Result<Referenced> {
     let mut items = HashSet::new();
     let mut spawns_units = false;
     let mut reads_secret = false;
+    let mut reads_seat = false;
     let object = object::File::parse(input).map_err(std::io::Error::other)?;
     let format = hirsel_native_link::native_debug::object_format(object.format())?;
     let mut descriptors = BTreeSet::new();
@@ -314,6 +317,7 @@ fn referenced(input: &[u8]) -> std::io::Result<Referenced> {
             let name = link_name(format, symbol.name_bytes().map_err(std::io::Error::other)?);
             spawns_units |= name == b"hirsel_core_spawn_unit";
             reads_secret |= name == b"hirsel_core_stdin_read_secret";
+            reads_seat |= name == b"hirsel_core_seat_right";
             if let Some(item) = site_item_symbol(name)
                 && !items.contains(item)
             {
@@ -324,25 +328,32 @@ fn referenced(input: &[u8]) -> std::io::Result<Referenced> {
     let mut items: Vec<_> = items.into_iter().collect();
     items.sort_unstable();
     let digest = hirsel_core_ids::ContentHash::of_parts(
-        "hirsel.site-references.v4",
-        std::iter::once(&[u8::from(spawns_units), u8::from(reads_secret)][..])
-            .chain(items.iter().map(Vec::as_slice))
-            .chain(std::iter::once(&b"descriptors"[..]))
-            .chain(descriptors.iter().map(Vec::as_slice))
-            .chain(std::iter::once(&b"spawnables"[..]))
-            .chain(
-                spawnables
-                    .iter()
-                    .flat_map(|(d, e)| [d.as_slice(), e.as_slice()]),
-            )
-            .chain(std::iter::once(&b"entries"[..]))
-            .chain(entries.iter().map(Vec::as_slice)),
+        "hirsel.site-references.v5",
+        std::iter::once(
+            &[
+                u8::from(spawns_units),
+                u8::from(reads_secret),
+                u8::from(reads_seat),
+            ][..],
+        )
+        .chain(items.iter().map(Vec::as_slice))
+        .chain(std::iter::once(&b"descriptors"[..]))
+        .chain(descriptors.iter().map(Vec::as_slice))
+        .chain(std::iter::once(&b"spawnables"[..]))
+        .chain(
+            spawnables
+                .iter()
+                .flat_map(|(d, e)| [d.as_slice(), e.as_slice()]),
+        )
+        .chain(std::iter::once(&b"entries"[..]))
+        .chain(entries.iter().map(Vec::as_slice)),
     );
     Ok(Referenced {
         items: items.into(),
         uses: RuntimeUses {
             spawns_units,
             reads_secret,
+            reads_seat,
         },
         descriptors: descriptors.into(),
         spawnables: spawnables.into(),

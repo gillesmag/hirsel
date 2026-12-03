@@ -1,0 +1,158 @@
+// The catalog keeps the exact authorized job after the group's serving rows are retired.
+// A launcher event for any other Place, generation or phase cannot complete this job.
+type SeatRemoval: codec + send {
+    group: String,
+    group_incarnation: u64,
+    node: u64,
+    incarnation: u64,
+    generation: u64,
+    claim: Bytes,
+    done: bool
+}
+
+fn read_erase_claim(raw: Bytes) -> Result[EraseClaim, Refused] {
+    let co: std.codec.Codec[EraseClaim] = std.codec.of()
+    let claim = std.codec.decode(co, raw) ?=> |_| Missing("removal claim")
+    if claim.auth.class != Permit || list.len(claim.auth.attempt) != 16 ||
+        claim.auth.expect_progress != None || (claim.store == None) != (claim.auth.expect == None) {
+        return Error(Missing("removal permit"))
+    }
+    if let Some(pair) = view claim.auth.expect {
+        if pair.epoch == 0 || pair.epoch == 18446744073709551615 || list.len(pair.holder) != 16 {
+            return Error(Missing("removal predecessor"))
+        }
+    } else if claim.step != FinishErase {
+        return Error(Missing("removal predecessor"))
+    }
+    Ok(take claim)
+}
+
+fn dispatch_seat_erase(h: Host, a: Assignment, job: SeatRemoval, mut out: List[launcher.Request]) ->
+    Result[operator.Answer, Refused] waits {
+    if job.done {
+        let claim = read_erase_claim(job.claim)?
+        if claim.step == FinishErase {
+            let mut public: Bytes = list.with_capacity(32)
+            let key = catalog_signing_key(h, mut public)?
+            let message = remove_receipt_message(a.place, a.node, a.incarnation, a.generation)
+            let mut sig: Bytes = list.with_capacity(64)
+            if (secret.sign(key, Ed25519, h.random, message, mut sig) ?=> |_| Missing(
+                "catalog signature")) != 64 {
+                return Error(Missing("catalog signature"))
+            }
+            return Ok(RemoveReceiptAnswer(take sig))
+        }
+        return node_view(h)
+    }
+    if let Some(g) = group_row(h, a.group)? {
+        if g.incarnation == job.group_incarnation {
+            return node_view(h)
+        }
+    }
+    let Some(coords) = fleet_bucket(h) else {
+        return Error(Missing("Fleet bucket"))
+    }
+    let actual = fleet_place_bucket(s3.Bucket(endpoint: clone(coords.endpoint),
+        aws_region: clone(coords.aws_region), bucket: clone(coords.name),
+        prefix: clone(coords.prefix), style: Path), a.place)
+    let seat = launcher.Seat(endpoint: clone(actual.endpoint), aws_region: clone(actual.aws_region),
+        bucket: clone(actual.bucket), prefix: clone(actual.prefix))
+    list.push(mut out, EraseSeat(a.place, a.generation, take seat, clone(job.claim)))
+    node_view(h)
+}
+
+fn remove_assignment(mut h: Host, a: Assignment, raw: Bytes, signature: Bytes, mut out: List[
+    launcher.Request]) -> Result[operator.Answer, Refused] waits {
+    if !h.binds_sent || h.failed {
+        return Error(Busy(a.generation))
+    }
+    if a.place == 0 || a.generation == 0 || a.group == CERTS_GROUP || enrolled(h) != Some(a.node) ||
+        !fleet_signed(h, remove_message(a, raw), signature) {
+        return Error(Denied("invalid removal order"))
+    }
+    let claim = read_erase_claim(raw)?
+    let reader = st(store.reader(h.db, 0))?
+    let snap = store.snapshot(h.db)
+    let table = store.copy_env(h.t.seat_removals)
+    if let Some(prior) = st(store.get(reader, snap, table, a.place))? {
+        if prior.node != a.node || prior.incarnation != a.incarnation || prior.generation !=
+            a.generation || prior.group != a.group {
+            return Error(Denied("another eraser holds the removal permit"))
+        }
+        if prior.claim == raw {
+            return dispatch_seat_erase(h, a, prior, mut out)
+        }
+        let previous = read_erase_claim(prior.claim)?
+        if !prior.done || previous.step != Detach || claim.step != FinishErase || previous.store !=
+            claim.store || previous.auth != claim.auth {
+            return Error(Denied("removal claim changed"))
+        }
+        let mut next = prior
+        next.claim = clone(raw)
+        next.done = false
+        let made = store.run(mut h.db, None, (take table, a.place, store.copy_env(next)), fn(mut tx,
+            e) -> Result[(), Refused] {
+            st(store.put(mut tx, e.0, e.1, clone(e.2)))
+        })
+        decided(mut h, take made)?
+        synced(mut h)?
+        return dispatch_seat_erase(h, a, next, mut out)
+    }
+    if a.incarnation != h.node.incarnation {
+        return Error(WrongIncarnation(h.node.incarnation))
+    }
+    if claim.step == FinishErase && claim.store != None {
+        return Error(Denied("awaiting detached head"))
+    }
+    let Some(group) = group_row(h, a.group)? else {
+        return Error(Unknown)
+    }
+    if !is_none(group.class) {
+        return Error(Denied("Place class owns child retirement"))
+    }
+    if let Some(floor) = st(store.get(reader, snap, h.t.genesis_floors, a.place))? {
+        if floor > a.generation {
+            return Error(Stale(floor))
+        }
+    }
+    if let Some(assignment) = st(store.get(reader, snap, h.t.assignments, a.group))? {
+        if assignment.place != a.place {
+            return Error(Place(assignment.place))
+        }
+        if assignment.generation >= a.generation {
+            return Error(Stale(assignment.generation))
+        }
+    }
+    let job = SeatRemoval(group: clone(a.group), group_incarnation: group.incarnation, node: a.node,
+        incarnation: a.incarnation, generation: a.generation, claim: clone(raw), done: false)
+    let env = (take table, store.copy_env(h.t.genesis_floors), a.place, store.copy_env(job))
+    let retired = remove_turn(mut h, a.group, Keep, take env, fn(mut tx, e) -> Result[(),
+        store.Error] {
+        store.put(mut tx, e.1, e.2, e.3.generation)?
+        store.put(mut tx, e.0, e.2, clone(e.3))
+    })?
+    synced(mut h)?
+    for req in retired {
+        list.push(mut out, clone(req))
+    }
+    dispatch_seat_erase(h, a, job, mut out)
+}
+
+fn seat_erase_done(mut h: Host, place: u64, generation: u64, raw: Bytes) -> Result[(),
+    Refused] waits {
+    let table = store.copy_env(h.t.seat_removals)
+    let made = store.run(mut h.db, None, (take table, place, generation, store.copy_env(raw)), fn(
+        mut tx, e) -> Result[(), Refused] {
+        let Some(row) = st(store.fetch(tx, e.0, e.1))? else {
+            return Ok(())
+        }
+        if row.generation != e.2 || row.claim != e.3 || row.done {
+            return Ok(())
+        }
+        let mut job = row
+        job.done = true
+        st(store.put(mut tx, e.0, e.1, job))
+    })
+    decided(mut h, take made)?
+    synced(mut h)
+}

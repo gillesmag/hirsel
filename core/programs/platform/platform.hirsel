@@ -1410,6 +1410,9 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         BindFailed(g, why) => bind_failed(mut h, g, why),
         Closed(g) => closed_listener(mut h, g),
         Retired(g) => finish_retire(mut h, g, now, mut out),
+        SeatStoreDeleted(place, generation, raw) => {
+            let _ = seat_erase_done(mut h, place, generation, raw)
+        },
         StoreDeleted(name) => {
             let _ = store_deleted(mut h, name)
         },
@@ -2216,27 +2219,6 @@ fn pin_answer(p: Option[Pin], now: u64) -> operator.Resolved {
         Some(found) if now < found.expires => Found(clone(found.assembly)),
         _ => Gone,
     }
-}
-
-// An operator unload (§14.4 "Unload"): a drain of the group's live serving child. The end
-// it reports is applied as any other end, so a cut run (no clean report) is retried at
-// once and a clean stop writes Clean. A group with no live child is answered `Missing`.
-pub fn unload(mut h: Host, name: String) -> Result[List[launcher.Request], Refused] waits {
-    let g = group_row(h, name)? ?=> |_| Unknown
-    if let Some(_) = g.retiring {
-        return Error(Retiring)
-    }
-    let v = vol_read(h, name)
-    if let Some(_) = v.cut {
-        return Error(Busy(0u64))
-    }
-    let Vol(run: take running, ..) = take v
-    let Some(r) = take running else {
-        return Error(Missing("live"))
-    }
-    let mut out: List[launcher.Request] = list.new()
-    list.push(mut out, Stop(child_of(name, g.incarnation, r.gen)))
-    Ok(take out)
 }
 
 pub fn status(h: Host) -> Status waits {

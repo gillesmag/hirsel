@@ -299,10 +299,19 @@ fn open_bucket(take bucket: BucketBacking, options: store.Opening, tasks: Tasks,
 
 fn open_seat(take tuning: SeatTuning, options: store.Opening, tasks: Tasks, clock: Clock,
     random: Random, _managed_auth: bool) -> OpenStore waits {
+    let SeatTuning(lanes, level: take level, op_ms, cache) = take tuning
+    let (net, take place, take credentials) = seat_connection(clock, op_ms)?
+    let bucket = BucketBacking(net, place: take place, credentials: take credentials, lanes,
+        level: take level, op_ms, cache, claim_auth: None)
+    open_bucket(take bucket, options, tasks, clock, random, true)
+}
+
+// A serving Place and the standalone eraser receive the same private Bucket seat.
+fn seat_connection(clock: Clock, op_ms: u64) -> Result[(Net, s3.Bucket, std.cred.Credentials),
+    BackingOpenError] waits {
     let Some(net) = seat_net() else {
         return Error(Start(NoSeat))
     }
-    let SeatTuning(lanes, level: take level, op_ms, cache) = take tuning
     let place = s3.Bucket(endpoint: seat_text(0), aws_region: seat_text(1), bucket: seat_text(2),
         prefix: seat_text(3), style: Path)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), op_ms)
@@ -311,9 +320,22 @@ fn open_seat(take tuning: SeatTuning, options: store.Opening, tasks: Tasks, cloc
     }
     let credentials = std.cred.credentials(cred, At(clock, deadline)) ?=> |_| Start(
         Missing("host.bucket.cred"))
-    let bucket = BucketBacking(net, place: take place, credentials: take credentials, lanes,
-        level: take level, op_ms, cache, claim_auth: None)
-    open_bucket(take bucket, options, tasks, clock, random, true)
+    Ok((net, take place, take credentials))
+}
+
+pub fn erase_seat(tasks: Tasks, clock: Clock, random: Random, id: Option[store.StoreId],
+    auth: store.ClaimAuth, final_erase: bool) -> Result[(), store.Error] waits {
+    let (net, take place, take credentials) = seat_connection(clock, 5000) ?=> |_| Missing(
+        "Fleet seat")
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 5000)
+    let mut client = s3.start(net, tasks, take place, take credentials, None, System, clock, random,
+        lanes, deadline) ?=> Remote
+    if final_erase {
+        store.finish_erase(mut client, id, auth, 5000)
+    } else {
+        store.prepare_erase(mut client, random, id, auth, 5000)
+    }
 }
 
 fn open_streamed_bucket(take source: (BucketBacking, store.JournalSlot), options: store.Opening,

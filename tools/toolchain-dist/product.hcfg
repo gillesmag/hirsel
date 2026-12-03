@@ -194,6 +194,10 @@ product_v1.Product(
             source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory",
                 "store", "runner", "platform"]),
         )),
+        ("store_erase", Helper(
+            entry: "store_tool/erase_seat",
+            grants: [Clock, Random, Tasks],
+        )),
         ("store_tool", Helper(
             entry: "store_tool/main",
             grants: [Clock, Random, Tasks, Stdout, Stderr, Dir("{fd}/8"), Dir("{fd}/9")],

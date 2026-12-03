@@ -61,6 +61,15 @@ pub(super) fn rights(
     if launch.recording.is_some() {
         return Err(io::Error::other("a Fleet seat cannot be recorded"));
     }
+    bucket_rights(seat, credentials, resolver, state)
+}
+
+pub(super) fn bucket_rights(
+    seat: &super::session::Seat,
+    credentials: Option<&Credentials>,
+    resolver: &mut Ceiling,
+    state: &Path,
+) -> io::Result<Vec<SecretRight>> {
     let credentials = credentials.ok_or_else(|| io::Error::other("NoCredentials"))?;
     let (rules, secure, host) =
         super::telemetry::endpoint_grant("Fleet seat endpoint", &seat.endpoint)

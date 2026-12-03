@@ -3,6 +3,14 @@ use super::{Attempt, Reader, Role, Wire, Writer, malformed};
 use hirsel_core_ids::launch::MAX_MOVE_ENVELOPE;
 use std::io;
 
+/// A recorded serving launch: the 16-byte recording ID whose catalog pin the host made
+/// durable before this start, and the designated recording destination.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Recording {
+    pub(crate) id: Vec<u8>,
+    pub(crate) destination: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum InstallKind {
     Genesis,

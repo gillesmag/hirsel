@@ -763,3 +763,78 @@ fn catalog_fences_only_unlaunched_genesis(c: Clock, rnd: Random) -> Result[(), (
     }
     Ok(())
 }
+
+@test
+fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
+    let mut config = settings(Some(4u64), Some(1000u64))
+    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
+    let db = result.unwrap(
+        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let (take opened, _) = must(open(take db, rnd, config), "open")
+    let mut h = take opened
+    let mut setup: List[launcher.Request] = list.new()
+    reconcile(mut h, list.new(), list.new(), list.new(), now, mut setup)
+    let _ = turned(mut h, take setup)
+    must(enroll(mut h, 7u64, join_seed()), "enroll")
+    let grp = NewGroup(name: "a", tenant: "t", workdir: "a", author: Trusted, listen: "127.0.0.1:0",
+        fronts: [], store: string.new(), memory: None, assembly: image(), activation: 1,
+        args: list.new(), record: None)
+    let _ = must(add_group(mut h, grp), "register")
+    let assignment = Assignment(group: "a", place: 2, node: 7, incarnation: 1, generation: 2)
+    let order = EraseClaim(step: FinishErase, store: None, auth: store.ClaimAuth(expect: None,
+        expect_progress: None, attempt: b"0123456789abcdef", class: Permit))
+    let codec: std.codec.Codec[EraseClaim] = std.codec.of()
+    let mut encoded: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut encoded, order))
+    let forged = fleet_signed_by_key(rnd, move_message(assignment, encoded))
+    let sig = fleet_signed_by_key(rnd, remove_message(assignment, encoded))
+    let key = must(catalog_public_key(h), "attestation")
+    let bad: operator.Ask = RemoveAsk("a", 2, 7, 1, 2, clone(encoded), take forged)
+    let good: operator.Ask = RemoveAsk("a", 2, 7, 1, 2, clone(encoded), take sig)
+    let bad_out = link_asked(mut h, 1, operator.ask_bytes(bad), now)
+    for req in bad_out {
+        if let EraseSeat(..) = req {
+            fail("a move signature authorized a seat deletion")
+        }
+    }
+    let out = link_asked(mut h, 2, operator.ask_bytes(good), now)
+    let mut dispatched = false
+    for req in out {
+        if let EraseSeat(2u64, 2u64, seat, payload) = req {
+            dispatched = seat.prefix == "f/place/2/" && seat.bucket == "places" && payload ==
+                encoded
+        }
+    }
+    expect(dispatched, "catalog never dispatched the signed seat deletion to the launcher")
+    let _ = event(mut h, SeatStoreDeleted(2, 1, clone(encoded)), now)
+    let _ = event(mut h, StoreDeleted("a"), now)
+    let _ = link_asked(mut h, 3, operator.ask_bytes(good), now)
+    for sent in outgoing(mut h, now.mono_ns) {
+        if let RemoveReceiptAnswer(_) = sent.answer {
+            fail("catalog attested before launcher completion")
+        }
+    }
+    let _ = event(mut h, SeatStoreDeleted(2, 2, clone(encoded)), now)
+    let (take loaded, _) = must(open(close(take h), rnd, config), "restart after StoreDeleted")
+    let mut restored = take loaded
+    let mut reconcile_out: List[launcher.Request] = list.new()
+    reconcile(mut restored, list.new(), list.new(), list.new(), now, mut reconcile_out)
+    let _ = turned(mut restored, take reconcile_out)
+    let duplicate = link_asked(mut restored, 4, operator.ask_bytes(good), now)
+    for req in duplicate {
+        if let EraseSeat(..) = req {
+            fail("completed deletion was run again")
+        }
+    }
+    let mut verified = false
+    for sent in outgoing(mut restored, now.mono_ns) {
+        if sent.conn == 4 {
+            if let RemoveReceiptAnswer(signature) = sent.answer {
+                verified = ed25519.verify(key, remove_receipt_message(2, 7, 1, 2), signature)
+            }
+        }
+    }
+    expect(verified, "restarted catalog did not attest the completed removal")
+    Ok(())
+}
