@@ -24,6 +24,12 @@ struct Binder {
     span: Span,
 }
 
+/// A completion's `sortText`: the rank digit first (0 local, 1 this module,
+/// 2 imported or std), then the name so ties stay alphabetical.
+fn sort_text(rank: u8, name: &str) -> String {
+    format!("{rank}{name}")
+}
+
 struct Scope {
     namespace: Namespace,
     binders: Vec<Binder>,
@@ -204,19 +210,17 @@ impl EditorSnapshot {
                     continue;
                 }
                 if query.namespace == Namespace::Type && hirsel_core_resolve::builtin(symbol) {
-                    query
-                        .labels
-                        .entry(name.to_owned())
-                        .or_insert_with(|| json!({"label": name, "kind": 7}));
+                    query.labels.entry(name.to_owned()).or_insert_with(
+                        || json!({"label": name, "kind": 7, "sortText": sort_text(2, name)}),
+                    );
                 }
                 if let Some(id) = index.prelude(symbol, query.namespace, false) {
                     query.definition(name, id);
                 }
                 if index.module_head(file.module, symbol).is_some() {
-                    query
-                        .labels
-                        .entry(name.to_owned())
-                        .or_insert_with(|| json!({"label": name, "kind": 9}));
+                    query.labels.entry(name.to_owned()).or_insert_with(
+                        || json!({"label": name, "kind": 9, "sortText": sort_text(1, name)}),
+                    );
                 }
             }
             if let (Some(scope), Some((ordinal, item))) = (&scope, item_for_context) {
@@ -226,7 +230,7 @@ impl EditorSnapshot {
                         item.file_offset + binder.span.end,
                     );
                     let detail = facts.and_then(|facts| facts.shown.get(&span));
-                    let mut label = json!({"label": binder.name, "kind": 6});
+                    let mut label = json!({"label": binder.name, "kind": 6, "sortText": sort_text(0, &binder.name)});
                     if let Some(detail) = detail {
                         label["detail"] = json!(detail.as_ref());
                     }
@@ -426,7 +430,11 @@ impl Query<'_> {
             DefinitionKind::Type => 7,
             DefinitionKind::Clone => return,
         };
-        let mut label = json!({"label": name, "kind": kind});
+        // Locals and parameters come first, this module's items next, and
+        // imported or std items last; `sort_text` puts that rank before the
+        // name so the editor's alphabetical tie-break stays within a rank.
+        let rank = if def.site.module == self.module { 1 } else { 2 };
+        let mut label = json!({"label": name, "kind": kind, "sortText": sort_text(rank, name)});
         if let Some(source) = def.site.source
             && let Some(file) = self.graph.files.iter().find(|file| file.file == source)
             && def.site.item < file.syntax.items.len() as u32
@@ -463,9 +471,9 @@ impl Query<'_> {
         if qualified {
             for child in index.child_names(target) {
                 let name = index.symbols.text(child);
-                self.labels
-                    .entry(name.to_owned())
-                    .or_insert_with(|| json!({"label": name, "kind": 9}));
+                self.labels.entry(name.to_owned()).or_insert_with(
+                    || json!({"label": name, "kind": 9, "sortText": sort_text(2, name)}),
+                );
             }
         }
     }
@@ -519,7 +527,7 @@ impl Query<'_> {
         };
         for &name in names {
             let name = index.symbols.text(name);
-            let mut label = json!({"label": name, "kind": if variants { 20 } else { 5 }});
+            let mut label = json!({"label": name, "kind": if variants { 20 } else { 5 }, "sortText": sort_text(1, name)});
             if let Some((ty, _)) = self.graph.field_types.get(&(ty.clone(), name.to_owned())) {
                 label["detail"] = json!(ty.as_ref());
             }

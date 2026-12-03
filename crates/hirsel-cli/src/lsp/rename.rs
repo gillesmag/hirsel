@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 pub(super) type Edits = BTreeMap<PathBuf, Vec<Edit>>;
 
+#[derive(Clone)]
 pub(super) struct Edit {
     pub(super) span: Span,
     pub(super) text: String,

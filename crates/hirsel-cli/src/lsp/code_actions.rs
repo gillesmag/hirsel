@@ -118,12 +118,27 @@ impl EditorSnapshot {
         context: &Value,
         encoding: Encoding,
     ) -> Vec<Value> {
-        if context["only"]
-            .as_array()
-            .is_some_and(|kinds| !kinds.iter().any(|kind| kind == "quickfix" || kind == ""))
-        {
-            return Vec::new();
+        let only = context["only"].as_array();
+        let wanted = |kind: &str| {
+            only.is_none_or(|kinds| kinds.iter().any(|entry| entry == kind || entry == ""))
+        };
+        let mut actions = Vec::new();
+        if wanted("quickfix") {
+            actions.extend(self.quickfix_actions(path, requested, context, encoding));
         }
+        if wanted("source.fixAll") {
+            actions.extend(self.source_fix_all(path, encoding));
+        }
+        actions
+    }
+
+    fn quickfix_actions(
+        &self,
+        path: &Path,
+        requested: Span,
+        context: &Value,
+        encoding: Encoding,
+    ) -> Vec<Value> {
         let requested_diagnostics = context["diagnostics"].as_array();
         self.fixes
             .get(path)
@@ -133,22 +148,13 @@ impl EditorSnapshot {
                 if offer.primary.start > requested.end || requested.start > offer.primary.end {
                     return None;
                 }
-                let primary = range(self.origins.get(path)?, offer.primary, encoding)?;
-                let mut diagnostic = self
-                    .diagnostics
-                    .iter()
-                    .filter(|d| d.path() == path)
-                    .filter_map(|d| {
-                        d.lsp(&self.origins, encoding, |path| {
-                            uri(path, &self.inputs.overlay)
-                        })
-                    })
-                    .find(|d| {
-                        d["range"] == primary
-                            && d["code"] == offer.code
-                            && d["message"] == offer.message
-                    })?;
-                diagnostic["data"] = json!({"generation": self.inputs.generation});
+                let diagnostic = self.diagnostic_for(
+                    path,
+                    offer.primary,
+                    &offer.code,
+                    &offer.message,
+                    encoding,
+                )?;
                 if requested_diagnostics.is_some_and(|rows| {
                     !rows.is_empty()
                         && !rows.iter().any(|row| {
@@ -180,5 +186,77 @@ impl EditorSnapshot {
                 }))
             })
             .collect()
+    }
+
+    /// The one `source.fixAll` action of a document: every safe fix whose edits
+    /// do not overlap a fix already taken, resolved through the one applier.
+    fn source_fix_all(&self, path: &Path, encoding: Encoding) -> Option<Value> {
+        let mut edits = Edits::new();
+        let mut diagnostics = Vec::new();
+        for offer in self.fixes.get(path).into_iter().flatten() {
+            if offer.applicability != Applicability::Safe
+                || offer.edits.iter().any(|(target, offered)| {
+                    edits.get(target).is_some_and(|taken| {
+                        offered.iter().any(|edit| {
+                            taken.iter().any(|other| {
+                                !(edit.span.start != other.span.start
+                                    && (edit.span.end <= other.span.start
+                                        || other.span.end <= edit.span.start))
+                            })
+                        })
+                    })
+                })
+            {
+                continue;
+            }
+            let Some(diagnostic) =
+                self.diagnostic_for(path, offer.primary, &offer.code, &offer.message, encoding)
+            else {
+                continue;
+            };
+            for (target, offered) in &offer.edits {
+                edits
+                    .entry(target.clone())
+                    .or_default()
+                    .extend(offered.iter().cloned());
+            }
+            diagnostics.push(diagnostic);
+        }
+        let edit = self.workspace_edit(&edits, encoding)?;
+        let count = diagnostics.len();
+        (!diagnostics.is_empty()).then(|| {
+            json!({
+                "title": format!(
+                    "Apply {count} safe {}",
+                    if count == 1 { "fix" } else { "fixes" }
+                ),
+                "kind": "source.fixAll",
+                "diagnostics": diagnostics,
+                "edit": edit,
+            })
+        })
+    }
+
+    fn diagnostic_for(
+        &self,
+        path: &Path,
+        primary: Span,
+        code: &str,
+        message: &str,
+        encoding: Encoding,
+    ) -> Option<Value> {
+        let primary = range(self.origins.get(path)?, primary, encoding)?;
+        let mut diagnostic = self
+            .diagnostics
+            .iter()
+            .filter(|d| d.path() == path)
+            .filter_map(|d| {
+                d.lsp(&self.origins, encoding, |path| {
+                    uri(path, &self.inputs.overlay)
+                })
+            })
+            .find(|d| d["range"] == primary && d["code"] == code && d["message"] == message)?;
+        diagnostic["data"] = json!({"generation": self.inputs.generation});
+        Some(diagnostic)
     }
 }

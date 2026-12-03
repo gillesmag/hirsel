@@ -160,6 +160,7 @@ enum QueryKind {
     Format,
     Completion(Position),
     References(Position, bool),
+    DocumentHighlight(Position),
     PrepareRename(Position),
     Rename(Position, String),
     CodeAction(QueryRange, Value),
@@ -308,9 +309,10 @@ impl State {
                             "documentFormattingProvider": true,
                             "completionProvider": {"triggerCharacters": ["."]},
                             "referencesProvider": true,
+                            "documentHighlightProvider": true,
                             "renameProvider": {"prepareProvider": true},
-                            "codeActionProvider": {"codeActionKinds": ["quickfix"]},
-                            "inlayHintProvider": {"resolveProvider": true},
+                            "codeActionProvider": {"codeActionKinds": ["quickfix", "source.fixAll"]},
+                            "inlayHintProvider": true,
                             "workspace": {
                                 "workspaceFolders": {"supported": true, "changeNotifications": true}
                             }
@@ -323,15 +325,6 @@ impl State {
                 protocol::error(id, -32602, "Invalid params")
             }
             (Phase::BeforeInitialize, _) => protocol::error(id, -32002, "Server not initialized"),
-            (Phase::Running, "inlayHint/resolve") => {
-                match params.pointer("/data/generation").and_then(Value::as_u64) {
-                    Some(generation) if generation == self.inputs.generation => {
-                        protocol::result(id, params.clone())
-                    }
-                    Some(_) => protocol::error(id, -32801, "Content modified"),
-                    None => protocol::error(id, -32602, "Invalid inlay hint"),
-                }
-            }
             (Phase::Running, "shutdown") => {
                 self.stop();
                 protocol::result(id, Value::Null)
@@ -493,6 +486,7 @@ impl State {
             "textDocument/references" => position()
                 .zip(params["context"]["includeDeclaration"].as_bool())
                 .map(|(position, include)| QueryKind::References(position, include)),
+            "textDocument/documentHighlight" => position().map(QueryKind::DocumentHighlight),
             "textDocument/prepareRename" => position().map(QueryKind::PrepareRename),
             "textDocument/rename" => position()
                 .zip(params["newName"].as_str())
@@ -596,6 +590,9 @@ impl State {
                 .unwrap_or_else(|| json!([])),
             QueryKind::References(position, include) => snapshot
                 .and_then(|snapshot| snapshot.references(&path, position, include, self.encoding))
+                .unwrap_or_else(|| json!([])),
+            QueryKind::DocumentHighlight(position) => snapshot
+                .and_then(|snapshot| snapshot.document_highlights(&path, position, self.encoding))
                 .unwrap_or_else(|| json!([])),
             QueryKind::PrepareRename(position) => snapshot
                 .and_then(|snapshot| snapshot.prepare_rename(&path, position, self.encoding))
@@ -714,6 +711,7 @@ fn empty_query(kind: &QueryKind) -> Value {
         | QueryKind::Format
         | QueryKind::Completion(_)
         | QueryKind::References(..)
+        | QueryKind::DocumentHighlight(_)
         | QueryKind::CodeAction(..)
         | QueryKind::InlayHint(_) => json!([]),
         _ => Value::Null,

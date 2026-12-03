@@ -1,5 +1,7 @@
 #[path = "dx_tests.rs"]
 mod dx_tests;
+#[path = "editor_tests.rs"]
+mod editor_tests;
 #[path = "hcfg_tests.rs"]
 mod hcfg_tests;
 #[path = "image_navigation.rs"]
@@ -83,6 +85,18 @@ fn stdio_editor_queries() {
     );
     let initialized = client.response(1);
     assert_eq!(initialized["result"]["capabilities"]["hoverProvider"], true);
+    assert_eq!(
+        initialized["result"]["capabilities"]["documentHighlightProvider"],
+        true
+    );
+    assert_eq!(
+        initialized["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"],
+        json!(["quickfix", "source.fixAll"])
+    );
+    assert_eq!(
+        initialized["result"]["capabilities"]["inlayHintProvider"],
+        true
+    );
     client.open(&app, document);
     let diagnostics = client.diagnostics(&app, Some(1));
     assert!(has_rule(&diagnostics, "LANG-7"), "{diagnostics}");
@@ -737,11 +751,18 @@ fn range_text(line: &str, text: &str, row: usize, encoding: &str) -> Value {
 
 impl Client {
     pub(super) fn start(driver: &Path, directory: &Path, cache: &Path) -> Self {
+        // `p1` proves temporary files under a path with spaces; the other
+        // fixtures only need a directory that exists.
+        let spaced = directory.join("workspace with spaces");
+        let tmp = spaced
+            .is_dir()
+            .then_some(spaced)
+            .unwrap_or_else(|| directory.to_path_buf());
         Self::spawn(
             crate::host::fixtures::offline_editor(driver)
                 .current_dir(directory)
                 .env("XDG_CACHE_HOME", cache)
-                .env("TMPDIR", directory.join("workspace with spaces")),
+                .env("TMPDIR", tmp),
         )
         .0
     }
@@ -823,6 +844,7 @@ fn stdio_completion_filters_scope_and_receiver() {
             assert_eq!(local["detail"], "u64");
 
             assert!(items[0]["detail"].as_str().unwrap().contains("fn value()"));
+            assert_eq!(items[0]["sortText"], "2value");
             assert!(
                 items[0]["documentation"]
                     .to_string()
@@ -913,70 +935,5 @@ fn stdio_rename_rejects_capture_and_versions_workspace_edits() {
             client.request(id, "textDocument/rename", query);
             assert_eq!(client.response(id)["error"]["code"], -32602);
         }
-    });
-}
-
-#[test]
-fn stdio_code_actions_use_compiler_applicability_and_versions() {
-    let app = format!(
-        "{P1_APP}fn literal() -> u64 {{ let x = 1; x }}\nfn missing(b: bool) -> u64 {{ match b {{ true => 1u64 }} }}\n"
-    );
-    let lib = format!("{LIB_GOOD}\nfn edit(mut xs: List[u64]) {{ list.clear(xs) }}\n");
-    p1(&app, &lib, |client, app, library, _| {
-        client.change(library, 7, json!([{"text": lib}]));
-        let mut old = Value::Null;
-        let params = |path: &Path, row, diagnostics: Value| {
-            json!({
-                "textDocument": {"uri": file_uri(path)}, "context": {"diagnostics": diagnostics},
-                "range": {"start": {"line": row, "character": 0}, "end": {"line": row + 1, "character": 0}}
-            })
-        };
-        for (id, path, row, version, applicability, preferred) in [
-            (2, library, 1, 7, "safe", true),
-            (3, app, 9, 1, "maybe", false),
-            (4, app, 10, 1, "placeholder", false),
-        ] {
-            client.request(id, "textDocument/codeAction", params(path, row, json!([])));
-            let reply = client.response(id);
-            let action = &reply["result"][0];
-            assert_eq!(action["data"]["applicability"], applicability, "{reply}");
-            assert_eq!(action["isPreferred"], preferred);
-            assert_eq!(
-                action["edit"]["documentChanges"][0]["textDocument"],
-                json!({"uri": file_uri(path), "version": version})
-            );
-            if id == 2 {
-                old = action["diagnostics"].clone();
-            }
-        }
-        client.change(library, 8, json!([{"text": format!("{lib}\n")}]));
-        client.request(5, "textDocument/codeAction", params(library, 1, old));
-        assert_eq!(client.response(5)["result"], json!([]));
-    });
-}
-
-#[test]
-fn stdio_inlay_hints_are_range_filtered_and_generation_guarded() {
-    p1(P1_APP, LIB_GOOD, |client, app, _, source| {
-        let range = |row| json!({"start": {"line": row, "character": 0}, "end": {"line": row + 1, "character": 0}});
-        client.request(
-            2,
-            "textDocument/inlayHint",
-            json!({"textDocument": {"uri": file_uri(app)}, "range": range(8)}),
-        );
-        let reply = client.response(2);
-        let hints = reply["result"]
-            .as_array()
-            .unwrap_or_else(|| panic!("{reply}"));
-        assert_eq!(
-            hints
-                .iter()
-                .map(|hint| hint["label"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            [": u64", "amount:"]
-        );
-        client.change(app, 2, json!([{"text": format!("{source}\n")}]));
-        client.request(3, "inlayHint/resolve", hints[0].clone());
-        assert_eq!(client.response(3)["error"]["code"], -32801);
     });
 }

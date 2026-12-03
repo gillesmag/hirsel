@@ -1,0 +1,179 @@
+//! Code action, inlay hint and completion ordering queries over the stdio
+//! editor: what the compiler offers, what the editor renders.
+use super::*;
+
+#[test]
+fn stdio_code_actions_use_compiler_applicability_and_versions() {
+    let app = format!(
+        "{P1_APP}fn literal() -> u64 {{ let x = 1; x }}\nfn missing(b: bool) -> u64 {{ match b {{ true => 1u64 }} }}\n"
+    );
+    let lib = format!("{LIB_GOOD}\nfn edit(mut xs: List[u64]) {{ list.clear(xs) }}\n");
+    p1(&app, &lib, |client, app, library, _| {
+        client.change(library, 7, json!([{"text": lib}]));
+        let mut old = Value::Null;
+        let params = |path: &Path, row, diagnostics: Value| {
+            json!({
+                "textDocument": {"uri": file_uri(path)}, "context": {"diagnostics": diagnostics},
+                "range": {"start": {"line": row, "character": 0}, "end": {"line": row + 1, "character": 0}}
+            })
+        };
+        for (id, path, row, version, applicability, preferred) in [
+            (2, library, 1, 7, "safe", true),
+            (3, app, 9, 1, "maybe", false),
+            (4, app, 10, 1, "placeholder", false),
+        ] {
+            client.request(id, "textDocument/codeAction", params(path, row, json!([])));
+            let reply = client.response(id);
+            let action = &reply["result"][0];
+            assert_eq!(action["data"]["applicability"], applicability, "{reply}");
+            assert_eq!(action["isPreferred"], preferred);
+            assert_eq!(
+                action["edit"]["documentChanges"][0]["textDocument"],
+                json!({"uri": file_uri(path), "version": version})
+            );
+            if id == 2 {
+                old = action["diagnostics"].clone();
+            }
+        }
+        client.change(library, 8, json!([{"text": format!("{lib}\n")}]));
+        let mut stale = params(library, 1, old);
+        stale["context"]["only"] = json!(["quickfix"]);
+        client.request(5, "textDocument/codeAction", stale);
+        assert_eq!(client.response(5)["result"], json!([]));
+    });
+}
+
+#[test]
+fn stdio_inlay_hints_are_range_filtered_and_generation_guarded() {
+    p1(P1_APP, LIB_GOOD, |client, app, _, source| {
+        let range = |row| json!({"start": {"line": row, "character": 0}, "end": {"line": row + 1, "character": 0}});
+        client.request(
+            2,
+            "textDocument/inlayHint",
+            json!({"textDocument": {"uri": file_uri(app)}, "range": range(8)}),
+        );
+        let reply = client.response(2);
+        let hints = reply["result"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{reply}"));
+        assert_eq!(
+            hints
+                .iter()
+                .map(|hint| hint["label"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            [": u64", "amount:"]
+        );
+        client.change(app, 2, json!([{"text": format!("{source}\n")}]));
+        client.request(3, "inlayHint/resolve", hints[0].clone());
+        assert_eq!(client.response(3)["error"]["code"], -32601);
+    });
+}
+
+#[test]
+fn stdio_completion_sort_text_ranks_locals_first() {
+    let app = concat!(
+        "fn imported_use() -> u64 { dep.value() }\n",
+        "fn local() -> u64 { let size = 1u64; size }\n",
+        "fn sized() -> u64 { 2u64 }\n",
+    );
+    p1(app, LIB_GOOD, |client, app, _, source| {
+        let sort_text = |reply: &Value, label: &str| {
+            reply["result"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{reply}"))
+                .iter()
+                .find(|item| item["label"] == label)
+                .unwrap_or_else(|| panic!("missing {label} in {reply}"))["sortText"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        client.request(2, "textDocument/completion", at(app, source, 1, "size"));
+        let reply = client.response(2);
+        assert_eq!(sort_text(&reply, "size"), "0size");
+        assert_eq!(sort_text(&reply, "sized"), "1sized");
+        client.request(3, "textDocument/completion", at(app, source, 0, "value"));
+        let reply = client.response(3);
+        assert_eq!(sort_text(&reply, "value"), "2value");
+    });
+}
+
+#[test]
+fn stdio_document_highlight_filters_to_the_requested_document() {
+    p1(P1_APP, LIB_GOOD, |client, app, lib, source| {
+        client.request(
+            2,
+            "textDocument/documentHighlight",
+            at(app, source, 2, "value"),
+        );
+        let reply = client.response(2);
+        let hits = reply["result"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{reply}"));
+        assert_eq!(
+            hits.iter()
+                .map(|hit| hit["range"]["start"]["line"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            [2, 3, 5]
+        );
+        assert!(hits.iter().all(|hit| hit["kind"] == 2));
+        client.request(
+            3,
+            "textDocument/documentHighlight",
+            at(lib, LIB_GOOD, 0, "value"),
+        );
+        let reply = client.response(3);
+        let hits = reply["result"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{reply}"));
+        assert_eq!(hits.len(), 1, "{reply}");
+        assert_eq!(hits[0]["kind"], 3);
+        assert_eq!(hits[0]["range"], range_text(LIB_GOOD, "value", 0, "utf-16"));
+    });
+}
+
+#[test]
+fn stdio_source_fix_all_combines_disjoint_safe_fixes() {
+    let lib = format!(
+        "{LIB_GOOD}\nfn edit_one(mut xs: List[u64]) {{ list.clear(xs) }}\nfn edit_two(mut ys: List[u64]) {{ list.clear(ys) }}\n"
+    );
+    p1(P1_APP, &lib, |client, _, library, _| {
+        client.change(library, 7, json!([{"text": lib}]));
+        let params = |only: Value| {
+            json!({
+                "textDocument": {"uri": file_uri(library)},
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 3, "character": 0}},
+                "context": {"diagnostics": [], "only": only},
+            })
+        };
+        client.request(
+            2,
+            "textDocument/codeAction",
+            params(json!(["source.fixAll"])),
+        );
+        let reply = client.response(2);
+        let actions = reply["result"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{reply}"));
+        assert_eq!(actions.len(), 1, "{reply}");
+        let action = &actions[0];
+        assert_eq!(action["kind"], "source.fixAll");
+        assert_eq!(action["diagnostics"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            action["edit"]["documentChanges"][0]["textDocument"],
+            json!({"uri": file_uri(library), "version": 7})
+        );
+        let edits = action["edit"]["documentChanges"][0]["edits"]
+            .as_array()
+            .unwrap();
+        assert_eq!(edits.len(), 2, "{reply}");
+        assert!(edits.iter().all(|edit| edit["newText"] == "mut "));
+        client.request(3, "textDocument/codeAction", params(json!(["quickfix"])));
+        let reply = client.response(3);
+        let actions = reply["result"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{reply}"));
+        assert!(!actions.is_empty(), "{reply}");
+        assert!(actions.iter().all(|action| action["kind"] == "quickfix"));
+    });
+}

@@ -115,4 +115,28 @@ impl EditorSnapshot {
             .collect::<Vec<_>>();
         Some(json!(locations))
     }
+
+    /// Every occurrence of the symbol at `position` in its own document, for
+    /// `textDocument/documentHighlight`.
+    pub(super) fn document_highlights(
+        &self,
+        path: &Path,
+        position: Position,
+        encoding: Encoding,
+    ) -> Option<Value> {
+        let offset = self.offset(path, position, encoding)?;
+        let (key, _) = self.references.at(path, offset)?;
+        let highlights = self
+            .references
+            .occurrences(key)
+            .filter(|site| site.path.as_path() == path)
+            .filter_map(|site| {
+                Some(json!({
+                    "range": range(self.origins.get(&site.path)?, site.span(), encoding)?,
+                    "kind": if site.declaration { 3 } else { 2 },
+                }))
+            })
+            .collect::<Vec<_>>();
+        Some(json!(highlights))
+    }
 }
