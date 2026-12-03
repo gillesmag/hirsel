@@ -307,6 +307,7 @@ pkg_v1.Package(
             ("runner-front-h2-law.hirsel", "runner"),
             ("runner-ingress-policy-law.hirsel", "runner"),
             ("runner-front-h3-law.hirsel", "runner"),
+            ("runner-front-h3-early-law.hirsel", "runner"),
             ("runner-front-edge-law.hirsel", "runner"),
             ("runner-front-fairness-law.hirsel", "runner"),
             ("runner-front-row-law.hirsel", "runner"),
@@ -567,6 +568,14 @@ pkg_v1.Package(
                 root_limit: Some(1342177280))),
             ("runner@1/runner/front_h3_edge_routes_sni_and_rejects_connect", TestRun(
                 root_limit: Some(536870912))),
+            ("runner@1/runner/front_h3_edge_accepts_safe_early_data", TestRun(
+                root_limit: Some(536870912),
+                grant_change: Some(ReplaceAll([
+                    Random,
+                    Tasks,
+                    Secret(parameter: "kek", source: File("tests/edge-ticket-kek.bin"), policy: "wrap"),
+                ])),
+            )),
             ("runner@1/runner/front_h3_alt_svc_iff_active", TestRun(root_limit: Some(536870912))),
             ("runner@1/runner/front_h3_a4_credit_follows_work_under_reset_adversary", TestRun(
                 root_limit: Some(536870912))),

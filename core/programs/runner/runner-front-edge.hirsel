@@ -526,7 +526,10 @@ pub fn edge_tickets(e: Edge) -> List[EdgeTicket] {
 /// Unwrap the edge's current fleet TLS 1.3 ticket keys (newest first) under `e`'s
 /// edge KEKs, omitting any row whose KEK is absent or cannot unwrap for `tls_ticket`.
 pub fn edge_ticket_keys(e: Edge) -> List[tls.TicketKey] {
-    let tickets = edge_tickets(e)
+    edge_unwrap_ticket_keys(e, edge_tickets(e))
+}
+
+fn edge_unwrap_ticket_keys(e: Edge, take tickets: List[EdgeTicket]) -> List[tls.TicketKey] {
     let mut rows: List[std.https.TicketRow] = list.with_capacity(list.len(tickets))
     for take ticket in take tickets {
         let EdgeTicket(key_wrap: take key_wrap, kek_gen, issued_at) = take ticket

@@ -395,6 +395,11 @@ fn h3_law_multi_sni_setup(r: Random, names: List[String], routes: List[EdgeFeedR
     let mut raw: Bytes = list.with_capacity(32u64)
     host.random(r, mut raw)
     let kek = result.unwrap(secret.seal(take raw, "wrap"))
+    h3_law_multi_sni_with_kek(kek, names, routes)
+}
+
+fn h3_law_multi_sni_with_kek(kek: Secret, names: List[String], routes: List[EdgeFeedRow]) -> (Edge,
+    Bytes, Map[String, Inline[u8, 32]]) waits {
     let v = provide.random(30140u64)
     let mut ca_public: Bytes = list.with_capacity(65u64)
     let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))

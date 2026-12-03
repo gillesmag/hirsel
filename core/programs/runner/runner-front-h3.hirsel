@@ -304,7 +304,13 @@ type H3Conn {
     h3: h3.Connection,
     streams: Map[u64, H3Stream],
     stream_ids: List[u64],
+    early_requests: std.set.Set[u64],
     stop_phase: H3StopPhase,
+}
+
+type H3EarlyEvents {
+    events: List[quic.Event],
+    seen: std.set.Set[(quic.StreamId, u8)],
 }
 
 type H3FrontMachine {
@@ -315,6 +321,8 @@ type H3FrontMachine {
     ep: quic.Endpoint,
     conns: Map[u32, H3Conn],
     conn_ids: List[u32],
+    early_events: Map[u32, H3EarlyEvents],
+    synced_tickets: Arc[List[EdgeTicket]],
     synced_cert_ver: u64,
     synced_route_ver: u64,
     installed_sni: List[String],
@@ -463,6 +471,20 @@ fn h3_install_sni(mut ep: quic.Endpoint, mut next_names: List[String], name: Str
 }
 
 fn h3_sync_edge(mut m: H3FrontMachine) {
+    let rows = latest.read(m.edge.tickets)
+    if !edge_tickets_equal(m.synced_tickets, rows) {
+        let mut keys: List[quic.handshake.TicketKey] = list.with_capacity(list.len(rows))
+        for take key in edge_unwrap_ticket_keys(m.edge, clone(rows)) {
+            let tls.TicketKey(key: take secret_key, issued_at) = take key
+            if let Ok(take protector) = quic.handshake.ticket_protector(secret_key) {
+                list.push(mut keys, quic.handshake.TicketKey(protector: take protector, issued_at))
+            }
+        }
+        if let Error(_) = quic.set_ticket_keys(mut m.ep, take keys) {
+            let _ = quic.set_ticket_keys(mut m.ep, list.new())
+        }
+        m.synced_tickets = take rows
+    }
     let cert_ver = std.https.version(m.edge.certs)
     let routes_arc = edge_routes_snapshot(m.edge)
     let route_ver = routes_arc.version
@@ -762,9 +784,35 @@ fn h3_events_have_finished(events: List[h3.Event], from: u64, id: quic.StreamId)
     false
 }
 
+fn h3_unsafe_early_request(req: h3.message.Request, early: bool) -> bool {
+    if req.method == b"GET" || req.method == b"HEAD" {
+        return false
+    }
+    if early {
+        return true
+    }
+    for field in req.fields {
+        if field.name == b"early-data" {
+            return true
+        }
+    }
+    false
+}
+
 fn h3_open_stream(mut m: H3FrontMachine, mut conn: H3Conn, id: quic.StreamId,
     req: h3.message.Request, end_stream: bool) waits {
     let sid = h3_stream_key(id)
+    let early = std.set.remove(mut conn.early_requests, sid)
+    if h3_unsafe_early_request(req, early) {
+        let fields = h3_status_fields(None, 0u64, None)
+        if let Error(_) = h3.respond(mut conn.h3, mut m.ep, id, 425u16, fields, true) {
+            let _ = h3.reset_stream(mut conn.h3, mut m.ep, id, h3.wire.H3_REQUEST_REJECTED)
+        } else if !end_stream {
+            let _ = quic.stop(mut m.ep, conn.handle, id, h3.wire.H3_NO_ERROR)
+        }
+        let _ = h3.release(mut conn.h3, mut m.ep, id)
+        return
+    }
     m.next_serial += 1u64
     let serial = m.next_serial
     let conn_id64: u64 = int.widen(conn.id)
@@ -981,7 +1029,10 @@ fn h3_process_events(mut m: H3FrontMachine, mut conn: H3Conn, events: List[h3.Ev
                     }
                 }
             },
-            Cancelled(id, _) => h3_on_wire_cancel(mut m, mut conn, id),
+            Cancelled(id, _) => {
+                let _ = std.set.remove(mut conn.early_requests, h3_stream_key(id))
+                h3_on_wire_cancel(mut m, mut conn, id)
+            },
             _ => {},
         }
     }
@@ -1075,12 +1126,51 @@ fn h3_abort_conn_legs(take conn: H3Conn) {
     }
 }
 
+fn h3_hold_early_event(mut pending: Map[u32, H3EarlyEvents], cid: u32, ev: quic.Event) {
+    let key: (quic.StreamId, u8) = match ev {
+        Opened(s: s, early_data: true, ..) => (s, 0u8),
+        Readable(s: s, early_data: true, ..) => (s, 1u8),
+        Reset(s: s, early_data: true, ..) => (s, 2u8),
+        Stopped(s: s, early_data: true, ..) => (s, 3u8),
+        _ => return,
+    }
+    let saved_events = map.remove(mut pending, cid)
+    let mut held = match take saved_events {
+        Some(take saved) => take saved,
+        None => H3EarlyEvents(events: list.new(), seen: std.set.new()),
+    }
+    // QUIC owns the bytes. Keep one notification of each kind per stream until Connected.
+    if std.set.insert(mut held.seen, key) {
+        list.push(mut held.events, clone(ev))
+    }
+    map.insert(mut pending, cid, take held)
+}
+
+fn h3_receive_events(mut conn: H3Conn, mut ep: quic.Endpoint, raw: List[quic.Event],
+    mut events: List[h3.Event]) -> bool {
+    for ev in raw {
+        if let Readable(c: c, s: id, early_data: true) = ev {
+            let sid = h3_stream_key(id)
+            if c == conn.handle && sid & 2u64 == 0u64 && !map.contains(conn.streams, sid) {
+                let _ = std.set.insert(mut conn.early_requests, sid)
+            }
+        }
+    }
+    match h3.receive(mut conn.h3, mut ep, raw, mut events) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
 fn h3_handle_quic_events(mut m: H3FrontMachine, raw: List[quic.Event], peer_hint: Option[
     Addr]) waits {
     // 1. Handle Connected (open H3 connection if SNI routes to EdgeHttp and not stopping).
+    let mut declined: std.set.Set[u32] = std.set.new()
     for ev in raw {
         if let Connected(c: handle, alpn: alpn) = ev {
+            let cid = h3_conn_key(handle)
             if alpn != "h3" || m.stopping {
+                let _ = std.set.insert(mut declined, cid)
                 quic.close(mut m.ep, handle, h3.wire.H3_NO_ERROR, b"")
                 continue
             }
@@ -1093,14 +1183,15 @@ fn h3_handle_quic_events(mut m: H3FrontMachine, raw: List[quic.Event], peer_hint
                 None => None,
             }
             let Some((take sni_name, take key)) = take sni_and_key else {
+                let _ = std.set.insert(mut declined, cid)
                 quic.close(mut m.ep, handle, h3.wire.H3_GENERAL_PROTOCOL_ERROR, b"")
                 continue
             }
             let Ok(take h3_conn) = h3.start(mut m.ep, handle, false, m.h3_limits) else {
+                let _ = std.set.insert(mut declined, cid)
                 quic.close(mut m.ep, handle, h3.wire.H3_INTERNAL_ERROR, b"")
                 continue
             }
-            let cid = h3_conn_key(handle)
             let peer = match peer_hint {
                 Some(addr) => addr,
                 None => std.net.localhost(0u16),
@@ -1109,7 +1200,7 @@ fn h3_handle_quic_events(mut m: H3FrontMachine, raw: List[quic.Event], peer_hint
                 owner: clone(key), attached: true)
             let entry = H3Conn(handle, id: cid, conn_idx: 0u32, active_gzip: 0u32, peer,
                 default_key: take key, binding: take binding, h3: take h3_conn, streams: map.new(),
-                stream_ids: list.new(), stop_phase: H3NotStopping)
+                stream_ids: list.new(), early_requests: std.set.new(), stop_phase: H3NotStopping)
             h3_insert_conn(mut m, take entry)
         }
     }
@@ -1117,17 +1208,28 @@ fn h3_handle_quic_events(mut m: H3FrontMachine, raw: List[quic.Event], peer_hint
     let mut touched: List[u32] = list.new()
     for ev in raw {
         let handle_opt: Option[quic.ConnectionHandle] = match ev {
-            Opened(c: c, early_data: false, ..) => Some(c),
-            Readable(c: c, early_data: false, ..) => Some(c),
+            Connected(c: c, ..) => Some(c),
+            Opened(c: c, ..) => Some(c),
+            Readable(c: c, ..) => Some(c),
             Writable(c, _) => Some(c),
             Acked(c, _) => Some(c),
-            Reset(c: c, early_data: false, ..) => Some(c),
-            Stopped(c: c, early_data: false, ..) => Some(c),
+            Reset(c: c, ..) => Some(c),
+            Stopped(c: c, ..) => Some(c),
             Closed(c, _) => Some(c),
             _ => None,
         }
         if let Some(h) = handle_opt {
             let cid = h3_conn_key(h)
+            if !map.contains(m.conns, cid) {
+                if let Closed(..) = ev {
+                    let _ = map.remove(mut m.early_events, cid)
+                } else if std.set.contains(declined, cid) {
+                    let _ = map.remove(mut m.early_events, cid)
+                } else if !m.stopping {
+                    h3_hold_early_event(mut m.early_events, cid, ev)
+                }
+                continue
+            }
             let mut seen = false
             for x in touched {
                 if x == cid {
@@ -1135,7 +1237,7 @@ fn h3_handle_quic_events(mut m: H3FrontMachine, raw: List[quic.Event], peer_hint
                     break
                 }
             }
-            if !seen && map.contains(m.conns, cid) {
+            if !seen {
                 list.push(mut touched, cid)
             }
         }
@@ -1147,10 +1249,11 @@ fn h3_handle_quic_events(mut m: H3FrontMachine, raw: List[quic.Event], peer_hint
         }
         let mut conn = take held
         let mut h3_events: List[h3.Event] = list.new()
-        let ok = match h3.receive(mut conn.h3, mut m.ep, raw, mut h3_events) {
-            Ok(()) => true,
-            Error(_) => false,
+        let early_ok = match map.remove(mut m.early_events, cid) {
+            Some(early) => h3_receive_events(mut conn, mut m.ep, early.events, mut h3_events),
+            None => true,
         }
+        let ok = early_ok && h3_receive_events(mut conn, mut m.ep, raw, mut h3_events)
         if list.len(h3_events) > 0u64 {
             h3_process_events(mut m, mut conn, h3_events)
         }
@@ -1159,7 +1262,7 @@ fn h3_handle_quic_events(mut m: H3FrontMachine, raw: List[quic.Event], peer_hint
             match ev {
                 Writable(c, id) if c == conn.handle => h3_pump_stream(mut conn, mut m.ep,
                     h3_stream_key(id)),
-                Readable(c: c, s: id, early_data: false) if c == conn.handle => {
+                Readable(c: c, s: id, ..) if c == conn.handle => {
                     let sid = h3_stream_key(id)
                     if let Some(take s_held) = map.remove(mut conn.streams, sid) {
                         let mut s = take s_held
@@ -1614,7 +1717,11 @@ pub fn serve_edge_h3(take socket: UdpSocket, e: Edge, directory: FrontDirectory,
     let profile = quic.ListenerProfile(identity: None, transport: h3_transport_config(limits))
     let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1u64)
     list.push(mut profiles, take profile)
-    let Ok(take ep) = quic.endpoint(r, take ep_cfg, take profiles) else {
+    let Ok(take endpoint) = quic.endpoint(r, take ep_cfg, take profiles) else {
+        return
+    }
+    let mut ep = take endpoint
+    if let Error(_) = quic.enable_tickets(mut ep, clock, quic.handshake.ticket_defaults()) {
         return
     }
     let (inbox_tx, inbox_rx): (Sender[H3FrontInbox], Receiver[H3FrontInbox]) = channel.new(
@@ -1637,8 +1744,9 @@ pub fn serve_edge_h3(take socket: UdpSocket, e: Edge, directory: FrontDirectory,
     let mut m = H3FrontMachine(edge: share_edge(e),
         routing: front_routing(directory, 0u64, None, HolderRoute), limits,
         h3_limits: h3_front_limits(), ep: take ep, conns: map.new(), conn_ids: list.new(),
-        synced_cert_ver: H3_NEVER_NS, synced_route_ver: H3_NEVER_NS, installed_sni: list.new(),
-        next_serial: 0u64, inbox: channel.sender(inbox_tx), udp_cmds: take udp_tx, interrupt,
+        early_events: map.new(), synced_tickets: arc.new(list.new()), synced_cert_ver: H3_NEVER_NS,
+        synced_route_ver: H3_NEVER_NS, installed_sni: list.new(), next_serial: 0u64,
+        inbox: channel.sender(inbox_tx), udp_cmds: take udp_tx, interrupt,
         interrupt_hand: take interrupt_hand, interrupt_tick: 0u64, udp_send_flight: false, clock,
         tasks, stopping: false, stop_deadline: None, next_quic_deadline: None,
         resolve_tasks: map.new())
