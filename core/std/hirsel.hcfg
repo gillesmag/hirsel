@@ -29,6 +29,8 @@ pkg_v1.Package(
         ("exec.hirsel", "exec"),
         ("file.hirsel", "file"),
         ("flate.hirsel", "flate"),
+        ("float-ieee.hirsel", "float"),
+        ("float-math.hirsel", "float"),
         ("float.hirsel", "float"),
         ("format.hirsel", "format"),
         ("guest.hirsel", "guest"),

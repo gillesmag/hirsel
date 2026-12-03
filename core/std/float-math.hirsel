@@ -1,0 +1,1542 @@
+// Arm optimized-routines exp (Szabolcs Nagy, 2018; MIT; musl's and glibc's exp carry the
+// same code and data): N = 128, x = k ln2/N + r, Shift = 1.5 x 2^52 rounds k into kd's
+// low bits, and C2..C5 approximate e^r - 1 - r on |r| <= ln2/256.
+const EXP_INVLN2N: f64 = 184.6649652337873 // 0x40671547652b82fe, N/ln2
+
+const EXP_NEGLN2HIN: f64 = -0.005415212348111709 // 0xbf762e42fefa0000, -ln2/N high bits
+
+const EXP_NEGLN2LON: f64 = -1.2864023111638346e-14 // 0xbd0cf79abc9e3b3a, its low part
+
+const EXP_SHIFT: f64 = 6755399441055744.0 // 0x4338000000000000
+
+const EXP_C2: f64 = 0.49999999999996786 // 0x3fdffffffffffdbd
+
+const EXP_C3: f64 = 0.16666666666665886 // 0x3fc555555555543c
+
+const EXP_C4: f64 = 0.0416666808410674 // 0x3fa55555cf172b91
+
+const EXP_C5: f64 = 0.008333335853059549 // 0x3f81111167a4d017
+
+// For i in 0..N: [2i] is tail and [2i + 1] is the bits of scale minus i << 45, where
+// 2^(i/N) = scale x (1 + tail) and scale is 2^(i/N) rounded to a double.
+const EXP_TAB: Inline[u64, 256] = [0x0000000000000000, 0x3ff0000000000000, 0x3c9b3b4f1a88bf6e,
+    0x3feff63da9fb3335, 0xbc7160139cd8dc5d, 0x3fefec9a3e778061, 0xbc905e7a108766d1,
+    0x3fefe315e86e7f85, 0x3c8cd2523567f613, 0x3fefd9b0d3158574, 0xbc8bce8023f98efa,
+    0x3fefd06b29ddf6de, 0x3c60f74e61e6c861, 0x3fefc74518759bc8, 0x3c90a3e45b33d399,
+    0x3fefbe3ecac6f383, 0x3c979aa65d837b6d, 0x3fefb5586cf9890f, 0x3c8eb51a92fdeffc,
+    0x3fefac922b7247f7, 0x3c3ebe3d702f9cd1, 0x3fefa3ec32d3d1a2, 0xbc6a033489906e0b,
+    0x3fef9b66affed31b, 0xbc9556522a2fbd0e, 0x3fef9301d0125b51, 0xbc5080ef8c4eea55,
+    0x3fef8abdc06c31cc, 0xbc91c923b9d5f416, 0x3fef829aaea92de0, 0x3c80d3e3e95c55af,
+    0x3fef7a98c8a58e51, 0xbc801b15eaa59348, 0x3fef72b83c7d517b, 0xbc8f1ff055de323d,
+    0x3fef6af9388c8dea, 0x3c8b898c3f1353bf, 0x3fef635beb6fcb75, 0xbc96d99c7611eb26,
+    0x3fef5be084045cd4, 0x3c9aecf73e3a2f60, 0x3fef54873168b9aa, 0xbc8fe782cb86389d,
+    0x3fef4d5022fcd91d, 0x3c8a6f4144a6c38d, 0x3fef463b88628cd6, 0x3c807a05b0e4047d,
+    0x3fef3f49917ddc96, 0x3c968efde3a8a894, 0x3fef387a6e756238, 0x3c875e18f274487d,
+    0x3fef31ce4fb2a63f, 0x3c80472b981fe7f2, 0x3fef2b4565e27cdd, 0xbc96b87b3f71085e,
+    0x3fef24dfe1f56381, 0x3c82f7e16d09ab31, 0x3fef1e9df51fdee1, 0xbc3d219b1a6fbffa,
+    0x3fef187fd0dad990, 0x3c8b3782720c0ab4, 0x3fef1285a6e4030b, 0x3c6e149289cecb8f,
+    0x3fef0cafa93e2f56, 0x3c834d754db0abb6, 0x3fef06fe0a31b715, 0x3c864201e2ac744c,
+    0x3fef0170fc4cd831, 0x3c8fdd395dd3f84a, 0x3feefc08b26416ff, 0xbc86a3803b8e5b04,
+    0x3feef6c55f929ff1, 0xbc924aedcc4b5068, 0x3feef1a7373aa9cb, 0xbc9907f81b512d8e,
+    0x3feeecae6d05d866, 0xbc71d1e83e9436d2, 0x3feee7db34e59ff7, 0xbc991919b3ce1b15,
+    0x3feee32dc313a8e5, 0x3c859f48a72a4c6d, 0x3feedea64c123422, 0xbc9312607a28698a,
+    0x3feeda4504ac801c, 0xbc58a78f4817895b, 0x3feed60a21f72e2a, 0xbc7c2c9b67499a1b,
+    0x3feed1f5d950a897, 0x3c4363ed60c2ac11, 0x3feece086061892d, 0x3c9666093b0664ef,
+    0x3feeca41ed1d0057, 0x3c6ecce1daa10379, 0x3feec6a2b5c13cd0, 0x3c93ff8e3f0f1230,
+    0x3feec32af0d7d3de, 0x3c7690cebb7aafb0, 0x3feebfdad5362a27, 0x3c931dbdeb54e077,
+    0x3feebcb299fddd0d, 0xbc8f94340071a38e, 0x3feeb9b2769d2ca7, 0xbc87deccdc93a349,
+    0x3feeb6daa2cf6642, 0xbc78dec6bd0f385f, 0x3feeb42b569d4f82, 0xbc861246ec7b5cf6,
+    0x3feeb1a4ca5d920f, 0x3c93350518fdd78e, 0x3feeaf4736b527da, 0x3c7b98b72f8a9b05,
+    0x3feead12d497c7fd, 0x3c9063e1e21c5409, 0x3feeab07dd485429, 0x3c34c7855019c6ea,
+    0x3feea9268a5946b7, 0x3c9432e62b64c035, 0x3feea76f15ad2148, 0xbc8ce44a6199769f,
+    0x3feea5e1b976dc09, 0xbc8c33c53bef4da8, 0x3feea47eb03a5585, 0xbc845378892be9ae,
+    0x3feea34634ccc320, 0xbc93cedd78565858, 0x3feea23882552225, 0x3c5710aa807e1964,
+    0x3feea155d44ca973, 0xbc93b3efbf5e2228, 0x3feea09e667f3bcd, 0xbc6a12ad8734b982,
+    0x3feea012750bdabf, 0xbc6367efb86da9ee, 0x3fee9fb23c651a2f, 0xbc80dc3d54e08851,
+    0x3fee9f7df9519484, 0xbc781f647e5a3ecf, 0x3fee9f75e8ec5f74, 0xbc86ee4ac08b7db0,
+    0x3fee9f9a48a58174, 0xbc8619321e55e68a, 0x3fee9feb564267c9, 0x3c909ccb5e09d4d3,
+    0x3feea0694fde5d3f, 0xbc7b32dcb94da51d, 0x3feea11473eb0187, 0x3c94ecfd5467c06b,
+    0x3feea1ed0130c132, 0x3c65ebe1abd66c55, 0x3feea2f336cf4e62, 0xbc88a1c52fb3cf42,
+    0x3feea427543e1a12, 0xbc9369b6f13b3734, 0x3feea589994cce13, 0xbc805e843a19ff1e,
+    0x3feea71a4623c7ad, 0xbc94d450d872576e, 0x3feea8d99b4492ed, 0x3c90ad675b0e8a00,
+    0x3feeaac7d98a6699, 0x3c8db72fc1f0eab4, 0x3feeace5422aa0db, 0xbc65b6609cc5e7ff,
+    0x3feeaf3216b5448c, 0x3c7bf68359f35f44, 0x3feeb1ae99157736, 0xbc93091fa71e3d83,
+    0x3feeb45b0b91ffc6, 0xbc5da9b88b6c1e29, 0x3feeb737b0cdc5e5, 0xbc6c23f97c90b959,
+    0x3feeba44cbc8520f, 0xbc92434322f4f9aa, 0x3feebd829fde4e50, 0xbc85ca6cd7668e4b,
+    0x3feec0f170ca07ba, 0x3c71affc2b91ce27, 0x3feec49182a3f090, 0x3c6dd235e10a73bb,
+    0x3feec86319e32323, 0xbc87c50422622263, 0x3feecc667b5de565, 0x3c8b1c86e3e231d5,
+    0x3feed09bec4a2d33, 0xbc91bbd1d3bcbb15, 0x3feed503b23e255d, 0x3c90cc319cee31d2,
+    0x3feed99e1330b358, 0x3c8469846e735ab3, 0x3feede6b5579fdbf, 0xbc82dfcd978e9db4,
+    0x3feee36bbfd3f37a, 0x3c8c1a7792cb3387, 0x3feee89f995ad3ad, 0xbc907b8f4ad1d9fa,
+    0x3feeee07298db666, 0xbc55c3d956dcaeba, 0x3feef3a2b84f15fb, 0xbc90a40e3da6f640,
+    0x3feef9728de5593a, 0xbc68d6f438ad9334, 0x3feeff76f2fb5e47, 0xbc91eee26b588a35,
+    0x3fef05b030a1064a, 0x3c74ffd70a5fddcd, 0x3fef0c1e904bc1d2, 0xbc91bdfbfa9298ac,
+    0x3fef12c25bd71e09, 0x3c736eae30af0cb3, 0x3fef199bdd85529c, 0x3c8ee3325c9ffd94,
+    0x3fef20ab5fffd07a, 0x3c84e08fd10959ac, 0x3fef27f12e57d14b, 0x3c63cdaf384e1a67,
+    0x3fef2f6d9406e7b5, 0x3c676b2c6c921968, 0x3fef3720dcef9069, 0xbc808a1883ccb5d2,
+    0x3fef3f0b555dc3fa, 0xbc8fad5d3ffffa6f, 0x3fef472d4a07897c, 0xbc900dae3875a949,
+    0x3fef4f87080d89f2, 0x3c74a385a63d07a7, 0x3fef5818dcfba487, 0xbc82919e2040220f,
+    0x3fef60e316c98398, 0x3c8e5a50d5c192ac, 0x3fef69e603db3285, 0x3c843a59ac016b4b,
+    0x3fef7321f301b460, 0xbc82d52107b43e1f, 0x3fef7c97337b9b5f, 0xbc892ab93b470dc9,
+    0x3fef864614f5a129, 0x3c74b604603a88d3, 0x3fef902ee78b3ff6, 0x3c83c5ec519d7271,
+    0x3fef9a51fbc74c83, 0xbc8ff7128fd391f0, 0x3fefa4afa2a490da, 0xbc8dae98e223747d,
+    0x3fefaf482d8e67f1, 0x3c8ec3bc41aa2008, 0x3fefba1bee615a27, 0x3c842b94c3a9eb32,
+    0x3fefc52b376bba97, 0x3c8a64a931d185ee, 0x3fefd0765b6e4540, 0xbc8e37bae43be3ed,
+    0x3fefdbfdad9cbe14, 0x3c77893b4d91cd9d, 0x3fefe7c1819e90d8, 0x3c5305c14160cc89,
+    0x3feff3c22b8f71f1]
+
+/// e^x within 0.511 ulp, after Arm's optimized-routines exp (musl and glibc carry the
+/// same code): x = k ln2/128 + r with |r| <= ln2/256, 2^(k/128) from a 128-entry table,
+/// a degree-5 polynomial for e^r, no division. Overflows to inf above 709.782712893384,
+/// underflows to 0 below -745.1332191019411; exp(NaN) is NaN, exp(-inf) is 0.
+/// Alloc: nothing. Cost: O(1).
+/// Ex: `let decay = float.exp(-t / tau)`
+pub fn exp(x: f64) -> f64 noalloc {
+    exp_with_tail(x, 0.0)
+}
+
+fn exp_with_tail(x: f64, xtail: f64) -> f64 noalloc {
+    let bits = float.to_bits64(x)
+    // Top 12 bits of |x|: 0x3c9 is 2^-54's, 0x408 is 512's and 0x409 is 1024's.
+    let abstop = (bits >> 52) & 0x7ff
+    let large = abstop >= 0x408
+    if abstop < 0x3c9 {
+        // |x| < 2^-54: e^x rounds to 1 + x.
+        return 1.0 + x
+    }
+    if abstop >= 0x409 {
+        if bits == 0xfff0000000000000 {
+            return 0.0
+        }
+        if abstop == 0x7ff {
+            return 1.0 + x
+        }
+        return if bits >> 63 != 0 {
+            0.0
+        } else {
+            float.from_bits64(0x7ff0000000000000)
+        }
+    }
+    let (sbits, tmp, ki) = exp_reduction(x, xtail)
+    exp_scaled(sbits, tmp, ki, large)
+}
+
+fn exp_scaled(sbits: u64, tmp: f64, ki: u64, large: bool) -> f64 noalloc {
+    if large {
+        return exp_near_range_end(tmp, sbits, ki)
+    }
+    let scale = float.from_bits64(sbits)
+    scale + scale * tmp
+}
+
+// Table scale (with a possibly wrapped exponent), relative correction, and reduction index.
+fn exp_reduction(x: f64, xtail: f64) -> (u64, f64, u64) noalloc {
+    let shifted = EXP_INVLN2N * x + EXP_SHIFT
+    let ki = float.to_bits64(shifted)
+    let kd = shifted - EXP_SHIFT
+    let r = x + kd * EXP_NEGLN2HIN + kd * EXP_NEGLN2LON + xtail
+    exp_cell(ki, r)
+}
+
+fn exp_cell(ki: u64, r: f64) -> (u64, f64, u64) noalloc {
+    let idx = 2 * (ki % 128)
+    let tail = float.from_bits64(EXP_TAB[idx])
+    // The bits of 2^(k/N): a valid double while -1023 N < k < 1024 N.
+    let sbits = int.wrapping_add(EXP_TAB[idx + 1], int.wrapping_shl(ki, 45))
+    let r2 = r * r
+    // e^x = 2^(k/N) e^r ~= scale + scale x (tail + e^r - 1).
+    let tmp = tail + r + r2 * (EXP_C2 + r * EXP_C3) + r2 * r2 * (EXP_C4 + r * EXP_C5)
+    (sbits, tmp, ki)
+}
+
+// 512 <= |x| < 1024: scale's exponent may be out of range, so it is formed 2^1009 lower
+// (k > 0) or 2^1022 higher (k < 0) and multiplied back last. Below 1, the sum is rounded
+// once at 1's precision first, so the subnormal result is not rounded twice.
+fn exp_near_range_end(tmp: f64, sbits: u64, ki: u64) -> f64 noalloc {
+    if ki & 0x80000000 == 0 {
+        let scale = float.from_bits64(int.wrapping_sub(sbits, 0x3f10000000000000))
+        return float.from_bits64(0x7f00000000000000) * (scale + scale * tmp)
+    }
+    let scale = float.from_bits64(int.wrapping_add(sbits, 0x3fe0000000000000))
+    let mut y = scale + scale * tmp
+    if float.lt(y, 1.0) {
+        let mut lo = scale - y + scale * tmp
+        let hi = 1.0 + y
+        lo = 1.0 - hi + y + lo
+        y = hi + lo - 1.0
+    }
+    float.from_bits64(0x0010000000000000) * y
+}
+
+// log_inline and its constants are from Arm optimized-routines v24.05, math/pow.c
+// and math/pow_log_data.c. Copyright (c) 2018-2020, Arm Limited. MIT.
+// Each interval supplies (1/c, ln(c) high, ln(c) tail).
+const LOG_TAB: Inline[(f64, f64, f64), 128] = [
+    (1.4140625, -0.3464667673462145, 5.929407345889625e-15),
+    (1.40625, -0.34092658697056777, -2.544157440035963e-14),
+    (1.3984375, -0.3353555419211034, -3.443525940775045e-14),
+    (1.390625, -0.3297532863724655, -2.500123826022799e-15),
+    (1.3828125, -0.32411946865420305, -8.929337133850617e-15),
+    (1.375, -0.31845373111855224, 1.7625431312172662e-14),
+    (1.3671875, -0.31275571000389846, 1.5688303180062087e-15),
+    (1.359375, -0.3070250352949415, 2.9655274673691784e-14),
+    (1.3515625, -0.3012613305781997, 3.7923164802093147e-14),
+    (1.34375, -0.2954642128938758, 3.993416384387844e-14),
+    (1.3359375, -0.28963329258306203, 1.9352855826489123e-14),
+    (1.3359375, -0.28963329258306203, 1.9352855826489123e-14),
+    (1.328125, -0.28376817313062475, -1.9852665484979036e-14),
+    (1.3203125, -0.27786845100342816, -2.814323765595281e-14),
+    (1.3125, -0.2719337154836694, 2.7643769993528702e-14),
+    (1.3046875, -0.2659635484970977, -4.025092402293806e-14),
+    (1.296875, -0.25995752443691345, -1.2621729398885316e-14),
+    (1.2890625, -0.25391520998095984, -3.600176732637335e-15),
+    (1.2890625, -0.25391520998095984, -3.600176732637335e-15),
+    (1.28125, -0.2478361639045943, 1.3029797173308663e-14),
+    (1.2734375, -0.2417199368871934, 4.8230289429940886e-14),
+    (1.265625, -0.23556607131274632, -2.0592242769647135e-14),
+    (1.2578125, -0.22937410106487732, 3.149265065191484e-14),
+    (1.25, -0.22314355131425145, 4.169796584527195e-14),
+    (1.25, -0.22314355131425145, 4.169796584527195e-14),
+    (1.2421875, -0.21687393830063684, 2.2477465222466186e-14),
+    (1.234375, -0.21056476910735, 3.6507188831790577e-16),
+    (1.2265625, -0.2042155414286526, -3.827767260205414e-14),
+    (1.2265625, -0.2042155414286526, -3.827767260205414e-14),
+    (1.21875, -0.19782574332987224, -4.7641388950792196e-14),
+    (1.2109375, -0.19139485299967873, 4.9278276214647115e-14),
+    (1.203125, -0.18492233849406148, 4.9485167661250996e-14),
+    (1.203125, -0.18492233849406148, 4.9485167661250996e-14),
+    (1.1953125, -0.1784076574728033, -1.5003333854266542e-14),
+    (1.1875, -0.17185025692663203, -2.7194441649495324e-14),
+    (1.1875, -0.17185025692663203, -2.7194441649495324e-14),
+    (1.1796875, -0.1652495728952772, -2.99659267292569e-14),
+    (1.171875, -0.15860503017665906, 2.0472357800461955e-14),
+    (1.171875, -0.15860503017665906, 2.0472357800461955e-14),
+    (1.1640625, -0.15191604202584585, 3.879296723063646e-15),
+    (1.15625, -0.1451820098444614, -3.6506824353335045e-14),
+    (1.1484375, -0.13840232285906495, -5.4183331379008994e-14),
+    (1.1484375, -0.13840232285906495, -5.4183331379008994e-14),
+    (1.140625, -0.131576357788731, 1.1729485484531301e-14),
+    (1.140625, -0.131576357788731, 1.1729485484531301e-14),
+    (1.1328125, -0.12470347850091912, -3.811763084710266e-14),
+    (1.125, -0.11778303565643, 4.654729747598445e-14),
+    (1.125, -0.11778303565643, 4.654729747598445e-14),
+    (1.1171875, -0.11081436634026431, -2.5799991283069902e-14),
+    (1.109375, -0.10379679368168127, 3.7700471749674615e-14),
+    (1.109375, -0.10379679368168127, 3.7700471749674615e-14),
+    (1.1015625, -0.09672962645856842, 1.7306161136093256e-14),
+    (1.1015625, -0.09672962645856842, 1.7306161136093256e-14),
+    (1.09375, -0.089612158689647, -4.012913552726574e-14),
+    (1.0859375, -0.08244366921110213, 2.7541708360737882e-14),
+    (1.0859375, -0.08244366921110213, 2.7541708360737882e-14),
+    (1.078125, -0.07522342123763792, 5.0396178134370583e-14),
+    (1.078125, -0.07522342123763792, 5.0396178134370583e-14),
+    (1.0703125, -0.06795066190852594, 1.8195060030168815e-14),
+    (1.0625, -0.06062462181648698, 5.213620639136504e-14),
+    (1.0625, -0.06062462181648698, 5.213620639136504e-14),
+    (1.0546875, -0.053244514518837605, 2.532168943117445e-14),
+    (1.0546875, -0.053244514518837605, 2.532168943117445e-14),
+    (1.046875, -0.045809536031242715, -5.148849572685811e-14),
+    (1.046875, -0.045809536031242715, -5.148849572685811e-14),
+    (1.0390625, -0.038318864302141264, 4.6652946995830086e-15),
+    (1.0390625, -0.038318864302141264, 4.6652946995830086e-15),
+    (1.03125, -0.03077165866670839, -4.529814257790929e-14),
+    (1.03125, -0.03077165866670839, -4.529814257790929e-14),
+    (1.0234375, -0.023167059281490765, -4.361324067851568e-14),
+    (1.015625, -0.015504186535963527, -1.7274567499706107e-15),
+    (1.015625, -0.015504186535963527, -1.7274567499706107e-15),
+    (1.0078125, -0.0077821404420319595, -2.298941004620351e-14),
+    (1.0078125, -0.0077821404420319595, -2.298941004620351e-14),
+    (1.0, 0.0, 0.0),
+    (1.0, 0.0, 0.0),
+    (0.9921875, 0.007843177461040796, -1.4902732911301337e-14),
+    (0.984375, 0.01574835696817445, -3.527980389655325e-14),
+    (0.9765625, 0.023716526617363343, -4.730054772033249e-14),
+    (0.96875, 0.03174869831457272, 7.580310369375161e-15),
+    (0.9609375, 0.039845908547249564, -4.9893776716773285e-14),
+    (0.953125, 0.048009219186383234, -2.262629393030674e-14),
+    (0.9453125, 0.056239718322899535, -2.345674491018699e-14),
+    (0.94140625, 0.06038051098892083, -1.3352588834854848e-14),
+    (0.93359375, 0.06871389254808946, -3.765296820388875e-14),
+    (0.92578125, 0.07711730334438016, 5.1128335719851986e-14),
+    (0.91796875, 0.08559193033545398, -5.046674438470119e-14),
+    (0.9140625, 0.08985632912185793, 3.1218748807418837e-15),
+    (0.90625, 0.09844007281321865, 3.3871241029241416e-14),
+    (0.8984375, 0.10709813555638448, -1.7376727386423858e-14),
+    (0.89453125, 0.11145544092528326, 3.957125899799804e-14),
+    (0.88671875, 0.12022742699821265, -5.2849453521890294e-14),
+    (0.8828125, 0.12464244520731427, -3.767012502308738e-14),
+    (0.875, 0.13353139262449076, 3.1859736349078334e-14),
+    (0.87109375, 0.13800567301939282, 5.0900642926060466e-14),
+    (0.86328125, 0.14701474296180095, 8.710783796122478e-15),
+    (0.859375, 0.15154989812720032, 6.157896229122976e-16),
+    (0.8515625, 0.16068238169043525, 3.821577743916796e-14),
+    (0.84765625, 0.16528009093906348, 3.9440046718453496e-14),
+    (0.83984375, 0.17453941635187675, 2.2924522154618074e-14),
+    (0.8359375, 0.17920142945774842, -3.742530094732263e-14),
+    (0.83203125, 0.18388527877016259, -2.5223102140407338e-14),
+    (0.82421875, 0.1933193110035063, -1.0320443688698849e-14),
+    (0.8203125, 0.19806991376208316, 1.0634128304268335e-14),
+    (0.8125, 0.20763936477828793, -4.3425422595242564e-14),
+    (0.80859375, 0.21245865121420593, -1.2527395755711364e-14),
+    (0.8046875, 0.21730127569003344, -5.204008743405884e-14),
+    (0.80078125, 0.22216746534115828, -3.979844515951702e-15),
+    (0.79296875, 0.2319714654378231, -4.7955860343296286e-14),
+    (0.7890625, 0.2369097470783572, 5.015686013791602e-16),
+    (0.78515625, 0.24187253642048745, -7.252318953240293e-16),
+    (0.78125, 0.2468600779315011, 2.4688324156011588e-14),
+    (0.7734375, 0.2569104137850218, 5.465121253624792e-15),
+    (0.76953125, 0.26197371574153294, 4.102651071698446e-14),
+    (0.765625, 0.2670627852490952, -4.996736502345936e-14),
+    (0.76171875, 0.27217788591576664, 4.903580708156347e-14),
+    (0.7578125, 0.27731928541618345, 5.089628039500759e-14),
+    (0.75390625, 0.28248725557466514, 1.1782016386565151e-14),
+    (0.74609375, 0.29290401643288533, 4.727452940514406e-14),
+    (0.7421875, 0.29815337231912054, -4.4204083338755686e-14),
+    (0.73828125, 0.3034304294199046, 1.548345993498083e-14),
+    (0.734375, 0.30873548164959175, 2.1522127491642888e-14),
+    (0.73046875, 0.3140688276249648, 1.1054030169005386e-14),
+    (0.7265625, 0.31943077076641657, -5.534326352070679e-14),
+    (0.72265625, 0.3248216194012912, -5.351646604259541e-14),
+    (0.71875, 0.33024168687052224, 5.4612144489920215e-14),
+    (0.71484375, 0.3356912916381134, 2.8136969901227338e-14),
+    (0.7109375, 0.3411707574027787, -1.156568624616423e-14),
+]
+
+const LN2_HI: f64 = 0.6931471805598903
+
+const LN2_LO: f64 = 5.497923018708371e-14
+
+// For finite positive x, return ln(x) and its rounding residual. The pair's
+// relative error is at most 1.3 * 2^-68. The split ln(c) keeps k*LN2_HI + logc exact.
+fn log_parts(magnitude: u64) -> (f64, f64) noalloc {
+    let bits = if magnitude < 0x0010000000000000 {
+        let normalized = float.from_bits64(magnitude) * 4503599627370496.0
+        int.wrapping_sub(float.to_bits64(normalized), 52u64 << 52)
+    } else {
+        magnitude
+    }
+    let offset = int.wrapping_sub(bits, 0x3fe6955500000000)
+    let signed: i64 = int.truncate(offset)
+    let k: f64 = float.from_int(signed >> 52)
+    let z = float.from_bits64(int.wrapping_sub(bits, offset & 0xfff0000000000000))
+    let (invc, logc, logctail) = LOG_TAB[(offset >> 45) & 127]
+    let r = float.mul_add(z, invc, -1.0)
+    let t1 = k * LN2_HI + logc
+    let t2 = t1 + r
+    let lo1 = k * LN2_LO + logctail
+    let lo2 = t1 - t2 + r
+    let ar = -0.5 * r
+    let ar2 = r * ar
+    let ar3 = r * ar2
+    let hi = t2 + ar2
+    let lo3 = float.mul_add(ar, r, -ar2)
+    let lo4 = t2 - hi + ar2
+    let p = ar3 * (-0.6666666666666679 + r * 0.5000000000000007 + ar2 * (0.7999999995323976 + r *
+        -0.6666666663487739 + ar2 * (-1.142909628459501 + r * 1.0000415263675542)))
+    let lo = lo1 + lo2 + lo3 + lo4 + p
+    let rounded = hi + lo
+    (rounded, hi - rounded + lo)
+}
+
+const F64_INF: u64 = 0x7ff0000000000000
+
+const F64_ONE: u64 = 0x3ff0000000000000
+
+const F64_SIGN: u64 = 0x8000000000000000
+
+/// Natural logarithm. See std.float's Natural logarithms and powers contract.
+pub fn ln(x: f64) -> f64 noalloc {
+    let bits = float.to_bits64(x)
+    if bits & ~F64_SIGN == 0 {
+        return float.from_bits64(F64_SIGN | F64_INF)
+    }
+    if bits > F64_INF {
+        return float.from_bits64(0x7ff8000000000000)
+    }
+    if bits == F64_INF {
+        return x
+    }
+    let (hi, _) = log_parts(bits)
+    hi
+}
+
+type ExponentKind = Fractional | OddInteger | EvenInteger
+
+// Classify finite nonzero |y| without converting a potentially enormous value to an integer.
+fn exponent_kind(magnitude: u64) -> ExponentKind noalloc {
+    let e = magnitude >> 52
+    if e < 1023 {
+        return Fractional
+    }
+    if e > 1075 {
+        return EvenInteger
+    }
+    let unit: u64 = 1 << (1075 - e)
+    if magnitude & (unit - 1) != 0 {
+        return Fractional
+    }
+    if magnitude & unit != 0 {
+        OddInteger
+    } else {
+        EvenInteger
+    }
+}
+
+/// x raised to y. See std.float's Natural logarithms and powers contract.
+pub fn pow(x: f64, y: f64) -> f64 noalloc {
+    let xb = float.to_bits64(x)
+    let yb = float.to_bits64(y)
+    let ax = xb & ~F64_SIGN
+    let ay = yb & ~F64_SIGN
+    if ay == 0 || xb == F64_ONE {
+        return 1.0
+    }
+    if ax > F64_INF || ay > F64_INF {
+        return float.from_bits64(0x7ff8000000000000)
+    }
+    let positive_y = yb & F64_SIGN == 0
+    if ay == F64_INF {
+        if ax == F64_ONE {
+            return 1.0
+        }
+        return if (ax > F64_ONE) == positive_y {
+            float.from_bits64(F64_INF)
+        } else {
+            0.0
+        }
+    }
+    let sign = if xb & F64_SIGN != 0 {
+        match exponent_kind(ay) {
+            OddInteger => F64_SIGN,
+            EvenInteger => 0u64,
+            Fractional => {
+                if ax != 0 && ax != F64_INF {
+                    return float.from_bits64(0x7ff8000000000000)
+                }
+                0u64
+            },
+        }
+    } else {
+        0u64
+    }
+    if ax == 0 || ax == F64_INF {
+        return float.from_bits64(if (ax == F64_INF) == positive_y {
+            sign | F64_INF
+        } else {
+            sign
+        })
+    }
+    // For |y| < 2^-65 even |ln(min_subnormal)| cannot move the result away from one.
+    if ax == F64_ONE || ay < 0x3be0000000000000 {
+        return float.from_bits64(sign | F64_ONE)
+    }
+    // Even the immediate neighbors of one cross the range limits for |y| >= 2^63.
+    if ay >= 0x43e0000000000000 {
+        return if (ax > F64_ONE) == positive_y {
+            float.from_bits64(F64_INF)
+        } else {
+            0.0
+        }
+    }
+    let (hi, lo) = log_parts(ax)
+    let exponent = y * hi
+    let tail = y * lo + float.mul_add(y, hi, -exponent)
+    float.from_bits64(sign | float.to_bits64(exp_with_tail(exponent, tail)))
+}
+
+// Ported from Rust libm 0.2.16, math/{sin,cos,sincos,k_sin,k_cos,rem_pio2,rem_pio2_large}.rs.
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+// Developed at SunPro, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this software is freely
+// granted, provided that this notice is preserved.
+const SIN_S1: f64 = -1.66666666666666324348e-01
+
+const SIN_S2: f64 = 8.33333333332248946124e-03
+
+const SIN_S3: f64 = -1.98412698298579493134e-04
+
+const SIN_S4: f64 = 2.75573137070700676789e-06
+
+const SIN_S5: f64 = -2.50507602534068634195e-08
+
+const SIN_S6: f64 = 1.58969099521155010221e-10
+
+const COS_C1: f64 = 4.16666666666666019037e-02
+
+const COS_C2: f64 = -1.38888888888741095749e-03
+
+const COS_C3: f64 = 2.48015872894767294178e-05
+
+const COS_C4: f64 = -2.75573143513906633035e-07
+
+const COS_C5: f64 = 2.08757232129817482790e-09
+
+const COS_C6: f64 = -1.13596475577881948265e-11
+
+const INV_PIO2: f64 = 6.36619772367581382433e-01
+
+const PIO2_1: f64 = 1.57079632673412561417e+00
+
+const PIO2_1T: f64 = 6.07710050650619224932e-11
+
+const PIO2_2: f64 = 6.07710050630396597660e-11
+
+const PIO2_2T: f64 = 2.02226624879595063154e-21
+
+const PIO2_3: f64 = 2.02226624871116645580e-21
+
+const PIO2_3T: f64 = 8.47842766036889956997e-32
+
+// floor((2/pi) * 2^1280), least significant limb first.
+const TWO_OVER_PI: Inline[u64, 20] = [
+    0xf0cfbc209af4361d,
+    0x56033046fc7b6bab,
+    0x6bfb5fb11f8d5d08,
+    0x3d0739f78a5292ea,
+    0x7527bac7ebe5f17b,
+    0x4f463f669e5fea2d,
+    0x6d367ecf27cb09b7,
+    0xef2f118b5a0a6d1f,
+    0x1ff897ffde05980f,
+    0x9c845f8bbdf9283b,
+    0x3991d639835339f4,
+    0xe99c7026b45f7e41,
+    0xe88235f52ebb4484,
+    0xfe1deb1cb129a73e,
+    0x06492eea09d1921c,
+    0xb7246e3a424dd2e0,
+    0xfe5163abdebbc561,
+    0xdb6295993c439041,
+    0xfc2757d1f534ddc0,
+    0xa2f9836e4e441529,
+]
+
+fn trig_high(x: f64) -> u32 noalloc {
+    let hi: u32 = int.truncate(float.to_bits64(x) >> 32)
+    hi & 0x7fffffff
+}
+
+fn kernel_sin(x: f64, y: f64, reduced: bool) -> f64 noalloc {
+    let z = x * x
+    let w = z * z
+    let r = SIN_S2 + z * (SIN_S3 + z * SIN_S4) + z * w * (SIN_S5 + z * SIN_S6)
+    let v = z * x
+    if reduced {
+        x - ((z * (0.5 * y - v * r) - y) - v * SIN_S1)
+    } else {
+        x + v * (SIN_S1 + z * r)
+    }
+}
+
+fn kernel_cos(x: f64, y: f64) -> f64 noalloc {
+    let z = x * x
+    let w = z * z
+    let r = z * (COS_C1 + z * (COS_C2 + z * COS_C3)) + w * w * (COS_C4 + z * (COS_C5 + z * COS_C6))
+    let half = 0.5 * z
+    let y0 = 1.0 - half
+    y0 + (((1.0 - y0) - half) + (z * r - x * y))
+}
+
+fn trig_medium(x: f64, ix: u32) -> (i32, f64, f64) noalloc {
+    let to_int = 6755399441055744.0f64
+    let rounded = x * INV_PIO2 + to_int
+    let multiple = rounded - to_int
+    let converted: Result[i32, FloatError] = float.to_int(multiple)
+    let Ok(quadrant) = converted else {
+        fail("trigonometric quadrant does not fit i32")
+    }
+    let mut r = x - multiple * PIO2_1
+    let mut w = multiple * PIO2_1T
+    let mut y0 = r - w
+    let ex: i32 = int.narrow(ix >> 20)
+    let ey: i32 = int.narrow((float.to_bits64(y0) >> 52) & 0x7ff)
+    if ex - ey > 16 {
+        let saved = r
+        w = multiple * PIO2_2
+        r = saved - w
+        w = multiple * PIO2_2T - ((saved - r) - w)
+        y0 = r - w
+        let ey2: i32 = int.narrow((float.to_bits64(y0) >> 52) & 0x7ff)
+        if ex - ey2 > 49 {
+            let saved2 = r
+            w = multiple * PIO2_3
+            r = saved2 - w
+            w = multiple * PIO2_3T - ((saved2 - r) - w)
+            y0 = r - w
+        }
+    }
+    (quadrant, y0, (r - y0) - w)
+}
+
+fn trig_near(x: f64, negative: bool, magnitude: i32) -> (i32, f64, f64) noalloc {
+    let n = if negative {
+        -magnitude
+    } else {
+        magnitude
+    }
+    let multiple: f64 = float.from_int(n)
+    let r = x - multiple * PIO2_1
+    let tail = multiple * PIO2_1T
+    let y0 = r - tail
+    (n, y0, (r - y0) - tail)
+}
+
+cold fn trig_reduce(x: f64) -> (i32, f64, f64) noalloc {
+    let bits = float.to_bits64(x)
+    let negative = bits >> 63 != 0
+    let ix = trig_high(x)
+    if ix <= 0x400f6a7a {
+        if ix & 0xfffff == 0x921fb {
+            return trig_medium(x, ix)
+        }
+        if ix <= 0x4002d97c {
+            return trig_near(x, negative, 1)
+        }
+        return trig_near(x, negative, 2)
+    }
+    if ix <= 0x401c463b {
+        if ix <= 0x4015fdbc {
+            if ix == 0x4012d97c {
+                return trig_medium(x, ix)
+            }
+            return trig_near(x, negative, 3)
+        }
+        if ix == 0x401921fb {
+            return trig_medium(x, ix)
+        }
+        return trig_near(x, negative, 4)
+    }
+    if ix < 0x413921fb {
+        return trig_medium(x, ix)
+    }
+    let (n, y0, y1) = trig_reduce_large(bits & ~F64_SIGN)
+    if negative {
+        (-n, -y0, -y1)
+    } else {
+        (n, y0, y1)
+    }
+}
+
+// Extract up to 53 consecutive bits of the exact fixed-point product.
+fn trig_window(limbs: Inline[u64, 21], bit: u64, mask: u64) -> u64 noalloc {
+    let index = bit / 64
+    let shift = bit % 64
+    let low = limbs[index] >> shift
+    if shift == 0 || index == 20 {
+        return low & mask
+    }
+    (low | (limbs[index + 1] << (64 - shift))) & mask
+}
+
+// Payne-Hanek reduction. For x = m * 2^(e-52), the binary point in
+// m * floor(2^1280 * 2/pi) is at 1280+52-e. See api/float.md for
+// the full-range distance bound and error in the two-part remainder.
+cold fn trig_reduce_large(bits: u64) -> (i32, f64, f64) noalloc {
+    let m = (bits & 0xfffffffffffff) | (1u64 << 52)
+    let point = 2355u64 - (bits >> 52)
+    let mut limbs: Inline[u64, 21] = [0; 21]
+    let mut carry: u64 = 0
+    for i in 0u64 .. 20 {
+        let (hi, lo) = int.mul_wide(m, TWO_OVER_PI[i])
+        let word = int.wrapping_add(lo, carry)
+        limbs[i] = word
+        carry = hi + if word < lo {
+            1
+        } else {
+            0
+        }
+    }
+    limbs[20] = carry
+    let n: i32 = int.narrow(trig_window(limbs, point, 3))
+    let complement = trig_window(limbs, point - 1, 1) != 0
+    let mask = (1u64 << 53) - 1
+    let flip = if complement {
+        mask
+    } else {
+        0
+    }
+    let a: f64 = float.from_int(trig_window(limbs, point - 53, mask) ^ flip)
+    let b: f64 = float.from_int(trig_window(limbs, point - 106, mask) ^ flip)
+    let c: f64 = float.from_int(trig_window(limbs, point - 159, mask) ^ flip)
+    let (ab, tail) = sum_parts(ldexp(a, -53), ldexp(b, -106))
+    let (h, l) = sum_parts(ab, tail + ldexp(c, -159))
+    let head = h * FRAC_PI_2
+    let error = float.mul_add(h, FRAC_PI_2, -head) + (h * HALF_PI_LOW + l * FRAC_PI_2)
+    let (y0, y1) = sum_parts(head, error)
+    if complement {
+        (n + 1, -y0, -y1)
+    } else {
+        (n, y0, y1)
+    }
+}
+
+/// Sine of x in radians. Finite inputs use the libm binary64 kernel.
+/// Infinities and NaN return canonical NaN. Alloc: nothing.
+pub fn sin(x: f64) -> f64 noalloc {
+    let hi = trig_high(x)
+    if hi <= 0x3fe921fb {
+        if hi < 0x3e500000 {
+            return x
+        }
+        return kernel_sin(x, 0.0, false)
+    }
+    if hi >= 0x7ff00000 {
+        return x - x
+    }
+    let (n, y0, y1) = trig_reduce(x)
+    match n & 3 {
+        0 => kernel_sin(y0, y1, true),
+        1 => kernel_cos(y0, y1),
+        2 => -kernel_sin(y0, y1, true),
+        _ => -kernel_cos(y0, y1),
+    }
+}
+
+/// Cosine of x in radians. The nonfinite and allocation contracts are as sin.
+pub fn cos(x: f64) -> f64 noalloc {
+    let hi = trig_high(x)
+    if hi <= 0x3fe921fb {
+        if hi < 0x3e46a09e {
+            return 1.0
+        }
+        return kernel_cos(x, 0.0)
+    }
+    if hi >= 0x7ff00000 {
+        return x - x
+    }
+    let (n, y0, y1) = trig_reduce(x)
+    match n & 3 {
+        0 => kernel_cos(y0, y1),
+        1 => -kernel_sin(y0, y1, true),
+        2 => -kernel_cos(y0, y1),
+        _ => kernel_sin(y0, y1, true),
+    }
+}
+
+/// Returns the sine and cosine of x in radians with one argument reduction.
+/// Infinities and NaN return two canonical NaNs. Alloc: nothing.
+pub fn sin_cos(x: f64) -> (f64, f64) noalloc {
+    let hi = trig_high(x)
+    if hi <= 0x3fe921fb {
+        if hi < 0x3e46a09e {
+            return (x, 1.0)
+        }
+        return (kernel_sin(x, 0.0, false), kernel_cos(x, 0.0))
+    }
+    if hi >= 0x7ff00000 {
+        let nan = x - x
+        return (nan, nan)
+    }
+    let (n, y0, y1) = trig_reduce(x)
+    let s = kernel_sin(y0, y1, true)
+    let c = kernel_cos(y0, y1)
+    match n & 3 {
+        0 => (s, c),
+        1 => (c, -s),
+        2 => (-s, -c),
+        _ => (-c, s),
+    }
+}
+
+// The error-free sum retains the low word even when a and b nearly cancel.
+fn sum_parts(a: f64, b: f64) -> (f64, f64) noalloc {
+    let s = a + b
+    let v = s - a
+    (s, (a - (s - v)) + (b - v))
+}
+
+// log(hi + lo), with hi positive, finite and lo at most half an ulp of hi.
+fn log_sum(hi: f64, lo: f64) -> f64 noalloc {
+    let (h, l) = log_parts(float.to_bits64(hi))
+    let r = lo / hi
+    h + (l + float.mul_add(-0.5 * r, r, r))
+}
+
+/// Two raised to x. Representable integral powers are exact.
+pub fn exp2(x: f64) -> f64 noalloc {
+    if float.le(x, -1075.0) {
+        return 0.0
+    }
+    if float.ge(x, 1024.0) {
+        return INFINITY
+    }
+    if is_nan(x) {
+        return x
+    }
+    // Reduce in base two. Integral x selects the unit table entry with r = 0.
+    let shifted = x * 128.0 + EXP_SHIFT
+    let cell = (shifted - EXP_SHIFT) / 128.0
+    let (sbits, tmp, ki) = exp_cell(float.to_bits64(shifted), (x - cell) * LN_2)
+    exp_scaled(sbits, tmp, ki, float.ge(float.abs(x), 512.0))
+}
+
+// exp(x)-1 as a sum on |x| <= 1/2. Horner evaluates the Taylor terms
+// from x^2/2 through x^17/17!, so subtraction near zero never loses x.
+fn small_expm1(x: f64) -> (f64, f64) noalloc {
+    let mut p: f64 = 1.0
+    for i in 0u64 .. 15 {
+        let n: f64 = float.from_int(17u64 - i)
+        p = float.mul_add(x / n, p, 1.0)
+    }
+    // The final linear term and its correction stay separate.
+    let square = x * x
+    let c = 0.5 * p
+    let t = square * c
+    let (h, l) = sum_parts(x, t)
+    (h, l + float.mul_add(square, c, -t) + float.mul_add(x, x, -square) * c)
+}
+
+// Return exp(x)-1 and its low word away from overflow. Form scale-1 and
+// the table's correction separately so subtracting one does not lose a bit.
+fn expm1_parts(x: f64) -> (f64, f64) noalloc {
+    if float.le(float.abs(x), 0.5) {
+        return small_expm1(x)
+    }
+    let (sbits, tmp, _) = exp_reduction(x, 0.0)
+    let scale = float.from_bits64(sbits)
+    let (h, l) = sum_parts(scale, -1.0)
+    let correction = scale * tmp
+    let (y, e) = sum_parts(h, correction)
+    (y, e + l + float.mul_add(scale, tmp, -correction))
+}
+
+/// exp(x)-1, preserving signed zero and small differences from one.
+pub fn expm1(x: f64) -> f64 noalloc {
+    if float.lt(x, -38.0) {
+        return -1.0
+    }
+    if float.gt(x, 512.0) || is_nan(x) {
+        return exp(x)
+    }
+    if float.lt(float.abs(x), 0.0000000000000001) {
+        return x
+    }
+    let (h, l) = expm1_parts(x)
+    h + l
+}
+
+fn scaled_log(x: f64, factor: f64, tail: f64) -> f64 noalloc {
+    if !float.gt(x, 0.0) || !is_finite(x) {
+        return ln(x)
+    }
+    let (h, l) = log_parts(float.to_bits64(x))
+    float.mul_add(h, factor, h * tail + l * factor)
+}
+
+/// Base-two logarithm. Powers of two have exact integer results.
+pub fn log2(x: f64) -> f64 noalloc {
+    scaled_log(x, LOG2_E, 2.0355273740931033e-17)
+}
+
+/// Base-ten logarithm.
+pub fn log10(x: f64) -> f64 noalloc {
+    scaled_log(x, LOG10_E, 1.0983196502167651e-17)
+}
+
+/// Natural logarithm of 1+x, preserving the part lost when forming 1+x.
+pub fn log1p(x: f64) -> f64 noalloc {
+    if float.eq(x, -1.0) {
+        return NEG_INFINITY
+    }
+    if float.lt(x, -1.0) {
+        return NAN
+    }
+    if !is_finite(x) || float.lt(float.abs(x), 0.0000000000000001) {
+        return x
+    }
+    let (h, l) = sum_parts(1.0, x)
+    log_sum(h, l)
+}
+
+/// ln(x)/ln(base) in the input width. The base must be finite, positive and unequal to one.
+pub fn log(x: f64, base: f64) -> f64 noalloc {
+    if !is_finite(base) || !float.gt(base, 0.0) || float.eq(base, 1.0) {
+        return NAN
+    }
+    ln(x) / ln(base)
+}
+
+/// Integer power. Every i32 exponent converts exactly to binary64.
+pub fn powi(x: f64, n: i32) -> f64 noalloc {
+    pow(x, float.from_int(n))
+}
+
+// Half of exp(a), with its low word. Adjust the table exponent before scaling,
+// including when exp(a) itself would overflow. At the last finite input
+// the table can round up to 2^1024; form that cell at half scale first.
+fn half_exp(a: f64) -> (f64, f64) noalloc {
+    let (bits, tmp, _) = exp_reduction(a, 0.0)
+    let quarter = float.from_bits64(int.wrapping_sub(bits, 2u64 << 52))
+    let q = float.mul_add(quarter, tmp, quarter)
+    let l = float.mul_add(quarter, tmp, quarter - q)
+    (2.0 * q, 2.0 * l)
+}
+
+fn hyperbolic_sum(a: f64, sign: f64) -> f64 noalloc {
+    if is_nan(a) {
+        return a
+    }
+    if float.gt(a, 711.0) {
+        return INFINITY
+    }
+    let (h, l) = half_exp(a)
+    if float.gt(a, 32.0) {
+        return h
+    }
+    let r = 0.25 / h
+    let low_r = (float.mul_add(-r, h, 0.25) - r * l) / h
+    let (s, e) = sum_parts(h, sign * r)
+    s + (e + l + sign * low_r)
+}
+
+/// Hyperbolic sine. Odd, including for signed zeros and infinities.
+pub fn sinh(x: f64) -> f64 noalloc {
+    let a = float.abs(x)
+    if float.le(a, 0.5) {
+        // sinh(x) = x + x^3/3! + ... . The next term is below 2^-73.
+        let z = x * x
+        let mut p: f64 = 1.0
+        for i in 0u64 .. 7 {
+            let n = 17u64 - 2 * i
+            let divisor: f64 = float.from_int(n * (n - 1))
+            p = float.mul_add(z / divisor, p, 1.0)
+        }
+        return copysign(float.mul_add(a * z, p / 6.0, a), x)
+    }
+    copysign(hyperbolic_sum(a, -1.0), x)
+}
+
+/// Hyperbolic cosine. The half-exponential remains finite above the exp overflow threshold.
+pub fn cosh(x: f64) -> f64 noalloc {
+    let a = float.abs(x)
+    if float.lt(a, 0.5) {
+        let (t, l) = small_expm1(a)
+        return float.mul_add(0.5 * t, (t + l) / (1.0 + t), 1.0)
+    }
+    hyperbolic_sum(a, 1.0)
+}
+
+/// Hyperbolic tangent with signed saturation at one.
+pub fn tanh(x: f64) -> f64 noalloc {
+    let a = float.abs(x)
+    if is_nan(x) || float.lt(a, 0.00000001) {
+        return x
+    }
+    if float.ge(a, 20.0) {
+        return copysign(1.0, x)
+    }
+    let (h, l) = expm1_parts(2.0 * a)
+    let (d, e) = sum_parts(2.0, h)
+    let q = h / d
+    copysign(q + (float.mul_add(-q, d, h) + l - q * (e + l)) / d, x)
+}
+
+// log(a + sqrt(a^2 +/- 1)). Large a uses ln(2a) without forming 2a.
+// For acosh, (a-1)(a+1) preserves the small radicand next to one.
+fn inverse_hyperbolic(a: f64, plus: bool) -> f64 noalloc {
+    if float.gt(a, 134217728.0) {
+        let (h, l) = log_parts(float.to_bits64(a))
+        let (s, e) = sum_parts(h, LN2_HI)
+        return s + (e + l + LN2_LO)
+    }
+    let (rad, tail) = if plus {
+        let square = a * a
+        let (s, e) = sum_parts(1.0, square)
+        (s, e + float.mul_add(a, a, -square))
+    } else {
+        let d = a - 1.0
+        let (s, e) = sum_parts(a, 1.0)
+        let prod = d * s
+        (prod, float.mul_add(d, s, -prod) + d * e)
+    }
+    let root = float.sqrt(rad)
+    let correction = (float.mul_add(-root, root, rad) + tail) / (2.0 * root)
+    let (s, e) = sum_parts(a, root)
+    log_sum(s, e + correction)
+}
+
+/// Inverse hyperbolic sine, preserving signed zero and infinity.
+pub fn asinh(x: f64) -> f64 noalloc {
+    let a = float.abs(x)
+    if !is_finite(x) || float.lt(a, 0.00000001) {
+        return x
+    }
+    copysign(inverse_hyperbolic(a, true), x)
+}
+
+/// Inverse hyperbolic cosine on [1,+infinity].
+pub fn acosh(x: f64) -> f64 noalloc {
+    if float.lt(x, 1.0) {
+        return NAN
+    }
+    if float.eq(x, 1.0) {
+        return 0.0
+    }
+    if !is_finite(x) {
+        return x
+    }
+    inverse_hyperbolic(x, false)
+}
+
+/// Inverse hyperbolic tangent. The endpoints return signed infinity.
+pub fn atanh(x: f64) -> f64 noalloc {
+    let a = float.abs(x)
+    if float.gt(a, 1.0) {
+        return NAN
+    }
+    if float.eq(a, 1.0) {
+        return copysign(INFINITY, x)
+    }
+    if is_nan(x) || float.lt(a, 0.00000001) {
+        return x
+    }
+    let (d, e) = sum_parts(1.0, -a)
+    let q = (2.0 * a) / d
+    let r = (float.mul_add(-q, d, 2.0 * a) - q * e) / d
+    let (s, l) = sum_parts(1.0, q)
+    copysign(0.5 * log_sum(s, l + r), x)
+}
+
+/// Binary32 exp, evaluated with a binary64 intermediate.
+pub fn exp_f32(x: f32) -> f32 noalloc {
+    float.narrow(exp(float.widen(x)))
+}
+
+/// Binary32 exp2, evaluated with a binary64 intermediate.
+pub fn exp2_f32(x: f32) -> f32 noalloc {
+    float.narrow(exp2(float.widen(x)))
+}
+
+/// Binary32 expm1, evaluated with a binary64 intermediate.
+pub fn expm1_f32(x: f32) -> f32 noalloc {
+    float.narrow(expm1(float.widen(x)))
+}
+
+/// Binary32 ln, evaluated with a binary64 intermediate.
+pub fn ln_f32(x: f32) -> f32 noalloc {
+    float.narrow(ln(float.widen(x)))
+}
+
+/// Binary32 log2, evaluated with a binary64 intermediate.
+pub fn log2_f32(x: f32) -> f32 noalloc {
+    float.narrow(log2(float.widen(x)))
+}
+
+/// Binary32 log10, evaluated with a binary64 intermediate.
+pub fn log10_f32(x: f32) -> f32 noalloc {
+    float.narrow(log10(float.widen(x)))
+}
+
+/// Binary32 log1p, evaluated with a binary64 intermediate.
+pub fn log1p_f32(x: f32) -> f32 noalloc {
+    float.narrow(log1p(float.widen(x)))
+}
+
+/// Binary32 pow, evaluated with a binary64 intermediate.
+pub fn pow_f32(x: f32, y: f32) -> f32 noalloc {
+    float.narrow(pow(float.widen(x), float.widen(y)))
+}
+
+/// Binary32 powi, evaluated with a binary64 intermediate.
+pub fn powi_f32(x: f32, n: i32) -> f32 noalloc {
+    float.narrow(powi(float.widen(x), n))
+}
+
+/// Binary32 sinh, evaluated with a binary64 intermediate.
+pub fn sinh_f32(x: f32) -> f32 noalloc {
+    float.narrow(sinh(float.widen(x)))
+}
+
+/// Binary32 cosh, evaluated with a binary64 intermediate.
+pub fn cosh_f32(x: f32) -> f32 noalloc {
+    float.narrow(cosh(float.widen(x)))
+}
+
+/// Binary32 tanh, evaluated with a binary64 intermediate.
+pub fn tanh_f32(x: f32) -> f32 noalloc {
+    float.narrow(tanh(float.widen(x)))
+}
+
+/// Binary32 asinh, evaluated with a binary64 intermediate.
+pub fn asinh_f32(x: f32) -> f32 noalloc {
+    float.narrow(asinh(float.widen(x)))
+}
+
+/// Binary32 acosh, evaluated with a binary64 intermediate.
+pub fn acosh_f32(x: f32) -> f32 noalloc {
+    float.narrow(acosh(float.widen(x)))
+}
+
+/// Binary32 atanh, evaluated with a binary64 intermediate.
+pub fn atanh_f32(x: f32) -> f32 noalloc {
+    float.narrow(atanh(float.widen(x)))
+}
+
+/// ln_f32(x)/ln_f32(base), including the binary32 division.
+pub fn log_f32(x: f32, base: f32) -> f32 noalloc {
+    if !is_finite_f32(base) || !float.gt(base, 0.0) || float.eq(base, 1.0) {
+        return NAN_F32
+    }
+    ln_f32(x) / ln_f32(base)
+}
+
+// The low part of pi/2 after subtracting FRAC_PI_2.
+const HALF_PI_LOW: f64 = 6.123233995736766e-17
+
+// Evaluate (numerator + nlow)/(denominator + dlow), retaining the residual.
+fn angle_ratio(numerator: f64, nlow: f64, denominator: f64, dlow: f64) -> (f64, f64) noalloc {
+    let q = numerator / denominator
+    (q, (float.mul_add(-q, denominator, numerator) + (nlow - q * dlow)) / denominator)
+}
+
+const TAN_SINE: Inline[f64, 8] = [
+    -8.22063524662433e-18,
+    2.8114572543455206e-15,
+    -7.647163731819816e-13,
+    1.6059043836821613e-10,
+    -2.505210838544172e-08,
+    2.7557319223985893e-06,
+    -0.0001984126984126984,
+    0.008333333333333333,
+]
+
+const TAN_COSINE: Inline[f64, 9] = [
+    4.110317623312165e-19,
+    -1.5619206968586225e-16,
+    4.779477332387385e-14,
+    -1.1470745597729725e-11,
+    2.08767569878681e-09,
+    -2.755731922398589e-07,
+    2.48015873015873e-05,
+    -0.001388888888888889,
+    0.041666666666666664,
+]
+
+// Taylor tails through degrees 19 and 20 on the shared reduced interval.
+// Keep both sums unrounded until division, especially for the reciprocal at poles.
+fn tangent_reduced(x: f64, tail: f64, reciprocal: bool) -> f64 noalloc {
+    let z = x * x
+    let mut sp = 0.0f64
+    for c in TAN_SINE {
+        sp = float.mul_add(sp, z, c)
+    }
+    let mut cp = 0.0f64
+    for c in TAN_COSINE {
+        cp = float.mul_add(cp, z, c)
+    }
+    let zlow = float.mul_add(x, x, -z)
+    let (base, back) = sum_parts(1.0, -0.5 * z)
+    let ch_tail = (back - 0.5 * zlow) + float.mul_add(z * z, cp, -tail * x)
+    let (ch, cl) = sum_parts(base, ch_tail)
+    // Retain the rounding residuals of the linear and cubic terms.
+    let cube = x * z
+    let cube_low = float.mul_add(x, z, -cube) + x * zlow
+    let third = -0.16666666666666666f64
+    let cubic = cube * third
+    let cubic_low = float.mul_add(cube, third, -cubic) + cube_low * third
+    let (linear, back_sin) = sum_parts(x, cubic)
+    let (sh, sl) = sum_parts(linear, back_sin + (cubic_low + float.mul_add(cube * z, sp, tail *
+        ch)))
+    let (q, low) = if reciprocal {
+        angle_ratio(-ch, -cl, sh, sl)
+    } else {
+        angle_ratio(sh, sl, ch, cl)
+    }
+    q + low
+}
+
+/// Tangent in radians. Preserves signed zero. Nonfinite arguments give NaN.
+pub fn tan(x: f64) -> f64 noalloc {
+    let hi = trig_high(x)
+    if hi < 0x3e400000 {
+        return x
+    }
+    if hi <= 0x3fe921fb {
+        return tangent_reduced(x, 0.0, false)
+    }
+    if hi >= 0x7ff00000 {
+        return NAN
+    }
+    let (n, h, l) = trig_reduce(x)
+    tangent_reduced(h, l, n & 1 != 0)
+}
+
+const ASIN_TAIL: Inline[f64, 28] = [
+    0.0018622264064031275,
+    0.0019650336162772837,
+    0.0020776610325181676,
+    0.0022014739737101384,
+    0.002338091892111975,
+    0.0024894486782468836,
+    0.00265787063820729,
+    0.002846178401108942,
+    0.0030578216492580306,
+    0.003297059503473485,
+    0.0035692053938259347,
+    0.003880964558837669,
+    0.004240907093679363,
+    0.004660143486915096,
+    0.005153309682319905,
+    0.005740037670841924,
+    0.006447210311889649,
+    0.0073125258735988454,
+    0.008390335809616815,
+    0.009761609529194078,
+    0.011551800896139705,
+    0.01396484375,
+    0.017352764423076924,
+    0.022372159090909092,
+    0.030381944444444444,
+    0.044642857142857144,
+    0.075,
+    0.16666666666666666,
+]
+
+// asin(sqrt(z)) = (s + tail) * (1 + z*P(z)).
+// The caller supplies an exact half-angle square, or s itself with zero tail.
+fn asin_tail(s: f64, z: f64, tail: f64) -> f64 noalloc {
+    let mut p = 0.0f64
+    for c in ASIN_TAIL {
+        p = float.mul_add(p, z, c)
+    }
+    float.mul_add(s * z, p, tail * (1.0 + z * p))
+}
+
+fn half_asin(a: f64) -> (f64, f64) noalloc {
+    let z = (1.0 - a) * 0.5
+    let s = float.sqrt(z)
+    let low = float.mul_add(-s, s, z) / (2.0 * s)
+    (s, asin_tail(s, z, low))
+}
+
+/// Principal arcsine in radians. Outside [-1,1] returns canonical NaN.
+pub fn asin(x: f64) -> f64 noalloc {
+    let a = float.abs(x)
+    if float.le(a, 0.5) {
+        if float.eq(a, 0.0) {
+            return x
+        }
+        return x + asin_tail(x, x * x, 0.0)
+    }
+    if float.eq(a, 1.0) {
+        return copysign(FRAC_PI_2, x)
+    }
+    if !float.lt(a, 1.0) {
+        return NAN
+    }
+    let (s, t) = half_asin(a)
+    let (h, l) = sum_parts(FRAC_PI_2, -2.0 * s)
+    copysign(h + (l + (HALF_PI_LOW - 2.0 * t)), x)
+}
+
+/// Principal arccosine in [0,pi]. Outside [-1,1] returns canonical NaN.
+pub fn acos(x: f64) -> f64 noalloc {
+    let a = float.abs(x)
+    if float.le(a, 0.5) {
+        let (h, l) = sum_parts(FRAC_PI_2, -x)
+        return h + (l + (HALF_PI_LOW - asin_tail(x, x * x, 0.0)))
+    }
+    if float.eq(x, 1.0) {
+        return 0.0
+    }
+    if float.eq(x, -1.0) {
+        return PI
+    }
+    if !float.lt(a, 1.0) {
+        return NAN
+    }
+    let (s, t) = half_asin(a)
+    if float.gt(x, 0.0) {
+        return 2.0 * (s + t)
+    }
+    let (h, l) = sum_parts(PI, -2.0 * s)
+    h + (l + 2.0 * (HALF_PI_LOW - t))
+}
+
+const ATAN_TAIL: Inline[f64, 32] = [
+    0.015384615384615385,
+    -0.015873015873015872,
+    0.01639344262295082,
+    -0.01694915254237288,
+    0.017543859649122806,
+    -0.01818181818181818,
+    0.018867924528301886,
+    -0.0196078431372549,
+    0.02040816326530612,
+    -0.02127659574468085,
+    0.022222222222222223,
+    -0.023255813953488372,
+    0.024390243902439025,
+    -0.02564102564102564,
+    0.02702702702702703,
+    -0.02857142857142857,
+    0.030303030303030304,
+    -0.03225806451612903,
+    0.034482758620689655,
+    -0.037037037037037035,
+    0.04,
+    -0.043478260869565216,
+    0.047619047619047616,
+    -0.05263157894736842,
+    0.058823529411764705,
+    -0.06666666666666667,
+    0.07692307692307693,
+    -0.09090909090909091,
+    0.1111111111111111,
+    -0.14285714285714285,
+    0.2,
+    -0.3333333333333333,
+]
+
+// 0 <= a <= b, with b in [1/2,1). Above 1/2 use atan(a/b) =
+// pi/4 + atan((a-b)/(a+b)). The alternating tail is bounded by |q|^67/67.
+fn acute_atan(a: f64, b: f64) -> (f64, f64) noalloc {
+    let diagonal = float.gt(a, 0.5 * b)
+    let (q, low) = if diagonal {
+        let (den, tail) = sum_parts(a, b)
+        angle_ratio(a - b, 0.0, den, tail)
+    } else {
+        angle_ratio(a, 0.0, b, 0.0)
+    }
+    let z = q * q
+    let mut p = 0.0f64
+    for c in ATAN_TAIL {
+        p = float.mul_add(p, z, c)
+    }
+    let correction = float.mul_add(q * z, p, low / (1.0 + z))
+    if diagonal {
+        let (h, l) = sum_parts(FRAC_PI_4, q)
+        return (h, l + (0.5 * HALF_PI_LOW + correction))
+    }
+    (q, correction)
+}
+
+/// Signed principal angle of (x,y), including all signed-zero and infinite quadrants.
+pub fn atan2(y: f64, x: f64) -> f64 noalloc {
+    let a = float.abs(y)
+    let b = float.abs(x)
+    let left = is_sign_negative(x)
+    if is_nan(x) || is_nan(y) {
+        return NAN
+    }
+    if float.eq(a, 0.0) || is_infinite(x) && !is_infinite(y) {
+        return copysign(if left {
+            PI
+        } else {
+            0.0
+        }, y)
+    }
+    if is_infinite(y) && is_infinite(x) {
+        return copysign(if left {
+            3.0 * FRAC_PI_4
+        } else {
+            FRAC_PI_4
+        }, y)
+    }
+    if float.eq(b, 0.0) || is_infinite(y) {
+        return copysign(FRAC_PI_2, y)
+    }
+    let steep = float.gt(a, b)
+    let major = max(a, b)
+    let minor = min(a, b)
+    let (m, e) = frexp(major)
+    let (n, f) = frexp(minor)
+    if e - f > 60 {
+        if steep {
+            return copysign(FRAC_PI_2, y)
+        }
+        if left {
+            return copysign(PI, y)
+        }
+        return copysign(minor / major, y)
+    }
+    let (angle, tail) = acute_atan(ldexp(n, f - e), m)
+    let result = if steep {
+        let sign: f64 = if left {
+            1.0
+        } else {
+            -1.0
+        }
+        let (h, l) = sum_parts(FRAC_PI_2, sign * angle)
+        h + (l + (HALF_PI_LOW + sign * tail))
+    } else if left {
+        let (h, l) = sum_parts(PI, -angle)
+        h + (l + (2.0 * HALF_PI_LOW - tail))
+    } else {
+        angle + tail
+    }
+    copysign(result, y)
+}
+
+/// Principal arctangent in radians, including signed zero and signed pi/2 at infinity.
+pub fn atan(x: f64) -> f64 noalloc {
+    atan2(x, 1.0)
+}
+
+/// Signed real cube root. Exact on representable perfect cubes.
+pub fn cbrt(x: f64) -> f64 noalloc {
+    if float.eq(x, 0.0) || !is_finite(x) {
+        return x
+    }
+    let (m, e) = frexp(float.abs(x))
+    let k = int.div_floor(e, 3)
+    let z = ldexp(m, e - 3 * k)
+    // z in [1/2,4). Newton steps bring the estimate to working precision.
+    let mut r = (2.0 + z) / 3.0
+    for _ in 0u64 .. 6 {
+        r += (z / (r * r) - r) / 3.0
+    }
+    let square = r * r
+    let low = float.mul_add(r, r, -square)
+    let residual = float.mul_add(-r, square, z) - r * low
+    copysign(ldexp(r + residual / (3.0 * square), k), x)
+}
+
+// Compare the exact sum of squares with the square of the overflow midpoint.
+// In units of half a major-operand ulp, the deficit is (limit-a)*(limit+a).
+fn hypot_overflows(a: u64, b: u64, fraction: u64, bias: i32) -> bool noalloc {
+    let (m, e) = binary_parts(order.max(a, b), fraction, bias)
+    if e != bias || a == 0 || b == 0 {
+        return false
+    }
+    let (n, f) = binary_parts(order.min(a, b), fraction, bias)
+    let gap: u64 = int.narrow(e - f)
+    if gap > (fraction + 4) / 2 {
+        return false
+    }
+    let limit = (1u64 << (fraction + 2)) - 1
+    let (dh, dl) = int.mul_wide(limit - 2 * m, limit + 2 * m)
+    let (sh, sl) = int.mul_wide(2 * n, 2 * n)
+    let shift = 2 * gap
+    if shift == 0 {
+        return sh > dh || sh == dh && sl >= dl
+    }
+    let h = sh >> shift
+    let l = (sl >> shift) | (sh << (64 - shift))
+    h > dh || h == dh && l >= dl
+}
+
+/// Euclidean length. Infinity takes precedence over NaN. Zero returns the other magnitude.
+pub fn hypot(x: f64, y: f64) -> f64 noalloc {
+    if is_infinite(x) || is_infinite(y) {
+        return INFINITY
+    }
+    if is_nan(x) || is_nan(y) {
+        return NAN
+    }
+    let a = float.abs(x)
+    let b = float.abs(y)
+    let major = max(a, b)
+    let minor = min(a, b)
+    if float.eq(minor, 0.0) {
+        return major
+    }
+    let (m, e) = frexp(major)
+    let (n, f) = frexp(minor)
+    if e - f > 28 {
+        return major
+    }
+    let t = ldexp(n, f - e)
+    let square = m * m
+    let r = float.sqrt(float.mul_add(t, t, square))
+    let rr = r * r
+    let residual = (float.mul_add(t, t, square - rr) + float.mul_add(m, m, -square)) -
+        float.mul_add(r, r, -rr)
+    let length = ldexp(r + residual / (2.0 * r), e)
+    if float.ge(length, MAX) {
+        if hypot_overflows(float.to_bits64(major), float.to_bits64(minor), 52, 1023) {
+            INFINITY
+        } else {
+            MAX
+        }
+    } else {
+        length
+    }
+}
+
+/// Converts degrees using the mathematical factor pi/180. Preserves signed zero and infinities.
+pub fn to_radians(x: f64) -> f64 noalloc {
+    if float.eq(x, 0.0) || !is_finite(x) {
+        return x
+    }
+    float.mul_add(x, 0.017453292519943295, x * 2.9486522708701687e-19)
+}
+
+/// Converts radians using 180/pi. A magnitude beyond the RN overflow boundary gives infinity.
+pub fn to_degrees(x: f64) -> f64 noalloc {
+    if float.eq(x, 0.0) || !is_finite(x) {
+        return x
+    }
+    float.mul_add(x, 57.29577951308232, x * -1.9878495670576283e-15)
+}
+
+/// Binary32 sin, with the same domain and special results as binary64.
+pub fn sin_f32(x: f32) -> f32 noalloc {
+    float.narrow(sin(float.widen(x)))
+}
+
+/// Binary32 cos, with the same domain and special results as binary64.
+pub fn cos_f32(x: f32) -> f32 noalloc {
+    float.narrow(cos(float.widen(x)))
+}
+
+/// Binary32 sin_cos, with the same domain and special results as binary64.
+pub fn sin_cos_f32(x: f32) -> (f32, f32) noalloc {
+    let (s, c) = sin_cos(float.widen(x))
+    (float.narrow(s), float.narrow(c))
+}
+
+/// Binary32 tan, with the same domain and special results as binary64.
+pub fn tan_f32(x: f32) -> f32 noalloc {
+    float.narrow(tan(float.widen(x)))
+}
+
+/// Binary32 asin, with the same domain and special results as binary64.
+pub fn asin_f32(x: f32) -> f32 noalloc {
+    float.narrow(asin(float.widen(x)))
+}
+
+/// Binary32 acos, with the same domain and special results as binary64.
+pub fn acos_f32(x: f32) -> f32 noalloc {
+    float.narrow(acos(float.widen(x)))
+}
+
+/// Binary32 atan, with the same domain and special results as binary64.
+pub fn atan_f32(x: f32) -> f32 noalloc {
+    float.narrow(atan(float.widen(x)))
+}
+
+/// Binary32 atan2, with the same domain and special results as binary64.
+pub fn atan2_f32(y: f32, x: f32) -> f32 noalloc {
+    float.narrow(atan2(float.widen(y), float.widen(x)))
+}
+
+/// Binary32 cbrt, with the same domain and special results as binary64.
+pub fn cbrt_f32(x: f32) -> f32 noalloc {
+    float.narrow(cbrt(float.widen(x)))
+}
+
+/// Binary32 hypot, with the same domain and special results as binary64.
+pub fn hypot_f32(x: f32, y: f32) -> f32 noalloc {
+    let r: f32 = float.narrow(hypot(float.widen(x), float.widen(y)))
+    if float.ge(r, MAX_F32) && is_finite_f32(x) && is_finite_f32(y) {
+        let a: u64 = int.widen(float.to_bits32(float.abs(x)))
+        let b: u64 = int.widen(float.to_bits32(float.abs(y)))
+        return if hypot_overflows(a, b, 23, 127) {
+            INFINITY_F32
+        } else {
+            MAX_F32
+        }
+    }
+    r
+}
+
+/// Binary32 to_radians, with the same domain and special results as binary64.
+pub fn to_radians_f32(x: f32) -> f32 noalloc {
+    float.narrow(to_radians(float.widen(x)))
+}
+
+/// Binary32 to_degrees, with the same domain and special results as binary64.
+pub fn to_degrees_f32(x: f32) -> f32 noalloc {
+    float.narrow(to_degrees(float.widen(x)))
+}

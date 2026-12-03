@@ -9,11 +9,6 @@
     "raise_revision": 9,
     "reason": "6389-decoder-dos: S10-F2 zero-width List refusal and bounded Map/transcode counts"
   },
-  "core/std/float.hirsel": {
-    "lines": 3041,
-    "raise_revision": 8,
-    "reason": "std-math-slice3-3736: both widths share quadrant reduction and circular, root and angle kernels in std.float"
-  },
   "core/std/tests/codec.hirsel": {
     "lines": 3088,
     "raise_revision": 8,
