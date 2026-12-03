@@ -1972,6 +1972,8 @@ takes the upload again under a fresh A and repeats admission and Need from byte 
 the request's original deadline ([`host.operator.admission_ms`](../launch-settings.md#host-operator-admission-ms) after its first Begin); a request that reaches its
 deadline without input fails durably `Invalid`. A complete input goes on without its
 connection: EOF only detaches the observer, and a later Begin or Status reads the outcome. A
+wall alarm expires active admission stages at their deadline. Expiry fails the request
+durably, releases the launcher attempt and kills a template Describe child if one is active. A
 new launcher session (`Hello`) cancels every running admission; its owner is told
 `Error(Busy)` and resends the same Begin. An admission refusal (overlap memory) and `AdmissionFailed`
 are D's durable `Failed`. A request held in AwaitDecision has no attempt and no deadline: it

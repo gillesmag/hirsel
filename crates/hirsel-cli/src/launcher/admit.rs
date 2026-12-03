@@ -842,6 +842,7 @@ fn work(
         admitted,
         approvals.recording,
         hub,
+        deadline,
         |record, hub_image| Note::Assembled {
             id,
             attempt,

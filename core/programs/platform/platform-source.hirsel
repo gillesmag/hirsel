@@ -10,7 +10,6 @@ const NEED_PART: u64 = 4096u64
 // A source request's blobs still on their way: the needed files, one per digest in manifest
 // order, the one being received and its bytes so far, and the admission they lead to.
 type Receive {
-    deadline_ms: u64,
     manifest: launcher.Manifest,
     wanted: List[launcher.ManifestFile],
     at: u64,
@@ -178,12 +177,11 @@ fn open_input(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Atte
         return
     }
     let mut v = vol_read(h, name)
-    let receive = Receive(deadline_ms: deadline_ms, manifest: take m, wanted: take wanted, at: 0u64,
-        got: list.new(), gate: gate, foreign: clone(foreign), exec: clone(exec),
-        approved: clone(added))
+    let receive = Receive(manifest: take m, wanted: take wanted, at: 0u64, got: list.new(),
+        gate: gate, foreign: clone(foreign), exec: clone(exec), approved: clone(added))
     v.admit = Some(Admitting(request: clone(d), attempt: a, incarnation: g.incarnation,
-        approved: clone(added), stage: Receiving, summary: None, ended: false,
-        genesis: registering(h, name), receive: Some(take receive), template: None,
+        deadline_ms: deadline_ms, approved: clone(added), stage: Receiving, summary: None,
+        ended: false, genesis: registering(h, name), receive: Some(take receive), template: None,
         template_fetch: None))
     vol_put(mut h, name, take v)
 }
@@ -205,40 +203,6 @@ fn receiving(h: Host, name: String) -> bool {
         Some(adm) => option.is_some(adm.receive),
         None => false,
     }
-}
-
-// A source or template recipe upload owns no launcher worker until its bytes are ready.
-fn expire_source_uploads(mut h: Host, now_ms: u64) waits {
-    let mut expired: List[(String, Bytes, String)] = list.new()
-    for (name, v) in h.vol {
-        if let Some(adm) = v.admit {
-            if let Some(receive) = adm.receive {
-                if receive.deadline_ms <= now_ms {
-                    list.push(mut expired, (string.from(name), clone(adm.request),
-                        "source upload passed the admission deadline"))
-                }
-            } else if let Receiving = adm.stage {
-                if let Some(tf) = adm.template_fetch {
-                    if tf.deadline_ms <= now_ms {
-                        let param = match adm.template {
-                            Some(c) => string.from(c.param),
-                            None => string.new(),
-                        }
-                        let hex = hex_of(tf.hash)
-                        list.push(mut expired, (string.from(name), clone(adm.request),
-                            "template of Places `\(param)` (recipe \(hex)) passed the admission deadline"))
-                    }
-                }
-            }
-        }
-    }
-    if list.len(expired) == 0u64 {
-        return
-    }
-    for (name, d, why) in expired {
-        refuse_blobs(mut h, name, d, why)
-    }
-    notify(mut h)
 }
 
 // Ends the receiving admission of request d and fails it.
@@ -334,7 +298,7 @@ fn end_received(mut h: Host, name: String, d: Bytes, now: Now, mut out: List[
     let Some(r) = adm.receive else {
         return
     }
-    if now.wall_ms >= r.deadline_ms {
+    if now.wall_ms >= adm.deadline_ms {
         refuse_blobs(mut h, name, d, "source upload passed the admission deadline")
         return
     }
@@ -350,7 +314,7 @@ fn end_received(mut h: Host, name: String, d: Bytes, now: Now, mut out: List[
         },
     }
     admit_source(mut h, name, g, d, adm.attempt, r.manifest, r.gate, r.foreign, r.exec, r.approved,
-        r.deadline_ms, now, mut out)
+        adm.deadline_ms, now, mut out)
 }
 
 // The digests that request d's manifest names, added to `kept`.

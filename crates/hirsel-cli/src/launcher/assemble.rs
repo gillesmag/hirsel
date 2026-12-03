@@ -22,11 +22,21 @@ pub(super) fn assemble<'a>(
     admitted: AdmittedRelease<'_, RuntimeRelease>,
     recording: bool,
     hub: Option<open_publish::Hub<'_>>,
+    deadline: Instant,
     note: impl FnOnce(&AssemblyRecord, Option<open_publish::Image>) -> Note,
 ) -> Result<(Note, std::sync::MutexGuard<'a, ()>), Failure> {
     use super::super::objects::AssembledArtifact;
     use hirsel_core_driver::native::recipe_build::ServingExecutor;
 
+    let within_deadline = || {
+        if Instant::now() >= deadline {
+            return Err(Failure::Invalid(
+                "the admission deadline passed during assembly".into(),
+            ));
+        }
+        Ok(())
+    };
+    within_deadline()?;
     let unassembled = |e: &dyn std::fmt::Display| Failure::Unassembled(e.to_string());
     let (verified, lease) = admitted.into_parts();
     let root = verified.root();
@@ -112,12 +122,16 @@ pub(super) fn assemble<'a>(
                 .map(|hub| describe_hub(hub, &module_path))
                 .transpose()?;
             let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
+            within_deadline()?;
             drop(lease);
             return Ok((note(&record, hub_image), guard));
         }
         let mut module_native = native.clone();
         module_native.output = staging.path().join("module");
-        match verified.assemble_place_module(&ad.code, &lease, &module_native) {
+        within_deadline()?;
+        let built = verified.assemble_place_module(&ad.code, &lease, &module_native);
+        within_deadline()?;
+        match built {
             Ok(product) => {
                 let module_bytes = fs::read(&product.executable).map_err(|e| unassembled(&e))?;
                 let record = AssemblyRecord::new_packed(root, packed_toolchain, &module_bytes);
@@ -126,9 +140,11 @@ pub(super) fn assemble<'a>(
                     .map(|hub| describe_hub(hub, &product.executable))
                     .transpose()?;
                 let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
+                within_deadline()?;
                 ad.records
                     .put_assembly(&record, AssembledArtifact::Packed(&module_bytes))
                     .map_err(|e| unassembled(&e))?;
+                within_deadline()?;
                 drop(lease);
                 return Ok((note(&record, hub_image), guard));
             }
@@ -143,6 +159,7 @@ pub(super) fn assemble<'a>(
         }
     }
 
+    within_deadline()?;
     let audit = hirsel_core_driver::foreign_archive::late_load::selected(verified.recipe())
         .map_err(|e| unassembled(&e))?;
     if let Some((toolchain, link_closure)) = verified
@@ -159,6 +176,7 @@ pub(super) fn assemble<'a>(
                 .map_err(|e| unassembled(&e))?;
         }
         let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
+        within_deadline()?;
         drop(lease);
         return Ok((note(&record, None), guard));
     }
@@ -171,19 +189,19 @@ pub(super) fn assemble<'a>(
         None
     };
     let publication = Publication::from_runtime(verified, &lease).map_err(|e| unassembled(&e))?;
-    let outcome = publication
-        .assemble_image_or_cached(
-            &native,
-            Default::default(),
-            library.as_deref(),
-            |toolchain, link_closure| {
-                ad.records
-                    .find_cached(root, toolchain, link_closure, recording, false)
-                    .map_err(NativeStop::from)
-            },
-        )
-        .map_err(native_assembly_failure)?;
-    match outcome {
+    within_deadline()?;
+    let outcome = publication.assemble_image_or_cached(
+        &native,
+        Default::default(),
+        library.as_deref(),
+        |toolchain, link_closure| {
+            ad.records
+                .find_cached(root, toolchain, link_closure, recording, false)
+                .map_err(NativeStop::from)
+        },
+    );
+    within_deadline()?;
+    match outcome.map_err(native_assembly_failure)? {
         Ok(record) => {
             if let Some(audit) = audit {
                 audit
@@ -191,6 +209,7 @@ pub(super) fn assemble<'a>(
                     .map_err(|e| unassembled(&e))?;
             }
             let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
+            within_deadline()?;
             drop(lease);
             Ok((note(&record, None), guard))
         }
@@ -205,9 +224,11 @@ pub(super) fn assemble<'a>(
             }
             let image = fs::read(product.executable).map_err(|e| unassembled(&e))?;
             let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
+            within_deadline()?;
             ad.records
                 .put_assembly(&record, AssembledArtifact::Executable(&image))
                 .map_err(|e| unassembled(&e))?;
+            within_deadline()?;
             drop(lease);
             Ok((note(&record, None), guard))
         }

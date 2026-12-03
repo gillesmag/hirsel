@@ -1185,7 +1185,7 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
         let _ = launch_dirty(mut h, name, false, mut out)
     }
     link_due(mut h, now.mono_ns, mut out)
-    expire_source_uploads(mut h, now.wall_ms)
+    expire_admissions(mut h, now.wall_ms, mut out)
     publish_expire(mut h, now.wall_ms, mut out)
     due_wakes(mut h, now, mut out)
     drain_later(mut h, mut out)

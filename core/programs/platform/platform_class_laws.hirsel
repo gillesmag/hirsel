@@ -1098,6 +1098,120 @@ fn class_template_admission_deadline_resets_per_phase(c: Clock, rnd: Random) -> 
     Ok(())
 }
 
+@test
+fn admission_alarm_expires_stalled_stages(c: Clock, rnd: Random, tasks: Tasks) -> Result[(),
+    ()] waits {
+    for stage in ["upload", "confirm", "assemble", "describe", "source", "assets"] {
+        let (vc, hand) = provide.clock(SECOND_NS, T0)
+        let mut ticks = take hand
+        let (to, from): (Sender[Input], Receiver[Input]) = channel.new(4u64)
+        let mut r = admission_case(c, rnd, None, Trusted)
+        let mut name = "g"
+        let mut d = request_id(93u64)
+        let mut describe_child: Option[launcher.Child] = None
+        match stage {
+            "upload" => {
+                let _ = begin_with(mut r, d, AttestedInput(image_two(), b"recipe"))
+                let attempt = r.a
+                feed(mut r, [Need(attempt, [GroupKey(image())], true)])
+            },
+            "confirm" => {
+                admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "foreign: lib")
+                d = clone(r.req)
+                let _ = decide_on(mut r, d, launcher.no_grants(), Approve(runner.fate.none()))
+                let attempt = r.a
+                feed(mut r, [Admitted(attempt, image_two(),
+                    summary_of(1u64, 1u64, launcher.no_grants()), "foreign: lib")])
+            },
+            "assemble" => {
+                admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "")
+                d = clone(r.req)
+            },
+            "describe" => {
+                name = "describe-hub"
+                let template = bytes_of(32u64, 31u8)
+                let _ = propose(mut r, d,
+                    hub_with_class(name, [plain_class_line("alpha", clone(template))]))
+                let Some(AwaitDecision(shown)) = status_of(mut r, d) else {
+                    fail("describe registration did not hold")
+                }
+                let _ = decide_with(mut r, d, take shown, Approve(runner.fate.none()))
+                let Some((a, _, _)) = last_admit_deadline(r) else {
+                    fail("describe registration did not admit its template")
+                }
+                template_grants(mut r, a, template, ["Clock", "Tasks"])
+                let key = bytes_of(32u64, 41u8)
+                template_assembles(mut r, a, key)
+                describe_child = template_describer(r, a, key)
+                expect(option.is_some(describe_child), "the template did not start Describe")
+            },
+            "source" => {
+                let _ = begin_with(mut r, d,
+                    manifest_input(list.new(), [file("main.hirsel", b"unreceived")]))
+            },
+            "assets" => {
+                let mut spec = fixture_policy(r, name)
+                spec.assets = Some(operator.AssetManifest(roots: ["web"], files: [
+                    operator.AssetFile(path: "web/app.js", digest: digest_of(b"asset"),
+                    len: 5u64)]))
+                let target = must(subject_of(r.h, name), "observe asset group")
+                send(mut r, 410u64, BeginAsk(clone(d), take target,
+                    AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), take spec,
+                    false))
+            },
+            _ => fail("unknown admission fixture"),
+        }
+        let phase = deploy_admission(r.h, name)
+        expect(match (stage, phase) {
+            ("upload", Some(Uploading(..))) => true,
+            ("confirm", Some(Confirming(_))) => true,
+            ("assemble", Some(Assembling)) => true,
+            ("describe", Some(Describing(_))) => true,
+            ("source", Some(Receiving)) => true,
+            ("assets", Some(StagingAssets)) => true,
+            _ => false,
+        }, "did not reach \(stage)")
+        let mut driven = driver(tasks, vc, take to)
+        settle(mut driven, r.h)
+        r.d = Some(take driven)
+        let deadline = T0 + DEFAULT_ADMISSION_MS
+        expect(waits_on(r).wall_ms == Some(deadline), "\(stage) did not arm its admission alarm")
+        let _ = clock.idle(mut ticks)
+        clock.set_wall(mut ticks, deadline - 1u64)
+        let _ = clock.idle(mut ticks)
+        expect(!is_failed(status_of(mut r, d), InvalidClass), "\(stage) expired early")
+        if let Ok(_) = channel.try_receive(from) {
+            fail("\(stage) alarm fired early")
+        }
+        clock.set_wall(mut ticks, deadline)
+        let _ = clock.idle(mut ticks)
+        let Ok(DueAt(fired)) = channel.try_receive(from) else {
+            fail("\(stage) alarm did not fire")
+        }
+        at_wall(mut r, fired)
+        let Some(FailedPhase(class, why, _)) = status_of(mut r, d) else {
+            fail("\(stage) did not record terminal failure")
+        }
+        expect(class_bytes(class) == class_bytes(InvalidClass) && string.contains(why,
+            "admission deadline"), "\(stage) expired incorrectly")
+        expect(option.is_none(deploy_admission(r.h, name)) && waits_on(r).wall_ms == None,
+            "\(stage) kept an admission or alarm after expiry")
+        if let Some(child) = describe_child {
+            let Describe(a) = child.role else {
+                fail("expected a Describe child")
+            }
+            expect(released(r, a) && list.any(r.asked, scoped fn(q: launcher.Request) -> bool {
+                match q {
+                    Kill(killed) => launcher.same_child(killed, child),
+                    _ => false,
+                }
+            }), "expiry did not kill Describe and release its reservation")
+        }
+        unplug(mut r)
+    }
+    Ok(())
+}
+
 // B10 static-asset staging law:
 // 1. A Begin carrying `assets: Some(...)` opens `StageAssets` on the launcher before `Admit`,
 //    relays `AssetsNeed` -> `NeedAnswer(AssetBlobKey)`, relays `DataAsk`/`EndAsk` ->

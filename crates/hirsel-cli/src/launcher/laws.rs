@@ -702,16 +702,17 @@ fn session_admission() {
     rig.launcher.admit_with(admission).unwrap();
     let fixture = Fixture::leaf();
     let (root, _) = fixture.request();
-    let admit = |a: u64, root: &[u8]| {
+    let admit = |a: u64, root: &[u8], deadline_ms| {
         Request::Admit(
             group(),
             attempt(a),
             Input::Attested(root.to_vec(), fixture.recipe.encode()),
             Approvals::default(),
-            super::admit::fixture_deadline_ms(),
+            deadline_ms,
         )
     };
-    rig.ask(admit(1, &[7; 32]));
+    let normal_deadline = super::admit::fixture_deadline_ms();
+    rig.ask(admit(1, &[7; 32], normal_deadline));
     rig.ask(Request::AdmitEnd(attempt(1)));
     let seen = rig.until(|seen| seen.iter().any(|e| matches!(e, Event::AdmissionFailed(..))));
     assert!(
@@ -721,7 +722,7 @@ fn session_admission() {
     );
 
     for (n, expected) in [(3, "Missing("), (4, "Hash(")] {
-        rig.ask(admit(n, &root.0));
+        rig.ask(admit(n, &root.0, normal_deadline));
         let seen = rig.until(|events| events.iter().any(|e| matches!(e, Event::Need(_, _, true))));
         let keys: Vec<_> = seen
             .into_iter()
@@ -747,7 +748,15 @@ fn session_admission() {
         );
     }
 
-    rig.ask(admit(2, &root.0));
+    let expires = std::time::SystemTime::now() + Duration::from_secs(3);
+    let deadline_ms = u64::try_from(
+        expires
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    rig.ask(admit(2, &root.0, deadline_ms));
     let seen = rig.until(|seen| seen.iter().any(|e| matches!(e, Event::Need(_, _, true))));
     let mut need = Vec::new();
     for event in seen {
@@ -807,6 +816,25 @@ fn session_admission() {
         }
         other => panic!("after AdmitEnd: {other:?}"),
     }
+    // Verification completed within budget, but the host did not authorize assembly
+    // before the original Admit deadline.
+    std::thread::sleep(
+        expires
+            .duration_since(std::time::SystemTime::now())
+            .unwrap_or_default(),
+    );
+    rig.launcher.handle(Request::Assemble(attempt(2)));
+    let finished =
+        |event: &Event| matches!(event, Event::Assembled(..) | Event::AdmissionFailed(..));
+    let late = rig.until(|events| events.iter().any(finished));
+    assert!(
+        matches!(
+            late.iter().find(|event| finished(event)),
+            Some(Event::AdmissionFailed(a, super::session::Failure::Invalid(why)))
+                if *a == attempt(2) && why.contains("admission deadline passed")
+        ),
+        "late Assemble escaped the original Admit deadline: {late:?}"
+    );
 }
 
 /// Cutover retention (RUNNER-SPEC §14.5): OLD's first answer to a cutover is kept by

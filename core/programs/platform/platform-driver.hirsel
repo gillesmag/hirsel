@@ -1,7 +1,7 @@
 // The host's driver (§14.3 "Due times", §14.5): one queue of inputs, in which the
 // launcher's events arrive in stream order beside the due-time and backoff alarms. The
 // driver owns both waits: after every input it re-arms each on the host's current timer,
-// one wall-time alarm on the earliest unqueued due time or source upload deadline, and one
+// one wall-time alarm on the earliest unqueued due time or admission deadline, and one
 // monotonic alarm on the earliest backoff retry. Neither polls.
 // One input to the host's loop: a launcher event, a timer, the launcher session's end, an
 // operator connection accepted on operator.sock, one operator frame on connection `conn`,
@@ -156,18 +156,11 @@ pub fn timers(h: Host) -> Timers waits {
     let mut mono: Option[u64] = None
     for (name, v) in h.vol {
         if let Some(adm) = v.admit {
-            if let Some(receive) = adm.receive {
+            if let Some(deadline) = active_admission_deadline(adm) {
                 wall = Some(match wall {
-                    Some(at) => order.min(at, receive.deadline_ms),
-                    None => receive.deadline_ms,
+                    Some(at) => order.min(at, deadline),
+                    None => deadline,
                 })
-            } else if let Receiving = adm.stage {
-                if let Some(tf) = adm.template_fetch {
-                    wall = Some(match wall {
-                        Some(at) => order.min(at, tf.deadline_ms),
-                        None => tf.deadline_ms,
-                    })
-                }
             }
         }
         if let Some(at) = v.retry_at {
@@ -187,6 +180,59 @@ pub fn timers(h: Host) -> Timers waits {
         })
     }
     Timers(wall_ms: wall, mono_ns: journal_timer(h, link_timer(h, mono)))
+}
+
+fn active_admission_deadline(adm: Admitting) -> Option[u64] {
+    match adm.stage {
+        Receiving => Some(adm.deadline_ms),
+        Uploading(..) => Some(adm.deadline_ms),
+        Confirming(_) => Some(adm.deadline_ms),
+        Assembling => Some(adm.deadline_ms),
+        Describing(_) => Some(adm.deadline_ms),
+        StagingAssets => Some(adm.deadline_ms),
+        Unadmitted(_) => None,
+        Rejected(_) => None,
+    }
+}
+
+fn expire_admissions(mut h: Host, now_ms: u64, mut out: List[launcher.Request]) waits {
+    let mut expired: List[String] = list.new()
+    for (name, v) in h.vol {
+        if let Some(adm) = v.admit {
+            if let Some(deadline) = active_admission_deadline(adm) {
+                if deadline <= now_ms {
+                    list.push(mut expired, string.from(name))
+                }
+            }
+        }
+    }
+    for name in expired {
+        let mut v = vol_read(h, name)
+        let Some(take adm) = replace(mut v.admit, None) else {
+            continue
+        }
+        vol_put(mut h, name, take v)
+        if let Describing(_) = adm.stage {
+            let child = launcher.Child(group: group_of(name, adm.incarnation),
+                role: Describe(adm.attempt))
+            list.push(mut out, Kill(take child))
+        }
+        if !is_receiving(adm.stage) {
+            list.push(mut out, Release(adm.attempt))
+        }
+        let why = match (view adm.template, view adm.template_fetch) {
+            (Some(class), Some(fetch)) => {
+                let hex = hex_of(fetch.hash)
+                "template of Places `\(class.param)` (recipe \(hex)) passed the admission deadline"
+            },
+            _ if is_receiving(adm.stage) => "source upload passed the admission deadline",
+            _ => "the admission deadline passed",
+        }
+        fail_request(mut h, adm.request, InvalidClass, why)
+    }
+    if list.len(expired) != 0u64 {
+        notify(mut h)
+    }
 }
 
 // Wakes every Clean row whose due time has passed, in due order.
