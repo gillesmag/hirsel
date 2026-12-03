@@ -193,22 +193,64 @@ fn failed_handoff(mut db: Db) -> Result[(), Error] {
 // or waits for the buffer with `wait`. True when no frame is left pending: a
 // write in flight is the only thing that keeps a group unsealed (§3.3).
 pub fn submit_journal_group(mut db: Db, wait: bool) -> Result[bool, Error] waits {
-    let sealed = match db.disk {
-        Some(state) => match state.backend {
-            DirBackend(directory) => match journal.submit_group(directory, wait) {
-                Ok(()) => Some(journal.group_sealed(directory)),
-                Error(_) => None
-            },
-            ObjectBackend(_) => Some(false),
-        },
-        None => Some(false),
+    seal_dir_group(mut db, wait, 0)
+}
+
+fn seal_dir_group(mut db: Db, wait: bool, keep: u64) -> Result[bool, Error] waits {
+    if !directory_journal(db) {
+        return Ok(false)
     }
-    match sealed {
-        Some(done) => Ok(done),
-        None => {
+    let submitted = {
+        let directory = dir_state(disk_state(db))
+        let group = journal.draft_group(directory)
+        if !journal.group_pending(group) {
+            return Ok(true)
+        }
+        let sequence = journal.group_last_frame(group)
+        match journal.seal_group_keep(group, journal.dir_sender(directory), wait, keep) {
+            Ok(()) => Ok((sequence, journal.group_sealed(directory))),
+            Error(_) => Error(()),
+        }
+    }
+    match submitted {
+        Ok((sequence, sealed)) => {
+            if sealed {
+                stage_dir_followers(mut db, sequence)
+            }
+            Ok(sealed)
+        },
+        Error(()) => {
             failed_handoff(mut db)?
             Ok(false)
         },
+    }
+}
+
+// A detached frame can require a seal of the preceding prefix.
+fn needs_dir_prefix_seal(db: Db, frame: format.DraftFrame) -> bool {
+    if !directory_journal(db) {
+        return false
+    }
+    match frame {
+        Detached(raw) => journal.prefix_full(journal.draft_group(dir_state(disk_state(db))),
+            list.len(raw)),
+        InGroup(_) => false,
+    }
+}
+
+fn seal_detached_prefix(mut db: Db, frame: format.DraftFrame) -> Result[(), Error] waits {
+    if needs_dir_prefix_seal(db, frame) {
+        let _ = seal_dir_group(mut db, true, 0)?
+    }
+    Ok(())
+}
+
+// Only an admitted commit seals a byte-cap prefix. Keep that prefix's
+// publication separate from the next root before installing the commit.
+fn seal_commit_prefix(mut db: Db, frame: Option[format.DraftFrame]) -> Result[(), Error] waits {
+    match frame {
+        Some(raw) => seal_detached_prefix(mut db, raw),
+        None => Ok(()),
     }
 }
 
@@ -217,23 +259,11 @@ fn wait_for_frame_room(mut db: Db, frame: Option[format.DraftFrame]) -> Result[(
         let size = format.frame_length(raw)
         // Unbounded: polls the journal until the mark it waits on is acknowledged.
         while queue_accounting(disk_state(db)).inflight > db.limits.frame - size forever {
-            let closed = match disk_state(db).backend {
-                DirBackend(directory) => {
-                    let keep = match raw {
-                        InGroup(n) => n,
-                        Detached(_) => 0u64
-                    }
-                    match journal.seal_group_keep(journal.draft_group(directory),
-                        journal.dir_sender(directory), true, keep) {
-                        Ok(()) => false,
-                        Error(_) => true,
-                    }
-                },
-                ObjectBackend(_) => false,
+            let keep = match raw {
+                InGroup(n) => n,
+                Detached(_) => 0u64
             }
-            if closed {
-                return failed_handoff(mut db)
-            }
+            let _ = seal_dir_group(mut db, true, keep)?
             let acknowledged = journal_receive(db)
             journal_ack(mut db, take acknowledged)?
         }
@@ -286,6 +316,14 @@ fn wait_ticket_groups(mut db: Db, mark: Mark, prior: u64) -> Result[u64, Error] 
 }
 
 fn journal_ack(mut db: Db, take ack: JournalAck) -> Result[(), Error] {
+    let acknowledged = match ack {
+        Journaled(n, _) => Some(n),
+        ObjectAck(ObjectJournaled(n, _, _)) => Some(n),
+        _ => None,
+    }
+    if let Some(n) = acknowledged {
+        publish_acknowledged_followers(mut db.followers, n)
+    }
     write_disk(mut db.disk, take ack, scoped fn(mut state: DiskState, take incoming: JournalAck) ->
         Result[(), Error] {
         match take incoming {

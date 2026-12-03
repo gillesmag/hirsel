@@ -188,6 +188,7 @@ pkg_v1.Package(
         ("store-streams.hirsel", "store"),
         ("store-attempts.hirsel", "store"),
         ("store-commit.hirsel", "store"),
+        ("store-follow.hirsel", "store"),
         ("store-direct-cut.hirsel", "pager"),
         ("store-direct-writer.hirsel", "store"),
         ("store-commit-wire.hirsel", "format"),
@@ -541,6 +542,8 @@ pkg_v1.Package(
             Dir("."),
         ],
         runs: [
+            ("store@1/store/journal_follow_publishes_once", TestRun(root_limit: Some(134217728))),
+            ("store@1/store/journal_follow_publishes_byte_cap_prefix", TestRun(root_limit: Some(134217728))),
             ("store@1/store/tx_pop_and_range_oracle", TestRun(root_limit: Some(167772160))),
             ("store@1/store/test_ld3_ld4_timeline_desk", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la7_timeline_reader_races_expiry", TestRun(root_limit: Some(536870912))),

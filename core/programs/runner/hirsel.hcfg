@@ -469,6 +469,7 @@ pkg_v1.Package(
                 1342177280))),
             ("runner@1/runner/test_subject_length_ingress", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/test_j2_binding", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/test_bind_revoked_close_at_directory_seal", TestRun(root_limit: Some(268435456))),
             ("runner@1/runner/default_disk_open", TestRun(root_limit: Some(1610612736))),
             ("runner@1/runner/wire_for_root_small_host_and_full_throughput", TestRun(
                 root_limit: Some(1610612736))),

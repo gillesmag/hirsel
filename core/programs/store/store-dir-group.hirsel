@@ -156,6 +156,15 @@ pub fn group_pending(group: GroupHead) -> bool {
     cell.get(group.mark).frames != 0
 }
 
+pub fn group_last_frame(group: GroupHead) -> u64 {
+    cell.get(group.mark).last_frame
+}
+
+pub fn prefix_full(group: GroupHead, next: u64) -> bool {
+    let mark = cell.get(group.mark)
+    mark.frames != 0 && next > group.max_bytes - mark.size
+}
+
 pub fn group_cursor(group: GroupHead, offset: u64) -> (u64, u64) {
     let used = cell.get(group.mark).size
     (used, order.min(group.max_bytes - used, group.max_bytes - offset % group.max_bytes))
@@ -182,7 +191,7 @@ fn append_bytes(mut into: Bytes, take input: (u64, Bytes)) {
 pub fn append_frame(group: GroupHead, sender: core.Client[DirJournalMsg], take raw: Bytes,
     number: u64) -> Result[(), types.Failure] waits {
     let size = list.len(raw)
-    if cell.get(group.mark).size + size > group.max_bytes {
+    if prefix_full(group, size) {
         seal_group(group, sender, true)?
     }
     if size > group.max_bytes {

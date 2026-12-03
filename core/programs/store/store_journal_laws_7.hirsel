@@ -791,3 +791,81 @@ fn journal_end_cadence_follows_group_commits(tasks: Tasks, r: Random) -> Result[
     let _ = sim_disk_unmount(take d, take mount)
     Ok(())
 }
+
+@test
+fn journal_follow_publishes_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let mut db = open_funded(tasks, disk_test_directory(d), c, r, journal_crash_options())?
+    let _ = law_table(mut db, "followed", std.codec.key_u64(), std.codec.of_u64())?
+    let rows = table(mut db, "followed", std.codec.key_u64(), std.codec.of_u64())?
+    let main = main_branch(db)
+    let followed = follow(mut db, main)?
+    let reading = reader(db, READER_PIN_MIN)?
+    let initial = version(latest.read(followed))
+    assert(manage_journal_groups(mut db))
+    let mut seen = initial
+    let mut publications = 0u64
+    let mut last_ticket: Option[Ticket] = None
+    for key in 0u64 .. 8 {
+        last_ticket = Some(journal_put_ticket(mut db, rows, key)?)
+        let now = version(latest.read(followed))
+        if now != seen {
+            publications += 1
+            seen = now
+        }
+    }
+    assert(durable_groups(mut db, option.unwrap(last_ticket))? == 1)
+    let sealed = latest.read(followed)
+    if version(sealed) != seen {
+        publications += 1
+    }
+    if publications == 8 {
+        fail("eight commits published eight follower versions in one journal group")
+    }
+    assert(seen == initial && publications == 1 && version(sealed) == initial + 8)
+    for key in 0u64 .. 8 {
+        assert(get(reading, sealed, rows, key)? == Some(key + 10))
+    }
+    assert(get(reading, sealed, rows, 8)? == None)
+    close(take db)
+}
+
+@test
+fn journal_follow_publishes_byte_cap_prefix(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let mut options = journal_crash_options()
+    options.group_bytes = 1024
+    let mut db = open_funded(tasks, disk_test_directory(d), c, r, options)?
+    let _ = law_table(mut db, "followed", std.codec.key_u64(), std.codec.of_u64())?
+    let rows = table(mut db, "followed", std.codec.key_u64(), std.codec.of_u64())?
+    let main = main_branch(db)
+    let followed = follow(mut db, main)?
+    let reading = reader(db, READER_PIN_MIN)?
+    let initial = version(latest.read(followed))
+    let Some(UnitSync(synced)) = sync_notices(mut db) else {
+        fail("Directory follower fixture needs journal completions")
+    }
+    assert(manage_journal_groups(mut db))
+    for key in 0u64 .. 5 {
+        let _ = journal_put_ticket(mut db, rows, key)?
+        assert(version(latest.read(followed)) == initial)
+    }
+    // The sixth frame crosses the 512-byte journal window. No explicit
+    // submit closes the open group before the seventh frame is appended.
+    let prefix = journal_put_ticket(mut db, rows, 5)?
+    let suffix = journal_put_ticket(mut db, rows, 6)?
+    result.unwrap(conn.receive(synced))
+    acknowledge(mut db)?
+    assert(ticket_acknowledged(db, prefix)? && !ticket_acknowledged(db, suffix)?)
+    let sealed = latest.read(followed)
+    assert(version(sealed) == initial + 6)
+    for key in 0u64 .. 6 {
+        assert(get(reading, sealed, rows, key)? == Some(key + 10))
+    }
+    assert(get(reading, sealed, rows, 6)? == None)
+    durable(mut db, suffix)?
+    assert(version(latest.read(followed)) == initial + 7)
+    assert(get(reading, latest.read(followed), rows, 6)? == Some(16u64))
+    assert(get(reading, sealed, rows, 6)? == None)
+    close(take db)
+}

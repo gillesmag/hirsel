@@ -771,6 +771,10 @@ fn test_empty_commit_follower_and_weak_level(real: Clock, r: Random, tasks: Task
         fail("L91 E5: seed write failed")
     }
     durable(mut writer, seed_done.ticket)?
+    let trunk = main_branch(writer)
+    let followed = follow(mut writer, trunk)?
+    let local_reader = reader(writer, READER_PIN_MIN)?
+    let initial = latest.read(followed)
     // Commit W1: PUT head #5 is held at strongest, but volatile advances.
     let Committed(w1) = run(mut writer, None, copy_env(rows), fn(mut tx, t) -> Result[(), Error] {
         put(mut tx, t, 1u64, 20u64)
@@ -799,12 +803,22 @@ fn test_empty_commit_follower_and_weak_level(real: Clock, r: Random, tasks: Task
     if ticket_acknowledged(writer, r1.ticket)? {
         fail("L91 E5: r1 was acknowledged while W1 strongest barrier was held")
     }
+    let weak_view = latest.read(followed)
+    if version(weak_view) != version(initial) || get(local_reader, weak_view, rows, 1u64)? != Some(
+        10u64) {
+        fail("L91 E5: local follower exposed W1 before its strongest acknowledgement")
+    }
     // Release PUT head #5 via marker GET.
     let mut marker = bucket_law_client_with(sim, tasks, "s3.test", 692, true)?
     let due = s3.deadline_after_ms(marker, BUCKET_LAW_OP_MS)
     let _ = s3.fetch(mut marker, "mark-e5", list.new(), due)
     let _ = take marker
     durable(mut writer, r1.ticket)?
+    let durable_view = latest.read(followed)
+    if version(durable_view) != v_w1 || get(local_reader, durable_view, rows, 1u64)? != Some(
+        20u64) {
+        fail("L91 E5: local follower did not publish the acknowledged W1")
+    }
     let pos = position(mut writer, r1.ticket)?
     if pos.branch != 0u32 || pos.version != v_w1 {
         fail("L91 E5: position(r1.ticket) did not match W1")

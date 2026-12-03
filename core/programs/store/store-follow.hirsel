@@ -1,0 +1,101 @@
+fn directory_journal(db: Db) -> bool {
+    match db.disk {
+        Some(state) => match state.backend {
+            DirBackend(_) => true,
+            ObjectBackend(_) => false,
+        },
+        None => false,
+    }
+}
+
+fn prepare_directory_publication[R, A](mut db: Db, i: u64, take admitted: AdmittedDraft[R, A]) ->
+    Result[AdmittedDraft[R, A], Error] {
+    if !directory_journal(db) {
+        return Ok(take admitted)
+    }
+    match take admitted {
+        Ready(take draft, _) => {
+            let split_prefix = match draft.frame {
+                Some(raw) => Some(needs_dir_prefix_seal(db, raw)),
+                None => None,
+            }
+            let Some(split) = split_prefix else {
+                return Ok(Ready(take draft, NoSnapshot))
+            }
+            let id = pages.holder_heads(db.holders)[i].id
+            if option.is_none(branch_follower_slot(db.followers, id)) {
+                return Ok(Ready(take draft, NoSnapshot))
+            }
+            let proposed = {
+                let Some(roots) = view draft.roots else {
+                    fail("store: prepared Directory draft has no roots")
+                }
+                let stamp = pages.holder_next_node(db.holders)
+                prepare_commit_publication(mut db, i, draft.info.at, roots, stamp, split)
+            }
+            match take proposed {
+                Ok(take prepared) => Ok(Ready(take draft, take prepared)),
+                Error(Full(problem)) => Ok(OverLimit(take draft, problem)),
+                Error(take problem) => Error(take problem),
+            }
+        },
+        other => Ok(take other),
+    }
+}
+
+// The Arc is private until a group is acknowledged. Every later commit in
+// the open Directory group replaces the value in that same allocation.
+fn record_commit_follower(mut db: Db, take publication: CommitPublication) {
+    match take publication {
+        NoSnapshot => (),
+        UpdateUnsealed(slot, take root) => {
+            let mut captured = Some(take root)
+            if let Some(mut pending) = db.followers[slot].unsealed {
+                let _ = option.unwrap(arc.with_unique(mut pending, scoped fn(
+                    mut view_root: Snapshot) {
+                    view_root = option.unwrap(replace(mut captured, None))
+                }))
+            } else {
+                fail("store: missing unsealed follower root")
+            }
+        },
+        NewSnapshot(slot, take root) => {
+            if directory_journal(db) {
+                db.followers[slot].unsealed = Some(take root)
+            } else if is_disk(db) {
+                // The Bucket writer chooses its own group boundaries.
+                list.push(mut db.followers[slot].journal, (db.frame_seq, take root))
+            } else {
+                latest.publish(db.followers[slot].latest, take root)
+            }
+        },
+    }
+}
+
+fn stage_dir_followers(mut db: Db, sequence: u64) {
+    for slot in 0u64 .. list.len(db.followers) {
+        if let Some(take root) = replace(mut db.followers[slot].unsealed, None) {
+            list.push(mut db.followers[slot].journal, (sequence, take root))
+        }
+    }
+}
+
+fn publish_acknowledged_followers(mut registered: List[BranchFollower], sequence: u64) {
+    for slot in 0u64 .. list.len(registered) {
+        let mut final_slot: Option[u64] = None
+        for i in 0u64 .. list.len(registered[slot].journal) {
+            if registered[slot].journal[i].0 > sequence {
+                break
+            }
+            final_slot = Some(i)
+        }
+        if let Some(i) = final_slot {
+            let root = arc.share(registered[slot].journal[i].1)
+            std.list.retain(mut registered[slot].journal, scoped fn(queued: (u64, Arc[Snapshot])) ->
+                bool {
+                queued.0 > sequence
+            })
+            latest.publish(registered[slot].latest, take root)
+        }
+    }
+}

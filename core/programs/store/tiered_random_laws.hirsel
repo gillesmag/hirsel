@@ -617,7 +617,7 @@ fn random_twin(seed: u64, watch: bool, beside: bool) -> RandomTwin {
 }
 
 // One seeded nemesis move before a workload step.
-fn random_twin_turn(mut twin: RandomTwin, mut db: Db) -> Result[(), Error] {
+fn random_twin_turn(mut twin: RandomTwin, mut db: Db) -> Result[(), Error] waits {
     if !twin.beside {
         return Ok(())
     }

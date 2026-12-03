@@ -263,11 +263,9 @@ fn drive_revoked(take job: Revocable) -> () waits {
 /// bug: a session whose watched binding was revoked closes with 4401, the code of an
 /// expired credential, so a client cannot tell revocation from expiry.
 /// oracle: RUNNER-SPEC §3 "Watched binding", "Fail closed": a denied probe closes 4402.
-@test
-fn test_bind_revoked_close(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
-    let mut db = result.unwrap(
-        store.memory(c, r, store.writer_opening(Memory, 2147483648u64, store.default_settings())))
+fn bind_revoked_close(take initial_db: store.Db, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    let mut db = take initial_db
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, schema))
     let trunk = store.main_branch(db)
     let following = result.unwrap(store.follow(mut db, trunk))
@@ -304,4 +302,21 @@ fn test_bind_revoked_close(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink
         Error(Cancelled(take cs)) => fail(
             "bind_revoked: the driver was cancelled: \(std.task.causes_text(cs))"),
     }
+}
+
+@test
+fn test_bind_revoked_close(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    let db = result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 2147483648u64, store.default_settings())))
+    bind_revoked_close(take db, c, r, tasks, n, trace_sink)
+}
+
+@test
+fn test_bind_revoked_close_at_directory_seal(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let dir = result.unwrap(host.mkdtemp(d, mut name))
+    let db = result.unwrap(store.open(tasks, dir, c, r, disk_options()))
+    bind_revoked_close(take db, c, r, tasks, n, trace_sink)
 }

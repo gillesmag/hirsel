@@ -531,7 +531,9 @@ pub fn version(s: Snapshot) -> u64 {
 
 type BranchFollower {
     head: u32,
-    latest: Latest[Snapshot]
+    latest: Latest[Snapshot],
+    unsealed: Option[Arc[Snapshot]],
+    journal: List[(u64, Arc[Snapshot])]
 }
 
 fn branch_follower_slot(registered: List[BranchFollower], head: u32) -> Option[u64] {
@@ -540,16 +542,22 @@ fn branch_follower_slot(registered: List[BranchFollower], head: u32) -> Option[u
     })
 }
 
-pub fn follow(mut db: Db, b: Branch) -> Result[Latest[Snapshot], Error] {
+pub fn follow(mut db: Db, b: Branch) -> Result[Latest[Snapshot], Error] waits {
     healthy(db)?
     let i = branch_index(db, b)?
     let head = pages.holder_heads(db.holders)[i].id
     if let Some(slot) = branch_follower_slot(db.followers, head) {
         return Ok(latest.handle(db.followers[slot].latest))
     }
+    if is_disk(db) {
+        let ticket = Ticket(store: db.store, open: open_number(db),
+            mark: Journal(db.frame_seq, head, pages.holder_heads(db.holders)[i].head))
+        durable(mut db, ticket)?
+    }
     let root = arc.new(head_snapshot(db, i))
     let h = latest.new(take root)
-    list.push(mut db.followers, BranchFollower(head: head, latest: latest.handle(h)))
+    list.push(mut db.followers,
+        BranchFollower(head: head, latest: latest.handle(h), unsealed: None, journal: list.new()))
     Ok(take h)
 }
 
@@ -672,6 +680,7 @@ fn finish_served(mut db: Db, take pending_run: Pending, take staged: Ran[Bytes, 
                 Error(Full(problem)) => return Ok(NoRoom(take pending_run, problem)),
                 Error(take problem) => return Error(Before(take problem, None)),
             }
+            serve_before(seal_commit_prefix(mut db, accepted.frame))?
             let (take committed, take frame) = commit_prepared(mut db, 0, take accepted,
                 take publication)
             if pending_run.completion.reservation != 0u64 {
@@ -798,6 +807,7 @@ fn handoff(mut db: Db, take frame: Option[format.DraftFrame]) -> Result[(), Erro
     let Some(take raw) = take frame else {
         return Ok(())
     }
+    seal_detached_prefix(mut db, raw)?
     let sent = format.frame_length(raw)
     let closed = match disk_state(db).backend {
         DirBackend(directory) => match journal.queue_frame(directory, take raw, db.frame_seq) {
@@ -816,6 +826,14 @@ fn handoff(mut db: Db, take frame: Option[format.DraftFrame]) -> Result[(), Erro
     }
     if closed {
         return failed_handoff(mut db)
+    }
+    let sealed = match disk_state(db).backend {
+        DirBackend(directory) => journal.group_sealed(directory),
+        ObjectBackend(_) => false,
+    }
+    if sealed {
+        let sequence = db.frame_seq
+        stage_dir_followers(mut db, sequence)
     }
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         edit_accounting(mut state, scoped fn(mut queue: journal.QueueAccounting) {

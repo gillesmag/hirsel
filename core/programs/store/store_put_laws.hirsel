@@ -13,8 +13,9 @@ fn commit_ran[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Outcome[R
 fn execute[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], body: scoped[view] fn(mut Tx) ->
     Result[R, A]) -> Result[Outcome[R, A], Error] {
     let keep_reply: Option[fn(A) -> bool] = None
-    let attempt = pager.call_attempt(pages.tiered_collections(pages.holder_heads(
-        db.holders)[i].roots.collections.root), pager.pin_partition(db.pager), 0)
+    let attempt = pager.call_attempt(
+        pages.tiered_collections(pages.holder_heads(db.holders)[i].roots.collections.root),
+        pager.pin_partition(db.pager), 0)
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     match stage(mut db, i, wall, steps, keep_reply, attempt, no_pins, body) {
         Over(take o) => Ok(take o),
@@ -35,8 +36,8 @@ fn fetch_raw(tx: Tx, id: u32, key: Bytes) -> Result[Option[Bytes], Error] {
 
 fn put_bytes(mut tx: Tx, id: u32, key: Bytes, val: Bytes) -> Result[(), Error] {
     let p = failure_result_from_rep(catalog.logical_key(id, key))?
-    let frame = failure_result_from_rep(txn.put_frame(tx.inner, p, val, txn.tx_frame_bytes(
-        tx.inner)))?
+    let frame = failure_result_from_rep(
+        txn.put_frame(tx.inner, p, val, txn.tx_frame_bytes(tx.inner)))?
     let exists = match page_layout.collection_child(txn.tx_roots(tx.inner).collections.root,
         list.slice(p, 0, 4)) {
         Some(_) => true,
@@ -47,15 +48,15 @@ fn put_bytes(mut tx: Tx, id: u32, key: Bytes, val: Bytes) -> Result[(), Error] {
         let mut draw = failure_result_from_rep(txn.reserve_ids(mut tx.inner, height))?
         failure_result_from_rep(txn.define_test_collection(mut tx.inner, id, mut draw))?
     }
-    failure_result_from_rep(txn.apply_put(mut tx.inner, take p, failure_result_from_rep(
-        types.copied(val))?, false))?
+    failure_result_from_rep(
+        txn.apply_put(mut tx.inner, take p, failure_result_from_rep(types.copied(val))?, false))?
     txn.set_tx_frame_bytes(mut tx.inner, frame)
     Ok(())
 }
 
 fn put_logical_key(mut tx: Tx, take p: Bytes, take val: Bytes) -> Result[(), Error] {
-    let frame = failure_result_from_rep(txn.put_frame(tx.inner, p, val, txn.tx_frame_bytes(
-        tx.inner)))?
+    let frame = failure_result_from_rep(
+        txn.put_frame(tx.inner, p, val, txn.tx_frame_bytes(tx.inner)))?
     failure_result_from_rep(txn.apply_put(mut tx.inner, take p, take val, false))?
     txn.set_tx_frame_bytes(mut tx.inner, frame)
     Ok(())
@@ -66,9 +67,9 @@ fn delete_bytes(mut tx: Tx, id: u32, key: Bytes) -> Result[bool, Error] {
     let Some(refund) = failure_result_from_rep(txn.delete_refund(tx.inner, p))? else {
         return Ok(false)
     }
-    let frame = edit_frame(txn.tx_ops(tx.inner), txn.tx_below(tx.inner), txn.tx_extra_bytes(
-        tx.inner), p, None, txn.tx_frame_bytes(tx.inner), types.transaction_limit(txn.tx_limits(
-        tx.inner)))?
+    let frame = edit_frame(txn.tx_ops(tx.inner), txn.tx_below(tx.inner),
+        txn.tx_extra_bytes(tx.inner), p, None, txn.tx_frame_bytes(tx.inner),
+        types.transaction_limit(txn.tx_limits(tx.inner)))?
     failure_result_from_rep(txn.apply_delete(mut tx.inner, take p, refund))?
     txn.set_tx_frame_bytes(mut tx.inner, frame)
     Ok(true)
@@ -216,8 +217,9 @@ pub fn law_snapshots(c: Clock) -> bool {
     let before = version(held)
     let rows_result = execute(mut db, 0, 30, None, fn(mut tx: Tx) -> Result[pages.PageRange,
         Error] {
-        let rows = byte_cursor(txn.tx_roots(tx.inner).collections, Included(failure_result_from_rep(
-            catalog.prefix(1))?), failure_result_from_rep(catalog.prefix(2))?)?
+        let rows = byte_cursor(txn.tx_roots(tx.inner).collections,
+            Included(failure_result_from_rep(catalog.prefix(1))?),
+            failure_result_from_rep(catalog.prefix(2))?)?
         put_bytes(mut tx, 1, types.key_word(0), types.key_word(9999))?
         Ok(take rows)
     })
@@ -283,17 +285,17 @@ pub fn law_reads_ranges(c: Clock) -> bool waits {
             if done.value != 46 || list.len(done.reads) != 4 {
                 return false
             }
-            let one = result.unwrap(failure_result_from_rep(catalog.logical_key(t.id,
-                types.key_word(1))))
-            let two = result.unwrap(failure_result_from_rep(catalog.logical_key(t.id,
-                types.key_word(2))))
+            let one = result.unwrap(
+                failure_result_from_rep(catalog.logical_key(t.id, types.key_word(1))))
+            let two = result.unwrap(
+                failure_result_from_rep(catalog.logical_key(t.id, types.key_word(2))))
             let lo = result.unwrap(lower_bytes(t.id, Excluded(types.key_word(1)), false))
             let middle = result.unwrap(lower_bytes(t.id, Excluded(types.key_word(2)), false))
             let hi = result.unwrap(lower_bytes(t.id, Included(types.key_word(3)), true))
             same_read(done.reads[0], Point(take one)) && same_read(done.reads[1], Point(
-                take two)) && same_read(done.reads[2], Span(take lo, result.unwrap(
-                failure_result_from_rep(types.copied(middle))))) && same_read(done.reads[3], Span(
-                take middle, take hi))
+                take two)) && same_read(done.reads[2],
+                Span(take lo, result.unwrap(failure_result_from_rep(types.copied(middle))))) &&
+                same_read(done.reads[3], Span(take middle, take hi))
         },
         _ => false
     }
@@ -369,7 +371,7 @@ pub fn law_resident(c: Clock) -> bool {
 // L20's byte-core handle boundary; typed handles await S0's reader ruling.
 pub fn law_foreign(c: Clock) -> bool waits {
     let mut db = test_db(c, 1073741824)
-    let stores: Inline[StoreId, 3] =[StoreId(hi: 9, lo: 2), StoreId(hi: 1, lo: 9), StoreId(hi: 9,
+    let stores: Inline[StoreId, 3] = [StoreId(hi: 9, lo: 2), StoreId(hi: 1, lo: 9), StoreId(hi: 9,
         lo: 9)]
     for i in 0u64 .. 3 {
         let foreign = Branch(store: stores[i], id: 0)
@@ -538,10 +540,10 @@ pub fn law_frames(c: Clock) -> bool {
     })
     match take outcome {
         Ok(Committed(done)) => {
-            let expected: Inline[u8, 96] =[17, 0, 1, 0, 80, 0, 0, 0, 135, 213, 200, 80, 237, 65, 92,
-                89, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0, 0,
-                2, 12, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 12, 0, 0, 0, 0,
-                0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 33]
+            let expected: Inline[u8, 96] = [17, 0, 1, 0, 80, 0, 0, 0, 135, 213, 200, 80, 237, 65,
+                92, 89, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0,
+                0, 2, 12, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 12, 0, 0, 0,
+                0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 33]
             if list.len(done.value) != 96 {
                 return false
             }
@@ -611,10 +613,10 @@ fn test_reader_task(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
 // The public constructor must draw identity once from Random's spare-capacity API.
 @test
 fn test_memory_identity(c: Clock, r: Random) -> Result[(), ()] {
-    let a = memory_funded(c, r, result.unwrap(bind_settings(Memory, 1074790400u64,
-        default_settings())))
-    let b = memory_funded(c, r, result.unwrap(bind_settings(Memory, 1074790400u64,
-        default_settings())))
+    let a = memory_funded(c, r,
+        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())))
+    let b = memory_funded(c, r,
+        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())))
     let first_id = identity(a)
     if first_id == identity(a) && first_id != identity(b) && version(snapshot(a)) == 0 {
         Ok(())
@@ -625,7 +627,7 @@ fn test_memory_identity(c: Clock, r: Random) -> Result[(), ()] {
 
 // L2 following: publish only admitted roots; handles survive the writer.
 // Wrong implementation caught: publish before admission or miss a successful swap.
-pub fn law_follow(c: Clock) -> bool {
+pub fn law_follow(c: Clock) -> bool waits {
     let mut db = raw_test_db(c, 212)
     let h = result.unwrap(follow(mut db, Branch(store: StoreId(hi: 1, lo: 2), id: 0)))
     let initial = latest.read(h)
@@ -656,7 +658,7 @@ pub fn law_follow(c: Clock) -> bool {
 }
 
 @test
-fn test_follow(c: Clock) -> Result[(), ()] {
+fn test_follow(c: Clock) -> Result[(), ()] waits {
     if law_follow(c) {
         Ok(())
     } else {
@@ -891,9 +893,9 @@ pub fn law_callback_shares_staged(c: Clock) -> bool waits {
             good = false
         }
     }
-    good && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 100)) == Some(string.from(
-        "hundred")) && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 101)) == Some(
-        string.from("hundred one"))
+    good && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 100)) == Some(
+        string.from("hundred")) && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh,
+        101)) == Some(string.from("hundred one"))
 }
 
 @test

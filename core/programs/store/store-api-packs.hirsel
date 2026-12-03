@@ -114,6 +114,7 @@ fn disk_wait_cut(db: Db, generation: u64) -> Result[(), Error] {
 }
 
 fn disk_rotate(mut db: Db, _id: StoreId, seq: u64, previous: u64) -> Result[(), Error] waits {
+    let _ = submit_journal_group(mut db, true)?
     let closed = match db.disk {
         Some(mut storage) => match storage.backend {
             DirBackend(mut directory) => failure_result_from_rep(
@@ -513,6 +514,7 @@ fn start_bg_cut(mut db: Db) -> Result[(), Error] waits {
         journal.DiskRemovals]], Receiver[Option[journal.DiskRemovals]]), Error] {
         Ok(channel.new(1))
     })?
+    let _ = submit_journal_group(mut db, true)?
     let frontier = cut_plan.lists.run_packs.next_pack
     let bg_grant = order.max(524288u64,
         2u64 * manifest.resident_location_charge(cut_plan.locations) + 262144u64)

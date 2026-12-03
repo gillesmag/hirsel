@@ -1,5 +1,39 @@
 // The admission bound, then the commit on branch `i` (section 1.11, run step 4).
-type AdmittedDraft[R, A] = Ready(Ran[R, A], Publication) | OverLimit(Ran[R, A], StoreCapacity)
+type AdmittedDraft[R, A] = Ready(Ran[R, A], CommitPublication) | OverLimit(Ran[R, A], StoreCapacity)
+
+type CommitPublication =
+    NoSnapshot
+    | NewSnapshot(u64, Arc[Snapshot])
+    | UpdateUnsealed(u64, Snapshot)
+
+fn prepare_commit_publication(mut db: Db, i: u64, at: u64, roots: pages.Roots, stamp: u64,
+    split_prefix: bool) -> Result[CommitPublication, Error] {
+    let id = pages.holder_heads(db.holders)[i].id
+    let Some(slot) = branch_follower_slot(db.followers, id) else {
+        return Ok(NoSnapshot)
+    }
+    let has_open = option.is_some(db.followers[slot].unsealed)
+    let reuse = has_open && !split_prefix
+    if is_disk(db) && !reuse {
+        let reserved = if has_open {
+            2u64
+        } else {
+            1u64
+        }
+        let room = list.len(db.followers[slot].journal) + reserved
+        failure_result_from_rep(
+            types.capacity(list.try_reserve(mut db.followers[slot].journal, room)))?
+    }
+    disk_allocation(scoped fn() -> Result[CommitPublication, Error] {
+        let captured = snapshot_from(db, i, pages.holder_heads(db.holders)[i].head + 1, roots,
+            int.saturating_add(stamp, 1), Some(at))
+        if reuse {
+            Ok(UpdateUnsealed(slot, take captured))
+        } else {
+            Ok(NewSnapshot(slot, arc.new(take captured)))
+        }
+    })
+}
 
 // A follower publication or a retained-root settle needs the proposed roots
 // before admission. Apply the same plan to a private holder for that case.
@@ -68,7 +102,7 @@ fn prepare_run_commit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[A
     }
     let mut draft = take ran
     let branch_id = pages.holder_heads(db.holders)[i].id
-    if let Some(_) = branch_follower_slot(db.followers, branch_id) {
+    if option.is_some(branch_follower_slot(db.followers, branch_id)) {
         match candidate_for_admission(mut db, i, mut draft) {
             Ok(()) => (),
             Error(Full(problem)) => return Ok(OverLimit(take draft, problem)),
@@ -100,17 +134,16 @@ fn prepare_run_commit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[A
             Error(take problem) => return Error(take problem),
         }
     }
-    if let None = branch_follower_slot(db.followers, pages.holder_heads(db.holders)[i].id) {
-        return Ok(Ready(take draft, Publication(followed: None)))
+    if directory_journal(db) || option.is_none(branch_follower_slot(db.followers, branch_id)) {
+        return Ok(Ready(take draft, NoSnapshot))
     }
-    let drafted_publication = disk_allocation(scoped fn() -> Result[Publication, Error] {
+    let drafted_publication = {
         let Some(roots) = view draft.roots else {
             fail("store: prepared draft has no roots")
         }
-        failure_result_from_rep(types.capacity(prepare_publication(db, i,
-            pages.holder_heads(db.holders)[i].head + 1, draft.info.at, roots,
-            pages.holder_next_node(db.holders))))
-    })
+        let stamp = pages.holder_next_node(db.holders)
+        prepare_commit_publication(mut db, i, draft.info.at, roots, stamp, false)
+    }
     let publication = match take drafted_publication {
         Ok(take plan) => take plan,
         Error(Full(problem)) => return Ok(OverLimit(take draft, problem)),
@@ -139,8 +172,8 @@ fn reserve_tiered_freed[R, A](mut db: Db, ran: Ran[R, A]) -> Option[StoreCapacit
     }
 }
 
-fn commit_prepared[R, A](mut db: Db, i: u64, take ran: Ran[R, A], take publication: Publication) ->
-    (Outcome[R, A], Option[format.DraftFrame]) {
+fn commit_prepared[R, A](mut db: Db, i: u64, take ran: Ran[R, A],
+    take publication: CommitPublication) -> (Outcome[R, A], Option[format.DraftFrame]) {
     db.call_streams.keyed_credit = txn.draft_credit(db.call_streams.keyed_credit, ran.keyed)
     let mut ready = take ran
     if let Some(take inline_plan) = replace(mut ready.inline_plan, None) {
@@ -189,7 +222,7 @@ fn commit_prepared[R, A](mut db: Db, i: u64, take ran: Ran[R, A], take publicati
     if exact {
         db.accounting.settled = db.accounting.changes
     }
-    publish(take publication)
+    record_commit_follower(mut db, take publication)
     let sent_sequence = if !is_disk(db) {
         db.accounting.changes
     } else {
@@ -266,7 +299,7 @@ fn draft_row_account(db: Db, i: u64, proposed: pages.Roots) -> Result[u64, Error
 fn settle_draft[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[(AdmittedDraft[R, A],
     Option[txn.CutDecision]), Error] waits {
     if ran.skipped {
-        return Ok((Ready(take ran, Publication(followed: None)), None))
+        return Ok((Ready(take ran, NoSnapshot), None))
     }
     if is_disk(db) {
         let refusal = match ran.frame {
@@ -319,7 +352,7 @@ fn settle_and_wait[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Admi
     Error] waits {
     let (take checked, cut) = settle_draft(mut db, i, take ran)?
     let Some(decision) = cut else {
-        return Ok(take checked)
+        return prepare_directory_publication(mut db, i, take checked)
     }
     let (take admitted, take publication) = match take checked {
         Ready(take ready, take plan) => (take ready, take plan),
@@ -378,7 +411,7 @@ fn settle_and_wait[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Admi
         }
     }
     wait_for_frame_room(mut db, draft.frame)?
-    Ok(Ready(take draft, take publishing))
+    prepare_directory_publication(mut db, i, Ready(take draft, take publishing))
 }
 
 fn settle_admit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Outcome[R, A],
@@ -404,6 +437,7 @@ fn settle_admit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Outcome
                 Error(Full(problem)) => return Ok(Refused(problem)),
                 Error(take problem) => return Error(take problem),
             }
+            seal_commit_prefix(mut db, draft.frame)?
             let (take outcome, take frame) = commit_prepared(mut db, i, take draft,
                 take publication)
             handoff(mut db, take frame)?
