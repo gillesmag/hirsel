@@ -3,6 +3,16 @@ pub type HistoryWitness =
     | HistoryWitnessLost
     | HistoryWitnessDeadline
 
+// A fresh head for the same Store and holder must put the missing entry
+// strictly below its floor before a reader can attribute absence to reclaim.
+fn witness_entry_release(witness: HistoryHead, file: String, seq: u64) -> Result[(),
+    types.Failure] {
+    if seq >= witness.floor {
+        return Error(format.disk_fault(file, 0, Absent))
+    }
+    Ok(())
+}
+
 // A missing pack, manifest or chunk belongs to the checkpoint that named
 // it. Checking another retained locator would answer for a different capture.
 pub fn history_witness(mut client: s3.Client, capture: HistoryHead, claim: Option[(HistoryPair,
@@ -26,10 +36,8 @@ pub fn history_witness(mut client: s3.Client, capture: HistoryHead, claim: Optio
             }
         }
         if let Some(seq) = missing_seq {
-            if seq < witness.head.floor {
-                return Ok(HistoryEvicted(take witness))
-            }
-            return Error(format.disk_fault(file, 0, Absent))
+            witness_entry_release(witness.head, file, seq)?
+            return Ok(HistoryEvicted(take witness))
         }
         let marker = history_checkpoint(mut client, witness.head, deadline)
         let mark = match take marker {

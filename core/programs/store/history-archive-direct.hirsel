@@ -62,7 +62,7 @@ fn archive_unit_direct(path: String, raw: Bytes, start: u64) -> Result[List[Arc[
     Ok(take refs)
 }
 
-type ArchivePackSource = DirectoryPacks(Dir) | ObjectPacks(Sender[ArchiveFetchReq])
+scoped type ArchivePackSource = DirectoryPacks(Dir) | ObjectPacks(View[ArchiveObjectReader], u64)
 
 fn archive_secure_direct(source: ArchivePackSource, mut sink: s3.Client,
     head: format.ArchiveHeadRep, path: String, raw: Bytes, start: u64, deadline: u64) -> Result[(),
@@ -101,8 +101,8 @@ fn archive_secure_direct(source: ArchivePackSource, mut sink: s3.Client,
                     Error(take problem) => return Error(take problem),
                 }
             },
-            ObjectPacks(opener) => opener_fetch_object(opener, rel, direct_history_ref(d),
-                deadline)?,
+            ObjectPacks(reader, seq) => opener_fetch_object(reader, mut sink, rel,
+                direct_history_ref(d), JournalEntry(seq), deadline)?,
         }
         let _ = verify_unit_pack(objects, rel, head.store, d, bytes_in, raw)?
         match archive_put_immutable(mut sink, dst, take bytes_in, deadline)? {
@@ -179,8 +179,8 @@ fn archive_check_unit_packs(mut sink: s3.Client, head: format.ArchiveHeadRep, ke
     raw: Bytes, start: u64, deadline: u64) -> Result[(), types.Failure] waits {
     let objects = head.source_kind == format.ARCHIVE_SOURCE_OBJECTS
     for place in archive_unit_direct(key, raw, start)? {
-        let pack_key = format.archive_key(head.store, head.incarnation, archive_direct_rel(objects,
-            place)?)
+        let pack_key = format.archive_key(head.store, head.incarnation,
+            archive_direct_rel(objects, place)?)
         let mut packed = manifest.disk_read_buffer(place.pack_len)?
         let _ = history_fetch(mut sink, pack_key, mut packed, deadline)?
         let _ = verify_unit_pack(objects, pack_key, head.store, place, packed, raw)?
@@ -246,8 +246,8 @@ fn archive_check_promised_direct(mut sink: s3.Client, head: format.ArchiveHeadRe
                 len: iv.through.len, digest: iv.through.digest)
             while entry.seq > iv.first_base.base_ordinal limit int.saturating_sub(entry.seq,
                 iv.first_base.base_ordinal) {
-                let key = format.archive_key(head.store, head.incarnation, history_read_key("e-",
-                    entry)?)
+                let key = format.archive_key(head.store, head.incarnation,
+                    history_read_key("e-", entry)?)
                 let mut raw = manifest.disk_read_buffer(entry.len)?
                 let _ = history_fetch(mut sink, key, mut raw, deadline)?
                 history_object_digest(key, entry, raw)?

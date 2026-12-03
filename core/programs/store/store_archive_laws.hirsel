@@ -340,8 +340,26 @@ fn test_la3_typed_gap_mandatory_and_attention(d: Dir, c: Clock, r: Random, tasks
     (), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33273)
     let outcome = la3_run(d, sim, tasks, c, r)
-    let _ = s3.bucket.finish(take sim)
-    outcome
+    let report = s3.bucket.finish(take sim)
+    outcome?
+    let mut in_step = false
+    let mut missing = false
+    for request in report.requests {
+        if request.key == "la3-damage-start" {
+            in_step = true
+        }
+        if request.key == "la3-damage-observed" {
+            break
+        }
+        if in_step && request.method == "GET" && request.status == 404 && string.starts_with(
+            request.key, "la3-obj-place/e-") {
+            missing = true
+        } else if missing && request.method == "GET" && request.status == 200 && request.key ==
+            "la3-obj-place/head" {
+            return Ok(())
+        }
+    }
+    fail("L-A3: the shipper did not re-read the source head after the missing entry")
 }
 
 fn la3_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> Result[(),
@@ -370,6 +388,25 @@ fn la3_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     }
     if aa1.state != ArchiveActive || aa1.binding_id != 1 || aa1.archived_through == None {
         fail("L-A3: Attention.archive not ArchiveActive after initial archive")
+    }
+    let mut dir_probe = arch_law_sink_client(sim, tasks, 311, string.from("la3-dir/"))?
+    let Some(dir_head) = archive_read_head(mut dir_probe, store_id, DF_OP_MS)? else {
+        fail("L-A3: missing Directory archive-head")
+    }
+    let dir_cur = option.unwrap(dir_head.through)
+    let segment = failure_result_from_rep(manifest.journal_path(dir_cur.ordinal, ""))?
+    host.rename(dir1, segment, "damaged-segment") ?=> Io
+    let dir_step = archive_step(mut db)
+    host.rename(dir1, "damaged-segment", segment) ?=> Io
+    match dir_step {
+        Error(Corrupt(Fault(file: name, why: Absent, ..))) if name == segment => (),
+        _ => fail("L-A3: missing retained Directory segment did not report source damage"),
+    }
+    let Some(dir_after) = archive_read_head(mut dir_probe, store_id, DF_OP_MS)? else {
+        fail("L-A3: Directory source damage removed the archive-head")
+    }
+    if dir_after.rev != dir_head.rev || dir_after.open_gap {
+        fail("L-A3: Directory source damage changed the archive-head")
     }
     // Simulate sink disconnect: stop archiving while primary continues cutting past tiny hold_bytes = 1024.
     close(take db)?
@@ -508,7 +545,92 @@ fn la3_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> 
     if ocur.main_version < 3 {
         fail("L-A3 (Bucket): archive-head did not reach committed version 3 after reclaim hold")
     }
+    bucket_law_commit(mut obj_db, 4)?
+    let mut source = arch_law_sink_client(sim, tasks, 308, string.from("la3-obj-place/"))?
+    let due = s3.deadline_after_ms(source, DF_OP_MS)
+    let mut head_raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let _ = failure_result_from_rep(history.history_fetch(mut source, "head", mut head_raw, due))?
+    let captured = failure_result_from_rep(history.history_decode_head(head_raw))?.head
+    let entry = captured.entry
+    if entry.seq != ocur.ordinal + 1 || captured.floor > entry.seq {
+        fail("L-A3: expected the exact successor inside the Bucket source floor")
+    }
+    let key = failure_result_from_rep(history.history_read_key("e-", entry))?
+    let mut raw: Bytes = list.with_capacity(entry.len)
+    let _ = failure_result_from_rep(history.history_fetch(mut source, key, mut raw, due))?
+    s3.erase(mut source, key, due) ?=> Remote
+    let Some((_, tag_before)) = failure_result_from_rep(history.archive_head_fetch(mut obj_probe,
+        store_key_to_rep(obj_id), s3.deadline_after_ms(obj_probe, DF_OP_MS)))? else {
+        fail("L-A3: missing archive-head before Bucket source damage")
+    }
+    df_marker(sim, tasks, "spare.test", "la3-damage-start")?
+    let result = archive_step(mut obj_db)
+    df_marker(sim, tasks, "spare.test", "la3-damage-observed")?
+    let Some((after, tag_after)) = failure_result_from_rep(history.archive_head_fetch(mut obj_probe,
+        store_key_to_rep(obj_id), s3.deadline_after_ms(obj_probe, DF_OP_MS)))? else {
+        fail("L-A3: missing archive-head after source damage")
+    }
+    if after.open_gap {
+        fail("L-A3: in-floor Bucket source damage committed a budget Gap")
+    }
+    if tag_after != tag_before {
+        fail("L-A3: in-floor Bucket source damage changed archive-head")
+    }
+    match result {
+        Error(Corrupt(Fault(file: name, why: Absent, ..))) if name == key => (),
+        _ => fail("L-A3: missing retained entry did not report its source fault"),
+    }
+    let Some(status) = attention(obj_db)?.archive else {
+        fail("L-A3: missing archive attention after source damage")
+    }
+    if status.state != ArchiveUnknown || status.last_error != Some(string.from("Corrupt")) {
+        fail("L-A3: archive attention did not report source corruption")
+    }
+    let staged = format.archive_key(store_key_to_rep(obj_id), oh.incarnation, key)
+    let (take staged_put, _) = s3.store(mut obj_probe, staged, clone(raw),
+        s3.deadline_after_ms(obj_probe, DF_OP_MS))
+    let _ = staged_put ?=> Remote
+    let _ = archive_step(mut obj_db)?
+    let adopted = archive_verify_closure(mut obj_probe, obj_id, DF_OP_MS)?
+    let Some(adopted_cur) = adopted.through else {
+        fail("L-A3: missing cursor after staged successor")
+    }
+    if adopted.open_gap || adopted_cur.ordinal != entry.seq || adopted_cur.digest != entry.digest ||
+        adopted_cur.main_version != ocur.main_version + 1 {
+        fail("L-A3: verified staged successor did not extend the interval")
+    }
+    let (take repaired, _) = s3.store(mut source, key, take raw,
+        s3.deadline_after_ms(source, DF_OP_MS))
+    let _ = repaired ?=> Remote
     close(take obj_db)?
+    // Let a real cut release the next entry, then wait for reclaim to erase it.
+    let mut tiny = obj_aopts
+    tiny.hold_bytes = Some(0u64)
+    let mut opts_tiny = exit_open_opts(false, 1)
+    opts_tiny.retain = 1
+    let place = arch_law_sink_client(sim, tasks, 309, string.from("la3-obj-place/"))?
+    let sink = arch_law_sink_client(sim, tasks, 310, string.from("la3-obj-sink/"))?
+    let mut released = open_authority_funded(tasks,
+        archived(object_authority(take place, "bucket", DF_OP_MS), take sink, 1)?, sim.time, r,
+        archive_law_plan(opts_tiny, tiny)) ?=> |Refusal(error: take e, ..)| take e
+    bucket_law_commit(mut released, 5)?
+    bucket_law_checkpoint(mut released)?
+    reclaim_barrier(released)?
+    let _ = failure_result_from_rep(history.history_fetch(mut source, "head", mut head_raw,
+        s3.deadline_after_ms(source, DF_OP_MS)))?
+    if failure_result_from_rep(history.history_decode_head(head_raw))?.head.floor <=
+        adopted_cur.ordinal + 1 {
+        fail("L-A3: Bucket cut did not release the unarchived successor")
+    }
+    let _ = archive_step(mut released)?
+    let Some(gap) = archive_read_head(mut obj_probe, obj_id, DF_OP_MS)? else {
+        fail("L-A3: missing archive-head after Bucket reclaim")
+    }
+    if !gap.open_gap || gap.through != adopted.through || !gap.intervals[list.len(gap.intervals) -
+        1].closed_by_gap {
+        fail("L-A3: Bucket reclaim failed to close the interval at its verified boundary")
+    }
+    close(take released)?
     Ok(())
 }
 

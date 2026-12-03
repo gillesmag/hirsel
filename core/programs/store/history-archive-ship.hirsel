@@ -139,6 +139,36 @@ fn dir_next_base(d: Dir, store: types.StoreKey, want_gen: u64, cur_raw: Bytes,
     }
 }
 
+// A budget release becomes durable with the selected MANIFEST. Receipt
+// absence alone cannot distinguish release from damage or a cut in progress.
+fn dir_witness_release(d: Dir, store: types.StoreKey, capture: manifest.PageManifest,
+    segment: Option[u64]) -> Result[(), types.Failure] waits {
+    let (owner, selected) = manifest.read_page_manifest_file(d)?
+    manifest.check_expected_store(Some(store), owner)?
+    if selected.binding_id != capture.binding_id {
+        return Error(Fenced(0))
+    }
+    if selected.generation < capture.generation || selected.prev_first < capture.prev_first {
+        return Error(Undecided)
+    }
+    if let Some(seq) = segment {
+        if seq >= selected.prev_first {
+            return Error(format.disk_fault(manifest.journal_path(seq, "")?, 0, Absent))
+        }
+    } else if selected.prev_first < selected.first_live {
+        // The segment floor alone does not identify which old receipt was released.
+        return Error(Undecided)
+    }
+    manifest.disk_io(host.sync_dir(d))?
+    let (after_owner, after) = manifest.read_page_manifest_file(d)?
+    if after_owner != owner || after.binding_id != selected.binding_id || after.generation !=
+        selected.generation || after.prev_first != selected.prev_first || after.first_live !=
+        selected.first_live {
+        return Error(Undecided)
+    }
+    Ok(())
+}
+
 fn dir_segment_header_bound(d: Dir, store: types.StoreKey, seq: u64) -> Result[Option[u64],
     types.Failure] waits {
     let next_path = manifest.journal_path(seq + 1, "")?
@@ -513,7 +543,7 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
                 }
             },
             Error(Remote(NotFound)) => {
-                // Never mask sink corruption of a committed base as a budget Gap (L-A3).
+                dir_witness_release(d, store, cur_manifest, Some(cur.ordinal))?
                 dir_verify_sink_base_intact(mut sink, store, inc, cur, deadline)?
                 return archive_commit_gap(mut sink, store, format.ARCHIVE_SOURCE_LOG, binding_id, 0,
                     prev_head, tag, deadline, take trace)
@@ -589,7 +619,7 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
                     }
                 },
                 None => {
-                    // Intermediate receipt `m-<cur.gen + 1>` was released past hold_bytes.
+                    dir_witness_release(d, store, cur_manifest, None)?
                     dir_verify_sink_base_intact(mut sink, store, inc, cur, deadline)?
                     return archive_commit_gap(mut sink, store, format.ARCHIVE_SOURCE_LOG,
                         binding_id, 0, prev_head, tag, deadline, take trace)
@@ -632,21 +662,68 @@ pub type ArchiveLaneMsg: send =
 // =============================================================================
 // objects@1 (Bucket) shipper
 // =============================================================================
-fn opener_fetch_object(source: Sender[ArchiveFetchReq], key: String, reference: pages.HistoryRef,
+type ArchiveObjectReader {
+    source: Sender[ArchiveFetchReq],
+    capture: HistoryHead,
+    incarnation: Inline[u8, 16]
+}
+
+// Journal entries and their direct packs live down to the entry floor. A
+// checkpoint's manifest, locator and packs live while that exact MARK is retained.
+type ArchiveObjectOwner = JournalEntry(u64) | CheckpointObjects(pages.HistoryRef)
+
+fn archive_source_absence(reader: ArchiveObjectReader, owner: ArchiveObjectOwner, file: String,
     deadline: u64) -> Result[Bytes, types.Failure] waits {
-    let (take raw, _) = match archive_channel_fetch(source, key, reference.len, deadline) {
-        Ok(take got) => take got,
-        Error(Remote(NotFound)) => return Error(pager.history_missing_object(key, reference)),
+    let witness = objects_rewitness(reader.source, reader.capture, deadline)?
+    let seq = match owner {
+        JournalEntry(s) => s,
+        CheckpointObjects(mark) => mark.seq,
+    }
+    if let CheckpointObjects(mark) = owner {
+        if seq >= witness.floor && !history_ref_matches(witness.checkpoint, mark) {
+            let key = history_read_key("e-", witness.checkpoint)?
+            let (take raw, _) = match archive_channel_fetch(reader.source, key,
+                witness.checkpoint.len, deadline) {
+                Ok(take got) => take got,
+                Error(Remote(NotFound)) => return Error(Undecided),
+                Error(take problem) => return Error(take problem),
+            }
+            let current = checked_checkpoint(key, witness, raw)?
+            if !list.contains(current.retained, mark) {
+                return Error(Undecided)
+            }
+        }
+    }
+    witness_entry_release(witness, file, seq)?
+    Error(Reclaimed(witness.floor))
+}
+
+fn opener_fetch_object(reader: ArchiveObjectReader, mut sink: s3.Client, key: String,
+    reference: pages.HistoryRef, owner: ArchiveObjectOwner, deadline: u64) -> Result[Bytes,
+    types.Failure] waits {
+    let raw = match archive_channel_fetch(reader.source, key, reference.len, deadline) {
+        Ok((take got, _)) => take got,
+        Error(Remote(NotFound)) => {
+            let staged = format.archive_key(reader.capture.store, reader.incarnation, key)
+            let mut found = manifest.disk_read_buffer(reference.len)?
+            match history_fetch(mut sink, staged, mut found, deadline) {
+                Ok(_) => take found,
+                Error(Remote(NotFound)) => return archive_source_absence(reader, owner, key,
+                    deadline),
+                Error(take problem) => return Error(take problem),
+            }
+        },
         Error(take problem) => return Error(take problem),
     }
     history_object_digest(key, reference, raw)?
     Ok(take raw)
 }
 
-fn opener_fetch_locator_deps(source: Sender[ArchiveFetchReq], mut sink: s3.Client,
-    store: types.StoreKey, inc: Inline[u8, 16], mark_ref: pages.HistoryRef, file: String, depth: u8,
-    raw: Bytes, mut packs_out: List[format.ArchivePackRefRep], deadline: u64) -> Result[(),
-    types.Failure] waits {
+fn opener_fetch_locator_deps(reader: ArchiveObjectReader, mut sink: s3.Client,
+    mark_ref: pages.HistoryRef, depth: u8, raw: Bytes, mut packs_out: List[
+    format.ArchivePackRefRep], deadline: u64) -> Result[(), types.Failure] waits {
+    let store = reader.capture.store
+    let inc = reader.incarnation
     let row_count = list.len(raw) / 32
     for i in 0u64 .. row_count {
         let item = pages.HistoryRef(seq: format.read_le(raw, i * 32, 8),
@@ -654,7 +731,8 @@ fn opener_fetch_locator_deps(source: Sender[ArchiveFetchReq], mut sink: s3.Clien
             digest: format.read_le(raw, i * 32 + 24, 8))
         if depth == 0 {
             let rel = history_read_key("p-", item)?
-            let p_raw = opener_fetch_object(source, rel, item, deadline)?
+            let p_raw = opener_fetch_object(reader, mut sink, rel, item, CheckpointObjects(
+                mark_ref), deadline)?
             let _ = history_object_context(rel, store, 3, item, p_raw)?
             let dst = format.archive_key(store, inc, rel)
             match archive_put_immutable(mut sink, dst, take p_raw, deadline)? {
@@ -666,12 +744,13 @@ fn opener_fetch_locator_deps(source: Sender[ArchiveFetchReq], mut sink: s3.Clien
                 len: item.len, digest: item.digest))
         } else {
             let rel = history_read_key("l-", item)?
-            let l_raw = opener_fetch_object(source, rel, item, deadline)?
+            let l_raw = opener_fetch_object(reader, mut sink, rel, item, CheckpointObjects(
+                mark_ref), deadline)?
             let ctx = history_object_context(rel, store, 8, item, l_raw)?
             let field = manifest.history_frame(rel, ctx, l_raw, 72, 0x00C0)?
             let child_rows = types.copied(list.slice(l_raw, field.payload, field.end))?
-            opener_fetch_locator_deps(source, mut sink, store, inc, mark_ref, rel, depth - 1,
-                child_rows, mut packs_out, deadline)?
+            opener_fetch_locator_deps(reader, mut sink, mark_ref, depth - 1, child_rows,
+                mut packs_out, deadline)?
             let dst = format.archive_key(store, inc, rel)
             match archive_put_immutable(mut sink, dst, take l_raw, deadline)? {
                 UnitStored => (),
@@ -684,28 +763,31 @@ fn opener_fetch_locator_deps(source: Sender[ArchiveFetchReq], mut sink: s3.Clien
 
 // Uploads a MARK checkpoint entry `mark_ref` and all its transitive dependencies
 // (`m-`, `l-`, `p-`, retained MARKs and their closures, then `e-`).
-fn opener_ship_mark_closure(source: Sender[ArchiveFetchReq], mut sink: s3.Client,
-    store: types.StoreKey, inc: Inline[u8, 16], mark_ref: pages.HistoryRef, deadline: u64) ->
-    Result[(manifest.PageManifest, List[format.ArchivePackRefRep]), types.Failure] waits {
+fn opener_ship_mark_closure(reader: ArchiveObjectReader, mut sink: s3.Client,
+    mark_ref: pages.HistoryRef, take e_raw: Bytes, deadline: u64) -> Result[(manifest.PageManifest,
+    List[format.ArchivePackRefRep]), types.Failure] waits {
+    let store = reader.capture.store
+    let inc = reader.incarnation
     let e_rel = history_read_key("e-", mark_ref)?
-    let e_raw = opener_fetch_object(source, e_rel, mark_ref, deadline)?
     let mark = manifest.disk_allocation(scoped fn() -> Result[HistoryMark, types.Failure] {
         history_read_mark(e_rel, store, mark_ref, e_raw)
     })?
     // Retained MARKs first so every referenced MARK closure exists before naming.
     for ret_ref in mark.retained {
         let r_rel = history_read_key("e-", ret_ref)?
-        let r_raw = opener_fetch_object(source, r_rel, ret_ref, deadline)?
+        let r_raw = opener_fetch_object(reader, mut sink, r_rel, ret_ref, JournalEntry(ret_ref.seq),
+            deadline)?
         let r_mark = manifest.disk_allocation(scoped fn() -> Result[HistoryMark, types.Failure] {
             history_read_mark(r_rel, store, ret_ref, r_raw)
         })?
         let rm_rel = history_read_key("m-", r_mark.manifest)?
-        let rm_raw = opener_fetch_object(source, rm_rel, r_mark.manifest, deadline)?
+        let rm_raw = opener_fetch_object(reader, mut sink, rm_rel, r_mark.manifest,
+            CheckpointObjects(ret_ref), deadline)?
         let _ = history_decode_manifest(rm_rel, store, r_mark, ret_ref.seq, clone(rm_raw))?
         let mut ignored_packs: List[format.ArchivePackRefRep] = list.new()
         let r_loc = types.copied(list.slice(r_raw, r_mark.locate_at, r_mark.locate_end))?
-        opener_fetch_locator_deps(source, mut sink, store, inc, ret_ref, r_rel, r_mark.depth, r_loc,
-            mut ignored_packs, deadline)?
+        opener_fetch_locator_deps(reader, mut sink, ret_ref, r_mark.depth, r_loc, mut ignored_packs,
+            deadline)?
         match archive_put_immutable(mut sink, format.archive_key(store, inc, rm_rel), take rm_raw,
             deadline)? {
             UnitStored => (),
@@ -718,12 +800,12 @@ fn opener_ship_mark_closure(source: Sender[ArchiveFetchReq], mut sink: s3.Client
         }
     }
     let m_rel = history_read_key("m-", mark.manifest)?
-    let m_raw = opener_fetch_object(source, m_rel, mark.manifest, deadline)?
+    let m_raw = opener_fetch_object(reader, mut sink, m_rel, mark.manifest,
+        CheckpointObjects(mark_ref), deadline)?
     let page_record = history_decode_manifest(m_rel, store, mark, mark_ref.seq, clone(m_raw))?
     let mut packs: List[format.ArchivePackRefRep] = list.new()
     let e_loc = types.copied(list.slice(e_raw, mark.locate_at, mark.locate_end))?
-    opener_fetch_locator_deps(source, mut sink, store, inc, mark_ref, e_rel, mark.depth, e_loc,
-        mut packs, deadline)?
+    opener_fetch_locator_deps(reader, mut sink, mark_ref, mark.depth, e_loc, mut packs, deadline)?
     match archive_put_immutable(mut sink, format.archive_key(store, inc, m_rel), take m_raw,
         deadline)? {
         UnitStored => (),
@@ -737,35 +819,26 @@ fn opener_ship_mark_closure(source: Sender[ArchiveFetchReq], mut sink: s3.Client
     Ok((take page_record, take packs))
 }
 
-// Walks source `e-` chain backwards from `head.entry` to find `target_seq` and
-// verify the predecessor at `expect_prev` (if any).
-fn opener_find_next_entry(source: Sender[ArchiveFetchReq], head: HistoryHead, target_seq: u64,
-    expect_prev: Option[pages.HistoryRef], deadline: u64) -> Result[pages.HistoryRef,
-    types.Failure] waits {
-    let mut current = head.entry
-    let mut found: Option[pages.HistoryRef] = None
+// Each PREV names the exact immutable object to read next in the backward walk.
+fn opener_find_next_entry(reader: ArchiveObjectReader, mut sink: s3.Client, prev: pages.HistoryRef,
+    deadline: u64) -> Result[(pages.HistoryRef, Bytes), types.Failure] waits {
+    let target_seq = prev.seq + 1
+    let mut current = reader.capture.entry
     while current.seq >= target_seq limit int.saturating_sub(current.seq, target_seq) + 1 {
-        if current.seq == target_seq {
-            found = Some(current)
-        }
         let rel = history_read_key("e-", current)?
-        let raw = opener_fetch_object(source, rel, current, deadline)?
-        let (_, pred) = history_entry_context(rel, head.store, current, raw)?
+        let raw = opener_fetch_object(reader, mut sink, rel, current, JournalEntry(current.seq),
+            deadline)?
+        let (_, pred) = history_entry_context(rel, reader.capture.store, current, raw)?
+        let predecessor = history_length(pred, current.seq - 1)
         if current.seq == target_seq {
-            if let Some(exp) = expect_prev {
-                let actual_prev = history_length(pred, current.seq - 1)
-                if !history_ref_matches(actual_prev, exp) {
-                    return Error(Diverged(0))
-                }
+            if !history_ref_matches(predecessor, prev) {
+                return Error(Diverged(0))
             }
-            break
+            return Ok((current, take raw))
         }
-        current = history_length(pred, current.seq - 1)
+        current = predecessor
     }
-    match found {
-        Some(r) => Ok(r),
-        None => Error(format.disk_fault("head", 72, Malformed)),
-    }
+    Error(format.disk_fault("head", 72, Malformed))
 }
 
 fn entry_main_version_and_at(file: String, store: types.StoreKey, reference: pages.HistoryRef,
@@ -808,7 +881,8 @@ fn verify_sink_object_entry_intact(mut sink: s3.Client, store: types.StoreKey, i
 
 fn objects_check_holder_still_valid(source: Sender[ArchiveFetchReq], store: types.StoreKey,
     holder_epoch: u64, deadline: u64) -> Result[HistoryHead, types.Failure] waits {
-    let (take head_raw, _) = archive_channel_fetch(source, string.from("head"), 65536u64, deadline)?
+    let (take head_raw, _) = archive_channel_fetch(source, string.from("head"), HISTORY_HEAD_LIMIT,
+        deadline)?
     let (take capture, _) = history_decode_head_attach(head_raw)?
     manifest.check_expected_store(Some(store), capture.head.store)?
     if capture.head.pair.epoch != holder_epoch {
@@ -817,15 +891,28 @@ fn objects_check_holder_still_valid(source: Sender[ArchiveFetchReq], store: type
     Ok(capture.head)
 }
 
-fn archive_publish_objects_base(source: Sender[ArchiveFetchReq], mut sink: s3.Client,
-    store: types.StoreKey, binding_id: u64, holder_epoch: u64, take existing: (
-    format.ArchiveHeadRep, s3.ETag), mark_ref: pages.HistoryRef, continuous: bool, deadline: u64,
-    take trace_in: List[ArchiveTraceEvent]) -> Result[ArchiveStepResult, types.Failure] waits {
+fn objects_rewitness(source: Sender[ArchiveFetchReq], capture: HistoryHead, deadline: u64) ->
+    Result[HistoryHead, types.Failure] waits {
+    let witness = objects_check_holder_still_valid(source, capture.store, capture.pair.epoch,
+        deadline)?
+    if !history_pair_matches(capture.pair, witness.pair) || witness.floor < capture.floor ||
+        witness.entry.seq < capture.entry.seq || (witness.entry.seq == capture.entry.seq &&
+        !history_ref_matches(witness.entry, capture.entry)) {
+        return Error(Undecided)
+    }
+    Ok(witness)
+}
+
+fn archive_publish_objects_base(reader: ArchiveObjectReader, mut sink: s3.Client, binding_id: u64,
+    prev_head: format.ArchiveHeadRep, tag: s3.ETag, mark_ref: pages.HistoryRef,
+    take mark_raw: Bytes, continuous: bool, deadline: u64, take trace_in: List[
+    ArchiveTraceEvent]) -> Result[ArchiveStepResult, types.Failure] waits {
+    let src_head = reader.capture
+    let store = src_head.store
+    let holder_epoch = src_head.pair.epoch
     let trace = take trace_in
-    let (take prev_head, tag) = take existing
-    let inc = prev_head.incarnation
-    let (take m_rec, take pack_refs) = opener_ship_mark_closure(source, mut sink, store, inc,
-        mark_ref, deadline)?
+    let (take m_rec, take pack_refs) = opener_ship_mark_closure(reader, mut sink, mark_ref,
+        take mark_raw, deadline)?
     let mut max_pack = 0u64
     for p in pack_refs {
         if p.seq > max_pack {
@@ -842,8 +929,8 @@ fn archive_publish_objects_base(source: Sender[ArchiveFetchReq], mut sink: s3.Cl
         digest: mark_ref.digest, len: mark_ref.len, first_unit: mark_ref.seq,
         main_version: main_ver, main_at, frontier, pack_continuation: false, packs: take pack_refs)
     if let Some(prev_tail) = prev_head.index_tail {
-        let (take prev_base, take prev_packs) = archive_load_latest_base(mut sink, store, inc,
-            prev_tail, deadline)?
+        let (take prev_base, take prev_packs) = archive_load_latest_base(mut sink, store,
+            reader.incarnation, prev_tail, deadline)?
         archive_check_no_relisting(prev_base, prev_packs, base_row)?
     }
     let cursor = format.ArchiveCursorRep(source_kind: format.ARCHIVE_SOURCE_OBJECTS,
@@ -862,7 +949,7 @@ fn archive_publish_objects_base(source: Sender[ArchiveFetchReq], mut sink: s3.Cl
     let rev = prev_head.rev + 1
     let floor_opt: Option[format.ArchiveBaseRowRep] = clone(prev_head.floor_base)
     let holds: List[format.PreviewHoldRep] = clone(prev_head.holds)
-    let (new_tail, first_ord) = archive_spill_base_index(mut sink, store, inc,
+    let (new_tail, first_ord) = archive_spill_base_index(mut sink, store, reader.incarnation,
         format.ARCHIVE_SOURCE_OBJECTS, prev_tail, base_row, spilled_ivs, deadline)?
     base_row.frontier.first_index_ordinal = first_ord
     let floor_base = match take floor_opt {
@@ -874,10 +961,11 @@ fn archive_publish_objects_base(source: Sender[ArchiveFetchReq], mut sink: s3.Cl
         final_ivs[list.len(final_ivs) - 1].first_base = format.archive_base_summary(base_row)
     }
     // Re-verify holder epoch right before archive-head CAS (L-A6).
-    let _ = objects_check_holder_still_valid(source, store, holder_epoch, deadline)?
+    let _ = objects_rewitness(reader.source, src_head, deadline)?
     let cand = format.ArchiveHeadRep(store, source_kind: format.ARCHIVE_SOURCE_OBJECTS, binding_id,
         holder_epoch, rev, open_gap: false, through: Some(cursor), floor_base: take floor_base,
-        index_tail: Some(new_tail), intervals: take final_ivs, incarnation: inc, holds: take holds)
+        index_tail: Some(new_tail), intervals: take final_ivs, incarnation: reader.incarnation,
+        holds: take holds)
     match archive_head_cas(mut sink, store, pre, cand, deadline)? {
         ArchiveCasApplied(_) => Ok(ArchiveStepResult(advanced: true, gap_committed: false,
             head: Some(take cand), acked_gen: m_rec.generation, acked_digest: mark_ref.digest,
@@ -903,7 +991,6 @@ pub fn archive_step_objects(r: Random, source: Sender[ArchiveFetchReq], store: t
         None => archive_create_head(r, mut sink, store, format.ARCHIVE_SOURCE_OBJECTS, binding_id,
             holder_epoch, deadline)?,
     }
-    let inc = prev_head.incarnation
     if prev_head.source_kind != format.ARCHIVE_SOURCE_OBJECTS {
         return Error(format.disk_fault("archive-head", 72, Malformed))
     }
@@ -916,9 +1003,14 @@ pub fn archive_step_objects(r: Random, source: Sender[ArchiveFetchReq], store: t
         return archive_commit_gap(mut sink, store, format.ARCHIVE_SOURCE_OBJECTS, binding_id,
             holder_epoch, prev_head, tag, deadline, take trace)
     }
+    let reader = ArchiveObjectReader(source: channel.sender(source), capture: src_head,
+        incarnation: prev_head.incarnation)
     if prev_head.open_gap || prev_head.through == None {
-        return archive_publish_objects_base(source, mut sink, store, binding_id, holder_epoch, (
-            take prev_head, tag), src_head.checkpoint, false, deadline, take trace)
+        let rel = history_read_key("e-", src_head.checkpoint)?
+        let raw = opener_fetch_object(reader, mut sink, rel, src_head.checkpoint,
+            JournalEntry(src_head.checkpoint.seq), deadline)?
+        return archive_publish_objects_base(reader, mut sink, binding_id, prev_head, tag,
+            src_head.checkpoint, take raw, false, deadline, take trace)
     }
     let cur = option.unwrap(prev_head.through)
     if src_head.entry.seq == cur.ordinal {
@@ -930,42 +1022,41 @@ pub fn archive_step_objects(r: Random, source: Sender[ArchiveFetchReq], store: t
     if src_head.entry.seq < cur.ordinal {
         return Error(Diverged(0))
     }
-    let next_seq = cur.ordinal + 1
-    if src_head.floor > next_seq {
-        // Source reclaimed `next_seq` past budget. Verify committed sink unit
-        // first so sink damage is never masked as a budget Gap (L-A3).
-        verify_sink_object_entry_intact(mut sink, store, inc, cur, deadline)?
-        return archive_commit_gap(mut sink, store, format.ARCHIVE_SOURCE_OBJECTS, binding_id,
-            holder_epoch, prev_head, tag, deadline, take trace)
-    }
-    let prev_ref = pages.HistoryRef(seq: cur.ordinal, epoch: cur.sub, len: cur.len,
-        digest: cur.digest)
-    let next_ref = match opener_find_next_entry(source, src_head, next_seq, Some(prev_ref),
-        deadline) {
-        Ok(found_ref) => found_ref,
-        Error(HistoryMissing(_, _)) => {
-            verify_sink_object_entry_intact(mut sink, store, inc, cur, deadline)?
-            return archive_commit_gap(mut sink, store, format.ARCHIVE_SOURCE_OBJECTS, binding_id,
+    match archive_extend_objects(reader, mut sink, binding_id, prev_head, tag, cur, deadline) {
+        Error(Reclaimed(floor)) if cur.ordinal + 1 < floor => {
+            verify_sink_object_entry_intact(mut sink, store, prev_head.incarnation, cur, deadline)?
+            archive_commit_gap(mut sink, store, format.ARCHIVE_SOURCE_OBJECTS, binding_id,
                 holder_epoch, prev_head, tag, deadline, take trace)
         },
-        Error(take problem) => return Error(take problem),
+        Error(Reclaimed(_)) => Error(Undecided),
+        take outcome => take outcome,
     }
+}
+
+fn archive_extend_objects(reader: ArchiveObjectReader, mut sink: s3.Client, binding_id: u64,
+    prev_head: format.ArchiveHeadRep, tag: s3.ETag, cur: format.ArchiveCursorRep, deadline: u64) ->
+    Result[ArchiveStepResult, types.Failure] waits {
+    let trace: List[ArchiveTraceEvent] = list.new()
+    let store = reader.capture.store
+    let holder_epoch = reader.capture.pair.epoch
+    let prev_ref = pages.HistoryRef(seq: cur.ordinal, epoch: cur.sub, len: cur.len,
+        digest: cur.digest)
+    let (next_ref, take next_raw) = opener_find_next_entry(reader, mut sink, prev_ref, deadline)?
     let next_rel = history_read_key("e-", next_ref)?
-    let next_raw = opener_fetch_object(source, next_rel, next_ref, deadline)?
     let (is_mark, new_ver, new_at) = entry_main_version_and_at(next_rel, store, next_ref, next_raw,
         cur.main_version, cur.main_at)?
     if is_mark {
-        return archive_publish_objects_base(source, mut sink, store, binding_id, holder_epoch, (
-            take prev_head, tag), next_ref, true, deadline, take trace)
+        return archive_publish_objects_base(reader, mut sink, binding_id, prev_head, tag, next_ref,
+            take next_raw, true, deadline, take trace)
     }
-    archive_secure_direct(ObjectPacks(channel.sender(source)), mut sink, prev_head, next_rel,
+    archive_secure_direct(ObjectPacks(view reader, next_ref.seq), mut sink, prev_head, next_rel,
         next_raw, 112, deadline)?
-    match archive_put_immutable(mut sink, format.archive_key(store, inc, next_rel), take next_raw,
-        deadline)? {
+    match archive_put_immutable(mut sink, format.archive_key(store, reader.incarnation, next_rel),
+        take next_raw, deadline)? {
         UnitStored => (),
         UnitDiverged(_) => return Error(Diverged(0)),
     }
-    let _ = objects_check_holder_still_valid(source, store, holder_epoch, deadline)?
+    let _ = objects_rewitness(reader.source, reader.capture, deadline)?
     let next_cur = format.ArchiveCursorRep(source_kind: format.ARCHIVE_SOURCE_OBJECTS,
         ordinal: next_ref.seq, sub: next_ref.epoch, gen: cur.gen, digest: next_ref.digest,
         len: next_ref.len, main_version: new_ver, main_at: new_at)
