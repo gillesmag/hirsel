@@ -1,7 +1,6 @@
 //! The host's bucket credential source and the private rights of one serving launch.
 use super::session::{Launch, Mode, Wire};
-use crate::launch_settings::{self as settings, Assignments};
-use hirsel_config_schema::host_v1::BucketCredentials;
+use crate::sealed_store::{FLEET_WORKER, Vault};
 use hirsel_core_net::{CredSource, secret_rights::*};
 use hirsel_launch::resolver::Ceiling;
 use std::{io, path::Path};
@@ -11,37 +10,43 @@ pub(super) struct Credentials {
 }
 
 impl Credentials {
-    pub(super) fn attach(state: &Path, envelope: &[u8]) -> io::Result<Self> {
-        let vault = crate::sealed_store::Vault::at(state);
-        vault.attach_worker(envelope)?;
+    pub(super) fn attach(
+        state: &Path,
+        envelope: &[u8],
+        current: Option<&Self>,
+    ) -> io::Result<Self> {
+        if current.is_some_and(|seat| seat.name != FLEET_WORKER) {
+            return Err(io::Error::other("CredentialSourceConflict"));
+        }
+        Vault::at(state).attach_worker(envelope)?;
         Ok(Self {
-            name: crate::sealed_store::FLEET_WORKER.into(),
+            name: FLEET_WORKER.into(),
         })
     }
 
     pub(super) fn resolve(
-        settings: &mut Assignments,
-        file: Option<BucketCredentials>,
+        configured: Option<String>,
+        installed: bool,
         state: &Path,
     ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
-        let Some(source) = settings::merge(
-            settings::BUCKET_CRED,
-            settings.take(settings::BUCKET_CRED),
-            file.map(|bucket| bucket.cred),
-        )?
-        else {
-            return Ok(crate::sealed_store::Vault::at(state)
-                .worker_attached()?
-                .then(|| Self {
-                    name: crate::sealed_store::FLEET_WORKER.into(),
-                }));
+        let vault = Vault::at(state);
+        let pinned = installed || vault.worker_attached()?;
+        let name = match configured {
+            Some(source) => {
+                let Ok(CredSource::Sealed(name)) = CredSource::parse(&source) else {
+                    return Err("host.bucket.cred requires sealed:NAME".into());
+                };
+                if pinned && name != FLEET_WORKER {
+                    return Err("CredentialSourceConflict".into());
+                }
+                name
+            }
+            None if pinned => FLEET_WORKER.into(),
+            None => return Ok(None),
         };
-        let Ok(CredSource::Sealed(name)) = CredSource::parse(&source) else {
-            return Err("host.bucket.cred requires sealed:NAME".into());
-        };
-        // Admit the seat only if this host can open the envelope. Each launch
-        // resolves it again so a rotated credential reaches the next process.
-        crate::sealed_store::Vault::at(state).resolve(&name)?;
+        // Open the agreed envelope before admission. Serving resolves it again
+        // so the next process uses the current generation after rotation.
+        vault.resolve(&name)?;
         Ok(Some(Self { name }))
     }
 

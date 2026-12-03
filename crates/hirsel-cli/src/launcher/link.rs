@@ -39,8 +39,12 @@ impl Link {
         }
     }
 
-    pub(super) fn install_bucket(&self, envelope: &[u8]) -> io::Result<super::seat::Credentials> {
-        super::seat::Credentials::attach(&self.cwd, envelope)
+    pub(super) fn install_bucket(
+        &self,
+        envelope: &[u8],
+        current: Option<&super::seat::Credentials>,
+    ) -> io::Result<super::seat::Credentials> {
+        super::seat::Credentials::attach(&self.cwd, envelope, current)
     }
 
     /// Run the helper for `incarnation`. One already running for it is left as it is.

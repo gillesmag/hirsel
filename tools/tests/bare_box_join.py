@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import sys
@@ -101,6 +102,19 @@ def exercise(hirsel):
             up(token)
             assert snapshot() == keys and serving()['incarnation'] == joined['incarnation']
             assert run('systemctl', 'show', '-p', 'MainPID', '--value', 'hirsel.service') == pid
+            with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as probe:
+                probe.bind(('::', 0))
+                port = str(probe.getsockname()[1])
+            conflict = subprocess.run([hirsel, 'host', 'run', '--joined', '--ports', port,
+                                       '--set', 'host.bucket.cred=sealed:another'],
+                                      capture_output=True, text=True)
+            assert conflict.returncode and 'CredentialSourceConflict' in conflict.stderr, conflict.stderr
+            assert snapshot() == keys
+            # A local declaration of the enrolled seat credential survives restart.
+            settings = Path('/etc/hirsel/host.hcfg')
+            settings.parent.mkdir(exist_ok=True)
+            with settings.open('x') as out:
+                out.write('host_v1.Host(bucket: Some(BucketCredentials(cred: "sealed:fleet_bucket")))\n')
             run('systemctl', 'restart', 'hirsel.service')
             until('joined service did not recover its identity',
                   lambda: serving() and serving()['incarnation'] == joined['incarnation'] + 1)

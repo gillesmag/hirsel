@@ -132,31 +132,21 @@ pub(crate) fn run(
             .parse::<std::net::SocketAddr>()
             .map_err(|_| format!("{}: expects IP:PORT", settings::FLEET_LISTEN))?;
     }
-    if enrollment.is_some_and(|e| e.bucket) || (service && state_arg.join("fleet-bucket").is_dir())
-    {
-        settings.insert(&format!(
-            "host.bucket.cred=sealed:{}",
-            crate::sealed_store::FLEET_WORKER
-        ))?;
-    }
-    let bucket = if bootstrap_spec.is_none() {
-        let configured = settings::merge(
-            settings::BUCKET_CRED,
-            settings.take(settings::BUCKET_CRED),
-            file.as_mut()
-                .and_then(|host| host.bucket.take())
-                .map(|bucket| bucket.cred),
-        )?;
-        if configured.is_some() {
-            return Err("host.bucket requires --operator-listen or LISTEN_FDS".into());
-        }
-        None
+    let installed_bucket = enrollment.is_some_and(|e| e.bucket)
+        || (service && state_arg.join("fleet-bucket").is_dir());
+    let configured_bucket = settings::merge(
+        settings::BUCKET_CRED,
+        settings.take(settings::BUCKET_CRED),
+        file.as_mut()
+            .and_then(|host| host.bucket.take())
+            .map(|bucket| bucket.cred),
+    )?;
+    let bucket = if bootstrap_spec.is_some() {
+        super::seat::Credentials::resolve(configured_bucket, installed_bucket, &state_arg)?
+    } else if configured_bucket.is_some() || installed_bucket {
+        return Err("host.bucket requires --operator-listen or LISTEN_FDS".into());
     } else {
-        super::seat::Credentials::resolve(
-            &mut settings,
-            file.as_mut().and_then(|host| host.bucket.take()),
-            &state_arg,
-        )?
+        None
     };
     let controller_listen = if service {
         settings::merge(

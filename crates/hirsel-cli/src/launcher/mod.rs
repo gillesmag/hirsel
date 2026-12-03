@@ -617,7 +617,9 @@ impl<I: Images> Launcher<I> {
             }
             Request::PlaceFound(key, finding) => self.supervisor.found_place(&key, finding.word()),
             Request::InstallWorkerBucket(conn, envelope) => {
-                let credential = self.link.install_bucket(&envelope);
+                let credential = self
+                    .link
+                    .install_bucket(&envelope, self.supervisor.bucket.as_ref());
                 let opened = credential.is_ok();
                 if let Ok(credential) = credential {
                     self.supervisor.bucket = Some(credential);
