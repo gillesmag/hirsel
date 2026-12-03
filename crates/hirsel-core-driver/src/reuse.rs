@@ -234,6 +234,7 @@ impl Headers {
         Ok(sealed)
     }
 }
+mod lookups;
 use image::Demand;
 /// The core prelude types' definitions (`hirsel_core_front::PRELUDE`), when
 /// the index has core.
@@ -283,7 +284,7 @@ pub(crate) struct Keys {
     siblings: Vec<Siblings>,
     /// `forms`' definitions as a bit set, tested for every name of every body.
     form_bits: Vec<u64>,
-    lookup_buf: std::cell::RefCell<Vec<u8>>,
+    lookup_rows: std::cell::RefCell<lookups::LookupRows>,
     encode_buf: std::cell::RefCell<Vec<u8>>,
     components_buf: std::cell::RefCell<Vec<ContentHash>>,
 }
@@ -449,7 +450,7 @@ impl Keys {
             forms: vec![],
             form_bits: vec![],
             siblings: vec![],
-            lookup_buf: Default::default(),
+            lookup_rows: Default::default(),
             encode_buf: Default::default(),
             components_buf: Default::default(),
         }
@@ -834,142 +835,6 @@ impl Keys {
             [&encode(&(siblings.row, reads))?[..]],
         );
         Ok(*siblings.hash.get_or_init(|| hash))
-    }
-    /// One part over the body's lookups outside the item: their count, then
-    /// each row in resolution order: namespace, scope kind, the scope's module
-    /// or package identity, the constructor flag, the symbol's text, then the
-    /// result tag and its target. Every variable-length field carries its
-    /// length and every tag fixes the fields after it, so the rows need no
-    /// framing of their own.
-    ///
-    /// A lookup in a local, binding or label scope is left out: its result is
-    /// a binder of this item or missing, fixed by the item's text, which the
-    /// key's body digest hashes, and a binding that shadows a module or
-    /// prelude name is fixed by that name's own module or prelude row here.
-    fn lookups(
-        &self,
-        index: &NameIndex,
-        module: ModuleId,
-        resolution: &Resolution,
-    ) -> io::Result<ContentHash> {
-        ContentHash::of_parts_stream("hirsel.body-lookups.v4", |parts| {
-            let mut row = self.lookup_buf.borrow_mut();
-            row.clear();
-            row.extend_from_slice(&[0; 8]);
-            let mut count = 0u64;
-            let mut last_mod: Option<(ModuleId, ContentHash)> = None;
-            let mut last_pkg: Option<(hirsel_core_resolve::PackageKey, ContentHash)> = None;
-            let mut mod_id = |m: ModuleId| -> io::Result<ContentHash> {
-                if let Some((prev, h)) = last_mod
-                    && prev == m
-                {
-                    return Ok(h);
-                }
-                let h = self.module_identity(index, m)?;
-                last_mod = Some((m, h));
-                Ok(h)
-            };
-            let mut pkg_id = |p: hirsel_core_resolve::PackageKey| -> io::Result<ContentHash> {
-                if let Some((prev, h)) = last_pkg
-                    && prev == p
-                {
-                    return Ok(h);
-                }
-                let h = self.package_identity(index, p)?;
-                last_pkg = Some((p, h));
-                Ok(h)
-            };
-            for r in &resolution.reads {
-                let (kind, scope) = match r.scope {
-                    LookupScope::Local(_) | LookupScope::Bind(_) | LookupScope::Label(_) => {
-                        continue;
-                    }
-                    LookupScope::Module(m) => (0u8, mod_id(m)?),
-                    LookupScope::Prelude(p) => (1, pkg_id(p)?),
-                    LookupScope::Modules(p) => (2, pkg_id(p)?),
-                    LookupScope::Children(m) => (3, mod_id(m)?),
-                    LookupScope::Variants(m) => (4, mod_id(m)?),
-                };
-                count += 1;
-                row.push(match r.namespace {
-                    Namespace::Type => 0,
-                    Namespace::Value => 1,
-                });
-                row.push(kind);
-                row.extend_from_slice(&scope.0);
-                row.push(r.constructor as u8);
-                Self::text(index, r.symbol, &mut row);
-                match r.result {
-                    LookupResult::Found(t) => {
-                        row.push(0);
-                        self.target(index, module, t, &mut row)?;
-                    }
-                    LookupResult::Missing => row.push(1),
-                    LookupResult::Private(d) => {
-                        row.push(2);
-                        self.target(index, module, Target::Definition(d), &mut row)?;
-                    }
-                    LookupResult::Opaque(d) => {
-                        row.push(3);
-                        self.target(index, module, Target::Definition(d), &mut row)?;
-                    }
-                    LookupResult::Shadowed(t) => {
-                        row.push(4);
-                        self.target(index, module, t, &mut row)?;
-                    }
-                    LookupResult::Ambiguous => row.push(5),
-                }
-            }
-            row[..8].copy_from_slice(&count.to_le_bytes());
-            parts.part_byte_slice(0, &row);
-            Ok(())
-        })
-    }
-    /// A symbol's interned text with its length.
-    fn text(index: &NameIndex, symbol: Symbol, row: &mut Vec<u8>) {
-        let text = index.symbols.text(symbol);
-        row.extend_from_slice(&(text.len() as u32).to_le_bytes());
-        row.extend_from_slice(text.as_bytes());
-    }
-    /// A lookup target: a tag, then its identity, binder, text or, for a
-    /// contextual constructor, its name and its candidates' identities in order.
-    fn target(
-        &self,
-        index: &NameIndex,
-        module: ModuleId,
-        target: Target,
-        row: &mut Vec<u8>,
-    ) -> io::Result<()> {
-        match target {
-            Target::Definition(d) => {
-                row.push(0);
-                row.extend_from_slice(&self.definition_identity(index, d)?.0);
-                row.push(u8::from(index.definition_is_foreign(d)));
-            }
-            Target::Module(m) => {
-                row.push(1);
-                row.extend_from_slice(&self.module_identity(index, m)?.0);
-            }
-            Target::Binder(b) => {
-                row.push(2);
-                row.extend_from_slice(&b.to_le_bytes());
-            }
-            Target::Builtin(s) => {
-                row.push(3);
-                Self::text(index, s, row);
-            }
-            Target::ContextualConstructor { name } => {
-                row.push(4);
-                Self::text(index, name, row);
-                let candidates = self.constructors(index, module, name);
-                row.extend_from_slice(&(candidates.len() as u32).to_le_bytes());
-                for &d in candidates.iter() {
-                    row.extend_from_slice(&self.definition_identity(index, d)?.0);
-                }
-            }
-            Target::Missing => row.push(5),
-        }
-        Ok(())
     }
 }
 /// The item-relative end of the header: a function's body block start, else
