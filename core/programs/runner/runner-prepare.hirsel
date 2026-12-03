@@ -275,7 +275,7 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
 }
 
 fn prepare_export_image[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
-    mut source: store.Preparation, take control: Option[Socket], take image: ReleaseImage) -> Result[(),
+    mut source: store.Preparation, take control: Option[Socket], take candidate: ReleaseImage) -> Result[(),
     PrepareError] waits {
     // §3.4 Completion witness: remove any stale unwitnessed PREPARED before preparing.
     let _ = host.remove(p.scratch, "PREPARED")
@@ -302,7 +302,7 @@ fn prepare_export_image[G: send, H: shareable + inert + send](p: PrepareConfig[G
         p.image_digest) ?=> |problem| Open(Migrate(problem))
     store.validate_export_migration(source, staged) ?=> |problem| Open(Migrate(problem))
     let (take description, take record) = activation_of(registered, p.n_place,
-        prepare_open_result(store.describe_declarations(p.clock, p.schema))?, take image) ?=> |problem| Open(
+        prepare_open_result(store.describe_declarations(p.clock, p.schema))?, take candidate) ?=> |problem| Open(
         Place(problem))
     stage_session_table(registered, mut staged) ?=> |problem| Open(Migrate(problem))
     if let Error(take problem) = store.validate_preparation(source, staged) {
