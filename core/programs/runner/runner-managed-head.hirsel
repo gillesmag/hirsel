@@ -1349,8 +1349,8 @@ pub fn serve_store_control(tasks: Tasks, d: Dir, scratch: Dir, clock: Clock, ran
                     Ok((take hash, take migration)) => PlaceImported(take hash, take migration),
                     Error(why) => PlaceRefused(host_refusal(why)),
                 },
-                HostCutover(attempt, digest, max_pause_ms, retry) => cutover_reply(Some(control_cut(
-                    mut head, attempt, digest,
+                HostCutover(attempt, digest, max_pause_ms, retry) => cutover_reply(attempt, Some(
+                    control_cut(mut head, attempt, digest,
                     std.clock.deadline_after_ms(host.mono_ns(clock), max_pause_ms), retry))),
                 HostAbort(attempt, prior) => {
                     let matched = match view head.exported {
@@ -1369,7 +1369,7 @@ pub fn serve_store_control(tasks: Tasks, d: Dir, scratch: Dir, clock: Clock, ran
                 _ => PlaceRefused("Store control command required"),
             }
             match reply {
-                PlaceInstalled(_, _) => {
+                PlaceCutover(_, CutInstalled(_, _)) => {
                     let ControlHead(db: take owned, ..) = take head
                     let closed = store.close(take owned)
                     let _ = send(reply)
@@ -1381,7 +1381,7 @@ pub fn serve_store_control(tasks: Tasks, d: Dir, scratch: Dir, clock: Clock, ran
                     let _ = send(reply)
                     return Ok(())
                 },
-                PlaceUncertain => {
+                PlaceCutover(_, CutUncertain) => {
                     let ControlHead(db: take owned, ..) = take head
                     let _ = store.close(take owned)
                     let _ = send(reply)

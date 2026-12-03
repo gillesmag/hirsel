@@ -344,7 +344,7 @@ pub type Failure: codec + send =
     | AdmissionBusy
 
 // A cutover the launcher forwarded to OLD and still holds, by (OLD, attempt).
-pub type CutoverKey: codec + send {
+pub type CutoverKey: codec + key + send {
     old: Child,
     attempt: Attempt
 }
@@ -595,112 +595,48 @@ type Listener {
     retiring: bool
 }
 
-// A cutover forwarded to OLD, kept until `CutoverAck`: the command as first sent and
-// OLD's answer once it gave one.
-type Held {
-    key: CutoverKey,
-    command: Bytes,
-    reply: Option[runner.HostReply]
-}
-
 pub opaque type Fake {
     supervisor: supervision.State,
     next_spawn: u64,
     image_places: Map[Bytes, u64],
     envelopes: Map[Child, Bytes],
     listeners: List[Listener],
-    cutovers: List[Held],
     forwards: u64
 }
 
 pub fn fake() -> Fake {
     Fake(supervisor: supervision.initial(), next_spawn: 1u64, image_places: map.new(),
-        envelopes: map.new(), listeners: list.new(), cutovers: list.new(), forwards: 0u64)
+        envelopes: map.new(), listeners: list.new(), forwards: 0u64)
 }
 
-fn find_held(f: Fake, old: Child) -> Option[u64] noalloc {
-    for i in 0u64 .. list.len(f.cutovers) {
-        if same_child(f.cutovers[i].key.old, old) {
-            return Some(i)
-        }
-    }
-    None
-}
-
-fn find_key(f: Fake, old: Child, a: Attempt) -> Option[u64] noalloc {
-    for i in 0u64 .. list.len(f.cutovers) {
-        let k = f.cutovers[i].key
-        if same_child(k.old, old) && k.attempt.hi == a.hi && k.attempt.lo == a.lo {
-            return Some(i)
-        }
-    }
-    None
-}
-
-fn attempt_of(b: Bytes) -> Option[Attempt] {
-    let mut at = 0u64
-    let Ok(hi) = std.codec.take_u64(b, mut at) else {
-        return None
-    }
-    let Ok(lo) = std.codec.take_u64(b, mut at) else {
-        return None
-    }
-    if at != list.len(b) {
-        return None
-    }
-    Some(Attempt(hi: hi, lo: lo))
-}
-
-// A cutover command for OLD: forwarded once while OLD runs; an identical re-send returns
-// OLD's saved answer, or nothing while OLD holds it; a different command for the same
-// attempt, or one for an OLD with no endpoint, is refused.
 fn cutover(mut f: Fake, take old: Child, take command: runner.HostCommand, mut out: List[Event]) {
-    let ab = match command {
-        HostCutover(b, _, _, _) => {
-            let got: Bytes = clone(b);
-            got
+    if let HostCutover(..) = command {} else {
+        return
+    }
+    match supervision.cutover(mut f.supervisor, Route(clone(old), clone(command))) {
+        Forward => {
+            if !child_live(f, old) {
+                push_event(mut out,
+                    Placed(take old, PlaceRefused("the child has no live endpoint")))
+                return
+            }
+            f.forwards += 1u64
+            let _ = supervision.cutover(mut f.supervisor, Forwarded(take old, take command))
         },
-        _ => return
+        Report(take events) => for event in events {
+            list.push(mut out, clone(event))
+        },
+        _ => fail("unexpected cutover decision"),
     }
-    let codec: std.codec.Codec[runner.HostCommand] = std.codec.of()
-    let mut sent: Bytes = list.new()
-    if let Error(_) = std.codec.encode(codec, mut sent, command) {
-        return
-    }
-    let Some(a) = attempt_of(ab) else {
-        push_event(mut out, Placed(take old, PlaceRefused("a malformed attempt")));
-        return
-    }
-    if let Some(i) = find_key(f, old, a) {
-        if f.cutovers[i].command != sent {
-            push_event(mut out,
-                Placed(take old, PlaceRefused("a different cutover for this attempt")))
-        } else if let Some(r) = f.cutovers[i].reply {
-            push_event(mut out, CutoverResult(take old, a, clone(r)))
-        }
-        return
-    }
-    if !child_live(f, old) {
-        push_event(mut out, Placed(take old, PlaceRefused("no endpoint")));
-        return
-    }
-    f.forwards += 1u64
-    list.push(mut f.cutovers,
-        Held(key: CutoverKey(old: take old, attempt: a), command: take sent, reply: None))
 }
 
-// OLD answers the cutover it holds.
-pub fn cutover_reply(mut f: Fake, old: Child, take reply: runner.HostReply) -> List[Event] {
-    let mut out: List[Event] = list.new()
-    let Some(i) = find_held(f, old) else {
-        return take out
+pub fn cutover_reply(mut f: Fake, old: Child, token: Bytes, take outcome: runner.CutoverAnswer) ->
+    List[Event] {
+    let Report(take events) = supervision.cutover(mut f.supervisor,
+        Answer(clone(old), clone(token), take outcome)) else {
+        fail("unexpected cutover reply")
     }
-    if let Some(_) = f.cutovers[i].reply {
-        return take out
-    }
-    f.cutovers[i].reply = Some(clone(reply))
-    push_event(mut out, CutoverResult(clone(old), f.cutovers[i].key.attempt, take reply))
-    take out
+    take events
 }
 
 // How many cutover commands reached a serving child.
@@ -710,7 +646,7 @@ pub fn forwards(f: Fake) -> u64 noalloc {
 
 // The cutovers the fake still holds.
 pub fn held(f: Fake) -> u64 noalloc {
-    list.len(f.cutovers)
+    supervision.held_cuts(f.supervisor)
 }
 
 fn find_listener(f: Fake, g: Group) -> Option[u64] noalloc {
@@ -869,9 +805,8 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                     f.listeners[i].reported = true
                 }
             }
-            let mut keys: List[CutoverKey] = list.new()
-            for i in 0u64 .. list.len(f.cutovers) {
-                list.push(mut keys, clone(f.cutovers[i].key))
+            let HeldKeys(take keys) = supervision.cutover(mut f.supervisor, Keys) else {
+                fail("cutover inventory")
             }
             push_event(mut out, Inventory(take states, take readable, take keys))
             for (_, row) in supervision.children(f.supervisor) {
@@ -1002,11 +937,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         AdmitEnd(_) => (),
         Assemble(_) => (),
         CutoverAck(take c, a) => {
-            if let Some(i) = find_key(f, c, a) {
-                let last = list.len(f.cutovers) - 1u64
-                list.swap(mut f.cutovers, i, last)
-                let _ = list.pop(mut f.cutovers)
-            }
+            let _ = supervision.cutover(mut f.supervisor, Ack(take c, a))
         },
         // A test answers `StoreDeleted` itself, as a store's holder that finished would.
         DeleteStore(_, _) => (),
@@ -1068,14 +999,9 @@ pub fn end(mut f: Fake, c: Child, status: Status, report: Option[Option[u64]]) -
     supervision.release_claim(mut f.supervisor, c)
     supervision.record(mut f.supervisor, EndedChild(clone(c), clone(ended)))
     push_event(mut out, Ended(clone(c), take ended))
-    if let Some(k) = find_held(f, c) {
-        let unanswered = match f.cutovers[k].reply {
-            None => true,
-            Some(_) => false
-        }
-        if unanswered {
-            f.cutovers[k].reply = Some(PlaceUncertain)
-            push_event(mut out, CutoverResult(clone(c), f.cutovers[k].key.attempt, PlaceUncertain))
+    if let Report(take lost) = supervision.cutover(mut f.supervisor, Lost(clone(c))) {
+        for event in lost {
+            list.push(mut out, clone(event))
         }
     }
     if retiring && !group_live(f, c.group) {

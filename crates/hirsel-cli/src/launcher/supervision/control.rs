@@ -1,4 +1,5 @@
 //! The private, ordered stdio channel to the installed Hirsel supervisor.
+use crate::launcher::cutovers::{Cut, Decision};
 use crate::launcher::ready::{Readiness, ReadyEvent, Watch};
 use crate::launcher::session::{
     Child, ChildState, End, Group, HostReply, MAX_FRAME, PlaceReady, Reader, Selection, Wire,
@@ -112,6 +113,7 @@ pub(super) enum Input<'a> {
     Claim(&'a Child, Option<u64>),
     ReleaseClaim(&'a Child),
     Collection(Collection),
+    Cut(Cut<'a>),
 }
 
 pub(super) enum Open<'a> {
@@ -167,6 +169,7 @@ pub(super) enum Effect {
     Replay(Option<PlaceReady>),
     Claimed(bool),
     CollectionStep(CollectionDecision),
+    CutStep(Decision),
 }
 
 pub(super) struct Control {
@@ -373,6 +376,7 @@ impl Control {
                         2 => CollectionDecision::DropAll,
                         _ => return Err(malformed("supervision collection decision")),
                     }),
+                    14 => Effect::CutStep(Decision::read(&mut r)?),
                     _ => return Err(malformed("supervision effect")),
                 }
             }
@@ -425,6 +429,7 @@ impl Control {
             Input::Claim(..) => 17,
             Input::ReleaseClaim(_) => 18,
             Input::Collection(_) => 19,
+            Input::Cut(_) => 20,
         };
         w.u32(tag);
         if !matches!(input, Input::Hello) {
@@ -444,6 +449,7 @@ impl Control {
                 w.option(&old, |w, v| w.u64(*v));
             }
             Input::ReleaseClaim(child) => child.put(w),
+            Input::Cut(action) => action.put(w),
             Input::Collection(action) => match action {
                 Collection::Begin => w.u32(0),
                 Collection::Release(attempt) => {
@@ -474,5 +480,21 @@ impl Drop for Control {
         let _ = self.stream.shutdown(std::net::Shutdown::Both);
         let _ = self.process.signal(libc::SIGKILL);
         let _ = wait_pid(self.process.pid());
+    }
+}
+
+impl super::ChildSupervisor {
+    pub(in crate::launcher) fn cut(&mut self, action: Cut<'_>) -> Option<Decision> {
+        match self.control.dispatch(0, Input::Cut(action))? {
+            Effect::CutStep(result) => Some(result),
+            _ => {
+                self.invalid_cut();
+                None
+            }
+        }
+    }
+
+    pub(in crate::launcher) fn invalid_cut(&mut self) {
+        self.control.invalid("unexpected cutover decision");
     }
 }

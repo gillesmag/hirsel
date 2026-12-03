@@ -872,8 +872,24 @@ fn with_gen(take l: List[u64], g: u64) -> List[u64] {
 }
 
 // OLD answers the cutover the launcher forwarded to it.
-fn answer(mut r: Rig, ch: launcher.Child, take said: runner.HostReply) waits {
-    let events = launcher.cutover_reply(mut r.f, ch, take said)
+fn observed_cut(mut r: Rig, ch: launcher.Child, take outcome: runner.CutoverAnswer) -> List[
+    launcher.Event] {
+    let mut latest: Option[Bytes] = None
+    for request in r.asked {
+        if let Command(child, HostCutover(token, ..)) = request {
+            if child == ch {
+                latest = Some(clone(token))
+            }
+        }
+    }
+    let Some(take token) = take latest else {
+        fail("fixture has not sent a cutover to this child")
+    }
+    launcher.cutover_reply(mut r.f, ch, token, take outcome)
+}
+
+fn answer(mut r: Rig, ch: launcher.Child, take outcome: runner.CutoverAnswer) waits {
+    let events = observed_cut(mut r, ch, take outcome)
     feed(mut r, take events)
 }
 
@@ -1087,7 +1103,7 @@ fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let candidate = last(r, "g")
     expect(gens(r, "g") == two(1u64, 2u64) && is_dirty(r, "g", 1u64),
         "L43: the candidate did not start at gen + 1 under Dirty(g)")
-    answer(mut r, old, PlaceInstalled(2u64, true))
+    answer(mut r, old, CutInstalled(2u64, true))
     expect(is_dirty(r, "g", 2u64), "L43: the commit did not write Dirty(c)")
     finish(mut r, old, Code(0i32), Some(None))
     expect(is_dirty(r, "g", 2u64) && launches(r, "g") == 2u64,
@@ -1102,7 +1118,7 @@ fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let tried = prepared(mut d, serving)
     pump(mut d, take tried)
     let discarded = last(d, "g")
-    answer(mut d, serving, PlaceRefused("ExportMismatch"))
+    answer(mut d, serving, CutRefused("ExportMismatch"))
     expect(is_dirty(d, "g", 1u64), "L43: a refused cutover moved the row")
     match deploy_outcome(d.h, "g") {
         Some(Failed(why)) => expect(why == "ExportMismatch", "L43: the refused deploy's reason"),
@@ -1215,7 +1231,7 @@ fn deploy_drift_retry(c: Clock, rnd: Random) -> Result[(), ()] waits {
     pump(mut r, take go)
     let first = deploy_attempt(r)
     let discarded = last(r, "g")
-    answer(mut r, old, PlaceDrift)
+    answer(mut r, old, CutDrift)
     let retry = deploy_attempt(r)
     expect(still_preparing(r) && asked_of(r, 3u64) == 0u64,
         "L52: the first drift aborted OLD or failed the deploy")
@@ -1243,7 +1259,7 @@ fn deploy_drift_retry(c: Clock, rnd: Random) -> Result[(), ()] waits {
             "L52: the retry cutover does not name the fresh attempt"),
         _ => fail("L52: the retry's cutover is not a retry under the original pause")
     }
-    answer(mut r, old, PlaceDrift)
+    answer(mut r, old, CutDrift)
     expect(failed_with(r, "drift") && is_dirty(r, "g", 1u64),
         "L52: the second drift did not fail the deploy at Dirty(g)")
     expect(asked_of(r, 3u64) == 1u64 && launcher.held(r.f) == 0u64,
@@ -1255,7 +1271,7 @@ fn deploy_drift_retry(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut lost = take lost0
     pump(mut lost, take pending)
     let original = deploy_attempt(lost)
-    let replies = launcher.cutover_reply(mut lost.f, paused, PlaceDrift)
+    let replies = observed_cut(mut lost, paused, CutDrift)
     for result in replies {
         let _ = apply(mut lost, Got(clone(result)))
     }

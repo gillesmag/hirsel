@@ -75,7 +75,7 @@ pub(crate) fn place_key(name: &str) -> Option<&str> {
 
 use admitting::Admissions;
 use control_session::{Conn, ControlSession, PeerPolicy};
-use cutovers::{Cutovers, Route};
+use cutovers::Cut;
 #[cfg(test)]
 use hirsel_core_ids::hex;
 use lifecycle::ObjectLifecycle;
@@ -235,7 +235,6 @@ pub(crate) struct Launcher<I> {
     pub(super) objects: ObjectLifecycle<I>,
     session: ControlSession,
     admitting: Option<Admissions>,
-    cutovers: Cutovers,
     deleting: deleting::Deletions,
     restoring: restoring::Restoring,
     erasures: seat_erasure::Erasures,
@@ -362,7 +361,6 @@ impl<I: Images> Launcher<I> {
             objects: ObjectLifecycle::new(images),
             session: ControlSession::default(),
             admitting: None,
-            cutovers: Cutovers::default(),
             controller: None,
             link: link::Link::new(None, state.to_path_buf()),
             journal: journal::Journal::new(None, state.to_path_buf()),
@@ -511,8 +509,8 @@ impl<I: Images> Launcher<I> {
                         }
                         other => other,
                     };
-                    if let Some(result) = self.cutovers.answer(&child, &reply) {
-                        self.session.emit(result);
+                    if let HostReply::Cutover(id, outcome) = reply {
+                        self.settle_cut(Cut::Answer(&child, &id, &outcome));
                     } else {
                         if matches!(reply, HostReply::Deposed(..)) {
                             // A deposed child's assignment is parked whether or not it opened.
@@ -531,7 +529,7 @@ impl<I: Images> Launcher<I> {
                         self.session.emit(Event::Placed(child, reply));
                     }
                 }
-                ChildNotice::Exited(child) => self.session.extend(self.cutovers.exited(&child)),
+                ChildNotice::Exited(child) => self.settle_cut(Cut::Lost(&child)),
                 ChildNotice::Restart(launch) => {
                     self.supervisor.acknowledge(&launch.child());
                     self.start(launch);
@@ -590,7 +588,7 @@ impl<I: Images> Launcher<I> {
             Request::AdmitData(attempt, bytes) => self.admit_data(attempt, &bytes),
             Request::AdmitEnd(attempt) => self.admit_end(attempt),
             Request::Assemble(attempt) => self.assemble(attempt),
-            Request::CutoverAck(child, attempt) => self.cutovers.ack(child, attempt),
+            Request::CutoverAck(child, attempt) => self.settle_cut(Cut::Ack(&child, attempt)),
             Request::CollectAbort => {
                 self.collection(Collection::End);
                 self.emit(Event::Collected(0));
@@ -746,7 +744,9 @@ impl<I: Images> Launcher<I> {
         let Some((children, cold, replayed)) = self.supervisor.inventory_for_hello() else {
             return;
         };
-        let cutovers = self.cutovers.held();
+        let Some(cutovers) = self.held_cuts() else {
+            return;
+        };
         self.emit(Event::Inventory(children, cold, cutovers));
         if self
             .telemetry
@@ -761,10 +761,10 @@ impl<I: Images> Launcher<I> {
     }
 
     fn command(&mut self, child: Child, command: &HostCommand) {
-        let key = match self.cutovers.route(&child, command) {
-            Route::Held(answer) => return self.session.extend(answer),
-            Route::Forward(key) => key,
-        };
+        let cutover = matches!(command, HostCommand::Cutover(..));
+        if cutover && !self.route_cut(&child, command) {
+            return;
+        }
         if let Some(ordered) = self.replace_packed(&child, command) {
             if let Err(why) = ordered {
                 self.emit(Event::Placed(child, HostReply::Refused(why)));
@@ -773,8 +773,8 @@ impl<I: Images> Launcher<I> {
         }
         let accepting = *command == HostCommand::StoreAccepted;
         if self.supervisor.send_command(&child, command) {
-            if let Some(key) = key {
-                self.cutovers.forwarded(key, command);
+            if cutover {
+                self.settle_cut(Cut::Forwarded(&child, command));
             }
         } else if !accepting {
             self.emit(Event::Placed(

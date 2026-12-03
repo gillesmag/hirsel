@@ -143,6 +143,14 @@ pub(crate) struct PlaceReady {
     pub(crate) archive: Option<crate::operator::ArchiveActivationReceipt>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CutoverAnswer {
+    Installed(u64, bool),
+    Drift,
+    Refused(String),
+    Uncertain,
+}
+
 /// runner's `HostReply`, a serving child's answer or notice.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum HostReply {
@@ -174,6 +182,7 @@ pub(crate) enum HostReply {
     Staged(u64, Vec<u8>),
     Rows(Vec<u8>),
     Flight(super::flight::Sample),
+    Cutover(Vec<u8>, CutoverAnswer),
 }
 
 pub(crate) use super::places::InstallRefusal;

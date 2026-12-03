@@ -12,7 +12,7 @@ fn operator_request_identity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let old = last(r, "g")
     let go = prepared(mut r, old)
     pump(mut r, take go)
-    answer(mut r, old, PlaceInstalled(2u64, true))
+    answer(mut r, old, CutInstalled(2u64, true))
     let first: Bytes = clone(r.req)
     expect(is_installed(phase_on(r, r.conn)), "L49: the owner was not sent Installed")
     let mut b = restart(take r, 4u64)
@@ -566,7 +566,7 @@ fn slice3_observes_readiness_history_and_event_gaps(c: Clock, rnd: Random) -> Re
     let mut r = take r0
     pump(mut r, take go)
     let candidate = last(r, "g")
-    answer(mut r, old, PlaceInstalled(2u64, true))
+    answer(mut r, old, CutInstalled(2u64, true))
     let WorkloadAnswer(installed) = observe_answer(mut r, WorkloadAsk("g", None)) else {
         fail("expected the new workload snapshot")
     }
@@ -718,7 +718,7 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
     let old = last(r, "g")
     let go = prepared(mut r, old)
     pump(mut r, take go)
-    answer(mut r, old, PlaceInstalled(2u64, true))
+    answer(mut r, old, CutInstalled(2u64, true))
     let first: Bytes = clone(r.req)
     expect(is_installed(phase_on(r, r.conn)), "B8: initial deploy did not install")
     // Restart to confirm installed recipe & desired_digest survive durably in the catalog.

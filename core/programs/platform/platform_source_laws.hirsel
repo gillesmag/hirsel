@@ -217,7 +217,7 @@ fn install_admitted(mut r: Rig, old: launcher.Child) waits {
         runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new(),
         plan_digest: image_two())))))
     pump(mut r, take go)
-    answer(mut r, old, PlaceInstalled(2u64, true))
+    answer(mut r, old, CutInstalled(2u64, true))
 }
 
 fn incarnation_of(r: Rig) -> u64 waits {

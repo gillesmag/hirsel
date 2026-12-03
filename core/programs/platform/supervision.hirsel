@@ -23,6 +23,25 @@ pub type Input: codec + send =
     | Claim(u64, launcher.Child, Option[u64])
     | ReleaseClaim(u64, launcher.Child)
     | Collection(u64, CollectionInput)
+    | Cut(u64, CutInput)
+
+pub type CutInput: codec + send =
+    Route(launcher.Child, runner.HostCommand)
+    | Forwarded(launcher.Child, runner.HostCommand)
+    | Answer(launcher.Child, Bytes, runner.CutoverAnswer)
+    | Lost(launcher.Child)
+    | Ack(launcher.Child, launcher.Attempt)
+    | Keys
+
+pub type CutDecision: codec + send =
+    Forward
+    | Report(List[launcher.Event])
+    | HeldKeys(List[launcher.CutoverKey])
+
+type HeldCut {
+    command: Bytes,
+    answer: Option[runner.HostReply]
+}
 
 pub type CollectionInput: codec + send = Begin | Release(launcher.Attempt) | Query | End | Reset
 
@@ -62,6 +81,7 @@ pub type Effect: codec + send =
     | ReplayOpen(u64, bool)
     | Claimed(u64, bool)
     | CollectionStep(u64, CollectionDecision)
+    | CutStep(u64, CutDecision)
 
 type PendingExec {
     signal: Signal,
@@ -75,13 +95,14 @@ pub opaque type State {
     claims: Map[launcher.Group, List[launcher.Role]],
     fenced: bool,
     deferred: Map[launcher.Attempt, bool],
+    cuts: Map[launcher.CutoverKey, HeldCut],
     queue: Map[launcher.Child, Signal],
     pending: Map[u64, PendingExec]
 }
 
 pub fn initial() -> State {
     State(selected: map.new(), opens: no_openings(), children: map.new(), claims: map.new(),
-        fenced: false, deferred: map.new(), queue: map.new(), pending: map.new())
+        fenced: false, deferred: map.new(), cuts: map.new(), queue: map.new(), pending: map.new())
 }
 
 pub fn children(s: State) -> View[Map[launcher.Child, launcher.ChildState]] in s noalloc {
@@ -190,6 +211,7 @@ pub fn turn(take state: State, input: Input, now: u64) -> (State, List[Effect]) 
     let mut out: List[Effect] = list.new()
     match input {
         Hello => (),
+        Cut(op, action) => list.push(mut out, CutStep(op, cutover(mut s, action))),
         Collection(op, action) => list.push(mut out, CollectionStep(op, collection(mut s, action))),
         Claim(op, child, old) => list.push(mut out, Claimed(op, claim_store(mut s, child, old))),
         ReleaseClaim(_, child) => release_claim(mut s, child),
@@ -544,4 +566,106 @@ pub fn collection(mut s: State, action: CollectionInput) -> CollectionDecision {
             DropAll
         },
     }
+}
+
+fn cut_key(old: launcher.Child, token: Bytes) -> Option[launcher.CutoverKey] {
+    if list.len(token) != 16u64 {
+        return None
+    }
+    let mut at = 0u64
+    let Ok(hi) = std.codec.take_u64(token, mut at) else {
+        return None
+    }
+    let Ok(lo) = std.codec.take_u64(token, mut at) else {
+        return None
+    }
+    Some(launcher.CutoverKey(old: clone(old), attempt: launcher.Attempt(hi: hi, lo: lo)))
+}
+
+fn cut_route(mut s: State, old: launcher.Child, command: runner.HostCommand, sent: bool) ->
+    CutDecision {
+    let candidate = match command {
+        HostCutover(token, ..) => cut_key(old, token),
+        _ => return Forward,
+    }
+    let Some(take key) = take candidate else {
+        return Report([Placed(clone(old), PlaceRefused("a malformed cutover attempt"))])
+    }
+    let codec: std.codec.Codec[runner.HostCommand] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    if let Error(_) = std.codec.encode(codec, mut raw, command) {
+        fail("cutover encoding")
+    }
+    if let Some(kept) = map.get(s.cuts, key) {
+        if raw != kept.command {
+            return Report(
+                [Placed(clone(old), PlaceRefused("a different cutover holds this attempt"))])
+        }
+        if let Some(answer) = kept.answer {
+            return Report([CutoverResult(clone(old), key.attempt, clone(answer))])
+        }
+        return Report(list.new())
+    }
+    if sent {
+        map.insert(mut s.cuts, take key, HeldCut(command: take raw, answer: None))
+        return Report(list.new())
+    }
+    Forward
+}
+
+pub fn cutover(mut s: State, action: CutInput) -> CutDecision {
+    match action {
+        Route(c, command) => cut_route(mut s, c, command, false),
+        Forwarded(c, command) => cut_route(mut s, c, command, true),
+        Ack(c, a) => {
+            let _ = map.remove(mut s.cuts, launcher.CutoverKey(old: clone(c), attempt: a))
+            Report(list.new())
+        },
+        Answer(c, token, outcome) => {
+            let Some(take key) = cut_key(c, token) else {
+                return Report(list.new())
+            }
+            let saved = map.update(mut s.cuts, key, scoped fn(mut cut: HeldCut) -> bool {
+                if let Some(_) = cut.answer {
+                    return false
+                }
+                cut.answer = Some(runner.catalog_cutover(outcome))
+                true
+            })
+            if saved == Some(true) {
+                Report([CutoverResult(clone(c), key.attempt, runner.catalog_cutover(outcome))])
+            } else {
+                Report(list.new())
+            }
+        },
+        Lost(c) => {
+            let mut lost: List[launcher.CutoverKey] = list.new()
+            for (key, cut) in s.cuts {
+                if key.old == c {
+                    if let None = cut.answer {
+                        list.push(mut lost, clone(key))
+                    }
+                }
+            }
+            let mut events: List[launcher.Event] = list.new()
+            for key in lost {
+                let _ = map.update(mut s.cuts, key, scoped fn(mut cut: HeldCut) {
+                    cut.answer = Some(PlaceUncertain)
+                })
+                list.push(mut events, CutoverResult(clone(c), key.attempt, PlaceUncertain))
+            }
+            Report(take events)
+        },
+        Keys => {
+            let mut keys: List[launcher.CutoverKey] = list.new()
+            for (key, _) in s.cuts {
+                list.push(mut keys, clone(key))
+            }
+            HeldKeys(take keys)
+        },
+    }
+}
+
+pub fn held_cuts(s: State) -> u64 noalloc {
+    map.len(s.cuts)
 }

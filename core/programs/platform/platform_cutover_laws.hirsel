@@ -12,7 +12,7 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut a = restart(take r0, 4u64)
     expect(gens(a, "g") == one(2u64) && launcher.forwards(a.f) == 1u64,
         "L44: before Start, the candidate or the cutover was not sent again")
-    answer(mut a, old, PlaceInstalled(2u64, true))
+    answer(mut a, old, CutInstalled(2u64, true))
     expect(is_dirty(a, "g", 2u64) && committed_once(a),
         "L44 before Start: not one install committed to NEW's root with OLD retained and the hold released")
     expect(collection_keeps(mut a, true, true),
@@ -26,7 +26,7 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut b2 = restart(take b, 4u64)
     expect(list.len(gens(b2, "g")) == 0u64 && launcher.forwards(b2.f) == 1u64,
         "L44: before forwarding, the candidate started again or the cutover was not sent once")
-    answer(mut b2, old1, PlaceInstalled(2u64, true))
+    answer(mut b2, old1, CutInstalled(2u64, true))
     expect(is_dirty(b2, "g", 2u64) && committed_once(b2),
         "L44 before forwarding: not one install committed to NEW's root with OLD retained and the hold released")
     expect(collection_keeps(mut b2, true, true),
@@ -38,7 +38,7 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut d2 = restart(take d, 4u64)
     expect(launcher.forwards(d2.f) == 1u64 && is_dirty(d2, "g", 1u64),
         "L44: during the install, the re-send reached OLD again or the row moved")
-    answer(mut d2, old2, PlaceInstalled(2u64, true))
+    answer(mut d2, old2, CutInstalled(2u64, true))
     expect(is_dirty(d2, "g", 2u64) && committed_once(d2),
         "L44 during the install: not one install committed to NEW's root with OLD retained and the hold released")
     expect(collection_keeps(mut d2, true, true),
@@ -50,7 +50,7 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     pump(mut e, take go3)
     let new3 = last(e, "g")
     let attempt = deploy_attempt(e)
-    let _ = launcher.cutover_reply(mut e.f, old3, PlaceInstalled(2u64, true))
+    let _ = observed_cut(mut e, old3, CutInstalled(2u64, true))
     let _ = launcher.end(mut e.f, old3, Code(0i32), Some(None))
     let inventory = launcher.handle(mut e.f, Hello)
     let mut resume = apply(mut e, Got(clone(inventory[0u64])))
@@ -103,7 +103,7 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut q = take r5
     pump(mut q, take go5)
     let new5 = last(q, "g")
-    let _ = launcher.cutover_reply(mut q.f, old5, PlaceInstalled(2u64, true))
+    let _ = observed_cut(mut q, old5, CutInstalled(2u64, true))
     let _ = launcher.end(mut q.f, old5, Code(0i32), Some(None))
     let _ = launcher.end(mut q.f, new5, Code(0i32), Some(None))
     let q2 = restart(take q, 4u64)
@@ -132,7 +132,7 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let (r4, old4, go4) = cut_case(c, rnd)
     let mut l = take r4
     pump(mut l, take go4)
-    let _ = launcher.cutover_reply(mut l.f, old4, PlaceInstalled(2u64, true))
+    let _ = observed_cut(mut l, old4, CutInstalled(2u64, true))
     let l2 = restart_bare(take l, 4u64)
     match deploy_outcome(l2.h, "g") {
         Some(Undecided(_)) => (),
@@ -260,7 +260,7 @@ fn aborted_candidate_never_receives_a_serving_route(c: Clock, rnd: Random) -> Re
     pump(mut host_case, take reply)
     expect(launcher.routes_to(host_case.f, old) && !launcher.routes_to(host_case.f, candidate),
         "Store acceptance routed the uncommitted candidate")
-    answer(mut host_case, old, PlaceDrift)
+    answer(mut host_case, old, CutDrift)
     expect(launcher.routes_to(host_case.f, old) && !launcher.routes_to(host_case.f, candidate),
         "cut abort routed the candidate")
     let mut selected_old = false
@@ -400,7 +400,7 @@ fn row_drift_reprepares_without_pause(c: Clock, rnd: Random) -> Result[(), ()] w
     finish(mut r, child, Code(0i32), None)
     expect(asked_of(r, 2) == 1 && launcher.forwards(r.f) == 1,
         "bounded paused round failed to reach cutover")
-    answer(mut r, old, PlaceDrift)
+    answer(mut r, old, CutDrift)
     let mut unpaused = false
     for q in r.asked {
         if let Command(who, HostExport(attempt, held)) = q {

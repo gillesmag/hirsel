@@ -247,7 +247,7 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     expect(!awaits(phase_on(r, d), "", "") && awaits(phase_on(r, j), "Clock", ""),
         "a root lost its individual grant policy")
     let old_db = stack_law_prepare(mut r, "db", first)
-    answer(mut r, old_db, PlaceInstalled(2u64, true))
+    answer(mut r, old_db, CutInstalled(2u64, true))
     let receipts = stack_law_receipts(mut r, digest)
     let approval = stack_law_approval(receipts[1u64])
     let early_health = stack_law_send(mut r, healthy_root)
@@ -258,7 +258,7 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     let failed = r.a
     stack_law_admit(mut r, failed, "")
     let failed_old = stack_law_prepare(mut r, "started", failed)
-    answer(mut r, failed_old, PlaceRefused("test cutover refusal"))
+    answer(mut r, failed_old, CutRefused("test cutover refusal"))
     answer_opened(mut r, "db", 2u64)
     let ready_health = stack_law_send(mut r, healthy_root)
     expect(option.is_some(phase_on(r, ready_health)), "accepted candidate did not satisfy healthy")
@@ -286,7 +286,7 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
         "saved exact approval did not resume admission")
     stack_law_admit(mut r, approved, "Clock")
     let old_job = stack_law_prepare(mut r, "job", approved)
-    answer(mut r, old_job, PlaceInstalled(2u64, true))
+    answer(mut r, old_job, CutInstalled(2u64, true))
     let blocked = stack_law_send(mut r, completed)
     expect(errored(r, blocked, BusyClass), "installed job was treated as successful")
     let installed = stack_law_receipts(mut r, digest)
@@ -366,14 +366,14 @@ fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()]
     let hub_a = r.a
     stack_law_admit(mut r, hub_a, "")
     let old_hub = stack_law_prepare(mut r, "hub", hub_a)
-    answer(mut r, old_hub, PlaceInstalled(2u64, true))
+    answer(mut r, old_hub, CutInstalled(2u64, true))
     answer_opened(mut r, "hub", 2u64)
     // Install api v1.
     let _ = stack_law_send(mut r, api_v1)
     let api_a = r.a
     stack_law_admit(mut r, api_a, "")
     let old_api = stack_law_prepare(mut r, "api", api_a)
-    answer(mut r, old_api, PlaceInstalled(2u64, true))
+    answer(mut r, old_api, CutInstalled(2u64, true))
     answer_opened(mut r, "api", 2u64)
     let admits_after_v1 = admits(r)
     // 1. Repeated identical StackSave (previous: None) returns AlreadyAt immediately.
@@ -412,7 +412,7 @@ fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()]
     feed(mut r,
         [Admitted(attempt, image_three(), summary_of(1u64, 1u64, launcher.no_grants()), "")])
     let old_api_v2 = stack_law_prepare_after(mut r, "api", attempt, image_three(), 2u64)
-    answer(mut r, old_api_v2, PlaceInstalled(3u64, true))
+    answer(mut r, old_api_v2, CutInstalled(3u64, true))
     expect(is_installed(phase_on(r, api_conn)), "B8 stack: changed api did not install")
     answer_opened(mut r, "api", 3u64)
     // Each root can carry its own desired bytes. Only api's desired row changed.
@@ -450,7 +450,7 @@ fn stack_already_at_preserves_structure_and_runs_unchanged_jobs(c: Clock, rnd: R
         let a = r.a
         stack_law_admit(mut r, a, "")
         let old = stack_law_prepare(mut r, names[i], a)
-        answer(mut r, old, PlaceInstalled(2u64, true))
+        answer(mut r, old, CutInstalled(2u64, true))
         answer_opened(mut r, names[i], 2u64)
     }
     let a = stack_law_root_with(r, "a", 650u64, image_two(), b"v1", list.new())
@@ -482,7 +482,7 @@ fn stack_already_at_preserves_structure_and_runs_unchanged_jobs(c: Clock, rnd: R
     let attempt = r.a
     stack_law_admit(mut r, attempt, "")
     let old = stack_law_prepare_after(mut r, "b", attempt, image_two(), 2u64)
-    answer(mut r, old, PlaceInstalled(3u64, true))
+    answer(mut r, old, CutInstalled(3u64, true))
     expect(is_installed(phase_on(r, conn)), "the unchanged job did not install")
     let installed = stack_law_receipts(mut r, with_job)
     let selected = stack_law_selection(installed[0u64].candidate)
@@ -548,7 +548,7 @@ fn stack_rollback_resolves_current_and_historical_revisions(c: Clock, rnd: Rando
     let db_a1 = r.a
     stack_law_admit(mut r, db_a1, "")
     let old_db1 = stack_law_prepare(mut r, "db", db_a1)
-    answer(mut r, old_db1, PlaceInstalled(2u64, true))
+    answer(mut r, old_db1, CutInstalled(2u64, true))
     answer_opened(mut r, "db", 2u64)
     // While api_v1 is open, StackRollbackAsk must return BusyClass.
     let api_conn = stack_law_send(mut r, api_v1)
@@ -558,7 +558,7 @@ fn stack_rollback_resolves_current_and_historical_revisions(c: Clock, rnd: Rando
     // Finish api v1 -> activation 2.
     stack_law_admit(mut r, api_a1, "")
     let old_api1 = stack_law_prepare(mut r, "api", api_a1)
-    answer(mut r, old_api1, PlaceInstalled(2u64, true))
+    answer(mut r, old_api1, CutInstalled(2u64, true))
     answer_opened(mut r, "api", 2u64)
     finish(mut r, old_api1, Code(0i32), None)
     hang_up(mut r, api_conn)
@@ -618,7 +618,7 @@ fn stack_rollback_resolves_current_and_historical_revisions(c: Clock, rnd: Rando
         plan_bytes(operator.no_triggers()))
     old_says(mut r, old_api2, PlaceImported(image_three(), runner.ImportedMigration(
         digest: digest_of(list.new()), changes: list.new(), plan_digest: image_three())))
-    answer(mut r, old_api2, PlaceInstalled(3u64, true))
+    answer(mut r, old_api2, CutInstalled(3u64, true))
     expect(is_installed(phase_on(r, api2_conn)), "api_v2 did not install")
     answer_opened(mut r, "api", 3u64)
     finish(mut r, old_api2, Code(0i32), None)
@@ -678,7 +678,7 @@ fn stack_rollback_resolves_current_and_historical_revisions(c: Clock, rnd: Rando
         plan_bytes(operator.no_triggers()))
     old_says(mut r, old_api3, PlaceImported(image_two(), runner.ImportedMigration(
         digest: digest_of(list.new()), changes: list.new(), plan_digest: image_two())))
-    answer(mut r, old_api3, PlaceInstalled(4u64, true))
+    answer(mut r, old_api3, CutInstalled(4u64, true))
     expect(is_installed(phase_on(r, rb_conn)),
         "rollback execution did not install restored release")
     unplug(mut r)

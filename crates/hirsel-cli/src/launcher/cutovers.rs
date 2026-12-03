@@ -1,103 +1,103 @@
-//! Cutover coalescing: a cutover is kept by (OLD, attempt) from its first forward until the
-//! host's `CutoverAck`, so an identical re-send is forwarded once and answered with OLD's
-//! saved reply.
-use super::session::{Attempt, Child, Event, HostCommand, HostReply};
-use std::collections::BTreeMap;
+//! Native encoding of child-bound cutover observations for the Hirsel supervisor.
+use super::session::{
+    Attempt, Child, CutoverAnswer, Event, HostCommand, Reader, Wire, Writer, malformed,
+};
+use super::{Images, Launcher};
+use std::io;
 
-/// A cutover forwarded to OLD, kept from first forward until the host's `CutoverAck`.
-struct Forwarded {
-    command: HostCommand,
-    reply: Option<HostReply>,
+pub(super) enum Cut<'a> {
+    Route(&'a Child, &'a HostCommand),
+    Forwarded(&'a Child, &'a HostCommand),
+    Answer(&'a Child, &'a [u8], &'a CutoverAnswer),
+    Lost(&'a Child),
+    Ack(&'a Child, Attempt),
+    Keys,
 }
 
-#[derive(Default)]
-pub(super) struct Cutovers {
-    held: BTreeMap<(Child, Attempt), Forwarded>,
-}
-
-/// Where a host command to a child goes.
-pub(super) enum Route {
-    /// Forward it to the child; a cutover is kept under its key once forwarded.
-    Forward(Option<(Child, Attempt)>),
-    /// A held cutover answers it, with this event if any.
-    Held(Option<Event>),
-}
-
-impl Cutovers {
-    pub(super) fn route(&self, child: &Child, command: &HostCommand) -> Route {
-        let key = match command {
-            HostCommand::Cutover(a, ..) => <[u8; 16]>::try_from(a.as_slice()).ok().map(|a| {
-                let hi = u64::from_le_bytes(a[..8].try_into().unwrap());
-                let lo = u64::from_le_bytes(a[8..].try_into().unwrap());
-                (child.clone(), Attempt { hi, lo })
-            }),
-            _ => None,
-        };
-        let Some(held) = key.as_ref().and_then(|key| self.held.get(key)) else {
-            return Route::Forward(key);
-        };
-        let (child, attempt) = key.unwrap();
-        if held.command != *command {
-            return Route::Held(Some(Event::Placed(
-                child,
-                HostReply::Refused("a different cutover holds this attempt".into()),
-            )));
+impl Cut<'_> {
+    pub(super) fn put(&self, w: &mut Writer) {
+        match self {
+            Self::Route(c, command) | Self::Forwarded(c, command) => {
+                w.u32(u32::from(matches!(self, Self::Forwarded(..))));
+                c.put(w);
+                command.put(w);
+            }
+            Self::Answer(c, id, answer) => {
+                w.u32(2);
+                c.put(w);
+                w.bytes(id);
+                answer.put(w);
+            }
+            Self::Lost(c) => {
+                w.u32(3);
+                c.put(w);
+            }
+            Self::Ack(c, attempt) => {
+                w.u32(4);
+                c.put(w);
+                attempt.put(w);
+            }
+            Self::Keys => w.u32(5),
         }
-        Route::Held(
-            held.reply
-                .clone()
-                .map(|reply| Event::CutoverResult(child, attempt, reply)),
-        )
     }
+}
 
-    pub(super) fn forwarded(&mut self, key: (Child, Attempt), command: &HostCommand) {
-        self.held.insert(
-            key,
-            Forwarded {
-                command: command.clone(),
-                reply: None,
-            },
-        );
+pub(super) enum Decision {
+    Forward,
+    Report(Vec<Event>),
+    Keys(Vec<(Child, Attempt)>),
+}
+
+impl Decision {
+    pub(super) fn read(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(match r.u32()? {
+            0 => Self::Forward,
+            1 => Self::Report(
+                (0..r.count(4)?)
+                    .map(|_| Event::get(r))
+                    .collect::<io::Result<_>>()?,
+            ),
+            2 => Self::Keys(
+                (0..r.count(4)?)
+                    .map(|_| Ok((Child::get(r)?, Attempt::get(r)?)))
+                    .collect::<io::Result<_>>()?,
+            ),
+            _ => return Err(malformed("cutover decision")),
+        })
     }
+}
 
-    /// OLD's next answer after a forwarded cutover is that cutover's; a held-write
-    /// acknowledgement is a notice. The event is the cutover's result when `reply` is one.
-    pub(super) fn answer(&mut self, child: &Child, reply: &HostReply) -> Option<Event> {
-        if matches!(
-            reply,
-            HostReply::Opened(_)
-                | HostReply::WriteAck(_)
-                | HostReply::StoreMismatch(..)
-                | HostReply::Deposed(..)
-        ) {
-            return None;
+impl<I: Images> Launcher<I> {
+    pub(super) fn settle_cut(&mut self, action: Cut<'_>) {
+        match self.supervisor.cut(action) {
+            Some(Decision::Report(events)) => self.session.extend(events),
+            None => {}
+            _ => self.supervisor.invalid_cut(),
         }
-        let ((c, a), forwarded) = self
-            .held
-            .iter_mut()
-            .find(|((c, _), f)| c == child && f.reply.is_none())?;
-        forwarded.reply = Some(reply.clone());
-        Some(Event::CutoverResult(c.clone(), *a, reply.clone()))
     }
 
-    /// OLD ended with a forwarded cutover unanswered: the launcher cannot tell whether it
-    /// installed, so its saved reply is Uncertain.
-    pub(super) fn exited(&mut self, child: &Child) -> Vec<Event> {
-        let mut events = Vec::new();
-        for ((c, a), forwarded) in &mut self.held {
-            if c == child && forwarded.reply.is_none() {
-                forwarded.reply = Some(HostReply::Uncertain);
-                events.push(Event::CutoverResult(c.clone(), *a, HostReply::Uncertain));
+    pub(super) fn route_cut(&mut self, child: &Child, command: &HostCommand) -> bool {
+        match self.supervisor.cut(Cut::Route(child, command)) {
+            Some(Decision::Forward) => true,
+            Some(Decision::Report(events)) => {
+                self.session.extend(events);
+                false
+            }
+            None => false,
+            _ => {
+                self.supervisor.invalid_cut();
+                false
             }
         }
-        events
     }
 
-    pub(super) fn ack(&mut self, child: Child, attempt: Attempt) {
-        self.held.remove(&(child, attempt));
-    }
-
-    pub(super) fn held(&self) -> Vec<(Child, Attempt)> {
-        self.held.keys().cloned().collect()
+    pub(super) fn held_cuts(&mut self) -> Option<Vec<(Child, Attempt)>> {
+        match self.supervisor.cut(Cut::Keys)? {
+            Decision::Keys(keys) => Some(keys),
+            _ => {
+                self.supervisor.invalid_cut();
+                None
+            }
+        }
     }
 }

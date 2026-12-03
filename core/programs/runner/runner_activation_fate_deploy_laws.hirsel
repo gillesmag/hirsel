@@ -221,7 +221,7 @@ fn control_law_run(take test: ControlLaw) -> Result[(), store.Error] waits {
         }
     }, scoped fn(reply: HostReply) -> bool waits {
         if lost {
-            if let PlaceInstalled(_, _) = reply {
+            if let PlaceCutover(_, CutInstalled(_, _)) = reply {
                 return false
             }
         }
@@ -739,9 +739,10 @@ fn hosted_row_refusal_releases_pause(d: Dir, c: Clock, r: Random, tasks: Tasks, 
         fail("OLD did not enter the final pause")
     }
     deploy_law_send(mut old_out, HostCutover(clone(attempt), take digest, 30000u64, true))
-    let Some(PlaceDrift) = deploy_law_receive(mut old_in, c) else {
+    let Some(PlaceCutover(decided, CutDrift)) = deploy_law_receive(mut old_in, c) else {
         fail("OLD accepted a stale kept round")
     }
+    assert(decided == attempt)
     deploy_law_send(mut old_out, HostExport(clone(attempt), true))
     let Some(PlaceRefused("Expired")) = deploy_law_receive(mut old_in, c) else {
         fail("OLD retried under the pause")

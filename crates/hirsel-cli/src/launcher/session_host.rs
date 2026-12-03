@@ -1,6 +1,6 @@
 use super::{
-    ClaimClass, HostCommand, HostReply, InstallRefusal, Origin, PlaceReady, Reader, Wire, Writer,
-    malformed,
+    ClaimClass, CutoverAnswer, HostCommand, HostReply, InstallRefusal, Origin, PlaceReady, Reader,
+    Wire, Writer, malformed,
 };
 use std::io;
 
@@ -217,6 +217,34 @@ impl Wire for PlaceReady {
     }
 }
 
+impl Wire for CutoverAnswer {
+    fn put(&self, w: &mut Writer) {
+        match self {
+            Self::Installed(version, waiting) => {
+                w.u32(0);
+                w.u64(*version);
+                w.bool(*waiting);
+            }
+            Self::Drift => w.u32(1),
+            Self::Refused(reason) => {
+                w.u32(2);
+                w.bytes(reason.as_bytes());
+            }
+            Self::Uncertain => w.u32(3),
+        }
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(match r.u32()? {
+            0 => Self::Installed(r.u64()?, r.bool()?),
+            1 => Self::Drift,
+            2 => Self::Refused(r.string()?),
+            3 => Self::Uncertain,
+            _ => return Err(malformed("cutover answer tag")),
+        })
+    }
+}
+
 impl Wire for HostReply {
     fn put(&self, w: &mut Writer) {
         match self {
@@ -297,6 +325,11 @@ impl Wire for HostReply {
                 w.bytes(body);
             }
             Self::Staged(version, describe) => (w.u32(17), w.u64(*version), w.bytes(describe)).2,
+            Self::Cutover(attempt, answer) => {
+                w.u32(20);
+                w.bytes(attempt);
+                answer.put(w);
+            }
             Self::Flight(sample) => {
                 w.u32(19);
                 w.bool(sample.deadline_miss);
@@ -361,6 +394,7 @@ impl Wire for HostReply {
                 suppressed: r.u64()?,
                 lost: r.u64()?,
             }),
+            20 => Self::Cutover(r.bytes()?, CutoverAnswer::get(r)?),
             _ => return Err(malformed("host reply tag")),
         })
     }

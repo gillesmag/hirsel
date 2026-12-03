@@ -473,7 +473,12 @@ fn host_reader(take reader: HostReader) -> () waits {
             continue
         }
         if !accepted {
-            let _ = channel.send(answer, PlaceRefused("Store acceptance required"))
+            let reply: HostReply = match request {
+                HostCutover(a, ..) => PlaceCutover(clone(a),
+                    CutRefused("Store acceptance required")),
+                _ => PlaceRefused("Store acceptance required"),
+            }
+            let _ = channel.send(answer, take reply)
             continue
         }
         let host_result: HostReply = match take request {
@@ -651,7 +656,7 @@ fn host_export(head: Sender[HeadInput], scratch: Dir, attempt: Bytes, retry: boo
 fn host_cutover(head: Sender[HeadInput], attempt: Bytes, digest: Bytes, deadline: u64) ->
     HostReply waits {
     let Some(take cut) = host_cut_request(attempt, digest, deadline) else {
-        return PlaceRefused("ExportMismatch")
+        return PlaceCutover(clone(attempt), CutRefused("ExportMismatch"))
     }
     let mut work = Some(take cut)
     let response = host_head(head, scoped fn(take host_result: Sender[Result[(u64, bool),
@@ -660,7 +665,7 @@ fn host_cutover(head: Sender[HeadInput], attempt: Bytes, digest: Bytes, deadline
         let command = box.new(CutoverWork(request: take request, result_to: take host_result))
         Ok(StartCutover(take command))
     })
-    cutover_reply(take response)
+    cutover_reply(attempt, take response)
 }
 
 fn host_cut_request(attempt: Bytes, digest: Bytes, deadline: u64) -> Option[store.Cutover] {
@@ -674,14 +679,31 @@ fn host_cut_request(attempt: Bytes, digest: Bytes, deadline: u64) -> Option[stor
     Some(store.Cutover(attempt: clone(attempt), digest: hash, deadline: deadline))
 }
 
-fn cutover_reply(take response: Option[Result[(u64, bool), store.DeployError]]) -> HostReply {
-    match take response {
-        Some(Ok((version, waiting))) => PlaceInstalled(version, waiting),
-        Some(Error(Drift)) => PlaceDrift,
-        Some(Error(Store(Poisoned(_)))) => PlaceUncertain,
-        Some(Error(why)) => PlaceRefused(host_refusal(why)),
-        None => PlaceUncertain,
+pub type CutoverAnswer: codec + send =
+    CutInstalled(u64, bool)
+    | CutDrift
+    | CutRefused(String)
+    | CutUncertain
+
+pub fn catalog_cutover(outcome: CutoverAnswer) -> HostReply {
+    match outcome {
+        CutInstalled(version, waiting) => PlaceInstalled(version, waiting),
+        CutDrift => PlaceDrift,
+        CutRefused(reason) => PlaceRefused(clone(reason)),
+        CutUncertain => PlaceUncertain,
     }
+}
+
+fn cutover_reply(attempt: Bytes, take response: Option[Result[(u64, bool), store.DeployError]]) ->
+    HostReply {
+    let outcome: CutoverAnswer = match take response {
+        Some(Ok((version, waiting))) => CutInstalled(version, waiting),
+        Some(Error(Drift)) => CutDrift,
+        Some(Error(Store(Poisoned(_)))) => CutUncertain,
+        Some(Error(why)) => CutRefused(host_refusal(why)),
+        None => CutUncertain,
+    }
+    PlaceCutover(clone(attempt), take outcome)
 }
 
 pub type HostCommand: codec + send =
@@ -826,3 +848,4 @@ pub type HostReply: codec + send =
     | PlaceStaged(u64, Bytes)
     | PlaceRows(Bytes)
     | PlaceFlight(FlightSample)
+    | PlaceCutover(Bytes, CutoverAnswer)

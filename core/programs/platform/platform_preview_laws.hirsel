@@ -178,7 +178,7 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
         runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new(),
         plan_digest: image_two())))))
     pump(mut u, take cut)
-    answer(mut u, old, PlaceInstalled(2u64, true))
+    answer(mut u, old, CutInstalled(2u64, true))
     expect(is_installed(status_of(mut u, held_d)), "L54: the decided deploy was not Installed")
     unplug(mut u)
 }
@@ -259,7 +259,7 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
         runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new(),
         plan_digest: image_two())))))
     pump(mut r, take cut)
-    answer(mut r, old, PlaceInstalled(2u64, true))
+    answer(mut r, old, CutInstalled(2u64, true))
     expect(committed_once(r), "L54: the proposed source did not install NEW once")
     let mut recovered = restart(take r, 4u64)
     expect(is_installed(status_of(mut recovered, publication)),
@@ -1864,7 +1864,7 @@ fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
     let old_live = last(r, live)
     let old_sibling = last(r, sibling)
     child_prepare(mut r, old_sibling, new_image)
-    answer(mut r, old_sibling, PlaceRefused("ExportMismatch"))
+    answer(mut r, old_sibling, CutRefused("ExportMismatch"))
     let failed = observe_workload(mut r, sibling)
     expect(failed.assembly == old_image, "R4: failed child left its old assembly")
     expect(failed.template_failure == Some("ExportMismatch"), "R4: the refusal was not recorded")
@@ -1873,7 +1873,7 @@ fn class_rollout_approved_template(d: Dir, c: Clock, rnd: Random, tasks: Tasks) 
         _ => false
     }, "R4: failed child did not keep serving its old assembly")
     child_prepare(mut r, old_live, new_image)
-    answer(mut r, old_live, PlaceInstalled(2u64, true))
+    answer(mut r, old_live, CutInstalled(2u64, true))
     answer_opened(mut r, live, 2u64)
     let now_live = observe_workload(mut r, live)
     expect(now_live.assembly == new_image && selected_for_serving(r, last(r, live)),
