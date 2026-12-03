@@ -339,9 +339,6 @@
     "raise_revision": 5,
     "reason": "tls9-mtls-build-9086"
   },
-  "crates/hirsel-rt-kernel/src/tasks/mod.rs": {
-    "lines": 2936
-  },
   "crates/hirsel-rt-kernel/src/units_check.rs": {
     "lines": 1256
   }

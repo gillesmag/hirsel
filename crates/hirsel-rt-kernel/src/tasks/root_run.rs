@@ -634,6 +634,174 @@ pub enum Resume {
     Port,
 }
 
+/// # Safety
+/// The idle serial dispatcher has exclusive custody of the root and its heap.
+unsafe fn trim_run_heap(root: *mut Task) {
+    // SAFETY: the run pins the root context, and this dispatcher has custody.
+    unsafe {
+        if let Some(heap) = (*(*root).running.context).existing_heap()
+            && heap.pending()
+        {
+            heap.trim();
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RunPtr(*mut Scheduler);
+
+impl RunPtr {
+    /// The dispatcher exclusively owns the run. With `resume`, a pooled run
+    /// whose tasks all gave their stacks back leaves the dispatcher instead
+    /// of parking its Unit inside it: the turn ends `Parked` with nothing of
+    /// the run on this stack, and the next turn continues from `resume`.
+    unsafe fn dispatch_serial(self, root: *mut Task, mut resume: Option<&mut Resume>) -> Turn {
+        // SAFETY: only this thread reads or writes task and scheduler state.
+        unsafe {
+            let run = self.0;
+            let idle = &raw mut (*run).idle;
+            let previous = crate::tasks::current_task();
+            let mut direct = ptr::null_mut::<Task>();
+            let mut resumed = match &mut resume {
+                Some(resume) => std::mem::replace(&mut **resume, Resume::Fresh),
+                None => Resume::Fresh,
+            };
+            if resumed == Resume::Idle {
+                resumed = Resume::Fresh;
+                (*run).after_idle_park();
+            }
+            loop {
+                if (*root).state == State::Ended || crate::run_stop::is_ended() {
+                    break;
+                }
+                #[cfg(feature = "record")]
+                let popped = direct.is_null();
+                let task = if direct.is_null() {
+                    // An idle native run can collect readiness in its wait.
+                    // Ready tokens are still applied before any expired timer.
+                    let run = &mut *run;
+                    let (wait_for_net, release) = if resumed == Resume::Net {
+                        resumed = Resume::Fresh;
+                        run.take_wakes(Some(0));
+                        (true, None)
+                    } else {
+                        #[cfg(feature = "record")]
+                        let no_live_tapes = run.tape.is_none();
+                        #[cfg(not(feature = "record"))]
+                        let no_live_tapes = true;
+                        let wait_for_net = !run.net.is_null()
+                            && run.runnable.is_empty()
+                            && no_live_tapes
+                            && run.cancels.is_empty()
+                            && !run.readies.has_pending()
+                            && (run.has_outside_wait() || run.lang_waits());
+                        let untied = crate::units::on_unit();
+                        if wait_for_net {
+                            trim_run_heap(root);
+                        }
+                        let (timeout, release) = if wait_for_net && untied {
+                            (HostDeadline::poll_timeout(run.timers.deadline()), None)
+                        } else if wait_for_net {
+                            run.net_idle_wait(HostDeadline::poll_timeout(run.timers.deadline()))
+                        } else {
+                            (Some(0), None)
+                        };
+                        // mc-units-proto: HIRSEL_XSPIN busy-polls instead of sleeping.
+                        let timeout = crate::units::spin().then_some(Some(0)).unwrap_or(timeout);
+                        if untied && timeout != Some(0) {
+                            // mc-units-untied: the unit parks; any worker resumes it.
+                            if run.mounted == 0
+                                && let Some(resume) = &mut resume
+                            {
+                                **resume = Resume::Net;
+                                return Turn::Parked(run.timers.deadline());
+                            }
+                            crate::units::park(run.timers.deadline());
+                            run.take_wakes(Some(0));
+                        } else {
+                            if untied {
+                                crate::units::maybe_yield();
+                            }
+                            run.take_wakes(timeout);
+                        }
+                        (wait_for_net, release)
+                    };
+                    let task = run.pop();
+                    if task.is_null() {
+                        if release.is_some_and(HostDeadline::expired) {
+                            run.release_net_idle(root);
+                        }
+                        if !wait_for_net {
+                            if run.share_heap {
+                                trim_run_heap(root);
+                            }
+                            if let Some(deadline) = run.idle(root, resume.is_some())
+                                && let Some(resume) = &mut resume
+                            {
+                                **resume = Resume::Idle;
+                                return Turn::Parked(deadline);
+                            }
+                        }
+                        continue;
+                    }
+                    task
+                } else {
+                    std::mem::replace(&mut direct, ptr::null_mut())
+                };
+                if (*task).stack.is_none() {
+                    match (*self.0).stacks.try_take() {
+                        Ok(stack) => mount(task, stack),
+                        Err(stop) => {
+                            crate::run_stop::record(stop);
+                            break;
+                        }
+                    }
+                }
+                #[cfg(feature = "record")]
+                if popped {
+                    (*run).record_turn(task);
+                }
+                unsafe { crate::tasks::running::bind(task.cast()) };
+                (*task).state = State::Running;
+                (*run).mark_warm(task);
+                #[cfg(feature = "prof")]
+                prof_dispatch(task, true);
+                abi::task_resume((*task).running.context);
+                let prev_idle = crate::worker_fault::set_idle_ptr(idle);
+                switch_to_task(task, idle);
+                if (*task).state != State::Ended {
+                    crate::code::promote_worker_borrows(task);
+                }
+                #[cfg(feature = "prof")]
+                prof_dispatch(task, false);
+                crate::fiber::guard((0, 0, 0));
+                crate::worker_fault::set_idle_ptr(prev_idle);
+                crate::funding::Funding::unbind();
+                unsafe { crate::tasks::running::bind(previous.cast()) };
+                if crate::run_stop::is_ended() {
+                    break;
+                }
+                match (*task).state {
+                    State::Ended => recycle_ended(self.0, task),
+                    State::Provider => {
+                        if (*task).stackless {
+                            (*self.0).stacks.recycle(unmount(task));
+                        }
+                        if (*run).wake_operation(task, Wake::Parked) {
+                            direct = task;
+                        }
+                    }
+                    _ if (*task).stackless => {
+                        (*self.0).stacks.recycle(unmount(task));
+                    }
+                    _ => {}
+                }
+            }
+            Turn::Done(())
+        }
+    }
+}
+
 impl crate::units::HostPool {
     /// Start a checked root in its installed execution. Retirement runs on a worker's
     /// host stack after the last Unit, including helpers, has left the execution.

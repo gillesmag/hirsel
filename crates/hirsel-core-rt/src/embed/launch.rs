@@ -727,12 +727,6 @@ impl LaunchedPlace {
             let _ = join.join();
         }
     }
-
-    pub(crate) fn join_only(&self) {
-        if let Some(join) = self.worker.lock().unwrap().take() {
-            let _ = join.join();
-        }
-    }
 }
 
 #[test]
