@@ -352,6 +352,11 @@ type ServeTransport {
     only: Option[u64],
 }
 
+type ServeWakePhase {
+    sink: Telemetry,
+    note: fn(Telemetry, u64) -> (),
+}
+
 type ServeDrain {
     events: Sender[LifeEvent],
     head: Sender[HeadInput],
@@ -361,7 +366,7 @@ type ServeDrain {
     idle: Option[u64],
     first_write: Option[Sender[u64]],
     report: Option[Stderr],
-    telemetry: Option[Telemetry],
+    wake_phase: Option[ServeWakePhase],
     measure_charge: bool,
 }
 
@@ -488,9 +493,13 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](take seed: Ser
             calls: resume_wire_calls(take calls))
         row.service = Some(box.new(wire_service_callbacks(take context, events_enabled, None)))
     }
+    let wake_phase = match telemetry {
+        Some(sink) => Some(ServeWakePhase(sink, note: note_wake_phase)),
+        None => None,
+    }
     let served = serve_rows(take transport, Some(ServeDrain(events: take events,
         head: channel.sender(head_to), replace_front, window: take drain, status: take status,
-        idle: idle, first_write: take first_write, report: report, telemetry, measure_charge)),
+        idle: idle, first_write: take first_write, report: report, wake_phase, measure_charge)),
         make, wire_allocator(take registered, n_place), take sessions, take announce,
         wire_park_service, resume, false)
     if let Some(take driver) = take limiter {
@@ -927,12 +936,13 @@ fn serve_rows_loop(take seed: ServeTransport, lifecycle: Option[ServeDrain], tak
             return Error(Network(Reset))
         }
     }
-    let serve_telemetry = match lifecycle {
-        Some(control) => control.telemetry,
+    let mut first_dispatch = match lifecycle {
+        Some(control) => control.wake_phase,
         None => None,
     }
-    note_wake_phase(serve_telemetry, DIAG_PHASE_FRONT_REGISTERED)
-    let mut first_dispatched = false
+    if let Some(ServeWakePhase(sink, note)) = first_dispatch {
+        note(sink, DIAG_PHASE_FRONT_REGISTERED)
+    }
     let (taken, relay_wait): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut front_taken = take taken
     let mut accepting: Option[Task[()]] = Some(task.spawn(tasks, bytes 8192u64, (take incoming,
@@ -1323,9 +1333,9 @@ fn serve_rows_loop(take seed: ServeTransport, lifecycle: Option[ServeDrain], tak
                 }
             },
             Arrived(take envelope, at, acknowledge) => {
-                if !first_dispatched {
-                    first_dispatched = true
-                    note_wake_phase(serve_telemetry, DIAG_PHASE_FIRST_DISPATCH)
+                if let Some(ServeWakePhase(sink, note)) = first_dispatch {
+                    note(sink, DIAG_PHASE_FIRST_DISPATCH)
+                    first_dispatch = None
                 }
                 let arrival = box.unbox(take envelope)
                 if acknowledge {

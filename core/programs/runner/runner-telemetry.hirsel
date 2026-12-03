@@ -502,8 +502,6 @@ type WakePhaseDiag {
     phase: u64
 }
 
-fn note_wake_phase(t: Option[Telemetry], phase: u64) {
-    if let Some(sink) = t {
-        telemetry.emit(sink, telemetry.Name(id: DIAG_WAKE_PHASE_NAME), WakePhaseDiag(phase))
-    }
+fn note_wake_phase(sink: Telemetry, phase: u64) {
+    telemetry.emit(sink, telemetry.Name(id: DIAG_WAKE_PHASE_NAME), WakePhaseDiag(phase))
 }

@@ -474,7 +474,9 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
         opening.binding = Some(clone(record.binding))
         registration = Some((take reg, take description, take record))
     }
-    note_wake_phase(telemetry, DIAG_PHASE_STORE_OPEN_START)
+    if let Some(sink) = telemetry {
+        note_wake_phase(sink, DIAG_PHASE_STORE_OPEN_START)
+    }
     let (take opened, take temporary) = match open_selected_for(take backing, opening, tasks, clock,
         random, fields.wake) {
         Ok(take opened) => take opened,
