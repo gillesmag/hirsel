@@ -161,6 +161,13 @@ pub fn timers(h: Host) -> Timers waits {
                     Some(at) => order.min(at, receive.deadline_ms),
                     None => receive.deadline_ms,
                 })
+            } else if let Receiving = adm.stage {
+                if let Some(tf) = adm.template_fetch {
+                    wall = Some(match wall {
+                        Some(at) => order.min(at, tf.deadline_ms),
+                        None => tf.deadline_ms,
+                    })
+                }
             }
         }
         if let Some(at) = v.retry_at {

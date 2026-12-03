@@ -967,3 +967,132 @@ fn fixed_class_template_streams_from_operator_or_refuses_clearly(c: Clock, rnd: 
         "detached template refusal did not name the class parameter and recipe digest")
     Ok(())
 }
+
+// The last Admit the rig's launcher was sent, including its wall-clock deadline.
+fn last_admit_deadline(r: Rig) -> Option[(launcher.Attempt, launcher.Input, u64)] {
+    let mut found: Option[(launcher.Attempt, launcher.Input, u64)] = None
+    for q in r.asked {
+        if let Admit(_, a, input, _, deadline_ms) = q {
+            found = Some((a, clone(input), deadline_ms))
+        }
+    }
+    found
+}
+
+fn plain_class_line(param: String, take template: Bytes) -> operator.ClassLine {
+    let mut line = repos_class()
+    line.param = string.from(param)
+    line.template = FixedTemplate(take template)
+    line
+}
+
+// Each fixed-class template assembly phase and the Hub's own root admission phase get a fresh
+// `host.operator.admission_ms` budget, while every individual phase remains bounded by it.
+@test
+fn class_template_admission_deadline_resets_per_phase(c: Clock, rnd: Random) -> Result[(),
+    ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let t1 = bytes_of(32u64, 31u8)
+    let t2 = bytes_of(32u64, 32u8)
+    let mut lines: List[operator.ClassLine] = list.new()
+    list.push(mut lines, plain_class_line("alpha", clone(t1)))
+    list.push(mut lines, plain_class_line("beta", clone(t2)))
+    let d = request_id(91u64)
+    let _ = propose(mut r, clone(d), hub_with_class("cenote-hub", take lines))
+    let Some(AwaitDecision(shown)) = status_of(mut r, clone(d)) else {
+        fail("deadline: multi-class Hub registration did not hold")
+    }
+    let owner = decide_with(mut r, clone(d), take shown, Approve(runner.fate.none()))
+    let Some((a1, Publication(h1), d1)) = last_admit_deadline(r) else {
+        fail("deadline: approving multi-class Hub did not admit first template")
+    }
+    expect(h1 == t1 && d1 == T0 + DEFAULT_ADMISSION_MS,
+        "deadline: first template did not receive T0 + admission_ms")
+    let mut plain: List[String] = list.new()
+    list.push(mut plain, "Clock")
+    list.push(mut plain, "Tasks")
+    template_grants(mut r, a1, clone(t1), clone(plain))
+    // Template 1 takes 400s to assemble and describe.
+    let after_t1 = T0 + 400000u64
+    r.now = Now(wall_ms: after_t1, mono_ns: r.now.mono_ns)
+    template_built(mut r, a1, bytes_of(32u64, 41u8))
+    let Some((a2, Publication(h2), d2)) = last_admit_deadline(r) else {
+        fail("deadline: second template did not open after first template assembled")
+    }
+    expect(h2 == t2 && !same_attempt(a2, a1) && d2 == after_t1 + DEFAULT_ADMISSION_MS,
+        "deadline: second template did not receive a fresh admission_ms deadline")
+    let row_t2 = must(request_row(r.h, clone(d)), "row_t2")
+    let Some(r2) = row_t2 else {
+        fail("deadline: request row vanished after first template")
+    }
+    expect(r2.deadline_ms == after_t1 + DEFAULT_ADMISSION_MS,
+        "deadline: persisted request deadline did not reset for second template")
+    // Template 2 is absent from host code store and streamed from operator; its timer arms on d2.
+    r.now = Now(wall_ms: after_t1 + 1000u64, mono_ns: r.now.mono_ns)
+    let mut missing_ev: List[launcher.Event] = list.new()
+    list.push(mut missing_ev, AdmissionFailed(a2, Invalid("missing template recipe")))
+    feed(mut r, take missing_ev)
+    expect(timers(r.h).wall_ms == Some(d2),
+        "deadline: wall timer did not arm on streamed template deadline")
+    send(mut r, owner, DataAsk(clone(d), a2, b"template-recipe-bytes"))
+    send(mut r, owner, EndAsk(clone(d), a2))
+    let Some((a2_streamed, Attested(h2_streamed, _), d2_streamed)) = last_admit_deadline(r) else {
+        fail("deadline: streamed template recipe did not re-admit")
+    }
+    expect(same_attempt(a2_streamed, a2) && h2_streamed == t2 && d2_streamed == d2,
+        "deadline: streamed template admission lost its phase deadline")
+    template_grants(mut r, a2, clone(t2), clone(plain))
+    // Template 2 finishes at T0 + 800s (200s past the original T0 + 600s deadline).
+    let after_t2 = T0 + 800000u64
+    r.now = Now(wall_ms: after_t2, mono_ns: r.now.mono_ns)
+    template_built(mut r, a2, bytes_of(32u64, 42u8))
+    let Some((a_root, Attested(_, _), d_root)) = last_admit_deadline(r) else {
+        fail("deadline: Hub root admission did not open after second template assembled")
+    }
+    expect(!same_attempt(a_root, a2) && d_root == after_t2 + DEFAULT_ADMISSION_MS && d_root >
+        after_t2,
+        "deadline: Hub root did not receive a fresh admission_ms deadline after templates")
+    let row_root = must(request_row(r.h, clone(d)), "row_root")
+    let Some(r_root) = row_root else {
+        fail("deadline: request row vanished after second template")
+    }
+    expect(r_root.deadline_ms == after_t2 + DEFAULT_ADMISSION_MS,
+        "deadline: persisted request deadline did not reset for Hub root")
+    // Negative control: an individual template phase that exceeds its own admission_ms still fails.
+    let mut stalled = rig(c, rnd, 4u64)
+    let mut stalled_lines: List[operator.ClassLine] = list.new()
+    list.push(mut stalled_lines, plain_class_line("alpha", clone(t1)))
+    list.push(mut stalled_lines, plain_class_line("beta", clone(t2)))
+    let sd = request_id(92u64)
+    let _ = propose(mut stalled, clone(sd), hub_with_class("stalled-hub", take stalled_lines))
+    let Some(AwaitDecision(stalled_shown)) = status_of(mut stalled, clone(sd)) else {
+        fail("deadline: stalled-hub did not hold")
+    }
+    let _ = decide_with(mut stalled, clone(sd), take stalled_shown, Approve(runner.fate.none()))
+    let Some((sa1, Publication(_), _)) = last_admit_deadline(stalled) else {
+        fail("deadline: stalled-hub first template did not admit")
+    }
+    template_grants(mut stalled, sa1, clone(t1), take plain)
+    let t1_done = T0 + 400000u64
+    stalled.now = Now(wall_ms: t1_done, mono_ns: stalled.now.mono_ns)
+    template_built(mut stalled, sa1, bytes_of(32u64, 43u8))
+    let Some((sa2, Publication(_), sd2)) = last_admit_deadline(stalled) else {
+        fail("deadline: stalled-hub second template did not admit")
+    }
+    expect(sd2 == t1_done + DEFAULT_ADMISSION_MS,
+        "deadline: stalled-hub second template deadline mismatch")
+    stalled.now = Now(wall_ms: t1_done + 1000u64, mono_ns: stalled.now.mono_ns)
+    let mut stalled_missing: List[launcher.Event] = list.new()
+    list.push(mut stalled_missing, AdmissionFailed(sa2, Invalid("missing template recipe")))
+    feed(mut stalled, take stalled_missing)
+    at_wall(mut stalled, sd2)
+    let expired = match status_of(mut stalled, clone(sd)) {
+        Some(FailedPhase(class, why, _)) => class_bytes(class) == class_bytes(InvalidClass) &&
+            string.contains(why, "passed the admission deadline"),
+        _ => false,
+    }
+    expect(expired, "deadline: a template phase exceeding admission_ms did not expire")
+    unplug(mut stalled)
+    unplug(mut r)
+    Ok(())
+}

@@ -678,13 +678,19 @@ fn template_described(mut h: Host, c: launcher.Child, said: Option[Bytes], why: 
 
 // Class `class`'s template is assembled as `key` and described. One commit records the
 // class's image, with the executor the template's own grants select, and gives request d a
-// fresh attempt; the template's reservation then ends and d's admission opens as at its Begin.
+// fresh attempt and admission deadline; the template's reservation then ends and d's next
+// template or own admission opens with a full `admission_ms` budget.
 fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, built: ClassImage,
     now: Now, mut out: List[launcher.Request]) waits {
+    let Some(deadline) = admission_deadline(h, now) else {
+        list.push(mut out, Release(d.attempt))
+        fail_request(mut h, d.request, InvalidClass, "host.operator.admission_ms exceeds the clock")
+        return
+    }
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(class), store.copy_env(built), store.copy_env(
-            d.request), store.copy_env(t)), fn(mut tx, env) -> Result[(launcher.Attempt,
+            d.request), store.copy_env(t), deadline), fn(mut tx, env) -> Result[(launcher.Attempt,
             RequestRow), Refused] {
             let found = st(store.fetch(tx, env.3.classes, env.0))? ?=> |_| Retiring
             let mut c: ClassRow = clone(found)
@@ -706,6 +712,7 @@ fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, b
                 return Error(Missing("request"))
             }
             row.attempt = fresh_attempt(mut tx, env.3)?
+            row.deadline_ms = env.4
             st(store.put(mut tx, env.3.requests, env.2, clone(row)))?
             Ok((row.attempt, row))
         })
