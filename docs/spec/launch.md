@@ -765,6 +765,32 @@ host that does not answer exits 75 "temporarily unavailable"; a reader error is 
 (FFI-8), and runs the verified image from the host image store. Replay takes the
 arguments and launch metadata from the recording.
 
+### Targeted capture
+
+An operator may record one serving start of an ordinarily served Place. The Runner
+selects the group's current incarnation, generation, activation and ordinary assembly.
+Reconciliation, another capture, an admission, a deploy or a backup in progress
+returns `Error(Busy)`. A cold or retiring group, an already recorded group, or a
+selection that has since changed returns `Error(Conflict)`. The host applies the
+group's author policy, grant approvals and recording admission rules before draining
+the selected ordinary child. A refusal leaves that child serving.
+
+The recording assembly must come from the same admitted recipe as the ordinary
+assembly. The launcher verifies both assemblies and the recording image. The Runner
+rechecks the selection before handing off the Store and listener to a fresh generation.
+It pins the recording assembly for that generation before launch. The catalog keeps
+the ordinary assembly installed at the same activation. The recording destination
+belongs only to that start. No group recording setting changes.
+
+A deploy racing capture either owns the group first or receives `Busy` until capture
+releases it. At the end of the requested monotonic duration from Ready, the Runner
+drains the recorded generation and starts the ordinary assembly in a fresh generation.
+Only the matching incarnation and generation may complete the drain. Recovery after
+a crash retires any surviving capture child before resuming ordinary service. It never
+reissues the recording start or rolls back a later deployment. A lost or truncated tape
+cannot complete the request. A successful exchange returns the sealed tape under
+[Recording credentials](../recording.md#credentials).
+
 **Replay of a served call.** A serving Store keeps only the reply-recovery state its
 entry declares (RUNNER-SPEC §7, STORE AP1a). To replay a serving start, the operator
 supplies the tape captured from that start’s entry. For a platform start, the host resolves its
@@ -1917,7 +1943,7 @@ answered `Error(Protocol)` and closes only that exchange.
 | 12 ObserveGroup(name), 13 Plan(D) | Return the observed precondition or the operation’s current plan and digest. |
 | 22 Snapshot(group) | Take the catalog snapshot of the group's store at its Ready serving place's head (STORE-SPEC §1.2 "The catalog snapshot"). It holds the group's backup slot: a deploy or backup in flight is `Error(Busy)`, and a cold group is `Error(Conflict)` naming its store directory. |
 | 24 Desk(group, incarnation, pin, frame) | One Store desk read frame for the group's served store ([RUNNER-SPEC §14.13](../../core/programs/runner/RUNNER-SPEC.md#1413-the-host-desk-service)). `incarnation` is optional, `pin` is 0 to pin the head or a pin an earlier answer gave, and `frame` is a `store.desk_frame` request body. It takes no slot: a deploy or backup in flight is `Error(Busy)`, a cold group `Error(Conflict)` naming its store directory, another incarnation `Error(UnknownGroup)`. |
-| 25 TapeCapture(group, incarnation, durationMs) | Checks the selected group and optional incarnation for either authenticated operator principal. An empty group or zero duration returns `Error(Invalid)`. A missing group or mismatched incarnation returns `Error(UnknownGroup)`. The current Runner answers `Error(CaptureUnsupported)` (class 15) because a recording starts with the serving process. The request creates no pin, starts no generation and changes no recording setting. |
+| 25 TapeCapture(group, incarnation, durationMs) | Either authenticated operator principal may request [one recorded serving start](#targeted-capture). An empty group or zero duration is `Error(Invalid)`. A missing group or mismatched incarnation is `Error(UnknownGroup)`. Success returns the complete encrypted tape on the pinned exchange. |
 | 30 LauncherIncident | Returns the launcher incident known to the host. Does no work. |
 | 33 SetOperatorKey(key, enabled) | Enroll or revoke the raw Ed25519 key. A key with the wrong length, a noncanonical encoding or small order is `Error(Invalid)`. |
 | 34 FenceGenesis(place, node, incarnation, generation, signature) | Verify the Fleet signature and raise the durable Place generation floor. |

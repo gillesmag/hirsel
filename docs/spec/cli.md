@@ -1289,7 +1289,7 @@ every root is already at its target, the command exits 0 with `AlreadyAt`.
 
 | Command | Result |
 |---|---|
-| `hirsel tape capture GROUP --for DURATION [--context NAME] [--json]` | Sends a positive duration and group selection to the pinned operator session. For an existing group, the current Runner returns `capture unsupported` because it chooses recording at serving start. |
+| `hirsel tape capture GROUP --for DURATION [--context NAME] [--json]` | Requests one recorded serving start on the pinned host. `GROUP` may include an incarnation. The duration is positive and begins at Ready. On success the CLI saves the complete sealed tape to a new owner-only file and reports its path, including in JSON. A refusal or interrupted transfer publishes no file. See [Targeted capture](launch.md#targeted-capture). |
 | `hirsel tape export TAPE --out FILE [--state DIR]` | Creates a [sealed tape](../recording.md#credentials). |
 | `hirsel tape inspect TAPE --include-credentials --out FILE` | Writes credential-bearing frame details to a private file. |
 | `hirsel tape replay FILE [--candidate DIR\|IMAGE] [--entry NAME] [--json]` | Returns the [desk replay verdict](../recording.md#desk-replay). A run left idle before an undeliverable frame ends `Different` with kind `Idle` at that frame ([replay verdicts](../recording.md#replay-verdicts)). |

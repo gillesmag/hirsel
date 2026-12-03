@@ -90,7 +90,7 @@ build of the same revision (below).
 | VOPR seed replay | The campaign starts a recording executable for the seed. The executable captures from the seed's entry. When it reproduces a history failure, the nightly report retains the tape and prints a same-build replay command for the group sample. The command uses the matching native executable in the night's bundle. [Seed runner](../tools/sim-campaign) |
 | VOPR cross-backend witness (PLANNED) | The tape witness records the Cranelift program entry and replays that entry on LLVM in a separate invocation. The shipped second witness checks a journal. [Second witness](../core/tools/vopr_second_witness.py) |
 | `hirsel dev` | Without `--record`, the dev launcher removes inherited recording variables and nothing is recorded. `hirsel dev --record` serves the recording build and writes one tape per serving start in `.hirsel-dev/tapes/`, printing its path when the start ends ([dev loop](spec/cli.md#dev-loop)). [Command options](../crates/hirsel-cli-args/src/lib.rs) · [Dev launcher](../crates/hirsel-cli/src/launcher/dev.rs) |
-| Serving incident | The platform passes the tape destination to the serving process at launch. See [CAC-5 (not yet built)](spec/launch.md#retained-incident-replay-not-yet-built) for a retained incident. [Launcher](../crates/hirsel-cli/src/launcher/spawn.rs) · [Root entry](../crates/hirsel-core-rt/src/tape/run.rs) |
+| Serving incident | The platform passes the tape destination to the serving process at launch. For a single start, see [targeted capture](spec/launch.md#targeted-capture). A [retained incident](spec/launch.md#retained-incident-replay) requires a separate Store hold. [Launcher](../crates/hirsel-cli/src/launcher/spawn.rs) · [Root entry](../crates/hirsel-core-rt/src/tape/run.rs) |
 
 ## What a recording holds
 
@@ -506,6 +506,13 @@ treated as **credential-bearing**:
   A `REPEAT` occupies the positions of its expanded choices. A `TRUNCATED` record marks
   an incomplete stream. In JSON mode the result document names the destination file.
 - it is never redacted in place, since a replay needs its bytes exactly.
+
+For targeted capture the source host uses the export key to seal the completed Run
+tape and authenticate the pinned recording assembly. It returns only ciphertext to
+the operator. The caller needs the same key for replay. The host keeps any temporary
+raw tape owner-only and removes it on completion, failure or recovery. A `Secret`
+grant contributes its designation. Received credentials remain inside the encrypted
+tape under the rules below. Neither appears in CLI status or diagnostics.
 
 The sealed file starts with the eight bytes `HTSEAL1\0` and a fresh 32-byte salt.
 A binding follows the salt: byte 0 for no pin, or byte 1 and the 32-byte assembly key.
