@@ -68,6 +68,10 @@ fn path_text(path: &[Id]) -> String {
         .join(" -> ")
 }
 
+pub(crate) fn exact_pin(path: &[Id], root: Root) -> String {
+    format!("{} pins {root} exactly", path_text(path))
+}
+
 struct Graph<'a> {
     members: &'a Members,
     selections: &'a Selections,
@@ -629,13 +633,13 @@ fn bind(
                 )
                 .into());
             }
+            let binder = &edge.path[edge.path.len() - 2];
             if edge.packed {
-                let binder = &edge.path[edge.path.len() - 2];
                 return Err(pack_displaced(binder, id, edge.root, root).into());
             }
             return Err(format!(
-                "{id} is bound to {root} ({by}), but {path} pins {} exactly",
-                edge.root
+                "{id} is bound to {root} ({by}), but {}\nrebind {binder}'s dependency on {id} to {root} or republish {binder} with a floor for {id} that accepts {version}",
+                exact_pin(&edge.path, edge.root)
             )
             .into());
         }

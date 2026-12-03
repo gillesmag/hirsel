@@ -115,7 +115,7 @@ fn l1b_selected_floor_and_version_collision() {
     PackageLaw::refuse(
         law.run(&["lock", "app"]),
         &format!(
-            "fixture.test/json@1 is bound to {PACKAGE_Y} (selected in app/hirsel.hcfg), but local/app@1 -> fixture.test/json@1 pins {PACKAGE_X} exactly"
+            "fixture.test/json@1 is bound to {PACKAGE_Y} (selected in app/hirsel.hcfg), but local/app@1 -> fixture.test/json@1 pins {PACKAGE_X} exactly\nrebind local/app@1's dependency on fixture.test/json@1 to {PACKAGE_Y} or republish local/app@1 with a floor for fixture.test/json@1 that accepts 1.0.1"
         ),
     );
     // The stale row cannot supply its locator to an unrelated identity at the same root.
@@ -328,6 +328,8 @@ fn l46_a_displaced_child_rechecks_its_consumers_and_nothing_else() {
 #[test]
 fn cookbook_workspace_member_replaces_a_published_floor() {
     let law = PackageLaw::new();
+    law.fixture_json();
+    self::wrap(&law, "app/exact.hpkg");
     let tested = floor_fixture("json", [1, 0, 0], "", super::PACKAGE_X_SOURCE, None);
     let wrap = floor_fixture(
         "wrap",
@@ -379,6 +381,24 @@ fn cookbook_workspace_member_replaces_a_published_floor() {
         "local/app@1/main/local_override"
     );
     assert_eq!(report["tests"][0]["passed"], true);
+
+    // The same local checkout cannot displace an exact pin from a published binder.
+    copy(&law, "app/exact.hpkg", "app/wrap.hpkg");
+    let app = fs::read_to_string(law.path("app/hirsel.hcfg")).unwrap();
+    law.write(
+        "app/hirsel.hcfg",
+        app.replace(&fixture_root(&wrap), PACKAGE_W),
+    );
+    let before = fs::read(law.path("hirsel.lock")).unwrap();
+    let (status, stdout, stderr) = law.run(&["check", "app"]);
+    assert_eq!(status, Some(2), "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "local/app@1 -> fixture.test/wrap@1 -> fixture.test/json@1 pins {PACKAGE_X} exactly"
+        )) && stderr.contains("republish fixture.test/wrap@1 with a floor"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read(law.path("hirsel.lock")).unwrap(), before);
 }
 
 #[test]

@@ -1095,7 +1095,7 @@ Roots are always written in full.
 | fetch failed | `hirsel: <id>: fetching <url> failed: <cause>` |
 | fetch count | `hirsel: <id>: <source> causes more than <nested fetch count limit> fetches` (GIT-6) |
 | diamond | `hirsel: <id> is bound to more than one root:` then one line per edge, in path order, each `  <path> = sha256:<root> exact` or `  <path> = sha256:<root> floor <bound version>`, then either `to choose one root for every edge, run: hirsel update <id>` when some root of these edges is accepted by every edge (section 5), or `no single root satisfies every edge; the exact edges of <binder>, <binder> must name one root`, naming each binder of an exact edge, in path order |
-| exact edge displaced | `hirsel: <id> is bound to sha256:<Q> (<by>), but <path> pins sha256:<P> exactly`, with `<by>` `selected in <root manifest>` or `the member <dir>` |
+| exact edge displaced | `hirsel: <id> is bound to sha256:<Q> (<by>), but <path> pins sha256:<P> exactly`, with `<by>` `selected in <root manifest>` or `the member <dir>`, then a remedy naming the binder and the chosen root and version |
 | selection below a floor | `hirsel: <id> is bound to <version> sha256:<Q> (<by>), but <path> requires at least <bound version>`, and for major 0 `requires <bound version> or a later 0.<minor>.x` |
 | two roots for one version | `hirsel: <id> <version> is two roots:` then `  <path> = sha256:<A>` and `  <path> = sha256:<B>`, in path order |
 | missing lock | `hirsel: hirsel.lock is missing under --locked; run hirsel lock` (or `--frozen`) |

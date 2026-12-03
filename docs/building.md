@@ -229,8 +229,10 @@ pkg_v1.Workspace(members: ["app", "json"])
 Keep `name: "fixture.test/json"` in `json/hirsel.hcfg` and give the edited
 checkout a distinct release version, such as `1.0.1`. It must satisfy every
 incoming floor. A major-zero floor also requires the same minor version.
-An incoming exact edge must match the checkout's content root. [Workspace
-resolution](spec/packages.md#5-resolution)
+An incoming exact edge must match the checkout's content root. If `wrap` pins
+the old root exactly, rebind its `json` dependency to the checkout or
+republish `wrap` with a floor that accepts the checkout's version. Offline
+`hirsel pack` writes exact pins. [Workspace resolution](spec/packages.md#5-resolution)
 
 Keep the published `wrap` binding in `app/hirsel.hcfg`. If `app` also imports
 `json` directly, replace that alias's `Published` dependency with the following
