@@ -1067,6 +1067,15 @@ verify), `role`, `token-reused`, `enrollment-refused` or `denied`; 409 `label-co
 under another enrollment) or `predecessor` (including a status change after a
 terminal takedown); 422 `invalid`, `no-owner`, `owner-must-be-key` or
 `check-failed` (a §2 `Rejected` or `Unsupported`).
+For `invalid`, the message names the field or invariant that failed. For an
+unpublished dependency it names the package identity, expected root and registry
+origin when the release hint or frame identifies the package. A root mismatch
+reports the expected and published or computed roots. For `check-failed`, the
+message identifies missing closure input, missing floor history or a floor
+version mismatch when the compiler supplies that detail. Diagnostic values come
+from validated public package metadata. Proofs, credentials and raw worker
+diagnostics stay private. Clients display the message and use the code for
+programmatic handling.
 Every 413 from the writer is `["too-large",limit,decimal_value]`. `limit` names the setting
 that refused the submission, such as `host.registry.max_body`, `host.registry.upload.*` or
 `host.registry.check.*`, or a fixed protocol bound: `registry.submit.metadata_bytes` and
