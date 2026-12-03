@@ -67,8 +67,9 @@ fn width() -> u64 { 8 }
 fn f() -> u64 { let width: u64 = 1; 0 }                   // refused: LANG-7, shadows function width
 ```
 
-- Generics take bounds from a fixed set: `plain`, `shareable`, `send`, `cross`, `key`, `ordered`,
-  `codec`, `inert`, `packed` and `streamable`. No user-defined traits, and no operator overloading.
+- Generic bounds are fixed: `plain`, `shareable`, `send`, `cross`, `key`, `ordered`, `codec`,
+  `inert`, `packed`, `streamable`, `integer`, `float` and `noalloc_drop`. No traits or operator
+  overloading.
 - Numbers never convert implicitly. `int.widen`, `int.narrow` and `int.try_narrow` change
   widths, and `x + y` needs one type.
 - Variants are written bare (`Some(x)`, `Ok(())`), and the expected type picks them.

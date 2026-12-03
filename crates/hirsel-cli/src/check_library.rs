@@ -444,13 +444,13 @@ fn render_product_diagnostics(product: &CheckProduct) -> String {
         let site = product
             .render_site(&resource.primary)
             .unwrap_or_else(|_| "<unknown>".into());
-        lines.push(format!("{site}: {}", resource.message));
+        lines.push(format!("{site}: resource {}", resource.message));
     }
     for gap in &product.incomplete {
         let site = product
             .render_site(&gap.primary)
             .unwrap_or_else(|_| "<unknown>".into());
-        lines.push(format!("{site}: {}", gap.message));
+        lines.push(format!("{site}: incomplete {}", gap.message));
     }
     if lines.is_empty() {
         "library check failed".into()

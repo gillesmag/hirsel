@@ -10,8 +10,8 @@ installed binary as the exact authority for your installed version.
 `std.config` reads flags from `Args` and environment variables from an optional `Env`
 grant in a single pass. Every key (`APP_PORT`) maps automatically to one CLI flag
 (`--app-port` <!-- doc-ref: external -->). `std.config.finish` collects errors up to the
-configured cap (collapsing further errors into `More(n)`) while masking environment values
-and recognized flag values in diagnostics.
+configured cap (collapsing further errors into `More(n)`) while including no environment
+values or flag values in diagnostics.
 
 ```hirsel
 type Settings {
@@ -704,7 +704,7 @@ samples were lost or stacks failed to unwind, so trust the ranking but not small
 
 ## 8. Authorization with proofs
 
-The store does no authorization (STORE-SPEC §1.4, Ruling C): a body decides access itself, from the Caller the runner gives it. A `store.Caller` is not a permission, though. It is a transparent codec type, so any code can build or decode one, and a check that reads it proves nothing about the key the body acts on next. The pattern below makes "this entry read the authorizing rows, in this transaction, for this resource" a fact the checker enforces. It costs no language feature and no runtime mechanism beyond the reads the check already makes.
+The store does no authorization (STORE-SPEC §1.4): a body decides access itself, from the Caller the runner gives it. A `store.Caller` is not a permission, though. It is a transparent codec type, so any code can build or decode one, and a check that reads it proves nothing about the key the body acts on next. The pattern below makes "this entry read the authorizing rows, in this transaction, for this resource" a fact the checker enforces. It costs no language feature and no runtime mechanism beyond the reads the check already makes.
 
 Put one *access module* in your package. It is the only module that names the protected tables, and the only one that can make a proof:
 

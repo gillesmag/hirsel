@@ -5,6 +5,7 @@ mod computed;
 mod event_limits;
 mod index;
 mod lengths;
+mod open;
 mod targets;
 
 use crate::*;
@@ -668,14 +669,13 @@ impl ConstCx<'_, '_> {
             }
             self.set_field(value, i, value_at_field);
         }
-        let Some(args) = type_args.into_iter().collect::<Option<Vec<_>>>() else {
-            self.p.refusals.push(refusal(
-                "LANG-12",
-                self.p.site(self.at, n),
-                "a type argument of this constructor is still open",
-            ));
+        if let Some(message) = open::open_constructor(self.p, d, &type_args, case) {
+            self.p
+                .refusals
+                .push(refusal("LANG-12", self.p.site(self.at, n), message));
             return None;
-        };
+        }
+        let args: Vec<TyId> = type_args.iter().map(|x| x.unwrap_or(ERROR)).collect();
         let ty = ty.unwrap_or_else(|| self.p.types.mk(TyKind::Adt(d, args)));
         if self.p.kind(ty) != Kind::Plain {
             return self.fail(n, "a constant constructor must be plain");

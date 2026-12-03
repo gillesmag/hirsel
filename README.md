@@ -60,7 +60,10 @@ pub fn main(out: Stdout) -> Result[(), WriteError] waits {
 
 </details>
 
-Host access enters only through explicit capability parameters (`Stdout`, `Dir`, `Clock`, `Net`, `Secret`, `Tasks`). Logical byte and step budgets turn runaway inputs into catchable `Capacity` or `OutOfTime` failures. Type checking is strictly local to each function body, with no imports, no methods, no garbage collector, and no lifetimes. Checked Hirsel code and contained WebAssembly `Foreign` modules stay isolated and replayable; uncontained native `Foreign` code runs outside the checker.
+Host access enters only through explicit capability parameters: files, directories, network,
+processes, clocks, randomness, standard streams, environment variables, tasks, credentials
+(`Secret`), credential sources (`Cred`), native code (`Foreign[I]`), and child processes
+(`Exec`). See [capabilities](docs/spec/capabilities.md). Logical byte and step budgets turn runaway inputs into catchable `Capacity` or `OutOfTime` failures. Type checking is strictly local to each function body, with no imports, no methods, no garbage collector, and no lifetimes. Checked Hirsel code and contained WebAssembly `Foreign` modules stay isolated and replayable; uncontained native `Foreign` code runs outside the checker.
 
 One Place serves its own UI: server-rendered HTML with Datastar SSE, or React and Svelte over generated TypeScript and Swift SDKs. Across machines, [Fleet](docs/spec/fleet.md) runs Places on many hosts with the same launcher and platform host — no Kubernetes, no second daemon — and [`compute`](docs/spec/compute.md) dispatches elastic remote work to admitting workers.
 
@@ -70,7 +73,7 @@ One Place serves its own UI: server-rendered HTML with Datastar SSE, or React an
 curl -fsSL https://hirsel.ai/install.sh | sh
 ```
 
-Re-run to upgrade, or set `HIRSEL_VERSION` to pin a release. Start a minimal project or a full-stack Place (durable table, live UI, local JWT, simulated S3):
+Re-run to upgrade, or set `HIRSEL_VERSION` to pin a release. Start a minimal project or a full-stack Place (durable table, live UI, local JWT):
 
 ```sh
 hirsel new app && cd app
@@ -87,7 +90,7 @@ hirsel dev -- --origin '{origin}'       # open the loopback address dev prints
 
 In another terminal in `app`, run `hirsel dev token` and paste the token into the page.
 
-`hirsel new --lib` creates a library. Follow the [first-day guide](docs/FIRST-DAY.md) to add a library, develop a Place and deploy it. See [docs/PRIMER.md](docs/PRIMER.md), [docs/COOKBOOK.md](docs/COOKBOOK.md), [docs/building.md](docs/building.md), and [docs/spec/launch.md](docs/spec/launch.md). Deploy with `hirsel deploy` ([CLI spec](docs/spec/cli.md)).
+`hirsel new mylib --lib` creates a library. Follow the [first-day guide](docs/FIRST-DAY.md) to add a library, develop a Place and deploy it. See [docs/PRIMER.md](docs/PRIMER.md), [docs/COOKBOOK.md](docs/COOKBOOK.md), [docs/building.md](docs/building.md), and [docs/spec/launch.md](docs/spec/launch.md). Deploy with `hirsel deploy .` ([CLI spec](docs/spec/cli.md)).
 
 ### Publish a library
 
