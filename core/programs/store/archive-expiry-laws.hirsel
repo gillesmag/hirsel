@@ -762,5 +762,87 @@ fn materialized_restore_race(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
         let _ = take owner
         let _ = s3.bucket.finish(take sim)
     }
+    expiry_takeover_law(d, c, tasks, original, points[0], points[1])
+}
+
+type ExpiryInterleave = SameHead | HoldAdded | FloorReplyLost
+
+type PendingExpiry: send {
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    parent: StoreId,
+    settings: ArchiveExpirySettings,
+    plan: ExpiryPlan,
+    work: Dir
+}
+
+fn apply_pending_expiry(take job: PendingExpiry) -> Result[ExpiryResult, Error] waits {
+    let mut sink = df_client_host(job.endpoint, job.clock, job.tasks, "spare.test", 912,
+        RESTORE_LAW_PREFIX, 2)?
+    archive_expire(mut sink, job.parent, job.settings, None, Some(job.plan), job.work, DF_OP_MS)
+}
+
+// An owner has already minted a plan. Park its Match while a successor reads
+// the same head or installs a new hold, then exercise the actual floor writer.
+fn expiry_takeover_law(d: Dir, c: Clock, tasks: Tasks, original: s3.sim.Report, early: RestorePoint,
+    late: RestorePoint) -> Result[(), Error] waits {
+    let parent = early.token.parent
+    let mut head_key = string.from(RESTORE_LAW_PREFIX)
+    string.push(mut head_key, format.archive_head_key(store_key_to_rep(parent)))
+    let settings = ArchiveExpirySettings(keep_from: KeepFromBase(late.token.boundary.base_ordinal))
+    for schedule in [SameHead, HoldAdded, FloorReplyLost] {
+        let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
+        list.push(mut holds, s3.sim.Hold(method: "PUT", key: clone(head_key), from: 2, count: 1,
+            until: Requested("GET", "release-floor", 1), then: match schedule {
+            FloorReplyLost => ApplyLoseReply,
+            _ => Apply,
+        }))
+        let sim = walk_budget_sim(tasks, c, 34823, take holds, 0, original)?
+        let mut successor = arch_law_sink_client(sim, tasks, 34824, RESTORE_LAW_PREFIX)?
+        let work = disk_test_directory(d)
+        let minted = archive_expire(mut successor, parent, settings, None, None, work, DF_OP_MS)?
+        let job = PendingExpiry(endpoint: sim.endpoint, clock: sim.time, tasks, parent, settings,
+            plan: minted.plan, work: disk_test_directory(d))
+        let pending = task.spawn(tasks, bytes 134217728, take job, apply_pending_expiry)
+        result.unwrap(s3.sim.requested(sim.endpoint, "PUT", head_key, 2))
+        if let HoldAdded = schedule {
+            let _ = result.unwrap(preview_admit(mut successor, StoreId(hi: 493, lo: 1), early.token,
+                PreviewSettings(until_ms: 18446744073709551615u64), DF_OP_MS))
+        }
+        let successor_plan = archive_expire(mut successor, parent, settings, None, None, work,
+            DF_OP_MS)?
+        stream_service_marker(sim, tasks, string.from("release-floor"))?
+        let outcome = result.unwrap(task.join(take pending))
+        match (schedule, take outcome) {
+            (HoldAdded, Error(Conflict(_))) if successor_plan.plan.head != minted.plan.head &&
+                successor_plan.plan.floor.boundary.base_ordinal ==
+                early.token.boundary.base_ordinal => (),
+            (SameHead, Ok(result)) if result.plan == successor_plan.plan && result.deleted > 0 =>
+                (),
+            (FloorReplyLost, Error(Undecided)) => (),
+            _ => fail(
+                "L-A7: pending expiry ignored changed head, changed plan, or ambiguous reply"),
+        }
+        let (take after, _) = preview_head(mut successor, parent,
+            s3.deadline_after_ms(successor, DF_OP_MS))?
+        if let FloorReplyLost = schedule {
+            let Some(floor) = view after.floor_base else {
+                fail("missing applied floor")
+            }
+            if floor.base_ordinal != late.token.boundary.base_ordinal {
+                fail("L-A7: simulator did not commit the ambiguous floor")
+            }
+        }
+        let _ = take successor
+        let report = s3.bucket.finish(take sim)
+        for q in report.requests {
+            if q.method == "DELETE" {
+                if let SameHead = schedule {} else {
+                    fail("L-A7: failed or ambiguous floor CAS issued DELETE")
+                }
+            }
+        }
+    }
     Ok(())
 }

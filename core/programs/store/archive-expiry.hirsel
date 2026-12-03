@@ -221,15 +221,31 @@ pub fn archive_expire(mut src: s3.Client, parent: StoreId, settings: ArchiveExpi
     let held = expiry_verify_survivors(mut src, candidate, parent, scratch, op_ms)?
     let mut removed = 0u64
     if let Some(_) = approved {
-        // Even a retry at the installed floor fences concurrent changes before deletion.
-        match failure_result_from_rep(history.archive_head_cas(mut src, id, Match(tag), candidate,
-            s3.deadline_after_ms(src, op_ms)))? {
-            ArchiveCasConflict(_, _) => return Error(Conflict("expiry plan changed")),
-            ArchiveCasUncertain => return Error(Undecided),
-            ArchiveCasApplied(_) => (),
+        let encoded = failure_result_from_rep(format.encode_archive_head(candidate))?
+        let (take reply, _) = s3.store_if(mut src, format.archive_head_key(id), Match(tag),
+            take encoded, s3.deadline_after_ms(src, op_ms))
+        let applied_tag = match take reply {
+            Ok(Applied(meta)) => meta.etag,
+            Ok(Mismatch) => return Error(Conflict("expiry plan changed")),
+            Error(Uncertain(_)) => return Error(Undecided),
+            Error(take error) => return Error(Remote(take error)),
         }
-        let prefix = expiry_push_namespace(mut src, id, candidate.incarnation)
-        let res = expiry_erase(mut src, head.source_kind, floor, held, op_ms)
+        let Some((take committed, observed_tag)) = failure_result_from_rep(
+            history.archive_head_fetch(mut src, id, s3.deadline_after_ms(src, op_ms)))? else {
+            return Error(Undecided)
+        }
+        if applied_tag != observed_tag || committed.incarnation != head.incarnation ||
+            committed.rev != candidate.rev {
+            return Error(Conflict("expiry plan changed"))
+        }
+        let Some(installed_floor) = view committed.floor_base else {
+            return Error(Lost)
+        }
+        if !restore_same_base(installed_floor, floor) {
+            return Error(Lost)
+        }
+        let prefix = expiry_push_namespace(mut src, id, committed.incarnation)
+        let res = expiry_erase(mut src, committed.source_kind, installed_floor, held, op_ms)
         let _ = s3.set_prefix(mut src, take prefix)
         removed = res?
     }
