@@ -140,6 +140,7 @@ fn file_limit_size_checks_match_pack_layout() {
                 kind: name.0,
                 name: name.1,
                 origin: *origin,
+                revision: None,
                 bytes,
             })
             .collect();
@@ -349,4 +350,242 @@ fn read_after_flip_survives_the_next_collection() {
     writer.flip(1).unwrap();
     assert_eq!(read(&mut process(), hot.0), Some(hot.1));
     assert_eq!(read(&mut process(), cold.0), None);
+}
+
+#[test]
+fn mutable_copy_forward_never_resurrects_superseded_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("packs");
+    let key = Key::of(&[11; 32]);
+    let process = || Packs::new(root.clone(), key.clone(), CAPACITY);
+    let mutable_key = (4u8, [0x42; 32]);
+    let hot_key = (4u8, [0x43; 32]);
+    let unrelated = sample(0, 1, 64);
+
+    // g0 holds mutable_key -> "A" (rev 1) and hot_key -> "hot" (rev 1).
+    let mut writer = process();
+    writer
+        .put_mutable(mutable_key, hpack::LOCAL, Arc::from(&b"A"[..]))
+        .unwrap();
+    writer
+        .put_mutable(hot_key, hpack::LOCAL, Arc::from(&b"hot"[..]))
+        .unwrap();
+    writer.commit().unwrap();
+    writer.flip(0).unwrap();
+
+    // g1 exists with an unrelated pack.
+    let mut g1_seed = process();
+    put(&mut g1_seed, &unrelated);
+    g1_seed.commit().unwrap();
+
+    // Reader 1 reads both mutable keys from g0 into its carry-forward queue.
+    let mut reader = process();
+    assert_eq!(read(&mut reader, mutable_key).as_deref(), Some(&b"A"[..]));
+    assert_eq!(read(&mut reader, hot_key).as_deref(), Some(&b"hot"[..]));
+
+    // Another process updates mutable_key -> "B" (rev 2) in g1.
+    let mut updater = process();
+    updater
+        .put_mutable(mutable_key, hpack::LOCAL, Arc::from(&b"B"[..]))
+        .unwrap();
+    updater.commit().unwrap();
+
+    // Reader 1 now commits its carry-forward queue with a newer wall-clock stamp.
+    // Its stale carry for mutable_key ("A", rev 1) must be dropped at publication,
+    // while its non-superseded carry for hot_key ("hot", rev 1) is promoted to g1.
+    reader.commit().unwrap();
+
+    // Fresh reader sees "B" (not "A") and "hot".
+    let mut fresh = process();
+    assert_eq!(read(&mut fresh, mutable_key).as_deref(), Some(&b"B"[..]));
+    assert_eq!(read(&mut fresh, hot_key).as_deref(), Some(&b"hot"[..]));
+
+    // Verify stale "A" was dropped from g1 rather than merely shadowed: flip g1->g2
+    // and g2->g3 while carrying only hot_key (never reading mutable_key).
+    // If "A" had been written into g2 or g1 after "B", or carried into g2, it
+    // could resurface. With drop-at-publication, neither "A" nor "B" survives.
+    writer.flip(1).unwrap();
+    let mut hot_reader = process();
+    assert_eq!(read(&mut hot_reader, hot_key).as_deref(), Some(&b"hot"[..]));
+    hot_reader.commit().unwrap();
+    writer.flip(2).unwrap();
+    let mut after_aging = process();
+    assert_eq!(read(&mut after_aging, mutable_key), None);
+    assert_eq!(
+        read(&mut after_aging, hot_key).as_deref(),
+        Some(&b"hot"[..])
+    );
+}
+
+#[test]
+fn merge_preserves_mutable_write_revision_and_recovers_corrupt_counter() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("packs");
+    let key = Key::of(&[13; 32]);
+    let process = || Packs::new(root.clone(), key.clone(), CAPACITY);
+    let mutable_key = (4u8, [0x77; 32]);
+
+    // Write 4 separate commits so g0 triggers a merge of 4 small tier-0 packs.
+    for round in 0..MERGE as u64 {
+        let mut p = process();
+        let value = format!("val-{round}");
+        p.put_mutable(mutable_key, hpack::LOCAL, Arc::from(value.as_bytes()))
+            .unwrap();
+        p.commit().unwrap();
+    }
+    assert_eq!(
+        process().stamps(0).unwrap().len(),
+        1,
+        "merged into one pack"
+    );
+    assert_eq!(
+        read(&mut process(), mutable_key).as_deref(),
+        Some(&b"val-3"[..])
+    );
+
+    // Corrupt the revision counter file on disk (as a power loss could leave it).
+    // The next mutable write must recover max_revision from disk and strictly exceed it.
+    fs::write(root.join(REV), b"torn").unwrap();
+    let mut next = process();
+    next.put_mutable(mutable_key, hpack::LOCAL, Arc::from(&b"val-4"[..]))
+        .unwrap();
+    next.commit().unwrap();
+    assert_eq!(
+        read(&mut process(), mutable_key).as_deref(),
+        Some(&b"val-4"[..])
+    );
+
+    // A signed pack must reject local write revisions.
+    let mut out = Vec::new();
+    let dummy_sign = |_: &[u8]| Ok([0u8; 64]);
+    let err = hpack::write_sealed(
+        &mut out,
+        hpack::Seal::Signed(&dummy_sign),
+        vec![Put {
+            kind: 4,
+            name: [1; 32],
+            origin: hpack::LOCAL,
+            revision: Some(1),
+            bytes: b"bad".as_slice(),
+        }],
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+}
+
+#[test]
+fn concurrent_shared_cache_writes_never_corrupt_body_pairs() {
+    use std::process::Command;
+
+    const WORKER_ROOT: &str = "HIRSEL_PACK_CONCURRENCY_TEST_ROOT";
+    const WORKER_ID: &str = "HIRSEL_PACK_CONCURRENCY_TEST_ID";
+    let key = Key::of(&[19; 32]);
+    let capacity = 512 << 10;
+
+    if let (Some(root), Some(id)) = (
+        std::env::var_os(WORKER_ROOT).map(PathBuf::from),
+        std::env::var(WORKER_ID)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok()),
+    ) {
+        let mut packs = Packs::new(root.clone(), key, capacity);
+        let sel_key = (4u8, [0xaa; 32]);
+        for step in 0..40u64 {
+            let mut body_id = [0u8; 32];
+            body_id[..8].copy_from_slice(&id.to_be_bytes());
+            body_id[8..16].copy_from_slice(&step.to_be_bytes());
+            let head_key = (2u8, body_id);
+            let ir_key = (3u8, body_id);
+            let head_bytes = format!("head-{id}-{step}").into_bytes();
+            let ir_bytes = vec![(id as u8).wrapping_add(step as u8); 4096];
+            packs
+                .put_pair(
+                    hpack::LOCAL,
+                    (ir_key, Arc::from(ir_bytes.as_slice()), false),
+                    (head_key, Arc::from(head_bytes.as_slice()), true),
+                )
+                .unwrap();
+            packs
+                .put_mutable(
+                    sel_key,
+                    hpack::LOCAL,
+                    Arc::from(format!("sel-{id}-{step}").as_bytes()),
+                )
+                .unwrap();
+            packs.commit().unwrap();
+
+            // Leave a simulated crash-torn staged pack in tmp/ on early rounds:
+            // readers and merges must never observe or choke on it.
+            if step == 5 {
+                let torn = root.join(TMP).join(format!("torn-{id}.hpack"));
+                let _ = fs::write(torn, b"HIRSELPKtruncated");
+            }
+
+            // Probe both our own and peer bodies: if HEAD is visible, IR must
+            // also be visible and match byte for byte (never orphaned).
+            for peer in 0..4u64 {
+                let mut probe = [0u8; 32];
+                probe[..8].copy_from_slice(&peer.to_be_bytes());
+                probe[8..16].copy_from_slice(&step.to_be_bytes());
+                let p_head = (2u8, probe);
+                let p_ir = (3u8, probe);
+                let mut reader = Packs::new(root.clone(), Key::of(&[19; 32]), capacity);
+                if let Some(head) = reader.get_paired(p_head, p_ir, hpack::LOCAL).unwrap() {
+                    let expected_head = format!("head-{peer}-{step}");
+                    assert_eq!(head.as_ref(), expected_head.as_bytes());
+                    let ir = reader
+                        .get(p_ir, hpack::LOCAL)
+                        .unwrap()
+                        .expect("IR must be present whenever HEAD is visible");
+                    let expected_ir = vec![(peer as u8).wrapping_add(step as u8); 4096];
+                    assert_eq!(ir.as_ref(), expected_ir.as_slice());
+                }
+            }
+        }
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("shared-packs");
+    let module = module_path!().split_once("::").unwrap().1;
+    let test = format!("{module}::concurrent_shared_cache_writes_never_corrupt_body_pairs");
+    let exe = std::env::current_exe().unwrap();
+    let mut handles = Vec::new();
+    for worker in 0..4u64 {
+        let exe = exe.clone();
+        let root = root.clone();
+        let test = test.clone();
+        handles.push(std::thread::spawn(move || {
+            Command::new(&exe)
+                .args(["--exact", &test])
+                .env(WORKER_ROOT, &root)
+                .env(WORKER_ID, worker.to_string())
+                .output()
+                .unwrap()
+        }));
+    }
+    for (worker, handle) in handles.into_iter().enumerate() {
+        let output = handle.join().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "worker {worker} failed: {}\n{stdout}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    // Every surviving HEAD across the live generations must have a matching IR.
+    let mut verify = Packs::new(root, key, capacity);
+    for name in verify.names(2u8, hpack::LOCAL).unwrap() {
+        if verify
+            .get_paired((2u8, name), (3u8, name), hpack::LOCAL)
+            .unwrap()
+            .is_some()
+        {
+            assert!(
+                verify.get((3u8, name), hpack::LOCAL).unwrap().is_some(),
+                "surviving HEAD has missing IR"
+            );
+        }
+    }
 }

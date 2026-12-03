@@ -16,6 +16,7 @@ fn scanning_an_unlinked_pack_releases_pages_and_keeps_borrowed_entries() {
             kind: 1,
             name: [n; 32],
             origin: hpack::LOCAL,
+            revision: None,
             bytes: vec![n; 512 << 10],
         })
         .collect();

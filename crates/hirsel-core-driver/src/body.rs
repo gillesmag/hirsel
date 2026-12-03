@@ -12,6 +12,9 @@ pub struct DefinitionProduct {
     ir: std::sync::OnceLock<Module>,
     /// Where a record-backed product's IR is read from on demand.
     ir_source: Option<IrSource>,
+    /// Set once `read_ir` detects damage and retires the record, so a retained
+    /// working set never reuses this product on a later request.
+    damaged: std::sync::atomic::AtomicBool,
     /// The hash of `ir`'s serialization: its body record's module part,
     /// set when the record is framed.
     ir_hash: ContentHash,
@@ -30,6 +33,74 @@ pub struct DefinitionProduct {
     /// walk decides whether it must resolve views without reading the IR.
     pub(crate) imports_views: bool,
 }
+/// A cached body record whose IR failed verification behind a valid head.
+/// When `library_image` is false, the damaged head has already been retired
+/// from the local store and a caller with the request's sources can re-check
+/// and heal it inline.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DamagedBody {
+    pub library_image: bool,
+    message: String,
+}
+
+impl DamagedBody {
+    pub fn recoverable(message: String) -> Self {
+        Self {
+            library_image: false,
+            message,
+        }
+    }
+}
+
+pub(crate) fn damaged_body_of(error: &io::Error) -> Option<DamagedBody> {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<DamagedBody>())
+        .cloned()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FileProduct {
+    pub(crate) test_source: bool,
+    pub module: ModuleId,
+    /// This file's occurrence in the index: sites in it name it.
+    pub file: SourceId,
+    /// Its path relative to the request's manifest, when it has one.
+    pub name: Option<String>,
+    pub(crate) logical: String,
+    pub source: ContentHash,
+    pub syntax: Arc<SyntaxFile>,
+    pub(crate) type_bindings: BTreeMap<hirsel_core_syntax::NodeId, hirsel_core_resolve::Target>,
+    pub names: Vec<Definition>,
+}
+
+impl std::fmt::Display for DamagedBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for DamagedBody {}
+
+/// Whether `error` (or any error in its source chain) is a recoverable local
+/// cache [`DamagedBody`] error whose damaged record has already been retired.
+pub fn is_recoverable_damaged_body(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut current = Some(error);
+    while let Some(err) = current {
+        if let Some(damaged) = err.downcast_ref::<DamagedBody>() {
+            return !damaged.library_image;
+        }
+        if let Some(io_err) = err.downcast_ref::<io::Error>()
+            && let Some(inner) = io_err.get_ref()
+            && let Some(damaged) = inner.downcast_ref::<DamagedBody>()
+        {
+            return !damaged.library_image;
+        }
+        current = err.source();
+    }
+    false
+}
+
 /// The store a record-backed product's IR is read from, and for an image
 /// body the reader its published descriptors decode through.
 pub(crate) struct IrSource {
@@ -41,6 +112,9 @@ impl DefinitionProduct {
         if let Some(source) = &mut self.ir_source {
             source.store = store.clone();
         }
+    }
+    pub(crate) fn is_damaged(&self) -> bool {
+        self.damaged.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 /// The hash a body record's module part would have, for a module no
@@ -259,6 +333,7 @@ impl DefinitionProduct {
             check,
             ir: ir.into(),
             ir_source: None,
+            damaged: std::sync::atomic::AtomicBool::new(false),
             ir_hash: ContentHash::default(),
             key,
             anchors,
@@ -342,6 +417,7 @@ impl DefinitionProduct {
             ir_hash: head.ir_hash,
             ir: std::sync::OnceLock::new(),
             ir_source: Some(source),
+            damaged: std::sync::atomic::AtomicBool::new(false),
             check: CoreCheck {
                 refusals: disk.refusals,
                 resource_refusal: disk.resource_refusal,
@@ -397,16 +473,22 @@ impl DefinitionProduct {
                 None => decode_ir(body.ir()),
             });
         let Some(ir) = ir else {
+            self.damaged
+                .store(true, std::sync::atomic::Ordering::Release);
             source.store.remove_damaged(self.record)?;
-            let next = match source.reader {
-                None => "the next request checks the body again",
-                Some(_) => "the library image needs a rebuild",
+            let library_image = source.reader.is_some();
+            let next = match library_image {
+                false => "the next request checks the body again",
+                true => "the library image needs a rebuild",
             };
-            return Err(io::Error::other(format!(
-                "the body record {} of `{}` is damaged behind its head; it is removed, and {next}",
-                source.store.describe(self.record),
-                self.definition
-            )));
+            return Err(io::Error::other(DamagedBody {
+                library_image,
+                message: format!(
+                    "the body record {} of `{}` is damaged behind its head; it is removed, and {next}",
+                    source.store.describe(self.record),
+                    self.definition
+                ),
+            }));
         };
         Ok(ir)
     }
@@ -422,6 +504,7 @@ impl DefinitionProduct {
 /// The record's own path and key must match; anything else is a miss. Only
 /// its head is read; its IR is read on demand. A key pointer hashed for the
 /// lookup is left in `pointer`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prior_definition(
     store: &Store,
     prior: &check_index::ProgramIndex,
@@ -429,6 +512,7 @@ pub(super) fn prior_definition(
     key: &DefinitionKey,
     key_hash: ContentHash,
     pointer: &mut Option<ContentHash>,
+    verify_ir: bool,
 ) -> io::Result<Option<DefinitionProduct>> {
     let record = match prior.live(path) {
         Some((row_key, record)) if row_key == key_hash => Some(record),
@@ -441,7 +525,7 @@ pub(super) fn prior_definition(
     let Some(record) = record else {
         return Ok(None);
     };
-    Ok(body_record(store, record, path)?.filter(|product| product.key == *key))
+    Ok(body_record(store, record, path, verify_ir)?.filter(|product| product.key == *key))
 }
 /// The body record a live row of the prior publication names, when it is
 /// the record of `path`. Its key is the key under the prior shape.
@@ -451,14 +535,18 @@ pub(super) fn recorded_definition(
     path: &DefPath,
     source: ContentHash,
     retained: Option<(&Arc<DefinitionProduct>, &check_index::Row)>,
+    verify_ir: bool,
 ) -> io::Result<Option<(Arc<DefinitionProduct>, ContentHash)>> {
-    if let Some((product, row)) = retained {
-        return Ok((product.key.body == source).then(|| (Arc::clone(product), row.key)));
+    if !verify_ir && let Some((product, row)) = retained {
+        return Ok((product.key.body == source && !product.is_damaged())
+            .then(|| (Arc::clone(product), row.key)));
     }
     let Some((_, record)) = prior.live(path) else {
         return Ok(None);
     };
-    let Some(product) = body_record(store, record, path)?.filter(|p| p.key.body == source) else {
+    let Some(product) =
+        body_record(store, record, path, verify_ir)?.filter(|p| p.key.body == source)
+    else {
         return Ok(None);
     };
     let hash = check_index::key_hash(&product.key)?;
@@ -469,11 +557,29 @@ fn body_record(
     store: &Store,
     record: ContentHash,
     path: &DefPath,
+    verify_ir: bool,
 ) -> io::Result<Option<DefinitionProduct>> {
     hirsel_core_front::cost_scope!("non-check", "prior body record read");
     let Some(head) = store.get_body_head(record)? else {
         return Ok(None);
     };
+    // An orphaned head whose IR entry is absent from every pack index can
+    // never load its IR: retire it now so check re-derives the body inline.
+    if !store.has_entry(crate::store::kind::IR, record)? {
+        store.remove_damaged(record)?;
+        return Ok(None);
+    }
+    if verify_ir {
+        let valid = store
+            .get_body(record)?
+            .filter(|body| body.ir_hash == head.ir_hash)
+            .and_then(|body| decode_ir(body.ir()))
+            .is_some();
+        if !valid {
+            store.remove_damaged(record)?;
+            return Ok(None);
+        }
+    }
     let source = IrSource {
         store: store.clone(),
         reader: None,
@@ -481,3 +587,18 @@ fn body_record(
     let product = DefinitionProduct::from_head(&head, record, decode_head, source);
     Ok(product.filter(|product| product.definition == *path))
 }
+
+pub fn encode<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
+    hirsel_core_front::cost_scope!("encoding", "canonical key encoding");
+    let mut bytes = Vec::with_capacity(64);
+    encoding::write_fixed(&mut bytes, value)?;
+    Ok(bytes)
+}
+
+pub fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {
+    encoding::read_fixed(bytes).ok()
+}
+
+#[cfg(test)]
+#[path = "body_repair_tests.rs"]
+mod body_repair_tests;

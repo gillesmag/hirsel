@@ -120,7 +120,9 @@ pub(super) fn materialise(
         (Some(product), None) => {
             // Decoded for this materialization only: holding every reached
             // body's module would add the whole program's IR to reach.
-            let module = product.transient_ir().map_err(|e| input(e.to_string()))?;
+            let module = product
+                .transient_ir()
+                .map_err(|e| InstanceStop::from_io(key.definition.clone(), e))?;
             let own = Published {
                 module: &module,
                 function: product.check.function.unwrap(),

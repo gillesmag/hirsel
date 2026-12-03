@@ -252,3 +252,99 @@ fn a_full_filesystem_names_the_path_and_the_resource_that_ran_out() {
          the store on another filesystem"
     );
 }
+
+#[test]
+fn remove_damaged_persists_tombstone_immediately_without_drop_or_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::cas(dir.path()).unwrap();
+    let (address, _, framed) = Store::frame_body(b"head-bytes", b"ir-bytes", b"rows");
+    store.write_framed(address, framed).unwrap();
+    store.commit().unwrap();
+
+    // Verify a fresh on-disk reader sees the head before removal.
+    let mut disk_before = super::packs::Packs::new(
+        dir.path().join("packs"),
+        super::hpack::Key::user().unwrap(),
+        super::packs::CAPACITY,
+    );
+    assert!(
+        disk_before
+            .get((super::kind::HEAD, address.0), super::hpack::LOCAL)
+            .unwrap()
+            .is_some()
+    );
+
+    // Call remove_damaged WITHOUT dropping `store` or calling `commit_all()`:
+    // simulates an immediate error exit right after detecting a damaged body.
+    store.remove_damaged(address).unwrap();
+
+    // A brand-new independent Packs handle reading directly from disk must
+    // immediately see the empty-head tombstone (so next process misses it).
+    let mut disk_after = super::packs::Packs::new(
+        dir.path().join("packs"),
+        super::hpack::Key::user().unwrap(),
+        super::packs::CAPACITY,
+    );
+    let head = disk_after
+        .get((super::kind::HEAD, address.0), super::hpack::LOCAL)
+        .unwrap()
+        .expect("empty-head tombstone persisted on disk");
+    assert!(head.as_ref().is_empty(), "tombstone must be empty head");
+    assert!(store.get_body_head(address).unwrap().is_none());
+}
+
+#[test]
+fn paired_body_copy_forward_keeps_ir_across_generation_flips() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("packs");
+    let key = super::hpack::Key::of(&[23; 32]);
+    let process = || super::packs::Packs::new(root.clone(), key.clone(), super::packs::CAPACITY);
+    let body = hirsel_core_ids::ContentHash::of_parts("paired-body-law", [&b"fn"[..]]);
+    let head_key = (super::kind::HEAD, body.0);
+    let ir_key = (super::kind::IR, body.0);
+
+    // Write body pair into g0 and flip to g1.
+    let mut writer = process();
+    writer
+        .put_pair(
+            super::hpack::LOCAL,
+            (ir_key, std::sync::Arc::from(&b"module-ir"[..]), false),
+            (head_key, std::sync::Arc::from(&b"module-head"[..]), true),
+        )
+        .unwrap();
+    writer.commit().unwrap();
+    writer.flip(0).unwrap();
+
+    // A check-only reader reads ONLY the head (never the IR) and commits.
+    let mut checker = process();
+    assert_eq!(
+        checker
+            .get_paired(head_key, ir_key, super::hpack::LOCAL)
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        b"module-head"
+    );
+    checker.commit().unwrap();
+
+    // Flip g1 -> g2 (deletes g0!). Because HEAD carried IR forward with it,
+    // a fresh reader must still find BOTH HEAD and IR in g1.
+    writer.flip(1).unwrap();
+    let mut fresh = process();
+    assert_eq!(
+        fresh
+            .get_paired(head_key, ir_key, super::hpack::LOCAL)
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        b"module-head"
+    );
+    assert_eq!(
+        fresh
+            .get(ir_key, super::hpack::LOCAL)
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        b"module-ir"
+    );
+}

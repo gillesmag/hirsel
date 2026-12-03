@@ -17,6 +17,9 @@ impl TestSession {
     /// Drive every unit here, then finish.
     pub fn conclude(self) -> Result<i32, Box<dyn std::error::Error>> {
         self.drive(LaunchSpec::run)?;
+        if let Some(error) = self.units.take_damaged_body() {
+            return Err(error.into());
+        }
         self.finish()
     }
 

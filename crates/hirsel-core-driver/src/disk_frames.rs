@@ -459,6 +459,7 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
         kind,
         name: name.0,
         origin: hpack::LOCAL,
+        revision: None,
         bytes: bytes.to_vec(),
     };
     // A depot of one pack of `entries` and a catalog listing it, both signed

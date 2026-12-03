@@ -195,6 +195,134 @@ fn same_length_ir_damage_refuses_once_then_builds_fresh() {
     );
 }
 
+/// End-to-end CLI self-heal: a damaged body IR in a local cache heals inline on
+/// both `hirsel build` and `hirsel test` without exiting 2, and a subsequent
+/// unchanged `hirsel test` reports the cached test hit.
+#[test]
+#[ignore = "explicit native integration target"]
+fn cli_build_and_test_self_heal_damaged_body_record() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(
+        app.join("main.hirsel"),
+        r#"
+fn helper(x: u8) -> u8 { x + 1u8 }
+pub fn main() -> Result[(), Exit] { Error(Exit(status: helper(6u8))) }
+@test
+fn checks_helper() -> Result[(), ()] waits {
+    if helper(6u8) == 7u8 { Ok(()) } else { Error(()) }
+}
+"#,
+    )
+    .unwrap();
+    let store_path = dir.path().join("store");
+    let runtime = root.join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap());
+    let llvm = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap());
+    let common = |cmd: &str, extra: &[&str]| {
+        let mut args = vec![
+            cmd.to_owned(),
+            app.display().to_string(),
+            "--runtime".into(),
+            runtime.display().to_string(),
+            "--cc".into(),
+            llvm.join("bin/clang").display().to_string(),
+            "--libraries".into(),
+            root.join("core").display().to_string(),
+            "--source-core".into(),
+            "--store".into(),
+            store_path.display().to_string(),
+        ];
+        args.extend(extra.iter().map(|s| (*s).to_owned()));
+        let output = hirsel_native_fixtures::process::tape_request_command(&args, dir.path())
+            .env("XDG_CACHE_HOME", dir.path().join("cache"))
+            .env_remove("LD_LIBRARY_PATH")
+            .env("HIRSEL_HOST_PID", "invalid")
+            .env("HIRSEL_CONTROL_FD", "4")
+            .env("HIRSEL_SCRATCH", dir.path().join("absent-scratch"))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        (output.status.code(), stdout, stderr)
+    };
+
+    // Populate the store via a Cranelift build, then damage `helper`'s IR.
+    let bin = dir.path().join("out-bin");
+    let (code, out, err) = common("build", &["--output", &bin.display().to_string()]);
+    assert_eq!(code, Some(0), "initial build: {out}\n{err}");
+
+    let helper = DefPath::from_full("local/app@1/main/helper").unwrap();
+    let store = Store::cas(&store_path).unwrap();
+    let (_, record) = check_index::ProgramIndex::open(&store)
+        .unwrap()
+        .live(&helper)
+        .unwrap();
+    assert!(store.damage(crate::store::kind::IR, record, |b| {
+        *b.last_mut().unwrap() ^= 1
+    }));
+    drop(store);
+
+    // An LLVM build has no object cached yet, so it reads `helper`'s damaged IR
+    // and must transparently self-heal inline and exit 0.
+    let llvm_bin = dir.path().join("out-llvm");
+    let (code, out, err) = common(
+        "build",
+        &[
+            "--backend",
+            "llvm",
+            "--output",
+            &llvm_bin.display().to_string(),
+        ],
+    );
+    assert_eq!(code, Some(0), "llvm build must self-heal: {out}\n{err}");
+
+    // Damage `helper`'s IR again and run `hirsel test` with LLVM; it must also
+    // self-heal inline, exit 0, and cache the passing test for the next run.
+    let store = Store::cas(&store_path).unwrap();
+    let (_, record2) = check_index::ProgramIndex::open(&store)
+        .unwrap()
+        .live(&helper)
+        .unwrap();
+    assert!(store.damage(crate::store::kind::IR, record2, |b| {
+        *b.last_mut().unwrap() ^= 1
+    }));
+    drop(store);
+
+    let (code, out, err) = common(
+        "test",
+        &[
+            "--backend",
+            "llvm",
+            "--set",
+            "tests.root_limit=1048576",
+            "-j",
+            "1",
+        ],
+    );
+    assert_eq!(code, Some(0), "test must self-heal: {out}\n{err}");
+    let (code, out, err) = common(
+        "test",
+        &[
+            "--backend",
+            "llvm",
+            "--set",
+            "tests.root_limit=1048576",
+            "-j",
+            "1",
+        ],
+    );
+    assert_eq!(code, Some(0), "second test run: {out}\n{err}");
+    assert!(
+        out.contains("1 cached"),
+        "unchanged test run must hit pass cache: {out}\n{err}"
+    );
+}
+
 /// Law (985 a): every link-plan input the environment does not cover is in
 /// the entry key's `policy` and in the plan the executable key takes: the
 /// root limit, the grant mask, the ordered directories and the charge-report

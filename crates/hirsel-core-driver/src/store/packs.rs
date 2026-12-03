@@ -7,6 +7,7 @@
 //! ```text
 //! <root>/g<N>/<stamp>.hpack    the active generation
 //! <root>/g<N-1>/<stamp>.hpack  the previous generation
+//! <root>/rev                   monotonic write revision counter for mutable keys
 //! <root>/tmp/                  packs being written, and generations being removed
 //! ```
 //!
@@ -15,9 +16,19 @@
 //! and commits packs under `tmp/` before renaming them into the active
 //! generation. It commits early to keep batches within `HOLD` and the
 //! process's file size limit. An entry that cannot fit a pack stays in
-//! memory for the live store. A read lists both generations and probes
-//! packs newest first; an entry found only in the previous generation is
-//! copied forward into the active one at the process's next commit.
+//! memory for the live store. A read lists both generations under each
+//! generation's shared lock and probes packs newest first; an entry found
+//! only in the previous generation is copied forward into the active one at
+//! the process's next commit.
+//!
+//! Mutable cache entries (`put_mutable`) carry a store-local logical write
+//! revision (`hpack::REVISED`) allocated under `<root>/rev`. Readers take
+//! the highest revision across live packs, merges keep the highest revision
+//! per key, and mutable carries are revalidated under `<root>/rev` at
+//! publication so a stale carry never resurrects an overwritten or evicted
+//! value. Atomic pairs (`put_pair`, `get_paired`, e.g. body `IR` and `HEAD`)
+//! are always written and copied forward together so a pack split or
+//! generation flip never orphans a primary entry.
 //!
 //! Collection is the copy-forward flip. After a commit, the committer sums
 //! the active generation's allocated bytes. At `G`, half the capacity, it
@@ -48,6 +59,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod product;
 pub(super) mod repro;
+mod revision;
+#[cfg(test)]
+use revision::REV;
+use revision::{QueuedWrite, find_in_packs};
 
 /// The default capacity: sccache's default size.
 pub(crate) const CAPACITY: u64 = 10 << 30;
@@ -76,10 +91,37 @@ struct Listed {
 }
 
 impl Listed {
-    fn get(&self, name: Name, origin: [u8; 32]) -> Option<hpack::Bytes> {
+    fn get_revised(&self, name: Name, origin: [u8; 32]) -> Option<(Option<u64>, hpack::Bytes)> {
         self.pack
-            .entry(self.pack.find(name.0, &name.1, |id| *id == origin)?)
+            .entry_revised(self.pack.find(name.0, &name.1, |id| *id == origin)?)
     }
+
+    fn has_entry(&self, name: Name, origin: [u8; 32]) -> bool {
+        self.pack
+            .find(name.0, &name.1, |id| *id == origin)
+            .is_some()
+    }
+}
+
+struct Pending {
+    bytes: Arc<[u8]>,
+    mutable: bool,
+}
+
+impl Pending {
+    fn stored_len(&self) -> usize {
+        self.bytes.len()
+            + if self.mutable {
+                hpack::REVISION_BYTES
+            } else {
+                0
+            }
+    }
+}
+
+struct Forwarded {
+    bytes: hpack::Bytes,
+    revision: Option<u64>,
 }
 
 /// One pack directory as this process has read it, and what it has put but
@@ -92,7 +134,7 @@ pub(crate) struct Packs {
     active: Option<u64>,
     /// Packs of the active and the previous generation, newest first.
     packs: Vec<Listed>,
-    pending: FxHashMap<Keyed, Arc<[u8]>>,
+    pending: FxHashMap<Keyed, Pending>,
     /// Entries too large for a pack, available to live readers of this store.
     uncached: FxHashMap<Keyed, Arc<[u8]>>,
     /// The serialized size of `pending` alone.
@@ -100,7 +142,10 @@ pub(crate) struct Packs {
     /// The file limit observed for the current batch.
     max_pack_bytes: u64,
     /// Entries read from the previous generation, to copy forward.
-    forward: FxHashMap<Keyed, hpack::Bytes>,
+    forward: FxHashMap<Keyed, Forwarded>,
+    /// Atomic primary -> companion pairs (e.g. body HEAD -> IR) that must never
+    /// be split across packs or generations.
+    pairs: FxHashMap<Keyed, Keyed>,
 }
 
 impl Packs {
@@ -125,6 +170,7 @@ impl Packs {
             held: hpack::Size::default(),
             max_pack_bytes: u64::MAX,
             forward: FxHashMap::default(),
+            pairs: FxHashMap::default(),
         }
     }
 
@@ -206,9 +252,10 @@ impl Packs {
             generations.len()
         };
         for &generation in generations.iter().rev().take(visible) {
-            // A merge installs a new name before unlinking the inputs. A
-            // mutable read must see the whole change or none of it.
-            let _guard = if current {
+            // A merge installs a new name before unlinking the inputs. Every
+            // bounded-cache listing takes the shared generation lock so readers
+            // never observe a half-merged generation missing unlinked inputs.
+            let _guard = if current || self.capacity.is_some() {
                 let Some(directory) = present(File::open(self.generation(generation)))? else {
                     continue;
                 };
@@ -259,29 +306,82 @@ impl Packs {
         self.generation(generation).join(format!("{stamp}{SUFFIX}"))
     }
 
-    /// The entry `name` of `origin`, newest first; one found only in the
-    /// previous generation is copied forward at the next commit.
+    /// The entry `name` of `origin`, newest first (or highest local logical
+    /// write revision for mutable entries); one found only in the previous
+    /// generation is copied forward at the next commit.
     fn lookup(&mut self, name: Name, origin: [u8; 32]) -> io::Result<Option<hpack::Bytes>> {
         if !self.listed {
             self.list()?;
         }
-        let active = self.active;
-        for listed in &self.packs {
-            if let Some(bytes) = listed.get(name, origin) {
-                if self.capacity.is_some() && Some(listed.generation) != active {
-                    self.forward.insert((name, origin), bytes.clone());
+        let Some((revision, generation, bytes)) = find_in_packs(&self.packs, name, origin) else {
+            return Ok(None);
+        };
+        if self.capacity.is_some() && Some(generation) != self.active {
+            self.forward.insert(
+                (name, origin),
+                Forwarded {
+                    bytes: bytes.clone(),
+                    revision,
+                },
+            );
+        }
+        Ok(Some(bytes))
+    }
+
+    /// Look up `primary` and, if it would be copied forward from an older
+    /// generation, only copy it forward together with its `companion` entry
+    /// (e.g. body `HEAD` paired with `IR`) so a generation flip can never
+    /// orphan `primary` without `companion`.
+    fn lookup_paired(
+        &mut self,
+        primary: Name,
+        companion: Name,
+        origin: [u8; 32],
+    ) -> io::Result<Option<hpack::Bytes>> {
+        if !self.listed {
+            self.list()?;
+        }
+        let Some((revision, generation, bytes)) = find_in_packs(&self.packs, primary, origin)
+        else {
+            return Ok(None);
+        };
+        if self.capacity.is_some() && Some(generation) != self.active {
+            if let Some((comp_rev, comp_gen, comp_bytes)) =
+                find_in_packs(&self.packs, companion, origin)
+            {
+                let prim_key = (primary, origin);
+                let comp_key = (companion, origin);
+                self.forward.insert(
+                    prim_key,
+                    Forwarded {
+                        bytes: bytes.clone(),
+                        revision,
+                    },
+                );
+                if Some(comp_gen) != self.active {
+                    self.forward.insert(
+                        comp_key,
+                        Forwarded {
+                            bytes: comp_bytes,
+                            revision: comp_rev,
+                        },
+                    );
+                    self.pairs.insert(prim_key, comp_key);
                 }
-                return Ok(Some(bytes));
             }
         }
-        Ok(None)
+        Ok(Some(bytes))
     }
 
     /// The entry `name` of `origin`, put or committed; a miss lists the
     /// packs again to find another process's commits.
     pub(crate) fn get(&mut self, name: Name, origin: [u8; 32]) -> io::Result<Option<Entry>> {
         let key = (name, origin);
-        if let Some(bytes) = self.uncached.get(&key).or_else(|| self.pending.get(&key)) {
+        if let Some(bytes) = self
+            .uncached
+            .get(&key)
+            .or_else(|| self.pending.get(&key).map(|entry| &entry.bytes))
+        {
             return Ok(Some(Entry::Pending(bytes.clone())));
         }
         if let Some(bytes) = self.lookup(name, origin)? {
@@ -289,6 +389,56 @@ impl Packs {
         }
         self.list()?;
         Ok(self.lookup(name, origin)?.map(Entry::Packed))
+    }
+
+    /// Read `primary` paired with `companion` (such as a body's `HEAD` and
+    /// `IR`), ensuring copy-forward never promotes `primary` without
+    /// `companion`.
+    pub(crate) fn get_paired(
+        &mut self,
+        primary: Name,
+        companion: Name,
+        origin: [u8; 32],
+    ) -> io::Result<Option<Entry>> {
+        let key = (primary, origin);
+        if let Some(bytes) = self
+            .uncached
+            .get(&key)
+            .or_else(|| self.pending.get(&key).map(|entry| &entry.bytes))
+        {
+            return Ok(Some(Entry::Pending(bytes.clone())));
+        }
+        if let Some(bytes) = self.lookup_paired(primary, companion, origin)? {
+            return Ok(Some(Entry::Packed(bytes)));
+        }
+        self.list()?;
+        Ok(self
+            .lookup_paired(primary, companion, origin)?
+            .map(Entry::Packed))
+    }
+
+    /// Whether the entry `name` of `origin` is present in memory or in any
+    /// pack index (without reading or checksumming its payload bytes).
+    pub(crate) fn has_entry(&mut self, name: Name, origin: [u8; 32]) -> io::Result<bool> {
+        let key = (name, origin);
+        if self.uncached.contains_key(&key) || self.pending.contains_key(&key) {
+            return Ok(true);
+        }
+        if !self.listed {
+            self.list()?;
+        }
+        if self
+            .packs
+            .iter()
+            .any(|listed| listed.has_entry(name, origin))
+        {
+            return Ok(true);
+        }
+        self.list()?;
+        Ok(self
+            .packs
+            .iter()
+            .any(|listed| listed.has_entry(name, origin)))
     }
 
     /// Read a mutable entry from the current inventory, including writes that
@@ -299,16 +449,28 @@ impl Packs {
         origin: [u8; 32],
     ) -> io::Result<Option<Entry>> {
         let key = (name, origin);
-        if let Some(bytes) = self.uncached.get(&key).or_else(|| self.pending.get(&key)) {
+        if let Some(bytes) = self
+            .uncached
+            .get(&key)
+            .or_else(|| self.pending.get(&key).map(|entry| &entry.bytes))
+        {
             return Ok(Some(Entry::Pending(bytes.clone())));
         }
         let count = self.list_packs(true)?;
-        // Copying a mutable entry forward at a later commit could overwrite
-        // another writer's update to that entry.
-        Ok(self.packs[..count]
-            .iter()
-            .find_map(|listed| listed.get(name, origin))
-            .map(Entry::Packed))
+        let Some((revision, generation, bytes)) = find_in_packs(&self.packs[..count], name, origin)
+        else {
+            return Ok(None);
+        };
+        if self.capacity.is_some() && Some(generation) != self.active {
+            self.forward.insert(
+                key,
+                Forwarded {
+                    bytes: bytes.clone(),
+                    revision,
+                },
+            );
+        }
+        Ok(Some(Entry::Packed(bytes)))
     }
 
     /// The names of every `kind` entry of `origin`, put or committed, each
@@ -335,37 +497,158 @@ impl Packs {
         Ok(names)
     }
 
-    /// Hold `bytes` as the entry `name` of `origin` until the next commit,
-    /// in place of any entry of that name: the newest is the one read.
+    /// Hold `bytes` as the immutable entry `name` of `origin` until the next
+    /// commit, in place of any entry of that name.
     pub(crate) fn put(&mut self, name: Name, origin: [u8; 32], bytes: Arc<[u8]>) -> io::Result<()> {
+        self.put_with(name, origin, bytes, false)
+    }
+
+    /// Hold `bytes` as the mutable entry `name` of `origin` until the next
+    /// commit. In a bounded cache, publication assigns a store-local logical
+    /// write revision so copy-forward and merge preserve logical write order.
+    pub(crate) fn put_mutable(
+        &mut self,
+        name: Name,
+        origin: [u8; 32],
+        bytes: Arc<[u8]>,
+    ) -> io::Result<()> {
+        self.put_with(name, origin, bytes, true)
+    }
+
+    fn put_with(
+        &mut self,
+        name: Name,
+        origin: [u8; 32],
+        bytes: Arc<[u8]>,
+        mutable: bool,
+    ) -> io::Result<()> {
+        let keyed = (name, origin);
         if self.capacity.is_none() {
-            self.pending.insert((name, origin), bytes);
+            self.pending.insert(
+                keyed,
+                Pending {
+                    bytes,
+                    mutable: false,
+                },
+            );
             return Ok(());
         }
         if self.pending.is_empty() {
             self.max_pack_bytes = max_pack_bytes()?;
         }
-        let len = bytes.len();
-        let size = hpack::Size::single(len, &origin);
-        let keyed = (name, origin);
+        let pending = Pending { bytes, mutable };
+        let stored_len = pending.stored_len();
+        let size = hpack::Size::single(stored_len, &origin);
         if size > self.max_pack_bytes {
-            self.uncached.insert(keyed, bytes);
+            if self.pending.contains_key(&keyed) {
+                self.commit()?;
+            }
+            self.uncached.insert(keyed, pending.bytes);
             return Ok(());
         }
-        let replaced = self.pending.get(&keyed).map(|bytes| bytes.len());
+        let replaced = self.pending.get(&keyed).map(Pending::stored_len);
         if !self
             .held
-            .try_add(len, origin, replaced, HOLD.min(self.max_pack_bytes))
+            .try_add(stored_len, origin, replaced, HOLD.min(self.max_pack_bytes))
         {
             self.commit()?;
-            if !self.held.try_add(len, origin, None, self.max_pack_bytes) {
-                self.uncached.insert(keyed, bytes);
+            if !self
+                .held
+                .try_add(stored_len, origin, None, self.max_pack_bytes)
+            {
+                self.uncached.insert(keyed, pending.bytes);
                 return Ok(());
             }
         }
         self.uncached.remove(&keyed);
-        self.pending.insert(keyed, bytes);
+        self.pending.insert(keyed, pending);
         if size > HOLD {
+            self.commit()?;
+        }
+        Ok(())
+    }
+
+    /// Hold `companion` and `primary` as an atomic pair (e.g. body `IR` and
+    /// `HEAD`) so they are always published into the same pack or both kept
+    /// uncached in memory.
+    pub(crate) fn put_pair(
+        &mut self,
+        origin: [u8; 32],
+        companion: (Name, Arc<[u8]>, bool),
+        primary: (Name, Arc<[u8]>, bool),
+    ) -> io::Result<()> {
+        let (comp_name, comp_bytes, comp_mutable) = companion;
+        let (prim_name, prim_bytes, prim_mutable) = primary;
+        let comp_key = (comp_name, origin);
+        let prim_key = (prim_name, origin);
+        if self.capacity.is_none() {
+            self.pending.insert(
+                comp_key,
+                Pending {
+                    bytes: comp_bytes,
+                    mutable: false,
+                },
+            );
+            self.pending.insert(
+                prim_key,
+                Pending {
+                    bytes: prim_bytes,
+                    mutable: false,
+                },
+            );
+            return Ok(());
+        }
+        if self.pending.is_empty() {
+            self.max_pack_bytes = max_pack_bytes()?;
+        }
+        let comp = Pending {
+            bytes: comp_bytes,
+            mutable: comp_mutable,
+        };
+        let prim = Pending {
+            bytes: prim_bytes,
+            mutable: prim_mutable,
+        };
+        let comp_len = comp.stored_len();
+        let prim_len = prim.stored_len();
+        let mut pair_size = hpack::Size::default();
+        let fits_alone = pair_size.try_add(comp_len, origin, None, self.max_pack_bytes)
+            && pair_size.try_add(prim_len, origin, None, self.max_pack_bytes);
+        if !fits_alone {
+            if self.pending.contains_key(&comp_key) || self.pending.contains_key(&prim_key) {
+                self.commit()?;
+            }
+            self.uncached.insert(comp_key, comp.bytes);
+            self.uncached.insert(prim_key, prim.bytes);
+            return Ok(());
+        }
+        let mut trial = self.held.clone();
+        let comp_replaced = self.pending.get(&comp_key).map(Pending::stored_len);
+        let prim_replaced = self.pending.get(&prim_key).map(Pending::stored_len);
+        let batch_limit = HOLD.min(self.max_pack_bytes);
+        let fits_held = trial.try_add(comp_len, origin, comp_replaced, batch_limit)
+            && trial.try_add(prim_len, origin, prim_replaced, batch_limit);
+        if !fits_held {
+            self.commit()?;
+            trial = self.held.clone();
+            if !(trial.try_add(comp_len, origin, None, self.max_pack_bytes)
+                && trial.try_add(prim_len, origin, None, self.max_pack_bytes))
+            {
+                self.uncached.insert(comp_key, comp.bytes);
+                self.uncached.insert(prim_key, prim.bytes);
+                return Ok(());
+            }
+        }
+        self.held = trial;
+        self.uncached.remove(&comp_key);
+        self.uncached.remove(&prim_key);
+        self.pending.insert(comp_key, comp);
+        self.pending.insert(prim_key, prim);
+        self.pairs.insert(prim_key, comp_key);
+        let mut hold_check = hpack::Size::default();
+        if !(hold_check.try_add(comp_len, origin, None, HOLD)
+            && hold_check.try_add(prim_len, origin, None, HOLD))
+        {
             self.commit()?;
         }
         Ok(())
@@ -382,52 +665,140 @@ impl Packs {
         let limit = max_pack_bytes()?;
         self.max_pack_bytes = limit;
         self.listed = false;
-        let pending = self
-            .pending
-            .iter()
-            .map(|(name, bytes)| (*name, Entry::Pending(bytes.clone())));
-        let forward = self.forward.iter().filter_map(|(name, bytes)| {
-            (!self.pending.contains_key(name)).then(|| (*name, Entry::Packed(bytes.clone())))
-        });
-        let mut batch = Vec::new();
-        let mut oversized = Vec::new();
-        let mut size = hpack::Size::default();
-        for (name, bytes) in pending.chain(forward) {
-            if self.uncached.contains_key(&name) {
-                continue;
+        let mut items: Vec<QueuedWrite> =
+            Vec::with_capacity(self.pending.len() + self.forward.len());
+        for (&key, entry) in &self.pending {
+            if !self.uncached.contains_key(&key) {
+                items.push(QueuedWrite::New {
+                    key,
+                    bytes: entry.bytes.clone(),
+                    mutable: entry.mutable,
+                    revision: None,
+                });
             }
-            let origin = name.1;
-            let len = bytes.len();
-            if hpack::Size::single(len, &origin) > limit {
-                if let Entry::Pending(bytes) = bytes {
-                    oversized.push((name, bytes));
+        }
+        for (&key, entry) in &self.forward {
+            if !self.pending.contains_key(&key) && !self.uncached.contains_key(&key) {
+                items.push(QueuedWrite::Carry {
+                    key,
+                    bytes: entry.bytes.clone(),
+                    revision: entry.revision,
+                });
+            }
+        }
+        let has_mutable_new = items
+            .iter()
+            .any(|item| matches!(item, QueuedWrite::New { mutable: true, .. }));
+        let has_mutable_carry = items.iter().any(|item| {
+            matches!(
+                item,
+                QueuedWrite::Carry {
+                    revision: Some(_),
+                    ..
+                }
+            )
+        });
+
+        let mut rev_lock = if has_mutable_new || has_mutable_carry {
+            make_dir(&self.root.join(TMP))?;
+            let mut file = self.lock_revision()?;
+            if has_mutable_carry {
+                self.revalidate_mutable_carries(&mut items)?;
+            }
+            if has_mutable_new {
+                let next_rev = self.next_revision(&mut file)?;
+                for item in &mut items {
+                    if let QueuedWrite::New {
+                        mutable: true,
+                        revision,
+                        ..
+                    } = item
+                    {
+                        *revision = Some(next_rev);
+                    }
+                }
+            }
+            Some(file)
+        } else {
+            None
+        };
+
+        // Group atomic pairs (e.g. body IR + HEAD) so a pack split never
+        // publishes a primary without its companion.
+        let mut by_key: FxHashMap<Keyed, QueuedWrite> =
+            items.into_iter().map(|item| (item.key(), item)).collect();
+        let mut units: Vec<Vec<QueuedWrite>> = Vec::with_capacity(by_key.len());
+        for (&primary, &companion) in &self.pairs {
+            if by_key.contains_key(&primary) && by_key.contains_key(&companion) {
+                let comp = by_key.remove(&companion).unwrap();
+                let prim = by_key.remove(&primary).unwrap();
+                units.push(vec![comp, prim]);
+            }
+        }
+        for (_, item) in by_key {
+            units.push(vec![item]);
+        }
+
+        let mut batch: Vec<Put<Entry>> = Vec::new();
+        let mut oversized: Vec<(Keyed, Arc<[u8]>)> = Vec::new();
+        let mut size = hpack::Size::default();
+        let mut published_active = None;
+
+        for unit in units {
+            let mut single = hpack::Size::default();
+            let fits_alone = unit
+                .iter()
+                .all(|item| single.try_add(item.stored_len(), item.key().1, None, limit));
+            if !fits_alone {
+                for item in unit {
+                    if let QueuedWrite::New { key, bytes, .. } = item {
+                        oversized.push((key, bytes));
+                    }
                 }
                 continue;
             }
-            if !size.try_add(len, origin, None, limit) {
-                self.publish(std::mem::take(&mut batch), limit, capacity)?;
+            let mut trial = size.clone();
+            let fits_batch = unit
+                .iter()
+                .all(|item| trial.try_add(item.stored_len(), item.key().1, None, limit));
+            if !fits_batch {
+                if !batch.is_empty() {
+                    published_active = Some(self.publish_pack(std::mem::take(&mut batch))?);
+                }
                 size = hpack::Size::default();
-                assert!(size.try_add(len, origin, None, limit));
+                for item in &unit {
+                    assert!(size.try_add(item.stored_len(), item.key().1, None, limit));
+                }
+            } else {
+                size = trial;
             }
-            batch.push(put(name, bytes));
+            for item in unit {
+                batch.push(item.into_put());
+            }
         }
         if !batch.is_empty() {
-            self.publish(batch, limit, capacity)?;
+            published_active = Some(self.publish_pack(batch)?);
+        }
+        // Release the revision lock before collection/merge so lock ordering is
+        // strictly `rev -> g<N>` and merge never contends with mutable commits.
+        drop(rev_lock.take());
+        if let Some(active) = published_active {
+            if self.allocated(active)? >= capacity / 2 {
+                self.flip(active)?;
+            } else {
+                self.merge(active, limit, capacity)?;
+            }
         }
         self.uncached.extend(oversized);
         self.pending.clear();
         self.held = hpack::Size::default();
         self.forward.clear();
+        self.pairs.clear();
         Ok(())
     }
 
-    /// Commit one pack to the active generation and collect or merge when due.
-    fn publish(
-        &self,
-        entries: Vec<Put<Entry>>,
-        max_pack_bytes: u64,
-        capacity: u64,
-    ) -> io::Result<()> {
+    /// Write one pack to the active generation and return that generation.
+    fn publish_pack(&self, entries: Vec<Put<Entry>>) -> io::Result<u64> {
         make_dir(&self.root.join(TMP))?;
         let active = match self.generations()?.last() {
             Some(&active) => active,
@@ -438,11 +809,7 @@ impl Packs {
         };
         let stamp = stamp(SystemTime::now())?;
         self.write(active, &stamp, entries)?;
-        if self.allocated(active)? >= capacity / 2 {
-            self.flip(active)
-        } else {
-            self.merge(active, max_pack_bytes, capacity)
-        }
+        Ok(active)
     }
 
     /// Write `entries` as the pack `stamp` of `generation`. A generation
@@ -450,11 +817,13 @@ impl Packs {
     fn write(&self, generation: u64, stamp: &str, entries: Vec<Put<Entry>>) -> io::Result<()> {
         let staged = self.root.join(TMP).join(format!("{stamp}{SUFFIX}"));
         let written = (|| {
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&staged)?;
-            hpack::write(&mut file, &self.key, entries)?;
+            {
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&staged)?;
+                hpack::write(&mut file, &self.key, entries)?;
+            }
             fs::rename(&staged, self.path(generation, stamp))
         })();
         match written {
@@ -516,79 +885,6 @@ impl Packs {
         }
         Ok(())
     }
-
-    /// Merge adjacent packs of one tier of `generation` while four are,
-    /// under its lock, taken without waiting.
-    fn merge(&self, generation: u64, max_pack_bytes: u64, capacity: u64) -> io::Result<()> {
-        let Some(directory) = present(File::open(self.generation(generation)))? else {
-            return Ok(());
-        };
-        if let Err(error) = directory.try_lock() {
-            return match error {
-                fs::TryLockError::WouldBlock => Ok(()),
-                fs::TryLockError::Error(error) => Err(error),
-            };
-        }
-        let full = capacity / 16;
-        loop {
-            let mut sized = Vec::new();
-            for stamp in self.stamps(generation)? {
-                if let Some(metadata) = present(fs::metadata(self.path(generation, &stamp)))? {
-                    sized.push((stamp, metadata.len()));
-                }
-            }
-            let tiers = sized
-                .iter()
-                .map(|(_, len)| (*len < full).then(|| tier(*len)))
-                .collect::<Vec<_>>();
-            let Some(end) = (MERGE..=tiers.len()).rev().find(|&end| {
-                let run = &tiers[end - MERGE..end];
-                run[0].is_some()
-                    && run.iter().all(|t| *t == run[0])
-                    && (max_pack_bytes == u64::MAX
-                        || hpack::merge_size_bound(
-                            sized[end - MERGE..end].iter().map(|(_, len)| *len),
-                        ) <= max_pack_bytes)
-            }) else {
-                return Ok(());
-            };
-            let inputs = &sized[end - MERGE..end];
-            let mut packs = Vec::with_capacity(MERGE);
-            for (stamp, _) in inputs {
-                let pack = match hpack::open(&self.path(generation, stamp)) {
-                    Ok(file) => Pack::open(&file, &self.key)?,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                    Err(error) => return Err(error),
-                };
-                packs.extend(pack);
-            }
-            let mut entries = Vec::new();
-            // Newest first, so a name's newest entry is the one kept.
-            for pack in packs.iter().rev() {
-                for at in 0..pack.rows() {
-                    let row = pack.row(at);
-                    if let Some(bytes) = pack.entry(at) {
-                        entries.push(Put {
-                            kind: row.kind,
-                            name: row.name,
-                            origin: pack.origin(at),
-                            bytes: Entry::Packed(bytes),
-                        });
-                    }
-                }
-            }
-            let newest = &inputs[MERGE - 1].0;
-            let merged = format!("{}{}", &newest[..16], &stamp(SystemTime::now())?[16..]);
-            self.write(generation, &merged, entries)?;
-            for (stamp, _) in inputs {
-                match fs::remove_file(self.path(generation, stamp)) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error),
-                }
-            }
-        }
-    }
 }
 
 fn max_pack_bytes() -> io::Result<u64> {
@@ -630,11 +926,12 @@ impl AsRef<[u8]> for Entry {
     }
 }
 
-fn put(((kind, name), origin): Keyed, bytes: Entry) -> Put<Entry> {
+fn put(((kind, name), origin): Keyed, bytes: Entry, revision: Option<u64>) -> Put<Entry> {
     Put {
         kind,
         name,
         origin,
+        revision,
         bytes,
     }
 }
@@ -678,89 +975,8 @@ fn present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
-/// Restamp a rewritten pack's entry with its old check: `(pack, key, name,
-/// origin, check)`.
 #[cfg(any(test, feature = "native-test-fixtures"))]
-pub(crate) type Restale = fn(&mut Vec<u8>, &hpack::Key, Name, [u8; 32], u64);
-
-#[cfg(any(test, feature = "native-test-fixtures"))]
-impl Packs {
-    /// Rewrite the newest pack holding the entry `name` of `origin` with
-    /// that entry's bytes replaced by what `change` makes of them, or
-    /// dropped on `None`. With `stale` its row keeps the old check, as
-    /// damage on disk would leave it; `restale` restamps such rows, and
-    /// without it every row is checked anew. The pack replaces the old one by a
-    /// rename, and every pack is read again. Whether the entry was found.
-    pub(crate) fn rewrite(
-        &mut self,
-        name: Name,
-        origin: [u8; 32],
-        stale: bool,
-        restale: Option<Restale>,
-        change: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
-    ) -> io::Result<bool> {
-        self.commit()?;
-        self.list()?;
-        let Some((listed, at)) = self.packs.iter().find_map(|listed| {
-            let at = listed.pack.find(name.0, &name.1, |id| *id == origin)?;
-            Some((listed, at))
-        }) else {
-            return Ok(false);
-        };
-        let path = self.path(listed.generation, &listed.stamp);
-        // Rows whose bytes already fail their check keep it: a rewrite
-        // would otherwise re-check earlier damage into a valid entry.
-        let mut stale_rows: Vec<(Name, [u8; 32], u64)> = (0..listed.pack.rows())
-            .filter(|&row| row != at && listed.pack.entry(row).is_none())
-            .map(|row| {
-                let found = listed.pack.row(row);
-                (
-                    (found.kind, found.name),
-                    listed.pack.origin(row),
-                    found.check,
-                )
-            })
-            .collect();
-        if stale {
-            stale_rows.push((name, origin, listed.pack.row(at).check));
-        }
-        let mut change = Some(change);
-        let mut entries = Vec::new();
-        for row in 0..listed.pack.rows() {
-            let bytes = listed.pack.raw(row);
-            let bytes = match row == at {
-                true => match (change.take().unwrap())(&bytes) {
-                    Some(bytes) => bytes,
-                    None => continue,
-                },
-                false => bytes,
-            };
-            entries.push(Put {
-                kind: listed.pack.row(row).kind,
-                name: listed.pack.row(row).name,
-                origin: listed.pack.origin(row),
-                bytes,
-            });
-        }
-        let mut written = Vec::new();
-        let staged = self.root.join(TMP).join("rewritten");
-        let mut file = File::create(&staged)?;
-        hpack::write(&mut file, &self.key, entries)?;
-        if let Some(restale) = restale.filter(|_| !stale_rows.is_empty()) {
-            written = fs::read(&staged)?;
-            for (name, origin, check) in stale_rows {
-                restale(&mut written, &self.key, name, origin, check);
-            }
-        }
-        if !written.is_empty() {
-            fs::write(&staged, written)?;
-        }
-        fs::rename(&staged, path)?;
-        self.packs.clear();
-        self.listed = false;
-        Ok(true)
-    }
-}
+pub(crate) use revision::Restale;
 
 #[path = "pack_usage.rs"]
 mod usage;

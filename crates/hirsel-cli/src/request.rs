@@ -615,7 +615,7 @@ fn run_compiler_request(
     }
     let mut selected_entry = request.entry.clone();
     request.capture_sources()?;
-    let mut driver = Driver::new(compiler).with_diagnostic_paths(diagnostic_paths.clone());
+    let mut driver = launch::driver(compiler, diagnostic_paths.clone());
     if recipe_command && let Some(install) = &installed {
         driver.select_prepared_library(install, &target, &mut request)?;
     }
@@ -734,7 +734,9 @@ fn run_compiler_request(
         )?),
         _ => None,
     };
-    let record = request_key.as_ref().filter(|_| recordable);
+    let record = request_key
+        .as_ref()
+        .filter(|_| recordable && !launch::repairing_damaged_body());
     driver.schema_limits = schema_limits.unwrap_or_default();
     let mut case_base = None;
     let (checked, image) = if command == "image" {
@@ -1061,13 +1063,7 @@ fn run_compiler_request(
                 None
             }
             Err(e) => {
-                if let hirsel_core_driver::NativeStop::ForeignRecording { site, .. } = &e {
-                    eprintln!("{site}: recording refusal site");
-                }
-                if let hirsel_core_driver::NativeStop::Module(reason) = &e {
-                    module_unsupported = Some(reason.clone());
-                }
-                stopped = Some(toolchain::diagnostic(&e));
+                stopped = Some(launch::handle_native_stop(&e, &mut module_unsupported)?);
                 None
             }
         }

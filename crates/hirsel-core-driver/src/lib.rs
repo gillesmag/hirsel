@@ -107,21 +107,9 @@ mod tests;
 pub fn package(name: &str) -> PackageId {
     PackageId::v1(name)
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct FileProduct {
-    pub(crate) test_source: bool,
-    pub module: ModuleId,
-    /// This file's occurrence in the index: sites in it name it.
-    pub file: SourceId,
-    /// Its path relative to the request's manifest, when it has one.
-    pub name: Option<String>,
-    pub(crate) logical: String,
-    pub source: ContentHash,
-    pub syntax: Arc<SyntaxFile>,
-    type_bindings: BTreeMap<hirsel_core_syntax::NodeId, hirsel_core_resolve::Target>,
-    pub names: Vec<Definition>,
-}
-pub use body::DefinitionProduct;
+pub use body::{
+    DamagedBody, DefinitionProduct, FileProduct, decode, encode, is_recoverable_damaged_body,
+};
 mod body;
 mod body_pool;
 pub mod compute;
@@ -690,7 +678,14 @@ impl Driver {
                         .definitions
                         .get(&fd.path)
                         .zip(publication.rows.get(&fd.path));
-                    body::recorded_definition(&store, &prior, &fd.path, source, retained)?
+                    body::recorded_definition(
+                        &store,
+                        &prior,
+                        &fd.path,
+                        source,
+                        retained,
+                        self.verify_body_ir,
+                    )?
                 } else {
                     None
                 };
@@ -735,13 +730,24 @@ impl Driver {
                     None
                 } else if let Some((product, _)) = recorded {
                     Some(product)
-                } else if let Some(product) =
-                    result.definitions.get(&fd.path).filter(|p| p.key == key)
+                } else if !self.verify_body_ir
+                    && let Some(product) = result
+                        .definitions
+                        .get(&fd.path)
+                        .filter(|p| p.key == key && !p.is_damaged())
                 {
                     Some(Arc::clone(product))
                 } else {
-                    body::prior_definition(&store, &prior, &fd.path, &key, key_hash, &mut pointer)?
-                        .map(Arc::new)
+                    body::prior_definition(
+                        &store,
+                        &prior,
+                        &fd.path,
+                        &key,
+                        key_hash,
+                        &mut pointer,
+                        self.verify_body_ir,
+                    )?
+                    .map(Arc::new)
                 };
                 let cached = cached.filter(|_| match &mut editor {
                     Some((cache, check)) => {
@@ -982,15 +988,6 @@ impl Driver {
         meter.finish("publish/scratch cleanup");
         Ok(Checked::Product(result, record.map(|(_, key)| key)))
     }
-}
-pub fn encode<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
-    hirsel_core_front::cost_scope!("encoding", "canonical key encoding");
-    let mut bytes = Vec::with_capacity(64);
-    encoding::write_fixed(&mut bytes, value)?;
-    Ok(bytes)
-}
-pub fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {
-    encoding::read_fixed(bytes).ok()
 }
 #[cfg(test)]
 use hirsel_test_platform::openat2_required;

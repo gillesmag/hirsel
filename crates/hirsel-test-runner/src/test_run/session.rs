@@ -511,6 +511,9 @@ pub struct Units {
     outputs: Option<PathBuf>,
     /// A unit has ended without passing.
     failed: AtomicBool,
+    /// A unit hit a recoverable damaged local body record; abort the session so
+    /// the CLI can re-check and heal inline instead of exiting with failure.
+    damaged_body: Mutex<Option<String>>,
     failures: Option<(TestCache, PathBuf)>,
     report: Mutex<Report>,
     narrowed: bool,
@@ -664,6 +667,7 @@ impl TestSession {
                 fail_fast: prepare.fail_fast,
                 outputs: prepare.outputs,
                 failed: AtomicBool::new(false),
+                damaged_body: Mutex::new(None),
                 failures: prepare.failures,
                 report: Mutex::new(Report {
                     ended: BTreeMap::new(),
@@ -713,9 +717,18 @@ impl TestSession {
 }
 
 impl Units {
+    pub(super) fn take_damaged_body(&self) -> Option<io::Error> {
+        lock(&self.damaged_body)
+            .take()
+            .map(|message| io::Error::other(hirsel_core_driver::DamagedBody::recoverable(message)))
+    }
+
     /// The launch `unit` needs after `ran` (None to start it); None once it
     /// ended, its row reported as soon as every earlier unit's is.
     pub fn step(&self, unit: usize, ran: Option<Result<Ran, String>>) -> Option<LaunchSpec> {
+        if lock(&self.damaged_body).is_some() {
+            return None;
+        }
         let cx = Context {
             runner: &self.runner,
             timeout: self.timeout,
@@ -744,6 +757,16 @@ impl Units {
             };
             match result {
                 Ok(spec) => return Some(spec),
+                Err(Err(stop))
+                    if !hirsel_core_driver::working_sets::serving()
+                        && hirsel_core_driver::is_recoverable_damaged_body(&stop) =>
+                {
+                    let mut damaged = lock(&self.damaged_body);
+                    if damaged.is_none() {
+                        *damaged = Some(stop.to_string());
+                    }
+                    return None;
+                }
                 Err(result) => {
                     if !matches!(&result, Ok((outcome, _)) if outcome.passed()) {
                         self.failed.store(true, Ordering::Release);

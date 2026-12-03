@@ -590,6 +590,10 @@ pub struct Driver {
     pub compiler: hirsel_core_ids::CompilerIdentity,
     pub schema_limits: hirsel_data::SchemaLimits,
     pub(crate) package_check: bool,
+    /// When true (repair retry after hitting a damaged body record), verify
+    /// each reused body's IR before accepting its cached head so every damaged
+    /// body in the program is rechecked in one pass.
+    pub verify_body_ir: bool,
     #[cfg(test)]
     pub(crate) layers: crate::layers::Probe,
     /// Each body builds every row it names, as `closure_laws` compares copies with.
@@ -616,6 +620,7 @@ impl Driver {
             prepared_image: None,
             diagnostic_paths: Default::default(),
             package_check: false,
+            verify_body_ir: false,
             #[cfg(test)]
             layers: Default::default(),
             #[cfg(test)]

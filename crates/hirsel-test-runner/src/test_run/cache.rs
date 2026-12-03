@@ -171,7 +171,7 @@ impl TestCache {
     pub fn failures(&self, scope: &Path) -> Vec<(String, Option<u64>)> {
         let key = Self::failures_key(scope);
         self.store
-            .get_bounded(key, EVIDENCE_LIMIT)
+            .get_current_bounded(key, EVIDENCE_LIMIT)
             .ok()
             .flatten()
             .and_then(|bytes| hirsel_core_driver::decode::<Failures>(&bytes))
@@ -214,7 +214,7 @@ impl TestCache {
         let mut record = self.failures(scope);
         record.retain(|(test, _)| !ran.contains(test));
         record.extend(failed);
-        self.store.put_keyed(
+        self.store.put_mutable(
             key,
             &hirsel_core_driver::encode(&Failures {
                 schema: FAILURE_SCHEMA,
@@ -459,7 +459,7 @@ impl Execution {
         let record = Record::new(self.key, self.basis.clone(), evidence);
         self.cache
             .store
-            .put_keyed(self.key, &hirsel_core_driver::encode(&record)?)?;
+            .put_mutable(self.key, &hirsel_core_driver::encode(&record)?)?;
         self.cache.store.commit()?;
         if let (Some(name), Some(collection)) = (self.candidate, &self.cache.collection) {
             collection.write(name, &record, observations)?;

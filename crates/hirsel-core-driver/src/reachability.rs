@@ -833,6 +833,10 @@ impl CheckProduct {
                     definition,
                     message,
                 } => (definition, message.clone()),
+                InstanceStop::DamagedBody {
+                    definition,
+                    damaged,
+                } => (definition, damaged.to_string()),
                 InstanceStop::Unsupported(stop) => {
                     (stop.chain.last().expect("a chain"), stop.to_string())
                 }

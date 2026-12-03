@@ -200,9 +200,16 @@ pub(super) fn conclude_with_remote(
             std::process::exit(code)
         }
         Outcome::Test(session) => {
-            let code = session
-                .conclude()
-                .unwrap_or_else(|error| report_request_error(error.as_ref()));
+            let code = match session.conclude() {
+                Ok(code) => code,
+                Err(error)
+                    if !repairing_damaged_body()
+                        && hirsel_core_driver::is_recoverable_damaged_body(error.as_ref()) =>
+                {
+                    return Err(error);
+                }
+                Err(error) => report_request_error(error.as_ref()),
+            };
             finish_uploads();
             std::process::exit(code)
         }
@@ -516,13 +523,74 @@ pub(super) fn finish(
 /// Serve one request in a resident compiler: [`super::main`]'s request, with its
 /// error answered as main reports it.
 pub(crate) fn serve(compiler: hirsel_core_ids::CompilerIdentity, args: Vec<String>) -> Outcome {
-    match super::dispatch::run(compiler, args) {
+    match retry_damaged_body(|| super::dispatch::run(compiler, args.clone())) {
         Ok(outcome) => outcome,
         Err(e) => {
             let outcome = Outcome::Exit(report_request_error(e.as_ref()));
             crate::resident::answer(&outcome);
             outcome
         }
+    }
+}
+
+thread_local! {
+    static REPAIR_DAMAGED_BODY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn repairing_damaged_body() -> bool {
+    REPAIR_DAMAGED_BODY.get()
+}
+
+pub(super) fn should_retry_damaged_body(error: &(dyn std::error::Error + 'static)) -> bool {
+    !repairing_damaged_body() && hirsel_core_driver::is_recoverable_damaged_body(error)
+}
+
+pub(super) fn driver(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    diagnostic_paths: hirsel_core_driver::diagnostics::DiagnosticPaths,
+) -> hirsel_core_driver::Driver {
+    let mut driver =
+        hirsel_core_driver::Driver::new(compiler).with_diagnostic_paths(diagnostic_paths);
+    driver.verify_body_ir = repairing_damaged_body();
+    driver
+}
+
+pub(super) fn handle_native_stop(
+    e: &hirsel_core_driver::NativeStop,
+    module_unsupported: &mut Option<String>,
+) -> Result<String, Box<dyn std::error::Error>> {
+    if should_retry_damaged_body(e) {
+        return Err(
+            io::Error::other(hirsel_core_driver::DamagedBody::recoverable(e.to_string())).into(),
+        );
+    }
+    if let hirsel_core_driver::NativeStop::ForeignRecording { site, .. } = e {
+        eprintln!("{site}: recording refusal site");
+    }
+    if let hirsel_core_driver::NativeStop::Module(reason) = e {
+        *module_unsupported = Some(reason.clone());
+    }
+    Ok(crate::toolchain::diagnostic(e))
+}
+
+pub(super) fn with_damaged_body_repair<T>(run: impl FnOnce() -> T) -> T {
+    let previous = REPAIR_DAMAGED_BODY.replace(true);
+    let result = run();
+    REPAIR_DAMAGED_BODY.set(previous);
+    result
+}
+
+pub(super) fn retry_damaged_body<T>(
+    mut run: impl FnMut() -> Result<T, Box<dyn std::error::Error>>,
+) -> Result<T, Box<dyn std::error::Error>> {
+    match run() {
+        Err(error)
+            if !repairing_damaged_body()
+                && hirsel_core_driver::is_recoverable_damaged_body(error.as_ref()) =>
+        {
+            with_damaged_body_repair(run)
+        }
+        result => result,
     }
 }
 

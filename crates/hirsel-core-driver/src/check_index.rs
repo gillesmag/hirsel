@@ -247,7 +247,7 @@ impl Publication {
         }
         // After the records they name.
         for (pointer, record) in &self.keyed {
-            store.put_keyed(*pointer, &record.0)?;
+            store.put_mutable(*pointer, &record.0)?;
         }
         if changed {
             store.select(SELECTION, root)?;

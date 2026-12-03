@@ -614,8 +614,42 @@ impl Store {
         }
         Ok(None)
     }
+    /// Whether the `kind` entry under `key` is present in memory or in any pack
+    /// index (without reading or checksumming its payload bytes).
+    pub(crate) fn has_entry(&self, kind: u8, key: ContentHash) -> io::Result<bool> {
+        if let Some(records) = &self.records {
+            return Ok(records.read((kind, key.0))?.is_some());
+        }
+        for (shared, origin) in [(&self.shipped, hpack::LOCAL), (&self.own, self.origin)] {
+            if let Some(shared) = shared
+                && shared.with(|packs| packs.has_entry((kind, key.0), origin))?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
     /// Put `bytes` as the `of` entry under `key`, replacing any.
     fn put_entry(&self, of: u8, key: ContentHash, bytes: Arc<[u8]>) -> io::Result<()> {
+        self.put_entry_with(of, key, bytes, false)
+    }
+    /// Put `bytes` as a mutable `of` entry under `key`, assigning a store-local
+    /// logical write revision in bounded caches.
+    pub(crate) fn put_entry_mutable(
+        &self,
+        of: u8,
+        key: ContentHash,
+        bytes: Arc<[u8]>,
+    ) -> io::Result<()> {
+        self.put_entry_with(of, key, bytes, true)
+    }
+    fn put_entry_with(
+        &self,
+        of: u8,
+        key: ContentHash,
+        bytes: Arc<[u8]>,
+        mutable: bool,
+    ) -> io::Result<()> {
         let _timing = crate::meter::law_report::store_write();
         if let Some(records) = &self.records {
             return records.write((of, key.0), bytes);
@@ -625,7 +659,13 @@ impl Store {
             return Err(io::Error::other("the test writer crashed"));
         }
         let own = self.own.as_ref().expect("a store with packs");
-        own.with(|packs| packs.put((of, key.0), self.origin, bytes))?;
+        own.with(|packs| {
+            if mutable {
+                packs.put_mutable((of, key.0), self.origin, bytes)
+            } else {
+                packs.put((of, key.0), self.origin, bytes)
+            }
+        })?;
         // A body is one record: its head entry counts it.
         match of {
             kind::SELECTION => wrote("selection"),
@@ -649,10 +689,17 @@ impl Store {
     /// Copy the record under `key` from `from`, if `from` holds it: a body's
     /// head and IR, or a plain record.
     pub(crate) fn adopt(&self, from: &Store, key: ContentHash) -> io::Result<()> {
-        for kind in [kind::RECORD, kind::HEAD, kind::IR] {
-            if let Some(entry) = from.entry(kind, key)? {
-                self.put_entry(kind, key, Arc::from(entry.as_ref()))?;
-            }
+        if let Some(entry) = from.entry(kind::RECORD, key)? {
+            self.put_entry(kind::RECORD, key, Arc::from(entry.as_ref()))?;
+        }
+        if let (Some(head), Some(ir)) = (from.entry(kind::HEAD, key)?, from.entry(kind::IR, key)?) {
+            self.write_framed(
+                key,
+                Framed::Body {
+                    head: Arc::from(head.as_ref()),
+                    ir: Arc::from(ir.as_ref()),
+                },
+            )?;
         }
         Ok(())
     }
@@ -758,12 +805,22 @@ impl Store {
     /// Retire a body whose IR failed its check behind a valid head, so the
     /// next request misses it and checks the body again: pack entries are
     /// never rewritten in place, so an empty head, which no read takes,
-    /// replaces its head.
+    /// replaces its head and is committed immediately so an error exit or
+    /// crash cannot leave the damaged body alive.
     pub(crate) fn remove_damaged(&self, key: ContentHash) -> io::Result<()> {
         if let Some(records) = &self.records {
             records.remove((kind::HEAD, key.0));
         } else {
-            self.put_entry(kind::HEAD, key, Arc::from(&[][..]))?;
+            self.put_entry_mutable(kind::HEAD, key, Arc::from(&[][..]))?;
+            match self.commit() {
+                Ok(()) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                    ) => {}
+                Err(error) => return Err(error),
+            }
         }
         DAMAGED_BODIES.fetch_add(1, Ordering::Release);
         Ok(())
@@ -773,8 +830,25 @@ impl Store {
         match framed {
             Framed::Record(payload) => self.put_entry(kind::RECORD, hash, Arc::from(payload)),
             Framed::Body { head, ir } => {
-                self.put_entry(kind::IR, hash, ir)?;
-                self.put_entry(kind::HEAD, hash, head)
+                let _timing = crate::meter::law_report::store_write();
+                if let Some(records) = &self.records {
+                    records.write((kind::IR, hash.0), ir)?;
+                    return records.write((kind::HEAD, hash.0), head);
+                }
+                #[cfg(test)]
+                if crashed(&self.root) {
+                    return Err(io::Error::other("the test writer crashed"));
+                }
+                let own = self.own.as_ref().expect("a store with packs");
+                own.with(|packs| {
+                    packs.put_pair(
+                        self.origin,
+                        ((kind::IR, hash.0), ir, false),
+                        ((kind::HEAD, hash.0), head, true),
+                    )
+                })?;
+                wrote("record");
+                Ok(())
             }
         }
     }
@@ -826,7 +900,7 @@ impl Store {
     /// so a selection is found only under its own name.
     pub(crate) fn select(&self, name: &str, address: ContentHash) -> io::Result<()> {
         let key = ContentHash::of_parts(SELECTION, [name.as_bytes()]);
-        self.put_entry(kind::SELECTION, key, Arc::from(&address.0[..]))
+        self.put_entry_mutable(kind::SELECTION, key, Arc::from(&address.0[..]))
     }
 }
 
@@ -850,94 +924,9 @@ pub fn commit_all() -> io::Result<()> {
     result
 }
 
-#[cfg(test)]
-impl Store {
-    /// Rewrite the `kind` entry under `key` in the newest pack holding it as
-    /// `change` makes it, under its old check, as damage on disk would leave
-    /// it. Whether the entry was found.
-    pub(crate) fn damage(
-        &self,
-        kind: u8,
-        key: ContentHash,
-        change: impl FnOnce(&mut Vec<u8>),
-    ) -> bool {
-        self.rewrite(kind, key, true, change)
-    }
-    /// Rewrite the `kind` entry under `key` as `change` makes it, under a
-    /// check of its new bytes: an entry that passes every check and still
-    /// holds what its key does not name.
-    pub(crate) fn forge(
-        &self,
-        kind: u8,
-        key: ContentHash,
-        change: impl FnOnce(&mut Vec<u8>),
-    ) -> bool {
-        self.rewrite(kind, key, false, change)
-    }
-    fn rewrite(
-        &self,
-        kind: u8,
-        key: ContentHash,
-        stale: bool,
-        change: impl FnOnce(&mut Vec<u8>),
-    ) -> bool {
-        let own = self.own.as_ref().expect("a store with packs");
-        own.with(|packs| {
-            packs.rewrite((kind, key.0), self.origin, stale, RESTALE, |bytes| {
-                let mut bytes = bytes.to_vec();
-                change(&mut bytes);
-                Some(bytes)
-            })
-        })
-        .unwrap()
-    }
-    /// The address every selection of this store selects.
-    pub(crate) fn selected(&self) -> Vec<ContentHash> {
-        let own = self.own.as_ref().expect("a store with packs");
-        let names = own
-            .with(|packs| packs.names(kind::SELECTION, self.origin))
-            .unwrap();
-        names
-            .into_iter()
-            .filter_map(|name| self.get_entry(kind::SELECTION, ContentHash(name)))
-            .filter_map(|bytes| <[u8; 32]>::try_from(&bytes[..]).ok().map(ContentHash))
-            .collect()
-    }
-    /// The names of this store's blobs.
-    pub(crate) fn blob_names(&self) -> Vec<ContentHash> {
-        let own = self.own.as_ref().expect("a store with packs");
-        let names = own.with(|packs| packs.names(kind::BLOB, self.origin));
-        names.unwrap().into_iter().map(ContentHash).collect()
-    }
-    /// The bytes of the `kind` entry under `key`.
-    pub(crate) fn get_entry(&self, kind: u8, key: ContentHash) -> Option<Vec<u8>> {
-        Some(self.entry(kind, key).unwrap()?.as_ref().to_vec())
-    }
-}
-
 #[cfg(any(test, feature = "native-test-fixtures"))]
-impl Store {
-    /// Remove the record under `key` from every pack, as an evicted record
-    /// is gone.
-    pub fn forget_record(&self, key: ContentHash) {
-        self.forget(kind::RECORD, key);
-    }
-    /// Remove the `kind` entry under `key` from every pack.
-    pub(crate) fn forget(&self, kind: u8, key: ContentHash) {
-        let own = self.own.as_ref().expect("a store with packs");
-        while own
-            .with(|packs| packs.rewrite((kind, key.0), self.origin, false, RESTALE, |_| None))
-            .unwrap()
-        {}
-    }
-}
-
-/// How a rewritten pack gives a damaged entry its old check back; only this
-/// crate's tests can damage an entry.
-#[cfg(test)]
-const RESTALE: Option<packs::Restale> = Some(hpack::tests::stale);
-#[cfg(all(not(test), feature = "native-test-fixtures"))]
-const RESTALE: Option<packs::Restale> = None;
+#[path = "store_test_ops.rs"]
+mod test_ops;
 
 #[cfg(test)]
 mod tests;

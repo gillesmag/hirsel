@@ -88,6 +88,10 @@ pub enum InstanceStop {
         definition: DefPath,
         message: String,
     },
+    DamagedBody {
+        definition: DefPath,
+        damaged: crate::DamagedBody,
+    },
     Incomplete {
         definition: DefPath,
         message: String,
@@ -95,6 +99,18 @@ pub enum InstanceStop {
     Unsupported(Box<crate::unsupported_reach::Unsupported>),
 }
 impl InstanceStop {
+    pub(crate) fn from_io(definition: DefPath, error: io::Error) -> Self {
+        match crate::body::damaged_body_of(&error) {
+            Some(damaged) => Self::DamagedBody {
+                definition,
+                damaged,
+            },
+            None => Self::Input {
+                definition,
+                message: error.to_string(),
+            },
+        }
+    }
     pub fn resource_instance(&self) -> Option<&Identity> {
         match self {
             Self::Resource { next, .. } | Self::RecursiveInstantiation { next } => Some(next),
@@ -129,7 +145,19 @@ impl std::fmt::Display for InstanceStop {
                 definition,
                 message,
             } => write!(f, "{definition}: {message}"),
+            Self::DamagedBody {
+                definition,
+                damaged,
+            } => write!(f, "{definition}: {damaged}"),
             Self::Unsupported(unsupported) => unsupported.fmt(f),
+        }
+    }
+}
+impl std::error::Error for InstanceStop {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::DamagedBody { damaged, .. } => Some(damaged),
+            _ => None,
         }
     }
 }

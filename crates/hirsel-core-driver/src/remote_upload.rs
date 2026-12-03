@@ -57,6 +57,7 @@ pub(super) fn put(kind: u8, name: ContentHash, origin: [u8; 32], bytes: Entry) -
         kind,
         name: name.0,
         origin,
+        revision: None,
         bytes,
     }
 }

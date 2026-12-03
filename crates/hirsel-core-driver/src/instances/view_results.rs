@@ -49,7 +49,9 @@ impl CheckProduct {
             let product = self
                 .demand_body(&id.definition)
                 .map_err(|e| input(e.to_string()))?;
-            let ir = product.transient_ir().map_err(|e| input(e.to_string()))?;
+            let ir = product
+                .transient_ir()
+                .map_err(|e| InstanceStop::from_io(id.definition.clone(), e))?;
             let published = Published {
                 module: &ir,
                 function: product

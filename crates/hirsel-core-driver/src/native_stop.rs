@@ -65,7 +65,15 @@ impl fmt::Display for NativeStop {
         }
     }
 }
-impl std::error::Error for NativeStop {}
+impl std::error::Error for NativeStop {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Input(error) | Self::Output { error, .. } => Some(error),
+            Self::Instances(stop) => Some(stop),
+            _ => None,
+        }
+    }
+}
 impl From<io::Error> for NativeStop {
     fn from(e: io::Error) -> Self {
         Self::Input(e)

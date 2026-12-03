@@ -596,13 +596,14 @@ pub fn main(compiler: hirsel_core_ids::CompilerIdentity, mut args: Vec<String>) 
         std::process::exit(code);
     }
     let _timing = hirsel_core_driver::meter::law_report::enter(report);
-    let error = match run(compiler, args) {
+    let error = launch::retry_damaged_body::<()>(|| match run(compiler, args.clone()) {
         Ok(outcome) => match conclude(outcome) {
             Ok(_) => unreachable!("a one-shot request exits in conclude"),
-            Err(e) => e,
+            Err(e) => Err(e),
         },
-        Err(e) => e,
-    };
+        Err(e) => Err(e),
+    })
+    .unwrap_err();
     if let Some(command) = structured {
         launch::check_memory_limit(error.as_ref());
         use operator_cli::finite::{Envelope, Failure};
@@ -714,14 +715,14 @@ pub(crate) fn build_for_dev(
     args: Vec<String>,
     build: &mut hirsel_core_driver::dev_build::Build<'_>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
-    match hirsel_cli_args::parse(args)? {
+    launch::retry_damaged_body(|| match hirsel_cli_args::parse(args.clone())? {
         hirsel_cli_args::Action::Invoke(Invocation::Compiler(request))
             if request.command.name == "build" =>
         {
             run_compiler(compiler, request, Some(build), false)
         }
         _ => Err("the dev compiler expects a build request".into()),
-    }
+    })
 }
 
 fn run_compiler(
@@ -970,10 +971,13 @@ fn run_compiler(
         return conclude(Outcome::Exit(env.render(true)));
     }
     // A check, fix or build request that could not be made still answers
-    // `--json` with its document.
+    // `--json` with its document. Let a recoverable damaged-body error bubble
+    // out on the first pass so the caller can heal and retry cleanly.
     if json
         && matches!(name, "check" | "fix" | "build")
         && let Err(error) = &result
+        && (launch::repairing_damaged_body()
+            || !hirsel_core_driver::is_recoverable_damaged_body(error.as_ref()))
     {
         launch::check_memory_limit(error.as_ref());
         use operator_cli::finite::{Envelope, Failure};

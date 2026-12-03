@@ -60,10 +60,10 @@ fn snapshot(root: &Path, key: Option<&Key>) -> io::Result<BTreeMap<Keyed, hpack:
             paths.push(path);
         }
     }
-    let mut entries = BTreeMap::new();
+    let mut entries = BTreeMap::<Keyed, (Option<u64>, hpack::Bytes)>::new();
     let product_key = Key::product();
     let (key, visible) = match width {
-        None => return Ok(entries),
+        None => return Ok(BTreeMap::new()),
         Some(64) => (&product_key, by_generation.len()),
         Some(_) => (
             key.ok_or_else(|| invalid(root, "missing user store key"))?,
@@ -79,16 +79,23 @@ fn snapshot(root: &Path, key: Option<&Key>) -> io::Result<BTreeMap<Keyed, hpack:
                 .ok_or_else(|| invalid(&path, "invalid pack index or authenticator"))?;
             for at in 0..pack.rows() {
                 let row = pack.row(at);
-                let payload = pack
-                    .entry(at)
+                let (revision, payload) = pack
+                    .entry_revised(at)
                     .ok_or_else(|| invalid(&path, "invalid pack payload"))?;
-                entries
-                    .entry(((row.kind, row.name), pack.origin(at)))
-                    .or_insert(payload);
+                let key = ((row.kind, row.name), pack.origin(at));
+                match entries.get(&key) {
+                    Some((existing_rev, _)) if *existing_rev >= revision => {}
+                    _ => {
+                        entries.insert(key, (revision, payload));
+                    }
+                }
             }
         }
     }
-    Ok(entries)
+    Ok(entries
+        .into_iter()
+        .map(|(key, (_, payload))| (key, payload))
+        .collect())
 }
 
 /// Compare the visible (kind, origin, name) to payload maps of fresh, quiescent

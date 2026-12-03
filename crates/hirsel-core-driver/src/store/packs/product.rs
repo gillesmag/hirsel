@@ -15,7 +15,7 @@ impl Packs {
         let mut entries: Vec<_> = self
             .pending
             .iter()
-            .map(|(&key, bytes)| put(key, Entry::Pending(bytes.clone())))
+            .map(|(&key, entry)| put(key, Entry::Pending(entry.bytes.clone()), None))
             .collect();
         entries.sort_unstable_by_key(|entry| (entry.name, entry.kind, entry.origin));
 

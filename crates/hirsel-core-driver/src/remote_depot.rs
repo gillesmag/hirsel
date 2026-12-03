@@ -762,7 +762,7 @@ pub(super) fn catalog(remote: &Remote, keep: &Store, builder: &Builder) -> io::R
                     && let Ok(len) = u16::try_from(etag.len())
                 {
                     let entry = [&len.to_le_bytes()[..], etag.as_bytes(), &bytes].concat();
-                    store.put_entry(kind::DEPOT, name, entry.into())?;
+                    store.put_entry_mutable(kind::DEPOT, name, entry.into())?;
                 }
                 return Ok(Catalog {
                     base: etag.map_or(CatalogBase::Unavailable, CatalogBase::Verified),

@@ -120,9 +120,29 @@ pub(super) fn run(
             drop(stdout);
             std::io::stderr().lock().write_all(&printed.err)?;
             Ok::<_, std::io::Error>(match session {
-                Some(session) => session
-                    .conclude()
-                    .unwrap_or_else(|error| report_request_error(error.as_ref())),
+                Some(session) => match session.conclude() {
+                    Ok(code) => code,
+                    Err(error)
+                        if hirsel_core_driver::is_recoverable_damaged_body(error.as_ref()) =>
+                    {
+                        let (retry_code, retry_session, retry_printed) =
+                            super::launch::with_damaged_body_repair(|| {
+                                run_member(compiler, &invocation, &root, member)
+                            });
+                        let mut stdout = std::io::stdout().lock();
+                        stdout.write_all(&retry_printed.out)?;
+                        stdout.flush()?;
+                        drop(stdout);
+                        std::io::stderr().lock().write_all(&retry_printed.err)?;
+                        match retry_session {
+                            Some(session) => session
+                                .conclude()
+                                .unwrap_or_else(|error| report_request_error(error.as_ref())),
+                            None => retry_code,
+                        }
+                    }
+                    Err(error) => report_request_error(error.as_ref()),
+                },
                 None => code,
             })
         })
@@ -168,24 +188,29 @@ fn run_member(
         let program = output::default_path(OutputKind::Executable);
         options.push(Opt::Output(format!("{directory}/{}", program.display())));
     }
-    let request = Request {
-        command: invocation.command,
-        options,
-        positional: Some(directory),
-        arguments: Vec::new(),
-        typed: invocation
-            .typed
-            .iter()
-            .filter(|(option, _)| *option != Opt::Workspace)
-            .cloned()
-            .collect(),
-    };
+    let typed: Vec<_> = invocation
+        .typed
+        .iter()
+        .filter(|(option, _)| *option != Opt::Workspace)
+        .cloned()
+        .collect();
     let (ran, printed) =
-        hirsel_guard::output::capture(|| match run_compiler(compiler, request, None, false) {
-            Ok(Outcome::Exit(code)) => (code, None),
-            Ok(Outcome::Test(session)) => (0, Some(session)),
-            Ok(Outcome::Launch(_)) => unreachable!("a build or test request launches nothing"),
-            Err(error) => (report_request_error(error.as_ref()), None),
+        hirsel_guard::output::capture(|| {
+            match super::launch::retry_damaged_body(|| {
+                let request = Request {
+                    command: invocation.command,
+                    options: options.clone(),
+                    positional: Some(directory.clone()),
+                    arguments: Vec::new(),
+                    typed: typed.clone(),
+                };
+                run_compiler(compiler, request, None, false)
+            }) {
+                Ok(Outcome::Exit(code)) => (code, None),
+                Ok(Outcome::Test(session)) => (0, Some(session)),
+                Ok(Outcome::Launch(_)) => unreachable!("a build or test request launches nothing"),
+                Err(error) => (report_request_error(error.as_ref()), None),
+            }
         });
     // A member that panicked exits as a panicking request does.
     let (code, session) = ran.unwrap_or((101, None));
