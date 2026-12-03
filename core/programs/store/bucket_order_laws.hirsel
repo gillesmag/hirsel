@@ -838,10 +838,14 @@ fn parked_removal_write(c: Clock, r: Random, tasks: Tasks, parked: ParkedRemoval
         attempt: claim_law_attempt(0x76), class: Permit)
     let mut grant_levels: List[String] = list.with_capacity(1)
     list.push(mut grant_levels, string.from("bucket"))
-    let mut removal = TerminalRemoval(id: store, permit: take order, pinned: None)
-    let installed = prepare_place_tombstone(take installer, r, removal, 1, grant_levels, DF_OP_MS)?
+    let mut removal = TerminalRemoval(place: s3.bucket_config(writer), authority_kind: 1, id: store,
+        permit: take order, pinned: None)
+    let TerminalInstalled(take installed) = prepare_place_tombstone(take installer, r, removal,
+        grant_levels, DF_OP_MS)? else {
+        fail("L54: a parked writer won before the tombstone")
+    }
     removal.pinned = Some(take installed)
-    let _ = sweep_place_tombstone(mut eraser, removal, 1, DF_OP_MS)?
+    let _ = sweep_place_tombstone(mut eraser, removal, DF_OP_MS)?
     let mut scratch: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
     let before = history.history_fetch_head(mut eraser, mut scratch, due)
     let mut marker: Bytes = list.new()
@@ -866,8 +870,8 @@ fn parked_removal_write(c: Clock, r: Random, tasks: Tasks, parked: ParkedRemoval
         Ok(_) => fail("L54: a fresh opener served the removed Place"),
     }
     let mut restarted = stream_service_client(sim, tasks, 64, "pA/", "us-east-1")?
-    let changed = sweep_place_tombstone(mut restarted, removal, 1, DF_OP_MS)?
-    if changed != (key == "late") || sweep_place_tombstone(mut restarted, removal, 1, DF_OP_MS)? {
+    let changed = sweep_place_tombstone(mut restarted, removal, DF_OP_MS)?
+    if changed != (key == "late") || sweep_place_tombstone(mut restarted, removal, DF_OP_MS)? {
         fail("L54: restarted sweep missed debris or changed a clean prefix")
     }
     let _ = take restarted
@@ -940,6 +944,46 @@ fn bucket_removal_parked_advance(c: Clock, r: Random, tasks: Tasks) -> Result[()
     parked_removal_write(c, r, tasks, ParkedAdvance)
 }
 
+fn race_unbound_removal(take actor: WitnessClaimant) -> Result[Claim, Error] waits {
+    let mut client = bucket_endpoint_client(actor.endpoint, s3.sim.endpoint_network(actor.endpoint),
+        actor.clock, actor.tasks, "s3.test", 60, true, 1)?
+    let _ = s3.set_prefix(mut client, string.from("pA/"))
+    let cfg = history.object_history_config(s3.bucket_config(client), "bucket")
+    let order = TerminalRemoval(place: clone(cfg.place), authority_kind: 1, id: None,
+        permit: ClaimAuth(expect: None, expect_progress: None, attempt: claim_law_attempt(0x71),
+        class: Permit), pinned: None)
+    let TerminalInstalled(take installed) = prepare_place_tombstone(take client, actor.r, order,
+        cfg.levels, DF_OP_MS)? else {
+        fail("a terminal contender reported a serving genesis")
+    }
+    Ok(take installed)
+}
+
+@test
+fn bucket_removal_competing_installers(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let mut spec = s3.bucket.spec(30225)
+    list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: "pA/head", from: 1, count: 1,
+        until: Applied("PUT", "pA/head", 2), then: Apply))
+    let sim = s3.bucket.start(tasks, c, take spec)
+    let first = WitnessClaimant(tasks, r: provide.random(11), clock: sim.time,
+        endpoint: sim.endpoint)
+    let running = task.spawn(tasks, bytes 8388608, take first, race_unbound_removal)
+    result.unwrap(s3.sim.requested(sim.endpoint, "PUT", "pA/head", 1))
+    let second = race_unbound_removal(
+        WitnessClaimant(tasks, r: provide.random(22), clock: sim.time, endpoint: sim.endpoint))
+    let recovered = result.unwrap(task.join(take running))
+    let report = s3.bucket.finish(take sim)
+    if second? != recovered? || list.len(report.head_writes) != 1 {
+        fail("the losing conditional create did not recover the winning removal holder")
+    }
+    for request in report.requests {
+        if request.key == "pA/head" && request.method == "PUT" && request.status == 412 {
+            return Ok(())
+        }
+    }
+    fail("the competing installer never lost its conditional create")
+}
+
 @test
 fn bucket_removal_genesis_wins(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let mut spec = s3.bucket.spec(30218)
@@ -951,6 +995,11 @@ fn bucket_removal_genesis_wins(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     let written = removal_genesis_winner(sim, r, tasks)
     let report = s3.bucket.finish(take sim)
     written?
+    for request in report.requests {
+        if request.method == "DELETE" {
+            fail("a mismatched sweep issued a DELETE")
+        }
+    }
     if list.len(report.head_writes) != 2 {
         fail("L54: expected genesis and exactly one terminal publication")
     }
@@ -983,21 +1032,27 @@ fn removal_genesis_winner(sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
         take p)| Remote(take p)
     result.unwrap(s3.sim.requested(sim.endpoint, "PUT", "pA/head", 1))
     let first = stream_service_client(sim, tasks, 61, "pA/", "us-east-1")?
-    let unbound = TerminalRemoval(id: None, permit: ClaimAuth(expect: None, expect_progress: None,
-        attempt: claim_law_attempt(0x71), class: Permit), pinned: None)
-    match prepare_place_tombstone(take first, r, unbound, 1, cfg.levels, DF_OP_MS) {
-        Error(Superseded(actual, None, 1)) if history_claim_matches_pair(actual, pair) => (),
-        _ => fail("L54: the absent permit did not stop at the genesis winner"),
+    let unbound = TerminalRemoval(place: s3.bucket_config(writer), authority_kind: 1, id: None,
+        permit: ClaimAuth(expect: None, expect_progress: None, attempt: claim_law_attempt(0x71),
+        class: Permit), pinned: None)
+    let ServingWinner(winner, take actual) = prepare_place_tombstone(take first, r, unbound,
+        cfg.levels, DF_OP_MS)? else {
+        fail("L54: the absent permit did not stop at the genesis winner")
+    }
+    if winner != id || !history_claim_matches_pair(actual, pair) {
+        fail("L54: the issuer received a different Store or pair from the winning genesis")
     }
     let (created, _) = s3.store_if_finish(mut writer, take pending)
     if let Ok(Applied(_)) = created {} else {
         fail("L54: the scheduled genesis did not win")
     }
-    let current = head_view(mut writer, Some(id), DF_OP_MS)?
-    let bound = TerminalRemoval(id: Some(current.store), permit: ClaimAuth(
-        expect: Some(clone(current.claim)), expect_progress: None, attempt: claim_law_attempt(0x72),
-        class: Permit), pinned: None)
-    let terminal = prepare_place_tombstone(take writer, r, bound, 1, cfg.levels, DF_OP_MS)?
+    let mut bound = TerminalRemoval(place: s3.bucket_config(writer), authority_kind: 1,
+        id: Some(winner), permit: ClaimAuth(expect: Some(take actual), expect_progress: None,
+        attempt: claim_law_attempt(0x72), class: Permit), pinned: None)
+    let TerminalInstalled(take terminal) = prepare_place_tombstone(take writer, r, bound,
+        cfg.levels, DF_OP_MS)? else {
+        fail("L54: a bound Permit failed to install its successor")
+    }
     let mut redelivery = stream_service_client(sim, tasks, 62, "pA/", "us-east-1")?
     let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
     let _ = history.history_fetch_head(mut redelivery, mut raw, due) ?=> Remote
@@ -1009,9 +1064,61 @@ fn removal_genesis_winner(sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
         !history_claim_matches_pair(terminal, removed.pair) {
         fail("L54: terminal evidence did not bind the genesis winner")
     }
-    let again = prepare_place_tombstone(take redelivery, r, bound, 1, cfg.levels, DF_OP_MS)?
+    if read_place_tombstone(mut redelivery, bound, DF_OP_MS)? != terminal {
+        fail("the controller could not recover the winner before pinning it")
+    }
+    if let Error(Missing("removal pair")) = sweep_place_tombstone(mut redelivery, bound,
+        DF_OP_MS) {} else {
+        fail("the initial read authorized an unpinned sweep")
+    }
+    bound.pinned = Some(clone(terminal))
+    refused_terminal_sweeps(mut redelivery, bound)?
+    let TerminalInstalled(take again) = prepare_place_tombstone(take redelivery, r, bound,
+        cfg.levels, DF_OP_MS)? else {
+        fail("redelivery failed to recognize the pinned terminal head")
+    }
     if again != terminal {
         fail("L54: redelivery did not recover the winning terminal pair")
+    }
+    Ok(())
+}
+
+// Mutate one component of an otherwise valid pinned order on each delivery.
+fn refused_terminal_sweeps(mut client: s3.Client, bound: TerminalRemoval) -> Result[(),
+    Error] waits {
+    for different in 0u64 .. 6 {
+        let mut order: TerminalRemoval = clone(bound)
+        match different {
+            0 => {
+                order.place.prefix = string.from("pB/")
+            },
+            1 => {
+                order.authority_kind = 2
+            },
+            2 => {
+                order.id = Some(StoreId(hi: 15, lo: 31))
+            },
+            3 => {
+                order.permit.attempt = claim_law_attempt(0x73)
+            },
+            4 => {
+                let Some(take pair) = replace(mut order.pinned, None) else {
+                    fail("missing test pin")
+                }
+                let mut other = take pair
+                other.holder[0] = other.holder[0] ^ 1
+                order.pinned = Some(take other)
+            },
+            _ => {
+                order.permit.class = Continue
+            },
+        }
+        match sweep_place_tombstone(mut client, order, DF_OP_MS) {
+            Error(Foreign) if different < 3 => (),
+            Error(Lost) if different == 3 || different == 4 => (),
+            Error(Missing("removal permit")) if different == 5 => (),
+            _ => fail("a mismatched removal order supplied sweep authority"),
+        }
     }
     Ok(())
 }
@@ -1112,6 +1219,11 @@ fn fleet_erase_requires_its_current_permit(c: Clock, r: Random, tasks: Tasks) ->
         1 {
         fail("eraser did not claim the expected predecessor")
     }
+    let serving_order = TerminalRemoval(place: s3.bucket_config(client), authority_kind: 1,
+        id: Some(observed.store), permit: clone(order), pinned: Some(clone(held.claim)))
+    if let Error(Lost) = sweep_place_tombstone(mut client, serving_order, DF_OP_MS) {} else {
+        fail("a detached serving head with the exact removal pair and ORIGIN authorized a sweep")
+    }
     if let Ok(()) = finish_erase(mut client, Some(observed.store), order, DF_OP_MS) {
         fail("eraser claimed completion while data remained")
     }
@@ -1159,8 +1271,9 @@ fn removal_stream_returns(sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Res
         attempt: claim_law_attempt(0x74), class: Permit)
     let ungranted = stream_service_client(sim, tasks, 86, "pX/", "us-east-1")?
     let declaration = history.object_history_config(s3.bucket_config(ungranted), "bucket")
-    let removal = TerminalRemoval(id: Some(id), permit: clone(order), pinned: None)
-    if let Error(Attached(Some(_))) = prepare_place_tombstone(take ungranted, r, removal, 1,
+    let removal = TerminalRemoval(place: s3.bucket_config(client), authority_kind: 1, id: Some(id),
+        permit: clone(order), pinned: None)
+    if let Error(Attached(Some(_))) = prepare_place_tombstone(take ungranted, r, removal,
         declaration.levels, JANITOR_OP_MS) {} else {
         fail("L54: a Place seat without predecessor authority did not refuse attached removal")
     }

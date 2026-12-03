@@ -171,13 +171,31 @@ pub fn removal_head_view(mut client: s3.Client, id: StoreId, auth: ClaimAuth, op
     removal_head(capture.head, attached, auth)
 }
 
-type TerminalRemoval {
+/// Removal identity from the authorized job. The client must be scoped to its exact Place.
+pub type TerminalRemoval: send {
+    place: s3.Bucket,
+    authority_kind: u8,
     id: Option[StoreId],
     permit: ClaimAuth,
     pinned: Option[Claim]
 }
 
-fn terminal_removal_epoch(removal: TerminalRemoval) -> Result[u64, Error] {
+pub type TerminalInstall: send = TerminalInstalled(Claim) | ServingWinner(StoreId, Claim)
+
+fn terminal_removal_epoch(client: s3.Client, removal: TerminalRemoval) -> Result[u64, Error] {
+    let place = disk_allocation(scoped fn() -> Result[s3.Bucket, Error] {
+        Ok(s3.bucket_config(client))
+    })?
+    if place.endpoint != removal.place.endpoint || place.aws_region != removal.place.aws_region ||
+        place.bucket != removal.place.bucket || place.prefix != removal.place.prefix {
+        return Error(Foreign)
+    }
+    if removal.authority_kind != 1 && removal.authority_kind != 2 {
+        return Error(Unsupported(int.widen(removal.authority_kind)))
+    }
+    if removal.authority_kind == 2 && !s3.simulated(client) {
+        return Error(Endpoint(NotSimulator))
+    }
     let permit = view removal.permit
     if permit.expect_progress != None || permit.class != Permit || list.len(permit.attempt) != 16 ||
         (permit.expect == None) != (removal.id == None) {
@@ -199,13 +217,13 @@ fn terminal_removal_epoch(removal: TerminalRemoval) -> Result[u64, Error] {
     Ok(epoch)
 }
 
-fn check_terminal_removal(removed: history.PlaceTombstone, removal: TerminalRemoval, epoch: u64,
-    authority_kind: u8) -> Result[Claim, Error] {
+fn check_terminal_removal(removed: history.PlaceTombstone, removal: TerminalRemoval, epoch: u64) ->
+    Result[Claim, Error] {
     let expected_store = match removal.id {
         Some(id) => store_key_to_rep(id),
         None => types.StoreKey(hi: 0, lo: 0),
     }
-    if removed.store != expected_store || removed.authority_kind != authority_kind {
+    if removed.store != expected_store || removed.authority_kind != removal.authority_kind {
         return Error(Foreign)
     }
     if removed.pair.epoch != epoch {
@@ -224,19 +242,27 @@ fn check_terminal_removal(removed: history.PlaceTombstone, removal: TerminalRemo
     claim_from_pair(removed.pair)
 }
 
-// The caller supplies the authorized Bucket client and permit. A conflict with
-// a winning genesis reports the live pair so its owner can obtain a bound permit.
-fn prepare_place_tombstone(take client: s3.Client, random: Random, removal: TerminalRemoval,
-    authority_kind: u8, grant_levels: List[String], op_ms: u64) -> Result[Claim, Error] waits {
-    let epoch = terminal_removal_epoch(removal)?
-    if authority_kind != 1 && authority_kind != 2 {
-        return Error(Unsupported(int.widen(authority_kind)))
+fn removal_serving_head(raw: Bytes, client: s3.Client, removal: TerminalRemoval) -> Result[(
+    history.HistoryCapture, Option[format.Attach]), Error] {
+    let (take captured, take attachment) = failure_result_from_rep(
+        history.history_decode_head_attach(raw))?
+    failure_result_from_rep(history.history_check_namespace(captured, client))?
+    failure_result_from_rep(
+        manifest.check_expected_store(optional_store_key_to_rep(removal.id), captured.head.store))?
+    if captured.head.authority_kind != removal.authority_kind {
+        return Error(Foreign)
     }
+    Ok((take captured, take attachment))
+}
+
+/// Install or recover this Permit's winning terminal pair. An unbound order observing
+/// a serving Store returns its identity and pair for the issuer to authorize a new Permit.
+pub fn prepare_place_tombstone(take client: s3.Client, random: Random, removal: TerminalRemoval,
+    grant_levels: List[String], op_ms: u64) -> Result[TerminalInstall, Error] waits {
+    let epoch = terminal_removal_epoch(client, removal)?
+    let authority_kind = removal.authority_kind
     if authority_kind == 1 && list.len(grant_levels) != 1 {
         return Error(Missing("removal authority"))
-    }
-    if authority_kind == 2 && !s3.simulated(client) {
-        return Error(Endpoint(NotSimulator))
     }
     let deadline = s3.deadline_after_ms(client, op_ms)
     let mut source = history.history_reader(take client, deadline)
@@ -265,21 +291,19 @@ fn prepare_place_tombstone(take client: s3.Client, random: Random, removal: Term
             Ok(_) => {
                 if let Some(removed) = failure_result_from_rep(
                     history.history_decode_place_tombstone(observed, source.client))? {
-                    return check_terminal_removal(removed, removal, epoch, authority_kind)
+                    return Ok(TerminalInstalled(check_terminal_removal(removed, removal, epoch)?))
                 }
-                let (take captured, take attachment) = failure_result_from_rep(
-                    history.history_decode_head_attach(observed))?
-                failure_result_from_rep(history.history_check_namespace(captured, source.client))?
+                let (take captured, take attachment) = removal_serving_head(observed, source.client,
+                    removal)?
                 let head = captured.head
-                failure_result_from_rep(manifest.check_expected_store(
-                    optional_store_key_to_rep(removal.id), head.store))?
-                if head.authority_kind != authority_kind {
-                    return Error(Unsupported(int.widen(head.authority_kind)))
+                if removal.pinned != None {
+                    return Error(Lost)
                 }
                 let Some(predecessor) = view removal.permit.expect else {
-                    return Error(history_superseded_head(head)?)
+                    return Ok(
+                        ServingWinner(store_key_from_rep(head.store), claim_from_pair(head.pair)?))
                 }
-                if !history_claim_matches_pair(predecessor, head.pair) || removal.pinned != None {
+                if !history_claim_matches_pair(predecessor, head.pair) {
                     return Error(history_superseded_head(head)?)
                 }
                 if let Some(attached) = attachment {
@@ -325,14 +349,14 @@ fn prepare_place_tombstone(take client: s3.Client, random: Random, removal: Term
             precondition, replace(mut body, list.new()), deadline)
         body = take encoded
         match take written {
-            Ok(Applied(_)) => return Ok(take claim),
+            Ok(Applied(_)) => return Ok(TerminalInstalled(take claim)),
             Ok(Mismatch) => {
                 let Ok(tag) = history.history_fetch_head(mut source.client, mut observed,
                     deadline) else {
                     return Error(Undecided)
                 }
                 if observed == body {
-                    return Ok(take claim)
+                    return Ok(TerminalInstalled(take claim))
                 }
                 found = Ok(tag)
             },
@@ -342,14 +366,13 @@ fn prepare_place_tombstone(take client: s3.Client, random: Random, removal: Term
     }
 }
 
-fn sweep_place_tombstone(mut client: s3.Client, removal: TerminalRemoval, authority_kind: u8,
-    op_ms: u64) -> Result[bool, Error] waits {
-    let epoch = terminal_removal_epoch(removal)?
-    if removal.pinned == None {
-        return Error(Missing("removal pair"))
-    }
+/// Read the terminal pair for an initial pin or recheck. A serving head gives no proof.
+pub fn read_place_tombstone(mut client: s3.Client, removal: TerminalRemoval, op_ms: u64) -> Result[
+    Claim, Error] waits {
+    let epoch = terminal_removal_epoch(client, removal)?
     let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
     let deadline = s3.deadline_after_ms(client, op_ms)
+    failure_result_from_rep(history.history_check_endpoint(mut client, deadline))?
     match history.history_fetch_head(mut client, mut raw, deadline) {
         Ok(_) => (),
         Error(NotFound) => return Error(NotFound),
@@ -357,9 +380,20 @@ fn sweep_place_tombstone(mut client: s3.Client, removal: TerminalRemoval, author
     }
     let Some(removed) = failure_result_from_rep(history.history_decode_place_tombstone(raw,
         client))? else {
+        let _ = removal_serving_head(raw, client, removal)?
         return Error(Lost)
     }
-    let _ = check_terminal_removal(removed, removal, epoch, authority_kind)?
+    check_terminal_removal(removed, removal, epoch)
+}
+
+/// Under the caller's final sweep authority, recheck the pinned terminal head and
+/// erase its non-head objects. Returns true if this pass erased anything.
+pub fn sweep_place_tombstone(mut client: s3.Client, removal: TerminalRemoval, op_ms: u64) -> Result[
+    bool, Error] waits {
+    if removal.pinned == None {
+        return Error(Missing("removal pair"))
+    }
+    let _ = read_place_tombstone(mut client, removal, op_ms)?
     let (observed_head, erased) = erase_store_objects(mut client, op_ms)?
     if !observed_head {
         return Error(Undecided)
