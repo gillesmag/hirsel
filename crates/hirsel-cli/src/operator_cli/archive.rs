@@ -157,6 +157,61 @@ fn review(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
 }
 
 impl Coordinates {
+    /// The Fleet attachment identity. Only the explicit CLI supplies environment
+    /// settings; a founder declaration uses these defaults on every host.
+    pub(super) fn fleet(
+        uri: &str,
+        endpoint: Option<&str>,
+        region: Option<&str>,
+    ) -> Result<Self, Failure> {
+        let key = uri
+            .strip_prefix("s3://")
+            .ok_or_else(|| Failure::input("bucket", "expected s3://BUCKET[/PREFIX]"))?;
+        let (bucket, path) = key.split_once('/').unwrap_or((key, ""));
+        let prefix = path.strip_suffix('/').unwrap_or(path);
+        if bucket.is_empty()
+            || !bucket
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
+            || key.contains("//")
+            || path.contains(['?', '#', '%', '\\'])
+            || path.chars().any(char::is_control)
+            || prefix.split('/').any(|p| matches!(p, "." | ".."))
+        {
+            return Err(Failure::input(
+                "bucket",
+                "invalid Fleet Bucket name or prefix",
+            ));
+        }
+        let region = region.unwrap_or("us-east-1");
+        if region.is_empty()
+            || !region
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            || region.starts_with('-')
+            || region.ends_with('-')
+        {
+            return Err(Failure::input("bucket", "invalid S3 signing region"));
+        }
+        let endpoint = endpoint.map_or_else(
+            || format!("https://s3.{region}.amazonaws.com"),
+            str::to_owned,
+        );
+        let endpoint = canonical_endpoint(&endpoint).ok_or_else(|| {
+            Failure::input("bucket", "expected an HTTPS or loopback HTTP endpoint")
+        })?;
+        Ok(Self {
+            endpoint,
+            region: region.into(),
+            bucket: bucket.into(),
+            prefix: if prefix.is_empty() {
+                String::new()
+            } else {
+                format!("{prefix}/")
+            },
+        })
+    }
+
     pub(super) fn validate(&self) -> Result<(), Failure> {
         if self.region.is_empty()
             || self.bucket.is_empty()

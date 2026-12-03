@@ -139,6 +139,11 @@ def exercise(hirsel, prepared):
                    HIRSEL_FLEET_RECOVERY_RECIPIENT=recovery, AWS_REGION='us-east-1',
                    AWS_ENDPOINT_URL_S3=f'http://127.0.0.1:{objects.server_port}')
         command = [hirsel, 'fleet', 'bucket', 's3://drill/fleet']
+        for uri in ['s3://drill//other', 's3://drill/fleet//sub', 's3://drill/fleet/%2farchive',
+                    's3://drill/fleet/%2e%2e/archive', 's3://drill/fleet/../archive']:
+            denied = subprocess.run([*command[:-1], uri], env=cfg, capture_output=True)
+            assert denied.returncode and b'invalid Fleet Bucket' in denied.stderr, denied
+            assert not objects.requests and not objects.denied
         for expiration in ['invalid', '2000-01-01T00:00:00Z']:
             bad = dict(cfg, AWS_SESSION_TOKEN='fixture', AWS_CREDENTIAL_EXPIRATION=expiration)
             denied = subprocess.run(command, env=bad, capture_output=True)

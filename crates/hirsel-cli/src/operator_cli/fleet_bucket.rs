@@ -59,39 +59,17 @@ fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
     File::open(path.parent().unwrap())?.sync_all()
 }
 fn coordinates(uri: &str) -> Result<Coordinates, Error> {
-    let key = uri
-        .strip_prefix("s3://")
-        .ok_or("expected s3://BUCKET[/PREFIX]")?;
-    let (bucket, prefix) = key.split_once('/').unwrap_or((key, ""));
-    if bucket.is_empty()
-        || !bucket
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
-        || key.contains(['?', '#'])
-        || prefix.split('/').any(|p| matches!(p, "." | ".."))
-        || prefix.chars().any(char::is_control)
-    {
-        return Err("invalid Fleet Bucket name or prefix".into());
-    }
     let region = env::var("AWS_REGION")
         .or_else(|_| env::var("AWS_DEFAULT_REGION"))
-        .unwrap_or_else(|_| "us-east-1".into());
+        .ok();
     let endpoint = env::var("AWS_ENDPOINT_URL_S3")
         .or_else(|_| env::var("AWS_ENDPOINT_URL"))
-        .unwrap_or_else(|_| format!("https://s3.{region}.amazonaws.com"));
-    let prefix = if prefix.is_empty() {
-        String::new()
-    } else {
-        format!("{}/", prefix.trim_end_matches('/'))
-    };
-    let location = Coordinates {
-        endpoint,
-        region,
-        bucket: bucket.to_owned(),
-        prefix,
-    };
-    location.validate()?;
-    Ok(location)
+        .ok();
+    Ok(Coordinates::fleet(
+        uri,
+        endpoint.as_deref(),
+        region.as_deref(),
+    )?)
 }
 
 #[derive(Deserialize)]
