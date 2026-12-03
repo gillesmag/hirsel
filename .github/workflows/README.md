@@ -12,4 +12,5 @@ Additional scheduled workflows on `main` (each also supports `workflow_dispatch`
 - `tree-sitter.yml`: daily at 04:05Z (and on grammar, spec, or README SVG pull requests).
 - `darwin-antirot.yml`: daily at 04:15Z.
 - `release-validate.yml`: daily at 05:17Z (and via `release.yml`).
+- `store-apfs.yml`: 75 minutes on Mondays at 05:15Z. Scoped Darwin provider and runtime changes on pull requests or direct pushes to `main`, and macOS releases, run three 180-minute shards. Manual dispatch defaults to one complete cycle. The job uses standard arm64 `macos-26` runners in the public repository.
 - `rust-advisories.yml`: weekly on Mondays at 05:17Z.

@@ -49,8 +49,15 @@ jobs:
       release_cut: true
       source_commit: ${{ needs.plan.outputs.source_commit }}
 
+  store-apfs:
+    needs: plan
+    uses: ./.github/workflows/store-apfs.yml
+    with:
+      mode: deep
+
   build-darwin:
-    needs: [plan, test]
+    needs: [plan, test, store-apfs]
+    if: ${{ needs.store-apfs.outputs.qualified == 'true' }}
     runs-on: macos-26
     permissions:
       contents: read

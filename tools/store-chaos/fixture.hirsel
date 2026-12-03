@@ -44,7 +44,7 @@ fn chaos_row(out: Stdout, kind: String, width: u64, fields: Inline[u64, 4]) wait
 pub fn chaos_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, input: Stdin,
     out: Stdout) -> Result[(), Exit] waits {
     let mode = option.unwrap(args.get(argv, 0))
-    let mut o = result.unwrap(bind_settings(Directory, 2147483648, default_settings()))
+    let mut o = writer_opening(Directory, 2147483648, default_settings())
     o.settings.create = Some(mode == "init")
     let mut db = match open(tasks, d, c, r, o) {
         Ok(take opened) => take opened,
@@ -84,7 +84,7 @@ pub fn chaos_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, input: 
             chaos_row(out, "KEY", 2,[k, n, 0, 0])
         }
         chaos_row(out, "HEAD", 1,[snap.head, 0, 0, 0])
-    } else if mode == "serve" {
+    } else if mode == "serve" || mode == "pressure" {
         result.unwrap(stdout.write(out, "READY\n"))
         let mut buf: Bytes = list.with_capacity(1)
         loop {
@@ -94,7 +94,14 @@ pub fn chaos_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, input: 
             }
             let op: u64 = int.widen(buf[0])
             if op == 0 {
-                result.unwrap(checkpoint(mut db))
+                let cut = checkpoint(mut db)
+                if mode == "pressure" {
+                    if let Error(Poisoned(_)) = cut {
+                        result.unwrap(stdout.write(out, "CHECKPOINT Poisoned\n"))
+                        return Error(Exit(status: 4))
+                    }
+                }
+                result.unwrap(take cut)
                 result.unwrap(stdout.write(out, "CUT\n"))
             } else {
                 let next_v = snapshot(db).head + 1
