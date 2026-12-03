@@ -213,12 +213,9 @@ impl OsProcess {
                         .map(|ops| ops.receive_rights)
                 });
             let seat = match receiver {
-                Some(receive) => receive()?,
+                Some(receive) => receive(wake)?,
                 None => None,
             };
-            if seat.as_deref().is_some_and(|seat| seat.has_journal()) && !wake {
-                return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
-            }
             let receive_launch = net_ops
                 .map(|ops| ops.receive_launch)
                 .or_else(|| input.cred_ops.as_ref().map(|ops| ops.receive_launch))

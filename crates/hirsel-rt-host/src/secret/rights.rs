@@ -26,7 +26,7 @@ static RIGHTS: Mutex<Vec<(u64, Secret)>> = Mutex::new(Vec::new());
 static ENTRIES: Mutex<Vec<(u64, Secret)>> = Mutex::new(Vec::new());
 
 pub(crate) type Receive =
-    unsafe fn() -> io::Result<Option<hirsel_rt_kernel::installed::Installed<Box<SeatRights>>>>;
+    unsafe fn(bool) -> io::Result<Option<hirsel_rt_kernel::installed::Installed<Box<SeatRights>>>>;
 
 /// Runner-private launch rights pinned by one Execution's OS provider.
 pub struct SeatRights {
@@ -237,7 +237,7 @@ impl SeatRights {
     }
 
     /// Whether this seat carries a streamed Fleet journal slot pair.
-    pub fn has_journal(&self) -> bool {
+    fn has_journal(&self) -> bool {
         self.journal_data.lock().unwrap().is_some()
             || self.journal_control.lock().unwrap().is_some()
     }
@@ -304,11 +304,12 @@ pub fn receive(pipe: OwnedFd) -> io::Result<Vec<(u64, Secret)>> {
 }
 
 /// Runs once before any worker or guest code. Without the launcher's designation this
-/// process holds no secret right.
+/// process holds no secret right. Only a serving wake can take journal streams.
 /// # Safety
 /// No other thread exists, and the launcher transferred the designated descriptor.
-pub(crate) unsafe fn bootstrap()
--> io::Result<Option<hirsel_rt_kernel::installed::Installed<Box<SeatRights>>>> {
+pub(crate) unsafe fn bootstrap(
+    wake: bool,
+) -> io::Result<Option<hirsel_rt_kernel::installed::Installed<Box<SeatRights>>>> {
     let Some(value) = std::env::var_os(SECRET_RIGHTS_ENV) else {
         return Ok(None);
     };
@@ -339,6 +340,9 @@ pub(crate) unsafe fn bootstrap()
         })
         .collect();
     *RIGHTS.lock().unwrap() = rights;
+    if !wake && seat.as_ref().is_some_and(SeatRights::has_journal) {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
     Ok(seat.map(|seat| hirsel_rt_kernel::installed::Installed::new(Box::new(seat))))
 }
 
