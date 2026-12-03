@@ -125,6 +125,12 @@ jobs:
       - name: Apply and recheck driver diagnostic fixes
         if: ${{ !inputs.release_cut }}
         run: "tools/test-filter -j 4 //:hirsel-core-driver-unittest -- tests::diagnostic_fixes::"
+      - name: Run the 50-host Fleet simulation
+        if: ${{ !inputs.release_cut && github.event_name == 'pull_request' }}
+        run: |
+          compiler=$(.buck2/bin/buck2 build --show-simple-output //:hirsel-cli-bin-hirsel)
+          runtime=$(.buck2/bin/buck2 build --show-simple-output //:core-driver-runtime-pic)
+          python3 tools/tests/fleet_scale_gate.py --compiler "$compiler" --runtime "$runtime" --hosts 50
       - name: Run seeded Store crash simulation
         if: ${{ !inputs.release_cut && (github.event_name == 'schedule' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
         env:
