@@ -1,0 +1,3 @@
+pub fn settings_witness() -> std.data.Witness[Settings] {
+    std.data.witness("registry")
+}

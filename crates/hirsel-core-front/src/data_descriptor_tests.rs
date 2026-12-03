@@ -61,7 +61,7 @@ fn compiler_and_bootstrap_descriptors_agree() {
         (
             "registry",
             &[include_str!(
-                "../../../core/programs/registry/policy-schema.hirsel"
+                "../../../core/programs/registry_policy/policy-schema.hirsel"
             )],
         ),
         ("orders_v1", &[ORDERS]),

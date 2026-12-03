@@ -26,7 +26,7 @@ DECLARATIONS = (
     "core/programs/fleet/compute_links.hirsel", "core/programs/fleet/links.hirsel",
     "core/programs/fleet/live_move.hirsel", "core/programs/fleet_kernel/types.hirsel",
     "core/programs/platform/local-shards.hirsel", "core/programs/platform/local.hirsel",
-    "core/programs/registry/policy-schema.hirsel", "core/programs/runner/runner-place-http.hirsel",
+    "core/programs/registry_policy/policy-schema.hirsel", "core/programs/runner/runner-place-http.hirsel",
     "core/programs/runner/runner-room-relay.hirsel", "core/programs/runner/runner-trigger-context.hirsel",
     "core/programs/runner/schedule.hirsel",
     "core/programs/store/store-api-limits.hirsel", "core/programs/store/store-limits.hirsel",
@@ -140,7 +140,7 @@ def store_reference():
     service_open = "when opening a Bucket or sim journal service"
     fields("Batching", "host.journal.batching", service_open, declarations=stream)
     fields("StreamSettings", "host.stream", service_open, declarations=stream)
-    registry = declaration("core/programs/registry/policy-schema.hirsel")
+    registry = declaration("core/programs/registry_policy/policy-schema.hirsel")
     constants.update(re.findall(r"^pub const (\w+): u64 = (\d+)$", registry, re.M))
     fields("Registry", "host.registry", "at registry startup",
            declarations=registry, owner="Registry")

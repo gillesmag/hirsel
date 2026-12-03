@@ -340,6 +340,13 @@ pkg_v1.Lock(
             ),
             edges: ["hirsel.ai/analytics@1", "hirsel.ai/s3@1", "runner@1", "std@1", "store@1"],
         )),
+        ("registry_policy@1", LockRow(
+            kind: Member(
+                version: "1.0.0",
+                dir: "registry_policy",
+            ),
+            edges: ["std@1"],
+        )),
         ("replay@1", LockRow(
             kind: Member(
                 version: "1.0.0",

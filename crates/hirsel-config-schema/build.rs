@@ -14,7 +14,7 @@ fn main() {
     for path in [
         "../../../core/programs/platform/host-settings.hirsel",
         "../../../core/programs/runner/edge-policy-schema.hirsel",
-        "../../../core/programs/registry/policy-schema.hirsel",
+        "../../../core/programs/registry_policy/policy-schema.hirsel",
     ] {
         println!("cargo:rerun-if-changed={}", base.join(path).display());
     }

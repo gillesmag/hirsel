@@ -39,7 +39,7 @@ pub const ARTIFACT: &str = "hirsel.builtin.rules.v1";
 /// directory, in join order.
 pub fn parts(module: &str, with_grants: bool) -> Vec<String> {
     let mut parts = vec![if module == "registry" {
-        "../../../core/programs/registry/policy-schema.hirsel".to_owned()
+        "../../../core/programs/registry_policy/policy-schema.hirsel".to_owned()
     } else {
         format!("{module}.hirsel")
     }];

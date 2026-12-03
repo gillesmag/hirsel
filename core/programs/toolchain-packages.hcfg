@@ -8,6 +8,7 @@ toolchain_v1.Packages(
         "runner",
         "jwtbind",
         "lease_directory",
+        "registry_policy",
         "replay",
         "platform",
         "telemetry",

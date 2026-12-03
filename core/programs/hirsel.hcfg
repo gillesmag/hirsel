@@ -10,6 +10,7 @@ pkg_v1.Workspace(
         "lease_directory",
         "platform",
         "realtime_cohort",
+        "registry_policy",
         "replay",
         "replay_receive_laws",
         "reservation",
