@@ -67,6 +67,7 @@ impl Keys {
             {
                 continue;
             }
+            let file_module_path = index.module_path(m.id);
             for (
                 ordinal,
                 (
@@ -106,7 +107,7 @@ impl Keys {
                         index.module_path(m.id)
                     )));
                 };
-                let path = index.definition_path(definition);
+                let path = index.definition_path_in(definition, m.id, &file_module_path);
                 reads.clear();
                 body_reads.clear();
                 direct.clear();

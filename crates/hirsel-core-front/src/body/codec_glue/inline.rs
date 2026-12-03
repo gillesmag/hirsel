@@ -179,32 +179,73 @@ pub(super) fn for_elements(
 }
 
 impl Emitter {
-    /// Gives the row of `ty`, a List, Map, Option or Result that holds a parameter, std's
-    /// maker at its arguments as its codec hook, when an instance takes the row for a
-    /// `codec`-bound parameter: `of` there reaches the maker once substitution instantiates
-    /// the hook with the row. A closed row has its hook from layout
-    /// (`layout::Shapes::structural_codec`), since a closed row's hook is part of it in the
-    /// closure hash; a generic row gets one only where it is asked for, as hooking every
-    /// generic row builds makers whose bodies lay out further generic rows without end.
-    pub(in crate::body) fn structural_codec(
-        &mut self,
-        p: &Program,
-        t: &mut impl TyRead,
-        ty: TyId,
-        row: TypeId,
-    ) {
+    /// Ensure `ty` and the transitive arguments of its codec maker have their value
+    /// codec hooks installed on demand.
+    pub(in crate::body) fn ensure_codec(&mut self, p: &Program, t: &mut impl TyRead, mut ty: TyId) {
+        while let TyKind::Anchored(x, _) = *t.kind(ty) {
+            ty = x;
+        }
+        let Some(row) = self.type_row(p, t, ty) else {
+            return;
+        };
         if self.module.types[row.index()].codec.is_some() {
             return;
         }
-        let TyKind::Adt(d, args) = t.kind(ty).clone() else {
+        let parameterized = has_param(t, ty);
+        if !parameterized
+            && crate::decls::has_bounds(&p.decls, t, ty, &[]) & crate::decls::CODEC == 0
+        {
             return;
-        };
-        let Some((maker, args)) = p.structural_codecs().maker(&*t, d, &args) else {
-            return;
-        };
-        if let Ok((func, _)) = self.instance(p, t, maker as usize, &args) {
-            std::sync::Arc::make_mut(&mut self.module.types[row.index()]).codec =
-                Some(hirsel_core_layout::FuncRef(func.0));
+        }
+        match t.kind(ty).clone() {
+            TyKind::Tuple(xs) => {
+                if p.structural_codecs().rows_empty() {
+                    return;
+                }
+                for x in xs {
+                    self.ensure_codec(p, t, x);
+                }
+                self.product_codec(p, t, ty, row);
+            }
+            TyKind::Array(x, _) => {
+                if p.structural_codecs().rows_empty() {
+                    return;
+                }
+                self.ensure_codec(p, t, x);
+                self.product_codec(p, t, ty, row);
+            }
+            TyKind::Vector(_) => {
+                if p.structural_codecs().rows_empty() {
+                    return;
+                }
+                self.product_codec(p, t, ty, row);
+            }
+            TyKind::Adt(d, args) => {
+                if let Some(maker) = p.decls[d.index()].codec().and_then(|c| c.maker) {
+                    let result = if args.is_empty() {
+                        self.row(p, t, maker as usize)
+                    } else {
+                        self.instance(p, t, maker as usize, &args)
+                    };
+                    if let Ok((func, _)) = result {
+                        std::sync::Arc::make_mut(&mut self.module.types[row.index()]).codec =
+                            Some(hirsel_core_layout::FuncRef(func.0));
+                    }
+                    return;
+                }
+                if let Some((maker, maker_args)) = p.structural_codecs().maker(&*t, d, &args) {
+                    let result = if maker_args.is_empty() {
+                        self.row(p, t, maker as usize)
+                    } else {
+                        self.instance(p, t, maker as usize, &maker_args)
+                    };
+                    if let Ok((func, _)) = result {
+                        std::sync::Arc::make_mut(&mut self.module.types[row.index()]).codec =
+                            Some(hirsel_core_layout::FuncRef(func.0));
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }

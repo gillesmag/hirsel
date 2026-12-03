@@ -23,7 +23,7 @@ enum Node {
     Union(Fact, Fact),
     Field(Component, Fact),
 }
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Anchors {
     nodes: Vec<Node>,
     declared: HashMap<u32, Fact>,
@@ -39,6 +39,20 @@ pub(super) struct Anchors {
     right: Vec<Root>,
 }
 impl Anchors {
+    pub(super) fn clear_keep_capacity(&mut self) {
+        self.nodes.clear();
+        self.declared.clear();
+        self.mut_params.clear();
+        self.expressions.clear();
+        self.place = None;
+        self.values.clear();
+        self.last = 0;
+        self.seen.clear();
+        self.generation = 0;
+        self.stack.clear();
+        self.left.clear();
+        self.right.clear();
+    }
     pub(super) fn new(_slots: usize) -> Self {
         Self {
             nodes: vec![],

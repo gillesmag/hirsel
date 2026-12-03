@@ -2390,39 +2390,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// MEM-4: whether `callee` takes a writer and returns a `Result`, read from its
-    /// declared signature or, for a local callable, its type.
-    pub(super) fn writer_call(&self, callee: NodeId) -> bool {
-        let writer = |ty: TyId| {
-            matches!(self.t.kind(ty), TyKind::Adt(d, _)
-                if self.p.decls[d.index()].role == Some(Role::Writer))
-        };
-        let result = |ty: TyId| {
-            matches!(self.t.kind(ty), TyKind::Adt(d, _)
-                if is_core_prelude(&self.p.decls[d.index()].path, &["Result"]))
-        };
-        match self.call_target(callee) {
-            Some(Target::Definition(id)) => match self.p.by_definition[id.0 as usize].as_ref() {
-                Some(Def::Fn(f)) => {
-                    let g = &self.p.fns[*f as usize];
-                    result(g.result) && g.params.iter().any(|p| writer(p.ty))
-                }
-                _ => false,
-            },
-            Some(&Target::Binder(b)) => {
-                self.vars
-                    .get(b as usize)
-                    .copied()
-                    .flatten()
-                    .is_some_and(|v| {
-                        matches!(self.t.kind(v.ty), TyKind::Fn(ps, r, _, _)
-                    if result(*r) && ps.iter().any(|&(_, p)| writer(p)))
-                    })
-            }
-            _ => false,
-        }
-    }
-
     /// MEM-4: whether the call `n` is the operand of a `?` or in its body's returned
     /// tail (the operand of `return`, or the result reached through blocks and `if`
     /// and `match` arms), never a `let` initializer, an argument, a scrutinee or a

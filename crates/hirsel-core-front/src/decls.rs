@@ -361,6 +361,9 @@ pub struct FnDecl {
     /// `Shape::clone`).
     #[serde(default)]
     pub clone_of: Option<DeclId>,
+    /// Whether this generic function directly or transitively calls `std.codec.key_of`.
+    #[serde(default)]
+    pub uses_key_of: bool,
 }
 
 /// A check deferred until every summary exists.
@@ -608,6 +611,7 @@ impl Program<'_> {
                             body,
                             drop_of: None,
                             clone_of: None,
+                            uses_key_of: false,
                         });
                         self.add_path(Def::Fn(id));
                         self.by_definition[definition.0 as usize] = Some(Def::Fn(id));
@@ -649,6 +653,7 @@ impl Program<'_> {
                         body,
                         drop_of: Some(id),
                         clone_of: None,
+                        uses_key_of: false,
                     });
                     f
                 });
@@ -791,6 +796,7 @@ impl Program<'_> {
             body,
             drop_of: None,
             clone_of: None,
+            uses_key_of: false,
         });
         self.by_definition[definition.0 as usize] = Some(Def::Fn(self.fns.len() as u32 - 1));
     }
@@ -2835,49 +2841,4 @@ pub(crate) fn view_result_reserved(
     }
 }
 
-/// Read the callable promise and refuse a bracket at its first offending name.
-pub(crate) fn callable_kind(
-    item: hirsel_core_syntax::Item<'_>,
-    n: NodeId,
-) -> Result<Callable, (NodeId, &'static str)> {
-    Ok(match item.tree.node(n).kind {
-        NodeKind::ScopedCallableType | NodeKind::OwnCallableType => {
-            let scoped = item.tree.node(n).kind == NodeKind::ScopedCallableType;
-            if let Some(&bounds) = item
-                .tree
-                .children(n)
-                .iter()
-                .find(|&&c| item.tree.node(c).kind == NodeKind::Bounds)
-            {
-                let bs = item.tree.children(bounds);
-                for (i, &bound) in bs.iter().enumerate() {
-                    if i != 0
-                        || item
-                            .tree
-                            .token_text(item.text, item.tree.node(bound).token.unwrap())
-                            != if scoped { "view" } else { "send" }
-                    {
-                        return Err((
-                            bound,
-                            if scoped {
-                                "a scoped callable bracket contains only view"
-                            } else {
-                                "an owning callable bracket contains only send"
-                            },
-                        ));
-                    }
-                }
-                if scoped {
-                    Callable::ScopedView
-                } else {
-                    Callable::OwnSend
-                }
-            } else if scoped {
-                Callable::Scoped
-            } else {
-                Callable::Own
-            }
-        }
-        _ => Callable::Plain,
-    })
-}
+pub(crate) use roles::callable_kind;

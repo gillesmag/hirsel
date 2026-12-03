@@ -401,6 +401,14 @@ pub(crate) struct CallSubstitution {
     pub known: Option<Option<TyId>>,
 }
 
+/// Recycled backing buffers for [`Local`] across bodies on a worker thread.
+#[derive(Default)]
+pub(crate) struct LocalScratch {
+    kinds: Vec<TypeEntry>,
+    map: hashbrown::HashTable<TyId>,
+    layout_names: HashMap<TyId, String>,
+}
+
 /// The program's types plus the types one body makes.
 pub struct Local<'a> {
     pub base: &'a Types,
@@ -444,14 +452,41 @@ impl<'a> Local<'a> {
         }
     }
     pub(crate) fn with_program(p: &'a crate::Program<'_>) -> Self {
+        Self::with_program_scratch(p, LocalScratch::default())
+    }
+    pub(crate) fn with_program_scratch(p: &'a crate::Program<'_>, scratch: LocalScratch) -> Self {
         let shared = p.layout_type_names.get_or_init(|| {
             (0..p.types.len())
                 .map(|_| std::sync::OnceLock::new())
                 .collect()
         });
-        let mut local = Self::with_decls(&p.types, &p.decls);
-        local.layout_names.as_mut().unwrap().shared = Some(shared);
-        local
+        Self {
+            base: &p.types,
+            kinds: scratch.kinds,
+            map: scratch.map,
+            layout_names: Some(LayoutNames {
+                base: &p.types,
+                decls: &p.decls,
+                values: std::cell::RefCell::new(scratch.layout_names),
+                shared: Some(shared),
+            }),
+            substitution: None,
+            call_substitution: None,
+        }
+    }
+    pub(crate) fn into_scratch(mut self) -> LocalScratch {
+        self.kinds.clear();
+        self.map.clear();
+        let mut layout_names = self
+            .layout_names
+            .map(|n| n.values.into_inner())
+            .unwrap_or_default();
+        layout_names.clear();
+        LocalScratch {
+            kinds: self.kinds,
+            map: self.map,
+            layout_names,
+        }
     }
     pub fn intern(&mut self, k: TyKind) -> TyId {
         crate::cost_scope!("phase", "type interning/hashing");

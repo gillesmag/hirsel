@@ -725,7 +725,11 @@ pub unsafe extern "C" fn store_crash_manifest_inode(p: *mut c_void, slot: u8) ->
     let bridge = unsafe { &mut *p.cast::<Bridge>() };
     bridge
         .fs
-        .inode(if slot == 0 { "MANIFEST.a" } else { "MANIFEST.b" })
+        .inode(if slot == 0 {
+            "MANIFEST.a"
+        } else {
+            "MANIFEST.b"
+        })
         .expect("fixture has both MANIFEST slots")
 }
 

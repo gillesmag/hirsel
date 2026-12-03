@@ -253,7 +253,7 @@ struct ModuleOrder<'m> {
     constant_slots: Vec<&'m DefPath>,
     seen_slots: BTreeSet<Slot>,
     described: BTreeSet<Identity>,
-    closure_hashes: BTreeMap<TypeId, ContentHash>,
+    closure_hashes: BTreeMap<(TypeId, u8), ContentHash>,
     canonical_locals: bool,
 }
 
@@ -304,11 +304,11 @@ impl<'m> ModuleOrder<'m> {
         }
     }
 
-    fn closure_hash(&mut self, ty: TypeId) -> ContentHash {
+    fn closure_hash(&mut self, ty: TypeId, kind: ClosureKind) -> ContentHash {
         *self
             .closure_hashes
-            .entry(ty)
-            .or_insert_with(|| self.module.closure(ty).hash)
+            .entry((ty, kind.index() as u8))
+            .or_insert_with(|| self.module.closure_with_kind(ty, kind).hash)
     }
 
     fn row(&mut self, kind: GlobalRow, row: usize) -> u32 {
@@ -891,12 +891,27 @@ fn decode_impl<'b>(
     slots.rotate_left(builtin_count);
     budget.absorb(kept_slots);
     let hashed = budget.scratch();
-    let mut closure_hashes = Vec::new();
+    let mut closure_hashes: Vec<[Option<ContentHash>; 4]> = Vec::new();
     for (key, hashes) in module.instances.iter().zip(&closures) {
-        for (&ty, &hash) in key.arguments.iter().zip(hashes) {
-            if cached_closure_hash(&module, ty, ClosureKind::Full, &mut closure_hashes, &hashed)?
-                != hash
-            {
+        for (arg_idx, (&ty, &hash)) in key.arguments.iter().zip(hashes).enumerate() {
+            let kind = module.instance_arg_closure_kind(key, arg_idx);
+            if closure_hashes.is_empty() {
+                hashed.reserve(&mut closure_hashes, module.types.len())?;
+                closure_hashes.resize(module.types.len(), [None; 4]);
+            }
+            let slot = &mut closure_hashes[ty.index()][kind.index()];
+            let computed = match *slot {
+                Some(h) => {
+                    hashed.check()?;
+                    h
+                }
+                None => {
+                    let h = metered_closure_hash(&module, ty, kind, &hashed)?;
+                    *slot = Some(h);
+                    h
+                }
+            };
+            if computed != hash {
                 return Err(malformed());
             }
         }

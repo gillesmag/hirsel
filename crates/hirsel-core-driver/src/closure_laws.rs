@@ -452,9 +452,10 @@ fn a_resident_recipe_reaches_added_and_removed_calls_like_a_fresh_walk() {
     }
 }
 
-const CODEC_TYPES: &str =
-    "type Rec { a: u64, b: List[u8] }\ntype In { a: u64 }\ntype Out { i: In, b: u64 }\n";
-const CODEC_BODIES: [&str; 7] = [
+const CODEC_TYPES: &str = "type Rec { a: u64, b: List[u8] }\n\
+type In { a: u64 }\n\
+type Out { i: In, b: u64 }\n";
+const CODEC_BODIES: [&str; 8] = [
     "fn one(x: List[Rec]) -> u64 { 1u64 }\n",
     "fn two(m: Option[u8], x: List[Rec]) -> u64 { 2u64 }\n",
     "fn three(t: (u64, Rec), x: List[Rec], y: Option[Rec]) -> u64 { 3u64 }\n",
@@ -462,6 +463,7 @@ const CODEC_BODIES: [&str; 7] = [
     "fn five(o: Out) -> u64 { 5u64 }\n",
     "fn six(o: Out) -> u64 { 6u64 }\n",
     "fn seven(i: In, o: Out) -> u64 { 7u64 }\n",
+    "fn eight(m: Option[u8], x: List[u8]) -> u64 { let _: std.codec.Codec[Option[u8]] = std.codec.of(); let _: std.codec.Codec[List[u8]] = std.codec.of(); 8u64 }\n",
 ];
 
 /// A row closure is built once per program and copied into later bodies

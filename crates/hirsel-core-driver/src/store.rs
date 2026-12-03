@@ -739,7 +739,7 @@ impl Store {
     pub(crate) fn frame(payload: &[u8]) -> (ContentHash, Framed) {
         Self::frame_owned(payload.to_vec())
     }
-    fn frame_owned(payload: Vec<u8>) -> (ContentHash, Framed) {
+    pub(crate) fn frame_owned(payload: Vec<u8>) -> (ContentHash, Framed) {
         hirsel_core_front::cost_scope!("non-check", "archive write and digest");
         let hash = ContentHash::of_parts(RECORD, [&payload[..]]);
         (hash, Framed::Record(payload))

@@ -371,8 +371,14 @@ fn a_body_record_with_another_module_part_misses_its_object() {
         assert_eq!(compiled_names(&cold).len(), cold.len());
         let variant = check(&SHAPE.replace("{ p.a }", "{ p.a + 0u8 }"), "variant");
         let variant = variant.definitions[&path].ir().unwrap();
-        let other = encode(variant).unwrap();
-        let rows = encode(&hirsel_core_ir::debug_bundle::DebugRows::of(variant)).unwrap();
+        let mut other = Vec::new();
+        hirsel_core_ids::encoding::write_compact_vec(&mut other, variant).unwrap();
+        let mut rows = Vec::new();
+        hirsel_core_ids::encoding::write_compact_vec(
+            &mut rows,
+            &hirsel_core_ir::debug_bundle::DebugRows::of(variant),
+        )
+        .unwrap();
         let store = Store::cas(&dir.path().join("store")).unwrap();
         let (key, record) = check_index::ProgramIndex::open(&store)
             .unwrap()

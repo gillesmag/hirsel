@@ -59,7 +59,7 @@ pub(crate) fn check(
             static EMITTER: std::cell::RefCell<Emitter> = std::cell::RefCell::new(Emitter::new());
         }
         let fd = &p.fns[body.f];
-        let (check, types, module) = EMITTER.with_borrow_mut(|emitter| {
+        let (product, types, pointer) = EMITTER.with_borrow_mut(|emitter| {
             let (check, types) = match (editing, body.refused) {
                 (_, true) => (CoreCheck::default(), None),
                 (true, false) => {
@@ -69,36 +69,45 @@ pub(crate) fn check(
                 (false, false) => (p.check_lower(body.f, emitter), None),
             };
             emitter.seal();
-            let module = emitter.take_module_and_reset();
-            (check, types, module)
-        });
-        let incomplete: Vec<Incomplete> = check
-            .gaps
-            .iter()
-            .map(|g| Incomplete {
-                primary: g.site,
-                causal: vec![],
-                message: g.what.into(),
-            })
-            .collect();
-        let anchors = capture_anchors(anchors, &check, &incomplete);
-        let mut product = DefinitionProduct::fresh(
-            fd.path.clone(),
-            check,
-            module,
-            body.key,
-            anchors,
-            incomplete,
-        );
-        let pointer = if body.duplicated {
-            None
-        } else {
-            product.publish_into(store)?;
-            Some(
-                body.pointer
-                    .map_or_else(|| check_index::key_pointer(&fd.path, body.key_hash), Ok)?,
-            )
-        };
+            let incomplete: Vec<Incomplete> = check
+                .gaps
+                .iter()
+                .map(|g| Incomplete {
+                    primary: g.site,
+                    causal: vec![],
+                    message: g.what.into(),
+                })
+                .collect();
+            let anchors = capture_anchors(anchors, &check, &incomplete);
+            if body.duplicated {
+                let module = emitter.take_module_and_reset();
+                let product = DefinitionProduct::fresh(
+                    fd.path.clone(),
+                    check,
+                    module,
+                    body.key,
+                    anchors,
+                    incomplete,
+                );
+                Ok::<_, io::Error>((product, types, None))
+            } else {
+                let product = DefinitionProduct::fresh_published(
+                    fd.path.clone(),
+                    check,
+                    &emitter.module,
+                    body.key,
+                    anchors,
+                    incomplete,
+                    store,
+                );
+                emitter.clear_module_and_reset();
+                let product = product?;
+                let pointer = body
+                    .pointer
+                    .map_or_else(|| check_index::key_pointer(&fd.path, body.key_hash), Ok)?;
+                Ok((product, types, Some(pointer)))
+            }
+        })?;
         Ok(Checked {
             product,
             key_hash: body.key_hash,

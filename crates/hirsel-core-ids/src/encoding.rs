@@ -14,15 +14,25 @@ pub fn write_fixed(out: &mut impl Write, value: &(impl Serialize + ?Sized)) -> i
 /// Write the fixed-width encoding directly into a byte vector without per-field
 /// `io::Write` error plumbing.
 pub fn write_fixed_vec(out: &mut Vec<u8>, value: &(impl Serialize + ?Sized)) -> io::Result<()> {
-    if crate::relocate::is_active() {
-        value
-            .serialize(&mut VecEncoder::<true>(out))
-            .map_err(|error| error.0)
+    write_vec::<false>(out, value)
+}
+
+/// Write the compact tagged-varint encoding directly into a byte vector without
+/// per-field `io::Write` error plumbing.
+pub fn write_compact_vec(out: &mut Vec<u8>, value: &(impl Serialize + ?Sized)) -> io::Result<()> {
+    write_vec::<true>(out, value)
+}
+
+fn write_vec<const COMPACT: bool>(
+    out: &mut Vec<u8>,
+    value: &(impl Serialize + ?Sized),
+) -> io::Result<()> {
+    let result = if crate::relocate::is_active() {
+        value.serialize(&mut VecEncoder::<COMPACT, true>(out))
     } else {
-        value
-            .serialize(&mut VecEncoder::<false>(out))
-            .map_err(|error| error.0)
-    }
+        value.serialize(&mut VecEncoder::<COMPACT, false>(out))
+    };
+    result.map_err(|VecError| take_vec_error())
 }
 
 pub fn fixed_size(value: &(impl Serialize + ?Sized)) -> io::Result<u64> {
@@ -74,6 +84,11 @@ pub fn write_compact(out: &mut impl Write, value: &(impl Serialize + ?Sized)) ->
 
 pub fn read_compact<T: de::DeserializeOwned>(bytes: &[u8]) -> io::Result<T> {
     read::<true, T>(bytes)
+}
+
+/// Read a compact tagged-varint record prefix and return the unconsumed suffix.
+pub fn read_compact_prefix<T: de::DeserializeOwned>(bytes: &[u8]) -> io::Result<(T, &[u8])> {
+    read_prefix::<true, T>(bytes)
 }
 
 fn write<const COMPACT: bool>(
@@ -398,225 +413,9 @@ serialize_fields!(SerializeMap, serialize_key(), serialize_value());
 serialize_fields!(SerializeStruct, serialize_field(_name: &'static str));
 serialize_fields!(SerializeStructVariant, serialize_field(_name: &'static str));
 
-struct VecEncoder<'a, const RELOCATE: bool>(&'a mut Vec<u8>);
-
-macro_rules! vec_serialize_number {
-    ($method:ident, $ty:ty) => {
-        #[inline(always)]
-        fn $method(self, value: $ty) -> Result {
-            self.0.extend_from_slice(&value.to_le_bytes());
-            Ok(())
-        }
-    };
-}
-
-impl<const RELOCATE: bool> ser::Serializer for &mut VecEncoder<'_, RELOCATE> {
-    type Ok = ();
-    type Error = Error;
-    type SerializeSeq = Self;
-    type SerializeTuple = Self;
-    type SerializeTupleStruct = Self;
-    type SerializeTupleVariant = Self;
-    type SerializeMap = Self;
-    type SerializeStruct = Self;
-    type SerializeStructVariant = Self;
-
-    #[inline(always)]
-    fn serialize_u8(self, value: u8) -> Result {
-        self.0.push(value);
-        Ok(())
-    }
-
-    #[inline(always)]
-    fn serialize_i8(self, value: i8) -> Result {
-        self.0.push(value as u8);
-        Ok(())
-    }
-
-    vec_serialize_number!(serialize_u16, u16);
-    vec_serialize_number!(serialize_u32, u32);
-    vec_serialize_number!(serialize_u64, u64);
-    vec_serialize_number!(serialize_u128, u128);
-    vec_serialize_number!(serialize_i16, i16);
-    vec_serialize_number!(serialize_i32, i32);
-    vec_serialize_number!(serialize_i64, i64);
-    vec_serialize_number!(serialize_i128, i128);
-    vec_serialize_number!(serialize_f32, f32);
-    vec_serialize_number!(serialize_f64, f64);
-
-    #[inline(always)]
-    fn serialize_bool(self, value: bool) -> Result {
-        self.0.push(u8::from(value));
-        Ok(())
-    }
-
-    fn serialize_char(self, value: char) -> Result {
-        self.0
-            .extend_from_slice(value.encode_utf8(&mut [0; 4]).as_bytes());
-        Ok(())
-    }
-
-    #[inline(always)]
-    fn serialize_str(self, value: &str) -> Result {
-        self.serialize_bytes(value.as_bytes())
-    }
-
-    #[inline(always)]
-    fn serialize_bytes(self, value: &[u8]) -> Result {
-        self.0
-            .extend_from_slice(&(value.len() as u64).to_le_bytes());
-        self.0.extend_from_slice(value);
-        Ok(())
-    }
-
-    #[inline(always)]
-    fn serialize_none(self) -> Result {
-        self.0.push(0);
-        Ok(())
-    }
-
-    #[inline(always)]
-    fn serialize_some<T: Serialize + ?Sized>(self, value: &T) -> Result {
-        self.0.push(1);
-        value.serialize(self)
-    }
-
-    #[inline(always)]
-    fn serialize_unit(self) -> Result {
-        Ok(())
-    }
-
-    #[inline(always)]
-    fn serialize_unit_struct(self, _: &'static str) -> Result {
-        Ok(())
-    }
-
-    #[inline(always)]
-    fn serialize_unit_variant(self, _: &'static str, index: u32, _: &'static str) -> Result {
-        self.0.extend_from_slice(&index.to_le_bytes());
-        Ok(())
-    }
-
-    #[inline(always)]
-    fn serialize_newtype_struct<T: Serialize + ?Sized>(
-        self,
-        name: &'static str,
-        value: &T,
-    ) -> Result {
-        if RELOCATE {
-            let ordinal = || {
-                let mut bytes = [0u8; 4];
-                let mut rest = &mut bytes[..];
-                write_fixed(&mut rest, value)?;
-                if !rest.is_empty() {
-                    return Err(invalid("a row ordinal is not a u32").0);
-                }
-                Ok(u32::from_le_bytes(bytes))
-            };
-            if let Some(ordinal) = crate::relocate::relocated(name, ordinal) {
-                return self.serialize_u32(ordinal.map_err(Error)?);
-            }
-        }
-        value.serialize(self)
-    }
-
-    #[inline(always)]
-    fn serialize_newtype_variant<T: Serialize + ?Sized>(
-        self,
-        _: &'static str,
-        index: u32,
-        _: &'static str,
-        value: &T,
-    ) -> Result {
-        self.0.extend_from_slice(&index.to_le_bytes());
-        value.serialize(self)
-    }
-
-    #[inline(always)]
-    fn serialize_seq(self, len: Option<usize>) -> Result<Self> {
-        let len = len.ok_or_else(|| ser::Error::custom("record sequence or map needs a length"))?;
-        self.0.extend_from_slice(&(len as u64).to_le_bytes());
-        Ok(self)
-    }
-
-    #[inline(always)]
-    fn serialize_map(self, len: Option<usize>) -> Result<Self> {
-        self.serialize_seq(len)
-    }
-
-    #[inline(always)]
-    fn serialize_tuple(self, _: usize) -> Result<Self> {
-        Ok(self)
-    }
-
-    #[inline(always)]
-    fn serialize_tuple_struct(self, _: &'static str, _: usize) -> Result<Self> {
-        Ok(self)
-    }
-
-    #[inline(always)]
-    fn serialize_struct(self, _: &'static str, _: usize) -> Result<Self> {
-        Ok(self)
-    }
-
-    #[inline(always)]
-    fn serialize_tuple_variant(
-        self,
-        _: &'static str,
-        index: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self> {
-        self.0.extend_from_slice(&index.to_le_bytes());
-        Ok(self)
-    }
-
-    #[inline(always)]
-    fn serialize_struct_variant(
-        self,
-        _: &'static str,
-        index: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self> {
-        self.0.extend_from_slice(&index.to_le_bytes());
-        Ok(self)
-    }
-
-    #[inline(always)]
-    fn is_human_readable(&self) -> bool {
-        false
-    }
-}
-
-macro_rules! vec_serialize_fields {
-    ($trait:ident, $($method:ident($($field:ident: $ty:ty)?)),+) => {
-        impl<const RELOCATE: bool> ser::$trait for &mut VecEncoder<'_, RELOCATE> {
-            type Ok = ();
-            type Error = Error;
-
-            $(
-                #[inline(always)]
-                fn $method<T: Serialize + ?Sized>(&mut self, $($field: $ty,)? value: &T) -> Result {
-                    value.serialize(&mut **self)
-                }
-            )+
-
-            #[inline(always)]
-            fn end(self) -> Result {
-                Ok(())
-            }
-        }
-    };
-}
-
-vec_serialize_fields!(SerializeSeq, serialize_element());
-vec_serialize_fields!(SerializeTuple, serialize_element());
-vec_serialize_fields!(SerializeTupleStruct, serialize_field());
-vec_serialize_fields!(SerializeTupleVariant, serialize_field());
-vec_serialize_fields!(SerializeMap, serialize_key(), serialize_value());
-vec_serialize_fields!(SerializeStruct, serialize_field(_name: &'static str));
-vec_serialize_fields!(SerializeStructVariant, serialize_field(_name: &'static str));
+#[path = "encoding_vec.rs"]
+mod vec_encoder;
+use vec_encoder::{VecEncoder, VecError, take_vec_error};
 
 struct Decoder<'de, const COMPACT: bool, const RELOCATE: bool>(&'de [u8]);
 

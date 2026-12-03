@@ -51,7 +51,11 @@ pub(crate) fn convention(
     closures: &mut BTreeMap<TypeId, ContentHash>,
 ) -> ContentHash {
     let s = &module.signatures[signature.index()];
-    let mut name = |t: TypeId| *closures.entry(t).or_insert_with(|| module.closure(t).hash);
+    let mut name = |t: TypeId| {
+        *closures
+            .entry(t)
+            .or_insert_with(|| module.abi_closure(t).hash)
+    };
     let mut text = String::new();
     if let Some(d) = s.dest {
         text += &format!("d{:?};", name(d));

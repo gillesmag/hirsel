@@ -30,7 +30,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn call(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         let mut scratch = self.call_scratch.pop().unwrap_or_default();
         let c = self.kids(n);
-        if self.writer_call(c[0]) && !self.writer_placed(n) {
+        let target = self.call_target(c[0]);
+        if self.writer_call_target(target) && !self.writer_placed(n) {
             self.refuse(
                 "MEM-4",
                 n,
@@ -38,7 +39,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
         }
         let previous = self.diagnostic_callee.take();
-        let result = self.call_inner(n, c[0], &c[1..], want, &mut scratch);
+        let result = self.call_inner(n, c[0], target, &c[1..], want, &mut scratch);
         self.diagnostic_callee = previous;
         self.call_scratch.push(scratch);
         result
@@ -58,7 +59,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.mapped_error = Some((n, error, value));
         let mut scratch = self.call_scratch.pop().unwrap_or_default();
         let previous = self.diagnostic_callee.take();
-        let result = self.call_inner(n, mapper, &[n], expect(mapped), &mut scratch);
+        let target = self.call_target(mapper);
+        let result = self.call_inner(n, mapper, target, &[n], expect(mapped), &mut scratch);
         self.diagnostic_callee = previous;
         self.call_scratch.push(scratch);
         // A refused mapper leaves its argument unread; it is not owned here.
@@ -86,7 +88,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if self.kind(callee) != NodeKind::Path {
             return None;
         }
-        let resolved = self.p.resolved(self.at, callee)?;
+        let resolved = self.resolved(callee)?;
         if matches!(resolved.target, Target::Definition(_))
             && resolved.projections.start != resolved.projections.end
         {
@@ -160,6 +162,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         &mut self,
         n: NodeId,
         callee: NodeId,
+        target: Option<&'c Target>,
         args: &[NodeId],
         want: Option<Want>,
         scratch: &mut CallScratch,
@@ -167,7 +170,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.out.counts.calls += 1;
         self.out.counts.uses += 1;
         let p: &'c Program<'a> = self.p;
-        let f = match self.call_target(callee) {
+        let f = match target {
             Some(Target::Definition(id)) => match p.by_definition[id.0 as usize].as_ref() {
                 Some(Def::Fn(f)) => *f as usize,
                 Some(Def::Type(d)) => return self.construct_record(n, *d, want),
@@ -185,30 +188,38 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         let source_function = f;
         let (f, reflect) = self.pack_call_overload(f, want);
-        if p.fns[source_function].path.is_core("code.dispatch")
+        let source_flags = p.fn_flags(source_function);
+        if source_flags & crate::FN_CORE_CODE_DISPATCH != 0
             && let Some((&slot, arguments)) = args.split_first()
         {
             return self.call_value(n, slot, arguments, true, scratch);
         }
-        self.mark_assert(f, args);
+        let flags = if f == source_function {
+            source_flags
+        } else {
+            p.fn_flags(f)
+        };
+        if flags & crate::FN_CORE_ASSERT != 0 {
+            self.mark_assert(f, args);
+        }
         let g = &p.fns[f];
         self.diagnostic_callee = Some(DiagnosticCallee::Named(f));
         if !self.admit_type(g.callable, n) {
             return (ERROR, None);
         }
         self.calls_marked(f, n);
-        if mentions_error(&self.t, g.callable) {
+        if flags & crate::FN_CALLABLE_HAS_ERROR != 0 {
             // The callee's signature owns the diagnostic.
             self.inherited_refusal = true;
             self.halt();
             return (ERROR, None);
         }
         // MEM-4: `emit(take w, x)` writes the literal `x` in place; it is a form.
-        if self.is_emit(f) {
+        if flags & crate::FN_CORE_EMIT != 0 {
             self.builtin_use(f, n);
             return self.emit_form(n, f, args, want);
         }
-        if self.is_put(f) {
+        if flags & crate::FN_CORE_PUT != 0 {
             self.builtin_use(f, n);
             return self.put_form(n, f, args, want);
         }
@@ -217,33 +228,26 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         {
             return self.simd_call(op, f, n, args, want);
         }
-        if g.path.0.name == "callable" && g.path.is_core("code.callable") {
+        if flags & crate::FN_CORE_CODE_CALLABLE != 0 {
             self.flow_callable(n);
         }
         // A result rooted in a Region parameter is rooted in the region its argument
         // names (MEM-6); `rooted` lists those parameters.
-        let rooted: Vec<usize> = g
-            .region_anchors
-            .iter()
-            .filter_map(|&r| match self.t.kind(r) {
-                TyKind::Region(Root::Parameter(i))
-                    if matches!(self.t.kind(g.params[*i as usize].ty), TyKind::Adt(d, _) if self.p.decls[d.index()].role == Some(Role::Region)) =>
-                {
-                    Some(*i as usize)
-                }
-                _ => None,
-            })
-            .collect();
-        if rooted.iter().any(|&i| {
-            args.get(i)
-                .is_none_or(|&e| self.region_argument_path(e).is_none())
-        }) {
-            return self.gap_ty(
-                n,
-                "a call result rooted in a Region expression is not built",
-            );
+        if !g.region_anchors.is_empty() {
+            let unrooted = g.region_anchors.iter().any(|&r| {
+                matches!(self.t.kind(r), TyKind::Region(Root::Parameter(i))
+                    if matches!(self.t.kind(g.params[*i as usize].ty), TyKind::Adt(d, _)
+                        if self.p.decls[d.index()].role == Some(Role::Region))
+                    && args.get(*i as usize).is_none_or(|&e| self.region_argument_path(e).is_none()))
+            });
+            if unrooted {
+                return self.gap_ty(
+                    n,
+                    "a call result rooted in a Region expression is not built",
+                );
+            }
         }
-        if self.patterns.guard && g.params.iter().any(|p| p.mode != Mode::View) {
+        if self.patterns.guard && flags & crate::FN_HAS_NON_VIEW_PARAM != 0 {
             self.refuse(
                 "LANG-17",
                 n,
@@ -287,21 +291,20 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if !self.mapper_mode(n, g.params.first().map(|q| q.mode)) {
             return (ERROR, None);
         }
-        if g.path.is_core("code.bind") || self.runner_binding(f) == Some("bound_adapter") {
-            return self.code_bind(f, args[0], want, !g.path.is_core("code.bind"), n);
+        if flags & (crate::FN_CORE_CODE_BIND | crate::FN_RUNNER_BOUND_ADAPTER) != 0 {
+            return self.code_bind(f, args[0], want, flags & crate::FN_CORE_CODE_BIND == 0, n);
         }
-        if g.path.is_core("code.describe") {
+        if flags & crate::FN_CORE_CODE_DESCRIBE != 0 {
             self.builtin_use(f, n);
             let want = want.and_then(|w| self.expected_part(g.result, w).map(|_| w.ty));
             return self.code_describe(g.result, args[0], want, n);
         }
-        if g.path.package_is("std", "1")
-            && g.path.0.modules == ["codec"]
-            && g.path.0.name == "storage_to"
-        {
+        if flags & crate::FN_STD_STORAGE_TO != 0 {
             return self.storage_to_descriptor(g.result, args[0], args[1], n);
         }
-        if let Some((dest, literal)) = self.push_literal_args(f, args) {
+        if flags & crate::FN_CORE_STRING_PUSH != 0
+            && let Some((dest, literal)) = self.push_literal_args(f, args)
+        {
             return self.push_interpolation(f, dest, literal, n);
         }
         if g.waits {
@@ -311,7 +314,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.refuse_compared("LANG-8", n, "not waits", "waits", message);
             }
         }
-        if hirsel_core_resolve::is_format_write(&g.path) {
+        if flags & crate::FN_STD_FORMAT_WRITE != 0 {
             return self.format_write(f, args[0], args[1], n);
         }
         if g.has_region_parameters {
@@ -347,9 +350,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.determined(f, found, checked, n, n);
         }
         // With no width from context, retain the original u64 word read.
-        if matches!(found.as_slice(), [None])
-            && (g.path.is_core("list.word_le") || g.path.is_core("list.word_be"))
-        {
+        if matches!(found.as_slice(), [None]) && flags & crate::FN_CORE_LIST_WORD != 0 {
             found[0] = Some(scalar(Scalar::U64));
         }
         // A copyable view argument read from a place is passed by that place's
@@ -472,13 +473,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         payload: 0,
                     };
                     let place = if i == 1
-                        && g.path.is_core("list.push")
+                        && flags & crate::FN_CORE_LIST_PUSH != 0
                         && let Some(header) = vals[0]
                         && self.can_construct(e)
                     {
                         push = self.list_push_destination(t, header, e);
                         push.map(|(_, to)| to)
                     } else if i == 1
+                        && flags & crate::FN_CORE_SLOT_PUSH != 0
                         && let Some(kind) = slots::slot_push_kind(&g.path)
                         && let Some(header) = vals[0]
                         && self.can_construct(e)
@@ -486,14 +488,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         slot_push = self.prepare_slot_push(kind, t, header, e);
                         slot_push.map(|prepared| prepared.slot)
                     } else if i == 2
-                        && g.path.is_core("list.set")
+                        && flags & crate::FN_CORE_LIST_SET != 0
                         && let (Some(header), Some(index)) = (vals[0], vals[1])
                         && self.can_construct(e)
                     {
                         replacement = self.list_replacement(t, header, index, e);
                         replacement.map(|slot| slot.slot)
                     } else if i != 0
-                        && g.path.is_core("map.insert")
+                        && flags & crate::FN_CORE_MAP_INSERT != 0
                         && let Some(header) = vals[0]
                         && let [Some(k), Some(v)] = found.as_slice()
                     {
@@ -645,42 +647,19 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if result == NEVER {
             self.dead = true;
         }
-        if g.path.0.name == "stage" && g.path.is_core("flow.stage") {
+        if flags & crate::FN_CORE_FLOW_STAGE != 0 {
             self.flow_stage(args[6], vals[6]);
         }
         self.check_argument_admission(f, tys, undetermined, n);
         if !undetermined
-            && g.path.package_is("core", "1")
-            && g.path.0.modules == ["core"]
-            && matches!(g.path.0.name.as_str(), "clone" | "clone_in")
+            && flags & crate::FN_CORE_CLONE != 0
             && let Some(why) = self.clone_refusal(tys[0], tys[1], g.path.0.name == "clone_in")
         {
             self.refuse("MEM-17", n, why);
             return (result, None);
         }
         // `int.work_steps` is MEM-30's work charge, lowered with the core values.
-        let builtin = g.path.package_is("core", "1")
-            && g.body.is_none()
-            && g.path.0.name != "work_steps"
-            && (g.path.0.modules == ["int"]
-                || g.path.0.modules == ["char"]
-                || g.path.0.modules == ["float"]
-                || g.path.0.modules == ["span"]
-                || g.path.0.modules == ["seq"]
-                || g.path.0.modules == ["indexed"]
-                || g.path.0.modules == ["writer"]
-                || g.path.0.modules == ["text"]
-                || (g.path.0.modules == ["core"]
-                    && matches!(
-                        g.path.0.name.as_str(),
-                        "build_in"
-                            | "build_stream_in"
-                            | "finish"
-                            | "finish_trim"
-                            | "fail"
-                            | "clone"
-                            | "clone_in"
-                    )));
+        let builtin = flags & crate::FN_CORE_BUILTIN_INTRINSIC != 0;
         // A plain or explicitly taken value can skip the ordinary expression
         // arm. A staged key still needs to publish into its vacant entry.
         if map_insertion.is_none()
@@ -690,7 +669,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             map_insertion = self.map_insertion(&[tys[0], tys[1]], header, vals[1], false, n);
         }
         // A prefetch never fails, so it takes no step (MEM-30).
-        if !(g.path.is_core("list.prefetch") || g.path.is_core("inline.prefetch")) {
+        if flags & crate::FN_CORE_PREFETCH == 0 {
             self.source_step(n);
         }
         if !undetermined && let Some(done) = self.data_call(f, tys, args, vals, result, n) {

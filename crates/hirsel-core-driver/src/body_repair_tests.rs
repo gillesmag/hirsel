@@ -89,3 +89,81 @@ fn damaged_and_orphaned_body_records_self_heal_and_persist_tombstones() {
     assert!(healed.rechecked.contains(&helper), "{:?}", healed.rechecked);
     assert!(healed.demand(&helper).unwrap().ir().is_ok());
 }
+
+#[allow(unused_imports)]
+mod published_body_record_test {
+    use super::super::*;
+    use crate::tests::{library_request, request};
+    use hirsel_core_eval as eval;
+    use hirsel_core_ir::FuncId;
+    /// Oracle: an independent encode and digest.
+    #[test]
+    fn publishes_a_checked_body_record_that_runs_like_the_checked_body() {
+        let full = |ir: &Module| {
+            let mut bytes = Vec::new();
+            hirsel_core_ids::encoding::write_compact_vec(&mut bytes, ir).unwrap();
+            ContentHash::of_parts("hirsel.core-ir.v1", [&bytes[..]])
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let source = "fn answer() -> u64 { 6 * 7 }\nfn wider(a: u64, b: u64) -> u64 { if a > b { a * b } else { a + b + 1 } }\n";
+        let check = || {
+            let product = Driver::new(hirsel_compiler_id::IDENTITY)
+                .check(request(source, dir.path()), &mut Meter::new(false))
+                .unwrap();
+            assert!(product.accepted(), "{:?}", product.diagnostics);
+            product
+        };
+        let product = check();
+        let answer = DefPath::from_full("app@1/main/answer").unwrap();
+        let d = &product.definitions[&answer];
+        let value = eval::run(d.ir().unwrap(), d.check.function.unwrap(), &[], 1_000_000).outcome;
+        assert_eq!(value, eval::Outcome::Returned(vec![42]));
+        let store = Store::cas(&dir.path().join("store")).unwrap();
+        let index = check_index::ProgramIndex::open(&store).unwrap();
+        assert_eq!(index.root, Some(product.root));
+        let (_, record) = index.live(&d.definition).unwrap();
+        let body = store.get_body(record).unwrap().unwrap();
+        let disk: DiskCheck =
+            encoding::read_compact(store.get_body_head(record).unwrap().unwrap().head()).unwrap();
+        let ir = crate::body::decode_ir(body.ir()).unwrap();
+        assert_eq!(
+            eval::run(&ir, FuncId(disk.function.unwrap()), &[], 1_000_000).outcome,
+            value
+        );
+        let reopened = check();
+        assert!(reopened.rechecked.is_empty());
+        let mut scratch = Vec::new();
+        for d in product.definitions.values() {
+            let expected = full(d.ir().unwrap());
+            assert_eq!(d.ir_hash(), expected, "fresh {}", d.definition);
+            assert_eq!(
+                reopened.definitions[&d.definition].ir_hash(),
+                expected,
+                "reopened"
+            );
+            assert_eq!(
+                full(reopened.definitions[&d.definition].ir().unwrap()),
+                expected
+            );
+            // The scratch holds the previous, unequal module's bytes.
+            assert_eq!(
+                crate::body::ir_hash(d.ir().unwrap(), &mut scratch).unwrap(),
+                expected
+            );
+        }
+        let image_dir = tempfile::tempdir().unwrap();
+        let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
+            .produce_image(
+                library_request("pub fn answer() -> u64 { 7u64 }", image_dir.path()),
+                &mut Meter::new(false),
+            )
+            .unwrap();
+        let image = CoreImage::open(hirsel_compiler_id::IDENTITY, &image.unwrap().store_root())
+            .unwrap()
+            .unwrap();
+        let demanded = image
+            .demand(&DefPath::from_full("core@1/lib/answer").unwrap())
+            .unwrap();
+        assert_eq!(demanded.ir_hash(), full(demanded.ir().unwrap()), "image");
+    }
+}

@@ -1,5 +1,5 @@
 use super::*;
-use templates::dispatch::{ORDERED_SORT_COMPARISON, ORDERED_SORT_INTEGER, ordered_sort_integer};
+use templates::dispatch::{ORDERED_SORT_INTEGER, ordered_sort_integer};
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(in crate::body) fn emit_call(
@@ -15,8 +15,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         self.builtin_use(f, n);
         let g = &self.p.fns[f];
-        let ordered_sort =
-            g.path.0.name == "sort_ordered_comparison" && g.path.is_core(ORDERED_SORT_COMPARISON);
+        let flags = self.p.fn_flags(f);
+        let ordered_sort = flags & crate::FN_CORE_SORT_ORDERED_COMPARISON != 0;
         if ordered_sort && !has_param(&self.t, types[0]) {
             let ty = self.e.type_row(self.p, &mut self.t, types[0])?;
             if ordered_sort_integer(&self.e.module, ty) {
@@ -32,7 +32,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 return self.emit_call(integer, types, vals, result, n);
             }
         }
-        if g.path.is_core("string.from")
+        if flags & crate::FN_CORE_STRING_FROM != 0
             && let Some(&(_, len)) = self
                 .frame_string_copies
                 .iter()
@@ -40,10 +40,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         {
             return self.frame_string_copy(vals[0]?, len, result, n);
         }
-        let codec = is_codec_of(&g.path);
-        let ordered = ordered_codec::is_key_of(&g.path);
+        let codec = flags & crate::FN_STD_CODEC_OF != 0;
+        let ordered = flags & crate::FN_STD_KEY_CODEC_OF != 0;
         if ordered && !has_param(&self.t, types[0]) {
             let ty = types[0];
+            self.e.ensure_ordered_codec(self.p, &mut self.t, ty);
             let Some(row) = self.e.type_row(self.p, &mut self.t, ty) else {
                 self.gap(n, "ordered key type layout is not built");
                 return None;
@@ -66,7 +67,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         // LANG-20: a closed-list function without a body is marked at its call;
         // one with a body marks its entry (`run_row`).
-        if g.body.is_none()
+        if flags & crate::FN_CORE_CLOSED != 0
             && let Some(i) = closed(&g.path)
         {
             self.runtime_row(hirsel_core_ir::RtOp::Closed(i), &[], n)?;
@@ -104,7 +105,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 });
             }
         }
-        if !g.generics.is_empty() && g.body.is_none() && g.path.package_is("core", "1") {
+        if !g.generics.is_empty() && g.body.is_none() && flags & crate::FN_CORE != 0 {
             self.gap(n, "this generic core operation is not built");
             return None;
         }

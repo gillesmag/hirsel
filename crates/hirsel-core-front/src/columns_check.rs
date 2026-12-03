@@ -106,6 +106,12 @@ pub(crate) struct Types {
 }
 
 impl Types {
+    pub(crate) fn clear_keep_capacity(&mut self) {
+        self.seen.clear();
+        self.pending.clear();
+        self.arguments.clear();
+    }
+
     pub(crate) fn argument(
         &mut self,
         decls: &Rows<TypeDecl>,

@@ -67,6 +67,12 @@ pub(crate) struct Expansion<'d> {
     stop_at_limit: bool,
 }
 
+#[derive(Default)]
+pub(crate) struct ExpansionScratch {
+    counted: HashMap<TyId, Extent>,
+    open: HashSet<TyId>,
+}
+
 impl<'d> Expansion<'d> {
     pub(crate) fn new(decls: &'d crate::Rows<TypeDecl>) -> Self {
         Self {
@@ -77,10 +83,24 @@ impl<'d> Expansion<'d> {
         }
     }
 
-    pub(crate) fn for_body(decls: &'d crate::Rows<TypeDecl>) -> Self {
+    pub(crate) fn for_body_with_scratch(
+        decls: &'d crate::Rows<TypeDecl>,
+        scratch: ExpansionScratch,
+    ) -> Self {
         Self {
+            decls,
+            counted: scratch.counted,
+            open: scratch.open,
             stop_at_limit: true,
-            ..Self::new(decls)
+        }
+    }
+
+    pub(crate) fn into_scratch(mut self) -> ExpansionScratch {
+        self.counted.clear();
+        self.open.clear();
+        ExpansionScratch {
+            counted: self.counted,
+            open: self.open,
         }
     }
 
@@ -223,6 +243,20 @@ pub(crate) fn structural_extent(
     ty: TyId,
     level: u32,
 ) -> Result<Extent, TooDeep> {
+    match t.kind(ty) {
+        TyKind::Error
+        | TyKind::Never
+        | TyKind::Unit
+        | TyKind::Scalar(_)
+        | TyKind::Region(_)
+        | TyKind::Param(_)
+        | TyKind::Hole
+        | TyKind::Vector(_) => return Ok(Extent::LEAF),
+        TyKind::Tuple(parts) | TyKind::Adt(_, parts) if parts.is_empty() => {
+            return Ok(Extent::LEAF);
+        }
+        _ => {}
+    }
     if let Some(&extent) = counted.get(&ty) {
         return Ok(extent);
     }

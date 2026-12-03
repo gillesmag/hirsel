@@ -128,6 +128,10 @@ pub struct Emitter {
     types: crate::layout::ShapeNames,
     /// Successful row lookups for types in the program's immutable type arena.
     program_type_rows: HashMap<TyId, TypeId>,
+    /// Recycled `Body` allocation kept across bodies on a worker thread.
+    recycled_body: Option<Body>,
+    /// Recycled per-body `Cx` workspace buffers kept across bodies on a worker thread.
+    recycled_cx: Option<CxScratch>,
     /// The recipes of `module.types`, recomputed when rows were added.
     recipes: Vec<RecipeRow>,
     recipe_scratch: hirsel_core_layout::RecipeScratch,
@@ -136,6 +140,10 @@ pub struct Emitter {
     generic_codecs: std::collections::BTreeMap<TypeId, templates::CodecRecipe>,
     generic_key_codecs: std::collections::BTreeMap<TypeId, (DefPath, codec_glue::Rows)>,
     generic_calls: std::collections::BTreeMap<FuncId, GenericCall>,
+    /// Whether the active generic body may require value-codec recipes during substitution.
+    allow_codec_recipes: bool,
+    /// Whether the active generic body may require ordered key-codec recipes during substitution.
+    allow_key_codec_recipes: bool,
     /// Per row, whether cleaning it may run code (memoised [`Self::runs_code`]).
     runs: Vec<[Option<bool>; 2]>,
     /// `module.statics` rows by their bytes.
@@ -316,16 +324,20 @@ impl Emitter {
         for ((generic, &row), &ty) in fd.generics.iter().zip(&rows).zip(arguments) {
             if generic.bounds & crate::decls::CODEC != 0 {
                 // `of` through the instance reaches the argument's maker by its row.
-                self.product_codec(p, t, ty, row);
-                if has_param(t, ty) {
-                    self.structural_codec(p, t, ty, row);
-                }
+                self.ensure_codec(p, t, ty);
+            }
+            if fd.uses_key_of && !generic.region {
+                self.ensure_ordered_codec(p, t, ty);
             }
             for bit in 0..u16::BITS {
                 if generic.bounds & (1 << bit) != 0 {
                     let ty = &self.module.types[row.index()].name;
                     dictionaries.push(format!("{}[{ty}]", crate::decls::bound_names(1 << bit)));
                 }
+            }
+            if fd.uses_key_of && !generic.region {
+                let ty = &self.module.types[row.index()].name;
+                dictionaries.push(format!("key_codec[{ty}]"));
             }
         }
         if let Some(function) = self.find_func_parts(&fd.path, &rows, &dictionaries) {
@@ -348,6 +360,12 @@ impl Emitter {
                             &NameRecipe::of(p, t, ty),
                         ));
                     }
+                }
+                if fd.uses_key_of && !generic.region {
+                    dictionaries.push(NameRecipe::dictionary(
+                        "key_codec",
+                        &NameRecipe::of(p, t, ty),
+                    ));
                 }
             }
             self.generic_calls.insert(
@@ -448,7 +466,9 @@ impl Emitter {
             return Some(row);
         }
         let row = TypeId(self.closed_row(p, t, ty)?.0);
-        self.remember_generic_types(p, t, ty);
+        if has_param(t, ty) {
+            self.remember_generic_types(p, t, ty);
+        }
         if program_type {
             self.program_type_rows.insert(ty, row);
         }
@@ -470,7 +490,9 @@ impl Emitter {
     /// `ty` as a field, with the rows it names added to the module.
     fn field_ty(&mut self, p: &Program, t: &mut impl TyRead, ty: TyId) -> Option<FieldTy> {
         let edge = self.shaped(p, t, |s| s.field(ty))?;
-        self.remember_generic_types(p, t, ty);
+        if has_param(t, ty) {
+            self.remember_generic_types(p, t, ty);
+        }
         Some(edge)
     }
     /// Run `f` over the module's shapes, taking back the rows it added when it is
@@ -490,9 +512,6 @@ impl Emitter {
             of: &mut self.types,
             module: true,
             hooks: vec![],
-            codecs: p.structural_codecs(),
-            tuple_codecs: vec![],
-            key_codecs: vec![],
             kinds: Default::default(),
         };
         let r = f(&mut s);
@@ -502,34 +521,14 @@ impl Emitter {
             self.program_type_rows.retain(|_, row| row.index() < mark);
         }
         let hooks = std::mem::take(&mut s.hooks);
-        let tuples = std::mem::take(&mut s.tuple_codecs);
-        let keys = std::mem::take(&mut s.key_codecs);
         for (row, hook, f, arguments) in hooks {
             // A generic row's finalizer or clone body is its template's instance at the
             // row's arguments, materialized as any other generic callee.
             let func = if arguments.is_empty() {
-                if hook == crate::layout::Hook::Codec {
-                    // A maker is an ordinary function: its row has its own signature.
-                    match self.row(p, t, f as usize) {
-                        Ok((func, _)) => func,
-                        Err(_) => {
-                            std::sync::Arc::make_mut(&mut self.module.types[row.index()]).codec =
-                                None;
-                            continue;
-                        }
-                    }
-                } else {
-                    self.hook_row(p, f as usize)
-                }
+                self.hook_row(p, f as usize)
             } else {
                 match self.instance(p, t, f as usize, &arguments) {
                     Ok((func, _)) => func,
-                    // A maker is reached only by a call of `of`, which requires the
-                    // bound; a row whose maker is not built has none.
-                    Err(_) if hook == crate::layout::Hook::Codec => {
-                        std::sync::Arc::make_mut(&mut self.module.types[row.index()]).codec = None;
-                        continue;
-                    }
                     Err(_) => return None,
                 }
             };
@@ -538,14 +537,7 @@ impl Emitter {
             match hook {
                 crate::layout::Hook::Finalizer => shape.finalizer = func,
                 crate::layout::Hook::Clone => shape.clone = func,
-                crate::layout::Hook::Codec => shape.codec = func,
             }
-        }
-        for (row, ty) in tuples {
-            self.product_codec(p, t, ty, TypeId(row.0));
-        }
-        for (row, ty) in keys {
-            self.ordered_codec(p, t, ty, TypeId(row.0));
         }
         r
     }
@@ -1026,6 +1018,9 @@ struct Cx<'c, 'a, 'e> {
     p: &'c Program<'a>,
     at: ItemRef,
     item: Item<'a>,
+    resolution: &'c hirsel_core_resolve::Resolution,
+    uses: &'c [u32],
+    node_start: u32,
     fd: std::borrow::Cow<'c, FnDecl>,
     definition: usize,
     header: NodeId,
@@ -1210,167 +1205,11 @@ struct Cx<'c, 'a, 'e> {
     asserts: builtins::AssertCapture,
 }
 
+mod scratch;
+use scratch::CxScratch;
+
 pub(crate) const SILENT_HALT: &str = "emission halted without a reported reason";
 impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
-    fn new(p: &'c Program<'a>, f: usize, e: &'e mut Emitter) -> Self {
-        crate::cost_scope!("phase", "body setup");
-        let fd = &p.fns[f];
-        p.prepare_item_uses(fd.at);
-        let item = p.item(fd.at);
-        let info = &p.items[fd.at.module as usize][fd.at.item as usize];
-        let refused = !info.resolution.diagnostics.is_empty() || item.range.has_errors;
-        let binder_at = info
-            .resolution
-            .binders
-            .iter()
-            .map(|b| ((b.site.span.start, b.site.span.end), b.id))
-            .collect();
-        let ir_item = e.item(&fd.path);
-        Cx {
-            p,
-            at: fd.at,
-            item,
-            fd: std::borrow::Cow::Borrowed(fd),
-            definition: f,
-            header: item.root,
-            params: fd.generics.iter().map(|g| g.bounds).collect(),
-            t: Local::with_program(p),
-            type_limits: type_limits::TypeLimits::new(p),
-            e,
-            b: Body::default(),
-            versioned: false,
-            steps_in_source: !fd.path.package_is("core", "1"),
-            func: None,
-            static_fns: HashMap::default(),
-            descriptor_recipes: Default::default(),
-            flow_literals: HashSet::default(),
-            shared_flow_holds: p.flow_holds.get_or_init(|| {
-                (0..p.types.len())
-                    .map(|_| std::sync::OnceLock::new())
-                    .collect()
-            }),
-            local_flow_holds: Vec::new(),
-            drop_types: HashMap::default(),
-            growth: growth::Growth::default(),
-            emitted: None,
-            ir_item,
-            generated: false,
-            cur: None,
-            open: vec![],
-            open_anchors: vec![],
-            // Keep checking independent constructs without emitting through
-            // unresolved types, patterns or captures.
-            broken: refused,
-            node: item.root,
-            halted: None,
-            vars: vec![None; info.resolution.binders.len()],
-            log: vec![],
-            diffs: vec![],
-            exits: vec![],
-            edge_buf: vec![],
-            acc: vec![
-                Acc {
-                    avail: Avail::Live,
-                    at: None,
-                    count: 0,
-                    merge: 0,
-                    edge: 0,
-                    descriptor: None,
-                    anchors: 0,
-                };
-                info.resolution.binders.len()
-            ],
-            touched: vec![],
-            merges: 0,
-            edges_seen: 0,
-            born: 0,
-            dead: false,
-            freezes: vec![],
-            steps: vec![],
-            resolved_operand: None,
-            stepped_temporary: None,
-            mapped_error: None,
-            depth: 0,
-            synth_ty: UNIT,
-            tail_ty: UNIT,
-            scope_slots: vec![],
-            writer_sites: None,
-            step_scopes: vec![],
-            copies: vec![],
-            allocations: vec![],
-            has_work_code: false,
-            numeric_sites: vec![],
-            nested: Default::default(),
-            generated_ordinals: Default::default(),
-            call_seq: 0,
-            column_mut: false,
-            column_drains: Vec::new(),
-            direct_call: None,
-            direct_args: vec![],
-            scalar_calls: vec![],
-            callable_signatures: HashMap::default(),
-            callable_reps: vec![],
-            callable_regions: vec![],
-            closure_header_params: vec![],
-            callable_type_depth: 0,
-            map_entries: HashMap::default(),
-            key_functions: HashMap::default(),
-            key_args: vec![],
-            #[cfg(test)]
-            key_metadata_builds: 0,
-            patterns: patterns::Patterns::default(),
-            call_scratch: vec![],
-            diagnostic_callee: None,
-            discovery: calls::inference::DiscoveryState::default(),
-            joining: None,
-            array_parts: vec![],
-            instance_rows: hashbrown::HashTable::new(),
-            instance_args: vec![],
-            binder_at,
-            frames: vec![],
-            joins: vec![],
-            synth: vec![0; (item.range.nodes.end - item.range.nodes.start) as usize],
-            waited: false,
-            entry: fd.is_test || p.entry.as_ref() == Some(&fd.path),
-            dest: None,
-            return_place: None,
-            returned_local: None,
-            destination: None,
-            wrapping: None,
-            clone_to: None,
-            reps: HashMap::default(),
-            kind_cache: HashMap::default(),
-            closed_type_facts: p.closed_type_facts.get_or_init(|| {
-                (0..p.types.len())
-                    .map(|_| ClosedTypeFacts::default())
-                    .collect()
-            }),
-            owners: vec![],
-            owner_buf: vec![],
-            retained_owners: vec![],
-            reached_temps: vec![],
-            entry_setup: vec![],
-            epoch: 0,
-            fail_cache: None,
-            failing: false,
-            edge: None,
-            pending: None,
-            out: CoreCheck::default(),
-            capture_frame: None,
-            enclosing_frame: None,
-            inherited_refusal: refused,
-            has_callback_parameters: false,
-            frame_level: 0,
-            descriptors: closures::Descriptors::default(),
-            anchors: anchors::Anchors::new(info.resolution.binders.len()),
-            anchor_path: vec![],
-            frame_binders: None,
-            frame_slots: HashMap::default(),
-            frame_string_copies: Vec::new(),
-            asserts: Default::default(),
-        }
-    }
-
     fn generated_name(&mut self, kind: GeneratedKind, site: NodeId) -> String {
         // First visits follow the body's lowering order.
         // A syntax node is only a key for recognizing a repeat visit.
@@ -1386,13 +1225,16 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     }
 
     // ---- syntax
+    #[inline(always)]
     fn kind(&self, n: NodeId) -> NodeKind {
         self.item.tree.node(n).kind
     }
+    #[inline(always)]
     fn kids(&self, n: NodeId) -> &'a [NodeId] {
         let item = self.item;
         item.tree.children(n)
     }
+    #[inline(always)]
     fn token_text(&self, n: NodeId) -> &'a str {
         let item = self.item;
         match item.tree.node(n).token {
@@ -1400,10 +1242,12 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             None => "",
         }
     }
+    #[inline(always)]
     fn token_kind(&self, n: NodeId) -> Option<TokenKind> {
         let t = self.item.tree.node(n).token?;
         Some(self.item.tree.tokens[t.0 as usize].kind)
     }
+    #[inline(always)]
     fn binder(&self, n: NodeId) -> Option<u32> {
         let s = self.item.tree.node(n).origin.span;
         self.binder_at.get(&(s.start, s.end)).copied()
@@ -2366,7 +2210,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 self.out.template = Some(template);
             }
         }
-        self.out
+        self.recycle_scratch()
     }
 
     // ---- expressions
@@ -2436,7 +2280,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 arms.all(|arm| arm_result(arm) == Some(local))
                     .then_some(local)
             }
-            NodeKind::Path => match self.p.resolved(self.at, n)? {
+            NodeKind::Path => match self.resolved(n)? {
                 use_ if !use_.projections.is_empty() => None,
                 use_ => match use_.target {
                     Target::Binder(id) => Some(id),

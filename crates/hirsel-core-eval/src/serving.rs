@@ -141,7 +141,7 @@ impl PlaceProgram {
                 let signature = &self.module.signatures
                     [self.module.functions[function.index()].signature.index()];
                 let output = signature.dest.ok_or(Refusal::NoEntry)?;
-                if self.module.closure(output).hash != hash {
+                if self.module.abi_closure(output).hash != hash {
                     return Err(Refusal::Mismatch("Runner handoff result"));
                 }
                 Some((function, hash))
@@ -380,7 +380,7 @@ impl Machine<'_> {
         let (handoff, checked) = active.handoff.ok_or(Stop::Cause("NoEntry"))?;
         if active.handoff_started
             || self.descriptors[handoff.index()] != descriptor
-            || self.m.closure(output).hash != checked
+            || self.m.abi_closure(output).hash != checked
         {
             return Err(Stop::Cause("NoEntry"));
         }

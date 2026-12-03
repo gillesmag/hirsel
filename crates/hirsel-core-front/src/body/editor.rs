@@ -31,9 +31,18 @@ impl Program<'_> {
             return CoreCheck::default();
         };
         crate::cost_scope!("phase", "body typing");
+        let prev_codec = e.allow_codec_recipes;
+        let prev_key_codec = e.allow_key_codec_recipes;
+        e.allow_codec_recipes = fd
+            .generics
+            .iter()
+            .any(|g| g.bounds & crate::decls::CODEC != 0);
+        e.allow_key_codec_recipes = fd.uses_key_of;
         let mut cx = Cx::new(self, f, e);
         cx.run(f, body);
         let mut out = cx.finish();
+        e.allow_codec_recipes = prev_codec;
+        e.allow_key_codec_recipes = prev_key_codec;
         if self.entry.as_ref() == Some(&fd.path) {
             self.check_entry(fd, &mut out.refusals);
             if !out.refusals.is_empty() {

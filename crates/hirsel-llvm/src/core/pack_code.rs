@@ -89,7 +89,7 @@ impl FunctionEmitter<'_> {
         let u = |v: &Value| word(v.clone());
         match op {
             RtOp::InstalledBindings { output } => {
-                let hash = self.module.closure(output).hash.0;
+                let hash = self.module.abi_closure(output).hash.0;
                 let mut operands = vec![ptr(CONTEXT), p(&args[0]), u(&args[1])];
                 operands.extend(
                     hash.as_chunks::<8>()

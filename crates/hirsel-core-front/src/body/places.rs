@@ -7,15 +7,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn var(&self, s: u32) -> Var {
         self.vars[s as usize].expect("declared slot")
     }
-    pub(super) fn slot_name(&self, s: u32) -> &'c str {
-        let p: &'c Program<'a> = self.p;
-        p.index.symbols.text(
-            p.items[self.at.module as usize][self.at.item as usize]
-                .resolution
-                .binders[s as usize]
-                .name,
-        )
-    }
     pub(super) fn declare(
         &mut self,
         b: u32,
@@ -500,7 +491,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
             }
             NodeKind::Path => {
-                let resolved = self.p.resolved(self.at, n);
+                let resolved = self.resolved(n);
                 let Some(u) = resolved.filter(|u| u.target != Target::Missing) else {
                     self.halt();
                     return Err(());

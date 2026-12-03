@@ -146,11 +146,53 @@ pub mod sym {
     pub const OK_VARIANT: Symbol = Symbol(107);
     pub const ERROR_VARIANT: Symbol = Symbol(108);
 }
+#[inline(always)]
+fn pack_short(bytes: &[u8]) -> Option<u64> {
+    let len = bytes.len();
+    if !(2..=8).contains(&len) {
+        return None;
+    }
+    let mut buf = [0u8; 8];
+    let mut i = 0;
+    while i < len {
+        let b = bytes[i];
+        if b == 0 {
+            return None;
+        }
+        buf[i] = b;
+        i += 1;
+    }
+    Some(u64::from_le_bytes(buf))
+}
+
+#[inline(always)]
+fn pack_short16(bytes: &[u8]) -> Option<u128> {
+    let len = bytes.len();
+    if !(9..=16).contains(&len) {
+        return None;
+    }
+    let mut buf = [0u8; 16];
+    let mut i = 0;
+    while i < len {
+        let b = bytes[i];
+        if b == 0 {
+            return None;
+        }
+        buf[i] = b;
+        i += 1;
+    }
+    Some(u128::from_le_bytes(buf))
+}
+
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Symbols {
     strings: hirsel_core_ids::published::Table<Arc<str>>,
     #[serde(skip)]
     index: FxHashMap<Arc<str>, Symbol>,
+    #[serde(skip)]
+    short: FxHashMap<u64, Symbol>,
+    #[serde(skip)]
+    short16: FxHashMap<u128, Symbol>,
     #[serde(skip)]
     single: [Symbol; 128],
     #[serde(skip)]
@@ -169,22 +211,29 @@ impl<'de> serde::Deserialize<'de> for Symbols {
         let base = wire.strings.base_len();
         let known = Self::default();
         let mut index = known.index;
+        let mut short = known.short;
+        let mut short16 = known.short16;
         let mut has_pkg_qualifier = false;
-        index.extend(
-            wire.strings
-                .own_iter()
-                .enumerate()
-                .filter(|(_, s)| !s.is_empty())
-                .map(|(i, s)| {
-                    if s.starts_with("pkg$") {
-                        has_pkg_qualifier = true;
-                    }
-                    (s.clone(), Symbol((base + i) as u32))
-                }),
-        );
+        for (i, s) in wire.strings.own_iter().enumerate() {
+            if s.is_empty() {
+                continue;
+            }
+            if s.starts_with("pkg$") {
+                has_pkg_qualifier = true;
+            }
+            let id = Symbol((base + i) as u32);
+            if let Some(k) = pack_short(s.as_bytes()) {
+                short.insert(k, id);
+            } else if let Some(k) = pack_short16(s.as_bytes()) {
+                short16.insert(k, id);
+            }
+            index.insert(s.clone(), id);
+        }
         Ok(Self {
             strings: wire.strings,
             index,
+            short,
+            short16,
             single: known.single,
             has_pkg_qualifier,
         })
@@ -328,15 +377,23 @@ impl Default for Symbols {
             .map(Arc::from),
         );
         let mut single = empty_single();
+        let mut short = FxHashMap::default();
+        let mut short16 = FxHashMap::default();
         for (i, s) in strings.iter().enumerate().skip(1) {
             if let [b] = s.as_bytes() {
                 if b.is_ascii() {
                     single[*b as usize] = Symbol(i as u32);
                 }
+            } else if let Some(k) = pack_short(s.as_bytes()) {
+                short.insert(k, Symbol(i as u32));
+            } else if let Some(k) = pack_short16(s.as_bytes()) {
+                short16.insert(k, Symbol(i as u32));
             }
         }
         Self {
             single,
+            short,
+            short16,
             index: strings
                 .iter()
                 .enumerate()
@@ -356,6 +413,14 @@ impl Symbols {
         if self.index.capacity() < needed {
             self.index.reserve(needed - self.index.len());
         }
+        let needed_short = self.short.len().saturating_add(additional);
+        if self.short.capacity() < needed_short {
+            self.short.reserve(needed_short - self.short.len());
+        }
+        let needed_short16 = self.short16.len().saturating_add(additional / 2);
+        if self.short16.capacity() < needed_short16 {
+            self.short16.reserve(needed_short16 - self.short16.len());
+        }
     }
     pub fn publish(
         &self,
@@ -365,6 +430,8 @@ impl Symbols {
         Ok(Self {
             strings: writer.indexed_table(&self.strings)?,
             index: known.index,
+            short: known.short,
+            short16: known.short16,
             single: known.single,
             has_pkg_qualifier: false,
         })
@@ -379,6 +446,8 @@ impl Symbols {
         Ok(Self {
             strings: writer.outward_indexed_table(&self.strings, outward, indexed)?,
             index: known.index,
+            short: known.short,
+            short16: known.short16,
             single: known.single,
             has_pkg_qualifier: false,
         })
@@ -387,49 +456,110 @@ impl Symbols {
     pub fn has_own_pkg_qualifier(&self) -> bool {
         self.has_pkg_qualifier
     }
+    #[inline]
     pub fn intern(&mut self, text: &str) -> Symbol {
-        let single = match text.as_bytes() {
-            [b] if b.is_ascii() => Some(*b as usize),
-            _ => None,
-        };
-        if let Some(b) = single {
-            if self.single[b] != sym::NONE {
-                return self.single[b];
+        let bytes = text.as_bytes();
+        let len = bytes.len();
+        if len == 1 {
+            let b = bytes[0];
+            if b.is_ascii() {
+                let s = self.single[b as usize];
+                if s != sym::NONE {
+                    return s;
+                }
+                let id = self.intern_slow(text, None, None);
+                self.single[b as usize] = id;
+                return id;
+            }
+        } else if len <= 8 {
+            if let Some(key) = pack_short(bytes) {
+                if let Some(&id) = self.short.get(&key) {
+                    return id;
+                }
+                return self.intern_slow(text, Some(key), None);
+            }
+        } else if len <= 16 {
+            if let Some(key) = pack_short16(bytes) {
+                if let Some(&id) = self.short16.get(&key) {
+                    return id;
+                }
+                return self.intern_slow(text, None, Some(key));
             }
         }
         if let Some(id) = fixed_symbol(text) {
             return id;
         }
-        let id = if let Some(&id) = self.index.get(text) {
+        if let Some(&id) = self.index.get(text) {
+            return id;
+        }
+        self.intern_slow(text, None, None)
+    }
+    #[cold]
+    #[inline(never)]
+    fn intern_slow(&mut self, text: &str, short8: Option<u64>, short16: Option<u128>) -> Symbol {
+        if let Some(id) = fixed_symbol(text) {
+            if let Some(k) = short8 {
+                self.short.insert(k, id);
+            } else if let Some(k) = short16 {
+                self.short16.insert(k, id);
+            }
+            return id;
+        }
+        if let Some(&id) = self.index.get(text) {
+            if let Some(k) = short8 {
+                self.short.insert(k, id);
+            } else if let Some(k) = short16 {
+                self.short16.insert(k, id);
+            }
+            return id;
+        }
+        if text.starts_with("pkg$") {
+            self.has_pkg_qualifier = true;
+        }
+        let id = if let Some(row) = self.strings.find_published(text) {
+            let id = Symbol(row);
+            self.index.insert(Arc::from(text), id);
             id
         } else {
-            if text.starts_with("pkg$") {
-                self.has_pkg_qualifier = true;
-            }
-            if let Some(row) = self.strings.find_published(text) {
-                let id = Symbol(row);
-                self.index.insert(Arc::from(text), id);
-                id
-            } else {
-                let id = Symbol(
-                    self.strings
-                        .len()
-                        .try_into()
-                        .expect("symbol table exceeds address space"),
-                );
-                let text: Arc<str> = Arc::from(text);
-                self.strings.push(text.clone());
-                self.index.insert(text, id);
-                id
-            }
+            let id = Symbol(
+                self.strings
+                    .len()
+                    .try_into()
+                    .expect("symbol table exceeds address space"),
+            );
+            let text: Arc<str> = Arc::from(text);
+            self.strings.push(text.clone());
+            self.index.insert(text, id);
+            id
         };
-        if let Some(b) = single {
-            self.single[b] = id;
+        if let Some(k) = short8 {
+            self.short.insert(k, id);
+        } else if let Some(k) = short16 {
+            self.short16.insert(k, id);
         }
         id
     }
     #[inline]
     pub fn find(&self, text: &str) -> Option<Symbol> {
+        let bytes = text.as_bytes();
+        let len = bytes.len();
+        if len == 1 && bytes[0].is_ascii() {
+            let s = self.single[bytes[0] as usize];
+            if s != sym::NONE {
+                return Some(s);
+            }
+        } else if len <= 8 {
+            if let Some(key) = pack_short(bytes)
+                && let Some(&id) = self.short.get(&key)
+            {
+                return Some(id);
+            }
+        } else if len <= 16
+            && let Some(key) = pack_short16(bytes)
+            && let Some(&id) = self.short16.get(&key)
+        {
+            return Some(id);
+        }
         self.index
             .get(text)
             .copied()
@@ -619,6 +749,8 @@ mod tests {
         let mut published = Symbols {
             strings: reader.table(descriptor).unwrap(),
             index: FxHashMap::default(),
+            short: FxHashMap::default(),
+            short16: FxHashMap::default(),
             single: original.single,
             has_pkg_qualifier: false,
         };

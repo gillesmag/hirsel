@@ -166,6 +166,34 @@ impl Emitter {
         ))
     }
 
+    /// Ensure `ty` and every nested composite ordered key part inside it have their
+    /// ordered key codec hooks installed on demand.
+    pub(in crate::body) fn ensure_ordered_codec(
+        &mut self,
+        p: &Program,
+        t: &mut impl TyRead,
+        mut ty: TyId,
+    ) {
+        while let TyKind::Anchored(x, _) = *t.kind(ty) {
+            ty = x;
+        }
+        if has_param(t, ty) || !composite(&p.decls, t, ty) {
+            return;
+        }
+        let Some(row) = self.type_row(p, t, ty) else {
+            return;
+        };
+        if self.module.types[row.index()].key_codec.is_some() {
+            return;
+        }
+        if let Some((_, components)) = parts(&p.decls, t, ty) {
+            for component in components {
+                self.ensure_ordered_codec(p, t, component);
+            }
+        }
+        self.ordered_codec(p, t, ty, row);
+    }
+
     pub(super) fn ordered_codec(
         &mut self,
         p: &Program,

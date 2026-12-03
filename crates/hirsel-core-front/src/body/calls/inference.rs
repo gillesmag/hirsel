@@ -227,7 +227,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         match self.kind(n) {
             NodeKind::Group | NodeKind::Ascription => self.may_be_place(self.kids(n)[0]),
             NodeKind::Path => !matches!(
-                self.p.resolved(self.at, n),
+                self.resolved(n),
                 Some(u) if !matches!(u.target, Target::Missing | Target::Binder(_))
             ),
             NodeKind::Projection | NodeKind::Index => true,

@@ -59,20 +59,43 @@ impl Cx<'_, '_, '_> {
         }
     }
 
+    #[inline(always)]
     pub(super) fn flow_expression(&mut self, n: NodeId, ty: TyId) {
         if ty <= HOLE {
             return;
         }
         let i = ty.0 as usize;
+        if let Some(shared) = self.shared_flow_holds.get(i)
+            && let Some((holds, params)) = shared.get()
+        {
+            if holds & (H_RESOURCE | H_CAPABILITY) == 0 && params.is_empty() {
+                return;
+            }
+        }
+        self.flow_expression_slow(n, ty);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn flow_expression_slow(&mut self, n: NodeId, ty: TyId) {
+        let i = ty.0 as usize;
         let facts = || holds_components(&self.p.decls, &self.t, ty);
         let (holds, parameters) = if let Some(shared) = self.shared_flow_holds.get(i) {
-            shared.get_or_init(facts).clone()
+            let entry = shared.get_or_init(facts);
+            if entry.0 & (H_RESOURCE | H_CAPABILITY) == 0 && entry.1.is_empty() {
+                return;
+            }
+            entry.clone()
         } else {
             let i = i - self.shared_flow_holds.len();
             if i >= self.local_flow_holds.len() {
                 self.local_flow_holds.resize(i + 1, None);
             }
-            self.local_flow_holds[i].get_or_insert_with(facts).clone()
+            let entry = self.local_flow_holds[i].get_or_insert_with(facts);
+            if entry.0 & (H_RESOURCE | H_CAPABILITY) == 0 && entry.1.is_empty() {
+                return;
+            }
+            entry.clone()
         };
         let holds = holds & (H_RESOURCE | H_CAPABILITY);
         if holds != 0 || !parameters.is_empty() {

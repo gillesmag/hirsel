@@ -1,8 +1,17 @@
 use super::*;
 use crate::type_limits::{
-    Expansion, Extent, LAYOUT_BYTES, TYPE_DEPTH, TYPE_NODES, TooDeep, structural_extent,
+    Expansion, ExpansionScratch, Extent, LAYOUT_BYTES, TYPE_DEPTH, TYPE_NODES, TooDeep,
+    structural_extent,
 };
 use hirsel_core_layout::LayoutError;
+
+#[derive(Default)]
+pub(super) struct TypeLimitsScratch {
+    inline: ExpansionScratch,
+    structural: HashMap<TyId, Extent>,
+    admitted: HashSet<TyId>,
+    columns: crate::columns_check::Types,
+}
 
 pub(super) struct TypeLimits<'a> {
     inline: Expansion<'a>,
@@ -12,25 +21,47 @@ pub(super) struct TypeLimits<'a> {
 }
 
 impl<'a> TypeLimits<'a> {
-    pub(super) fn new(p: &'a Program<'_>) -> Self {
+    pub(super) fn with_scratch(p: &'a Program<'_>, scratch: TypeLimitsScratch) -> Self {
         Self {
-            inline: Expansion::for_body(&p.decls),
-            structural: HashMap::default(),
-            admitted: HashSet::default(),
-            columns: Default::default(),
+            inline: Expansion::for_body_with_scratch(&p.decls, scratch.inline),
+            structural: scratch.structural,
+            admitted: scratch.admitted,
+            columns: scratch.columns,
+        }
+    }
+
+    pub(super) fn into_scratch(mut self) -> TypeLimitsScratch {
+        self.structural.clear();
+        self.admitted.clear();
+        self.columns.clear_keep_capacity();
+        TypeLimitsScratch {
+            inline: self.inline.into_scratch(),
+            structural: self.structural,
+            admitted: self.admitted,
+            columns: self.columns,
         }
     }
 }
 
 impl Cx<'_, '_, '_> {
     /// How a value of `ty` is carried in this body.
+    #[inline(always)]
     pub(super) fn rep(&mut self, ty: TyId) -> Result<Rep, &'static str> {
         if let Some(scalar) = scalar_kind(ty) {
             return Ok(Rep::Scalar(Ty::Scalar(scalar)));
         }
+        if ty == UNIT || ty == NEVER {
+            return Ok(Rep::None);
+        }
         if let Some(&rep) = self.reps.get(&ty) {
             return rep;
         }
+        self.rep_slow(ty)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn rep_slow(&mut self, ty: TyId) -> Result<Rep, &'static str> {
         if !self.admit_type(ty, self.node) {
             return Err("the type exceeds the checker's resource limits");
         }
@@ -155,6 +186,7 @@ impl Cx<'_, '_, '_> {
     }
 
     /// Admit a type before a query walks its expanded tree or renders its name.
+    #[inline(always)]
     pub(super) fn admit_type(&mut self, ty: TyId, n: NodeId) -> bool {
         if ty <= HOLE {
             return true;
@@ -169,6 +201,13 @@ impl Cx<'_, '_, '_> {
         if self.type_limits.admitted.contains(&ty) {
             return true;
         }
+        self.admit_type_slow(ty, n)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn admit_type_slow(&mut self, ty: TyId, n: NodeId) -> bool {
+        let shared = self.closed_type_facts.get(ty.0 as usize);
         if self.out.resource_refusal.is_some() {
             return false;
         }

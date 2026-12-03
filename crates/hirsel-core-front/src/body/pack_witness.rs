@@ -227,7 +227,7 @@ impl Emitter {
             ),
             _ => {
                 let row = self.type_row(p, t, ty)?;
-                Some(self.module.closure(row).hash)
+                Some(self.module.abi_closure(row).hash)
             }
         }
     }

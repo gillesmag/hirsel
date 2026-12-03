@@ -530,7 +530,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 
     pub(super) fn path(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         self.out.counts.uses += 1;
-        let Some(u) = self.p.resolved(self.at, n) else {
+        let Some(u) = self.resolved(n) else {
             self.halt();
             return (ERROR, None);
         };

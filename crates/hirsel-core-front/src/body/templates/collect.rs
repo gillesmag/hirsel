@@ -177,71 +177,78 @@ impl Emitter {
                 structural,
             },
         );
-        if let Some(recipe) = self.ordered_codec_rows(p, t, ty, row) {
+        if self.allow_key_codec_recipes
+            && let Some(recipe) = self.ordered_codec_rows(p, t, ty, row)
+        {
             self.generic_key_codecs.insert(row, recipe);
         }
-        let arity = self.generic_names[&row]
-            .name
-            .0
-            .iter()
-            .filter_map(|part| {
-                if let NamePart::Parameter(i) = part {
-                    Some(*i as usize + 1)
-                } else {
-                    None
-                }
-            })
-            .max()
-            .unwrap_or(0);
-        // Preserve semantic exclusions (views, callables, resource payloads) before
-        // layout erases a view to the bytes of its referent. Parameters are optimistic
-        // here; the closed recipe checks their actual codec makers during fill.
-        let possible = crate::decls::has_bounds(&p.decls, t, ty, &vec![crate::decls::CODEC; arity])
-            & crate::decls::CODEC
-            != 0;
-        if possible {
-            match t.kind(ty).clone() {
-                TyKind::Tuple(_) | TyKind::Array(..) | TyKind::Vector(_) => {
-                    if let Some((of, rows)) = self.product_codec_rows(p, t, ty) {
-                        self.generic_codecs
-                            .insert(row, CodecRecipe::Tuple { of, rows });
+        if self.allow_codec_recipes {
+            let arity = self.generic_names[&row]
+                .name
+                .0
+                .iter()
+                .filter_map(|part| {
+                    if let NamePart::Parameter(i) = part {
+                        Some(*i as usize + 1)
+                    } else {
+                        None
                     }
-                }
-                TyKind::Adt(d, args) => {
-                    if let Some((maker, args)) = p.structural_codecs().maker(&*t, d, &args) {
-                        let arguments = args
-                            .iter()
-                            .map(|&x| self.type_row(p, t, x))
-                            .collect::<Option<Vec<_>>>();
-                        if let Some(arguments) = arguments
-                            && let Ok((sig, abi)) = self.signature_inst(p, t, maker as usize, &args)
-                        {
-                            let signature = self.sig_abi(sig, abi);
-                            let mut dictionaries = vec![];
-                            for (generic, &arg) in p.fns[maker as usize].generics.iter().zip(&args)
-                            {
-                                for bit in 0..u16::BITS {
-                                    if generic.bounds & (1 << bit) != 0 {
-                                        dictionaries.push(NameRecipe::dictionary(
-                                            &crate::decls::bound_names(1 << bit),
-                                            &NameRecipe::of(p, t, arg),
-                                        ));
-                                    }
-                                }
-                            }
-                            self.generic_codecs.insert(
-                                row,
-                                CodecRecipe::Structural {
-                                    definition: p.fns[maker as usize].path.clone(),
-                                    arguments,
-                                    signature,
-                                    dictionaries,
-                                },
-                            );
+                })
+                .max()
+                .unwrap_or(0);
+            // Preserve semantic exclusions (views, callables, resource payloads) before
+            // layout erases a view to the bytes of its referent. Parameters are optimistic
+            // here; the closed recipe checks their actual codec makers during fill.
+            let possible =
+                crate::decls::has_bounds(&p.decls, t, ty, &vec![crate::decls::CODEC; arity])
+                    & crate::decls::CODEC
+                    != 0;
+            if possible {
+                match t.kind(ty).clone() {
+                    TyKind::Tuple(_) | TyKind::Array(..) | TyKind::Vector(_) => {
+                        if let Some((of, rows)) = self.product_codec_rows(p, t, ty) {
+                            self.generic_codecs
+                                .insert(row, CodecRecipe::Tuple { of, rows });
                         }
                     }
+                    TyKind::Adt(d, args) => {
+                        if let Some((maker, args)) = p.structural_codecs().maker(&*t, d, &args) {
+                            let arguments = args
+                                .iter()
+                                .map(|&x| self.type_row(p, t, x))
+                                .collect::<Option<Vec<_>>>();
+                            if let Some(arguments) = arguments
+                                && let Ok((sig, abi)) =
+                                    self.signature_inst(p, t, maker as usize, &args)
+                            {
+                                let signature = self.sig_abi(sig, abi);
+                                let mut dictionaries = vec![];
+                                for (generic, &arg) in
+                                    p.fns[maker as usize].generics.iter().zip(&args)
+                                {
+                                    for bit in 0..u16::BITS {
+                                        if generic.bounds & (1 << bit) != 0 {
+                                            dictionaries.push(NameRecipe::dictionary(
+                                                &crate::decls::bound_names(1 << bit),
+                                                &NameRecipe::of(p, t, arg),
+                                            ));
+                                        }
+                                    }
+                                }
+                                self.generic_codecs.insert(
+                                    row,
+                                    CodecRecipe::Structural {
+                                        definition: p.fns[maker as usize].path.clone(),
+                                        arguments,
+                                        signature,
+                                        dictionaries,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
         match t.kind(ty).clone() {

@@ -112,8 +112,6 @@ pub struct Join<'e> {
     signatures: HashMap<Signature, SigId>,
     instances: HashMap<InstanceKey, InstanceId>,
     functions: HashMap<ContentHash, FuncId>,
-    instance_digests: Vec<Option<ContentHash>>,
-    type_digests: Vec<ContentHash>,
     statics: Rows,
     aggregates: Rows,
     computed: Rows,
@@ -131,8 +129,6 @@ impl<'e> Join<'e> {
             signatures: HashMap::default(),
             instances: HashMap::default(),
             functions: HashMap::default(),
-            instance_digests: Vec::new(),
-            type_digests: Vec::new(),
             statics: Rows::default(),
             aggregates: Rows::default(),
             computed: Rows::default(),
@@ -150,11 +146,12 @@ impl<'e> Join<'e> {
     ) -> Result<(), String> {
         let out = &mut self.out;
         let mut map = Remap::default();
+        let mut merge_hooks = Vec::new();
         for (i, shape) in module.types.iter().enumerate() {
             // Without row references or hooks, the shape alone determines
-            // its closure digest across all units of this join.
+            // its ABI closure digest across all units of this join.
             let numbered = shape.numbered();
-            let closure = || module.closure(TypeId(i as u32)).hash;
+            let closure = || module.abi_closure(TypeId(i as u32)).hash;
             let digest = if numbered {
                 closure()
             } else if let Some(&digest) = self.closed_shapes.get(shape) {
@@ -172,10 +169,13 @@ impl<'e> Join<'e> {
             );
             map.types.push(TypeId(row.0));
             if fresh {
-                self.type_digests.push(digest);
                 if numbered {
                     map.fresh_types.push(i);
                 }
+            } else if (shape.codec.is_some() && out.types[row.index()].codec.is_none())
+                || (shape.key_codec.is_some() && out.types[row.index()].key_codec.is_none())
+            {
+                merge_hooks.push((i, TypeId(row.0)));
             }
         }
         for signature in &module.signatures {
@@ -202,11 +202,11 @@ impl<'e> Join<'e> {
                 *self.instances.entry(key).or_insert_with_key(|key| {
                     let id = InstanceId(out.instances.len() as u32);
                     out.instances.push(key.clone());
-                    self.instance_digests.push(None);
                     id
                 })
             })
             .collect();
+        let mut unit_closures = vec![[None::<ContentHash>; 4]; module.types.len()];
         for (i, function) in module.functions.iter().enumerate() {
             let f = FuncId(i as u32);
             let instance = instance_ids[function.instance.index()];
@@ -214,19 +214,22 @@ impl<'e> Join<'e> {
                 if f == root_function {
                     identity.digest()
                 } else {
-                    *self.instance_digests[instance.index()].get_or_insert_with(|| {
-                        let key = &out.instances[instance.index()];
-                        Identity {
-                            definition: key.definition.clone(),
-                            dictionaries: key.dictionaries.clone(),
-                            closures: key
-                                .arguments
-                                .iter()
-                                .map(|t| self.type_digests[t.index()])
-                                .collect(),
-                        }
-                        .digest()
-                    })
+                    let key = &module.instances[function.instance.index()];
+                    Identity {
+                        definition: key.definition.clone(),
+                        dictionaries: key.dictionaries.clone(),
+                        closures: key
+                            .arguments
+                            .iter()
+                            .enumerate()
+                            .map(|(arg_idx, &t)| {
+                                let kind = module.instance_arg_closure_kind(key, arg_idx);
+                                *unit_closures[t.index()][kind.index()]
+                                    .get_or_insert_with(|| module.closure_with_kind(t, kind).hash)
+                            })
+                            .collect(),
+                    }
+                    .digest()
                 }
             });
             let id = *self.functions.entry(digest).or_insert_with(|| {
@@ -319,6 +322,22 @@ impl<'e> Join<'e> {
             let mut shape = Shape::clone(&module.types[i]);
             renumber::shape(&mut map, &mut shape);
             out.types[map.types[i].index()] = Row::new(shape);
+        }
+        for (i, target) in merge_hooks {
+            let src = &module.types[i];
+            let need_codec = src.codec.is_some() && out.types[target.index()].codec.is_none();
+            let need_key = src.key_codec.is_some() && out.types[target.index()].key_codec.is_none();
+            if need_codec || need_key {
+                let dst = std::sync::Arc::make_mut(&mut out.types[target.index()]);
+                if need_codec {
+                    dst.codec = src.codec.map(|f| FuncRef(map.functions[f.0 as usize].0));
+                }
+                if need_key {
+                    dst.key_codec = src
+                        .key_codec
+                        .map(|f| FuncRef(map.functions[f.0 as usize].0));
+                }
+            }
         }
         for i in 0..module.functions.len() {
             let body = match &mut module {

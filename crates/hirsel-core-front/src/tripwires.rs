@@ -21,16 +21,25 @@ impl Program<'_> {
         let Some(body) = function.body else {
             return (Vec::new(), Vec::new());
         };
-        self.prepare_item_uses(function.at);
-        let tree = self.item(function.at).tree;
+        let item = self.item(function.at);
+        let tree = item.tree;
+        let body_span = tree.node(body).origin.span;
+        let start_idx = item.range.nodes.start as usize;
+        let end_idx = item.range.nodes.end as usize;
         let mut sites = Vec::new();
         let mut fails = Vec::new();
-        let mut pending = vec![body];
-        while let Some(node) = pending.pop() {
-            let children = tree.children(node);
-            pending.extend(children.iter().copied());
-            if tree.node(node).kind == NodeKind::LoopLimit {
-                let span = tree.node(node).origin.span;
+        let mut uses_ready = false;
+        for idx in start_idx..end_idx {
+            let node_data = &tree.nodes[idx];
+            let kind = node_data.kind;
+            if kind != NodeKind::Call && kind != NodeKind::LoopLimit {
+                continue;
+            }
+            let span = node_data.origin.span;
+            if span.start < body_span.start || span.end > body_span.end {
+                continue;
+            }
+            if kind == NodeKind::LoopLimit {
                 sites.push(TripwireSite {
                     kind: Tripwire::Loop,
                     start: span.start,
@@ -38,14 +47,16 @@ impl Program<'_> {
                 });
                 continue;
             }
-            if tree.node(node).kind != NodeKind::Call {
-                continue;
-            }
-            let Some(&callee) = children.first() else {
+            let node = hirsel_core_syntax::NodeId(idx as u32);
+            let Some(&callee) = tree.children(node).first() else {
                 continue;
             };
             if tree.node(callee).kind != NodeKind::Path {
                 continue;
+            }
+            if !uses_ready {
+                self.prepare_item_uses(function.at);
+                uses_ready = true;
             }
             let Some(resolved) = self.resolved(function.at, callee) else {
                 continue;
@@ -59,14 +70,13 @@ impl Program<'_> {
             let Some(Def::Fn(callee)) = self.by_definition[id.0 as usize] else {
                 continue;
             };
-            let path = &self.fns[callee as usize].path;
-            let span = tree.node(node).origin.span;
-            let kind = if path.is_core("core.assert") {
+            let flags = self.fn_flags(callee as usize);
+            let kind = if flags & crate::FN_CORE_ASSERT != 0 {
                 Tripwire::Assert
-            } else if path.is_core("option.unwrap") || path.is_core("result.unwrap") {
+            } else if flags & crate::FN_CORE_UNWRAP != 0 {
                 Tripwire::Unwrap
             } else {
-                if path.is_core("core.fail") {
+                if flags & crate::FN_CORE_FAIL != 0 {
                     fails.push((span.start, span.end));
                 }
                 continue;

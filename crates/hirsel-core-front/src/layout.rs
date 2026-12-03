@@ -100,21 +100,17 @@ pub(crate) struct Shapes<'p, T: TyRead> {
     /// The rows whose hook `.1` is the program's function `.2` at the type's arguments
     /// `.3` (its instance when the type is generic), for the caller to name.
     pub hooks: Vec<(TypeRef, Hook, u32, Vec<TyId>)>,
-    /// The core types whose codec maker is std's ([`crate::Program::structural_codecs`]).
-    pub codecs: &'p crate::StructuralCodecs,
-    /// Closed codec tuples get their hook even when no source call requests it.
-    pub tuple_codecs: Vec<(TypeRef, TyId)>,
-    pub key_codecs: Vec<(TypeRef, TyId)>,
     pub kinds: LayoutKinds,
 }
 
-/// A row's declared function: its finalizer (`Shape::finalizer`), its clone body
-/// (`Shape::clone`) or its derived codec maker (`Shape::codec`).
+/// A row's declared function: its finalizer (`Shape::finalizer`) or its clone body
+/// (`Shape::clone`). Codec and ordered-key codec hooks are installed on demand by
+/// [`crate::body::Emitter`] when a body calls `std.codec.of`, `std.codec.key_of`, or a
+/// generic that requires them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Hook {
     Finalizer,
     Clone,
-    Codec,
 }
 
 impl<T: TyRead> Shapes<'_, T> {
@@ -131,33 +127,6 @@ impl<T: TyRead> Shapes<'_, T> {
         read(std::borrow::Cow::Owned(name))
     }
 
-    /// The codec hook of the row `r` of the closed type `ty`, `d` at `args`, when `d` is
-    /// a core type whose maker is std's (List, Map, Option, Result) and `ty` is `codec`:
-    /// that maker at `args`, named by the caller ([`Self::hooks`]), so `of` through a
-    /// generic body reaches it at the instance's argument row. Every such row of a body
-    /// module gets it here, since a closed row's hook is part of it in the closure hash. A
-    /// row holding a parameter gets one where an instance asks for it (body/mod.rs
-    /// `structural_codec`); closed tuple components carry their derived hooks too. A body
-    /// naming a closed row whose closure another body built copies that closure, hooks
-    /// included, numbered after its own rows (body/row_closures.rs): the rows this builds.
-    fn structural_codec(
-        &mut self,
-        r: TypeRef,
-        d: DeclId,
-        ty: TyId,
-        args: &[TyId],
-    ) -> Option<FuncRef> {
-        let (maker, args) = self.codecs.maker(&*self.types, d, args)?;
-        if !self.module
-            || has_param(&*self.types, ty)
-            || crate::decls::missing_bounds(self.decls, &*self.types, ty, &[], crate::decls::CODEC)
-                != 0
-        {
-            return None;
-        }
-        self.hooks.push((r, Hook::Codec, maker, args));
-        Some(FuncRef(u32::MAX))
-    }
     /// Whether `ty`'s declaration gives it `send` when every type argument is `send`
     /// (CONC-2). It names the declaration only, so a generic row and each of its
     /// instances agree; the layout crate checks the arguments through the fields.
@@ -168,16 +137,6 @@ impl<T: TyRead> Shapes<'_, T> {
         crate::decls::permits_send(&self.decls[d.index()])
     }
 
-    fn queue_product_codec(&mut self, row: TypeRef, ty: TyId) {
-        if self.module
-            && !self.codecs.rows_empty()
-            && !has_param(&*self.types, ty)
-            && crate::decls::has_bounds(self.decls, &*self.types, ty, &[]) & crate::decls::CODEC
-                != 0
-        {
-            self.tuple_codecs.push((row, ty));
-        }
-    }
     /// The shape of a closed type held inline, or None when the layout crate has no
     /// field type for some part of it (recorded as a gap by the caller).
     pub fn shape(&mut self, ty: TyId) -> Option<TypeRef> {
@@ -220,12 +179,6 @@ impl<T: TyRead> Shapes<'_, T> {
             },
         );
         Row::make_mut(&mut self.shapes[r.index()]).send = self.declares_send(ty);
-        if self.module
-            && !has_param(&*self.types, ty)
-            && crate::body::ordered_codec::composite(self.decls, self.types, ty)
-        {
-            self.key_codecs.push((r, ty));
-        }
         let (repr, body, finalizer, held) = match self.types.kind(ty).clone() {
             TyKind::Scalar(s) => (
                 LRepr::Own,
@@ -236,18 +189,15 @@ impl<T: TyRead> Shapes<'_, T> {
                 None,
                 Some(FieldTy::Scalar(s)),
             ),
-            TyKind::Vector(v) => {
-                self.queue_product_codec(r, ty);
-                (
-                    LRepr::Own,
-                    Body::Record(vec![Field {
-                        name: "0".into(),
-                        ty: FieldTy::Vector(v),
-                    }]),
-                    None,
-                    Some(FieldTy::Vector(v)),
-                )
-            }
+            TyKind::Vector(v) => (
+                LRepr::Own,
+                Body::Record(vec![Field {
+                    name: "0".into(),
+                    ty: FieldTy::Vector(v),
+                }]),
+                None,
+                Some(FieldTy::Vector(v)),
+            ),
             // A rigid parameter is an opaque owned place until materialization.
             // A non-plain placeholder keeps every potential owner/drop edge alive;
             // the concrete shape replaces it before any execution.
@@ -278,7 +228,6 @@ impl<T: TyRead> Shapes<'_, T> {
             // A holder writes an array of a plain or owned element as the array; of
             // any other element, nothing (`field`'s rule), so ask it.
             TyKind::Array(x, n) => {
-                self.queue_product_codec(r, ty);
                 let array = FieldTy::Array(Box::new(self.field(x)?), n);
                 let body = Body::Record(vec![Field {
                     name: "0".into(),
@@ -287,7 +236,6 @@ impl<T: TyRead> Shapes<'_, T> {
                 (LRepr::Own, body, None, self.field(ty))
             }
             TyKind::Tuple(xs) => {
-                self.queue_product_codec(r, ty);
                 let mut fields = vec![];
                 for (i, x) in xs.into_iter().enumerate() {
                     fields.push(Field {
@@ -342,8 +290,6 @@ impl<T: TyRead> Shapes<'_, T> {
                         let items = FieldTy::Seq(Box::new(self.field(args[0])?));
                         let held = Some(items.clone());
                         let body = record(vec![("items", items)]);
-                        Row::make_mut(&mut self.shapes[r.index()]).codec =
-                            self.structural_codec(r, d, ty, &args);
                         return self.fill(r, ty, LRepr::Own, body, None, held);
                     }
                     Some(Role::Columns) => {
@@ -358,8 +304,6 @@ impl<T: TyRead> Shapes<'_, T> {
                     }
                     Some(Role::Map) => {
                         let entries = self.map_field(&args)?;
-                        Row::make_mut(&mut self.shapes[r.index()]).codec =
-                            self.structural_codec(r, d, ty, &args);
                         return self.fill(
                             r,
                             ty,
@@ -487,12 +431,6 @@ impl<T: TyRead> Shapes<'_, T> {
                     None => None,
                 };
                 let finalizer = hook(Hook::Finalizer, decl.finalizer);
-                let codec = hook(Hook::Codec, decl.codec().and_then(|c| c.maker));
-                Row::make_mut(&mut self.shapes[r.index()]).codec = codec;
-                if codec.is_none() {
-                    Row::make_mut(&mut self.shapes[r.index()]).codec =
-                        self.structural_codec(r, d, ty, &args);
-                }
                 Row::make_mut(&mut self.shapes[r.index()]).grant = decl.grant;
                 (repr, body, finalizer, None)
             }
@@ -594,8 +532,6 @@ impl<T: TyRead> Shapes<'_, T> {
         self.shapes.truncate(mark);
         self.of.retain(|_, r| (r.0 as usize) < mark);
         self.hooks.retain(|(r, ..)| (r.0 as usize) < mark);
-        self.tuple_codecs.retain(|(r, _)| (r.0 as usize) < mark);
-        self.key_codecs.retain(|(r, _)| (r.0 as usize) < mark);
     }
     /// The table block of a `SeqIndex` of `elem` (MEM-12, MEM-24): the sequence's
     /// locator at 0, the count at 16, then `count` u64 offsets of each element from
@@ -870,7 +806,6 @@ fn temporary_shapes<'a, T: TyRead>(
     shapes: &'a mut Vec<Row>,
     of: &'a mut ShapeNames,
 ) -> Shapes<'a, T> {
-    static NO_CODECS: crate::StructuralCodecs = crate::StructuralCodecs::NONE;
     Shapes {
         decls,
         types,
@@ -878,9 +813,6 @@ fn temporary_shapes<'a, T: TyRead>(
         of,
         module: false,
         hooks: vec![],
-        codecs: &NO_CODECS,
-        tuple_codecs: vec![],
-        key_codecs: vec![],
         kinds: LayoutKinds::default(),
     }
 }

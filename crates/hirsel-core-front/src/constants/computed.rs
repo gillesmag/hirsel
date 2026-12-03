@@ -145,6 +145,7 @@ impl Program<'_> {
             body: Some(expr),
             drop_of: None,
             clone_of: None,
+            uses_key_of: false,
         });
         self.add_path(Def::Fn(id));
     }

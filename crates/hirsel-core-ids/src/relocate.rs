@@ -137,7 +137,7 @@ pub(crate) fn relocated(
 
 /// Whether any relocation is active: the encodings' one check per newtype.
 #[inline(always)]
-pub(crate) fn is_active() -> bool {
+pub fn is_active() -> bool {
     ACTIVE.with_borrow(Option::is_some)
 }
 

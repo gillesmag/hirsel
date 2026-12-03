@@ -25,18 +25,22 @@ trait Names {
     fn keyword(&self, text: &str) -> bool;
 }
 impl Names for &mut Symbols {
+    #[inline(always)]
     fn intern(&mut self, text: &str) -> Symbol {
         Symbols::intern(self, text)
     }
+    #[inline(always)]
     fn keyword(&self, text: &str) -> bool {
         self.find(text).is_some_and(keyword_symbol)
     }
 }
 struct DataNames;
 impl Names for DataNames {
+    #[inline(always)]
     fn intern(&mut self, text: &str) -> Symbol {
         crate::symbols::fixed_symbol(text).unwrap_or(sym::NONE)
     }
+    #[inline(always)]
     fn keyword(&self, text: &str) -> bool {
         crate::symbols::fixed_symbol(text).is_some_and(keyword_symbol)
     }
@@ -155,6 +159,7 @@ impl<'a> Scanner<'a, &'a mut Symbols, false> {
     }
 }
 impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
+    #[inline(always)]
     fn span(&self, start: usize, end: usize) -> Span {
         Span {
             start: start as u32,
@@ -172,21 +177,27 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
         }
     }
 
+    #[inline(always)]
     fn emit(&mut self, start: usize, kind: TokenKind, symbol: Symbol) {
         if !kind.is_trivia() {
             self.output.significant.push(self.output.tokens.len());
-        }
-        self.output.tokens.push(Token {
-            kind,
-            span: self.span(start, self.pos),
-            symbol,
-            line_before: self.newline,
-        });
-        // No token spans a line feed (LANG-1), so only whitespace sets the flag.
-        if !kind.is_trivia() {
+            self.output.tokens.push(Token {
+                kind,
+                span: self.span(start, self.pos),
+                symbol,
+                line_before: self.newline,
+            });
             self.newline = false;
+        } else {
+            self.output.tokens.push(Token {
+                kind,
+                span: self.span(start, self.pos),
+                symbol,
+                line_before: self.newline,
+            });
         }
     }
+    #[inline(always)]
     fn starts(&self, spelling: &[u8]) -> bool {
         self.bytes[self.pos..].starts_with(spelling)
     }
@@ -202,34 +213,149 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
         }
     }
     fn next(&mut self) {
-        while let Some(&byte) = self.bytes.get(self.pos) {
-            match byte {
-                b' ' | b'\t' => self.pos += 1,
+        let bytes = self.bytes;
+        let len = bytes.len();
+        let mut pos = self.pos;
+        while pos < len {
+            match bytes[pos] {
+                b' ' | b'\t' => pos += 1,
                 b'\n' => {
-                    self.finish_line();
-                    self.pos += 1;
+                    if !self.holes.is_empty() {
+                        self.pos = pos;
+                        self.finish_line();
+                    }
+                    pos += 1;
                     self.newline = true;
                 }
-                b'\r' if self.bytes.get(self.pos + 1) == Some(&b'\n') => {
-                    self.finish_line();
-                    self.pos += 2;
+                b'\r' if pos + 1 < len && bytes[pos + 1] == b'\n' => {
+                    if !self.holes.is_empty() {
+                        self.pos = pos;
+                        self.finish_line();
+                    }
+                    pos += 2;
                     self.newline = true;
                 }
                 _ => break,
             }
         }
-        if self.pos == self.bytes.len() {
+        self.pos = pos;
+        if pos == len {
             return;
         }
-        let start = self.pos;
+        let start = pos;
+        let byte = bytes[pos];
+        // Fast path for the overwhelmingly common cases: identifiers and single-byte punctuation.
+        if BYTE_CLASS[byte as usize] == BYTE_IDENT {
+            if byte == b'r'
+                && pos + 1 < len
+                && matches!(bytes[pos + 1], b'"' | b'#')
+                && self.raw_start(false).is_some()
+            {
+                let errors = self.output.diagnostics.len();
+                let kind = self.raw_string(false);
+                let kind = if self.first_error.is_some() || self.output.diagnostics.len() > errors {
+                    TokenKind::Invalid
+                } else {
+                    kind
+                };
+                self.emit(start, kind, sym::NONE);
+                return;
+            }
+            if byte == b'b' && pos + 1 < len {
+                let next = bytes[pos + 1];
+                if next == b'\'' || next == b'"' || (next == b'r' && self.raw_start(true).is_some())
+                {
+                    let errors = self.output.diagnostics.len();
+                    let kind = if next == b'\'' {
+                        self.character_literal(true)
+                    } else if next == b'"' {
+                        self.string_fragment(true, false)
+                    } else {
+                        self.raw_string(true)
+                    };
+                    let kind =
+                        if self.first_error.is_some() || self.output.diagnostics.len() > errors {
+                            TokenKind::Invalid
+                        } else {
+                            kind
+                        };
+                    self.emit(start, kind, sym::NONE);
+                    return;
+                }
+            }
+            pos += 1;
+            if self.derived == usize::MAX {
+                while pos < len && name_byte(bytes[pos]) {
+                    pos += 1;
+                }
+            } else {
+                while pos < len
+                    && (name_byte(bytes[pos]) || (bytes[pos] == b'$' && pos >= self.derived))
+                {
+                    pos += 1;
+                }
+            }
+            self.pos = pos;
+            let symbol = self.symbols.intern(&self.text[start..pos]);
+            self.emit(start, TokenKind::identifier(symbol), symbol);
+            return;
+        }
+        if self.holes.is_empty() {
+            match byte {
+                b'(' => {
+                    self.pos = pos + 1;
+                    self.emit(start, TokenKind::LParen, sym::LPAREN);
+                    return;
+                }
+                b')' => {
+                    self.pos = pos + 1;
+                    self.emit(start, TokenKind::RParen, sym::RPAREN);
+                    return;
+                }
+                b'[' => {
+                    self.pos = pos + 1;
+                    self.emit(start, TokenKind::LBracket, sym::LBRACKET);
+                    return;
+                }
+                b']' => {
+                    self.pos = pos + 1;
+                    self.emit(start, TokenKind::RBracket, sym::RBRACKET);
+                    return;
+                }
+                b'{' => {
+                    self.pos = pos + 1;
+                    self.emit(start, TokenKind::LBrace, sym::LBRACE);
+                    return;
+                }
+                b'}' => {
+                    self.pos = pos + 1;
+                    self.emit(start, TokenKind::RBrace, sym::RBRACE);
+                    return;
+                }
+                b',' => {
+                    self.pos = pos + 1;
+                    self.emit(start, TokenKind::Comma, sym::COMMA);
+                    return;
+                }
+                b':' => {
+                    self.pos = pos + 1;
+                    self.emit(start, TokenKind::Colon, sym::COLON);
+                    return;
+                }
+                b';' => {
+                    self.pos = pos + 1;
+                    self.emit(start, TokenKind::Semicolon, sym::SEMICOLON);
+                    return;
+                }
+                _ => {}
+            }
+        }
         let errors = self.output.diagnostics.len();
         let mut symbol = sym::NONE;
-        let kind = match self.bytes[self.pos] {
+        let kind = match byte {
             b'/' if self.starts(b"//") => self.line_comment(),
             b'/' if self.starts(b"/*") => self.block_comment_refusal(),
             b'#' if self.starts(b"#|") => self.raw_line(),
-            b'r' if self.raw_start(false).is_some() => self.raw_string(false),
-            b'b' if self.raw_start(true).is_some() => self.raw_string(true),
             b')' if self.holes.last().is_some_and(|&(_, depth)| depth == 0) => {
                 self.holes.pop();
                 self.string_fragment(false, true)
@@ -250,23 +376,9 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
                 kind
             }
             b'\'' => self.character_literal(false),
-            b'b' if self.starts(b"b'") => self.character_literal(true),
-            b'b' if self.starts(b"b\"") => self.string_fragment(true, false),
             b'0'..=b'9' => self.number(),
-            b if letter(b) => {
-                self.pos += 1;
-                while self
-                    .bytes
-                    .get(self.pos)
-                    .is_some_and(|&b| name_byte(b) || (b == b'$' && self.pos >= self.derived))
-                {
-                    self.pos += 1;
-                }
-                symbol = self.symbols.intern(&self.text[start..self.pos]);
-                TokenKind::identifier(symbol)
-            }
             _ => {
-                if let Some((len, punct)) = punctuation(&self.bytes[self.pos..]) {
+                if let Some((plen, punct)) = punctuation(&self.bytes[self.pos..]) {
                     if let Some((_, depth)) = self.holes.last_mut() {
                         match punct {
                             TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => {
@@ -278,12 +390,12 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
                             _ => {}
                         }
                     }
-                    self.pos += len;
+                    self.pos += plen;
                     symbol = punct.symbol();
                     punct
                 } else {
-                    let (_, len) = scalar(&self.bytes[self.pos..]);
-                    self.pos += len;
+                    let (_, slen) = scalar(&self.bytes[self.pos..]);
+                    self.pos += slen;
                     self.error("LANG-1", start, self.pos, "invalid source character");
                     TokenKind::Invalid
                 }
@@ -798,151 +910,6 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
         }
     }
 }
-fn letter(byte: u8) -> bool {
-    BYTE_CLASS[byte as usize] == BYTE_IDENT
-}
-fn name_byte(byte: u8) -> bool {
-    matches!(BYTE_CLASS[byte as usize], BYTE_IDENT | BYTE_DIGIT)
-}
-fn digit_value(byte: u8) -> Option<u32> {
-    match byte {
-        b'0'..=b'9' => Some((byte - b'0') as u32),
-        b'a'..=b'f' => Some((byte - b'a' + 10) as u32),
-        b'A'..=b'F' => Some((byte - b'A' + 10) as u32),
-        _ => None,
-    }
-}
-// Decode at most four bytes, so malformed byte streams still take linear time.
-fn scalar(bytes: &[u8]) -> (Option<char>, usize) {
-    let Some(&first) = bytes.first() else {
-        return (None, 0);
-    };
-    let len = match first {
-        0..=0x7f => 1,
-        0xc2..=0xdf => 2,
-        0xe0..=0xef => 3,
-        0xf0..=0xf4 => 4,
-        _ => return (None, 1),
-    };
-    let ch = bytes
-        .get(..len)
-        .and_then(|b| std::str::from_utf8(b).ok())
-        .and_then(|s| s.chars().next());
-    if ch.is_some() { (ch, len) } else { (None, 1) }
-}
-fn bidi(ch: char) -> bool {
-    matches!(ch, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-}
-
-fn punctuation(bytes: &[u8]) -> Option<(usize, TokenKind)> {
-    // Longest match on at most three bytes: bounded work per source position (#21).
-    let at = |i: usize| bytes.get(i).copied();
-    let two = |second: u8, long: TokenKind, short: TokenKind| {
-        if at(1) == Some(second) {
-            (2, long)
-        } else {
-            (1, short)
-        }
-    };
-    Some(match at(0)? {
-        b'(' => (1, TokenKind::LParen),
-        b')' => (1, TokenKind::RParen),
-        b'[' => (1, TokenKind::LBracket),
-        b']' => (1, TokenKind::RBracket),
-        b'{' => (1, TokenKind::LBrace),
-        b'}' => (1, TokenKind::RBrace),
-        b',' => (1, TokenKind::Comma),
-        b':' => (1, TokenKind::Colon),
-        b';' => (1, TokenKind::Semicolon),
-        b'@' => (1, TokenKind::At),
-        b'?' => match (at(1), at(2)) {
-            (Some(b'='), Some(b'>')) => (3, TokenKind::QuestionFatArrow),
-            _ => (1, TokenKind::Question),
-        },
-        b'~' => (1, TokenKind::Tilde),
-        b'.' => match (at(1), at(2)) {
-            (Some(b'.'), Some(b'=')) => (3, TokenKind::DotDotEq),
-            (Some(b'.'), _) => (2, TokenKind::DotDot),
-            _ => (1, TokenKind::Dot),
-        },
-        b'<' => match (at(1), at(2)) {
-            (Some(b'<'), Some(b'=')) => (3, TokenKind::ShlEq),
-            (Some(b'<'), _) => (2, TokenKind::Shl),
-            (Some(b'='), _) => (2, TokenKind::Le),
-            _ => (1, TokenKind::Lt),
-        },
-        b'>' => match (at(1), at(2)) {
-            (Some(b'>'), Some(b'=')) => (3, TokenKind::ShrEq),
-            (Some(b'>'), _) => (2, TokenKind::Shr),
-            (Some(b'='), _) => (2, TokenKind::Ge),
-            _ => (1, TokenKind::Gt),
-        },
-        b'-' => match at(1) {
-            Some(b'>') => (2, TokenKind::Arrow),
-            Some(b'=') => (2, TokenKind::MinusEq),
-            _ => (1, TokenKind::Minus),
-        },
-        b'=' => match at(1) {
-            Some(b'>') => (2, TokenKind::FatArrow),
-            Some(b'=') => (2, TokenKind::EqEq),
-            _ => (1, TokenKind::Eq),
-        },
-        b'&' => match at(1) {
-            Some(b'&') => (2, TokenKind::AndAnd),
-            Some(b'=') => (2, TokenKind::AmpEq),
-            _ => (1, TokenKind::Amp),
-        },
-        b'|' => match at(1) {
-            Some(b'|') => (2, TokenKind::OrOr),
-            Some(b'=') => (2, TokenKind::PipeEq),
-            _ => (1, TokenKind::Pipe),
-        },
-        b'!' => two(b'=', TokenKind::Ne, TokenKind::Bang),
-        b'+' => two(b'=', TokenKind::PlusEq, TokenKind::Plus),
-        b'*' => two(b'=', TokenKind::StarEq, TokenKind::Star),
-        b'/' => two(b'=', TokenKind::SlashEq, TokenKind::Slash),
-        b'%' => two(b'=', TokenKind::PercentEq, TokenKind::Percent),
-        b'^' => two(b'=', TokenKind::CaretEq, TokenKind::Caret),
-        _ => return None,
-    })
-}
-
-#[test]
-fn sparse_sources_keep_small_token_tables() {
-    let payload = " ".repeat(1 << 20);
-    for (prefix, suffix, kinds, significant) in [
-        ("", "", vec![TokenKind::Eof], vec![0]),
-        (
-            "//",
-            "",
-            vec![TokenKind::LineComment, TokenKind::Eof],
-            vec![1],
-        ),
-        (
-            "\"",
-            "\"",
-            vec![TokenKind::String, TokenKind::Eof],
-            vec![0, 1],
-        ),
-    ] {
-        let source = format!("{prefix}{payload}{suffix}");
-        let result = lex(&source, &mut Symbols::default());
-        assert!(result.diagnostics.is_empty());
-        assert_eq!(
-            result
-                .tokens
-                .iter()
-                .map(|token| token.kind)
-                .collect::<Vec<_>>(),
-            kinds
-        );
-        assert_eq!(result.significant, significant);
-        assert_eq!(result.tokens[0].span.end as usize, source.len());
-        let reserved = result.tokens.capacity() * std::mem::size_of::<Token>()
-            + result.significant.capacity() * std::mem::size_of::<usize>();
-        assert!(
-            reserved < source.len(),
-            "token tables reserved {reserved} bytes"
-        );
-    }
-}
+#[path = "lexer_tables.rs"]
+mod tables;
+use tables::{bidi, digit_value, letter, name_byte, punctuation, scalar};

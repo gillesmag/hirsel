@@ -41,17 +41,9 @@ enum Entry {
     /// Named once and built in place: a type most programs name in one body only is
     /// not built twice.
     Seen,
-    /// The closure, or None when a fresh build is refused, reaches generic or body
-    /// state, or names a finalizer (whose recipe depends on when it is bound).
+    /// The closure, or None when a fresh build is refused or reaches generic or body
+    /// state.
     Built(Option<Arc<Closure>>),
-}
-
-/// Which naming of a row's closure this is, by the program's cache.
-#[derive(Clone, Copy, PartialEq)]
-enum Naming {
-    First,
-    Second,
-    Built,
 }
 
 /// What a module holds before a first naming builds a row in place.
@@ -71,6 +63,8 @@ struct Mark {
 struct Closure {
     row: TypeRef,
     types: Vec<Row>,
+    /// Precomputed [`Shape::numbered`] per entry in `types`.
+    numbered: Vec<bool>,
     signatures: Vec<Signature>,
     /// Each signature's interner convention, by signature.
     conventions: Vec<SignatureAbi>,
@@ -81,6 +75,8 @@ struct Closure {
     source_signatures: Vec<SigId>,
     /// The recipes of the first rows of `types`, as the build ended with them.
     recipes: Vec<hirsel_core_layout::RecipeRow>,
+    /// Precomputed [`Recipe::names_row`] per entry in `recipes`.
+    recipe_names_row: Vec<bool>,
     /// The argument-free instances and row-free signatures, which a module may hold
     /// without holding a row of the closure.
     open_instances: Vec<usize>,
@@ -93,57 +89,64 @@ impl Emitter {
         &mut self,
         p: &Program,
         t: &mut impl TyRead,
-        ty: TyId,
+        mut ty: TyId,
     ) -> Option<TypeRef> {
+        while let TyKind::Anchored(x, _) = *t.kind(ty) {
+            ty = x;
+        }
         if has_param(t, ty) || p.row_closures.fresh {
             return self.shaped(p, t, |s| s.shape(ty));
         }
-        let key = match crate::decls::with_layout_name(&p.decls, &*t, ty, |name| {
-            match self.types.get(name.as_ref()) {
-                Some(&row) => Err(row),
-                None => Ok(name.into_owned()),
-            }
-        }) {
-            Ok(name) => name,
-            Err(row) => return Some(row),
-        };
-        let (naming, closure) = match p.row_closures.built.lock().unwrap().entry(key.clone()) {
-            std::collections::hash_map::Entry::Vacant(v) => {
-                v.insert(Entry::Seen);
-                (Naming::First, None)
-            }
-            std::collections::hash_map::Entry::Occupied(o) => match o.get() {
-                Entry::Built(closure) => (Naming::Built, closure.clone()),
-                Entry::Seen => (Naming::Second, None),
-            },
-        };
-        if naming == Naming::First {
-            // Built in place. When that build found nothing the module held, what it
-            // added is the fresh build numbered past the module's own: the closure,
-            // with no second build at the next naming.
-            let mark = self.mark();
-            let row = self.shaped(p, t, |s| s.shape(ty))?;
-            if let Some(closure) = self.added_closure(&mark, row)
-                && let Some(entry @ Entry::Seen) =
-                    p.row_closures.built.lock().unwrap().get_mut(&key)
-            {
-                *entry = Entry::Built(Some(Arc::new(closure)));
-            }
-            return Some(row);
+        enum Lookup {
+            Hit(TypeRef),
+            Built(Option<Arc<Closure>>),
+            First(String),
+            Second(String),
         }
-        // Built outside the lock: the build names other rows, whose closures it may
-        // look up. Two bodies building one closure at once build the same one. A
-        // refused build stays refused, as the same types refuse it again.
-        let closure = if naming == Naming::Second {
-            let closure = Closure::build(p, &mut *t, ty).map(Arc::new);
-            p.row_closures
-                .built
-                .lock()
-                .unwrap()
-                .insert(key, Entry::Built(closure.clone()));
-            closure
-        } else {
-            closure
+        let lookup = crate::decls::with_layout_name(&p.decls, &*t, ty, |name| {
+            if let Some(&row) = self.types.get(name.as_ref()) {
+                return Lookup::Hit(row);
+            }
+            let mut built = p.row_closures.built.lock().unwrap();
+            if let Some(entry) = built.get(name.as_ref()) {
+                return match entry {
+                    Entry::Built(closure) => Lookup::Built(closure.clone()),
+                    Entry::Seen => Lookup::Second(name.into_owned()),
+                };
+            }
+            let key = name.into_owned();
+            built.insert(key.clone(), Entry::Seen);
+            Lookup::First(key)
+        });
+        let closure = match lookup {
+            Lookup::Hit(row) => return Some(row),
+            Lookup::First(key) => {
+                // Built in place. When that build found nothing the module held, what it
+                // added is the fresh build numbered past the module's own: the closure,
+                // with no second build at the next naming.
+                let mark = self.mark();
+                let row = self.shaped(p, t, |s| s.shape(ty))?;
+                if let Some(closure) = self.added_closure(&mark, row)
+                    && let Some(entry @ Entry::Seen) =
+                        p.row_closures.built.lock().unwrap().get_mut(&key)
+                {
+                    *entry = Entry::Built(Some(Arc::new(closure)));
+                }
+                return Some(row);
+            }
+            // Built outside the lock: the build names other rows, whose closures it may
+            // look up. Two bodies building one closure at once build the same one. A
+            // refused build stays refused, as the same types refuse it again.
+            Lookup::Second(key) => {
+                let closure = Closure::build(p, &mut *t, ty).map(Arc::new);
+                p.row_closures
+                    .built
+                    .lock()
+                    .unwrap()
+                    .insert(key, Entry::Built(closure.clone()));
+                closure
+            }
+            Lookup::Built(closure) => closure,
         };
         match closure {
             Some(closure) if self.holds_none_of(&closure) => {
@@ -163,16 +166,24 @@ impl Emitter {
 
     /// The module holds nothing the closure's fresh build would have found in it.
     fn holds_none_of(&self, c: &Closure) -> bool {
-        c.types.iter().all(|s| !self.types.contains_key(&s.name))
-            && c.rows.iter().all(|(f, _)| !self.rows.contains_key(f))
-            && c.open_instances
-                .iter()
-                .all(|&i| self.find_func(&c.instances[i]).is_none())
-            && c.open_signatures.iter().all(|&i| {
-                self.source_signatures
-                    .find(&self.module, &c.signatures[i], &c.conventions[i])
-                    .is_none()
-            })
+        if self.module.types.is_empty()
+            && self.module.functions.is_empty()
+            && self.module.signatures.is_empty()
+        {
+            return true;
+        }
+        (self.types.is_empty() || c.types.iter().all(|s| !self.types.contains_key(&s.name)))
+            && (self.rows.is_empty() || c.rows.iter().all(|(f, _)| !self.rows.contains_key(f)))
+            && (self.module.functions.is_empty()
+                || c.open_instances
+                    .iter()
+                    .all(|&i| self.find_func(&c.instances[i]).is_none()))
+            && (self.module.signatures.is_empty()
+                || c.open_signatures.iter().all(|&i| {
+                    self.source_signatures
+                        .find(&self.module, &c.signatures[i], &c.conventions[i])
+                        .is_none()
+                }))
     }
 
     fn mark(&self) -> Mark {
@@ -236,23 +247,31 @@ impl Emitter {
         };
         let unbound = |f: &Option<FuncRef>| f.is_some_and(|f| f.0 == u32::MAX);
         let mut types = Vec::with_capacity(self.module.types.len() - m.rows);
+        let mut numbered = Vec::with_capacity(self.module.types.len() - m.rows);
         for s in &self.module.types[m.rows..] {
-            if s.finalizer.is_some()
+            if unbound(&s.finalizer)
                 || unbound(&s.clone)
                 || unbound(&s.codec)
                 || unbound(&s.key_codec)
             {
                 return None;
             }
-            if !s.numbered() {
+            let is_numbered = s.numbered();
+            numbered.push(is_numbered);
+            if !is_numbered {
                 types.push(Row::clone(s));
                 continue;
             }
             let mut s = Shape::clone(s);
             s.map_refs(&mut |r| TypeRef(below(r.0, rows)));
-            for f in [&mut s.clone, &mut s.codec, &mut s.key_codec]
-                .into_iter()
-                .flatten()
+            for f in [
+                &mut s.finalizer,
+                &mut s.clone,
+                &mut s.codec,
+                &mut s.key_codec,
+            ]
+            .into_iter()
+            .flatten()
             {
                 f.0 = below(f.0, functions);
             }
@@ -329,26 +348,37 @@ impl Emitter {
         if rows_added.len() != now[1] - defined || program_type_rows.len() != now[2] - typed {
             return None;
         }
-        let recipes = self
-            .recipes
-            .get(m.rows..)
-            .unwrap_or_default()
-            .iter()
-            .map(|r| {
-                if !r.names_row() {
-                    return Arc::clone(r);
-                }
-                let mut r = Recipe::clone(r);
-                r.map_refs(|x| TypeRef(below(x.0, rows)));
-                Arc::new(r)
-            })
-            .collect();
+        let raw_recipes = self.recipes.get(m.rows..).unwrap_or_default();
+        let mut recipes = Vec::with_capacity(raw_recipes.len());
+        let mut recipe_names_row = Vec::with_capacity(raw_recipes.len());
+        for (i, r) in raw_recipes.iter().enumerate() {
+            if r.drop.as_ref().and_then(|d| d.finalizer) != self.module.types[m.rows + i].finalizer
+            {
+                return None;
+            }
+            let has_fin = r.drop.as_ref().is_some_and(|d| d.finalizer.is_some());
+            let names = r.names_row() || has_fin;
+            recipe_names_row.push(names);
+            if !names {
+                recipes.push(Arc::clone(r));
+                continue;
+            }
+            let mut r = Recipe::clone(r);
+            r.map_refs(|x| TypeRef(below(x.0, rows)));
+            if let Some(d) = &mut r.drop
+                && let Some(f) = &mut d.finalizer
+            {
+                f.0 = below(f.0, functions);
+            }
+            recipes.push(Arc::new(r));
+        }
         if held.get() {
             return None;
         }
         Some(Closure {
             row: TypeRef(row.0 - rows),
             types,
+            numbered,
             open_signatures: (0..signatures_added.len())
                 .filter(|&i| names_no_row(&signatures_added[i]))
                 .collect(),
@@ -363,6 +393,7 @@ impl Emitter {
             program_type_rows,
             source_signatures,
             recipes,
+            recipe_names_row,
         })
     }
 
@@ -449,7 +480,7 @@ impl Emitter {
             })
             .collect();
         let shape = |i: usize| {
-            if !c.types[i].numbered() {
+            if !c.numbered[i] {
                 return Row::clone(&c.types[i]);
             }
             let mut s = Shape::clone(&c.types[i]);
@@ -501,12 +532,17 @@ impl Emitter {
             debug_assert_eq!(self.recipes.len(), rows as usize);
             for &i in fresh_rows.iter().take_while(|&&i| i < c.recipes.len()) {
                 let r = &c.recipes[i];
-                if !r.names_row() {
+                if !c.recipe_names_row[i] {
                     self.recipes.push(Arc::clone(r));
                     continue;
                 }
                 let mut r = Recipe::clone(r);
                 r.map_refs(|x| at[x.index()]);
+                if let Some(d) = &mut r.drop
+                    && let Some(f) = &mut d.finalizer
+                {
+                    *f = FuncRef(func_at[f.0 as usize].0);
+                }
                 self.recipes.push(Arc::new(r));
             }
         }
@@ -570,7 +606,7 @@ impl Emitter {
             dictionaries: k.dictionaries.clone(),
         };
         let shape_at = |i: usize| {
-            if !c.types[i].numbered() {
+            if !c.numbered[i] {
                 return Row::clone(&c.types[i]);
             }
             let mut s = Shape::clone(&c.types[i]);
@@ -608,14 +644,20 @@ impl Emitter {
         // the closure's, numbered past the module's.
         if !c.recipes.is_empty() {
             debug_assert_eq!(self.recipes.len(), rows as usize);
-            self.recipes.extend(c.recipes.iter().map(|r| {
-                if !r.names_row() {
-                    return Arc::clone(r);
-                }
-                let mut r = Recipe::clone(r);
-                r.map_refs(|x| TypeRef(x.0 + rows));
-                Arc::new(r)
-            }));
+            self.recipes
+                .extend(c.recipes.iter().enumerate().map(|(i, r)| {
+                    if !c.recipe_names_row[i] {
+                        return Arc::clone(r);
+                    }
+                    let mut r = Recipe::clone(r);
+                    r.map_refs(|x| TypeRef(x.0 + rows));
+                    if let Some(d) = &mut r.drop
+                        && let Some(f) = &mut d.finalizer
+                    {
+                        f.0 += functions;
+                    }
+                    Arc::new(r)
+                }));
         }
         for i in 0..c.types.len() {
             let s = shape_at(i);
@@ -669,10 +711,13 @@ impl Closure {
         let unbound = |f: &Option<FuncRef>| f.is_some_and(|f| f.0 == u32::MAX);
         if reached_body_state
             || e.module.types.iter().any(|s| {
-                s.finalizer.is_some()
+                unbound(&s.finalizer)
                     || unbound(&s.clone)
                     || unbound(&s.codec)
                     || unbound(&s.key_codec)
+            })
+            || e.recipes.iter().enumerate().any(|(i, r)| {
+                r.drop.as_ref().and_then(|d| d.finalizer) != e.module.types[i].finalizer
             })
         {
             return None;
@@ -696,14 +741,22 @@ impl Closure {
         let open_signatures = (0..e.module.signatures.len())
             .filter(|&i| names_no_row(&e.module.signatures[i]))
             .collect();
+        let numbered = e.module.types.iter().map(|s| s.numbered()).collect();
+        let recipe_names_row = e
+            .recipes
+            .iter()
+            .map(|r| r.names_row() || r.drop.as_ref().is_some_and(|d| d.finalizer.is_some()))
+            .collect();
         Some(Closure {
             row,
             recipes: e.recipes,
+            recipe_names_row,
             source_signatures,
             conventions: e.source_signatures.conventions,
             rows: e.rows.into_iter().collect(),
             program_type_rows: e.program_type_rows.into_iter().collect(),
             types: e.module.types,
+            numbered,
             signatures: e.module.signatures,
             instances: e.module.instances,
             functions: e.module.functions,

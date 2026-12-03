@@ -157,7 +157,7 @@ pub fn children_for_functions(
     module: &Module,
     functions: impl Iterator<Item = FuncId>,
 ) -> Vec<Child> {
-    let mut memo: HashMap<TypeId, Arc<Closure>> = HashMap::default();
+    let mut memo: HashMap<(TypeId, hirsel_core_ir::ClosureKind), Arc<Closure>> = HashMap::default();
     functions
         .map(|f| {
             let instance = module.functions[f.index()].instance;
@@ -165,7 +165,14 @@ pub fn children_for_functions(
             let closures: Vec<_> = key
                 .arguments
                 .iter()
-                .map(|&t| Arc::clone(memo.entry(t).or_insert_with(|| Arc::new(module.closure(t)))))
+                .enumerate()
+                .map(|(arg_idx, &t)| {
+                    let kind = module.instance_arg_closure_kind(key, arg_idx);
+                    Arc::clone(
+                        memo.entry((t, kind))
+                            .or_insert_with(|| Arc::new(module.closure_with_kind(t, kind))),
+                    )
+                })
                 .collect();
             Child {
                 function: f,

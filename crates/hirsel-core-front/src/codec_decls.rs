@@ -109,6 +109,87 @@ impl Program<'_> {
             self.decls[d].codec_mut().maker = Some(f);
         }
     }
+
+    /// Mark generic functions that directly or transitively reference `std.codec.key_of`.
+    /// Only callers of such functions install ordered key-codec hooks on demand.
+    pub(crate) fn compute_key_of_uses(&mut self) {
+        let own_start = self.fns.base_len();
+        if own_start == self.fns.len() {
+            return;
+        }
+        let key_of_sym = self.index.symbols.find("key_of");
+        let mut work = Vec::new();
+        for f in own_start..self.fns.len() {
+            if self.fns[f].generics.is_empty() || self.fns[f].body.is_none() {
+                continue;
+            }
+            let at = self.fns[f].at;
+            let mut direct = false;
+            for u in &self.items[at.module as usize][at.item as usize]
+                .resolution
+                .names
+            {
+                let Target::Definition(id) = u.target else {
+                    continue;
+                };
+                let Some(Def::Fn(callee)) = self.by_definition[id.0 as usize] else {
+                    continue;
+                };
+                let callee = callee as usize;
+                if key_of_sym.is_some_and(|sym| self.index.get(id).name == sym)
+                    && crate::body::ordered_codec::is_key_of(&self.fns[callee].path)
+                {
+                    direct = true;
+                    break;
+                }
+                if callee < own_start
+                    && !self.fns[callee].generics.is_empty()
+                    && self.fns[callee].uses_key_of
+                {
+                    direct = true;
+                    break;
+                }
+            }
+            if direct {
+                self.fns[f].uses_key_of = true;
+                work.push(f);
+            }
+        }
+        if work.is_empty() {
+            return;
+        }
+        let mut callers: rustc_hash::FxHashMap<usize, Vec<usize>> =
+            rustc_hash::FxHashMap::default();
+        for f in own_start..self.fns.len() {
+            if self.fns[f].generics.is_empty() || self.fns[f].body.is_none() {
+                continue;
+            }
+            let at = self.fns[f].at;
+            for u in &self.items[at.module as usize][at.item as usize]
+                .resolution
+                .names
+            {
+                if let Target::Definition(id) = u.target
+                    && let Some(Def::Fn(callee)) = self.by_definition[id.0 as usize]
+                {
+                    let callee = callee as usize;
+                    if callee >= own_start && callee != f && !self.fns[callee].generics.is_empty() {
+                        callers.entry(callee).or_default().push(f);
+                    }
+                }
+            }
+        }
+        while let Some(callee) = work.pop() {
+            if let Some(list) = callers.get(&callee) {
+                for &caller in list {
+                    if !self.fns[caller].uses_key_of {
+                        self.fns[caller].uses_key_of = true;
+                        work.push(caller);
+                    }
+                }
+            }
+        }
+    }
     pub(crate) fn check_codec_declarations(&mut self) {
         for d in self.decls.base_len()..self.decls.len() {
             let decl = &self.decls[d];

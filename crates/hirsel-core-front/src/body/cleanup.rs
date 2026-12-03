@@ -244,7 +244,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     NodeKind::Literal => self
                         .token_kind(value)
                         .is_some_and(TokenKind::is_string_literal),
-                    NodeKind::Path => self.p.resolved(self.at, value).is_some_and(|use_| {
+                    NodeKind::Path => self.resolved(value).is_some_and(|use_| {
                         use_.projections.is_empty()
                             && matches!(use_.target, Target::Definition(id)
                                 if self.p.constant_ids[id.0 as usize].is_some())

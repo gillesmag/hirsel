@@ -17,8 +17,10 @@ mod allocation;
 mod body;
 mod closed;
 mod closure;
-pub use closure::{Closure, ClosureHook, ClosureRow};
-pub(crate) use closure::{ClosureKind, ClosureOrder};
+mod compact_encode;
+pub(crate) use closure::ClosureOrder;
+pub use closure::{Closure, ClosureHook, ClosureKind, ClosureRow};
+pub use compact_encode::{write_compact_debug_rows, write_compact_module};
 mod host_op;
 mod marks;
 mod stack;
@@ -939,79 +941,4 @@ pub struct Module {
     /// MEM-30 step-free bodies ([`crate::step_contexts`]): `step_free[f]` runs
     /// `f` while no step bound is current, a time no step can be observed.
     pub step_free: std::collections::BTreeMap<FuncId, StepFree>,
-}
-impl Module {
-    pub fn passes_caller_site(&self, function: FuncId) -> bool {
-        let function = &self.functions[function.index()];
-        crate::source::inherits_site(&self.instances[function.instance.index()])
-            || (self.law_observation
-                && crate::law::callee(&self.instances[function.instance.index()].definition)
-                    .is_some())
-            || (self.external_call_sites && function.body.is_none())
-    }
-
-    /// The link name of every function, in function order: `h` and the hex of its
-    /// [`Self::code_identity`]. Each row's closure is taken once.
-    pub fn link_symbols(&self) -> Vec<String> {
-        let mut closures = std::collections::HashMap::<TypeId, ContentHash>::new();
-        self.functions
-            .iter()
-            .enumerate()
-            .map(|(i, f)| {
-                if let Some(&code) = self.code_variants.get(&FuncId(i as u32)) {
-                    return symbol(code);
-                }
-                let key = &self.instances[f.instance.index()];
-                symbol(
-                    Identity {
-                        definition: key.definition.clone(),
-                        dictionaries: key.dictionaries.clone(),
-                        closures: key
-                            .arguments
-                            .iter()
-                            .map(|&t| *closures.entry(t).or_insert_with(|| self.closure(t).hash))
-                            .collect(),
-                    }
-                    .digest(),
-                )
-            })
-            .collect()
-    }
-    /// The module-independent identity of instance row `instance`.
-    pub fn identity(&self, instance: InstanceId) -> Identity {
-        let key = &self.instances[instance.index()];
-        Identity {
-            definition: key.definition.clone(),
-            dictionaries: key.dictionaries.clone(),
-            closures: key
-                .arguments
-                .iter()
-                .map(|&t| self.closure(t).hash)
-                .collect(),
-        }
-    }
-    /// The canonical text of row `ty`, for diagnostics only: identities never read it.
-    pub fn type_name(&self, ty: TypeId) -> &str {
-        &self.types[ty.index()].name
-    }
-    /// The row names of `key`'s type arguments, for diagnostics and tests.
-    pub fn argument_names(&self, key: &InstanceKey) -> Vec<&str> {
-        key.arguments.iter().map(|&t| self.type_name(t)).collect()
-    }
-    /// Instance row `instance` rendered with its arguments' row names, for diagnostics.
-    pub fn render_instance(&self, instance: InstanceId) -> String {
-        let key = &self.instances[instance.index()];
-        let mut out = key.definition.to_string();
-        if !key.arguments.is_empty() {
-            out.push('[');
-            for (i, &t) in key.arguments.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                out.push_str(self.type_name(t));
-            }
-            out.push(']');
-        }
-        out
-    }
 }

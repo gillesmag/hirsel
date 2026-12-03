@@ -372,7 +372,7 @@ impl Cx<'_, '_, '_> {
         if self.kind(node) != NodeKind::Path {
             return None;
         }
-        let name = self.p.resolved(self.at, node)?;
+        let name = self.resolved(node)?;
         let Target::Binder(slot) = name.target else {
             return None;
         };

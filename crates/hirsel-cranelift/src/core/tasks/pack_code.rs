@@ -21,7 +21,7 @@ impl Function<'_, '_, '_> {
                 0
             }
             RtOp::InstalledBindings { output } => {
-                let hash = self.input.closure(output).hash.0;
+                let hash = self.input.abi_closure(output).hash.0;
                 let mut operands = vec![self.context, args[0], args[1]];
                 operands.extend(
                     hash.as_chunks::<8>()

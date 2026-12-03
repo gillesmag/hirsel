@@ -596,19 +596,20 @@ impl NameIndex {
     pub fn variant_names(&self, d: DefinitionId) -> &[Symbol] {
         self.get(d).variants.slice(&self.member_names)
     }
+    #[inline]
     pub fn variants(&self, name: Symbol) -> impl Iterator<Item = DefinitionId> + '_ {
         let start = self.variants.partition_point(|&(s, _)| s < name);
-        self.published_variants
-            .get(&name)
-            .into_iter()
-            .flatten()
-            .copied()
-            .chain(
-                self.variants[start..]
-                    .iter()
-                    .take_while(move |&&(s, _)| s == name)
-                    .map(|&(_, d)| d),
-            )
+        let published = if self.modules.base_len() > 0 {
+            self.published_variants.get(&name)
+        } else {
+            None
+        };
+        published.into_iter().flatten().copied().chain(
+            self.variants[start..]
+                .iter()
+                .take_while(move |&&(s, _)| s == name)
+                .map(|&(_, d)| d),
+        )
     }
     pub fn is_prelude(&self, id: DefinitionId) -> bool {
         self.prelude.get(&self.get(id).name) == Some(&id)
@@ -804,6 +805,24 @@ impl NameIndex {
             name: self.path_name(id, name).into_owned(),
         })
     }
+    /// Like [`Self::definition_path`], reusing a pre-built `module_path` for `module`.
+    pub fn definition_path_in(
+        &self,
+        id: DefinitionId,
+        module: ModuleId,
+        module_path: &ModulePath,
+    ) -> DefPath {
+        let d = self.get(id);
+        if d.site.module == module {
+            let name = self.symbols.text(d.name);
+            return DefPath(ItemPath {
+                package: module_path.package.clone(),
+                modules: module_path.modules.clone(),
+                name: self.path_name(id, name).into_owned(),
+            });
+        }
+        self.definition_path(id)
+    }
     /// `definition_path` borrowed from the index, for encoding it without
     /// building the owned path: it serializes as that `DefPath` does.
     pub fn definition_path_ref(&self, id: DefinitionId) -> DefPathRef<'_> {
@@ -849,6 +868,7 @@ impl NameIndex {
             name.into()
         }
     }
+    #[inline(always)]
     pub fn definition(&self, module: ModuleId, name: Symbol) -> Option<DefinitionId> {
         let key = (module, name);
         if (module.0 as usize) < self.modules.base_len() {

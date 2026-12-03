@@ -123,14 +123,14 @@ impl DefinitionProduct {
 /// hasher costs a dispatched write per encoded field.
 pub(crate) fn ir_hash(module: &Module, scratch: &mut Vec<u8>) -> io::Result<ContentHash> {
     scratch.clear();
-    encoding::write_fixed_vec(scratch, module)?;
+    hirsel_core_ir::write_compact_module(scratch, module)?;
     Ok(Store::ir_hash(scratch))
 }
 
 /// A body record's IR part: the module, then its debug rows.
 pub(super) fn decode_ir(part: &[u8]) -> Option<Module> {
-    let (mut module, rows) = encoding::read_fixed_prefix::<Module>(part).ok()?;
-    hirsel_core_ir::debug_bundle::DebugRows::put(&mut module, decode(rows)?)?;
+    let (mut module, rows) = encoding::read_compact_prefix::<Module>(part).ok()?;
+    hirsel_core_ir::debug_bundle::DebugRows::put(&mut module, encoding::read_compact(rows).ok()?)?;
     Some(module)
 }
 
@@ -304,18 +304,18 @@ pub(crate) type DecodedHead = (
 
 /// Optional suffixes: computed reads, then the Columns instance checks.
 pub(crate) fn decode_head(bytes: &[u8]) -> Option<DecodedHead> {
-    let (disk, suffix) = encoding::read_fixed_prefix(bytes).ok()?;
+    let (disk, suffix) = encoding::read_compact_prefix(bytes).ok()?;
     if suffix.is_empty() {
         return Some((disk, BTreeSet::new(), Default::default()));
     }
-    let (computed, suffix): (BTreeSet<DefPath>, _) = encoding::read_fixed_prefix(suffix).ok()?;
+    let (computed, suffix): (BTreeSet<DefPath>, _) = encoding::read_compact_prefix(suffix).ok()?;
     let columns = if suffix.is_empty() {
         if computed.is_empty() {
             return None;
         }
         Default::default()
     } else {
-        let columns: hirsel_core_front::ColumnsChecks = decode(suffix)?;
+        let columns: hirsel_core_front::ColumnsChecks = encoding::read_compact(suffix).ok()?;
         if columns.is_empty() {
             return None;
         }
@@ -361,6 +361,51 @@ impl DefinitionProduct {
             record: ContentHash::default(),
         }
     }
+    /// A freshly checked body, framed and written into `store` directly from `&ir`
+    /// without taking ownership of `Module` so the caller's `Emitter` can reuse its
+    /// backing allocations for the next body.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fresh_published(
+        definition: DefPath,
+        check: CoreCheck,
+        ir: &Module,
+        key: DefinitionKey,
+        anchors: BTreeMap<ItemAt, DefPath>,
+        incomplete: Vec<Incomplete>,
+        store: &Store,
+    ) -> io::Result<Self> {
+        let authority = match check.function {
+            Some(root) if check.refusals.is_empty() && incomplete.is_empty() => {
+                hirsel_core_front::authority_dependencies::dependencies(
+                    ir,
+                    root,
+                    check.template.as_ref(),
+                )
+            }
+            _ => Dependencies::default(),
+        };
+        let mut product = Self {
+            authority: Arc::new(authority),
+            imports_views: crate::instances::view_results::has_imports(ir),
+            definition,
+            check,
+            ir: std::sync::OnceLock::new(),
+            ir_source: None,
+            damaged: std::sync::atomic::AtomicBool::new(false),
+            ir_hash: ContentHash::default(),
+            key,
+            anchors,
+            incomplete,
+            record: ContentHash::default(),
+        };
+        let framed = product.frame_with_ir(ir)?;
+        store.write_framed(product.record, framed)?;
+        product.ir_source = Some(IrSource {
+            store: store.clone(),
+            reader: None,
+        });
+        Ok(product)
+    }
     /// Frame this fresh product's body record, write it to `store`, and
     /// drop the module it held: later reads decode it from the record, so
     /// checking a package never holds every checked body's module at once.
@@ -378,37 +423,16 @@ impl DefinitionProduct {
     /// the module the emitter has, encoded once, then the module's debug
     /// rows. The module's hash is `ir_hash`.
     fn frame(&mut self) -> io::Result<crate::store::Framed> {
-        let checked = DiskCheckRef::of(self)?;
         let ir = self.ir.get().expect("a fresh product holds its IR");
-        let debug_rows = hirsel_core_ir::debug_bundle::DebugRows::of(ir);
-        thread_local! {
-            static HEAD_SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
-            static IR_SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
-        }
-        let (record, ir_hash, bytes) = HEAD_SCRATCH.with_borrow_mut(|head| {
-            head.clear();
-            {
-                hirsel_core_front::cost_scope!("encoding", "canonical key encoding");
-                encoding::write_fixed_vec(head, &checked)?;
-                if !checked.columns.is_empty() {
-                    if checked.computed.is_empty() {
-                        encoding::write_fixed_vec(head, checked.computed)?;
-                    }
-                    encoding::write_fixed_vec(head, &checked.columns)?;
-                }
-            }
-            IR_SCRATCH.with_borrow_mut(|scratch| {
-                scratch.clear();
-                let ir_len = {
-                    hirsel_core_front::cost_scope!("encoding", "canonical key encoding");
-                    encoding::write_fixed_vec(scratch, ir)?;
-                    let ir_len = scratch.len();
-                    encoding::write_fixed_vec(scratch, &debug_rows)?;
-                    ir_len
-                };
-                Ok::<_, io::Error>(Store::frame_body_from_bufs(head, scratch, ir_len))
-            })
-        })?;
+        let checked = DiskCheckRef::of(self)?;
+        let (record, ir_hash, bytes) = frame_parts(&checked, ir)?;
+        self.record = record;
+        self.ir_hash = ir_hash;
+        Ok(bytes)
+    }
+    fn frame_with_ir(&mut self, ir: &Module) -> io::Result<crate::store::Framed> {
+        let checked = DiskCheckRef::of(self)?;
+        let (record, ir_hash, bytes) = frame_parts(&checked, ir)?;
         self.record = record;
         self.ir_hash = ir_hash;
         Ok(bytes)
@@ -608,10 +632,45 @@ fn body_record(
     Ok(product.filter(|product| product.definition == *path))
 }
 
+fn frame_parts(
+    checked: &DiskCheckRef<'_>,
+    ir: &Module,
+) -> io::Result<(ContentHash, ContentHash, crate::store::Framed)> {
+    let debug_rows = hirsel_core_ir::debug_bundle::DebugRows::of(ir);
+    thread_local! {
+        static HEAD_SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+        static IR_SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    HEAD_SCRATCH.with_borrow_mut(|head| {
+        head.clear();
+        {
+            hirsel_core_front::cost_scope!("encoding", "canonical key encoding");
+            encoding::write_compact_vec(head, checked)?;
+            if !checked.columns.is_empty() {
+                if checked.computed.is_empty() {
+                    encoding::write_compact_vec(head, checked.computed)?;
+                }
+                encoding::write_compact_vec(head, &checked.columns)?;
+            }
+        }
+        IR_SCRATCH.with_borrow_mut(|scratch| {
+            scratch.clear();
+            let ir_len = {
+                hirsel_core_front::cost_scope!("encoding", "canonical key encoding");
+                hirsel_core_ir::write_compact_module(scratch, ir)?;
+                let ir_len = scratch.len();
+                hirsel_core_ir::write_compact_debug_rows(scratch, &debug_rows)?;
+                ir_len
+            };
+            Ok::<_, io::Error>(Store::frame_body_from_bufs(head, scratch, ir_len))
+        })
+    })
+}
+
 pub fn encode<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
     hirsel_core_front::cost_scope!("encoding", "canonical key encoding");
     let mut bytes = Vec::with_capacity(64);
-    encoding::write_fixed(&mut bytes, value)?;
+    encoding::write_fixed_vec(&mut bytes, value)?;
     Ok(bytes)
 }
 

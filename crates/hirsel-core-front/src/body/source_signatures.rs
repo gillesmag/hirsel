@@ -111,10 +111,7 @@ impl SourceSignatures {
 }
 
 impl Emitter {
-    /// Take the emitted module and reset all per-body tables while retaining
-    /// backing allocations for the next body on this worker thread.
-    pub fn take_module_and_reset(&mut self) -> Module {
-        let module = std::mem::take(&mut self.module);
+    fn reset_tables(&mut self) {
         self.editor_types = None;
         self.funcs.clear();
         self.callable_adapters.clear();
@@ -129,18 +126,41 @@ impl Emitter {
         self.types.clear();
         self.program_type_rows.clear();
         self.recipes.clear();
-        self.recipe_scratch = Default::default();
+        self.recipe_scratch.clear();
         self.layout_error = None;
         self.generic_names.clear();
         self.generic_codecs.clear();
         self.generic_key_codecs.clear();
         self.generic_calls.clear();
+        self.allow_codec_recipes = false;
+        self.allow_key_codec_recipes = false;
         self.runs.clear();
         self.statics.clear();
         self.constant_statics.clear();
         self.computed_statics.clear();
         self.refused = false;
+    }
+
+    /// Take the emitted module and reset all per-body tables while retaining
+    /// backing allocations for the next body on this worker thread.
+    pub fn take_module_and_reset(&mut self) -> Module {
+        let module = std::mem::take(&mut self.module);
+        self.reset_tables();
         module
+    }
+
+    /// Clear the emitted module and all per-body tables while keeping all
+    /// `Module` and `Body` backing allocations for the next body on this worker thread.
+    pub fn clear_module_and_reset(&mut self) {
+        if let Some(body) = self.module.clear_keep_capacity()
+            && self
+                .recycled_body
+                .as_ref()
+                .is_none_or(|old| body.insts.capacity() > old.insts.capacity())
+        {
+            self.recycled_body = Some(body);
+        }
+        self.reset_tables();
     }
     #[inline]
     pub(super) fn find_func(&self, key: &InstanceKey) -> Option<FuncId> {

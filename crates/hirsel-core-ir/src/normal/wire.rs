@@ -788,8 +788,9 @@ impl Wire for InstanceKey {
         self.dictionaries.write(out);
         out.count(self.arguments.len());
         if !out.module.planning {
-            for &arg in &self.arguments {
-                out.module.closure_hash(arg).write(out);
+            for (arg_idx, &arg) in self.arguments.iter().enumerate() {
+                let kind = out.module.module.instance_arg_closure_kind(self, arg_idx);
+                out.module.closure_hash(arg, kind).write(out);
             }
         }
         let prior = std::mem::replace(&mut out.module.metadata, true);

@@ -106,7 +106,10 @@ impl Module {
     /// The key of a spawn entry of rows `spawn`: their closures' hashes, which
     /// two modules agree on exactly when their rows are one type.
     pub fn spawn_key(&self, spawn: SpawnTypes) -> ContentHash {
-        let (x, r) = (self.closure(spawn.x).hash, self.closure(spawn.r).hash);
+        let (x, r) = (
+            self.abi_closure(spawn.x).hash,
+            self.abi_closure(spawn.r).hash,
+        );
         ContentHash::of_parts("hirsel.spawn-entry.v1", [&x.0[..], &r.0[..]])
     }
 

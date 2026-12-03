@@ -73,21 +73,33 @@ struct RootNode {
     children: Vec<(u8, ContentHash)>,
 }
 
+thread_local! {
+    static INDEX_ENCODE_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 pub(crate) fn key_hash(key: &crate::DefinitionKey) -> io::Result<ContentHash> {
-    Ok(ContentHash::of_parts(
-        "hirsel.definition-key.v1",
-        [&encode(key)?[..]],
-    ))
+    INDEX_ENCODE_BUF.with_borrow_mut(|buf| {
+        buf.clear();
+        hirsel_core_ids::encoding::write_fixed_vec(buf, key)?;
+        Ok(ContentHash::of_parts(
+            "hirsel.definition-key.v1",
+            [&buf[..]],
+        ))
+    })
 }
 /// The address of the pointer from a definition's key to its body record.
 /// The index holds the rows of the last request alone, so a body another
 /// request checked (`run` without test sources, `test` without an entry) is
 /// found by its key, whichever request published last.
 pub(crate) fn key_pointer(path: &DefPath, key: ContentHash) -> io::Result<ContentHash> {
-    Ok(ContentHash::of_parts(
-        "hirsel.definition-key-record.v1",
-        [&encode(path)?[..], &key.0[..]],
-    ))
+    INDEX_ENCODE_BUF.with_borrow_mut(|buf| {
+        buf.clear();
+        hirsel_core_ids::encoding::write_fixed_vec(buf, path)?;
+        Ok(ContentHash::of_parts(
+            "hirsel.definition-key-record.v1",
+            [&buf[..], &key.0[..]],
+        ))
+    })
 }
 /// The body record a request checked a body into, read through the body's
 /// [`key_pointer`]. The caller verifies the record's own path and key; a
@@ -98,7 +110,11 @@ pub(crate) fn keyed_record(store: &Store, pointer: ContentHash) -> io::Result<Op
         .and_then(|bytes| Some(ContentHash(bytes.try_into().ok()?))))
 }
 fn path_hash(path: &DefPath) -> io::Result<[u8; 32]> {
-    Ok(ContentHash::of_parts("hirsel.program-index.path.v1", [&encode(path)?[..]]).0)
+    INDEX_ENCODE_BUF.with_borrow_mut(|buf| {
+        buf.clear();
+        hirsel_core_ids::encoding::write_fixed_vec(buf, path)?;
+        Ok(ContentHash::of_parts("hirsel.program-index.path.v1", [&buf[..]]).0)
+    })
 }
 fn nibble(hash: &[u8; 32], depth: usize) -> u8 {
     let byte = hash[depth / 2];
@@ -221,7 +237,7 @@ impl Publication {
         let mut writes: Vec<(ContentHash, crate::store::Framed)> = Vec::new();
         let mut files = Vec::with_capacity(self.files.len());
         for record in &self.files {
-            let (hash, bytes) = Store::frame(&encode(record)?);
+            let (hash, bytes) = Store::frame_owned(encode(record)?);
             if !prior.published.contains(&hash) {
                 writes.push((hash, bytes));
             }
@@ -233,7 +249,7 @@ impl Publication {
         }
         hashed.sort_unstable_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
         let children = children(&hashed, 0, &mut writes, prior)?;
-        let (root, bytes) = Store::frame(&encode(&RootNode {
+        let (root, bytes) = Store::frame_owned(encode(&RootNode {
             shape: self.shape,
             files,
             children,
@@ -273,7 +289,7 @@ fn children(
         } else {
             Node::Inner(children(group, depth + 1, writes, prior)?)
         };
-        let (hash, bytes) = Store::frame(&encode(&node)?);
+        let (hash, bytes) = Store::frame_owned(encode(&node)?);
         if !prior.published.contains(&hash) {
             writes.push((hash, bytes));
         }
@@ -325,23 +341,27 @@ pub(super) fn file_record(
 ) -> FileRecord {
     let path = index.module_path(module.id);
     let mut record = FileRecord {
-        module: (path.package.name, path.package.version, path.modules),
+        module: (
+            path.package.name.clone(),
+            path.package.version.clone(),
+            path.modules.clone(),
+        ),
         source,
         names: BTreeMap::new(),
         anchors: BTreeMap::new(),
     };
     let mut line = 0u32;
     let mut at = 0usize;
-    let mut starts = BTreeMap::new();
-    for (i, item) in module.syntax.items().enumerate() {
+    let mut starts = Vec::with_capacity(module.syntax.items.len());
+    for item in module.syntax.items() {
         let offset = (item.file_offset as usize).clamp(at, bytes.len());
         line += bytes[at..offset].iter().filter(|&&b| b == b'\n').count() as u32;
         at = offset;
-        starts.insert(i as u32, line);
+        starts.push(line);
     }
     for &(id, d) in definitions {
-        let def = index.definition_path(id);
-        if let Some(&line) = starts.get(&d.site.item) {
+        let def = index.definition_path_in(id, module.id, &path);
+        if let Some(&line) = starts.get(d.site.item as usize) {
             record.anchors.insert(d.site.item, (def.clone(), line));
         }
         record.names.insert(def.0.name.clone(), def);

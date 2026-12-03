@@ -23,6 +23,8 @@ pub use data_descriptor::DataDeclarations;
 mod decls;
 mod defaults;
 mod element;
+mod fn_flags;
+pub(crate) use fn_flags::*;
 mod foreign;
 pub use foreign::{AbiParameter, AbiResult, AbiSignature};
 mod identity;
@@ -181,6 +183,7 @@ pub struct Program<'a> {
     row_closures: body::RowClosures,
     flow_holds: std::sync::OnceLock<Vec<std::sync::OnceLock<(u8, ParamSet)>>>,
     closed_type_facts: std::sync::OnceLock<Vec<body::ClosedTypeFacts>>,
+    fn_flags: std::sync::OnceLock<Vec<std::sync::atomic::AtomicU32>>,
     foreign_headers: std::sync::OnceLock<foreign::CheckedHeaders>,
 }
 
@@ -712,6 +715,7 @@ impl<'a> Program<'a> {
         p.register(true);
         p.lower_headers(first, cache);
         p.bind_codec_makers();
+        p.compute_key_of_uses();
         if within_limits {
             p.validate_headers();
             p.prepare_constant_branches(all_branches);
@@ -826,6 +830,7 @@ impl<'a> Program<'a> {
             row_closures: Default::default(),
             flow_holds: std::sync::OnceLock::new(),
             closed_type_facts: std::sync::OnceLock::new(),
+            fn_flags: std::sync::OnceLock::new(),
             foreign_headers: std::sync::OnceLock::new(),
         }
     }
@@ -859,6 +864,7 @@ impl<'a> Program<'a> {
             uses
         });
     }
+    #[inline]
     pub(crate) fn resolved(&self, at: ItemRef, n: NodeId) -> Option<&ResolvedUse> {
         let info = &self.items[at.module as usize][at.item as usize];
         if let Some(uses) = info.uses.get() {

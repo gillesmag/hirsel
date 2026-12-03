@@ -226,13 +226,16 @@ pub struct Tree {
     pub edges: Vec<NodeId>,
 }
 impl Tree {
+    #[inline(always)]
     pub fn node(&self, id: NodeId) -> &Node {
         &self.nodes[id.0 as usize]
     }
+    #[inline(always)]
     pub fn children(&self, id: NodeId) -> &[NodeId] {
         let r = &self.node(id).children;
         &self.edges[r.start as usize..r.end as usize]
     }
+    #[inline(always)]
     pub fn token_text<'a>(&self, text: &'a str, token: TokenId) -> &'a str {
         let s = self.tokens[token.0 as usize].span;
         &text[s.start as usize..s.end as usize]

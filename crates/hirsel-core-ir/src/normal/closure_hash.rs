@@ -17,11 +17,11 @@ pub(super) fn metered_closure_hash(
     out.closure = true;
     out.type_map = Some(&map);
     out.count(numbering.rows.len());
-    for id in &numbering.rows {
+    for (&id, &row_kind) in numbering.rows.iter().zip(&numbering.kinds) {
         meter.work.check()?;
         let shape = &module.types[id.index()];
         wire::shape::write_closure_shape(shape, [None; 4], &mut out);
-        wire::shape::write_closure_hooks(module, kind.hooks(shape), &mut out);
+        wire::shape::write_closure_hooks(module, row_kind.hooks(shape), &mut out);
     }
     let hash = ContentHash::of_parts("hirsel.core-closure.v1", [&out.bytes[..]]);
     meter.settle()?;

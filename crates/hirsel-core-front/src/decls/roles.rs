@@ -423,3 +423,53 @@ pub(crate) fn is_core_prelude(path: &DefPath, names: &[&str]) -> bool {
         && path.0.modules == ["core"]
         && (names.is_empty() || names.contains(&path.0.name.as_str()))
 }
+
+use crate::types::Callable;
+use hirsel_core_syntax::{NodeId, NodeKind};
+
+/// Read the callable promise and refuse a bracket at its first offending name.
+pub(crate) fn callable_kind(
+    item: hirsel_core_syntax::Item<'_>,
+    n: NodeId,
+) -> Result<Callable, (NodeId, &'static str)> {
+    Ok(match item.tree.node(n).kind {
+        NodeKind::ScopedCallableType | NodeKind::OwnCallableType => {
+            let scoped = item.tree.node(n).kind == NodeKind::ScopedCallableType;
+            if let Some(&bounds) = item
+                .tree
+                .children(n)
+                .iter()
+                .find(|&&c| item.tree.node(c).kind == NodeKind::Bounds)
+            {
+                let bs = item.tree.children(bounds);
+                for (i, &bound) in bs.iter().enumerate() {
+                    if i != 0
+                        || item
+                            .tree
+                            .token_text(item.text, item.tree.node(bound).token.unwrap())
+                            != if scoped { "view" } else { "send" }
+                    {
+                        return Err((
+                            bound,
+                            if scoped {
+                                "a scoped callable bracket contains only view"
+                            } else {
+                                "an owning callable bracket contains only send"
+                            },
+                        ));
+                    }
+                }
+                if scoped {
+                    Callable::ScopedView
+                } else {
+                    Callable::OwnSend
+                }
+            } else if scoped {
+                Callable::Scoped
+            } else {
+                Callable::Own
+            }
+        }
+        _ => Callable::Plain,
+    })
+}

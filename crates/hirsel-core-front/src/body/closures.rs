@@ -1536,7 +1536,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if self.capture_frame.is_none() {
             return;
         }
-        let p: &'c Program<'a> = self.p;
         let mut stack = vec![body];
         while let Some(n) = stack.pop() {
             let kind = self.kind(n);
@@ -1547,7 +1546,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if kind != NodeKind::Path {
                 continue;
             }
-            let Some(u) = p.resolved(self.at, n) else {
+            let Some(u) = self.resolved(n) else {
                 continue;
             };
             let Target::Binder(b) = u.target else {
