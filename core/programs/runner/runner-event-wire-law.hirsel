@@ -135,7 +135,7 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
         inbox: take inbox) = take seed
     let window = operator.call_window(operator.defaults())
     let places: Registry[(), ()] = registry()
-    let allocate = allocate_event_wire(take places, owner.config.n_service, 0u64)
+    let allocate = allocate_event_wire(take places, owner.config.n_service, 0u64, None)
     let time = owner.clock
     let mut shared = result.unwrap(wire_shared(owner.tasks, owner.config, time,
         wire_connection_pool_bytes(owner.config, window), 1u64, window, to, take allocate))
@@ -567,7 +567,7 @@ fn latest_flood_owner(take seed: LatestFloodOwner) -> () waits {
     let LatestFloodOwner(owner: take owner, to: take to, inbox: take inbox) = take seed
     let window = operator.call_window(operator.defaults())
     let places: Registry[(), ()] = registry()
-    let allocate = allocate_event_wire(take places, owner.config.n_service, 0u64)
+    let allocate = allocate_event_wire(take places, owner.config.n_service, 0u64, None)
     let time = owner.clock
     let mut shared = result.unwrap(wire_shared(owner.tasks, owner.config, time,
         wire_connection_pool_bytes(owner.config, window), 1u64, window, to, take allocate))

@@ -429,6 +429,11 @@ type WireServiceConfig {
     quota_fixed: u64
 }
 
+type WireLaunch: shareable + send {
+    target: String,
+    digest: Arc[Bytes]
+}
+
 type WireServiceGeneration: shareable + send {
     drained: Arc[bool],
     quiet: Arc[bool],
@@ -436,8 +441,7 @@ type WireServiceGeneration: shareable + send {
     frame_max: u64,
     max_subs: u64,
     quota_fixed: u64,
-    target: String,
-    digest: Arc[Bytes],
+    launch: Arc[WireLaunch],
     clock: Clock,
     tasks: Tasks,
 }
@@ -467,6 +471,7 @@ type WireServiceSeat: send {
     n_place: u64,
     // The generation of the Registry that accepted this session's Hello.
     place_generation: u64,
+    launch: Arc[WireLaunch],
     handshake: Handshake,
     session_reply_max: u64,
     last: u64,
@@ -599,7 +604,8 @@ fn wire_service_generation(config: WireConfig, clock: Clock, tasks: Tasks, take 
     arc.new(WireServiceGeneration(drained: arc.new(true), quiet: arc.new(false),
         retired_join: arc.new(RetiredJoin), frame_max: config.socket.max_frame,
         max_subs: config.max_subs, quota_fixed: wire_fixed_pool_bytes(config) - config.budget +
-        config.n_granted, target: take target, digest: take digest, clock, tasks))
+        config.n_granted, launch: arc.new(WireLaunch(target: take target, digest: take digest)),
+        clock, tasks))
 }
 
 fn wire_service_in_generation[G: send](random: Random, take session_wire: Option[BindGrant[G]],
@@ -611,12 +617,12 @@ fn wire_service_in_generation[G: send](random: Random, take session_wire: Option
     })
     let retirement = wire_retirement(head, anonymous)
     let wire_seat: WireServiceSeat = WireServiceSeat(ingress: false, anonymous: take anonymous,
-        n_place: 0u64, place_generation: 0u64, handshake: AwaitHello(None),
-        session_reply_max: DEFAULT_REPLY_MAX, last: 0u64, generation: 0u64, joined: None,
-        joining: None, join_lease: None, marked: false, mark: None, subscription_room: NoQuota,
-        sub_generation: 0u64, subs: list.new(), pub_subs: list.new(), reset_seen: false,
-        holding: false, leaving: list.new(), deferred_subs: list.new(), next_sub: 0u64,
-        progress: None, taken: None, completes: 0u64, told_taken: 0u64)
+        n_place: 0u64, place_generation: 0u64, launch: arc.share(origin.launch),
+        handshake: AwaitHello(None), session_reply_max: DEFAULT_REPLY_MAX, last: 0u64,
+        generation: 0u64, joined: None, joining: None, join_lease: None, marked: false, mark: None,
+        subscription_room: NoQuota, sub_generation: 0u64, subs: list.new(), pub_subs: list.new(),
+        reset_seen: false, holding: false, leaving: list.new(), deferred_subs: list.new(),
+        next_sub: 0u64, progress: None, taken: None, completes: 0u64, told_taken: 0u64)
     let context = WireSession(room_link: None, wire: take session_wire, grants: take grants,
         head: take head, origin: take origin, budget, me: None, publisher: None,
         seat: take wire_seat, calls: wire_call_state())
@@ -1379,8 +1385,8 @@ fn wire_place_frame[G: send](mut s: WireSession[G], mut work: WireWork) -> Resul
                     s.seat.last = order.max(s.seat.last, bookmark.version)
                 }
                 return Ok(Some(Welcome(take for_welcome, current.epoch, current.grant,
-                    int.narrow(s.origin.frame_max), s.budget, clone(s.origin.digest),
-                    clone(s.origin.target), s.seat.n_place, sample.now_ms, sample.retention_ms,
+                    int.narrow(s.origin.frame_max), s.budget, clone(s.seat.launch.digest),
+                    clone(s.seat.launch.target), s.seat.n_place, sample.now_ms, sample.retention_ms,
                     sample.position.store, sample.position.branch)))
             }
             let index = next - 1u64
@@ -1726,29 +1732,32 @@ pub fn wire_place_allocator[G: send, H: shareable + inert + send](place: StaticF
 
 fn wire_allocator[G: send, H: shareable + inert + send](take r: Registry[G, H], n_place: u64) ->
     own[send] fn(mut WireSession[G], take ServiceAllocation) -> Result[ServicePlan, u16] {
-    wire_allocator_at(take r, n_place, 0u64)
+    wire_allocator_at(take r, n_place, 0u64, None)
 }
 
 // The allocator of one generation. A Hello binds the session to it. A session
 // bound by another generation holds that generation's entries, so its next
 // request closes it with 1012 and the client says Hello again.
 fn wire_allocator_at[G: send, H: shareable + inert + send](take r: Registry[G, H], n_place: u64,
-    generation: u64) -> own[send] fn(mut WireSession[G], take ServiceAllocation) -> Result[
-    ServicePlan, u16] {
+    generation: u64, take launch: Option[Arc[WireLaunch]]) -> own[send] fn(mut WireSession[G],
+    take ServiceAllocation) -> Result[ServicePlan, u16] {
     if has_event_entries(r) {
-        return allocate_event_wire(take r, n_place, generation)
+        return allocate_event_wire(take r, n_place, generation, take launch)
     }
     fn(mut s: WireSession[G], take allocation: ServiceAllocation) -> Result[ServicePlan, u16] {
-        wire_bind_generation(mut s, allocation, n_place, generation)?
+        wire_bind_generation(mut s, allocation, n_place, generation, launch)?
         wire_service_allocate(mut s, r, take allocation)
     }
 }
 
 fn wire_bind_generation[G: send](mut s: WireSession[G], request: ServiceAllocation, n_place: u64,
-    generation: u64) -> Result[(), u16] noalloc {
+    generation: u64, launch: Option[Arc[WireLaunch]]) -> Result[(), u16] noalloc {
     if let AcceptHello(_) = request {
         s.seat.n_place = n_place
         s.seat.place_generation = generation
+        if let Some(image) = launch {
+            s.seat.launch = arc.share(image)
+        }
     } else if s.seat.place_generation != generation {
         return Error(1012u16)
     }

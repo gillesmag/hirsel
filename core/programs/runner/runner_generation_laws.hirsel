@@ -282,8 +282,8 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     let PlaceStaged(activated, reported_stage) = switched else {
         fail("the head refused the staged generation")
     }
-    if result.unwrap(decode_description(reported_stage)).revision != trigger_scan_law_bytes(32u64,
-        23u8) {
+    let staged_description = result.unwrap(decode_description(reported_stage))
+    if staged_description.revision != trigger_scan_law_bytes(32u64, 23u8) {
         fail("the staged reply described another release than the candidate")
     }
     let (take waiting, early) = generation_law_request(shared, take kept)
@@ -345,6 +345,11 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         socket_config, calls_to)
     if second_old || !second_new {
         fail("a new session did not get the activated generation's entries")
+    }
+    let welcomed_digest: Bytes = clone(second.context.seat.launch.digest)
+    if welcomed_digest != staged_description.digest || second.context.seat.launch.target !=
+        staged_description.target {
+        fail("a new session did not get the activated generation's launch identity")
     }
     let _ = (take replaced, take second, calls_from)
     result.unwrap(channel.send(head_to, HeadClose))
@@ -688,7 +693,7 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
     reclaim_law_send(mut peer, time, single_call(stream, 0u64, 0u32, 10000u32, take arg))
     let _ = clock.idle(mut timer)
     let next = wire_allocator_at(result.unwrap(placed(code.describe(regen_law_place), 1048576u64)),
-        1048576u64, 1u64)
+        1048576u64, 1u64, None)
     retire_generation(GenerationRetire(handle: handle,
         sessions: Some(SessionGeneration(pool: take pool, allocate: take next, generation: 1u64))))
     let _ = clock.idle(mut timer)

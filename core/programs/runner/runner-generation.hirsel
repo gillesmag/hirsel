@@ -293,6 +293,8 @@ fn stage_candidate[G: send, H: shareable + inert + send](take activation: Servin
         return PlaceInstallRefused(InstallMigration)
     }
     let revision: Bytes = clone(image.revision)
+    let launch = arc.new(
+        WireLaunch(target: clone(image.target), digest: arc.new(clone(image.digest))))
     let Ok((take description, take record)) = activation_of(next, n_place, take tables,
         take image) else {
         return PlaceInstallRefused(InstallPlace)
@@ -305,8 +307,8 @@ fn stage_candidate[G: send, H: shareable + inert + send](take activation: Servin
     }
     // Activation versions only grow, so each switched generation gets its own stamp.
     let sessions = SessionGeneration(pool: take pool,
-        allocate: wire_allocator_at(take serving, n_place, version + 1u64), generation: version +
-        1u64)
+        allocate: wire_allocator_at(take serving, n_place, version + 1u64, Some(take launch)),
+        generation: version + 1u64)
     let (answer, verdict): (Sender[Result[u64, GenerationRefusal]], Receiver[Result[u64,
         GenerationRefusal]]) = channel.new(1u64)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), pause_ms)

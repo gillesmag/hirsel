@@ -261,7 +261,7 @@ impl Supervisor<'_> {
         let staged = staged.unwrap_or_else(|error| Packing::Unproved(error.to_string()));
         match staged {
             Packing::Staged(version, describe) => {
-                if proof.version.checked_add(1) != Some(version) {
+                if version <= proof.version {
                     return self.recover_stage(pending, "the stage reported another activation");
                 }
                 if let Err(error) = candidate.reported(&describe) {
