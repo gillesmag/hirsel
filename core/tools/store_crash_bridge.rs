@@ -337,10 +337,17 @@ impl Bridge {
                     ..Outcome::default()
                 }
             }
-            47 => {
-                let file = self.files.get(&handle).expect("live stat descriptor");
-                let size = self.fs.read_inode(file.inode).unwrap_or(&[]).len() as u64;
-                data[len..len + 8].copy_from_slice(&file.inode.to_le_bytes());
+            46 | 47 => {
+                let inode = if op == 46 {
+                    let Some(inode) = self.fs.inode(&name()) else {
+                        return Self::error(1);
+                    };
+                    inode
+                } else {
+                    self.files[&handle].inode
+                };
+                let size = self.fs.read_inode(inode).unwrap_or(&[]).len() as u64;
+                data[len..len + 8].copy_from_slice(&inode.to_le_bytes());
                 Outcome {
                     value: size,
                     ..Outcome::default()

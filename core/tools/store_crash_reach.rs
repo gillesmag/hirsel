@@ -165,6 +165,7 @@ impl Bridge {
             3 => ("close", role(&self.files.get(&handle)?.name)),
             4 | super::TRY_LOCK_SHARED => ("lock", role(&self.files[&handle].name)),
             5 => ("unlock", role(&self.files[&handle].name)),
+            46 => ("stat", role(&text(path))),
             47 => ("stat", role(&self.files[&handle].name)),
             16 => ("sync", role(&self.files[&handle].name)),
             ZERO_AT => ("zero", role(&self.files[&handle].name)),
