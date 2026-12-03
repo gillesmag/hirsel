@@ -333,6 +333,7 @@ impl<'s> Walk<'s, '_> {
             path,
             primary,
             related,
+            hint: None,
         }))
     }
 

@@ -511,6 +511,27 @@ fn resolve_narrow_only_keeps_the_shared_names() {
 }
 
 #[test]
+fn tls_rule_errors_explain_case_sensitive_system_and_syntax() {
+    let err = TlsRule::parse_checked("Tls *.example.com 443-443 system").unwrap_err();
+    assert!(err.contains("case-sensitive"), "{err}");
+    assert!(err.contains("`System`"), "{err}");
+
+    let bad_roots =
+        TlsRule::parse_checked("Tls *.example.com 443-443 Roots=sha256:abcd").unwrap_err();
+    assert!(bad_roots.contains("64 hex"), "{bad_roots}");
+
+    let bad_ports = TlsRule::parse_checked("Tls *.example.com 443 System").unwrap_err();
+    assert!(bad_ports.contains("port range"), "{bad_ports}");
+
+    let bad_arity = TlsRule::parse_checked("Tls *.example.com 443-443").unwrap_err();
+    assert!(bad_arity.contains("<hosts> <first>-<last>"), "{bad_arity}");
+
+    let grant_err = GrantRule::parse("Tls *.example.com 443-443 system").unwrap_err();
+    assert!(grant_err.contains("`System`"), "{grant_err}");
+    assert!(grant_err.contains(RULE_SYNTAX), "{grant_err}");
+}
+
+#[test]
 fn write_half_shutdown_does_not_close_read_owner() {
     use std::{io::Read, os::unix::net::UnixStream};
     let (socket, mut peer) = UnixStream::pair().unwrap();

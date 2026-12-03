@@ -65,12 +65,21 @@ fn network(net: &mut net::NetGrant, rule: N) -> Result<(), String> {
     let address = |dir, cidr: &str, first, last, reach| {
         net::Rule::from_cidr(dir, cidr, first, last, reach).map(GrantRule::Address)
     };
-    let unix = |dir, label: &str, path: &str| {
-        (!label.contains('\0'))
-            .then(|| net::UnixRule::new(dir, label, path))
-            .flatten()
+    let unix = |dir: U, label: &str, path: &str| {
+        if label.contains('\0') {
+            return Err(format!(
+                "invalid Net({}(label: {label:?}, path: {path:?})) rule: label must not contain NUL",
+                dir.word()
+            ));
+        }
+        net::UnixRule::new(dir, label, path)
             .map(GrantRule::Unix)
-            .ok_or_else(|| "invalid network rule".to_owned())
+            .ok_or_else(|| {
+                format!(
+                    "invalid Net({}(label: {label:?}, path: {path:?})) rule: expected a nonempty label and valid relative path",
+                    dir.word()
+                )
+            })
     };
     let rule = match rule {
         N::Listen {
@@ -111,10 +120,12 @@ fn network(net: &mut net::NetGrant, rule: N) -> Result<(), String> {
         N::UnixSend { label, path } => unix(U::Send, &label, &path),
         N::Resolve(patterns) => net::ResolveRule::new(&patterns)
             .map(GrantRule::Resolve)
-            .ok_or_else(|| "invalid network rule".to_owned()),
-        N::Tls(policy) => net::TlsRule::parse(&format!("Tls {policy}"))
-            .map(GrantRule::Tls)
-            .ok_or_else(|| "invalid network rule".to_owned()),
+            .ok_or_else(|| {
+                format!(
+                    "invalid Net(Resolve({patterns:?})) rule: expected comma-separated DNS names, wildcards (`*.example.com`), IP addresses, or `*`"
+                )
+            }),
+        N::Tls(policy) => net::TlsRule::parse_checked(&format!("Tls {policy}")).map(GrantRule::Tls),
     }?;
     net.rules.push(rule);
     Ok(())
@@ -206,4 +217,32 @@ pub fn decode(values: impl IntoIterator<Item = G>) -> Result<Grants, String> {
     out.net_rules = net.rules;
     out.unix_roots = net.roots;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_grant_errors_name_rule_and_system_casing() {
+        let err = decode([G::Net(N::Tls("*.example.com 443-443 system".into()))])
+            .err()
+            .unwrap();
+        assert!(err.contains("Net(Tls(...))"), "{err}");
+        assert!(err.contains("`System`"), "{err}");
+        assert!(!err.eq("invalid network rule"), "{err}");
+
+        let err = decode([G::Net(N::Resolve("not a host!".into()))])
+            .err()
+            .unwrap();
+        assert!(err.contains("Net(Resolve("), "{err}");
+
+        let err = decode([G::Net(N::UnixConnect {
+            label: "".into(),
+            path: "sock".into(),
+        })])
+        .err()
+        .unwrap();
+        assert!(err.contains("Net(UnixConnect("), "{err}");
+    }
 }

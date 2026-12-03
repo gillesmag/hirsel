@@ -683,6 +683,9 @@ impl Checked {
                             row["related"] = span(&self.text, related.span);
                             row["related"]["role"] = json!(format!("{:?}", related.role));
                         }
+                        if let Some(hint) = &issue.hint {
+                            row["hint"] = json!(hint);
+                        }
                         row
                     })
                     .collect();
@@ -720,6 +723,9 @@ impl Checked {
                     ));
                     if let Some(related) = issue.related {
                         out.push_str(&format!("  {}: {}\n", at(related.span), role(related.role)));
+                    }
+                    if let Some(hint) = &issue.hint {
+                        out.push_str(&format!("  hint: {hint}\n"));
                     }
                 }
                 if let Some(status) = status(report) {

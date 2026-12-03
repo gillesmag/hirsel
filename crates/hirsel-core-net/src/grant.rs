@@ -240,8 +240,16 @@ impl GrantRule {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut words = text.split_whitespace();
         match words.next() {
-            Some("Tls") => TlsRule::parse(text).map(Self::Tls),
-            Some("TlsClient") => TlsRule::parse_client(text).map(Self::TlsClient),
+            Some("Tls") => {
+                return TlsRule::parse_checked(text)
+                    .map(Self::Tls)
+                    .map_err(|detail| format!("{detail}; expected --grant {RULE_SYNTAX}: {text}"));
+            }
+            Some("TlsClient") => {
+                return TlsRule::parse_client_checked(text)
+                    .map(Self::TlsClient)
+                    .map_err(|detail| format!("{detail}; expected --grant {RULE_SYNTAX}: {text}"));
+            }
             Some("Resolve") => ResolveRule::parse(text).map(Self::Resolve),
             Some(word) if word.starts_with("Unix") => {
                 match (

@@ -96,6 +96,7 @@ impl<'a, 's> Collector<'a, 's> {
             path,
             primary,
             related,
+            hint: None,
         });
         Ok(())
     }
@@ -691,7 +692,7 @@ impl<'s> Reader<'s, '_, '_> {
                 )?;
             }
         }
-        unknown.emit(self.collector, &mut self.limits.comparison_bytes)?;
+        unknown.emit(self.collector, fields, &mut self.limits.comparison_bytes)?;
         for span in unlabelled {
             self.collector.emit(
                 "data.field",
@@ -943,7 +944,7 @@ impl<'a> Unknowns<'a> {
         }
         Ok(())
     }
-    fn emit(mut self, collector: &mut Collector, budget: &mut usize) -> Walk<()> {
+    fn emit(mut self, collector: &mut Collector, fields: &[Field], budget: &mut usize) -> Walk<()> {
         for end in (1..self.heap.len()).rev() {
             self.heap.swap(0, end);
             self.sift(end, budget)?;
@@ -955,6 +956,9 @@ impl<'a> Unknowns<'a> {
                 label_origin(arg),
                 None,
             )?;
+            if let Some(issue) = collector.issues.last_mut() {
+                issue.hint = crate::report::unknown_field_hint(arg.token().unwrap_or(""), fields);
+            }
         }
         if self.overflow {
             Err(Stop::Full)

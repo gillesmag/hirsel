@@ -440,8 +440,12 @@ fn minimum_hirsel_is_read_before_the_schema() {
             .1
             .err()
             .unwrap_or_else(|| panic!("{manifest} was accepted"));
+        let headline = error.lines().next().unwrap_or("");
         assert!(
-            error.starts_with(expected) || (expected == "unknown field" && error.contains(expected) && !error.contains("min_hirsel")),
+            error.starts_with(expected)
+                || (expected == "unknown field"
+                    && headline.contains(expected)
+                    && !headline.contains("min_hirsel")),
             "{manifest}\n{error}"
         );
     }

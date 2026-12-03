@@ -160,18 +160,37 @@ pub enum TlsTrust {
 
 impl TlsTrust {
     pub fn parse(trust: &str) -> Option<Self> {
+        Self::parse_checked(trust).ok()
+    }
+
+    pub fn parse_checked(trust: &str) -> Result<Self, String> {
         if trust == "System" {
-            return Some(Self::System);
+            return Ok(Self::System);
         }
-        let digest = trust.strip_prefix("Roots=sha256:")?;
+        if trust.eq_ignore_ascii_case("system") {
+            return Err(format!(
+                "invalid TLS trust {trust:?}: trust is case-sensitive; use `System` (capital `S`) or `Roots=sha256:<64 hex chars>`"
+            ));
+        }
+        let Some(digest) = trust.strip_prefix("Roots=sha256:") else {
+            return Err(format!(
+                "invalid TLS trust {trust:?}: expected `System` (case-sensitive) or `Roots=sha256:<64 hex chars>`"
+            ));
+        };
         if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
+            return Err(format!(
+                "invalid TLS trust {trust:?}: `Roots=sha256:` requires exactly 64 hex characters"
+            ));
         }
         let mut bytes = [0; 32];
         for (index, byte) in bytes.iter_mut().enumerate() {
-            *byte = u8::from_str_radix(&digest[index * 2..index * 2 + 2], 16).ok()?;
+            *byte = u8::from_str_radix(&digest[index * 2..index * 2 + 2], 16).map_err(|_| {
+                format!(
+                    "invalid TLS trust {trust:?}: `Roots=sha256:` requires exactly 64 hex characters"
+                )
+            })?;
         }
-        Some(Self::Roots(bytes))
+        Ok(Self::Roots(bytes))
     }
 }
 
@@ -198,32 +217,78 @@ impl TlsRule {
 
     /// A `Tls` rule (TLS-3): which servers a client handshake may verify.
     pub fn parse(text: &str) -> Option<Self> {
-        Self::parse_kind(text, "Tls")
+        Self::parse_checked(text).ok()
+    }
+
+    /// Parse a `Tls` rule, returning a human-readable reason on failure.
+    pub fn parse_checked(text: &str) -> Result<Self, String> {
+        Self::parse_kind_checked(text, "Tls")
     }
 
     /// A `TlsClient` rule (TLS-9): which clients `accept_verified` may
     /// verify. Its trust is always a pinned bundle; `System` is refused.
     pub fn parse_client(text: &str) -> Option<Self> {
-        Self::parse_kind(text, "TlsClient").filter(|rule| matches!(rule.trust, TlsTrust::Roots(_)))
+        Self::parse_client_checked(text).ok()
     }
 
-    fn parse_kind(text: &str, kind: &str) -> Option<Self> {
+    /// Parse a `TlsClient` rule, returning a human-readable reason on failure.
+    pub fn parse_client_checked(text: &str) -> Result<Self, String> {
+        let rule = Self::parse_kind_checked(text, "TlsClient")?;
+        if !matches!(rule.trust, TlsTrust::Roots(_)) {
+            return Err(
+                "invalid TlsClient rule: client verification requires pinned `Roots=sha256:<64 hex chars>`, not `System`"
+                    .into(),
+            );
+        }
+        Ok(rule)
+    }
+
+    fn parse_kind_checked(text: &str, kind: &str) -> Result<Self, String> {
         let mut words = text.split_whitespace();
-        let (word, patterns, ports, trust) =
-            (words.next()?, words.next()?, words.next()?, words.next()?);
+        let (Some(word), Some(patterns), Some(ports), Some(trust), None) = (
+            words.next(),
+            words.next(),
+            words.next(),
+            words.next(),
+            words.next(),
+        ) else {
+            return Err(format!(
+                "invalid Net({kind}(...)) rule {text:?}: expected `<hosts> <first>-<last> <System|Roots=sha256:<64 hex chars>>` (for example `*.example.com 443-443 System`)"
+            ));
+        };
         if word != kind {
-            return None;
+            return Err(format!(
+                "invalid Net({kind}(...)) rule {text:?}: expected `{kind}` prefix"
+            ));
         }
-        if words.next().is_some() {
-            return None;
+        let Some((first_text, last_text)) = ports.split_once('-') else {
+            return Err(format!(
+                "invalid Net({kind}(...)) port range {ports:?}: expected `<first>-<last>` (for example `443-443`)"
+            ));
+        };
+        let (Ok(first), Ok(last)) = (first_text.parse::<u16>(), last_text.parse::<u16>()) else {
+            return Err(format!(
+                "invalid Net({kind}(...)) port range {ports:?}: ports must be integers in 0..=65535"
+            ));
+        };
+        if first > last {
+            return Err(format!(
+                "invalid Net({kind}(...)) port range {ports:?}: start port {first} exceeds end port {last}"
+            ));
         }
-        let (first, last) = ports.split_once('-')?;
-        Self::new(
+        let trust = TlsTrust::parse_checked(trust)
+            .map_err(|detail| format!("Net({kind}(...)): {detail}"))?;
+        let Some(patterns) = Pattern::parse_list(patterns) else {
+            return Err(format!(
+                "invalid Net({kind}(...)) host pattern {patterns:?}: expected comma-separated DNS names, wildcards (`*.example.com`), IP addresses, or `*`"
+            ));
+        };
+        Ok(Self {
             patterns,
-            first.parse().ok()?,
-            last.parse().ok()?,
-            TlsTrust::parse(trust)?,
-        )
+            first,
+            last,
+            trust,
+        })
     }
 
     /// A served Net's root rule: every name, port and trust.

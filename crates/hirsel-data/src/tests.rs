@@ -442,3 +442,61 @@ fn occurrence_reports_admit_only_complete_values() {
         Outcome::Limit("diagnostics")
     );
 }
+
+#[test]
+fn human_readable_hcfg_errors_render_location_line_suggestion_and_legal_fields() {
+    let schema = Descriptor::lower("orders_v1", SCHEMA, "Site").unwrap();
+    let doc = "orders_v1.Site(\n    baner: \"hi\",\n    labels: [],\n)\n";
+    let report = decode(doc.as_bytes(), &[&schema], Limits::default()).unwrap_err();
+    assert_eq!(report.issues[0].code, "data.unknown_field");
+    assert_eq!(report.issues[0].message, "unknown field");
+    let rendered = report.render(Some(std::path::Path::new("site.hcfg")), doc.as_bytes());
+    assert!(
+        rendered.contains("site.hcfg:2:5: unknown field `baner`"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("baner: \"hi\","), "{rendered}");
+    assert!(rendered.contains("^^^^^"), "{rendered}");
+    assert!(rendered.contains("did you mean `banner`?"), "{rendered}");
+    assert!(
+        rendered.contains("legal fields: banner, labels, attempts, credential"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("Invalid("), "{rendered}");
+    assert!(!report.to_string().contains("Invalid("), "{report}");
+
+    let fault = ReadFault {
+        kind: ErrorKind::Invalid("wrong nominal root"),
+        span: Span { start: 0, end: 5 },
+    };
+    let fault_text = fault.to_string();
+    assert!(!fault_text.contains("Invalid("), "{fault_text}");
+    assert!(fault_text.contains("wrong nominal root"), "{fault_text}");
+
+    // Old user_v1.Config fields (`contexts`, `default_context`) include a migration hint.
+    let user_schema = Descriptor::lower(
+        "user_v1",
+        "pub type Config { host: Option[String], routes: List[String], cache: Option[String] }",
+        "Config",
+    )
+    .unwrap();
+    let old = "user_v1.Config(contexts: [], routes: [])\n";
+    let old_report = decode(old.as_bytes(), &[&user_schema], Limits::default()).unwrap_err();
+    let old_rendered = old_report.render(
+        Some(std::path::Path::new("/home/sam/.config/hirsel/config.hcfg")),
+        old.as_bytes(),
+    );
+    assert!(
+        old_rendered
+            .contains("/home/sam/.config/hirsel/config.hcfg:1:16: unknown field `contexts`"),
+        "{old_rendered}"
+    );
+    assert!(
+        old_rendered.contains("operator contexts were removed from user_v1.Config"),
+        "{old_rendered}"
+    );
+    assert!(
+        old_rendered.contains("legal fields: host, routes, cache"),
+        "{old_rendered}"
+    );
+}

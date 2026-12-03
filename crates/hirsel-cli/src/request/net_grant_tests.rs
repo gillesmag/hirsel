@@ -10,6 +10,24 @@ fn bare_net_grant_is_refused_before_discovery_with_the_rule_syntax() {
         .err()
         .expect("a bare Net grant cannot confer authority");
     assert!(error.to_string().contains(hirsel_core_net::RULE_SYNTAX));
+
+    let tls_case = super::dispatch::run(
+        hirsel_compiler_id::IDENTITY,
+        [
+            "run",
+            "unused",
+            "--grant",
+            "Net=Tls *.example.com 443-443 system",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    );
+    let tls_err = tls_case
+        .err()
+        .expect("lowercase system trust must be refused")
+        .to_string();
+    assert!(tls_err.contains("`System`"), "{tls_err}");
+    assert!(tls_err.contains("case-sensitive"), "{tls_err}");
 }
 
 /// L38 (names half): a `--exact` selector, an `--entry` and a `Foreign` grant on a scoped

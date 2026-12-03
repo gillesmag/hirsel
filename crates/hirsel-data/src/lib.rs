@@ -81,11 +81,22 @@ pub struct ReadFault {
 }
 impl std::fmt::Display for ReadFault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{:?} (bytes {}..{})",
-            self.kind, self.span.start, self.span.end
-        )
+        match self.kind {
+            ErrorKind::HostMemory => write!(f, "host memory was refused"),
+            ErrorKind::Capacity {
+                requested,
+                available,
+            } => write!(
+                f,
+                "capacity exceeded ({requested} bytes requested, {available} available)"
+            ),
+            ErrorKind::Invalid(message) => write!(f, "{message}"),
+            ErrorKind::Limit(kind) => write!(f, "the {kind} limit was reached"),
+        }?;
+        if self.span.start != 0 || self.span.end != 0 {
+            write!(f, " (bytes {}..{})", self.span.start, self.span.end)?;
+        }
+        Ok(())
     }
 }
 impl std::error::Error for ReadFault {}

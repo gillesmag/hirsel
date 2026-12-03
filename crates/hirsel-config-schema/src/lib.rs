@@ -111,7 +111,8 @@ pub fn read_bounded(input: impl std::io::Read) -> std::io::Result<Vec<u8>> {
 /// Read a file against one pinned, built-in descriptor.
 pub fn read_file<T: Config>(path: &std::path::Path) -> Result<T, Box<dyn std::error::Error>> {
     let bytes = read_bounded(std::fs::File::open(path)?)?;
-    Ok(T::read(&bytes, Limits::default())?)
+    T::read(&bytes, Limits::default())
+        .map_err(|report| std::io::Error::other(report.render(Some(path), &bytes)).into())
 }
 
 /// Export a checked document using only the descriptors chosen by the caller.

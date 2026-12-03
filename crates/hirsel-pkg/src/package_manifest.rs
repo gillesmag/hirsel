@@ -284,103 +284,95 @@ impl Manifest {
             );
         }
         let mut workspace = false;
-        let result = package_document(bytes, &mut workspace)
-            .map_err(|report| {
-                report
-                    .to_string()
-                    .lines()
-                    .collect::<Vec<_>>()
-                    .join(&format!("\nhirsel: {}: ", path.display()))
-            })
-            .and_then(|document| {
-                if workspace {
-                    let root =
-                        cfg::Workspace::from_value(&document.value).expect("workspace schema");
-                    if root
-                        .root_package
-                        .as_ref()
-                        .is_some_and(|p| p.toolchain.is_some())
-                    {
-                        return Err(
-                            "root_package.toolchain: declare toolchain on the workspace".into()
-                        );
-                    }
-                    if root
-                        .root_package
-                        .as_ref()
-                        .is_some_and(|p| p.selections.is_some())
-                    {
-                        return Err(
-                            "root_package.selections: declare selections on the workspace".into(),
-                        );
-                    }
-                    let mut dirs = BTreeSet::new();
-                    for member in &root.members {
-                        path_rule(member, "").map_err(|e| {
-                            format!("workspace.members: {member:?} breaks the path rules: {e}")
-                        })?;
-                        if !dirs.insert(member) {
-                            return Err(format!("workspace.members: {member:?} is listed twice"));
-                        }
-                    }
-                    let dev_edges = root.dev_edges.unwrap_or_default();
-                    if !dev_edges.is_empty() && root.dev.is_none() {
-                        return Err("workspace.dev_edges: requires workspace.dev".into());
-                    }
-                    for (edge, routes) in &dev_edges {
-                        // Edges share the Peer and Origin namespace with dev members.
-                        if edge.is_empty() || edge == "." || dirs.contains(edge) {
-                            return Err(format!(
-                                "workspace.dev_edges: {edge:?} is a member name or empty"
-                            ));
-                        }
-                        if routes.is_empty() {
-                            return Err(format!("workspace.dev_edges: {edge:?} has no routes"));
-                        }
-                        for (prefix, _) in routes {
-                            edge_prefix(prefix).map_err(|e| {
-                                format!("workspace.dev_edges: {edge:?} prefix {prefix:?} {e}")
-                            })?;
-                        }
-                    }
-                    let charge = match root.charge {
-                        Some(cfg::Charge::WorkspaceCharge) => {
-                            return Err("a workspace cannot inherit its own charge policy".into());
-                        }
-                        Some(cfg::Charge::ChargeV1) => Some("charge-v1".into()),
-                        None => None,
-                    };
-                    Ok(Self {
-                        toolchain: root.toolchain,
-                        workspace: Some(Workspace {
-                            dev: root.dev,
-                            dev_edges,
-                            members: root.members,
-                            charge,
-                            dependencies: dependencies(
-                                root.dependencies.unwrap_or_default(),
-                                "workspace.dependencies",
-                                false,
-                                tolerant,
-                            )?,
-                        }),
-                        selections: root.selections.map(selections).transpose()?,
-                        package: root
-                            .root_package
-                            .map(|pkg| Self::package(pkg, tolerant))
-                            .transpose()?,
-                    })
-                } else {
-                    let mut pkg =
-                        cfg::Package::from_value(&document.value).expect("package schema");
-                    Ok(Self {
-                        toolchain: pkg.toolchain.take(),
-                        selections: pkg.selections.take().map(selections).transpose()?,
-                        package: Some(Self::package(pkg, tolerant)?),
-                        workspace: None,
-                    })
+        let document = match package_document(bytes, &mut workspace) {
+            Ok(document) => document,
+            Err(report) => return (workspace, Err(report.render(Some(path), bytes))),
+        };
+        let result = (|| {
+            if workspace {
+                let root = cfg::Workspace::from_value(&document.value).expect("workspace schema");
+                if root
+                    .root_package
+                    .as_ref()
+                    .is_some_and(|p| p.toolchain.is_some())
+                {
+                    return Err("root_package.toolchain: declare toolchain on the workspace".into());
                 }
-            });
+                if root
+                    .root_package
+                    .as_ref()
+                    .is_some_and(|p| p.selections.is_some())
+                {
+                    return Err(
+                        "root_package.selections: declare selections on the workspace".into(),
+                    );
+                }
+                let mut dirs = BTreeSet::new();
+                for member in &root.members {
+                    path_rule(member, "").map_err(|e| {
+                        format!("workspace.members: {member:?} breaks the path rules: {e}")
+                    })?;
+                    if !dirs.insert(member) {
+                        return Err(format!("workspace.members: {member:?} is listed twice"));
+                    }
+                }
+                let dev_edges = root.dev_edges.unwrap_or_default();
+                if !dev_edges.is_empty() && root.dev.is_none() {
+                    return Err("workspace.dev_edges: requires workspace.dev".into());
+                }
+                for (edge, routes) in &dev_edges {
+                    // Edges share the Peer and Origin namespace with dev members.
+                    if edge.is_empty() || edge == "." || dirs.contains(edge) {
+                        return Err(format!(
+                            "workspace.dev_edges: {edge:?} is a member name or empty"
+                        ));
+                    }
+                    if routes.is_empty() {
+                        return Err(format!("workspace.dev_edges: {edge:?} has no routes"));
+                    }
+                    for (prefix, _) in routes {
+                        edge_prefix(prefix).map_err(|e| {
+                            format!("workspace.dev_edges: {edge:?} prefix {prefix:?} {e}")
+                        })?;
+                    }
+                }
+                let charge = match root.charge {
+                    Some(cfg::Charge::WorkspaceCharge) => {
+                        return Err("a workspace cannot inherit its own charge policy".into());
+                    }
+                    Some(cfg::Charge::ChargeV1) => Some("charge-v1".into()),
+                    None => None,
+                };
+                Ok(Self {
+                    toolchain: root.toolchain,
+                    workspace: Some(Workspace {
+                        dev: root.dev,
+                        dev_edges,
+                        members: root.members,
+                        charge,
+                        dependencies: dependencies(
+                            root.dependencies.unwrap_or_default(),
+                            "workspace.dependencies",
+                            false,
+                            tolerant,
+                        )?,
+                    }),
+                    selections: root.selections.map(selections).transpose()?,
+                    package: root
+                        .root_package
+                        .map(|pkg| Self::package(pkg, tolerant))
+                        .transpose()?,
+                })
+            } else {
+                let mut pkg = cfg::Package::from_value(&document.value).expect("package schema");
+                Ok(Self {
+                    toolchain: pkg.toolchain.take(),
+                    selections: pkg.selections.take().map(selections).transpose()?,
+                    package: Some(Self::package(pkg, tolerant)?),
+                    workspace: None,
+                })
+            }
+        })();
         (
             workspace,
             result.map_err(|e| format!("{}: {e}", path.display())),
