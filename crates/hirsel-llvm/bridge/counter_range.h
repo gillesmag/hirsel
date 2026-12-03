@@ -1774,12 +1774,11 @@ private:
             return chosen;
         }
 
-        // Whether the loop calls nothing but intrinsics and failures.
         static bool callFree(const Loop &loop) {
             for (BasicBlock *block : loop.blocks())
                 for (Instruction &i : *block)
                     if (auto *call = dyn_cast<CallBase>(&i);
-                        call && !isa<IntrinsicInst>(call) && !call->doesNotReturn())
+                        call && !isa<IntrinsicInst>(call) && !call->doesNotReturn() && !stepPoll(*call))
                         return false;
             return true;
         }

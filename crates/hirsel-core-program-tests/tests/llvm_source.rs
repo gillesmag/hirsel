@@ -949,7 +949,7 @@ fn twice(n: u64, start: u64) -> u64 {
     for name in ["guarded", "from_zero"] {
         let symbol = symbol(&program, names[name]);
         assert!(
-            folds.get(symbol.as_bytes()).is_some_and(|&n| n > 0),
+            counter_folds(&folds, &symbol) > 0,
             "{name}'s count check must go where the trips fit the count"
         );
     }
