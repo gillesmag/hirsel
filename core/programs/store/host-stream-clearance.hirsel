@@ -120,3 +120,47 @@ fn stream_clear_removal(mut s: StreamService, expected: DetachedStore) -> Result
     }
     Ok((s.lane.inc, revision))
 }
+
+pub fn retire_stream(mut s: ServiceHandle, root: String, sid: types.HostStreamIdRep,
+    take prefixes: Map[types.StoreKey, String]) -> Result[(u64, u64), types.Failure] waits {
+    if stream_root_dir(root) != s.root || format.stream_same(sid, s.sid) {
+        return Error(Foreign)
+    }
+    let (to, reply): (Sender[Result[(u64, u64), types.Failure]], Receiver[Result[(u64, u64),
+        types.Failure]]) = channel.new(1)
+    if let Error(_) = channel.send(s.control, RetireStream(sid, take prefixes, take to)) {
+        return Error(Io(Closed))
+    }
+    if let Error(_) = conn.send(s.bell, STREAM_CONTROL_RING) {
+        return Error(Io(Closed))
+    }
+    match channel.receive(reply) {
+        Ok(take answer) => take answer,
+        Error(_) => Error(Io(Closed)),
+    }
+}
+
+fn stream_retire_order(mut s: StreamService, sid: types.HostStreamIdRep, known: Map[types.StoreKey,
+    String]) -> Result[(u64, u64), types.Failure] waits {
+    let now = host.mono_ns(s.clock)
+    let deadline = s3.deadline_after_ms(s.client, s.op_ms)
+    let mut lane = stream_lane(sid, s.lane.authority_kind, s.lane.max_rows, s.lane.holder)?
+    lane.dir = stream_key(stream_root_dir(s.plan.prefix), stream_dir(sid))
+    let Some((take rebuilt, take found)) = stream_collecting_election(mut lane, mut s.client, None,
+        now, deadline)? else {
+        return Error(NotReady("stream retirement election"))
+    }
+    let mut gc = take rebuilt
+    let mut prefixes = take found
+    let drained = stream_collecting_sweep(mut lane, mut gc, mut prefixes, mut s.client, known, now,
+        deadline)?
+    stream_reg_read(mut lane, mut s.client, deadline)?
+    if lane.inc != lane.reg.inc || lane.holder != lane.reg.holder || !lane.reg.collecting {
+        return Error(Latched(Superseded))
+    }
+    if !drained || list.len(lane.reg.rows) != 0 || lane.reg.low_inc != lane.inc ||
+        lane.reg.low_seq < 1 {
+        return Error(NotReady("stream retirement drain"))
+    }
+    Ok((lane.inc, lane.reg.rev))
+}

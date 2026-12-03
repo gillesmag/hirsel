@@ -497,20 +497,23 @@ fn stream_trigger_holds(trigger: Option[CollectingTrigger], reg: format.StreamRe
     }
 }
 
+type StreamElection = ElectionSkipped | Elected(Option[u64])
+
 // Election (§12.11.3 rule 7, §12.11.7 steps 1–4): reads `reg` (creating
 // `probe` and `reg` when absent), probes the endpoint's conditions on `probe`,
 // CASes `{rev + 1, inc + 1, holder, collecting, low, index, rows: []}` without
 // rebuilding over a fresh winner (A4) and verifying `trigger` on Mismatch,
 // then fences `old_inc` with TERM when `old_inc > 0`.
 fn stream_elect_with_check(mut lane: StreamLane, mut client: s3.Client, collecting: bool,
-    trigger: Option[CollectingTrigger], deadline: u64) -> Result[Option[u64], types.Failure] waits {
+    trigger: Option[CollectingTrigger], deadline: u64) -> Result[StreamElection,
+    types.Failure] waits {
     let probe = stream_key(lane.dir, "probe")
     let reg = stream_key(lane.dir, "reg")
     match stream_reg_read(mut lane, mut client, deadline) {
         Ok(()) => (),
         Error(Corrupt(types.FaultRep(why: Absent, ..))) => {
             if collecting {
-                return Ok(None)
+                return Ok(ElectionSkipped)
             }
             let _ = format.stream_header(mut lane.body, lane.sid, ROLE_PROBE, 0, 0,
                 lane.authority_kind)?
@@ -534,7 +537,7 @@ fn stream_elect_with_check(mut lane: StreamLane, mut client: s3.Client, collecti
         Error(take problem) => return Error(take problem),
     }
     if !stream_trigger_holds(trigger, lane.reg) {
-        return Ok(None)
+        return Ok(ElectionSkipped)
     }
     let _ = format.stream_header(mut lane.body, lane.sid, ROLE_PROBE, 0, 0, lane.authority_kind)?
     history.history_check_conditions(mut client, probe, mut lane.body, deadline)?
@@ -574,7 +577,7 @@ fn stream_elect_with_check(mut lane: StreamLane, mut client: s3.Client, collecti
                     return Error(Latched(Superseded))
                 }
                 if !stream_trigger_holds(trigger, lane.reg) {
-                    return Ok(None)
+                    return Ok(ElectionSkipped)
                 }
             },
             Error(take problem) => return Error(Remote(take problem)),
@@ -589,7 +592,7 @@ fn stream_elect_with_check(mut lane: StreamLane, mut client: s3.Client, collecti
     lane.inc = lane.reg.inc
     lane.seq = 1
     if old_inc == 0 {
-        return Ok(None)
+        return Ok(Elected(None))
     }
     let start_seq = match lane.reg.index {
         Some(x) if x.covers_inc == old_inc => x.covers_seq + 1,
@@ -601,12 +604,15 @@ fn stream_elect_with_check(mut lane: StreamLane, mut client: s3.Client, collecti
     }
     let term = stream_fence_incarnation(mut client, lane.dir, lane.sid, old_inc,
         lane.authority_kind, start_seq, mut lane.body, mut lane.compare, deadline)?
-    Ok(Some(term))
+    Ok(Elected(Some(term)))
 }
 
 fn stream_elect(mut lane: StreamLane, mut client: s3.Client, collecting: bool, deadline: u64) ->
     Result[Option[u64], types.Failure] waits {
-    stream_elect_with_check(mut lane, mut client, collecting, None, deadline)
+    match stream_elect_with_check(mut lane, mut client, collecting, None, deadline)? {
+        Elected(term) => Ok(term),
+        ElectionSkipped => Ok(None),
+    }
 }
 
 pub fn stream_start_fresh(mut lane: StreamLane, mut client: s3.Client, deadline: u64) -> Result[(),

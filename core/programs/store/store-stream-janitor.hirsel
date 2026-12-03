@@ -153,3 +153,35 @@ fn stream_removal_binding(request: StreamClearRequest) -> Result[host_stream.Det
         prefix: string.from(request.prefix), epoch: claim.epoch, holder: types.StoreKey(
         hi: format.read_le(claim.holder, 0, 8), lo: format.read_le(claim.holder, 8, 8)), attempt))
 }
+
+pub type StreamRetireOrder: cross {
+    generation: u64,
+    root: String,
+    sid: HostStreamId,
+    revoked_owner: u64,
+    recovery_host: u64
+}
+
+pub type StreamRetirement: cross {
+    order: StreamRetireOrder,
+    incarnation: u64,
+    revision: u64
+}
+
+// The Fleet launcher verifies the signed order and owner's credential revocation.
+// Known prefixes locate missing pin heads. The collector verifies each Store at its prefix.
+pub fn journal_retire_stream(mut service: JournalService, local_node: u64,
+    take order: StreamRetireOrder, known: List[(StoreId, String)]) -> Result[StreamRetirement,
+    Error] waits {
+    if order.recovery_host != local_node || order.revoked_owner == local_node {
+        return Error(Foreign)
+    }
+    let mut prefixes: Map[types.StoreKey, String] = map.new()
+    for (store, prefix) in known {
+        failure_result_from_rep(types.capacity(map.try_reserve(mut prefixes, 1)))?
+        map.insert(mut prefixes, store_key_to_rep(store), string.from(prefix))
+    }
+    let (incarnation, revision) = failure_result_from_rep(host_stream.retire_stream(
+        mut service.inner, order.root, host_stream_id_to_rep(order.sid), take prefixes))?
+    Ok(StreamRetirement(order: take order, incarnation, revision))
+}

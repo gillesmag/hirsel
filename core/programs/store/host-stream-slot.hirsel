@@ -45,6 +45,8 @@ type ServiceControl: send =
     | MissingPrefixes(Sender[Result[List[types.StoreKey], types.Failure]])
     | ResolvePrefix(types.StoreKey, String, Sender[Result[(), types.Failure]])
     | ClearStream(DetachedStore, Sender[Result[(u64, u64), types.Failure]])
+    | RetireStream(types.HostStreamIdRep, Map[types.StoreKey, String], Sender[Result[(u64, u64),
+        types.Failure]])
     | StopService
 
 const STREAM_SERVICE_FIXED: u64 = 262144

@@ -613,3 +613,124 @@ fn stream_straggler_pin_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Res
     let _slot_ok = journal_slot(mut svc)?
     close_journal_service(take svc)
 }
+
+@test
+fn fleet_stream_retirement_requires_drain(c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let (take sim, take blocked_batch) = fleet_shared_bucket(c, tasks, 30218)
+    let outcome = fleet_retirement_run(sim, tasks, r, blocked_batch)
+    let _ = s3.bucket.finish(take sim)
+    outcome
+}
+
+fn fleet_retirement_run(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, blocked_batch: String) ->
+    Result[(), Error] waits {
+    let mut old = stream_gc_service(sim, tasks, r, 80, 6, 8, 512)?
+    let (take x, take y, parking_store) = fleet_shared_writers(sim, tasks, r, mut old,
+        blocked_batch)?
+    let x_store = x.store
+    let y_store = y.store
+    let _ = (take x, take y)
+    close_journal_service(take old)?
+    fleet_interrupted_election(sim, tasks, x_store)?
+    let mut eraser = stream_service_client(sim, tasks, 242, "pX/", "us-east-1")?
+    let _ = fleet_stream_request(mut eraser, r, "pX/")?
+    let mut recovery = stream_janitor_service(sim, tasks, r, 85, stream_janitor_sid_b(), 6, 8,
+        86400)?
+    let order = StreamRetireOrder(generation: 7, root: string.from(STREAM_SERVICE_ROOT),
+        sid: stream_law_sid(), revoked_owner: 4, recovery_host: 6)
+    let mut hints: List[(StoreId, String)] = list.new()
+    list.push(mut hints, (x_store, string.from("pX/")))
+    list.push(mut hints, (y_store, string.from("pX/")))
+    list.push(mut hints, (parking_store, string.from("park/")))
+    let mut uninitialized: StreamRetireOrder = clone(order)
+    uninitialized.sid = HostStreamId(hi: 30218, lo: 99)
+    match journal_retire_stream(mut recovery, 6, take uninitialized, hints) {
+        Error(NotReady(_)) => (),
+        Error(take why) => return Error(take why),
+        Ok(_) => fail("an absent register supplied retirement evidence"),
+    }
+    if let Error(Foreign) = journal_retire_stream(mut recovery, 7, clone(order), hints) {} else {
+        fail("a host outside the retirement order elected Collecting")
+    }
+    match journal_retire_stream(mut recovery, 6, clone(order), hints) {
+        Error(NotReady(_)) => (),
+        Error(take why) => return Error(take why),
+        Ok(_) => fail(
+            "a detached head belonging to another Store retired the surviving Place's batch"),
+    }
+    let (_, retained) = fleet_stream_index(sim, tasks)?
+    fleet_assert_shared_pin(retained, x_store, y_store, None)?
+    fleet_retirement_fence(sim, tasks)?
+    hints[1u64] = (y_store, string.from("pY/"))
+    match journal_retire_stream(mut recovery, 6, clone(order), hints) {
+        Error(NotReady(_)) => (),
+        Error(take why) => return Error(take why),
+        Ok(_) => fail("Collecting reported retirement while the surviving head needed a batch"),
+    }
+    let mut survivor = stream_gc_open_attached(sim, tasks, r, mut recovery, 86, "pY/")?
+    if bucket_law_rows(mut survivor)? != 1 {
+        fail("Collecting lost the surviving Place's acknowledged frame")
+    }
+    close(take survivor)?
+    let done = journal_retire_stream(mut recovery, 6, clone(order), hints)?
+    let mut client = stream_service_client(sim, tasks, 87, "", "us-east-1")?
+    let mut lane = failure_result_from_rep(host_stream.stream_lane(
+        host_stream_id_to_rep(stream_law_sid()), 1, 16, store_key_to_rep(x_store)))?
+    lane.dir = host_stream.stream_key(host_stream.stream_root_dir(STREAM_SERVICE_ROOT), lane.dir)
+    failure_result_from_rep(
+        host_stream.stream_reg_read(mut lane, mut client, s3.deadline_after_ms(client, GC_OP_MS)))?
+    if !lane.reg.collecting || lane.reg.inc != done.incarnation || lane.reg.rev != done.revision ||
+        list.len(lane.reg.rows) != 0 || lane.reg.low_inc != done.incarnation || lane.reg.low_seq !=
+        1 {
+        fail("the reported retirement does not identify a drained Collecting register")
+    }
+    close_journal_service(take recovery)
+}
+
+fn fleet_interrupted_election(sim: s3.bucket.Bucket, tasks: Tasks, store: StoreId) -> Result[(),
+    Error] waits {
+    let mut client = stream_service_client(sim, tasks, 97, "", "us-east-1")?
+    let mut lane = failure_result_from_rep(host_stream.stream_lane(
+        host_stream_id_to_rep(stream_law_sid()), 1, 16, store_key_to_rep(store)))?
+    lane.dir = host_stream.stream_key(host_stream.stream_root_dir(STREAM_SERVICE_ROOT), lane.dir)
+    let deadline = s3.deadline_after_ms(client, GC_OP_MS)
+    failure_result_from_rep(host_stream.stream_reg_read(mut lane, mut client, deadline))?
+    lane.reg.rev += 1
+    lane.reg.inc += 1
+    lane.reg.collecting = true
+    lane.reg.holder = store_key_to_rep(store)
+    list.clear(mut lane.reg.rows)
+    let mut raw = replace(mut lane.body, list.new())
+    failure_result_from_rep(format.stream_register_encode(mut raw, lane.reg, lane.authority_kind))?
+    let (take election_put, _) = s3.store_if(mut client, host_stream.stream_key(lane.dir, "reg"),
+        Match(lane.tag), take raw, deadline)
+    let Applied(_) = election_put ?=> Remote else {
+        fail("could not stage the interrupted Collecting election")
+    }
+    Ok(())
+}
+
+fn fleet_retirement_fence(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
+    let mut client = stream_service_client(sim, tasks, 98, "", "us-east-1")?
+    let mut name = string.with_capacity(48)
+    let mut probe: Bytes = list.with_capacity(format.STREAM_INDEX_PROBE)
+    let mut seq = 6u64
+    let deadline = s3.deadline_after_ms(client, GC_OP_MS)
+    loop forever {
+        format.stream_batch_key(mut name, 1, seq)
+        let key = stream_service_key(clone(name))
+        let Some(()) = failure_result_from_rep(host_stream.stream_tail_range(mut client, key, 0,
+            format.STREAM_INDEX_PROBE, mut probe, deadline))? else {
+            fail("the interrupted election left the original writer unfenced")
+        }
+        match failure_result_from_rep(
+            manifest.stream_batch_head(key, probe, host_stream_id_to_rep(stream_law_sid()), 1,
+            seq))? {
+            Term(_, _) => return Ok(()),
+            Rows(_) => {
+                seq += 1
+            },
+        }
+    }
+}

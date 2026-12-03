@@ -835,6 +835,8 @@ pkg_v1.Package(
                 grant_change: Some(ReplaceNonDir([Clock, Tasks, Stdout])),
             )),
             ("store@1/store/bucket_stream_cancelled_settle_joins_worker", TestRun(root_limit: Some(268435456))),
+            ("store@1/store/fleet_stream_missing_pinned_head", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/fleet_stream_retirement_requires_drain", TestRun(root_limit: Some(536870912))),
             ("store@1/store/fleet_stream_clearance_without_row_or_pin", TestRun(root_limit: Some(402653184))),
             ("store@1/store/fleet_stream_clearance_survives_election", TestRun(root_limit: Some(536870912))),
             ("store@1/store/fleet_stream_hold_fenced_by_clearance", TestRun(root_limit: Some(402653184))),

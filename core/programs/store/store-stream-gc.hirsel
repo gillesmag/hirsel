@@ -270,8 +270,6 @@ fn stream_gc_rebuild(mut gc: StreamGcState, mut prefixes: Map[types.StoreKey, St
         }
     }
     let mut buffers = stream_tail_buffers()?
-    let mut term_body: Bytes = list.new()
-    let mut term_probe: Bytes = list.with_capacity(format.STREAM_INDEX_PROBE)
     let mut name = string.with_capacity(48)
     // Unbounded: walks batch keys from the scan cursor up to the old term.
     let mut starting_inc = true
@@ -306,8 +304,10 @@ fn stream_gc_rebuild(mut gc: StreamGcState, mut prefixes: Map[types.StoreKey, St
             }
             // An earlier election can lose its holder after the register CAS and
             // before TERM. Fence here, then read any batch that won the create.
+            types.capacity(list.try_reserve(mut buffers.slice, 72 + 16 + format.STREAM_TERM_BYTES +
+                format.BINDING_BYTES))?
             let fenced = stream_fence_incarnation(mut client, lane.dir, lane.sid, scan_inc,
-                lane.authority_kind, scan_seq, mut term_body, mut term_probe, deadline)?
+                lane.authority_kind, scan_seq, mut buffers.slice, mut buffers.index, deadline)?
             if fenced == scan_seq {
                 types.capacity(list.try_reserve(mut gc.fences, 1))?
                 list.push(mut gc.fences, (scan_inc, fenced))
@@ -537,7 +537,7 @@ fn stream_gc_poll_pins(mut s: StreamService, deadline: u64) -> Result[(), types.
             continue
         }
         // Only the pin's own Store may record ranges or authorize an ask.
-        if !types.same(capture.head.store.hi, capture.head.store.lo, store.hi, store.lo) {
+        if !stream_head_at(capture, store, place_prefix, s.client, s.lane.authority_kind) {
             continue
         }
         let ranges = stream_attach_head_ranges(attach, s.lane.sid)
@@ -569,8 +569,7 @@ fn stream_gc_poll_pins(mut s: StreamService, deadline: u64) -> Result[(), types.
                 }
             }
             if straggler {
-                if let Some(take ask) = janitor_observation(StragglerPin, capture, place_prefix,
-                    s.client, s.lane.authority_kind) {
+                if let Some(take ask) = janitor_observation(StragglerPin, capture, place_prefix) {
                     stream_push_janitor_ask(mut s, take ask)
                 }
             }

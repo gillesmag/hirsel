@@ -374,37 +374,19 @@ fn fleet_stream_index(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(format.Str
 @test
 fn fleet_stream_clearance_survives_election(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let mut spec = s3.bucket.spec(30217)
-    let third = stream_service_key(string.from("b-00000000000000000001-00000000000000000004"))
-    list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: clone(third), from: 1, count: 1,
-        until: Requested("GET", "both-queued", 1), then: Apply))
-    let sim = s3.bucket.start(tasks, c, take spec)
-    let outcome = fleet_shared_clear_run(sim, tasks, r, third)
+    let (take sim, take blocked_batch) = fleet_shared_bucket(c, tasks, 30217)
+    let outcome = fleet_shared_clear_run(sim, tasks, r, blocked_batch)
     let _ = s3.bucket.finish(take sim)
     outcome
 }
 
-fn fleet_shared_clear_run(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, third: String) -> Result[
-    (), Error] waits {
+fn fleet_shared_clear_run(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, blocked_batch: String) ->
+    Result[(), Error] waits {
     let mut service = stream_gc_service(sim, tasks, r, 80, 6, 8, 512)?
-    stream_gc_make_place(sim, tasks, r, 81, "pX/")?
-    stream_gc_make_place(sim, tasks, r, 82, "pY/")?
-    let mut x = stream_gc_open_attached(sim, tasks, r, mut service, 83, "pX/")?
-    let mut y = stream_gc_open_attached(sim, tasks, r, mut service, 84, "pY/")?
-    stream_gc_make_place(sim, tasks, r, 93, "park/")?
-    let mut parked = stream_gc_open_attached(sim, tasks, r, mut service, 94, "park/")?
+    let (take x, take y, _) = fleet_shared_writers(sim, tasks, r, mut service, blocked_batch)?
     let x_store = x.store
     let y_store = y.store
     let y_epoch = claim_of(y)?.epoch
-    let park_ticket = stream_unhold_commit_ticket(mut parked, 1)?
-    result.unwrap(s3.sim.requested(sim.endpoint, "PUT", third, 1))
-    let tx = stream_unhold_commit_ticket(mut x, 1)?
-    let ty = stream_unhold_commit_ticket(mut y, 1)?
-    stream_service_marker(sim, tasks, "both-queued")?
-    durable(mut x, tx)?
-    durable(mut y, ty)?
-    durable(mut parked, park_ticket)?
-    close(take parked)?
     let mut eraser = stream_service_client(sim, tasks, 86, "pX/", "us-east-1")?
     let request = fleet_stream_request(mut eraser, r, "pX/")?
     let token = StoreId(hi: 77, lo: 1)
@@ -486,4 +468,35 @@ fn fleet_assert_shared_pin(checkpoint_body: format.XIndex, x: StoreId, y: StoreI
         fail("the checkpoint lost a frame location or the fixture did not share batch five")
     }
     Ok(())
+}
+
+fn fleet_shared_bucket(c: Clock, tasks: Tasks, seed: u64) -> (s3.bucket.Bucket, String) waits {
+    let mut spec = s3.bucket.spec(seed)
+    let blocked_batch = stream_service_key(
+        string.from("b-00000000000000000001-00000000000000000004"))
+    list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: clone(blocked_batch), from: 1,
+        count: 1, until: Requested("GET", "both-queued", 1), then: Apply))
+    let sim = s3.bucket.start(tasks, c, take spec)
+    (take sim, take blocked_batch)
+}
+
+fn fleet_shared_writers(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mut service: JournalService,
+    blocked_batch: String) -> Result[(Db, Db, StoreId), Error] waits {
+    stream_gc_make_place(sim, tasks, r, 81, "pX/")?
+    stream_gc_make_place(sim, tasks, r, 82, "pY/")?
+    let mut x = stream_gc_open_attached(sim, tasks, r, mut service, 83, "pX/")?
+    let mut y = stream_gc_open_attached(sim, tasks, r, mut service, 84, "pY/")?
+    stream_gc_make_place(sim, tasks, r, 93, "park/")?
+    let mut parked = stream_gc_open_attached(sim, tasks, r, mut service, 94, "park/")?
+    let parking_store = parked.store
+    let park_ticket = stream_unhold_commit_ticket(mut parked, 1)?
+    result.unwrap(s3.sim.requested(sim.endpoint, "PUT", blocked_batch, 1))
+    let tx = stream_unhold_commit_ticket(mut x, 1)?
+    let ty = stream_unhold_commit_ticket(mut y, 1)?
+    stream_service_marker(sim, tasks, "both-queued")?
+    durable(mut x, tx)?
+    durable(mut y, ty)?
+    durable(mut parked, park_ticket)?
+    close(take parked)?
+    Ok((take x, take y, parking_store))
 }

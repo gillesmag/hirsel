@@ -466,7 +466,7 @@ fn stream_orphan_head_poll(mut s: StreamService, store: types.StoreKey, epoch: u
     }
     // A different Store at the remembered prefix is not this row's Place:
     // neither its pair nor its ATTACH may clear the row or authorize an ask.
-    if !types.same(capture.head.store.hi, capture.head.store.lo, store.hi, store.lo) {
+    if !stream_head_at(capture, store, place_prefix, s.client, s.lane.authority_kind) {
         return Ok(())
     }
     let obs_epoch = capture.head.pair.epoch
@@ -490,8 +490,7 @@ fn stream_orphan_head_poll(mut s: StreamService, store: types.StoreKey, epoch: u
         None
     }
     if still_live && aged {
-        if let Some(take ask) = janitor_observation(OrphanHold, capture, place_prefix, s.client,
-            s.lane.authority_kind) {
+        if let Some(take ask) = janitor_observation(OrphanHold, capture, place_prefix) {
             stream_push_janitor_ask(mut s, take ask)
         }
     }

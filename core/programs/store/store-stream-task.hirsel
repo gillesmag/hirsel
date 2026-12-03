@@ -288,6 +288,10 @@ fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] w
                 let applied = stream_clear_removal(mut s, request)
                 let _ = channel.send(answers, take applied)
             },
+            Ok(RetireStream(sid, take known, take answers)) => {
+                let retired = stream_retire_order(mut s, sid, known)
+                let _ = channel.send(answers, take retired)
+            },
             Ok(StopService) => return Ok(false),
             Error(_) => return Ok(true),
         }
