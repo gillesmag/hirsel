@@ -1,6 +1,9 @@
 //! Running a built Hirsel executable with the host services its launch section
 //! declares. The compiler writes the section; this crate reads it and holds no
 //! compiler, evaluator or package code.
+#[cfg(test)]
+hirsel_guard::install!();
+
 use object::{Object as _, ObjectSection as _, read::ReadCache};
 use std::{
     ffi::OsString,

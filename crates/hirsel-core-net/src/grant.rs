@@ -1,5 +1,5 @@
 use crate::{
-    AddressDirection, AddressFamily, Name, Pattern, RULE_SYNTAX, Reach, Rule, RuleRow, TlsRule,
+    AddressDirection, AddressFamily, RULE_SYNTAX, Reach, ResolveRule, Rule, RuleRow, TlsRule,
     TlsTrust,
 };
 use std::collections::BTreeMap;
@@ -145,41 +145,6 @@ impl NetGrant {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct ResolveRule(Box<[Pattern]>);
-
-impl ResolveRule {
-    pub fn new(patterns: &str) -> Option<Self> {
-        Some(Self(Pattern::parse_list(patterns)?))
-    }
-
-    /// A served Net's root rule: every name.
-    pub fn served() -> Self {
-        Self(Box::new([Pattern::Any]))
-    }
-
-    fn parse(text: &str) -> Option<Self> {
-        let mut words = text.split_whitespace();
-        match (words.next(), words.next(), words.next()) {
-            (Some("Resolve"), Some(patterns), None) => Self::new(patterns),
-            _ => None,
-        }
-    }
-
-    pub fn permits(&self, name: &Name) -> bool {
-        self.0.iter().any(|pattern| pattern.covers(name))
-    }
-
-    fn intersect(&self, other: &Self) -> Option<Self> {
-        let patterns = Pattern::intersection(&self.0, &other.0);
-        (!patterns.is_empty()).then_some(Self(patterns))
-    }
-
-    pub fn pattern_text(&self) -> String {
-        Pattern::list_text(&self.0)
-    }
-}
-
 /// An immutable Net grant rule in the launcher and the runtime.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum GrantRule {
@@ -295,7 +260,7 @@ impl GrantRule {
         match self {
             Self::Address(_) => 37,
             Self::Tls(rule) | Self::TlsClient(rule) => 37 + rule.pattern_bytes(),
-            Self::Resolve(rule) => 37 + Pattern::list_bytes(&rule.0),
+            Self::Resolve(rule) => 37 + rule.pattern_bytes(),
             Self::Unix(rule) => rule.endpoint().map_or(8, |(root, path)| {
                 (8 + root.len() as u64 + path.len() as u64).next_multiple_of(8)
             }),

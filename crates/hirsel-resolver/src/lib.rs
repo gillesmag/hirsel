@@ -7,7 +7,16 @@ use std::{
     ptr,
 };
 
-pub use crate::host::launcher_api::*;
+#[cfg(test)]
+hirsel_guard::install!();
+
+mod host;
+mod names;
+mod sts_source;
+
+pub use host::*;
+pub use names::{Name, Pattern, ResolveRule};
+pub use sts_source::StsSource;
 
 pub type Binding = [u8; 32];
 #[derive(Debug, Eq, PartialEq)]

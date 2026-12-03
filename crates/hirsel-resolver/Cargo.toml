@@ -1,0 +1,15 @@
+[package]
+name = "hirsel-resolver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+libc = { version = "0.2", default-features = false }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }

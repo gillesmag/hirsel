@@ -1,7 +1,7 @@
 //! Private launcher channel. A one-byte service selector travels atomically with
 //! its connected stream. Runner owns the lifecycle stream. Each lookup has a
 //! fresh reply stream, so overlapping and abandoned calls cannot exchange answers.
-use crate::resolver::{Answer, Binding, Failure};
+use crate::{Answer, Binding, Failure};
 use std::{
     ffi::{CStr, CString},
     io::{self, Read, Write},
@@ -274,7 +274,7 @@ impl Broker {
             instance,
             rules,
             endpoints,
-            lookup: crate::resolver::getaddrinfo,
+            lookup: crate::getaddrinfo,
         }
     }
 

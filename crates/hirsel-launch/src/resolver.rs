@@ -1,9 +1,6 @@
 //! The launcher's resolver. The child cannot select a different launch, invent a
 //! credential endpoint or extend its Net ceiling.
-use hirsel_core_net::{
-    CredSource, ResolveRule,
-    resolver::{self as wire, Instance},
-};
+use hirsel_resolver::{self as wire, Instance, ResolveRule, StsSource};
 use std::{
     collections::BTreeMap,
     io::{self, Read},
@@ -29,9 +26,8 @@ impl Ceiling {
 
     /// Admit the STS endpoint of a credential source, bound to that source.
     pub fn credential(&mut self, source: &str) {
-        if let Ok(parsed) = CredSource::parse(source)
-            && parsed.needs_resolver()
-            && let CredSource::Sts(sts) = parsed
+        if let Some(sts) = StsSource::parse(source)
+            && sts.needs_resolver()
         {
             self.endpoints.insert(
                 hirsel_core_ids::hex::encode(&wire::cred_binding(source)),
@@ -103,3 +99,7 @@ impl Ceiling {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "resolver_tests.rs"]
+mod tests;

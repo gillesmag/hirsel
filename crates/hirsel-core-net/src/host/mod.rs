@@ -47,15 +47,6 @@ pub mod darwin_spawn {
     pub use super::darwin::spawn::{Actions, Attributes, spawn};
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-mod launcher;
-/// The Place's private channel to its launcher. An iOS app has no launcher,
-/// so this is empty there.
-pub mod launcher_api {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub use super::launcher::*;
-}
-
 /// A pipe whose read end goes to the child and whose write end stays nonblocking.
 pub fn secret_rights_pipe() -> std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
     use std::{

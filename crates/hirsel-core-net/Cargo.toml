@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-config-schema = { path = "../hirsel-config-schema" }
+hirsel-resolver = { path = "../hirsel-resolver" }
 libc = { version = "0.2", default-features = false }
 serde = { version = "1", features = ["derive"] }
 ring = "=0.17.14"
