@@ -569,6 +569,7 @@ fn across_tasks(tasks: Tasks) -> Result[(), ()] waits {
 }
 
 include!("test_run_workspace_native.rs");
+include!("test_run_manifest_native.rs");
 
 fn package_test_row(output: (Option<i32>, String, String), status: i32) -> serde_json::Value {
     assert_eq!(output.0, Some(status), "{}\n{}", output.1, output.2);
@@ -796,33 +797,6 @@ fn package_l14_a_rename_reaches_images_sites_and_the_recipe() {
         renamed,
         PackageLaw::pass(cold.run(&["build", "--emit", "recipe", "work/app"]))
     );
-}
-
-#[test]
-fn package_manifest_refusals_follow_workspace_member_and_key_order() {
-    let law = PackageLaw::new();
-    law.write(
-        "work/hirsel.hcfg",
-        "pkg_v1.Workspace(members: [\"zeta\", \"alpha\"])\n",
-    );
-    law.write(
-        "work/zeta/hirsel.hcfg",
-        "pkg_v1.Package(zzz: true, aaa: true, name: \"local/zeta\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [], dependencies: [])\n",
-    );
-    law.library("work/alpha", "Alpha", "1.0.0", PACKAGE_X_SOURCE, "");
-
-    for directory in ["work", "work/zeta"] {
-        PackageLaw::refuse(
-            law.run(&["lock", directory]),
-            concat!(
-                "work/zeta/hirsel.hcfg: Invalid(\"unknown field\") at  (bytes 26..29)\n",
-                "hirsel: work/zeta/hirsel.hcfg: Invalid(\"unknown field\") at  (bytes 15..18)\n",
-                "hirsel: work/alpha/hirsel.hcfg: package.name: \"Alpha\" is not ",
-                "a scoped or local name",
-            ),
-        );
-        assert!(!law.path("work/hirsel.lock").exists());
-    }
 }
 
 #[test]

@@ -410,19 +410,19 @@ pub fn main(f: Foreign[laws.Box]) -> Result[(), Exit] {
     manifest(original.replace("Contained(", "Native("));
     refused(
         ContainedExecution::engines()[0],
-        &|line| line.contains("Invalid(\"unknown field\") at foreign"),
+        &|line| line.ends_with(": foreign: unknown field `file`"),
         "FW20 native with contained fields",
     );
     manifest(original.replace("Contained(", "Other("));
     refused(
         ContainedExecution::engines()[0],
-        &|line| line.contains("Invalid(\"unexpected data case\") at foreign"),
+        &|line| line.ends_with(": foreign: unexpected data case"),
         "FW20 variant",
     );
     manifest(original.replace("file: \"box.wasm\"", "archives: []"));
     refused(
         ContainedExecution::engines()[0],
-        &|line| line.contains("Invalid(\"unknown field\") at foreign"),
+        &|line| line.ends_with(": foreign: unknown field `archives`"),
         "FW20 fields",
     );
 }
