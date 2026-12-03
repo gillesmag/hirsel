@@ -116,7 +116,7 @@ pub fn replay() -> runner.ReplayEntry[jwtbind.PublicGrant, Tables] {
     runner.replay_entry(code.describe(register), code.describe(schema), PLACE_BYTES)
 }
 
-fn websocket_origin(a: Args) -> Result[std.http_origin.OriginPolicy, Exit] {
+fn websocket_origin(a: Args, errors: Stderr) -> Result[std.http_origin.OriginPolicy, Exit] waits {
     let invalid = Exit(status: 2u8)
     let mut origins: List[String] = list.new()
     let mut i = 0u64
@@ -124,6 +124,8 @@ fn websocket_origin(a: Args) -> Result[std.http_origin.OriginPolicy, Exit] {
         if option.unwrap(args.get(a, i)) == "--origin" {
             i += 1
             let Some(origin) = args.get(a, i) else {
+                let _ = stderr.write(errors,
+                    "hirsel dev: --origin needs a value, e.g. -- --origin http://127.0.0.1:8000")
                 return Error(invalid)
             }
             list.push(mut origins, string.from(origin))
@@ -131,6 +133,8 @@ fn websocket_origin(a: Args) -> Result[std.http_origin.OriginPolicy, Exit] {
         i += 1
     }
     if list.len(origins) == 0 {
+        let _ = stderr.write(errors,
+            "hirsel dev: the Place requires an origin policy; pass -- --origin <origin>, e.g. -- --origin http://127.0.0.1:8000")
         return Error(invalid)
     }
     Ok(std.http_origin.origin_policy(take origins, false) ?=> |_error| invalid)
@@ -155,18 +159,18 @@ fn serve(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, tasks
     runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
         runner.Ended, runner.MainError] waits {
         let setup = configuration(directory, web, net, clock, random, tasks, args, trace_sink)?
-        let config = serving(take setup, clock, args)?
+        let config = serving(take setup, clock, args, errors)?
         Ok(runner.serve_installed(args, take config, take stop, result.unwrap(runner.status_root()),
             errors) ?=> Start)
     })
 }
 
 // The serving arguments, the binding and its grants: an install reads none of them.
-fn serving(take setup: runner.PlaceSetup[jwtbind.PublicGrant, Tables, ()], clock: Clock,
-    args: Args) -> Result[runner.PlaceConfig[jwtbind.PublicGrant, Tables, jwtbind.PublicGrant, ()],
-    runner.MainError] {
+fn serving(take setup: runner.PlaceSetup[jwtbind.PublicGrant, Tables, ()], clock: Clock, args: Args,
+    errors: Stderr) -> Result[runner.PlaceConfig[jwtbind.PublicGrant, Tables, jwtbind.PublicGrant,
+    ()], runner.MainError] waits {
     let mut config = take setup
-    config.session.socket = std.wsock.defaults(websocket_origin(args) ?=> Usage)
+    config.session.socket = std.wsock.defaults(websocket_origin(args, errors) ?=> Usage)
     Ok(runner.place_config(take config,
         Some(runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)),
         Some(grants(auth.local_verifier(clock)))))

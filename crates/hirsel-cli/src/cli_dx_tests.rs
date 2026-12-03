@@ -128,6 +128,27 @@ fn inspect_option_validation_handles_module_and_filter() {
 }
 
 #[test]
+fn explain_suggests_the_nearest_rule_for_a_misspelled_id() {
+    use crate::cli_tools::nearest_rule;
+    assert_eq!(nearest_rule("LANG4"), Some("LANG-4"));
+    assert_eq!(nearest_rule("OWN7"), Some("OWN-7"));
+    assert_eq!(nearest_rule("LAN-7"), Some("LANG-7"));
+    assert_eq!(nearest_rule("not-a-rule"), None);
+    // Module names keep their own explanation path.
+    assert_eq!(nearest_rule("clock"), None);
+}
+
+#[test]
+fn explain_library_known_matches_the_module_aliases() {
+    use crate::cli_tools::library_known;
+    assert!(library_known("clock"));
+    assert!(library_known("std.string"));
+    assert!(library_known("Bytes"));
+    assert!(!library_known("LANG4"));
+    assert!(!library_known("net.listen"));
+}
+
+#[test]
 fn command_schemas_keep_documented_flag_ownership_and_defaults() {
     use hirsel_cli_args::{CompilerOption, Invocation, ServeOption};
     use hirsel_core_ids::prof_settings::MemMode;

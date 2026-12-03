@@ -446,8 +446,13 @@ pub(super) fn run(
             }
             let status = match (stdin, paths.is_empty()) {
                 (true, true) => crate::cli_tools::format_stdin(action, source_mode)?,
+                // `check`, `test`, `audit` and `build` all default to the current
+                // package; fmt is the same content command, so it does too.
+                (false, true) => {
+                    crate::cli_tools::format(&[(PathBuf::from("."), source_mode)], action)?
+                }
                 (false, false) => crate::cli_tools::format(&paths, action)?,
-                _ => return Err("fmt requires paths (FILE or DIR) or --stdin".into()),
+                (true, false) => return Err("fmt --stdin takes no paths".into()),
             };
             conclude(Outcome::Exit(status))
         }

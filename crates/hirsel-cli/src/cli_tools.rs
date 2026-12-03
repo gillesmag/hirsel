@@ -179,6 +179,14 @@ pub fn explain(
     } else {
         let id = rule.ok_or("explain requires a rule or --list")?;
         let Some(rule) = hirsel_core_diag::rule(id) else {
+            if !library_known(id)
+                && let Some(nearest) = nearest_rule(id)
+            {
+                return Err(format!(
+                    "unknown rule `{id}`; did you mean `{nearest}`? (`hirsel explain {nearest}`)"
+                )
+                .into());
+            }
             return explain_library(id, json);
         };
         let example = hirsel_core_diag::example(rule.id);
@@ -210,6 +218,53 @@ pub fn explain(
     Ok(())
 }
 
+/// The nearest catalogued rule for a misspelled ID, within the same edit-distance
+/// threshold the driver uses for name suggestions.
+fn nearest_rule(written: &str) -> Option<&'static str> {
+    let written = written.to_lowercase();
+    let limit = (written.chars().count() / 3).max(1);
+    let mut best: Option<(usize, &'static str)> = None;
+    for rule in hirsel_core_diag::rules() {
+        let id = rule.id.to_lowercase();
+        if written.chars().count().abs_diff(id.chars().count()) > limit {
+            continue;
+        }
+        let distance = hirsel_core_driver::diagnostics::spelling_distance(&written, &id);
+        if distance <= limit && best.is_none_or(|(best, _)| distance < best) {
+            best = Some((distance, rule.id));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+/// The module path `explain_library` resolves a library name to.
+fn library_module(name: &str) -> String {
+    match name {
+        "Args" => "args".to_owned(),
+        "Bytes" => "core".to_owned(),
+        _ => name
+            .strip_prefix("std.")
+            .or_else(|| name.strip_prefix("std/"))
+            .or_else(|| name.strip_prefix("core."))
+            .or_else(|| name.strip_prefix("core/"))
+            .unwrap_or(name)
+            .replace('.', "/"),
+    }
+}
+
+/// Whether `explain_library` resolves `name` to a declared core or std module.
+fn library_known(name: &str) -> bool {
+    use hirsel_bundled::{SOURCES, STD_SOURCES};
+    let module = library_module(name);
+    let prefix = format!("{module}/");
+    SOURCES
+        .iter()
+        .any(|(path, _)| *path == module || path.starts_with(&prefix))
+        || STD_SOURCES
+            .iter()
+            .any(|(path, _)| *path == module || path.starts_with(&prefix))
+}
+
 fn explain_library(name: &str, json: bool) -> Result<(), Box<dyn std::error::Error>> {
     use hirsel_bundled::{SOURCES, STD_SOURCES};
 
@@ -224,17 +279,7 @@ fn explain_library(name: &str, json: bool) -> Result<(), Box<dyn std::error::Err
         ).into());
     }
 
-    let normalized = match name {
-        "Args" => "args".to_owned(),
-        "Bytes" => "core".to_owned(),
-        _ => name
-            .strip_prefix("std.")
-            .or_else(|| name.strip_prefix("std/"))
-            .or_else(|| name.strip_prefix("core."))
-            .or_else(|| name.strip_prefix("core/"))
-            .unwrap_or(name)
-            .replace('.', "/"),
-    };
+    let normalized = library_module(name);
     let module = normalized.as_str();
     let prefix = format!("{module}/");
     let core = SOURCES

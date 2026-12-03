@@ -86,6 +86,18 @@ impl Watch {
             if self.missing && event.events().intersects(R::CREATE | R::MOVED_TO) {
                 wake = Wake::Reconcile;
             }
+            // A new source file or a new directory under a watched package
+            // directory changes the file set discovery reads, even when the
+            // package already resolves: rescan instead of waiting for the
+            // periodic deadline. The dev state directory stays invisible.
+            if event.events().intersects(R::CREATE | R::MOVED_TO)
+                && let Some(name) = event.file_name()
+                && let Some((dir, _)) = self.names.get(&event.wd())
+                && let name = std::ffi::OsStr::from_bytes(name.to_bytes())
+                && changes_sources(event.events(), dir, name)
+            {
+                wake = Wake::Reconcile;
+            }
             if let Some(name) = event.file_name()
                 && let Some((dir, names)) = self.names.get(&event.wd())
                 && let name = std::ffi::OsStr::from_bytes(name.to_bytes())
@@ -103,5 +115,56 @@ impl Watch {
             }
         }
         Ok(wake)
+    }
+}
+
+/// Whether a create or move-in event adds a source file or a directory to the
+/// package's discovered file set. The dev state directory stays invisible.
+fn changes_sources(events: R, dir: &std::path::Path, name: &std::ffi::OsStr) -> bool {
+    events.intersects(R::CREATE | R::MOVED_TO)
+        && name != ".hirsel-dev"
+        && (name.as_bytes().ends_with(b".hirsel") || events.contains(R::ISDIR))
+        && !dir
+            .components()
+            .any(|part| part.as_os_str() == ".hirsel-dev")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn os(name: &str) -> &std::ffi::OsStr {
+        std::ffi::OsStr::new(name)
+    }
+
+    #[test]
+    fn a_created_source_file_reconciles_an_already_resolving_package() {
+        let dir = std::path::Path::new("app/src");
+        assert!(changes_sources(R::CREATE, dir, os("new_mod.hirsel")));
+        assert!(changes_sources(R::MOVED_TO, dir, os("moved.hirsel")));
+    }
+
+    #[test]
+    fn a_created_directory_reconciles_but_the_dev_state_directory_does_not() {
+        let dir = std::path::Path::new("app/src");
+        assert!(changes_sources(R::CREATE | R::ISDIR, dir, os("nested")));
+        assert!(!changes_sources(
+            R::CREATE | R::ISDIR,
+            dir,
+            os(".hirsel-dev")
+        ));
+        assert!(!changes_sources(
+            R::CREATE | R::ISDIR,
+            std::path::Path::new("app/.hirsel-dev"),
+            os("stores")
+        ));
+    }
+
+    #[test]
+    fn unrelated_and_removal_events_keep_the_per_file_wake() {
+        let dir = std::path::Path::new("app");
+        assert!(!changes_sources(R::CREATE, dir, os("notes.txt")));
+        assert!(!changes_sources(R::MODIFY, dir, os("main.hirsel")));
+        assert!(!changes_sources(R::DELETE, dir, os("gone.hirsel")));
     }
 }
