@@ -90,8 +90,8 @@ fn csim_index_conversion_scenario(tasks: Tasks) -> Result[(), String] waits {
     let (c, _hand) = provide.clock(0, 0)
     let r = provide.random(world_seed)
     let options = csim_index_options()
-    let (clean, clean_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(
-        world_seed), CSIM_ROOM)
+    let (clean, clean_server) = sim_disk_mount(tasks, c, std.sim.fs.new(),
+        std.sim.world.plan(world_seed), CSIM_ROOM)
     host.mkdir(clean, "s") ?=> |_| "crash sim index conversion: setup mkdir failed"
     host.sync_dir(clean) ?=> |_| "crash sim index conversion: setup sync_dir failed"
     let setup_dir = host.open_dir(clean,
@@ -131,8 +131,8 @@ fn csim_index_conversion_scenario(tasks: Tasks) -> Result[(), String] waits {
             let mut cut = std.sim.world.plan(world_seed + 100 + round)
             std.sim.fs.crash(mut image, mut cut)
         }
-        let (after, after_server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(
-            world_seed + 200 + round), CSIM_ROOM)
+        let (after, after_server) = sim_disk_mount(tasks, c, take image,
+            std.sim.world.plan(world_seed + 200 + round), CSIM_ROOM)
         let after_dir = host.open_dir(after,
             "s") ?=> |_| "crash sim index conversion: reopen open_dir failed"
         let mut reopened = open_funded(tasks, after_dir, c, r, clone(
@@ -146,5 +146,159 @@ fn csim_index_conversion_scenario(tasks: Tasks) -> Result[(), String] waits {
         close(take reopened) ?=> |_| "crash sim index conversion: close after reopen failed"
         image = sim_disk_unmount(take after, take after_server)
     }
+    Ok(())
+}
+
+// ---- cut, edit, retire, crash (S4 throughput; AP6, AP16) --------------------
+// A cut writes only the subtrees whose stamp it has not recorded, then retires
+// the journal segments it covers. An edit applied in place must therefore
+// leave a new stamp on every page from the edited leaf up to the root. The
+// bug this catches is an in-place edit that keeps a page's stamp: the next
+// cut skips that subtree, retires the segment holding the edit's frame, and
+// after a crash the row is gone although its commit was durable.
+//
+// Each case runs a base cut, one edit planned in place, a second cut, a check
+// that every journal segment present before that cut is gone, then a crash
+// and a reopen that must read the edit. The cases cover three positions in
+// the key range, an edit that keeps the row's width and one that shrinks it,
+// and an edit made alone and one made while a Snapshot holds the head's
+// pages (the writer then edits a private copy of each page).
+const CER_ANCHORS: Inline[u64, 3] = [0, 10, 20]
+
+fn cer_segments(root: Dir) -> Result[List[String], String] waits {
+    let files = twin_disk(root)?
+    let mut names: List[String] = list.new()
+    for (name, _) in files {
+        if string.starts_with(name, "j-") && !string.ends_with(name, ".end") {
+            list.push(mut names, clone(name))
+        }
+    }
+    Ok(take names)
+}
+
+fn cer_commit(mut db: Db, rows: Table[u64, Bytes], edits: List[(u64, Option[u8])]) -> Result[(),
+    String] waits {
+    let job = TwinPut(table: clone(rows), edits: clone(edits))
+    let on = main_branch(db)
+    let outcome = run_on(mut db, on, Some(CSIM_TX_STEPS), copy_env(job),
+        twin_body) ?=> |_| "cut, edit, retire, crash: a commit failed"
+    let Committed(done) = take outcome else {
+        return Error("cut, edit, retire, crash: a commit did not commit")
+    }
+    durable(mut db, done.ticket) ?=> |_| "cut, edit, retire, crash: a commit did not become durable"
+    Ok(())
+}
+
+fn cer_cut(mut db: Db) -> Result[(), String] waits {
+    let t = checkpoint(mut db) ?=> |_| "cut, edit, retire, crash: a cut failed"
+    durable(mut db, t) ?=> |_| "cut, edit, retire, crash: a cut did not become durable"
+    Ok(())
+}
+
+fn cer_expect(db: Db, rows: Table[u64, Bytes], model: Map[u64, u8]) -> Result[(), String] waits {
+    let got = csim_read(db, rows, arc.new(snapshot(
+        db))) ?=> |_| "cut, edit, retire, crash: the head could not be read"
+    if csim_rows_equal(got, map_copy(model)) {
+        Ok(())
+    } else {
+        Error("cut, edit, retire, crash: an in-place edit covered by a cut was lost in the crash")
+    }
+}
+
+fn csim_cut_edit_retire_scenario(tasks: Tasks) -> Result[(), String] waits {
+    let world_seed = 3920u64
+    let (c, _hand) = provide.clock(0, 0)
+    let r = provide.random(world_seed)
+    let options = csim_index_options()
+    let (clean, clean_server) = sim_disk_mount(tasks, c, std.sim.fs.new(),
+        std.sim.world.plan(world_seed), CSIM_ROOM)
+    host.mkdir(clean, "s") ?=> |_| "cut, edit, retire, crash: setup mkdir failed"
+    host.sync_dir(clean) ?=> |_| "cut, edit, retire, crash: setup sync_dir failed"
+    let setup_dir = host.open_dir(clean,
+        "s") ?=> |_| "cut, edit, retire, crash: setup open_dir failed"
+    let mut setup_db = open_funded(tasks, setup_dir, c, r, clone(
+        options)) ?=> |_| "cut, edit, retire, crash: setup open failed"
+    let rows = csim_schema(mut setup_db) ?=> |_| "cut, edit, retire, crash: setup schema failed"
+    // Every key starts with a 408-byte row, so the rows span several leaves.
+    let mut model: Map[u64, u8] = map.new()
+    let mut base: List[(u64, Option[u8])] = list.new()
+    for k in 0u64 .. CSIM_KEYS {
+        list.push(mut base, (k, Some(1u8)))
+        map.insert(mut model, k, 1u8)
+    }
+    cer_commit(mut setup_db, rows, base)?
+    close(take setup_db) ?=> |_| "cut, edit, retire, crash: setup close failed"
+    let mut image = sim_disk_unmount(take clean, take clean_server)
+    let mut round = 0u64
+    for anchor in CER_ANCHORS {
+        for shape in 0u64 .. 4 {
+            round += 1
+            // Shapes 0 and 1 replace the anchor's row at the same width;
+            // shapes 2 and 3 shrink a neighbour's row to 8 bytes. Odd shapes
+            // run while a Snapshot holds the head.
+            let shrink = shape >= 2
+            let held = shape % 2 == 1
+            let key = if shrink {
+                anchor + shape - 1
+            } else {
+                anchor
+            }
+            let mut new = 4u8
+            if !shrink {
+                if let Some(old) = map.get(model, key) {
+                    new = old + 4
+                }
+            }
+            let (root, server) = sim_disk_mount(tasks, c, take image,
+                std.sim.world.plan(world_seed + round), CSIM_ROOM)
+            let dir = host.open_dir(root, "s") ?=> |_| "cut, edit, retire, crash: open_dir failed"
+            let mut db = open_funded(tasks, dir, c, r, clone(
+                options)) ?=> |_| "cut, edit, retire, crash: open failed"
+            cer_expect(db, rows, model)?
+            cer_cut(mut db)?
+            let before = cer_segments(root)?
+            let mut edits: List[(u64, Option[u8])] = list.new()
+            list.push(mut edits, (key, Some(new)))
+            let (_, in_place) = twin_probe(mut db, 0,
+                TwinPut(table: clone(rows), edits: clone(edits)), None, None)
+            if !in_place {
+                return Error(
+                    "cut, edit, retire, crash: the edit was not planned in place, so the case checks nothing")
+            }
+            let holder: Option[Snapshot] = if held {
+                Some(snapshot(db))
+            } else {
+                None
+            }
+            cer_commit(mut db, rows, edits)?
+            let _ = take holder
+            map.insert(mut model, key, new)
+            cer_cut(mut db)?
+            let after = cer_segments(root)?
+            if list.len(before) == 0 {
+                return Error("cut, edit, retire, crash: no journal segment held the edit")
+            }
+            for name in before {
+                if list.contains(after, name) {
+                    return Error(
+                        "cut, edit, retire, crash: the cut kept the segment holding the edit, so the case checks nothing")
+                }
+            }
+            drop(take db)
+            image = sim_disk_unmount(take root, take server)
+            if round % 2 == 1 {
+                let mut cut = std.sim.world.plan(world_seed + 100 + round)
+                std.sim.fs.crash(mut image, mut cut)
+            }
+        }
+    }
+    let (root, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(world_seed + 99),
+        CSIM_ROOM)
+    let dir = host.open_dir(root, "s") ?=> |_| "cut, edit, retire, crash: final open_dir failed"
+    let ended_db = open_funded(tasks, dir, c, r,
+        options) ?=> |_| "cut, edit, retire, crash: final open failed"
+    cer_expect(ended_db, rows, model)?
+    close(take ended_db) ?=> |_| "cut, edit, retire, crash: final close failed"
+    let _ = sim_disk_unmount(take root, take server)
     Ok(())
 }

@@ -262,7 +262,7 @@ fn rt_put(at: u64, key: u64) -> CsimStep {
     // CS_PUT with b % 3 == 0 writes one row: key (7a + b) % 24, edit
     // (5a + 3b + at) % 256. Pick the first (a, b) giving this key and an
     // inline value of the widest inline band.
-    for band in[2u64, 1u64, 0u64] {
+    for band in [2u64, 1u64, 0u64] {
         for third in 0u64 .. 8 {
             let b = third * 3
             for a in 0u64 .. 24 {
@@ -306,8 +306,9 @@ fn rt_plan() -> CsimPlan {
     list.push(mut steps, CsimStep(op: CS_CUT, a: 0, b: 0))
     list.push(mut steps, CsimStep(op: CS_CRASH, a: 0, b: 0))
     list.push(mut steps, CsimStep(op: CS_CUT, a: 0, b: 0))
-    let weights: Inline[u64, 17] =[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    CsimPlan(options: take options, weights, swarm: csim_calm(), steps: take steps)
+    let weights: Inline[u64, 17] = [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    CsimPlan(options: take options, weights, swarm: csim_calm(), steps: take steps,
+        mid_step_kill: false)
 }
 
 // The crash sim's oracles (a)-(d) hold over the plan, and its trace goes to

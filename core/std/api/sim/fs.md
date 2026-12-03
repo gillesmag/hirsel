@@ -93,3 +93,11 @@ in serving order. Renames and directory
 syncs include the directory's current names and their inode identities.
 A failed sync does not enter this trace, even if its persistence outcome
 is unknown to the caller. The server returns when the mount closes.
+
+`serve_tapped_gated(mut fs, mut plan, c, take port, take tap, take gates, ops)`
+serves like `serve_tapped` and accepts `ServeGate` commands (`ArmStop(after,
+scope, fired)` and `Disarm`) on `gates` to freeze the mount before served op
+`after` within `GateScope` (`AllOps`, `WriteOrBarrier`, `BarriersAndRenames`,
+or `SyncDirs`, covering `rename`, `sync`, and `sync_dir`), replying `Closed`
+to op `after` and later ops, signaling `true` on `fired`, and publishing
+cumulative `GateCounts` to `ops`.

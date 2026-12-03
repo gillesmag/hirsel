@@ -261,6 +261,11 @@ pub fn rest_fault(mut p: Plan) -> bool noalloc {
     p.rest.rot != 0 && pick(mut p, 10000) < p.rest.rot
 }
 
+/// Rate band for a swarm draw. `SoakProfile` uses low per-10,000 rates
+/// (`2^k`, 1–8) suited to long soaks; `FaultProfile` draws high-density
+/// write (`{0, 100, 500, 1000}`) and rot (`{0, 1000, 5000}`) rates.
+pub type SwarmProfile: send = SoakProfile | FaultProfile
+
 /// One seed's fault mix (swarm testing, Groce et al. 2012): which fault kinds
 /// are on and how often. `swarm` makes it as a pure function of its seed, so
 /// the seed reproduces it. `eio` and `sync_unknown` are chances per 1,000
@@ -268,6 +273,7 @@ pub fn rest_fault(mut p: Plan) -> bool noalloc {
 /// drawn site; `writes` and `rest` are the plan's rates. A zero is off.
 pub type Swarm: send {
     seed: u64,
+    profile: SwarmProfile,
     eio: u64,
     sync_unknown: u64,
     writes: WriteFaults,
@@ -285,31 +291,65 @@ fn kind_index(f: Fault) -> u64 noalloc {
     }
 }
 
-/// Draws the swarm for `seed` over the kinds a harness's oracles can excuse.
-/// Each of the six kinds, in `Fault` order, is on with chance 1/2 and then
-/// takes one of four rates; a kind outside `kinds` stays off but still
+/// Draws the soak-profile swarm for `seed` over the kinds a harness's oracles
+/// can excuse. Each of the six kinds, in `Fault` order, is on with chance 1/2
+/// and then takes one of four rates; a kind outside `kinds` stays off but still
 /// consumes its draws, so a kind's setting depends only on the seed.
 pub fn swarm(seed: u64, kinds: List[Fault]) -> Swarm noalloc {
-    let mut wanted: Inline[bool, 6] =[false, false, false, false, false, false]
+    swarm_with_profile(seed, kinds, SoakProfile)
+}
+
+/// Draws the swarm for `seed` using `profile`. `SoakProfile` matches `swarm`;
+/// `FaultProfile` draws write fault rates from `{0, 100, 500, 1000}` per
+/// 10,000 (sum at most 3,000 <= 10,000) and `Rot` from `{0, 1000, 5000}` per
+/// 10,000, while keeping the one-shot `Eio`/`SyncUnknown` band unchanged.
+pub fn swarm_with_profile(seed: u64, kinds: List[Fault], profile: SwarmProfile) -> Swarm noalloc {
+    let mut wanted: Inline[bool, 6] = [false, false, false, false, false, false]
     for f in kinds {
         wanted[kind_index(f)] = true
     }
     let mut p = plan(seed)
-    let mut rates: Inline[u64, 6] =[0, 0, 0, 0, 0, 0]
+    let mut rates: Inline[u64, 6] = [0, 0, 0, 0, 0, 0]
+    let fault_writes: Inline[u64, 4] = [0, 100, 500, 1000]
+    let fault_rot: Inline[u64, 3] = [0, 1000, 5000]
     for i in 0u64 .. 6 {
-        let on = pick(mut p, 2) == 1
-        let level = pick(mut p, 4)
-        if on && wanted[i] {
-            // Per 1,000 mounts for the one-shot kinds, per 10,000 for rates.
-            rates[i] = if i < 2 {
-                250 * (level + 1)
-            } else {
-                1u64 << level
-            }
+        match profile {
+            SoakProfile => {
+                let on = pick(mut p, 2) == 1
+                let level = pick(mut p, 4)
+                if on && wanted[i] {
+                    // Per 1,000 mounts for the one-shot kinds, per 10,000 for rates.
+                    rates[i] = if i < 2 {
+                        250 * (level + 1)
+                    } else {
+                        1u64 << level
+                    }
+                }
+            },
+            FaultProfile => {
+                if i < 2 {
+                    let on = pick(mut p, 2) == 1
+                    let level = pick(mut p, 4)
+                    if on && wanted[i] {
+                        rates[i] = 250 * (level + 1)
+                    }
+                } else if i < 5 {
+                    let rate = fault_writes[pick(mut p, 4)]
+                    if wanted[i] {
+                        rates[i] = rate
+                    }
+                } else {
+                    let rate = fault_rot[pick(mut p, 3)]
+                    if wanted[i] {
+                        rates[i] = rate
+                    }
+                }
+            },
         }
     }
-    Swarm(seed, eio: rates[0], sync_unknown: rates[1], writes: WriteFaults(corrupt: rates[2],
-        misdirect: rates[3], lost_write: rates[4]), rest: RestFaults(rot: rates[5]))
+    Swarm(seed, profile, eio: rates[0], sync_unknown: rates[1],
+        writes: WriteFaults(corrupt: rates[2], misdirect: rates[3], lost_write: rates[4]),
+        rest: RestFaults(rot: rates[5]))
 }
 
 /// Whether the swarm turns `f` on.
@@ -325,11 +365,15 @@ pub fn swarm_on(s: Swarm, f: Fault) -> bool noalloc {
     rate != 0
 }
 
-/// Appends `swarm <seed> eio=.. sync_unknown=.. corrupt=.. misdirect=..
-/// lost_write=.. rot=..`.
+/// Appends `swarm <seed> profile=.. eio=.. sync_unknown=.. corrupt=..
+/// misdirect=.. lost_write=.. rot=..`.
 pub fn show_swarm(s: Swarm, mut out: String) {
+    let profile = match s.profile {
+        SoakProfile => "soak",
+        FaultProfile => "fault",
+    }
     string.push(mut out,
-        "swarm \(s.seed) eio=\(s.eio) sync_unknown=\(s.sync_unknown) corrupt=\(s.writes.corrupt) misdirect=\(s.writes.misdirect) lost_write=\(s.writes.lost_write) rot=\(s.rest.rot)")
+        "swarm \(s.seed) profile=\(profile) eio=\(s.eio) sync_unknown=\(s.sync_unknown) corrupt=\(s.writes.corrupt) misdirect=\(s.writes.misdirect) lost_write=\(s.writes.lost_write) rot=\(s.rest.rot)")
 }
 
 /// A plan from `seed` with the swarm's rates. With chance `eio` (then
@@ -340,7 +384,7 @@ pub fn swarm_plan(s: Swarm, seed: u64, sites: u64) -> Plan {
     set_write_faults(mut p, s.writes)
     set_rest_faults(mut p, s.rest)
     let mut g = plan(mix(seed ^ 0x737761726d))
-    let oneshots: Inline[(u64, Fault), 2] =[(s.eio, Eio), (s.sync_unknown, SyncUnknown)]
+    let oneshots: Inline[(u64, Fault), 2] = [(s.eio, Eio), (s.sync_unknown, SyncUnknown)]
     for (chance, f) in oneshots {
         if chance != 0 && pick(mut g, 1000) < chance {
             assert(sites != 0)
@@ -466,8 +510,8 @@ pub fn drifting(mut c: Clocks, start_mono_ns: u64, start_wall_ms: u64, rate_ppm:
     assert(rate_ppm > -1000000)
     assert(rate_ppm < 1000000)
     let (clock, take hand) = provide.clock(start_mono_ns, start_wall_ms)
-    list.push(mut c.hands, Hand(hand: Some(take hand), start: start_mono_ns, rate_ppm,
-        pauses: list.new()))
+    list.push(mut c.hands,
+        Hand(hand: Some(take hand), start: start_mono_ns, rate_ppm, pauses: list.new()))
     (list.len(c.hands) - 1, clock)
 }
 
@@ -614,8 +658,8 @@ pub fn drive(take c: Clocks, tasks: Tasks) waits {
     let mut idlers: List[Task[()]] = list.with_capacity(n)
     for index in 0u64 .. n {
         let (feed, hands): (Sender[ClockHand], Receiver[ClockHand]) = channel.new(1)
-        list.push(mut idlers, task.spawn(tasks, bytes 0, Idler(index, hands: take hands,
-            reports: channel.sender(report)), idler))
+        list.push(mut idlers, task.spawn(tasks, bytes 0,
+            Idler(index, hands: take hands, reports: channel.sender(report)), idler))
         list.push(mut feeds, take feed)
     }
     let _ = take report
@@ -756,8 +800,8 @@ pub fn pick_observed(mut p: Plan, mut feedback: Feedback, provider: u64, site: u
                 slot += 1
             }
         }
-        list.push(mut feedback.draws, Observation(point: DrawPoint(provider, site, slot, arity),
-            word, outcome))
+        list.push(mut feedback.draws,
+            Observation(point: DrawPoint(provider, site, slot, arity), word, outcome))
     } else {
         feedback.dropped_draws += 1
     }
@@ -842,8 +886,8 @@ pub fn campaign(tasks: Tasks, cfg: CampaignConfig, make: scoped fn(u64) -> Scrip
         }
         let sample = ScriptCase(script: take s, index, world_seed: prop.world_seed(cfg.seed, index))
         let saved: ScriptCase = clone(sample)
-        let input = ScriptRun(trial: take sample, tasks, feedback: Feedback(draws: list.new(),
-            max_draws, dropped_draws: 0))
+        let input = ScriptRun(trial: take sample, tasks,
+            feedback: Feedback(draws: list.new(), max_draws, dropped_draws: 0))
         let admitted = bound steps cfg.case_steps {
             task.try_spawn(tasks, bytes cfg.case_bytes, take input, law)
         }
@@ -873,8 +917,9 @@ pub fn campaign(tasks: Tasks, cfg: CampaignConfig, make: scoped fn(u64) -> Scrip
                 trial.script.streams) && observation.point.slot < cfg.max_draws && !set.contains(
                 locations, observation.point) {
                 set.insert(mut locations, observation.point)
-                list.push(mut pending, Mutation(script: witness(trial.script, trace,
-                    observation.point), point: observation.point, next: 0))
+                list.push(mut pending, Mutation(
+                    script: witness(trial.script, trace, observation.point),
+                    point: observation.point, next: 0))
             }
         }
     }

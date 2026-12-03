@@ -18,7 +18,9 @@ type CsimPlan: send {
     // The seed's fault mix: scripted Eio and SyncUnknown per mount, write
     // faults, and bit rot in durable file bytes at rest (§11.17).
     swarm: std.sim.world.Swarm,
-    steps: List[CsimStep]
+    steps: List[CsimStep],
+    // Whether soak/smoke runs also arm mid-step KillAtCall(k) cuts.
+    mid_step_kill: bool
 }
 
 type CsimHeld {
@@ -30,7 +32,7 @@ type CsimHeld {
 }
 
 // What a step asks the driver to do after.
-type CsimNext = Go | Crash | Power | Reopen
+type CsimNext = Go | Crash | Power | Reopen | KillAtCall(u64)
 
 type CsimRead = Unreadable(Error) | Wrong(u64)
 
@@ -81,7 +83,7 @@ const CS_REOPEN: u64 = 15
 const CS_SCRUB: u64 = 16
 
 fn csim_op_name(op: u64) -> String {
-    let names: Inline[String, 17] =["put", "durable", "delete", "cut", "pin", "capture", "release",
+    let names: Inline[String, 17] = ["put", "durable", "delete", "cut", "pin", "capture", "release",
         "pin_held", "unpin", "fork", "drop_branch", "residency", "backup", "crash", "power",
         "reopen", "scrub"]
     string.from(names[op])
@@ -103,12 +105,12 @@ fn csim_value(key: u64, edit: u8) -> Bytes {
 }
 
 fn csim_fork_name(n: u64) -> String {
-    let names: Inline[String, 3] =["f0", "f1", "f2"]
+    let names: Inline[String, 3] = ["f0", "f1", "f2"]
     string.from(names[n % 3])
 }
 
 fn csim_pin_name(n: u64) -> String {
-    let names: Inline[String, 3] =["p0", "p1", "p2"]
+    let names: Inline[String, 3] = ["p0", "p1", "p2"]
     string.from(names[n % 3])
 }
 
@@ -125,11 +127,28 @@ fn csim_pick(weights: Inline[u64, 17], choice: u64) -> u64 {
 }
 
 fn csim_draw(mut src: std.prop.Source) -> CsimPlan {
-    let group_commits: Inline[u32, 3] =[1, 4, 64]
-    let pack_bytes: Inline[u64, 3] =[8192, 65536, 1048576]
-    let checkpoint_bytes: Inline[u64, 3] =[32768, 131072, 1048576]
-    let probes: Inline[u64, 4] =[65536, 1, 2, 4]
-    let permille: Inline[u64, 3] =[500, 1001, 0]
+    csim_draw_with(mut src, Some(SoakProfile), false)
+}
+
+fn csim_draw_soak(mut src: std.prop.Source) -> CsimPlan {
+    csim_draw_with(mut src, None, true)
+}
+
+fn csim_draw_profile_fault(mut src: std.prop.Source) -> CsimPlan {
+    csim_draw_with(mut src, Some(FaultProfile), true)
+}
+
+fn csim_draw_profile_soak(mut src: std.prop.Source) -> CsimPlan {
+    csim_draw_with(mut src, Some(SoakProfile), false)
+}
+
+fn csim_draw_with(mut src: std.prop.Source, profile_override: Option[std.sim.world.SwarmProfile],
+    mid_step_kill: bool) -> CsimPlan {
+    let group_commits: Inline[u32, 3] = [1, 4, 64]
+    let pack_bytes: Inline[u64, 3] = [8192, 65536, 1048576]
+    let checkpoint_bytes: Inline[u64, 3] = [32768, 131072, 1048576]
+    let probes: Inline[u64, 4] = [65536, 1, 2, 4]
+    let permille: Inline[u64, 3] = [500, 1001, 0]
     let mut overrides = default_settings()
     overrides.group_commits = Some(group_commits[std.prop.below(mut src, 3)])
     overrides.pack_bytes = Some(pack_bytes[std.prop.below(mut src, 3)])
@@ -144,7 +163,7 @@ fn csim_draw(mut src: std.prop.Source) -> CsimPlan {
     let mut options = l70_source_plan(floor, 260 + CSIM_STEPS * 3 * 2048)
     options.probe_budget = probes[std.prop.below(mut src, 4)]
     options.compact_permille = permille[std.prop.below(mut src, 3)]
-    let mut weights: Inline[u64, 17] =[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut weights: Inline[u64, 17] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for op in 0u64 .. 17 {
         let enabled = std.prop.weighted(mut src, 1, 2)
         let weight = 1u64 << std.prop.below(mut src, 3)
@@ -173,8 +192,17 @@ fn csim_draw(mut src: std.prop.Source) -> CsimPlan {
         }
     }
     // Drawn last, so a seed's options, weights and steps do not depend on it.
-    let swarm = std.sim.world.swarm(std.prop.word(mut src), csim_kinds())
-    CsimPlan(options: take options, weights, swarm, steps: take steps)
+    let swarm_seed = std.prop.word(mut src)
+    let profile = match profile_override {
+        Some(fixed) => fixed,
+        None => if std.prop.below(mut src, 2) == 0 {
+            SoakProfile
+        } else {
+            FaultProfile
+        },
+    }
+    let swarm = std.sim.world.swarm_with_profile(swarm_seed, csim_kinds(), profile)
+    CsimPlan(options: take options, weights, swarm, steps: take steps, mid_step_kill)
 }
 
 // Every fault kind: the oracles excuse each one by its receipts.
@@ -196,7 +224,7 @@ fn csim_calm() -> std.sim.world.Swarm {
 
 fn csim_show(p: CsimPlan, mut out: String) {
     let o = view p.options
-    let settings: Inline[(String, u64), 5] =[
+    let settings: Inline[(String, u64), 5] = [
         ("group_commits", int.widen(o.group_commits)),
         ("pack_bytes", o.pack_bytes),
         ("checkpoint_bytes", o.checkpoint_bytes),
@@ -270,7 +298,7 @@ fn csim_show_rows(rows: Map[u64, u8], mut out: String) {
 }
 
 fn csim_show_world(w: CsimWorld, mut out: String) {
-    let names: Inline[String, 7] =["", "f0", "f1", "f2", "p0", "p1", "p2"]
+    let names: Inline[String, 7] = ["", "f0", "f1", "f2", "p0", "p1", "p2"]
     for i in 0u64 .. 7 {
         let found = if i < 4 {
             map.get(w.heads, names[i])
@@ -506,4 +534,55 @@ fn csim_upload_chunk(n: u64) -> Bytes {
         list.push(mut body, csim_upload_byte(n, at))
     }
     take body
+}
+
+fn csim_kill_default_ops(op: u64) -> u64 {
+    if op == CS_CUT || op == CS_RESIDENCY || op == CS_PIN || op == CS_PIN_HELD || op == CS_UNPIN ||
+        op == CS_FORK || op == CS_DROP_BRANCH || op == CS_SCRUB {
+        32
+    } else if op == CS_PUT || op == CS_DURABLE || op == CS_DELETE {
+        4
+    } else {
+        0
+    }
+}
+
+fn csim_kill_default_barriers(op: u64) -> u64 {
+    if op == CS_CUT || op == CS_RESIDENCY || op == CS_PIN || op == CS_PIN_HELD || op == CS_UNPIN ||
+        op == CS_FORK || op == CS_DROP_BRANCH || op == CS_SCRUB {
+        14
+    } else if op == CS_PUT || op == CS_DURABLE || op == CS_DELETE {
+        2
+    } else {
+        0
+    }
+}
+
+fn csim_kill_eligible(op: u64) -> bool {
+    csim_kill_default_ops(op) != 0
+}
+
+fn csim_kill_chance(op: u64) -> u64 {
+    if op == CS_CUT || op == CS_PIN || op == CS_PIN_HELD || op == CS_UNPIN || op == CS_FORK || op ==
+        CS_DROP_BRANCH || op == CS_RESIDENCY || op == CS_SCRUB {
+        2
+    } else {
+        6
+    }
+}
+
+fn csim_kill_crash_plan(world_seed: u64, epoch: u64, at_kill_point: bool) -> std.sim.world.Plan {
+    let seed = std.prop.world_seed(world_seed, 5000 + epoch)
+    if !at_kill_point {
+        return std.sim.world.plan(seed)
+    }
+    // Keep up to the exact mid-step kill sequence (`top`) and select subset
+    // mode (`top` -> pick(3) == 2) so sim.fs.crash draws an independent coin
+    // per pending name change from the seeded tail.
+    let mut words: List[u64] = list.with_capacity(2)
+    list.push(mut words, 0xffffffffffffffffu64)
+    list.push(mut words, 0xffffffffffffffffu64)
+    let mut streams: List[List[u64]] = list.with_capacity(1)
+    list.push(mut streams, take words)
+    std.sim.world.plan_from(std.sim.world.Script(tail_seed: seed, streams: take streams), 0)
 }

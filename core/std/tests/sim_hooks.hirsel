@@ -63,11 +63,11 @@ fn message_hold_and_clock_pause(tasks: Tasks) -> bool waits {
 // Rates per seed, in Fault order (eio, sync_unknown, corrupt, misdirect,
 // lost_write, rot), computed by a separate SplitMix64 reference of the
 // documented draw. Over these seeds each kind is both on and off.
-const SWARM_RATES: Inline[Inline[u64, 6], 16] =[[500, 0, 0, 0, 0, 0],[750, 500, 0, 4, 0, 0],[750,
-    1000, 0, 4, 0, 0],[0, 250, 0, 0, 0, 4],[0, 500, 0, 2, 0, 4],[0, 0, 0, 4, 0, 0],[500, 0, 8, 0, 0,
-    0],[0, 750, 0, 0, 0, 0],[750, 750, 0, 2, 0, 4],[1000, 0, 0, 8, 0, 1],[0, 0, 8, 8, 2, 0],[0, 750,
-    0, 0, 0, 0],[1000, 0, 2, 0, 0, 4],[500, 500, 2, 2, 0, 4],[0, 0, 2, 0, 4, 0],[1000, 250, 0, 8, 0,
-    0]]
+const SWARM_RATES: Inline[Inline[u64, 6], 16] = [[500, 0, 0, 0, 0, 0], [750, 500, 0, 4, 0, 0], [750,
+    1000, 0, 4, 0, 0], [0, 250, 0, 0, 0, 4], [0, 500, 0, 2, 0, 4], [0, 0, 0, 4, 0, 0], [500, 0, 8,
+    0, 0, 0], [0, 750, 0, 0, 0, 0], [750, 750, 0, 2, 0, 4], [1000, 0, 0, 8, 0, 1], [0, 0, 8, 8, 2,
+    0], [0, 750, 0, 0, 0, 0], [1000, 0, 2, 0, 0, 4], [500, 500, 2, 2, 0, 4], [0, 0, 2, 0, 4, 0], [
+    1000, 250, 0, 8, 0, 0]]
 
 fn swarm_rates(s: sim.world.Swarm) -> Inline[u64, 6] {
     [s.eio, s.sync_unknown, s.writes.corrupt, s.writes.misdirect, s.writes.lost_write, s.rest.rot]
@@ -89,8 +89,8 @@ fn all_faults() -> List[sim.world.Fault] {
 // still turns on.
 // expect: run sim_swarm_from_seed() = true
 fn sim_swarm_from_seed() -> bool {
-    let mut on: Inline[bool, 6] =[false, false, false, false, false, false]
-    let mut off: Inline[bool, 6] =[false, false, false, false, false, false]
+    let mut on: Inline[bool, 6] = [false, false, false, false, false, false]
+    let mut off: Inline[bool, 6] = [false, false, false, false, false, false]
     let mut writes_only: List[sim.world.Fault] = list.new()
     list.push(mut writes_only, Corrupt)
     for seed in 0u64 .. 16 {
@@ -118,6 +118,44 @@ fn sim_swarm_from_seed() -> bool {
         if !on[i] || !off[i] {
             return false
         }
+    }
+    // High-density fault profile: deterministic, obeys {0,100,500,1000} /
+    // {0,1000,5000} bands with write sum <= 10,000, respects kind exclusion,
+    // and prints profile=soak / profile=fault in show_swarm.
+    let mut high_write = false
+    let mut high_rot = false
+    for seed in 0u64 .. 32 {
+        let f = sim.world.swarm_with_profile(seed, all_faults(), FaultProfile)
+        let f2 = sim.world.swarm_with_profile(seed, all_faults(), FaultProfile)
+        let fnarrow = sim.world.swarm_with_profile(seed, writes_only, FaultProfile)
+        if swarm_rates(f) != swarm_rates(f2) || fnarrow.writes.corrupt != f.writes.corrupt ||
+            fnarrow.writes.misdirect != 0 || fnarrow.writes.lost_write != 0 || fnarrow.rest.rot !=
+            0 || f.writes.corrupt + f.writes.misdirect + f.writes.lost_write > 10000 {
+            return false
+        }
+        for r in [f.writes.corrupt, f.writes.misdirect, f.writes.lost_write] {
+            if r != 0 && r != 100 && r != 500 && r != 1000 {
+                return false
+            }
+            if r >= 100 {
+                high_write = true
+            }
+        }
+        if f.rest.rot != 0 && f.rest.rot != 1000 && f.rest.rot != 5000 {
+            return false
+        }
+        if f.rest.rot >= 1000 {
+            high_rot = true
+        }
+    }
+    let mut soak_text = string.new()
+    sim.world.show_swarm(sim.world.swarm(1, all_faults()), mut soak_text)
+    let mut fault_text = string.new()
+    sim.world.show_swarm(sim.world.swarm_with_profile(1, all_faults(), FaultProfile),
+        mut fault_text)
+    if !high_write || !high_rot || !string.contains(soak_text, "profile=soak ") || !string.contains(
+        fault_text, "profile=fault ") {
+        return false
     }
     true
 }

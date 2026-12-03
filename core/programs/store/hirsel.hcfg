@@ -663,7 +663,7 @@ pkg_v1.Package(
             ("store@1/store/test_seq_transactions", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_store_crash_sim", TestRun(
                 root_limit: Some(536870912),
-                grant_change: Some(ReplaceNonDir([Tasks, Env(["HIRSEL_TEST_SIM_SEED", "HIRSEL_TEST_CSIM_REPLAY"])])),
+                grant_change: Some(ReplaceNonDir([Tasks, Env(["HIRSEL_TEST_SIM_SEED", "HIRSEL_TEST_CSIM_REPLAY", "HIRSEL_TEST_CSIM_PROFILE"])])),
             )),
             ("store@1/store/test_store_crash_outcome_coverage", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_store_crash_outcome_coverage_negative", TestRun(root_limit: Some(536870912))),

@@ -1,5 +1,7 @@
 type SimDiskTap: send =
     Faults(Sender[std.sim.world.Receipt])
+    | FaultsGated(Sender[std.sim.world.Receipt], Receiver[std.sim.fs.ServeGate], Latest[
+        std.sim.fs.GateCounts])
     | IoOrder(Sender[List[std.sim.fs.IoEvent]])
 
 const SIM_DISK_PORT_BYTES: u64 = 131072
@@ -26,6 +28,8 @@ fn sim_disk_serve(take mount: SimDiskMount) -> std.sim.fs.Fs waits {
     match take tap {
         Some(Faults(take sender)) => std.sim.fs.serve_tapped(mut image, mut plan, clock, take port,
             take sender),
+        Some(FaultsGated(take sender, take gates, take ops)) => std.sim.fs.serve_tapped_gated(
+            mut image, mut plan, clock, take port, take sender, take gates, take ops),
         Some(IoOrder(take sender)) => {
             let mut trace: List[std.sim.fs.IoEvent] = list.new()
             std.sim.fs.serve_observed(mut image, mut trace, mut plan, clock, take port)
@@ -52,12 +56,20 @@ fn sim_disk_mount_tapped(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs,
     sim_disk_mount_with(tasks, c, take image, take plan, room, take capture)
 }
 
+fn sim_disk_mount_tapped_gated(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs,
+    take plan: std.sim.world.Plan, room: u64, take tap: Sender[std.sim.world.Receipt],
+    take gates: Receiver[std.sim.fs.ServeGate], take ops: Latest[std.sim.fs.GateCounts]) -> (Dir,
+    Task[std.sim.fs.Fs]) waits {
+    sim_disk_mount_with(tasks, c, take image, take plan, room,
+        Some(FaultsGated(take tap, take gates, take ops)))
+}
+
 fn sim_disk_mount_port(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs,
     take plan: std.sim.world.Plan, port_bytes: u64, room: u64, take tap: Option[SimDiskTap]) -> (
     Dir, Task[std.sim.fs.Fs]) waits {
     let (ready, wait_ready): (Sender[Dir], Receiver[Dir]) = channel.new(1u64)
-    let task_bytes = int.saturating_add(room, int.saturating_add(port_bytes,
-        SIM_DISK_PORT_HEADER_BYTES))
+    let task_bytes = int.saturating_add(room,
+        int.saturating_add(port_bytes, SIM_DISK_PORT_HEADER_BYTES))
     let server = task.spawn(tasks, bytes task_bytes, SimDiskMount(image: take image,
         plan: take plan, clock: c, port_bytes, ready: take ready, tap: take tap), sim_disk_serve)
     let d = result.unwrap(channel.receive(wait_ready))
@@ -80,8 +92,8 @@ fn scrub_sim_fault(tasks: Tasks, c: Clock, rates: std.sim.world.WriteFaults, kin
     (), Error] waits {
     let name = "pack"
     let ctx = format.DiskContext(store: store_key_to_rep(StoreId(hi: 1, lo: 2)), role: 3, seq: 7)
-    let frame = failure_result_from_rep(types.capacity(format.disk_seal(ctx, 0, 0x0021, 0,
-        string.as_bytes("payload"))))?
+    let frame = failure_result_from_rep(
+        types.capacity(format.disk_seal(ctx, 0, 0x0021, 0, string.as_bytes("payload"))))?
     let width = list.len(frame)
     let mut blank: Bytes = list.with_capacity(width * 2)
     list.fill(mut blank, width * 2, 0u8)
@@ -139,8 +151,8 @@ fn scrub_sim_fault(tasks: Tasks, c: Clock, rates: std.sim.world.WriteFaults, kin
     }
     // A subsequent correct write repairs the source slot. Restoring it
     // must not require access to the simulator's pristine bytes.
-    let mut repair_file = failure_result_from_rep(manifest.disk_io(host.open(after, name,
-        ReadWrite)))?
+    let mut repair_file = failure_result_from_rep(
+        manifest.disk_io(host.open(after, name, ReadWrite)))?
     host.write_at(mut repair_file, 0, frame) ?=> |e| Io(e.error)
     failure_result_from_rep(manifest.disk_io(host.close(take repair_file)))?
     let repaired = failure_result_from_rep(manifest.disk_read_paged_file(after, name, width * 2))?
@@ -166,8 +178,8 @@ fn disk_test_seeded_write_faults(tasks: Tasks, c: Clock) -> Result[(), Error] wa
 fn disk_test_seeded_rot(tasks: Tasks, c: Clock) -> Result[(), Error] waits {
     let name = "pack"
     let ctx = format.DiskContext(store: store_key_to_rep(StoreId(hi: 1, lo: 2)), role: 3, seq: 7)
-    let frame = failure_result_from_rep(types.capacity(format.disk_seal(ctx, 0, 0x0021, 0,
-        string.as_bytes("payload"))))?
+    let frame = failure_result_from_rep(
+        types.capacity(format.disk_seal(ctx, 0, 0x0021, 0, string.as_bytes("payload"))))?
     let width = list.len(frame)
     let (clean, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1), 1048576)
     failure_result_from_rep(manifest.disk_write_synced(clean, name, frame))?
@@ -176,8 +188,8 @@ fn disk_test_seeded_rot(tasks: Tasks, c: Clock) -> Result[(), Error] waits {
     let mut plan = std.sim.world.plan(2)
     std.sim.world.set_rest_faults(mut plan, std.sim.world.RestFaults(rot: 10000))
     let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(8)
-    let (d, rotting) = sim_disk_mount_tapped(tasks, c, take image, take plan, 1048576, Some(
-        take tx))
+    let (d, rotting) = sim_disk_mount_tapped(tasks, c, take image, take plan, 1048576,
+        Some(take tx))
     failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
     let mut crashed = sim_disk_unmount(take d, take rotting)
     let Ok(take receipt) = channel.try_receive(rx) else {
@@ -218,8 +230,8 @@ fn disk_test_seeded_rot(tasks: Tasks, c: Clock) -> Result[(), Error] waits {
         _ => fail("the store accepted a rotted frame"),
     }
     // Only a later write of the byte hides the rot.
-    let mut repair_file = failure_result_from_rep(manifest.disk_io(host.open(after, name,
-        ReadWrite)))?
+    let mut repair_file = failure_result_from_rep(
+        manifest.disk_io(host.open(after, name, ReadWrite)))?
     host.write_at(mut repair_file, 0, frame) ?=> |e| Io(e.error)
     failure_result_from_rep(manifest.disk_io(host.close(take repair_file)))?
     let repaired = failure_result_from_rep(manifest.disk_read_paged_file(after, name, width))?
@@ -240,11 +252,11 @@ fn sim_bucket_and_disk_ports_refunded_on_end(tasks: Tasks, c: Clock) -> Result[(
             let mut spec = s3.bucket.spec(200 + i)
             spec.server_bytes = 1048576
             let sim = s3.bucket.start(tasks, c, take spec)
-            let (d, disk_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(
-                200 + i), 524288)
+            let (d, disk_server) = sim_disk_mount(tasks, c, std.sim.fs.new(),
+                std.sim.world.plan(200 + i), 524288)
             list.clear(mut ips)
-            let resolved = result.unwrap(host.resolve(sim.network, "bucket.s3.test", mut ips, At(
-                sim.time, 1000)))
+            let resolved = result.unwrap(
+                host.resolve(sim.network, "bucket.s3.test", mut ips, At(sim.time, 1000)))
             failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
             let _ = sim_disk_unmount(take d, take disk_server)
             let report = s3.bucket.finish(take sim)
@@ -253,8 +265,8 @@ fn sim_bucket_and_disk_ports_refunded_on_end(tasks: Tasks, c: Clock) -> Result[(
             }
         }
         for i in 0u64 .. 32 {
-            let (d, disk_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(
-                300 + i), 524288)
+            let (d, disk_server) = sim_disk_mount(tasks, c, std.sim.fs.new(),
+                std.sim.world.plan(300 + i), 524288)
             failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
             let _ = sim_disk_unmount(take d, take disk_server)
         }

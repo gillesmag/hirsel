@@ -1346,10 +1346,71 @@ fn request(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, modified:
     }
 }
 
+/// Which non-release operations `ServeGate` counts when `ArmStop` is armed:
+/// - `AllOps`: every non-release operation.
+/// - `WriteOrBarrier`: write opens, writes, zeroing, renames, removes,
+///   mkdir/mktemp, `sync`, and `sync_dir`.
+/// - `BarriersAndRenames`: `rename`, `rename_dir`, `sync`, and `sync_dir`.
+/// - `SyncDirs`: `sync_dir` directory barriers.
+pub type GateScope: send = AllOps | WriteOrBarrier | BarriersAndRenames | SyncDirs
+
+/// Gate commands for `serve_tapped_gated`:
+/// - `ArmStop(after, scope, fired)`: count served operations matching `scope`
+///   starting from zero; before serving op `after`, freeze the mount (replying
+///   `Closed` to op `after` and later ops) and send `true` on `fired`.
+/// - `Disarm`: cancel any armed stop without closing the mount.
+pub type ServeGate: send = ArmStop(after: u64, scope: GateScope, fired: Sender[bool]) | Disarm
+
+/// Cumulative served operation counts published by `serve_tapped_gated`.
+pub type GateCounts: send {
+    all: u64,
+    writes: u64,
+    barriers: u64,
+    sync_dirs: u64
+}
+
+fn op_in_scope(op: DirOp, scope: GateScope) -> bool noalloc {
+    match op {
+        Released(..) => false,
+        _ => match scope {
+            AllOps => true,
+            WriteOrBarrier => match op {
+                Open(mode: Read, ..) => false,
+                Open(mode: ReadDevice, ..) => false,
+                Open(..) => true,
+                Write(..) => true,
+                WriteAt(..) => true,
+                ZeroAt(..) => true,
+                Rename(..) => true,
+                RenameDir(..) => true,
+                Remove(..) => true,
+                RemoveTree(..) => true,
+                Mkdir(..) => true,
+                Mkdtemp(..) => true,
+                Mkstemp(..) => true,
+                Sync(..) => true,
+                SyncDir(..) => true,
+                _ => false,
+            },
+            BarriersAndRenames => match op {
+                Rename(..) => true,
+                RenameDir(..) => true,
+                Sync(..) => true,
+                SyncDir(..) => true,
+                _ => false,
+            },
+            SyncDirs => match op {
+                SyncDir(..) => true,
+                _ => false,
+            },
+        },
+    }
+}
+
 /// Runs a mounted filesystem until quiescence. Fault sites are the zero-based
 /// order in which operations are taken from this port, excluding releases.
 pub fn serve(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp]) waits {
-    let _ = serve_with(mut fs, mut plan, c, take port, None, None, None)
+    let _ = serve_with(mut fs, mut plan, c, take port, None, None, None, None, None)
 }
 
 /// Serves as `serve` does and also sends a `Receipt` on `tap` before it
@@ -1357,7 +1418,17 @@ pub fn serve(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[D
 /// plan, so a tapped serve takes the same decisions as an untapped one.
 pub fn serve_tapped(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp],
     take tap: Sender[sim.world.Receipt]) waits {
-    let _ = serve_with(mut fs, mut plan, c, take port, Some(take tap), None, None)
+    let _ = serve_with(mut fs, mut plan, c, take port, Some(take tap), None, None, None, None)
+}
+
+/// Serves like `serve_tapped`, also accepting `ServeGate` commands on `gates`
+/// to stop the mount before served op `k` within the command's `GateScope`,
+/// and publishing cumulative served operation counts to `ops`.
+pub fn serve_tapped_gated(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp],
+    take tap: Sender[sim.world.Receipt], take gates: Receiver[ServeGate], take ops: Latest[
+    GateCounts]) waits {
+    let _ = serve_with(mut fs, mut plan, c, take port, Some(take tap), None, None, Some(take gates),
+        Some(take ops))
 }
 
 /// Appends successful file changes and barriers to `out` as they happen and
@@ -1365,26 +1436,103 @@ pub fn serve_tapped(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: S
 pub fn serve_observed(mut fs: Fs, mut out: List[IoEvent], mut plan: sim.world.Plan, c: Clock,
     take port: Served[DirOp]) waits {
     let trace = replace(mut out, list.new())
-    out = option.unwrap(serve_with(mut fs, mut plan, c, take port, None, Some(take trace), None))
+    out = option.unwrap(
+        serve_with(mut fs, mut plan, c, take port, None, Some(take trace), None, None, None))
 }
 
 /// Pauses the next direct write after a permit is supplied. The request is
 /// still outstanding when the observer receives its release sender.
 pub fn serve_with_write_gate(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[
     DirOp], take gates: Receiver[Sender[Sender[()]]]) waits {
-    let _ = serve_with(mut fs, mut plan, c, take port, None, None, Some(take gates))
+    let _ = serve_with(mut fs, mut plan, c, take port, None, None, Some(take gates), None, None)
 }
 
 fn serve_with(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp],
     take tap: Option[Sender[sim.world.Receipt]], take io_trace: Option[List[IoEvent]],
-    take gates: Option[Receiver[Sender[Sender[()]]]]) -> Option[List[IoEvent]] waits {
+    take write_gates: Option[Receiver[Sender[Sender[()]]]], take op_gates: Option[Receiver[
+    ServeGate]], take ops: Option[Latest[GateCounts]]) -> Option[List[IoEvent]] waits {
     fs.mounts += 1
     let mut s = take port
     let mut session = Session(next_id: 1, site: 0, dirs: map.new(), files: map.new(),
         listings: map.new(), tap: take tap, io_trace: take io_trace, reported: map.new())
+    let mut stop_at: Option[(u64, GateScope)] = None
+    let mut stop_fired: Option[Sender[bool]] = None
+    let mut armed_ops = 0u64
+    let mut counts = GateCounts(all: 0, writes: 0, barriers: 0, sync_dirs: 0)
+    let mut stopped = false
     while let Some(take call) = provide.next(mut s) {
-        if let Some(armed) = view gates {
-            if let WriteAt(file: id, ..) = provide.dir_op(call) {
+        let op = provide.dir_op(call)
+        let is_release = match op {
+            Released(..) => true,
+            _ => false,
+        }
+        if stopped {
+            if !is_release {
+                let r: DirReply = match op {
+                    Write(..) => written_error(Closed),
+                    WriteAt(..) => written_error(Closed),
+                    _ => Failed(Closed),
+                }
+                let _ = answer(mut s, take call, r)
+            }
+            continue
+        }
+        if let Some(gate) = view op_gates {
+            while let Ok(take cmd) = channel.try_receive(gate) {
+                match take cmd {
+                    ArmStop(after, scope, fired: take fired) => {
+                        if let Some(take prev) = replace(mut stop_fired, None) {
+                            let _ = channel.try_send(prev, false)
+                        }
+                        stop_at = Some((after, scope))
+                        stop_fired = Some(take fired)
+                        armed_ops = 0
+                    },
+                    Disarm => {
+                        if let Some(take prev) = replace(mut stop_fired, None) {
+                            let _ = channel.try_send(prev, false)
+                        }
+                        stop_at = None
+                        armed_ops = 0
+                    },
+                }
+            }
+        }
+        if !is_release {
+            if let Some((stop_target, scope)) = stop_at {
+                if op_in_scope(op, scope) {
+                    if armed_ops == stop_target {
+                        stopped = true
+                        if let Some(take fired) = replace(mut stop_fired, None) {
+                            let _ = channel.try_send(fired, true)
+                        }
+                        let r: DirReply = match op {
+                            Write(..) => written_error(Closed),
+                            WriteAt(..) => written_error(Closed),
+                            _ => Failed(Closed),
+                        }
+                        let _ = answer(mut s, take call, r)
+                        continue
+                    }
+                    armed_ops += 1
+                }
+            }
+            counts.all += 1
+            if op_in_scope(op, WriteOrBarrier) {
+                counts.writes += 1
+            }
+            if op_in_scope(op, BarriersAndRenames) {
+                counts.barriers += 1
+            }
+            if op_in_scope(op, SyncDirs) {
+                counts.sync_dirs += 1
+            }
+            if let Some(counter) = view ops {
+                latest.publish(counter, arc.new(counts))
+            }
+        }
+        if let Some(armed) = view write_gates {
+            if let WriteAt(file: id, ..) = op {
                 if file_handle(session, id).direct {
                     if let Ok(take observer) = channel.try_receive(armed) {
                         let (resume, wait): (Sender[()], Receiver[()]) = channel.new(1u64)
@@ -1396,6 +1544,9 @@ fn serve_with(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[
         }
         let modified: i64 = int.truncate(order.min(host.mono_ns(c), 9223372036854775807))
         request(mut fs, mut session, mut plan, modified, mut s, take call)
+    }
+    if let Some(take prev) = replace(mut stop_fired, None) {
+        let _ = channel.try_send(prev, false)
     }
     for (_, file) in session.files {
         let _ = map.remove(mut fs.nodes[file.node].locks, file.identity)
