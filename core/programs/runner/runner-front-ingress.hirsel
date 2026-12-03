@@ -844,6 +844,7 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
         },
         ParkAccept(_) => false,
         ResumeAccept(_) => false,
+        DrainAccept(_, _) => false,
         OpenWriteLeg(request) => open_front_write_leg(mut group, request, out),
         ReaderHold(take request) => {
             forward_reader_hold(group.routing, take request)
@@ -962,6 +963,16 @@ fn front_finish_exchange(mut group: FrontGroup, session: u64, code: u16, out: Se
 }
 
 type FrontPermit: send = AcceptAt(u64) | ReleaseListener(Sender[Listener])
+
+fn grant_front_accept(to: Sender[FrontPermit], previous: u64) -> Option[u64] waits {
+    let Some(next) = int.checked_add(previous, 1u64) else {
+        return None
+    }
+    match channel.send(to, AcceptAt(next)) {
+        Ok(()) => Some(next),
+        Error(_) => None,
+    }
+}
 
 type FrontAcceptJob: send {
     intake: FrontIntake,
@@ -1141,7 +1152,17 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
     let mut unlistened = false
     let mut needs_ack = false
     let mut deadline = 0u64
+    let mut admission_cut: Option[u64] = None
+    let mut intake_closed = false
     loop {
+        if let Some(cut) = admission_cut {
+            if !intake_closed && host.mono_ns(clock) >= cut {
+                intake_closed = true
+                if pending && !parked && !withdrawn {
+                    core.clock.advance_to(mut interrupt_hand, deadline)
+                }
+            }
+        }
         if needs_ack && !pending {
             let sessions = map.len(group.sessions)
             let heads = map.len(group.connections) - sessions
@@ -1158,14 +1179,11 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
         let normal_room = !front_sockets_full(group) && map.len(group.connections) <
             group.cfg.sockets_max
         let arrival_room = normal_room || (network_intake && refusal_room)
-        if !withdrawn && !unlistened && !parked && !pending && arrival_room {
-            let Some(next) = int.checked_add(deadline, 1u64) else {
+        if !intake_closed && !withdrawn && !unlistened && !parked && !pending && arrival_room {
+            let Some(next) = grant_front_accept(permits, deadline) else {
                 break
             }
             deadline = next
-            if let Error(_) = channel.send(permits, AcceptAt(deadline)) {
-                break
-            }
             pending = true
         }
         h2_group_pump(mut group)
@@ -1178,13 +1196,17 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
         let Some(earliest) = front_deadlines(mut group, out) else {
             break
         }
-        let arrived = if earliest == 18446744073709551615u64 {
+        let wake = match admission_cut {
+            Some(cut) if !intake_closed => order.min(cut, earliest),
+            _ => earliest,
+        }
+        let arrived = if wake == 18446744073709551615u64 {
             match channel.receive(inbox) {
                 Ok(take item) => Some(take item),
                 Error(_) => break,
             }
         } else {
-            match channel.receive_until(inbox, At(clock, earliest)) {
+            match channel.receive_until(inbox, At(clock, wake)) {
                 Ok(take item) => Some(take item),
                 Error(Empty) => None,
                 Error(_) => break,
@@ -1240,6 +1262,11 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             },
             AcceptedClient(take arrival, accepted) => {
                 pending = false
+                if let Some(cut) = admission_cut {
+                    if accepted >= cut {
+                        continue
+                    }
+                }
                 // Drain ready transport closes/reads before admitting a new arrival so a
                 // client that just closed a session and immediately reconnected observes
                 // its close ordered ahead of the new Open.
@@ -1285,6 +1312,13 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             ToPlace(take message) => front_send(mut group, out, take message),
             BindingClosed(session, take cause) => front_binding_ended(mut group, session,
                 take cause, out),
+            PlaceOutput(DrainAccept(generation, cut)) => {
+                if generation != limits.generation || !none(admission_cut) {
+                    break
+                }
+                admission_cut = Some(cut)
+                true
+            },
             PlaceOutput(ParkAccept(generation)) => {
                 if generation != limits.generation || parked {
                     break
@@ -1324,7 +1358,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             PlaceOutput(Reusable(session)) if (withdrawn || unlistened) && !front_leg_session(group,
                 session) => on_place_output(mut group, Close(session, 0u16), out),
             AcceptInterrupted => {
-                if (!parked && !withdrawn) || !pending {
+                if (!parked && !withdrawn && !intake_closed) || !pending {
                     break
                 }
                 pending = false

@@ -5,6 +5,7 @@
 #include "hirsel_core_rt_host.h"
 #include "hirsel_core_rt_tasks.h"
 #include "hirsel_core_rt_sites.h"
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -19,17 +20,21 @@ static const char source_dir[] = SOURCE_MANIFEST_DIR "/";
 #ifdef SOURCE_RUNNER_DIR
 static const char runner_dir[] = SOURCE_RUNNER_DIR "/";
 #endif
+static pthread_mutex_t observer_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t head_task, publisher_task, retiring_task;
-static int publisher_spawn, observed, marker_send, retirement_send;
-static HirselCoreChannel *marker_channel, *head_channel;
+static int observed;
+static _Thread_local int publisher_spawn, finalizing;
+static uint64_t body_channel, marker_channel, head_channel;
+static _Thread_local uint64_t *creating_channel;
 #ifdef SHARED_VIEW_ONCE
-static HirselCoreChannel *query_channel;
-static int query_send, query_runs;
+static uint64_t query_channel;
+static int query_runs;
 #endif
 #if defined(READY_BEFORE_ACCEPT) || defined(LAG_ADMISSION)
-static int place_spawn, permit_create, places, publisher_live;
+static _Thread_local int place_spawn;
+static int places, publisher_live;
 static int first_permits, second_permits, place_permits, premature_accept;
-static uint64_t place_task, status_root, phases, permit_id;
+static uint64_t place_task, phase_channel, phases;
 #endif
 // A linked site is its file's start word plus the byte offset into the file
 // (hirsel_core_rt_sites.h), so the item is the top-level declaration that
@@ -122,7 +127,7 @@ static FILE *open_source_path(const char *path_data, size_t path_len) {
     filename[prefix_len + path_len] = '\0';
     return fopen(filename, "rb");
 }
-static int item_named(uint64_t site, const char *name) {
+static int source_item_named(uint64_t site, const char *name) {
     if (!source_table || !site) return 0;
     size_t row = 0;
     while (row < source_table->files_len && source_table->files[row].start <= site) row++;
@@ -190,11 +195,17 @@ static int item_named(uint64_t site, const char *name) {
     }
     return 0;
 }
+static int item_named(uint64_t site, const char *name) {
+    pthread_mutex_lock(&observer_lock);
+    int matched = source_item_named(site, name);
+    pthread_mutex_unlock(&observer_lock);
+    return matched;
+}
 extern HirselCoreSpawn __real_hirsel_core_spawn(HirselCoreContext *, uint64_t, uint64_t, void *, HirselCoreTaskBody, HirselCoreTaskLayout, uint64_t);
 HirselCoreSpawn __wrap_hirsel_core_spawn(HirselCoreContext *ctx, uint64_t tasks, uint64_t bytes, void *input, HirselCoreTaskBody body, HirselCoreTaskLayout layout, uint64_t site) {
     publisher_spawn = item_named(site, "start_publisher");
 #if defined(READY_BEFORE_ACCEPT) || defined(LAG_ADMISSION)
-    place_spawn = item_named(site, "start_managed");
+    place_spawn = item_named(site, "try_start_managed");
 #endif
     HirselCoreSpawn out = __real_hirsel_core_spawn(ctx, tasks, bytes, input, body, layout, site);
     publisher_spawn = 0;
@@ -205,37 +216,47 @@ HirselCoreSpawn __wrap_hirsel_core_spawn(HirselCoreContext *ctx, uint64_t tasks,
 }
 extern HirselCoreChannelNew __real_hirsel_core_channel_new(HirselCoreContext *, uint64_t, HirselCoreValueLayout, uint64_t);
 HirselCoreChannelNew __wrap_hirsel_core_channel_new(HirselCoreContext *ctx, uint64_t capacity, HirselCoreValueLayout layout, uint64_t site) {
+    if (item_named(site, "answer")) creating_channel = &marker_channel;
+    else if (item_named(site, "tally") || item_named(site, "hung")) creating_channel = &body_channel;
+    else if (item_named(site, "calls_inbox")) creating_channel = &head_channel;
 #if defined(READY_BEFORE_ACCEPT) || defined(LAG_ADMISSION)
-    permit_create = item_named(site, "serve_sockets");
+    else if (item_named(site, "status_watch")) creating_channel = &phase_channel;
+#endif
+#ifdef SHARED_VIEW_ONCE
+    else if (item_named(site, "shared_count_query")) creating_channel = &query_channel;
 #endif
     HirselCoreChannelNew out = __real_hirsel_core_channel_new(ctx, capacity, layout, site);
-    if (item_named(site, "answer")) marker_channel = out.sender;
-    if (item_named(site, "calls_inbox")) head_channel = out.sender;
-#ifdef SHARED_VIEW_ONCE
-    if (item_named(site, "shared_count_query")) query_channel = out.sender;
-#endif
-#if defined(READY_BEFORE_ACCEPT) || defined(LAG_ADMISSION)
-    permit_create = 0;
-#endif
+    creating_channel = NULL;
     return out;
 }
-extern uint8_t __real_hirsel_core_try_send(HirselCoreChannel *, void *);
-uint8_t __wrap_hirsel_core_try_send(HirselCoreChannel *channel, void *input) {
-    marker_send = channel == marker_channel && marker_channel != NULL;
-    if (marker_send) marker_channel = NULL;
-    retirement_send = channel == head_channel && head_channel != NULL;
-#ifdef SHARED_VIEW_ONCE
-    query_send = query_channel && channel == query_channel;
-    if (query_send) query_channel = NULL;
-#endif
-    uint8_t result = __real_hirsel_core_try_send(channel, input);
-#ifdef SHARED_VIEW_ONCE
-    query_send = 0;
-#endif
-    marker_send = 0;
-    retirement_send = 0;
-    return result;
+// HeadLease publishes its closed lease and sends OwnerLeft during finalization.
+// Normal requests from the same owner also use this inbox.
+extern void __real_hirsel_core_finalizer_begin(HirselCoreContext *, void *);
+extern void __real_hirsel_core_finalizer_end(HirselCoreContext *, void *);
+void __wrap_hirsel_core_finalizer_begin(HirselCoreContext *ctx, void *resource) {
+    finalizing++;
+    __real_hirsel_core_finalizer_begin(ctx, resource);
 }
+void __wrap_hirsel_core_finalizer_end(HirselCoreContext *ctx, void *resource) {
+    __real_hirsel_core_finalizer_end(ctx, resource);
+    finalizing--;
+}
+#if defined(READY_BEFORE_ACCEPT) || defined(LAG_ADMISSION)
+extern HirselCoreTransfer __real_hirsel_core_send(HirselCoreContext *, HirselCoreChannel *, void *, uint64_t);
+HirselCoreTransfer __wrap_hirsel_core_send(HirselCoreContext *ctx, HirselCoreChannel *channel,
+    void *input, uint64_t site) {
+    HirselCoreTransfer sent = __real_hirsel_core_send(ctx, channel, input, site);
+    if (!sent.transferred) return sent;
+    pthread_mutex_lock(&observer_lock);
+    if (source_item_named(site, "grant_front_accept")) {
+        if (place_permits++ == 0 && phases != 5) premature_accept++;
+        if (places == 1) first_permits++;
+        if (places == 2) second_permits++;
+    }
+    pthread_mutex_unlock(&observer_lock);
+    return sent;
+}
+#endif
 static uint64_t try_sends;
 #ifdef HUNG_STEPS
 static struct { uint64_t object, task, count, first; int marker, retirement; } senders[4];
@@ -271,28 +292,27 @@ static void finish_hung(void) {
     sender_count = slices = try_sends = 0;
 }
 #endif
-static void event(void *state, HirselCoreEvent e) {
-    (void)state;
+static void record_event(HirselCoreEvent e) {
+    // channel_new announces the fresh channel with its first sender.
+    if (e.kind == HIRSEL_CORE_EVENT_SENDERS && e.value == 1 && creating_channel) {
+        *creating_channel = e.object;
+        creating_channel = NULL;
+    }
+    int marker_send = marker_channel && e.object == marker_channel;
+    int retirement_send = finalizing && head_channel && e.object == head_channel;
 #ifdef SHARED_VIEW_ONCE
-    if (e.kind == HIRSEL_CORE_EVENT_TRY_SEND && query_send) query_runs++;
+    if (e.kind == HIRSEL_CORE_EVENT_TRY_SEND && query_channel && e.object == query_channel) query_runs++;
 #endif
 #if defined(READY_BEFORE_ACCEPT) || defined(LAG_ADMISSION)
     if (e.kind == HIRSEL_CORE_EVENT_SPAWN && place_spawn) {
         places++;
         place_task = e.object;
         phases = 0;
-        permit_id = 0;
         place_permits = 0;
     }
-    if (e.kind == HIRSEL_CORE_EVENT_LATEST_PUBLISH && e.task == place_task) {
-        if (phases == 0) status_root = e.object;
-        if (e.object == status_root) phases++;
-    }
-    if (e.kind == HIRSEL_CORE_EVENT_SENDERS && permit_create) permit_id = e.object;
-    if (e.kind == HIRSEL_CORE_EVENT_TRY_SEND && e.value == 0 && permit_id && e.object == permit_id) {
-        if (place_permits++ == 0 && phases != 5) premature_accept++;
-        if (places == 1) first_permits++;
-        if (places == 2) second_permits++;
+    if (e.kind == HIRSEL_CORE_EVENT_TRY_SEND && e.value == 0 && e.task == place_task
+        && phase_channel && e.object == phase_channel) {
+        phases++;
     }
     if (e.kind == HIRSEL_CORE_EVENT_SPAWN && publisher_spawn) publisher_live = 1;
     if (e.kind == HIRSEL_CORE_EVENT_END && e.object == publisher_task) publisher_live = 0;
@@ -306,12 +326,13 @@ static void event(void *state, HirselCoreEvent e) {
         observed = 1;
     }
     // The owner publishes its closed lease before offering a wake on the head inbox.
-    if (e.kind == HIRSEL_CORE_EVENT_LATEST_PUBLISH && observed
+    if (e.kind == HIRSEL_CORE_EVENT_LATEST_PUBLISH && finalizing && observed
         && e.task != head_task && e.task != publisher_task) {
         retiring_task = e.task;
     }
     if (e.kind == HIRSEL_CORE_EVENT_TRY_SEND && observed
-        && (e.task == head_task || e.task == publisher_task || marker_send
+        && ((e.task == head_task && body_channel && e.object == body_channel)
+            || e.task == publisher_task || marker_send
             || (retirement_send && e.task == retiring_task))) {
         try_sends++;
 #ifdef HUNG_STEPS
@@ -336,6 +357,12 @@ static void event(void *state, HirselCoreEvent e) {
         slices++;
     }
 #endif
+}
+static void event(void *state, HirselCoreEvent e) {
+    (void)state;
+    pthread_mutex_lock(&observer_lock);
+    record_event(e);
+    pthread_mutex_unlock(&observer_lock);
 }
 #ifdef HUNG_STEPS
 extern uint8_t hirsel_core_test_run_last(const HirselCoreProcessConfig *, HirselCoreEntry);

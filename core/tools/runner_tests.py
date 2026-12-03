@@ -85,22 +85,24 @@ def counted(name, report):
         return False
     # Match the body/publisher/compute-marker observation of runner_count.c.
     # Keep other event kinds in place for the head's slice-order assertion.
-    observed = {'runner@1/runner_calls/tally', 'runner@1/runner_calls/hung',
-                'runner@1/runner_calls/answer', 'runner@1/runner/offer'}
-    retirement = set()
-    attributed = []
-    for e, site in zip(events, sources):
-        if e[0] == 18:  # LATEST_PUBLISH. A closing owner publishes its dead head lease.
-            retirement.add(e[1])
-        wakes_head = site == 'runner@1/runner/try_head' and e[1] in retirement
-        if e[0] != kind or site in observed or wakes_head:
-            attributed.append((e, site))
+    bodies = {'runner@1/runner_calls/tally', 'runner@1/runner_calls/hung'}
+    marker = 'runner@1/runner_calls/answer'
+    retirement = 'runner@1/runner/HeadLease'
+    port = 'runner@1/runner/port_try'
+    heads = {e[1] for e, site in zip(events, sources) if e[0] == kind and site in bodies}
+    # Each head spawns its publisher directly. Other port senders belong to the Front.
+    children = {e[2] for e in events if e[0] == 0 and e[1] in heads}
+    attributed = [(e, site) for e, site in zip(events, sources)
+                  if e[0] != kind or site in bodies or site in (marker, retirement)
+                  or (site == port and e[1] in children)]
     if name != 'calls_deadline_hung':
-        return sum(1 for e, _ in attributed if e[0] == kind) == want
+        sends = [site for e, site in attributed if e[0] == kind]
+        return (len(sends) == want and sends.count('runner@1/runner_calls/tally') == 1
+                and sends.count(port) == 4 and sends.count(retirement) == 1)
     counts, group = [], []
     for event, site in attributed:
         group.append((event, site))
-        if event[0] == kind and site == 'runner@1/runner/try_head':
+        if event[0] == kind and site == retirement:
             count = hung_count(group, HUNG_STEPS + 2 * len(counts))
             if count is None:
                 return False
@@ -119,15 +121,15 @@ def hung_count(events, steps):
         elif e[0] == 21:
             slices.append((at, e[1]))
     by_site = {seq[0][2]: seq for seq in sends.values()}
-    if len(sends) != 4 or set(by_site) != {'hung', 'answer', 'offer', 'try_head'} or len(slices) != 1:
+    if len(sends) != 4 or set(by_site) != {'hung', 'answer', 'port_try', 'HeadLease'} or len(slices) != 1:
         return None
-    body, marker, told, retirement = (by_site[site] for site in ('hung', 'answer', 'offer', 'try_head'))
+    body, marker, told, retirement = (by_site[site] for site in ('hung', 'answer', 'port_try', 'HeadLease'))
     cut, head = slices[0]
     if (len(marker) == len(retirement) == 1 and len(told) == HUNG_TOLDS
             and 1 <= len(body) <= (steps + 1) // 2
             and marker[0][0] < told[0][0] and cut < told[0][0] < retirement[0][0]
             and marker[0][1] != head and all(t == head and site == 'hung' for _, t, site in body)
-            and all(t != head and site == 'offer' for _, t, site in told)):
+            and all(t != head and site == 'port_try' for _, t, site in told)):
         return len(body)
     return None
 
@@ -387,13 +389,16 @@ def simulation_entry(inputs_path, definition, scratch, window):
         return inputs_path, definition
     parameters = [tuple(part.strip() for part in pair.split(':')) for pair in signature[1].split(',') if pair.strip()]
     task_name = next((name for name, ty in parameters if ty == 'Tasks'), None)
-    others = [f'{name}: {ty}' for name, ty in parameters if ty not in ('Clock', 'Net')]
+    others = [f'{name}: {ty}' for name, ty in parameters if ty not in ('Clock', 'Net', 'runner.WireSockets')]
     if task_name is None:
         task_name = 'simulation_tasks'
         others.append('simulation_tasks: Tasks')
-    replacements = {'Clock': 'simulation_time', 'Net': 'simulation_net'}
+    replacements = {'Clock': 'simulation_time', 'Net': 'simulation_net', 'runner.WireSockets': 'ProvidedSockets'}
     arguments = ', '.join(replacements.get(ty, name) for name, ty in parameters)
-    source += simulation_support('std.sim')
+    # The repair law stalls A at its 64-message publisher inbox. B drains every
+    # reply. Buffer B's socket while retaining 8-byte fragments and all 452 writes.
+    queue_bytes = 8192 if name == 'law_repair_delivered' else None
+    source += simulation_support('std.sim', queue_bytes=queue_bytes)
     source += f"""
 pub fn run_simulation({', '.join(others)}) -> {signature[2]} waits {{
     let (simulation_net, simulation_time, simulation_server, simulation_clock) =
@@ -616,8 +621,12 @@ def counting_cc(args, root, inputs_path, name):
                     *([f'-DHUNG_STEPS={HUNG_STEPS}', f'-DHUNG_TOLDS={HUNG_TOLDS}'] if name == 'calls_deadline_hung' else []),
                     '-o', str(support)], check=True)
     wrapper = work / f'count_{name}-cc'
+    wrapped = ['os_run_with_sources', 'os_run_with_units', 'spawn', 'channel_new',
+               'finalizer_begin', 'finalizer_end']
+    if name in PLACEMENT_OBSERVERS:
+        wrapped.append('send')
     wrapper.write_text('#!/bin/sh\nexec ' + shlex.quote(str(cc)) + ' "$@" '
-                       + shlex.quote(str(support)) + ' -Wl,--wrap=hirsel_core_os_run_with_sources -Wl,--wrap=hirsel_core_os_run_with_units -Wl,--wrap=hirsel_core_spawn -Wl,--wrap=hirsel_core_channel_new -Wl,--wrap=hirsel_core_try_send\n')
+                       + shlex.quote(str(support)) + ''.join(' -Wl,--wrap=hirsel_core_' + fn for fn in wrapped) + '\n')
     wrapper.chmod(0o755)
     return wrapper
 

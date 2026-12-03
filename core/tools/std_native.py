@@ -67,7 +67,7 @@ def reviewed_cases(root, contracts):
                                       reviewed_source=row['source'])
 
 
-def simulation_support(module):
+def simulation_support(module, *, queue_bytes=None):
     """Hirsel declarations shared by source-only simulation adapters."""
     return f"""
 type ContractSimulationWorker: send {{
@@ -86,7 +86,7 @@ fn contract_simulation_clock(take input: {module}.world.World) waits {{
 
 fn contract_simulation_network(take input: ContractSimulationWorker) waits {{
     let ContractSimulationWorker(port: take port, clock: time, window: window, seed, tasks, network) = take input
-    let config = {module}.net.Config(queue_bytes: window, fragment_bytes: window, latency_ns: 0)
+    let config = {module}.net.Config(queue_bytes: {queue_bytes if queue_bytes is not None else "window"}, fragment_bytes: window, latency_ns: 0)
     let mut plan = {module}.world.plan(seed)
     let _ = {module}.net.serve(tasks, network, {module}.net.new(config), mut plan, time, take port)
 }}

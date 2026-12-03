@@ -123,7 +123,14 @@ fn serve_place_publish(take pub_to: PublisherPost, mut connected: Option[Socket]
             ready = Some((take intake, take pub_to))
         },
         Error(take problem) => {
-            start_failure = Some(take problem)
+            start_failure = Some(if binds {
+                match conn.try_receive(addressed) {
+                    Ok(Error(bind_error)) => Listen(bind_error),
+                    _ => take problem,
+                }
+            } else {
+                take problem
+            })
             let _ = channel.try_send(head_to, HeadClose)
         },
     }
@@ -151,6 +158,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
     let mut charge_probe = take probe
     let mut front_control: Option[FrontControl] = None
     let mut hint_front: Option[(Sender[Bytes], u64, bool)] = None
+    let mut local_intake: Option[Sender[Bytes]] = None
     let mut _front_owner: Option[LocalHttpFront] = None
     let mut _attached_sessions: Option[FrontTasks] = None
     let mut pending_app_front: Option[std.http_front.Front] = None
@@ -253,6 +261,9 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                             serve: channel.sender(serve_to), publisher: share_post(pub_to),
                             front: replace(mut front_control, None)))
                     }
+                    if !none(_front_owner) {
+                        local_intake = Some(channel.sender(listener.fence.responses))
+                    }
                     hint_front = Some((channel.sender(listener.fence.responses),
                         listener.fence.generation, routes_to_readers))
                     serving = Some(start_serving(take listener, take pub_to,
@@ -295,6 +306,14 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                     stop_config
                 }
                 drain_waiter = Some(start_drain(bounds, started, clock, tasks, to, drain)?)
+                if was_online {
+                    if let Some(output) = local_intake {
+                        if let Some(window) = drain_window(latest.read(drain)) {
+                            let _ = queue_front_output(output,
+                                DrainAccept(front_generation, window.admission))
+                        }
+                    }
+                }
                 if let Some(app_to) = app_stop {
                     let _ = channel.try_send(app_to, order.min(
                         std.clock.deadline_after_ms(started, bounds.grace_ms),

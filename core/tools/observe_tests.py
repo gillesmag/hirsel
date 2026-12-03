@@ -375,6 +375,7 @@ class CallEvaluator:
             dispatch = ['pub fn main(out: Stdout, err: Stderr, c: Clock, r: Random, tasks: Tasks, n: Net, d: Dir, t: Telemetry, argv: Args) -> Result[(), Exit] waits {',
                         '    let name = option.unwrap(args.get(argv, 0))', '    let good = false']
             names = dict(Stdout='out', Stderr='err', Clock='c', Random='r', Tasks='tasks', Net='n', Dir='d', Telemetry='t')
+            names['runner.WireSockets'] = 'HostSockets'
             selected_cases = {f'law_{case}' for case in (self.args.case or LIVE_CASES)}
             for name, parameters in re.findall(r'pub fn (law_\w+)\(([^)]*)\)', source.read_text()):
                 if name not in selected_cases or (name == 'law_bind_granted') != binding:

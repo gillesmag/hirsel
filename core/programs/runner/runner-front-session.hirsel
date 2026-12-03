@@ -148,6 +148,8 @@ type FrontOut: codec + send =
     | OpenWriteLeg(u64)
     | ReaderHold(store.ReaderHoldRequest)
     | WriteLegCredential(u64, Bytes)
+    // A locally owned Front and its Place share this absolute monotonic cutoff.
+    | DrainAccept(u64, u64)
 
 fn front_address(p: FrontPeer) -> Option[Addr] noalloc {
     match p {

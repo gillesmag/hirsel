@@ -500,27 +500,30 @@ const LATER: u64 = 10000000000u64
 
 // One place: a fresh memory store with "data", place_head on this task, and the case's
 // client driver as a task that ends by dropping its head sender.
-fn served(c: Clock, r: Random, tasks: Tasks, n: Net, f: fn(take Drive) -> () waits,
-    trace_sink: Telemetry) -> bool waits {
+fn served(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets, f: fn(
+    take Drive) -> () waits, trace_sink: Telemetry) -> bool waits {
     let o = store.writer_opening(Memory, 2147483648u64, store.default_settings())
     let mut token: Bytes = list.new()
-    served_on(result.unwrap(store.memory(c, r, o)), c, tasks, n, r, mut token, 0u64, f, trace_sink)
+    served_on(result.unwrap(store.memory(c, r, o)), c, tasks, n, sockets, r, mut token, 0u64, f,
+        trace_sink)
 }
 
-fn served_on(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net, r: Random, mut token: Bytes,
-    grouped: u64, f: fn(take Drive) -> () waits, trace_sink: Telemetry) -> bool waits {
-    served_on_with_place(take fresh, c, tasks, n, r, mut token, grouped, f, code.describe(place),
-        code.describe(schema), trace_sink)
+fn served_on(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net, sockets: runner.WireSockets,
+    r: Random, mut token: Bytes, grouped: u64, f: fn(take Drive) -> () waits,
+    trace_sink: Telemetry) -> bool waits {
+    served_on_with_place(take fresh, c, tasks, n, sockets, r, mut token, grouped, f,
+        code.describe(place), code.describe(schema), trace_sink)
 }
 
 fn calls_inbox() -> (Sender[runner.HeadInput], Receiver[runner.HeadInput]) {
     channel.new(64u64)
 }
 
-fn served_on_with_place(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net, r: Random,
-    mut token: Bytes, grouped: u64, f: fn(take Drive) -> () waits, register: StaticFn[fn(
-    mut Calls) -> Result[(), runner.RegisterError]], declare: StaticFn[fn(mut store.Declare) ->
-    Result[Hd, store.Error]], trace_sink: Telemetry) -> bool waits {
+fn served_on_with_place(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net,
+    sockets: runner.WireSockets, r: Random, mut token: Bytes, grouped: u64, f: fn(take Drive) ->
+    () waits, register: StaticFn[fn(mut Calls) -> Result[(), runner.RegisterError]],
+    declare: StaticFn[fn(mut store.Declare) -> Result[Hd, store.Error]], trace_sink: Telemetry) ->
+    bool waits {
     let db = take fresh
     // The disk fixture drives one connection. Leave room in its existing root
     // budget for the journal worker and the activation cut's buffer.
@@ -544,7 +547,7 @@ fn served_on_with_place(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net, r:
         (take head, None)
     }
     let d = Drive(head: take to_head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
-        sockets: HostSockets, random: r, token: clone(credential), accepted: take grouped_ack,
+        sockets: sockets, random: r, token: clone(credential), accepted: take grouped_ack,
         birth: host.wall_ms(c))
     let driving = task.spawn(tasks, bytes driving_bytes, take d, f)
     let opened = runner.place_head(take db, register, N_PLACE, declare, take inbox, take mail,
@@ -626,9 +629,9 @@ fn drive_two_streams(take d: Drive) -> () waits {
     hang(take s1)
 }
 
-pub fn law_calls_two_streams(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    bool waits {
-    served(c, r, tasks, n, drive_two_streams, trace_sink)
+pub fn law_calls_two_streams(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets,
+    trace_sink: Telemetry) -> bool waits {
+    served(c, r, tasks, n, sockets, drive_two_streams, trace_sink)
 }
 
 // H3 and L6: the first frame at the group's durable version carries both outcomes.
@@ -738,21 +741,21 @@ fn drive_session_charge(take d: Drive) -> () waits {
     hang(take s0)
 }
 
-pub fn law_calls_session_charge(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    bool waits {
-    served(c, r, tasks, n, drive_session_charge, trace_sink)
+pub fn law_calls_session_charge(c: Clock, r: Random, tasks: Tasks, n: Net,
+    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
+    served(c, r, tasks, n, sockets, drive_session_charge, trace_sink)
 }
 
-pub fn law_calls_group_version(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    bool waits {
+pub fn law_calls_group_version(c: Clock, r: Random, tasks: Tasks, n: Net,
+    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
     let mut plain_token: Bytes = list.new()
     let plain = served_on(result.unwrap(
         store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
-        c, tasks, n, r, mut plain_token, 2u64, drive_group, trace_sink)
+        c, tasks, n, sockets, r, mut plain_token, 2u64, drive_group, trace_sink)
     let mut subscribed_token: Bytes = list.new()
     let subscribed = served_on(result.unwrap(
         store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
-        c, tasks, n, r, mut subscribed_token, 2u64, drive_group_subscribed, trace_sink)
+        c, tasks, n, sockets, r, mut subscribed_token, 2u64, drive_group_subscribed, trace_sink)
     plain && subscribed
 }
 
@@ -784,23 +787,23 @@ fn drive_joiners(take d: Drive) -> () waits {
     hang(take s2)
 }
 
-pub fn law_calls_joiners(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    bool waits {
+pub fn law_calls_joiners(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets,
+    trace_sink: Telemetry) -> bool waits {
     let mut token: Bytes = list.new()
     served_on(result.unwrap(
         store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
-        c, tasks, n, r, mut token, 3u64, drive_joiners, trace_sink)
+        c, tasks, n, sockets, r, mut token, 3u64, drive_joiners, trace_sink)
 }
 
 pub fn law_calls_session_mismatch(c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> bool waits {
-    served(c, r, tasks, n, drive_session_mismatch, trace_sink)
+    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
+    served(c, r, tasks, n, sockets, drive_session_mismatch, trace_sink)
 }
 
 @test
 fn test_calls_session_mismatch(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
     Result[(), ()] waits {
-    if law_calls_session_mismatch(c, r, tasks, n, trace_sink) {
+    if law_calls_session_mismatch(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -830,9 +833,9 @@ fn drive_duplicate(take d: Drive) -> () waits {
     hang(take s1)
 }
 
-pub fn law_calls_duplicate(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    bool waits {
-    served(c, r, tasks, n, drive_duplicate, trace_sink)
+pub fn law_calls_duplicate(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets,
+    trace_sink: Telemetry) -> bool waits {
+    served(c, r, tasks, n, sockets, drive_duplicate, trace_sink)
 }
 
 // A guest binding: it answers Anonymous for every credential, so each session takes the
@@ -902,15 +905,15 @@ fn drive_anonymous_fresh(take d: Drive) -> () waits {
         "anonymous sessions: no two sessions share a Caller")
 }
 
-pub fn law_anonymous_fresh(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    bool waits {
-    served(c, r, tasks, n, drive_anonymous_fresh, trace_sink)
+pub fn law_anonymous_fresh(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets,
+    trace_sink: Telemetry) -> bool waits {
+    served(c, r, tasks, n, sockets, drive_anonymous_fresh, trace_sink)
 }
 
 @test
 fn test_anonymous_fresh(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
     (), ()] waits {
-    if law_anonymous_fresh(c, r, tasks, n, trace_sink) {
+    if law_anonymous_fresh(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -978,15 +981,15 @@ fn drive_granted_copies(take d: Drive) -> () waits {
     runner.stop_grants(Some(take running))
 }
 
-pub fn law_granted_copied(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    bool waits {
-    served(c, r, tasks, n, drive_granted_copies, trace_sink)
+pub fn law_granted_copied(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets,
+    trace_sink: Telemetry) -> bool waits {
+    served(c, r, tasks, n, sockets, drive_granted_copies, trace_sink)
 }
 
 @test
 fn test_granted_copied(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
     (), ()] waits {
-    if law_granted_copied(c, r, tasks, n, trace_sink) {
+    if law_granted_copied(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -1052,14 +1055,14 @@ fn drive_granted_budget_refused(take d: Drive) -> () waits {
 }
 
 pub fn law_granted_budget_refused(c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> bool waits {
-    served(c, r, tasks, n, drive_granted_budget_refused, trace_sink)
+    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
+    served(c, r, tasks, n, sockets, drive_granted_budget_refused, trace_sink)
 }
 
 @test
 fn test_granted_budget_refused(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
     Result[(), ()] waits {
-    if law_granted_budget_refused(c, r, tasks, n, trace_sink) {
+    if law_granted_budget_refused(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -1101,7 +1104,7 @@ fn drive_refusals(take d: Drive) -> () waits {
     hang(take s0)
 }
 
-pub fn law_calls_refusals(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    bool waits {
-    served(c, r, tasks, n, drive_refusals, trace_sink)
+pub fn law_calls_refusals(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets,
+    trace_sink: Telemetry) -> bool waits {
+    served(c, r, tasks, n, sockets, drive_refusals, trace_sink)
 }

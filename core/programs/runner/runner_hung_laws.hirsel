@@ -3,8 +3,8 @@
 fn drive_deadline_hung(take d: Drive, steps: u64) -> () waits {
     let s0 = conn(d, 1u64)
     let s1 = conn(d, 1u64)
-    let kh = key_of(code.identity(code.describe(hung)), std.codec.of_u64(), reply(), Some(
-        Recovered))
+    let kh = key_of(code.identity(code.describe(hung)), std.codec.of_u64(), reply(),
+        Some(Recovered))
     let ka = key_of(code.identity(code.describe(answer)), std.codec.of_u64(), std.codec.of_u64(),
         None)
     ask(s0, d.clock, 0u64, 0u64, clone(kh), u64_arg(5u64), LATER)
@@ -46,19 +46,33 @@ fn drive_hung_extra(take d: Drive) -> () waits {
     drive_deadline_hung(take d, HUNG_STEPS + 2)
 }
 
-pub fn law_calls_deadline_hung(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    bool waits {
+pub fn law_calls_deadline_hung(c: Clock, r: Random, tasks: Tasks, n: Net,
+    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
     let mut token: Bytes = list.new()
-    served(c, r, tasks, n, drive_hung_base, trace_sink) && served_on_with_place(result.unwrap(
+    served(c, r, tasks, n, sockets, drive_hung_base, trace_sink) && served_on_with_place(
+        result.unwrap(
         store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
-        c, tasks, n, r, mut token, 0u64, drive_hung_extra, code.describe(place_hung_extra),
+        c, tasks, n, sockets, r, mut token, 0u64, drive_hung_extra, code.describe(place_hung_extra),
         code.describe(schema), trace_sink)
 }
 
+// Keep both sessions and their transport on the scripted scheduler so kernel readiness
+// cannot defer the second call past the transaction's step slice.
+fn hung_law_network(take job: (Tasks, Net, Served[NetOp], Clock)) waits {
+    let (tasks, net, take port, clock) = take job
+    let mut plan = std.sim.world.plan(1u64)
+    let config = std.sim.net.Config(queue_bytes: 8u64, fragment_bytes: 8u64, latency_ns: 0u64)
+    let _ = std.sim.net.serve(tasks, net, std.sim.net.new(config), mut plan, clock, take port)
+}
+
 @test
-fn test_calls_deadline_hung(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    Result[(), ()] waits {
-    if law_calls_deadline_hung(c, r, tasks, n, trace_sink) {
+fn test_calls_deadline_hung(c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
+    ()] waits {
+    let (net, take port) = provide.net(bytes 65536u64)
+    let server = task.spawn(tasks, bytes 4194304u64, (tasks, net, take port, c), hung_law_network)
+    let passed = law_calls_deadline_hung(c, r, tasks, net, ProvidedSockets, trace_sink)
+    result.unwrap(task.join(take server))
+    if passed {
         Ok(())
     } else {
         Error(())

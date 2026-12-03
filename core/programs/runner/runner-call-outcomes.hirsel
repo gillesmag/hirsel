@@ -93,9 +93,9 @@ fn drive_runs_once(take d: Drive) -> () waits {
     hang(take s0)
 }
 
-pub fn law_calls_runs_once(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    bool waits {
-    served(c, r, tasks, n, drive_runs_once, trace_sink)
+pub fn law_calls_runs_once(c: Clock, r: Random, tasks: Tasks, n: Net, sockets: runner.WireSockets,
+    trace_sink: Telemetry) -> bool waits {
+    served(c, r, tasks, n, sockets, drive_runs_once, trace_sink)
 }
 
 // Commit p0 so this stream has a durable predecessor. The Store refuses
@@ -133,8 +133,8 @@ fn refusal_schema(mut declaration: store.Declare) -> Result[Hd, store.Error] {
     schema(mut declaration)
 }
 
-pub fn law_calls_store_refusal(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    bool waits {
+pub fn law_calls_store_refusal(c: Clock, r: Random, tasks: Tasks, n: Net,
+    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
     let mut settings = store.default_settings()
     settings.resident_limit = Some(1048576u64)
     let mut db = result.unwrap(
@@ -155,7 +155,7 @@ pub fn law_calls_store_refusal(c: Clock, r: Random, tasks: Tasks, n: Net, trace_
         return false
     }
     let mut token: Bytes = list.new()
-    served_on_with_place(take db, c, tasks, n, r, mut token, 0u64, drive_store_refusal,
+    served_on_with_place(take db, c, tasks, n, sockets, r, mut token, 0u64, drive_store_refusal,
         code.describe(place), code.describe(refusal_schema), trace_sink)
 }
 
@@ -260,8 +260,8 @@ fn drive_one_outcome_per_send(take d: Drive) -> () waits {
 }
 
 pub fn law_calls_one_outcome_per_send(c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> bool waits {
-    served(c, r, tasks, n, drive_one_outcome_per_send, trace_sink)
+    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
+    served(c, r, tasks, n, sockets, drive_one_outcome_per_send, trace_sink)
 }
 
 // L7/deadline_held (v2.4), on the real head. p0 commits at 2. p2, sent before p1, waits in
@@ -291,9 +291,9 @@ fn drive_deadline_held(take d: Drive) -> () waits {
     hang(take s0)
 }
 
-pub fn law_calls_deadline_held(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    bool waits {
-    served(c, r, tasks, n, drive_deadline_held, trace_sink)
+pub fn law_calls_deadline_held(c: Clock, r: Random, tasks: Tasks, n: Net,
+    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
+    served(c, r, tasks, n, sockets, drive_deadline_held, trace_sink)
 }
 
 // The head answers the Hello stream-time read and holds each distinct request.
@@ -354,7 +354,8 @@ fn drive_session_mismatch(take d: Drive) -> () waits {
     hang(take s1)
 }
 
-pub fn law_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> bool waits {
+pub fn law_calls_held_head(c: Clock, tasks: Tasks, n: Net, sockets: runner.WireSockets,
+    r: Random) -> bool waits {
     let (head, from): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let (held_to, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(
         64u64)
@@ -366,7 +367,7 @@ pub fn law_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> bool wa
     let db = result.unwrap(
         store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let d = Drive(head: channel.sender(head), post: runner.share_post(post), clock: c, tasks: tasks,
-        net: n, sockets: HostSockets, random: r, token: clone(credential), accepted: None,
+        net: n, sockets: sockets, random: r, token: clone(credential), accepted: None,
         birth: host.wall_ms(c))
     let s0 = conn(d, 0u64)
     ask(s0, c, 0u64, 0u64, k_write(), u64_arg(1u64), 2000000u64)
@@ -436,15 +437,15 @@ fn drive_retired_head(take d: Drive) -> () waits {
     hang(take prior)
 }
 
-pub fn law_calls_retired_head(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
-    bool waits {
-    served(c, r, tasks, n, drive_retired_head, trace_sink)
+pub fn law_calls_retired_head(c: Clock, r: Random, tasks: Tasks, n: Net,
+    sockets: runner.WireSockets, trace_sink: Telemetry) -> bool waits {
+    served(c, r, tasks, n, sockets, drive_retired_head, trace_sink)
 }
 
 @test
 fn test_calls_retired_head(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
     Result[(), ()] waits {
-    if law_calls_retired_head(c, r, tasks, n, trace_sink) {
+    if law_calls_retired_head(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -454,7 +455,7 @@ fn test_calls_retired_head(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink
 @test
 fn test_calls_two_streams(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
     Result[(), ()] waits {
-    if law_calls_two_streams(c, r, tasks, n, trace_sink) {
+    if law_calls_two_streams(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -464,7 +465,7 @@ fn test_calls_two_streams(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink:
 @test
 fn test_calls_session_charge(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
     Result[(), ()] waits {
-    if law_calls_session_charge(c, r, tasks, n, trace_sink) {
+    if law_calls_session_charge(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -474,7 +475,7 @@ fn test_calls_session_charge(c: Clock, r: Random, tasks: Tasks, n: Net, trace_si
 @test
 fn test_calls_group_version(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
     Result[(), ()] waits {
-    if law_calls_group_version(c, r, tasks, n, trace_sink) {
+    if law_calls_group_version(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -484,7 +485,7 @@ fn test_calls_group_version(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sin
 @test
 fn test_calls_joiners(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
     (), ()] waits {
-    if law_calls_joiners(c, r, tasks, n, trace_sink) {
+    if law_calls_joiners(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -494,7 +495,7 @@ fn test_calls_joiners(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Tel
 @test
 fn test_calls_duplicate(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
     (), ()] waits {
-    if law_calls_duplicate(c, r, tasks, n, trace_sink) {
+    if law_calls_duplicate(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -504,7 +505,7 @@ fn test_calls_duplicate(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: T
 @test
 fn test_calls_refusals(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
     (), ()] waits {
-    if law_calls_refusals(c, r, tasks, n, trace_sink) {
+    if law_calls_refusals(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -514,7 +515,7 @@ fn test_calls_refusals(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Te
 @test
 fn test_calls_one_outcome_per_send(c: Clock, r: Random, tasks: Tasks, n: Net,
     trace_sink: Telemetry) -> Result[(), ()] waits {
-    if law_calls_one_outcome_per_send(c, r, tasks, n, trace_sink) {
+    if law_calls_one_outcome_per_send(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -524,7 +525,7 @@ fn test_calls_one_outcome_per_send(c: Clock, r: Random, tasks: Tasks, n: Net,
 @test
 fn test_calls_store_refusal(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
     Result[(), ()] waits {
-    if law_calls_store_refusal(c, r, tasks, n, trace_sink) {
+    if law_calls_store_refusal(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -533,7 +534,7 @@ fn test_calls_store_refusal(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sin
 
 @test
 fn test_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> Result[(), ()] waits {
-    if law_calls_held_head(c, tasks, n, r) {
+    if law_calls_held_head(c, tasks, n, HostSockets, r) {
         Ok(())
     } else {
         Error(())
@@ -543,7 +544,7 @@ fn test_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> Result[(),
 @test
 fn test_calls_deadline_held(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
     Result[(), ()] waits {
-    if law_calls_deadline_held(c, r, tasks, n, trace_sink) {
+    if law_calls_deadline_held(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -553,7 +554,7 @@ fn test_calls_deadline_held(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sin
 @test
 fn test_calls_runs_once(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
     (), ()] waits {
-    if law_calls_runs_once(c, r, tasks, n, trace_sink) {
+    if law_calls_runs_once(c, r, tasks, n, HostSockets, trace_sink) {
         Ok(())
     } else {
         Error(())
