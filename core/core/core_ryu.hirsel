@@ -313,9 +313,11 @@ fn ryu64(fraction: u64, biased: i64) -> (u64, i64) noalloc {
         }
         let shift = q + ryu_pow5_bits(q) + 124 - e
         let (hi, lo) = WIDE_POWER5.ryu64_inv[int.truncate(q)]
-        vr = ryu64_mul_shift(center, hi, lo, shift)
-        vp = ryu64_mul_shift(upper, hi, lo, shift)
-        vm = ryu64_mul_shift(lower, hi, lo, shift)
+        let (scaled_center, scaled_upper, scaled_lower) = ryu64_scale_interval(center, hi, lo,
+            shift, wider_below)
+        vr = scaled_center
+        vp = scaled_upper
+        vm = scaled_lower
         if q <= 21 {
             let divisor = POW5_U64[int.truncate(q)]
             if center % 5 == 0 {
@@ -336,9 +338,11 @@ fn ryu64(fraction: u64, biased: i64) -> (u64, i64) noalloc {
         let i = -e - q
         let shift = q + 125 - ryu_pow5_bits(i)
         let (hi, lo) = WIDE_POWER5.ryu64[int.truncate(i)]
-        vr = ryu64_mul_shift(center, hi, lo, shift)
-        vp = ryu64_mul_shift(upper, hi, lo, shift)
-        vm = ryu64_mul_shift(lower, hi, lo, shift)
+        let (scaled_center, scaled_upper, scaled_lower) = ryu64_scale_interval(center, hi, lo,
+            shift, wider_below)
+        vr = scaled_center
+        vp = scaled_upper
+        vm = scaled_lower
         if q <= 1 {
             vr_exact = true
             if even {
@@ -441,19 +445,46 @@ fn decimal_trailing_places(value: u64) -> u64 noalloc {
     places
 }
 
-// The shift is in 118..=125. After dropping the lowest 64 bits, the
-// remaining product is m × hi plus the upper limb of m × lo.
-fn ryu64_mul_shift(m: u64, hi: u64, lo: u64, shift: i64) -> u64 noalloc {
-    let (low_high, _) = int.mul_wide(m, lo)
-    let (high, low) = int.mul_wide(m, hi)
-    let sum = int.wrapping_add(low, low_high)
-    let top = if sum < low {
+// Scale the center once. Since the shift is between 118 and 125, the
+// remainder spans the low limb and part of the middle limb. The endpoint
+// products differ from the center by twice the factor, or by one factor on
+// the narrow side of a power of two. Split those offsets at the same bit
+// so only the carry or borrow across the cut affects the integer endpoints.
+fn ryu64_scale_interval(center: u64, hi: u64, lo: u64, shift: i64, wider_below: bool) -> (u64, u64,
+    u64) noalloc {
+    let (low_high, bottom) = int.mul_wide(center, lo)
+    let (high, low) = int.mul_wide(center, hi)
+    let middle = int.wrapping_add(low, low_high)
+    let top = if middle < low {
         high + 1
     } else {
         high
     }
     let distance: u64 = int.truncate(shift - 64)
-    (top << (64 - distance)) | (sum >> distance)
+    let mask = (1u64 << distance) - 1
+    let whole = (top << (64 - distance)) | (middle >> distance)
+    let remainder = middle & mask
+    let upper_hi = (hi << 1) | (lo >> 63)
+    let upper_lo = lo << 1
+    let carry: u64 = if int.wrapping_add(bottom, upper_lo) < bottom {
+        1
+    } else {
+        0
+    }
+    let upper = whole + ((remainder + upper_hi + carry) >> distance)
+    let (lower_hi, lower_lo) = if wider_below {
+        (upper_hi, upper_lo)
+    } else {
+        (hi, lo)
+    }
+    let borrow: u64 = if bottom < lower_lo {
+        1
+    } else {
+        0
+    }
+    // The complement of the remainder rounds the subtraction down at the cut.
+    let lower = whole - ((lower_hi + borrow + (mask - remainder)) >> distance)
+    (whole, upper, lower)
 }
 
 fn strip(c: u64, p: i64) -> (u64, i64) noalloc {
