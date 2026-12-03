@@ -806,6 +806,7 @@ impl Packed {
                     // Dev's Packed only serves packed images: no process fallback.
                     packed_only: true,
                     seat: None,
+                    archive: None,
                 },
             ),
             recording: None,
