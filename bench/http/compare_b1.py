@@ -9,13 +9,19 @@ import tempfile
 
 import attribution
 import b1
-from build import MICRO, ROOT
+from build import MICRO, ROOT, hcfg
 import callgrind_phase
 
 NAMES = ("tokio", "hyper", "hirsel")
 
 
 def run(binaries, source, server_cpu, client_cpu, output):
+    std = ROOT / "core/std"
+    http_sources = {
+        file: (source if file == "http.hirsel" else std / file).read_text().splitlines()
+        for file, module in hcfg.read(std / "hirsel.hcfg", "pkg_v1.Package")["sources"]
+        if module == "http"
+    }
     os.sched_setaffinity(0, {client_cpu})
     results = {}
     skid = {}
@@ -27,7 +33,7 @@ def run(binaries, source, server_cpu, client_cpu, output):
             cost, cycles[name] = b1.measure(name, command, server_cpu, 32768, scratch)
             profile = b1.profile(name, command, server_cpu, 131072, scratch)
             buckets, _, skid[name] = attribution.phases(
-                profile, binaries[name], source if name == "hirsel" else None)
+                profile, binaries[name], http_sources if name == "hirsel" else None)
             results[name] = cost, buckets
         hirsel, tokio, hyper = (results[name][0] for name in ("hirsel", "tokio", "hyper"))
         print(f"B1 against Hyper: **{hirsel / hyper:.2f}× user instructions**, "
@@ -58,7 +64,7 @@ def run(binaries, source, server_cpu, client_cpu, output):
                                   "--compress-strings=no", "--compress-pos=no",
                                   f"--callgrind-out-file={path}", str(binaries[name])],
                                  count, has_date=name != "tokio")
-            results = callgrind_phase.estimate(scratch, binaries, source, ROOT / "core/std/http1.hirsel")
+            results = callgrind_phase.estimate(scratch, binaries, http_sources, ROOT / "core/std/http1.hirsel")
         attribution.phase_counts(results)
 
 

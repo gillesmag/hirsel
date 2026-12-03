@@ -14,11 +14,6 @@
     "raise_revision": 8,
     "reason": "std-math-slice3-3736: both widths share quadrant reduction and circular, root and angle kernels in std.float"
   },
-  "core/std/http.hirsel": {
-    "lines": 3498,
-    "raise_revision": 14,
-    "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
-  },
   "core/std/tests/codec.hirsel": {
     "lines": 3088,
     "raise_revision": 8,

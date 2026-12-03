@@ -109,12 +109,12 @@ def rust_phase(symbol):
     return None
 
 
-def hirsel_phase(filename, function, line):
+def hirsel_phase(filename, function, line, http_files):
     if filename == "http1.hirsel":
         return "Response write" if function in {"write_decimal"} else "Parse"
     if filename in {"router.hirsel", "wsock.hirsel"}:
         return "Route"
-    if filename != "http.hirsel":
+    if filename not in http_files:
         return None
     if function in {"segments_of", "segment", "hex", "source_for_head", "change_source"}:
         return "Route"
@@ -141,10 +141,10 @@ def hirsel_phase(filename, function, line):
     return None
 
 
-def phases(profile, binary, http_source=None):
+def phases(profile, binary, http_sources=None):
     samples = read_profile(profile)
     symbols = demangle(samples)
-    source_lines = http_source.read_text().splitlines() if http_source else []
+    http_sources = http_sources or {}
     locations = resolve_functions(samples, binary)
     binary = str(binary.resolve())
     totals = Counter()
@@ -167,15 +167,16 @@ def phases(profile, binary, http_source=None):
                     start = location["StartLine"]
                     hirsel_function = ""
                     text = ""
-                    if filename == "http.hirsel" and 1 <= start <= len(source_lines):
+                    source_lines = http_sources.get(filename, [])
+                    if 1 <= start <= len(source_lines):
                         match = FUNCTION.search(source_lines[start - 1])
                         hirsel_function = match[1] if match else ""
                         text = source_lines[line - 1] if 1 <= line <= len(source_lines) else ""
-                    phase = hirsel_phase(filename, hirsel_function, text)
+                    phase = hirsel_phase(filename, hirsel_function, text, http_sources)
                     if phase:
                         detail = f"{filename}:{line} {hirsel_function}"
                         break
-                    if not source_lines:
+                    if not http_sources:
                         phase = rust_phase(CRATE_HASH.sub("", location["FunctionName"]))
                         if phase:
                             detail = CRATE_HASH.sub("", location["FunctionName"])

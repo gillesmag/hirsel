@@ -1,0 +1,316 @@
+pub opaque scoped type Body {
+    requests: Sender[Demand],
+    replies: Receiver[Pull],
+    clock: Clock,
+    stop: Option[DrainSignal],
+    handler_deadline: u64,
+    remaining: Option[u64],
+    body_max: u64,
+    read_control: View[ReadControl],
+}
+
+type Demand: send = Read(Bytes) | Render(Box[Response]) | Chunk(Bytes) | Written(Bytes, bool)
+
+type Pull: send = Data(Bytes, Result[u64, BodyError]) | RenderBuffer(Bytes) | Accepted(bool) | Skip
+
+scoped type WriterPipe {
+    commands: View[Receiver[Demand]],
+    answers: View[Sender[Pull]]
+}
+
+type WireBody {
+    input: Arc[Bytes],
+    input_at: u64,
+    reader: ReadHalf,
+    writer: WriteHalf,
+    scratch: Bytes,
+    scratch_at: u64,
+    decoder: Decoder,
+    fields_max: u64,
+    clock: Clock,
+    stop: Option[DrainSignal],
+    body_deadline: u64,
+    handler_deadline: u64,
+    write_ms: u64,
+    pipeline_max: u64,
+    expect_continue: bool,
+    read_control: ReadControl,
+    fault: Option[BodyError],
+    committed: bool,
+    output_failed: bool
+}
+
+pub type Responder = Body
+
+type ReadControl: send {
+    inbox: Sender[ConnectionSignal],
+    slot: u64
+}
+
+type ReadSignal: send = ReadGranted(bool) | ReadExpired
+
+pub opaque resource type ReadPermit: send {
+    control: ReadControl,
+    armed: bool,
+    mark: Option[Sender[()]]
+} drop(permit) noalloc {
+    permit.mark = None
+    if permit.armed {
+        let _ = channel.try_send(permit.control.inbox, ReadDone(permit.control.slot))
+    }
+}
+
+/// Requests one read slot under the handler deadline.
+pub fn read_slot(b: Responder, tasks: Tasks) -> Option[ReadPermit] waits {
+    let (to, from): (Sender[ReadSignal], Receiver[ReadSignal]) = channel.new(1u64)
+    let control = ReadControl(inbox: channel.sender(b.read_control.inbox),
+        slot: b.read_control.slot)
+    let mut permit = match ReadPermit(control: take control, armed: false, mark: None) {
+        Ok(take ready) => take ready,
+        Error(_) => return None,
+    }
+    let deadline = clamp_deadline(b.stop, b.handler_deadline)
+    let timer = clock.alarm(tasks, b.clock, deadline, to, ReadExpired)
+    let admitted = if let Ok(()) = channel.try_send(b.read_control.inbox,
+        ReadSlot(b.read_control.slot, take to)) {
+        match channel.receive(from) {
+            Ok(ReadGranted(true)) => true,
+            _ => false
+        }
+    } else {
+        false
+    }
+    permit.armed = admitted
+    let _ = task.cancel_join(take timer)
+    if admitted && host.mono_ns(b.clock) < deadline {
+        Some(take permit)
+    } else {
+        None
+    }
+}
+
+pub fn hold_read(mut reply: Response, take permit: ReadPermit, take mark: Option[Sender[()]]) {
+    let mut held = take permit
+    held.mark = take mark
+    reply.read_permit = Some(take held)
+}
+
+pub fn read_done(take permit: ReadPermit) waits {
+    let mut held = take permit
+    let _ = channel.send(held.control.inbox, ReadDone(held.control.slot))
+    held.armed = false
+}
+
+fn body_fault(mut b: WireBody, status: u16) -> BodyError noalloc {
+    let error = failure(status)
+    b.fault = Some(error)
+    error
+}
+
+type BodyPiece =
+    Buffered(http1.Span)
+    | Received(http1.Span)
+    | NeedBytes
+    | BodyDone
+    | BodyFailed(BodyError)
+
+fn body_piece(mut b: WireBody, max: u64) -> BodyPiece noalloc {
+    if let Some(e) = b.fault {
+        return BodyFailed(e)
+    }
+    let in_input = b.input_at < list.len(b.input)
+    let start = if in_input {
+        b.input_at
+    } else {
+        b.scratch_at
+    }
+    let result = if in_input {
+        let limit = start + order.min(max, list.len(b.input) - start)
+        decode(mut b.decoder, list.slice(b.input, start, limit))
+    } else {
+        let limit = start + order.min(max, list.len(b.scratch) - start)
+        decode(mut b.decoder, list.slice(b.scratch, start, limit))
+    }
+    if in_input {
+        b.input_at += b.decoder.used
+    } else {
+        b.scratch_at += b.decoder.used
+    }
+    if b.decoder.trailer_fields > b.fields_max {
+        return BodyFailed(body_fault(mut b, 431))
+    }
+    match result {
+        Data(s) => {
+            let span = http1.Span(start: start + s.start, end: start + s.end)
+            if in_input {
+                Buffered(span)
+            } else {
+                Received(span)
+            }
+        },
+        Done => BodyDone,
+        Failed(e) => {
+            b.fault = Some(e)
+            BodyFailed(e)
+        },
+        More => NeedBytes,
+    }
+}
+
+fn refill_body(mut b: WireBody, max: u64, deadline: u64, timeout_status: u16) -> Result[(),
+    BodyError] waits {
+    let until = clamp_deadline(b.stop, deadline)
+    if host.mono_ns(b.clock) >= until {
+        return Error(body_fault(mut b, timeout_status))
+    }
+    list.clear(mut b.scratch)
+    b.scratch_at = 0
+    match host.recv_bounded(mut b.reader, mut b.scratch, max, At(b.clock, until)) {
+        Ok(0) => match body_eof(mut b.decoder) {
+            Ok(()) => Ok(()),
+            Error(e) => {
+                b.fault = Some(e)
+                Error(e)
+            },
+        },
+        Ok(_) => Ok(()),
+        Error(TimedOut) => Error(body_fault(mut b, timeout_status)),
+        Error(_) => Error(body_fault(mut b, 400)),
+    }
+}
+
+/// Appends within spare capacity. Use a nonempty buffer. Zero means body EOF.
+pub fn read(mut b: Body, mut into: Bytes) -> Result[u64, BodyError] waits {
+    let buffer = replace(mut into, list.new())
+    if let Error(Closed(take refused)) = channel.send(b.requests, Read(take buffer)) {
+        if let Read(take back) = take refused {
+            into = take back
+        }
+        return Error(failure(503))
+    }
+    match channel.receive(b.replies) {
+        Ok(Data(take filled, result)) => {
+            if let (Some(n), Ok(count)) = (b.remaining, result) {
+                b.remaining = Some(n - count)
+            }
+            into = take filled
+            result
+        },
+        _ => Error(failure(503)),
+    }
+}
+
+fn pull_body(mut b: WireBody, mut into: Bytes) -> Result[u64, BodyError] waits {
+    if let Some(e) = b.fault {
+        return Error(e)
+    }
+    let room = list.capacity(into) - list.len(into)
+    if room == 0 {
+        return Error(BodyError(status: 503, close: false))
+    }
+    let handler = clamp_deadline(b.stop, b.handler_deadline)
+    let until = order.min(b.body_deadline, handler)
+    let timeout_status: u16 = if handler < b.body_deadline {
+        503
+    } else {
+        408
+    }
+    if host.mono_ns(b.clock) >= until {
+        return Error(body_fault(mut b, timeout_status))
+    }
+    if b.expect_continue {
+        let write_end = order.min(until, clock.deadline_after_ms(host.mono_ns(b.clock), b.write_ms))
+        let result = write_wire_until(mut b.writer, string.as_bytes(
+            "HTTP/1.1 100 Continue\r\n\r\n"), string.as_bytes(""), b.clock, write_end, b.stop)
+        b.expect_continue = false
+        if let Error(_) = result {
+            b.output_failed = true
+            return Error(body_fault(mut b, 408))
+        }
+    }
+    loop {
+        match body_piece(mut b, room) {
+            Buffered(s) => {
+                let _ = list.append(mut into, part(b.input, s))
+                return Ok(s.end - s.start)
+            },
+            Received(s) => {
+                let _ = list.append(mut into, part(b.scratch, s))
+                return Ok(s.end - s.start)
+            },
+            BodyDone => return Ok(0),
+            BodyFailed(e) => return Error(e),
+            NeedBytes => {
+                if b.input_at == list.len(b.input) && b.scratch_at == list.len(b.scratch) {
+                    let max = order.min(8192, b.pipeline_max + 1)
+                    refill_body(mut b, max, until, timeout_status)?
+                }
+            },
+        }
+    }
+}
+
+/// Appends the unread body within the route's `body_max`. Errors preserve the length of `out`.
+pub fn read_body(mut b: Body, mut out: Bytes) -> Result[(), BodyError] waits {
+    let from = list.len(out)
+    let piece = order.min(8192, int.saturating_add(b.body_max, 1))
+    if let Some(count) = b.remaining {
+        list.reserve(mut out, count)
+    }
+    while b.remaining != Some(0u64) {
+        if b.remaining == None {
+            list.reserve(mut out, piece)
+        }
+        match read(mut b, mut out) {
+            Ok(0) => return Ok(()),
+            Ok(_) => {},
+            Error(e) => {
+                list.truncate(mut out, from)
+                return Error(e)
+            },
+        }
+    }
+    Ok(())
+}
+
+fn drain(mut b: WireBody, remaining: u64, deadline: u64) -> bool waits {
+    if b.fault != None {
+        return false
+    }
+    if b.decoder.state == Finished {
+        return true
+    }
+    if b.expect_continue || b.decoder.state == Fixed && b.decoder.remaining > remaining ||
+        host.mono_ns(b.clock) >= deadline {
+        return false
+    }
+    let mut budget = remaining
+    let mut reads = remaining / 8192 + if remaining % 8192 == 0 {
+        1
+    } else {
+        2
+    }
+    loop {
+        let input_at = b.input_at
+        let scratch_at = b.scratch_at
+        let result = body_piece(mut b, budget)
+        budget -= (b.input_at - input_at) + (b.scratch_at - scratch_at)
+        match result {
+            BodyDone => return true,
+            BodyFailed(_) => return false,
+            NeedBytes => {
+                if budget == 0 || reads == 0 {
+                    return false
+                }
+                if b.input_at == list.len(b.input) && b.scratch_at == list.len(b.scratch) {
+                    let max = order.min(budget, order.min(8192, b.pipeline_max + 1))
+                    if let Error(_) = refill_body(mut b, max, deadline, 408) {
+                        return false
+                    }
+                    reads -= 1
+                }
+            },
+            _ => {},
+        }
+    }
+}

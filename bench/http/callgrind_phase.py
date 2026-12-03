@@ -34,8 +34,7 @@ def rows(path):
                 called = False
     return bucket, summary
 
-def estimate(directory, binaries, http_source, http1_source):
-    source = http_source.read_text().splitlines()
+def estimate(directory, binaries, http_sources, http1_source):
     stdlib = http1_source.read_text().splitlines()
     results = {}
     for name in binaries:
@@ -61,13 +60,13 @@ def estimate(directory, binaries, http_source, http1_source):
                     file = Path(frame['StartFileName']).name
                     start = frame['StartLine']
                     line = frame['Line']
-                    code = source if file == 'http.hirsel' else stdlib if file == 'http1.hirsel' else []
+                    code = stdlib if file == 'http1.hirsel' else http_sources.get(file, [])
                     function = ''
                     if code and 1 <= start <= len(code):
                         match = attribution.FUNCTION.search(code[start-1])
                         function = match[1] if match else ''
                     text = code[line-1] if 1 <= line <= len(code) else ''
-                    phase = attribution.hirsel_phase(file,function,text)
+                    phase = attribution.hirsel_phase(file, function, text, http_sources)
                     if phase:
                         break
             if not hirsel and Path(actual).name=='main.rs' and name=='tokio' and 21 <= lineno <= 31:
