@@ -263,8 +263,16 @@ impl Drop for Controller {
 }
 
 pub(crate) fn serve(state: &Path, listen: &str) -> Result<(), Error> {
+    serve_with(state, listen, false)
+}
+
+pub(crate) fn serve_founder(state: &Path, listen: &str) -> Result<(), Error> {
+    serve_with(state, listen, true)
+}
+
+fn serve_with(state: &Path, listen: &str, serves_founder: bool) -> Result<(), Error> {
     let poll = Readiness::new()?;
-    let mut controller = Controller::start(&poll, state, listen, false)?;
+    let mut controller = Controller::start(&poll, state, listen, serves_founder)?;
     let mut events = [super::ready::ReadyEvent::EMPTY; 8];
     loop {
         let count = poll.wait(None, &mut events)?;

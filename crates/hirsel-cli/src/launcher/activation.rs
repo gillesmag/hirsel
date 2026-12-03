@@ -19,7 +19,10 @@ fn invalid(why: &str) -> io::Error {
     )
 }
 
-pub(super) fn take(public_ports: bool, require_edge: bool) -> io::Result<Activated> {
+pub(super) fn take(
+    expected_ports: Option<super::up::Ports>,
+    require_edge: bool,
+) -> io::Result<Activated> {
     let get = |key| std::env::var(key).map_err(|_| invalid(key));
     if get("LISTEN_PID")? != std::process::id().to_string() {
         return Err(invalid("expected activation for this process"));
@@ -92,21 +95,37 @@ pub(super) fn take(public_ports: bool, require_edge: bool) -> io::Result<Activat
             }
             _ => return Err(invalid("duplicate or unknown descriptor name")),
         };
-        if address.port() == 0
-            || public_ports && address.port() != if name == "http" { 80 } else { 443 }
-        {
+        if address.port() == 0 {
             return Err(invalid("public socket is bound to the wrong port"));
+        }
+        if let Some(ports) = expected_ports {
+            let expected = match name {
+                "http" => Some(ports.http),
+                "https" => ports.https,
+                "quic" => ports.quic,
+                _ => None,
+            };
+            if expected != Some(address.port()) {
+                return Err(invalid("public socket is bound to the wrong port"));
+            }
         }
     }
     let edge = match (http, https, quic) {
         (None, None, None) if !require_edge && operator.is_some() => None,
-        (Some(http), None, None) => Some(Edge {
-            http,
-            https: None,
-            quic: None,
-        }),
+        (Some(http), None, None) => {
+            if expected_ports.is_some_and(|ports| ports.https.is_some() || ports.quic.is_some()) {
+                return Err(invalid("expected http, https and quic descriptors"));
+            }
+            Some(Edge {
+                http,
+                https: None,
+                quic: None,
+            })
+        }
         (Some(http), Some(https), Some(quic)) => {
-            if https.local_addr()? != quic.local_addr()?
+            let same_quic_port = expected_ports.is_none_or(|ports| ports.https == ports.quic);
+            if https.local_addr()?.ip() != quic.local_addr()?.ip()
+                || (same_quic_port && https.local_addr()?.port() != quic.local_addr()?.port())
                 || http.local_addr()?.ip() != https.local_addr()?.ip()
             {
                 return Err(invalid("edge addresses disagree"));

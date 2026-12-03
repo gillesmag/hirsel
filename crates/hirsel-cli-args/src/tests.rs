@@ -329,15 +329,111 @@ fn preview_commands_describe_and_enforce_their_options() {
 
 #[test]
 fn bare_box_host_entrypoints() {
+    use crate::{FleetOption, HostOption, HostReadyOption, Invocation, UpOption};
     let parse = |args: &[&str]| crate::parse(args.iter().copied().map(str::to_owned));
     assert!(matches!(parse(&["up"]), Ok(Action::Invoke(_))));
     assert!(matches!(parse(&["host", "run"]), Ok(Action::Invoke(_))));
+    assert!(matches!(parse(&["host", "ready"]), Ok(Action::Invoke(_))));
     assert!(parse(&["host", "--state", "state"]).is_err());
     for flag in ["--admission", "--edge-http", "--edge-https"] {
         for entry in [&["up"][..], &["host", "run"], &["launcher"]] {
             assert!(parse(&[entry, &[flag, "value"]].concat()).is_err());
         }
     }
+
+    let Action::Invoke(Invocation::Up(up)) = parse(&[
+        "up",
+        "--state",
+        "/var/lib/cenote",
+        "--units",
+        "/tmp/units",
+        "--ports",
+        "8080,8443",
+        "--fleet-listen",
+        "127.0.0.1:7443",
+        "--print-pin",
+    ])
+    .unwrap() else {
+        panic!("expected up invocation");
+    };
+    assert_eq!(
+        up.options,
+        vec![
+            UpOption::HostState("/var/lib/cenote".into()),
+            UpOption::UpUnits("/tmp/units".into()),
+            UpOption::UpPorts("8080,8443".into()),
+            UpOption::UpFleetListen("127.0.0.1:7443".into()),
+            UpOption::PrintPin,
+        ]
+    );
+    assert!(parse(&["up", "--state", "/a", "--state", "/b"]).is_err());
+    assert!(parse(&["up", "--units", "/a", "--units", "/b"]).is_err());
+    assert!(parse(&["up", "--ports", "80", "--ports", "8080"]).is_err());
+    assert!(
+        parse(&[
+            "up",
+            "--fleet-listen",
+            "127.0.0.1:7443",
+            "--fleet-listen",
+            "127.0.0.1:7444"
+        ])
+        .is_err()
+    );
+    assert!(parse(&["up", "--print-pin", "--print-pin"]).is_err());
+
+    let Action::Invoke(Invocation::Host(host_run)) = parse(&[
+        "host",
+        "run",
+        "--state",
+        "/var/lib/cenote",
+        "--ports",
+        "8080",
+        "--external-controller",
+    ])
+    .unwrap() else {
+        panic!("expected host run invocation");
+    };
+    assert_eq!(
+        host_run.options,
+        vec![
+            HostOption::HostState("/var/lib/cenote".into()),
+            HostOption::UpPorts("8080".into()),
+            HostOption::ExternalController,
+        ]
+    );
+
+    let Action::Invoke(Invocation::HostReady(ready)) =
+        parse(&["host", "ready", "--state", "/var/lib/cenote"]).unwrap()
+    else {
+        panic!("expected host ready invocation");
+    };
+    assert_eq!(
+        ready.options,
+        vec![HostReadyOption::HostState("/var/lib/cenote".into())]
+    );
+    assert!(parse(&["host", "ready", "--state", "/a", "--state", "/b"]).is_err());
+
+    let Action::Invoke(Invocation::Fleet(fleet_ctl)) = parse(&[
+        "fleet",
+        "control",
+        "--state",
+        "/var/lib/cenote",
+        "--listen",
+        "127.0.0.1:7443",
+        "--founder",
+    ])
+    .unwrap() else {
+        panic!("expected fleet control invocation");
+    };
+    assert_eq!(
+        fleet_ctl.options,
+        vec![
+            FleetOption::FleetState("/var/lib/cenote".into()),
+            FleetOption::FleetListen("127.0.0.1:7443".into()),
+            FleetOption::FleetFounder,
+        ]
+    );
+    assert!(parse(&["fleet", "status", "--state", "/a", "--founder"]).is_err());
 }
 
 #[test]

@@ -360,8 +360,8 @@ pub(super) fn run(
             crate::launcher::up::install(&request.options)?;
             conclude(Outcome::Exit(0))
         }
-        Invocation::Simple(request) if request.command.name == "host ready" => {
-            crate::launcher::up::ready()?;
+        Invocation::HostReady(request) => {
+            crate::launcher::up::ready(&request.options)?;
             conclude(Outcome::Exit(0))
         }
         Invocation::Simple(request) if request.command.name == "launcher run" => {

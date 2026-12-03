@@ -99,18 +99,21 @@ pub(crate) fn host(
     compiler: hirsel_core_ids::CompilerIdentity,
     invocation: Request<HostOption>,
 ) -> Result<std::convert::Infallible, Error> {
-    let state = PathBuf::from(crate::launcher::up::STATE);
+    let mut state = PathBuf::from(crate::launcher::up::STATE);
     let mut options = Vec::new();
     let mut explicit_settings = false;
     for option in invocation.options {
-        options.push(match option {
-            HostOption::Joined => LauncherOption::Joined,
-            HostOption::Setting(value) => LauncherOption::Setting(value),
+        match option {
+            HostOption::HostState(value) => state = PathBuf::from(value),
+            HostOption::UpPorts(value) => options.push(LauncherOption::UpPorts(value)),
+            HostOption::Joined => options.push(LauncherOption::Joined),
+            HostOption::ExternalController => options.push(LauncherOption::ExternalController),
+            HostOption::Setting(value) => options.push(LauncherOption::Setting(value)),
             HostOption::SettingsFile(value) => {
                 explicit_settings = true;
-                LauncherOption::SettingsFile(value)
+                options.push(LauncherOption::SettingsFile(value));
             }
-        });
+        }
     }
     let default = Path::new("/etc/hirsel/host.hcfg");
     if !explicit_settings && default.try_exists()? {

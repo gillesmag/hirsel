@@ -210,6 +210,7 @@ pub enum LeanOption {
 pub enum FleetOption {
     FleetState(String),
     FleetListen(String),
+    FleetFounder,
     FleetExpiry(String),
     FleetPlace(String),
     Wait(Option<std::time::Duration>),
@@ -238,20 +239,35 @@ pub enum HostPairOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpOption {
+    HostState(String),
+    UpUnits(String),
+    UpPorts(String),
+    UpFleetListen(String),
+    PrintPin,
     Join(String),
     HostRole(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostOption {
+    HostState(String),
+    UpPorts(String),
     Joined,
+    ExternalController,
     Setting(String),
     SettingsFile(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostReadyOption {
+    HostState(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LauncherOption {
     Joined,
+    ExternalController,
+    UpPorts(String),
     Setting(String),
     SettingsFile(String),
     Control(String),

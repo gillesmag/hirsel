@@ -64,3 +64,97 @@ pub(crate) fn exchange_control_store(_: &std::fs::File) -> std::io::Result<()> {
         "Bare-Box activation requires Linux",
     ))
 }
+
+/// Liveness snapshot of another process on the local host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProcessLiveness {
+    /// Process is still running; `starttime` detects PID reuse when available.
+    Alive { starttime: Option<u64> },
+    /// Process exited (optionally carrying a single-char state such as `'Z'`/`'X'`).
+    Exited(Option<char>),
+}
+
+/// Parse `(state, starttime)` from a Linux `stat` record (`<pid> (<comm>) <state> ...`).
+pub(crate) fn parse_proc_stat(stat: &str) -> Option<(char, u64)> {
+    let after_comm = stat.rsplit_once(')')?.1;
+    let mut fields = after_comm.split_ascii_whitespace();
+    let state = fields.next()?.chars().next()?;
+    // Field 3 is `state` (index 0); field 22 is `starttime` (index 19, 18 skips after `state`).
+    let starttime = fields.nth(18)?.parse::<u64>().ok()?;
+    Some((state, starttime))
+}
+
+fn pid_exists(pid: libc::pid_t) -> bool {
+    // SAFETY: kill(pid, 0) checks process existence without delivering a signal.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn inspect_process(pid: libc::pid_t) -> std::io::Result<ProcessLiveness> {
+    let path = format!("/proc/{pid}/stat");
+    match std::fs::read_to_string(&path) {
+        Ok(stat) => {
+            if let Some((state, starttime)) = parse_proc_stat(&stat) {
+                if matches!(state, 'Z' | 'X' | 'x') {
+                    return Ok(ProcessLiveness::Exited(Some(state)));
+                }
+                Ok(ProcessLiveness::Alive {
+                    starttime: Some(starttime),
+                })
+            } else {
+                Ok(ProcessLiveness::Alive { starttime: None })
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ProcessLiveness::Exited(None)),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            if pid_exists(pid) {
+                Ok(ProcessLiveness::Alive { starttime: None })
+            } else {
+                Ok(ProcessLiveness::Exited(None))
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn inspect_process(pid: libc::pid_t) -> std::io::Result<ProcessLiveness> {
+    const SZOMB: u32 = 5;
+    if !pid_exists(pid) {
+        return Ok(ProcessLiveness::Exited(None));
+    }
+    // SAFETY: an all-zero proc_bsdinfo is a valid output buffer for proc_pidinfo.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let read =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    if read != size {
+        return if pid_exists(pid) {
+            Ok(ProcessLiveness::Alive { starttime: None })
+        } else {
+            Ok(ProcessLiveness::Exited(None))
+        };
+    }
+    if info.pbi_status == SZOMB {
+        return Ok(ProcessLiveness::Exited(Some('Z')));
+    }
+    let starttime = info
+        .pbi_start_tvsec
+        .wrapping_mul(1_000_000)
+        .wrapping_add(info.pbi_start_tvusec);
+    Ok(ProcessLiveness::Alive {
+        starttime: Some(starttime),
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn inspect_process(pid: libc::pid_t) -> std::io::Result<ProcessLiveness> {
+    if pid_exists(pid) {
+        Ok(ProcessLiveness::Alive { starttime: None })
+    } else {
+        Ok(ProcessLiveness::Exited(None))
+    }
+}

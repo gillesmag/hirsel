@@ -16,6 +16,7 @@ pub(super) fn check_role(dir: &Path, runner: bool) -> Result<(), Error> {
             super::STATE,
             &[
                 "hirsel.service",
+                "hirsel-fleet-control.service",
                 "hirsel-http.socket",
                 "hirsel-https.socket",
                 "hirsel-quic.socket",

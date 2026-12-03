@@ -25,10 +25,14 @@ pub(crate) fn run(
     let (mut control, mut state, mut settings_file) = (None, None, None);
     let (mut operator, mut platform_host) = (None, None);
     let mut joined = false;
+    let mut external_controller = false;
+    let mut ports = None;
     let mut settings = settings::Assignments::default();
     for option in invocation.options {
         match option {
             Opt::Joined => joined = true,
+            Opt::ExternalController => external_controller = true,
+            Opt::UpPorts(value) => ports = Some(super::up::Ports::parse(&value)?),
             Opt::Control(value) => control = Some(PathBuf::from(value)),
             Opt::SettingsFile(value) => settings_file = Some(PathBuf::from(value)),
             Opt::HostState(value) => state = Some(PathBuf::from(value)),
@@ -39,8 +43,9 @@ pub(crate) fn run(
     }
     let state_arg = state.ok_or("--state DIR is required")?;
     let control = control.ok_or("--control SOCKET is required")?;
+    let expected_ports = (!development).then(|| ports.unwrap_or(super::up::Ports::DEFAULT));
     let activated = if service || std::env::var_os("LISTEN_FDS").is_some() {
-        Some(super::activation::take(!development, service)?)
+        Some(super::activation::take(expected_ports, service)?)
     } else {
         None
     };
@@ -356,7 +361,7 @@ pub(crate) fn run(
             launcher.sinks(),
         ));
     }
-    if service && !joined {
+    if service && !joined && !external_controller {
         let listen = controller_listen.as_deref().unwrap_or("127.0.0.1:7443");
         launcher.controller = Some(super::found::Controller::start(
             &launcher.poll,

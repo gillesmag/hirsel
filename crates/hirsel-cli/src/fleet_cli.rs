@@ -108,12 +108,14 @@ pub(crate) fn controller(
     }
     let name = invocation.command.name;
     let (mut state, mut listen, mut wait, mut json) = (None, None, None, false);
+    let mut founder = false;
     let mut expiry = None;
     let mut place = None;
     for option in invocation.options {
         match option {
             FleetOption::FleetState(dir) => state = Some(dir),
             FleetOption::FleetListen(addr) => listen = Some(addr),
+            FleetOption::FleetFounder => founder = true,
             FleetOption::FleetPlace(id) => place = Some(id),
             FleetOption::FleetExpiry(ms) => expiry = Some(ms),
             FleetOption::Wait(limit) => wait = Some(limit),
@@ -197,10 +199,14 @@ pub(crate) fn controller(
     crate::operator::check_state(std::path::Path::new("."))?;
     if name == "fleet control" {
         let state = std::path::Path::new(".");
-        if !state.join("identity/key.der").is_file() {
-            return Err("fleet control needs the controller identity".into());
+        if founder {
+            crate::launcher::found::serve_founder(state, &arguments[0])?;
+        } else {
+            if !state.join("identity/key.der").is_file() {
+                return Err("fleet control needs the controller identity".into());
+            }
+            crate::launcher::found::serve(state, &arguments[0])?;
         }
-        crate::launcher::found::serve(state, &arguments[0])?;
         return Ok(crate::request::Outcome::Exit(0));
     }
     Ok(Outcome::Launch(Launch {

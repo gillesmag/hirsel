@@ -5,10 +5,22 @@ the options accepted by a command.
 
 ## Install a host
 
-`sudo hirsel up` installs and starts the system service. The command can be repeated after
-a successful install or an interrupted start. It returns success after systemd starts and
-enables the host. The host reads `/etc/hirsel/host.hcfg` if present.
-The service account owns the local operator socket in `/var/lib/hirsel`.
+`sudo hirsel up [--state DIR] [--units DIR] [--ports HTTP[,HTTPS[,QUIC]]] [--fleet-listen IP:PORT] [--print-pin]`
+installs and starts the system service. The defaults are `--state /var/lib/hirsel`,
+`--units /etc/systemd/system` and `--ports 80,443,443`. Passing a single port
+(for example `--ports 8080`) installs only the HTTP socket unit for deployments
+behind a TLS-terminating load balancer or ingress. Passing `--fleet-listen IP:PORT`
+installs a managed founder controller unit (`hirsel-fleet-control.service`) running
+`hirsel fleet control --state DIR --listen IP:PORT --founder` and starts
+`hirsel host run` with `--external-controller` so `hirsel.service` waits on its
+`fleet.sock`. Passing `--print-pin` prints a single-use operator pairing code to
+standard output once the service is ready (requires `host.operator_listen` in
+`/etc/hirsel/host.hcfg`). Repeating `hirsel up` preserves an unchanged running
+service, updates Hirsel-managed unit files in place when options or the binary
+path change, and refuses to overwrite foreign unit files. `hirsel host ready [--state DIR]`
+runs as `ExecStartPost` and fails immediately if `$MAINPID` exits before readiness.
+The host reads `/etc/hirsel/host.hcfg` if present.
+The service account owns the local operator socket in the state directory.
 To join an existing Fleet, run `sudo hirsel up --join <hj1_…>` on a fresh host.
 Use the single-use token printed by `hirsel fleet invite` on the controller. The
 host generates its link key locally, pins the controller from the token, and
@@ -1165,8 +1177,9 @@ incarnation took it. The catalog pins the public seed and controller-allocated n
 at enrollment. The host accepts assignments and reservations only under the pinned
 Fleet assignment key.
 
-`hirsel fleet control --state DIR --listen IP:PORT` runs the Fleet controller
-([FLT-4](fleet.md#flt-4-scoped-takeover-barrier-membership-routing-and-drain)).
+`hirsel fleet control --state DIR --listen IP:PORT [--founder]` runs the Fleet controller
+([FLT-4](fleet.md#flt-4-scoped-takeover-barrier-membership-routing-and-drain)). With `--founder`,
+it initializes the founder controller identity on first start and serves founder enrollment.
 `hirsel fleet status --state DIR [--json]` prints the controller and one record per roster
 node: incarnation, `serving`, `draining` or `drained`, Places held, incoming permits and
 owed releases. `hirsel fleet drain NODE --state DIR [--wait[=DURATION]] [--json]` closes

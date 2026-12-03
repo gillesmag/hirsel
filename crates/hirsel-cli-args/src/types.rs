@@ -93,6 +93,7 @@ pub enum Invocation {
     Retire(Request<RetireOption>),
     Up(Request<UpOption>),
     Host(Request<HostOption>),
+    HostReady(Request<HostReadyOption>),
     Login(Request<LoginOption>),
     HostPair(Request<HostPairOption>),
     Fleet(Request<FleetOption>),

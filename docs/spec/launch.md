@@ -1668,12 +1668,19 @@ refused with the quota it exceeds. The host never evicts a live group to admit a
 
 Run `sudo hirsel up` from an installed release on a Linux systemd host. The installer
 creates the persistent service account `hirsel` and installs `hirsel.service` with
-`Delegate=yes`. Its socket units retain TCP 80, TCP 443 and UDP 443. The service runs
+`Delegate=yes`. Its socket units default to TCP 80, TCP 443 and UDP 443, and can be
+configured with `--ports HTTP[,HTTPS[,QUIC]]`, `--state DIR` and `--units DIR` (for
+example, `--ports 8080` behind a TLS-terminating ingress). Passing `--fleet-listen IP:PORT`
+installs a managed founder controller unit (`hirsel-fleet-control.service`) running
+`hirsel fleet control --state DIR --listen IP:PORT --founder` alongside
+`hirsel host run --external-controller`. Passing `--print-pin` prints a single-use
+operator pairing code once the service is ready. The service runs
 `hirsel host run` with an empty capability bounding set. It checks the activation PID,
 socket names, protocol, listening state and bound addresses before passing the sockets to
 ingress. Startup exercises managed child creation in the delegated cgroup under the
 service account's security profile. A failed probe identifies the operation that failed.
-Systemd completes startup after the catalog and the local Fleet controller answer.
+Systemd completes startup after `hirsel host ready` observes answers from both the catalog
+and the local Fleet controller (failing immediately if `$MAINPID` exits early).
 Run [`bare_box_up.py`](../../tools/tests/bare_box_up.py) as root on a fresh Linux systemd VM
 with an installed `hirsel` binary as its argument to verify occupied-port refusal, socket
 activation, single-node startup, repeated install, and service restart recovery.
@@ -2000,9 +2007,10 @@ a recording image through `Approvals.recording`. Admission refuses a foreign cal
 
 ### The operator CLI
 
-The service owns `S=/var/lib/hirsel` with mode 0700. Run local operator commands
-as the `hirsel` service user. Repeating `hirsel up` preserves the state, identity and
-running service. A conflicting unit file or occupied public port refuses installation.
+The service owns `S=/var/lib/hirsel` (or the `--state` directory) with mode 0700. Run local operator commands
+as the `hirsel` service user. Repeating `hirsel up` preserves an unchanged running service,
+updates Hirsel-managed unit files in place when options or binary paths change, and refuses
+to overwrite foreign unit files or occupy an already-bound public port.
 
 Set `operator_listen: Some("IP:PORT")` in `/etc/hirsel/host.hcfg` to enable
 pairing over TCP and operator exchanges over QUIC. The listener is off by default.
