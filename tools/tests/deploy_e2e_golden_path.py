@@ -119,11 +119,14 @@ def wait_ready(addr, prefix="", on_fail=None):
         raise AssertionError(f"{err}{extra}") from err
 
 
-def ws_request(hirsel, env, url, entry, arg=None):
+def ws_request(hirsel, env, artifact, url, entry, arg=None):
     cmd = [
         "call",
+        artifact,
         "--url",
         url,
+        "--set",
+        "place.n_place=1048576",
         "--set",
         "cli.call_timeout_ms=15000",
         "--",
@@ -135,20 +138,20 @@ def ws_request(hirsel, env, url, entry, arg=None):
     return stdout
 
 
-def ws_call(hirsel, env, url, entry, arg=None):
-    value = ws_granted(hirsel, env, url, entry, arg)
+def ws_call(hirsel, env, artifact, url, entry, arg=None):
+    value = ws_granted(hirsel, env, artifact, url, entry, arg)
     assert isinstance(value, dict) and value.get("tag") == "Ok", (entry, value)
     return value.get("value")
 
 
-def ws_granted(hirsel, env, url, entry, arg=None):
-    reply = json.loads(ws_request(hirsel, env, url, entry, arg))
+def ws_granted(hirsel, env, artifact, url, entry, arg=None):
+    reply = json.loads(ws_request(hirsel, env, artifact, url, entry, arg))
     assert reply.get("tag") == "Returned", (entry, reply)
     return reply.get("value")
 
 
-def ws_query(hirsel, env, url, entry, arg=None):
-    stdout = ws_request(hirsel, env, url, entry, arg)
+def ws_query(hirsel, env, artifact, url, entry, arg=None):
+    stdout = ws_request(hirsel, env, artifact, url, entry, arg)
     reply = json.loads(stdout.strip().splitlines()[-1])
     assert reply.get("tag") == "Cut" and reply.get("complete") is True, (entry, reply)
     return reply.get("value")
@@ -596,6 +599,13 @@ def run_golden_path(hirsel, work):
         wait_ready(sidecar_addr, on_fail=diag)
         hub_url = f"ws://{hub_addr}/hirsel"
         sidecar_url = f"ws://{sidecar_addr}/hirsel"
+        hub_image = state / "objects/images" / hub_status["digest"]
+        sidecar = run_json(hirsel, env, "status", "--group", "sidecar", "--json")["result"]
+        sidecar_module = state / "objects/modules" / sidecar["assembly"]
+        hub = run_json(hirsel, env, "status", "--group", "hub", "--json")["result"]
+        item = next(row for row in hub["class_rollouts"] if row["param"] == "items")
+        assert item["recipe"] == item_v1, item
+        child_module = state / "objects/modules" / item["assembly"]
 
         # 6. Live HTTP + WebSocket on Dedicated Hub, Packed Root (`sidecar`), and Packed Class Child.
         info_v1 = http_json(f"http://{hub_addr}/info")
@@ -605,12 +615,12 @@ def run_golden_path(hirsel, work):
             "hmac": expected_hmac("v1", "golden-stack"),
         }, info_v1
 
-        assert ws_call(hirsel, env, hub_url, "main/put_note", json.dumps(["k1", "hello-v1"])) == "v1:hello-v1"
-        got_note = ws_query(hirsel, env, hub_url, "main/get_note", "k1")
+        assert ws_call(hirsel, env, hub_image, hub_url, "main/put_note", json.dumps(["k1", "hello-v1"])) == "v1:hello-v1"
+        got_note = ws_query(hirsel, env, hub_image, hub_url, "main/get_note", "k1")
         assert got_note == {"tag": "Some", "value": "hello-v1"}, got_note
 
-        assert ws_call(hirsel, env, sidecar_url, "main/bump", "7") == 7
-        assert ws_query(hirsel, env, sidecar_url, "main/total") == 7
+        assert ws_call(hirsel, env, sidecar_module, sidecar_url, "main/bump", "7") == 7
+        assert ws_query(hirsel, env, sidecar_module, sidecar_url, "main/total") == 7
 
         spawned = http_json(
             f"http://{hub_addr}/spawn",
@@ -624,13 +634,14 @@ def run_golden_path(hirsel, work):
 
         wait_ready(hub_addr, prefix=child_prefix, on_fail=diag)
         child_url = f"ws://{hub_addr}{child_prefix}/hirsel"
-        seed_v1 = ws_granted(hirsel, env, child_url, "main/get_seed")
+        seed_v1 = ws_granted(hirsel, env, child_module, child_url, "main/get_seed")
         assert seed_v1 == ["v1", ITEM_KEY, ITEM_SEED], seed_v1
 
         assert (
             ws_call(
                 hirsel,
                 env,
+                child_module,
                 child_url,
                 "main/write_kv",
                 json.dumps(["slot1", "packed-v1-val"]),
@@ -640,6 +651,7 @@ def run_golden_path(hirsel, work):
         got_kv = ws_query(
             hirsel,
             env,
+            child_module,
             child_url,
             "main/read_kv",
             "slot1",
@@ -665,17 +677,18 @@ def run_golden_path(hirsel, work):
 
         wait_ready(hub_addr, on_fail=diag)
         wait_ready(sidecar_addr, on_fail=diag)
-        assert ws_query(hirsel, env, hub_url, "main/get_note", "k1") == {
+        assert ws_query(hirsel, env, hub_image, hub_url, "main/get_note", "k1") == {
             "tag": "Some",
             "value": "hello-v1",
         }
-        assert ws_query(hirsel, env, sidecar_url, "main/total") == 7
+        assert ws_query(hirsel, env, sidecar_module, sidecar_url, "main/total") == 7
         wait_ready(hub_addr, prefix=child_prefix, on_fail=diag)
-        seed_after_restart = ws_granted(hirsel, env, child_url, "main/get_seed")
+        seed_after_restart = ws_granted(hirsel, env, child_module, child_url, "main/get_seed")
         assert seed_after_restart == ["v1", ITEM_KEY, ITEM_SEED], seed_after_restart
         assert ws_query(
             hirsel,
             env,
+            child_module,
             child_url,
             "main/read_kv",
             "slot1",
@@ -713,11 +726,12 @@ def run_golden_path(hirsel, work):
         assert v2_roots["sidecar"]["outcome"]["kind"] == "AlreadyAt", v2_roots["sidecar"]
         assert v2_roots["sidecar"]["result"]["already_at"] is True, v2_roots["sidecar"]
 
-        until(
+        hub_v2_status = until(
             "hub did not switch to v2 image",
-            lambda: (s := wait_ready(hub_addr)) if http_json(f"http://{hub_addr}/info")["version"] == "v2" else None,
+            lambda: wait_ready(hub_addr) if http_json(f"http://{hub_addr}/info")["version"] == "v2" else None,
             limit=60.0,
         )
+        hub_image = state / "objects/images" / hub_v2_status["digest"]
 
         info_v2 = http_json(f"http://{hub_addr}/info")
         assert info_v2 == {
@@ -725,7 +739,7 @@ def run_golden_path(hirsel, work):
             "banner": "golden-stack",
             "hmac": expected_hmac("v2", "golden-stack"),
         }, info_v2
-        assert ws_query(hirsel, env, hub_url, "main/get_note", "k1") == {
+        assert ws_query(hirsel, env, hub_image, hub_url, "main/get_note", "k1") == {
             "tag": "Some",
             "value": "hello-v1",
         }
@@ -733,6 +747,7 @@ def run_golden_path(hirsel, work):
             ws_call(
                 hirsel,
                 env,
+                hub_image,
                 hub_url,
                 "main/put_note",
                 json.dumps(["k2", "hello-v2"]),
@@ -741,15 +756,16 @@ def run_golden_path(hirsel, work):
         )
 
         wait_ready(sidecar_addr, on_fail=diag)
-        assert ws_query(hirsel, env, sidecar_url, "main/total") == 7
-        assert ws_call(hirsel, env, sidecar_url, "main/bump", "3") == 10
+        assert ws_query(hirsel, env, sidecar_module, sidecar_url, "main/total") == 7
+        assert ws_call(hirsel, env, sidecar_module, sidecar_url, "main/bump", "3") == 10
 
         wait_ready(hub_addr, prefix=child_prefix, on_fail=diag)
-        seed_v2 = ws_granted(hirsel, env, child_url, "main/get_seed")
+        seed_v2 = ws_granted(hirsel, env, child_module, child_url, "main/get_seed")
         assert seed_v2 == ["v1", ITEM_KEY, ITEM_SEED], seed_v2
         assert ws_query(
             hirsel,
             env,
+            child_module,
             child_url,
             "main/read_kv",
             "slot1",
@@ -758,6 +774,7 @@ def run_golden_path(hirsel, work):
             ws_call(
                 hirsel,
                 env,
+                child_module,
                 child_url,
                 "main/write_kv",
                 json.dumps(["slot2", "packed-v2-val"]),
