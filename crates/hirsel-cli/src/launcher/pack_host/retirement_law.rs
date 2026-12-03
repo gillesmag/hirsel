@@ -165,13 +165,16 @@ fn switch(install: &Path, work: &Path) {
         group: super::super::laws::group(),
         role: Role::Serving(1),
     };
+    // Dev keeps its head resident while the pack host admits a replacement.
+    let mut serve = serve_fixture(0, None);
+    serve.idle = 0;
     let start = Start {
         launch: Launch {
             group: child.group.clone(),
             assembly: first.digest.to_vec(),
             workdir: work.join("app").to_str().unwrap().into(),
             args: vec!["--origin".into(), "http://127.0.0.1:1".into()],
-            mode: Mode::Serving(1, serve_fixture(0, None)),
+            mode: Mode::Serving(1, serve),
             recording: None,
         },
         code: first.code.clone(),
