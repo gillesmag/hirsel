@@ -35,10 +35,52 @@ fn build_refuses_an_unreached_ill_typed_definition_as_check_does() {
         let [refusal] = result["diagnostics"].as_array().unwrap().as_slice() else {
             panic!("{action}: {result}")
         };
+        assert_eq!(refusal["kind"], "refusal", "{action}");
         assert_eq!(refusal["rule"], "LANG-11", "{action}");
+        assert_eq!(refusal["explain"], "hirsel explain LANG-11", "{action}");
+        let spec_url = refusal["spec_url"].as_str().unwrap();
+        assert!(
+            spec_url.starts_with("https://github.com/hirsel-lang/hirsel/blob/")
+                && spec_url.ends_with("/docs/spec/language.md#lang-11-typing-is-local"),
+            "{action}: {spec_url}"
+        );
+        assert_eq!(
+            document["next"],
+            serde_json::json!([{
+                "method": "explain",
+                "rule": "LANG-11",
+                "command": "hirsel explain LANG-11",
+            }]),
+            "{action}"
+        );
         let site = &refusal["primary"];
         assert_eq!((&site["line"], &site["column"]), (&2.into(), &21.into()));
     }
+
+    // A clean check leaves `next` empty.
+    let clean_dir = root.join("clean");
+    std::fs::create_dir(&clean_dir).unwrap();
+    std::fs::write(
+        clean_dir.join("main.hirsel"),
+        "pub fn main() -> Result[(), Exit] { Ok(()) }\n",
+    )
+    .unwrap();
+    let clean = Command::new(hirsel_bin())
+        .current_dir(&clean_dir)
+        .env("XDG_RUNTIME_DIR", root.join("run"))
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .args(["check", ".", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        clean.status.success(),
+        "stdout: {}\nstderr: {}",
+        stdout(&clean),
+        stderr(&clean)
+    );
+    let clean_doc: Value = serde_json::from_slice(&clean.stdout).unwrap();
+    assert_eq!(clean_doc["result"]["accepted"], true);
+    assert_eq!(clean_doc["next"], serde_json::json!([]));
 }
 
 #[test]

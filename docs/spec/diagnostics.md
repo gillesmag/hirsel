@@ -18,10 +18,14 @@ Each causal site carries a role that identifies the earlier construct. The
 primary site marks the operation that conflicts with it. Ownership refusals name
 the full place, including its field or index path.
 
-**Machine format.** Each refusal in the CLI's `--json` output has `rule`,
-`message`, `primary`, `causal`, `declared`, `required` and `fixes`. The
-declared and required facts are strings or null. Each is the fact compared at
-the primary site, such as declared `view` and required `take`.
+**Machine format.** Each refusal in the CLI's `--json` output has `kind`
+(`"refusal"`), `rule`, `message`, `primary`, `causal`, `declared`, `required`
+and `fixes`. When `rule` is in the specification catalog, the refusal also
+carries `explain` (`"hirsel explain <RULE>"`) and `spec_url` (the canonical
+specification URL for that rule). The declared and required facts are strings
+or null. Each is the fact compared at the primary site, such as declared `view`
+and required `take`. Incomplete diagnostics carry `kind: "gap"`, and resource
+diagnostics carry `kind: "resource"`.
 
 A site has `module`, `span: { start, end }`, `line`, `column` and `line_text`.
 The module is the manifest-relative source path when available and the module

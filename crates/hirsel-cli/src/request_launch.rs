@@ -415,6 +415,7 @@ pub(super) fn finish(
                 "the compiler could not finish checking the package",
             ));
         } else if !output.diagnostics.is_empty() {
+            env.next = diagnostic_next_actions(&output.diagnostics, output.fix.is_none());
             env.fail(Failure::negative(
                 if build {
                     "BuildRefused"
@@ -666,4 +667,92 @@ fn structured_run(
         Ok(hirsel_launch::execute(&mut program, &path)?)
     };
     launch().map(Some)
+}
+
+fn diagnostic_next_actions(
+    diagnostics: &[hirsel_core_driver::Diagnostic<'_>],
+    include_fix: bool,
+) -> Vec<serde_json::Value> {
+    next_actions_for(
+        diagnostics
+            .iter()
+            .map(|d| (d.rule, d.explain.as_deref(), d.fixes.as_slice())),
+        include_fix,
+    )
+}
+
+fn next_actions_for<'a>(
+    diagnostics: impl IntoIterator<Item = (&'a str, Option<&'a str>, &'a [hirsel_core_driver::Fix])>,
+    include_fix: bool,
+) -> Vec<serde_json::Value> {
+    use hirsel_core_driver::Applicability;
+    use std::collections::BTreeSet;
+
+    let mut actions = Vec::new();
+    let mut suggest_fix = false;
+    let mut seen_rules = BTreeSet::new();
+    for (rule, explain, fixes) in diagnostics {
+        if include_fix
+            && !suggest_fix
+            && fixes.len() == 1
+            && fixes[0].applicability == Applicability::Safe
+        {
+            suggest_fix = true;
+            actions.insert(
+                0,
+                serde_json::json!({
+                    "method": "fix",
+                    "command": "hirsel fix",
+                }),
+            );
+        }
+        let Some(command) = explain else {
+            continue;
+        };
+        if seen_rules.insert(rule) {
+            actions.push(serde_json::json!({
+                "method": "explain",
+                "rule": rule,
+                "command": command,
+            }));
+        }
+    }
+    actions
+}
+
+#[cfg(test)]
+mod diagnostic_next_tests {
+    use super::next_actions_for;
+    use hirsel_core_driver::{Applicability, Fix};
+
+    #[test]
+    fn diagnostic_next_actions_dedupes_rules_skips_unknown_and_suggests_safe_fix() {
+        let safe = [Fix {
+            applicability: Applicability::Safe,
+            edits: vec![],
+            signature: None,
+        }];
+        let none: [Fix; 0] = [];
+        let rows: [(&str, Option<&str>, &[Fix]); 4] = [
+            ("OWN-7", Some("hirsel explain OWN-7"), &safe),
+            ("OWN-7", Some("hirsel explain OWN-7"), &none),
+            ("SYNTH-999", None, &none),
+            ("LANG-11", Some("hirsel explain LANG-11"), &none),
+        ];
+        assert_eq!(
+            next_actions_for(rows, true),
+            vec![
+                serde_json::json!({"method": "fix", "command": "hirsel fix"}),
+                serde_json::json!({"method": "explain", "rule": "OWN-7", "command": "hirsel explain OWN-7"}),
+                serde_json::json!({"method": "explain", "rule": "LANG-11", "command": "hirsel explain LANG-11"}),
+            ]
+        );
+        assert_eq!(
+            next_actions_for(rows, false),
+            vec![
+                serde_json::json!({"method": "explain", "rule": "OWN-7", "command": "hirsel explain OWN-7"}),
+                serde_json::json!({"method": "explain", "rule": "LANG-11", "command": "hirsel explain LANG-11"}),
+            ]
+        );
+    }
 }

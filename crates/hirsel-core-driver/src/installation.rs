@@ -332,6 +332,15 @@ pub fn spec_url(spec_file: &str, anchor: &str) -> io::Result<String> {
     Ok(spec_url_for(running_version()?, spec_file, anchor))
 }
 
+/// Canonical URL for a specification rule anchor, falling back to `main` when
+/// invoked outside a named `hirsel` binary (for example, library unit tests).
+pub(crate) fn spec_url_or_main(spec_file: &str, anchor: &str) -> String {
+    match spec_url(spec_file, anchor) {
+        Ok(url) => url,
+        Err(_) => format!("{REPOSITORY_URL}/blob/main/{spec_file}#{anchor}"),
+    }
+}
+
 pub(crate) fn spec_url_for(version: &HirselVersion, spec_file: &str, anchor: &str) -> String {
     let git_ref = if version.is_local() {
         "main".to_owned()

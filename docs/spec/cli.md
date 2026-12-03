@@ -627,9 +627,9 @@ fields:
 | `checked_definitions` | The number of definitions checked in the sources, including checks answered from cache. |
 | `rechecked` | The number of bodies recomputed on this request. |
 | `source_bytes` | The total size of the source files in bytes. |
-| `diagnostics` | The refusals, in the [machine format](diagnostics.md#prog-7-one-rule-one-site). |
-| `incomplete` | Constructs the compiler does not build yet. Each has `message`, `primary` and `causal`. |
-| `resources` | Refusals for a compiler limit ([PROG-6](programs.md#prog-6-one-meaning)). Each has `message` and `primary`. |
+| `diagnostics` | The refusals, in the [machine format](diagnostics.md#prog-7-one-rule-one-site). When refusals are present, the envelope's `next` lists follow-up actions (deduplicated `explain` commands for catalogued rules and `fix` when a single safe fix applies). |
+| `incomplete` | Constructs the compiler does not build yet. Each has `kind` (`"gap"`), `message`, `primary` and `causal`. |
+| `resources` | Refusals for a compiler limit ([PROG-6](programs.md#prog-6-one-meaning)). Each has `kind` (`"resource"`), `message` and `primary`. |
 | `image` | The identity of the library image the request loaded with `--image`, or null. |
 | `native` | Null. `check` builds nothing. |
 | `stopped` | The reason the request stopped after checking, or null. |

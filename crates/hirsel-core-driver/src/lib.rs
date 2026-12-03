@@ -73,8 +73,8 @@ pub use reach::ReachCounters;
 pub use reachability::{GapStop, Reachable, default_target};
 pub mod meter;
 pub use diagnostics::{
-    Applicability, AvailableMember, Diagnostic, DiagnosticCause, Edit, Fix, Incomplete,
-    IncompleteDiagnostic, ResourceDiagnostic, ResourceRefusal, SourceFiles, SourceSite,
+    Applicability, AvailableMember, Diagnostic, DiagnosticCause, DiagnosticKind, Edit, Fix,
+    Incomplete, IncompleteDiagnostic, ResourceDiagnostic, ResourceRefusal, SourceFiles, SourceSite,
     line_column,
 };
 pub use image::{CoreImage, LibraryInput};

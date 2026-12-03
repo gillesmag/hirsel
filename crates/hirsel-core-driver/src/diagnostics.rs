@@ -95,6 +95,24 @@ pub fn render_frame(site: &SourceSite) -> Option<String> {
     Some(format!("\n    {line}\n    {indent}^"))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticKind {
+    Refusal,
+    Gap,
+    Resource,
+}
+
+/// Derive CLI explanation command and canonical spec URL from the shared rule catalog.
+pub(crate) fn rule_guidance(rule: &str) -> (Option<String>, Option<String>) {
+    hirsel_core_diag::rule(rule).map_or((None, None), |e| {
+        (
+            Some(format!("hirsel explain {}", e.id)),
+            Some(crate::installation::spec_url_or_main(e.spec_file, e.anchor)),
+        )
+    })
+}
+
 #[derive(Debug, Serialize)]
 pub struct DiagnosticCause {
     pub site: SourceSite,
@@ -102,12 +120,17 @@ pub struct DiagnosticCause {
 }
 #[derive(Serialize)]
 pub struct Diagnostic<'a> {
+    pub kind: DiagnosticKind,
     pub rule: &'a str,
     pub primary: SourceSite,
     pub causal: Vec<DiagnosticCause>,
     pub declared: Option<&'a str>,
     pub required: Option<&'a str>,
     pub message: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explain: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spec_url: Option<String>,
     pub fixes: Vec<Fix>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub available_members: Vec<AvailableMember>,
@@ -195,6 +218,7 @@ impl Edit {
 
 #[derive(Serialize)]
 pub struct IncompleteDiagnostic<'a> {
+    pub kind: DiagnosticKind,
     pub primary: SourceSite,
     pub causal: Vec<DiagnosticCause>,
     pub message: &'a str,
@@ -202,6 +226,7 @@ pub struct IncompleteDiagnostic<'a> {
 /// A resource refusal (PROG-6) names no rule: only its site and the limit it passes.
 #[derive(Serialize)]
 pub struct ResourceDiagnostic<'a> {
+    pub kind: DiagnosticKind,
     pub primary: SourceSite,
     pub message: &'a str,
 }
@@ -319,7 +344,9 @@ impl CheckProduct {
         rows.into_iter()
             .map(|r| {
                 let (fixes, available_members) = self.suggestions(r)?;
+                let (explain, spec_url) = rule_guidance(&r.rule);
                 Ok(Diagnostic {
+                    kind: DiagnosticKind::Refusal,
                     rule: &r.rule,
                     primary: self.source_site(&r.primary)?,
                     causal: r
@@ -335,6 +362,8 @@ impl CheckProduct {
                     declared: r.declared.as_deref(),
                     required: r.required.as_deref(),
                     message: &r.message,
+                    explain,
+                    spec_url,
                     fixes,
                     available_members,
                     missing_patterns: match r.detail.as_deref() {
@@ -360,6 +389,7 @@ impl CheckProduct {
         rows.into_iter()
             .map(|r| {
                 Ok(ResourceDiagnostic {
+                    kind: DiagnosticKind::Resource,
                     primary: self.source_site(&r.primary)?,
                     message: &r.message,
                 })
@@ -373,6 +403,7 @@ impl CheckProduct {
         rows.into_iter()
             .map(|g| {
                 Ok(IncompleteDiagnostic {
+                    kind: DiagnosticKind::Gap,
                     primary: self.source_site(&g.primary)?,
                     causal: g
                         .causal
@@ -924,5 +955,41 @@ mod tests {
         synthetic.rule = "SYNTH-999".into();
         let text = product.render_refusal(&synthetic).unwrap();
         assert!(!text.contains("hint: hirsel explain"), "got:\n{text}");
+
+        let known = serde_json::to_value(&product.diagnostics_for([refusal]).unwrap()[0]).unwrap();
+        let entry = hirsel_core_diag::rule("LANG-11").unwrap();
+        assert_eq!(
+            (&known["kind"], &known["explain"]),
+            (&"refusal".into(), &"hirsel explain LANG-11".into())
+        );
+        let url = known["spec_url"].as_str().unwrap();
+        assert!(
+            url.ends_with(&format!("/{}#{}", entry.spec_file, entry.anchor)),
+            "{url}"
+        );
+
+        let unknown =
+            serde_json::to_value(&product.diagnostics_for([&synthetic]).unwrap()[0]).unwrap();
+        assert_eq!(unknown["kind"], "refusal");
+        assert!(unknown.get("explain").is_none() && unknown.get("spec_url").is_none());
+
+        let site = product.source_site(&refusal.primary).unwrap();
+        let gap = serde_json::to_value(super::IncompleteDiagnostic {
+            kind: super::DiagnosticKind::Gap,
+            primary: site.clone(),
+            causal: vec![],
+            message: "gap",
+        })
+        .unwrap();
+        let res = serde_json::to_value(super::ResourceDiagnostic {
+            kind: super::DiagnosticKind::Resource,
+            primary: site,
+            message: "limit",
+        })
+        .unwrap();
+        assert_eq!(
+            (&gap["kind"], &res["kind"]),
+            (&"gap".into(), &"resource".into())
+        );
     }
 }

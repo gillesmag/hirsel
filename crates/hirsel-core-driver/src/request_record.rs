@@ -589,46 +589,53 @@ impl Hit {
             diagnostics: value
                 .diagnostics
                 .iter()
-                .map(|r| Diagnostic {
-                    rule: &r.rule,
-                    primary: self.site(&r.primary),
-                    causal: r
-                        .causal
-                        .iter()
-                        .map(|c| DiagnosticCause {
-                            site: self.site(&c.site),
-                            role: c.role,
-                        })
-                        .collect(),
-                    declared: r.declared.as_deref(),
-                    required: r.required.as_deref(),
-                    message: &r.message,
-                    fixes: r
-                        .fixes
-                        .iter()
-                        .map(|fix| Fix {
-                            applicability: fix.applicability,
-                            signature: None,
-                            edits: fix
-                                .edits
-                                .iter()
-                                .map(|edit| Edit {
-                                    module: self.name(&edit.file),
-                                    span: edit.span,
-                                    old: edit.old.clone(),
-                                    text: edit.text.clone(),
-                                })
-                                .collect(),
-                        })
-                        .collect(),
-                    available_members: Vec::new(),
-                    missing_patterns: &r.missing_patterns,
+                .map(|r| {
+                    let (explain, spec_url) = crate::diagnostics::rule_guidance(&r.rule);
+                    Diagnostic {
+                        kind: crate::DiagnosticKind::Refusal,
+                        rule: &r.rule,
+                        primary: self.site(&r.primary),
+                        causal: r
+                            .causal
+                            .iter()
+                            .map(|c| DiagnosticCause {
+                                site: self.site(&c.site),
+                                role: c.role,
+                            })
+                            .collect(),
+                        declared: r.declared.as_deref(),
+                        required: r.required.as_deref(),
+                        message: &r.message,
+                        explain,
+                        spec_url,
+                        fixes: r
+                            .fixes
+                            .iter()
+                            .map(|fix| Fix {
+                                applicability: fix.applicability,
+                                signature: None,
+                                edits: fix
+                                    .edits
+                                    .iter()
+                                    .map(|edit| Edit {
+                                        module: self.name(&edit.file),
+                                        span: edit.span,
+                                        old: edit.old.clone(),
+                                        text: edit.text.clone(),
+                                    })
+                                    .collect(),
+                            })
+                            .collect(),
+                        available_members: Vec::new(),
+                        missing_patterns: &r.missing_patterns,
+                    }
                 })
                 .collect(),
             incomplete: value
                 .incomplete
                 .iter()
                 .map(|r| IncompleteDiagnostic {
+                    kind: crate::DiagnosticKind::Gap,
                     primary: self.site(&r.primary),
                     causal: r
                         .causal
@@ -645,6 +652,7 @@ impl Hit {
                 .resources
                 .iter()
                 .map(|r| ResourceDiagnostic {
+                    kind: crate::DiagnosticKind::Resource,
                     primary: self.site(&r.primary),
                     message: &r.message,
                 })
