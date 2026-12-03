@@ -98,6 +98,23 @@ formatter build.
 The same command checks the core sources and spec fences with the editor
 parser via `editors/tree-sitter-hirsel/check-local`.
 
+## Combined-tree land gate
+
+The shared `hirsel-briefs/tools/land-main.sh` validates the rebased commit on
+Kiln RE, then checks the remote parent again before pushing that commit.
+Exit 6 means the candidate gate failed. Run the reported graph on the
+rebased worktree to reproduce the failure:
+
+```sh
+.buck2/bin/buck2 test --remote-only --keep-going --build-default-info \
+  --target-platforms //tools/buck2:dist-floor-x86_64 -c hirsel.dist_lto=thin \
+  //:toolchain-packages //:toolchain-helpers //:land-combined-tree
+```
+
+The witness checks Runner and Platform with the floor compiler. It requires the
+Runner SSE body on Cranelift and LLVM release, and the derived-budget body on
+LLVM release. Buck can reuse a passing result when its declared inputs match.
+
 ## Stale outputs
 
 Buck2's scheduled stale sweep runs hourly, first 6 minutes after daemon start
