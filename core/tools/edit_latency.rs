@@ -51,6 +51,10 @@ impl Run {
 
 fn main() {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let serving = args.first().is_some_and(|arg| arg == "--serving");
+    if serving {
+        args.remove(0);
+    }
     let candidate = if args.first().is_some_and(|arg| arg == "--checked-candidate") {
         args.remove(0);
         Some(match args.remove(0).to_str() {
@@ -61,13 +65,17 @@ fn main() {
     } else {
         None
     };
+    assert!(
+        !serving || candidate.is_some(),
+        "--serving requires --checked-candidate"
+    );
     let two_saves = args.first().is_some_and(|arg| arg == "--two-saves");
     if two_saves {
         args.remove(0);
     }
     let [driver, runtime, samples, dev_scratch] = args.as_slice() else {
         eprintln!(
-            "usage: edit-latency [--two-saves | --checked-candidate installed|source] HIRSEL RUNTIME_ARCHIVE SAMPLES_PER_PATH DISK_SCRATCH_DIR"
+            "usage: edit-latency [--two-saves | [--serving] --checked-candidate installed|source] HIRSEL RUNTIME_ARCHIVE SAMPLES_PER_PATH DISK_SCRATCH_DIR"
         );
         std::process::exit(2);
     };
@@ -93,7 +101,7 @@ fn main() {
     if !two_saves && candidate.is_none() {
         editor::measure(&mut run);
     }
-    dev::measure(&mut run, two_saves, candidate);
+    dev::measure(&mut run, two_saves, candidate, serving);
     if two_saves {
         return;
     }

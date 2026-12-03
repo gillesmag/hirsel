@@ -2,7 +2,7 @@ use super::{Run, resources::Resources, run_command};
 use hirsel_host_tools::monotonic_ns;
 use serde_json::{Value, json};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use std::time::Duration;
@@ -17,6 +17,7 @@ struct Dev {
     source: PathBuf,
     sequence: u64,
     active: Value,
+    serving: Value,
     resources: Option<Resources>,
 }
 
@@ -48,15 +49,33 @@ impl Dev {
     }
 
     fn attempt(&mut self, run: &Run, start: u64, expected: &str) -> Attempt {
+        self.attempt_with_live(run, start, expected, || {})
+    }
+
+    fn attempt_with_live(
+        &mut self,
+        run: &Run,
+        start: u64,
+        expected: &str,
+        live: impl FnOnce(),
+    ) -> Attempt {
         self.sequence += 1;
         let sequence = self.sequence.to_string();
         let (building, begin) = self.record();
         let serving_generation = (expected == "Activated").then(|| {
             let (_, serving) = self.record();
-            assert_eq!(serving["kind"], "event", "{serving}");
-            assert!(serving["operation"].is_null(), "{serving}");
-            assert_eq!(serving["payload"]["state"], "Serving", "{serving}");
-            serving["payload"]["generation"].clone()
+            if serving["kind"] != "event"
+                || !serving["operation"].is_null()
+                || serving["payload"]["state"] != "Serving"
+            {
+                let mut notes = String::new();
+                self.log.read_to_string(&mut notes).unwrap();
+                panic!("expected Serving, got {serving}\n{notes}");
+            }
+            let generation = serving["payload"]["generation"].clone();
+            self.serving = serving["payload"].clone();
+            live();
+            generation
         });
         let (end, terminal) = self.record();
         let resources = self
@@ -166,11 +185,21 @@ impl Dev {
     }
 
     fn save(&mut self, run: &Run, source: &str, expected: &str) -> Attempt {
+        self.save_with_live(run, source, expected, || {})
+    }
+
+    fn save_with_live(
+        &mut self,
+        run: &Run,
+        source: &str,
+        expected: &str,
+        live: impl FnOnce(),
+    ) -> Attempt {
         let mut file = tempfile::NamedTempFile::new_in(self.source.parent().unwrap()).unwrap();
         std::io::Write::write_all(&mut file, source.as_bytes()).unwrap();
         let start = monotonic_ns().unwrap();
         file.persist(&self.source).unwrap();
-        self.attempt(run, start, expected)
+        self.attempt_with_live(run, start, expected, live)
     }
 
     fn finish(&mut self) {
@@ -178,6 +207,23 @@ impl Dev {
         let (_, end) = self.record();
         assert_eq!(end["kind"], "end", "{end}");
         assert!(self.child.wait().unwrap().success(), "{end}");
+    }
+
+    fn check_packed(&self) {
+        let generation = self.serving["generation"].as_str().unwrap();
+        let image = self
+            .source
+            .parent()
+            .unwrap()
+            .join(".hirsel-dev/gen")
+            .join(generation)
+            .join("place");
+        let mut signature = [0; hirsel_mod::MAGIC.len()];
+        File::open(&image)
+            .unwrap()
+            .read_exact(&mut signature)
+            .unwrap();
+        assert_eq!(signature, hirsel_mod::MAGIC, "{}", image.display());
     }
 }
 
@@ -233,7 +279,7 @@ fn begin_phase(path: &str, resources: &mut Resources, supervisor: Option<u32>) {
     println!("{}", json!({"phase":path, "status":"begin"}));
 }
 
-pub(super) fn measure(run: &mut Run, two_saves: bool, candidate: Option<bool>) {
+pub(super) fn measure(run: &mut Run, two_saves: bool, candidate: Option<bool>, serving: bool) {
     let mut resources = two_saves.then(|| Resources::new(&run.directory));
     if let Some(resources) = &mut resources {
         begin_phase("dev_initial", resources, None);
@@ -264,9 +310,35 @@ pub(super) fn measure(run: &mut Run, two_saves: bool, candidate: Option<bool>) {
 
         (project, source)
     };
+    if serving {
+        let text = fs::read_to_string(&source).unwrap();
+        let text = replace_once(
+            &text,
+            "Result[runner.Answer[()], Capacity] {\n    runner.table_answer(\"notes\", tables.notes, Unbounded, Unbounded)",
+            "Result[runner.Answer[u32], Capacity] {\n    let runner.Answer(covers: take covers, ..) = runner.table_answer(\"notes\", tables.notes, Unbounded, Unbounded)?\n    Ok(runner.Answer(value: 0u32, covers: take covers))",
+        );
+        let text = replace_once(
+            &text,
+            "    let id = runner.with_rows",
+            "    if edit.id != 0u32 { return Error(Invalid) }\n    let id = runner.with_rows",
+        );
+        let text = replace_once(
+            &text,
+            "        put_note(mut rows, tables, caller, edit)",
+            "        let existing = store.fetch(rows, tables.notes, edit.id) ?=> |_| Store\n        if let Some(_) = existing { return Error(Invalid) }\n        put_note(mut rows, tables, caller, edit)",
+        );
+        fs::write(&source, text).unwrap();
+    }
+    let store = workspace.join("store");
     let log = workspace.join("dev.log");
     let mut command = run.command(&project);
     command.args(["dev", "--json", "--backend", "cranelift"]);
+    if serving {
+        command.arg("--store").arg(&store);
+        if let Some(host) = std::env::var_os("HIRSEL_EDIT_LATENCY_PLATFORM_HOST") {
+            command.arg("--platform-host").arg(host);
+        }
+    }
     if candidate.is_none() {
         command.args(["--set", "place.n_place=8388608"]);
     }
@@ -308,9 +380,15 @@ pub(super) fn measure(run: &mut Run, two_saves: bool, candidate: Option<bool>) {
         source,
         sequence: 0,
         active: Value::Null,
+        serving: Value::Null,
         resources,
     };
     let initial = dev.attempt(run, start, "Activated");
+    if serving {
+        sample(run, "dev_initial", initial);
+        serve_edits(run, dev, candidate.unwrap(), store);
+        return;
+    }
     if let Some(source_libraries) = candidate {
         let mut text = fs::read_to_string(&dev.source).unwrap();
         // Keep the query and transact bodies independently warm. Each save
@@ -441,4 +519,212 @@ pub(super) fn measure(run: &mut Run, two_saves: bool, candidate: Option<bool>) {
         sample(run, "dev_refusal", attempt);
     }
     dev.finish();
+}
+
+fn replace_once(text: &str, old: &str, new: &str) -> String {
+    assert_eq!(text.matches(old).count(), 1, "fixture should contain {old}");
+    text.replacen(old, new, 1)
+}
+
+struct Probe {
+    address: String,
+    credential: String,
+    project: PathBuf,
+}
+
+impl Probe {
+    fn refresh_credential(&mut self, run: &Run) {
+        let token = run
+            .command(&self.project)
+            .args(["dev", "token"])
+            .output()
+            .unwrap();
+        assert!(token.status.success());
+        self.credential = String::from_utf8(token.stdout)
+            .unwrap()
+            .trim()
+            .bytes()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+    }
+
+    fn call(&self, run: &Run, args: &[&str]) -> Result<Value, String> {
+        let output = run
+            .command(&self.project)
+            .args([
+                "call",
+                "--url",
+                &self.address,
+                "--set",
+                "cli.call_timeout_ms=1000",
+                "--credential-env",
+                "HIRSEL_EDIT_LATENCY_CREDENTIAL",
+                "--",
+            ])
+            .args(args)
+            .env("HIRSEL_EDIT_LATENCY_CREDENTIAL", &self.credential)
+            .output()
+            .unwrap();
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+        }
+        serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())
+    }
+
+    fn observe(&self, run: &Run, write: bool, revision: usize) -> u64 {
+        let id = revision.to_string();
+        let args = if write {
+            vec!["main/write_note", "--id", &id, "--text", &id]
+        } else {
+            vec!["main/notes"]
+        };
+        let value = self
+            .call(run, &args)
+            .unwrap_or_else(|error| panic!("no public reply for edit {revision}: {error}"));
+        let replied = monotonic_ns().unwrap();
+        if write {
+            assert_eq!(value["tag"], "Returned", "{value}");
+            assert_eq!(value["value"], json!({"tag":"Ok", "value":revision}));
+        } else {
+            assert_eq!(value["tag"], "Cut", "{value}");
+            assert_eq!(value["value"], revision, "{value}");
+        }
+        replied
+    }
+}
+
+fn serve_edits(run: &mut Run, mut dev: Dev, source_libraries: bool, store: PathBuf) {
+    use std::os::unix::fs::MetadataExt;
+    let initial = dev.serving.clone();
+    let listener = initial["listen"].as_str().unwrap();
+    let supervisor = dev.child.id();
+    assert!(initial["pid"].as_u64().unwrap() > 0);
+    dev.check_packed();
+    let mut probe = Probe {
+        address: format!("ws://{listener}/hirsel"),
+        credential: String::new(),
+        project: dev.source.parent().unwrap().to_owned(),
+    };
+    let lock = store.join("LOCK");
+    let inode = fs::metadata(&lock).unwrap().ino();
+    let mut text = fs::read_to_string(&dev.source).unwrap();
+    probe.refresh_credential(run);
+    probe.observe(run, false, 0);
+    assert!(run.samples < 128, "the starter has 128 unique write keys");
+    for revision in 1..=run.samples + 1 {
+        let unchanged = dev.save(run, &text, "Unchanged");
+        if revision > 1 {
+            sample(run, "dev_unchanged", unchanged);
+        }
+        for (write, previous, next) in [
+            (
+                false,
+                format!("value: {}u32, covers: take covers", revision - 1),
+                format!("value: {revision}u32, covers: take covers"),
+            ),
+            (
+                true,
+                format!("if edit.id != {}u32 {{", revision - 1),
+                format!("if edit.id != {revision}u32 {{"),
+            ),
+        ] {
+            text = replace_once(&text, &previous, &next);
+            probe.refresh_credential(run);
+            let (attempt, probe_started, replied) = std::thread::scope(|scope| {
+                let (ready, wait) = std::sync::mpsc::channel();
+                let (probe, run) = (&probe, &*run);
+                let live = scope.spawn(move || {
+                    wait.recv().expect("dev ended before its Serving event");
+                    let started = monotonic_ns().unwrap();
+                    (started, probe.observe(run, write, revision))
+                });
+                let attempt = dev.save_with_live(run, &text, "Activated", move || {
+                    ready.send(()).unwrap();
+                });
+                let (started, replied) = live.join().unwrap();
+                (attempt, started, replied)
+            });
+            assert_eq!(initial["pid"], dev.serving["pid"]);
+            assert_eq!(initial["listen"], dev.serving["listen"]);
+            assert_eq!(fs::metadata(&lock).unwrap().ino(), inode);
+            assert!(!probe.project.join("LOCK").exists());
+            dev.check_packed();
+            assert_eq!(attempt.work["parse_misses"], 1, "{}", attempt.work);
+            assert_eq!(attempt.work["body_checks"], 1, "{}", attempt.work);
+            for trace in &attempt.phases {
+                let events = trace["events"].as_array().unwrap();
+                assert!(
+                    !events
+                        .iter()
+                        .any(|event| event["phase"] == "executable link"),
+                    "{trace}"
+                );
+            }
+            assert_eq!(
+                attempt.work["library_selection"],
+                if source_libraries {
+                    "source checked: explicit library source"
+                } else {
+                    "image used: package images"
+                }
+            );
+            if write {
+                let query = probe.call(run, &["main/notes"]).unwrap();
+                let id = revision.to_string();
+                let rows = query["rows"].as_array().unwrap();
+                assert_eq!(
+                    rows.iter()
+                        .filter(|row| row["value"]["value"]["text"] == id)
+                        .count(),
+                    1
+                );
+            }
+            if revision > 1 {
+                let launcher = attempt
+                    .phases
+                    .iter()
+                    .find(|trace| trace["pid"] == supervisor)
+                    .expect("the dev launcher reported phases");
+                let admitted = phase_ns(launcher, "assemble/admit", "end");
+                let activated = phase_ns(launcher, "activate", "end");
+                let compiler = attempt
+                    .phases
+                    .iter()
+                    .find(|trace| trace["pid"] != supervisor)
+                    .expect("the dev compiler reported phases");
+                let checked = phase_ns(compiler, "checked candidate", "mark");
+                let saved = attempt.client["start_ns"].as_u64().unwrap();
+                let terminal = attempt.client["terminal_ns"].as_u64().unwrap();
+                let done = terminal.max(replied);
+                assert!(saved <= checked && checked <= admitted);
+                assert!(admitted <= activated && activated <= done);
+                let (serving, total) = if write {
+                    ("transact_serving", "transact_total")
+                } else {
+                    ("query_serving", "query_total")
+                };
+                let details = json!({"receipt":attempt.receipt, "work":attempt.work,
+                    "phases":attempt.phases, "client":attempt.client, "reply_ns":replied,
+                    "probe_started_ns":probe_started,
+                    "pid":dev.serving["pid"], "listener":listener, "store_lock_inode":inode,
+                    "checked_ns":checked, "admitted_ns":admitted, "activated_ns":activated});
+                run.sample(
+                    serving,
+                    Duration::from_nanos(done - admitted),
+                    details.clone(),
+                );
+                run.sample(total, Duration::from_nanos(done - saved), details);
+            }
+        }
+    }
+    dev.finish();
+}
+
+fn phase_ns(trace: &Value, phase: &str, boundary: &str) -> u64 {
+    let events = trace["events"].as_array().unwrap();
+    let event = events
+        .iter()
+        .find(|event| event["phase"] == phase && event["boundary"] == boundary)
+        .unwrap_or_else(|| panic!("missing {phase} {boundary}: {trace}"));
+    trace["start_ns"].as_u64().unwrap() + event["ns"].as_u64().unwrap()
 }
