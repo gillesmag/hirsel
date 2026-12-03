@@ -55,7 +55,7 @@ impl Derive<'_> {
             } else {
                 "take"
             };
-            definition.0.name = format!("{prefix}_{scalar}");
+            definition.item_mut().name = format!("{prefix}_{scalar}");
             let key = InstanceKey {
                 definition,
                 arguments: vec![],

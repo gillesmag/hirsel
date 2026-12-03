@@ -23,9 +23,9 @@ pub(super) fn install(
         let entry = format!("entry_{i}");
         adapter(&mut source, i, &entry, export, state.as_deref());
         let mut path = export.definition.clone();
-        path.0.package = package.clone();
-        path.0.modules = vec!["frame".into()];
-        path.0.name = entry;
+        path.item_mut().package = package.clone();
+        path.item_mut().modules = vec!["frame".into()];
+        path.item_mut().name = entry;
         entries.insert(export.definition.clone(), Identity::plain(path));
     }
     if native {
@@ -70,7 +70,7 @@ pub(super) fn install(
 
 pub(super) fn metadata(entry: &Identity) -> Identity {
     let mut id = entry.clone();
-    id.definition.0.name.push_str("_identity");
+    id.definition.item_mut().name.push_str("_identity");
     id
 }
 

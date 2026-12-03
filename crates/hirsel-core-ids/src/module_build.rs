@@ -47,9 +47,9 @@ impl ExportSelection {
             bytes.extend_from_slice(rest.as_bytes());
             String::from_utf8(bytes).ok()
         }
-        definition.0.package.name = component(&definition.0.package.name)?;
-        definition.0.name = component(&definition.0.name)?;
-        for module in &mut definition.0.modules {
+        definition.item_mut().package.name = component(&definition.0.package.name)?;
+        definition.item_mut().name = component(&definition.0.name)?;
+        for module in &mut definition.item_mut().modules {
             *module = component(module)?;
         }
         if definition.definition_identity() != encoded {

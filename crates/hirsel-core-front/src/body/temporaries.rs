@@ -439,22 +439,4 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         })();
         (ty, result)
     }
-    pub(super) fn install_entry_setup(&mut self) {
-        if self.entry_setup.is_empty() {
-            return;
-        }
-        let old = self.b.blocks[0].insts;
-        self.entry_setup
-            .extend_from_slice(old.get(&self.b.insts).unwrap());
-        let start = self.b.insts.len();
-        let setup_len = self.entry_setup.len() - old.len as usize;
-        self.b.insts.append(&mut self.entry_setup);
-        self.b
-            .inst_anchors
-            .extend(std::iter::repeat_n(self.anchor(self.header), setup_len));
-        self.b
-            .inst_anchors
-            .extend_from_within(old.start as usize..(old.start + old.len) as usize);
-        self.b.blocks[0].insts = PoolRange::new(start as u32, (self.b.insts.len() - start) as u32);
-    }
 }

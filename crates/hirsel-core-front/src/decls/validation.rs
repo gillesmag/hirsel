@@ -81,7 +81,7 @@ impl Program<'_> {
                 continue;
             }
             let mut path = self.decls[d].path.clone();
-            path.0.name = hook.name.clone();
+            path.item_mut().name = hook.name.clone();
             let function = match self.def(&path) {
                 Some(Def::Fn(f)) => Some(f),
                 _ => None,

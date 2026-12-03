@@ -541,7 +541,7 @@ impl Program<'_> {
                 .iter()
                 .filter(|p| self.index.symbols.text(p.name) == "std")
                 .filter_map(|p| {
-                    self.function_id(&DefPath(hirsel_core_ids::ItemPath {
+                    self.function_id(&DefPath::from(hirsel_core_ids::ItemPath {
                         package: hirsel_core_ids::PackageId {
                             name: "std".into(),
                             version: self.index.symbols.text(p.version).into(),

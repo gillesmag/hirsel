@@ -326,7 +326,7 @@ impl Driver {
             Some(&adapters),
         )?;
         let mut entry = adapters[&roots[0]].definition.clone();
-        entry.0.name = "main".into();
+        entry.item_mut().name = "main".into();
         request.entry = Some(entry.clone());
         let checked = self.check(request, meter)?;
         checked.build(&entry, options)

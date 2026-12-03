@@ -34,6 +34,10 @@ pub(super) enum Change {
 }
 
 impl SignatureAbi {
+    pub(super) fn recorded(&self) -> bool {
+        self.result || self.params.contains(&true)
+    }
+
     fn parameter_change(&self, module: &Module, i: usize, param: Param) -> Change {
         let Param::Address {
             place: PlaceTy::Declared(id),
@@ -273,7 +277,7 @@ impl Plan {
 /// row already sealed has no recorded ABI, so sealing twice changes nothing.
 pub(super) fn seal<T>(
     module: &mut Module,
-    abis: &std::collections::BTreeMap<SigId, SignatureAbi>,
+    abis: &[SignatureAbi],
     skip: &std::collections::BTreeSet<FuncId>,
     rigid: &std::collections::BTreeMap<TypeId, T>,
 ) {
@@ -281,7 +285,8 @@ pub(super) fn seal<T>(
     let mut plans: HashMap<SigId, Plan> = HashMap::default();
     let mut sealed = HashMap::default();
     let by_address = |t: TypeId| matches!(module.types[t.index()].carried, Carried::Address);
-    for (&id, abi) in abis {
+    for (i, abi) in abis.iter().enumerate().filter(|(_, abi)| abi.recorded()) {
+        let id = SigId(i as u32);
         let sig = &module.signatures[id.index()];
         if !sig
             .params

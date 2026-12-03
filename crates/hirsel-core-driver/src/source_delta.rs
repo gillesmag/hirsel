@@ -52,7 +52,7 @@ pub(crate) fn unit_item(symbol: &str, name: String) -> DefPath {
 }
 
 fn source_item(modules: Vec<String>, name: String) -> DefPath {
-    DefPath(ItemPath {
+    DefPath::from(ItemPath {
         package: PackageId {
             name: "source".into(),
             version: "1".into(),

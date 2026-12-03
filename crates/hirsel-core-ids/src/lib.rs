@@ -263,11 +263,13 @@ impl PackageId {
     }
 
     /// Match only the package name, preserving callers that ignore versions.
+    #[inline]
     pub fn name_is(&self, name: &str) -> bool {
         self.name == name
     }
 
     /// Match the exact package name and version.
+    #[inline]
     pub fn package_is(&self, name: &str, version: &str) -> bool {
         self.name_is(name) && self.version == version
     }
@@ -311,13 +313,23 @@ impl ItemPath {
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd,
 )]
-pub struct DefPath(pub ItemPath);
+pub struct DefPath(pub std::sync::Arc<ItemPath>);
+impl From<ItemPath> for DefPath {
+    fn from(item: ItemPath) -> Self {
+        Self(std::sync::Arc::new(item))
+    }
+}
 impl DefPath {
+    /// Detach a shared path before deriving a new definition name.
+    pub fn item_mut(&mut self) -> &mut ItemPath {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+
     /// The reserved core@1 identity, with dot-separated module and item names.
     pub fn core(name: &str) -> Self {
         let mut modules: Vec<_> = name.split('.').map(str::to_owned).collect();
         let name = modules.pop().expect("core name");
-        Self(ItemPath {
+        Self::from(ItemPath {
             package: PackageId {
                 name: "core".into(),
                 version: "1".into(),
@@ -347,6 +359,7 @@ impl DefPath {
         }
     }
     /// Match a complete package identity, independent of modules and item name.
+    #[inline]
     pub fn package_is(&self, name: &str, version: &str) -> bool {
         self.0.package.package_is(name, version)
     }
@@ -371,7 +384,7 @@ impl DefPath {
         let version = parts.next()?;
         let mut modules: Vec<String> = parts.map(str::to_owned).collect();
         let item = modules.pop()?;
-        Some(Self(ItemPath {
+        Some(Self::from(ItemPath {
             package: PackageId {
                 name: name.into(),
                 version: version.into(),
@@ -427,7 +440,7 @@ mod tests {
 
     #[test]
     fn canonical_spelling_appends_and_propagates_sink_refusal() {
-        let path = DefPath(ItemPath {
+        let path = DefPath::from(ItemPath {
             package: PackageId {
                 name: "app".into(),
                 version: "2".into(),
@@ -456,7 +469,7 @@ mod tests {
     #[test]
     fn scoped_names_round_trip_and_escape_as_one_component() {
         let path = |name: &str| {
-            DefPath(ItemPath {
+            DefPath::from(ItemPath {
                 package: PackageId {
                     name: name.into(),
                     version: "1".into(),

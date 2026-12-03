@@ -18,7 +18,7 @@ pub(crate) use hirsel_core_resolve::{ProgramExport, ProgramExportRole};
 
 pub(crate) fn adapter_identity(member: &hirsel_core_ir::Identity) -> hirsel_core_ir::Identity {
     let mut adapter = member.clone();
-    adapter.definition.0.name.push_str("$pack_export");
+    adapter.definition.item_mut().name.push_str("$pack_export");
     adapter
 }
 

@@ -386,7 +386,7 @@ impl CheckProduct {
                 "no captured foreign table for {function}"
             )));
         };
-        let module = DefPath(hirsel_core_ids::ItemPath {
+        let module = DefPath::from(hirsel_core_ids::ItemPath {
             package: path.package.clone(),
             modules: parent.to_vec(),
             name: name.clone(),

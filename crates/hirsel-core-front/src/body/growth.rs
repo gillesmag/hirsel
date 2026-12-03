@@ -32,7 +32,7 @@ pub(super) struct PlaceChain {
 pub(super) struct Growth {
     reservation: Option<Reservation>,
     /// The address each pointer value of this body was made from.
-    pointers: HashMap<ValueId, AddressId>,
+    pointers: Vec<Option<AddressId>>,
     /// Header words read through `len`/`slots`/`capacity`, by result.
     words: HashMap<ValueId, (FillWord, PlaceChain)>,
     /// Results of a full test.
@@ -45,10 +45,14 @@ pub(super) struct Growth {
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn note_pointer(&mut self, result: ValueId, address: AddressId) {
-        self.growth.pointers.insert(result, address);
+        let pointers = &mut self.growth.pointers;
+        if pointers.len() <= result.index() {
+            pointers.resize(result.index() + 1, None);
+        }
+        pointers[result.index()] = Some(address);
     }
     pub(super) fn pointer_address(&self, value: ValueId) -> Option<AddressId> {
-        self.growth.pointers.get(&value).copied()
+        self.growth.pointers.get(value.index()).copied().flatten()
     }
     /// A word of an own `List` or `String` carrier, addressed through the carrier's
     /// row so its type names the element (FORM #113): the evaluator checks
@@ -153,7 +157,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn place_chain(&self, mut value: ValueId) -> PlaceChain {
         let mut steps = Vec::new();
         let root = 'root: loop {
-            let Some(&first) = self.growth.pointers.get(&value) else {
+            let Some(first) = self.pointer_address(value) else {
                 break AddressBase::Value(value);
             };
             let mut address = first;

@@ -92,7 +92,7 @@ fn compiler_and_bootstrap_descriptors_agree() {
         assert!(issues.is_empty(), "{module}: {issues:?}");
         for embedded in roots.remove(module).unwrap() {
             let root = embedded.root();
-            let path = DefPath(hirsel_core_ids::ItemPath {
+            let path = DefPath::from(hirsel_core_ids::ItemPath {
                 package: PackageId {
                     name: "app".into(),
                     version: "1".into(),

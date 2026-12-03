@@ -463,7 +463,7 @@ const CODEC_BODIES: [&str; 8] = [
     "fn five(o: Out) -> u64 { 5u64 }\n",
     "fn six(o: Out) -> u64 { 6u64 }\n",
     "fn seven(i: In, o: Out) -> u64 { 7u64 }\n",
-    "fn eight(m: Option[u8], x: List[u8]) -> u64 { let _: std.codec.Codec[Option[u8]] = std.codec.of(); let _: std.codec.Codec[List[u8]] = std.codec.of(); 8u64 }\n",
+    "fn eight(m: Option[u8], x: List[u8]) -> u64 { let _: std.codec.Codec[Option[u8]] = std.codec.of(); let _: std.codec.Codec[List[u8]] = std.codec.of(); let _: std.codec.Codec[(u8, u64)] = std.codec.of(); 8u64 }\n",
 ];
 
 /// A row closure is built once per program and copied into later bodies

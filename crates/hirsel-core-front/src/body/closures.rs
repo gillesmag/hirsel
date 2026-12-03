@@ -790,7 +790,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         fd.anchors.clear();
         fd.region_anchors.clear();
         fd.outlives.clear();
-        fd.path.0.name = self.generated_name(GeneratedKind::Closure, n);
+        fd.path.item_mut().name = self.generated_name(GeneratedKind::Closure, n);
         fd.site = self.p.site(self.at, n);
         let expected = want
             .filter(|w| w.payload == 0)

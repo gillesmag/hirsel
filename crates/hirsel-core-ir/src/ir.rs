@@ -531,7 +531,7 @@ pub enum Inst {
     /// A symbolic dependency on a compiler-implemented definition lowered in
     /// this block. Its instructions do the work; this row carries its identity.
     BuiltinUse {
-        definition: Box<DefPath>,
+        definition: DefPath,
     },
     /// Completion of a user loop iteration. This marker has no runtime effect.
     LoopIteration,

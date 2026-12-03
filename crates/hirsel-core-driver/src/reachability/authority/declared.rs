@@ -418,7 +418,7 @@ pub(super) fn collect(
         }
         if let Some(owner) = path.0.name.strip_suffix("$codec") {
             let mut ty = path.clone();
-            ty.0.name = owner.to_owned();
+            ty.item_mut().name = owner.to_owned();
             codecs.insert(ty, path.clone());
         }
         if def.visibility.is_public()

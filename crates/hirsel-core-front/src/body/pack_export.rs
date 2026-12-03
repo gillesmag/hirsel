@@ -248,7 +248,7 @@ impl Emitter {
     ) -> Option<FuncId> {
         let mut key =
             self.module.instances[self.module.functions[raw.index()].instance.index()].clone();
-        key.definition.0.name.push_str("$pack_export");
+        key.definition.item_mut().name.push_str("$pack_export");
         if let Some(existing) = self.find_func(&key) {
             return Some(existing);
         }

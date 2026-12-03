@@ -133,7 +133,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         {
             self.inst(
                 Inst::BuiltinUse {
-                    definition: Box::new(definition.clone()),
+                    definition: definition.clone(),
                 },
                 n,
             );

@@ -43,7 +43,7 @@ fn compile(
         descriptor
             .exports
             .into_iter()
-            .map(|e| e.definition.0.name)
+            .map(|e| e.definition.0.name.clone())
             .collect(),
     ))
 }

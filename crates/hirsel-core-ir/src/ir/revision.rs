@@ -66,7 +66,7 @@ impl Module {
             .split_once("$callable[")?;
         if adapter == "instance]" || adapter.starts_with("instance:") {
             let mut identity = self.identity(instance);
-            identity.definition.0.name = source.to_owned();
+            identity.definition.item_mut().name = source.to_owned();
             Some(identity)
         } else {
             None
@@ -139,7 +139,7 @@ impl Module {
             return RevisionRoot::Item(identity);
         };
         let mut item = identity.definition.clone();
-        item.0.name = source.to_owned();
+        item.item_mut().name = source.to_owned();
         let callee = f
             .body
             .iter()

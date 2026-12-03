@@ -383,7 +383,7 @@ impl StructuralCodecs {
 /// The path of the core prelude type `name`, when the index has core.
 fn prelude_path(index: &NameIndex, name: &str) -> Option<DefPath> {
     let package = &index.packages[index.core?.0 as usize];
-    Some(DefPath(hirsel_core_ids::ItemPath {
+    Some(DefPath::from(hirsel_core_ids::ItemPath {
         package: hirsel_core_ids::PackageId {
             name: index.symbols.text(package.name).into(),
             version: index.symbols.text(package.version).into(),
@@ -525,7 +525,7 @@ impl<'a> Program<'a> {
     pub(crate) fn core_function(&self, module: &str, name: &str) -> Option<usize> {
         let key = self.index.core?;
         let package = &self.index.packages[key.0 as usize];
-        let path = DefPath(hirsel_core_ids::ItemPath {
+        let path = DefPath::from(hirsel_core_ids::ItemPath {
             package: hirsel_core_ids::PackageId {
                 name: self.index.symbols.text(package.name).into(),
                 version: self.index.symbols.text(package.version).into(),
@@ -555,7 +555,7 @@ impl<'a> Program<'a> {
                 version: self.index.symbols.text(package.version).into(),
             };
             let maker = |name: &str| {
-                let path = DefPath(hirsel_core_ids::ItemPath {
+                let path = DefPath::from(hirsel_core_ids::ItemPath {
                     package: package.clone(),
                     modules: vec!["codec".into()],
                     name: name.into(),

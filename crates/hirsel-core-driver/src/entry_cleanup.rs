@@ -23,7 +23,7 @@ pub(super) fn result_cleanup(source: &Module, result: TypeId, entry: &DefPath) -
         ..Module::default()
     };
     let mut path = entry.clone();
-    path.0.name.push_str(".$result_cleanup");
+    path.item_mut().name.push_str(".$result_cleanup");
     let instance = InstanceId(module.instances.len() as u32);
     module.instances.push(InstanceKey {
         definition: path,

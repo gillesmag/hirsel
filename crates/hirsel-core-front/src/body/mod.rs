@@ -207,7 +207,7 @@ impl Emitter {
     pub fn seal(&mut self) {
         scalar_abi::seal(
             &mut self.module,
-            &self.source_signatures.abis,
+            &self.source_signatures.conventions,
             &self.generic_rows,
             &self.generic_names,
         );
@@ -592,6 +592,9 @@ impl Emitter {
         if let Some(scalar) = scalar_kind(ty) {
             return Ok(Rep::Scalar(Ty::Scalar(scalar)));
         }
+        if ty == UNIT || ty == NEVER {
+            return Ok(Rep::None);
+        }
         match t.kind(ty) {
             TyKind::Anchored(x, _) | TyKind::View(x) => {
                 let x = *x;
@@ -729,14 +732,16 @@ impl Emitter {
             indirect: false,
         };
         // Each source parameter's index in `params`, when it is passed by address.
-        let mut at: Vec<Option<u32>> = vec![];
+        let mut at = Vec::with_capacity(fd.anchors.len());
         for q in &fd.params {
             let ty = subst(t, q.ty, arguments);
             let rep = self.rep(p, t, ty)?;
-            at.push(match (q.mode, rep) {
-                (Mode::Mut, _) | (_, Rep::Place(_)) => Some(params.len() as u32),
-                _ => None,
-            });
+            if !fd.anchors.is_empty() {
+                at.push(match (q.mode, rep) {
+                    (Mode::Mut, _) | (_, Rep::Place(_)) => Some(params.len() as u32),
+                    _ => None,
+                });
+            }
             if q.mode == Mode::Mut {
                 let place = self
                     .mut_place(p, t, ty, rep)
@@ -1055,6 +1060,7 @@ struct Cx<'c, 'a, 'e> {
     cur: Option<BlockId>,
     open: Vec<Inst>,
     open_anchors: Vec<Option<Anchor>>,
+    side_buffers: (Vec<Inst>, Vec<Option<Anchor>>),
     /// Emission stopped: a refusal or a gap was recorded.
     broken: bool,
     /// The expression being checked, innermost; where a halt is reported.
@@ -1720,6 +1726,20 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     /// (FORM): fields of a resource are reached only through [`Self::fields_of`].
     fn address(&mut self, base: AddressBase, steps: &[Step], ty: PlaceTy, n: NodeId) -> AddressId {
         crate::cost_scope!("phase", "CoreIR emission");
+        // A pointer just emitted for this source position already denotes its
+        // unprojected value address. A projected field or slot can carry a
+        // different layout context even when its PlaceTy matches.
+        if steps.is_empty()
+            && let AddressBase::Value(v) = base
+            && let Some(Inst::Pointer { result, address }) = self.open.last()
+            && *result == v
+            && self.open_anchors.last() == Some(&self.anchor(n))
+        {
+            let from = &self.b.addresses[address.index()];
+            if matches!(from.base, AddressBase::Value(_)) && from.steps.len == 0 && from.ty == ty {
+                return *address;
+            }
+        }
         let fail = if steps.iter().any(|s| matches!(s, Step::Element(_))) {
             self.fail_to(n)
         } else {
@@ -1868,51 +1888,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         self.end(Terminator::Return(r), Some(n));
     }
 
-    fn new_block(&mut self, tys: &[Ty]) -> BlockId {
-        crate::cost_scope!("phase", "CoreIR emission");
-        let params: Vec<ValueId> = tys.iter().map(|&t| self.value(t)).collect();
-        let params = PoolRange::push(&mut self.b.pools.values, params);
-        self.b.blocks.push(Block {
-            params,
-            insts: PoolRange::EMPTY,
-            anchor: None,
-            decision: false,
-        });
-        // Replaced when the block ends; every block made is started and ended.
-        self.b.terminators.push(Terminator::Propagate);
-        BlockId(self.b.blocks.len() as u32 - 1)
-    }
-    fn start(&mut self, blk: BlockId) {
-        if !self.broken {
-            debug_assert!(self.cur.is_none());
-            self.cur = Some(blk);
-        }
-    }
-    fn end(&mut self, term: Terminator, n: Option<NodeId>) {
-        self.end_block(term, n, false);
-    }
-    /// End the block with a source decision at `n` (`Block::decision`).
-    pub(super) fn decide(&mut self, term: Terminator, n: NodeId) {
-        self.end_block(term, Some(n), true);
-    }
-    fn end_block(&mut self, term: Terminator, n: Option<NodeId>, decision: bool) {
-        crate::cost_scope!("phase", "CoreIR emission");
-        let Some(c) = self.cur.take() else { return };
-        let insts = PoolRange::new(self.b.insts.len() as u32, self.open.len() as u32);
-        self.b.insts.append(&mut self.open);
-        self.b.inst_anchors.append(&mut self.open_anchors);
-        let anchor = n.and_then(|n| self.anchor(n));
-        let blk = &mut self.b.blocks[c.index()];
-        blk.insts = insts;
-        blk.decision = decision && anchor.is_some();
-        blk.anchor = anchor;
-        self.b.terminators[c.index()] = term;
-    }
-    /// Blocks end in visit order, which is not block order (a join is made before the
-    /// arms that reach it end); a body's instructions are laid out in block order.
-    fn block_order(&mut self) {
-        order_instructions(&mut self.b);
-    }
     fn edge(&mut self, target: BlockId, args: &[ValueId]) -> EdgeId {
         let args = PoolRange::push(&mut self.b.pools.values, args.iter().copied());
         self.b.edges.push(Edge {
@@ -1954,7 +1929,8 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 let entry = self.new_block(&tys);
                 self.start(entry);
                 if let Some(id) = dest {
-                    self.dest = Some((self.block_params(entry)[0], id));
+                    let params = self.b.blocks[entry.index()].params;
+                    self.dest = Some((self.b.pools.values[params.start as usize], id));
                 }
                 if let Some(i) = closed(&self.fd.path) {
                     self.runtime_row(hirsel_core_ir::RtOp::Closed(i), &[], body);
@@ -2185,7 +2161,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         if !self.broken
             && let Some(f) = self.func
         {
-            self.install_entry_setup();
             self.block_order();
             self.debug_rows();
             if self.fd.generics.is_empty() {
@@ -2330,6 +2305,17 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             return (ERROR, None);
         }
         let want = want.filter(|w| w.payload != 0 || self.fixed_want(*w));
+        // A concrete expression already carrying its expected non-view type
+        // needs no payload projection, callable conversion or view load.
+        if let Some(w) = want
+            && w.payload == 0
+            && t == w.ty
+            && t != NEVER
+            && !matches!(self.t.kind(t), TyKind::View(_) | TyKind::Anchored(..))
+        {
+            self.out.counts.types += 1;
+            return (t, v);
+        }
         if let Some(w) = want.filter(|w| w.payload == 0)
             && let Some((payload, value)) = self.payload_view_value(t, v, w.ty, n)
         {

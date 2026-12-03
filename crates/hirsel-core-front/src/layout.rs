@@ -28,11 +28,9 @@ pub(crate) type ShapeNames = HashMap<String, TypeRef>;
 pub(crate) struct RecipeLayouts(HashMap<String, RecipeLayout>);
 
 struct RecipeLayout {
-    /// The recipe with each row it names numbered by its slot in `rows`, and the
-    /// finalizer of the module that built it. One that names no row is shared by
-    /// every module whose row has its finalizer.
     recipe: RecipeRow,
-    rows: Vec<String>,
+    /// Row operands in map_refs visitation order, numbered in the first module.
+    operands: Vec<(TypeRef, String)>,
 }
 
 impl RecipeLayouts {
@@ -50,31 +48,38 @@ impl RecipeLayouts {
                     .as_ref()
                     .is_none_or(|d| d.finalizer == shape.finalizer)
             };
-            if layout.rows.is_empty() && finalized(&layout.recipe) {
+            if finalized(&layout.recipe)
+                && layout
+                    .operands
+                    .iter()
+                    .all(|(id, name)| shapes.get(id.index()).is_some_and(|s| s.name == *name))
+            {
                 return Ok(RecipeRow::clone(&layout.recipe));
             }
             let mut recipe = Recipe::clone(&layout.recipe);
-            recipe.map_refs(|r| names[&layout.rows[r.index()]]);
+            let mut operands = layout.operands.iter();
+            recipe.map_refs(|_| names[&operands.next().expect("recipe operand").1]);
             if let Some(drop) = &mut recipe.drop {
                 drop.finalizer = shape.finalizer;
             }
             return Ok(RecipeRow::new(recipe));
         }
-        let result = RecipeRow::new(make()?);
-        let mut rows = vec![];
-        let recipe = if result.names_row() {
-            let mut recipe = Recipe::clone(&result);
-            recipe.map_refs(|r| {
-                let slot = TypeRef(rows.len() as u32);
-                rows.push(shapes[r.index()].name.clone());
-                slot
+        let mut result = make()?;
+        let mut operands = Vec::new();
+        if result.names_row() {
+            result.map_refs(|id| {
+                operands.push((id, shapes[id.index()].name.clone()));
+                id
             });
-            RecipeRow::new(recipe)
-        } else {
-            RecipeRow::clone(&result)
-        };
-        self.0
-            .insert(shape.name.clone(), RecipeLayout { recipe, rows });
+        }
+        let result = RecipeRow::new(result);
+        self.0.insert(
+            shape.name.clone(),
+            RecipeLayout {
+                recipe: result.clone(),
+                operands,
+            },
+        );
         Ok(result)
     }
 }

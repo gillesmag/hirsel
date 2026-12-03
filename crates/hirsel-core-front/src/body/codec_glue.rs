@@ -135,7 +135,7 @@ impl CodecOp {
     pub fn definition(self, of: &DefPath, format: Format) -> DefPath {
         let mut d = of.clone();
         let (_, names) = FORMATS.iter().find(|(mode, _)| *mode == format).unwrap();
-        d.0.name = names[self as usize].into();
+        d.item_mut().name = names[self as usize].into();
         d
     }
     /// The operation's instance at `rows`.
@@ -859,7 +859,7 @@ impl Derive<'_> {
 
     fn sibling(&mut self, name: &str, arguments: Vec<TypeId>, sig: Signature) -> (FuncId, SigId) {
         let mut definition = self.of.clone();
-        definition.0.name = name.into();
+        definition.item_mut().name = name.into();
         let key = InstanceKey {
             definition,
             arguments,

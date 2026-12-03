@@ -333,11 +333,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 // chosen from the specialized target during materialization.
                 let enclosing = self.func.expect("a live body has a function row");
                 key.definition
-                    .0
+                    .item_mut()
                     .name
                     .push_str(&format!("$descriptor-template[{}]", enclosing.0));
             } else {
-                key.definition.0.name.push_str("$callable[instance]");
+                key.definition
+                    .item_mut()
+                    .name
+                    .push_str("$callable[instance]");
             }
             key
         });
@@ -376,7 +379,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let target =
             &child.e.module.instances[child.e.module.functions[raw.index()].instance.index()];
         fd.path = target.definition.clone();
-        fd.path.0.name = format!(
+        fd.path.item_mut().name = format!(
             "{}$callable[{}]",
             fd.path.0.name,
             crate::decls::canonical(&self.p.decls, &self.t, ty)
@@ -537,7 +540,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         };
         let mut fd = self.fd.as_ref().clone();
-        fd.path.0.name = self.generated_name(GeneratedKind::TaskEntry, n);
+        fd.path.item_mut().name = self.generated_name(GeneratedKind::TaskEntry, n);
         fd.params.clear();
         fd.result = r;
         fd.drop_of = None;

@@ -219,7 +219,7 @@ impl Builder<'_, '_> {
         } else {
             for suffix in ["$encode", "$decode"] {
                 let mut function = decl.path.clone();
-                function.0.name.push_str(suffix);
+                function.item_mut().name.push_str(suffix);
                 self.function(function, args)?;
             }
             let mut rows = Vec::new();

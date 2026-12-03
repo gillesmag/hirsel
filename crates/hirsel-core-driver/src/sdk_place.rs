@@ -168,7 +168,7 @@ impl Selection {
             name
         };
         let mut path = place.path.clone();
-        path.0.name = fresh("describe");
+        path.item_mut().name = fresh("describe");
         let args = fresh("args");
         let clock = fresh("clock");
         let source = format!(

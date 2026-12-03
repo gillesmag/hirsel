@@ -75,7 +75,7 @@ impl Cx<'_, '_, '_> {
             None,
         );
         let mut fd = self.fd.as_ref().clone();
-        fd.path.0.name = self.generated_name(GeneratedKind::FlowTransform, n);
+        fd.path.item_mut().name = self.generated_name(GeneratedKind::FlowTransform, n);
         fd.params.clear();
         fd.result = UNIT;
         fd.drop_of = None;

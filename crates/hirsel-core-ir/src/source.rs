@@ -293,8 +293,8 @@ pub fn release_partition_label(first: &str) -> u64 {
 pub fn release_site_owner(item: &DefPath) -> DefPath {
     let mut owner = item.clone();
     if numbers_unit_sites(item) {
-        owner.0.name = owner.0.modules[1].clone();
-        owner.0.modules.truncate(1);
+        owner.item_mut().name = owner.0.modules[1].clone();
+        owner.item_mut().modules.truncate(1);
     }
     owner
 }
@@ -309,9 +309,12 @@ pub fn numbers_unit_sites(item: &DefPath) -> bool {
 /// the instructions that use them. The link binds those ordinals to sources.
 pub fn release_debug_owner(item: &DefPath, partition: Option<u64>) -> DefPath {
     let mut owner = release_site_owner(item);
-    owner.0.modules.insert(0, "$debug".into());
+    owner.item_mut().modules.insert(0, "$debug".into());
     if let Some(partition) = partition {
-        owner.0.modules.insert(1, format!("p{partition:016x}"));
+        owner
+            .item_mut()
+            .modules
+            .insert(1, format!("p{partition:016x}"));
     }
     owner
 }

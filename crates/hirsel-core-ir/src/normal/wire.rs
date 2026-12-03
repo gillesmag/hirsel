@@ -744,7 +744,7 @@ impl Wire for DefPath {
         }
         let name = modules.pop().ok_or_else(|| invalid("missing item name"))?;
         input.budget.charge_bytes(version.len())?;
-        let path = Self(ItemPath {
+        let path = Self::from(ItemPath {
             package: PackageId {
                 name: component(package, input.budget)?,
                 version: version.to_owned(),

@@ -478,7 +478,7 @@ impl Program<'_> {
                 };
                 let module_path =
                     module_path.get_or_insert_with(|| self.index.module_path(module.id));
-                let path = DefPath(ItemPath {
+                let path = DefPath::from(ItemPath {
                     package: module_path.package.clone(),
                     modules: module_path.modules.clone(),
                     name: self.index.symbols.text(name).into(),

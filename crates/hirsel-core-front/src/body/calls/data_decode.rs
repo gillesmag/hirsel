@@ -81,7 +81,7 @@ impl Cx<'_, '_, '_> {
         .path
         .clone();
         let mut decoder = witness.clone();
-        decoder.0.name = "decode".into();
+        decoder.item_mut().name = "decode".into();
         let output = self.p.fns[self.p.function_id(&decoder)?].result;
         let output = subst(&mut self.t, output, &[root]);
         let mut nodes = Vec::new();
@@ -113,7 +113,7 @@ impl Cx<'_, '_, '_> {
             ));
             let value = self.t.mk(TyKind::Adt(d, vec![]));
             let mut check = witness.clone();
-            check.0.name = "Check".into();
+            check.item_mut().name = "Check".into();
             let Some(Def::Type(check)) = self.p.def(&check) else {
                 return None;
             };
@@ -160,7 +160,7 @@ impl Cx<'_, '_, '_> {
         n: NodeId,
     ) -> Option<ValueId> {
         let mut constant = root.clone();
-        constant.0.name = format!("#rules:{}", entries.join(","));
+        constant.item_mut().name = format!("#rules:{}", entries.join(","));
         let row = self.runtime_type(string, n)?;
         self.out.computed.insert(constant.clone());
         let data = hirsel_core_ir::StaticId(self.e.module.statics.len() as u32);

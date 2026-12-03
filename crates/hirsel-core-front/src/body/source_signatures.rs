@@ -27,7 +27,6 @@ pub(super) struct SourceSignatures {
     functions: Vec<Option<SigId>>,
     pub(super) signatures: hashbrown::HashTable<(u64, SigId)>,
     pub(super) conventions: Vec<scalar_abi::SignatureAbi>,
-    pub(super) abis: std::collections::BTreeMap<SigId, scalar_abi::SignatureAbi>,
 }
 
 impl SourceSignatures {
@@ -35,7 +34,6 @@ impl SourceSignatures {
         self.functions.clear();
         self.signatures.clear();
         self.conventions.clear();
-        self.abis.clear();
     }
     pub(super) fn get(&self, function: FuncId) -> Option<SigId> {
         self.functions.get(function.index()).copied().flatten()
@@ -51,7 +49,15 @@ impl SourceSignatures {
         sig: &Signature,
         abi: &scalar_abi::SignatureAbi,
     ) -> Option<SigId> {
-        let hash = hash_sig_key(sig, abi);
+        self.find_hashed(module, sig, abi, hash_sig_key(sig, abi))
+    }
+    fn find_hashed(
+        &self,
+        module: &Module,
+        sig: &Signature,
+        abi: &scalar_abi::SignatureAbi,
+        hash: u64,
+    ) -> Option<SigId> {
         self.signatures
             .find(hash, |&(h, id)| {
                 h == hash
@@ -66,10 +72,9 @@ impl SourceSignatures {
         sig: &Signature,
         abi: scalar_abi::SignatureAbi,
     ) {
-        let hash = hash_sig_key(sig, &abi);
-        if abi.result || abi.params.iter().any(|x| *x) {
-            self.abis.insert(id, abi.clone());
-        }
+        self.insert_hashed(id, hash_sig_key(sig, &abi), abi);
+    }
+    fn insert_hashed(&mut self, id: SigId, hash: u64, abi: scalar_abi::SignatureAbi) {
         if self.conventions.len() < id.index() {
             self.conventions
                 .resize(id.index(), scalar_abi::SignatureAbi::default());
@@ -87,25 +92,13 @@ impl SourceSignatures {
         sig: Signature,
         abi: scalar_abi::SignatureAbi,
     ) -> SigId {
-        if let Some(id) = self.find(module, &sig, &abi) {
+        let hash = hash_sig_key(&sig, &abi);
+        if let Some(id) = self.find_hashed(module, &sig, &abi, hash) {
             return id;
         }
         let id = SigId(module.signatures.len() as u32);
-        let hash = hash_sig_key(&sig, &abi);
         module.signatures.push(sig);
-        if abi.result || abi.params.iter().any(|x| *x) {
-            self.abis.insert(id, abi.clone());
-        }
-        if self.conventions.len() < id.index() {
-            self.conventions
-                .resize(id.index(), scalar_abi::SignatureAbi::default());
-        }
-        if self.conventions.len() == id.index() {
-            self.conventions.push(abi);
-        } else {
-            self.conventions[id.index()] = abi;
-        }
-        self.signatures.insert_unique(hash, (hash, id), |&(h, _)| h);
+        self.insert_hashed(id, hash, abi);
         id
     }
 }

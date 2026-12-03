@@ -192,7 +192,7 @@ pub(super) fn codec_maker(
         };
     };
     let mut definition = of.clone();
-    definition.0.name = maker.into();
+    definition.item_mut().name = maker.into();
     Ok(codec_maker_row(module, definition, signature))
 }
 
@@ -373,7 +373,7 @@ impl Substitution<'_> {
                     && let [element] = arguments[..]
                     && self.module.types[element.index()].name == "u8"
                 {
-                    definition.0.name = crate::BYTES_CODEC.into();
+                    definition.item_mut().name = crate::BYTES_CODEC.into();
                     arguments.clear();
                     dictionaries.clear();
                 }

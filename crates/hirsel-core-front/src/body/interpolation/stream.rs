@@ -80,7 +80,7 @@ impl Cx<'_, '_, '_> {
             };
             let writer = if let Some(name) = writer {
                 let mut path = g.path.clone();
-                path.0.name = name.into();
+                path.item_mut().name = name.into();
                 let Some(writer) = self.p.function_id(&path) else {
                     self.gap(
                         piece.node,

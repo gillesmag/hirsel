@@ -63,7 +63,13 @@ impl Cx<'_, '_, '_> {
                 _ => None,
             }));
         for id in ids {
-            if let Some(abi) = self.e.source_signatures.abis.get(&id) {
+            if let Some(abi) = self
+                .e
+                .source_signatures
+                .conventions
+                .get(id.index())
+                .filter(|abi| abi.recorded())
+            {
                 signatures.entry(id).or_insert_with(|| abi.clone());
             }
         }

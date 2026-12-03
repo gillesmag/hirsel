@@ -129,7 +129,7 @@ pub fn interface<'a>(
             let path = product.index.definition_path(id);
             module.items.push(Declaration {
                 definition: path.to_string(),
-                name: path.0.name,
+                name: path.0.name.clone(),
                 kind,
                 signature: signature(item, definition.kind, definition.opaque),
                 doc: doc_comment(item),

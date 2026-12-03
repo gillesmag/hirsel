@@ -216,7 +216,7 @@ impl Cx<'_, '_, '_> {
         let (raw, _) = self.instance_row(item, types, self.header).ok()?;
         let mut key =
             self.e.module.instances[self.e.module.functions[raw.index()].instance.index()].clone();
-        key.definition.0.name.push_str("$pack_place_bind");
+        key.definition.item_mut().name.push_str("$pack_place_bind");
         let sig = Signature::new(
             vec![Param::Value(Ty::Scalar(Scalar::U64))],
             vec![],
@@ -286,7 +286,7 @@ impl Cx<'_, '_, '_> {
         let (raw, _) = self.instance_row(item, &types, n).ok()?;
         let mut key =
             self.e.module.instances[self.e.module.functions[raw.index()].instance.index()].clone();
-        key.definition.0.name.push_str("$pack_export");
+        key.definition.item_mut().name.push_str("$pack_export");
         let server = self.e.add_function(key, sig);
         self.e.module.functions[server.index()].pack_export = true;
         for (function, targets) in [

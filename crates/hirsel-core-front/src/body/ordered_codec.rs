@@ -69,7 +69,7 @@ pub(super) fn maker(
             .ok_or_else(|| format!("LANG-12: {} has no ordered key codec", row.name));
     };
     let mut definition = key_of.clone();
-    definition.0.name = maker.into();
+    definition.item_mut().name = maker.into();
     Ok(templates::codec_maker_row(module, definition, signature))
 }
 

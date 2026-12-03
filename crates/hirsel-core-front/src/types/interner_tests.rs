@@ -164,7 +164,7 @@ fn layout_names_are_local_to_the_arena_and_declarations() {
         .position(|d| d.path.0.name == "Local")
         .unwrap();
     let mut renamed = p.decls.clone();
-    renamed[d].path.0.name = "Other".into();
+    renamed[d].path.item_mut().name = "Other".into();
     let mut first = Local::with_decls(&p.types, &p.decls);
     let nominal = first.intern(TyKind::Adt(DeclId(d as u32), vec![]));
     let expected = p.decls[d].path.to_string();

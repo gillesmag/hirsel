@@ -1231,9 +1231,7 @@ impl BodyParser {
             Some("builtin_use") => {
                 l.next()?;
                 let definition = DefPath::from_full(l.next()?).ok_or("bad builtin definition")?;
-                return Ok(Inst::BuiltinUse {
-                    definition: Box::new(definition),
-                });
+                return Ok(Inst::BuiltinUse { definition });
             }
             Some("limit_exit") => {
                 l.next()?;

@@ -639,53 +639,50 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             pending: None,
             retained: PoolRange::EMPTY,
         });
-        let cur = self.cur.take();
-        let open = std::mem::take(&mut self.open);
-        let anchors = std::mem::take(&mut self.open_anchors);
-        let saved = std::mem::replace(&mut self.failing, true);
         let blk = self.new_block(&[]);
-        self.start(blk);
-        if let Some(storage) = refund {
-            self.inst(Inst::FrameRefund { storage }, n);
-        }
-        if let Some((base, id)) = edge.pending {
-            self.emit_drop(base, id, n);
-        }
-        let (skip_slots, held_temps) = match edge.cleanup {
-            EdgeCleanup::Unwind => (false, None),
-            EdgeCleanup::EndOwners { temps } => (temps, Some(temps)),
-            EdgeCleanup::Temporaries => (true, None),
-        };
-        let done = |cx: &Self, i: usize| match cx.owners[i] {
-            // A drain resumes where it stopped, and ends at once when it finished.
-            Owner::Drain { .. } | Owner::Columns(_) => false,
-            Owner::Temp(t) if Some(t.value) == edge.keep => edge.pending.is_some(),
-            Owner::Slot(_) if skip_slots => false,
-            Owner::Temp(t) if held_temps.is_some_and(|temps| cx.temporary_held(t, temps)) => false,
-            _ if edge.retained.get(&cx.retained_owners).unwrap().contains(&i) => false,
-            _ => i >= edge.from,
-        };
-        let mut top = self.owners.len();
-        for s in (0..edge.scopes).rev() {
-            let at = self.scope_owners(s).min(top);
-            for i in (at..top).rev() {
-                if !done(self, i) {
-                    self.clean(self.owners[i], n);
+        self.side(blk, |cx| {
+            let saved = std::mem::replace(&mut cx.failing, true);
+            if let Some(storage) = refund {
+                cx.inst(Inst::FrameRefund { storage }, n);
+            }
+            if let Some((base, id)) = edge.pending {
+                cx.emit_drop(base, id, n);
+            }
+            let (skip_slots, held_temps) = match edge.cleanup {
+                EdgeCleanup::Unwind => (false, None),
+                EdgeCleanup::EndOwners { temps } => (temps, Some(temps)),
+                EdgeCleanup::Temporaries => (true, None),
+            };
+            let done = |cx: &Self, i: usize| match cx.owners[i] {
+                // A drain resumes where it stopped, and ends at once when it finished.
+                Owner::Drain { .. } | Owner::Columns(_) => false,
+                Owner::Temp(t) if Some(t.value) == edge.keep => edge.pending.is_some(),
+                Owner::Slot(_) if skip_slots => false,
+                Owner::Temp(t) if held_temps.is_some_and(|temps| cx.temporary_held(t, temps)) => {
+                    false
+                }
+                _ if edge.retained.get(&cx.retained_owners).unwrap().contains(&i) => false,
+                _ => i >= edge.from,
+            };
+            let mut top = cx.owners.len();
+            for s in (0..edge.scopes).rev() {
+                let at = cx.scope_owners(s).min(top);
+                for i in (at..top).rev() {
+                    if !done(cx, i) {
+                        cx.clean(cx.owners[i], n);
+                    }
+                }
+                top = at;
+                cx.pattern_scope_exits_one(s, n);
+            }
+            for i in (0..top).rev() {
+                if !done(cx, i) {
+                    cx.clean(cx.owners[i], n);
                 }
             }
-            top = at;
-            self.pattern_scope_exits_one(s, n);
-        }
-        for i in (0..top).rev() {
-            if !done(self, i) {
-                self.clean(self.owners[i], n);
-            }
-        }
-        self.end(Terminator::Propagate, Some(n));
-        self.failing = saved;
-        self.cur = cur;
-        self.open = open;
-        self.open_anchors = anchors;
+            cx.end(Terminator::Propagate, Some(n));
+            cx.failing = saved;
+        });
         blk
     }
     /// Drop the live value of type `ty` at `address`, when it needs cleanup.
@@ -875,18 +872,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if !any && !self.open_scopes() {
             return None;
         }
-        let cur = self.cur.take();
-        let open = std::mem::take(&mut self.open);
-        let anchors = std::mem::take(&mut self.open_anchors);
         let blk = self.new_block(&[]);
-        self.start(blk);
-        let saved = std::mem::replace(&mut self.failing, true);
-        self.unwind(0, 0, n);
-        self.failing = saved;
-        self.end(Terminator::Propagate, Some(n));
-        self.cur = cur;
-        self.open = open;
-        self.open_anchors = anchors;
+        self.side(blk, |cx| {
+            let saved = std::mem::replace(&mut cx.failing, true);
+            cx.unwind(0, 0, n);
+            cx.failing = saved;
+            cx.end(Terminator::Propagate, Some(n));
+        });
         self.fail_cache = Some((state, blk));
         Some(blk)
     }
@@ -902,13 +894,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return;
         }
         let cur = self.cur.take();
-        let open = std::mem::take(&mut self.open);
-        let anchors = std::mem::take(&mut self.open_anchors);
+        let (insts, anchors) = std::mem::take(&mut self.side_buffers);
+        let open = std::mem::replace(&mut self.open, insts);
+        let open_anchors = std::mem::replace(&mut self.open_anchors, anchors);
         self.start(blk);
         f(self);
         self.cur = cur;
-        self.open = open;
-        self.open_anchors = anchors;
+        self.open.clear();
+        self.open_anchors.clear();
+        self.side_buffers = (
+            std::mem::replace(&mut self.open, open),
+            std::mem::replace(&mut self.open_anchors, open_anchors),
+        );
     }
     /// Clean the live temporaries begun since `mark`, changing no state.
     pub(super) fn clean_temps(&mut self, mark: usize, n: NodeId) {

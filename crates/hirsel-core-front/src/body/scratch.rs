@@ -13,6 +13,7 @@ pub(super) struct CxScratch {
     pub(super) anchors: anchors::Anchors,
     pub(super) open: Vec<Inst>,
     pub(super) open_anchors: Vec<Option<Anchor>>,
+    pub(super) side_buffers: (Vec<Inst>, Vec<Option<Anchor>>),
     pub(super) log: Vec<(u32, Avail, NodeId, Option<u32>, u32)>,
     pub(super) diffs: Vec<(u32, Avail, NodeId, Option<u32>, u32)>,
     pub(super) exits: Vec<(usize, u32, u32)>,
@@ -116,6 +117,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 anchors: self.anchors,
                 open: self.open,
                 open_anchors: self.open_anchors,
+                side_buffers: self.side_buffers,
                 log: self.log,
                 diffs: self.diffs,
                 exits: self.exits,
@@ -256,6 +258,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             cur: None,
             open: s.open,
             open_anchors: s.open_anchors,
+            side_buffers: s.side_buffers,
             // Keep checking independent constructs without emitting through
             // unresolved types, patterns or captures.
             broken: refused,

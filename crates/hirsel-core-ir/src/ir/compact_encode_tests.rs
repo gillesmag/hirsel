@@ -133,7 +133,7 @@ fn direct_compact_encoding_matches_serde_byte_for_byte() {
                 },
             },
             Inst::BuiltinUse {
-                definition: Box::new(DefPath::core("int.add")),
+                definition: DefPath::core("int.add"),
             },
             Inst::StackCheck {
                 fail: Some(BlockId(0)),

@@ -106,7 +106,7 @@ impl Cx<'_, '_, '_> {
         let name = crate::decls::layout_name(&self.p.decls, &self.t, ty);
         let maker = templates::builtin_codec(&name).and_then(|maker| {
             let mut path = path.clone();
-            path.0.name = maker.into();
+            path.item_mut().name = maker.into();
             self.p.function_id(&path)
         });
         let Some(maker) = maker else {

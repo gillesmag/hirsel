@@ -537,7 +537,7 @@ impl Context<'_> {
                         };
                     authority = Some(Authority {
                         ceiling: self.ceiling(package, first_name, &path.0.package),
-                        package: path.0.package,
+                        package: path.0.package.clone(),
                         export: matches!(
                             def.kind,
                             DefinitionKind::Function | DefinitionKind::Constant

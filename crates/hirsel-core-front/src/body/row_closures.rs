@@ -606,7 +606,7 @@ impl Emitter {
             dictionaries: k.dictionaries.clone(),
         };
         let shape_at = |i: usize| {
-            if !c.numbered[i] {
+            if !c.numbered[i] || (rows == 0 && functions == 0) {
                 return Row::clone(&c.types[i]);
             }
             let mut s = Shape::clone(&c.types[i]);
@@ -646,7 +646,7 @@ impl Emitter {
             debug_assert_eq!(self.recipes.len(), rows as usize);
             self.recipes
                 .extend(c.recipes.iter().enumerate().map(|(i, r)| {
-                    if !c.recipe_names_row[i] {
+                    if !c.recipe_names_row[i] || (rows == 0 && functions == 0) {
                         return Arc::clone(r);
                     }
                     let mut r = Recipe::clone(r);

@@ -44,7 +44,7 @@ impl Substitution<'_> {
             .identity(self.module.functions[self.owner.index()].instance);
         let adapter = if packed { "$pack_export" } else { "$callable" };
         key.definition
-            .0
+            .item_mut()
             .name
             .push_str(&format!("{adapter}[instance:{}]", owner.symbol()));
         key

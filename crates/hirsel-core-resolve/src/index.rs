@@ -799,7 +799,7 @@ impl NameIndex {
         let d = self.get(id);
         let m = self.module_path(d.site.module);
         let name = self.symbols.text(d.name);
-        DefPath(ItemPath {
+        DefPath::from(ItemPath {
             package: m.package,
             modules: m.modules,
             name: self.path_name(id, name).into_owned(),
@@ -815,7 +815,7 @@ impl NameIndex {
         let d = self.get(id);
         if d.site.module == module {
             let name = self.symbols.text(d.name);
-            return DefPath(ItemPath {
+            return DefPath::from(ItemPath {
                 package: module_path.package.clone(),
                 modules: module_path.modules.clone(),
                 name: self.path_name(id, name).into_owned(),

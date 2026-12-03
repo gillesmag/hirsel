@@ -265,7 +265,7 @@ impl CheckProduct {
                 parts.next().unwrap_or_default(),
             );
             let at = |name: &str| {
-                DefPath(hirsel_core_ids::ItemPath {
+                DefPath::from(hirsel_core_ids::ItemPath {
                     package: path.0.package.clone(),
                     modules: modules
                         .split('.')

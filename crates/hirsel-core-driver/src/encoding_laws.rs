@@ -26,7 +26,7 @@ fn canonical_driver_encoding_visits_the_value_once() {
             self.1.serialize(serializer)
         }
     }
-    let path = DefPath(hirsel_core_ids::ItemPath {
+    let path = DefPath::from(hirsel_core_ids::ItemPath {
         package: hirsel_core_ids::PackageId {
             name: "package".repeat(20),
             version: "1".into(),

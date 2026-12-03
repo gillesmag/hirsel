@@ -114,7 +114,11 @@ pub(super) fn activation(
         ));
     }
     let mut expected = binding.registration.identity.clone();
-    expected.definition.0.name.push_str("$pack_place_bind");
+    expected
+        .definition
+        .item_mut()
+        .name
+        .push_str("$pack_place_bind");
     if binding.activation.identity != expected {
         return Err(mismatch());
     }
