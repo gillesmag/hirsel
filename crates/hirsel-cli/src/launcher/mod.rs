@@ -10,6 +10,7 @@
 mod activation;
 pub(crate) mod admit;
 mod admitting;
+mod archive_expiry;
 pub(crate) mod assets;
 mod bootstrap;
 mod cgroup;
@@ -907,7 +908,7 @@ impl<I: Images> Launcher<I> {
         let count = self.poll.wait(timeout, &mut events)?;
         let events = &events[..count];
         if let Some(controller) = &mut self.controller {
-            controller.turn(events)?;
+            controller.turn(&self.poll, events)?;
         }
         if let Some(bootstrap) = &mut self.bootstrap {
             bootstrap.turn(&self.poll, events)?;

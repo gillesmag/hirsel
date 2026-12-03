@@ -98,16 +98,24 @@ pub fn same_archive_lineage(a: ArchiveBinding, b: ArchiveBinding, actual: StoreI
         a.target, actual) && archive_target_matches(b.target, actual)
 }
 
-// Only the Store installer can turn wire bytes into an authorized decision.
-// It supplies the head's independently pinned binding, StoreId and Fleet key.
+// The controller verifies the durable issuer record before it designates an
+// expiry role at the signed sink. Store additionally checks the enrolled head.
+pub fn fleet_signed_archive_decision(proof: ArchivePolicyDecisionProof, pinned_fleet: Bytes) ->
+    bool {
+    let d = view proof.decision
+    list.len(pinned_fleet) == 32 && d.binding.fleet == pinned_fleet && d.binding.id != 0 &&
+        d.binding.attachment_epoch != 0 && archive_target_matches(d.binding.target, d.store_id) &&
+        list.len(d.request) == 16 && d.policy.revision != 0 && d.policy.pitr_days != Some(0u32) &&
+        list.len(proof.signature) == 64 && ed25519.verify(pinned_fleet,
+        archive_policy_decision_message(d), proof.signature)
+}
+
+// The installer supplies the head's independently pinned binding, StoreId and Fleet key.
 fn authenticated_archive_decision(proof: ArchivePolicyDecisionProof, pinned_fleet: Bytes,
     expected_binding: ArchiveBinding, actual: StoreId) -> Option[ArchivePolicyDecision] {
     let d = view proof.decision
-    if list.len(pinned_fleet) != 32 || list.len(proof.signature) != 64 || expected_binding.fleet !=
-        pinned_fleet || expected_binding.id == 0 || expected_binding.attachment_epoch == 0 ||
-        !same_archive_lineage(d.binding, expected_binding, actual) || d.store_id != actual ||
-        list.len(d.request) != 16 || d.policy.revision == 0 || d.policy.pitr_days == Some(0u32) ||
-        !ed25519.verify(pinned_fleet, archive_policy_decision_message(d), proof.signature) {
+    if d.store_id != actual || !same_archive_lineage(d.binding, expected_binding, actual) ||
+        !fleet_signed_archive_decision(proof, pinned_fleet) {
         return None
     }
     Some(clone(d))

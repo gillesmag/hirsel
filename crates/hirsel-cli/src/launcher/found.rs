@@ -124,6 +124,8 @@ pub(crate) fn controller_lock(state: &Path) -> io::Result<File> {
 }
 
 pub(super) struct Controller {
+    state: std::path::PathBuf,
+    expiry: Option<super::archive_expiry::Expiry>,
     clock: crate::host::fleet_clock::ClockBound,
     _bootstrap: File,
     watch: Watch,
@@ -221,6 +223,8 @@ impl Controller {
             let _ = wait_pid(process.pid());
         })?;
         Ok(Self {
+            state: state.to_owned(),
+            expiry: None,
             clock: crate::host::fleet_clock::ClockBound::new(),
             _bootstrap: bootstrap,
             watch,
@@ -231,7 +235,17 @@ impl Controller {
         })
     }
 
-    pub(super) fn turn(&mut self, events: &[ReadyEvent]) -> io::Result<()> {
+    pub(super) fn turn(&mut self, poll: &Readiness, events: &[ReadyEvent]) -> io::Result<()> {
+        if let Some(expiry) = &mut self.expiry {
+            match expiry.finished(events) {
+                Ok(false) => {}
+                Ok(true) => self.expiry = None,
+                Err(why) => {
+                    eprintln!("hirsel Fleet archive maintenance process failed: {why}");
+                    self.expiry = None;
+                }
+            }
+        }
         if self.watch.fired(events) {
             return Err(io::Error::other(
                 "Fleet controller exited; inspect its service log",
@@ -246,7 +260,28 @@ impl Controller {
         if self.seal.watch.fired(events) {
             self.seal.fill();
             if let Some(frame) = self.seal.frame() {
-                let envelope = if frame == b"clock lower bound" {
+                let envelope = if let Some(body) = frame.strip_prefix(b"hirsel archive expiry v1\0")
+                {
+                    if self.expiry.is_some() {
+                        b"busy".to_vec()
+                    } else {
+                        match super::archive_expiry::Expiry::start(
+                            poll,
+                            &self.state,
+                            &self.vault,
+                            body,
+                        ) {
+                            Ok(child) => {
+                                self.expiry = Some(child);
+                                b"started".to_vec()
+                            }
+                            Err(why) => {
+                                eprintln!("hirsel Fleet archive maintenance launch refused: {why}");
+                                b"refused".to_vec()
+                            }
+                        }
+                    }
+                } else if frame == b"clock lower bound" {
                     self.clock
                         .read()
                         .map(|lower| {
@@ -295,6 +330,6 @@ fn serve_with(state: &Path, listen: &str, serves_founder: bool) -> Result<(), Er
     let mut events = [super::ready::ReadyEvent::EMPTY; 8];
     loop {
         let count = poll.wait(None, &mut events)?;
-        controller.turn(&events[..count])?;
+        controller.turn(&poll, &events[..count])?;
     }
 }

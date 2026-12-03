@@ -1741,3 +1741,12 @@ plan. The plan carries the archive head ETag. Election after minting allows
 the plan to settle if its conditional write succeeds. After a conflict or
 an undecided result, the owner must check its claim again before minting
 another plan.
+
+The controller scans committed archive inventory by binding ID and attachment
+epoch. Retiring a Place leaves its archive row available to the scan. Each
+launch names the control Store, controller incarnation, signed decision's sink
+and source StoreId, sealed expiry-role generation, and per-operation budget.
+The launcher runs one expiry process at a time and resolves that generation
+for its own vault recipient. The process opens the archive with its designated
+expiry credential and network grant. A subsequent pass starts a new process
+and checks the live claim again.

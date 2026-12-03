@@ -149,7 +149,7 @@ pub(super) fn bucket_rights(
     Ok(records)
 }
 
-fn bucket_records(
+pub(super) fn bucket_records(
     set: u32,
     name: &str,
     material: hirsel_core_net::host_envelope::PrivateBytes,

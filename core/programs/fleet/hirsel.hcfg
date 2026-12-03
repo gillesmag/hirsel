@@ -29,6 +29,8 @@ pkg_v1.Package(
         ("cli_support.hirsel", "cli_support"),
         ("control_main.hirsel", "fleet_control"),
         ("control_store.hirsel", "fleet_control"),
+        ("archive_maintenance.hirsel", "fleet_control"),
+        ("archive_inventory.hirsel", "live"),
         ("link_main.hirsel", "fleet_link"),
         ("janitor_main.hirsel", "fleet_janitor"),
     ],

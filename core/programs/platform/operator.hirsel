@@ -182,6 +182,22 @@ pub type CatalogStore: codec + send {
     lo: u64
 }
 
+// The controller selects one enrolled archive per maintenance launch. The
+// recipient and generation name the expiry envelope on that controller host.
+pub type ArchiveMaintenanceLineage: codec + send {
+    binding: store.ArchiveBinding,
+    store_id: CatalogStore,
+    expire: store.ArchiveGrantHandle,
+    op_ms: u64,
+}
+
+pub type ArchiveExpiryLaunch: codec + send {
+    control: CatalogStore,
+    node: u64,
+    incarnation: u64,
+    lineage: ArchiveMaintenanceLineage,
+}
+
 pub type Precondition: codec + send {
     name: String,
     generation: u64,

@@ -131,6 +131,8 @@ impl<'a> Schema<'a> {
                 let text = &self.file.source
                     [self.offset + span.start as usize..self.offset + span.end as usize];
                 match text {
+                    "store.ArchiveBinding" => "ArchiveBinding".into(),
+                    "store.ArchiveGrantHandle" => "ArchiveGrantHandle".into(),
                     "StoreId" => "CatalogStore".into(),
                     "Bytes" => "Vec<u8>".into(),
                     "launcher.Attempt" => "Attempt".into(),

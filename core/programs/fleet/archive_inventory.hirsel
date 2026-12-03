@@ -1,0 +1,81 @@
+// One lineage survives retirement of its Place. A later attachment can retain
+// obligations at its old sink, so the attachment epoch is part of the key.
+pub type ArchiveInventoryKey: codec + key + send {
+    binding: u64,
+    epoch: u64
+}
+
+pub type ArchiveInventoryRow: codec + send {
+    place: u64,
+    expire: store.ArchiveGrantHandle,
+    op_ms: u64,
+    proof: store.ArchivePolicyDecisionProof
+}
+
+fn archive_inventory_declare(mut d: store.Declare) -> Result[store.Table[ArchiveInventoryKey,
+    ArchiveInventoryRow], store.Error] {
+    let key: std.codec.Key[ArchiveInventoryKey] = std.codec.key_of()
+    let value: std.codec.Codec[ArchiveInventoryRow] = std.codec.of()
+    let table = store.declare_table(mut d, "fleet.archive_lineages", take key, take value)?
+    store.finish(mut d, take table)
+}
+
+pub type ArchiveSchedule {
+    after: Option[ArchiveInventoryKey],
+    due_ns: u64,
+}
+
+pub fn archive_schedule() -> ArchiveSchedule {
+    ArchiveSchedule(after: None, due_ns: 0)
+}
+
+// Walk the independent inventory, including rows whose Place has been removed.
+// Dispatch one child. Busy retains the cursor so the same row is retried.
+// A refused launch is retried on the next pass and never starves later rows.
+pub fn archive_pump(mut schedule: ArchiveSchedule, d: Deliveries, db: store.Db,
+    claim: MaintenanceClaim, clock: Clock) -> Result[(), MoveError] waits {
+    let now = host.mono_ns(clock)
+    if now < schedule.due_ns {
+        return Ok(())
+    }
+    let Some((input, output)) = d.launcher_clock else {
+        return Ok(())
+    }
+    schedule.due_ns = std.clock.deadline_after_ms(now, 1000)
+    let reader = store.reader(db, 0) ?=> |_| Storage
+    let from: store.Bound[ArchiveInventoryKey] = match schedule.after {
+        None => Unbounded,
+        Some(last) => Excluded(clone(last)),
+    }
+    let mut scan = store.scan(reader, store.snapshot(db), d.tables.archive_lineages, take from,
+        Unbounded) ?=> |_| Storage
+    let Some((take key, take row)) = store.next(reader, mut scan) ?=> |_| Storage else {
+        schedule.after = None
+        schedule.due_ns = std.clock.deadline_after_ms(now, 60000)
+        return Ok(())
+    }
+    let decision = view row.proof.decision
+    let binding = view decision.binding
+    if key.binding != binding.id || key.epoch != binding.attachment_epoch ||
+        !store.fleet_signed_archive_decision(row.proof, d.signer.public) || row.op_ms == 0 ||
+        int.checked_mul(row.op_ms, 1000000u64) == None || row.expire.generation == 0 || list.len(
+        row.expire.recipient) != 32 {
+        return Error(Storage)
+    }
+    let job = platform.operator.ArchiveExpiryLaunch(
+        control: platform.operator.CatalogStore(hi: claim.control.hi, lo: claim.control.lo),
+        node: claim.node, incarnation: claim.incarnation,
+        lineage: platform.operator.ArchiveMaintenanceLineage(binding: clone(binding),
+        store_id: platform.operator.CatalogStore(hi: decision.store_id.hi,
+        lo: decision.store_id.lo), expire: clone(row.expire), op_ms: row.op_ms))
+    let co: std.codec.Codec[platform.operator.ArchiveExpiryLaunch] = std.codec.of()
+    let mut body: Bytes = clone(b"hirsel archive expiry v1\x00")
+    std.codec.encode(co, mut body, job) ?=> |_| Storage
+    match launcher_reply(input, output, body, clock) {
+        Some(reply) if reply == b"started" || reply == b"refused" => {
+            schedule.after = Some(take key)
+        },
+        _ => (),
+    }
+    Ok(())
+}

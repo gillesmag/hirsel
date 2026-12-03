@@ -1,0 +1,52 @@
+pub fn maintenance_fixture(source: Dir, scratch: Dir, c: Clock, r: Random, tasks: Tasks,
+    err: Stderr) -> Result[(), Exit] waits {
+    let Some(take grant) = fleet_archive_grant() ?=> |_| Exit(status: 61) else {
+        return Error(Exit(status: 62))
+    }
+    let request = store.serving_archive_open(grant)
+    let mut settings = store.default_settings()
+    settings.archive = Some(store.ArchiveSettings(probe_deadline_ns: None, binding: Some(
+        request.binding.id), op_ms: Some(request.op_ms), tick_ms: None, hold_bytes: None,
+        task_bytes: None))
+    let mut opening = store.writer_opening(Directory, 2147483648u64, settings)
+    let (take access, take verifier) = connect_serving_archive(take grant, scratch, mut opening,
+        tasks, c, r) ?=> |_| Exit(status: 63)
+    let ArchiveWriterGrant(grant: take proof, sink: take client, ..) = take access
+    let mut db = open_archived_directory(source, take client, proof, opening, tasks, c,
+        r) ?=> |_| Exit(status: 64)
+    let ArchiveVerifier(reader: take read, ..) = take verifier
+    let mut reader = take read
+    let activation = store.verify_serving_archive(mut db, mut reader, request,
+        scratch) ?=> |why| {
+            let _ = stderr.write(err, store.refusal_name(why))
+            Exit(status: 65)
+        }
+    let co: std.codec.Codec[store.ArchiveActivationReceipt] = std.codec.of()
+    let mut b: Bytes = list.new()
+    std.codec.encode(co, mut b, activation) ?=> |_| Exit(status: 66)
+    let mut file = host.open(scratch, "activation", CreateNew) ?=> |_| Exit(status: 67)
+    std.file.write_all(mut file, b) ?=> |_| Exit(status: 67)
+    let mut raw: Bytes = list.new()
+    let until = std.clock.deadline_after_ms(host.mono_ns(c), 30000)
+    loop {
+        if let Ok(()) = std.file.read(scratch, mut raw, "proof") { break }
+        if host.mono_ns(c) >= until { return Error(Exit(status: 68)) }
+        std.clock.sleep_ns(c, 10000000)
+    }
+    let signed: std.codec.Codec[store.ArchivePolicyDecisionProof] = std.codec.of()
+    let policy = std.codec.decode(signed, raw) ?=> |_| Exit(status: 68)
+    let mut installer = archive_role_client(fleet_archive_write_net(), fleet_archive_write_cred(),
+        "fleet_archive_write", request, tasks, c, r) ?=> |_| Exit(status: 69)
+    let receipt = store.install_archive_policy(mut installer, activation.store_id, take policy,
+        request.op_ms) ?=> |why| {
+            let _ = stderr.write(err, store.refusal_name(why))
+            Exit(status: 70)
+        }
+    let rc: std.codec.Codec[store.ArchivePolicyReceipt] = std.codec.of()
+    let mut result: Bytes = list.new()
+    std.codec.encode(rc, mut result, receipt) ?=> |_| Exit(status: 71)
+    let mut received = host.open(scratch, "receipt", CreateNew) ?=> |_| Exit(status: 72)
+    std.file.write_all(mut received, result) ?=> |_| Exit(status: 72)
+    store.close(take db) ?=> |_| Exit(status: 73)
+    Ok(())
+}

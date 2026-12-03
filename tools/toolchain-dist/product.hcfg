@@ -251,6 +251,15 @@ product_v1.Product(
             source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory",
                 "store", "runner", "platform"]),
         )),
+        ("fleet_archive_expiry", Helper(
+            package: Some("fleet"),
+            entry: "fleet_control/archive_expiry_main",
+            grants: [Stdin, Clock, Random, Tasks, Stderr, Dir("{fd}/9"),
+                Net(UnixRoot(label: "fleet", path: "{cwd}")),
+                Net(UnixConnect(label: "fleet", path: "fleet.sock"))],
+            source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory", "store", "runner", "platform"]),
+            root_limit: Some(536870912),
+        )),
         ("fleet_janitor", Helper(
             package: Some("fleet"),
             entry: "fleet_janitor/main",

@@ -412,6 +412,7 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
         Accepter(listener: take place_listener, placement: true, clock: c, to: take to),
         accept_operators)
     let mut seen_version = store.version(store.snapshot(db))
+    let mut archive_schedule = live.archive_schedule()
     let mut beat_due = host.mono_ns(c)
     let mut incoming: List[host_links.Incoming] = list.new()
     loop {
@@ -484,6 +485,9 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
         }
         if let Error(Storage) = live.delivery_pump(mut deliveries, mut db, mut hub, c) {
             return Error(refuse(err, "control", "the delivery table failed", 74u8))
+        }
+        if let Error(Storage) = live.archive_pump(mut archive_schedule, deliveries, db, pinned, c) {
+            return Error(refuse(err, "control", "the archive inventory table failed", 74u8))
         }
         if let Error(Storage) = live.stream_pump(mut deliveries, control, mut db, hub, c) {
             return Error(refuse(err, "control", "the stream grant table failed", 74u8))
