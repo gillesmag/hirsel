@@ -12,6 +12,7 @@ use crate::operator::{Answer, Ask, DecisionStage, DeployPlan, Fates, HeldFate, I
 use hirsel_cli_args::{DecideOption as O, Request};
 use hirsel_config_schema::host_v1 as h;
 use hirsel_core_ids::hex;
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     fs::{File, OpenOptions},
@@ -221,6 +222,13 @@ pub(super) fn load_approval_file(
     config::decode(bytes.as_slice())
 }
 
+fn prepare_recording(target: &Target, dir: &str) -> Result<(), Failure> {
+    if target.is_local() {
+        crate::launcher::private_dir(dir.into()).map_err(Failure::io)?;
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn auto_approve(
     target: &Target,
@@ -241,10 +249,20 @@ pub(super) fn auto_approve(
         let doc = match approve {
             DeployApprove::All => approve_plan_decision(&plan, &hash)?,
             DeployApprove::Held => {
-                let pure_held = plan.facts.stage == DecisionStage::Prepared
-                    && plan.facts.grants.added.is_empty()
-                    && plan.facts.approvals.is_none()
-                    && plan.facts.classes.is_empty();
+                let facts = &plan.facts;
+                // The platform requires an explicit decision unless the import
+                // attests an empty migration (platform-preview.migration_needs_decision).
+                let no_migration = facts.migration.as_ref().is_some_and(|migration| {
+                    migration.changes.is_empty()
+                        && migration.digest == Sha256::digest([]).as_slice()
+                });
+                let pure_held = facts.stage == DecisionStage::Prepared
+                    && facts.grants.added.is_empty()
+                    && facts.approvals.is_none()
+                    && facts.classes.is_empty()
+                    && no_migration
+                    && facts.triggers.unmatched.is_empty()
+                    && !paths(&plan).is_empty();
                 if !pure_held {
                     break;
                 }
@@ -272,7 +290,7 @@ pub(super) fn auto_approve(
             && matches!(decide_ask, Ask::Decide(_, _, Verdict::Approve(_)))
             && let Some(record) = plan.create.as_ref().and_then(|c| c.record.as_ref())
         {
-            crate::launcher::private_dir(record.dir.clone().into()).map_err(Failure::io)?;
+            prepare_recording(target, &record.dir)?;
         }
         env.next.clear();
         env.text.clear();
@@ -554,7 +572,7 @@ fn apply(
         && matches!(ask, Ask::Decide(_, _, Verdict::Approve(_)))
         && let Some(record) = plan.create.as_ref().and_then(|c| c.record.as_ref())
     {
-        crate::launcher::private_dir(record.dir.clone().into()).map_err(Failure::io)?;
+        prepare_recording(&target, &record.dir)?;
     }
     Exchange {
         target: &target,
@@ -568,3 +586,6 @@ fn apply(
     }
     .run(&ask, env)
 }
+
+#[cfg(test)]
+mod laws;
