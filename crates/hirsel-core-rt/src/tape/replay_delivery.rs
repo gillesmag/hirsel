@@ -143,6 +143,7 @@ pub(super) unsafe fn replay_out(
     match out.status {
         OK => {}
         ERROR if out.error.0 != 0 => {}
+        ABORTED if op == STOPPED => o.status = Outcome::CANCELLED.status,
         ABORTED | TIMED_OUT => {
             if matches!(op, EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE) {
                 o.error.tag = if out.status == ABORTED { 3 } else { 2 };

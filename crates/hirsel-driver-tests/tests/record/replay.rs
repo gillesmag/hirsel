@@ -618,6 +618,84 @@ pub fn main(p: Process, out: Stdout) -> Result[(), Exit] waits {
     assert_eq!(std::fs::read(tape).unwrap(), sealed);
 }
 
+#[test]
+#[ignore = "explicit native integration target"]
+fn run_tape_replays_cancelled_process_stop() {
+    use hirsel_core_ids::host_op::STOPPED;
+    use hirsel_tape_format::{ABORTED, Frame};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+type Watcher: send {
+    process: Process,
+    ready: Sender[()],
+    stopped: Sender[()]
+}
+fn watch(take watcher: Watcher) -> () waits {
+    let Watcher(process: p, ready: take ready, stopped: take stopped) = take watcher
+    let _ = channel.send(ready, ())
+    host.stopped(p)
+    let _ = channel.send(stopped, ())
+}
+pub fn main(p: Process, tasks: Tasks) -> Result[(), Exit] waits {
+    let (a, b): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (c, d): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let seed = Watcher(process: p, ready: take a, stopped: take c)
+    let mut h = task.spawn(tasks, bytes 4096u64, take seed, watch)
+    let _ = channel.receive(b)
+    task.cancel(mut h)
+    let _ = task.join(take h)
+    let _ = take d
+    Ok(())
+}
+"#;
+    let mut request = source_request(source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let tape = dir.path().join("cancelled-stop.tape");
+    let mut options = native_options(Backend::Cranelift, dir.path());
+    options.runtime = env_record_runtime();
+    options.grant_mask =
+        (1 << grant_kind("Process").unwrap()) | (1 << grant_kind("Tasks").unwrap());
+    options.recording = true;
+    let recording = product.build(&entry, &options).unwrap();
+    let (code, _, err) = tape_run(&recording.executable, &[], Some(&tape));
+    assert_eq!(code, Some(0), "record: {err}");
+
+    let streams = unit_streams(&tape, "cancelled stop", &["root"]);
+    let mut frames = streams[0].1.iter();
+    let watcher = frames
+        .find_map(|frame| match frame {
+            Frame::Issue {
+                task, op: STOPPED, ..
+            } => Some(*task),
+            _ => None,
+        })
+        .expect("watcher parked on STOPPED");
+    let completion = frames
+        .find_map(|frame| match frame {
+            Frame::Done { task, out, .. } if *task == watcher => Some(out),
+            _ => None,
+        })
+        .expect("watcher's stop wait completed");
+    assert_eq!(completion.status, ABORTED);
+
+    options.grant_mask = 0;
+    options.replay = Some(ReplayPlan {
+        path: tape.to_str().unwrap().into(),
+        diagnose: false,
+    });
+    let replay = product.build(&entry, &options).unwrap();
+    let (code, _, err) = tape_run(&replay.executable, &[], None);
+    assert_eq!(code, Some(0), "cancelled stop replay: {err}");
+}
+
 /// Step 8.2 (RL2): divergence ends the replay at its hand-counted frame
 /// position with exit status 1 and no further program output.
 #[test]
