@@ -150,13 +150,13 @@ const STOP_GRACE_MS: u64 = 5000u64
 
 fn transfer_caller(_grant: (), supplied: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
     runner.BindRefusal] {
-    if list.len(supplied) != 16u64 {
+    if list.len(supplied) != 23u64 || list.slice(supplied, 0u64, 7u64) != b"Bearer " {
         return Error(Rejected)
     }
     let tag = string.as_bytes("hirsel.example.credential.v1")
     let mut hash = std.sha256.start()
     std.sha256.add(mut hash, tag, 0u64, list.len(tag))
-    std.sha256.add(mut hash, supplied, 0u64, list.len(supplied))
+    std.sha256.add(mut hash, supplied, 7u64, 23u64)
     let digest = std.sha256.finish(hash)
     let mut subject: Bytes = list.with_capacity(16u64)
     for i in 0u64 .. 16u64 {
@@ -174,10 +174,11 @@ fn config(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks,
     take selection: runner.Selection, trace_sink: Telemetry) -> runner.PlaceSetup[(), Handles, ()] {
     runner.PlaceSetup(startup: None, backing: runner.disk_backing(directory),
         sizes: store.default_settings(), selection: take selection, place: code.describe(place),
-        n_place: N_PLACE, schema: code.describe(schema), session: runner.wire_defaults(65536u64,
-        std.http_origin.native_origin()), max_sessions: runner.WIRE_OWNER_LIMIT,
-        proxies: list.new(), publisher_bytes: Some(67108864u64), listen: Network(std.net.localhost(
-        0u16)), net: n, tasks: tasks, clock: c, random: random, telemetry: trace_sink,
+        n_place: N_PLACE, schema: code.describe(schema),
+        session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
+        max_sessions: runner.WIRE_OWNER_LIMIT, proxies: list.new(),
+        publisher_bytes: Some(67108864u64), listen: Network(std.net.localhost(0u16)), net: n,
+        tasks: tasks, clock: c, random: random, telemetry: trace_sink,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS), triggers: None, idle: None,
         http: None, members: None)
 }
@@ -187,8 +188,9 @@ fn serving(take setup: runner.PlaceSetup[(), Handles, ()]) -> runner.PlaceConfig
     ()] {
     let bind = runner.Mint(seed: (), mint: transfer_bind_mint, mint_bytes: 4096u64,
         mint_steps: runner.DEFAULT_STEPS)
-    runner.place_config(take setup, Some(runner.wire(code.describe(transfer_caller), 4096u64,
-        65536u64)), Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind))))
+    runner.place_config(take setup,
+        Some(runner.wire(code.describe(transfer_caller), 4096u64, 65536u64)),
+        Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind))))
 }
 
 pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
@@ -211,8 +213,8 @@ pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: A
             }
             let Settings(listen: listen) = settings(a) ?=> Usage
             p.listen = Network(listen)
-            let ended = runner.operate_report(serving(take p), take stop, result.unwrap(
-                runner.status_root()), None, errors) ?=> Start
+            let ended = runner.operate_report(serving(take p), take stop,
+                result.unwrap(runner.status_root()), None, errors) ?=> Start
             Ok(ended)
         }
         runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
