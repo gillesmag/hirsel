@@ -175,6 +175,7 @@ pub enum NodeKind {
     RestPattern,
     LiteralPattern,
     RangePattern,
+    OrPattern,
     If,
     Match,
     Arm,

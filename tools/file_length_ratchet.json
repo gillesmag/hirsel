@@ -104,7 +104,7 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-front/src/body/patterns.rs": {
-    "lines": 2096,
+    "lines": 1988,
     "raise_revision": 2,
     "reason": "tigerstyle-n1-noalloc-6221"
   },
@@ -230,7 +230,7 @@
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-core-syntax/src/parser.rs": {
-    "lines": 1411,
+    "lines": 1313,
     "raise_revision": 5,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },

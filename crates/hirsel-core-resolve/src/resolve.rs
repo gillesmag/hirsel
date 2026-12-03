@@ -6,6 +6,7 @@ mod constructors;
 mod format;
 mod lengths;
 mod loops;
+mod patterns;
 pub use format::{FormatFunction, is_format_write};
 mod private_access;
 mod qualified;
@@ -145,6 +146,7 @@ struct Resolver<'a, 's, const RECORD_LOCAL: bool> {
     /// (PROG-8): it may have bound names, so a bare value name found nowhere
     /// is poisoned rather than refused.
     lost: bool,
+    in_or_pattern: bool,
     refused_bindings: Vec<(Symbol, Namespace)>,
     scope_id: u32,
     next_scope: u32,
@@ -306,6 +308,17 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
     }
     fn bind(&mut self, n: NodeId, t: TokenId, kind: BinderKind) {
         let name = self.name(t);
+        if self.in_or_pattern {
+            let mut d = Refusal::new(
+                "LANG-17",
+                self.site(n),
+                "an or-pattern alternative binds no name",
+            );
+            d.primary.span = self.item.token_span(t);
+            self.out.diagnostics.push(d);
+            self.refused_bindings.push((name, Namespace::Value));
+            return;
+        }
         let ns = if kind == BinderKind::TypeParameter {
             Namespace::Type
         } else {
@@ -634,52 +647,6 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
             projections,
         });
     }
-    fn pattern(&mut self, n: NodeId) {
-        let node = self.item.tree.node(n);
-        let token = node.token;
-        match node.kind {
-            NodeKind::BindPattern => {
-                let t = token.unwrap();
-                let name = self.name(t);
-                if self.has_variant(name) {
-                    let target = self.constructor(n, name);
-                    self.out.names.push(ResolvedUse {
-                        node: n,
-                        target,
-                        projections: Span::default(),
-                    });
-                } else {
-                    self.record(
-                        n,
-                        Namespace::Value,
-                        LookupScope::Variants(self.module),
-                        name,
-                        true,
-                        LookupResult::Missing,
-                    );
-                    self.bind(n, t, BinderKind::Local);
-                }
-            }
-            NodeKind::TakePattern | NodeKind::MutPattern => {
-                self.bind(n, token.unwrap(), BinderKind::Local)
-            }
-            NodeKind::ConstructorPattern => {
-                let c = self.children(n);
-                if let Some((&path, fields)) = c.split_first() {
-                    self.use_path::<false, true, false>(path);
-                    for &f in fields {
-                        self.pattern(f);
-                    }
-                }
-            }
-            NodeKind::PatternField | NodeKind::TuplePattern => {
-                for &c in self.children(n) {
-                    self.pattern(c)
-                }
-            }
-            _ => {}
-        }
-    }
     fn function(&mut self, n: NodeId) {
         let old = self.label_base;
         let old_loop = self.loop_base;
@@ -715,6 +682,9 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
             let c = self.children(n);
             self.visit(c[1]);
             self.pattern(c[0]);
+            if let Some(&guard) = c.get(2) {
+                self.visit(guard);
+            }
         } else {
             self.visit(n);
         }

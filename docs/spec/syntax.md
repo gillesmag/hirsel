@@ -286,7 +286,8 @@ statement   = "let", [ "mut" ], pattern, [ ":", slot-type ], [ "=", expression, 
             | expression, assign-op, expression
             | expression ;
 assign-op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "<<=" | ">>=" | "&=" | "|=" | "^=" ;
-cond        = expression | "let", pattern, "=", expression ;
+if-cond     = expression | "let", pattern, "=", compare, [ "&&", expression ] ;
+while-cond  = expression | "let", pattern, "=", expression ;
 label       = "'", name, ":" ;
 expression  = range ;
 range       = or-expr, [ ( ".." | "..=" ), or-expr ] ;
@@ -302,7 +303,7 @@ product     = prefix, { ( "*" | "/" | "%" ), prefix } ;
 prefix      = ( "-" | "!" | "~" | "take" | "mut" | "copy" | "view" ), prefix | postfix ;
 postfix     = primary, { "(", list(argument), ")" | "[", expression, "]"
                        | ".", ( member-name | digits(digit) ) | "?" }, [ "?=>", mapper ] ;
-mapper      = type-path | "|", pattern, "|", prefix ;
+mapper      = type-path | "|", pattern-atom, "|", prefix ;
 argument    = [ member-name, ":" ], expression | ( "bytes" | "steps" ), expression ;
 primary     = literal | format-string | raw-lines | type-path | "(", ")" | "(", expression, ")"
             | "bytes", "[", type, "]"
@@ -313,10 +314,10 @@ primary     = literal | format-string | raw-lines | type-path | "(", ")" | "(", 
             | "region", name, block | "bound", ( "bytes" | "steps" ), expression, block
             | "return", [ expression ] | "break", [ "'", name ], [ expression ]
             | "continue", [ "'", name ] ;
-loop-expr   = "loop", [ loop-bound ], block | "while", cond, [ loop-bound ], block
+loop-expr   = "loop", [ loop-bound ], block | "while", while-cond, [ loop-bound ], block
             | "for", [ "take" ], pattern, "in", expression, block ;
 loop-bound  = "limit", expression | "forever" ;
-if-expr     = "if", cond, block, [ "else", ( block | if-expr ) ] ;
+if-expr     = "if", if-cond, block, [ "else", ( block | if-expr ) ] ;
 match-expr  = "match", expression, "{", [ arm, { entry-sep, arm }, [ entry-sep ] ], "}" ;
 arm         = pattern, [ "if", expression ], "=>", expression ;
 closure     = [ "scoped" ], "fn", "(", list(closure-param), ")", [ "->", type ], [ "waits" ],
@@ -324,8 +325,10 @@ closure     = [ "scoped" ], "fn", "(", list(closure-param), ")", [ "->", type ],
 closure-param = [ "take" | "mut" | "bytes" ], name, [ ":", type ] ;
 
 (* patterns *)
-pattern     = "_" | [ "take" | "mut" ], name | scalar, [ "..=", scalar ]
+pattern     = pattern-atom, { "|", pattern-atom } ;
+pattern-atom = "_" | [ "take" | "mut" ], name | scalar, [ "..=", scalar ]
             | "(", ")" | "(", pattern, ",", list(pattern), ")"
+            | "(", pattern-atom, "|", pattern-atom, { "|", pattern-atom }, ")"
             | type-path, "(", { pattern-field, "," }, [ pattern-field | "..", [ "," ] ], ")"
             | name, ".", type-path ;
 pattern-field = [ member-name, ":" ], pattern ;

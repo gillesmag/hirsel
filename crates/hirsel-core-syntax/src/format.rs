@@ -230,7 +230,7 @@ fn item_text(item: &Item, roles: &mut [Role]) -> String {
             }
             NodeKind::Outlives => roles[range.start].wrap_before = true,
             // A variant list fits on its line or puts every variant on its own line.
-            NodeKind::Variants if children.len() > 1 => {
+            NodeKind::Variants | NodeKind::OrPattern if children.len() > 1 => {
                 roles[range.start].chain_start = true;
                 roles[range.end - 1].chain_last = true;
                 for pair in children.windows(2) {
@@ -371,8 +371,7 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
     let mut column = 0;
     let mut wrap = None;
     let mut outer_arguments: Vec<Wrap> = Vec::new();
-    // Inside a variant chain that did not fit on its line. Chains never nest.
-    let mut broken_chain = false;
+    let mut chains = smallvec::SmallVec::<[bool; 4]>::new();
     let mut line = false;
     let mut raw_indent = 0;
     let mut previous: Option<(TokenKind, Role)> = None;
@@ -417,7 +416,7 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
             } else {
                 column + 1
             };
-            broken_chain = flat_width(
+            let broken = flat_width(
                 text,
                 &tokens[index..],
                 &roles[index..],
@@ -425,10 +424,11 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
                 true,
             )
             .is_none();
-            indent += usize::from(broken_chain);
+            chains.push(broken);
+            indent += usize::from(broken);
         }
-        let line_before =
-            role.line_before || (broken_chain && (role.chain_start || role.separator));
+        let line_before = role.line_before
+            || (chains.last() == Some(&true) && (role.chain_start || role.separator));
         // A trailing comment belongs before the previous token's pending break.
         // An indented group opener always puts its contents on a new line.
         let after_open = previous.is_some_and(|(_, r)| r.open);
@@ -520,8 +520,7 @@ fn print(text: &str, tokens: &[Token], roles: &[Role]) -> String {
         if role.open {
             indent += 1;
         }
-        if role.chain_last && broken_chain {
-            broken_chain = false;
+        if role.chain_last && chains.pop() == Some(true) {
             indent -= 1;
         }
         // Every comment runs to its line end (LANG-1), and no token spans a line.
@@ -547,6 +546,7 @@ fn flat_width(
     chain: bool,
 ) -> Option<usize> {
     let mut width = 0;
+    let mut depth = 0;
     let mut previous: Option<(TokenKind, Role)> = None;
     for (token, &role) in tokens.iter().zip(roles) {
         if token.kind.is_trivia()
@@ -568,8 +568,14 @@ fn flat_width(
         if width > available {
             return None;
         }
-        if chain && role.chain_last {
-            break;
+        if chain {
+            depth += usize::from(role.chain_start);
+            if role.chain_last {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
         }
         previous = Some((token.kind, role));
     }

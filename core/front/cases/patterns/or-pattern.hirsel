@@ -1,0 +1,59 @@
+// The guard applies once to the whole union. Failed tests leave the owning pair
+// intact. On success the unmatched string is dropped and only the payload moves.
+// expect: accept
+// expect: run select(0,true) = 17
+// expect: run select(1,true) = 17
+// expect: run select(1,false) = 25
+// expect: run select(2,true) = 24
+// expect: run classify(0) = 9
+// expect: run classify(1) = 7
+// expect: run classify(2) = 5
+// expect: run discard() = 0
+// expect: run partial(0) = 11
+// expect: run partial(2) = 22
+fn select(which: u64, pass: bool) -> u64 {
+    let tag = if which == 0 {
+        string.from("first")
+    } else if which == 1 {
+        string.from("other")
+    } else {
+        string.from("miss")
+    }
+    let pair = (take tag, string.from("payload"))
+    match pair {
+        ("first" | "other", take payload) if pass => 10 + string.byte_len(payload),
+        (kept, _) => 20 + string.byte_len(kept),
+    }
+}
+
+fn classify(which: u64) -> u64 {
+    let v: Option[u64] = if which == 0 {
+        None
+    } else {
+        Some(which)
+    }
+    match v {
+        None | Some(0) => 9,
+        Some(1 ..= 1 | 3) => 7,
+        Some(_) => 5,
+    }
+}
+
+fn discard() -> u64 {
+    let owned: Option[String] = Some(string.from("discarded"))
+    let None | Some(_) = owned
+    0
+}
+
+// Emptying the first alternative at specialization must preserve the second.
+fn generic[T](r: Result[u64, T]) -> u64 {
+    match r {
+        Error(_) | Ok(0) => 11,
+        Ok(_) => 22,
+    }
+}
+
+fn partial(n: u64) -> u64 {
+    let r: Result[u64, Never] = Ok(n)
+    generic(r)
+}

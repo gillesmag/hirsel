@@ -31,9 +31,13 @@ fn spawned_unit_round_trip_matches_evaluator() {
     );
 }
 fn check_front_end_run_cases() {
+    check_run_cases(front_run_paths());
+}
+
+fn check_run_cases(paths: Vec<PathBuf>) {
     let mut count = 0;
     let mut failures = Vec::new();
-    for file in front_run_paths() {
+    for file in paths {
         let source = fs::read_to_string(&file).unwrap();
         if !source.lines().any(|l| l.starts_with("// expect: run ")) {
             continue;

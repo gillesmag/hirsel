@@ -215,3 +215,29 @@ pub(super) fn app_functions(
     }
     functions
 }
+
+#[test]
+fn guarded_pattern_selection() {
+    let root = super::root().join("cases");
+    for path in [
+        "patterns/or-pattern.hirsel",
+        "patterns/or-pattern-binder.hirsel",
+        "patterns/or-pattern-missing.hirsel",
+        "patterns/or-pattern-product.hirsel",
+        "patterns/if-let-guard.hirsel",
+        "patterns/if-let-guard-move.hirsel",
+        "patterns/condition-let.hirsel",
+        "patterns/guards.hirsel",
+        "patterns/guard-move.hirsel",
+        "patterns/guard-not-exhaustive.hirsel",
+        "patterns/missing-nested.hirsel",
+        "patterns/tuple-missing.hirsel",
+        "patterns/taken-arm-loop-return.hirsel",
+        "patterns/taken-join.hirsel",
+        "own/view-join-if-let.hirsel",
+        "own/view-join-guard.hirsel",
+    ] {
+        let failures = super::run_case(&root.join(path));
+        assert!(failures.is_empty(), "{path}: {}", failures.join("\n"));
+    }
+}

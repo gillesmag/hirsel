@@ -1,0 +1,12 @@
+// Coverage must retain the association between each tag and its payload.
+fn missing(o: Option[bool]) -> u64 {
+    match o { None | Some(false) => 1 }
+}
+
+fn refutable(n: u8) {
+    let 0 ..= 3 | 5 ..= 255 = n
+}
+// expect: refuse LANG-17 at 3:5
+// expect: missing-pattern 3:5 Some(true)
+// expect: refuse LANG-17 at 7:9
+// expect: message LANG-17 at 7:9 | let pattern is refutable; missing `4`

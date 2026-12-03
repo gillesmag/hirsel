@@ -291,7 +291,13 @@ impl Fx<'_, '_> {
         let sc = self.scrutinee(kids[0])?;
         writeln!(out, "{p}match {sc} with").unwrap();
         for &arm in &kids[1..] {
-            let pat = self.pattern(s.kid(arm, 0)?)?;
+            if s.kids(arm).len() == 3 {
+                bail!(
+                    "{}: guarded match arms are unsupported in Lean extraction",
+                    self.f.name
+                );
+            }
+            let pat = self.arm_pattern(s.kid(arm, 0)?)?;
             writeln!(out, "{p}| {pat} =>").unwrap();
             let body = s.kid(arm, 1)?;
             if s.kind(body) == K::Block {
@@ -310,7 +316,13 @@ impl Fx<'_, '_> {
         let sc = self.scrutinee(kids[0])?;
         let mut arms = Vec::new();
         for &arm in &kids[1..] {
-            let pat = self.pattern(s.kid(arm, 0)?)?;
+            if s.kids(arm).len() == 3 {
+                bail!(
+                    "{}: guarded match arms are unsupported in Lean extraction",
+                    self.f.name
+                );
+            }
+            let pat = self.arm_pattern(s.kid(arm, 0)?)?;
             let v = self.block_value(s.kid(arm, 1)?)?;
             arms.push((pat, v));
         }
@@ -357,7 +369,7 @@ impl Fx<'_, '_> {
             writeln!(o, "{}pure (Hirsel.Step.{step} {v})", pad(i)).unwrap()
         };
         if s.kind(cond) == K::ConditionLet {
-            let pat = self.pattern(s.kid(cond, 0)?)?;
+            let pat = self.arm_pattern(s.kid(cond, 0)?)?;
             let sc = self.scrutinee(s.kid(cond, 1)?)?;
             writeln!(out, "{p}  match {sc} with").unwrap();
             writeln!(out, "{p}  | {pat} =>").unwrap();

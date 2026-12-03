@@ -1,0 +1,6 @@
+// Named alternatives must refuse at the binder even inside a constructor.
+fn bind(o: Option[u64]) {
+    match o { None | Some(take x) => (), _ => () }
+}
+// expect: refuse LANG-17 at 3:32
+// expect: message LANG-17 at 3:32 | an or-pattern alternative binds no name

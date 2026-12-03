@@ -28,7 +28,7 @@ impl Cx<'_, '_, '_> {
             self.pattern_branch(result, no, n);
         }
     }
-    fn pattern_branch(&mut self, condition: ValueId, no: BlockId, n: NodeId) {
+    pub(super) fn pattern_branch(&mut self, condition: ValueId, no: BlockId, n: NodeId) {
         let yes = self.new_block(&[]);
         let ye = self.edge(yes, &[]);
         let ne = self.edge(no, &[]);
@@ -53,6 +53,23 @@ impl Cx<'_, '_, '_> {
         }
         let pat = self.pat(id);
         match pat.head {
+            Head::Or => {
+                let Some(no) = no.filter(|_| self.live()) else {
+                    return;
+                };
+                let yes = self.new_block(&[]);
+                for i in 0..pat.fields.len {
+                    let alt = self.patterns.fields[(pat.fields.start + i) as usize];
+                    let last = i + 1 == pat.fields.len;
+                    let next = if last { no } else { self.new_block(&[]) };
+                    self.pattern_tests(alt, subject, Some(next));
+                    self.jump(yes, &[], pat.site);
+                    if !last {
+                        self.start(next);
+                    }
+                }
+                self.start(yes);
+            }
             Head::Range(lo, hi) => {
                 let Some(ty) = self.ir_ty(pat.ty) else {
                     return;

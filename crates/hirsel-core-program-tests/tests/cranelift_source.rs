@@ -10,6 +10,16 @@ fn every_front_end_run_case_matches_evaluator() {
 }
 
 #[test]
+fn guarded_pattern_selection() {
+    let dir = hirsel_core_program_tests::repo().join("core/front/cases/patterns");
+    check_run_cases(
+        ["if-let-guard", "or-pattern", "or-pattern-product"]
+            .map(|case| dir.join(format!("{case}.hirsel")))
+            .into(),
+    );
+}
+
+#[test]
 fn failure_sites_in_dev_and_speed() {
     check_failure_sites();
 }

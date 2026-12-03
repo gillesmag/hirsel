@@ -619,6 +619,12 @@ arm, and the rest is dropped as in a whole destructure (OWN-14). Other arms bind
 the arm. A wildcard arm may move the whole scrutinee into the match result. On that path
 the result owns the value, and scope cleanup skips the moved scrutinee (OWN-18).
 
+An `if let` guard sees the bindings as views. A taking pattern moves the scrutinee
+only on the branch where the pattern matches and the guard holds. Testing alternatives
+creates no mutable loan. A mutable binding outside an alternation lends only its
+matched projection after selection. Simultaneous loans of overlapping projections
+are refused under OWN-9.
+
 `let p = e` with an owning `e` is a whole destructure; with a view, its bindings
 are views, and `take` under a view is refused. An arm that reads through a holder (OWN-8)
 binds views of the payload, plain or own, and `take` in it is refused here, at the `take`:

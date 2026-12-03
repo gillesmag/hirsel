@@ -8,6 +8,34 @@ struct Constructor {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+enum Requirement {
+    Constructor(Constructor),
+    Any(Vec<Vec<Requirement>>),
+}
+
+impl Requirement {
+    fn substitute(&mut self, ty: &mut impl FnMut(TypeId) -> TypeId) {
+        match self {
+            Self::Constructor(c) => c.ty = ty(c.ty),
+            Self::Any(alts) => {
+                for requirement in alts.iter_mut().flatten() {
+                    requirement.substitute(ty);
+                }
+            }
+        }
+    }
+
+    fn inhabited(&self, types: &mut Inhabitants<'_>) -> bool {
+        match self {
+            Self::Constructor(c) => types.constructor(*c),
+            Self::Any(alts) => alts
+                .iter()
+                .any(|alt| alt.iter().all(|r| r.inhabited(types))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Arm {
     // The gate is empty. Replacing its jump keeps scrutinee evaluation and takes
     // every operation belonging to the arm off the reachable path.
@@ -15,7 +43,7 @@ struct Arm {
     next: Option<BlockId>,
     // A final unguarded arm needs no tests: exhaustiveness supplies the edge.
     tests: Option<(BlockId, BlockId)>,
-    constructors: Vec<Constructor>,
+    constructors: Vec<Requirement>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -24,7 +52,7 @@ pub(crate) struct MatchArms(Vec<Arm>);
 impl MatchArms {
     pub(in crate::body) fn substitute(&mut self, mut ty: impl FnMut(TypeId) -> TypeId) {
         for constructor in self.0.iter_mut().flat_map(|arm| &mut arm.constructors) {
-            constructor.ty = ty(constructor.ty);
+            constructor.substitute(&mut ty);
         }
     }
 }
@@ -105,7 +133,7 @@ pub(in crate::body) fn erase_arms(rows: &[Row], body: &mut Body, matches: &[Matc
         let mut erased = false;
         for arm in arms.iter().rev() {
             if let Some(gate) = arm.gate
-                && arm.constructors.iter().any(|&c| !types.constructor(c))
+                && arm.constructors.iter().any(|c| !c.inhabited(&mut types))
             {
                 redirect(body, gate, if last { None } else { arm.next });
                 erased = true;
@@ -136,8 +164,23 @@ fn redirect(body: &mut Body, from: BlockId, to: Option<BlockId>) {
 }
 
 impl Cx<'_, '_, '_> {
-    fn erasure_constructors(&mut self, id: u32, constructors: &mut Vec<Constructor>) {
+    fn erasure_constructors(&mut self, id: u32, constructors: &mut Vec<Requirement>) {
         let pat = self.pat(id);
+        if pat.head == Head::Or {
+            let mut alts = Vec::new();
+            for i in 0..pat.fields.len {
+                let child = self.patterns.fields[(pat.fields.start + i) as usize];
+                let mut requirements = Vec::new();
+                self.erasure_constructors(child, &mut requirements);
+                // One unconditionally inhabited alternative keeps the arm.
+                if requirements.is_empty() {
+                    return;
+                }
+                alts.push(requirements);
+            }
+            constructors.push(Requirement::Any(alts));
+            return;
+        }
         let ty = self.pattern_type(pat.ty);
         let case = match pat.head {
             Head::Product(case) => case,
@@ -154,26 +197,18 @@ impl Cx<'_, '_, '_> {
         {
             let c = Constructor { ty, case };
             if !Inhabitants::new(&self.e.module.types, true).constructor(c) {
-                constructors.push(c);
+                constructors.push(Requirement::Constructor(c));
             }
         }
-        for i in 0..pat.fields.len {
-            let child = self.patterns.fields[(pat.fields.start + i) as usize];
-            if matches!(self.pat_head(child), Head::Product(Some(_))) {
-                self.erasure_constructors(child, constructors);
-            } else if matches!(self.pat_head(child), Head::Product(None)) {
-                // A product's own inhabitation is already implied by its parent.
-                self.erasure_nested_constructors(child, constructors);
-            }
-        }
+        self.erasure_nested_constructors(id, constructors);
     }
 
-    fn erasure_nested_constructors(&mut self, id: u32, constructors: &mut Vec<Constructor>) {
+    fn erasure_nested_constructors(&mut self, id: u32, constructors: &mut Vec<Requirement>) {
         let fields = self.pat_fields(id);
         for i in 0..fields.len {
             let child = self.patterns.fields[(fields.start + i) as usize];
             match self.pat_head(child) {
-                Head::Product(Some(_)) => self.erasure_constructors(child, constructors),
+                Head::Or | Head::Product(Some(_)) => self.erasure_constructors(child, constructors),
                 Head::Product(None) => self.erasure_nested_constructors(child, constructors),
                 _ => {}
             }
@@ -258,44 +293,7 @@ impl Cx<'_, '_, '_> {
             self.depth += 1;
             let (scope, holds) = (self.scope_slots.len(), self.freezes.len());
             let owners = self.owner_mark();
-            if guarded {
-                let guarding = std::mem::replace(&mut self.patterns.guarding, true);
-                self.bind_pattern(
-                    id,
-                    Subject {
-                        owned: false,
-                        ..subject
-                    },
-                    false,
-                );
-                self.patterns.guarding = guarding;
-                let guard = std::mem::replace(&mut self.patterns.guard, true);
-                let (_, cv) = self.expr(a[1], expect(BOOL));
-                self.patterns.guard = guard;
-                // A guard is a condition: its temporaries end with it.
-                self.end_owners(owners, None, true, a[1]);
-                if let (Some(cv), Some(no)) = (cv, no)
-                    && self.live()
-                {
-                    let yes = self.new_block(&[]);
-                    let ye = self.edge(yes, &[]);
-                    let ne = self.edge(no, &[]);
-                    self.decide(
-                        Terminator::Branch {
-                            condition: cv,
-                            yes: ye,
-                            no: ne,
-                        },
-                        a[1],
-                    );
-                    self.start(yes);
-                }
-                self.unfreeze(holds, |_| None);
-                self.patterns.rebind = true;
-            }
-            let chosen = self.chosen_pattern(id, subject, a[0]);
-            self.bind_pattern(id, chosen, false);
-            self.patterns.rebind = false;
+            self.bind_chosen_arm(id, subject, a[0], guarded.then(|| a[1]), no);
             let taken = temp.is_some_and(|i| !self.temp_live(i));
             let body = *a.last().unwrap();
             let (at, v) = self.arm_expr(n, body, self.arm_want(want, self.joined(n, ty)));

@@ -2,6 +2,7 @@
 //! mechanics adapted from hirsel-parser. Every grammar visitor is for the new language.
 mod attribute;
 mod borrowed;
+mod patterns;
 pub use borrowed::{DataParseError, DataSyntax, parse_data, parse_data_file};
 mod budget;
 mod document;
@@ -1034,7 +1035,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
     fn mapper(&mut self) -> Parsed<NodeId> {
         let s = self.pos;
         if self.eat(sym::PIPE) {
-            let pattern = self.pattern()?;
+            let pattern = self.nested(Self::pattern_atom)?;
             self.expect(sym::PIPE)?;
             let value = self.required(|p| p.expr(11))?;
             return self.node(s, NodeKind::Arm, None, &[pattern, value]);
@@ -1185,7 +1186,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             return result;
         }
         if self.eat(sym::IF) {
-            let condition = self.condition()?;
+            let condition = self.condition(true)?;
             let yes = self.block()?;
             let mut c: Nodes = smallvec![condition, yes];
             if self.eat(sym::ELSE) {
@@ -1223,7 +1224,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             return self.loop_tail(s, NodeKind::Loop, Vec::new());
         }
         if self.eat(sym::WHILE) {
-            let c = vec![self.condition()?];
+            let c = vec![self.condition(false)?];
             return self.loop_tail(s, NodeKind::While, c);
         }
         if self.eat(sym::FOR) {
@@ -1298,104 +1299,5 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         let mut values = smallvec![value];
         self.list_into(sym::RPAREN, &mut values, |p| p.expr(0))?;
         self.node(start, NodeKind::Tuple, None, &values)
-    }
-    fn condition(&mut self) -> Parsed<NodeId> {
-        if self.eat(sym::LET) {
-            let s = self.pos - 1;
-            let p = self.pattern()?;
-            self.expect(sym::EQ)?;
-            let e = self.expr(0)?;
-            self.node(s, NodeKind::ConditionLet, None, &[p, e])
-        } else {
-            let n = self.expr(0)?;
-            self.subject(n)?;
-            Ok(n)
-        }
-    }
-    fn pattern(&mut self) -> Parsed<NodeId> {
-        self.nested(|p| p.pattern_inner())
-    }
-    fn pattern_inner(&mut self) -> Parsed<NodeId> {
-        let s = self.pos;
-        if self.eat(sym::UNDERSCORE) {
-            return self.node(s, NodeKind::Wildcard, None, &[]);
-        }
-        if self.eat(sym::TAKE) {
-            let n = self.name()?;
-            return self.node(s, NodeKind::TakePattern, Some(n), &[]);
-        }
-        if self.eat(sym::MUT) {
-            let n = self.name()?;
-            return self.node(s, NodeKind::MutPattern, Some(n), &[]);
-        }
-        if self.eat(sym::LPAREN) {
-            let c = self.list(sym::RPAREN, |p| p.pattern())?;
-            return self.node(
-                s,
-                if c.is_empty() {
-                    NodeKind::UnitPattern
-                } else {
-                    NodeKind::TuplePattern
-                },
-                None,
-                &c,
-            );
-        }
-        if self.eat(sym::MINUS)
-            || matches!(
-                self.token(0).kind,
-                TokenKind::Integer
-                    | TokenKind::Float
-                    | TokenKind::Character
-                    | TokenKind::Byte
-                    | TokenKind::String
-                    | TokenKind::Bytes
-                    | TokenKind::KwTrue
-                    | TokenKind::KwFalse
-            )
-        {
-            let t = self.bump();
-            let left = self.node(s, NodeKind::LiteralPattern, Some(t), &[])?;
-            if self.continuing() && self.eat(sym::DOTDOTEQ) {
-                let right = self.pattern()?;
-                return self.node(s, NodeKind::RangePattern, None, &[left, right]);
-            }
-            return Ok(left);
-        }
-        let p = self.path(NodeKind::Path)?;
-        let name = self.tree.node(p).token;
-        if self.continuing() && self.eat(sym::LPAREN) {
-            let mut rest = false;
-            let mut c: Nodes = smallvec![p];
-            let payload = self.list(sym::RPAREN, |p| {
-                let st = p.pos;
-                if rest {
-                    return p.fail("LANG-5", "rest pattern must be last");
-                }
-                if p.eat(sym::DOTDOT) {
-                    rest = true;
-                    return p.node(st, NodeKind::RestPattern, None, &[]);
-                }
-                let label = if p.member_label() {
-                    let n = p.bump();
-                    p.expect(sym::COLON)?;
-                    Some(n)
-                } else {
-                    None
-                };
-                let pat = p.pattern()?;
-                p.node(st, NodeKind::PatternField, label, &[pat])
-            })?;
-            self.reserve_children(&mut c, payload.len())?;
-            c.extend(payload);
-            self.node(s, NodeKind::ConstructorPattern, None, &c)
-        } else {
-            let path = &self.tree.node(p).origin.tokens;
-            if path.end - path.start > 1 {
-                self.node(s, NodeKind::ConstructorPattern, None, &[p])
-            } else {
-                self.node(s, NodeKind::BindPattern, name, &[])
-            }
-        }
     }
 }

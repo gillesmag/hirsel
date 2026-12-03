@@ -338,9 +338,24 @@ impl<'a, 'm> Fx<'a, 'm> {
         let c = match s.kind(n) {
             K::Binary if matches!(s.tok(n), "<" | "<=" | ">" | ">=") => self.binary(n, true)?,
             K::ConditionLet => {
-                let pat = self.pattern(s.kid(n, 0)?)?;
+                let pattern = s.kid(n, 0)?;
                 let e = self.expr(s.kid(n, 1)?)?;
-                format!("let {pat} := {e}")
+                let guard = s.kids(n).get(2).map(|&g| self.cond(g)).transpose()?;
+                if s.kind(pattern) == K::OrPattern {
+                    let alternatives = self.arm_pattern(pattern)?;
+                    let accepted =
+                        guard.map_or("true".into(), |g| format!("(if {g} then true else false)"));
+                    format!("(match {e} with | {alternatives} => {accepted} | _ => false)")
+                } else {
+                    let pat = self.pattern(pattern)?;
+                    if let Some(g) = guard {
+                        format!(
+                            "let some ({pat}) := (match {e} with | «guard.subject»@({pat}) => if {g} then some «guard.subject» else none | _ => none)"
+                        )
+                    } else {
+                        format!("let {pat} := {e}")
+                    }
+                }
             }
             _ => self.expr(n)?,
         };
@@ -513,10 +528,24 @@ impl<'a, 'm> Fx<'a, 'm> {
 
     // ---- patterns ----
 
+    pub(super) fn arm_pattern(&mut self, n: NodeId) -> R<String> {
+        if self.s.kind(n) == K::OrPattern {
+            return self
+                .s
+                .kids(n)
+                .iter()
+                .map(|&alt| self.arm_pattern(alt))
+                .collect::<R<Vec<_>>>()
+                .map(|alts| alts.join(" | "));
+        }
+        self.pattern(n)
+    }
+
     pub(super) fn pattern(&mut self, n: NodeId) -> R<String> {
         let s = self.s;
         Ok(match s.kind(n) {
             K::Wildcard => "_".into(),
+            K::LiteralPattern => self.literal(n)?,
             K::TuplePattern => {
                 let parts = s
                     .kids(n)

@@ -42,7 +42,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             // A literal tests the field without taking ownership of it.
             if matches!(
                 self.pat_head(child),
-                Head::Any | Head::Range(..) | Head::String | Head::Bytes
+                Head::Any | Head::Or | Head::Range(..) | Head::String | Head::Bytes
             ) {
                 let ty = self.pattern_field_ty(pat.ty, case, i as usize);
                 if self.drop_id(ty).is_some() {

@@ -1,0 +1,5 @@
+// A guard cannot move a provisional binder, even when its type is copyable.
+fn invalid(take o: Option[u64]) {
+    if let Some(take x) = o && { let y = take x; y == 0 } {}
+}
+// expect: refuse LANG-17 at 3:42

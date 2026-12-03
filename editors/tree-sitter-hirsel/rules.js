@@ -95,7 +95,7 @@ module.exports = (name, entry, data = false) => grammar({
   ],
 
   conflicts: $ => [
-    [$.let_statement, $._pattern],
+    [$.let_statement, $._pattern_atom],
     [$.binding_pattern],
   ],
 
@@ -216,6 +216,8 @@ module.exports = (name, entry, data = false) => grammar({
       '=', '+=', '-=', '*=', '/=', '%=', '<<=', '>>=', '&=', '|=', '^=',
     ), $._expression),
     _condition: $ => choice($._expression, $.let_condition),
+    if_let_condition: $ => seq('let', field('pattern', $._pattern), '=', field('value', $._comparison),
+      optional(seq('&&', field('guard', $._expression)))),
     let_condition: $ => seq('let', field('pattern', $._pattern), '=', field('value', $._expression)),
 
     _expression: $ => choice($._range, $.return_expression, $.break_expression, $.continue_expression),
@@ -248,7 +250,7 @@ module.exports = (name, entry, data = false) => grammar({
       field('value', $._postfix), '?=>', field('mapper', choice($.mapper_path, $.mapper_arm)),
     ),
     mapper_path: $ => prec.right(seq($.identifier, repeat(seq('.', $.identifier)))),
-    mapper_arm: $ => seq('|', field('pattern', $._pattern), '|', field('value', $._prefix)),
+    mapper_arm: $ => seq('|', field('pattern', $._pattern_atom), '|', field('value', $._prefix)),
 
     _primary: $ => choice(
       $._literal, ...(data ? [] : [$.format_literal, $.raw_string_lines]), $.identifier,
@@ -277,7 +279,7 @@ module.exports = (name, entry, data = false) => grammar({
       field('body', $.block),
     ),
     if_expression: $ => prec.right(seq(
-      'if', field('condition', $._condition), field('consequence', $.block),
+      'if', field('condition', choice($._expression, alias($.if_let_condition, $.let_condition))), field('consequence', $.block),
       optional(seq('else', field('alternative', choice($.block, $.if_expression)))),
     )),
     match_expression: $ => seq('match', field('value', $._expression), '{',
@@ -306,7 +308,9 @@ module.exports = (name, entry, data = false) => grammar({
       field('value', $._expression))))),
     continue_expression: $ => seq('continue', optional(choice($._exit_newline, field('label', $.label)))),
 
-    _pattern: $ => choice(
+    _pattern: $ => choice($._pattern_atom, $.or_pattern),
+    or_pattern: $ => seq($._pattern_atom, repeat1(seq('|', $._pattern_atom))),
+    _pattern_atom: $ => choice(
       $.binding_pattern, $.mut_pattern, $.wildcard_pattern, $.literal_pattern, $.range_pattern,
       $.tuple_pattern, $.constructor_pattern,
     ),

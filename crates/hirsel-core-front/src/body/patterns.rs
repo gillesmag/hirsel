@@ -4,6 +4,7 @@ use super::*;
 use hirsel_core_ir::RtOp;
 
 mod bound;
+mod coverage;
 mod decision;
 mod destructure;
 mod matches;
@@ -25,6 +26,7 @@ pub(super) enum Head {
     Any,
     Bind(u32, Mode),
     Product(Option<u32>),
+    Or,
     Range(i128, i128),
     String,
     Bytes,
@@ -52,6 +54,7 @@ pub(super) struct Patterns {
     edges: Vec<(u32, u32)>,
     escaping: Vec<Freeze>,
     pub(super) guard: bool,
+    in_alternative: bool,
     rebind: bool,
     /// A guarded arm's first binding: `mut` names bind as views until the guard holds.
     guarding: bool,
@@ -153,6 +156,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let ty = self.pattern_type(ty);
         let c = self.kids(n);
         match self.kind(n) {
+            NodeKind::Group => self.pattern(c[0], declared),
+            NodeKind::OrPattern => {
+                let outer = std::mem::replace(&mut self.patterns.in_alternative, true);
+                let fields = self.pattern_fields(c.len());
+                for (i, &alt) in c.iter().enumerate() {
+                    let child = self.pattern(alt, declared);
+                    self.patterns.fields[fields.start as usize + i] = child;
+                }
+                self.patterns.in_alternative = outer;
+                self.pat_push(n, ty, Head::Or, fields)
+            }
             NodeKind::Wildcard => self.pat_push(n, declared, Head::Any, PoolRange::EMPTY),
             NodeKind::BindPattern | NodeKind::TakePattern | NodeKind::MutPattern
                 if self.binder(n).is_some() =>
@@ -169,6 +183,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     PoolRange::EMPTY,
                 )
             }
+            NodeKind::TakePattern | NodeKind::MutPattern => self.refused_pattern(n),
             NodeKind::UnitPattern if ty == UNIT || ty == ERROR => {
                 self.pat_push(n, ty, Head::Product(None), PoolRange::EMPTY)
             }
@@ -471,7 +486,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 if let Some(s) = suffix.filter(|&s| scalar(s) != ty) {
                     let (a, b) = (self.shown(scalar(s)), self.shown(ty));
                     self.refuse_compared(
-                        "LANG-11",
+                        if self.patterns.in_alternative {
+                            "LANG-17"
+                        } else {
+                            "LANG-11"
+                        },
                         n,
                         a,
                         b,
@@ -953,7 +972,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
             }
             Head::Any => self.bind_refused(id),
-            Head::Range(..) | Head::String | Head::Bytes => {}
+            Head::Or if subject.owned && subject.place.is_some() => {
+                self.temp(subject.ty, subject.value);
+            }
+            Head::Or | Head::Range(..) | Head::String | Head::Bytes => {}
         }
     }
     /// OWN-15: `mut x` names the place it matched in a writable scrutinee, lent to the
@@ -1025,6 +1047,44 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
         subject
+    }
+
+    fn bind_chosen_arm(
+        &mut self,
+        id: u32,
+        subject: Subject,
+        pattern: NodeId,
+        guard: Option<NodeId>,
+        no: Option<BlockId>,
+    ) {
+        if let Some(predicate) = guard {
+            let owners = self.owner_mark();
+            let holds = self.freezes.len();
+            let guarding = std::mem::replace(&mut self.patterns.guarding, true);
+            self.bind_pattern(
+                id,
+                Subject {
+                    owned: false,
+                    ..subject
+                },
+                false,
+            );
+            self.patterns.guarding = guarding;
+            let outer = std::mem::replace(&mut self.patterns.guard, true);
+            let (_, result) = self.expr(predicate, expect(BOOL));
+            self.patterns.guard = outer;
+            self.end_owners(owners, None, true, predicate);
+            if let (Some(value), Some(no)) = (result, no)
+                && self.live()
+            {
+                self.pattern_branch(value, no, predicate);
+            }
+            self.unfreeze(holds, |_| None);
+        }
+        let chosen = self.chosen_pattern(id, subject, pattern);
+        let outer = std::mem::replace(&mut self.patterns.rebind, guard.is_some());
+        self.bind_pattern(id, chosen, false);
+        self.patterns.rebind = outer;
     }
 
     pub(super) fn for_pattern(
@@ -1117,6 +1177,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     /// A structural pattern supplies the expected payload shape of a holder read.
     /// A bare binding/wildcard supplies no expected type and keeps the holder.
     fn pattern_holder_payload(&self, pattern: NodeId, original: TyId) -> Option<TyId> {
+        if matches!(self.kind(pattern), NodeKind::OrPattern | NodeKind::Group) {
+            return self
+                .kids(pattern)
+                .iter()
+                .find_map(|&p| self.pattern_holder_payload(p, original));
+        }
         if !matches!(
             self.kind(pattern),
             NodeKind::ConstructorPattern
@@ -1180,186 +1246,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         subject
     }
 
-    /// Constructor specialization as in rustc_pattern_analysis::usefulness. The
-    /// matrix is flat and recursion uses ranges into reusable per-body arenas.
-    fn pattern_missing(&mut self, start: usize, ty: TyId) -> Option<String> {
-        if mentions_error(&self.t, ty) {
-            return None;
-        }
-        let types = self.patterns.types.len();
-        self.patterns.types.push(ty);
-        let rows = PoolRange::new(start as u32, (self.patterns.matrix.len() - start) as u32);
-        let result = self.missing(rows, types, 1).map(|mut v| v.remove(0));
-        self.patterns.types.truncate(types);
-        result
-    }
-    fn missing(&mut self, rows: PoolRange<u32>, types: usize, width: usize) -> Option<Vec<String>> {
-        if width == 0 {
-            return (rows.len == 0).then(Vec::new);
-        }
-        let ty = self.pattern_type(self.patterns.types[types]);
-        let heads = self.patterns.heads.len();
-        // A column of wildcards is not split: specializing it by any constructor is
-        // dropping it, and a type reaching itself through a link view would never end.
-        let wild = rows.len > 0
-            && (0..rows.len).step_by(width).all(|r| {
-                let id = self.patterns.matrix[(rows.start + r) as usize];
-                matches!(self.pat_head(id), Head::Any | Head::Bind(..))
-            });
-        if wild {
-            self.patterns.heads.push(Head::Any);
-        } else if let Some((lo, hi)) = self.pattern_domain(ty) {
-            // Split intervals only where a pattern starts or ends, never enumerate
-            // an integer domain. Char's surrogate hole has no inhabitants.
-            let mut at = lo;
-            while at <= hi {
-                if ty == scalar(Scalar::Char) && at == 0xd800 {
-                    at = 0xe000;
-                    continue;
-                }
-                let mut end = hi;
-                if ty == scalar(Scalar::Char) && at < 0xd800 {
-                    end = 0xd7ff;
-                }
-                for r in (0..rows.len).step_by(width) {
-                    let id = self.patterns.matrix[(rows.start + r) as usize];
-                    if let Head::Range(a, b) = self.pat_head(id) {
-                        if a > at {
-                            end = end.min(a - 1);
-                        }
-                        if b >= at {
-                            end = end.min(b);
-                        }
-                    }
-                }
-                self.patterns.heads.push(Head::Range(at, end));
-                at = end + 1;
-            }
-        } else {
-            match self.t.kind(ty) {
-                TyKind::Adt(d, _) => match &self.p.decls[d.index()].body {
-                    DeclBody::Variant(cs) => {
-                        for i in 0..cs.len() {
-                            self.patterns.heads.push(Head::Product(Some(i as u32)));
-                        }
-                    }
-                    DeclBody::Record(_) => self.patterns.heads.push(Head::Product(None)),
-                    _ => self.patterns.heads.push(Head::Any),
-                },
-                TyKind::Never => {}
-                TyKind::Tuple(_) | TyKind::Unit => self.patterns.heads.push(Head::Product(None)),
-                // A finite set of string or byte literals leaves other values uncovered.
-                _ => self.patterns.heads.push(Head::Any),
-            }
-        }
-        let end_heads = self.patterns.heads.len();
-        for h in heads..end_heads {
-            let head = self.patterns.heads[h];
-            let child_types = self.patterns.types.len();
-            let arity = match head {
-                Head::Product(case) => match self.t.kind(ty) {
-                    TyKind::Tuple(ts) => ts.len(),
-                    TyKind::Adt(d, _) => match &self.p.decls[d.index()].body {
-                        DeclBody::Record(fs) => fs.len(),
-                        DeclBody::Variant(cs) => cs[case.unwrap() as usize].fields.len(),
-                        _ => 0,
-                    },
-                    _ => 0,
-                },
-                _ => 0,
-            };
-            for i in 0..arity {
-                let case = if let Head::Product(c) = head { c } else { None };
-                let field = self.pattern_field_ty(ty, case, i);
-                self.patterns.types.push(field);
-            }
-            for i in 1..width {
-                let t = self.patterns.types[types + i];
-                self.patterns.types.push(t);
-            }
-            let matrix = self.patterns.matrix.len();
-            for r in (0..rows.len).step_by(width) {
-                let row = (rows.start + r) as usize;
-                let id = self.patterns.matrix[row];
-                let ph = self.pat_head(id);
-                let any = matches!(ph, Head::Any | Head::Bind(..));
-                let covers = any
-                    || match (ph, head) {
-                        (Head::Product(a), Head::Product(b)) => a == b,
-                        (Head::Range(a, b), Head::Range(c, d)) => a <= c && b >= d,
-                        _ => false,
-                    };
-                if !covers {
-                    continue;
-                }
-                for i in 0..arity {
-                    let field = if any {
-                        0
-                    } else {
-                        self.patterns.fields[(self.pat_fields(id).start as usize) + i]
-                    };
-                    self.patterns.matrix.push(field);
-                }
-                for i in 1..width {
-                    let p = self.patterns.matrix[row + i];
-                    self.patterns.matrix.push(p);
-                }
-            }
-            let sub = PoolRange::new(matrix as u32, (self.patterns.matrix.len() - matrix) as u32);
-            // Width zero still needs to distinguish a matching empty row from no
-            // matching row. An empty constructor is covered if some row survived.
-            let empty_covered = arity + width - 1 == 0 && (0..rows.len).step_by(width).any(|r| {
-                let id = self.patterns.matrix[(rows.start + r) as usize];
-                matches!(self.pat_head(id), Head::Any | Head::Bind(..)) || self.pat_head(id) == head || matches!((self.pat_head(id), head), (Head::Range(a,b), Head::Range(c,d)) if a<=c && b>=d)
-            });
-            let result = if empty_covered {
-                None
-            } else {
-                self.missing(sub, child_types, arity + width - 1)
-            };
-            self.patterns.matrix.truncate(matrix);
-            self.patterns.types.truncate(child_types);
-            if let Some(mut fields) = result {
-                let label = self.witness(ty, head, &fields[..arity]);
-                fields.drain(..arity);
-                fields.insert(0, label);
-                self.patterns.heads.truncate(heads);
-                return Some(fields);
-            }
-        }
-        self.patterns.heads.truncate(heads);
-        None
-    }
-    fn witness(&self, ty: TyId, head: Head, fields: &[String]) -> String {
-        match head {
-            Head::Range(lo, _) if ty == BOOL => {
-                if lo == 0 {
-                    "false".into()
-                } else {
-                    "true".into()
-                }
-            }
-            Head::Range(lo, _) if ty == scalar(Scalar::Char) => {
-                format!("{:?}", char::from_u32(lo as u32).unwrap())
-            }
-            Head::Range(lo, _) => lo.to_string(),
-            Head::Product(case) => {
-                let name = match self.t.kind(ty) {
-                    TyKind::Adt(d, _) => match &self.p.decls[d.index()].body {
-                        DeclBody::Variant(cs) => cs[case.unwrap() as usize].name.as_str(),
-                        _ => self.p.decls[d.index()].path.0.name.as_str(),
-                    },
-                    _ => "",
-                };
-                if fields.is_empty() && !name.is_empty() {
-                    name.into()
-                } else {
-                    format!("{}({})", name, fields.join(", "))
-                }
-            }
-            _ => "_".into(),
-        }
-    }
     #[allow(clippy::too_many_arguments)]
     fn pattern_scope_end(
         &mut self,
@@ -1438,6 +1324,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.pattern_tests(id, subject, no_block);
         // The condition's temporaries, the scrutinee unless the pattern takes it,
         // end before either branch runs (LANG-6).
+        let mismatch = no_block;
         let no_block = no_block.map(|no| {
             let other = self.new_block(&[]);
             self.side(no, |cx| {
@@ -1448,8 +1335,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         });
         self.depth += 1;
         let (scope, holds) = (self.scope_slots.len(), self.freezes.len());
-        let chosen = self.chosen_pattern(id, subject, condition[0]);
-        self.bind_pattern(id, chosen, false);
+        self.bind_chosen_arm(
+            id,
+            subject,
+            condition[0],
+            condition.get(2).copied(),
+            mismatch,
+        );
         self.end_owners(cond, None, true, condition[0]);
         let (yt, yv) = self.arm_expr(n, c[1], if c.len() == 2 { expect(UNIT) } else { want });
         self.pattern_scope_end(scope, holds, cond, c[1], yt, yv);

@@ -1,0 +1,59 @@
+// Taking the string before the guard would invalidate the else branch.
+// expect: accept
+// expect: run read(true,7) = 17
+// expect: run read(true,8) = 27
+// expect: run read(false,0) = 30
+// expect: run lend(3) = 7
+// expect: run lend(4) = 4
+// expect: run loop_scrutinee(false) = 9
+// expect: run diverge(true) = 4
+// expect: run diverge(false) = 20
+fn read(present: bool, wanted: u64) -> u64 {
+    let o: Option[String] = if present {
+        Some(string.from("payload"))
+    } else {
+        None
+    }
+    if let Some(take s) = o && string.byte_len(s) == wanted {
+        10 + string.byte_len(s)
+    } else {
+        match o {
+            Some(original) => 20 + string.byte_len(original),
+            None => 30,
+        }
+    }
+}
+
+fn lend(n: u64) -> u64 {
+    let mut o: Option[u64] = Some(n)
+    if let Some(mut slot) = o && slot == 3 {
+        slot = 7
+    }
+    match o {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+fn loop_scrutinee(flag: bool) -> u64 {
+    while let false = flag && true {
+        return 9
+    }
+    1
+}
+
+// A return in the predicate exits the function only on a pattern match.
+fn diverge(hit: bool) -> u64 {
+    let o: Option[u64] = if hit {
+        Some(4)
+    } else {
+        None
+    }
+    if let Some(n) = o && {
+        return n
+    } {
+        10
+    } else {
+        20
+    }
+}

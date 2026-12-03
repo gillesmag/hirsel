@@ -407,6 +407,17 @@ impl Cx<'_, '_, '_> {
         let pat = self.pat(id);
         match pat.head {
             Head::Any | Head::Bind(..) => Some(true),
+            Head::Or => {
+                let mut result = Some(false);
+                for &alt in pat.fields.get(&self.patterns.fields).unwrap() {
+                    match self.const_admits(alt, value) {
+                        Some(true) => return Some(true),
+                        None => result = None,
+                        Some(false) => {}
+                    }
+                }
+                result
+            }
             Head::Range(lo, hi) => {
                 let crate::ConstData::Bits(bits) = value.data else {
                     return None;

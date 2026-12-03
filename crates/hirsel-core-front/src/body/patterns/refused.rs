@@ -41,6 +41,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     DeclBody::Record(_) => decl.path.0.name == text,
                     DeclBody::Alias(_) => false,
                 };
+                if shown && !declares && self.patterns.in_alternative {
+                    self.refuse(
+                        "LANG-17",
+                        n,
+                        "the alternative needs a constructor of the scrutinee type",
+                    );
+                    return true;
+                }
                 if shown && !declares {
                     let message = format!("name `{text}` was not found");
                     self.push_refusal(

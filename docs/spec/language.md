@@ -799,6 +799,18 @@ scrutinee rather than binding a value (OWN-15). A `mut` binding that is an arm's
 pattern, or that is in a `let`, `let .. else` or `for` pattern, is refused here, at the
 binding.
 
+An or-pattern `P1 | P2` tests alternatives from left to right against the same value.
+Its coverage is the union of their coverage. Each alternative must match the scrutinee
+type and bind no names. Binders elsewhere in an enclosing pattern remain in scope.
+An arm guard runs once after the first matching alternative. A false guard continues
+at the next arm. In a mapper arm, group an outer alternation as `|(A | B)|`.
+
+In `if let P = e && predicate`, the condition evaluates `e` once and tests `P`.
+Only a match evaluates the boolean predicate, with the same restrictions on moves,
+assignment and mutable loans as a match guard. Either failure selects the else branch.
+Parentheses keep a boolean operation inside the scrutinee. In `while let`, the entire
+expression after `=` is the scrutinee.
+
 ```hirsel
 type Shape = Circle(f64) | Rect(w: f64, h: f64)
 fn area(s: Shape) -> f64 { match s { Circle(r) => 3.14 * r * r, Rect(w: w, h: h) => w * h } }
