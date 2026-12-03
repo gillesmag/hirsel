@@ -305,6 +305,8 @@ def python_gates(out, reads, root):
           "tools/redteam_ctf/challenges/control_benign.hirsel", "tools/redteam_ctf/challenges/mod_truncated.hirsel"]),
         ("test-tools-lib", "tools/tests/test_tools_lib.py",
          ["//tools/buck2:bootstrap_reindeer.py", "//tools/buck2:bootstrap_store.py"]),
+        ("test-store-crash-sim-gate", "tools/tests/test_store_crash_sim_gate.py",
+         ["tools/tests/store_crash_sim_gate.py"]),
     ]
     for target, script, inputs in python_units:
         out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=exporter if product[0] in inputs else {}))

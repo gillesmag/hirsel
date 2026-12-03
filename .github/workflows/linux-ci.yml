@@ -125,6 +125,19 @@ jobs:
       - name: Apply and recheck driver diagnostic fixes
         if: ${{ !inputs.release_cut }}
         run: "tools/test-filter -j 4 //:hirsel-core-driver-unittest -- tests::diagnostic_fixes::"
+      - name: Run seeded Store crash simulation
+        if: ${{ !inputs.release_cut && (github.event_name == 'schedule' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+        env:
+          HEAD_SHA: ${{ github.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          compiler=$(.buck2/bin/buck2 build --show-simple-output //:hirsel-cli-bin-hirsel)
+          runtime=$(.buck2/bin/buck2 build --show-simple-output //:core-driver-runtime-pic)
+          python3 tools/tests/store_crash_sim_gate.py \
+            --compiler "$compiler" \
+            --runtime "$runtime" \
+            --head-sha "$HEAD_SHA" \
+            --run-number "$RUN_NUMBER"
       - name: Recheck provisional native-only laws on the evaluator
         if: github.event_name == 'schedule'
         run: .buck2/bin/buck2 test -j4 //:core-evaluator -- --test-arg=--probe-native-only

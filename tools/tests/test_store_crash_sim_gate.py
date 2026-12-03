@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Unit tests for the seeded `test_store_crash_sim` gate wrapper."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/tests"))
+import store_crash_sim_gate as gate  # noqa: E402
+
+
+def write_fake_compiler(directory: Path, *, exit_code: int, stdout_text: str, stderr_text: str = "") -> tuple[Path, Path]:
+    args_log = directory / "args.json"
+    script = directory / "fake-hirsel"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, pathlib, sys\n"
+        f"pathlib.Path({str(args_log)!r}).write_text(json.dumps(sys.argv[1:]))\n"
+        f"sys.stdout.write({stdout_text!r})\n"
+        f"sys.stderr.write({stderr_text!r})\n"
+        f"raise SystemExit({exit_code})\n",
+        encoding="utf-8",
+    )
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    return script, args_log
+
+
+class StoreCrashSimGateTest(unittest.TestCase):
+    def test_repro_line_matches_cli_spec(self):
+        self.assertEqual(
+            gate.repro_line(42),
+            "hirsel test core/programs/store --exact store@1/store/test_store_crash_sim --seed 42 --libraries core",
+        )
+        self.assertEqual(
+            gate.repro_line(7, "llvm"),
+            "hirsel test core/programs/store --exact store@1/store/test_store_crash_sim --seed 7 --backend llvm --libraries core",
+        )
+
+    def test_seed_resolution_precedence_and_validation(self):
+        self.assertEqual(gate.resolve_seed(None, {}, None, None), 0)
+        derived = gate.resolve_seed(None, {}, "0123456789abcdef0123456789abcdef01234567", "19")
+        self.assertEqual(derived, (0x01234567 ^ 19) & 0xFFFFFFFF)
+        self.assertNotEqual(
+            derived,
+            gate.resolve_seed(None, {}, "0123456789abcdef0123456789abcdef01234567", "20"),
+        )
+        self.assertNotEqual(
+            derived,
+            gate.resolve_seed(None, {}, "0123456789abcdef0123456789abcdef01234568", "19"),
+        )
+        self.assertEqual(
+            gate.resolve_seed(
+                None,
+                {gate.SEED_ENV: "99"},
+                "0123456789abcdef0123456789abcdef01234567",
+                "19",
+            ),
+            99,
+        )
+        self.assertEqual(
+            gate.resolve_seed(
+                "123",
+                {gate.SEED_ENV: "99"},
+                "0123456789abcdef0123456789abcdef01234567",
+                "19",
+            ),
+            123,
+        )
+        for bad_seed in ("-1", "abc", str(1 << 64)):
+            with self.assertRaises(ValueError):
+                gate.resolve_seed(bad_seed, {}, None, None)
+        with self.assertRaises(ValueError):
+            gate.resolve_seed(None, {}, "deadbeef", None)
+        with self.assertRaises(ValueError):
+            gate.resolve_seed(None, {}, "not-hex!", "1")
+
+    def test_green_run_prints_seed_repro_and_writes_step_summary(self):
+        with tempfile.TemporaryDirectory(prefix="crash-sim-gate-green-") as tmp:
+            work = Path(tmp)
+            runtime = work / "libhirsel_core_rt.a"
+            runtime.write_bytes(b"")
+            summary = work / "step-summary.md"
+            payload = json.dumps(
+                {
+                    "passed": True,
+                    "summary": {"cached": 0, "failed": 0, "not_run": 0, "passed": 1, "timed_out": 0},
+                    "tests": [
+                        {
+                            "definition": gate.TEST_DEFINITION,
+                            "passed": True,
+                            "seed": 17,
+                            "source": "executed",
+                            "status": 0,
+                            "stdout": "",
+                            "timed_out": False,
+                            "wall_ms": 1234.5,
+                        }
+                    ],
+                }
+            )
+            compiler, args_log = write_fake_compiler(work, exit_code=0, stdout_text=payload)
+            stdout, stderr = io.StringIO(), io.StringIO()
+            env = {**os.environ, "GITHUB_STEP_SUMMARY": str(summary), gate.SEED_ENV: "17"}
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = gate.run_gate(["--compiler", str(compiler), "--runtime", str(runtime), "--root", str(work)], env=env)
+            self.assertEqual(code, 0, stderr.getvalue())
+            expected_repro = gate.repro_line(17)
+            out = stdout.getvalue()
+            self.assertIn("STORE CRASH SIM: seed=17", out)
+            self.assertIn(f"repro: {expected_repro}", out)
+            self.assertIn("STORE CRASH SIM: PASS", out)
+            logged = json.loads(args_log.read_text())
+            self.assertEqual(logged[:9], [
+                "test", "core/programs/store", "--libraries", "core",
+                "--exact", gate.TEST_DEFINITION, "--seed", "17", "--runtime",
+            ])
+            self.assertIn("--rerun", logged)
+            self.assertIn("--frozen", logged)
+            self.assertIn("--json", logged)
+            summary_text = summary.read_text()
+            self.assertIn("`PASS`", summary_text)
+            self.assertIn("`17`", summary_text)
+            self.assertIn(expected_repro, summary_text)
+
+    def test_nonzero_exit_fails_and_prints_runnable_repro(self):
+        with tempfile.TemporaryDirectory(prefix="crash-sim-gate-fail-") as tmp:
+            work = Path(tmp)
+            runtime = work / "libhirsel_core_rt.a"
+            runtime.write_bytes(b"")
+            summary = work / "step-summary.md"
+            payload = json.dumps(
+                {
+                    "passed": False,
+                    "summary": {"cached": 0, "failed": 1, "not_run": 0, "passed": 0, "timed_out": 0},
+                    "tests": [
+                        {
+                            "definition": gate.TEST_DEFINITION,
+                            "passed": False,
+                            "seed": 31415,
+                            "source": "executed",
+                            "status": 1,
+                            "stdout": "",
+                            "timed_out": False,
+                            "wall_ms": 512.0,
+                            "failure": {"kind": "error", "site": None, "detail": "crash sim seed failed"},
+                            "repro": gate.repro_line(31415),
+                        }
+                    ],
+                }
+            )
+            compiler, _ = write_fake_compiler(work, exit_code=1, stdout_text=payload, stderr_text="error: crash sim seed failed\n")
+            stdout, stderr = io.StringIO(), io.StringIO()
+            env = {**os.environ, "GITHUB_STEP_SUMMARY": str(summary)}
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = gate.run_gate(
+                    ["--compiler", str(compiler), "--runtime", str(runtime), "--seed", "31415", "--root", str(work)],
+                    env=env,
+                )
+            self.assertEqual(code, 1)
+            expected_repro = gate.repro_line(31415)
+            out = stdout.getvalue()
+            self.assertIn("STORE CRASH SIM: FAIL", out)
+            self.assertIn("crash sim seed failed", out)
+            self.assertIn(f"repro: {expected_repro}", out)
+            self.assertIn("error: crash sim seed failed", stderr.getvalue())
+            summary_text = summary.read_text()
+            self.assertIn("`FAIL`", summary_text)
+            self.assertIn("`31415`", summary_text)
+            self.assertIn(expected_repro, summary_text)
+
+    def test_zero_executed_cached_and_malformed_verdicts_fail_loudly(self):
+        cases = [
+            ("empty-stdout", ""),
+            ("zero-tests", json.dumps({"passed": True, "summary": {"passed": 0}, "tests": []})),
+            (
+                "cached-pass",
+                json.dumps(
+                    {
+                        "passed": True,
+                        "summary": {"cached": 1, "failed": 0, "not_run": 0, "passed": 1, "timed_out": 0},
+                        "tests": [
+                            {
+                                "definition": gate.TEST_DEFINITION,
+                                "passed": True,
+                                "seed": 5,
+                                "source": "cached",
+                                "status": 0,
+                                "timed_out": False,
+                            }
+                        ],
+                    }
+                ),
+            ),
+            (
+                "wrong-seed",
+                json.dumps(
+                    {
+                        "passed": True,
+                        "summary": {"cached": 0, "failed": 0, "not_run": 0, "passed": 1, "timed_out": 0},
+                        "tests": [
+                            {
+                                "definition": gate.TEST_DEFINITION,
+                                "passed": True,
+                                "seed": 6,
+                                "source": "executed",
+                                "status": 0,
+                                "timed_out": False,
+                            }
+                        ],
+                    }
+                ),
+            ),
+            (
+                "timed-out",
+                json.dumps(
+                    {
+                        "passed": True,
+                        "summary": {"cached": 0, "failed": 0, "not_run": 0, "passed": 1, "timed_out": 0},
+                        "tests": [
+                            {
+                                "definition": gate.TEST_DEFINITION,
+                                "passed": True,
+                                "seed": 5,
+                                "source": "executed",
+                                "status": 0,
+                                "timed_out": True,
+                            }
+                        ],
+                    }
+                ),
+            ),
+        ]
+        for label, payload in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory(prefix="crash-sim-gate-bad-") as tmp:
+                work = Path(tmp)
+                runtime = work / "libhirsel_core_rt.a"
+                runtime.write_bytes(b"")
+                compiler, _ = write_fake_compiler(work, exit_code=0, stdout_text=payload)
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    code = gate.run_gate(
+                        ["--compiler", str(compiler), "--runtime", str(runtime), "--seed", "5", "--root", str(work)],
+                        env={},
+                    )
+                self.assertEqual(code, 1, label)
+                self.assertIn("STORE CRASH SIM: FAIL", stdout.getvalue())
+                self.assertIn(f"repro: {gate.repro_line(5)}", stdout.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
