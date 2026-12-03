@@ -925,7 +925,7 @@ fn class_seat_registration(mut cl: MoveCluster, clock: Clock, random: Random) wa
     let _ = result.unwrap(secret.sign(catalog, Ed25519, random,
         platform.operator.class_seat_message(binding), mut sig))
     let mut proof = platform.operator.SignedClassSeat(binding: clone(binding),
-        assignment_signature: clone(dispatched.signature), signature: take sig)
+        assignment_signature: clone(dispatched.signature), signature: take sig, retirement: None)
     let mut row = platform.operator.RegistrationRow(at: GroupRegistration("class-child"),
         version: 1, facts: None, class_seat: Some(clone(proof)))
     relay_registration(mut cl, clock, random, row)
@@ -942,10 +942,49 @@ fn class_seat_registration(mut cl: MoveCluster, clock: Clock, random: Random) wa
     proof.binding.revision = 4u64
     proof.binding.delete = false
     row.version = 2u64
-    row.class_seat = Some(take proof)
+    row.class_seat = Some(clone(proof))
     relay_registration(mut cl, clock, random, row)
     if result.unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.class_seats,
         21u64)) != held {
         fail("changing the disposition outside the signed class seat replaced the binding")
+    }
+    proof.binding = clone(binding)
+    proof.retirement = Some(clone(proof.signature))
+    row.version = 3u64
+    row.class_seat = Some(clone(proof))
+    relay_registration(mut cl, clock, random, row)
+    if result.unwrap(
+        store.get(reader, store.snapshot(cl.db), cl.control.tables.class_removal_requests,
+        21u64)) != None {
+        fail("the seat's binding signature authorized a removal request")
+    }
+    let mut request: Bytes = list.with_capacity(64)
+    let _ = result.unwrap(secret.sign(catalog, Ed25519, random,
+        platform.operator.class_removal_message(binding), mut request))
+    proof.retirement = Some(take request)
+    row.version = 4u64
+    row.class_seat = Some(clone(proof))
+    relay_registration(mut cl, clock, random, row)
+    if result.unwrap(
+        store.get(reader, store.snapshot(cl.db), cl.control.tables.class_removal_requests,
+        21u64)) != Some(clone(proof)) {
+        fail("a signed class removal request was not durable after its inventory reply")
+    }
+    let accepted: platform.operator.SignedClassSeat = clone(proof)
+    proof.binding.revision = 4u64
+    proof.binding.delete = false
+    let mut later: Bytes = list.with_capacity(64)
+    let _ = result.unwrap(secret.sign(catalog, Ed25519, random,
+        platform.operator.class_seat_message(proof.binding), mut later))
+    proof.signature = take later
+    proof.retirement = None
+    row.version = 5u64
+    row.class_seat = Some(take proof)
+    relay_registration(mut cl, clock, random, row)
+    let _ = result.unwrap(store.checkpoint(mut cl.db))
+    if result.unwrap(
+        store.get(reader, store.snapshot(cl.db), cl.control.tables.class_removal_requests,
+        21u64)) != Some(accepted) {
+        fail("a later catalog approval replaced the accepted retirement request")
     }
 }

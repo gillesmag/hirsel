@@ -435,12 +435,21 @@ pub type ClassSeatBinding: codec + key + send {
 pub type SignedClassSeat: codec + key + send {
     binding: ClassSeatBinding,
     assignment_signature: Bytes,
-    signature: Bytes
+    signature: Bytes,
+    retirement: Option[Bytes]
 }
 
 pub fn class_seat_message(binding: ClassSeatBinding) -> Bytes {
+    class_binding_message(b"hirsel fleet class seat v1\x00", binding)
+}
+
+pub fn class_removal_message(binding: ClassSeatBinding) -> Bytes {
+    class_binding_message(b"hirsel fleet class removal v1\x00", binding)
+}
+
+fn class_binding_message(take context: Bytes, binding: ClassSeatBinding) -> Bytes {
     let codec: std.codec.Codec[ClassSeatBinding] = std.codec.of()
-    let mut message = b"hirsel fleet class seat v1\x00"
+    let mut message = take context
     result.unwrap(std.codec.encode(codec, mut message, binding))
     take message
 }

@@ -775,7 +775,9 @@ fn retire_class_child(mut tx: store.Tx, t: Tables, class: ClassId, place: String
         if recorded.group_incarnation == g.incarnation {
             let mut seating = recorded
             if let Some((take binding, take sig)) = replace(mut seating.class_seat, None) {
-                seating.class_seat = Some((class_seat_revision(binding, approved), take sig))
+                let approved_binding = class_seat_revision(binding, approved)
+                seating.class_removal_owed = approved_binding.delete
+                seating.class_seat = Some((take approved_binding, take sig))
                 st(store.put(mut tx, t.assignments, place, take seating))?
             }
         }

@@ -162,30 +162,49 @@ fn record_class_seat(mut db: store.Db, tables: ControlTables, d: Deliveries, nod
         !ed25519.verify(d.signer.public, order_message(original), seat.assignment_signature) {
         return Ok(())
     }
+    let requested = match view seat.retirement {
+        Some(sig) => binding.delete && ed25519.verify(public,
+            platform.operator.class_removal_message(binding), sig),
+        None => false,
+    }
     let ran = store.run(mut db, None, (store.copy_env(tables), store.copy_env(d.tables.orders),
-        store.copy_env(seat), store.copy_env(original)), fn(mut tx, e) -> Result[(), store.Error] {
+        store.copy_env(seat), store.copy_env(original), requested), fn(mut tx, e) -> Result[(),
+        store.Error] {
         let next = view e.2.binding
         let p = next.place
-        if let Some(_) = store.fetch(tx, e.0.removals, p)? {
-            return Ok(())
-        }
+        let removing = option.is_some(store.fetch(tx, e.0.removals, p)?)
+        let owed = option.is_some(store.fetch(tx, e.0.class_removal_requests, p)?)
         if let Some(known) = store.fetch(tx, e.0.class_seats, p)? {
             let prior = view known.binding
             if prior.catalog != next.catalog || prior.incarnation != next.incarnation ||
                 prior.generation != next.generation || prior.hub != next.hub || prior.param !=
                 next.param || prior.child != next.child || prior.group_incarnation !=
-                next.group_incarnation || prior.revision >= next.revision {
+                next.group_incarnation || prior.revision > next.revision {
                 return Ok(())
+            }
+            if prior.revision == next.revision {
+                if prior != next {
+                    return Ok(())
+                }
+            } else {
+                if removing || owed {
+                    return Ok(())
+                }
+                store.put(mut tx, e.0.class_seats, p, clone(e.2))?
             }
         } else {
             let Some(delivered) = store.fetch(tx, e.1, p)? else {
                 return Ok(())
             }
-            if delivered.order != e.3 {
+            if removing || delivered.order != e.3 {
                 return Ok(())
             }
+            store.put(mut tx, e.0.class_seats, p, clone(e.2))?
         }
-        store.put(mut tx, e.0.class_seats, p, clone(e.2))
+        if e.4 && !owed {
+            store.put(mut tx, e.0.class_removal_requests, p, clone(e.2))?
+        }
+        Ok(())
     }) ?=> |_| Storage
     let Committed(done) = ran else {
         return Error(Storage)

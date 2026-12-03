@@ -136,6 +136,7 @@ pub type ControlTables {
     detached: store.Table[u64, DetachedHead],
     revoked_buckets: store.Table[u64, u64],
     class_seats: store.Table[u64, platform.operator.SignedClassSeat],
+    class_removal_requests: store.Table[u64, platform.operator.SignedClassSeat],
     registrations: store.Table[Bytes, RegisteredRow]
 }
 
@@ -171,12 +172,16 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
     let class_seat_codec: std.codec.Codec[platform.operator.SignedClassSeat] = std.codec.of()
     let class_seats = store.declare_table(mut d, "fleet.class_seats", std.codec.key_u64(),
         take class_seat_codec)?
+    let request_codec: std.codec.Codec[platform.operator.SignedClassSeat] = std.codec.of()
+    let class_removal_requests = store.declare_table(mut d, "fleet.class_removal_requests",
+        std.codec.key_u64(), take request_codec)?
     Ok(ControlTables(places, incumbent_generations: store.finish(mut d, take generations)?,
         removals: store.finish(mut d, take removals)?, fences: store.finish(mut d, take fences)?,
         erase_orders: store.finish(mut d, take dispatches)?,
         detached: store.finish(mut d, take detached)?,
         revoked_buckets: store.finish(mut d, take revoked)?,
         class_seats: store.finish(mut d, take class_seats)?,
+        class_removal_requests: store.finish(mut d, take class_removal_requests)?,
         registrations: store.finish(mut d, take reg)?))
 }
 

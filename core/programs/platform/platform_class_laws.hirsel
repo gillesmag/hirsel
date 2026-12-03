@@ -810,7 +810,8 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
     config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
     let db = result.unwrap(
         store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
-    let mut r = rig_on(take db, rnd, launcher.fake(), config, Now(wall_ms: T0, mono_ns: SECOND_NS))
+    let mut r = rig_on(take db, rnd, launcher.fake(), clone(config),
+        Now(wall_ms: T0, mono_ns: SECOND_NS))
     add(mut r, "hub", "ci")
     let mut line = ClassLine(template: FixedTemplate(image()), grants: list.new(), children: 4u32,
         memory: None, retire: Keep, prefix: "places")
@@ -832,8 +833,9 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
         generation: 1u64, hub: "hub", param: "repos", child: clone(child),
         group_incarnation: serving_child.group.incarnation, revision: 1u64, delete: false)
     let public = must(catalog_public_key(r.h), "catalog key")
-    expect(signed.binding == known && signed.assignment_signature == signature && ed25519.verify(
-        public, operator.class_seat_message(known), signed.signature),
+    expect(signed.binding == known && signed.assignment_signature == signature &&
+        signed.retirement == None && ed25519.verify(public, operator.class_seat_message(known),
+        signed.signature),
         "the class seat did not bind the exact issued assignment and approved disposition")
     line.retire = Delete
     must(class_approve(mut r.h, repos(), line), "change disposition")
@@ -844,11 +846,21 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
     let Some(withdrawn_seat) = view withdrawn.class_seat else {
         fail("group retirement lost the catalog's class binding")
     }
+    let Some(retirement) = view withdrawn_seat.retirement else {
+        fail("group retirement lost its owed Fleet removal request")
+    }
     expect(withdrawn.facts == None && withdrawn_seat.binding.place == 41u64 &&
         withdrawn_seat.binding.child == child && withdrawn_seat.binding.revision == 2u64 &&
         withdrawn_seat.binding.delete && ed25519.verify(public,
-        operator.class_seat_message(withdrawn_seat.binding), withdrawn_seat.signature),
+        operator.class_seat_message(withdrawn_seat.binding), withdrawn_seat.signature) &&
+        ed25519.verify(public, operator.class_removal_message(withdrawn_seat.binding), retirement),
         "withdrawal lost the latest approval or stopped authenticating the binding")
+    line.retire = Keep
+    must(class_approve(mut r.h, repos(), line), "change policy after retirement")
+    let mut again = restart_with(take r, take config)
+    let resumed = child_registration(mut again, child)
+    expect(resumed.facts == None && resumed.class_seat == withdrawn.class_seat,
+        "restart or a later policy change replaced the approved retirement request")
     Ok(())
 }
 

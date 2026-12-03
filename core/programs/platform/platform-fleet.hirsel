@@ -38,6 +38,7 @@ type AssignmentRow: codec + send {
     generation: u64,
     group_incarnation: u64,
     class_seat: Option[(operator.ClassSeatBinding, Bytes)],
+    class_removal_owed: bool,
     journal_store: Option[store.StoreId],
     restored: Option[operator.RestoredSeat],
 }
@@ -974,7 +975,8 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.Re
     let bucket_host = option.is_some(fleet_bucket(h))
     let credentials = h.policy.bucket_credential != None
     let row = AssignmentRow(place: a.place, incarnation: a.incarnation, generation: a.generation,
-        group_incarnation: 0u64, class_seat: None, journal_store: None, restored: clone(restored))
+        group_incarnation: 0u64, class_seat: None, class_removal_owed: false, journal_store: None,
+        restored: clone(restored))
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(a.group), store.copy_env(row), store.copy_env(
@@ -1001,6 +1003,9 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.Re
             // so a refused order consumes no generation.
             let recorded = st(store.fetch(tx, call_env.3.assignments, call_env.0))?
             if let Some(prior) = recorded {
+                if prior.class_removal_owed {
+                    return Error(Retiring)
+                }
                 if prior.place != call_env.1.place {
                     return Error(Place(prior.place))
                 }

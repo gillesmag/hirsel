@@ -80,12 +80,23 @@ fn class_seat_offer(h: Host, reader: store.Reader, snap: store.Snapshot, name: S
     }
     let mut public: Bytes = list.with_capacity(32)
     let key = catalog_signing_key(h, mut public)?
+    let signature = catalog_class_signature(h, key, operator.class_seat_message(binding))?
+    let retirement = if assignment.class_removal_owed {
+        Some(catalog_class_signature(h, key, operator.class_removal_message(binding))?)
+    } else {
+        None
+    }
+    Ok(Some(operator.SignedClassSeat(binding: take binding,
+        assignment_signature: clone(orig_signature), signature: take signature,
+        retirement: take retirement)))
+}
+
+fn catalog_class_signature(h: Host, key: Secret, message: Bytes) -> Result[Bytes, Refused] {
     let mut signature: Bytes = list.with_capacity(64)
-    let width = secret.sign(key, Ed25519, h.random, operator.class_seat_message(binding),
-        mut signature) ?=> |_| Missing("catalog signature")
+    let width = secret.sign(key, Ed25519, h.random, message, mut signature) ?=> |_| Missing(
+        "catalog signature")
     if width != 64u64 {
         return Error(Missing("catalog signature"))
     }
-    Ok(Some(operator.SignedClassSeat(binding: take binding,
-        assignment_signature: clone(orig_signature), signature: take signature)))
+    Ok(take signature)
 }
