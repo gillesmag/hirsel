@@ -170,6 +170,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
     let mut accept_answer: Option[Sender[()]] = None
     let mut finishing: PlaceFinish = WaitingToFinish
     let mut serve_done: Option[u64] = None
+    let mut host_drain = false
     let mut fenced_drain = false
     let mut next_due: Option[u64] = None
     let mut start_failure: Option[StartError] = None
@@ -222,11 +223,15 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                 if !place_online(phase) {
                     return Ok(Unstarted)
                 }
-                if report_wake && fenced_drain {
+                if (report_wake && fenced_drain) || host_drain {
                     let Some(take control) = take hosting else {
                         return Error(Missing("wake lifecycle"))
                     }
-                    finish_wake(take control, next_due)?
+                    finish_control(take control, if host_drain {
+                        PlaceDrained
+                    } else {
+                        WakeReport(next_due)
+                    })?
                 }
                 return Ok(Stopped(next_due))
             }
@@ -279,13 +284,16 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
         let (life_input, hold_head) = match take received_event {
             HeadIdleChecked(Some(take held)) if !place_stopping(phase) && !place_retiring(
                 finishing) && head_idle && serve_idle && idle_pending(idle_state) => (StopRequested(
-                true), Some(take held)),
+                RequestedStop), Some(take held)),
             take other => (take other, None),
         }
         match take life_input {
-            StopRequested(sent) => {
+            StopRequested(source) => {
+                if source == ManagedDrain {
+                    host_drain = true
+                }
                 // A stop channel closed with no stop sent drains as a stop, then ends StopLost.
-                if !sent && option.is_none(start_failure) {
+                if source == LostStop && option.is_none(start_failure) {
                     start_failure = Some(StopLost)
                 }
                 if place_stopping(phase) {
@@ -478,7 +486,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                     } else {
                         OpeningPlace
                     }
-                    let _ = channel.try_send(to, StopRequested(true))
+                    let _ = channel.try_send(to, StopRequested(RequestedStop))
                 },
                 DrainingPlace(_) => (),
                 ExpiredPlace(_) => (),

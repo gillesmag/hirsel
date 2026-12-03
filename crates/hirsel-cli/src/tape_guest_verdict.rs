@@ -61,6 +61,9 @@ pub(crate) fn execute(
     } else if status.success() {
         env.outcome = json!({"kind":"Sealed","effect":"none"});
         env.result["verdict"] = json!({"kind":"Sealed"});
+        if require_same_build {
+            env.result["build"] = json!("Same");
+        }
         if let Some(telemetry) = telemetry {
             env.result["telemetry"] = json!(telemetry);
         }

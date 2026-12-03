@@ -38,6 +38,8 @@ pub type GroupRow: codec + send {
     retiring: Option[Disposition],
     // The program's arguments, passed to every serving start of the group.
     args: List[String],
+    // The generation reserved for a single recording start during handoff.
+    capture_gen: Option[u64],
     // Whether its serving starts are recorded, and where.
     record: Option[operator.Record],
     // The package roots its source may link, set by Register (launch.md "Package roots per
@@ -320,6 +322,7 @@ pub opaque type Host {
     unsynced: Option[store.Ticket],
     failed: bool,
     next_backup: u64,
+    captures: Map[String, Capture],
     // The desk frames sent to serving places and not yet answered, by ask number.
     desks: Map[u64, DeskWait],
     next_desk: u64,
@@ -629,9 +632,20 @@ fn launch_dirty(mut h: Host, name: String, probe: bool, mut out: List[launcher.R
     let now_s = h.clock_s
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(name), store.copy_env(now_s), store.copy_env(t)),
-            fn(mut tx, call_env) -> Result[(GroupRow, u64, Bytes, u64, Option[u64]), Refused] {
-            let (g, gen) = remark(mut tx, call_env.2, call_env.0)?
+        store.run(mut h.db, None, (store.copy_env(name), store.copy_env(now_s), store.copy_env(t),
+            h.policy.publication_grace_s), fn(mut tx, call_env) -> Result[(GroupRow, u64, Bytes,
+            u64, Option[u64]), Refused] {
+            let (found, gen) = remark(mut tx, call_env.2, call_env.0)?
+            let mut g = found
+            if let Some(recorded) = g.capture_gen {
+                let id = recording_id(g.incarnation, recorded)
+                if let Some(pin) = st(store.fetch(tx, call_env.2.pins, id))? {
+                    st(store.put(mut tx, call_env.2.pins, id, Pin(assembly: clone(pin.assembly),
+                        expires: int.saturating_add(call_env.1, call_env.3))))?
+                }
+                g.capture_gen = None
+                st(store.put(mut tx, call_env.2.groups, call_env.0, g))?
+            }
             let (assembly, activation, witness) = probe_pair(tx, call_env.2, call_env.0, g)?
             pin_start(mut tx, call_env.2, g, gen, assembly, call_env.1)?
             Ok((g, gen, assembly, activation, witness))
@@ -960,6 +974,10 @@ fn ended(mut h: Host, c: launcher.Child, e: launcher.End, now: Now, mut out: Lis
             }
         }
     }
+    if !control && capture_ended(mut h, g, c, gen, e, mut out) {
+        desk_ended(mut h, name, c.group.incarnation, gen)
+        return
+    }
     backup_ended(mut h, name, c.group.incarnation, gen)
     desk_ended(mut h, name, c.group.incarnation, gen)
     // OLD's end ends its export and any kept import: a Preparing deploy fails with it.
@@ -1131,14 +1149,28 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         },
         Need(a, keys, done) => needed(mut h, a, keys, done),
         Admitted(a, root, summary, display) => {
-            admitted(mut h, a, root, summary, display, mut out)
+            if let Some(name) = capture_attempt(h, a) {
+                capture_admitted(mut h, name, a, summary, display, mut out)
+            } else {
+                admitted(mut h, a, root, summary, display, mut out)
+            }
             retry_queue(mut h, now, mut out)
         },
-        Assembled(a, key, digest, fetch, asm) => assembled(mut h, a, key, digest, fetch, asm, None,
-            now, mut out),
+        Assembled(a, key, digest, fetch, asm) => if let Some(name) = capture_attempt(h, a) {
+            capture_built(mut h, name, key, mut out)
+        } else {
+            assembled(mut h, a, key, digest, fetch, asm, None, now, mut out)
+        },
         RecoveredAssembly(a, key, digest, fetch, asm, description) => assembled(mut h, a, key,
             digest, fetch, asm, Some(clone(description)), now, mut out),
-        AdmissionFailed(a, why) => if let Some(i) = publish_attempt(h, a) {
+        CapturePart(a, offset, take part, final_part) => capture_part(mut h, a, offset, take part,
+            final_part),
+        CaptureFailed(a, why) => if let Some(name) = capture_attempt(h, a) {
+            capture_fail(mut h, name, StoreClass, why, mut out)
+        },
+        AdmissionFailed(a, why) => if let Some(name) = capture_attempt(h, a) {
+            capture_fail(mut h, name, failure_class(why), failure_text(why), mut out)
+        } else if let Some(i) = publish_attempt(h, a) {
             publish_finish(mut h, i, publish_failure(why), mut out)
         } else {
             unadmitted(mut h, a, why, now)
@@ -1184,6 +1216,7 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
     h.observed_ms = now.wall_ms
     h.observed_mono_ns = now.mono_ns
     let mut out: List[launcher.Request] = list.new()
+    capture_tick(mut h, now, mut out)
     let mut retry: List[String] = list.new()
     for (name, v) in h.vol {
         if let Some(at) = v.retry_at {

@@ -896,8 +896,10 @@ fn hosted_exit(take ended: Result[Ended, MainError], errors: Option[Stderr]) -> 
     }
 }
 
+type StopSource: key = RequestedStop | LostStop | ManagedDrain
+
 type LifeEvent: send =
-    StopRequested(bool)
+    StopRequested(StopSource)
     | Recovered
     | Activated(Bytes, u64, (u64, u64), Bytes, Bytes, Option[store.ArchiveActivationReceipt])
     | StoreAttention(store.Attention, UpkeepCounts)

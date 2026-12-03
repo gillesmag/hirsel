@@ -183,6 +183,7 @@ pub(crate) enum HostReply {
     Rows(Vec<u8>),
     Flight(super::flight::Sample),
     Cutover(Vec<u8>, CutoverAnswer),
+    Drained,
 }
 
 pub(crate) use super::places::InstallRefusal;
@@ -273,6 +274,9 @@ pub(crate) enum Request {
     StageAssets(Group, Attempt, String, Vec<String>, Vec<ManifestFile>, u64),
     StageAssetsData(Attempt, Vec<u8>),
     StageAssetsEnd(Attempt),
+    StartCapture(Launch, Attempt, Vec<u8>),
+    ReadCapture(Attempt, u64, u64),
+    DropCapture(Attempt),
 }
 
 /// What the host says of a key under which no Place is live.
@@ -356,6 +360,8 @@ pub(crate) enum Event {
     AssetsNeed(Attempt, Vec<Vec<u8>>, bool),
     AssetsStaged(Attempt),
     AssetsFailed(Attempt, String),
+    CapturePart(Attempt, u64, Vec<u8>, bool),
+    CaptureFailed(Attempt, String),
 }
 
 pub(crate) fn malformed(what: &'static str) -> io::Error {
@@ -784,6 +790,10 @@ session_wire!(Request, "request tag", w, r;
         w.bytes(bytes);
     } => Self::StageAssetsData(Attempt::get(r)?, r.bytes()?),
     32 => StageAssetsEnd(a) { a.put(w); } => Self::StageAssetsEnd(Attempt::get(r)?),
+    33 => StartCapture(l, a, ordinary) { l.put(w); a.put(w); w.bytes(ordinary); }
+        => Self::StartCapture(Launch::get(r)?, Attempt::get(r)?, r.bytes()?),
+    34 => ReadCapture(a, offset, room) { a.put(w); w.u64(*offset); w.u64(*room); } => Self::ReadCapture(Attempt::get(r)?, r.u64()?, r.u64()?),
+    35 => DropCapture(a) { a.put(w); } => Self::DropCapture(Attempt::get(r)?),
 );
 
 #[path = "session_event_wire.rs"]

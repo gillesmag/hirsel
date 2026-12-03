@@ -205,12 +205,18 @@ pub fn remove_with[E: inert](mut h: Host, name: String, disposition: Disposition
 
 fn remove_turn[E: inert](mut h: Host, name: String, disposition: Disposition, env: E, also: fn(
     mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[launcher.Request], Refused] waits {
+    if map.contains(h.captures, name) {
+        return Error(Busy(0u64))
+    }
     let made = {
         let t = view h.t
         store.run(mut h.db, None, ((also, store.copy_env(env)), store.copy_env(disposition),
             store.copy_env(name), store.copy_env(t)), fn(mut tx, call_env) -> Result[(GroupRow,
             bool), Refused] {
             if let Some(g) = st(store.fetch(tx, call_env.3.groups, call_env.2))? {
+                if option.is_some(g.capture_gen) {
+                    return Error(Busy(0u64))
+                }
                 if option.is_some(g.class) {
                     return Error(Denied(CLASS_RETIREMENT))
                 }
@@ -317,9 +323,10 @@ fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[B
         activation: spec.activation, retained: list.new(), recovery: None, store_id: None,
         store_claim: take store_claim, claim_attempt: take claim_attempt, moved: list.new(),
         incarnation: meta.next_incarnation, retiring: None, args: clone(spec.args),
-        record: clone(spec.record), packages: list.new(), source: None, class: clone(class),
-        class_template: None, class_root_limit: 0u64, class_binding: list.new(), open_binding: None,
-        desired: list.new(), recipe: list.new(), desired_digest: list.new())
+        capture_gen: None, record: clone(spec.record), packages: list.new(), source: None,
+        class: clone(class), class_template: None, class_root_limit: 0u64,
+        class_binding: list.new(), open_binding: None, desired: list.new(), recipe: list.new(),
+        desired_digest: list.new())
     if let Some(selected) = restore {
         enroll_restored_bucket(mut tx, t, spec.name, mut g, 0u64, selected)?
     }
@@ -370,8 +377,8 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         activation: max, retained: list.new(), recovery: None, store_id: Some((max, max)),
         store_claim: Some((max, (max, clone(widest)))), claim_attempt: take widest,
         moved: list.new(), incarnation: max, retiring: Some(Delete), args: clone(spec.args),
-        record: clone(spec.record), packages: list.new(), source: None, class: None,
-        class_template: None, class_root_limit: 0u64, class_binding: list.new(),
+        capture_gen: Some(max), record: clone(spec.record), packages: list.new(), source: None,
+        class: None, class_template: None, class_root_limit: 0u64, class_binding: list.new(),
         open_binding: Some(Binding(identity: take identity, n_place: max, bucket_cutover: true)),
         desired: list.new(), recipe: list.new(), desired_digest: list.new())
     let groups: std.codec.Codec[GroupRow] = std.codec.of()

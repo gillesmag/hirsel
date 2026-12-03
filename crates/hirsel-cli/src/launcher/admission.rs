@@ -15,6 +15,7 @@ pub(crate) enum Input {
     Source(Vec<u8>, bool),
     Recovered(Vec<u8>),
     HubSource(Vec<u8>, u64),
+    RecordingOf(Vec<u8>),
 }
 
 /// Resource bounds for one Source admission's build and law-gate children
@@ -181,6 +182,7 @@ impl Wire for Input {
             Self::Source(tree, _) => (2, tree),
             Self::Recovered(proof) => (3, proof),
             Self::HubSource(tree, _) => (4, tree),
+            Self::RecordingOf(assembly) => (5, assembly),
         };
         w.u32(tag);
         w.bytes(bytes);
@@ -198,6 +200,7 @@ impl Wire for Input {
             2 => Self::Source(r.bytes()?, r.bool()?),
             3 => Self::Recovered(r.bytes()?),
             4 => Self::HubSource(r.bytes()?, r.u64()?),
+            5 => Self::RecordingOf(r.bytes()?),
             _ => return Err(malformed("admission input tag")),
         })
     }

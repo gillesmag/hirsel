@@ -42,6 +42,10 @@ fn key(salt: &[u8], binding: &[u8]) -> io::Result<aead::LessSafeKey> {
     Ok(aead::LessSafeKey::new(aead::UnboundKey::from(okm)))
 }
 
+pub(crate) fn check_key() -> io::Result<()> {
+    key(&[0; 32], &[]).map(drop)
+}
+
 fn nonce(index: u64) -> aead::Nonce {
     let mut bytes = [0; 12];
     bytes[4..].copy_from_slice(&index.to_be_bytes());

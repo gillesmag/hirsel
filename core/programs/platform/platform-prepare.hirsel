@@ -30,7 +30,8 @@ fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.A
     }
     let serving = run_gen(h, name)
     let v = vol_read(h, name)
-    if option.is_some(v.cut) || option.is_some(v.prep) || option.is_some(v.backup) {
+    if map.contains(h.captures, name) || option.is_some(g.capture_gen) || option.is_some(v.cut) ||
+        option.is_some(v.prep) || option.is_some(v.backup) {
         return Error(Busy(match serving {
             Some(gen) => gen,
             None => 0u64

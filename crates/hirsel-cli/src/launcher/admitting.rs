@@ -87,11 +87,13 @@ impl Admissions {
             return Some(invalid(attempt, why));
         }
         if self.workers.len() >= ADMISSIONS {
-            return Some(if matches!(input, Input::HubSource(..)) {
-                Event::AdmissionFailed(attempt, Failure::AdmissionBusy)
-            } else {
-                invalid(attempt, "busy: every admission slot runs")
-            });
+            return Some(
+                if matches!(input, Input::HubSource(..) | Input::RecordingOf(_)) {
+                    Event::AdmissionFailed(attempt, Failure::AdmissionBusy)
+                } else {
+                    invalid(attempt, "busy: every admission slot runs")
+                },
+            );
         }
         let Some(deadline) = admit::deadline_from_wall_ms(deadline_ms) else {
             return Some(self.failed(attempt, "the admission deadline passed before Admit"));
@@ -102,6 +104,18 @@ impl Admissions {
                 .map(hirsel_core_ids::ContentHash)
         };
         let source = match input {
+            Input::RecordingOf(assembly) => {
+                if !approvals.recording || approvals.old.as_ref() != Some(&assembly) {
+                    return Some(invalid(
+                        attempt,
+                        "capture requires the selected ordinary assembly",
+                    ));
+                }
+                match self.admission.recording_source(&assembly) {
+                    Ok(recipe) => Some(admit::Source::Publication(recipe)),
+                    Err(why) => return Some(Event::AdmissionFailed(attempt, why)),
+                }
+            }
             Input::Recovered(bytes) => match super::recovery::decode(&bytes) {
                 Ok(plan) => Some(admit::Source::Recovered(plan)),
                 Err(why) => return Some(invalid(attempt, why.to_string())),

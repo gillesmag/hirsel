@@ -18,8 +18,8 @@ type IncomingStop: send {
     to: Sender[LifeEvent]
 }
 
-// Only a `()` sent is a stop, `StopRequested(true)`; a channel whose last sender dropped
-// unsent is a lost stop, `StopRequested(false)`, which the Place drains and then ends as the
+// Only a `()` sent is a stop, `StopRequested(RequestedStop)`; a channel whose last sender dropped
+// unsent is a lost stop, `StopRequested(LostStop)`, which the Place drains and then ends as the
 // failure StopLost (RUNNER-SPEC "The stop input").
 fn watch_stop(take seed: IncomingStop) -> () waits {
     let requested = match seed.from {
@@ -32,21 +32,25 @@ fn watch_stop(take seed: IncomingStop) -> () waits {
             Error(_) => false,
         },
     }
-    let _ = channel.send(seed.to, StopRequested(requested))
+    let _ = channel.send(seed.to, StopRequested(if requested {
+        RequestedStop
+    } else {
+        LostStop
+    }))
 }
 
 // A stop already waiting when the Place starts: a `()` is a stop, a closed channel a lost stop.
 fn pending_stop(stop: StopInput) -> Option[LifeEvent] {
     match stop {
         InUnit(from) => match channel.try_receive(from) {
-            Ok(()) => Some(StopRequested(true)),
+            Ok(()) => Some(StopRequested(RequestedStop)),
             Error(Empty) => None,
-            Error(_) => Some(StopRequested(false)),
+            Error(_) => Some(StopRequested(LostStop)),
         },
         FromUnit(from) => match conn.try_receive(from) {
-            Ok(()) => Some(StopRequested(true)),
+            Ok(()) => Some(StopRequested(RequestedStop)),
             Error(Empty) => None,
-            Error(_) => Some(StopRequested(false)),
+            Error(_) => Some(StopRequested(LostStop)),
         },
     }
 }

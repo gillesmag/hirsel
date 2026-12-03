@@ -225,7 +225,6 @@ fn class_name(class: Class) -> &'static str {
         Class::UnknownRequest => "unknown request",
         Class::UnknownGroup => "unknown group",
         Class::UnknownActivation => "unknown activation",
-        Class::CaptureUnsupported => "capture unsupported",
         Class::Conflict => "conflict",
         Class::Busy => "busy",
         Class::Full => "full",

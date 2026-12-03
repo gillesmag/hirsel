@@ -867,6 +867,31 @@ fn work(
     }
 }
 
+impl Admission {
+    pub(super) fn recording_source(&self, assembly: &[u8]) -> Result<ContentHash, Failure> {
+        let key = assembly
+            .try_into()
+            .map(ContentHash)
+            .map_err(|_| Failure::Invalid("invalid capture assembly".into()))?;
+        let ordinary = self
+            .records
+            .assembly(key)
+            .map_err(|e| Failure::Invalid(e.to_string()))?;
+        if ordinary.recording {
+            return Err(Failure::Denied("the selection already records".into()));
+        }
+        let recipe = read_stored_recipe(&self.code, ordinary.recipe, None)
+            .map_err(|e| Failure::Invalid(e.to_string()))?;
+        if !super::sealed::Entry::recipe(&recipe.launch.grants).is_empty() {
+            return Err(Failure::Denied(
+                "recorded starts cannot receive secret rights".into(),
+            ));
+        }
+        crate::tape_cli::portable::check_key().map_err(|e| Failure::Denied(e.to_string()))?;
+        Ok(ordinary.recipe)
+    }
+}
+
 fn old_recipe(ad: &Admission, old: &[u8]) -> Result<Recipe, Failure> {
     let key = <[u8; 32]>::try_from(old)
         .map_err(|_| Failure::Invalid("the old assembly name is not 32 bytes".into()))?;

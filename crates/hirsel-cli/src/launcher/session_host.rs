@@ -330,6 +330,7 @@ impl Wire for HostReply {
                 w.bytes(attempt);
                 answer.put(w);
             }
+            Self::Drained => w.u32(21),
             Self::Flight(sample) => {
                 w.u32(19);
                 w.bool(sample.deadline_miss);
@@ -395,6 +396,7 @@ impl Wire for HostReply {
                 lost: r.u64()?,
             }),
             20 => Self::Cutover(r.bytes()?, CutoverAnswer::get(r)?),
+            21 => Self::Drained,
             _ => return Err(malformed("host reply tag")),
         })
     }

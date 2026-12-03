@@ -70,7 +70,8 @@ fn backup_ask(mut h: Host, conn: u64, name: String, snapshot: bool, mut out: Lis
         return
     }
     let v = vol_read(h, name)
-    if option.is_some(v.backup) || option.is_some(v.prep) || option.is_some(v.cut) {
+    if map.contains(h.captures, name) || option.is_some(g.capture_gen) || option.is_some(
+        v.backup) || option.is_some(v.prep) || option.is_some(v.cut) {
         refuse(mut h, conn, BusyClass, "a deploy or backup is already in progress for this group")
         return
     }

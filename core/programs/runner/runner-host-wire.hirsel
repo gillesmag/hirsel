@@ -450,7 +450,7 @@ fn host_reader(take reader: HostReader) -> () waits {
             },
         }
         if let HostDrain = request {
-            let _ = channel.send(life, StopRequested(true))
+            let _ = channel.send(life, StopRequested(ManagedDrain))
             continue
         }
         let acceptance = match request {
@@ -558,13 +558,13 @@ fn host_reader(take reader: HostReader) -> () waits {
         }
     }
     if lifecycle_stop {
-        let _ = channel.send(life, StopRequested(false))
+        let _ = channel.send(life, StopRequested(LostStop))
     }
 }
 
-fn finish_wake(take host: HostControl, due: Option[u64]) -> Result[(), StartError] waits {
+fn finish_control(take host: HostControl, take report: HostReply) -> Result[(), StartError] waits {
     let HostControl(answer: take answer, writing: take writer, ..) = take host
-    if let Error(_) = channel.send(answer, WakeReport(due)) {
+    if let Error(_) = channel.send(answer, take report) {
         return Error(Missing("wake lifecycle"))
     }
     if let Ok(true) = task.join(take writer) {
@@ -584,6 +584,7 @@ fn host_writer(take writer: HostWriter) -> bool waits {
         }
         let terminal = match host_result {
             WakeReport(_) => true,
+            PlaceDrained => true,
             _ => false
         }
         if !send_control(mut socket, host_result) {
@@ -849,3 +850,4 @@ pub type HostReply: codec + send =
     | PlaceRows(Bytes)
     | PlaceFlight(FlightSample)
     | PlaceCutover(Bytes, CutoverAnswer)
+    | PlaceDrained

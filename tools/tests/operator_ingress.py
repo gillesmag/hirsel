@@ -79,7 +79,7 @@ def tape_refusals(state, offered, pin):
         (tape_capture(b"box", 0), 7),  # Invalid duration
         (tape_capture(b"certs@1", 60_000, 42), 3),  # Stale incarnation
         (tape_capture(b"box", 60_000)[:-1], 0),  # Truncated duration
-        (tape_capture(b"certs@1", 60_000), 15),  # Present group, capture unsupported
+        (tape_capture(b"certs@1", 60_000), 4),  # Cold group has no Ready generation
     )
     for request, error_class in cases:
         with local(state) as uid, offered() as key:

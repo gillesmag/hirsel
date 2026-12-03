@@ -13,6 +13,7 @@ mod admitting;
 mod archive_expiry;
 pub(crate) mod assets;
 mod bootstrap;
+mod capture;
 mod cgroup;
 mod cli;
 mod control_session;
@@ -80,7 +81,7 @@ use cutovers::Cut;
 #[cfg(test)]
 use hirsel_core_ids::hex;
 use lifecycle::ObjectLifecycle;
-use ready::{READ, Readiness, ReadyEvent, Watch};
+use ready::{READ, Readiness, ReadyEvent, Watch, pipe};
 use session::{
     Approvals, Attempt, Child, Event, Failure, Group, HostCommand, HostReply, Input, Launch,
     Refusal, Request, Role, Status, Wire,
@@ -238,6 +239,7 @@ pub(crate) struct Launcher<I> {
     admitting: Option<Admissions>,
     deleting: deleting::Deletions,
     restoring: restoring::Restoring,
+    captures: capture::Captures,
     erasures: seat_erasure::Erasures,
     assets: assets::AssetStager,
     /// The Fleet link helper the host starts (fleet.md FLT-10).
@@ -298,16 +300,6 @@ pub(crate) fn duplicate_from(fd: RawFd, minimum: RawFd) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(raw) })
 }
 
-fn pipe() -> io::Result<(File, OwnedFd)> {
-    let (read, write) = hirsel_host_tools::pipe()?;
-    // The writer is the child's; only the reader is nonblocking.
-    // SAFETY: fcntl on an owned descriptor.
-    if unsafe { libc::fcntl(read.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok((File::from(read), write))
-}
-
 impl<I: Images> Launcher<I> {
     /// A launcher over `state`, which it locks before it opens its objects with `open`;
     /// `state/scratch` holds each group's private scratch and export directories.
@@ -351,12 +343,14 @@ impl<I: Images> Launcher<I> {
         }
         std::fs::create_dir_all(&scratch)?;
         let deleting = deleting::Deletions::new(&poll)?;
+        let captures = capture::Captures::new(&poll, scratch.clone())?;
         let restoring = restoring::Restoring::new(&poll, state)?;
         Ok(Self {
             supervisor: ChildSupervisor::new(&poll, cgroup_root, scratch)?,
             poll,
             deleting,
             restoring,
+            captures,
             erasures: seat_erasure::Erasures::new(state),
             assets: assets::AssetStager::new(state),
             objects: ObjectLifecycle::new(images),
@@ -552,6 +546,9 @@ impl<I: Images> Launcher<I> {
                 self.emit(event);
             }
             Request::Start(launch) => self.start(launch),
+            Request::StartCapture(launch, a, ordinary) => self.start_capture(launch, a, &ordinary),
+            Request::ReadCapture(a, offset, room) => self.read_capture(a, offset, room),
+            Request::DropCapture(a) => self.captures.forget(a),
             Request::SelectServing(child, cut) => self.supervisor.select_serving(&child, cut),
             Request::SuspendServing(child) => self.supervisor.suspend_serving(&child),
             Request::Stop(child) => {
@@ -737,6 +734,7 @@ impl<I: Images> Launcher<I> {
         self.session.clear_out();
         // A new session ends every reservation and admission of the old one (§14.5).
         self.collection(Collection::Reset);
+        self.captures.clear();
         if let Some(admitting) = &mut self.admitting {
             admitting.clear();
         }
@@ -777,6 +775,9 @@ impl<I: Images> Launcher<I> {
             if cutover {
                 self.settle_cut(Cut::Forwarded(&child, command));
             }
+        } else if *command == HostCommand::Drain {
+            // The generation cannot flush its report without a live endpoint.
+            self.supervisor.signal(&child, libc::SIGKILL);
         } else if !accepting {
             self.emit(Event::Placed(
                 child,
@@ -945,6 +946,7 @@ impl<I: Images> Launcher<I> {
         }
         self.pump();
         self.notes();
+        self.session.extend(self.captures.completed(events));
         let deleted = self.deleting.ended();
         self.session.extend(deleted);
         if let Some(restored) = self.restoring.reply() {

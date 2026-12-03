@@ -341,7 +341,8 @@ fn admission_refusal(h: Host, name: String, g: GroupRow, d: Bytes, input: operat
         }
     }
     let v = vol_read(h, name)
-    if option.is_some(v.cut) || option.is_some(v.prep) {
+    if map.contains(h.captures, name) || option.is_some(g.capture_gen) || option.is_some(v.cut) ||
+        option.is_some(v.prep) {
         return Some((BusyClass, "another deploy of the group is running"))
     }
     if let Some(adm) = v.admit {
@@ -643,6 +644,7 @@ pub fn detach(mut h: Host, conn: u64) -> List[launcher.Request] waits {
     backup_detach(mut h, conn)
     desk_detach(mut h, conn)
     let mut out: List[launcher.Request] = list.new()
+    capture_detach(mut h, conn, mut out)
     let mut mine: List[Bytes] = list.new()
     for (d, c) in h.owners {
         if c == conn {

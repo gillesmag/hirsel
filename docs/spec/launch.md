@@ -788,9 +788,12 @@ belongs only to that start. No group recording setting changes.
 A deploy racing capture either owns the group first or receives `Busy` until capture
 releases it. At the end of the requested monotonic duration from Ready, the Runner
 drains the recorded generation and starts the ordinary assembly in a fresh generation.
-Only the matching incarnation and generation may complete the drain. Recovery after
+The Place sends `PlaceDrained` on its lifecycle stream after the serving and head tasks
+have joined. The host requires this acknowledgment and a successful exit from the
+matching incarnation and generation before completing the handoff. Recovery after
 a crash retires any surviving capture child before resuming ordinary service. It never
-reissues the recording start or rolls back a later deployment. A lost or truncated tape
+reissues the recording start or rolls back a later deployment. Once the ordinary generation
+reclaims the slot, the pin lives for the host’s configured publication grace period. A lost or truncated tape
 cannot complete the request. A successful exchange returns the sealed tape under
 [Recording credentials](../recording.md#credentials).
 
@@ -2013,6 +2016,7 @@ answered `Error(Protocol)` and closes only that exchange.
 | 22 Snapshot(group) | Take the catalog snapshot of the group's store at its Ready serving place's head (STORE-SPEC §1.2 "The catalog snapshot"). It holds the group's backup slot: a deploy or backup in flight is `Error(Busy)`, and a cold group is `Error(Conflict)` naming its store directory. |
 | 24 Desk(group, incarnation, pin, frame) | One Store desk read frame for the group's served store ([RUNNER-SPEC §14.13](../../core/programs/runner/RUNNER-SPEC.md#1413-the-host-desk-service)). `incarnation` is optional, `pin` is 0 to pin the head or a pin an earlier answer gave, and `frame` is a `store.desk_frame` request body. It takes no slot: a deploy or backup in flight is `Error(Busy)`, a cold group `Error(Conflict)` naming its store directory, another incarnation `Error(UnknownGroup)`. |
 | 25 TapeCapture(group, incarnation, durationMs) | Either authenticated operator principal may request [one recorded serving start](#targeted-capture). An empty group or zero duration is `Error(Invalid)`. A missing group or mismatched incarnation is `Error(UnknownGroup)`. Success returns the complete encrypted tape on the pinned exchange. |
+| 50 TapeNext(id, offset) | Continue a capture on the same pinned connection after a nonfinal part. The 16-byte recording ID and next byte offset must match the preceding part. |
 | 30 LauncherIncident | Returns the launcher incident known to the host. Does no work. |
 | 33 SetOperatorKey(key, enabled) | Only the local `Uid` may enroll or revoke the raw Ed25519 key. A remote `Key` receives `Error(Denied)`. A key with the wrong length, a noncanonical encoding or small order is `Error(Invalid)`. |
 | 34 FenceGenesis(place, node, incarnation, generation, signature) | Verify the Fleet signature and raise the durable Place generation floor. |
@@ -2051,6 +2055,7 @@ signed assignment.
 | 6 Part(total, offset, bytes) | One in-order chunk of an encoded reply larger than one frame, from offset zero, contiguous, ending exactly at total. |
 | 17 Snapshot(G, bytes) | The codec bytes of the group's `store.CatalogSnapshot`, taken by its serving place: the host sends it `HostSnapshot` (runner `HostCommand` tag 8) and relays its `PlaceSnapshot(bytes)` (`HostReply` tag 15). |
 | 18 Desk(G, pin, reply) | The pin the frame was answered at (0 when it was refused without one) and the `store.desk_frame` reply body, from the group's serving place: the host sends it `HostDesk(ask, asker, pin, frame)` (runner `HostCommand` tag 9) with asker `DeskOperator` and relays its `PlaceDesk(ask, pin, reply, note)` (`HostReply` tag 16). |
+| 36 TapePart(id, offset, bytes, last) | A nonempty consecutive part of the encrypted Run tape. The first offset is zero. Only the final part closes the exchange. |
 | 21 LauncherIncident(incident) | An `Option[LauncherIncident]`. Incident tag 0 is `TelemetryRefusedSettings`, a Telemetry Unit exit with status 64. |
 | 24 OperatorKey(key, enabled) | Confirms the catalog synced the requested enrollment or revocation. |
 | 33 OperatorKeys(keys) | The local operator’s snapshot of the enrolled 32-byte transport keys. |

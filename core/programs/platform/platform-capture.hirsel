@@ -1,0 +1,409 @@
+// The catalog remembers only the fenced generation. The right to launch its recording
+// companion belongs to the operator exchange and never survives reconciliation.
+type CaptureStage =
+    Checking
+    | Building
+    | StoppingOld
+    | StartingCapture
+    | Timing(u64)
+    | StoppingCapture
+    | Restoring
+    | Reading(u64)
+    | AwaitingNext(u64)
+    | Abandoned
+
+type Capture {
+    conn: u64,
+    group: launcher.Group,
+    old: u64,
+    activation: u64,
+    ordinary: Bytes,
+    companion: Bytes,
+    attempt: launcher.Attempt,
+    duration_ns: u64,
+    drained: bool,
+    stage: CaptureStage
+}
+
+fn capture_of(h: Host, name: String) -> Option[Capture] {
+    match map.get(h.captures, name) {
+        Some(c) => Some(clone(c)),
+        None => None
+    }
+}
+
+fn capture_attempt(h: Host, a: launcher.Attempt) -> Option[String] {
+    for (name, c) in h.captures {
+        if same_attempt(c.attempt, a) {
+            return Some(string.from(name))
+        }
+    }
+    None
+}
+
+fn capture_owner(h: Host, conn: u64) -> Option[String] {
+    for (name, c) in h.captures {
+        if c.conn == conn {
+            return Some(string.from(name))
+        }
+    }
+    None
+}
+
+fn save_capture(mut h: Host, take c: Capture) {
+    let name = string.from(c.group.name)
+    let _ = map.remove(mut h.captures, name)
+    map.insert(mut h.captures, take name, take c)
+}
+
+fn capture_stage(mut h: Host, name: String, take stage: CaptureStage) {
+    if let Some(take owned) = map.remove(mut h.captures, name) {
+        let mut c = take owned
+        c.stage = take stage
+        save_capture(mut h, take c)
+    }
+}
+
+fn capture_fail(mut h: Host, name: String, class: operator.Class, why: String, mut out: List[
+    launcher.Request]) {
+    if let Some(c) = map.remove(mut h.captures, name) {
+        refuse(mut h, c.conn, class, why)
+        list.push(mut out, Release(c.attempt))
+        list.push(mut out, DropCapture(c.attempt))
+    }
+}
+
+fn capture_ask(mut h: Host, conn: u64, name: String, incarnation: Option[u64], ms: u64, now: Now,
+    mut out: List[launcher.Request]) waits {
+    let g = match selected_group(h, name, incarnation) {
+        Ok(take row) => take row,
+        Error(e) => {
+            refuse(mut h, conn, class_of(e), refused_text(e));
+            return
+        },
+    }
+    let Some(duration_ns) = int.checked_mul(ms, 1000000u64) else {
+        refuse(mut h, conn, InvalidClass, "capture duration exceeds the monotonic clock")
+        return
+    }
+    if h.policy.reply_bytes < 45u64 {
+        refuse(mut h, conn, FullClass, "operator reply budget cannot carry a tape header")
+        return
+    }
+    let v = vol_read(h, name)
+    if !h.binds_sent || map.contains(h.captures, name) || option.is_some(capture_owner(h, conn)) ||
+        option.is_some(g.capture_gen) || option.is_some(v.prep) || option.is_some(v.cut) ||
+        option.is_some(v.backup) || option.is_some(running_admission(v)) {
+        refuse(mut h, conn, BusyClass, "the group has an operation in progress")
+        return
+    }
+    if let Untrusted = g.author {
+        refuse(mut h, conn, DeniedClass, "an untrusted author's group has no recording build")
+        return
+    }
+    let Some(Run(gen, phase: Ready(_), selected)) = view v.run else {
+        refuse(mut h, conn, ConflictClass, "the ordinary generation is not ready")
+        return
+    }
+    if option.is_some(g.retiring) || option.is_some(g.record) || selected.assembly != g.assembly ||
+        selected.activation != g.activation || option.is_some(g.recovery) {
+        refuse(mut h, conn, ConflictClass, "capture requires the installed ordinary generation")
+        return
+    }
+    if option.is_some(g.class_template) {
+        refuse(mut h, conn, DeniedClass, "an open class child requires a packed start")
+        return
+    }
+    match serving_seat(h, name, g.incarnation) {
+        Ok((None, _)) => (),
+        Ok(_) => {
+            refuse(mut h, conn, DeniedClass, "a Bucket seat cannot be recorded");
+            return
+        },
+        Error(e) => {
+            refuse(mut h, conn, class_of(e), refused_text(e));
+            return
+        },
+    }
+    let Some(deadline) = admission_deadline(h, now) else {
+        refuse(mut h, conn, InvalidClass, "admission deadline overflow")
+        return
+    }
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(name)), fn(mut tx, e) ->
+            Result[launcher.Attempt, Refused] {
+            if option.is_some(st(store.fetch(tx, e.0.active, e.1))?) {
+                return Error(Busy(0u64))
+            }
+            fresh_attempt(mut tx, e.0)
+        })
+    }
+    let a = match decided(mut h, take made) {
+        Ok(a) => a,
+        Error(e) => {
+            refuse(mut h, conn, class_of(e), refused_text(e));
+            return
+        },
+    }
+    let group = group_of(name, g.incarnation)
+    save_capture(mut h, Capture(conn, group: clone(group), old: gen, activation: g.activation,
+        ordinary: clone(g.assembly), companion: list.new(), attempt: a, duration_ns, drained: false,
+        stage: Checking))
+    list.push(mut out, Admit(take group, a, RecordingOf(clone(g.assembly)), launcher.Approvals(
+        recording: true, foreign: list.new(), exec: list.new(), workdir: string.from(g.workdir),
+        old: Some(clone(g.assembly)), packages: clone(g.packages), publish: None), deadline))
+}
+
+fn capture_admitted(mut h: Host, name: String, a: launcher.Attempt, summary: launcher.Summary,
+    display: String, mut out: List[launcher.Request]) waits {
+    let Some(c) = capture_of(h, name) else {
+        return
+    }
+    if let Checking = c.stage {
+        if display != "" || !launcher.grants_empty(summary.grants) {
+            capture_fail(mut h, name, DeniedClass, "capture changes the installed grants", mut out)
+            return
+        }
+        let Ok(Some(g)) = group_row(h, name) else {
+            capture_fail(mut h, name, UnknownGroupClass, "the group is gone", mut out)
+            return
+        }
+        if let Some(limit) = g.memory {
+            if summary.root_limit > limit {
+                capture_fail(mut h, name, DeniedClass, "recording exceeds group memory", mut out)
+                return
+            }
+        }
+        capture_stage(mut h, name, Building)
+        list.push(mut out, Assemble(a))
+    }
+}
+
+fn capture_built(mut h: Host, name: String, key: Bytes, mut out: List[launcher.Request]) waits {
+    {
+        let Some(Capture(stage: Building, ..)) = map.get(h.captures, name) else {
+            return
+        }
+    }
+    let Some(take owned) = map.remove(mut h.captures, name) else {
+        return
+    }
+    let mut c = take owned
+    if serving_ready(h, name) != Some(c.old) {
+        refuse(mut h, c.conn, ConflictClass, "the selected generation changed during admission")
+        list.push(mut out, Release(c.attempt))
+        return
+    }
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(name), store.copy_env(c.group),
+            store.copy_env(c.old), store.copy_env(c.ordinary), store.copy_env(c.activation),
+            store.copy_env(key)), fn(mut tx, e) -> Result[(), Refused] {
+            if option.is_some(st(store.fetch(tx, e.0.active, e.1))?) {
+                return Error(Busy(0u64))
+            }
+            let (found, gen) = remark(mut tx, e.0, e.1)?
+            if found.incarnation != e.2.incarnation || gen - 1 != e.3 || found.assembly != e.4 ||
+                found.activation != e.5 || option.is_some(found.record) {
+                return Error(Exists)
+            }
+            let mut g = found
+            g.capture_gen = Some(gen)
+            st(store.put(mut tx, e.0.groups, e.1, g))?
+            st(store.put(mut tx, e.0.pins, recording_id(g.incarnation, gen),
+                Pin(assembly: clone(e.6), expires: 18446744073709551615u64)))
+        })
+    }
+    list.push(mut out, Release(c.attempt))
+    if let Error(e) = decided(mut h, take made) {
+        refuse(mut h, c.conn, class_of(e), refused_text(e))
+        return
+    }
+    c.companion = clone(key)
+    c.stage = StoppingOld
+    list.push(mut out, Command(child_of(name, c.group.incarnation, c.old), HostDrain))
+    save_capture(mut h, take c)
+}
+
+fn capture_restore(mut h: Host, name: String, mut out: List[launcher.Request]) waits {
+    set_run(mut h, name, None)
+    if let Error(e) = launch_dirty(mut h, name, false, mut out) {
+        capture_fail(mut h, name, class_of(e), refused_text(e), mut out)
+    }
+}
+
+fn capture_ended(mut h: Host, g: GroupRow, child: launcher.Child, gen: u64, e: launcher.End,
+    mut out: List[launcher.Request]) -> bool waits {
+    let Some(fence) = g.capture_gen else {
+        return false
+    }
+    if gen != fence && gen != fence - 1 {
+        return false
+    }
+    let name = string.from(child.group.name)
+    list.push(mut out, Acknowledge(clone(child)))
+    if run_gen(h, name) != Some(gen) {
+        return true
+    }
+    let Some(c) = capture_of(h, name) else {
+        capture_restore(mut h, name, mut out)
+        return true
+    }
+    let drained = match e.status {
+        Code(0i32) => c.drained,
+        _ => false,
+    }
+    if gen == c.old {
+        if let StoppingOld = c.stage {
+            if drained {
+                let recording: Bytes = clone(c.companion)
+                let ordinary: Bytes = clone(c.ordinary)
+                let a = c.attempt
+                // The explicit monotonic timer owns the stop. Disable idle unloading.
+                let Start(take launch) = serving_launch(name, g, fence, g.activation, recording,
+                    0u64, None, None, (None, false)) else {
+                    fail("expected a serving launch")
+                }
+                set_run(mut h, name, Some(Run(gen: fence, phase: Requested,
+                    selected: launcher.Selection(activation: g.activation,
+                    assembly: clone(recording)))))
+                let mut selected: Capture = clone(c)
+                selected.drained = false
+                selected.stage = StartingCapture
+                save_capture(mut h, take selected)
+                list.push(mut out, StartCapture(take launch, a, take ordinary))
+                return true
+            }
+        } else if let Abandoned = c.stage {
+            ()
+        } else {
+            return true
+        }
+    } else if let StoppingCapture = c.stage {
+        if drained {
+            capture_stage(mut h, name, Restoring)
+            capture_restore(mut h, name, mut out)
+            return true
+        }
+    }
+    capture_fail(mut h, name, ConflictClass,
+        "generation \(gen) ended before capture completed: \(status_text(e.status))", mut out)
+    capture_restore(mut h, name, mut out)
+    true
+}
+
+fn capture_ready(mut h: Host, name: String, gen: u64, now: Now, mut out: List[launcher.Request]) {
+    let Some(c) = capture_of(h, name) else {
+        return
+    }
+    match c.stage {
+        StartingCapture if gen == c.old + 1 => {
+            let at = int.saturating_add(now.mono_ns, c.duration_ns)
+            capture_stage(mut h, name, Timing(at))
+        },
+        Restoring if gen > c.old + 1 => {
+            let a = c.attempt
+            capture_stage(mut h, name, Reading(0u64))
+            list.push(mut out, ReadCapture(a, 0u64, h.policy.reply_bytes - 37u64))
+        },
+        _ => (),
+    }
+}
+
+fn capture_timer(h: Host, prior: Option[u64]) -> Option[u64] {
+    let mut first = prior
+    for (_, c) in h.captures {
+        if let Timing(at) = c.stage {
+            first = Some(match first {
+                Some(t) => order.min(t, at),
+                None => at
+            })
+        }
+    }
+    first
+}
+
+fn capture_tick(mut h: Host, now: Now, mut out: List[launcher.Request]) {
+    let mut due: List[String] = list.new()
+    for (name, c) in h.captures {
+        if let Timing(at) = c.stage {
+            if at <= now.mono_ns {
+                list.push(mut out,
+                    Command(child_of(name, c.group.incarnation, c.old + 1), HostDrain))
+                list.push(mut due, string.from(name))
+            }
+        }
+    }
+    for name in due {
+        capture_stage(mut h, name, StoppingCapture)
+    }
+}
+
+fn capture_part(mut h: Host, a: launcher.Attempt, offset: u64, take part: Bytes, final_part: bool) {
+    let Some(name) = capture_attempt(h, a) else {
+        return
+    }
+    let Some(c) = capture_of(h, name) else {
+        return
+    }
+    let Reading(expected) = c.stage else {
+        return
+    }
+    if expected != offset {
+        return
+    }
+    let conn = c.conn
+    let id = recording_id(c.group.incarnation, c.old + 1)
+    let next = offset + list.len(part)
+    if final_part {
+        let _ = map.remove(mut h.captures, name)
+    } else {
+        capture_stage(mut h, name, AwaitingNext(next))
+    }
+    say(mut h, conn, TapePartAnswer(take id, offset, take part, final_part), final_part)
+}
+
+fn capture_next(mut h: Host, conn: u64, id: Bytes, offset: u64, mut out: List[launcher.Request]) {
+    if let Some(name) = capture_owner(h, conn) {
+        if let Some(c) = capture_of(h, name) {
+            if let AwaitingNext(expected) = c.stage {
+                if offset == expected && id == recording_id(c.group.incarnation, c.old + 1) {
+                    let a = c.attempt
+                    capture_stage(mut h, name, Reading(offset))
+                    list.push(mut out, ReadCapture(a, offset, h.policy.reply_bytes - 37u64))
+                    return
+                }
+            }
+        }
+    }
+    refuse(mut h, conn, ProtocolClass, "invalid tape continuation")
+}
+
+fn capture_detach(mut h: Host, conn: u64, mut out: List[launcher.Request]) {
+    let Some(name) = capture_owner(h, conn) else {
+        return
+    }
+    let Some(c) = capture_of(h, name) else {
+        return
+    }
+    let a = c.attempt
+    match c.stage {
+        StoppingOld => capture_stage(mut h, name, Abandoned),
+        StartingCapture => {
+            list.push(mut out, Stop(child_of(name, c.group.incarnation, c.old + 1)))
+            capture_stage(mut h, name, Abandoned)
+        },
+        Timing(_) => {
+            list.push(mut out, Stop(child_of(name, c.group.incarnation, c.old + 1)))
+            capture_stage(mut h, name, Abandoned)
+        },
+        StoppingCapture => capture_stage(mut h, name, Abandoned),
+        Abandoned => (),
+        _ => {
+            let _ = map.remove(mut h.captures, name)
+        },
+    }
+    list.push(mut out, Release(a))
+    list.push(mut out, DropCapture(a))
+}

@@ -686,6 +686,12 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
             AssetsFailed(take attempt, string.from("in-process launcher"))),
         StageAssetsData(_, _) => (),
         StageAssetsEnd(_) => (),
+        StartCapture(take launch, _, _) => list.push(mut events, Refused(
+            launcher.Child(group: clone(launch.group), role: launcher.role_of(launch.mode)),
+            Mismatch)),
+        ReadCapture(attempt, _, _) => list.push(mut events,
+            CaptureFailed(attempt, "in-process launcher")),
+        DropCapture(_) => (),
         EdgeRoutes(_) => (),
         EraseSeat(..) => (),
         StartJournal(..) => (),

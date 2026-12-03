@@ -29,7 +29,7 @@ from store_tests import place_fixture, runner_manifest as manifest
 
 
 HOST_LAWS = (
-    'two_recipes_one_digest', 'pinned_recording_uses_retained_image', 'foreign_recording_refused',
+    'targeted_capture', 'two_recipes_one_digest', 'pinned_recording_uses_retained_image', 'foreign_recording_refused',
     'missing_store_mount', 'install_child', 'install_child_crash', 'cutover_survives_host_loss',
     'cold_wake_trigger', *BUCKET_HOST_LAWS,
 )
@@ -48,7 +48,17 @@ def host_law(args, root, work, engine, name):
     operator = state / 'operator.sock'
 
     recovery_law = name == 'cutover_survives_host_loss'
-    entry = {'cutover_survives_host_loss': 'identity_main', 'cold_wake_trigger': 'cold_wake_main'}.get(name, 'host_main')
+    capture = name == 'targeted_capture'
+    capture_env = os.environ.copy()
+    if capture:
+        key_path = work / 'export-key'
+        key_path.write_bytes(os.urandom(32))
+        key_path.chmod(0o600)
+        capture_env['HIRSEL_TAPE_KEY_FILE'] = str(key_path)
+        secret_path = work / 'secret'
+        secret_path.write_bytes(os.urandom(32))
+        secret_path.chmod(0o600)
+    entry = {'targeted_capture': 'capture_main', 'cutover_survives_host_loss': 'identity_main', 'cold_wake_trigger': 'cold_wake_main'}.get(name, 'host_main')
     package = place_fixture(work / 'fixture', json.loads(manifest_path.read_text()),
                             f'hirsel.ai/store_crash@1/runner_crash/{entry}')
 
@@ -58,13 +68,15 @@ def host_law(args, root, work, engine, name):
                    '--code-store', str(publish_store), '--store', str(work / 'publish-cache'),
                    '--set', f'build.root_limit={root_limit}', '--set', f'place.n_place={n_place}', '--dir', 'live',
                    '--grant', 'Net=Listen 127.0.0.0/8 0-65535']
+        if capture:
+            command += ['--grant', f'Secret:key=file:{secret_path} verify']
         for capability in ('Clock', 'Random', 'Telemetry', 'Tasks', 'Process', 'Stderr'):
             command += ['--grant', capability]
         return checked(command, engine=engine, case=f'{name}:publish-{n_place}').stdout.strip()
 
     old_n_place, new_n_place = 1048576, 2097152
     old_recipe = publish(old_n_place)
-    if name in ('missing_store_mount', 'install_child', 'cold_wake_trigger'):
+    if name in ('missing_store_mount', 'install_child', 'cold_wake_trigger', 'targeted_capture'):
         new_recipe = old_recipe
     else:
         new_recipe = publish(old_n_place, 269484032) if recovery_law else publish(new_n_place)
@@ -93,7 +105,7 @@ def host_law(args, root, work, engine, name):
             command = [compiler, 'dev', 'launcher', '--control', str(state / 'launcher.sock'), '--operator-listen', str(state / 'operator.sock'), '--state', str(state), '--set', 'host.max_places=1']
             if idle_ms is not None:
                 command += ['--set', f'host.idle_ms={idle_ms}']
-            host = subprocess.Popen(command, stdout=log, stderr=log)
+            host = subprocess.Popen(command, stdout=log, stderr=log, env=capture_env)
             try:
                 deadline = time.monotonic() + 120
                 while time.monotonic() < deadline and host.poll() is None and not listening(operator):
@@ -119,6 +131,14 @@ def host_law(args, root, work, engine, name):
     def outcome(command, case):
         env = submit_fixture(command, run=lambda cmd, **opts: run_case(case, engine, cmd, **opts))
         return env['operation']['request_id'], env['result']
+
+    if capture:
+        from runner_targeted_capture import capture_law
+        with running_host(idle_ms=300000):
+            _, installed = outcome(register, 'targeted_capture:register')
+            capture_law(compiler, state, work, context, address, ready, capture_env,
+                        secret_path, installed)
+        return
 
     if name == 'cold_wake_trigger':
         return cold_wake_trigger(compiler, engine, state, address, old_n_place, register, running_host, outcome, ready)

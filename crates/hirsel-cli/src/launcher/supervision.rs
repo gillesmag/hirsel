@@ -536,6 +536,7 @@ impl ChildSupervisor {
         let Some(process) = kept.process.as_mut() else {
             return false;
         };
+        let draining = *command == HostCommand::Drain;
         let accepting = *command == HostCommand::StoreAccepted;
         if accepting {
             match self.control.opening(control::Open::CatalogAccepted(child)) {
@@ -567,7 +568,10 @@ impl ChildSupervisor {
             return false;
         }
         let front_delivered = front_pending && !conn.offering_front();
-        if self.finish_open(child) || front_delivered {
+        let opened = self.finish_open(child);
+        if draining {
+            self.deselect_serving(child);
+        } else if opened || front_delivered {
             self.sync_front(&child.group);
         }
         true

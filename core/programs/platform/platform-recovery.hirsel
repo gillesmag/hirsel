@@ -676,6 +676,48 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
         return
     }
     let name = string.from(c.group.name)
+    if let Some(fence) = g.capture_gen {
+        // An open delivered after recovery requested Stop must never route the survivor.
+        if gen == fence || gen == fence - 1 {
+            let Some(capture) = capture_of(h, name) else {
+                return
+            }
+            if let PlaceDrained = reply {
+                let expected = match capture.stage {
+                    StoppingOld => gen == capture.old,
+                    StoppingCapture => gen == fence,
+                    _ => false,
+                }
+                if expected {
+                    let mut done: Capture = clone(capture)
+                    done.drained = true
+                    save_capture(mut h, take done)
+                }
+                return
+            }
+            if gen != fence {
+                return
+            }
+            match capture.stage {
+                StartingCapture => (),
+                Timing(_) => (),
+                _ => return
+            }
+            let valid = match reply {
+                PlaceOpened(ready) => ready.version == g.activation && g.store_id == Some((
+                    ready.store_hi, ready.store_lo)),
+                PlaceStoreMismatch(..) => false,
+                PlaceCurrent(..) => false,
+                _ => true,
+            }
+            if !valid {
+                capture_fail(mut h, name, ConflictClass,
+                    "the capture opened another Store or activation", mut out)
+                list.push(mut out, Kill(clone(c)))
+                return
+            }
+        }
+    }
     if let PlaceOpened(ready) = reply {
         let is_current = run_gen(h, name) == Some(gen)
         let candidate = cut_of(h, name)
@@ -809,6 +851,7 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
                         if let Ready(_) = run.phase {
                             ()
                         } else {
+                            capture_ready(mut h, name, gen, now, mut out)
                             record_event(mut h, c.group.incarnation, Some(gen), Some(ready.version),
                                 None, ReadyLifecycle)
                         }
@@ -865,6 +908,13 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
     h.upgrades = map.new()
     while list.len(h.publishes) != 0u64 {
         publish_finish(mut h, 0u64, place_unavailable(), mut out)
+    }
+    let mut captures: List[String] = list.new()
+    for (name, _) in h.captures {
+        list.push(mut captures, string.from(name))
+    }
+    for name in captures {
+        capture_fail(mut h, name, ConflictClass, "launcher session changed", mut out)
     }
     let mut names: List[String] = list.new()
     for (name, _) in h.vol {
@@ -946,6 +996,21 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
         let Some(w) = wake_row(h, name) else {
             stop_or_ack(c, s.phase, mut out);
             continue
+        }
+        if let Some(fence) = group.capture_gen {
+            if gen == fence || gen == fence - 1 {
+                if let Exited(_) = s.phase {
+                    list.push(mut out, Acknowledge(clone(c)))
+                } else {
+                    // Hold the Dirty slot until this child really exits. Inventory contains at
+                    // most one live member of this pair because the successor waits for Ended.
+                    set_run(mut h, name, Some(Run(gen, phase: Started, selected: launcher.Selection(
+                        activation: group.activation, assembly: clone(group.assembly)))))
+                    list.push(mut out, SuspendServing(clone(c)))
+                    list.push(mut out, Stop(clone(c)))
+                }
+                continue
+            }
         }
         let authoritative = match w.wake {
             Dirty(a) => a == gen,

@@ -16,6 +16,7 @@ pub opaque type Policy: cross {
     event_retention: u64,
     event_page: u64,
     interval_ns: u64,
+    publication_grace_s: u64,
     place_key_bytes: u64,
     place_seed_bytes: u64,
     place_publish_cpu_seconds: u64,
@@ -98,8 +99,8 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
     }
     let interval = policy_number(gc.interval, DEFAULT_INTERVAL, all / 1000000000,
         "host.gc.interval")?
-    let _ = policy_number(gc.publication_grace, DEFAULT_PUBLICATION_GRACE, all / 1000000000,
-        "host.gc.publication_grace")?
+    let publication_grace_s = policy_number(gc.publication_grace, DEFAULT_PUBLICATION_GRACE, all /
+        1000000000, "host.gc.publication_grace")?
     let places = match input.places {
         Some(v) => v,
         None => PlacesSettings(key_bytes: None, seed_bytes: None, image_bytes: None, publish: None),
@@ -137,9 +138,9 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         backoff_max_ns: max * 1000000000, healthy_reset_ns: healthy_reset * 1000000000,
         source_bytes: source_bytes, manifest_bytes: manifest_bytes, reply_bytes: reply_bytes,
         operator_bounds: None, workload_page, event_retention, event_page, interval_ns: interval *
-        1000000000, place_key_bytes, place_seed_bytes, place_publish_cpu_seconds,
-        place_publish_memory_bytes, place_publish_wall_ms, place_publish_slots, place_image_bytes,
-        certs: match input.edge_keks {
+        1000000000, publication_grace_s, place_key_bytes, place_seed_bytes,
+        place_publish_cpu_seconds, place_publish_memory_bytes, place_publish_wall_ms,
+        place_publish_slots, place_image_bytes, certs: match input.edge_keks {
         Some(n) => n != 0,
         None => false,
     }, fleet_listen: match input.fleet {

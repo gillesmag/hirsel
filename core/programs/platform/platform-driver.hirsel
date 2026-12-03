@@ -155,7 +155,7 @@ pub fn timers(h: Host) -> Timers waits {
             }
         }
     }
-    let mut mono: Option[u64] = None
+    let mut mono: Option[u64] = capture_timer(h, None)
     for (name, v) in h.vol {
         if let Some(adm) = v.admit {
             if let Some(deadline) = active_admission_deadline(adm) {

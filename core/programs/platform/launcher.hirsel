@@ -110,6 +110,7 @@ pub type Input: codec + send =
     | Source(Bytes, bool)
     | Recovered(Bytes)
     | HubSource(Bytes, u64)
+    | RecordingOf(Bytes)
 
 // Submitted source: the files of a workspace whose root holds its `hirsel.hcfg` and
 // `hirsel.lock`, the package directory to publish within it, and the `--grant` and `--dir`
@@ -411,6 +412,9 @@ pub type Request: codec + send =
     | StageAssets(Group, Attempt, String, List[String], List[ManifestFile], u64)
     | StageAssetsData(Attempt, Bytes)
     | StageAssetsEnd(Attempt)
+    | StartCapture(Launch, Attempt, Bytes)
+    | ReadCapture(Attempt, u64, u64)
+    | DropCapture(Attempt)
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
 // Place is registered under it (never registered, or removed), the Place is registered and
@@ -515,6 +519,8 @@ pub type Event: codec + send =
     | AssetsNeed(Attempt, List[Bytes], bool)
     | AssetsStaged(Attempt)
     | AssetsFailed(Attempt, String)
+    | CapturePart(Attempt, u64, Bytes, bool)
+    | CaptureFailed(Attempt, String)
 
 pub fn role_of(m: Mode) -> Role noalloc {
     match m {
@@ -950,6 +956,9 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         StageAssets(_, _, _, _, _, _) => (),
         StageAssetsData(_, _) => (),
         StageAssetsEnd(_) => (),
+        StartCapture(take launch, _, _) => return handle(mut f, Start(take launch)),
+        ReadCapture(_, _, _) => (),
+        DropCapture(_) => (),
         EdgeRoutes(_) => (),
         StartJournal(..) => (),
         JournalDecision(..) => (),

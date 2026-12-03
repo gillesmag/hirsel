@@ -107,6 +107,20 @@ fn refused(mut h: Host, c: launcher.Child, why: launcher.Refusal, now: Now, mut 
     if run_gen(h, name) != Some(gen) {
         return
     }
+    if let Some(capture) = capture_of(h, name) {
+        if gen == capture.old + 1 {
+            if let FrontCapacity(..) = why {
+                capture_stage(mut h, name, Abandoned)
+            } else {
+                capture_fail(mut h, name, ConflictClass, refusal_text(why), mut out)
+                capture_restore(mut h, name, mut out)
+            }
+            return
+        }
+        if let Restoring = capture.stage {
+            capture_fail(mut h, name, ConflictClass, refusal_text(why), mut out)
+        }
+    }
     match why {
         Retiring => set_run(mut h, name, None),
         Held => unsuccessful(mut h, name, "held", true, now, mut out),

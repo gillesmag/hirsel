@@ -1,8 +1,9 @@
 pub(super) use hirsel_core_net::ready::Event as ReadyEvent;
 use hirsel_core_net::ready::{Event, Ready, Selector, Trigger};
 use std::cell::Cell;
+use std::fs::File;
 use std::io;
-use std::os::fd::RawFd;
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -144,4 +145,14 @@ impl Drop for Watch {
     fn drop(&mut self) {
         let _ = self.set(Ready::EMPTY);
     }
+}
+
+pub(super) fn pipe() -> io::Result<(File, OwnedFd)> {
+    let (read, write) = hirsel_host_tools::pipe()?;
+    // The writer is the child's; only the reader is nonblocking.
+    // SAFETY: fcntl on an owned descriptor.
+    if unsafe { libc::fcntl(read.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((File::from(read), write))
 }

@@ -402,6 +402,7 @@ pub type Ask: codec + send =
     // StreamGrant(grant): the controller's signed grant for one of this catalog's requests.
     | StreamGrantAsk(StreamGrant)
     | StreamNonUseAsk(StreamCoverage, Bytes)
+    | TapeNextAsk(Bytes, u64)
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -830,7 +831,6 @@ pub type Class: codec + send =
     | ExhaustedClass
     | RedClass
     | UnknownActivationClass
-    | CaptureUnsupportedClass
 
 // Which facts a decision has computed: the admission facts only (grants, approvals), or
 // every fact after prepare. A class stage holds a deploy whose group document changes, adds
@@ -981,6 +981,7 @@ pub type Answer: codec + send =
     | OperatorKeysAnswer(List[Bytes])
     | StreamNeedAnswer(Option[StreamGrant])
     | StreamNonUseAnswer(Bytes)
+    | TapePartAnswer(Bytes, u64, Bytes, bool)
 
 pub fn terminal(p: Phase) -> bool {
     match p {

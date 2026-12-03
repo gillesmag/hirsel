@@ -426,13 +426,13 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             "tape capture requires a positive duration"),
         TapeCaptureAsk(name, _, _) if name == "" => refuse(mut h, conn, InvalidClass,
             "tape capture requires a group name"),
-        TapeCaptureAsk(name, incarnation, _) => {
-            match selected_group(h, name, incarnation) {
-                Ok(_) => refuse(mut h, conn, CaptureUnsupportedClass,
-                    "the Runner selects recording at serving start and cannot capture for a duration"),
-                Error(e) => refuse(mut h, conn, class_of(e), refused_text(e)),
-            }
-        },
+        TapeCaptureAsk(_, _, _) if !pinned => refuse(mut h, conn, DeniedClass,
+            "tape capture requires a pinned catalog"),
+        TapeCaptureAsk(name, incarnation, ms) => capture_ask(mut h, conn, name, incarnation, ms,
+            now, mut out),
+        TapeNextAsk(_, _) if !pinned => refuse(mut h, conn, DeniedClass,
+            "tape continuation requires a pinned catalog"),
+        TapeNextAsk(id, offset) => capture_next(mut h, conn, id, offset, mut out),
     }
     notify(mut h)
     notify_upgrades(mut h, mut out)

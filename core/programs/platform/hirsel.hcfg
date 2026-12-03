@@ -28,6 +28,7 @@ pkg_v1.Package(
         ("platform-prepare.hirsel", "platform"),
         ("platform-admitted.hirsel", "platform"),
         ("platform-operator.hirsel", "platform"),
+        ("platform-capture.hirsel", "platform"),
         ("platform-desk.hirsel", "platform"),
         ("platform-groups.hirsel", "platform"),
         ("platform-bucket-cutover.hirsel", "platform"),

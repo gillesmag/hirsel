@@ -47,6 +47,7 @@ pub(crate) fn retain_command(helper: &Path, store: &File) -> io::Result<Command>
 }
 
 pub(crate) fn hide_credentials(command: &mut Command) {
+    command.env_remove("HIRSEL_TAPE_KEY_FILE");
     for role in [
         "HIRSEL_ARCHIVE_READ",
         "HIRSEL_ARCHIVE_HOLD",

@@ -222,10 +222,47 @@ fn recording_image_requires_capture_to_serve() {
     assert_eq!(
         launcher.take_events(),
         [Event::Refused(
-            serving_child(group, 2),
+            serving_child(group.clone(), 2),
             Refusal::Image(format!(
                 "assembly {assembly}: serving capture requires a recording image"
             ))
+        )]
+    );
+    // Two valid assemblies still cannot make a capture across recipes.
+    use super::objects::AssembledArtifact;
+    use hirsel_core_driver::AssemblyRecord;
+    use hirsel_core_ids::ContentHash;
+    let objects = state.join("objects");
+    fs::create_dir(&objects).unwrap();
+    let records = super::objects::Records::open(&objects).unwrap();
+    let ordinary_recipe = ContentHash([1; 32]);
+    let other_recipe = ContentHash([2; 32]);
+    let retained = |recipe, recording| {
+        let bytes = b"fixture image";
+        let record =
+            AssemblyRecord::new(recipe, ordinary_recipe, ordinary_recipe, bytes, recording);
+        records
+            .put_assembly(&record, AssembledArtifact::Executable(bytes))
+            .unwrap();
+        record.identity.0.to_vec()
+    };
+    let ordinary = retained(ordinary_recipe, false);
+    let Request::Start(mut launch) =
+        start_req(group.clone(), 0, work, Mode::Serving(3, serve(1, None)))
+    else {
+        unreachable!()
+    };
+    launch.assembly = retained(other_recipe, true);
+    launcher.handle(Request::StartCapture(
+        launch,
+        super::session::Attempt { hi: 0, lo: 3 },
+        ordinary,
+    ));
+    assert_eq!(
+        launcher.take_events(),
+        [Event::Refused(
+            serving_child(group, 3),
+            Refusal::Image("capture requires the recording build of the installed recipe".into())
         )]
     );
     assert!(!work.join("child-started").exists());

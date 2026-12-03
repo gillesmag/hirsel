@@ -174,8 +174,8 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
         clock_s: 0u64, observed_ms: 0u64, observed_mono_ns: 0u64, event_sequence: 0u64,
         launcher_incident: None, events: take events, collecting: Unfenced, owners: map.new(),
         shown: map.new(), outbox: list.new(), later: list.new(), unsynced: None, failed: false,
-        next_backup: 1u64, desks: map.new(), next_desk: 1u64, publishes: list.new(),
-        upgrades: map.new(), next_publish: 1u64, toolchain: list.new(),
+        next_backup: 1u64, captures: map.new(), desks: map.new(), next_desk: 1u64,
+        publishes: list.new(), upgrades: map.new(), next_publish: 1u64, toolchain: list.new(),
         node: NodeRow(enrolled: None, incarnation: 0u64), attestation_seed: list.new(),
         attached_bucket: None, pending_bucket: None, link: link_idle(), placement: None,
         routes_sent: None, listeners: map.new(), journal: journal_idle())

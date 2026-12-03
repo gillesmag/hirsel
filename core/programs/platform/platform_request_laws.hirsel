@@ -57,32 +57,115 @@ fn ungated(input: operator.Input) -> operator.BeginInput {
 }
 
 @test
-fn operator_capture_leaves_the_serving_generation_alone(c: Clock, rnd: Random) -> Result[(),
-    ()] waits {
+fn operator_capture_owns_one_serving_generation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     add(mut r, "g", "t")
     op_wake(mut r, "g")
-    let serving = last(r, "g")
     answer_opened(mut r, "g", 1u64)
-    let before = list.len(r.asked)
+    let old = last(r, "g")
     let catalog = store.identity(r.h.db)
-    // TapeCapture("g", Some(incarnation), 60000 ms), followed by an absent incarnation.
-    let mut capture: Bytes = list.new()
-    assert(
-        std.hex.decode(mut capture, b"19000000010000006701000000010000000000000060ea000000000000"))
-    let mut missing: Bytes = list.new()
-    assert(
-        std.hex.decode(mut missing, b"19000000010000006701000000020000000000000060ea000000000000"))
+    let capture = operator.ask_bytes(TapeCaptureAsk("g", Some(old.group.incarnation), 100u64))
     send(mut r, 100u64, PinnedAsk(catalog.hi, catalog.lo, clone(capture)))
-    send(mut r, 101u64, PinnedAsk(catalog.hi, catalog.lo, take missing))
-    send(mut r, 102u64, PinnedAsk(catalog.hi, catalog.lo ^ 1u64, take capture))
-    let refusal = option.unwrap(error_on(r, 100u64))
-    expect(class_bytes(refusal) == b"\x0f\x00\x00\x00", "expected a typed capture refusal")
-    expect(errored(r, 101u64, UnknownGroupClass), "capture did not pin the incarnation")
-    expect(errored(r, 102u64, ConflictClass), "capture reached a different catalog")
-    expect(list.len(r.asked) == before && launcher.same_child(last(r, "g"), serving),
-        "capture changed the serving generation")
+    send(mut r, 101u64, PinnedAsk(catalog.hi, catalog.lo, clone(capture)))
+    send(mut r, 102u64, PinnedAsk(catalog.hi, catalog.lo ^ 1u64, clone(capture)))
+    send(mut r, 103u64, PinnedAsk(catalog.hi, catalog.lo,
+        operator.ask_bytes(TapeCaptureAsk("g", Some(old.group.incarnation + 1), 100u64))))
+    expect(errored(r, 101u64, BusyClass), "a second operator acquired the same start")
+    expect(errored(r, 102u64, ConflictClass), "capture accepted a different catalog")
+    expect(errored(r, 103u64, UnknownGroupClass), "capture crossed incarnations")
+    let deploy = begin_with(mut r, request_id(200u64), AttestedInput(image_two(), b"recipe"))
+    expect(errored(r, deploy, BusyClass), "a deploy overtook capture admission")
+    let (a, input) = option.unwrap(last_admit(r))
+    let RecordingOf(ordinary) = input else {
+        fail("capture did not admit the installed recipe")
+    }
+    expect(ordinary == image() && serving_ready(r.h, "g") == Some(1u64), "admission stopped OLD")
+    feed(mut r, [Admitted(a, image(), summary_of(10u64, 10u64, launcher.no_grants()), "")])
+    feed(mut r, [Assembled(a, image_two(), image_two(), 2u64, 3u64)])
+    expect(is_dirty(r, "g", 2u64) && list.len(r.starts) == 1, "recording launched before the drain")
+    feed(mut r, [Placed(clone(old), PlaceDrained)])
+    finish(mut r, old, Code(0i32), None)
+    let recorded = last(r, "g")
+    expect(launcher.same_child(recorded, child_of("g", old.group.incarnation, 2u64)),
+        "capture did not hand off to exactly one new generation")
+    let id = recording_id(old.group.incarnation, 2u64)
+    let Found(pin) = must(resolve_pin(r.h, id, r.h.clock_s), "capture pin") else {
+        fail("no pin")
+    }
+    expect(pin == image_two(), "capture pin names the ordinary image")
+    answer_opened(mut r, "g", 1u64)
+    let Some(deadline) = timers(r.h).mono_ns else {
+        fail("capture has no stop timer")
+    }
+    expect(deadline == r.now.mono_ns + 100000000u64, "timer does not start at Ready")
+    r.now.mono_ns = deadline
+    let requests = tick(mut r.h, r.now)
+    expect(list.any(requests, fn(q: launcher.Request) -> bool {
+        match q {
+            Command(child, HostDrain) => launcher.same_child(child, recorded),
+            _ => false
+        }
+    }), "timer stopped a different generation")
+    pump(mut r, take requests)
+    feed(mut r, [Placed(clone(recorded), PlaceDrained)])
+    finish(mut r, recorded, Code(0i32), None)
+    answer_opened(mut r, "g", 1u64)
+    let g = option.unwrap(must(group_row(r.h, "g"), "ordinary group"))
+    expect(g.assembly == ordinary && g.activation == 1 && option.is_none(g.record) && serving_ready(
+        r.h, "g") == Some(3u64), "ordinary release was not restored")
+    feed(mut r, [CapturePart(a, 0u64, b"part", false)])
+    send(mut r, 104u64,
+        PinnedAsk(catalog.hi, catalog.lo, operator.ask_bytes(TapeNextAsk(clone(id), 4u64))))
+    expect(errored(r, 104u64, ProtocolClass), "another connection read a capture part")
+    send(mut r, 100u64,
+        PinnedAsk(catalog.hi, catalog.lo, operator.ask_bytes(TapeNextAsk(clone(id), 4u64))))
+    feed(mut r, [CapturePart(a, 4u64, b"last", true)])
+    expect(list.any(r.got, fn(s: Sent) -> bool {
+        match s.answer {
+            TapePartAnswer(which, 4u64, part, true) => s.conn == 100u64 && which == id && part ==
+                b"last" && s.close,
+            _ => false
+        }
+    }), "the last part did not reach the capture owner")
     unplug(mut r)
+    Ok(())
+}
+
+@test
+fn operator_capture_crash_restores_ordinary(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 1u64)
+    add(mut r, "g", "t")
+    op_wake(mut r, "g")
+    answer_opened(mut r, "g", 1u64)
+    let old = last(r, "g")
+    let catalog = store.identity(r.h.db)
+    let ask = operator.ask_bytes(TapeCaptureAsk("g", Some(old.group.incarnation), 100u64))
+    send(mut r, 100u64, PinnedAsk(catalog.hi, catalog.lo, take ask))
+    let (a, _) = option.unwrap(last_admit(r))
+    feed(mut r, [Admitted(a, image(), summary_of(10u64, 10u64, launcher.no_grants()), "")])
+    feed(mut r, [Assembled(a, image_two(), image_two(), 2u64, 3u64)])
+    feed(mut r, [Placed(clone(old), PlaceDrained)])
+    finish(mut r, old, Code(0i32), None)
+    answer_opened(mut r, "g", 1u64)
+    let recorded = last(r, "g")
+    let mut back = restart(take r, 1u64)
+    expect(list.len(back.starts) == 0 && list.any(back.asked, fn(q: launcher.Request) -> bool {
+        match q {
+            Stop(ch) => match ch.role {
+                Serving(2u64) => true,
+                _ => false
+            },
+            _ => false
+        }
+    }), "recovery did not wait for the surviving recording to stop")
+    finish(mut back, recorded, Code(0i32), Some(None))
+    answer_opened(mut back, "g", 1u64)
+    expect(list.len(back.sent) == 1 && back.sent[0u64].assembly == image() && serving_ready(back.h,
+        "g") == Some(3u64), "recovery reissued the recording selection")
+    feed(mut back, [Ended(clone(recorded),
+        launcher.End(status: Code(0i32), report: Some(None), readable: false))])
+    expect(serving_ready(back.h, "g") == Some(3u64), "a stale capture end displaced recovery")
+    unplug(mut back)
     Ok(())
 }
 

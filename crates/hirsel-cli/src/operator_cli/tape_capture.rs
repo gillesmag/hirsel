@@ -6,6 +6,7 @@ use super::{
 use crate::operator::{Answer, Ask};
 use hirsel_cli_args::{Request, TapeCaptureOption as O, wait_duration};
 use serde_json::json;
+use std::io::Write;
 
 pub(crate) fn run(req: Request<O>) -> i32 {
     let json = req.options.contains(&O::Json);
@@ -46,11 +47,54 @@ fn capture(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         .ok_or_else(|| Failure::input("group", "expected NAME[@INCARNATION]"))?;
     env.target = json!({"kind":"host","authority":format!("{authority:032x}"),
         "group":name,"incarnation":incarnation.map(|value| value.to_string())});
-    match target.exchange(
+    let mut conn = target.open(authority, None)?;
+    conn.set_read_timeout(None).map_err(Failure::io)?;
+    let dir = std::env::current_dir().map_err(Failure::io)?;
+    let mut staged = tempfile::NamedTempFile::new_in(&dir).map_err(Failure::io)?;
+    target.send(
+        &mut conn,
         authority,
-        &Ask::TapeCapture(name.to_owned(), incarnation, duration_ms),
-    )? {
-        Answer::Error(class, detail) => Err(Failure::authority(class, detail)),
-        _ => Err(Failure::damaged("expected a tape capture answer")),
+        &Ask::TapeCapture(name.into(), incarnation, duration_ms),
+    )?;
+    let mut transfer = None;
+    let mut offset = 0u64;
+    loop {
+        match conn
+            .recv()
+            .map_err(Failure::io)?
+            .ok_or_else(Failure::disconnected)?
+        {
+            Answer::Error(class, detail) => return Err(Failure::authority(class, detail)),
+            Answer::TapePart(id, at, part, last)
+                if id.len() == 16
+                    && at == offset
+                    && transfer.as_ref().is_none_or(|expected| expected == &id)
+                    && !part.is_empty() =>
+            {
+                if at == 0 && !part.starts_with(b"HTSEAL1\0") {
+                    return Err(Failure::damaged("expected a sealed Run tape"));
+                }
+                staged.write_all(&part).map_err(Failure::io)?;
+                offset = offset
+                    .checked_add(part.len() as u64)
+                    .ok_or_else(|| Failure::damaged("capture offset overflow"))?;
+                if last {
+                    let path = dir.join(format!(
+                        "capture-{authority:032x}-{}.tape",
+                        hirsel_core_ids::hex::encode(&id)
+                    ));
+                    staged.as_file().sync_all().map_err(Failure::io)?;
+                    staged
+                        .persist_noclobber(&path)
+                        .map_err(|e| Failure::io(e.error))?;
+                    env.result = json!({"path":path, "bytes":offset.to_string()});
+                    env.outcome = json!({"kind":"Sealed","effect":"recorded"});
+                    return Ok(());
+                }
+                transfer = Some(id.clone());
+                target.send(&mut conn, authority, &Ask::TapeNext(id, offset))?;
+            }
+            _ => return Err(Failure::damaged("unexpected capture part")),
+        }
     }
 }

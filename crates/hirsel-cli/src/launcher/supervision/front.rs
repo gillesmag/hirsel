@@ -43,11 +43,15 @@ use super::control::Input;
 
 impl ChildSupervisor {
     pub(in crate::launcher) fn suspend_serving(&mut self, child: &Child) {
-        if let Role::Serving(_) = child.role {
-            if self.control.change_front(Input::SuspendFront(child)) {
-                self.withdraw_front(&child.group);
-            }
+        if matches!(child.role, Role::Serving(_)) {
+            self.deselect_serving(child);
             self.signal(child, libc::SIGTERM);
+        }
+    }
+
+    pub(super) fn deselect_serving(&mut self, child: &Child) {
+        if self.control.change_front(Input::SuspendFront(child)) {
+            self.withdraw_front(&child.group);
         }
     }
 
