@@ -488,6 +488,84 @@ class GlibcBaseline(unittest.TestCase):
             self.check('strong-glibc239')
 
 
+class SharedLibraries(unittest.TestCase):
+    CLANG_CPP = 'libclang-cpp.so.23.1'
+    LLVM = 'libLLVM.so.23.1'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build = distribution_build()
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.prefix = self.root / 'prefix'
+        for directory in ('compute/bin', 'compute/lib', 'lib', 'libexec/hirsel'):
+            (self.prefix / directory).mkdir(parents=True)
+
+    def library(self, path):
+        shutil.copyfile(GlibcBaseline.FIXTURES / 'weak-dynsym', path)
+
+    def check(self, *needed, relative='compute/bin/clang', search_paths=()):
+        facts = '\n'.join([*(f' (NEEDED) Shared library: [{name}]' for name in ('libc.so.6', *needed)),
+                           *(f' ({tag}) Library {tag.lower()}: [{path}]' for tag, path in search_paths)])
+        with patch.object(self.build.subprocess, 'check_output', return_value=facts):
+            self.build.check_shared_libraries(self.prefix, [(relative, self.prefix / relative)],
+                                              'x86_64-unknown-linux-gnu')
+
+    def test_accepts_bundled_libraries_in_runpath_or_rpath(self):
+        self.library(self.prefix / 'compute/lib' / self.CLANG_CPP)
+        self.library(self.prefix / 'compute/lib' / self.LLVM)
+        for tag, path in [('RUNPATH', '$ORIGIN/missing:$ORIGIN/../lib'), ('RPATH', '${ORIGIN}/../lib')]:
+            with self.subTest(tag=tag):
+                self.check(self.CLANG_CPP, self.LLVM, search_paths=[(tag, path)])
+
+    def test_other_bundle_directory_or_missing_file_cannot_satisfy_needed(self):
+        self.library(self.prefix / 'lib' / self.LLVM)
+        with self.assertRaisesRegex(SystemExit, r'undeclared shared libraries.*libLLVM'):
+            self.check(self.LLVM, search_paths=[('RUNPATH', '$ORIGIN/../lib')])
+
+    def test_rejects_non_elf_or_shadowed_library(self):
+        (self.prefix / 'compute/bin' / self.CLANG_CPP).write_text('plain text')
+        self.library(self.prefix / 'compute/lib' / self.CLANG_CPP)
+        with self.assertRaisesRegex(SystemExit, r'undeclared shared libraries.*libclang-cpp'):
+            self.check(self.CLANG_CPP, search_paths=[('RUNPATH', '$ORIGIN:$ORIGIN/../lib')])
+
+    def test_rejects_missing_escaping_or_absolute_search_path(self):
+        (self.root / 'outside').mkdir()
+        self.library(self.root / 'outside' / self.CLANG_CPP)
+        self.library(self.prefix / 'compute/lib' / self.CLANG_CPP)
+        for paths in ([], [('RUNPATH', '$ORIGIN/../../../outside:$ORIGIN/../lib')],
+                      [('RUNPATH', str(self.prefix / 'compute/lib'))],
+                      [('RUNPATH', '$ORIGIN/../lib]')],
+                      [('RPATH', '$ORIGIN/../lib'), ('RUNPATH', '')]):
+            with self.subTest(paths=paths), self.assertRaisesRegex(SystemExit, r'undeclared shared libraries.*libclang-cpp'):
+                self.check(self.CLANG_CPP, search_paths=paths)
+
+    def test_rejects_library_symlink_leaving_prefix(self):
+        outside = self.root / self.CLANG_CPP
+        self.library(outside)
+        (self.prefix / 'compute/lib' / self.CLANG_CPP).symlink_to(outside)
+        with self.assertRaisesRegex(SystemExit, r'undeclared shared libraries.*libclang-cpp'):
+            self.check(self.CLANG_CPP, search_paths=[('RUNPATH', '$ORIGIN/../lib')])
+
+    def test_rejects_undeclared_host_library(self):
+        for name in ('libcrypto.so.3', 'libc.so.6]other'):
+            with self.subTest(name=name), self.assertRaisesRegex(SystemExit, 'undeclared shared libraries'):
+                self.check(name, search_paths=[('RUNPATH', '$ORIGIN/../lib')])
+
+    def test_pack_host_requires_floor_libraries_and_no_search_paths(self):
+        relative = 'libexec/hirsel/pack_host'
+        self.check(relative=relative)
+        self.library(self.prefix / 'lib' / self.LLVM)
+        with self.assertRaisesRegex(SystemExit, r'pack_host needs undeclared shared libraries.*libLLVM'):
+            self.check(self.LLVM, relative=relative)
+        for tag in ('RUNPATH', 'RPATH'):
+            with self.subTest(tag=tag), self.assertRaisesRegex(SystemExit, r'pack_host carries a library search path'):
+                self.check(relative=relative, search_paths=[(tag, '')])
+
+
 class Citations(unittest.TestCase):
     def test_braces_and_line_ranges_name_each_file(self):
         text = ('| Source | Adapted | Where in this tree | Upstream revision | License |\n|---|---|---|---|---|\n'

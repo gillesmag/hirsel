@@ -108,11 +108,41 @@ def check_glibc(prefix, worker=None, *, target=HOST_TARGET):
         if header[4:6] != b'\x02\x01' or int.from_bytes(header[18:20], 'little') != expected:
             raise SystemExit(f'{relative}: expected ELF for {image_target}')
     check_glibc_elfs(elfs, required, target=target)
-    check_shared_libraries(elfs, target)
+    check_shared_libraries(prefix, elfs, target)
 
 
-def check_shared_libraries(elfs, target):
-    """Check the ELF loader and DT_NEEDED entries against the published floor."""
+def bundled_library_dirs(prefix, path, search_path):
+    directories = []
+    for entry in search_path.split(':'):
+        origin = re.fullmatch(r'(?:\$ORIGIN|\$\{ORIGIN\})(/[^$]*)?', entry)
+        # A host or working-directory entry could shadow a bundled library.
+        if origin is None:
+            return []
+        directory = Path(f'{path.parent}{origin[1] or ""}')
+        if not directory.resolve().is_relative_to(prefix):
+            return []
+        directories.append(directory)
+    return directories
+
+
+def has_bundled_library(prefix, directories, name):
+    if '/' in name:
+        return False
+    for directory in directories:
+        candidate = directory / name
+        if not candidate.resolve().is_relative_to(prefix):
+            return False
+        if candidate.exists():
+            if not candidate.is_file():
+                return False
+            with candidate.open('rb') as binary:
+                return binary.read(4) == b'\x7fELF'
+    return False
+
+
+def check_shared_libraries(prefix, elfs, target):
+    """Check that ELF dependencies come from the published floor or the bundle."""
+    prefix = prefix.resolve()
     failures = []
     for relative, path in elfs:
         if relative.startswith(('link/kit/', 'libexec/hirsel/.hirsel-debug/')):
@@ -120,19 +150,23 @@ def check_shared_libraries(elfs, target):
         parts = Path(relative).parts
         is_exec_helper = len(parts) == 4 and parts[0] == 'runtime' and parts[-1] == 'hirsel-exec-helper'
         image_target = parts[1] if is_exec_helper else target
-        host = PRODUCT['hosts'][image_target]
-        floor = host['linux_floor']
+        floor = PRODUCT['hosts'][image_target]['linux_floor']
         libraries = set(floor['shared_libraries'])
         loader = Path(floor['interpreter']).name
         facts = subprocess.check_output(['readelf', '--wide', '--program-headers', '--dynamic', path],
                                         env=dict(os.environ, LC_ALL='C'), text=True)
-        needed = set(re.findall(r'\(NEEDED\).*?\[([^\]]+)\]', facts))
+        needed = set(re.findall(r'\(NEEDED\)[^\[\n]*\[(.*)\]$', facts, re.MULTILINE))
         interpreters = set(re.findall(r'Requesting program interpreter: ([^\]]+)', facts))
-        extra = needed - libraries - {loader, Path(host['llvm_library']).name}
+        extra = needed - libraries - {loader}
         if relative == 'libexec/hirsel/pack_host':
-            extra |= needed - libraries - {loader}
             if re.search(r'\((?:RUNPATH|RPATH)\)', facts):
                 failures.append(f'{relative} carries a library search path')
+        elif extra:
+            search_paths = dict(re.findall(r'\((RUNPATH|RPATH)\)[^\[\n]*\[(.*)\]$', facts, re.MULTILINE))
+            # The loader ignores RPATH when RUNPATH is present, even if it is empty.
+            search_path = search_paths.get('RUNPATH', search_paths.get('RPATH', ''))
+            directories = bundled_library_dirs(prefix, path, search_path)
+            extra = {name for name in extra if not has_bundled_library(prefix, directories, name)}
         if extra:
             failures.append(f'{relative} needs undeclared shared libraries {sorted(extra)}')
         if interpreters - {floor['interpreter']}:
