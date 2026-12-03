@@ -244,7 +244,8 @@ def python_gates(out, reads, root):
                            files_env={"HIRSEL_UPGRADE_TEST_DRIVER": "//:hirsel-cli-bin-hirsel"}))
     out.append("\n" + call("hirsel_script_test", name="test-upgrade-apply", script="tools/tests/upgrade_apply.py",
                            host=True, needs_llvm=False,
-                           data=product + ["tools/tests/upgrade_read.py", "tools/tests/upgrade_launcher.py", "//tools/toolchain-dist:fixtures/synthetic_releases.py"],
+                           data=product + ["tools/tests/upgrade_read.py", "tools/tests/upgrade_launcher.py", "//tools/toolchain-dist:fixtures/synthetic_releases.py",
+                                           "//tools/toolchain-dist:install.sh.in", "//tools/toolchain-dist:validate-install"],
                            files_env={**exporter, "HIRSEL_UPGRADE_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
                                       "HIRSEL_UPGRADE_TEST_WORKER": "//:hirsel-distribution-bin-hirsel-install",
                                       "HIRSEL_UPGRADE_TEST_LAUNCHER": "//:hirsel-distribution-bin-hirsel-launcher",

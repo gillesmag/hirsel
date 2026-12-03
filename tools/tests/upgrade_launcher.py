@@ -11,7 +11,7 @@ import tarfile
 
 from synthetic_releases import RESOURCE, write_release
 from upgrade_read import snapshot
-from product import inventory_v1, load, minimum_roles
+from product import installer, inventory_v1, load, minimum_roles
 
 
 def signed_launcher_law(root, target, launcher, fault, worker, versions):
@@ -153,6 +153,97 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
     installed = prefix / "bin/hirsel"
     def install(home, *args, code=0, base=qualification, **env):
         return command([*base,"--as-worker","install","--prefix",home,"--no-modify-path",*args],code=code,**env)
+    # Run hosted validation through the shell, worker, managed link and
+    # compiler under a fixture-only root.
+    validation = root / "validate-release"
+    tag = "v9.3.0"
+    write_release(validation, tag[1:], (target,))
+    archive = validation / f"hirsel-{tag}-{target}.tar.gz"
+    image = validation / f"hirsel-launcher-{target}"
+    launcher_call = shlex.join(map(str, [*qualification, "--as-launcher"]))
+    image.write_text(f'#!/bin/sh\nexec {launcher_call} "$HOME/.hirsel/bin/hirsel" "$@"\n')
+    bootstrap = validation / worker_name
+    worker_call = shlex.join(map(str, [*qualification, "--as-worker"]))
+    bootstrap.write_text(f"""#!/bin/sh
+set -eu
+{worker_call} "$@"
+public=$HOME/.hirsel/bin/hirsel
+image=$HOME/.hirsel/bin/$(readlink "$public")
+case "${{VALIDATION_DAMAGE-}}" in
+    absent) rm "$image" ;;
+    escape) mv "$image" "$HOME/outside"; ln -sf "$HOME/outside" "$public" ;;
+    substitute) printf '\n# substituted launcher\n' >> "$image" ;;
+    substituted-link) cp "$image" "$image.other"; ln -sf "$(readlink "$public").other" "$public" ;;
+    wrong-record) printf '{{"record":"%064d","previous":null}}\n' 0 > "$HOME/wrong"
+        mv "$HOME/wrong" "$HOME/.hirsel/.install/default.json" ;;
+    missing-archive) mv "$HOME/.hirsel/toolchains" "$HOME/missing" ;;
+esac
+""")
+    # Use the same signed archive and launcher bytes the worker will fetch.
+    for path in (archive, image):
+        shutil.copyfile(path, assets / path.name)
+    script = validation / "install.sh"
+    script.write_text(installer({target: load()["hosts"][target]}, tag, validation))
+    checks = {path.name: sha256(path.read_bytes()).hexdigest() for path in (archive, image, bootstrap, script)}
+    body = "".join(f"{digest}  {name}\n" for name, digest in checks.items()).encode()
+    (validation / "SHA256SUMS").write_bytes(body)
+    entry = dict(records[A]["hosts"][0], name=archive.name, size=archive.stat().st_size,
+                 sha256=checks[archive.name],
+                 assets=[dict(asset, sha256=checks[asset["name"]]) for asset in helpers])
+    record = dict(schema=2, tag=tag, commit="0" * 40, published_at=1700000000,
+                  sums_sha256=sha256(body).hexdigest(), hosts=[entry], **{"class": "stable"})
+    validation_digest, wire = signed(b"record", record, delegate)
+    (catalog / "tags" / f"{tag}.json").write_text(wire)
+    (catalog / "records" / f"{validation_digest}.json").write_text(wire)
+
+    gh = bin_dir / "gh"
+    gh.write_text("""#!/bin/sh
+set -eu
+[ "$1 $2 $3 $4 $5 $6" = "release download v9.3.0 --repo hirsel-lang/hirsel --dir" ]
+out=$7
+shift 7
+while [ "$#" -gt 0 ]; do
+    [ "$1" = -p ]
+    cp "$VALIDATION_ASSETS/$2" "$out/$2"
+    shift 2
+done
+""")
+    curl = bin_dir / "curl"
+    curl.write_text("""#!/bin/sh
+set -eu
+for url do :; done
+[ "$url" = "https://github.com/hirsel-lang/hirsel/releases/download/v9.3.0/$VALIDATION_WORKER" ]
+cat "$VALIDATION_ASSETS/$VALIDATION_WORKER"
+""")
+    gh.chmod(0o755)
+    curl.chmod(0o755)
+    validator = Path(__file__).resolve().parents[1] / "toolchain-dist/validate-install"
+    for damage, reason in (
+        ("", ""),
+        ("absent", "expected a regular file"),
+        ("escape", "public command does not link to the signed launcher"),
+        ("substituted-link", "public command does not link to the signed launcher"),
+        ("substitute", "installed launcher differs from the signed launcher digest"),
+        ("wrong-record", "expected a regular file"),
+        ("missing-archive", "no verified generation"),
+    ):
+        home = validation / (damage or "valid")
+        home.mkdir()
+        receipt = home / "receipt.json"
+        result = command(["sh", validator, tag], code=bool(damage), HOME=str(home), VALIDATION_DAMAGE=damage,
+                         VALIDATION_ASSETS=str(validation), VALIDATION_WORKER=worker_name,
+                         HIRSEL_VALIDATION_RECEIPT=str(receipt))
+        if damage:
+            assert reason in result.stderr and not result.stdout and not receipt.exists(), result
+        else:
+            assert result.stdout == tag + "\n", result
+            assert json.loads(receipt.read_bytes()) == dict(
+                tag=tag, target=target, archive_sha256=checks[archive.name],
+                sums_sha256=sha256(body).hexdigest(), managed=True, record_sha256=validation_digest)
+    gh.unlink()
+    curl.unlink()
+    helper.write_bytes(first_image)
+
     install(prefix,"--version",A)
     def missing_memberships():
         for number, (role, path) in enumerate(

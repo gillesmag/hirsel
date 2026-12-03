@@ -97,51 +97,93 @@ if [ -n "${HIRSEL_CANDIDATE-}" ]; then
 else
     unset HIRSEL_DOWNLOAD_BASE
 fi
-unset GH_TOKEN GITHUB_TOKEN HIRSEL_VERSION
-export HIRSEL_INSTALL_DIR="$prefix"
+unset GH_TOKEN GITHUB_TOKEN HIRSEL_VERSION HIRSEL_TOOLCHAIN
+export HIRSEL_INSTALL_DIR="$prefix" HIRSEL_HOME="$prefix"
+[ ! -e "$prefix" ] && [ ! -L "$prefix" ] || fail "expected a fresh installation prefix"
 if [ -n "$requested_tag" ]; then
     HIRSEL_VERSION=$requested_tag sh "$installer" --no-modify-path >&2
 else
     sh "$installer" --no-modify-path >&2
 fi
-[ -f "$prefix/bin/hirsel" ] && [ ! -L "$prefix/bin/hirsel" ] || fail 'the public command is not the launcher'
-reported=$("$launcher" --version) || fail 'cannot read the installed Hirsel version'
-version_line=$(printf '%s\n' "$reported" | sed -n '1p')
-tag=v${version_line#hirsel }
-if [ -n "$requested_tag" ] && [ "$tag" != "$requested_tag" ]; then
-    fail "requested $requested_tag but installed $tag"
-fi
-generation=$(echo "$prefix/toolchains/$tag/$target"/*)
-[ -d "$generation" ] || fail "no verified generation for $tag: $generation"
-if [ -n "$requested_tag" ] && [ -n "${HIRSEL_VALIDATION_RECEIPT-}" ]; then
-    python3 - "$private/$sums_name" "$generation" "$tag" "$target" "$prefix/.install/default.json" \
-        "$private/candidate-receipt" "$HIRSEL_VALIDATION_RECEIPT" <<'PYQUALIFY'
+# The checksum-verified installer authenticated the record before writing the
+# default in this fresh prefix. Bind the public link to that record before
+# executing it.
+tag=$(python3 - "$prefix" "$requested_tag" "$target" "$private/$sums_name" \
+    "$private/candidate-receipt" "$private/receipt" <<'PYQUALIFY'
+import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
 
-sums_path, generation, tag, target, default, candidate, destination = sys.argv[1:]
-sums = Path(sums_path).read_bytes()
-asset = f"hirsel-{tag}-{target}.tar.gz".encode()
-rows = [line for line in sums.splitlines() if line.split() and line.split()[-1].lstrip(b"*") == asset]
-row = re.fullmatch(rb"([0-9a-fA-F]{64}) [ *]" + re.escape(asset), rows[0]) if len(rows) == 1 else None
-if not row:
-    sys.exit("release validation: unexpected checksum inventory for the installed host")
-archive_sha256 = row[1].decode().lower()
-# The launcher names a generation by the archive digest it verified.
-if Path(generation).name != archive_sha256:
-    sys.exit("release validation: installed generation differs from the published manifest")
-receipt = dict(tag=tag, target=target, archive_sha256=archive_sha256,
-               sums_sha256=hashlib.sha256(sums).hexdigest(), managed=True,
-               record_sha256=json.loads(Path(default).read_text())["record"])
-if Path(candidate).is_file():
-    staged = json.loads(Path(candidate).read_text())
-    if staged["record_sha256"] != receipt["record_sha256"]:
-        sys.exit("release validation: the installation selected a different record")
-    receipt["record"] = staged["record"]
-Path(destination).write_text(json.dumps(receipt, separators=(",", ":")) + "\n")
+prefix, requested, target, sums_path, candidate, destination = sys.argv[1:]
+prefix = Path(prefix)
+state, public = prefix / ".install", prefix / "bin/hirsel"
+
+
+def require(condition, message):
+    if not condition:
+        sys.exit(f"release validation: {message}")
+
+
+def regular(path):
+    require(path.is_file() and not path.is_symlink(), f"expected a regular file at {path}")
+    return path
+
+
+for directory in (prefix, state, public.parent):
+    require(directory.is_dir() and not directory.is_symlink(), f"unexpected directory at {directory}")
+default = json.loads(regular(state / "default.json").read_bytes())["record"]
+require(re.fullmatch(r"[a-f0-9]{64}", default), "invalid installed default digest")
+envelope = json.loads(regular(state / f"record-{default}.json").read_bytes())
+payload = base64.b64decode(envelope["payload"], validate=True)
+require(hashlib.sha256(payload).hexdigest() == default, "installed record differs from the verified default")
+record = json.loads(payload)
+tag = record["tag"]
+require(re.fullmatch(r"v[0-9][0-9A-Za-z.+-]*", tag), "invalid installed release tag")
+require(not requested or tag == requested, f"requested {requested} but installed {tag}")
+host, = [entry for entry in record["hosts"] if entry["host"] == target]
+archive = host["sha256"]
+require(re.fullmatch(r"[a-f0-9]{64}", archive), "invalid signed archive digest")
+launcher, = [asset["sha256"] for asset in host["assets"] if asset["role"] == "launcher"]
+require(re.fullmatch(r"[a-f0-9]{64}", launcher), "invalid signed launcher digest")
+expected = f"../.install/launcher-{launcher}"
+require(public.is_symlink() and os.readlink(public) == expected,
+        "public command does not link to the signed launcher")
+with regular(state / f"launcher-{launcher}").open("rb") as image:
+    require(hashlib.file_digest(image, "sha256").hexdigest() == launcher,
+            "installed launcher differs from the signed launcher digest")
+generation = prefix / "toolchains" / tag / target / archive
+for directory in (generation, *generation.parents[:3]):
+    require(directory.is_dir() and not directory.is_symlink(),
+            f"no verified generation for {tag}: {generation}")
+
+if requested:
+    sums = Path(sums_path).read_bytes()
+    asset = host["name"].encode()
+    rows = [line for line in sums.splitlines() if line.split() and line.split()[-1].lstrip(b"*") == asset]
+    row = re.fullmatch(rb"([0-9a-fA-F]{64}) [ *]" + re.escape(asset), rows[0]) if len(rows) == 1 else None
+    require(sums.endswith(b"\n") and row and row[1].decode().lower() == archive,
+            "installed archive differs from the published manifest")
+    receipt = dict(tag=tag, target=target, archive_sha256=archive,
+                   sums_sha256=hashlib.sha256(sums).hexdigest(), managed=True, record_sha256=default)
+    if Path(candidate).is_file():
+        staged = json.loads(Path(candidate).read_text())
+        require(staged["record_sha256"] == default and staged["record"] == record,
+                "the installation selected a different record")
+        receipt["record"] = staged["record"]
+    Path(destination).write_text(json.dumps(receipt, separators=(",", ":")) + "\n")
+print(tag)
 PYQUALIFY
+)
+# Resolve from an empty directory so workspace pins cannot replace the default.
+reported=$(cd "$private" && HIRSEL_OFFLINE=1 "$launcher" --version) ||
+    fail "cannot read the installed Hirsel version"
+version_line=$(printf '%s\n' "$reported" | sed -n '1p')
+[ "$version_line" = "hirsel ${tag#v}" ] || fail "expected hirsel ${tag#v}, got $version_line"
+if [ -n "$requested_tag" ] && [ -n "${HIRSEL_VALIDATION_RECEIPT-}" ]; then
+    cp "$private/receipt" "$HIRSEL_VALIDATION_RECEIPT"
 fi
 printf '%s\n' "$tag"
