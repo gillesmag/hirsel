@@ -126,7 +126,9 @@ pub(super) struct ProjectionSources {
     bound: BTreeMap<Identity, Arc<binding::Bound>>,
     /// The table's files, in row order.
     files: Vec<String>,
-    /// The absolute site word of every bound item.
+    /// Which site definitions the native objects can resolve in this table.
+    names: Option<std::collections::HashSet<Vec<u8>>>,
+    /// Absolute site words in the program's complete coordinate table.
     pub(super) table: Member,
     pub(super) encoded: Vec<u8>,
 }
@@ -136,10 +138,12 @@ impl ProjectionSources {
         previous: Option<Self>,
         target: hirsel_core_layout::Target,
         bound: BTreeMap<Identity, Arc<binding::Bound>>,
+        names: Option<std::collections::HashSet<Vec<u8>>>,
         reads: &Reads,
     ) -> Result<Self, NativeStop> {
         if let Some(mut previous) = previous
             && previous.target == target
+            && previous.names == names
             && let Some(digests) = previous.redigested(&bound)
         {
             for (path, digest) in digests {
@@ -155,7 +159,11 @@ impl ProjectionSources {
             }
             return Ok(Self { bound, ..previous });
         }
-        let map = binding::projected_sources(&bound)?;
+        let map = binding::projected_sources(&bound, |item| {
+            names.as_ref().is_none_or(|names| {
+                names.contains(hirsel_core_ir::source::site_symbol(item).as_bytes())
+            })
+        })?;
         let encoded = crate::native_entry::encode_module_sources(&map)
             .map_err(|e| NativeStop::Module(e.to_string()))?;
         let symbols = crate::native_entry::emit_site_symbols(target, &map)
@@ -164,6 +172,7 @@ impl ProjectionSources {
         Ok(Self {
             target,
             bound,
+            names,
             files: map.files.into_iter().map(|file| file.path).collect(),
             table,
             encoded,
@@ -283,11 +292,11 @@ impl Members {
         &mut self,
         prior: Option<&PlaceLink>,
         body: ContentHash,
-        module: &hirsel_core_ir::Module,
+        module: &crate::code_admission::AdmittedModule,
     ) -> Result<Arc<Facts>, NativeStop> {
         let facts = match prior.and_then(|p| p.facts.get(&body)) {
             Some(hit) => hit.clone(),
-            None => Arc::new(Facts::compute(module)?),
+            None => Arc::new(Facts::compute(&module.transient())?),
         };
         if self.retain {
             self.facts.insert(body, facts.clone());
@@ -315,11 +324,8 @@ impl Members {
             .collect();
         let contracts = match prior.and_then(|p| p.contracts.as_ref()) {
             Some((held, contracts)) if *held == key => contracts.clone(),
-            _ if self.retain => Arc::new(crate::instances::view_results::recipe_contracts(
-                views().map(|(id, u)| (id, std::borrow::Cow::Borrowed(u.module.module()))),
-            )?),
             _ => Arc::new(crate::instances::view_results::recipe_contracts(
-                views().map(|(id, u)| (id, std::borrow::Cow::Owned(u.module.decode_fresh()))),
+                views().map(|(id, u)| (id, u.module.transient())),
             )?),
         };
         if self.retain {
@@ -441,9 +447,7 @@ impl Members {
         while let Some(first) = misses.next() {
             let pack = first.4.pack();
             let mut batch = vec![first];
-            while let Some(next) =
-                misses.next_if(|next| published.is_none() || next.4.pack() == pack)
-            {
+            while let Some(next) = misses.next_if(|next| next.4.pack() == pack) {
                 batch.push(next);
             }
             let emitted = hirsel_guard::in_order(

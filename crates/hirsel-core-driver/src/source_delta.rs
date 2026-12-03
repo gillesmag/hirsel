@@ -79,6 +79,7 @@ pub(crate) struct Contribution<'a> {
 pub(crate) fn assemble<'a>(
     points: BTreeMap<String, (ContentHash, BTreeSet<(u32, u32)>)>,
     bindings: impl Iterator<Item = (String, &'a [Point], &'a [(u32, u32)])>,
+    keep: impl Fn(&DefPath) -> bool,
 ) -> Result<SourceMap, String> {
     let mut sources = SourceMap::default();
     // Site items differ from each other only in file and name. Files come in
@@ -93,10 +94,10 @@ pub(crate) fn assemble<'a>(
         for (offset, &(line, column)) in points.iter().enumerate() {
             let file_offset = u32::try_from(offset)
                 .map_err(|_| "source position table exceeds u32".to_owned())?;
-            items.push((
-                site_item(&path, line, column),
-                ItemSource { file, file_offset },
-            ));
+            let item = site_item(&path, line, column);
+            if keep(&item) {
+                items.push((item, ItemSource { file, file_offset }));
+            }
         }
         items[first..].sort_unstable_by(|(a, _), (b, _)| a.0.name.cmp(&b.0.name));
         sources.files.push(SourceFile {
@@ -146,7 +147,8 @@ pub(crate) fn assemble<'a>(
     items.extend(
         units
             .into_iter()
-            .map(|(symbol, name, at)| (unit_item(&symbol, name), at)),
+            .map(|(symbol, name, at)| (unit_item(&symbol, name), at))
+            .filter(|(item, _)| keep(item)),
     );
     sources.items = items.into_iter().collect();
     Ok(sources)

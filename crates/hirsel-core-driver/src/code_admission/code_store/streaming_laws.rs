@@ -315,7 +315,7 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
         prev_addr = Some(Group::member_address(inline.hash, 0));
         recipe.inline_groups.push(inline);
         recipe.bodies.push(BodyRef::loose(body_ref, annex_ref));
-        to_pack.push((body_hash, encoded.bytes, annex_bytes));
+        to_pack.push((body_hash, encoded.bytes.into(), annex_bytes));
     }
     recipe.exports[0].address = prev_addr.unwrap();
     recipe.inline_groups.sort_by_key(|g| g.hash);

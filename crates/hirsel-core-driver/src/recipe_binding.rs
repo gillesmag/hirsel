@@ -146,6 +146,7 @@ pub(in crate::native) fn bind_annexes(
                 &bound,
                 memos,
                 extra,
+                |_| true,
             )
         })?;
     Ok(Bindings {
@@ -159,12 +160,13 @@ pub(in crate::native) fn bind_annexes(
 /// Assemble the source map after emitting and releasing the projected bodies.
 pub(super) fn projected_sources(
     bound: &BTreeMap<Identity, Arc<Bound>>,
+    keep: impl Fn(&DefPath) -> bool,
 ) -> Result<SourceMap, NativeStop> {
     let points = bound
         .values()
         .flat_map(|row| row.points.iter())
         .map(|(file, line, column, digest)| (file.as_str(), *line, *column, *digest));
-    source_map(points, bound, &BTreeMap::new(), &BTreeMap::new())
+    source_map(points, bound, &BTreeMap::new(), &BTreeMap::new(), keep)
 }
 
 /// A program's bound source map, and its key when it is remembered
@@ -185,6 +187,7 @@ fn source_map<'a>(
     bound: &BTreeMap<Identity, impl Borrow<Bound>>,
     memos: &Hits,
     extra: &FilePoints,
+    keep: impl Fn(&DefPath) -> bool,
 ) -> Result<SourceMap, NativeStop> {
     let mut points = BTreeMap::new();
     for (file, (digest, at)) in extra {
@@ -231,7 +234,7 @@ fn source_map<'a>(
         .map(|(identity, points, anchored)| {
             (hirsel_core_ir::symbol(identity.digest()), points, anchored)
         });
-    crate::source_delta::assemble(points, bindings).map_err(NativeStop::Entry)
+    crate::source_delta::assemble(points, bindings, keep).map_err(NativeStop::Entry)
 }
 
 /// The source item of a relocated unit's item `index`, named by the unit's

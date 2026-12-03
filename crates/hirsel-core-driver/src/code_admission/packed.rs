@@ -95,7 +95,7 @@ pub(crate) fn decode_pack(
 /// `ObjectKind::Body`, and return `(sorted_packs, body_hash -> pack_idx)`.
 pub(crate) fn pack_bodies(
     store: &CodeStore,
-    mut items: Vec<(ContentHash, Vec<u8>, Vec<u8>)>,
+    mut items: Vec<(ContentHash, Arc<[u8]>, Vec<u8>)>,
 ) -> io::Result<(Vec<ObjectRef>, BTreeMap<ContentHash, u32>)> {
     if items.is_empty() {
         return Ok((Vec::new(), BTreeMap::new()));

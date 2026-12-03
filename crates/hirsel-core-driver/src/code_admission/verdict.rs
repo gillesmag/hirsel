@@ -54,6 +54,13 @@ impl AdmittedModule {
         self.source.is_none()
     }
 
+    pub(crate) fn transient(&self) -> std::borrow::Cow<'_, hirsel_core_ir::Module> {
+        match self.decoded.get() {
+            Some(module) => std::borrow::Cow::Borrowed(module),
+            None => std::borrow::Cow::Owned(self.decode_fresh()),
+        }
+    }
+
     pub(crate) fn decode_fresh(&self) -> hirsel_core_ir::Module {
         if let Some(module) = self.decoded.get() {
             return module.clone();

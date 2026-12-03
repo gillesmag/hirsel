@@ -52,7 +52,10 @@ fn workspace() -> bool {
 
 pub fn retain_for_dev<T>(run: impl FnOnce() -> T) -> T {
     sets().begin(Input::Dev);
-    with_mode(Mode::Dev, run)
+    let result = with_mode(Mode::Dev, run);
+    sets().settle();
+    release_unused_pages();
+    result
 }
 
 fn with_mode<T>(mode: Mode, run: impl FnOnce() -> T) -> T {

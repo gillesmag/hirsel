@@ -108,7 +108,7 @@ pub(crate) fn in_worker() -> bool {
 }
 
 pub(crate) fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
-    match hirsel_core_driver::working_sets::retain_for_dev(|| work(compiler)) {
+    match work(compiler) {
         Ok(()) => 0,
         Err(error) => report_request_error(error.as_ref()),
     }
@@ -137,7 +137,10 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
         if tracing {
             trace::begin();
         }
-        let answer = match crate::request::build_for_dev(compiler, args, &mut build) {
+        let result = hirsel_core_driver::working_sets::retain_for_dev(|| {
+            crate::request::build_for_dev(compiler, args, &mut build)
+        });
+        let answer = match result {
             Ok(Outcome::Exit(0)) if build.unchanged() => ResultKind::Unchanged,
             Ok(Outcome::Exit(0)) => ResultKind::Built(build.candidate()),
             Ok(_) => ResultKind::Failed,
@@ -146,7 +149,6 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
                 ResultKind::Failed
             }
         };
-        hirsel_core_driver::working_sets::sets().settle();
         if tracing {
             trace::finish();
         }

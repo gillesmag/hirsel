@@ -178,3 +178,6 @@ mod tests {
         assert_ne!(key(base), key("fn one() -> u64 {\n    2u64\n}\n"));
     }
 }
+
+#[cfg(test)]
+mod packed_edit_memory;

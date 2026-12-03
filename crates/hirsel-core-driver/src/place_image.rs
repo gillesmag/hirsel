@@ -514,7 +514,7 @@ fn assemble_place_closure(
         let mut bound = BTreeMap::new();
         let phase = crate::meter::trace::span("Place member emission");
         let mut objects = Vec::with_capacity(export.units.len());
-        let facts = if let Some(mut precomputed) = precomputed_facts {
+        let facts: Vec<_> = if let Some(mut precomputed) = precomputed_facts {
             export
                 .units
                 .keys()
@@ -524,29 +524,14 @@ fn assemble_place_closure(
                         .expect("every runtime Place unit fact was computed during projection")
                 })
                 .collect()
-        } else if retained.is_some() {
-            export
-                .units
-                .values()
-                .map(|unit| {
-                    members.facts(
-                        retained.as_deref(),
-                        unit.code.body.hash,
-                        unit.module.module(),
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?
         } else {
+            // Each packed chunk is opened once. A hit needs only its body hash,
+            // and a miss holds a decoding just long enough to derive its facts.
             let mut ordered: Vec<_> = export.units.values().enumerate().collect();
             ordered.sort_by_key(|(_, unit)| unit.code.pack);
             let mut slots = vec![None; export.units.len()];
             for (index, unit) in ordered {
-                let fact = if unit.module.is_owned() {
-                    members.facts(None, unit.code.body.hash, unit.module.module())?
-                } else {
-                    let module = unit.module.decode_fresh();
-                    members.facts(None, unit.code.body.hash, &module)?
-                };
+                let fact = members.facts(retained.as_deref(), unit.code.body.hash, &unit.module)?;
                 slots[index] = Some(fact);
             }
             slots
@@ -584,10 +569,28 @@ fn assemble_place_closure(
         }
         drop(phase);
         let phase = crate::meter::trace::span("Place carriers and sites");
+        // Preserve the full file/coordinate table. Only native inputs can name
+        // its absolute symbols; the revision carriers define data words alone.
+        let names = if retained.is_some() {
+            let inputs = objects.iter().chain(members.glue.values()).map(|member| {
+                member
+                    .as_loaded()
+                    .expect("retained Place member")
+                    .raw_bytes()
+            });
+            Some(crate::native_entry::place_site_symbols(
+                inputs
+                    .chain(std::iter::once(wrapper.raw_bytes()))
+                    .chain(baseline_fma(target).map(Arc::from)),
+            )?)
+        } else {
+            None
+        };
         let sources = place_members::ProjectionSources::for_members(
             retained.as_deref_mut().and_then(|link| link.sources.take()),
             target,
             bound,
+            names,
             &members.reads,
         )?;
         let symbols = sources.table.clone();
