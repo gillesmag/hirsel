@@ -79,21 +79,28 @@ http_archive(
     visibility = ["PUBLIC"],
 )
 
-# Pinned hirsel-lang/h3@15c92089 and its hirsel-lang/realtime@ac056974 QUIC dependency for
-# //:core-qns-prep (E-qns QUIC/H3 interop runner prep gate).
+# The workspace's H3 and QUIC revisions and their shared Bitpack dependency.
 http_archive(
     name = "qns-h3-src",
-    urls = ["https://github.com/hirsel-lang/h3/archive/15c92089c6ce052b0ad4a674e322cf483080f7c7.tar.gz"],
-    sha256 = "554accbd72affb3a1e79e9a98a0960b171da1d489d2eb415dc6ee122528a8930",
-    strip_prefix = "h3-15c92089c6ce052b0ad4a674e322cf483080f7c7",
+    urls = ["https://github.com/hirsel-lang/h3/archive/cfef517538825d125bf5ee0d426ca150b7748fcd.tar.gz"],
+    sha256 = "a061951843263e45929fef52a8feda95fbfc4fd096d80b0f4a5ba92f66d2d16f",
+    strip_prefix = "h3-cfef517538825d125bf5ee0d426ca150b7748fcd",
     visibility = ["PUBLIC"],
 )
 
 http_archive(
     name = "qns-quic-src",
-    urls = ["https://github.com/hirsel-lang/realtime/archive/ac056974ad1b940643b3399718de7e2515e4c01d.tar.gz"],
-    sha256 = "ba6fac56182d1d35201b37d69f08c9c31dc6a15f3c7bc877680eaf782026d34e",
-    strip_prefix = "realtime-ac056974ad1b940643b3399718de7e2515e4c01d",
+    urls = ["https://github.com/hirsel-lang/quic/archive/aa80186af7819452587de4dad439f247be3e1602.tar.gz"],
+    sha256 = "41db40abe0e2eb76e9bfffe1888c0329b0fd3c5c1d58c4f0efb708e10211c24f",
+    strip_prefix = "quic-aa80186af7819452587de4dad439f247be3e1602",
+    visibility = ["PUBLIC"],
+)
+
+http_archive(
+    name = "qns-bitpack-src",
+    urls = ["https://github.com/hirsel-lang/bitpack/archive/0d14540a5197a5ca7c7786be5d10043b02a8585d.tar.gz"],
+    sha256 = "5587f1d2bc77df2a6f40d8e0b47bb21825075c9d3495260f9f60cb3cc3ee97ad",
+    strip_prefix = "bitpack-0d14540a5197a5ca7c7786be5d10043b02a8585d",
     visibility = ["PUBLIC"],
 )
 

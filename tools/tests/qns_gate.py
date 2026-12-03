@@ -5,16 +5,16 @@ Mirrors the recurring gate structure of tools/tests/h2spec_gate.py:
 - Compiles BOTH QNS server binaries:
     1. `endpoint-h3` (`core/programs/wire/qns_h3.hirsel`) running the live Edge Front
        `runner.serve_edge_h3` (1189b64c) + `local_edge_front_routed` + `std.router` for `http3`.
-    2. `endpoint-hq` (`tools/qns/endpoint.hirsel`) against pinned `hirsel.ai/h3@15c92089` +
-       `hirsel.ai/quic@ac056974` for HTTP/0.9 (`hq-interop`) cases (`handshake`, `transfer`,
-       `multiplexing`, `retry`) and the loopback client driver.
+    2. `endpoint-hq` (`tools/qns/endpoint.hirsel`) against pinned `hirsel.ai/h3@cfef5175` +
+       `hirsel.ai/quic@aa80186a` for HTTP/0.9 (`hq-interop`) cases and the loopback client.
 - Stages the unified QNS server Docker context (`Dockerfile`, `run_endpoint.sh`,
   `endpoint-h3`, `endpoint-hq`).
 - Verifies run_endpoint.sh's QNS case dispatch contract across the 7 ordinary standards
   cases (`handshake`, `transfer`, `multiplexing`, `retry`, `resumption`, `zerortt`, `http3`):
-  active cases return 0; `resumption` and `zerortt` return exit 127 until QUIC P2 lands.
-- Runs live loopback UDP qualification for all 5 active cases, with `http3` exercising
-  the live `runner.serve_edge_h3` Edge Front serving endpoint (3 concurrent GETs + 404).
+  servers return 0 for active cases, and unsupported cases and client roles return 127.
+- Runs live loopback UDP qualification for all seven cases. The ticket cases verify
+  negotiated PSK resumption and early GET delivery. The `http3` case exercises
+  `runner.serve_edge_h3` with three concurrent GETs and a 404.
 """
 
 from __future__ import annotations
@@ -30,17 +30,17 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'tools/tests'))
+sys.path.insert(0, str(ROOT))
 from tools.lib import hcfg  # noqa: E402
 from wire_process import start_listening, stop_process  # noqa: E402
 
 QNS_DIR = ROOT / 'tools/qns'
-H3_REV = '15c92089c6ce052b0ad4a674e322cf483080f7c7'
-QUIC_REV = 'ac056974ad1b940643b3399718de7e2515e4c01d'
+H3_REV = 'cfef517538825d125bf5ee0d426ca150b7748fcd'
+QUIC_REV = 'aa80186af7819452587de4dad439f247be3e1602'
 
 QNS_CASES = ('handshake', 'transfer', 'multiplexing', 'retry', 'resumption', 'zerortt', 'http3')
-ACTIVE_CASES = ('handshake', 'transfer', 'multiplexing', 'retry', 'http3')
-UNSUPPORTED_CASES = ('resumption', 'zerortt')
+ACTIVE_CASES = QNS_CASES
+UNSUPPORTED_CASES = ()
 
 
 def _library_sources(name: str, extra: tuple[str, ...] = ()) -> list[dict]:
@@ -72,6 +72,7 @@ def _build_hq_binary(
     cc: Path | None,
     h3_dir: Path,
     quic_dir: Path,
+    bitpack_dir: Path,
     out_dir: Path,
     *,
     backend: str,
@@ -80,14 +81,21 @@ def _build_hq_binary(
 ) -> Path:
     core = {'name': 'core', 'version': '1'}
     std = {'name': 'std', 'version': '1'}
+    bitpack = {'name': 'bitpack', 'version': '1'}
     quic = {'name': 'quic', 'version': '1'}
     h3 = {'name': 'h3', 'version': '1'}
     qns = {'name': 'qns_endpoint', 'version': '1'}
+    quic_sources = _manifest_sources(quic_dir, compiler)
+    quic_sources += [
+        {'file': str(QNS_DIR / file), 'modules': [module], 'signatures': False}
+        for file, module in (('tls_status.hirsel', 'handshake'), ('quic_status.hirsel', 'quic'))
+    ]
     packages = [
         {'package': core, 'dependencies': [], 'sources': _library_sources('core')},
-        {'package': std, 'dependencies': [core], 'sources': _library_sources('std', ('sim',))},
-        {'package': quic, 'dependencies': [core, std], 'sources': _manifest_sources(quic_dir, compiler)},
-        {'package': h3, 'dependencies': [core, std, quic], 'sources': _manifest_sources(h3_dir, compiler)},
+        {'package': std, 'dependencies': [core], 'sources': _library_sources('std', ('sim', 'json'))},
+        {'package': bitpack, 'dependencies': [core, std], 'sources': _manifest_sources(bitpack_dir, compiler)},
+        {'package': quic, 'dependencies': [core, std, bitpack], 'sources': quic_sources},
+        {'package': h3, 'dependencies': [core, std, quic, bitpack], 'sources': _manifest_sources(h3_dir, compiler)},
         {
             'package': qns,
             'dependencies': [core, std, quic, h3],
@@ -99,7 +107,6 @@ def _build_hq_binary(
     binary = out_dir / output_name
     cmd = [
         str(compiler), 'build', '--source-core', '--inputs', str(inputs_file),
-        '--store', str(out_dir / f'{output_name}-store'),
         '--entry', 'qns_endpoint@1/main/main',
         '--backend', backend,
         '--runtime', str(runtime),
@@ -111,9 +118,7 @@ def _build_hq_binary(
         cmd.append('--release')
     if cc is not None:
         cmd += ['--cc', str(cc)]
-    env = dict(os.environ)
-    env['XDG_CACHE_HOME'] = str(out_dir / 'xdg-cache')
-    res = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True)
+    res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if res.returncode or not binary.is_file():
         print(res.stdout[-12000:] + res.stderr[-12000:])
         raise SystemExit(f'QNS GATE build ({output_name}): FAILED')
@@ -136,7 +141,6 @@ def _build_runner_h3_binary(
         str(compiler), 'build', str(ROOT / 'core/programs/wire'),
         '--libraries', str(ROOT / 'core'),
         '--source-core',
-        '--store', str(out_dir / f'{output_name}-store'),
         '--entry', 'hirsel.ai/wire@1/qns_h3/serve',
         '--backend', backend,
         '--runtime', str(runtime),
@@ -148,9 +152,7 @@ def _build_runner_h3_binary(
         cmd.append('--release')
     if cc is not None:
         cmd += ['--cc', str(cc)]
-    env = dict(os.environ)
-    env['XDG_CACHE_HOME'] = str(out_dir / 'xdg-cache')
-    res = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True)
+    res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if res.returncode or not binary.is_file():
         print(res.stdout[-12000:] + res.stderr[-12000:])
         raise SystemExit(f'QNS GATE build ({output_name}): FAILED')
@@ -163,6 +165,7 @@ def stage_docker_context(
     cc: Path | None,
     h3_dir: Path,
     quic_dir: Path,
+    bitpack_dir: Path,
     out_dir: Path,
     *,
     backend: str,
@@ -183,7 +186,7 @@ def stage_docker_context(
         '--dir', '/www', '--dir', '/hq',
     ]
     ep_hq = _build_hq_binary(
-        compiler, runtime, cc, h3_dir, quic_dir, out_dir,
+        compiler, runtime, cc, h3_dir, quic_dir, bitpack_dir, out_dir,
         backend=backend, grants=hq_grants, output_name='endpoint-hq',
     )
     ep_h3 = _build_runner_h3_binary(
@@ -202,14 +205,12 @@ def stage_docker_context(
 def verify_case_dispatch() -> None:
     """Verify run_endpoint.sh honors QNS exit codes (0 for active cases, 127 for unsupported)."""
     script = QNS_DIR / 'run_endpoint.sh'
-    for tc in ACTIVE_CASES:
-        res = subprocess.run(['bash', str(script), '--check-case', 'server', tc], capture_output=True, text=True)
-        if res.returncode != 0:
-            raise SystemExit(f'QNS GATE dispatch: expected exit 0 for server/{tc}, got {res.returncode}')
-    for tc in (*UNSUPPORTED_CASES, 'unknown_case'):
-        res = subprocess.run(['bash', str(script), '--check-case', 'server', tc], capture_output=True, text=True)
-        if res.returncode != 127:
-            raise SystemExit(f'QNS GATE dispatch: expected exit 127 for server/{tc}, got {res.returncode}')
+    for role in ('server', 'client'):
+        for tc in (*QNS_CASES, 'unknown_case'):
+            want = 0 if role == 'server' and tc in ACTIVE_CASES else 127
+            res = subprocess.run(['bash', str(script), '--check-case', role, tc], capture_output=True, text=True)
+            if res.returncode != want:
+                raise SystemExit(f'QNS GATE dispatch: expected exit {want} for {role}/{tc}, got {res.returncode}')
 
 
 def _generate_der_cert_and_key(hq_dir: Path) -> str:
@@ -257,16 +258,12 @@ def run_loopback_qualification(
     cc: Path | None,
     h3_dir: Path,
     quic_dir: Path,
+    bitpack_dir: Path,
     out_dir: Path,
     *,
     backend: str,
 ) -> dict[str, dict]:
-    """Qualify all 5 active QNS cases over real loopback UDP sockets.
-
-    `handshake`, `transfer`, `multiplexing`, and `retry` run against `endpoint-hq-local`;
-    `http3` runs directly against the live `1189b64c` `runner.serve_edge_h3` endpoint
-    (`endpoint-h3-local`).
-    """
+    """Qualify the HTTP/0.9 endpoint and live `runner.serve_edge_h3` over loopback UDP."""
     www = out_dir / 'www'
     downloads = out_dir / 'downloads'
     hq = out_dir / 'hq'
@@ -286,7 +283,7 @@ def run_loopback_qualification(
         '--dir', str(www), '--dir', str(hq),
     ]
     ep_hq = _build_hq_binary(
-        compiler, runtime, cc, h3_dir, quic_dir, out_dir,
+        compiler, runtime, cc, h3_dir, quic_dir, bitpack_dir, out_dir,
         backend=backend, grants=hq_local_grants, output_name='endpoint-hq-local',
     )
     ep_h3 = _build_runner_h3_binary(
@@ -300,6 +297,9 @@ def run_loopback_qualification(
         'tx-b.bin': _deterministic_payload('tx-b', 256 * 1024),
         'tx-c.bin': _deterministic_payload('tx-c', 512 * 1024),
         'retry-10k.bin': _deterministic_payload('retry', 10 * 1024),
+        'resume-4k.bin': _deterministic_payload('resume', 4 * 1024),
+        'early-a.bin': _deterministic_payload('early-a', 8 * 1024),
+        'early-b.bin': _deterministic_payload('early-b', 32 * 1024),
         'h3-5k.bin': _deterministic_payload('h3-5k', 5 * 1024),
         'h3-10k.bin': _deterministic_payload('h3-10k', 10 * 1024),
         'h3-500k.bin': _deterministic_payload('h3-500k', 500 * 1024),
@@ -315,6 +315,8 @@ def run_loopback_qualification(
         ('transfer', ep_hq, ('server-local', 'transfer', '1'), ['tx-a.bin', 'tx-b.bin', 'tx-c.bin'], []),
         ('multiplexing', ep_hq, ('server-local', 'multiplexing', '1'), mux_names, []),
         ('retry', ep_hq, ('server-local', 'retry', '1'), ['retry-10k.bin'], []),
+        ('resumption', ep_hq, ('server-local', 'resumption', '1'), ['hs-1k.bin', 'resume-4k.bin'], []),
+        ('zerortt', ep_hq, ('server-local', 'zerortt', '1'), ['hs-1k.bin', 'early-a.bin', 'early-b.bin'], []),
         # Live 1189b64c runner.serve_edge_h3 Edge Front serving path (5 KB, 10 KB, 500 KB + 404).
         ('http3', ep_h3, ('server-local', '1'), ['h3-5k.bin', 'h3-10k.bin', 'h3-500k.bin'], ['missing-404.bin']),
     ]
@@ -324,17 +326,19 @@ def run_loopback_qualification(
         for existing in downloads.iterdir():
             existing.unlink()
         proc, port = start_listening(server_bin, *server_args, stderr=subprocess.PIPE)
-        server_stderr = ''
         try:
             client_cmd = [str(ep_hq), 'client-local', tc, str(port), pin, *expected_files, *missing_files]
             run = subprocess.run(client_cmd, capture_output=True, text=True, timeout=60)
-            if run.returncode != 0:
-                print(run.stdout + run.stderr)
-                raise SystemExit(f'QNS GATE case {tc}: FAILED (client exit {run.returncode})')
         finally:
             stop_process(proc)
-            if proc.stderr is not None:
-                server_stderr = proc.stderr.read().decode('utf-8', errors='replace')
+            stdout, stderr = proc.communicate()
+            server_stdout = stdout.decode('utf-8', errors='replace')
+            server_stderr = stderr.decode('utf-8', errors='replace')
+        if run.returncode != 0:
+            raise SystemExit(
+                f'QNS GATE {tc}: FAILED (client exit {run.returncode})\n'
+                f'client:\n{run.stdout}{run.stderr}\nserver:\n{server_stdout}{server_stderr}'
+            )
 
         total_bytes = 0
         for name in expected_files:
@@ -360,11 +364,23 @@ def run_loopback_qualification(
             'files': len(expected_files),
             'bytes': total_bytes,
         }
+        client_lines = run.stdout.splitlines()
+        if tc == 'resumption':
+            evidence = 'resumption: resumed=true'
+            if evidence not in client_lines:
+                raise SystemExit(f'QNS GATE {tc}: missing negotiated PSK evidence\n{run.stdout}')
+            results[tc]['resumed'] = True
+            print(evidence, flush=True)
+        if tc == 'zerortt':
+            early_names = expected_files[1:]
+            early_bytes = sum(len(f'GET /{name}\r\n'.encode()) for name in early_names)
+            evidence = f'zerortt: resumed=true early_data_accepted=true early_data_bytes={early_bytes}'
+            early_gets = sorted(line for line in server_stdout.splitlines() if line.startswith('early GET '))
+            if evidence not in client_lines or early_gets != sorted(f'early GET {name}' for name in early_names):
+                raise SystemExit(f'QNS GATE {tc}: missing early-data proof\n{run.stdout}\n{server_stdout}')
+            results[tc].update(resumed=True, early_data_accepted=True, early_data_bytes=early_bytes)
+            print(evidence, flush=True)
         print(f'QNS GATE {tc} ({backend_label}): PASS ({len(expected_files)} files, {total_bytes} bytes)', flush=True)
-
-    for tc in UNSUPPORTED_CASES:
-        results[tc] = {'status': 'unsupported_127', 'reason': 'awaiting QUIC TLS 1.3 tickets/0-RTT (P2/4234)'}
-        print(f'QNS GATE {tc}: UNSUPPORTED (exit 127 contract verified)', flush=True)
 
     return results
 
@@ -411,6 +427,7 @@ def main() -> int:
     parser.add_argument('--cc', type=Path, default=ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang')
     parser.add_argument('--h3-src', type=Path, default=os.environ.get('HIRSEL_QNS_H3_SRC'))
     parser.add_argument('--quic-src', type=Path, default=os.environ.get('HIRSEL_QNS_QUIC_SRC'))
+    parser.add_argument('--bitpack-src', type=Path, default=os.environ.get('HIRSEL_QNS_BITPACK_SRC'))
     parser.add_argument('--backend', choices=['cranelift', 'llvm'], default='cranelift')
     parser.add_argument('--mode', choices=['prep', 'image', 'interop'], default='prep')
     parser.add_argument('--image-tag', default='hirsel-qns-h3:local')
@@ -424,11 +441,12 @@ def main() -> int:
         parser.error('pass --runtime or set HIRSEL_CORE_RT_ARCHIVE')
     if args.h3_src is None or args.quic_src is None:
         parser.error('pass --h3-src and --quic-src (or set HIRSEL_QNS_H3_SRC / HIRSEL_QNS_QUIC_SRC)')
+    if args.bitpack_src is None:
+        parser.error('pass --bitpack-src or set HIRSEL_QNS_BITPACK_SRC')
 
     h3_dir = Path(args.h3_src).resolve()
     quic_dir = Path(args.quic_src).resolve()
-    if (quic_dir / 'quic' / 'hirsel.hcfg').is_file():
-        quic_dir = quic_dir / 'quic'
+    bitpack_dir = args.bitpack_src.resolve()
 
     verify_case_dispatch()
 
@@ -436,11 +454,11 @@ def main() -> int:
         out = Path(tmp)
         cc = args.cc.resolve() if args.cc.exists() else None
         context = stage_docker_context(
-            args.compiler.resolve(), Path(args.runtime).resolve(), cc, h3_dir, quic_dir, out,
+            args.compiler.resolve(), Path(args.runtime).resolve(), cc, h3_dir, quic_dir, bitpack_dir, out,
             backend=args.backend,
         )
         results = run_loopback_qualification(
-            args.compiler.resolve(), Path(args.runtime).resolve(), cc, h3_dir, quic_dir, out,
+            args.compiler.resolve(), Path(args.runtime).resolve(), cc, h3_dir, quic_dir, bitpack_dir, out,
             backend=args.backend,
         )
         if args.mode in ('image', 'interop'):
@@ -463,7 +481,7 @@ def main() -> int:
 
     print(
         f'QNS GATE: PASS ({len(ACTIVE_CASES)}/{len(QNS_CASES)} active verified incl. live runner.serve_edge_h3, '
-        f'{len(UNSUPPORTED_CASES)} explicit exit-127)',
+        'client and unknown cases exit 127)',
         flush=True,
     )
     return 0

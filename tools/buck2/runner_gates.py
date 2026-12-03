@@ -226,7 +226,8 @@ def runner_gates(out):
                             bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
                                        "HIRSEL_QNS_H3_SRC": "//tools/buck2:qns-h3-src",
-                                       "HIRSEL_QNS_QUIC_SRC": "//tools/buck2:qns-quic-src"},
+                                       "HIRSEL_QNS_QUIC_SRC": "//tools/buck2:qns-quic-src",
+                                       "HIRSEL_QNS_BITPACK_SRC": "//tools/buck2:qns-bitpack-src"},
                             data=Raw('glob(["core/core/**", "core/std/**", "tools/qns/**", ' + WORKSPACE + '], exclude = ["core/std/tests/**"]) + ["tools/tests/qns_gate.py", "tools/tests/wire_process.py", "tools/loopback_peer.py", "//tools/toolchain-dist:hcfg.py"]')))
     # E-latency 168-ESM-module Edge Front latency gate prep check (A1 preload + TLS/H2 + H3 asset serve).
     out.append("\n" + call("hirsel_script_test", name="core-edge-latency-prep", script="tools/tests/edge_latency_gate.py",

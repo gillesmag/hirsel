@@ -8,12 +8,8 @@ case_supported() {
   local role="$1"
   local tc="$2"
   case "$tc" in
-    handshake|transfer|multiplexing|retry|http3)
+    handshake|transfer|multiplexing|retry|resumption|zerortt|http3)
       [ "$role" = server ] && return 0
-      return 127
-      ;;
-    # TLS 1.3 session tickets (resumption) and 0-RTT early data await QUIC P2/4234.
-    resumption|zerortt)
       return 127
       ;;
     *)

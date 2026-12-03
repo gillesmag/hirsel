@@ -1,0 +1,16 @@
+// Compiled into quic.quic only in the QNS build. Observe completed handshakes.
+pub fn qns_handshake_status(e: Endpoint, id: ConnectionHandle) -> Option[(bool, bool)] noalloc {
+    let Some(i) = slot_at(e, id) else {
+        return None
+    }
+    let Some(c) = e.connections[i] else {
+        return None
+    }
+    if let None = c.params {
+        return None
+    }
+    match c.tls {
+        Some(h) => Some((handshake.qns_resumed(h), handshake.accepted_early_data(h))),
+        None => None,
+    }
+}

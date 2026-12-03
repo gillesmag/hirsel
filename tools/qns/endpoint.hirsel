@@ -1,15 +1,14 @@
-// Hirsel QUIC + HTTP/3 endpoint for the QUIC Interop Runner (E-qns, wired against h3@15c92089).
+// Hirsel QUIC + HTTP/3 endpoint for the QUIC Interop Runner (E-qns).
 //
 // Roles and arguments:
 //   endpoint server TESTCASE CHAIN_COUNT
 //     Binds 0.0.0.0:443 (qns container contract), serves /www using /hq/cert-*.der & /hq/key.der.
-//     Supports `handshake`, `transfer`, `multiplexing`, `retry` (HTTP/0.9 over `hq-interop`)
-//     and `http3` (RFC 9114 HTTP/3 over `h3` via hirsel.ai/h3@15c92089).
+//     Supports `handshake`, `transfer`, `multiplexing`, `retry`, `resumption`, and `zerortt`
+//     (HTTP/0.9 over `hq-interop`), plus `http3` (RFC 9114 HTTP/3 over `h3`).
 //   endpoint server-local TESTCASE CHAIN_COUNT
 //     Binds 127.0.0.1:0, prints `listening <port>`, and serves the same cases for local/CI gates.
 //   endpoint client-local TESTCASE PORT PIN NAME [NAME...]
-//     Loopback verification client exercising `handshake`, `transfer`, `multiplexing`, `retry`,
-//     and `http3` against `server-local`, writing replies into /downloads.
+//     Loopback verification client for all seven cases, writing replies into /downloads.
 //
 // Directory grants, in order: /www, /downloads, /hq.
 const SECOND: u64 = 1000000000
@@ -117,8 +116,9 @@ fn endpoint_config(r: Random, retry: bool) -> quic.EndpointConfig {
         Always
     } else {
         Never
-    }), ack: quic.ack_defaults(), path: quic.path_defaults(), reset_key: result.unwrap(secret.seal(
-        take reset, "mac")), token_key: result.unwrap(secret.seal(take token, "kdf")),
+    }), ack: quic.ack_defaults(), path: quic.path_defaults(),
+        reset_key: result.unwrap(secret.seal(take reset, "mac")),
+        token_key: result.unwrap(secret.seal(take token, "kdf")),
         limits: quic.EndpointLimits(connections: 1024, unvalidated: 1024, datagram_bytes: 0))
 }
 
@@ -133,14 +133,14 @@ fn identity(hq: Dir, count: u64) -> quic.handshake.Identity waits {
     }
     let mut key_der: Bytes = list.new()
     result.unwrap(std.file.read(hq, mut key_der, "key.der"))
-    let key = result.unwrap(secret.seal(take key_der, "tls_serve"))
+    let key = result.unwrap(secret.seal(take key_der, "tls_serve sign(p256)"))
     Identity(chain: take chain, key: take key, alg: P256)
 }
 
 fn pins(text: String) -> List[quic.handshake.Pin] {
     let mut digest: Bytes = list.new()
     assert(std.hex.decode(mut digest, string.as_bytes(text)))
-    let mut d: Inline[u8, 32] =[0; 32]
+    let mut d: Inline[u8, 32] = [0; 32]
     for i in 0u64 .. 32 {
         d[i] = digest[i]
     }
@@ -247,8 +247,8 @@ fn bind_udp(n: Net, out: Stdout, local: bool, port: u16) -> (UdpSocket, u16) wai
     } else {
         std.net.unspecified(port)
     }
-    match host.udp_bind(n, addr, UdpOptions(slots: 64, slot_bytes: 2048, recv_bytes: 0,
-        send_bytes: 0)) {
+    match host.udp_bind(n, addr,
+        UdpOptions(slots: 64, slot_bytes: 2048, recv_bytes: 0, send_bytes: 0)) {
         Ok((take socket, local_addr)) => (take socket, local_addr.port),
         Error(_) => {
             say(out, "UDP bind failed")
@@ -269,20 +269,21 @@ fn find_h3(sessions: List[H3Session], c: quic.ConnectionHandle) -> Option[u64] {
 fn event_connection(ev: quic.Event) -> quic.ConnectionHandle {
     match ev {
         Connected(c: c, ..) => c,
-        Opened(c, _) => c,
-        Readable(c, _) => c,
+        Opened(c: c, ..) => c,
+        Readable(c: c, ..) => c,
+        EarlyDataRejected(c) => c,
         Writable(c, _) => c,
         Acked(c, _) => c,
         Reset(c: c, ..) => c,
-        Stopped(c, _, _) => c,
-        Datagram(c, _) => c,
+        Stopped(c: c, ..) => c,
+        Datagram(c: c, ..) => c,
         Closed(c, _) => c,
     }
 }
 
 fn h3_field(name: String, value: String) -> h3.qpack.Field {
-    h3.qpack.Field(name: string.into_bytes(string.from(name)), value: string.into_bytes(string.from(
-        value)))
+    h3.qpack.Field(name: string.into_bytes(string.from(name)),
+        value: string.into_bytes(string.from(value)))
 }
 
 fn serve_h3_request(mut session: H3Session, mut e: quic.Endpoint, www: Dir, sid: quic.StreamId,
@@ -332,8 +333,8 @@ fn serve_h3(n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, hq: Dir, cou
     local: bool) -> Result[(), Exit] waits {
     let id = identity(hq, count)
     let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
-    list.push(mut profiles, quic.ListenerProfile(identity: Some(take id),
-        transport: server_transport(true)))
+    list.push(mut profiles,
+        quic.ListenerProfile(identity: Some(take id), transport: server_transport(true)))
     let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, false), take profiles))
     let (take sock, bound_port) = bind_udp(n, out, local, if local {
         0
@@ -407,14 +408,32 @@ fn serve_h3(n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, hq: Dir, cou
     Ok(())
 }
 
+fn enable_hq_tickets(mut e: quic.Endpoint, clock: Clock, r: Random, early: bool) {
+    let mut policy = quic.handshake.ticket_defaults()
+    if !early {
+        policy.replay_ns = 0
+        policy.replay_entries = 0
+    }
+    result.unwrap(quic.enable_tickets(mut e, clock, policy))
+    let key = result.unwrap(secret.ticket_key(r))
+    let protector = result.unwrap(quic.handshake.ticket_protector(key))
+    let mut keys: List[quic.handshake.TicketKey] = list.with_capacity(1)
+    list.push(mut keys,
+        quic.handshake.TicketKey(protector: take protector, issued_at: host.wall_ms(clock)))
+    result.unwrap(quic.set_ticket_keys(mut e, take keys))
+}
+
 fn serve_hq(n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, hq: Dir, testcase: String,
     count: u64, local: bool) -> Result[(), Exit] waits {
     let id = identity(hq, count)
     let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
-    list.push(mut profiles, quic.ListenerProfile(identity: Some(take id),
-        transport: server_transport(false)))
-    let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, testcase == "retry"),
-        take profiles))
+    list.push(mut profiles,
+        quic.ListenerProfile(identity: Some(take id), transport: server_transport(false)))
+    let mut e = result.unwrap(
+        quic.endpoint(r, endpoint_config(r, testcase == "retry"), take profiles))
+    if testcase == "resumption" || testcase == "zerortt" {
+        enable_hq_tickets(mut e, clock, r, testcase == "zerortt")
+    }
     let (take sock, bound_port) = bind_udp(n, out, local, if local {
         0
     } else {
@@ -435,14 +454,14 @@ fn serve_hq(n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, hq: Dir, tes
         for event in events {
             match event {
                 Connected(..) => say(out, "connected"),
-                Opened(c, s) => {
+                Opened(c: c, s: s, ..) => {
                     if find_hq(exchanges, c, s) == None {
                         list.push(mut exchanges, HqExchange(c: c, s: Some(s), name: "",
                             request: b"", body: b"", sent: 0, writing: false, done: false,
                             received: false))
                     }
                 },
-                Readable(c, s) => {
+                Readable(c, s, early_data) => {
                     if find_hq(exchanges, c, s) == None {
                         list.push(mut exchanges, HqExchange(c: c, s: Some(s), name: "",
                             request: b"", body: b"", sent: 0, writing: false, done: false,
@@ -456,7 +475,13 @@ fn serve_hq(n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, hq: Dir, tes
                         match hq_requested(exchanges[i].request) {
                             Some(name) => {
                                 match std.file.read(www, mut exchanges[i].body, name) {
-                                    Ok(()) => {},
+                                    Ok(()) => {
+                                        if early_data {
+                                            let mut line = string.from("early GET ")
+                                            string.push(mut line, name)
+                                            say(out, take line)
+                                        }
+                                    },
                                     Error(_) => say(out, "no such file"),
                                 }
                             },
@@ -667,13 +692,25 @@ fn client_h3(n: Net, clock: Clock, r: Random, out: Stdout, downloads: Dir, port:
     Ok(())
 }
 
-fn client_hq(n: Net, clock: Clock, r: Random, out: Stdout, downloads: Dir, port: u16, pin: String,
-    names: List[String]) -> Result[(), Exit] waits {
-    let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, false), list.new()))
-    let (take sock, _) = bind_udp(n, out, true, 0)
-    let mut socket = take sock
-    let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), std.net.localhost(port),
-        "localhost", pins(pin), None, client_transport(false)))
+fn send_hq_requests(mut e: quic.Endpoint, c: quic.ConnectionHandle, mut exchanges: List[
+    HqExchange]) {
+    for i in 0u64 .. list.len(exchanges) {
+        if exchanges[i].s == None {
+            match quic.open(mut e, c, true) {
+                Ok(s) => {
+                    exchanges[i].s = Some(s)
+                    exchanges[i].writing = true
+                },
+                Error(_) => break,
+            }
+        }
+    }
+    write_pending_hq(mut e, mut exchanges)
+}
+
+fn fetch_hq(mut e: quic.Endpoint, c: quic.ConnectionHandle, clock: Clock, mut socket: UdpSocket,
+    out: Stdout, downloads: Dir, names: List[String], capture_ticket: bool, resume: bool,
+    early: bool) -> Result[Option[quic.handshake.ClientSession], Exit] waits {
     let mut exchanges: List[HqExchange] = list.with_capacity(list.len(names))
     for name in names {
         let mut request = string.from("GET /")
@@ -683,27 +720,57 @@ fn client_hq(n: Net, clock: Clock, r: Random, out: Stdout, downloads: Dir, port:
             body: string.into_bytes(take request), sent: 0, writing: false, done: false,
             received: false))
     }
+    let mut early_bytes = 0u64
+    if early {
+        // The first drive sends these requests before reading the server's first flight.
+        send_hq_requests(mut e, c, mut exchanges)
+        for exchange in exchanges {
+            if exchange.sent != list.len(exchange.body) || !exchange.done {
+                say(out, "could not queue complete 0-RTT GET")
+                return Error(Exit(status: 1))
+            }
+            early_bytes += exchange.sent
+        }
+    }
     let mut connected = false
     let mut left = list.len(names)
     let mut events: List[quic.Event] = list.new()
     let mut buf: Bytes = list.with_capacity(CHUNK)
-    while left > 0 {
+    let mut ticket: Option[quic.handshake.ClientSession] = None
+    while left > 0 || !connected || (capture_ticket && option.is_none(ticket)) {
         if let Error(_) = quic.drive(mut e, clock, mut socket, mut events, host.mono_ns(clock) +
             SECOND) {
             say(out, "udp error")
             return Error(Exit(status: 1))
         }
         for event in events {
+            if event_connection(event) != c {
+                continue
+            }
             match event {
                 Connected(..) => {
+                    if resume {
+                        let Some((resumed, accepted)) = quic.qns_handshake_status(e, c) else {
+                            say(out, "missing negotiated handshake status")
+                            return Error(Exit(status: 1))
+                        }
+                        if !resumed || early != accepted {
+                            say(out, "PSK resumption or early-data negotiation failed")
+                            return Error(Exit(status: 1))
+                        }
+                    }
                     connected = true
                 },
-                Readable(rc, s) => {
-                    if let Some(i) = find_hq(exchanges, rc, s) {
+                EarlyDataRejected(_) => {
+                    say(out, "server rejected 0-RTT")
+                    return Error(Exit(status: 1))
+                },
+                Readable(c: _, s: s, ..) => {
+                    if let Some(i) = find_hq(exchanges, c, s) {
                         if exchanges[i].received {
                             continue
                         }
-                        match read_all_hq(mut e, rc, s, mut buf, mut exchanges[i].request) {
+                        match read_all_hq(mut e, c, s, mut buf, mut exchanges[i].request) {
                             Ok(true) => {
                                 if let Error(_) = std.file.write(downloads, exchanges[i].name,
                                     exchanges[i].request) {
@@ -725,23 +792,50 @@ fn client_hq(n: Net, clock: Clock, r: Random, out: Stdout, downloads: Dir, port:
             }
         }
         list.clear(mut events)
-        if connected {
-            for i in 0u64 .. list.len(exchanges) {
-                if exchanges[i].s == None {
-                    match quic.open(mut e, c, true) {
-                        Ok(s) => {
-                            exchanges[i].s = Some(s)
-                            exchanges[i].writing = true
-                        },
-                        Error(_) => break,
-                    }
-                }
-            }
-            write_pending_hq(mut e, mut exchanges)
+        if capture_ticket && option.is_none(ticket) {
+            ticket = quic.take_session_ticket(mut e, c)
+        }
+        if connected && !early {
+            send_hq_requests(mut e, c, mut exchanges)
         }
     }
     quic.close(mut e, c, 0, b"")
     let _ = quic.drive(mut e, clock, mut socket, mut events, host.mono_ns(clock))
+    if early {
+        say(out, "zerortt: resumed=true early_data_accepted=true early_data_bytes=\(early_bytes)")
+    } else if resume {
+        say(out, "resumption: resumed=true")
+    }
+    Ok(take ticket)
+}
+
+fn client_hq(n: Net, clock: Clock, r: Random, out: Stdout, downloads: Dir, port: u16, pin: String,
+    testcase: String, names: List[String]) -> Result[(), Exit] waits {
+    let resume = testcase == "resumption" || testcase == "zerortt"
+    let early = testcase == "zerortt"
+    if resume && list.len(names) < 2 {
+        say(out, "ticket cases require at least two files")
+        return Error(Exit(status: 1))
+    }
+    let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, false), list.new()))
+    let (take sock, _) = bind_udp(n, out, true, 0)
+    let mut socket = take sock
+    let peer = std.net.localhost(port)
+    let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), peer, "localhost", pins(pin),
+        None, client_transport(false)))
+    if resume {
+        let Some(take ticket) = fetch_hq(mut e, c, clock, mut socket, out, downloads,
+            list.slice(names, 0, 1), true, false, false)? else {
+            say(out, "missing NewSessionTicket")
+            return Error(Exit(status: 1))
+        }
+        let next = result.unwrap(quic.connect_resuming(mut e, host.mono_ns(clock), peer,
+            "localhost", pins(pin), None, client_transport(false), None, take ticket, early))
+        let _ = fetch_hq(mut e, next, clock, mut socket, out, downloads,
+            list.slice(names, 1, list.len(names)), false, true, early)?
+    } else {
+        let _ = fetch_hq(mut e, c, clock, mut socket, out, downloads, names, false, false, false)?
+    }
     Ok(())
 }
 
@@ -767,7 +861,7 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, dow
         if testcase == "http3" {
             return client_h3(n, clock, r, out, downloads, port, pin, names)
         }
-        return client_hq(n, clock, r, out, downloads, port, pin, names)
+        return client_hq(n, clock, r, out, downloads, port, pin, testcase, names)
     }
     Error(Exit(status: 2))
 }

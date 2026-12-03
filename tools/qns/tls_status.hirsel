@@ -1,0 +1,5 @@
+// Hirsel gap: the pinned QUIC package does not expose negotiated PSK status.
+// Compiled into quic.handshake only in the QNS build.
+pub fn qns_resumed(h: Handshake) -> bool noalloc {
+    h.resumed
+}
