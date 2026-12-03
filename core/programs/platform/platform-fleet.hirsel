@@ -37,6 +37,7 @@ type AssignmentRow: codec + send {
     incarnation: u64,
     generation: u64,
     group_incarnation: u64,
+    class_seat: Option[(operator.ClassSeatBinding, Bytes)],
     journal_store: Option[store.StoreId],
     restored: Option[operator.RestoredSeat],
 }
@@ -390,7 +391,7 @@ fn assign_turn(mut h: Host, a: Assignment, sig: Bytes) -> Result[List[launcher.R
     if !fleet_signed(h, assignment_message(a), sig) {
         return Error(Denied("assignment signature"))
     }
-    accept(mut h, a, list.new(), None)
+    accept(mut h, a, list.new(), None, Some(clone(sig)))
 }
 
 const MOVE_CONTEXT: String = "hirsel platform move v2"
@@ -598,7 +599,7 @@ fn move_turn(mut h: Host, a: Assignment, claim: Bytes, sig: Bytes) -> Result[Lis
     if permit_epoch(claim) == None {
         return Error(Missing("claim_auth"))
     }
-    accept(mut h, a, clone(claim), None)
+    accept(mut h, a, clone(claim), None, None)
 }
 
 // The Place another group of this host's catalog holds as `place`, which `group` then cannot
@@ -923,11 +924,11 @@ fn accept_restored(mut h: Host, order: operator.RestoredAssignment, signature: B
     }
     let a = Assignment(group: clone(order.group), place: order.place, node: order.node,
         incarnation: order.incarnation, generation: order.generation)
-    accept(mut h, a, list.new(), Some(clone(order.seat)))
+    accept(mut h, a, list.new(), Some(clone(order.seat)), None)
 }
 
-fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.RestoredSeat]) ->
-    Result[List[launcher.Request], Refused] waits {
+fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.RestoredSeat],
+    genesis_signature: Option[Bytes]) -> Result[List[launcher.Request], Refused] waits {
     if enrolled(h) != Some(a.node) {
         return Error(Denied("assignment for another node"))
     }
@@ -942,12 +943,13 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.Re
     let bucket_host = option.is_some(fleet_bucket(h))
     let credentials = h.policy.bucket_credential != None
     let row = AssignmentRow(place: a.place, incarnation: a.incarnation, generation: a.generation,
-        group_incarnation: 0u64, journal_store: None, restored: clone(restored))
+        group_incarnation: 0u64, class_seat: None, journal_store: None, restored: clone(restored))
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(a.group), store.copy_env(row), store.copy_env(
-            now_s), store.copy_env(t), store.copy_env(claim), bucket_host, credentials), fn(mut tx,
-            call_env) -> Result[Option[(GroupRow, u64)], Refused] {
+            now_s), store.copy_env(t), store.copy_env(claim), bucket_host, credentials, a.node,
+            store.copy_env(genesis_signature)), fn(mut tx, call_env) -> Result[Option[(GroupRow,
+            u64)], Refused] {
             if let Some(floor) = st(store.fetch(tx, call_env.3.genesis_floors, call_env.1.place))? {
                 if call_env.1.generation < floor {
                     return Error(Stale(floor))
@@ -1017,6 +1019,24 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.Re
                 assignment.journal_store = Some(store.StoreId(hi: seat.hi, lo: seat.lo))
             } else if let Some(prior) = recorded {
                 assignment.journal_store = prior.journal_store
+                if prior.group_incarnation == found.incarnation {
+                    assignment.class_seat = clone(prior.class_seat)
+                }
+            }
+            if call_env.5 && option.is_none(assignment.class_seat) {
+                if let (Some(class), Some(sig)) = (view found.class, view call_env.8) {
+                    let approved = st(store.fetch(tx, call_env.3.classes, class))? ?=> |_| Unknown
+                    if option.is_some(approved.ending) {
+                        return Error(Retiring)
+                    }
+                    let captured = operator.ClassSeatBinding(place: assignment.place,
+                        catalog: call_env.7, incarnation: assignment.incarnation,
+                        generation: assignment.generation, hub: string.from(class.hub),
+                        param: string.from(class.param), child: string.from(call_env.0),
+                        group_incarnation: found.incarnation, revision: 0, delete: false)
+                    assignment.class_seat = Some(
+                        (class_seat_revision(captured, approved), clone(sig)))
+                }
             }
             // An unclaimed signed assignment authorizes a genesis seat. Record the
             // possibility of its conditional PUT in the same commit, before any Start

@@ -446,8 +446,8 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
                         }
                         continue
                     }
-                    if let Error(Storage) = live.control_message(mut control, mut db, mut hub,
-                        from_node, inc, data) {
+                    if let Error(Storage) = live.control_message(mut control, deliveries, mut db,
+                        mut hub, from_node, inc, data) {
                         return Error(refuse(err, "control", "the control table failed", 74u8))
                     }
                     if let Error(Storage) = live.delivery_message(mut deliveries, mut control,

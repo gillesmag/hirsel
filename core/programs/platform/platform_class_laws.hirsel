@@ -804,6 +804,67 @@ fn fleet_class_registration(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
+@test
+fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut config = settings(Some(4u64), Some(1000u64))
+    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
+    let db = result.unwrap(
+        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let mut r = rig_on(take db, rnd, launcher.fake(), config, Now(wall_ms: T0, mono_ns: SECOND_NS))
+    add(mut r, "hub", "ci")
+    let mut line = ClassLine(template: FixedTemplate(image()), grants: list.new(), children: 4u32,
+        memory: None, retire: Keep, prefix: "places")
+    must(class_approve(mut r.h, repos(), line), "approve class")
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
+    let Ok(PlaceCreated(take child)) = ensure_of(mut r, "owned", "seed") else {
+        fail("could not create the class child")
+    }
+    let order = Assignment(group: clone(child), place: 41u64, node: 7u64, incarnation: 1u64,
+        generation: 1u64)
+    let signature = fleet_signed_by_key(rnd, assignment_message(order))
+    link_send(mut r, 30u64, AssignAsk(clone(child), 41u64, 7u64, 1u64, 1u64, clone(signature)))
+    let first = child_registration(mut r, child)
+    let Some(signed) = view first.class_seat else {
+        fail("the seat left the catalog without a class binding")
+    }
+    let serving_child = last(r, child)
+    let known = operator.ClassSeatBinding(place: 41u64, catalog: 7u64, incarnation: 1u64,
+        generation: 1u64, hub: "hub", param: "repos", child: clone(child),
+        group_incarnation: serving_child.group.incarnation, revision: 1u64, delete: false)
+    let public = must(catalog_public_key(r.h), "catalog key")
+    expect(signed.binding == known && signed.assignment_signature == signature && ed25519.verify(
+        public, operator.class_seat_message(known), signed.signature),
+        "the class seat did not bind the exact issued assignment and approved disposition")
+    line.retire = Delete
+    must(class_approve(mut r.h, repos(), line), "change disposition")
+    let requests = result.unwrap(place_remove(mut r.h, repos(), b"owned"))
+    pump(mut r, take requests)
+    finish(mut r, serving_child, Code(0i32), None)
+    let withdrawn = child_registration(mut r, child)
+    let Some(withdrawn_seat) = view withdrawn.class_seat else {
+        fail("group retirement lost the catalog's class binding")
+    }
+    expect(withdrawn.facts == None && withdrawn_seat.binding.place == 41u64 &&
+        withdrawn_seat.binding.child == child && withdrawn_seat.binding.revision == 2u64 &&
+        withdrawn_seat.binding.delete && ed25519.verify(public,
+        operator.class_seat_message(withdrawn_seat.binding), withdrawn_seat.signature),
+        "withdrawal lost the latest approval or stopped authenticating the binding")
+    Ok(())
+}
+
+fn child_registration(mut r: Rig, child: String) -> operator.RegistrationRow waits {
+    let mut at: Option[operator.RegistrationKey] = None
+    loop {
+        let Some(take row) = link_registration(mut r, at) else {
+            fail("the child was absent from the registration inventory")
+        }
+        if row.at == GroupRegistration(string.from(child)) {
+            return take row
+        }
+        at = Some(clone(row.at))
+    }
+}
+
 // The class owns the child's disposition. A conflicting direct retirement must
 // preserve the child and its charge. The scoped Hub removal can then retire the
 // assigned child and owe only its local directory, with a permanent tombstone.

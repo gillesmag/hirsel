@@ -124,8 +124,9 @@ type PartResult = More(u64) | Complete(Bytes)
 // The Fleet listener's maximum answer frame also bounds its one partial row per host.
 pub const REGISTRATION_FRAME: u64 = 1048576u64
 
-fn receive_registration(mut c: Control, mut db: store.Db, node: u64, incarnation: u64,
-    digest: Inline[u8, 32], at: u64, size: u64, part: Bytes) -> Result[u64, MoveError] waits {
+fn receive_registration(mut c: Control, d: Deliveries, mut db: store.Db, node: u64,
+    incarnation: u64, digest: Inline[u8, 32], at: u64, size: u64, part: Bytes) -> Result[u64,
+    MoveError] waits {
     let raw = match receive_part(mut c.inventory, node, incarnation, digest, at, size, part) {
         Complete(take payload) => take payload,
         More(next) => return Ok(next),
@@ -134,8 +135,63 @@ fn receive_registration(mut c: Control, mut db: store.Db, node: u64, incarnation
     let Ok(take row) = std.codec.decode(co, raw) else {
         return Ok(0)
     }
+    if let (GroupRegistration(child), Some(seat)) = (view row.at, view row.class_seat) {
+        if seat.binding.child == child {
+            record_class_seat(mut db, c.tables, d, node, incarnation, seat)?
+        }
+    }
     register_host(mut db, c.tables, node, incarnation, row)?
     Ok(size)
+}
+
+fn record_class_seat(mut db: store.Db, tables: ControlTables, d: Deliveries, node: u64,
+    incarnation: u64, seat: platform.operator.SignedClassSeat) -> Result[(), MoveError] waits {
+    let binding = view seat.binding
+    if binding.place == 0 || binding.catalog != node || binding.incarnation > incarnation ||
+        binding.group_incarnation == 0 || binding.revision == 0 {
+        return Ok(())
+    }
+    let snap = store.snapshot(db)
+    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let Some(public) = store.get(reader, snap, d.tables.catalog_keys, node) ?=> |_| Storage else {
+        return Ok(())
+    }
+    let original = Order(group: clone(binding.child), place: binding.place, node,
+        incarnation: binding.incarnation, generation: binding.generation)
+    if !ed25519.verify(public, platform.operator.class_seat_message(binding), seat.signature) ||
+        !ed25519.verify(d.signer.public, order_message(original), seat.assignment_signature) {
+        return Ok(())
+    }
+    let ran = store.run(mut db, None, (store.copy_env(tables), store.copy_env(d.tables.orders),
+        store.copy_env(seat), store.copy_env(original)), fn(mut tx, e) -> Result[(), store.Error] {
+        let next = view e.2.binding
+        let p = next.place
+        if let Some(_) = store.fetch(tx, e.0.removals, p)? {
+            return Ok(())
+        }
+        if let Some(known) = store.fetch(tx, e.0.class_seats, p)? {
+            let prior = view known.binding
+            if prior.catalog != next.catalog || prior.incarnation != next.incarnation ||
+                prior.generation != next.generation || prior.hub != next.hub || prior.param !=
+                next.param || prior.child != next.child || prior.group_incarnation !=
+                next.group_incarnation || prior.revision >= next.revision {
+                return Ok(())
+            }
+        } else {
+            let Some(delivered) = store.fetch(tx, e.1, p)? else {
+                return Ok(())
+            }
+            if delivered.order != e.3 {
+                return Ok(())
+            }
+        }
+        store.put(mut tx, e.0.class_seats, p, clone(e.2))
+    }) ?=> |_| Storage
+    let Committed(done) = ran else {
+        return Error(Storage)
+    }
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    Ok(())
 }
 
 fn receive_part(mut partial: Map[u64, RegistrationInput], node: u64, incarnation: u64,

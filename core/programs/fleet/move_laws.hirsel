@@ -282,8 +282,8 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
                 let _ = result.unwrap(host_links.admit(mut cl.root.hub, mut cl.db, cl.cell, req))
             },
             Message(node: from, incarnation: inc, data: data, ..) => {
-                result.unwrap(live.control_message(mut cl.control, mut cl.db, mut cl.root.hub, from,
-                    inc, data))
+                result.unwrap(live.control_message(mut cl.control, cl.deliveries, mut cl.db,
+                    mut cl.root.hub, from, inc, data))
                 result.unwrap(live.delivery_message(mut cl.deliveries, mut cl.control, mut cl.db,
                     from, inc, data))
                 result.unwrap(live.stream_message(mut cl.deliveries, cl.control, mut cl.db,
@@ -1910,7 +1910,7 @@ fn fleet_cold_registration_is_host_scoped(network: Net, clock: Clock, random: Ra
     let facts: platform.operator.RegistrationFacts = RegisteredGroup(9u64,
         Some(platform.operator.RegisteredParent(hub: take hub_name, param: "repos")))
     let row = platform.operator.RegistrationRow(at: clone(key), version: 15u64,
-        facts: Some(clone(facts)))
+        facts: Some(clone(facts)), class_seat: None)
     let held = drain_of(cl, 1u64).held
     relay_registration(mut cl, clock, random, row)
     let start = host.mono_ns(clock)
@@ -1928,7 +1928,8 @@ fn fleet_cold_registration_is_host_scoped(network: Net, clock: Clock, random: Ra
     if let RegisteredRecord(None) = other {} else {
         fail("one host announced a registration on another host")
     }
-    let gone = platform.operator.RegistrationRow(at: clone(key), version: 16u64, facts: None)
+    let gone = platform.operator.RegistrationRow(at: clone(key), version: 16u64, facts: None,
+        class_seat: None)
     relay_registration(mut cl, clock, random, gone)
     let removed = host.mono_ns(clock)
     loop {
@@ -1948,5 +1949,6 @@ fn fleet_cold_registration_is_host_scoped(network: Net, clock: Clock, random: Ra
     if drain_of(cl, 1u64).held != held {
         fail("registering a cold child consumed a slot")
     }
+    class_seat_registration(mut cl, clock, random)
     move_done(take cl)
 }

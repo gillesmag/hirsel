@@ -402,10 +402,37 @@ pub type RegistrationFacts: codec + key + send =
     RegisteredGroup(u64, Option[RegisteredParent])
     | RegisteredClass(Option[Bytes], Bytes, u32)
 
+pub type ClassSeatBinding: codec + key + send {
+    place: u64,
+    catalog: u64,
+    incarnation: u64,
+    generation: u64,
+    hub: String,
+    param: String,
+    child: String,
+    group_incarnation: u64,
+    revision: u64,
+    delete: bool
+}
+
+pub type SignedClassSeat: codec + key + send {
+    binding: ClassSeatBinding,
+    assignment_signature: Bytes,
+    signature: Bytes
+}
+
+pub fn class_seat_message(binding: ClassSeatBinding) -> Bytes {
+    let codec: std.codec.Codec[ClassSeatBinding] = std.codec.of()
+    let mut message = b"hirsel fleet class seat v1\x00"
+    result.unwrap(std.codec.encode(codec, mut message, binding))
+    take message
+}
+
 pub type RegistrationRow: codec + key + send {
     at: RegistrationKey,
     version: u64,
-    facts: Option[RegistrationFacts]
+    facts: Option[RegistrationFacts],
+    class_seat: Option[SignedClassSeat]
 }
 
 // Place slots a move of `group` holds on this node at `generation` (§14.12.3).

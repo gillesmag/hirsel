@@ -54,6 +54,7 @@ type ClassRow: codec + send {
     count: u32,
     memory: Option[u64],
     retire: Disposition,
+    retirement_revision: u64,
     prefix: String,
     secret: Bytes,
     draining: u32,
@@ -310,13 +311,15 @@ fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secre
     }
     let mut row = ClassRow(template: clone(line.template), grants: clone(line.grants),
         children: line.children, count: 0u32, memory: line.memory, retire: line.retire,
-        prefix: string.from(line.prefix), secret: clone(secret), draining: 0u32, ending: None,
-        image: clone(built), published: list.new(), template_clock: 0u64, pending: None)
+        retirement_revision: 1u64, prefix: string.from(line.prefix), secret: clone(secret),
+        draining: 0u32, ending: None, image: clone(built), published: list.new(),
+        template_clock: 0u64, pending: None)
     if let Some(old) = st(store.fetch(tx, t.classes, class))? {
         if let Some(_) = old.ending {
             return Error(Retiring)
         }
         row.count = old.count
+        row.retirement_revision = int.checked_add(old.retirement_revision, 1u64) ?=> |_| Busy(0u64)
         row.secret = clone(old.secret)
         row.draining = old.draining
         row.template_clock = old.template_clock
@@ -768,12 +771,32 @@ fn place_remove_turn(mut h: Host, class: ClassId, key: Bytes) -> Result[List[lau
 fn retire_class_child(mut tx: store.Tx, t: Tables, class: ClassId, place: String,
     mut approved: ClassRow) -> Result[(GroupRow, bool), Refused] {
     let (g, gone) = retire_rows(mut tx, t, place, approved.retire)?
+    if let Some(recorded) = st(store.fetch(tx, t.assignments, place))? {
+        if recorded.group_incarnation == g.incarnation {
+            let mut seating = recorded
+            if let Some((take binding, take sig)) = replace(mut seating.class_seat, None) {
+                seating.class_seat = Some((class_seat_revision(binding, approved), take sig))
+                st(store.put(mut tx, t.assignments, place, take seating))?
+            }
+        }
+    }
     let _ = st(store.delete(mut tx, t.class_children, child_at(class, place)))?
     approved.count -= 1u32
     if !gone {
         approved.draining += 1u32
     }
     Ok((g, gone))
+}
+
+fn class_seat_revision(binding: operator.ClassSeatBinding, approved: ClassRow) ->
+    operator.ClassSeatBinding {
+    let mut updated: operator.ClassSeatBinding = clone(binding)
+    updated.revision = approved.retirement_revision
+    updated.delete = match approved.retire {
+        Delete => true,
+        Keep => false,
+    }
+    take updated
 }
 
 // The registered child `place` of `class`, read from one committed catalog state.

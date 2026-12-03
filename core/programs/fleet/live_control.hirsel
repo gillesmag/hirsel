@@ -135,6 +135,7 @@ pub type ControlTables {
     erase_orders: store.Table[u64, EraseDelivery],
     detached: store.Table[u64, DetachedHead],
     revoked_buckets: store.Table[u64, u64],
+    class_seats: store.Table[u64, platform.operator.SignedClassSeat],
     registrations: store.Table[Bytes, RegisteredRow]
 }
 
@@ -167,11 +168,15 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         std.codec.of_u64())?
     let generations = store.declare_table(mut d, "fleet.incumbent_generations", std.codec.key_u64(),
         std.codec.of_u64())?
+    let class_seat_codec: std.codec.Codec[platform.operator.SignedClassSeat] = std.codec.of()
+    let class_seats = store.declare_table(mut d, "fleet.class_seats", std.codec.key_u64(),
+        take class_seat_codec)?
     Ok(ControlTables(places, incumbent_generations: store.finish(mut d, take generations)?,
         removals: store.finish(mut d, take removals)?, fences: store.finish(mut d, take fences)?,
         erase_orders: store.finish(mut d, take dispatches)?,
         detached: store.finish(mut d, take detached)?,
         revoked_buckets: store.finish(mut d, take revoked)?,
+        class_seats: store.finish(mut d, take class_seats)?,
         registrations: store.finish(mut d, take reg)?))
 }
 
@@ -908,14 +913,15 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: host_links.HostLi
 /// Apply one authenticated datagram. `from` and `incarnation` are link-pinned.
 /// `MoveOpened` is an open permit's target hinting to read the head now: the head
 /// decides the move.
-pub fn control_message(mut c: Control, mut db: store.Db, mut hub: host_links.HostLinks, from: u64,
-    incarnation: u64, data: Bytes) -> Result[(), MoveError] waits {
+pub fn control_message(mut c: Control, d: Deliveries, mut db: store.Db,
+    mut hub: host_links.HostLinks, from: u64, incarnation: u64, data: Bytes) -> Result[(),
+    MoveError] waits {
     let Some(take msg) = decode(data) else {
         return Ok(())
     }
     match take msg {
         Registration(digest, at, size, part) => {
-            let next = receive_registration(mut c, mut db, from, incarnation, digest, at, size,
+            let next = receive_registration(mut c, d, mut db, from, incarnation, digest, at, size,
                 part)?
             send(mut hub, from, 0, RegistrationAck(digest, next))
         },
