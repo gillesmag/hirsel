@@ -624,7 +624,7 @@ impl<'a> Plan<'a> {
         let entry = object
             .declare_function("__hirsel_entry", Linkage::Local, &signature)
             .map_err(error)?;
-        adapter::emit(&mut object, &mut unwind, self, entry, signature)?;
+        adapter::emit(&mut object, &mut unwind, self, entry, signature, None)?;
         if let Some(manifest) = &self.manifest {
             embed::emit(
                 &mut object,
@@ -684,6 +684,7 @@ impl Plan<'_> {
         target: Target,
         install: &Plan<'_>,
         prepare: &Plan<'_>,
+        preflight: &str,
     ) -> Result<Vec<u8>> {
         let mut object = object(target)?;
         let mut unwind = Unwind::new(object.isa()).map_err(error)?;
@@ -696,7 +697,14 @@ impl Plan<'_> {
             let entry = object
                 .declare_function(symbol, Linkage::Export, &signature)
                 .map_err(error)?;
-            adapter::emit(&mut object, &mut unwind, plan, entry, signature)?;
+            adapter::emit(
+                &mut object,
+                &mut unwind,
+                plan,
+                entry,
+                signature,
+                (symbol == hirsel_mod::PREPARE).then_some(preflight),
+            )?;
         }
         let mut product = object.finish();
         unwind

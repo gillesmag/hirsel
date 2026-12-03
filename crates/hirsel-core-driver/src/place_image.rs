@@ -274,7 +274,7 @@ fn assemble_place_closure(
     toolchain: &[hirsel_core_ids::PackageId],
     placement: &wire::Placement,
     serving_recipe: &hirsel_mod::ServingRecipe,
-    (main, [install, prepare]): (&Identity, &[Identity; 2]),
+    (main, [install, prepare, preflight]): (&Identity, &[Identity; 3]),
     export: crate::code_admission::ExportClosure<crate::code_admission::AdmittedModule>,
     decl: &EntryDecl,
     options: NativeOptions,
@@ -350,10 +350,16 @@ fn assemble_place_closure(
         retained.as_deref(),
         key(
             "hirsel.place-entries.v1",
-            &(target.triple(), &plan, &install_plan, &prepare_plan),
+            &(
+                target.triple(),
+                &plan,
+                &install_plan,
+                &prepare_plan,
+                preflight,
+            ),
         )?,
         || {
-            plan.emit_place_entries(target, &install_plan, &prepare_plan)
+            plan.emit_place_entries(target, &install_plan, &prepare_plan, &preflight.symbol())
                 .map_err(|e| e.to_string())
         },
     )?;
@@ -449,6 +455,7 @@ fn assemble_place_closure(
             server_adapter_id,
             install.clone(),
             prepare.clone(),
+            preflight.clone(),
         ];
         for (identity, unit) in ordered {
             let module = if unit.module.is_owned() {

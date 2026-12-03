@@ -9,6 +9,7 @@ pub(super) fn emit(
     plan: &Plan<'_>,
     entry: FuncId,
     signature: ir::Signature,
+    preflight: Option<&str>,
 ) -> Result<()> {
     let mut context = object.make_context();
     context.func.signature = signature;
@@ -24,6 +25,19 @@ pub(super) fn emit(
     let size = u32::try_from(plan.layout.size.max(1))
         .map_err(|_| "entry result exceeds native stack-slot representation")?;
     let result = f.stack(size, plan.layout.align.trailing_zeros() as u8);
+    let done = f.b.create_block();
+    if let Some(check) = preflight {
+        let site = f.constant(0);
+        let status = f.value_call(check, I8, &[params[0], result, site])?;
+        let (failed, returned) = f.if_nonzero(status);
+        f.b.switch_to_block(failed);
+        f.b.ins().return_(&[status]);
+        f.b.switch_to_block(returned);
+        let is_error = result_is_error(&mut f, plan, result)?;
+        let setup = f.b.create_block();
+        f.b.ins().brif(is_error, done, &[], setup, &[]);
+        f.b.switch_to_block(setup);
+    }
     let mut args = vec![params[0], result];
     if !plan.parameters.is_empty() {
         let grants = f.load(I64, params[1], abi::PROCESS_CONFIG_GRANTS);
@@ -40,26 +54,9 @@ pub(super) fn emit(
     f.b.switch_to_block(failure);
     f.b.ins().return_(&[failed]);
     f.b.switch_to_block(success);
-    let tag = plan.layout.tag.expect("checked Result is a variant");
-    let ty = match tag.width {
-        1 => I8,
-        2 => ir::types::I16,
-        4 => I32,
-        8 => I64,
-        _ => unreachable!("fixed tag width"),
-    };
-    let word = f.load(
-        ty,
-        result,
-        i32::try_from(tag.offset).map_err(|_| "entry tag offset exceeds native representation")?,
-    );
-    let word = if ty == I64 {
-        word
-    } else {
-        f.b.ins().uextend(I64, word)
-    };
-    let case = hirsel_core_layout::read_case(&tag, &mut f, word);
-    let is_error = f.b.ins().icmp_imm_u(IntCC::Equal, case, 1);
+    f.b.ins().jump(done, &[]);
+    f.b.switch_to_block(done);
+    let is_error = result_is_error(&mut f, plan, result)?;
     let (error_case, cleaned) = f.if_nonzero(is_error);
     f.b.switch_to_block(error_case);
     let kind =
@@ -97,6 +94,29 @@ pub(super) fn emit(
     f.b.seal_all_blocks();
     f.b.finalize(f.object.target_config());
     unwind.define(object, entry, &mut context).map_err(error)
+}
+
+fn result_is_error(f: &mut Code<'_, '_>, plan: &Plan<'_>, result: ir::Value) -> Result<ir::Value> {
+    let tag = plan.layout.tag.expect("checked Result is a variant");
+    let ty = match tag.width {
+        1 => I8,
+        2 => ir::types::I16,
+        4 => I32,
+        8 => I64,
+        _ => unreachable!("fixed tag width"),
+    };
+    let word = f.load(
+        ty,
+        result,
+        i32::try_from(tag.offset).map_err(|_| "entry tag offset exceeds native representation")?,
+    );
+    let word = if ty == I64 {
+        word
+    } else {
+        f.b.ins().uextend(I64, word)
+    };
+    let case = hirsel_core_layout::read_case(&tag, f, word);
+    Ok(f.b.ins().icmp_imm_u(IntCC::Equal, case, 1))
 }
 
 /// PACK-17: a Place a host serves through its Front registers once, here, and

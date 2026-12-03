@@ -62,10 +62,20 @@ fn prepare_ended(take prepared: Result[(), PrepareError]) -> Result[Ended, Start
 }
 
 fn prepare_projection() -> bool {
+    prepare_mode(code.describe(prepare_preflight))
+}
+
+// The checked dependency supplies the preflight the private process wrapper calls.
+fn prepare_mode(_check: StaticFn[fn() -> Result[(), Exit]]) -> bool {
     false
 }
 
-fn prepare_fields_view(clock: Clock) -> View[Bytes] in clock {
+fn prepare_preflight() -> Result[(), Exit] {
+    let _ = packed_prepare_input() ?=> |_| Exit(status: 1u8)
+    Ok(())
+}
+
+fn prepare_fields_view(anchor: u64) -> View[Bytes] in anchor {
     fail("Prepare requires an Execution")
 }
 
@@ -78,18 +88,24 @@ type PackedPrepareFields: codec + send {
     fates: Bytes,
 }
 
+fn packed_prepare_input() -> Result[(PackedPrepareFields, places.Fates), StartError] {
+    let anchor = 0u64
+    let codec: std.codec.Codec[PackedPrepareFields] = std.codec.of()
+    let fields = std.codec.decode(codec, prepare_fields_view(anchor)) ?=> |_| Missing("Prepare fields")
+    if list.len(fields.revision) != 32u64 || list.len(fields.digest) != 32u64 || list.len(fields.attempt) != 16u64 {
+        return Error(Missing("Prepare fields"))
+    }
+    let Some(take fates) = fate.decode(fields.fates) else {
+        return Error(Missing("prepare fates"))
+    }
+    Ok((take fields, take fates))
+}
+
 fn run_packed_prepare[G: send, H: shareable + inert + send, A: send](take p: PlaceRun[G, H, (),
     A]) -> Result[Ended, MainError] waits {
-    let codec: std.codec.Codec[PackedPrepareFields] = std.codec.of()
-    let fields = std.codec.decode(codec, prepare_fields_view(p.clock)) ?=> |_| Start(Missing("Prepare fields"))
+    let (take fields, take fates) = packed_prepare_input() ?=> Start
     let PackedPrepareFields(n_place, revision: take revision, digest: take digest, target: take target,
-        attempt: take attempt, fates: take raw) = take fields
-    if list.len(revision) != 32u64 || list.len(digest) != 32u64 || list.len(attempt) != 16u64 {
-        return Error(Start(Missing("Prepare fields")))
-    }
-    let Some(take fates) = fate.decode(raw) else {
-        return Error(Start(Missing("prepare fates")))
-    }
+        attempt: take attempt, ..) = take fields
     let (take options, _, _, _, _) = reserve_place_store(shape_of(placed(p.place, n_place)),
         operator.defaults(), p, n_place, n_place, true, scoped fn(_short: store.Shortage,
         _cap: Capacity) -> () {}) ?=> Start

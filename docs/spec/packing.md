@@ -158,8 +158,9 @@ revision carrier a length word followed by its bytes. ABI revision 15 preserves 
 owners when the checked adapter captures alone would permit freezing. ABI revision 16
 records the operation and closed capture type of each binding candidate. ABI revision 17 binds the serving handoff
 to its closed result type and same-image descriptor. ABI revision 18 freezes the task and
-funding offsets used by native reusable-slot byte bounds (PACK-11). ABI revision 20 binds private roles 5 (class Install) and 6 (root Prepare) to distinct process-entry wrappers of the checked Serve setup. Prepare takes the explicit Place allowance, factory revision, assembly digest, target, attempt and fates from the one-shot Execution. Installation requires the
-matching ABI digest.
+funding offsets used by native reusable-slot byte bounds (PACK-11). ABI revision 19 binds
+role 5 to the checked Serve member and its startup declaration. ABI revision 20 adds root
+Prepare. Installation requires the matching ABI digest.
 
 ### Fixups
 
@@ -199,15 +200,17 @@ An entry record is 80 bytes: `identity: [u8; 32]`, `signature: [u8; 32]`, `text:
 ([PROG-5](programs.md#prog-5-code-identity)), `signature` the digest of its lowered
 signature, `text` its code offset, `descriptor` the `data` offset of its PROG-9 descriptor
 (past the import slots) or `0xFFFFFFFF`, and `flags` bit 0 is set when the entry waits. The requested roots come first, sorted by unique identity. Their roles are callable (0),
-activation (1), program entry (3), serving factory (4), class install (5), and root Prepare (6).
+activation (1), program entry (3), serving factory (4), class Install (5), and root Prepare (6).
 A callable names its PACK-15 adapter.
 An activation records the registration descriptor and its code offset. The loader locates
 the private activator by its separate span.
 A program entry uses the program-root ABI. A serving factory belongs to the packed
 Place identified by the activation in the same module. Only the launcher's cold
-class Install can enter role 5 (PACK-17). Only the launcher's one-shot root Prepare
-helper can enter role 6 after checking its recipe and exact Packed assembly
-digest ([launch.md](launch.md#preparing-the-pending-trigger-report)).
+class Install can enter role 5 (PACK-17). The launcher's one-shot root Prepare helper
+enters role 6 through a distinct process-entry wrapper with the checked Serve parameters
+in declaration order. The installer verifies the role, member, signature, waits,
+revision-bearing descriptor, factory, recipe root and assembly digest before it
+returns the pinned entry. See [the Prepare process contract](launch.md#preparing-the-pending-trigger-report).
 
 Local callable records (role 2) follow the roots, sorted by unique adapter identity.
 Each records the descriptor and text offset for a reachable, checked `code.bind` adapter.
@@ -1249,7 +1252,7 @@ order, identities, schemas, authority checks, store replay and bounds. Local typ
 calls use PACK-15 directly. A wire or journal boundary still runs its declared codec.
 
 For a packed Place, assembly selects the registration, the checked serving factory
-and the private class Install entry described below. The factory runs the package's
+and the private class Install and root Prepare entries. The factory runs the package's
 Store open and constructs its router and handlers under the Place's own grants.
 The pack host admits the factory as a root Unit under the installed Execution.
 Its checked image and grants remain pinned through the last helper Unit's retirement.
@@ -1494,6 +1497,16 @@ allocations, execution/grant backing, allocator slack and committed worker growt
 Exclude only the shared image paid once. The target is at most 512 B per Place and
 25 MiB total on both 4 KiB Linux and 16 KiB Apple Silicon. The 64-byte hot slot in the
 design is part of that total. G8a/b cover parked Units separately.
+
+### Packed root Prepare
+
+The one-shot Prepare runs the candidate's Serve setup with the attempt directory and
+the private lifecycle stream. The Execution owns an immutable buffer containing the
+explicit `n_place` as a little-endian u64 followed by five u32-length-prefixed fields:
+the 32-byte factory revision, 32-byte assembly digest, UTF-8 target, 16-byte attempt,
+and fate bytes. The checked Runner startup consumes the entire buffer. The role selects
+Prepare mode. Runner uses the existing export migration, bounded TRIGGERS report and
+conditional PREPARED write.
 
 ### Cold class Install
 

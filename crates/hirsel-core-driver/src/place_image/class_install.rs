@@ -69,15 +69,41 @@ pub(super) fn project(
     serving: &ExportClosure<()>,
     source: &Arc<BodySource>,
     out: &mut ExportClosure<AdmittedModule>,
-) -> Result<[Identity; 2], NativeStop> {
-    let mut project =
-        |helper| project_helper(helper, main, placement, toolchain, serving, source, out);
-    Ok([project(Helper::Install)?, project(Helper::Prepare)?])
+) -> Result<[Identity; 3], NativeStop> {
+    let mut checks = serving.units.keys().filter(|id| {
+        crate::placement::runner_member(
+            &id.definition,
+            "prepare_preflight",
+            toolchain.binary_search(&id.definition.0.package).is_ok(),
+        )
+    });
+    let preflight = checks
+        .next()
+        .filter(|_| checks.next().is_none())
+        .ok_or_else(|| {
+            NativeStop::Entry("Place requires one checked Runner Prepare preflight".into())
+        })?;
+    let mut project = |helper| {
+        project_helper(
+            helper,
+            [main, preflight],
+            placement,
+            toolchain,
+            serving,
+            source,
+            out,
+        )
+    };
+    Ok([
+        project(Helper::Install)?,
+        project(Helper::Prepare)?,
+        preflight.clone(),
+    ])
 }
 
 fn project_helper(
     helper: Helper,
-    main: &Identity,
+    [main, preflight]: [&Identity; 2],
     placement: &wire::Placement,
     toolchain: &[hirsel_core_ids::PackageId],
     serving: &ExportClosure<()>,
@@ -113,6 +139,9 @@ fn project_helper(
         }
     }
     let mut pending = vec![main];
+    if matches!(helper, Helper::Prepare) {
+        pending.push(preflight);
+    }
     let mut seen = BTreeSet::new();
     let addresses = Arc::make_mut(&mut out.addresses);
     addresses.extend(

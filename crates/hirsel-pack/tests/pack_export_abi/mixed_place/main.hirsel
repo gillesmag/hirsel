@@ -479,6 +479,10 @@ pub fn exercise_query(binding: u64, dispatch: Code[fn(u64, runner.PackedRead[Han
 // exercises a factory selected through the very same placement descriptor.
 pub fn class_main(a: Args, clock: Clock, process: Process, errors: Stderr, tasks: Tasks) -> Result[
     (), Exit] waits {
+    // A valid Prepare reaches this before calling any Runner setup helper.
+    if args.len(a) == 2u64 {
+        return Error(Exit(status: 89u8))
+    }
     let Some(factory) = runner.launch_factory(clock, code.describe(place), code.describe(schema),
         code.describe(class_serve))? else {
         return Ok(())
