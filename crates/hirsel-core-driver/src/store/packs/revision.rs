@@ -437,4 +437,38 @@ impl Packs {
         self.listed = false;
         Ok(true)
     }
+
+    /// Test-only cross-process rendezvous at the pack publication boundary
+    /// before taking the revision lock. Armed once per process when all three
+    /// environment variables are set and `self.root` is within
+    /// `HIRSEL_TEST_PACK_PUBLISH_STORE`.
+    pub(super) fn publish_rendezvous(&self) {
+        use std::path::PathBuf;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+
+        static ARMED: AtomicBool = AtomicBool::new(true);
+        let (Some(store), Some(ready), Some(release)) = (
+            std::env::var_os("HIRSEL_TEST_PACK_PUBLISH_STORE").map(PathBuf::from),
+            std::env::var_os("HIRSEL_TEST_PACK_PUBLISH_READY").map(PathBuf::from),
+            std::env::var_os("HIRSEL_TEST_PACK_PUBLISH_RELEASE").map(PathBuf::from),
+        ) else {
+            return;
+        };
+        if !self.root.starts_with(&store) || !ARMED.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let staged_ready = ready.with_extension("tmp");
+        let _ = fs::write(&staged_ready, format!("{}\n", std::process::id()));
+        let _ = fs::rename(&staged_ready, &ready);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !release.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "pack publication rendezvous timed out waiting for {}",
+                release.display()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }

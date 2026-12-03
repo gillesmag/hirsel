@@ -12,8 +12,8 @@ from unittest.mock import patch
 from std_native import Contract, discover, first_stop, observation, owner, wrapper, test_module, manifest, evaluator_observation, test_observation, run
 
 
-def guest_stderr(output, definition, data):
-    path = output / (definition + '.stderr')
+def guest_stream(output, definition, stream, data):
+    path = output / (definition + '.' + stream)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
 
@@ -21,7 +21,8 @@ def guest_stderr(output, definition, data):
 def runner_result(command, test):
     output = Path(command[command.index('--test-outputs') + 1])
     reported = dict(test)
-    guest_stderr(output, reported['definition'], reported.pop('stderr').encode())
+    guest_stream(output, reported['definition'], 'stdout', reported['stdout'].encode())
+    guest_stream(output, reported['definition'], 'stderr', reported.pop('stderr').encode())
     return subprocess.CompletedProcess(command, int(not test['passed']),
                                        json.dumps(dict(tests=[reported])).encode(), b'')
 
@@ -145,7 +146,8 @@ class Walker(unittest.TestCase):
             output = Path(temp)
             def result(tests, status=0):
                 for row in tests:
-                    guest_stderr(output, row['definition'], row.get('stderr', '').encode())
+                    for stream in ('stdout', 'stderr'):
+                        guest_stream(output, row['definition'], stream, row[stream].encode())
                 return subprocess.CompletedProcess([], status, json.dumps(dict(tests=tests)).encode(), b'')
             def observe(contract, tests, status=0):
                 return test_observation(contract, result(tests, status), entry, output, engine='cranelift')
@@ -258,8 +260,26 @@ class Walker(unittest.TestCase):
             self.assertEqual(case.first_write, 1)
             self.assertEqual(case.stdout, 'éx'.encode())
             self.assertIn('native_out:Stdout', wrapper(case))
-            self.assertIsNone(observation(case, subprocess.CompletedProcess([], 0, 'éx'.encode(), b'')))
-            self.assertIsNotNone(observation(case, subprocess.CompletedProcess([], 0, 'ééx'.encode(), b'')))
+            entry = 'std@1/tests/io/native_contract'
+            output = root / 'outputs'
+            command = ['--test-outputs', str(output)]
+            report = dict(definition=entry, passed=True, status=0, stdout='éx', stderr='', engine='llvm')
+            child = runner_result(command, report)
+            self.assertEqual(test_observation(case, child, entry, output, engine='llvm'), (True, None))
+            for raw, diff in [(b'\xc3\xc3\xa9x', 'byte 1 (zero-based): got c3, expected a9'),
+                              (b'\xc3', 'byte 1 (zero-based): got EOF, expected a9'),
+                              (b'\xffx', 'byte 0 (zero-based): got ff, expected c3'),
+                              (b'\xfex', 'byte 0 (zero-based): got fe, expected c3'),
+                              ('éx!'.encode(), 'byte 3 (zero-based): got 21, expected EOF')]:
+                guest_stream(output, entry, 'stdout', raw)
+                ran, cause = test_observation(case, child, entry, output, engine='llvm')
+                self.assertTrue(ran)
+                self.assertIn(f'{case.file}:{case.line} llvm: stdout {diff}', cause)
+                eval_report = json.dumps(dict(outcome=dict(kind='returned', values=[1]),
+                                              stdout=list(raw), stderr=[], used=0)).encode()
+                ran, cause = evaluator_observation(case, subprocess.CompletedProcess([], 0, eval_report, b''))
+                self.assertTrue(ran)
+                self.assertIn(f'{case.file}:{case.line} evaluator: stdout {diff}', cause)
 
     def test_marked_module_is_test_only_and_rejects_collision(self):
         with tempfile.TemporaryDirectory() as temp:

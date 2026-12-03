@@ -296,6 +296,12 @@ def python_gates(out, reads, root):
           "core/programs/store/corpus/format-21/directory/p-8"]
          + ["core/tests/decoder-corpus/{}.json".format(stem)
             for stem in ("json", "jwt", "quic-tls", "qpack", "store-format21")]),
+        ("test-decoder-fuzz", "tools/tests/test_decoder_fuzz.py",
+         ["//tools/decoder-fuzz:discover.py", "//tools/decoder-fuzz:native_worker.py",
+          "//tools/decoder-fuzz:fixtures.py", "core/tests/decoder-corpus/qpack.json",
+          "core/tools/pinned_workspace.py", "//tools/toolchain-dist:hcfg.py"] + std_inputs),
+        ("test-recovery-fuzz", "tools/tests/test_recovery_fuzz.py",
+         ["tools/recovery_fuzz.py", "tools/frontend_fuzz.py"]),
         ("test-store-chaos", "tools/store-chaos/test_harness.py",
          ["tools/store-chaos/history.py", "tools/store-chaos/linux.py", "tools/store-chaos/log_writes.py",
           "tools/store-chaos/recover.py", "tools/store-chaos/relay.py"]),

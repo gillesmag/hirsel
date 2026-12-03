@@ -374,7 +374,16 @@ def expected_stop_stderr(case):
     return case.stderr + b'run stop: ' + name + b'\n'
 
 
-def observation(case, result):
+def stream_diff(case, engine, stream, actual, expected):
+    at = next((i for i, (got, want) in enumerate(zip(actual, expected))
+               if got != want), min(len(actual), len(expected)))
+    got = actual[at:at + 1].hex() or 'EOF'
+    want = expected[at:at + 1].hex() or 'EOF'
+    return (f'{case.file}:{case.line} {engine}: {stream} byte {at} (zero-based): '
+            f'got {got}, expected {want} (actual {actual[:64]!r}, expected {expected[:64]!r})')
+
+
+def observation(case, result, *, engine=None):
     if case.expected.startswith('fail '):
         kind = case.expected.removeprefix('fail ').encode()
         diagnostics = result.stderr[len(case.stderr):]
@@ -388,7 +397,14 @@ def observation(case, result):
         good = result.returncode == 0 and result.stdout == case.stdout and result.stderr == case.stderr
     if good:
         return None
-    return f'exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}; expected {case.expected}'
+    message = f'exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}; expected {case.expected}'
+    if result.stdout != case.stdout:
+        message = f'{stream_diff(case, engine, "stdout", result.stdout, case.stdout)}. {message}'
+    elif case.expected.startswith('stop ') and result.stderr != expected_stop_stderr(case):
+        message = f'{stream_diff(case, engine, "stderr", result.stderr, expected_stop_stderr(case))}. {message}'
+    elif not case.expected.startswith('fail ') and result.stderr != case.stderr:
+        message = f'{stream_diff(case, engine, "stderr", result.stderr, case.stderr)}. {message}'
+    return message
 
 
 def test_observation(case, result, entry, outputs, *, engine, replay=False):
@@ -408,8 +424,9 @@ def test_observation(case, result, entry, outputs, *, engine, replay=False):
         return True, 'native test execution timed out'
     if result.returncode != int(not test['passed']):
         return False, f'test aggregate disagrees with its outcome: exit {result.returncode}, {test!r}'
-    # A test's stderr never enters the JSON report (docs/spec/cli.md); --test-outputs writes its exact bytes.
+    # JSON's stdout field is text. --test-outputs preserves both streams byte for byte.
     stem = outputs / entry
+    stdout = stem.with_name(stem.name + '.stdout').read_bytes()
     stderr = stem.with_name(stem.name + '.stderr').read_bytes()
     if replay and (result.returncode != 0 or test['status'] != 0):
         return True, f"replay did not seal: test exited {test['status']}: {stderr!r}"
@@ -420,8 +437,8 @@ def test_observation(case, result, entry, outputs, *, engine, replay=False):
         if observed.groups() != (b'1', wanted.encode()):
             return True, f'{observed[0].strip().decode()}; expected one refusal and prefix {wanted!r}'
         stderr = stderr[:observed.start()]
-    output = subprocess.CompletedProcess([], test['status'], test['stdout'].encode(), stderr)
-    return True, observation(case, output)
+    output = subprocess.CompletedProcess([], test['status'], stdout, stderr)
+    return True, observation(case, output, engine=engine)
 
 
 def evaluator_observation(case, result):
@@ -446,8 +463,12 @@ def evaluator_observation(case, result):
         return True, f'evaluator got {outcome!r}; expected {expected!r}'
     if expected['kind'] != 'fault':
         stderr = expected_stop_stderr(case) if expected['kind'] == 'stopped' else case.stderr
-        if bytes(report.get('stdout', [])) != case.stdout or bytes(report.get('stderr', [])) != stderr:
-            return True, 'evaluator output differs'
+        actual_stdout = bytes(report.get('stdout', []))
+        actual_stderr = bytes(report.get('stderr', []))
+        if actual_stdout != case.stdout:
+            return True, stream_diff(case, 'evaluator', 'stdout', actual_stdout, case.stdout)
+        if actual_stderr != stderr:
+            return True, stream_diff(case, 'evaluator', 'stderr', actual_stderr, stderr)
         if expected['kind'] == 'returned' and report.get('used') != 0:
             return True, f"evaluator returned with {report.get('used')} bytes admitted"
     if (wanted := case.arc_releases_after_capacity) is not None:

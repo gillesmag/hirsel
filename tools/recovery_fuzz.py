@@ -6,10 +6,11 @@ import json
 from pathlib import Path
 import random
 import shutil
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 import threading
 
 from frontend_fuzz import Failure, campaign, run_cli
+from lib.atomic import atomic_write_json
 
 
 MANIFEST = """pkg_v1.Package(
@@ -44,6 +45,7 @@ SPEC = {
     "syntax": ("LANG-5", 1, 0),
 }
 STORE_RESET_INTERVAL = 200
+PACKAGE_FILES = ("hirsel.hcfg", "probe.hirsel", "support.hirsel", "extra.hirsel")
 
 _worker_local = threading.local()
 _worker_lock = threading.Lock()
@@ -58,15 +60,44 @@ def worker_workspace():
             _worker_dirs.append(tmpdir)
         work = Path(tmpdir.name)
         (work / "hirsel.hcfg").write_text(MANIFEST)
-        state = {"tmpdir": tmpdir, "work": work, "uses": 0}
+        state = {"work": work, "uses": 0, "cache_epoch": 0, "history": []}
         _worker_local.state = state
     state["uses"] += 1
     if state["uses"] > STORE_RESET_INTERVAL:
         store = state["work"] / "store"
         if store.exists():
-            shutil.rmtree(store, ignore_errors=True)
+            shutil.rmtree(store)
         state["uses"] = 1
+        state["cache_epoch"] += 1
+        state["history"].clear()
     return state["work"]
+
+
+def source_bytes(work):
+    return {name: (work / name).read_bytes().hex() if (work / name).exists() else None
+            for name in PACKAGE_FILES}
+
+
+def save_failure(args, seed, failure):
+    state = _worker_local.state
+    work = state["work"]
+    args.failure_dir.mkdir(parents=True, exist_ok=True)
+    artifact = Path(mkdtemp(prefix=f"seed-{seed}-", dir=args.failure_dir))
+    sources = source_bytes(work)
+    for name, data in sources.items():
+        if data is not None:
+            (artifact / name).write_bytes(bytes.fromhex(data))
+    atomic_write_json(artifact / "history.json", {
+        "seed": seed,
+        "failure": {
+            "kind": failure.kind, "detail": str(failure),
+            "expected": failure.expected, "observed": failure.observed,
+        },
+        "compiler": str(args.compiler), "libraries": str(args.libraries) if args.libraries else None,
+        "cache_epoch": state["cache_epoch"], "store": "store",
+        "commands": state["history"], "final_sources": sources,
+    })
+    return artifact
 
 
 def cleanup_workers():
@@ -206,11 +237,27 @@ def describe(case):
     return "\n".join(f"{file}\n{source}" for file, source in render(*case).items())
 
 
-def package_cli(args, work, command, phase):
-    options = ["--json", "--store", work / "store"]
+def store_packs(store):
+    return sorted(str(path.relative_to(store)) for path in store.glob("g*/*.hpack"))
+
+
+def package_cli(args, work, command, phase, *, store=None):
+    store_dir = work / "store" if store is None else store
+    options = ["--json", "--store", store_dir]
     if args.libraries:
         options += ["--libraries", args.libraries]
-    result = run_cli(args.compiler, command, work, *options)
+    state = _worker_local.state
+    record = {"case_in_epoch": state["uses"], "command": command, "phase": phase,
+              "flags": [str(opt) for opt in options], "fresh_store": store is not None,
+              "sources_before": source_bytes(work), "packs_before": store_packs(store_dir)}
+    state["history"].append(record)
+    try:
+        result = run_cli(args.compiler, command, work, *options)
+    finally:
+        if command == "fix":
+            record["sources_after"] = source_bytes(work)
+        record["packs_after"] = store_packs(store_dir)
+    record["exit"] = result.returncode
     if result.returncode not in (0, 1):
         err = (result.stdout + result.stderr).decode(errors="replace").strip()
         raise Failure(phase, f"{command} exited {result.returncode}: {err[:800]}")
@@ -218,6 +265,7 @@ def package_cli(args, work, command, phase):
         document = json.loads(result.stdout)
         data = document["result"]
         report = data["check"] if command == "fix" else data
+        record["rechecked"] = report.get("rechecked")
         if report["accepted"] != (result.returncode == 0):
             raise ValueError("exit status disagrees with check result")
         if report["incomplete"] or report["resources"] or report["stopped"]:
@@ -229,22 +277,58 @@ def package_cli(args, work, command, phase):
         raise Failure(phase, f"{command}: {error}: {result.stdout[:800]!r}") from error
 
 
-def expect_diagnostics(report, maps, injected, phase):
-    expected = Counter()
-    for file, i in injected:
-        rule, count, _ = SPEC[maps[file][i][0]]
-        expected[(file, i + 1, rule)] += count
-    actual = Counter(
+def report_diagnostics(report):
+    return Counter(
         (Path(d["primary"]["module"]).name, d["primary"]["line"], d["rule"])
         for d in report["diagnostics"]
     )
+
+
+def expect_exact_diagnostics(report, expected, phase):
+    actual = report_diagnostics(report)
     if actual != expected or report["accepted"] != (not expected):
         raise Failure(
             phase,
             f"missing {list((expected - actual).elements())}, "
             f"unexpected {list((actual - expected).elements())}, "
             f"accepted={report['accepted']}",
+            expected=[list(item) for item in sorted(expected.elements())],
+            observed=[list(item) for item in sorted(actual.elements())],
         )
+
+
+def expect_diagnostics(report, maps, injected, phase):
+    expected = Counter()
+    for file, i in injected:
+        rule, count, _ = SPEC[maps[file][i][0]]
+        expected[(file, i + 1, rule)] += count
+    expect_exact_diagnostics(report, expected, phase)
+
+
+def check_export_rename_restore(args, work, maps):
+    """Rename an exported support function, confirm warm vs fresh diagnostics, then restore."""
+    clean = render(maps, set())
+    support_path = work / "support.hirsel"
+    renamed = clean["support.hirsel"].replace("pub fn number(", "pub fn number_renamed(", 1)
+    expected = Counter()
+    for file, source in clean.items():
+        for line_no, text in enumerate(source.splitlines(), 1):
+            if ("support.number(" if file != "support.hirsel" else "number(") in text and "pub fn number(" not in text:
+                expected[(file, line_no, "LANG-7")] += 1
+    support_path.write_text(renamed)
+    with TemporaryDirectory(prefix="recovery-fuzz-fresh-") as fresh:
+        fresh_store = Path(fresh) / "store"
+        warm_renamed = package_cli(args, work, "check", "export_rename_warm")
+        expect_exact_diagnostics(warm_renamed, expected, "export_rename_warm")
+        fresh_renamed = package_cli(args, work, "check", "export_rename_fresh", store=fresh_store)
+        expect_exact_diagnostics(fresh_renamed, expected, "export_rename_fresh")
+    support_path.write_text(clean["support.hirsel"])
+    with TemporaryDirectory(prefix="recovery-fuzz-fresh-") as fresh:
+        fresh_store = Path(fresh) / "store"
+        warm_restored = package_cli(args, work, "check", "export_restore_warm")
+        expect_exact_diagnostics(warm_restored, Counter(), "export_restore_warm")
+        fresh_restored = package_cli(args, work, "check", "export_restore_fresh", store=fresh_store)
+        expect_exact_diagnostics(fresh_restored, Counter(), "export_restore_fresh")
 
 
 def check(args, case):
@@ -255,6 +339,8 @@ def check(args, case):
         (work / file).write_text(source)
     control = package_cli(args, work, "check", "clean_control")
     expect_diagnostics(control, maps, set(), "clean_control")
+    if _worker_local.state["uses"] == 1:
+        check_export_rename_restore(args, work, maps)
 
     for file, source in render(maps, injected).items():
         (work / file).write_text(source)
@@ -278,5 +364,6 @@ def check(args, case):
 
 if __name__ == "__main__":
     raise SystemExit(
-        campaign(__doc__, generate, check, package=True, describe=describe, cleanup=cleanup_workers)
+        campaign(__doc__, generate, check, package=True, describe=describe, cleanup=cleanup_workers,
+                 on_failure=save_failure)
     )

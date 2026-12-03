@@ -94,8 +94,73 @@ NATIVES = {
                    b"\x23", b"\x80", b"\x10", b"\x20", b"\x40", b"\x7f", b"\xff", b"\x8c"),
         "pair": ("accepted-rfc9204-b1", "refused-decoder-section-acknowledgment"),
         "mismatch": ("accepted-rfc9204-b1", "decompression"),
+        "reach_floors": {"accepted_fragmented_section": 1, "refused_prefix_section": 1},
     },
 }
+
+QPACK_VALID_PREFIX = b"\x00\x00"
+QPACK_SECTION_SELECTORS = (0, 3)
+
+
+def qpack_structured_cases():
+    """Two-band structured QPACK cases preserving a valid 00 00 section prefix with varied
+    legal fragment boundaries and explicit test-owned expectations."""
+    accepted, refused = [], []
+    for case in native_worker.native_cases("qpack"):
+        selector, body = case["selector"], case["input"]
+        if selector not in QPACK_SECTION_SELECTORS or not body.startswith(QPACK_VALID_PREFIX):
+            continue
+        raw = bytes([selector]) + body
+        size = len(body)
+        if case["class"] == "accepted" and size >= 2:
+            schedules = [[1, size]]
+            if size > 2:
+                schedules.append([2, size])
+            if size > 3:
+                schedules.append([1, 2, 2 + (size - 2) // 2, size])
+            if size <= 16:
+                schedules.append(list(range(1, size + 1)))
+            for index, ends in enumerate(schedules):
+                accepted.append({
+                    "input": raw, "schedule": ends, "expect": "accepted", "seed": index,
+                    "band": "accepted_fragmented_section",
+                    "provenance": {"structured": "qpack", "band": "accepted_fragmented_section",
+                                   "source": case["id"], "variant": index},
+                })
+        elif case["class"] in ("decompression", "too-large") and size >= 2:
+            schedules = [[1, 2, size]] if size > 2 else [[1, size]]
+            schedules.append([size])
+            for index, ends in enumerate(schedules):
+                refused.append({
+                    "input": raw, "schedule": ends, "expect": case["class"], "seed": index,
+                    "band": "refused_prefix_section",
+                    "provenance": {"structured": "qpack", "band": "refused_prefix_section",
+                                   "source": case["id"], "variant": index},
+                })
+    # Interleave both bands so bounded runs exercise accepted and refused classes together.
+    interleaved = []
+    for index in range(max(len(accepted), len(refused))):
+        if index < len(accepted):
+            interleaved.append(accepted[index])
+        if index < len(refused):
+            interleaved.append(refused[index])
+    return interleaved
+
+
+def qpack_band_witness(case, row):
+    """Verify a completed QPACK case genuinely witnessed its named input class and checked outcome."""
+    band = case.get("band")
+    raw = case["input"]
+    if (not band or len(raw) < 3 or raw[0] not in QPACK_SECTION_SELECTORS
+            or raw[1:3] != QPACK_VALID_PREFIX or not case.get("expect")
+            or row["status"] != case["expect"]):
+        return False
+    size = len(raw) - 1
+    if band == "accepted_fragmented_section":
+        return row["status"] == "accepted" and any(0 < end < size for end in case["schedule"])
+    if band == "refused_prefix_section":
+        return row["status"] in ("decompression", "too-large")
+    return False
 
 
 class Native:
@@ -103,6 +168,7 @@ class Native:
 
     Search cases run warm; a fault, shrinking and confirmation run fresh.
     """
+    reach_floors = {}
 
     def __init__(self, name, args):
         self.name = name
@@ -113,6 +179,12 @@ class Native:
 
     def cases(self):
         return native_worker.reviewed_cases(self.name)
+
+    def structured_cases(self):
+        return qpack_structured_cases() if self.name == "qpack" else []
+
+    def band_witness(self, case, row):
+        return qpack_band_witness(case, row) if self.name == "qpack" else False
 
     def controls(self):
         return self.pair
@@ -209,6 +281,13 @@ class Host:
     warm = False
     surfaces = ()
     reads = False
+    reach_floors = {}
+
+    def structured_cases(self):
+        return []
+
+    def band_witness(self, case, row):
+        return False
 
     def __init__(self, name, args):
         self.name = name
@@ -399,6 +478,9 @@ class Row:
             (out / directory).mkdir(parents=True, exist_ok=True)
         self.counts = dict.fromkeys(("selected", "started", "body_entered", "completed", "comparable", "accepted",
                                      "partial_refused", "unobserved", "red", "confirmed_replays", "kept"), 0)
+        self.status_counts = {}
+        self.bands = {band: {"checked": 0, "statuses": {}}
+                      for band in sorted(getattr(target, "reach_floors", {}))}
         self.cpu = {"search": 0.0, "reduction": 0.0}
         self.reaches, self.queue, self.failures, self.incomplete, self.signatures = set(), [], [], [], set()
         self.runs = 0
@@ -453,6 +535,12 @@ class Row:
             self.counts[counted] += bool(row[key])
         if row["completed"] and row["status"] is not None:
             self.counts["accepted" if row["status"] in self.target.accepted else "partial_refused"] += 1
+            self.status_counts[row["status"]] = self.status_counts.get(row["status"], 0) + 1
+            band = case.get("band")
+            if band in self.bands and row["comparable"] and not row["failure"] and self.target.band_witness(case, row):
+                self.bands[band]["checked"] += 1
+                statuses = self.bands[band]["statuses"]
+                statuses[row["status"]] = statuses.get(row["status"], 0) + 1
         if row["reached"] is None:
             self.counts["unobserved"] += 1
         if row["incomplete"]:
@@ -634,6 +722,15 @@ class Row:
             self.observe(case, row)
             if row["comparable"] and not row["failure"]:
                 corpus.append(case)
+        for case in self.target.structured_cases():
+            if (self.cpu["search"] >= self.args.search_cpu_seconds
+                    or (self.args.max_runs is not None and self.runs >= self.args.max_runs)):
+                break
+            row = self.execute(case, "search")
+            self.observe(case, row)
+            if row["comparable"] and not row["failure"] and digest(case["input"]) not in seen:
+                seen.add(digest(case["input"]))
+                corpus.append(case)
         skipped = 0
         while corpus and self.cpu["search"] < self.args.search_cpu_seconds and skipped < 10000 and (
                 self.args.max_runs is None or self.runs < self.args.max_runs):
@@ -653,14 +750,27 @@ class Row:
                 corpus.append(case)
 
     def report(self, **extra):
-        status = ("failed" if self.counts["confirmed_replays"] else "incomplete" if self.incomplete
+        floors = dict(sorted(getattr(self.target, "reach_floors", {}).items()))
+        incomplete = list(self.incomplete)
+        for band, floor in floors.items():
+            checked = self.bands.get(band, {}).get("checked", 0)
+            if checked < floor:
+                incomplete.append(f"semantic reach: {band} witnessed {checked} < {floor}")
+        status = ("failed" if self.counts["confirmed_replays"] else "incomplete" if incomplete
                   or not self.counts["completed"] or self.counts["completed"] != self.counts["started"]
                   or self.counts["comparable"] != self.counts["completed"] else "green")
+        semantic_reach = {
+            "statuses": dict(sorted(self.status_counts.items())),
+            "bands": {name: {"checked": row["checked"], "statuses": dict(sorted(row["statuses"].items()))}
+                      for name, row in sorted(self.bands.items())},
+            "floors": floors,
+        }
         return {"status": status, **self.counts, "named_reaches": len(self.reaches),
                 "reached_sites": sorted(self.reaches), "decoder_sites": self.image["decoder_sites"],
+                "semantic_reach": semantic_reach,
                 "child_cpu_seconds": {key: round(value, 3) for key, value in self.cpu.items()},
                 "prepare_cpu_seconds": round(self.image["prepare_cpu"], 3), "build": self.image["build"],
-                "incomplete": self.incomplete[:20], "failures": self.failures,
+                "incomplete": incomplete[:20], "failures": self.failures,
                 **({"warm_workers": self.workers} if self.target.warm else {}), **extra}
 
 

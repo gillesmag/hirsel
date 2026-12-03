@@ -10,9 +10,11 @@ import sys
 
 
 class Failure(Exception):
-    def __init__(self, kind, message):
+    def __init__(self, kind, message, *, expected=None, observed=None):
         super().__init__(message)
         self.kind = kind
+        self.expected = expected
+        self.observed = observed
 
 
 def run_cli(compiler, *arguments, source=None):
@@ -27,7 +29,7 @@ def run_cli(compiler, *arguments, source=None):
     return result
 
 
-def campaign(description, generate, check, *, package=False, describe=str, cleanup=None):
+def campaign(description, generate, check, *, package=False, describe=str, cleanup=None, on_failure=None):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--compiler", required=True, type=Path)
     parser.add_argument("--seed", type=int, default=0, help="first seed")
@@ -35,6 +37,9 @@ def campaign(description, generate, check, *, package=False, describe=str, clean
     parser.add_argument("--jobs", type=int, default=1)
     if package:
         parser.add_argument("--libraries", type=Path, help="checkout library directory for a bare compiler")
+    if on_failure is not None:
+        parser.add_argument("--failure-dir", type=Path, default=Path("recovery-fuzz-failures"),
+                            help="directory for exact failing inputs and replay history")
     args = parser.parse_args()
     if args.seed < 0 or args.count < 1 or args.jobs < 1:
         parser.error("seed must be nonnegative and count and jobs must be positive")
@@ -49,6 +54,9 @@ def campaign(description, generate, check, *, package=False, describe=str, clean
         try:
             check(args, case)
         except Failure as error:
+            if on_failure is not None:
+                path = on_failure(args, seed, error)
+                print(f"seed {seed}: saved recovery artifact at {path}", file=sys.stderr, flush=True)
             return seed, error, describe(case) if args.count == 1 else None
         return seed, None, None
 

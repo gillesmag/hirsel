@@ -662,6 +662,8 @@ impl Packs {
         let Some(capacity) = self.capacity else {
             return self.commit_product();
         };
+        #[cfg(any(test, feature = "native-test-fixtures"))]
+        self.publish_rendezvous();
         let limit = max_pack_bytes()?;
         self.max_pack_bytes = limit;
         self.listed = false;

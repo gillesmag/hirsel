@@ -508,7 +508,7 @@ impl Pack {
     /// Whether an index keeps the format's invariants: rows strictly
     /// sorted, the fan-out their buckets' ends, each origin in the table
     /// and each payload raw (or local revised), aligned, between `HEAD` and `ROWS`.
-    pub(super) fn well_formed(&self) -> bool {
+    pub(crate) fn well_formed(&self) -> bool {
         let mut ends = vec![0u32; 1 << self.bits];
         let mut previous: Option<([u8; 32], u8, u16)> = None;
         for at in 0..self.rows {

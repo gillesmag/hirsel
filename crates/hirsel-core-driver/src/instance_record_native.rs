@@ -887,3 +887,5 @@ fn damaged_executable_links_again_cranelift() {
 fn damaged_executable_links_again_llvm() {
     damaged_executable_links_again(Backend::Llvm);
 }
+
+include!("shared_store_race_native.rs");

@@ -121,7 +121,12 @@ jobs:
       - name: Check diagnostic recovery and fixes across 10,000 seeds
         if: ${{ !cancelled() && steps.extract.outcome == 'success' }}
         run: |
-          python3 tools/recovery_fuzz.py --compiler "$RUNNER_TEMP/frontend-toolchain/hirsel" --seed 0 --count 10000 --jobs 4
+          python3 tools/recovery_fuzz.py --compiler "$RUNNER_TEMP/frontend-toolchain/hirsel" --seed 0 --count 10000 --jobs 4 --failure-dir "$RUNNER_TEMP/recovery-fuzz-failures"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ failure() }}
+        with:
+          name: recovery-fuzz-failures
+          path: ${{ runner.temp }}/recovery-fuzz-failures
 
   qualified:
     needs: [plan, dist, frontend-fuzz]

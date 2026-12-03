@@ -8,7 +8,7 @@ genrule(
 )
 
 [export_file(name = path, mode = "reference", visibility = ["PUBLIC"])
- for path in ["fixtures.py", "hirsel-fixtures", "suites.json"]]
+ for path in ["discover.py", "fixtures.py", "hirsel-fixtures", "native_worker.py", "suites.json"]]
 
 # Nightly discovery's Rust hosts (tools/decoder-fuzz/discover.py). This is the
 # one libFuzzer callback, compiled into each owner crate's own test
