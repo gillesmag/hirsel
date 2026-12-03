@@ -248,7 +248,9 @@ fn switch(install: &Path, work: &Path) {
             );
             check_status(&mut ingress, route, 2, &ready.release);
 
-            for (switch, release) in [&next, &first].into_iter().enumerate() {
+            // Handle 1 is the starter. The abandoned stage takes handle 2, so the
+            // first published replacement has handle 3.
+            for (switch, (release, draining)) in [(&next, 1), (&first, 3)].into_iter().enumerate() {
                 let activation = ready.version + switch as u64;
                 let request = |predecessor| HostCommand::Stage {
                     revision: release.revision.to_vec(),
@@ -275,10 +277,13 @@ fn switch(install: &Path, work: &Path) {
                 order(&mut host, runtime, stage(release), &[]);
                 assert_eq!(notice(&mut launcher), Notice::Staged(child.clone()));
                 send(&mut head, request(predecessor.clone()));
-                assert_eq!(
-                    reply(&mut head),
-                    HostReply::Installed(activation + 1, false)
-                );
+                let HostReply::Staged(installed, describe) = reply(&mut head) else {
+                    panic!("the candidate was not staged");
+                };
+                assert_eq!(installed, activation + 1);
+                let describe = hirsel_sdk::Describe::read(&describe).unwrap();
+                assert_eq!(describe.digest, release.digest);
+                assert_eq!(describe.revision, release.revision);
                 order(&mut host, runtime, Order::Publish(child.clone()), &[]);
                 assert_eq!(notice(&mut launcher), Notice::Published(child.clone()));
 
@@ -286,7 +291,7 @@ fn switch(install: &Path, work: &Path) {
                 order(&mut host, runtime, stage(release), &[]);
                 assert_eq!(
                     notice(&mut launcher),
-                    Notice::Unstaged(child.clone(), Unstaged::Draining((switch + 1) as u64)),
+                    Notice::Unstaged(child.clone(), Unstaged::Draining(draining)),
                 );
                 let held = &host.places[&child];
                 assert_eq!(held.published.len(), switch + 1);
