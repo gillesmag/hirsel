@@ -6,7 +6,9 @@
 // round without a release binary or a MANIFEST format bump.
 pub const SCRUB_HISTORY_ROLE: u8 = 11
 
-pub const SCRUB_HISTORY_KIND: u16 = 0x008A
+pub const SCRUB_HISTORY_KIND: u16 = 0x008C
+
+pub const SCRUB_HISTORY_VERSION: u16 = 2
 
 pub const SCRUB_HISTORY_FILE_LIMIT: u64 = 16384
 

@@ -572,3 +572,430 @@ fn projector_under_load(random: Random, take policy: operator.UpkeepPolicy, comm
     }
     store.close(take kept)
 }
+
+type UpkeepProxyCmd: send = SetMask(String, Bytes, bool)
+
+type UpkeepProxyArgs: send {
+    base: Dir,
+    port: Served[DirOp],
+    ctrl: Receiver[UpkeepProxyCmd]
+}
+
+type UpkeepProxyFile {
+    file: HostFile,
+    name: String,
+    direct: bool,
+    cursor: u64
+}
+
+fn upkeep_proxy_read_bytes(mut server: Served[DirOp], mut req: Call[DirOp], data: Bytes, at: u64,
+    limit: u64) -> u64 {
+    let available = int.saturating_sub(list.len(data), at)
+    let n = order.min(limit, available)
+    if n == 0 {
+        0u64
+    } else {
+        provide.fill(mut server, mut req, list.slice(data, at, at + n))
+    }
+}
+
+fn upkeep_proxy_read_file(mut server: Served[DirOp], mut req: Call[DirOp], mut file: HostFile,
+    offset: Option[u64], limit: u64) -> DirReply waits {
+    let mut buf: Bytes = list.with_capacity(order.min(limit, 1048576u64))
+    let got = match offset {
+        Some(at) => host.read_at(mut file, at, mut buf),
+        None => host.read(mut file, mut buf),
+    }
+    match got {
+        Ok(n) => {
+            if n == 0 {
+                Count(0u64)
+            } else {
+                Count(provide.fill(mut server, mut req, list.slice(buf, 0u64, n)))
+            }
+        },
+        Error(e) => Failed(e),
+    }
+}
+
+fn upkeep_proxy_serve(take args: UpkeepProxyArgs) -> u64 waits {
+    let UpkeepProxyArgs(base, port: take port, ctrl: take ctrl) = take args
+    let mut server = take port
+    let mut masked_pack = string.new()
+    let mut page_cache: Bytes = list.new()
+    let mut allow_direct = true
+    let mut device_opens = 0u64
+    let mut files: Map[u64, UpkeepProxyFile] = map.new()
+    let mut listings: Map[u64, HostEntries] = map.new()
+    let mut next_id = 1u64
+    while let Some(take submitted) = provide.next(mut server) {
+        while let Ok(take cmd) = channel.try_receive(ctrl) {
+            let SetMask(take pack, take clean, direct_ok) = take cmd
+            masked_pack = take pack
+            page_cache = take clean
+            allow_direct = direct_ok
+        }
+        let mut req = take submitted
+        let reply: DirReply = match provide.dir_op(req) {
+            Open(path: width, mode: mode, ..) => {
+                let mut name_bytes: Bytes = list.with_capacity(width)
+                provide.payload(req, 1, mut name_bytes)
+                let name = result.unwrap(string.from_utf8(take name_bytes))
+                let is_direct = match mode {
+                    ReadDevice => true,
+                    _ => false,
+                }
+                if is_direct {
+                    if string.starts_with(name, "p-") {
+                        device_opens += 1u64
+                    }
+                    if !allow_direct {
+                        Failed(Other(host.DEVICE_READ_UNAVAILABLE))
+                    } else {
+                        match host.open(base, name, Read) {
+                            Ok(take opened) => {
+                                let id = next_id
+                                next_id += 1u64
+                                map.insert(mut files, id, UpkeepProxyFile(file: take opened,
+                                    name: take name, direct: true, cursor: 0u64))
+                                File(id)
+                            },
+                            Error(e) => Failed(e),
+                        }
+                    }
+                } else {
+                    match host.open(base, name, mode) {
+                        Ok(take opened) => {
+                            let id = next_id
+                            next_id += 1u64
+                            map.insert(mut files, id, UpkeepProxyFile(file: take opened,
+                                name: take name, direct: false, cursor: 0u64))
+                            File(id)
+                        },
+                        Error(e) => Failed(e),
+                    }
+                }
+            },
+            Stat(path: width, ..) => {
+                let mut name_bytes: Bytes = list.with_capacity(width)
+                provide.payload(req, 1, mut name_bytes)
+                let name = result.unwrap(string.from_utf8(take name_bytes))
+                match host.stat(base, name) {
+                    Ok(take s) => Stat(take s),
+                    Error(e) => Failed(e),
+                }
+            },
+            Remove(path: width, ..) => {
+                let mut name_bytes: Bytes = list.with_capacity(width)
+                provide.payload(req, 1, mut name_bytes)
+                let name = result.unwrap(string.from_utf8(take name_bytes))
+                match host.remove(base, name) {
+                    Ok(()) => Done,
+                    Error(e) => Failed(e),
+                }
+            },
+            Rename(from: from_w, to: to_w, ..) => {
+                let mut from_b: Bytes = list.with_capacity(from_w)
+                provide.payload(req, 1, mut from_b)
+                let mut to_b: Bytes = list.with_capacity(to_w)
+                provide.payload(req, 2, mut to_b)
+                let from_name = result.unwrap(string.from_utf8(take from_b))
+                let to_name = result.unwrap(string.from_utf8(take to_b))
+                match host.rename(base, from_name, to_name) {
+                    Ok(()) => Done,
+                    Error(e) => Failed(e),
+                }
+            },
+            SyncDir(..) => match host.sync_dir(base) {
+                Ok(()) => Done,
+                Error(e) => Failed(e),
+            },
+            Entries(path: width, ..) => {
+                let target: Option[String] = if width == 0 {
+                    None
+                } else {
+                    let mut name_bytes: Bytes = list.with_capacity(width)
+                    provide.payload(req, 1, mut name_bytes)
+                    Some(result.unwrap(string.from_utf8(take name_bytes)))
+                }
+                match host.entries(base, target) {
+                    Ok(take found) => {
+                        let id = next_id
+                        next_id += 1u64
+                        map.insert(mut listings, id, take found)
+                        Entries(id)
+                    },
+                    Error(e) => Failed(e),
+                }
+            },
+            NextEntries(entries: id, room: limit) => {
+                let mut listing = option.unwrap(map.remove(mut listings, id))
+                let mut buf: Bytes = list.with_capacity(order.min(limit, 65536u64))
+                let out: DirReply = match host.next_entries(mut listing, mut buf) {
+                    Ok(n) => {
+                        let _ = provide.fill(mut server, mut req, buf)
+                        Count(n)
+                    },
+                    Error(e) => Failed(e),
+                }
+                map.insert(mut listings, id, take listing)
+                out
+            },
+            Read(file: id, room: limit) => {
+                let mut entry = option.unwrap(map.remove(mut files, id))
+                let out: DirReply = if !entry.direct && entry.name == masked_pack {
+                    let n = upkeep_proxy_read_bytes(mut server, mut req, page_cache, entry.cursor,
+                        limit)
+                    entry.cursor += n
+                    Count(n)
+                } else {
+                    upkeep_proxy_read_file(mut server, mut req, mut entry.file, None, limit)
+                }
+                map.insert(mut files, id, take entry)
+                out
+            },
+            ReadAt(file: id, at: at, room: limit) => {
+                let mut entry = option.unwrap(map.remove(mut files, id))
+                let out: DirReply = if !entry.direct && entry.name == masked_pack {
+                    Count(upkeep_proxy_read_bytes(mut server, mut req, page_cache, at, limit))
+                } else {
+                    upkeep_proxy_read_file(mut server, mut req, mut entry.file, Some(at), limit)
+                }
+                map.insert(mut files, id, take entry)
+                out
+            },
+            Write(file: id, len: len) => {
+                let mut entry = option.unwrap(map.remove(mut files, id))
+                let mut data: Bytes = list.with_capacity_aligned(order.max(len, 1u64), 4096u64)
+                provide.payload(req, 1, mut data)
+                let out: DirReply = match host.write(mut entry.file, data) {
+                    Ok(()) => Done,
+                    Error(e) => WriteFailed(e),
+                }
+                map.insert(mut files, id, take entry)
+                out
+            },
+            WriteAt(file: id, at: at, len: len) => {
+                let mut entry = option.unwrap(map.remove(mut files, id))
+                let mut data: Bytes = list.with_capacity_aligned(order.max(len, 1u64), 4096u64)
+                provide.payload(req, 2, mut data)
+                let out: DirReply = match host.write_at(mut entry.file, at, data) {
+                    Ok(()) => Done,
+                    Error(e) => WriteFailed(e),
+                }
+                map.insert(mut files, id, take entry)
+                out
+            },
+            StatFile(file: id) => {
+                let mut entry = option.unwrap(map.remove(mut files, id))
+                let out: DirReply = match host.stat_file(mut entry.file) {
+                    Ok(take s) => Stat(take s),
+                    Error(e) => Failed(e),
+                }
+                map.insert(mut files, id, take entry)
+                out
+            },
+            Sync(file: id) => {
+                let mut entry = option.unwrap(map.remove(mut files, id))
+                let out: DirReply = match host.sync(mut entry.file) {
+                    Ok(()) => Done,
+                    Error(e) => Failed(e),
+                }
+                map.insert(mut files, id, take entry)
+                out
+            },
+            TryLock(file: id) => {
+                let mut entry = option.unwrap(map.remove(mut files, id))
+                let out: DirReply = match host.try_lock(mut entry.file) {
+                    Ok(held) => Locked(held),
+                    Error(e) => Failed(e),
+                }
+                map.insert(mut files, id, take entry)
+                out
+            },
+            TryLockShared(file: id) => {
+                let mut entry = option.unwrap(map.remove(mut files, id))
+                let out: DirReply = match host.try_lock_shared(mut entry.file) {
+                    Ok(held) => Locked(held),
+                    Error(e) => Failed(e),
+                }
+                map.insert(mut files, id, take entry)
+                out
+            },
+            Unlock(file: id) => {
+                let mut entry = option.unwrap(map.remove(mut files, id))
+                let out: DirReply = match host.unlock(mut entry.file) {
+                    Ok(()) => Done,
+                    Error(e) => Failed(e),
+                }
+                map.insert(mut files, id, take entry)
+                out
+            },
+            Close(file: id) => {
+                let UpkeepProxyFile(file: take opened, ..) = option.unwrap(
+                    map.remove(mut files, id))
+                match host.close(take opened) {
+                    Ok(()) => Done,
+                    Error(e) => Failed(e),
+                }
+            },
+            ZeroExtension(..) => match host.zero_extension(base) {
+                Ok(yes) => ZeroExtensionSupported(yes),
+                Error(e) => Failed(e),
+            },
+            ZeroAt(file: id, at: at, len: len) => {
+                let mut entry = option.unwrap(map.remove(mut files, id))
+                let out: DirReply = match host.zero_at(mut entry.file, at, len) {
+                    Ok(()) => Done,
+                    Error(e) => Failed(e),
+                }
+                map.insert(mut files, id, take entry)
+                out
+            },
+            Released(id: id) => {
+                let _ = map.remove(mut files, id)
+                let _ = map.remove(mut listings, id)
+                continue
+            },
+            _ => fail("upkeep proxy: unexpected filesystem operation"),
+        }
+        let _ = provide.reply(mut server, take req, provide.dir_reply(reply))
+    }
+    device_opens
+}
+
+// P2-2: the head's always-on upkeep scrub slice requests Device reads so it
+// catches an on-disk rot byte that a buffered page-cache read would mask under
+// sim.fs, repairs it, and falls back to BufferedFallback when uncached reads
+// are unavailable.
+@test
+fn test_upkeep_scrub_catches_device_rot(random: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    Result[(), store.Error] waits {
+    let (time, take clock_hand) = provide.clock(1000u64, 1000u64)
+    let mut wall = take clock_hand
+    let (sim_dir, sim_server) = fate_crash_mount(tasks, time, std.sim.fs.new(),
+        std.sim.world.plan(0u64))
+    let (ctrl_tx, ctrl_rx): (Sender[UpkeepProxyCmd], Receiver[UpkeepProxyCmd]) = channel.new(4u64)
+    let (proxy_dir, proxy_port) = provide.dir(bytes 1048576u64)
+    let proxy_task = task.spawn(tasks, bytes 1048576u64,
+        UpkeepProxyArgs(base: sim_dir, port: take proxy_port, ctrl: take ctrl_rx),
+        upkeep_proxy_serve)
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    let mut db = store.open(tasks, proxy_dir, time, random, options)?
+    let mut schema = store.declare(db, Migrate)?
+    let decl = store.declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let rows = store.finish(mut schema, take decl)?
+    let _ = store.seal(mut db, take schema)?
+    let Committed(_) = store.run(mut db, None, rows, fn(mut tx, handle) -> Result[(), store.Error] {
+        store.put(mut tx, handle, 0u64, 42u64)
+    })? else {
+        fail("device scrub fixture row did not commit")
+    }
+    let _ = store.checkpoint(mut db)?
+    // Pick a sealed pack, snapshot its clean bytes (modeling a clean OS page
+    // cache), and flip one on-disk byte in sim.fs behind the cache's back.
+    let mut target_pack: Option[String] = None
+    let mut listing: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(sim_dir, mut listing, None))
+    for entry in listing {
+        if string.starts_with(entry.name, "p-") {
+            let mut clean: Bytes = list.new()
+            result.unwrap(std.file.read_bounded(sim_dir, mut clean, entry.name, 1048576))
+            let mut rotted: Bytes = clone(clean)
+            rotted[80] = rotted[80] ^ 1u8
+            result.unwrap(std.file.write(sim_dir, entry.name, rotted))
+            result.unwrap(channel.send(ctrl_tx, SetMask(clone(entry.name), take clean, true)))
+            target_pack = Some(clone(entry.name))
+            break
+        }
+    }
+    if target_pack == None {
+        fail("device scrub fixture has no sealed pack")
+    }
+    let (out, _from): (PublisherPost, PublisherInbox) = publisher_channel(4u64, RowsOnly)
+    let entries: Registry[(), ()] = registry()
+    let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
+        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
+        out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
+        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, random, 1000000))
+    clock.advance_to(mut wall, 1001u64)
+    let _ = host.mono_ns(time)
+    if !advance_maintenance(mut hd)? {
+        fail("upkeep scrub did not run")
+    }
+    let faults = hd.upkeep.scrub_faults
+    let status = store.repair_status(mut hd.db)
+    let Some(first_hist) = store.scrub_history(hd.db)? else {
+        fail("upkeep scrub did not persist SCRUB history")
+    }
+    let Some(first_round) = store.last_complete_scrub_round(first_hist) else {
+        fail("upkeep scrub did not persist a complete round")
+    }
+    if first_round.provenance != Some(Direct) {
+        fail("upkeep scrub on direct-capable filesystem must persist Direct provenance")
+    }
+    let Head(db: take kept, ..) = take hd
+    store.close(take kept)?
+    // Reopen and verify exact provenance reloads from SCRUB sidecar.
+    let mut reopened = store.open(tasks, proxy_dir, time, random, options)?
+    let Some(reloaded_hist) = store.scrub_history(reopened)? else {
+        fail("reopened store lost SCRUB history")
+    }
+    let Some(reloaded_round) = store.last_complete_scrub_round(reloaded_hist) else {
+        fail("reopened store lost complete SCRUB round")
+    }
+    if reloaded_round != first_round || reloaded_round.provenance != Some(Direct) {
+        fail("reopened store did not reload exact Direct provenance")
+    }
+    // Second tour with ReadDevice refused (DEVICE_READ_UNAVAILABLE): upkeep
+    // falls back cleanly to BufferedFallback and persists that provenance.
+    result.unwrap(channel.send(ctrl_tx, SetMask(string.new(), list.new(), false)))
+    let (out2, _from2): (PublisherPost, PublisherInbox) = publisher_channel(4u64, RowsOnly)
+    let entries2: Registry[(), ()] = registry()
+    let mut hd2 = Head(publisher_funded: store.reader_pins_active(reopened), db: take reopened,
+        publish_images: true, anonymous: anonymous_streams(), r: take entries2, h: arc.new(()),
+        out: take out2, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
+        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, random, 1000000))
+    clock.advance_to(mut wall, 2000u64)
+    let _ = host.mono_ns(time)
+    if !advance_maintenance(mut hd2)? || hd2.upkeep.tours != 1u64 || hd2.upkeep.scrub_faults !=
+        0u64 {
+        fail("fallback upkeep scrub did not finish clean after repair")
+    }
+    let Some(fb_hist) = store.scrub_history(hd2.db)? else {
+        fail("fallback upkeep scrub lost SCRUB history")
+    }
+    let Some(fb_round) = store.last_complete_scrub_round(fb_hist) else {
+        fail("fallback upkeep scrub did not persist complete round")
+    }
+    if fb_round.provenance != Some(BufferedFallback) {
+        fail("fallback upkeep scrub must persist BufferedFallback provenance")
+    }
+    let Head(db: take kept2, ..) = take hd2
+    store.close(take kept2)?
+    let mut reopened2 = store.open(tasks, proxy_dir, time, random, options)?
+    let Some(reloaded_fb) = store.scrub_history(reopened2)? else {
+        fail("reopened store lost fallback SCRUB history")
+    }
+    if store.last_complete_scrub_round(reloaded_fb) != Some(fb_round) {
+        fail("reopened store did not reload exact BufferedFallback provenance")
+    }
+    store.close(take reopened2)?
+    drop(take ctrl_tx)
+    drop(take proxy_dir)
+    let device_opens = result.unwrap(task.join(take proxy_task))
+    let _ = fate_crash_unmount(take sim_dir, take sim_server)
+    if device_opens < 2u64 || faults != 1u64 {
+        fail("upkeep scrub missed on-disk rot masked by buffered page cache")
+    }
+    if status.damaged != 0u64 || status.repaired != 1u64 {
+        fail("upkeep scrub did not repair the rotted pack")
+    }
+    Ok(())
+}

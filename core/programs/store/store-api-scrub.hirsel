@@ -25,7 +25,7 @@ pub opaque type Scrub {
 
 pub type ScrubMode: key + send = Device | Buffered
 
-pub type ScrubRead: key + send = Direct | BufferedFallback | Buffered
+pub type ScrubRead: codec + key + shareable + send = Direct | BufferedFallback | Buffered
 
 // generation is the cut whose listed packs the tour reads. checked counts
 // the bytes examined so far. next names the current pack in tour order, or None
@@ -48,8 +48,8 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
     if !is_disk(db) {
         return Error(NotFound)
     }
-    let next_stamp = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(
-        db.holders)))?
+    let next_stamp = failure_result_from_rep(
+        catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let (take packs, take seqs) = disk_allocation(scoped fn() -> Result[(List[manifest.ScrubPack],
         List[u64]), Error] {
         let mut packs: List[manifest.ScrubPack] = list.new()
@@ -80,8 +80,8 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
     let mut objects: std.omap.OMap[u64, pages.TieredPagerPack] = std.omap.new()
     for row in packs {
         if let Some(ref) = row.object {
-            let pack = option.unwrap(manifest.disk_index_get(manifest.pack_locations(disk_state(
-                db).packs).packs, row.seq))
+            let pack = option.unwrap(manifest.disk_index_get(
+                manifest.pack_locations(disk_state(db).packs).packs, row.seq))
             let (take revised, _) = std.omap.insert_owned(mut ids, take objects, row.seq,
                 pages.TieredPagerPack(inventory: clone(pack), object: Some(ref)))
             objects = take revised
@@ -96,10 +96,10 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
     let round_ms = disk_state(db).options.repair_ms
     write_disk(mut db.disk, take feed, scoped fn(mut state: DiskState, take queued: Receiver[
         u64]) -> Result[(), Error] {
-        failure_result_from_rep(manifest.add_pack_scrub(mut state.packs, arc.share(lease),
-            take queued))?
-        manifest.set_repair_account(mut state.packs, manifest.RepairAccount(bytes_left: round_bytes,
-            ops_left: round_ops, ms_left: round_ms))
+        failure_result_from_rep(
+            manifest.add_pack_scrub(mut state.packs, arc.share(lease), take queued))?
+        manifest.set_repair_account(mut state.packs,
+            manifest.RepairAccount(bytes_left: round_bytes, ops_left: round_ops, ms_left: round_ms))
         Ok(())
     })?
     let preview: Option[pager.PreviewRead] = match disk_state(db).preview {
@@ -113,8 +113,9 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
     Ok(Scrub(d: disk_directory(disk_state(db)), bucket_reader: take bucket_reader,
         preview: take preview, store: db.store, generation: db.accounting.checkpointed,
         next_stamp: next_stamp, packs: take packs, position: 0, remaining: remaining, mode: mode,
-        provenance: None, at: 0, open: None, checked: 0, known: manifest.share_page_locations(
-        manifest.pack_locations(disk_state(db).packs)), lease: take lease, damage: take damage))
+        provenance: None, at: 0, open: None, checked: 0,
+        known: manifest.share_page_locations(manifest.pack_locations(disk_state(db).packs)),
+        lease: take lease, damage: take damage))
 }
 
 // §11.17 "Repair sources": a stamped log@1 backup image, or the bound
@@ -154,9 +155,9 @@ pub fn repair_status(mut db: Db) -> RepairStatus {
             unrepaired += passes
         }
     }
-    RepairStatus(damaged: map.len(manifest.pack_damaged(packs)), repaired: manifest.pack_repaired(
-        packs), unrepaired, bytes_left: left.bytes_left, ops_left: left.ops_left,
-        ms_left: left.ms_left)
+    RepairStatus(damaged: map.len(manifest.pack_damaged(packs)),
+        repaired: manifest.pack_repaired(packs), unrepaired, bytes_left: left.bytes_left,
+        ops_left: left.ops_left, ms_left: left.ms_left)
 }
 
 // Runs the one cut that repairs (§11.17) when a damaged pack is still listed
@@ -209,8 +210,8 @@ pub fn scrub_step(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] wa
                 scrub_finish_pack(mut tour)?
             },
             Error(Unsupported(kind)) => {
-                let path = failure_result_from_rep(manifest.paged_pack_path(
-                    tour.packs[tour.position].seq))?
+                let path = failure_result_from_rep(
+                    manifest.paged_pack_path(tour.packs[tour.position].seq))?
                 failure_result_from_rep(types.capacity(list.try_reserve(mut faults, 1)))?
                 list.push(mut faults, Fault(file: take path, offset: tour.at, why: Kind(kind)))
                 scrub_mark_damaged(tour)
@@ -291,8 +292,8 @@ fn scrub_next(mut tour: Scrub, mut spent: u64) -> Result[(), Error] waits {
             let Some(source) = view tour.preview else {
                 return Error(Missing("preview archive"))
             }
-            let (take key, take object_input) = failure_result_from_rep(pager.preview_scrub_input(
-                source, seq, row))?
+            let (take key, take object_input) = failure_result_from_rep(
+                pager.preview_scrub_input(source, seq, row))?
             let ref = pages.HistoryRef(seq, epoch: row.epoch, len: row.len, digest: row.digest)
             scrub_object_header(take key, take object_input, row.parent, ref, mut spent)?
         } else if let Some(ref) = tour.packs[tour.position].object {
@@ -338,8 +339,8 @@ fn scrub_next(mut tour: Scrub, mut spent: u64) -> Result[(), Error] waits {
     let frames = tour.packs[tour.position].frames
     let payload_bytes = tour.packs[tour.position].payload_bytes
     let checked = match tour.open {
-        Some(mut reading) => failure_result_from_rep(manifest.scrub_frame(mut reading, frames,
-            payload_bytes, at, mut spent)),
+        Some(mut reading) => failure_result_from_rep(
+            manifest.scrub_frame(mut reading, frames, payload_bytes, at, mut spent)),
         None => fail("store: scrub has no open pack"),
     }
     if let Some(end) = checked? {
@@ -357,8 +358,8 @@ fn scrub_open(dir: Dir, path: String, mode: ScrubMode) -> Result[(HostFile, Scru
     }
     match host.open(dir, path, ReadDevice) {
         Ok(take file) => Ok((take file, Direct)),
-        Error(Other(code)) if code == host.DEVICE_READ_UNAVAILABLE => Ok((host.open(dir, path,
-            Read) ?=> Io, BufferedFallback)),
+        Error(Other(code)) if code == host.DEVICE_READ_UNAVAILABLE => Ok(
+            (host.open(dir, path, Read) ?=> Io, BufferedFallback)),
         Error(e) => Error(Io(e)),
     }
 }

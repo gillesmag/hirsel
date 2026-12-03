@@ -55,7 +55,7 @@ All integers are little-endian unless marked BE. "str" means a u16 length follow
 | 0x0084, 0x0085 | Prepared rows, activation rewrites | PREPARED | 1 | 16,715,784 |
 | 0x0086, 0x0087 | Metadata, entry op | ROUND | 1 | 1,048,832 and 16,715,784 respectively |
 | 0x0088, 0x0089 | Metadata, step | STEPS | 1 | 1,048,832 and 16,715,784 respectively |
-| 0x008A | Round history | SCRUB | 1 | §11.17 |
+| 0x008C | Round history (v2, with read provenance) | SCRUB | 1 | §11.17 |
 | 0x008B | Migrate source map | PREPARED | 1 | 1,048,832 (§13.10a) |
 | 0x0090 | MARK | CHECKPOINT entry after LINK | 1 | 8,213 |
 | 0x00A0 | HEAD | Head object after HEADER | 1 | 136 |

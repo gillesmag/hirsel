@@ -112,9 +112,9 @@ fn disk_test_scrub_misdirected(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     let mut c_raw = failure_result_from_rep(manifest.disk_read_paged_file(path, c_name, 67108864))?
     let c_width = format.read_le(c_raw, 76, 4)
     c_raw[87 + c_width] = c_raw[87 + c_width] ^ 1u8
-    let sealed = failure_result_from_rep(types.capacity(format.disk_check(format.DiskContext(
-        store: store_key_to_rep(db.store), role: 3, seq: c_seq), 72, list.slice(c_raw, 72, 80),
-        list.slice(c_raw, 88, 88 + c_width))))?
+    let sealed = failure_result_from_rep(types.capacity(format.disk_check(
+        format.DiskContext(store: store_key_to_rep(db.store), role: 3, seq: c_seq), 72,
+        list.slice(c_raw, 72, 80), list.slice(c_raw, 88, 88 + c_width))))?
     list.set_word_le(mut c_raw, 80, sealed)
     failure_result_from_rep(manifest.disk_write_synced(path, c_name, c_raw))?
     // D's live frame is replaced by a same-width frame sealed for D at
@@ -127,9 +127,9 @@ fn disk_test_scrub_misdirected(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
         fail("the stale frame needs a different stamp")
     }
     list.set_word_le(mut d_raw, 96, old_stamp)
-    let d_seal = failure_result_from_rep(types.capacity(format.disk_check(format.DiskContext(
-        store: store_key_to_rep(db.store), role: 3, seq: d_seq), 72, list.slice(d_raw, 72, 80),
-        list.slice(d_raw, 88, 88 + d_width))))?
+    let d_seal = failure_result_from_rep(types.capacity(format.disk_check(
+        format.DiskContext(store: store_key_to_rep(db.store), role: 3, seq: d_seq), 72,
+        list.slice(d_raw, 72, 80), list.slice(d_raw, 88, 88 + d_width))))?
     list.set_word_le(mut d_raw, 80, d_seal)
     failure_result_from_rep(manifest.disk_write_synced(path, d_name, d_raw))?
     let mut faults: List[Fault] = list.new()
@@ -170,8 +170,8 @@ fn scrub_restamp_index_row(dir: Dir, id: StoreId, seq: u64, index_at: u64) -> Re
     list.set_word_le(mut payload, 29, stamp - 1)
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 3, seq: seq)
     let flags: u16 = int.truncate(format.read_le(raw, index_at + 2, 2))
-    let sealed = failure_result_from_rep(types.capacity(format.disk_seal(ctx, index_at,
-        manifest.PACK_INDEX_KIND, flags, payload)))?
+    let sealed = failure_result_from_rep(
+        types.capacity(format.disk_seal(ctx, index_at, manifest.PACK_INDEX_KIND, flags, payload)))?
     list.copy_from_slice(mut raw, index_at, sealed)
     failure_result_from_rep(manifest.disk_write_synced(dir, path, raw))?
     Ok(take path)
@@ -290,7 +290,7 @@ fn disk_test_scrub_damage_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
 // cut unlinks exactly the packs no longer listed.
 @test
 fn disk_test_scrub_lease(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    for idle in[false, true] {
+    for idle in [false, true] {
         leased_scrub_across_cut(d, c, r, tasks, idle)?
     }
     Ok(())
@@ -325,8 +325,8 @@ fn leased_scrub_across_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, idle: bool
     let _ = checkpoint(mut db)?
     let mut retired = 0u64
     for seq in tour.lease.packs {
-        if !failure_result_from_rep(journal.disk_exists(path, failure_result_from_rep(
-            manifest.paged_pack_path(seq))?))? {
+        if !failure_result_from_rep(
+            journal.disk_exists(path, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
             return Error(MigrationFault)
         }
     }
@@ -346,10 +346,10 @@ fn leased_scrub_across_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, idle: bool
     let _ = checkpoint(mut db)?
     let mut gone = 0u64
     for seq in leased {
-        let present = failure_result_from_rep(journal.disk_exists(path, failure_result_from_rep(
-            manifest.paged_pack_path(seq))?))?
-        let listed = match manifest.disk_index_get(manifest.pack_locations(disk_state(
-            db).packs).packs, seq) {
+        let present = failure_result_from_rep(
+            journal.disk_exists(path, failure_result_from_rep(manifest.paged_pack_path(seq))?))?
+        let listed = match manifest.disk_index_get(
+            manifest.pack_locations(disk_state(db).packs).packs, seq) {
             Some(_) => true,
             None => false
         }
@@ -439,8 +439,9 @@ fn check_test_pack(d: Dir, id: StoreId, seq: u64, image: page_layout.Image, stal
         // The bytes on disk have a valid envelope. Only the pointer disagrees.
         ptr.checksum = ptr.checksum ^ 1u64
     }
-    failure_result_from_rep(manifest.disk_write_synced(d, failure_result_from_rep(
-        manifest.paged_pack_path(seq))?, raw))?
+    failure_result_from_rep(
+        manifest.disk_write_synced(d, failure_result_from_rep(manifest.paged_pack_path(seq))?,
+        raw))?
     Ok(ptr)
 }
 
@@ -457,11 +458,11 @@ fn check_test_inventory(d: Dir, id: StoreId, second: bool, width: u64) -> Result
         live: width, payload_bytes: width, index: 0))
     list.push(mut rows, page_layout.Entry(key: types.key_word(1), cell: InlineValue(clone(packed))))
     if second {
-        list.push(mut rows, page_layout.Entry(key: types.key_word(2), cell: InlineValue(
-            take packed)))
+        list.push(mut rows,
+            page_layout.Entry(key: types.key_word(2), cell: InlineValue(take packed)))
     }
-    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 2,
-        Unprefixed)))?
+    let image = failure_result_from_rep(
+        pages.page_result(page_layout.encode(rows, 0, 2, Unprefixed)))?
     check_test_pack(d, id, 3, image, false)
 }
 
@@ -501,13 +502,13 @@ fn check_test_lineage(d: Dir, id: StoreId, mut m: manifest.PageManifest) -> Resu
     Error] waits {
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 3, seq: 1)
     let mut raw = failure_result_from_rep(types.capacity(format.disk_header_bytes(ctx, 0, 0)))?
-    let edge = manifest.lineage_row(ForkRow(manifest.LineageFork(child: 1, parent: 0, watermark: 1,
-        adopted: true)))
+    let edge = manifest.lineage_row(
+        ForkRow(manifest.LineageFork(child: 1, parent: 0, watermark: 1, adopted: true)))
     let mut rows: List[page_layout.Entry] = list.with_capacity(1)
-    list.push(mut rows, page_layout.Entry(key: clone(edge.key), cell: InlineValue(clone(
-        edge.value))))
-    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 1,
-        Unprefixed)))?
+    list.push(mut rows,
+        page_layout.Entry(key: clone(edge.key), cell: InlineValue(clone(edge.value))))
+    let image = failure_result_from_rep(
+        pages.page_result(page_layout.encode(rows, 0, 1, Unprefixed)))?
     m.lineage = capture_test_page(mut raw, ctx, image)?
     let at = list.len(raw)
     let _ = capture_test_page(mut raw, ctx, check_test_stamp(2)?)?
@@ -524,8 +525,8 @@ fn check_test_end(d: Dir, id: StoreId, end: u64) -> Result[(), Error] waits {
     let mut raw = failure_result_from_rep(types.capacity(format.disk_header_bytes(ctx, 0, 0)))?
     let mut payload: Bytes = list.with_capacity(8)
     list.put_word_le(mut payload, end)
-    list.append(mut raw, failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72, 0x0012, 1,
-        payload)))?)
+    list.append(mut raw,
+        failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72, 0x0012, 1, payload)))?)
     failure_result_from_rep(manifest.disk_write_synced(d, "j-1.end", raw))
 }
 
@@ -550,15 +551,15 @@ fn check_test_damage(d: Dir, c: Clock, damage: CheckDamage) -> Result[(), Error]
             capture_test_meta_ceiling(mut m)?
             m.limits.meta = 4096
             let payload = fork_test_payload(int.widen(m.next_branch), "fork")
-            list.append(mut journal, failure_result_from_rep(types.capacity(format.disk_seal(ctx,
-                72, 0x0013, 1, payload)))?)
+            list.append(mut journal, failure_result_from_rep(
+                types.capacity(format.disk_seal(ctx, 72, 0x0013, 1, payload)))?)
             ("j-1", 72u64, Malformed)
         },
         _ => check_test_packs(d, id, mut m, damage)?,
     }
     failure_result_from_rep(manifest.disk_write_synced(d, "LOCK", b""))?
-    failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST", failure_result_from_rep(
-        manifest.disk_page_manifest_bytes(store_key_to_rep(id), m))?))?
+    failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST",
+        failure_result_from_rep(manifest.disk_page_manifest_bytes(store_key_to_rep(id), m))?))?
     failure_result_from_rep(manifest.disk_write_synced(d, "j-1", journal))?
     let empty: List[Fault] = list.new()
     let observed: core.Cell[List[Fault]] = cell.new(take empty)
@@ -593,7 +594,7 @@ fn check_test_damage(d: Dir, c: Clock, damage: CheckDamage) -> Result[(), Error]
 
 @test
 fn check_detects(d: Dir, c: Clock) -> Result[(), Error] waits {
-    for damage in[PinPointer, KeyedPointer, LineageEnvelope, RepeatedStamp, SuffixChecksum,
+    for damage in [PinPointer, KeyedPointer, LineageEnvelope, RepeatedStamp, SuffixChecksum,
         ForkKeyedMeta] {
         check_test_damage(check_test_dir(d), c, damage)?
     }
@@ -632,7 +633,7 @@ fn disk_test_scrub_paced_mixed_pack_bytes(d: Dir, c: Clock, r: Random, tasks: Ta
     drop(take tour)
     close(take db)?
     // At a one-second target the unclamped rate equals the sealed byte count.
-    for (min_rate, max_rate, expected_rate) in[(1u64, 2 * total, total), (total + 1, 2 * total,
+    for (min_rate, max_rate, expected_rate) in [(1u64, 2 * total, total), (total + 1, 2 * total,
         total + 1), (1u64, total - 1, total - 1)] {
         options.scrub_pace = Some(ScrubConfig(target_ms: 1000u64, max_rate_bps: max_rate,
             slice_bytes: 1u64, min_rate_bps: min_rate))
@@ -728,8 +729,8 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
     scrub_fill(mut db, t, 1200, 1)?
     let _ = checkpoint(mut db)?
     for seq in leased_packs {
-        if !failure_result_from_rep(journal.disk_exists(path, failure_result_from_rep(
-            manifest.paged_pack_path(seq))?))? {
+        if !failure_result_from_rep(
+            journal.disk_exists(path, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
             fail("active pacer tour must hold its ScrubLease across cuts")
         }
     }
@@ -742,8 +743,8 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
     let _ = checkpoint(mut db)?
     let mut unlinked = 0u64
     for seq in leased_packs {
-        if !failure_result_from_rep(journal.disk_exists(path, failure_result_from_rep(
-            manifest.paged_pack_path(seq))?))? {
+        if !failure_result_from_rep(
+            journal.disk_exists(path, failure_result_from_rep(manifest.paged_pack_path(seq))?))? {
             unlinked += 1
         }
     }
@@ -824,8 +825,8 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
     // 4. Faulty tour: corrupt a listed pack, run a full tour to completion,
     // verify faults > 0, and verify last_clean_ms is NOT refreshed.
     let bad_name = failure_result_from_rep(manifest.paged_pack_path(live_data_pack))?
-    let mut bad_raw = failure_result_from_rep(manifest.disk_read_paged_file(path, bad_name,
-        67108864))?
+    let mut bad_raw = failure_result_from_rep(
+        manifest.disk_read_paged_file(path, bad_name, 67108864))?
     bad_raw[80] = bad_raw[80] ^ 1u8
     failure_result_from_rep(manifest.disk_write_synced(path, bad_name, bad_raw))?
     now = clean_status.next_due_ms
@@ -1007,7 +1008,7 @@ fn disk_test_scrub_repairs_from_resident(d: Dir, c: Clock, r: Random, tasks: Tas
 fn disk_test_scrub_repair_no_resurrection(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let (reference, a) = repair_after_supersede(d, c, r, tasks, None, false)?
-    for retired_first in[false, true] {
+    for retired_first in [false, true] {
         let (listed, _) = repair_after_supersede(d, c, r, tasks, Some(a), retired_first)?
         if listed != reference {
             fail("the repaired store lists a frame its undamaged twin does not")
@@ -1199,7 +1200,7 @@ fn disk_test_scrub_repair_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
 // clean, and the rows keep their hand-written values across a reopen.
 @test
 fn bucket_test_scrub_repair(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    for lost in[false, true] {
+    for lost in [false, true] {
         let sim = s3.bucket.start(tasks, c, s3.bucket.spec(3937))
         let outcome = bucket_scrub_repair_case(c, r, tasks, sim, lost)
         let _ = bucket_law_finish(take sim)
@@ -1210,8 +1211,8 @@ fn bucket_test_scrub_repair(c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
 
 fn bucket_scrub_repair_case(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket, lost: bool) ->
     Result[(), Error] waits {
-    let mut options = result.unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64,
-        default_settings()))
+    let mut options = result.unwrap(
+        bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64, default_settings()))
     options.pack_bytes = 512
     options.create = true
     options.claim_auth = Some(bucket_law_adopt_auth())
@@ -1319,7 +1320,7 @@ fn disk_test_scrub_repair_tiered_from_image(d: Dir, c: Clock, r: Random, tasks: 
     let mut stranger = tiered_repair_fill(tasks, other, c, r)?
     let foreign = tiered_repair_image(mut stranger, d)?
     close(take stranger)?
-    for source in[0u8, 1u8, 2u8, 3u8] {
+    for source in [0u8, 1u8, 2u8, 3u8] {
         tiered_repair_case(d, c, r, tasks, source, foreign)?
     }
     Ok(())
@@ -1342,8 +1343,8 @@ fn tiered_repair_fill(tasks: Tasks, path: Dir, c: Clock, r: Random) -> Result[Db
 fn tiered_repair_image(mut db: Db, d: Dir) -> Result[Dir, Error] waits {
     let image = disk_test_directory(d)
     let attempt = b"scrub-repair-img"
-    let job = result.unwrap(begin_backup(mut db, image, failure_result_from_rep(types.copied(
-        attempt))?))
+    let job = result.unwrap(
+        begin_backup(mut db, image, failure_result_from_rep(types.copied(attempt))?))
     let _ = result.unwrap(export_copy(take job))
     release_export(mut db, attempt)
     Ok(image)
@@ -1447,7 +1448,7 @@ fn tiered_repair_case(d: Dir, c: Clock, r: Random, tasks: Tasks, source: u8, for
 fn disk_test_scrub_repair_tiered_from_archive(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     (), Error] waits {
     let mut seed = 51770u64
-    for case in[0u8, 1u8, 2u8] {
+    for case in [0u8, 1u8, 2u8] {
         seed += 1
         let sim = df_complete_expired_sim(tasks, c, seed)
         let outcome = archive_repair_case(d, sim, tasks, r, case)
@@ -1466,8 +1467,8 @@ fn archive_repair_open(path: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random
     take plan: OpenPlan) -> Result[Db, Error] waits {
     let sink = arch_law_sink_client(sim, tasks, seed, "repair-arch/")?
     let auth = archived(log_authority(path), take sink, 1)?
-    Ok(open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(plan,
-        archive_repair_settings())) ?=> |Refusal(error: take e, ..)| take e)
+    Ok(open_authority_funded(tasks, take auth, sim.time, r,
+        archive_law_plan(plan, archive_repair_settings())) ?=> |Refusal(error: take e, ..)| take e)
 }
 
 fn archive_repair_case(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random, case: u8) -> Result[
@@ -1501,8 +1502,9 @@ fn archive_repair_case(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random, c
     if case == 2 {
         let raw = failure_result_from_rep(manifest.disk_read_paged_file(path, t_name, 67108864))?
         let digest = std.check.xxh3(raw, 0, list.len(raw))
-        arch_law_put_garbage(mut probe, format.archive_key(owner, head.incarnation,
-            format.archive_log_pack_rel(t, digest)), 0x5a, list.len(raw), DF_OP_MS)?
+        arch_law_put_garbage(mut probe,
+            format.archive_key(owner, head.incarnation, format.archive_log_pack_rel(t, digest)),
+            0x5a, list.len(raw), DF_OP_MS)?
     }
     let _ = repair_damage_first_frame(path, t)?
     let mut options = tiered_repair_plan()?
@@ -1550,5 +1552,85 @@ fn archive_repair_case(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random, c
         _ => fail("the unrepaired row must read Corrupt naming its pack"),
     }
     trust_opt_out("scrub/tiered-repair", mut reopened)
+    close(take reopened)
+}
+
+// P2-2: SCRUB sidecar (kind 0x008C, version 2) persists and reloads exact
+// read provenance (Direct, BufferedFallback, Buffered, None) across reopen
+// and Describe, and rejects legacy v1 (0x008A) and wrong-version frames with
+// Unsupported (zero dual reader).
+@test
+fn disk_test_scrub_history_provenance_and_v1_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
+    Result[(), Error] waits {
+    let path = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.round_history = 8
+    let mut db = open_funded(tasks, path, c, r, options)?
+    let r_direct = record_scrub_round(db, 1u64, 0u64, 2u64, 100u64, 110u64, 512u64, 0u64, true,
+        Some(Direct))?
+    let r_fallback = record_scrub_round(db, 1u64, 2u64, 3u64, 200u64, 215u64, 512u64, 0u64, true,
+        Some(BufferedFallback))?
+    let r_buffered = record_scrub_round(db, 1u64, 3u64, 4u64, 300u64, 320u64, 512u64, 1u64, true,
+        Some(Buffered))?
+    let r_none = record_scrub_round(db, 1u64, 4u64, 4u64, 400u64, 401u64, 0u64, 0u64, false, None)?
+    let store_id = db.store
+    close(take db)?
+    let mut reopened = open_funded(tasks, path, c, r, options)?
+    let Some(hist) = scrub_history(reopened)? else {
+        fail("SCRUB history missing after reopen")
+    }
+    if list.len(hist.rounds) != 4u64 || hist.rounds[0u64] != r_direct || hist.rounds[1u64] !=
+        r_fallback || hist.rounds[2u64] != r_buffered || hist.rounds[3u64] != r_none {
+        fail("SCRUB sidecar did not reload exact round provenance variants")
+    }
+    if hist.rounds[0u64].provenance != Some(Direct) || hist.rounds[1u64].provenance != Some(
+        BufferedFallback) || hist.rounds[2u64].provenance != Some(Buffered) ||
+        hist.rounds[3u64].provenance != None {
+        fail("SCRUB provenance fields mismatched after reload")
+    }
+    if hist.last_clean_round != Some(r_fallback) || last_complete_scrub_round(hist) != Some(
+        r_buffered) {
+        fail("SCRUB clean/complete summary drifted after provenance cutover")
+    }
+    // Verify Describe reloads exact provenance cleanly.
+    let prepared = prepare(path, c, Describe)?
+    let seen: core.Cell[Option[ScrubRound]] = cell.new(None)
+    let _ = describe_capture(take prepared, scoped fn(fact: DescribeLine) -> Result[(), Error] {
+        if let DescribeScrubRound(found) = fact {
+            cell.with(seen, found, fn(mut slot: Option[ScrubRound], take item: ScrubRound) {
+                slot = Some(item)
+            })
+        }
+        Ok(())
+    })?
+    if cell.into_inner(take seen) != Some(r_buffered) {
+        fail("Describe did not surface persisted round with exact provenance")
+    }
+    // Zero dual reader: a legacy 0x008A SCRUB frame must be refused as Unsupported(0x008A).
+    let ctx = format.DiskContext(store: store_key_to_rep(store_id),
+        role: manifest.SCRUB_HISTORY_ROLE, seq: 1u64)
+    let mut legacy = failure_result_from_rep(
+        types.capacity(format.disk_header_bytes(ctx, 0u64, 0u8)))?
+    list.append(mut legacy, failure_result_from_rep(
+        types.capacity(format.disk_seal(ctx, 72u64, 0x008Au16, 1u16, b"v1")))?)
+    failure_result_from_rep(manifest.disk_write_synced(path, "SCRUB", legacy))?
+    match scrub_history(reopened) {
+        Error(Unsupported(0x008Au64)) => (),
+        _ => fail("legacy 0x008A SCRUB sidecar must be refused with Unsupported(0x008A)"),
+    }
+    // Zero dual reader: a 0x008C frame carrying version 1 must be refused as Unsupported(1).
+    let mut v1_payload: Bytes = list.new()
+    list.put_word_le(mut v1_payload, 1u16)
+    let mut wrong_ver = failure_result_from_rep(
+        types.capacity(format.disk_header_bytes(ctx, 0u64, 0u8)))?
+    list.append(mut wrong_ver, failure_result_from_rep(
+        types.capacity(format.disk_seal(ctx, 72u64, manifest.SCRUB_HISTORY_KIND, 1u16,
+        v1_payload)))?)
+    failure_result_from_rep(manifest.disk_write_synced(path, "SCRUB", wrong_ver))?
+    match scrub_history(reopened) {
+        Error(Unsupported(1u64)) => (),
+        _ => fail("version-1 0x008C SCRUB sidecar must be refused with Unsupported(1)"),
+    }
+    let _ = failure_result_from_rep(manifest.disk_remove_optional(path, "SCRUB"))?
     close(take reopened)
 }

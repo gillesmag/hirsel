@@ -116,8 +116,8 @@ fn upkeep_sweep[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Res
         return Ok(false)
     }
     let before = store.main_commit_version(hd.db)
-    match store.sweep_expired(mut hd.db, store.Limits(rows: hd.upkeep.policy.rows,
-        byte_limit: hd.upkeep.policy.sweep_bytes)) {
+    match store.sweep_expired(mut hd.db,
+        store.Limits(rows: hd.upkeep.policy.rows, byte_limit: hd.upkeep.policy.sweep_bytes)) {
         Ok(store.Swept(rows: rows, ticket: Some(ticket))) => {
             hd.upkeep.swept = int.saturating_add(hd.upkeep.swept, rows)
             hd.last = Some(ticket)
@@ -205,8 +205,8 @@ fn projector_turn[G: send, H: shareable + inert + send](mut hd: Head[G, H], inte
             hd.upkeep.project_from = (at + 1u64) % n
         }
         let before = store.main_commit_version(hd.db)
-        match store.project_step(mut hd.db, name, store.Limits(rows: hd.upkeep.policy.rows,
-            byte_limit: hd.upkeep.policy.projector_bytes)) {
+        match store.project_step(mut hd.db, name,
+            store.Limits(rows: hd.upkeep.policy.rows, byte_limit: hd.upkeep.policy.projector_bytes)) {
             Ok(Idle) => if interleaved {
                 return Ok(false)
             },
@@ -244,9 +244,10 @@ fn upkeep_scrub[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Res
             if started_ms < hd.upkeep.tour_from {
                 return Ok(false)
             }
-            // An arriving write waits for this inline slice. Keep the head
-            // buffered; explicitly paced and operator scrub tours read the device.
-            match store.begin_maintenance_scrub_with_mode(mut hd.db, started_ms, Buffered) {
+            // STORE-SPEC §11.17 (P2-2): read through the device by default
+            // (falling back to BufferedFallback only when O_DIRECT is
+            // unsupported) so upkeep checks on-disk bytes, not the page cache.
+            match store.begin_maintenance_scrub(mut hd.db, started_ms) {
                 Ok(take tour) => {
                     hd.upkeep.tour_start_version = store.main_commit_version(hd.db)
                     hd.upkeep.tour_started_ms = started_ms
@@ -275,7 +276,8 @@ fn upkeep_scrub[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Res
                 let now_ms = store.keyed_time(hd.db)
                 let _ = store.record_scrub_round(hd.db, report.generation,
                     hd.upkeep.tour_start_version, store.main_commit_version(hd.db),
-                    hd.upkeep.tour_started_ms, now_ms, report.checked, hd.upkeep.tour_faults, true)
+                    hd.upkeep.tour_started_ms, now_ms, report.checked, hd.upkeep.tour_faults, true,
+                    report.provenance)
                 if let Some(next) = int.checked_add(now_ms, hd.upkeep.policy.rest_ms) {
                     hd.upkeep.tour_from = next
                 } else {
@@ -324,8 +326,8 @@ fn upkeep_walk[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Resu
                 }
                 return Ok(false)
             }
-            hd.upkeep.walk_findings = int.saturating_add(hd.upkeep.walk_findings, list.len(
-                report.findings))
+            hd.upkeep.walk_findings = int.saturating_add(hd.upkeep.walk_findings,
+                list.len(report.findings))
             // A demotion: readers must stop serving the index it proved wrong.
             if store.main_commit_version(hd.db) != before {
                 upkeep_release(mut hd)?
