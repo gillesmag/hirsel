@@ -1780,7 +1780,7 @@ the desk's served source, `group:NAME[@INCARNATION]`.
   which `--state DIR` and `--context NAME` both reach. The host sends the Place
   `HostDesk(ask, asker, pin, frame)` (`HostCommand` tag 9) and relays its
   `PlaceDesk(ask, pin, reply, note)` (`HostReply` tag 16) as `Desk(G, pin, reply)` (Answer
-  18). `frame` and `reply` are a `std.desk_frame` request and reply body. The Place's session
+  18). `frame` and `reply` are a `store.desk_frame` request and reply body. The Place's session
   wire (§2) carries no desk frame, an entry cannot send one, and a Hub has no reach to the
   operator socket, so no Caller of the Place reaches the service. The Fleet link endpoint
   relays the network's requests, so it is not the operator: it connects to the host's Fleet

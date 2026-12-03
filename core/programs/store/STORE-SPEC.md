@@ -5891,7 +5891,7 @@ The following are product qualification cases. The bounded retention projection 
 ### 15.9 Store desk
 
 The desk reads a store's rows without the release that wrote them. Every source answers one
-frame protocol, `std.desk_frame`, and every client sends it: `hirsel store rows`, `inspect`,
+frame protocol, [`store.desk_frame`](desk_frame.md), and every client sends it: `hirsel store rows`, `inspect`,
 `stats`, `diff` and `export` today, and `eval --store` later, which reuses these types. A source is a
 store directory, an archive ("Archive source" below) or a served Place ("Served source" below).
 

@@ -35,7 +35,7 @@ pub type HeadInput: send =
     | StageGeneration
     | ClockWake(u64)
     | SnapshotCommand(Sender[Result[Bytes, store.Error]])
-    | DeskCommand(u64, store.DeskTarget, Sender[Result[DeskGrant, std.desk_frame.Refusal]])
+    | DeskCommand(u64, store.DeskTarget, Sender[Result[DeskGrant, store.desk_frame.Refusal]])
     | DeskTimelineCommand(u64)
     | DeskTimelineStats(Sender[(u64, u64, u64)])
     | LiveWriterCommand(Box[LiveWriterOp])

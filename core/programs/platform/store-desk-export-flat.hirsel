@@ -23,7 +23,7 @@ type FlatPlan {
 }
 
 type FlatVisit = scoped fn(String, String, String, analytics.parquet.Kind, bool, Option[
-    FlatCell]) -> Result[(), std.desk_frame.Refusal]
+    FlatCell]) -> Result[(), store.desk_frame.Refusal]
 
 fn flat_type(s: std.codec.Schema, expr: Bytes, at: u64) -> String {
     let mut text = string.new()
@@ -66,14 +66,14 @@ const EXPORT_JSON_DEPTH: u64 = 64
 
 type ExportWalk: key = ExportList | ExportTuple | ExportMap | ExportRecord | ExportParts
 
-fn export_json_push_quoted(mut out: Bytes, raw: Bytes) -> Result[(), std.desk_frame.Refusal] {
+fn export_json_push_quoted(mut out: Bytes, raw: Bytes) -> Result[(), store.desk_frame.Refusal] {
     let text = string.from_utf8(clone(raw)) ?=> |_| Store("Decode")
     std.json.append_quoted(mut out, text)
     Ok(())
 }
 
 fn export_json_atom(op: u8, binary: Bytes, mut p: u64, mut out: Bytes) -> Result[(),
-    std.desk_frame.Refusal] {
+    store.desk_frame.Refusal] {
     match op {
         0 => list.append(mut out, b"null"),
         1 => list.append(mut out, if std.codec.take_bool(binary, mut p) ?=> |_| Store("Decode") {
@@ -171,7 +171,7 @@ fn export_walk_end(mut frames: List[(ExportWalk, u64)], mut depth: u64, mut out:
 }
 
 fn export_walk_step(s: std.codec.Schema, binary: Bytes, step: std.codec_walk.Step, mut frames: List[
-    (ExportWalk, u64)], mut depth: u64, mut out: Bytes) -> Result[(), std.desk_frame.Refusal] {
+    (ExportWalk, u64)], mut depth: u64, mut out: Bytes) -> Result[(), store.desk_frame.Refusal] {
     match step {
         Close => {
             let Some((open, _)) = list.pop(mut frames) else {
@@ -311,11 +311,11 @@ fn export_walk_step(s: std.codec.Schema, binary: Bytes, step: std.codec_walk.Ste
 
 // Appends lossless export JSON for one schema-walked value at `expr[offset]` from `binary[pos..]`.
 fn export_write_json_value(s: std.codec.Schema, expr: Bytes, offset: u64, binary: Bytes,
-    mut pos: u64, mut out: Bytes) -> Result[(), std.desk_frame.Refusal] {
+    mut pos: u64, mut out: Bytes) -> Result[(), store.desk_frame.Refusal] {
     let mut frames: List[(ExportWalk, u64)] = list.new()
     let mut depth = 0u64
     match std.codec_walk.walk(s, expr, offset, binary, mut pos, scoped fn(
-        step: std.codec_walk.Step) -> Result[(), std.desk_frame.Refusal] {
+        step: std.codec_walk.Step) -> Result[(), store.desk_frame.Refusal] {
         export_walk_step(s, binary, step, mut frames, mut depth, mut out)
     }) {
         Ok(()) => Ok(()),
@@ -326,7 +326,7 @@ fn export_write_json_value(s: std.codec.Schema, expr: Bytes, offset: u64, binary
 
 fn flat_json(s: std.codec.Schema, expr: Bytes, at: u64, display: String, raw: Option[Bytes],
     mut pos: u64, path: String, optional: bool, visit: FlatVisit) -> Result[(),
-    std.desk_frame.Refusal] {
+    store.desk_frame.Refusal] {
     let value = match raw {
         None => None,
         Some(body) => {
@@ -342,7 +342,7 @@ fn flat_json(s: std.codec.Schema, expr: Bytes, at: u64, display: String, raw: Op
 // raw is present and only the branches that the stored value selects are visited.
 fn flat_expr(s: std.codec.Schema, expr: Bytes, at: u64, raw: Option[Bytes], mut pos: u64,
     path: String, nominal: Option[String], optional: bool, mut active: List[u64],
-    visit: FlatVisit) -> Result[(), std.desk_frame.Refusal] {
+    visit: FlatVisit) -> Result[(), store.desk_frame.Refusal] {
     let op = expr[at]
     let next = at + 1
     if op <= 13 {
@@ -458,7 +458,7 @@ fn flat_display(s: std.codec.Schema, expr: Bytes, at: u64, nominal: Option[Strin
 }
 
 fn flat_tag(raw: Option[Bytes], mut pos: u64, n: u32) -> Result[Option[u32],
-    std.desk_frame.Refusal] {
+    store.desk_frame.Refusal] {
     match raw {
         None => Ok(None),
         Some(body) => Ok(Some(std.codec.take_tag(body, mut pos, n) ?=> |_| Store("Decode"))),
@@ -467,7 +467,7 @@ fn flat_tag(raw: Option[Bytes], mut pos: u64, n: u32) -> Result[Option[u32],
 
 fn flat_definition(s: std.codec.Schema, def: Bytes, display: String, raw: Option[Bytes],
     mut pos: u64, path: String, optional: bool, mut active: List[u64], visit: FlatVisit) -> Result[
-    (), std.desk_frame.Refusal] {
+    (), store.desk_frame.Refusal] {
     if def[0] == 2 {
         return flat_expr(s, def, 1, raw, mut pos, path, Some(clone(display)), optional, mut active,
             visit)
@@ -517,7 +517,7 @@ fn flat_definition(s: std.codec.Schema, def: Bytes, display: String, raw: Option
 }
 
 fn flat_walk(s: std.codec.Schema, raw: Option[Bytes], visit: FlatVisit) -> Result[(),
-    std.desk_frame.Refusal] {
+    store.desk_frame.Refusal] {
     let mut active: List[u64] = list.new()
     let mut pos = 0u64
     flat_expr(s, std.codec.schema_root(s), 0, raw, mut pos, "value", None, false, mut active,
@@ -600,7 +600,7 @@ fn map_count(m: Map[String, u64], key: String) -> u64 {
 }
 
 fn flat_plan(form: KeyForm, schemas: List[(u16, std.codec.Schema)], incremental: bool) -> Result[
-    FlatPlan, std.desk_frame.Refusal] {
+    FlatPlan, store.desk_frame.Refusal] {
     let mut columns: List[FlatColumn] = list.new()
     let mut by_path: Map[String, u64] = map.new()
     if incremental {
@@ -626,7 +626,7 @@ fn flat_plan(form: KeyForm, schemas: List[(u16, std.codec.Schema)], incremental:
         let mut seen: Map[String, bool] = map.new()
         flat_walk(schema, None, scoped fn(path: String, display: String, encoding: String,
             kind: analytics.parquet.Kind, opt: bool, _cell: Option[FlatCell]) -> Result[(),
-            std.desk_frame.Refusal] {
+            store.desk_frame.Refusal] {
             let mut chosen: String = clone(path)
             if let Some(idx) = map.get(by_path, chosen) {
                 let i: u64 = clone(idx)
@@ -660,7 +660,7 @@ fn flat_plan(form: KeyForm, schemas: List[(u16, std.codec.Schema)], incremental:
 
 fn flat_row(plan: FlatPlan, form: KeyForm, schemas: List[(u16, std.codec.Schema)], op_tag: Option[
     String], raw_key: Bytes, stored: Option[Bytes]) -> Result[List[Option[FlatCell]],
-    std.desk_frame.Refusal] {
+    store.desk_frame.Refusal] {
     let width = list.len(plan.columns)
     let mut cells: List[Option[FlatCell]] = list.with_capacity(width)
     for _ in 0u64 .. width {
@@ -696,7 +696,7 @@ fn flat_row(plan: FlatPlan, form: KeyForm, schemas: List[(u16, std.codec.Schema)
     let body = list.slice(raw_val, 2, list.len(raw_val))
     flat_walk(schema, Some(clone(body)), scoped fn(path: String, _display: String,
         _encoding: String, kind: analytics.parquet.Kind, _opt: bool, cell: Option[FlatCell]) ->
-        Result[(), std.desk_frame.Refusal] {
+        Result[(), store.desk_frame.Refusal] {
         let mut idx_opt: Option[u64] = None
         if let Some(i) = map.get(plan.by_path, path) {
             let pos: u64 = clone(i)

@@ -1,4 +1,4 @@
-// The Store side of the desk's read frames (STORE-SPEC §15.9, `std.desk_frame`): one Reader
+// The Store side of the desk's read frames (STORE-SPEC §15.9, `desk_frame`): one Reader
 // at one Snapshot answers Catalog, Get, Page, Count and ChangesPage with key bytes and stored
 // bytes. Rows are `changes_page` from the empty snapshot, so a page here is a page there
 // (L23, L73). Nothing here writes; Stats is the source's own (a Directory's describe capture).
@@ -290,7 +290,7 @@ pub fn desk_timeline_record(mut tl: DeskTimeline, db: Db) {
 }
 
 fn desk_timeline_resolve(tl: DeskTimeline, target: DeskTarget) -> Result[Snapshot,
-    std.desk_frame.Refusal] {
+    desk_frame.Refusal] {
     if tl.budget == 0u64 {
         return Error(Store("NoArchive"))
     }
@@ -345,7 +345,7 @@ fn desk_timeline_resolve(tl: DeskTimeline, target: DeskTarget) -> Result[Snapsho
 /// Otherwise resolves `target` against `tl` (refusing `NoArchive` when `tl.budget == 0`)
 /// and leases a pin at that historical Snapshot.
 pub fn desk_lease_target(mut pins: DeskPins, tl: DeskTimeline, db: Db, number: u64,
-    target: DeskTarget) -> Result[(u64, Snapshot), std.desk_frame.Refusal] {
+    target: DeskTarget) -> Result[(u64, Snapshot), desk_frame.Refusal] {
     if number != 0u64 {
         return desk_lease(mut pins, db, number)
     }
@@ -372,7 +372,7 @@ pub fn desk_lease_target(mut pins: DeskPins, tl: DeskTimeline, db: Db, number: u
 /// pins are dropped first. `SnapshotExpired`: no live pin has this number. `Busy`: the
 /// table holds its most pins, or this open has numbered all it can.
 pub fn desk_lease(mut pins: DeskPins, db: Db, number: u64) -> Result[(u64, Snapshot),
-    std.desk_frame.Refusal] {
+    desk_frame.Refusal] {
     desk_pins_sweep(mut pins, db)
     let now = host.mono_ns(db.clock)
     let ends = int.saturating_add(now, pins.lease_ns)
@@ -399,11 +399,10 @@ pub fn desk_lease(mut pins: DeskPins, db: Db, number: u64) -> Result[(u64, Snaps
 
 /// Each collection's rows and charge at the session's Snapshot, with no storage line: a
 /// served source's `Stats`.
-pub fn desk_sizes(session: DeskSession) -> std.desk_frame.Reply {
-    let mut sizes: List[std.desk_frame.CollectionStats] = list.with_capacity(
-        list.len(session.catalog))
+pub fn desk_sizes(session: DeskSession) -> desk_frame.Reply {
+    let mut sizes: List[desk_frame.CollectionStats] = list.with_capacity(list.len(session.catalog))
     for (entry, _) in session.catalog {
-        list.push(mut sizes, std.desk_frame.CollectionStats(name: clone(entry.name),
+        list.push(mut sizes, desk_frame.CollectionStats(name: clone(entry.name),
             form: desk_form(entry.form), state: desk_state(entry.state),
             revision: clone(entry.revision), rows: entry.rows, charge: entry.charge,
             tiered: entry.tiered))
@@ -412,8 +411,8 @@ pub fn desk_sizes(session: DeskSession) -> std.desk_frame.Reply {
 }
 
 /// The snapshot's store id and head.
-pub fn desk_identity(session: DeskSession) -> std.desk_frame.Identity {
-    std.desk_frame.Identity(store_hi: session.at.store.hi, store_lo: session.at.store.lo,
+pub fn desk_identity(session: DeskSession) -> desk_frame.Identity {
+    desk_frame.Identity(store_hi: session.at.store.hi, store_lo: session.at.store.lo,
         head: session.at.head)
 }
 
@@ -439,7 +438,7 @@ pub fn refusal_name(e: Error) -> String {
 }
 
 /// The catalog form and state a desk frame names.
-pub fn desk_form(form: EntryForm) -> std.desk_frame.Form {
+pub fn desk_form(form: EntryForm) -> desk_frame.Form {
     match form {
         TableForm => Table,
         SeqTableForm => SeqTable,
@@ -452,7 +451,7 @@ pub fn desk_form(form: EntryForm) -> std.desk_frame.Form {
     }
 }
 
-pub fn desk_state(state: IndexState) -> std.desk_frame.State {
+pub fn desk_state(state: IndexState) -> desk_frame.State {
     match state {
         Public => Public,
         Backfilling(_) => Backfilling,
@@ -464,43 +463,42 @@ pub fn desk_state(state: IndexState) -> std.desk_frame.State {
 /// body that is not a Request is refused Malformed. `stats` answers `Stats`, which is the
 /// source's own and not a Snapshot read.
 pub fn desk_frame_reply(session: DeskSession, body: Bytes, mut out: Bytes, stats: scoped fn() ->
-    std.desk_frame.Reply waits) -> Result[(), std.codec.EncodeError] waits {
-    let reply = match std.desk_frame.decode_request(body) {
+    desk_frame.Reply waits) -> Result[(), std.codec.EncodeError] waits {
+    let reply = match desk_frame.decode_request(body) {
         Ok(Stats) => stats(),
         Ok(take request) => desk_answer(session, request),
         Error(_) => Refused(Malformed),
     }
-    std.desk_frame.put_reply(mut out, reply)
+    desk_frame.put_reply(mut out, reply)
 }
 
 /// One exchange in this process over the same bytes a socket carries: `request` is encoded,
 /// answered by `desk_frame_reply` and its reply decoded. The in-process clients (`store rows`,
 /// `inspect`, `stats`) read through it, so they read what a socket client reads.
-pub fn desk_local(session: DeskSession, request: std.desk_frame.Request, stats: scoped fn() ->
-    std.desk_frame.Reply waits) -> Result[std.desk_frame.Reply, std.desk_frame.Refusal] waits {
+pub fn desk_local(session: DeskSession, request: desk_frame.Request, stats: scoped fn() ->
+    desk_frame.Reply waits) -> Result[desk_frame.Reply, desk_frame.Refusal] waits {
     let mut sent: Bytes = list.new()
-    std.desk_frame.put_request(mut sent, request) ?=> |_| Malformed
+    desk_frame.put_request(mut sent, request) ?=> |_| Malformed
     let mut back: Bytes = list.new()
     desk_frame_reply(session, list.slice(sent, 4, list.len(sent)), mut back,
         stats) ?=> |_| Malformed
-    Ok(std.desk_frame.decode_reply(list.slice(back, 4, list.len(back))) ?=> |_| Malformed)
+    Ok(desk_frame.decode_reply(list.slice(back, 4, list.len(back))) ?=> |_| Malformed)
 }
 
 /// Answers one request. `Stats` is not a Snapshot read: the session's source answers it.
-pub fn desk_answer(session: DeskSession, request: std.desk_frame.Request) ->
-    std.desk_frame.Reply waits {
+pub fn desk_answer(session: DeskSession, request: desk_frame.Request) -> desk_frame.Reply waits {
     match answer_read(session, request) {
         Ok(take reply) => take reply,
         Error(take refusal) => Refused(take refusal),
     }
 }
 
-fn answer_read(session: DeskSession, request: std.desk_frame.Request) -> Result[
-    std.desk_frame.Reply, std.desk_frame.Refusal] waits {
+fn answer_read(session: DeskSession, request: desk_frame.Request) -> Result[desk_frame.Reply,
+    desk_frame.Refusal] waits {
     match request {
         Catalog => Ok(Cataloged(desk_identity(session), desk_catalog(session))),
         Get(source, keys) => {
-            if list.len(keys) > std.desk_frame.GET_KEYS_MAX {
+            if list.len(keys) > desk_frame.GET_KEYS_MAX {
                 return Error(Limits)
             }
             if let Some(most) = session.bounds {
@@ -542,7 +540,7 @@ fn answer_read(session: DeskSession, request: std.desk_frame.Request) -> Result[
             }
             let high = span_bound(id, clone(hi), true)?
             let page = span_page(session, low, high, limits, false)?
-            let mut rows: List[std.desk_frame.Row] = list.with_capacity(list.len(page.changes))
+            let mut rows: List[desk_frame.Row] = list.with_capacity(list.len(page.changes))
             let mut read = 0u64
             for change in page.changes {
                 let Some(raw) = view change.value else {
@@ -550,7 +548,7 @@ fn answer_read(session: DeskSession, request: std.desk_frame.Request) -> Result[
                 }
                 read = int.saturating_add(read, list.len(change.tree_key) - 4 + list.len(raw))
                 list.push(mut rows,
-                    std.desk_frame.Row(key: unprefixed(change.tree_key), value: clone(raw)))
+                    desk_frame.Row(key: unprefixed(change.tree_key), value: clone(raw)))
             }
             within(session, read)?
             Ok(Paged(rows: take rows, next: desk_resume(page.next)))
@@ -579,7 +577,7 @@ fn answer_read(session: DeskSession, request: std.desk_frame.Request) -> Result[
             if list.len(page.incarnations) != 0 {
                 return Error(Store("Foreign"))
             }
-            let mut out: List[std.desk_frame.Change] = list.with_capacity(list.len(page.changes))
+            let mut out: List[desk_frame.Change] = list.with_capacity(list.len(page.changes))
             let mut read = 0u64
             for change in page.changes {
                 read = int.saturating_add(read, list.len(change.tree_key) - 4)
@@ -603,7 +601,7 @@ fn answer_read(session: DeskSession, request: std.desk_frame.Request) -> Result[
 
 // A page's first row is taken whatever it holds (§11), so a served page of one row larger
 // than the frame's bytes is refused: `desk.read_bytes_max` is the most any frame carries.
-fn within(session: DeskSession, read: u64) -> Result[(), std.desk_frame.Refusal] {
+fn within(session: DeskSession, read: u64) -> Result[(), desk_frame.Refusal] {
     if let Some(most) = session.bounds {
         if read > most.read_bytes_max {
             return Error(Limits)
@@ -612,16 +610,15 @@ fn within(session: DeskSession, read: u64) -> Result[(), std.desk_frame.Refusal]
     Ok(())
 }
 
-fn desk_catalog(session: DeskSession) -> List[std.desk_frame.Collection] {
-    let mut out: List[std.desk_frame.Collection] = list.with_capacity(list.len(session.catalog))
+fn desk_catalog(session: DeskSession) -> List[desk_frame.Collection] {
+    let mut out: List[desk_frame.Collection] = list.with_capacity(list.len(session.catalog))
     for (entry, schemas) in session.catalog {
-        let mut values: List[std.desk_frame.ValueSchema] = list.with_capacity(
-            list.len(schemas.values))
+        let mut values: List[desk_frame.ValueSchema] = list.with_capacity(list.len(schemas.values))
         // A reserved collection no desk reads is listed with its counts and no schema.
         let reserved = desk_reserved(session, entry, schemas)
         if !reserved {
             for v in schemas.values {
-                list.push(mut values, std.desk_frame.ValueSchema(number: v.number,
+                list.push(mut values, desk_frame.ValueSchema(number: v.number,
                     fingerprint: v.fingerprint, schema: clone(v.schema)))
             }
         }
@@ -630,15 +627,15 @@ fn desk_catalog(session: DeskSession) -> List[std.desk_frame.Collection] {
         } else {
             clone(schemas.key)
         }
-        list.push(mut out, std.desk_frame.Collection(name: clone(entry.name),
-            table: clone(entry.table), form: desk_form(entry.form), state: desk_state(entry.state),
+        list.push(mut out, desk_frame.Collection(name: clone(entry.name), table: clone(entry.table),
+            form: desk_form(entry.form), state: desk_state(entry.state),
             revision: clone(entry.revision), key: take key, values: take values, rows: entry.rows,
             charge: entry.charge, tiered: entry.tiered))
     }
     take out
 }
 
-fn source_id(session: DeskSession, source: String) -> Result[u32, std.desk_frame.Refusal] {
+fn source_id(session: DeskSession, source: String) -> Result[u32, desk_frame.Refusal] {
     for (entry, schemas) in session.catalog {
         if entry.name == source {
             if desk_reserved(session, entry, schemas) {
@@ -650,15 +647,15 @@ fn source_id(session: DeskSession, source: String) -> Result[u32, std.desk_frame
     Error(Unknown(clone(source)))
 }
 
-fn store_refused[T](take r: Result[T, Error]) -> Result[T, std.desk_frame.Refusal] {
+fn store_refused[T](take r: Result[T, Error]) -> Result[T, desk_frame.Refusal] {
     match r {
         Ok(take x) => Ok(take x),
         Error(e) => Error(Store(refusal_name(e))),
     }
 }
 
-fn span_bound(id: u32, take edge: std.desk_frame.KeyBound, high: bool) -> Result[Bytes,
-    std.desk_frame.Refusal] {
+fn span_bound(id: u32, take edge: desk_frame.KeyBound, high: bool) -> Result[Bytes,
+    desk_frame.Refusal] {
     let lowered: Bound[Bytes] = match edge {
         Unbounded => Unbounded,
         Included(take k) => Included(take k),
@@ -667,8 +664,8 @@ fn span_bound(id: u32, take edge: std.desk_frame.KeyBound, high: bool) -> Result
     store_refused(lower_bytes(id, take lowered, high))
 }
 
-fn span_page(session: DeskSession, low: Bytes, high: Bytes, limits: std.desk_frame.PageLimits,
-    diffed: bool) -> Result[ChangePage, std.desk_frame.Refusal] waits {
+fn span_page(session: DeskSession, low: Bytes, high: Bytes, limits: desk_frame.PageLimits,
+    diffed: bool) -> Result[ChangePage, desk_frame.Refusal] waits {
     if limits.rows == 0 || limits.byte_limit == 0 {
         return Error(Limits)
     }
@@ -732,12 +729,11 @@ pub type DeskDelta {
     to: Option[Bytes]
 }
 
-const DIFF_PAGE: std.desk_frame.PageLimits = std.desk_frame.PageLimits(rows: 1024,
-    byte_limit: 1048576)
+const DIFF_PAGE: desk_frame.PageLimits = desk_frame.PageLimits(rows: 1024, byte_limit: 1048576)
 
-fn diff_exchange(session: DeskSession, request: std.desk_frame.Request) -> Result[
-    std.desk_frame.Reply, std.desk_frame.Refusal] waits {
-    match desk_local(session, request, scoped fn() -> std.desk_frame.Reply {
+fn diff_exchange(session: DeskSession, request: desk_frame.Request) -> Result[desk_frame.Reply,
+    desk_frame.Refusal] waits {
+    match desk_local(session, request, scoped fn() -> desk_frame.Reply {
         Refused(Malformed)
     })? {
         Refused(take refusal) => Error(take refusal),
@@ -747,7 +743,7 @@ fn diff_exchange(session: DeskSession, request: std.desk_frame.Request) -> Resul
 
 // One side of a merge: a key-ordered Page scan read a page at a time.
 type DiffScan {
-    rows: List[std.desk_frame.Row],
+    rows: List[desk_frame.Row],
     at: u64,
     next: Option[Bytes],
     done: bool
@@ -758,8 +754,8 @@ fn diff_scan(present: bool) -> DiffScan {
 }
 
 // Makes `side.rows[side.at]` the side's next row, or leaves the side done.
-fn diff_fill(session: DeskSession, source: String, lo: std.desk_frame.KeyBound,
-    hi: std.desk_frame.KeyBound, mut side: DiffScan) -> Result[(), std.desk_frame.Refusal] waits {
+fn diff_fill(session: DeskSession, source: String, lo: desk_frame.KeyBound, hi: desk_frame.KeyBound,
+    mut side: DiffScan) -> Result[(), desk_frame.Refusal] waits {
     // Unbounded: one pass per page of the side.
     while !side.done && side.at == list.len(side.rows) forever {
         let started = side.at != 0 || list.len(side.rows) != 0
@@ -791,9 +787,8 @@ fn diff_fill(session: DeskSession, source: String, lo: std.desk_frame.KeyBound,
 /// session, merged by key bytes. A session whose catalog lacks `source` (`in_from` or `in_to`
 /// false) is read as empty. Every differing row goes to `visit` in key order.
 pub fn desk_diff_merge(from: DeskSession, to: DeskSession, source: String, in_from: bool,
-    in_to: bool, lo: std.desk_frame.KeyBound, hi: std.desk_frame.KeyBound, visit: scoped fn(
-    DeskDelta) -> Result[(), std.desk_frame.Refusal] waits) -> Result[(),
-    std.desk_frame.Refusal] waits {
+    in_to: bool, lo: desk_frame.KeyBound, hi: desk_frame.KeyBound, visit: scoped fn(DeskDelta) ->
+    Result[(), desk_frame.Refusal] waits) -> Result[(), desk_frame.Refusal] waits {
     let mut a = diff_scan(in_from)
     let mut b = diff_scan(in_to)
     // Unbounded: one pass per row of either scan.
@@ -828,9 +823,8 @@ pub fn desk_diff_merge(from: DeskSession, to: DeskSession, source: String, in_fr
 /// order. It answers false, having visited nothing, when `to` refuses the source as held
 /// under another id at the base: the caller then merges.
 pub fn desk_diff_changes(from: DeskSession, to: DeskSession, source: String, visit: scoped fn(
-    DeskDelta) -> Result[(), std.desk_frame.Refusal] waits) -> Result[bool,
-    std.desk_frame.Refusal] waits {
-    let mut lo: std.desk_frame.KeyBound = Unbounded
+    DeskDelta) -> Result[(), desk_frame.Refusal] waits) -> Result[bool, desk_frame.Refusal] waits {
+    let mut lo: desk_frame.KeyBound = Unbounded
     let mut first = true
     // Unbounded: one pass per ChangesPage.
     loop forever {
@@ -848,7 +842,7 @@ pub fn desk_diff_changes(from: DeskSession, to: DeskSession, source: String, vis
         let mut keys: List[Bytes] = list.new()
         let mut after: List[Option[Bytes]] = list.new()
         // The rows `from` held in the page's Trimmed ranges, in key order.
-        let mut trimmed: List[std.desk_frame.Row] = list.new()
+        let mut trimmed: List[desk_frame.Row] = list.new()
         for take change in take found {
             match take change {
                 Upserted(take k, take v) => {
@@ -860,12 +854,12 @@ pub fn desk_diff_changes(from: DeskSession, to: DeskSession, source: String, vis
                     list.push(mut after, None)
                 },
                 Trimmed(take low, take high) => {
-                    let _ = std.desk_frame.page_rows(clone(source), Included(take low),
+                    let _ = desk_frame.page_rows(clone(source), Included(take low),
                         Excluded(take high), DIFF_PAGE, None, scoped fn(
-                        request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
-                        std.desk_frame.Refusal] waits {
+                        request: desk_frame.Request) -> Result[desk_frame.Reply,
+                        desk_frame.Refusal] waits {
                         diff_exchange(from, request)
-                    }, scoped fn(row: std.desk_frame.Row) -> Result[(), std.desk_frame.Refusal] {
+                    }, scoped fn(row: desk_frame.Row) -> Result[(), desk_frame.Refusal] {
                         list.push(mut trimmed, clone(row))
                         Ok(())
                     })?

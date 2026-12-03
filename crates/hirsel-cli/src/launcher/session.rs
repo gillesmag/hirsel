@@ -98,7 +98,7 @@ pub(crate) enum HostCommand {
     /// Take the catalog snapshot of the serving Store at its head.
     Snapshot,
     /// One Store desk read frame (RUNNER-SPEC §14.13): the ask number, who asked, the pin
-    /// (0 for a new one) and the `std.desk_frame.Request` bytes.
+    /// (0 for a new one) and the `store.desk_frame.Request` bytes.
     Desk(u64, DeskAsker, u64, Vec<u8>),
     /// Configures the `hirsel dev` Place's bounded session timeline byte budget.
     DeskTimeline(u64),
@@ -148,7 +148,7 @@ pub(crate) enum HostReply {
     /// The codec bytes of the serving Store's catalog snapshot.
     Snapshot(Vec<u8>),
     /// A desk frame's answer: the ask number, the pin it was answered at, the
-    /// `std.desk_frame.Reply` bytes and the note the host logs.
+    /// `store.desk_frame.Reply` bytes and the note the host logs.
     Desk(u64, u64, Vec<u8>, DeskNote),
     /// The staged candidate is durable and waits for the host's publication; its
     /// encoded Describe.

@@ -1,6 +1,6 @@
 //! The Store desk's served source (RUNNER-SPEC §14.13): `hirsel store rows|inspect|stats
 //! group:NAME[@INCARNATION]`. The `store_desk` helper runs the verb and opens no store. It
-//! writes each `std.desk_frame` request as a record on its stdout; this driver sends it as
+//! writes each `store.desk_frame` request as a record on its stdout; this driver sends it as
 //! `Ask::Desk` on the host's operator socket, selected by `--state DIR` or a context, and
 //! writes the reply frame to the helper's stdin. Every frame of one command names the pin
 //! the first one took, so the command reads one Snapshot.

@@ -49,29 +49,29 @@ fn desk_law_key(k: u64) -> Bytes {
     take key
 }
 
-fn desk_law_all() -> std.desk_frame.KeyBound {
+fn desk_law_all() -> store.desk_frame.KeyBound {
     Unbounded
 }
 
 fn desk_law_ask(to_head: Sender[HeadInput], asker: DeskAsker, pin: u64,
-    request: std.desk_frame.Request) -> (u64, std.desk_frame.Reply, DeskNote) waits {
+    request: store.desk_frame.Request) -> (u64, store.desk_frame.Reply, DeskNote) waits {
     let mut sent: Bytes = list.new()
-    result.unwrap(std.desk_frame.put_request(mut sent, request))
+    result.unwrap(store.desk_frame.put_request(mut sent, request))
     desk_frame(to_head, asker, pin, list.slice(sent, 4, list.len(sent)))
 }
 
 // The six requests, each over `source`.
-fn desk_law_requests(source: String) -> List[std.desk_frame.Request] {
+fn desk_law_requests(source: String) -> List[store.desk_frame.Request] {
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, desk_law_key(0))
-    let mut all: List[std.desk_frame.Request] = list.new()
+    let mut all: List[store.desk_frame.Request] = list.new()
     list.push(mut all, Catalog)
     list.push(mut all, Get(source: clone(source), keys: take keys))
     list.push(mut all, Page(source: clone(source), lo: desk_law_all(), hi: desk_law_all(),
-        limits: std.desk_frame.PageLimits(rows: 1024, byte_limit: 1048576), resume: None))
+        limits: store.desk_frame.PageLimits(rows: 1024, byte_limit: 1048576), resume: None))
     list.push(mut all, Count(source: clone(source), lo: desk_law_all(), hi: desk_law_all()))
     list.push(mut all, ChangesPage(source: clone(source), lo: desk_law_all(), hi: desk_law_all(),
-        limits: std.desk_frame.PageLimits(rows: 1024, byte_limit: 1048576)))
+        limits: store.desk_frame.PageLimits(rows: 1024, byte_limit: 1048576)))
     list.push(mut all, Stats)
     take all
 }
@@ -137,7 +137,7 @@ fn desk_law_secret(to_head: Sender[HeadInput]) -> Result[(), String] waits {
     for name in names {
         for request in desk_law_requests(name) {
             let (_, answer, note) = desk_law_ask(to_head, DeskOperator, held, request)
-            result.unwrap(std.desk_frame.put_reply(mut seen, answer))
+            result.unwrap(store.desk_frame.put_reply(mut seen, answer))
             result.unwrap(std.codec.encode(note_codec, mut seen, note))
             if name != "platform.classes" {
                 continue
@@ -164,20 +164,20 @@ fn desk_law_secret(to_head: Sender[HeadInput]) -> Result[(), String] waits {
 // Reads all of `source` (keys 0 .. total, in order, each with value 7k + 1) through Page
 // frames of `page` at one pin. Returns how many frames it sent.
 fn desk_law_scan(to_head: Sender[HeadInput], source: String, total: u64,
-    page: std.desk_frame.PageLimits) -> Result[u64, String] waits {
+    page: store.desk_frame.PageLimits) -> Result[u64, String] waits {
     let held: core.Cell[u64] = cell.new(0u64)
     let frames: core.Cell[u64] = cell.new(0u64)
     let read: core.Cell[u64] = cell.new(0u64)
-    let ended = std.desk_frame.page_rows(clone(source), desk_law_all(), desk_law_all(), page, None,
-        scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
-        std.desk_frame.Refusal] waits {
+    let ended = store.desk_frame.page_rows(clone(source), desk_law_all(), desk_law_all(), page,
+        None, scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
+        store.desk_frame.Refusal] waits {
         let (leased, reply, _) = desk_law_ask(to_head, DeskOperator, cell.get(held), request)
         cell.set(frames, cell.get(frames) + 1)
         if leased != 0 {
             cell.set(held, leased)
         }
         Ok(take reply)
-    }, scoped fn(row: std.desk_frame.Row) -> Result[(), std.desk_frame.Refusal] {
+    }, scoped fn(row: store.desk_frame.Row) -> Result[(), store.desk_frame.Refusal] {
         let n = cell.get(read)
         if row.key != desk_law_key(n) || list.len(row.value) < 2 {
             return Error(Malformed)
@@ -206,13 +206,13 @@ fn desk_law_scan(to_head: Sender[HeadInput], source: String, total: u64,
 // (1,024 rows, 1 MiB) takes at most 11 frames, and 5,000 keys asked GET_KEYS_MAX at a time
 // are answered in 5 frames, each key with its value.
 fn desk_law_pages(to_head: Sender[HeadInput]) -> Result[(), String] waits {
-    for (rows, byte_limit) in[(1u64, 1048576u64), (7u64, 1048576u64), (1024u64, 1048576u64), (
+    for (rows, byte_limit) in [(1u64, 1048576u64), (7u64, 1048576u64), (1024u64, 1048576u64), (
         1024u64, 1u64), (1024u64, 100u64)] {
-        let _ = desk_law_scan(to_head, "few", DESK_LAW_FEW, std.desk_frame.PageLimits(rows: rows,
-            byte_limit: byte_limit))?
+        let _ = desk_law_scan(to_head, "few", DESK_LAW_FEW,
+            store.desk_frame.PageLimits(rows: rows, byte_limit: byte_limit))?
     }
-    let frames = desk_law_scan(to_head, "rows", DESK_LAW_ROWS, std.desk_frame.PageLimits(rows: 1024,
-        byte_limit: 1048576))?
+    let frames = desk_law_scan(to_head, "rows", DESK_LAW_ROWS,
+        store.desk_frame.PageLimits(rows: 1024, byte_limit: 1048576))?
     if frames > 11 {
         return Error("a scan of 10,000 rows took \(frames) frames")
     }
@@ -220,13 +220,13 @@ fn desk_law_pages(to_head: Sender[HeadInput]) -> Result[(), String] waits {
     let mut asked = 0u64
     let mut sent = 0u64
     while asked < DESK_LAW_KEYS limit 8 {
-        let until = order.min(asked + std.desk_frame.GET_KEYS_MAX, DESK_LAW_KEYS)
+        let until = order.min(asked + store.desk_frame.GET_KEYS_MAX, DESK_LAW_KEYS)
         let mut keys: List[Bytes] = list.new()
         for k in asked .. until {
             list.push(mut keys, desk_law_key(k))
         }
-        let (leased, reply, _) = desk_law_ask(to_head, DeskOperator, held, Get(source: "rows",
-            keys: take keys))
+        let (leased, reply, _) = desk_law_ask(to_head, DeskOperator, held,
+            Get(source: "rows", keys: take keys))
         held = leased
         sent += 1
         match reply {
@@ -284,8 +284,8 @@ fn desk_law_served(random: Random, tasks: Tasks, trace_sink: Telemetry, policy: 
     drive: fn(take Sender[HeadInput]) -> Result[(), String] waits) -> Result[(),
     store.Error] waits {
     let (time, take _clock_handle) = provide.clock(0, 100)
-    let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
-        1073741824u64, store.default_settings())))
+    let mut db = result.unwrap(store.memory(time, random,
+        store.writer_opening(Memory, 1073741824u64, store.default_settings())))
     let mut d = store.declare(db, Migrate)?
     let rows_def = store.declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = store.finish(mut d, take rows_def)?
@@ -320,8 +320,8 @@ fn desk_law_served(random: Random, tasks: Tasks, trace_sink: Telemetry, policy: 
     let (out, _published): (PublisherPost, PublisherInbox) = publisher_channel(128, RowsOnly)
     let desk = head_desk_of(policy, db)
     let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(
-        store.copy_env(rows)), out: take out, busy: map.new(), waiting: list.new(),
+        publish_images: true, anonymous: anonymous_streams(), r: take entries,
+        h: arc.new(store.copy_env(rows)), out: take out, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
         ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
         session: None, desk: take desk, upkeep: upkeep(operator.upkeep_defaults()),
@@ -357,9 +357,9 @@ fn runner_desk_pages_alike(random: Random, tasks: Tasks, trace_sink: Telemetry) 
 }
 
 fn desk_law_ask_at(to_head: Sender[HeadInput], asker: DeskAsker, pin: u64, target: store.DeskTarget,
-    request: std.desk_frame.Request) -> (u64, std.desk_frame.Reply, DeskNote) waits {
+    request: store.desk_frame.Request) -> (u64, store.desk_frame.Reply, DeskNote) waits {
     let mut sent: Bytes = list.new()
-    result.unwrap(std.desk_frame.put_request(mut sent, request))
+    result.unwrap(store.desk_frame.put_request(mut sent, request))
     desk_frame_at(to_head, asker, pin, target, list.slice(sent, 4, list.len(sent)))
 }
 
@@ -399,19 +399,19 @@ fn desk_timeline_payload(tag: u8, size: u64) -> Bytes {
 }
 
 fn desk_timeline_get_bytes(to_head: Sender[HeadInput], target: store.DeskTarget, k: u64) -> Result[
-    Option[Bytes], std.desk_frame.Refusal] waits {
+    Option[Bytes], store.desk_frame.Refusal] waits {
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, desk_law_key(k))
-    let (_, reply, _) = desk_law_ask_at(to_head, DeskOperator, 0u64, target, Get(source: "items",
-        keys: take keys))
+    let (_, reply, _) = desk_law_ask_at(to_head, DeskOperator, 0u64, target,
+        Get(source: "items", keys: take keys))
     match reply {
         Got(values) => {
             if list.len(values) != 1u64 {
                 return Error(Malformed)
             }
             match values[0u64] {
-                Some(raw) => match std.codec.decode(std.codec.of_bytes(), list.slice(raw, 2,
-                    list.len(raw))) {
+                Some(raw) => match std.codec.decode(std.codec.of_bytes(),
+                    list.slice(raw, 2, list.len(raw))) {
                     Ok(take decoded) => Ok(Some(take decoded)),
                     Error(_) => Error(Malformed),
                 },
@@ -423,7 +423,7 @@ fn desk_timeline_get_bytes(to_head: Sender[HeadInput], target: store.DeskTarget,
     }
 }
 
-fn desk_expect_payload(got: Result[Option[Bytes], std.desk_frame.Refusal], expected: Option[
+fn desk_expect_payload(got: Result[Option[Bytes], store.desk_frame.Refusal], expected: Option[
     Bytes]) -> bool {
     match (view got, view expected) {
         (Ok(Some(a)), Some(b)) => a == b,
@@ -441,8 +441,8 @@ type TimelineDriveArg: send {
 fn desk_law_run_timeline(random: Random, tasks: Tasks, trace_sink: Telemetry, drive: fn(
     take TimelineDriveArg) -> Result[(), String] waits) -> Result[(), store.Error] waits {
     let (time, take clock_ctl) = provide.clock(1000000000u64, 1000u64)
-    let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
-        1073741824u64, store.default_settings())))
+    let mut db = result.unwrap(store.memory(time, random,
+        store.writer_opening(Memory, 1073741824u64, store.default_settings())))
     let mut d = store.declare(db, Migrate)?
     let items_def = store.declare_table(mut d, "items", std.codec.key_u64(), std.codec.of_bytes())?
     let items = store.finish(mut d, take items_def)?
@@ -475,14 +475,14 @@ fn desk_law_run_timeline(random: Random, tasks: Tasks, trace_sink: Telemetry, dr
     policy.pins_max = 64u64
     let desk = head_desk_of(policy, db)
     let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(
-        store.copy_env(items)), out: take out, busy: map.new(), waiting: list.new(),
+        publish_images: true, anonymous: anonymous_streams(), r: take entries,
+        h: arc.new(store.copy_env(items)), out: take out, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
         ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
         session: None, desk: take desk, upkeep: upkeep(operator.upkeep_defaults()),
         tel: head_telemetry(trace_sink, random, 1000000))
-    let driving = task.spawn(tasks, bytes 16777216u64, TimelineDriveArg(to_head: take to_head,
-        entry_key: take key, hand: take clock_ctl), drive)
+    let driving = task.spawn(tasks, bytes 16777216u64,
+        TimelineDriveArg(to_head: take to_head, entry_key: take key, hand: take clock_ctl), drive)
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
     let _ = serve_head(mut head, take from_head, None, mut no_triggers, mut failed_cleanup)?
@@ -521,15 +521,16 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
         result.unwrap(channel.send(to_head, HeadFinish))
         return Error("dev timeline at v2 did not return commit 2 payload")
     }
-    if !desk_expect_payload(v1_key2, None) || !desk_expect_payload(at_latest, Some(
-        desk_timeline_payload(33u8, 64u64))) {
+    if !desk_expect_payload(v1_key2, None) || !desk_expect_payload(at_latest,
+        Some(desk_timeline_payload(33u8, 64u64))) {
         result.unwrap(channel.send(to_head, HeadFinish))
         return Error("dev timeline leaked newer key into older snapshot")
     }
     // Secret canary and credential-bearing reserved table never leak on historical reads either.
-    let (_, cls_reply, cls_note) = desk_law_ask_at(to_head, DeskOperator, 0u64, DeskVersion(0u32,
-        v1), Page(source: "platform.classes", lo: desk_law_all(), hi: desk_law_all(),
-        limits: std.desk_frame.PageLimits(rows: 1024, byte_limit: 1048576), resume: None))
+    let (_, cls_reply, cls_note) = desk_law_ask_at(to_head, DeskOperator, 0u64,
+        DeskVersion(0u32, v1), Page(source: "platform.classes", lo: desk_law_all(),
+        hi: desk_law_all(), limits: store.desk_frame.PageLimits(rows: 1024, byte_limit: 1048576),
+        resume: None))
     match cls_reply {
         Refused(Reserved(name)) if name == "platform.classes" && cls_note.refused => (),
         _ => {
@@ -538,10 +539,10 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
         },
     }
     let mut seen: Bytes = list.new()
-    let (_, wrap_reply, wrap_note) = desk_law_ask_at(to_head, DeskOperator, 0u64, DeskVersion(0u32,
-        v2), Page(source: "wrapped", lo: desk_law_all(), hi: desk_law_all(),
-        limits: std.desk_frame.PageLimits(rows: 1024, byte_limit: 1048576), resume: None))
-    result.unwrap(std.desk_frame.put_reply(mut seen, wrap_reply))
+    let (_, wrap_reply, wrap_note) = desk_law_ask_at(to_head, DeskOperator, 0u64,
+        DeskVersion(0u32, v2), Page(source: "wrapped", lo: desk_law_all(), hi: desk_law_all(),
+        limits: store.desk_frame.PageLimits(rows: 1024, byte_limit: 1048576), resume: None))
+    result.unwrap(store.desk_frame.put_reply(mut seen, wrap_reply))
     let note_codec: std.codec.Codec[DeskNote] = std.codec.of()
     result.unwrap(std.codec.encode(note_codec, mut seen, wrap_note))
     if desk_law_holds(seen, desk_law_canary()) || !desk_law_holds(seen, desk_law_wrapped()) {
@@ -552,8 +553,8 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
     let mut last_v = v3
     for i in 4u64 .. 12u64 {
         clock.set_wall(mut clk, 12000u64 + i * 1000u64)
-        last_v = desk_timeline_commit(to_head, key, i, 100u64 + i, desk_timeline_payload(int.narrow(
-            i), 1024u64))?
+        last_v = desk_timeline_commit(to_head, key, i, 100u64 + i,
+            desk_timeline_payload(int.narrow(i), 1024u64))?
         let Some((entries, retained, cap)) = desk_timeline_stats(to_head) else {
             result.unwrap(channel.send(to_head, HeadFinish))
             return Error("missing timeline stats")
@@ -602,8 +603,8 @@ fn drive_prod_zero_timeline(take arg: TimelineDriveArg) -> Result[(), String] wa
     let mut v1 = 0u64
     for i in 1u64 .. 6u64 {
         clock.set_wall(mut clk, i * 1000u64)
-        let v = desk_timeline_commit(to_head, key, i, i, desk_timeline_payload(int.narrow(i),
-            256u64))?
+        let v = desk_timeline_commit(to_head, key, i, i,
+            desk_timeline_payload(int.narrow(i), 256u64))?
         if i == 1u64 {
             v1 = v
         }

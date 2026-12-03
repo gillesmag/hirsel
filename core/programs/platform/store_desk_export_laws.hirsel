@@ -151,8 +151,8 @@ fn export_run_dir(ro: Dir, c: Clock, format: ExportFormat, take scope: List[Stri
         Ok(take s) => take s,
         Error(e) => return Error(store.refusal_name(e)),
     }
-    let ask = scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
-        std.desk_frame.Refusal] waits {
+    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
+        store.desk_frame.Refusal] waits {
         exchange(ro, c, source, request)
     }
     let mut cap = export_capture_new()

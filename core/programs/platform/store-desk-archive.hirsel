@@ -255,8 +255,8 @@ fn diff_args(argv: Args, first: u64) -> Result[DiffArgs, Exit] {
 }
 
 fn session_catalog(session: store.DeskSession, err: scoped fn(String) waits) -> Result[List[
-    std.desk_frame.Collection], Exit] waits {
-    match store.desk_local(session, Catalog, scoped fn() -> std.desk_frame.Reply {
+    store.desk_frame.Collection], Exit] waits {
+    match store.desk_local(session, Catalog, scoped fn() -> store.desk_frame.Reply {
         Refused(Malformed)
     }) {
         Ok(Cataloged(_, take collections)) => Ok(take collections),
@@ -266,8 +266,8 @@ fn session_catalog(session: store.DeskSession, err: scoped fn(String) waits) -> 
     }
 }
 
-fn find_collection(all: List[std.desk_frame.Collection], name: String) -> Option[
-    std.desk_frame.Collection] {
+fn find_collection(all: List[store.desk_frame.Collection], name: String) -> Option[
+    store.desk_frame.Collection] {
     for col in all {
         if col.name == name {
             return Some(clone(col))
@@ -304,8 +304,8 @@ fn schema_number(stored: Bytes) -> u16 {
 }
 
 // One diff line, or None when `--kind` drops it.
-fn diff_line(a: DiffArgs, name: String, form: KeyForm, in_from: Option[std.desk_frame.Collection],
-    in_to: Option[std.desk_frame.Collection], delta: store.DeskDelta) -> Result[Option[String],
+fn diff_line(a: DiffArgs, name: String, form: KeyForm, in_from: Option[store.desk_frame.Collection],
+    in_to: Option[store.desk_frame.Collection], delta: store.DeskDelta) -> Result[Option[String],
     ()] {
     let key = key_text(form, delta.key, a.json)
     let head = if a.json {
@@ -417,7 +417,8 @@ fn diff_print(from: store.DeskSession, to: store.DeskSession, shared: bool, a: D
         }
         let headed: core.Cell[bool] = cell.new(a.json || a.collection != None)
         let printed: core.Cell[bool] = cell.new(true)
-        let visit = scoped fn(delta: store.DeskDelta) -> Result[(), std.desk_frame.Refusal] waits {
+        let visit = scoped fn(delta: store.DeskDelta) -> Result[(),
+            store.desk_frame.Refusal] waits {
             let line = match diff_line(a, name, form, in_from, in_to, delta) {
                 Ok(Some(take text)) => take text,
                 Ok(None) => return Ok(()),
@@ -530,8 +531,8 @@ fn desk_verb(from: Dir, work: Dir, c: Clock, r: Random, mut src: s3.Client, pare
     }
     let read = desk_resolve(directory, selector, mut src, parent, err)?
     let source = desk_source(from, work, "m", c, r, s3.opener(src), read, err)?
-    let ask = scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
-        std.desk_frame.Refusal] waits {
+    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
+        store.desk_frame.Refusal] waits {
         exchange(from, c, source, request)
     }
     match verb {
@@ -633,8 +634,8 @@ fn desk_export(from: Dir, work: Dir, c: Clock, r: Random, mut src: s3.Client, pa
         DeskLocal => (ExportBoundary(branch: 0, version: 0, token: None), None),
     }
     let source = desk_source(from, work, "m", c, r, s3.opener(src), read, err)?
-    let ask = scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
-        std.desk_frame.Refusal] waits {
+    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
+        store.desk_frame.Refusal] waits {
         exchange(from, c, source, request)
     }
     export_full_with_id(ask, take id_override, boundary, a, send, err)

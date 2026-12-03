@@ -436,8 +436,8 @@ fn desk_timeline_rows(session: DeskSession) -> Result[List[(Bytes, Bytes)], Erro
     let mut hi: Bytes = list.new()
     list.put_word_be(mut hi, 18446744073709551615u64)
     let read = desk_law_follow(session, "rows", list.new(), hi,
-        std.desk_frame.PageLimits(rows: 2, byte_limit: 4096), None, scoped fn(n: u64,
-        row: std.desk_frame.Row) -> bool {
+        desk_frame.PageLimits(rows: 2, byte_limit: 4096), None, scoped fn(n: u64,
+        row: desk_frame.Row) -> bool {
         let Some(take payload) = desk_timeline_payload(row.value) else {
             return false
         }
@@ -540,7 +540,7 @@ fn desk_timeline_delta(delta: DeskDelta) -> Option[(Bytes, Option[Bytes], Option
 fn desk_timeline_diff(from: DeskSession, to: DeskSession, by_changes: bool) -> Result[List[(Bytes,
     Option[Bytes], Option[Bytes])], Error] waits {
     let mut out: List[(Bytes, Option[Bytes], Option[Bytes])] = list.new()
-    let visit = scoped fn(delta: DeskDelta) -> Result[(), std.desk_frame.Refusal] {
+    let visit = scoped fn(delta: DeskDelta) -> Result[(), desk_frame.Refusal] {
         let Some(take row) = desk_timeline_delta(delta) else {
             return Error(Malformed)
         }

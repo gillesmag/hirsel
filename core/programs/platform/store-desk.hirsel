@@ -2,7 +2,7 @@
 // (STORE-SPEC §15.9). The driver opens the store directory and passes it as fd 8, the first
 // inherited slot; the grant names it ReadOnlyDir, so no write reaches the store. The helper
 // captures the store with `open_read_only` and answers the desk's read frames
-// (`std.desk_frame`) at that one Snapshot.
+// (`store.desk_frame`) at that one Snapshot.
 //
 // - `serve`: request frames on stdin, one reply frame each on stdout, until stdin ends.
 // - `rows`, `inspect` and `stats`: clients of the same frames in this process. Each request
@@ -22,8 +22,8 @@ const RECORD_TEXT: u8 = 0
 const RECORD_ASK: u8 = 1
 
 /// One exchange with a source.
-type Ask = scoped fn(std.desk_frame.Request) -> Result[std.desk_frame.Reply,
-    std.desk_frame.Refusal] waits
+type Ask = scoped fn(store.desk_frame.Request) -> Result[store.desk_frame.Reply,
+    store.desk_frame.Refusal] waits
 
 /// One source: its capture and a session over one Snapshot of it. A Directory's Stats
 /// describe the directory; a timeline mount's are its catalog's exact sizes.
@@ -62,7 +62,7 @@ fn refused(err: scoped fn(String) waits, name: String) -> Result[(), Exit] waits
     Error(Exit(status: 1u8))
 }
 
-fn refusal_text(r: std.desk_frame.Refusal) -> String {
+fn refusal_text(r: store.desk_frame.Refusal) -> String {
     match r {
         Unknown(name) => {
             let mut text = string.from("Unknown: no collection ")
@@ -91,28 +91,29 @@ fn say(out: Stdout, line: String) -> Result[(), Exit] waits {
 }
 
 // Stats is the Directory's own: the describe capture's collection sizes and storage lines.
-fn directory_stats(d: Dir, c: Clock) -> std.desk_frame.Reply waits {
+fn directory_stats(d: Dir, c: Clock) -> store.desk_frame.Reply waits {
     loop {
         let prepared = match store.prepare(d, c, Describe) {
             Ok(take selected) => take selected,
             Error(e) => return Refused(Store(store.refusal_name(e))),
         }
         let budget = store.capture_need(prepared)
-        let identity: core.Cell[std.desk_frame.Identity] = cell.new(
-            std.desk_frame.Identity(store_hi: 0, store_lo: 0, head: 0))
-        let sizes: core.Cell[List[std.desk_frame.CollectionStats]] = cell.new(list.new())
+        let identity: core.Cell[store.desk_frame.Identity] = cell.new(
+            store.desk_frame.Identity(store_hi: 0, store_lo: 0, head: 0))
+        let sizes: core.Cell[List[store.desk_frame.CollectionStats]] = cell.new(list.new())
         let lines: core.Cell[List[String]] = cell.new(list.new())
         let result = bound bytes budget.total {
             store.describe_capture(take prepared, scoped fn(fact: store.DescribeLine) -> Result[(),
                 store.Error] {
                 match fact {
                     DescribeHead(id, head) => cell.set(identity,
-                        std.desk_frame.Identity(store_hi: id.hi, store_lo: id.lo, head: head)),
-                    DescribeCollection(entry) => cell.with(sizes, std.desk_frame.CollectionStats(
+                        store.desk_frame.Identity(store_hi: id.hi, store_lo: id.lo, head: head)),
+                    DescribeCollection(entry) => cell.with(sizes, store.desk_frame.CollectionStats(
                         name: clone(entry.name), form: store.desk_form(entry.form),
                         state: describe_state(entry.state), revision: clone(entry.revision),
                         rows: entry.rows, charge: entry.charge, tiered: false), fn(mut all: List[
-                        std.desk_frame.CollectionStats], take one: std.desk_frame.CollectionStats) {
+                        store.desk_frame.CollectionStats],
+                        take one: store.desk_frame.CollectionStats) {
                         list.push(mut all, take one)
                     }),
                     DescribeOpenPacks(_) => {},
@@ -134,7 +135,7 @@ fn directory_stats(d: Dir, c: Clock) -> std.desk_frame.Reply waits {
     }
 }
 
-fn describe_state(state: u8) -> std.desk_frame.State {
+fn describe_state(state: u8) -> store.desk_frame.State {
     match state {
         0 => Public,
         3 => Failed,
@@ -166,9 +167,9 @@ fn storage_line(fact: store.DescribeLine) -> String {
 }
 
 /// One exchange with the source in this process.
-fn exchange(d: Dir, c: Clock, source: Source, request: std.desk_frame.Request) -> Result[
-    std.desk_frame.Reply, std.desk_frame.Refusal] waits {
-    store.desk_local(source.session, request, scoped fn() -> std.desk_frame.Reply waits {
+fn exchange(d: Dir, c: Clock, source: Source, request: store.desk_frame.Request) -> Result[
+    store.desk_frame.Reply, store.desk_frame.Refusal] waits {
+    store.desk_local(source.session, request, scoped fn() -> store.desk_frame.Reply waits {
         if source.mounted {
             store.desk_sizes(source.session)
         } else {
@@ -177,7 +178,7 @@ fn exchange(d: Dir, c: Clock, source: Source, request: std.desk_frame.Request) -
     })
 }
 
-fn form_text(form: std.desk_frame.Form) -> String {
+fn form_text(form: store.desk_frame.Form) -> String {
     match form {
         Table => "table",
         SeqTable => "seq_table",
@@ -190,7 +191,7 @@ fn form_text(form: std.desk_frame.Form) -> String {
     }
 }
 
-fn state_text(state: std.desk_frame.State) -> String {
+fn state_text(state: store.desk_frame.State) -> String {
     match state {
         Public => "Public",
         Backfilling => "Backfilling",
@@ -199,8 +200,8 @@ fn state_text(state: std.desk_frame.State) -> String {
 }
 
 // One collection line, as `store inspect` and `store stats` have printed it.
-fn collection_line(form: std.desk_frame.Form, table: String, name: String,
-    state: std.desk_frame.State, revision: Bytes, count: u64, charge: Option[u64]) -> String {
+fn collection_line(form: store.desk_frame.Form, table: String, name: String,
+    state: store.desk_frame.State, revision: Bytes, count: u64, charge: Option[u64]) -> String {
     let mut text = string.from(form_text(form))
     string.push(mut text, " ")
     if table != name {
@@ -230,14 +231,14 @@ fn collection_line(form: std.desk_frame.Form, table: String, name: String,
     take text
 }
 
-fn identity_line(identity: std.desk_frame.Identity) -> String {
+fn identity_line(identity: store.desk_frame.Identity) -> String {
     let mut text = string.from("store ")
     string.push(mut text, "\(id_hex(identity.store_hi, identity.store_lo)) head \(identity.head)\n")
     take text
 }
 
-fn catalog(ask: Ask, err: scoped fn(String) waits) -> Result[(std.desk_frame.Identity, List[
-    std.desk_frame.Collection]), Exit] waits {
+fn catalog(ask: Ask, err: scoped fn(String) waits) -> Result[(store.desk_frame.Identity, List[
+    store.desk_frame.Collection]), Exit] waits {
     match ask(Catalog) {
         Ok(Cataloged(identity, take collections)) => Ok((identity, take collections)),
         Ok(Refused(take r)) => {
@@ -471,7 +472,7 @@ fn key_bytes(form: KeyForm, text: String) -> Option[Bytes] {
 
 // A stored value as JSON: the codec bytes walked by the schema its number names, or `0x` and
 // the stored bytes when the catalog keeps no such schema (an index payload).
-fn value_json(col: std.desk_frame.Collection, stored: Bytes) -> Result[String, ()] {
+fn value_json(col: store.desk_frame.Collection, stored: Bytes) -> Result[String, ()] {
     if list.len(stored) < 2 {
         return Error(())
     }
@@ -536,7 +537,7 @@ fn rows_args(argv: Args, first: u64) -> Option[RowsArgs] {
 }
 
 fn bound_of(form: KeyForm, take text: Option[String], inclusive: bool) -> Result[
-    std.desk_frame.KeyBound, String] {
+    store.desk_frame.KeyBound, String] {
     let Some(t) = text else {
         return Ok(Unbounded)
     }
@@ -553,7 +554,7 @@ fn bound_of(form: KeyForm, take text: Option[String], inclusive: bool) -> Result
 fn rows(ask: Ask, a: RowsArgs, out: scoped fn(String) -> Result[(), Exit] waits, err: scoped fn(
     String) waits) -> Result[(), Exit] waits {
     let (_, collections) = catalog(ask, err)?
-    let mut found: Option[std.desk_frame.Collection] = None
+    let mut found: Option[store.desk_frame.Collection] = None
     for col in collections {
         if col.name == a.collection {
             found = Some(clone(col))
@@ -563,7 +564,7 @@ fn rows(ask: Ask, a: RowsArgs, out: scoped fn(String) -> Result[(), Exit] waits,
         return refused(err, "Unknown: no collection \(a.collection)")
     }
     let form = key_form(col.key)
-    let (lo, hi): (std.desk_frame.KeyBound, std.desk_frame.KeyBound) = if let Some(k) = a.key {
+    let (lo, hi): (store.desk_frame.KeyBound, store.desk_frame.KeyBound) = if let Some(k) = a.key {
         let Some(raw) = key_bytes(form, k) else {
             return refused(err, "Malformed: key \(k)")
         }
@@ -580,9 +581,9 @@ fn rows(ask: Ask, a: RowsArgs, out: scoped fn(String) -> Result[(), Exit] waits,
         (take lo, take hi)
     }
     let printed: core.Cell[bool] = cell.new(true)
-    let next = std.desk_frame.page_rows(clone(a.collection), lo, hi,
-        std.desk_frame.PageLimits(rows: PAGE_ROWS, byte_limit: PAGE_BYTES), a.limit, ask, scoped fn(
-        row: std.desk_frame.Row) -> Result[(), std.desk_frame.Refusal] waits {
+    let next = store.desk_frame.page_rows(clone(a.collection), lo, hi,
+        store.desk_frame.PageLimits(rows: PAGE_ROWS, byte_limit: PAGE_BYTES), a.limit, ask,
+        scoped fn(row: store.desk_frame.Row) -> Result[(), store.desk_frame.Refusal] waits {
         let Ok(value) = value_json(col, row.value) else {
             return Error(Store("Decode"))
         }
@@ -626,12 +627,12 @@ fn serve(d: Dir, c: Clock, source: Source, input: Stdin, out: Stdout) -> Result[
     let mut buffer: Bytes = list.new()
     let mut chunk: Bytes = list.with_capacity(65536)
     loop {
-        while list.len(buffer) >= 4 && list.len(buffer) - 4 >= std.desk_frame.frame_length(buffer,
+        while list.len(buffer) >= 4 && list.len(buffer) - 4 >= store.desk_frame.frame_length(buffer,
             0) {
-            let end = 4 + std.desk_frame.frame_length(buffer, 0)
+            let end = 4 + store.desk_frame.frame_length(buffer, 0)
             let mut reply: Bytes = list.new()
             if let Error(_) = store.desk_frame_reply(source.session, list.slice(buffer, 4, end),
-                mut reply, scoped fn() -> std.desk_frame.Reply waits {
+                mut reply, scoped fn() -> store.desk_frame.Reply waits {
                 directory_stats(d, c)
             }) {
                 return Error(Exit(status: 1u8))
@@ -673,8 +674,9 @@ fn record(out: Stdout, tag: u8, body: Bytes) -> Result[(), Exit] waits {
 fn reply_frame(input: Stdin, mut buffer: Bytes) -> Option[Bytes] waits {
     let mut chunk: Bytes = list.with_capacity(65536)
     loop {
-        if list.len(buffer) >= 4 && list.len(buffer) - 4 >= std.desk_frame.frame_length(buffer, 0) {
-            let end = 4 + std.desk_frame.frame_length(buffer, 0)
+        if list.len(buffer) >= 4 && list.len(buffer) - 4 >= store.desk_frame.frame_length(buffer,
+            0) {
+            let end = 4 + store.desk_frame.frame_length(buffer, 0)
             let mut body: Bytes = list.with_capacity(end - 4)
             list.append(mut body, list.slice(buffer, 4, end))
             let mut rest: Bytes = list.with_capacity(list.len(buffer) - end)
@@ -697,9 +699,9 @@ fn served(verb: String, input: Stdin, out: Stdout, err: Stderr, argv: Args) -> R
     Exit] waits {
     let buffer: core.Cell[Bytes] = cell.new(list.new())
     let ended: core.Cell[bool] = cell.new(false)
-    let ask = scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
-        std.desk_frame.Refusal] waits {
-        let codec: std.codec.Codec[std.desk_frame.Request] = std.codec.of()
+    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
+        store.desk_frame.Refusal] waits {
+        let codec: std.codec.Codec[store.desk_frame.Request] = std.codec.of()
         let mut body: Bytes = list.new()
         std.codec.encode(codec, mut body, request) ?=> |_| Malformed
         let mut held = cell.replace(buffer, list.new())
@@ -712,7 +714,7 @@ fn served(verb: String, input: Stdin, out: Stdout, err: Stderr, argv: Args) -> R
             cell.set(ended, true)
             return Error(Store("Io"))
         }
-        Ok(std.desk_frame.decode_reply(raw) ?=> |_| Malformed)
+        Ok(store.desk_frame.decode_reply(raw) ?=> |_| Malformed)
     }
     let print = scoped fn(line: String) -> Result[(), Exit] waits {
         record(out, RECORD_TEXT, string.as_bytes(line))
@@ -777,8 +779,8 @@ pub fn main(d: Dir, c: Clock, input: Stdin, out: Stdout, err: Stderr, argv: Args
     if verb == "serve" {
         return serve(d, c, source, input, out)
     }
-    let ask = scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
-        std.desk_frame.Refusal] waits {
+    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
+        store.desk_frame.Refusal] waits {
         exchange(d, c, source, request)
     }
     let print = scoped fn(line: String) -> Result[(), Exit] waits {

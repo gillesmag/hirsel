@@ -347,6 +347,7 @@ pkg_v1.Package(
         ("store-verify.hirsel", "store"),
         ("store-expiry.hirsel", "store"),
         ("store-inspect.hirsel", "store"),
+        ("desk_frame.hirsel", "desk_frame"),
         ("store-desk.hirsel", "store"),
         ("maintenance-verify.hirsel", "maintenance"),
         ("maintenance-inspect.hirsel", "maintenance"),

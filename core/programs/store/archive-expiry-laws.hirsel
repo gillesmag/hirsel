@@ -15,8 +15,8 @@ fn expiry_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
     let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
         DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let auth = archived(log_authority(src), take sink, 1)?
-    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(
-        archive_hold_options(true), a_opts)) {
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r,
+        archive_law_plan(archive_hold_options(true), a_opts)) {
         Ok(take result_db) => take result_db,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -40,14 +40,14 @@ fn expiry_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
         fail("archive head")
     }
     let wanted = option.unwrap(head2.through).gen
-    let plan = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: KeepFromBase(
-        wanted)), None, None, work, DF_OP_MS)?
+    let plan = archive_expire(mut inspect, id,
+        ArchiveExpirySettings(keep_from: KeepFromBase(wanted)), None, None, work, DF_OP_MS)?
     if plan.plan.floor.boundary.base_ordinal <= plan.plan.previous.boundary.base_ordinal {
         fail("floor did not advance")
     }
     let due = s3.deadline_after_ms(inspect, DF_OP_MS)
-    let idx = failure_result_from_rep(history.archive_restore_index(mut inspect, head2, EachRequest(
-        DF_OP_MS)))?
+    let idx = failure_result_from_rep(
+        history.archive_restore_index(mut inspect, head2, EachRequest(DF_OP_MS)))?
     let bases = restore_base_rows(mut inspect, head2, idx, DF_OP_MS)?
     let floor = expiry_select(bases, KeepFromBase(wanted), None)?
     let mut earlier: Map[u64, format.ArchivePackRefRep] = map.new()
@@ -77,8 +77,9 @@ fn expiry_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
     let future = format.archive_log_pack_rel(floor.frontier.next_pack, 0x1234)
     let key = format.archive_key(store_key_to_rep(id), head2.incarnation, future)
     arch_law_put_garbage(mut inspect, key, 3, 16, DF_OP_MS)?
-    let raised = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: KeepFromBase(
-        wanted)), None, Some(plan.plan), work, DF_OP_MS)?
+    let raised = archive_expire(mut inspect, id,
+        ArchiveExpirySettings(keep_from: KeepFromBase(wanted)), None, Some(plan.plan), work,
+        DF_OP_MS)?
     if raised.deleted == 0 || raised.plan.floor != plan.plan.floor {
         fail("expiry skipped old base")
     }
@@ -103,18 +104,21 @@ fn expiry_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
         Error(Conflict(_)) => (),
         _ => fail("stale expiry decision changed the archive")
     }
-    let latest = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: KeepFromBase(
-        18446744073709551615)), None, None, work, DF_OP_MS)?
-    let _ = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: KeepFromBase(
-        18446744073709551615)), None, Some(latest.plan), work, DF_OP_MS)?
+    let latest = archive_expire(mut inspect, id,
+        ArchiveExpirySettings(keep_from: KeepFromBase(18446744073709551615)), None, None, work,
+        DF_OP_MS)?
+    let _ = archive_expire(mut inspect, id,
+        ArchiveExpirySettings(keep_from: KeepFromBase(18446744073709551615)), None,
+        Some(latest.plan), work, DF_OP_MS)?
     let prefix = expiry_push_namespace(mut inspect, store_key_to_rep(id), head2.incarnation)
     let _ = expiry_erase(mut inspect, head2.source_kind, floor, held, DF_OP_MS)?
     let _ = s3.set_prefix(mut inspect, take prefix)
     let RestorePresent(point) = plan_archive_restore(mut inspect, id, Latest, DF_OP_MS)? else {
         fail("late deleter damaged the latest interval")
     }
-    let _ = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: KeepFromBase(
-        point.token.boundary.base_ordinal)), None, None, work, DF_OP_MS)?
+    let _ = archive_expire(mut inspect, id,
+        ArchiveExpirySettings(keep_from: KeepFromBase(point.token.boundary.base_ordinal)), None,
+        None, work, DF_OP_MS)?
     let last_key = format.archive_key(store_key_to_rep(id), head2.incarnation,
         format.archive_log_manifest_rel(point.token.boundary.base_ordinal,
         point.token.boundary.base_digest))
@@ -144,8 +148,8 @@ fn preview_floor_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> 
     let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
         DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let auth = archived(log_authority(src), take sink, 1)?
-    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(
-        archive_hold_options(true), a_opts)) {
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r,
+        archive_law_plan(archive_hold_options(true), a_opts)) {
         Ok(take result_db) => take result_db,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -164,16 +168,16 @@ fn preview_floor_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> 
     let first = StoreId(hi: 41, lo: 1)
     let second = StoreId(hi: 41, lo: 2)
     let maximum = 18446744073709551615u64
-    let older = result.unwrap(preview_admit(mut inspect, first, initial.token, PreviewSettings(
-        until_ms: maximum - 10), DF_OP_MS))
+    let older = result.unwrap(preview_admit(mut inspect, first, initial.token,
+        PreviewSettings(until_ms: maximum - 10), DF_OP_MS))
     let opener = s3.opener(inspect)
     let due = s3.deadline_after_ms(inspect, DF_OP_MS)
     let (take before_extend, tag_before_extend) = preview_head(mut inspect, id, due)?
     let mut stale_retirement = take before_extend
     stale_retirement.rev += 1
     list.clear(mut stale_retirement.holds)
-    result.unwrap(preview_extend(mut inspect, older, PreviewSettings(until_ms: maximum - 5),
-        DF_OP_MS))
+    result.unwrap(
+        preview_extend(mut inspect, older, PreviewSettings(until_ms: maximum - 5), DF_OP_MS))
     let ArchiveCasConflict(_, _) = failure_result_from_rep(history.archive_head_cas(mut inspect,
         store_key_to_rep(id), Match(tag_before_extend), stale_retirement, due))? else {
         fail("a delayed retirement removed an extended hold")
@@ -186,8 +190,8 @@ fn preview_floor_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> 
     let RestorePresent(later) = plan_archive_restore(mut inspect, id, Latest, DF_OP_MS)? else {
         fail("Preview has no second boundary")
     }
-    let newer = result.unwrap(preview_admit(mut inspect, second, later.token, PreviewSettings(
-        until_ms: maximum), DF_OP_MS))
+    let newer = result.unwrap(preview_admit(mut inspect, second, later.token,
+        PreviewSettings(until_ms: maximum), DF_OP_MS))
     result.unwrap(preview_extend(mut inspect, older, PreviewSettings(until_ms: maximum), DF_OP_MS))
     let cutoff = KeepFromBase(later.token.boundary.base_ordinal)
     let plan = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None, None,
@@ -202,8 +206,8 @@ fn preview_floor_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> 
         Error(PreviewExpired) => (),
         _ => fail("released Preview remained readable"),
     }
-    let renewed = result.unwrap(preview_admit(mut inspect, first, later.token, PreviewSettings(
-        until_ms: 0), DF_OP_MS))
+    let renewed = result.unwrap(
+        preview_admit(mut inspect, first, later.token, PreviewSettings(until_ms: 0), DF_OP_MS))
     if renewed.record.stamp == older.record.stamp {
         fail("readmission reused the old Preview stamp")
     }
@@ -225,8 +229,8 @@ fn preview_floor_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> 
     let slot = preview_position(stale_extension, store_key_to_rep(first))
     stale_extension.holds[slot].until_ms = maximum
     stale_extension.rev += 1
-    let _ = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None, Some(
-        expiry.plan), work, DF_OP_MS)?
+    let _ = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None,
+        Some(expiry.plan), work, DF_OP_MS)?
     let ArchiveCasConflict(_, _) = failure_result_from_rep(history.archive_head_cas(mut inspect,
         store_key_to_rep(id), Match(stale_tag), stale_extension, due))? else {
         fail("a delayed extension restored a retired hold")
@@ -260,15 +264,15 @@ fn preview_recreation_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks
     let mut sink = arch_law_sink_client(sim, tasks, 909, "recreated/")?
     let key = store_key_to_rep(id)
     let due = s3.deadline_after_ms(sink, DF_OP_MS)
-    let _ = failure_result_from_rep(history.archive_step_directory(r, src, key, 42, false, mut sink,
-        due))?
+    let _ = failure_result_from_rep(
+        history.archive_step_directory(r, src, key, 42, false, mut sink, due))?
     let RestorePresent(at) = plan_archive_restore(mut sink, id, Latest, DF_OP_MS)? else {
         fail("no initial base")
     }
     let child = StoreId(hi: 711, lo: 42)
     let (take first_head, first_tag) = preview_head(mut sink, id, due)?
-    let old = result.unwrap(preview_admit(mut sink, child, at.token, PreviewSettings(
-        until_ms: 18446744073709551615u64), DF_OP_MS))
+    let old = result.unwrap(preview_admit(mut sink, child, at.token,
+        PreviewSettings(until_ms: 18446744073709551615u64), DF_OP_MS))
     let archive_reader = s3.opener(sink)
     result.unwrap(preview_check(archive_reader, old, DF_OP_MS))
     result.unwrap(preview_release(mut sink, old, DF_OP_MS))
@@ -291,22 +295,22 @@ fn preview_recreation_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks
         s3.push_key(mut name, item.key)
         s3.erase(mut sink, name, due) ?=> Remote
     }
-    let _ = failure_result_from_rep(history.archive_step_directory(r, src, key, 42, false, mut sink,
-        due))?
+    let _ = failure_result_from_rep(
+        history.archive_step_directory(r, src, key, 42, false, mut sink, due))?
     let RestorePresent(again) = plan_archive_restore(mut sink, id, Latest, DF_OP_MS)? else {
         fail("no recreated base")
     }
     let mut delayed = take first_head
     delayed.rev += 1
-    let ArchiveCasConflict(_, _) = failure_result_from_rep(history.archive_head_cas(mut sink, key,
-        Match(first_tag), delayed, due))? else {
+    let ArchiveCasConflict(_, _) = failure_result_from_rep(
+        history.archive_head_cas(mut sink, key, Match(first_tag), delayed, due))? else {
         fail("write against the erased archive changed its replacement")
     }
     if again.token != at.token {
         fail("archive recreation changed boundary identity")
     }
-    let new_hold = result.unwrap(preview_admit(mut sink, child, again.token, PreviewSettings(
-        until_ms: 18446744073709551615u64), DF_OP_MS))
+    let new_hold = result.unwrap(preview_admit(mut sink, child, again.token,
+        PreviewSettings(until_ms: 18446744073709551615u64), DF_OP_MS))
     if old.record.stamp != new_hold.record.stamp || old.incarnation == new_hold.incarnation {
         fail("recreation must repeat the revision under a fresh incarnation")
     }
@@ -342,8 +346,8 @@ fn preview_eraser_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
     let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
         DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let auth = archived(log_authority(src), take sink, 1)?
-    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(
-        archive_hold_options(true), a_opts)) {
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r,
+        archive_law_plan(archive_hold_options(true), a_opts)) {
         Ok(take result_db) => take result_db,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -368,8 +372,8 @@ fn preview_eraser_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
     }
     let due = s3.deadline_after_ms(inspect, DF_OP_MS)
     let (take before, tag) = preview_head(mut inspect, id, due)?
-    let idx = failure_result_from_rep(history.archive_restore_index(mut inspect, before,
-        EachRequest(DF_OP_MS)))?
+    let idx = failure_result_from_rep(
+        history.archive_restore_index(mut inspect, before, EachRequest(DF_OP_MS)))?
     let bases = restore_base_rows(mut inspect, before, idx, DF_OP_MS)?
     let floor = expiry_select(bases, KeepFromBase(later.token.boundary.base_ordinal), None)?
     if floor.frontier.first_index_ordinal <= 1 || later.token == initial.token {
@@ -377,8 +381,8 @@ fn preview_eraser_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) ->
     }
     let candidate = expiry_candidate(before, floor)?
     let held = expiry_verify_survivors(mut inspect, candidate, id, work, DF_OP_MS)?
-    let ArchiveCasApplied(_) = failure_result_from_rep(history.archive_head_cas(mut inspect,
-        before.store, Match(tag), candidate, due))? else {
+    let ArchiveCasApplied(_) = failure_result_from_rep(
+        history.archive_head_cas(mut inspect, before.store, Match(tag), candidate, due))? else {
         fail("old floor CAS did not apply")
     }
     // The floor writer has applied its CAS and has not yet sent its first LIST.
@@ -450,10 +454,10 @@ fn test_la7_timeline_reader_races_expiry(d: Dir, c: Clock, r: Random, tasks: Tas
 
 // One Page of "rows" from `resume`, two rows a page: the page, or the Store refusal's name.
 fn timeline_law_page(session: DeskSession, take resume: Option[Bytes]) -> Result[(List[
-    std.desk_frame.Row], Option[Bytes]), String] waits {
+    desk_frame.Row], Option[Bytes]), String] waits {
     match desk_local(session, Page(source: "rows", lo: Unbounded, hi: Unbounded,
-        limits: std.desk_frame.PageLimits(rows: 2, byte_limit: 4096), resume: take resume),
-        scoped fn() -> std.desk_frame.Reply {
+        limits: desk_frame.PageLimits(rows: 2, byte_limit: 4096), resume: take resume),
+        scoped fn() -> desk_frame.Reply {
         Refused(Malformed)
     }) {
         Ok(Paged(rows: take page, next: take onward)) => Ok((take page, take onward)),
@@ -489,15 +493,15 @@ fn timeline_expiry_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -
     let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
         DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
     let auth = archived(log_authority(src), take sink, 1)?
-    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(
-        archive_hold_options(true), a_opts)) {
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r,
+        archive_law_plan(archive_hold_options(true), a_opts)) {
         Ok(take result_db) => take result_db,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
     let id = db.store
     let rows = archive_hold_table(mut db)?
     let mut bases: List[RestorePoint] = list.new()
-    for fill in[0x11u8, 0x22u8] {
+    for fill in [0x11u8, 0x22u8] {
         for k in 1u64 .. 9 {
             let _ = archive_hold_put(mut db, rows, k, fill, 64)?
         }
@@ -565,8 +569,8 @@ fn timeline_expiry_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -
         fail("L-A7: a reader opened below the floor was not BelowFloor")
     }
     let again = disk_test_directory(d)
-    match mount_timeline_directory(archive, bases[0], again, r, writer_opening(Directory,
-        2147483648u64, default_settings()), DF_OP_MS) {
+    match mount_timeline_directory(archive, bases[0], again, r,
+        writer_opening(Directory, 2147483648u64, default_settings()), DF_OP_MS) {
         Error(BelowFloor) => (),
         _ => fail("L-A7: a timeline mount below the floor was not BelowFloor"),
     }
@@ -574,8 +578,8 @@ fn timeline_expiry_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -
     let Some(head) = archive_read_head(mut inspect, id, DF_OP_MS)? else {
         fail("L-A7: archive head")
     }
-    let idx = failure_result_from_rep(history.archive_restore_index(mut inspect, head, EachRequest(
-        DF_OP_MS)))?
+    let idx = failure_result_from_rep(
+        history.archive_restore_index(mut inspect, head, EachRequest(DF_OP_MS)))?
     let due = s3.deadline_after_ms(inspect, DF_OP_MS)
     let mut erased = 0u64
     for entry in idx.pages {

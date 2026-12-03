@@ -73,8 +73,8 @@ fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
         fail("a read-only directory fd accepted a create")
     }
     let source = open_source(ro, c)?
-    let ask = scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
-        std.desk_frame.Refusal] waits {
+    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
+        store.desk_frame.Refusal] waits {
         exchange(ro, c, source, request)
     }
     let printed: core.Cell[u64] = cell.new(0)
@@ -116,10 +116,10 @@ fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     }
     let mut key: Bytes = list.new()
     list.put_word_be(mut key, 3u64)
-    let page = std.desk_frame.PageLimits(rows: 8, byte_limit: 64)
+    let page = store.desk_frame.PageLimits(rows: 8, byte_limit: 64)
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, clone(key))
-    let mut requests: List[std.desk_frame.Request] = list.new()
+    let mut requests: List[store.desk_frame.Request] = list.new()
     list.push(mut requests, Catalog)
     list.push(mut requests, Get(source: "items", keys: take keys))
     list.push(mut requests,
@@ -130,17 +130,17 @@ fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     list.push(mut requests, Stats)
     for request in requests {
         let mut sent: Bytes = list.new()
-        if let Error(_) = std.desk_frame.put_request(mut sent, request) {
+        if let Error(_) = store.desk_frame.put_request(mut sent, request) {
             fail("desk law could not encode a request")
         }
         let mut back: Bytes = list.new()
         if let Error(_) = store.desk_frame_reply(source.session, list.slice(sent, 4, list.len(
-            sent)), mut back, scoped fn() -> std.desk_frame.Reply waits {
+            sent)), mut back, scoped fn() -> store.desk_frame.Reply waits {
             directory_stats(ro, c)
         }) {
             fail("desk law could not encode a reply")
         }
-        match std.desk_frame.decode_reply(list.slice(back, 4, list.len(back))) {
+        match store.desk_frame.decode_reply(list.slice(back, 4, list.len(back))) {
             Ok(Refused(_)) => fail("serve refused a read on a read-only Directory"),
             Ok(_) => {},
             Error(_) => fail("serve answered a frame that is not a Reply"),
@@ -204,8 +204,8 @@ fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks)
     store.close(take db)?
     let ro = host.read_only(dir)
     let source = open_source(ro, c)?
-    let ask = scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
-        std.desk_frame.Refusal] waits {
+    let ask = scoped fn(request: store.desk_frame.Request) -> Result[store.desk_frame.Reply,
+        store.desk_frame.Refusal] waits {
         exchange(ro, c, source, request)
     }
     let printed: core.Cell[List[String]] = cell.new(list.new())

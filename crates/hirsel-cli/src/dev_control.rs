@@ -319,7 +319,7 @@ fn serve_desk(mut peer: UnixStream, state: &State, body: &[u8]) -> io::Result<()
     Ok(())
 }
 
-/// Sends one `std.desk_frame` request to a live `hirsel dev` session's serving Place over
+/// Sends one `store.desk_frame` request to a live `hirsel dev` session's serving Place over
 /// its UID-verified control socket and returns `(pin, reply_bytes)`.
 pub(crate) fn desk_exchange(
     directory: &str,

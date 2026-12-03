@@ -124,19 +124,19 @@ pub type Reply: codec + send =
     | Refused(Refusal)
 
 /// Appends `request` as one stream frame.
-pub fn put_request(mut out: Bytes, request: Request) -> Result[(), codec.EncodeError] {
-    put_frame(codec.of(), mut out, request)
+pub fn put_request(mut out: Bytes, request: Request) -> Result[(), std.codec.EncodeError] {
+    put_frame(std.codec.of(), mut out, request)
 }
 
 /// Appends `reply` as one stream frame.
-pub fn put_reply(mut out: Bytes, reply: Reply) -> Result[(), codec.EncodeError] {
-    put_frame(codec.of(), mut out, reply)
+pub fn put_reply(mut out: Bytes, reply: Reply) -> Result[(), std.codec.EncodeError] {
+    put_frame(std.codec.of(), mut out, reply)
 }
 
-fn put_frame[T](c: codec.Codec[T], mut out: Bytes, x: T) -> Result[(), codec.EncodeError] {
+fn put_frame[T](c: std.codec.Codec[T], mut out: Bytes, x: T) -> Result[(), std.codec.EncodeError] {
     let at = list.len(out)
     list.put_word_be(mut out, 0u32)
-    codec.encode(c, mut out, x)?
+    std.codec.encode(c, mut out, x)?
     let width: u32 = int.truncate(list.len(out) - at - 4)
     list.set_word_be(mut out, at, width)
     Ok(())
@@ -149,13 +149,13 @@ pub fn frame_length(b: Bytes, at: u64) -> u64 noalloc {
 }
 
 /// Decodes a frame body as a Request.
-pub fn decode_request(body: Bytes) -> Result[Request, codec.DecodeError] {
-    codec.decode(codec.of(), body)
+pub fn decode_request(body: Bytes) -> Result[Request, std.codec.DecodeError] {
+    std.codec.decode(std.codec.of(), body)
 }
 
 /// Decodes a frame body as a Reply.
-pub fn decode_reply(body: Bytes) -> Result[Reply, codec.DecodeError] {
-    codec.decode(codec.of(), body)
+pub fn decode_reply(body: Bytes) -> Result[Reply, std.codec.DecodeError] {
+    std.codec.decode(std.codec.of(), body)
 }
 
 /// Reads `source` in [lo, hi) by key through Page frames of at most `page`, each from the
@@ -168,7 +168,7 @@ pub fn page_rows(source: String, lo: KeyBound, hi: KeyBound, page: PageLimits, l
     (), Refusal] waits) -> Result[Option[Bytes], Refusal] waits {
     let mut resume: Option[Bytes] = None
     let mut left = limit
-    loop {
+    loop forever {
         let mut rows = page.rows
         if let Some(n) = left {
             if n == 0 {
@@ -176,8 +176,8 @@ pub fn page_rows(source: String, lo: KeyBound, hi: KeyBound, page: PageLimits, l
             }
             rows = order.min(rows, n)
         }
-        let request = Page(source: clone(source), lo: clone(lo), hi: clone(hi), limits: PageLimits(
-            rows: rows, byte_limit: page.byte_limit), resume: take resume)
+        let request = Page(source: clone(source), lo: clone(lo), hi: clone(hi),
+            limits: PageLimits(rows: rows, byte_limit: page.byte_limit), resume: take resume)
         match exchange(request)? {
             Paged(rows: take got, next: take next) => {
                 let read = list.len(got)

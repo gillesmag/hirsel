@@ -42,7 +42,7 @@ type ExportSchemaReceipt {
 
 type ExportCollectionReceipt {
     name: String,
-    form: std.desk_frame.Form,
+    form: store.desk_frame.Form,
     key_type: String,
     key_fingerprint: u64,
     schemas: List[ExportSchemaReceipt],
@@ -213,7 +213,7 @@ fn export_base64_json(raw: Bytes) -> String {
 }
 
 fn export_value_json(schemas: List[(u16, std.codec.Schema)], stored: Bytes) -> Result[String,
-    std.desk_frame.Refusal] {
+    store.desk_frame.Refusal] {
     if list.len(schemas) == 0 {
         return Ok(export_base64_json(stored))
     }
@@ -236,7 +236,7 @@ fn export_value_json(schemas: List[(u16, std.codec.Schema)], stored: Bytes) -> R
     Error(Store("Decode"))
 }
 
-fn export_restore_schemas(values: List[std.desk_frame.ValueSchema], mut out: List[(u16,
+fn export_restore_schemas(values: List[store.desk_frame.ValueSchema], mut out: List[(u16,
     std.codec.Schema)], err: scoped fn(String) waits) -> Result[(), Exit] waits {
     for v in values {
         let mut exists = false
@@ -258,13 +258,13 @@ fn export_restore_schemas(values: List[std.desk_frame.ValueSchema], mut out: Lis
     Ok(())
 }
 
-fn export_collection_reserved(col: std.desk_frame.Collection) -> bool {
+fn export_collection_reserved(col: store.desk_frame.Collection) -> bool {
     list.len(col.key) == 0 && list.len(col.values) == 0
 }
 
-fn export_select_full(collections: List[std.desk_frame.Collection], scope: List[String],
-    err: scoped fn(String) waits) -> Result[List[std.desk_frame.Collection], Exit] waits {
-    let mut out: List[std.desk_frame.Collection] = list.new()
+fn export_select_full(collections: List[store.desk_frame.Collection], scope: List[String],
+    err: scoped fn(String) waits) -> Result[List[store.desk_frame.Collection], Exit] waits {
+    let mut out: List[store.desk_frame.Collection] = list.new()
     if list.len(scope) != 0 {
         for name in scope {
             let Some(col) = find_collection(collections, name) else {
@@ -282,14 +282,14 @@ fn export_select_full(collections: List[std.desk_frame.Collection], scope: List[
             list.push(mut out, clone(col))
         }
     }
-    list.sort(mut out, fn(a: std.desk_frame.Collection, b: std.desk_frame.Collection) -> Order {
+    list.sort(mut out, fn(a: store.desk_frame.Collection, b: store.desk_frame.Collection) -> Order {
         order.compare(a.name, b.name)
     })
     Ok(take out)
 }
 
-fn export_select_since(before: List[std.desk_frame.Collection], after: List[
-    std.desk_frame.Collection], scope: List[String], err: scoped fn(String) waits) -> Result[List[
+fn export_select_since(before: List[store.desk_frame.Collection], after: List[
+    store.desk_frame.Collection], scope: List[String], err: scoped fn(String) waits) -> Result[List[
     String], Exit] waits {
     let mut names: List[String] = list.new()
     if list.len(scope) != 0 {
@@ -324,7 +324,7 @@ fn export_select_since(before: List[std.desk_frame.Collection], after: List[
     Ok(take names)
 }
 
-fn export_schema_receipts(col: std.desk_frame.Collection) -> List[ExportSchemaReceipt] {
+fn export_schema_receipts(col: store.desk_frame.Collection) -> List[ExportSchemaReceipt] {
     let mut out: List[ExportSchemaReceipt] = list.with_capacity(list.len(col.values))
     for v in col.values {
         list.push(mut out, ExportSchemaReceipt(number: v.number, fingerprint: v.fingerprint))
@@ -454,9 +454,9 @@ fn export_manifest_json(store_id: String, format: ExportFormat, boundary: Export
 
 // Writes one collection's rows (full or incremental) in the chosen format and returns its receipt.
 fn export_write_collection(store_id: String, boundary: ExportBoundary, index: u64,
-    format: ExportFormat, incremental: bool, col: std.desk_frame.Collection, schemas: List[(u16,
+    format: ExportFormat, incremental: bool, col: store.desk_frame.Collection, schemas: List[(u16,
     std.codec.Schema)], drive: scoped fn(scoped fn(Option[String], Bytes, Option[Bytes]) -> Result[
-    (), std.desk_frame.Refusal] waits) -> Result[(), std.desk_frame.Refusal] waits,
+    (), store.desk_frame.Refusal] waits) -> Result[(), store.desk_frame.Refusal] waits,
     send: ExportEmit, err: scoped fn(String) waits) -> Result[ExportCollectionReceipt, Exit] waits {
     let form = key_form(col.key)
     let (key_type, _, _) = key_column_meta(form)
@@ -501,7 +501,7 @@ fn export_write_collection(store_id: String, boundary: ExportBoundary, index: u6
     let mut deletes = 0u64
     let mut buf: Bytes = list.with_capacity(4096)
     let run = drive(scoped fn(op_tag: Option[String], raw_key: Bytes, stored: Option[Bytes]) ->
-        Result[(), std.desk_frame.Refusal] waits {
+        Result[(), store.desk_frame.Refusal] waits {
         row_count += 1
         if let Some(_) = view stored {
             upserts += 1
@@ -593,16 +593,16 @@ fn export_full_with_id(ask: Ask, store_id_override: Option[String], boundary_in:
     let selected = export_select_full(collections, a.scope, err)?
     let mut receipts: List[ExportCollectionReceipt] = list.with_capacity(list.len(selected))
     for i in 0u64 .. list.len(selected) {
-        let col: std.desk_frame.Collection = clone(selected[i])
+        let col: store.desk_frame.Collection = clone(selected[i])
         let mut schemas: List[(u16, std.codec.Schema)] = list.new()
         export_restore_schemas(col.values, mut schemas, err)?
         let name: String = clone(col.name)
         let receipt = export_write_collection(store_id, boundary, i, a.format, false, col, schemas,
             scoped fn(emit_row: scoped fn(Option[String], Bytes, Option[Bytes]) -> Result[(),
-            std.desk_frame.Refusal] waits) -> Result[(), std.desk_frame.Refusal] waits {
-            let _ = std.desk_frame.page_rows(clone(name), Unbounded, Unbounded,
-                std.desk_frame.PageLimits(rows: PAGE_ROWS, byte_limit: PAGE_BYTES), None, ask,
-                scoped fn(row: std.desk_frame.Row) -> Result[(), std.desk_frame.Refusal] waits {
+            store.desk_frame.Refusal] waits) -> Result[(), store.desk_frame.Refusal] waits {
+            let _ = store.desk_frame.page_rows(clone(name), Unbounded, Unbounded,
+                store.desk_frame.PageLimits(rows: PAGE_ROWS, byte_limit: PAGE_BYTES), None, ask,
+                scoped fn(row: store.desk_frame.Row) -> Result[(), store.desk_frame.Refusal] waits {
                 emit_row(None, row.key, Some(clone(row.value)))
             })?
             Ok(())
@@ -630,7 +630,7 @@ fn export_since(from: store.DeskSession, to: store.DeskSession, shared: bool, st
         let name: String = clone(names[i])
         let in_from = find_collection(before, name)
         let in_to = find_collection(after, name)
-        let col: std.desk_frame.Collection = match (view in_from, view in_to) {
+        let col: store.desk_frame.Collection = match (view in_from, view in_to) {
             (_, Some(c)) => clone(c),
             (Some(c), None) => clone(c),
             (None, None) => return Error(desk_refusal(err, "Unknown: no collection \(name)")),
@@ -654,9 +654,9 @@ fn export_since(from: store.DeskSession, to: store.DeskSession, shared: bool, st
         }
         let receipt = export_write_collection(store_id, to_boundary, i, a.format, true, col,
             schemas, scoped fn(emit_row: scoped fn(Option[String], Bytes, Option[Bytes]) -> Result[
-            (), std.desk_frame.Refusal] waits) -> Result[(), std.desk_frame.Refusal] waits {
+            (), store.desk_frame.Refusal] waits) -> Result[(), store.desk_frame.Refusal] waits {
             let visit = scoped fn(delta: store.DeskDelta) -> Result[(),
-                std.desk_frame.Refusal] waits {
+                store.desk_frame.Refusal] waits {
                 match view delta.to {
                     Some(v) => emit_row(Some("upsert"), delta.key, Some(clone(v))),
                     None => emit_row(Some("delete"), delta.key, None),
