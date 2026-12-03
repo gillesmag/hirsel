@@ -354,7 +354,7 @@ pub(super) fn run(
             conclude(Outcome::Exit(operator_cli::finite::tape_export(request)))
         }
         Invocation::Simple(request) if request.command.name == "host test-runner" => {
-            super::remote_test::serve()?;
+            super::remote_test::serve(compiler)?;
             conclude(Outcome::Exit(0))
         }
         Invocation::Up(request) => {

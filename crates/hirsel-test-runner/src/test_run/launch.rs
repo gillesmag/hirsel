@@ -20,6 +20,8 @@ pub(super) mod sweep;
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct LaunchSpec {
+    #[serde(skip)]
+    pub(super) collection: Option<super::candidate::Collection>,
     pub(super) place_seed: Option<hirsel_pkg::package_dir::PlaceSeed>,
     pub(super) test_sweep: Option<TestSweep>,
     pub(super) sweep_jobs: usize,
@@ -90,6 +92,7 @@ impl LaunchSpec {
         timeout: Option<Duration>,
     ) -> Self {
         Self {
+            collection: None,
             place_seed: None,
             test_sweep: None,
             sweep_jobs: 1,
@@ -154,6 +157,9 @@ impl LaunchSpec {
             let [report_key, ordinal_key] = mode.environment();
             command.env(report_key, path);
             command.env(ordinal_key, ordinal.to_string());
+        }
+        if let Some(collection) = &self.collection {
+            collection.omit_from_guest(&mut command);
         }
         // The run's own `places` harness, which ends with the run.
         let mut _places = None;

@@ -162,6 +162,21 @@ impl Remote {
     pub(crate) fn offer(&self, kind: Kind, store: &Store, key: ContentHash) {
         self.send(Offer::Record(kind, store.clone(), key));
     }
+    /// Publish this host supervisor's verified verdicts synchronously. Its single
+    /// publication thread retains the attempt store until the transfer finishes.
+    pub fn publish_test_verdicts(&self, store: &Store, keys: impl Iterator<Item = ContentHash>) {
+        if self
+            .signer
+            .as_ref()
+            .is_some_and(|s| self.catalog_scope(&s.builder) == self.verdict_scope)
+        {
+            self.publish(
+                keys.map(|key| Offer::Record(Kind::TestVerdict, store.clone(), key))
+                    .collect(),
+            );
+        }
+    }
+
     /// Upload the std side under `key`, this host's, when the request ends:
     /// its parts are generated as the program's link reads them.
     pub(crate) fn offer_side(&self, side: &Store, key: ContentHash) {

@@ -79,7 +79,18 @@ pub(super) fn install(dir: &Path, exe: &Path) -> Result<(), Error> {
             }
         }
     }
-    for name in ["tokens", "tls.pem", "tls.key"] {
+    let signing = Path::new("/etc/hirsel-runner/verdict.hcfg").try_exists()?;
+    let mut signing_files = Vec::new();
+    if signing {
+        signing_files.extend(["verdict.hcfg", "signing_key"]);
+        if Path::new("/etc/hirsel-runner/depot-token").try_exists()? {
+            signing_files.push("depot-token");
+        }
+    }
+    for name in ["tokens", "tls.pem", "tls.key"]
+        .into_iter()
+        .chain(signing_files.iter().copied())
+    {
         let path = Path::new("/etc/hirsel-runner").join(name);
         let meta = fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         if !meta.is_file()
@@ -102,16 +113,28 @@ pub(super) fn install(dir: &Path, exe: &Path) -> Result<(), Error> {
     if !status.success() {
         return Err("systemd-sysusers could not provision runner identities".into());
     }
+    let signing_credentials = if signing {
+        "LoadCredential=verdict.hcfg:/etc/hirsel-runner/verdict.hcfg\nLoadCredential=signing_key:/etc/hirsel-runner/signing_key"
+    } else {
+        ""
+    };
+    let signing_credentials = if signing_files.contains(&"depot-token") {
+        format!("{signing_credentials}\nLoadCredential=depot-token:/etc/hirsel-runner/depot-token")
+    } else {
+        signing_credentials.to_owned()
+    };
     install_file(dir, VOLUME, include_str!("volume.mount"))?;
     install_file(
         dir,
         ATTEMPT,
-        &include_str!("attempt.service").replace("@COMPILER@", &exe),
+        &include_str!("attempt.service").replace("@COMPILER@", &exe).replace("@COLLECT@", if signing {"Environment=HIRSEL_TEST_COLLECT_VERDICTS=1\nOpenFile=/var/lib/hirsel-runner/collected:test-collection:append"} else {""}),
     )?;
     install_file(
         dir,
         SUPERVISOR,
-        &include_str!("supervisor.service").replace("@COMPILER@", &exe),
+        &include_str!("supervisor.service")
+            .replace("@COMPILER@", &exe)
+            .replace("@CREDENTIALS@", &signing_credentials),
     )?;
     install_file(
         Path::new("/etc/polkit-1/rules.d"),

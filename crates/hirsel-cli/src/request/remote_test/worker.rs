@@ -24,6 +24,7 @@ pub(in crate::request) const WORKER: &str = "--remote-test-worker";
 
 pub(in crate::request) struct TargetRequest {
     pub failed: Option<Vec<Selection>>,
+    pub(in crate::request) collection: Option<hirsel_test_runner::test_run::candidate::Collection>,
     fixtures: BTreeMap<String, PathBuf>,
 }
 
@@ -163,7 +164,34 @@ fn plan(compiler: CompilerIdentity, root: &Path, input: snapshot::Input) -> Resu
         }
         invocation.options.push(Opt::TestFailed);
     }
+    let collection = if std::env::var_os("HIRSEL_TEST_COLLECT_VERDICTS").is_some() {
+        if std::env::var("LISTEN_FDNAMES").as_deref() != Ok("test-collection")
+            || std::env::var("LISTEN_FDS").as_deref() != Ok("1")
+            || std::env::var("LISTEN_PID").ok() != Some(std::process::id().to_string())
+        {
+            return Err("invalid test collection descriptor".into());
+        }
+        // The CLI marks inherited descriptors close-on-exec before dispatch.
+        // Fail closed on kernels where the bulk startup operation was unavailable.
+        // SAFETY: fcntl only inspects the designated descriptor's flags.
+        let flags = unsafe { libc::fcntl(3, libc::F_GETFD) };
+        if flags < 0 || flags & libc::FD_CLOEXEC == 0 {
+            return Err("unconfined test collection descriptor".into());
+        }
+        let collection = File::from(crate::launcher::above_launch_slots(3)?);
+        // SAFETY: systemd assigned this descriptor to this process at entry.
+        // The duplicate above now owns collection for the entire worker lifetime.
+        unsafe {
+            libc::close(3);
+        }
+        Some(hirsel_test_runner::test_run::candidate::Collection::new(
+            collection,
+        ))
+    } else {
+        None
+    };
     let target = TargetRequest {
+        collection,
         failed: input.failed,
         fixtures: input
             .fixtures
@@ -200,6 +228,9 @@ fn plan(compiler: CompilerIdentity, root: &Path, input: snapshot::Input) -> Resu
     // Never let flags supplied by the requester select the worker's compiler,
     // runtime, host directories, output files, or test cache.
     invocation.options.push(Opt::Json);
+    invocation
+        .options
+        .push(Opt::Store(path(&root.join("build-cache"))?.to_owned()));
     invocation
         .options
         .push(Opt::TestCache(path(&root.join("cache"))?.to_owned()));

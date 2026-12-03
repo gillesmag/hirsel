@@ -18,7 +18,7 @@ use std::path::{Component, Path};
 pub(super) const VERSION: u32 = 1;
 pub(super) const FILES: usize = 8192;
 pub(super) const BYTES: usize = 32 << 20;
-const HEADER: usize = 2 << 20;
+pub(super) const HEADER: usize = 2 << 20;
 pub(super) const WIRE_BYTES: usize = 4 + HEADER + BYTES;
 const PATH: usize = 1024;
 

@@ -15,9 +15,11 @@ StateDirectoryMode=0700
 RuntimeDirectory=hirsel-runner
 RuntimeDirectoryMode=0750
 WorkingDirectory=/var/lib/hirsel-runner
+Environment=HOME=/var/lib/hirsel-runner XDG_STATE_HOME=/var/lib/hirsel-runner/state XDG_CACHE_HOME=/var/lib/hirsel-runner/cache XDG_CONFIG_HOME=/var/lib/hirsel-runner/config
 LoadCredential=tls.pem:/etc/hirsel-runner/tls.pem
 LoadCredential=tls.key:/etc/hirsel-runner/tls.key
 LoadCredential=tokens:/etc/hirsel-runner/tokens
+@CREDENTIALS@
 UMask=0077
 Restart=on-failure
 RestartSec=2

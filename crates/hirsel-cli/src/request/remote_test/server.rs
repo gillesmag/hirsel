@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 mod custody;
 mod results;
+mod signing;
 use custody::Custody;
 
 struct Server {
@@ -36,7 +37,7 @@ fn principal(token: &str) -> Option<Key> {
     hex(token.strip_prefix("ht1_")?, 64).then(|| Sha256::digest(token.as_bytes()).into())
 }
 
-pub(in crate::request) fn serve() -> Result<(), Error> {
+pub(in crate::request) fn serve(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
     let credentials = PathBuf::from(
         std::env::var_os("CREDENTIALS_DIRECTORY").ok_or("runner service credentials required")?,
     );
@@ -62,7 +63,10 @@ pub(in crate::request) fn serve() -> Result<(), Error> {
     let server = Arc::new(Server {
         tls: Arc::new(tls),
         principals,
-        custody: Mutex::new(Custody::recover()?),
+        custody: Mutex::new(Custody::recover(signing::Signer::open(
+            compiler,
+            &credentials,
+        )?)?),
     });
     let listen = std::env::var("HIRSEL_TEST_LISTEN").unwrap_or_else(|_| "[::]:8443".into());
     let listener = Arc::new(TcpListener::bind(listen)?);
@@ -213,7 +217,10 @@ impl Server {
                     owner.cancel(key)?;
                     return Err(400);
                 }
-                owner.start(key, file)?;
+                if let Err(status) = owner.start(key, file) {
+                    owner.cancel(key)?;
+                    return Err(status);
+                }
                 Ok((202, vec![]))
             }
             (Some("GET"), path) if length == 0 => self.custody.lock().unwrap().read(key, path),

@@ -65,6 +65,7 @@ pub struct TestCache {
     root: PathBuf,
     store: Store,
     pub(super) attempt: bool,
+    pub(super) collection: Option<super::candidate::Collection>,
     remote: Option<Arc<Remote>>,
     portable: bool,
     read_only: bool,
@@ -87,7 +88,8 @@ impl TestCache {
     }
 
     /// Keep all tapes until the owner of the private cache transfers them.
-    pub fn for_attempt(mut self) -> Self {
+    pub fn for_attempt(mut self, collection: Option<super::candidate::Collection>) -> Self {
+        self.collection = collection;
         self.attempt = true;
         self
     }
@@ -110,6 +112,7 @@ impl TestCache {
             read_only: false,
             root,
             attempt: false,
+            collection: None,
         })
     }
 
@@ -339,6 +342,7 @@ impl TestCache {
             cache: self.clone(),
             key,
             basis: Basis::default(),
+            candidate: None,
             _lock: lock,
         })
     }
@@ -355,10 +359,17 @@ pub(super) struct Execution {
     cache: TestCache,
     key: ContentHash,
     pub(super) basis: Basis,
+    candidate: Option<ContentHash>,
     _lock: File,
 }
 
 impl Execution {
+    pub(super) fn collect_candidate(&mut self, test: &hirsel_core_ids::DefPath, seed: Option<u64>) {
+        if self.cache.attempt && self.cache.portable && self.cache.collection.is_some() {
+            self.candidate = Some(super::candidate::name(&test.to_string(), seed));
+        }
+    }
+
     pub(super) fn publish(self, outcome: &mut super::TestOutcome, laws: bool) -> io::Result<()> {
         let complete = matches!(
             (&outcome.laws, laws),
@@ -450,6 +461,9 @@ impl Execution {
             .store
             .put_keyed(self.key, &hirsel_core_driver::encode(&record)?)?;
         self.cache.store.commit()?;
+        if let (Some(name), Some(collection)) = (self.candidate, &self.cache.collection) {
+            collection.write(name, &record, observations)?;
+        }
         if self.cache.portable
             && let Some(remote) = &self.cache.remote
         {

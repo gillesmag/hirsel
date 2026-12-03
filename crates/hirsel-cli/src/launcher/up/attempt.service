@@ -20,6 +20,7 @@ WorkingDirectory=/tmp
 Environment=HOME=/tmp TMPDIR=/tmp XDG_CACHE_HOME=/tmp/cache XDG_CONFIG_HOME=/tmp/config
 StandardInput=file:/run/hirsel-runner/input
 StandardOutput=null
+@COLLECT@
 StandardError=null
 ExecStart="@COMPILER@" --remote-test-worker /tmp
 KillMode=control-group

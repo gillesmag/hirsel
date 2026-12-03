@@ -1,4 +1,7 @@
-use super::{Key, Reply, results};
+use super::{
+    Key, Reply, results,
+    signing::{Signer, Submission},
+};
 use crate::request::remote_test::Error;
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -24,11 +27,13 @@ enum Phase {
 struct Slot {
     key: Key,
     phase: Phase,
+    submission: Option<Submission>,
     expires: Instant,
 }
 
 pub(super) struct Custody {
     _lock: File,
+    signer: Option<Signer>,
     journal: File,
     used: HashSet<Key>,
     slot: Option<Slot>,
@@ -61,14 +66,20 @@ fn retire() -> io::Result<()> {
 fn discard() -> io::Result<()> {
     retire()?;
     manager(&["stop", VOLUME])?;
-    match fs::remove_file(Path::new(RUNTIME).join("input")) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        other => other,
+    for path in [
+        Path::new(RUNTIME).join("input"),
+        Path::new(STATE).join("collected"),
+    ] {
+        match fs::remove_file(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            other => other?,
+        }
     }
+    Ok(())
 }
 
 impl Custody {
-    pub(super) fn recover() -> Result<Self, Error> {
+    pub(super) fn recover(signer: Option<Signer>) -> Result<Self, Error> {
         let state = Path::new(STATE);
         let lock = File::open(state)?;
         lock.try_lock()?;
@@ -92,6 +103,7 @@ impl Custody {
             .collect();
         Ok(Self {
             _lock: lock,
+            signer,
             journal,
             used,
             slot: None,
@@ -122,6 +134,7 @@ impl Custody {
         self.slot = Some(Slot {
             key,
             phase: Phase::Upload,
+            submission: None,
             expires: Instant::now() + Duration::from_secs(30 * 60),
         });
         Ok(file)
@@ -133,6 +146,9 @@ impl Custody {
             .as_mut()
             .filter(|s| s.key == key && matches!(s.phase, Phase::Upload))
             .ok_or(409u16)?;
+        if self.signer.is_some() {
+            slot.submission = Some(Submission::read(input.as_file()).map_err(|_| 400u16)?);
+        }
         input
             .as_file()
             .set_permissions(fs::Permissions::from_mode(0o640))
@@ -188,6 +204,12 @@ impl Custody {
         }
         if has("ActiveState=active") && has("SubState=exited") && has("Result=success") {
             retire()?;
+            if let (Some(signer), Some(submission)) = (&self.signer, slot.submission.take()) {
+                if let Err(error) = signer.completed(submission) {
+                    eprintln!("runner withheld tester signature: {error}");
+                }
+                let _ = fs::remove_file(Path::new(STATE).join("collected"));
+            }
             slot.phase = Phase::Ready;
         } else {
             discard()?;

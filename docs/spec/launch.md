@@ -1694,10 +1694,29 @@ to 1,048,576 principal/attempt digests and refuses further submissions when full
 The worker uses a separate account, an executable 1 GiB tmpfs, at most 2 GiB RAM,
 two CPUs of quota, 128 tasks and 512 descriptors per process. The system manager
 stops the worker's entire control group before the supervisor publishes output
-or admits another attempt. The supervisor fences the previous worker at startup.
+or admits another attempt. Each attempt owns its executable volume before
+linking. Its compiler store keeps up to eight native link slots there, keyed by
+the build inputs. Compatible seeds launch separate processes from the same
+linked image. Retirement discards the volume and every linked executable.
+The supervisor fences the previous worker at startup.
 A disconnected HTTPS request leaves attempt custody with the supervisor. For
 the Linux system-manager law, run `python3 tools/tests/test_runner_host.py HIRSEL`
 as root with the installed compiler on a fresh disposable machine.
+
+A runner can publish determined native passes to a tester Depot. Provision
+`/etc/hirsel-runner/signing_key` as a mode-0600 PKCS#8 Ed25519 key and
+`verdict.hcfg` as a mode-0600 `user_v1.Config` with that public key in
+`cache.trusted_testers`. For an authenticated Depot, set
+`write_auth: Some(Bearer(File("depot-token")))` and provision the corresponding
+mode-0600 file in the same directory. The system manager supplies these
+credentials only to the supervisor. Signing requires systemd 253 or newer
+for `OpenFile=`. The manager opens a private collection descriptor for the
+approved compiler. CLI startup marks inherited descriptors close-on-exec.
+The supervisor checks the terminal, ordered rows, compiler and snapshot
+identities and executed evidence after the attempt cgroup empties. A failed
+or interrupted attempt publishes zero verdicts. The signer sends verified
+records and their evidence blobs through one background publisher. A busy or
+unavailable Depot can miss a publication. The guest result remains authoritative.
 
 The launcher reads optional overrides from `/etc/hirsel/host.hcfg` (type `host_v1.Host`).
 The [launch settings](../launch-settings.md) specify bounds including `host.max_places`

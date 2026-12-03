@@ -7,6 +7,7 @@ use hirsel_core_ids::{DefPath, launch::TestSweep};
 
 mod build_grant;
 mod cache;
+pub mod candidate;
 mod coverage;
 mod failure;
 mod identity;
@@ -444,7 +445,10 @@ impl<'product> TestProduct<'product> {
         timeout: Option<Duration>,
         schedule: bool,
     ) -> Result<TestLaunch, NativeStop> {
-        let checked = self.checked_test_launch(test, options, recorded, false)?;
+        let mut checked = self.checked_test_launch(test, options, recorded, false)?;
+        // An attempt reserves its entire executable volume before the compiler
+        // starts. Seeds share its bounded native link slots until retirement.
+        checked.options.keep_image = cache.is_some_and(|cache| cache.attempt);
         let plan = if cache.is_some() || schedule && seed.is_some() {
             Some(checked.plan(
                 self.0,
@@ -539,8 +543,10 @@ impl<'product> TestProduct<'product> {
         }
         let mut spec =
             LaunchSpec::new(&command, slots, observe, timeout).with_image(executable.clone());
+        spec.collection = cache.as_ref().and_then(|cache| cache.collection.clone());
         spec.test_sweep = options.test_sweep;
         let execution = execution.map(|mut execution| {
+            execution.collect_candidate(test, seed);
             execution.basis = options
                 .remote
                 .as_ref()

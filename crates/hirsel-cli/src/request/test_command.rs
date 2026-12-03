@@ -185,8 +185,8 @@ impl Request<'_> {
             && matches!(runner, hirsel_test_runner::test_run::Runner::Native)
         {
             TestCache::open(&test_cache).map(|cache| {
-                if remote.is_some() {
-                    cache.for_attempt()
+                if let Some(remote) = remote {
+                    cache.for_attempt(remote.collection.clone())
                 } else {
                     cache
                 }
