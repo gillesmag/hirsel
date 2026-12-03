@@ -8,8 +8,8 @@ import unittest
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'buck2'))
-import test_sizes_from_usage as sizes  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.buck2 import test_sizes_from_usage as sizes  # noqa: E402
 
 
 class NativeSizes(unittest.TestCase):
@@ -30,6 +30,57 @@ class NativeSizes(unittest.TestCase):
             rows = json.loads((root / 'test-sizes.json').read_text())
             self.assertEqual(rows['gate-native-full'], retained)
             self.assertGreaterEqual(rows['hirsel-conformance-test-it']['memory_kb'], 2400000 * 1.2)
+
+    def test_timing_report_separates_fresh_milestones_and_censored_runs(self):
+        def event(at, kind, name, data):
+            return dict(Event=dict(timestamp=[at, 0], data={kind: dict(data={name: data})}))
+
+        def test_run(at, target, cached):
+            return event(at, 'SpanEnd', 'TestRun', dict(
+                suite=dict(target_label=dict(label=dict(package='root//', name=target))),
+                command_report=dict(status={'Success': {}}, details=dict(
+                    command_kind=dict(command={'RemoteCommand': dict(cache_hit=cached, queue_time_us=500000)}),
+                )),
+            ))
+
+        def result(at, target, status):
+            return event(at, 'Instant', 'TestResult', dict(
+                name='root//:' + target, status=status,
+                details='HIRSEL_FIRST_ASSERTION {"name":"read_ack","elapsed_seconds":2}\n',
+            ))
+
+        events = [
+            event(10, 'SpanStart', 'Command', {}),
+            event(11, 'Instant', 'VersionControlRevision', dict(git_revision='a' * 40)),
+            event(11, 'Instant', 'TargetPatterns',
+                  dict(target_patterns=[dict(value='//:fresh'), dict(value='//:not_started')])),
+            event(16, 'Instant', 'BuildPhaseEnd', dict(end_time=[15, 0], status=1)),
+            test_run(19, 'fresh', False), result(20, 'fresh', 1),
+            test_run(21, 'cached', True), result(22, 'cached', 1),
+            result(23, 'timeout', 6), test_run(24, 'missing-result', False),
+            event(25, 'SpanEnd', 'Command', {}),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'events.jsonl'
+            log.write_text('\n'.join(map(json.dumps, events)))
+            report = sizes.timing_report(log)
+            log.write_text(json.dumps(events[0]))
+            truncated = sizes.timing_report(log)
+        self.assertEqual(report['build_phase_seconds'], 5)
+        self.assertEqual(report['command_completion_seconds'], 15)
+        self.assertEqual(report['sha'], 'a' * 40)
+        self.assertEqual(report['patterns_without_direct_result'], ['//:not_started'])
+        fresh, cached, timeout, missing = report['tests']
+        self.assertEqual((fresh['queue_seconds'], fresh['first_assertion'], fresh['result_seconds']),
+                         (0.5, dict(name='read_ack', elapsed_seconds=2), 10))
+        self.assertEqual(fresh['missing'], [])
+        self.assertEqual(cached['missing'], ['queue_seconds', 'first_assertion'])
+        self.assertEqual((timeout['outcome'], timeout['result_seconds']), ('timed_out', 13))
+        self.assertEqual((missing['outcome'], missing['result_seconds']), ('incomplete', None))
+        self.assertEqual(truncated['missing'], [
+            'sha', 'selected_patterns', 'build_phase_seconds', 'command_completion_seconds', 'test_results',
+        ])
+
 
     def test_partial_refresh_preserves_unobserved_native_requests(self):
         with tempfile.TemporaryDirectory() as directory:

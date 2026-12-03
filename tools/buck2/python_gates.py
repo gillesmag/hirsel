@@ -276,7 +276,7 @@ def python_gates(out, reads, root):
          "//tools/buck2:llvm-cxx-headers-lock.json", "tools/native-toolchain/native.lock.json", "tools/native-toolchain/llvm-23.lock", "tools/native-toolchain/llvm_lock.py", *product]),
         ("test-action-sizes", "tools/tests/action_sizes.py", ["//tools/buck2:action_sizes_from_log.py"]),
         ("test-pool-usage", "tools/tests/pool_usage.py", ["//tools/buck2:pool_usage.py", "//tools/buck2:event_logs.py", "//tools/buck2:action_sizes_from_log.py"]),
-        ("test-sizes-from-usage", "tools/tests/test_sizes_from_usage.py", ["//tools/buck2:test_sizes_from_usage.py"]),
+        ("test-sizes-from-usage", "tools/tests/test_sizes_from_usage.py", ["//tools/buck2:test_sizes_from_usage.py", "//tools/buck2:event_logs.py"]),
         ("test-check-target", "tools/test_check_target.py", ["tools/check_target.py", "tools/check_file_lengths.py", "//tools/buck2:defs.bzl"]),
         ("test-check-workflows", "tools/test_check_workflows.py", ["tools/check_workflows.py"]),
         ("test-check-pool-budgets", "tools/test_check_pool_budgets.py", ["tools/check_pool_budgets.py", "tools/check_file_lengths.py"]),

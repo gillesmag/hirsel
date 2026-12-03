@@ -233,13 +233,35 @@ PASS, FAIL, SKIP, OMITTED, FATAL, TIMED_OUT = 1, 2, 3, 4, 5, 6
 INFRA_FAILURE = 11
 
 
-def test_results(event_log, *, history=None, all_results=False, buck2=None):
+def invocation_events(invocation, event, data, instant):
+    if 'Command' in data.get('SpanStart', {}).get('data', {}):
+        invocation['started_at'] = event.get('timestamp')
+    if 'Command' in data.get('SpanEnd', {}).get('data', {}):
+        invocation['finished_at'] = event.get('timestamp')
+    if phase := instant.get('BuildPhaseEnd'):
+        invocation['build_ended_at'] = phase.get('end_time')
+        invocation['build_status'] = phase.get('status')
+    if patterns := instant.get('TargetPatterns'):
+        invocation['selected_patterns'] = [item['value'] for item in patterns.get('target_patterns', ())]
+    if revision := instant.get('VersionControlRevision'):
+        if sha := revision.get('git_revision'):
+            previous = invocation.setdefault('git_revision', sha)
+            if previous != sha:
+                invocation['command_error'] = 'conflicting Git revisions in the event log'
+        if revision.get('has_local_changes') is not None:
+            invocation['has_local_changes'] = bool(invocation.get('has_local_changes') or revision['has_local_changes'])
+        if error := revision.get('command_error'):
+            invocation['command_error'] = error
+
+
+def test_results(event_log, *, history=None, all_results=False, buck2=None, invocation=None):
     """Each test's TestResult event from a `buck2 test` event log, by short
     name; per-case timings go to the test history.
 
     all_results retains repeated results and TestRuns missing their result.
     Provenance is unknown unless one owning TestRun supplies execution/cache
     evidence; absent/ambiguous command evidence must not imply a fresh pass.
+    Pass an invocation dict to collect Buck's command and revision events.
     """
     results, rows, observed, executions = {}, [], [], {}
     pending = []
@@ -247,7 +269,11 @@ def test_results(event_log, *, history=None, all_results=False, buck2=None):
     # the test output; never buffer Buck's entire JSON decoder output.
     for line in lines(event_log, buck2=buck2):
         event = json.loads(line).get('Event', {})
-        result = event.get('data', {}).get('Instant', {}).get('data', {}).get('TestResult')
+        data = event.get('data', {})
+        instant = data.get('Instant', {}).get('data', {})
+        if invocation is not None:
+            invocation_events(invocation, event, data, instant)
+        result = instant.get('TestResult')
         if result:
             pending.append((event.get('timestamp'), result))
         run = event.get('data', {}).get('SpanEnd', {}).get('data', {}).get('TestRun')

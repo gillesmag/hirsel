@@ -283,6 +283,11 @@ def run_gate(argv: list[str] | None = None, env: dict[str, str] | None = None) -
                 if trace is not None and observed != trace:
                     raise ValueError(f"trace differs from run 1\nrun 1: {trace}\nrun 2: {observed}")
                 trace = observed
+                if run == 1:
+                    print("HIRSEL_FIRST_ASSERTION " + json.dumps(dict(
+                        name="first fresh crash trace reached its recorded fault",
+                        elapsed_seconds=time.monotonic() - started,
+                    )), flush=True)
             except ValueError as error:
                 passed, reason = False, str(error)
         if not passed:

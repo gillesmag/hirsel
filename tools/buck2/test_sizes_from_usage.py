@@ -19,6 +19,12 @@ writes `test-sizes.json` (the evidence); sync.py derives the gitignored
 `test_sizes.bzl` (the requests `platforms.bzl` reads) from it. A binary's
 shards are one row: they run the same harness.
 
+Use --event-log LOG (repeatable) for a read-only JSON timing report. Build phase
+runs from the Buck command start to its recorded build boundary. Queue comes
+from the test command. First assertion is an explicit HIRSEL_FIRST_ASSERTION
+milestone measured within the test. Completion is the observed result event,
+with timeout and missing results reported separately.
+
 CPU: one CPU up to 1.6 sustained cores (total CPU / total wall), otherwise
 at most two. One CPU may burst to two; short parallel bursts do not establish a
 need for a multi-CPU reservation. No full-run exemption: shard the work instead.
@@ -251,16 +257,90 @@ def requests_bzl(rows) -> str:
     return "\n".join(lines) + "\n"
 
 
+def elapsed(start, end):
+    if start is None or end is None or end < start:
+        return None
+    return (end[0] - start[0]) + (end[1] - start[1]) / 1e9
+
+
+def first_assertion(details):
+    prefix = 'HIRSEL_FIRST_ASSERTION '
+    for line in details.splitlines():
+        if line.startswith(prefix):
+            try:
+                marker = json.loads(line[len(prefix):])
+                seconds = marker['elapsed_seconds']
+                if marker['name'] and type(seconds) in (int, float) and math.isfinite(seconds) and seconds >= 0:
+                    return marker
+            except (TypeError, ValueError, KeyError):
+                continue
+    return None
+
+
+def timing_report(log):
+    if __package__:
+        from . import event_logs
+    else:
+        import event_logs
+
+    invocation = {}
+    records = event_logs.test_results(log, all_results=True, invocation=invocation,
+                                      history=event_logs.NoTestHistory())
+    started = invocation.get('started_at')
+    build = elapsed(started, invocation.get('build_ended_at'))
+    completion = elapsed(started, invocation.get('finished_at'))
+    tests = []
+    for target, result in records:
+        provenance = result['provenance']
+        execution = provenance['execution']
+        # Cache hits can carry the old execution's queue time and stdout.
+        queue = provenance.get('queue_seconds') if execution == 'fresh' else None
+        assertion = first_assertion(result['details']) if execution == 'fresh' else None
+        result_at = elapsed(started, provenance.get('event_timestamp'))
+        status = result['status']
+        outcome = ('timed_out' if status == event_logs.TIMED_OUT else
+                   'incomplete' if status is None else 'reported')
+        row = dict(target=target, execution=execution, status=status, outcome=outcome,
+                   queue_seconds=queue, first_assertion=assertion, result_seconds=result_at)
+        row['missing'] = [field for field in ('queue_seconds', 'first_assertion', 'result_seconds')
+                          if row[field] is None]
+        tests.append(row)
+    patterns = invocation.get('selected_patterns')
+    # A pattern can select child targets. Report absence of a direct result
+    # without claiming that the children were missing.
+    seen = {target.removeprefix('root//') for target, result in records if result['status'] is not None}
+    unmatched = [pattern for pattern in patterns or ()
+                 if pattern.removeprefix('root//').removeprefix('//').removeprefix(':') not in seen]
+    report = dict(event_log=str(log), sha=invocation.get('git_revision'), selected_patterns=patterns,
+                  patterns_without_direct_result=unmatched, build_status=invocation.get('build_status'),
+                  build_phase_seconds=build, command_completion_seconds=completion, tests=tests)
+    report['missing'] = [field for field in ('sha', 'selected_patterns', 'build_phase_seconds',
+                                             'command_completion_seconds') if report[field] is None]
+    if not tests:
+        report['missing'].append('test_results')
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--since", type=float, default=0)
-    parser.add_argument("--until", type=float, default=float("inf"))
-    parser.add_argument("--usage", nargs="+", required=True, help="copies of the workers' actions.log")
-    parser.add_argument("--pss", nargs="+", required=True, help="copies of the scheduler's usage-event trace files")
+    parser.add_argument("--since", type=float)
+    parser.add_argument("--until", type=float)
+    parser.add_argument("--usage", nargs="+", help="copies of the workers' actions.log")
+    parser.add_argument("--pss", nargs="+", help="copies of the scheduler's usage-event trace files")
     parser.add_argument("--kills", help="worker executor journal lines for memory kills")
     parser.add_argument("--only", nargs="+", help="refresh only these measured binaries, retaining other evidence")
+    parser.add_argument("--event-log", action="append", type=Path, help="report timings from a Buck event log")
     args = parser.parse_args()
-    found, operations = runs(args.usage, args.since, args.until)
+    if args.event_log:
+        if any(value is not None for value in (args.usage, args.pss, args.kills, args.only, args.since, args.until)):
+            parser.error("--event-log reports timings separately from reservation sizing")
+        print(json.dumps([timing_report(path) for path in args.event_log], indent=2))
+        return
+    if not args.usage or not args.pss:
+        parser.error("--usage and --pss are required for reservation sizing")
+    since = 0 if args.since is None else args.since
+    until = float("inf") if args.until is None else args.until
+    found, operations = runs(args.usage, since, until)
     cpus = {name: size(name, samples, [], [])["cpu_count"] for name, samples in found.items()}
     exact = {s["op"] for samples in found.values() for s in samples if s["exact"]}
     peaks = pss_peaks(args.pss, operations, cpus, exact)

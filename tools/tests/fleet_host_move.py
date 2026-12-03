@@ -119,6 +119,7 @@ def serving_pids(host):
 
 
 def move(hirsel, work):
+    started = time.monotonic()
     env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"),
                XDG_CONFIG_HOME=str(work / "config"), TMPDIR=str(work))
 
@@ -188,6 +189,10 @@ def move(hirsel, work):
         place_host(control, catalog, "web", 173)
         opened = until("the source did not serve", lambda: (s := status(source))["health"] == "Serving" and s)
         assert not serving(target.launcher) and status(target)["store_id"] is None
+        print("HIRSEL_FIRST_ASSERTION " + json.dumps(dict(
+            name="destination has no Store before the drain",
+            elapsed_seconds=time.monotonic() - started,
+        )), flush=True)
         assert swap(hirsel, env, source.state, source.listen, 173) == 0
         with urlopen(f"http://{source.listen}/hirsel/status", timeout=5) as response:
             image = release_artifact(source.state, json.load(response)["digest"])
