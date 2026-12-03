@@ -158,14 +158,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             NodeKind::If | NodeKind::Match => self.join_tail(n),
             NodeKind::Return | NodeKind::Break | NodeKind::Continue => Tail::Leaves,
             NodeKind::Path => match p.target(self.at, n) {
-                Some(&Target::ContextualConstructor { name }) => self.constructor_tail(name, 0),
+                Some(&Target::ContextualConstructor { name, module }) => {
+                    self.constructor_tail(name, module, 0)
+                }
                 _ => Tail::Valued,
             },
             NodeKind::Call => {
                 let c = self.kids(n);
                 match self.call_target(c[0]) {
-                    Some(&Target::ContextualConstructor { name }) => {
-                        self.constructor_tail(name, c.len() - 1)
+                    Some(&Target::ContextualConstructor { name, module }) => {
+                        self.constructor_tail(name, module, c.len() - 1)
                     }
                     _ => match self.named_callee(c[0]) {
                         Some(f) => {
@@ -184,10 +186,15 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    fn constructor_tail(&mut self, name: hirsel_core_syntax::Symbol, arity: usize) -> Tail {
+    fn constructor_tail(
+        &mut self,
+        name: hirsel_core_syntax::Symbol,
+        module: Option<ModuleId>,
+        arity: usize,
+    ) -> Tail {
         let p: &'c Program<'a> = self.p;
         let from = p.modules[self.at.module as usize].id;
-        let Ok((d, case)) = p.bare_constructor(from, name, arity) else {
+        let Ok((d, case)) = p.select_constructor(from, name, module, arity) else {
             return Tail::Valued;
         };
         let decl = &p.decls[d.index()];

@@ -318,6 +318,13 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
             Namespace::Value
         };
         self.qualified_member(scope_package, n, module, last, ns, CONSTRUCT)
+            .or_else(|| {
+                if TYPE_CONTEXT {
+                    None
+                } else {
+                    self.qualified_variant(n, module, last)
+                }
+            })
             .unwrap_or_else(|| {
                 self.missing_name(
                     n,
@@ -437,6 +444,13 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
             Namespace::Value
         };
         self.qualified_member(scope_package, n, module, last, ns, CONSTRUCT)
+            .or_else(|| {
+                if TYPE_CONTEXT {
+                    None
+                } else {
+                    self.qualified_variant(n, module, last)
+                }
+            })
             .unwrap_or_else(|| {
                 self.missing_name(
                     n,

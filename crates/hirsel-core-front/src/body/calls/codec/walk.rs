@@ -148,7 +148,7 @@ impl Cx<'_, '_, '_> {
         let [callee, payload] = self.kids(n) else {
             return false;
         };
-        let constructor = |n, name| matches!(self.p.target(self.at, n), Some(Target::ContextualConstructor { name: symbol }) if self.p.index.symbols.text(*symbol) == name);
+        let constructor = |n, name| matches!(self.p.target(self.at, n), Some(Target::ContextualConstructor { name: symbol, .. }) if self.p.index.symbols.text(*symbol) == name);
         if constructor(*callee, "Ok") {
             return self.kind(*payload) == NodeKind::Unit;
         }

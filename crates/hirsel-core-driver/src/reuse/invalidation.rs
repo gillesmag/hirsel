@@ -35,8 +35,11 @@ impl Keys {
         insert(own);
         let mut target = |t: Target| match t {
             Target::Definition(id) => insert(id),
-            Target::ContextualConstructor { name } => {
-                for &id in self.constructors(index, module, name).iter() {
+            Target::ContextualConstructor {
+                name,
+                module: qualifier,
+            } => {
+                for &id in self.constructors(index, module, name, qualifier).iter() {
                     insert(id);
                 }
             }

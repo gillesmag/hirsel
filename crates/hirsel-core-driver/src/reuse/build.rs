@@ -121,9 +121,12 @@ impl Keys {
                             direct.push(id);
                             into.push(id);
                         }
-                        Target::ContextualConstructor { name } => {
+                        Target::ContextualConstructor {
+                            name,
+                            module: qualifier,
+                        } => {
                             contextual = true;
-                            let possible = keys.constructors(index, m.id, name);
+                            let possible = keys.constructors(index, m.id, name, qualifier);
                             candidates.extend(possible.iter().copied());
                             into.extend(possible.iter().copied());
                         }

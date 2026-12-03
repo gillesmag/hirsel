@@ -319,7 +319,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return fail(self);
         }
         let name = match target {
-            Some(Target::ContextualConstructor { name }) => p.index.symbols.text(name),
+            Some(Target::ContextualConstructor { name, .. }) => p.index.symbols.text(name),
             _ => decl.path.0.name.as_str(),
         };
         let (case, fs, labelled) = match &decl.body {

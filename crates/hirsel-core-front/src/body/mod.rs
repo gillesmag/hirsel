@@ -23,7 +23,7 @@ use hirsel_core_ir::{
 use hirsel_core_layout::{
     Carried, FieldTy, Layout, Recipe, RecipeRow, Repr as LRepr, Scalar, TypeRef,
 };
-use hirsel_core_resolve::{CausalRole, Cause, NameScope, Refusal, RefusalDetail, Target};
+use hirsel_core_resolve::{CausalRole, Cause, ModuleId, NameScope, Refusal, RefusalDetail, Target};
 use hirsel_core_syntax::{Item, NodeId, NodeKind, Span, TokenKind, byte_value, character_value};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use simd::SimdCall;

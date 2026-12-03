@@ -539,14 +539,14 @@ impl ConstCx<'_, '_> {
                 };
                 (d, None, ty)
             }
-            Target::ContextualConstructor { name } => {
+            Target::ContextualConstructor { name, module } => {
                 let from = self.p.modules[self.at.module as usize].id;
                 let text = self.p.index.symbols.text(name);
                 if let Some(ty) = want {
                     let TyKind::Adt(d, _) = *self.p.types.kind(ty) else {
                         return self.mismatch(n, "constant constructor has another type");
                     };
-                    let visible = self.p.index.constructor_candidates(from, name).any(|id| {
+                    let visible = self.p.index.constructor_candidates(from, name, module).any(|id| {
                         matches!(self.p.by_definition[id.0 as usize], Some(Def::Type(e)) if e == d)
                     });
                     if !visible {
@@ -565,7 +565,8 @@ impl ConstCx<'_, '_> {
                     };
                     (d, case, Some(ty))
                 } else {
-                    let (d, case) = match self.p.bare_constructor(from, name, args.len()) {
+                    let (d, case) = match self.p.select_constructor(from, name, module, args.len())
+                    {
                         Ok(found) => found,
                         Err(message) => {
                             self.p.refusals.push(refusal(

@@ -109,7 +109,7 @@
     "reason": "dod-columns-soa-2533"
   },
   "crates/hirsel-core-front/src/body/writers.rs": {
-    "lines": 2458,
+    "lines": 2379,
     "raise_revision": 2,
     "reason": "law-signature-scope-2443"
   },
@@ -164,7 +164,7 @@
     "reason": "coverage-c3-2578"
   },
   "crates/hirsel-core-resolve/src/tests.rs": {
-    "lines": 1267,
+    "lines": 1168,
     "raise_revision": 1,
     "reason": "runner-place-provenance-2819"
   },

@@ -34,7 +34,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Some(Target::Definition(def)) => {
                 (p.by_definition[def.0 as usize] == Some(Def::Type(d)), None)
             }
-            Some(Target::ContextualConstructor { name }) => {
+            Some(Target::ContextualConstructor { name, module }) => {
                 let text = p.index.symbols.text(name);
                 let declares = match &decl.body {
                     DeclBody::Variant(cs) => cs.iter().any(|c| c.name == text),
@@ -63,7 +63,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.out.constructor_types.insert(decl.path.clone());
                 let visible = p
                     .index
-                    .constructor_candidates(from, name)
+                    .constructor_candidates(from, name, module)
                     .any(|def| p.by_definition[def.0 as usize] == Some(Def::Type(d)));
                 (visible, Some(text))
             }

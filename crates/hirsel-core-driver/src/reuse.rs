@@ -270,7 +270,9 @@ pub(crate) struct Keys {
     signature_reads: std::cell::RefCell<SignatureReads>,
     pending_buf: std::cell::RefCell<Vec<usize>>,
     // Contextual constructor candidates in index order, per (module, name).
-    constructors: std::cell::RefCell<rustc_hash::FxHashMap<(u32, Symbol), Arc<[DefinitionId]>>>,
+    constructors: std::cell::RefCell<
+        rustc_hash::FxHashMap<(u32, Symbol, Option<ModuleId>), Arc<[DefinitionId]>>,
+    >,
     // The core prelude types every body's signatures read
     // (`hirsel_core_front::PRELUDE`), and their closures' hash once per request.
     prelude: Vec<usize>,
@@ -508,11 +510,16 @@ impl Keys {
         index: &NameIndex,
         module: ModuleId,
         name: Symbol,
+        qualifier: Option<ModuleId>,
     ) -> Arc<[DefinitionId]> {
         self.constructors
             .borrow_mut()
-            .entry((module.0, name))
-            .or_insert_with(|| index.constructor_candidates(module, name).collect())
+            .entry((module.0, name, qualifier))
+            .or_insert_with(|| {
+                index
+                    .constructor_candidates(module, name, qualifier)
+                    .collect()
+            })
             .clone()
     }
     /// The anchor of each item a body's head may name, for

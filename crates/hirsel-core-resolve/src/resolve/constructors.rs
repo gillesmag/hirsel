@@ -1,6 +1,6 @@
 use super::*;
 
-/// Contextual constructors: a bare variant name the expected type selects.
+/// Resolve variant names whose constructor the expected type selects.
 impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
     pub(super) fn has_variant(&self, name: Symbol) -> bool {
         self.index.variants(name).any(|id| {
@@ -12,7 +12,7 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
         })
     }
     pub(super) fn constructor(&mut self, n: NodeId, name: Symbol) -> Target {
-        let target = Target::ContextualConstructor { name };
+        let target = Target::ContextualConstructor { name, module: None };
         self.record(
             n,
             Namespace::Value,
@@ -23,6 +23,32 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
         );
         target
     }
+    pub(super) fn qualified_variant(
+        &mut self,
+        n: NodeId,
+        module: ModuleId,
+        token: TokenId,
+    ) -> Option<Target> {
+        let name = self.name(token);
+        let target = self
+            .index
+            .constructor_candidates(self.module, name, Some(module))
+            .next()
+            .map(|_| Target::ContextualConstructor {
+                name,
+                module: Some(module),
+            });
+        self.record(
+            n,
+            Namespace::Value,
+            LookupScope::QualifiedVariants(module),
+            name,
+            true,
+            target.map_or(LookupResult::Missing, LookupResult::Found),
+        );
+        target
+    }
+
     pub(super) fn variant_or_missing(&mut self, n: NodeId, name: Symbol) -> Target {
         if self.has_variant(name) {
             self.constructor(n, name)

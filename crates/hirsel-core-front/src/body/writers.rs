@@ -23,6 +23,8 @@
 use super::*;
 use hirsel_core_ir::{ArithMode, ArithOp, RaiseCause, RtOp};
 
+mod literals;
+
 const HEAD: u64 = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -552,56 +554,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             && g.path.package_is("core", "1")
             && g.path.0.modules == ["core"]
             && g.path.0.name == "emit"
-    }
-
-    /// The case, fields and operands of the construction literal `a` of decl `d`.
-    #[allow(clippy::type_complexity)]
-    fn literal_parts(
-        &mut self,
-        a: NodeId,
-        d: DeclId,
-    ) -> Option<(
-        Option<u32>,
-        &'c [crate::decls::FieldDecl],
-        bool,
-        &'c [NodeId],
-    )> {
-        let p: &'c Program<'a> = self.p;
-        let (callee, args): (NodeId, &'c [NodeId]) = match self.kind(a) {
-            NodeKind::Call => {
-                let c: &'c [NodeId] = self.kids(a);
-                (c[0], &c[1..])
-            }
-            NodeKind::Path => (a, &[]),
-            _ => return None,
-        };
-        if self.kind(callee) != NodeKind::Path {
-            return None;
-        }
-        let decl = &p.decls[d.index()];
-        match p.target(self.at, callee)? {
-            Target::ContextualConstructor { name } => {
-                self.out.constructor_types.insert(decl.path.clone());
-                let text = p.index.symbols.text(*name);
-                match &decl.body {
-                    DeclBody::Variant(cs) => {
-                        let i = cs.iter().position(|c| c.name == text)?;
-                        Some((Some(i as u32), &cs[i].fields, cs[i].labelled, args))
-                    }
-                    DeclBody::Record(fs) if decl.path.0.name == text => {
-                        Some((None, fs, true, args))
-                    }
-                    _ => None,
-                }
-            }
-            Target::Definition(id) => match (p.by_definition[id.0 as usize].as_ref(), &decl.body) {
-                (Some(Def::Type(x)), DeclBody::Record(fs)) if *x == d && !args.is_empty() => {
-                    Some((None, fs, true, args))
-                }
-                _ => None,
-            },
-            _ => None,
-        }
     }
 
     /// Write a `ty` from operand `a` at the build's next byte (MEM-4): `emit(f)`, a

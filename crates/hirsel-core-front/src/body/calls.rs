@@ -181,8 +181,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.halt();
                 return (ERROR, None);
             }
-            Some(&Target::ContextualConstructor { name }) => {
-                return self.construct_variant(n, name, args, want);
+            Some(&Target::ContextualConstructor { name, module }) => {
+                return self.construct_variant(n, name, module, args, want);
             }
             _ => return self.call_value(n, callee, args, false, scratch),
         };

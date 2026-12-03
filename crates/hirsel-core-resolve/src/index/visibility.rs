@@ -235,17 +235,28 @@ impl NameIndex {
         &self,
         from: ModuleId,
         name: Symbol,
+        qualifier: Option<ModuleId>,
     ) -> impl Iterator<Item = DefinitionId> + '_ {
         let own = self.module_package(from);
+        let selected =
+            qualifier.map(|m| (m, self.modules[m.0 as usize].merge.slice(&self.extensions)));
         let variants = self.variants(name).filter(move |&id| {
             let d = self.get(id);
+            if selected.is_some_and(|(module, extensions)| {
+                d.site.module != module && !extensions.contains(&d.site.module)
+            }) {
+                return false;
+            }
             self.representation_visible_from(d, from)
                 && self.reachable_from(own, self.module_package(d.site.module))
         });
-        let member = self.member_row(from, name, Namespace::Type, true);
+        let member = qualifier
+            .is_none()
+            .then(|| self.member_row(from, name, Namespace::Type, true))
+            .flatten();
         let prelude = self
             .prelude_row(name, Namespace::Type, true)
-            .filter(|&(id, _)| member.map(|(local, _)| local) != Some(id));
+            .filter(|&(id, _)| qualifier.is_none() && member.map(|(local, _)| local) != Some(id));
         let records = member
             .into_iter()
             .chain(prelude)

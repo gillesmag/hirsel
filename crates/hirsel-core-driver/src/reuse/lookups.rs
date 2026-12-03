@@ -67,6 +67,7 @@ impl Keys {
                     LookupScope::Modules(p) => (2, self.package_identity(index, p)?),
                     LookupScope::Children(m) => (3, self.module_identity(index, m)?),
                     LookupScope::Variants(m) => (4, self.module_identity(index, m)?),
+                    LookupScope::QualifiedVariants(m) => (5, self.module_identity(index, m)?),
                     _ => unreachable!(),
                 };
                 let start = bytes.len();
@@ -140,10 +141,18 @@ impl Keys {
                 row.push(3);
                 Self::text(index, s, row);
             }
-            Target::ContextualConstructor { name } => {
-                row.push(4);
+            Target::ContextualConstructor {
+                name,
+                module: qualifier,
+            } => {
+                if let Some(qualifier) = qualifier {
+                    row.push(6);
+                    row.extend_from_slice(&self.module_identity(index, qualifier)?.0);
+                } else {
+                    row.push(4);
+                }
                 Self::text(index, name, row);
-                let candidates = self.constructors(index, module, name);
+                let candidates = self.constructors(index, module, name, qualifier);
                 row.extend_from_slice(&(candidates.len() as u32).to_le_bytes());
                 for &d in candidates.iter() {
                     row.extend_from_slice(&self.definition_identity(index, d)?.0);

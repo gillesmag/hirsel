@@ -99,7 +99,7 @@ duplicate is refused under LANG-7 at the later field, with the first occurrence 
 causal site. Live variants of a variant type have distinct names; a duplicate is refused
 under LANG-7 at the later variant, with the first occurrence as the causal site.
 
-Variants are written bare (`Ok(x)`, `None`). Where a constructor or pattern has an expected
+A bare variant is written `Ok(x)` or `None`. Where a bare constructor or pattern has an expected
 type ([LANG-11](#lang-11-typing-is-local); a pattern's is its scrutinee's), the variant is
 selected from that type, whichever module, package or core module declares it, when the type
 is visible there and not opaque ([PROG-2](programs.md#prog-2-visibility)). With no expected
@@ -117,9 +117,14 @@ has is refused here, and when a visible type elsewhere declares the variant the 
 that type's path and the fix, an expected type written with it, as `let j: work.Job = Done`
 or `(Done : work.Job)`. So a variant added to core or a dependency never takes over or refuses
 a constructor the current module declares, and a bare variant without an expected type reads
-exactly as a bare type name does (the order at the start of this rule). A dotted path never
-names a variant. Core roles (`Result`, `Capacity`, the capability types) are fixed by definition
-path, never by spelling.
+exactly as a bare type name does (the order at the start of this rule).
+
+A module-qualified variant such as `work.Done` is available in both an expression and a
+pattern. The qualifier resolves as for a type or function in that module. The expected
+type selects a visible variant declared in the named module. Without an expected type,
+the module and the number of payloads must identify one visible variant. Only modules
+and dependency packages qualify variants. Core roles (`Result`, `Capacity`, the
+capability types) are fixed by definition path.
 
 ```hirsel
 fn digits(s: String) -> Result[u64, ParseError] { int.parse(s) }

@@ -398,16 +398,17 @@ impl<'a> Program<'a> {
     /// current module, then the prelude. At either level, a record takes
     /// precedence over variants, and of several types that declare the variant
     /// the one that alone takes `arity` payloads is meant.
-    fn bare_constructor(
+    fn select_constructor(
         &self,
         from: ModuleId,
         name: Symbol,
+        module: Option<ModuleId>,
         arity: usize,
     ) -> Result<(DeclId, Option<u32>), String> {
         let text = self.index.symbols.text(name);
         let mut best: Option<(_, Vec<(DeclId, Option<u32>, bool)>)> = None;
         let mut elsewhere = None;
-        for id in self.index.constructor_candidates(from, name) {
+        for id in self.index.constructor_candidates(from, name, module) {
             let Some(Def::Type(d)) = self.by_definition[id.0 as usize] else {
                 continue;
             };
@@ -423,13 +424,13 @@ impl<'a> Program<'a> {
                 DeclBody::Alias(_) => continue,
             };
             let outside = decl.site.module != from;
-            if outside && (decl.opaque || !self.index.is_prelude(id)) {
+            if module.is_none() && outside && (decl.opaque || !self.index.is_prelude(id)) {
                 if case.is_some() && !decl.opaque {
                     elsewhere.get_or_insert(d);
                 }
                 continue;
             }
-            let rank = (outside, case.is_some());
+            let rank = (module.is_none() && outside, case.is_some());
             let found = (d, case, payloads == arity);
             match &mut best {
                 Some((first, same)) if *first == rank => {
@@ -476,7 +477,7 @@ impl<'a> Program<'a> {
 
     fn resource_constructor(&self, from: ModuleId, name: Symbol) -> Option<(DeclId, &[FieldDecl])> {
         self.index
-            .constructor_candidates(from, name)
+            .constructor_candidates(from, name, None)
             .find_map(|id| {
                 let Some(Def::Type(d)) = self.by_definition[id.0 as usize] else {
                     return None;

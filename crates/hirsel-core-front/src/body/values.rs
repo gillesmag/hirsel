@@ -410,7 +410,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             &Target::Definition(id) if self.p.constant_ids[id.0 as usize].is_some() => {
                 self.constant_path(n, self.p.constant_ids[id.0 as usize].unwrap(), u, want)
             }
-            &Target::ContextualConstructor { name } => self.construct_variant(n, name, &[], want),
+            &Target::ContextualConstructor { name, module } => {
+                self.construct_variant(n, name, module, &[], want)
+            }
             &Target::Definition(id) if u.projections.is_empty() => {
                 match self.p.by_definition[id.0 as usize] {
                     Some(Def::Fn(f)) => self.function_value(f as usize, n, want),
@@ -444,6 +446,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         &mut self,
         n: NodeId,
         name: hirsel_core_syntax::Symbol,
+        module: Option<ModuleId>,
         args: &[NodeId],
         want: Option<Want>,
     ) -> (TyId, Option<ValueId>) {
@@ -473,7 +476,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
                 _ => {
                     let from = p.modules[self.at.module as usize].id;
-                    let (d, case) = match p.bare_constructor(from, name, args.len()) {
+                    let (d, case) = match p.select_constructor(from, name, module, args.len()) {
                         Ok(found) => found,
                         Err(message) => {
                             self.refuse("LANG-7", n, message);
@@ -506,7 +509,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let from = p.modules[self.at.module as usize].id;
         let visible = p
             .index
-            .constructor_candidates(from, name)
+            .constructor_candidates(from, name, module)
             .any(|id| matches!(p.by_definition[id.0 as usize], Some(Def::Type(x)) if x == d));
         let text = p.index.symbols.text(name);
         let decl = &p.decls[d.index()];
@@ -520,7 +523,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         // FAIL-11, T1.2: a resource literal is itself the `Result`, so under an expected
         // `Result` its name is the resource type's, as with no expected type.
-        if found.is_none()
+        if module.is_none()
+            && found.is_none()
             && is_core_prelude(&decl.path, &["Result"])
             && let Some((r, fields)) = p.resource_constructor(from, name)
         {

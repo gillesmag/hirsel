@@ -16,8 +16,9 @@ pub(super) fn lookup_key(
         LookupScope::Modules(id) => (5, id.0),
         LookupScope::Children(id) => (6, id.0),
         LookupScope::Variants(id) => (7, id.0),
+        LookupScope::QualifiedVariants(id) => (8, id.0),
     };
-    ((id as u128) << 42)
+    ((id as u128) << 43)
         | (tag << 39)
         | ((construct as u128) << 38)
         | (((ns == Namespace::Value) as u128) << 37)
@@ -163,9 +164,9 @@ impl ResolutionScratch {
         };
         let versions = size.scopes as usize + size.binders as usize + 1;
         let scope_keys = if RECORD_LOCAL {
-            5 * versions + 5 * index.modules.len() + index.packages.len() + 5
+            5 * versions + 6 * index.modules.len() + index.packages.len() + 5
         } else {
-            5 * index.modules.len() + index.packages.len() + 5
+            6 * index.modules.len() + index.packages.len() + 5
         };
         let dedup_capacity = read_capacity.min(index.symbols.len().saturating_mul(scope_keys));
         self.slots.resize(index.symbols.len() * 2, u32::MAX);

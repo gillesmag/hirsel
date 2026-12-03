@@ -1,0 +1,28 @@
+// expect: run pick(true) = 17
+// expect: run pick(false) = 0
+// expect: run fixed() = 23
+fn pick(present: bool) -> u64 {
+    let choice = if present {
+        choices.Selected(17u64)
+    } else {
+        choices.Missing
+    }
+    match choice {
+        choices.Selected(value) => value
+        choices.Missing => 0
+    }
+}
+
+const SelectedChoice: choices.Choice = choices.Selected(23)
+
+fn fixed() -> u64 {
+    match SelectedChoice {
+        choices.Selected(value) => value
+        choices.Missing => 0
+    }
+}
+
+// fixture: source choices choices
+pub type Choice = Selected(u64) | Missing
+
+pub type Alternate = Selected(u64, u64) | Other
