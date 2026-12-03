@@ -471,6 +471,10 @@ def sample(compiler, state, addresses, digest, scratch, *, idle=True):
         packed_hosts = pack_host_pids(launcher) if not children else []
         if any(served != digest for _, _, served in replies.values()):
             raise RuntimeError("the Places do not serve the registered image")
+        wake_requests = {
+            work.name: {"start_to_ready_ms": (ended - started) / 1e6}
+            for work, (started, ended, _) in replies.items()
+        }
         if packed_hosts:
             wakes = {work: (ended - started) / 1e6 for work, (started, ended, _) in replies.items()}
             time.sleep(SETTLE_SECONDS)
@@ -498,6 +502,7 @@ def sample(compiler, state, addresses, digest, scratch, *, idle=True):
                 "metrics": result,
                 "samples": host_samples,
                 "image": digest,
+                "wake_requests": wake_requests,
                 "fd_roles": {
                     "host_total": dict(sorted(role_totals.items())),
                     "mean_per_place": {r: round(c / places, 4) for r, c in sorted(role_totals.items())},
@@ -530,6 +535,7 @@ def sample(compiler, state, addresses, digest, scratch, *, idle=True):
                 forked = forks[children[work]]
                 if not started <= forked < ended:
                     raise RuntimeError(f"{work.name} did not spawn between the request and its Ready reply")
+                wake_requests[work.name]["start_to_fork_ms"] = (forked - started) / 1e6
                 wakes[work] = (ended - forked) / 1e6
         time.sleep(SETTLE_SECONDS)
         samples = [dict(place=work.name, pid=pid, **proc_values(pid))
@@ -567,6 +573,7 @@ def sample(compiler, state, addresses, digest, scratch, *, idle=True):
         "metrics": result,
         "samples": samples,
         "image": digest,
+        "wake_requests": wake_requests,
         "fd_roles": {
             "mean_per_place": fd_roles_mean,
             "sum_mean": round(sum(fd_roles_mean.values()), 4),
