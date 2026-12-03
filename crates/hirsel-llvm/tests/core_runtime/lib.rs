@@ -83,24 +83,6 @@ pub unsafe extern "C" fn hirsel_core_test_attempts(
     unsafe { (&*context).admission_attempts() }
 }
 
-/// Advance the real test injector once, restoring the empty reservation before
-/// emitted admission mutates the balances itself.
-/// # Safety
-/// The fixture exclusively borrows its live context.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_test_probe_admission(
-    context: *mut hirsel_rt_kernel::Context,
-    charge: u64,
-) -> bool {
-    // SAFETY: fixture owns this live context for the duration of the call.
-    let context = unsafe { &mut *context };
-    if context.limit_enter(charge).is_err() {
-        return false;
-    }
-    context.limit_exit();
-    true
-}
-
 /// Launch a generated fixture that spawns language units on the real worker pool.
 #[unsafe(no_mangle)]
 pub extern "C" fn hirsel_core_test_launch_units(run: extern "C" fn() -> i32) -> i32 {

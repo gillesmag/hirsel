@@ -3,17 +3,42 @@ use super::*;
 #[test]
 fn every_memory_sample_admission_refusal_matches_the_evaluator() {
     let mut executions = 0;
-    for source in [
-        include_str!("../../../../hirsel-core-ir/samples/admission.core"),
-        include_str!("../../../../hirsel-core-ir/samples/cleanup.core"),
-        include_str!("../../../../hirsel-core-ir/samples/counted.core"),
-        include_str!("../../../../hirsel-core-ir/samples/failure.core"),
-        include_str!("../../../../hirsel-core-ir/samples/variants.core"),
+    // Each baseline contributes one run, plus a one-shot and persistent
+    // refusal for every attempted admission. The two f5 index probes in
+    // variants allocate nothing.
+    for (source, runs, attempts) in [
+        (
+            include_str!("../../../../hirsel-core-ir/samples/admission.core"),
+            11,
+            27,
+        ),
+        (
+            include_str!("../../../../hirsel-core-ir/samples/cleanup.core"),
+            13,
+            26,
+        ),
+        (
+            include_str!("../../../../hirsel-core-ir/samples/counted.core"),
+            2,
+            4,
+        ),
+        (
+            include_str!("../../../../hirsel-core-ir/samples/failure.core"),
+            5,
+            4,
+        ),
+        (
+            include_str!("../../../../hirsel-core-ir/samples/variants.core"),
+            9,
+            10,
+        ),
     ] {
         let module = text::parse(source).unwrap();
         wf::module(&module).unwrap();
         let mut cases = Vec::new();
-        for case in sample_cases(&module, source) {
+        let baseline_cases = sample_cases(&module, source);
+        assert_eq!(baseline_cases.len(), runs);
+        for case in baseline_cases {
             let baseline = eval::run(&module, case.function, &case.args, case.limit);
             for nth in 1..=baseline.admissions {
                 for later in [false, true] {
@@ -27,15 +52,10 @@ fn every_memory_sample_admission_refusal_matches_the_evaluator() {
             }
             cases.push(case);
         }
+        assert_eq!(cases.len(), runs + 2 * attempts);
         executions += cases.len();
         agree_cases(&module, &cases, true);
     }
-    // Each run contributes one baseline plus two injections per admission attempt.
-    // Reading the sample paths gives (runs, attempts): admission (11, 27),
-    // cleanup (13, 26), counted (2, 4), failure (5, 4), variants (7, 10).
-    // Both admission f2 runs attempt the initial allocation, bound entry (MEM-25)
-    // and growth (MEM-26). The 16-byte bound refuses growth, the 32-byte bound
-    // admits it. Replacing the old single f2 run with those two adds seven cases.
-    assert_eq!(executions, 180);
+    assert_eq!(executions, 182);
     println!("whole memory sample executions including every admission refusal: {executions}");
 }

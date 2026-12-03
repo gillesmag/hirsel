@@ -55,7 +55,7 @@ pub unsafe extern "C" fn hirsel_core_test_inline_admission(
 /// LLVM's probe returns whether the inline admission may proceed.
 /// # Safety
 /// Context is the running task's, borrowed for the probe.
-#[cfg(all(feature = "charge-observation", not(feature = "testing")))]
+#[cfg(any(feature = "charge-observation", feature = "testing"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_probe_admission(
     context: *const crate::Context,

@@ -1575,7 +1575,7 @@ fn terminal_results_forward_without_abandoning_cleanup_or_local_arguments() {
     // Pair has two leaves, so its destination crosses the call as scalars: the
     // terminal call's results are this function's results, with no local copy.
     assert!(ir.contains(&format!(
-        "tail call {{ i64, i64, i8 }} @{}(ptr %context,",
+        "tail call {{ i64, i64, i8 }} @{}.body(",
         symbol(&module, FuncId(2))
     )));
     assert!(!ir.contains(&format!(
