@@ -1,0 +1,752 @@
+// Schemas. A schema is bytes: a version byte (3), the definitions (a u32 count, then
+// each), then the root type. A type is an opcode byte: 0 (), 1 bool, 2 char, 3-6 u8-u64,
+// 7-10 i8-i64, 11 f32, 12 f64, 13 String, 14 List and its element, 15 Map, its key and
+// value, 16 Option and its type, 17 Result, its ok and error types, 18 a tuple (a u32
+// arity, then the components), 19 a definition (its u32 index). A definition is its
+// nominal path, its type arguments (a u32 count, then each), a kind byte and a body:
+// 0 record (a u32 entry count, then per entry 0 for a field or 1 for a removed one, its
+// name and type), 1 sum (a u32 variant count, then per variant 0, or 1 for a removed one,
+// its name, a u32 field count and the field types), 2 via (the type it is written as).
+// A name is a u32 byte count and UTF-8. Definitions are numbered in the order a
+// depth-first walk from the root first meets them, so a type has one schema; defaults
+// are the reader's, never in the bytes.
+/// A schema being built: what a codec's schema function writes into.
+pub opaque type Schema: shareable + send {
+    cur: Bytes,
+    saved: List[Bytes],
+    open: List[u64],
+    keys: List[Bytes],
+    defs: List[Bytes],
+    defaults: List[SchemaDefault],
+    aliases: List[SchemaAlias],
+    storage: Option[codec_storage.Graph],
+    can_refuse: bool
+}
+
+pub type SchemaDefault: shareable + send {
+    def: u64,
+    field: String,
+    value: Bytes
+}
+
+/// An earlier name the reader declares with `was` (SEM-10): of the field or variant
+/// `entry` of definition `def`, or of the definition's path when `entry` is empty.
+/// Like a default it is the reader's, never in the schema bytes.
+pub type SchemaAlias: shareable + send {
+    def: u64,
+    entry: String,
+    old: String
+}
+
+fn opcode(mut s: Schema, x: u8) {
+    put_byte(mut s.cur, x)
+}
+
+fn name(mut s: Schema, n: String) -> Result[(), EncodeError] {
+    put_string(mut s.cur, n)
+}
+
+fn storage_builder(key: bool) -> Schema noalloc {
+    let mut s = builder()
+    s.storage = Some(codec_storage.new(key))
+    take s
+}
+
+fn storage_mode(s: Schema) -> bool noalloc {
+    match s.storage {
+        Some(_) => true,
+        None => false
+    }
+}
+
+// `framed` is the type text of a Codec[T] or Key[T] (code.type_text).
+fn storage_enter(mut s: Schema, framed: Bytes) -> Option[(u64, Option[u64])] {
+    let offset = list.len(s.cur)
+    if let Some(mut g) = s.storage {
+        codec_storage.enter(mut g, framed, offset)
+    } else {
+        None
+    }
+}
+
+fn storage_leave(mut s: Schema, i: u64, parent: Option[u64], take saved: Bytes) noalloc {
+    let descriptor = replace(mut s.cur, take saved)
+    if let Some(mut g) = s.storage {
+        codec_storage.leave(mut g, i, parent, take descriptor)
+    }
+}
+
+fn storage_external(mut s: Schema, digest: Option[Inline[u8, 32]]) {
+    match digest {
+        Some(b) => {
+            put_byte(mut s.cur, 0)
+            for i in 0u64 .. 32u64 {
+                put_byte(mut s.cur, b[i])
+            }
+        }
+        None => {
+            if let Some(mut g) = s.storage {
+                codec_storage.unavailable(mut g)
+            }
+        }
+    }
+}
+
+fn storage_family(mut data: Bytes, family: String, version: u32) {
+    result.unwrap(put_string(mut data, family))
+    put_u32(mut data, version)
+}
+
+fn schema_atom(mut s: Schema, tag: u8, family: String, version: u32, key_family: String,
+    key_version: u32) {
+    if let Some(g) = s.storage {
+        if codec_storage.is_key(g) {
+            storage_family(mut s.cur, key_family, key_version)
+        } else {
+            storage_family(mut s.cur, family, version)
+        }
+    } else {
+        opcode(mut s, tag)
+    }
+}
+
+fn storage_nominal(mut s: Schema, family: String, version: u32) {
+    storage_family(mut s.cur, family, version)
+    if let Some(mut g) = s.storage {
+        codec_storage.nominal(mut g)
+    }
+    if let Some(g) = s.storage {
+        let path = codec_storage.path(g)
+        result.unwrap(codec_sink.put_count(mut s.cur, list.len(path)))
+        list.append(mut s.cur, path)
+    }
+}
+
+fn storage_field_end(mut s: Schema) {
+    if storage_mode(s) {
+        put_byte(mut s.cur, 0)
+    }
+}
+
+// The checker emits a revision carrier for a via codec's named `to` function.
+fn storage_to[T](_owner: Codec[T], _to: fn(T)) -> StaticFn[fn(T)] noalloc {
+    fail("storage_to is emitted by the checker")
+}
+
+const VIA_RULE: u32 = 1
+
+fn storage_via[T, R, E](mut s: Schema, c: Codec[R], owner: Codec[T], to: StaticFn[fn(T)],
+    from: StaticFn[fn(take R) -> Result[T, E]]) -> Result[(), EncodeError] {
+    storage_nominal(mut s, "via", VIA_RULE)
+    storage_via_body(mut s, c, owner, to, from)
+}
+
+const VIA_WAS_RULE: u32 = 1
+
+// A `via` type declared `was`: k earlier paths follow, each by `was_path`, then
+// `storage_via_body`.
+fn storage_via_was(mut s: Schema, k: u64) -> Result[(), EncodeError] {
+    storage_nominal(mut s, "via.was", VIA_WAS_RULE)
+    codec_sink.put_count(mut s.cur, k)
+}
+
+fn storage_via_body[T, R, E](mut s: Schema, c: Codec[R], _owner: Codec[T], to: StaticFn[fn(T)],
+    from: StaticFn[fn(take R) -> Result[T, E]]) -> Result[(), EncodeError] {
+    schema_of(mut s, c)?
+    let (Some(a), Some(b)) = (code.revision(to), code.revision(from)) else {
+        if let Some(mut g) = s.storage {
+            codec_storage.unavailable(mut g)
+        }
+        return Ok(())
+    }
+    list.append(mut s.cur, a)
+    list.append(mut s.cur, b)
+    Ok(())
+}
+
+const DESC_RULE: u32 = 1
+
+fn storage_desc[T](mut s: Schema, c: Codec[T]) -> Result[(), EncodeError] {
+    storage_family(mut s.cur, "desc", DESC_RULE)
+    schema_of(mut s, c)
+}
+
+const UNIT_RULE: u32 = 1
+
+const KEY_UNIT_RULE: u32 = 1
+
+pub fn schema_unit(mut s: Schema) {
+    schema_atom(mut s, 0, "unit", UNIT_RULE, "key.unit", KEY_UNIT_RULE)
+}
+
+const BOOL_RULE: u32 = 1
+
+const KEY_BOOL_RULE: u32 = 1
+
+pub fn schema_bool(mut s: Schema) {
+    schema_atom(mut s, 1, "bool", BOOL_RULE, "key.bool", KEY_BOOL_RULE)
+}
+
+const CHAR_RULE: u32 = 1
+
+pub fn schema_char(mut s: Schema) {
+    schema_atom(mut s, 2, "char", CHAR_RULE, "", 0)
+}
+
+const U8_RULE: u32 = 1
+
+const KEY_U8_RULE: u32 = 1
+
+pub fn schema_u8(mut s: Schema) {
+    schema_atom(mut s, 3, "u8", U8_RULE, "key.u8", KEY_U8_RULE)
+}
+
+const U16_RULE: u32 = 1
+
+const KEY_U16_RULE: u32 = 1
+
+pub fn schema_u16(mut s: Schema) {
+    schema_atom(mut s, 4, "u16", U16_RULE, "key.u16", KEY_U16_RULE)
+}
+
+const U32_RULE: u32 = 1
+
+const KEY_U32_RULE: u32 = 1
+
+pub fn schema_u32(mut s: Schema) {
+    schema_atom(mut s, 5, "u32", U32_RULE, "key.u32", KEY_U32_RULE)
+}
+
+const U64_RULE: u32 = 1
+
+const KEY_U64_RULE: u32 = 1
+
+pub fn schema_u64(mut s: Schema) {
+    schema_atom(mut s, 6, "u64", U64_RULE, "key.u64", KEY_U64_RULE)
+}
+
+const I8_RULE: u32 = 1
+
+const KEY_I8_RULE: u32 = 1
+
+pub fn schema_i8(mut s: Schema) {
+    schema_atom(mut s, 7, "i8", I8_RULE, "key.i8", KEY_I8_RULE)
+}
+
+const I16_RULE: u32 = 1
+
+const KEY_I16_RULE: u32 = 1
+
+pub fn schema_i16(mut s: Schema) {
+    schema_atom(mut s, 8, "i16", I16_RULE, "key.i16", KEY_I16_RULE)
+}
+
+const I32_RULE: u32 = 1
+
+const KEY_I32_RULE: u32 = 1
+
+pub fn schema_i32(mut s: Schema) {
+    schema_atom(mut s, 9, "i32", I32_RULE, "key.i32", KEY_I32_RULE)
+}
+
+const I64_RULE: u32 = 1
+
+const KEY_I64_RULE: u32 = 1
+
+pub fn schema_i64(mut s: Schema) {
+    schema_atom(mut s, 10, "i64", I64_RULE, "key.i64", KEY_I64_RULE)
+}
+
+const F32_RULE: u32 = 1
+
+pub fn schema_f32(mut s: Schema) {
+    schema_atom(mut s, 11, "f32", F32_RULE, "", 0)
+}
+
+const F64_RULE: u32 = 1
+
+pub fn schema_f64(mut s: Schema) {
+    schema_atom(mut s, 12, "f64", F64_RULE, "", 0)
+}
+
+const STRING_RULE: u32 = 1
+
+const KEY_STRING_RULE: u32 = 1
+
+pub fn schema_string(mut s: Schema) {
+    schema_atom(mut s, 13, "string", STRING_RULE, "key.string", KEY_STRING_RULE)
+}
+
+/// The type c writes, in place: a field's, an element's, a type argument's.
+pub fn schema_of[T](mut s: Schema, c: Codec[T]) -> Result[(), EncodeError] {
+    if storage_mode(s) {
+        if !c.structural {
+            let revisions = codec_storage.revisions(code.revision(c.encoder),
+                code.revision(c.decoder), code.revision(c.describer))
+            storage_external(mut s,
+                codec_storage.opaque_fingerprint(revisions, c.smallest, c.empty))
+            return Ok(())
+        }
+        let Some((i, parent)) = storage_enter(mut s, code.type_text(c)) else {
+            return Ok(())
+        }
+        let saved = replace(mut s.cur, list.new())
+        (code.callable(c.describer))(mut s, c)?
+        storage_leave(mut s, i, parent, take saved)
+        return Ok(())
+    }
+    s.can_refuse = s.can_refuse || !c.structural
+    (code.callable(c.describer))(mut s, c)
+}
+
+/// Whether this codec includes a decoder supplied by application code or a removed sum variant.
+pub fn needs_validation[T](c: Codec[T]) -> Result[bool, EncodeError] {
+    Ok(!c.structural || built(c)?.can_refuse)
+}
+
+const LIST_RULE: u32 = 2
+
+pub fn schema_list[T](mut s: Schema, c: Codec[T]) -> Result[(), EncodeError] {
+    schema_atom(mut s, 14, "list", LIST_RULE, "", 0)
+    schema_of(mut s, c)
+}
+
+const MAP_RULE: u32 = 1
+
+pub fn schema_map[K: key, V](mut s: Schema, ck: Codec[K], cv: Codec[V]) -> Result[(), EncodeError] {
+    schema_atom(mut s, 15, "map", MAP_RULE, "", 0)
+    schema_of(mut s, ck)?
+    schema_of(mut s, cv)
+}
+
+const OPTION_RULE: u32 = 1
+
+pub fn schema_option[T](mut s: Schema, c: Codec[T]) -> Result[(), EncodeError] {
+    schema_atom(mut s, 16, "option", OPTION_RULE, "", 0)
+    schema_of(mut s, c)
+}
+
+const RESULT_RULE: u32 = 1
+
+pub fn schema_result[T, E](mut s: Schema, ct: Codec[T], ce: Codec[E]) -> Result[(), EncodeError] {
+    schema_atom(mut s, 17, "result", RESULT_RULE, "", 0)
+    schema_of(mut s, ct)?
+    schema_of(mut s, ce)
+}
+
+const TUPLE_RULE: u32 = 1
+
+const KEY_TUPLE_RULE: u32 = 1
+
+/// A tuple of n components; schema_of each follows.
+pub fn schema_tuple(mut s: Schema, n: u64) -> Result[(), EncodeError] {
+    schema_atom(mut s, 18, "tuple", TUPLE_RULE, "key.tuple", KEY_TUPLE_RULE)
+    codec_sink.put_count(mut s.cur, n)
+}
+
+/// Starts the definition of a nominal type at its path; then its type arguments
+/// (`argument`), then `record`, `sum` or `via`, its entries and `close`.
+pub fn define(mut s: Schema, path: String, arguments: u64) -> Result[(), EncodeError] {
+    if storage_mode(s) {
+        return Ok(())
+    }
+    let parent = replace(mut s.cur, list.new())
+    push_own(mut s.saved, take parent)
+    name(mut s, path)?
+    codec_sink.put_count(mut s.cur, arguments)
+}
+
+/// One type argument of the definition begun by `define`.
+pub fn argument[T](mut s: Schema, c: Codec[T]) -> Result[(), EncodeError] {
+    if storage_mode(s) {
+        return Ok(())
+    }
+    (code.callable(c.describer))(mut s, c)
+}
+
+/// A record of n entries (fields and removed fields). Ok(true) when the definition is
+/// already written: its reference is, and the schema function returns at once.
+const RECORD_RULE: u32 = 1
+
+pub fn record(mut s: Schema, n: u64) -> Result[bool, EncodeError] {
+    if storage_mode(s) {
+        storage_nominal(mut s, "record", RECORD_RULE)
+        codec_sink.put_count(mut s.cur, n)?
+        return Ok(false)
+    }
+    body(mut s, 0, n)
+}
+
+/// A sum of n variants, live and removed, in declared order; as `record`.
+const SUM_RULE: u32 = 1
+
+pub fn sum(mut s: Schema, n: u64) -> Result[bool, EncodeError] {
+    if storage_mode(s) {
+        storage_nominal(mut s, "sum", SUM_RULE)
+        codec_sink.put_count(mut s.cur, n)?
+        return Ok(false)
+    }
+    body(mut s, 1, n)
+}
+
+const RECORD_WAS_RULE: u32 = 1
+
+/// As `record`, for a type declared `was`: its k earlier definition paths follow, each
+/// by `was_path`, in ascending byte order, before the entries.
+pub fn record_was(mut s: Schema, n: u64, k: u64) -> Result[bool, EncodeError] {
+    if storage_mode(s) {
+        storage_nominal(mut s, "record.was", RECORD_WAS_RULE)
+        codec_sink.put_count(mut s.cur, n)?
+        codec_sink.put_count(mut s.cur, k)?
+        return Ok(false)
+    }
+    body(mut s, 0, n)
+}
+
+const SUM_WAS_RULE: u32 = 1
+
+/// As `sum`, for a type declared `was`; as `record_was`.
+pub fn sum_was(mut s: Schema, n: u64, k: u64) -> Result[bool, EncodeError] {
+    if storage_mode(s) {
+        storage_nominal(mut s, "sum.was", SUM_WAS_RULE)
+        codec_sink.put_count(mut s.cur, n)?
+        codec_sink.put_count(mut s.cur, k)?
+        return Ok(false)
+    }
+    body(mut s, 1, n)
+}
+
+/// An earlier definition path of the definition being defined (SEM-10 `was`): a writer's
+/// definition at that path resolves against this one.
+pub fn was_path(mut s: Schema, old: String) -> Result[(), EncodeError] {
+    was(mut s, "", old)
+}
+
+/// An earlier name of the field or variant `entry` just begun by `field_was` or
+/// `variant_was` (SEM-10 `was`), before its type or payload types.
+pub fn was(mut s: Schema, entry: String, old: String) -> Result[(), EncodeError] {
+    if storage_mode(s) {
+        return name(mut s, old)
+    }
+    let def = s.open[list.len(s.open) - 1]
+    let named = string.from(entry)
+    let copied = string.from(old)
+    list.push(mut s.aliases, SchemaAlias(def, entry: take named, old: take copied))
+    Ok(())
+}
+
+/// A `codec via R` type; schema_of R's codec follows, then `close`.
+pub fn via(mut s: Schema) -> Result[bool, EncodeError] {
+    s.can_refuse = true
+    body(mut s, 2, 1)
+}
+
+// The definition's identity is its path and arguments, the bytes `define` began. A known
+// one is a reference in the enclosing type; a new one takes the next index, its
+// reference goes to the enclosing type and its body follows.
+fn body(mut s: Schema, kind: u8, n: u64) -> Result[bool, EncodeError] {
+    let count = list.len(s.keys)
+    let mut index: u64 = 0
+    while index < count && s.keys[index] != s.cur {
+        index += 1
+    }
+    if index < count {
+        restore(mut s)
+        reference(mut s.cur, index)?
+        return Ok(true)
+    }
+    let mut key: Bytes = list.with_capacity(list.len(s.cur))
+    let _ = list.append(mut key, s.cur)
+    push_own(mut s.keys, take key)
+    push_own(mut s.defs, list.new())
+    push_plain(mut s.open, index)
+    let mut parent = replace(mut s.cur, list.new())
+    let referenced = match list.pop(mut s.saved) {
+        Some(p) => {
+            let mut q = take p
+            let wrote = reference(mut q, index)
+            let _ = list.push(mut s.saved, take q)
+            wrote
+        }
+        None => Ok(())
+    }
+    let _ = replace(mut s.cur, take parent)
+    referenced?
+    opcode(mut s, kind)
+    if kind != 2 {
+        codec_sink.put_count(mut s.cur, n)?
+    }
+    Ok(false)
+}
+
+fn reference(mut b: Bytes, index: u64) -> Result[(), EncodeError] {
+    put_byte(mut b, 19)
+    codec_sink.put_count(mut b, index)
+}
+
+// The enclosing type's bytes become current again.
+fn restore(mut s: Schema) noalloc {
+    let parent = match list.pop(mut s.saved) {
+        Some(p) => take p,
+        None => list.new()
+    }
+    let _ = replace(mut s.cur, take parent)
+}
+
+/// Ends the definition begun by the latest `define` that `record`, `sum` or `via` left open.
+pub fn close(mut s: Schema) noalloc {
+    if storage_mode(s) {
+        return
+    }
+    let index = match list.pop(mut s.open) {
+        Some(i) => i,
+        None => return
+    }
+    let parent = match list.pop(mut s.saved) {
+        Some(p) => take p,
+        None => list.new()
+    }
+    let done = replace(mut s.cur, take parent)
+    let _ = list.set(mut s.defs, index, take done)
+}
+
+/// A field of the record being defined, in declaration order; its type follows (a
+/// `schema_` call).
+pub fn field(mut s: Schema, path: String) -> Result[(), EncodeError] {
+    opcode(mut s, 0)
+    name(mut s, path)
+}
+
+/// A field of type F with a default: the reader's value when the writer's schema lacks
+/// the field. Writes the type too.
+pub fn field_default[F](mut s: Schema, path: String, c: Codec[F], v: F) -> Result[(), EncodeError] {
+    field(mut s, path)?
+    schema_of(mut s, c)?
+    default_value(mut s, path, c, v)
+}
+
+/// The default of the field `path`, after its type: the reader's value when the writer's
+/// schema lacks the field.
+pub fn default_value[F](mut s: Schema, path: String, c: Codec[F], v: F) -> Result[(), EncodeError] {
+    if storage_mode(s) {
+        let mut value: Bytes = list.new()
+        encode(c, mut value, v)?
+        put_byte(mut s.cur, 1)
+        codec_sink.put_count(mut s.cur, list.len(value))?
+        list.append(mut s.cur, value)
+        return Ok(())
+    }
+    let def = s.open[list.len(s.open) - 1]
+    let mut value: Bytes = list.new()
+    encode(c, mut value, v)?
+    let copied = string.from(path)
+    list.push(mut s.defaults, SchemaDefault(def, field: take copied, value: take value))
+    Ok(())
+}
+
+/// A removed field of the record being defined, where the field was; its type follows
+/// (a `schema_` call), resolved against a writer's field of that name (SEM-10).
+pub fn removed_field(mut s: Schema, path: String) -> Result[(), EncodeError] {
+    opcode(mut s, 1)
+    name(mut s, path)
+}
+
+/// A field, or with `removed` a removed field, that has k earlier names: each follows by
+/// `was`, in ascending byte order, then its type as after `field`.
+pub fn field_was(mut s: Schema, path: String, removed: bool, k: u64) -> Result[(), EncodeError] {
+    if storage_mode(s) {
+        if removed {
+            opcode(mut s, 3)
+        } else {
+            opcode(mut s, 2)
+        }
+        name(mut s, path)?
+        return codec_sink.put_count(mut s.cur, k)
+    }
+    if removed {
+        removed_field(mut s, path)
+    } else {
+        field(mut s, path)
+    }
+}
+
+/// A variant with n fields, or with `removed` a removed one, that has k earlier names:
+/// each follows by `was`, in ascending byte order, then schema_of each field.
+pub fn variant_was(mut s: Schema, path: String, removed: bool, n: u64, k: u64) -> Result[(),
+    EncodeError] {
+    if storage_mode(s) {
+        if removed {
+            opcode(mut s, 3)
+        } else {
+            opcode(mut s, 2)
+        }
+        name(mut s, path)?
+        codec_sink.put_count(mut s.cur, n)?
+        return codec_sink.put_count(mut s.cur, k)
+    }
+    if removed {
+        removed_variant(mut s, path, n)
+    } else {
+        variant(mut s, path, n)
+    }
+}
+
+/// A removed variant of the sum being defined, with n fields; schema_of each follows.
+pub fn removed_variant(mut s: Schema, path: String, n: u64) -> Result[(), EncodeError] {
+    s.can_refuse = true
+    opcode(mut s, 1)
+    name(mut s, path)?
+    codec_sink.put_count(mut s.cur, n)
+}
+
+/// A live variant of the sum being defined, with n fields; schema_of each follows.
+pub fn variant(mut s: Schema, path: String, n: u64) -> Result[(), EncodeError] {
+    opcode(mut s, 0)
+    name(mut s, path)?
+    codec_sink.put_count(mut s.cur, n)
+}
+
+fn push_own[T](mut xs: List[T], take x: T) {
+    list.push(mut xs, take x)
+}
+
+fn push_plain(mut xs: List[u64], x: u64) {
+    list.push(mut xs, x)
+}
+
+fn builder() -> Schema noalloc {
+    Schema(cur: list.new(), saved: list.new(), open: list.new(), keys: list.new(), defs: list.new(),
+        defaults: list.new(), aliases: list.new(), storage: None, can_refuse: false)
+}
+
+fn built[T](c: Codec[T]) -> Result[Schema, EncodeError] {
+    let mut s = builder()
+    (code.callable(c.describer))(mut s, c)?
+    Ok(take s)
+}
+
+fn finish(s: Schema, version: u8, mut out: Bytes) -> Result[(), EncodeError] {
+    let _ = codec_sink.checked_count(list.len(s.defs))?
+    let mut size: u64 = 5 + list.len(s.cur)
+    for d in s.defs {
+        size += list.len(d)
+    }
+    list.reserve(mut out, size)
+    put_byte(mut out, version)
+    result.unwrap(codec_sink.put_count(mut out, list.len(s.defs)))
+    for d in s.defs {
+        list.append(mut out, d)
+    }
+    list.append(mut out, s.cur)
+    Ok(())
+}
+
+/// Appends the schema c writes: what a store keeps beside the bytes. An error leaves out at
+/// its entry length. Ex: `codec.schema(rows, mut out)?`
+pub fn schema[T](c: Codec[T], mut out: Bytes) -> Result[(), EncodeError] {
+    let s = built(c)?
+    finish(s, 3, mut out)
+}
+
+/// Builds a codec description with its reader defaults. The schema views below
+/// borrow the description, which remains valid across value transcodes.
+pub fn describe[T](c: Codec[T]) -> Result[Schema, EncodeError] {
+    built(c)
+}
+
+/// The root type expression of a completed description.
+pub fn schema_root(s: Schema) -> View[Bytes] in s noalloc {
+    view s.cur
+}
+
+/// The number of nominal definitions in a completed description.
+pub fn schema_definitions(s: Schema) -> u64 noalloc {
+    list.len(s.defs)
+}
+
+/// A definition's whole description: its u32-prefixed nominal path, its u32 argument count and
+/// argument types, then the kind byte and body that `schema_definition` returns.
+pub fn schema_nominal(s: Schema, index: u64) -> View[Bytes] in s noalloc {
+    let d = s.defs[index]
+    list.slice(d, 0, list.len(d))
+}
+
+/// Definition bytes starting with the kind byte, after the nominal path and arguments.
+pub fn schema_definition(s: Schema, index: u64) -> View[Bytes] in s noalloc {
+    let d = s.defs[index]
+    list.slice(d, kind_at(d, 0), list.len(d))
+}
+
+/// Reads a u32 count, byte length or definition index from a description.
+pub fn schema_word(b: Bytes, offset: u64) -> u64 noalloc {
+    count_at(b, offset)
+}
+
+/// The end offset of the type expression at at in a completed description.
+pub fn schema_next(b: Bytes, at: u64) -> u64 noalloc {
+    skip(b, at)
+}
+
+/// A declared field's pre-encoded default, when the description has one.
+pub fn schema_default(s: Schema, def: u64, field_name: String) -> Option[View[Bytes]] in s noalloc {
+    for d in s.defaults {
+        if d.def == def && d.field == field_name {
+            return Some(view d.value)
+        }
+    }
+    None
+}
+
+/// A completed description's encoded reader defaults, separate from its canonical schema.
+pub fn schema_defaults(s: Schema) -> View[List[SchemaDefault]] in s noalloc {
+    view s.defaults
+}
+
+/// Restores a description from canonical schema bytes and its separately encoded defaults.
+pub fn restore_schema(raw: Bytes, take defaults: List[SchemaDefault]) -> Result[Schema,
+    DecodeError] {
+    let mut offsets: List[u64] = list.new()
+    let root = scan(raw, 0u64, list.len(raw), mut offsets) ?=> Schema
+    let mut defs: List[Bytes] = list.with_capacity(list.len(offsets))
+    for i in 0u64 .. list.len(offsets) {
+        let start = offsets[i]
+        let end = if i + 1u64 < list.len(offsets) {
+            offsets[i + 1u64]
+        } else {
+            root
+        }
+        let mut row: Bytes = list.with_capacity(end - start)
+        list.append(mut row, list.slice(raw, start, end))
+        list.push(mut defs, take row)
+    }
+    for item in defaults {
+        if item.def >= list.len(defs) {
+            return Error(Schema(0u64))
+        }
+    }
+    let mut expression: Bytes = list.with_capacity(list.len(raw) - root)
+    list.append(mut expression, list.slice(raw, root, list.len(raw)))
+    Ok(Schema(cur: take expression, saved: list.new(), open: list.new(), keys: list.new(),
+        defs: take defs, defaults: take defaults, aliases: list.new(), storage: None,
+        can_refuse: false))
+}
+
+/// The stable fingerprint of c's schema: CRC-64-AVRO (Rabin) of its bytes, so equal
+/// schemas, tombstones and variant order included, have equal fingerprints.
+pub fn schema_fingerprint[T](c: Codec[T]) -> Result[u64, EncodeError] {
+    let mut b: Bytes = list.new()
+    schema(c, mut b)?
+    Ok(fingerprint_of(b))
+}
+
+/// CRC-64-AVRO of the canonical schema bytes.
+pub fn fingerprint_of(b: Bytes) -> u64 noalloc {
+    crc64avro.fingerprint(b)
+}
+
+/// A definition's nominal path, as SEM-10 writes it: the package, module and type names
+/// joined by `.`. Ex: `fixture.main.Order`.
+pub fn schema_path(s: Schema, index: u64) -> View[Bytes] in s noalloc {
+    let d = s.defs[index]
+    list.slice(d, 4, 4 + count_at(d, 0))
+}

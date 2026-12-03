@@ -1,0 +1,367 @@
+// Keys. A key's bytes sort, compared bytewise, as its values do, and no key's bytes are
+// a proper prefix of another's, so a tuple key is its components' bytes concatenated.
+// Unsigned integers big-endian at their width; signed ones the same with the sign bit
+// flipped; bool one byte, 0 or 1; String and Bytes their bytes with each 0x00 written
+// 0x00 0xff, then 0x00 0x00. A key schema is a schema whose version byte is 4.
+/// Reverses the order of its value. Value codecs write the wrapped value.
+pub type Desc[T]: codec + key + ordered + shareable + send via T(to: desc_value, from: make_desc) {
+    value: T
+}
+
+fn desc_value[T](x: Desc[T]) -> View[T] in x noalloc {
+    view x.value
+}
+
+fn make_desc[T](take x: T) -> Result[Desc[T], DecodeError] {
+    Ok(Desc(value: take x))
+}
+
+pub type KeySink = key_sink.Sink
+
+/// The key codec of T. Generated key codecs and the built-in ones below are the makers.
+pub opaque type Key[T] {
+    encoder: StaticFn[fn(T, KeySink) -> ()],
+    decoder: StaticFn[fn(Bytes, mut u64) -> Result[T, DecodeError]],
+    describer: StaticFn[fn(mut Schema) -> Result[(), EncodeError]],
+    structural: bool
+}
+
+/// The ordered key codec of T. The checker selects the maker per instance.
+pub fn key_of[T]() -> Key[T] noalloc {
+    key_of()
+}
+
+fn key_unit() -> Key[()] noalloc {
+    Key(encoder: code.describe(key_sink.write_unit), decoder: code.describe(take_unit),
+        describer: code.describe(key_schema_unit), structural: true)
+}
+
+fn key_schema_unit(mut s: Schema) -> Result[(), EncodeError] {
+    schema_unit(mut s);
+    Ok(())
+}
+
+fn put_key_desc[T](x: Desc[T], key: Key[T], out: KeySink) {
+    key_sink.reversed(key.encoder, x.value, out)
+}
+
+fn take_key_desc[T](b: Bytes, mut at: u64, key: Key[T]) -> Result[Desc[T], DecodeError] {
+    let mut raw: Bytes = clone(b)
+    for i in at .. list.len(raw) {
+        let byte = raw[i] ^ 0xff
+        let _ = list.set(mut raw, i, byte)
+    }
+    let value = take_key_with(raw, mut at, key)?
+    Ok(Desc(value: take value))
+}
+
+const KEY_DESC_RULE: u32 = 1
+
+fn schema_desc(mut s: Schema) {
+    schema_atom(mut s, 21, "", 0, "key.desc", KEY_DESC_RULE)
+}
+
+/// A key codec from its parts. Ex: `codec.key_make(code.describe(id_put), code.describe(id_take), code.describe(id_schema))`
+pub fn key_make[T](e: StaticFn[fn(T, KeySink) -> ()], d: StaticFn[fn(Bytes, mut u64) -> Result[T,
+    DecodeError]], w: StaticFn[fn(mut Schema) -> Result[(), EncodeError]]) -> Key[T] noalloc {
+    Key(encoder: e, decoder: d, describer: w, structural: false)
+}
+
+/// Appends x's key bytes to out. Fails: Capacity; out then holds a prefix of them.
+pub fn encode_key[T](k: Key[T], mut out: Bytes, x: T) {
+    key_sink.append(k.encoder, mut out, x)
+}
+
+/// The exact length of this key's ordered encoding.
+pub fn encoded_key_len[T](k: Key[T], x: T) -> u64 {
+    key_sink.count(k.encoder, x)
+}
+
+/// Append within the key budget and the existing capacity.
+pub fn encode_key_bounded[T](k: Key[T], mut out: Bytes, x: T, max: u64) -> Result[(),
+    BoundedEncodeError] {
+    let n = encoded_key_len(k, x)
+    if n > max || n > list.capacity(out) - list.len(out) {
+        return Error(InsufficientSpace(n))
+    }
+    encode_key(k, mut out, x)
+    Ok(())
+}
+
+/// Decodes all of b as one key: exactly the bytes encode_key produces, as decode.
+pub fn decode_key[T](k: Key[T], b: Bytes) -> Result[T, DecodeError] {
+    let mut at: u64 = 0
+    match (code.callable(k.decoder))(b, mut at) {
+        Ok(x) => {
+            if at != list.len(b) {
+                return Error(Trailing(at))
+            }
+            Ok(take x)
+        }
+        Error(e) => Error(e),
+    }
+}
+
+/// Appends the key's schema: version 4, then the definitions and the type as `schema` writes
+/// them. An error leaves out at its entry length.
+pub fn key_schema[T](k: Key[T], mut out: Bytes) -> Result[(), EncodeError] {
+    let mut s = builder()
+    (code.callable(k.describer))(mut s)?
+    finish(s, 4, mut out)
+}
+
+/// A key component's type in a key schema: a tuple key's schema_tuple, then one per part.
+pub fn schema_key[T](mut s: Schema, k: Key[T]) -> Result[(), EncodeError] {
+    if storage_mode(s) {
+        if !k.structural {
+            storage_external(mut s, codec_storage.opaque_key_fingerprint(key_revision(k)))
+            return Ok(())
+        }
+        let Some((i, parent)) = storage_enter(mut s, code.type_text(k)) else {
+            return Ok(())
+        }
+        let saved = replace(mut s.cur, list.new())
+        (code.callable(k.describer))(mut s)?
+        storage_leave(mut s, i, parent, take saved)
+        return Ok(())
+    }
+    (code.callable(k.describer))(mut s)
+}
+
+/// A key component: what a generated tuple key calls per part.
+pub fn emit_key_with[T](x: T, k: Key[T], out: KeySink) {
+    (code.callable(k.encoder))(x, out)
+}
+
+pub fn take_key_with[T](b: Bytes, mut at: u64, k: Key[T]) -> Result[T, DecodeError] {
+    (code.callable(k.decoder))(b, mut at)
+}
+
+pub fn take_key_u8(b: Bytes, mut at: u64) -> Result[u8, DecodeError] noalloc {
+    take_u8(b, mut at)
+}
+
+pub fn take_key_u16(b: Bytes, mut at: u64) -> Result[u16, DecodeError] noalloc {
+    need(b, at, 2)?
+    let x: u16 = list.word_be(b, at)
+    at += 2
+    Ok(x)
+}
+
+pub fn take_key_u32(b: Bytes, mut at: u64) -> Result[u32, DecodeError] noalloc {
+    need(b, at, 4)?
+    let x: u32 = list.word_be(b, at)
+    at += 4
+    Ok(x)
+}
+
+pub fn take_key_u64(b: Bytes, mut at: u64) -> Result[u64, DecodeError] noalloc {
+    need(b, at, 8)?
+    let x: u64 = list.word_be(b, at)
+    at += 8
+    Ok(x)
+}
+
+pub fn take_key_i8(b: Bytes, mut at: u64) -> Result[i8, DecodeError] noalloc {
+    let x = take_u8(b, mut at)?
+    Ok(int.truncate(x ^ 0x80))
+}
+
+pub fn take_key_i16(b: Bytes, mut at: u64) -> Result[i16, DecodeError] noalloc {
+    let bits = take_key_u16(b, mut at)? ^ 0x8000
+    Ok(int.truncate(bits))
+}
+
+pub fn take_key_i32(b: Bytes, mut at: u64) -> Result[i32, DecodeError] noalloc {
+    let bits = take_key_u32(b, mut at)? ^ 0x80000000
+    Ok(int.truncate(bits))
+}
+
+pub fn take_key_i64(b: Bytes, mut at: u64) -> Result[i64, DecodeError] noalloc {
+    let x = take_key_u64(b, mut at)?
+    Ok(int.truncate(x ^ 0x8000000000000000))
+}
+
+pub fn take_key_bool(b: Bytes, mut at: u64) -> Result[bool, DecodeError] noalloc {
+    take_bool(b, mut at)
+}
+
+// The escaped run at `at`: how many bytes it unescapes to, and where its terminator ends.
+fn key_run(b: Bytes, at: u64) -> Result[(u64, u64), DecodeError] noalloc {
+    let mut i = at
+    let mut n: u64 = 0
+    loop {
+        if i >= list.len(b) {
+            return Error(Truncated(at))
+        }
+        if b[i] == 0 {
+            if i + 1 >= list.len(b) {
+                return Error(Truncated(at))
+            }
+            if b[i + 1] == 0 {
+                return Ok((n, i + 2))
+            }
+            if b[i + 1] != 0xff {
+                return Error(Invalid(i + 1))
+            }
+            i += 2
+        } else {
+            i += 1
+        }
+        n += 1
+    }
+}
+
+pub fn take_key_bytes(b: Bytes, mut at: u64) -> Result[Bytes, DecodeError] {
+    let (n, end) = key_run(b, at)?
+    let mut raw: Bytes = room(n)
+    let mut i = at
+    while i < end - 2 {
+        let _ = list.push(mut raw, b[i])
+        i += if b[i] == 0 {
+            2
+        } else {
+            1
+        }
+    }
+    at = end
+    Ok(take raw)
+}
+
+/// As take_key_bytes, then UTF-8; Utf8 at the encoded byte that stops being UTF-8.
+pub fn take_key_string(b: Bytes, mut at: u64) -> Result[String, DecodeError] {
+    let start = at
+    let raw = take_key_bytes(b, mut at)?
+    if let Error(e) = utf8.validate(raw) {
+        let mut zeros: u64 = 0
+        let mut i: u64 = 0
+        while i < e.valid_up_to {
+            if raw[i] == 0 {
+                zeros += 1
+            }
+            i += 1
+        }
+        return Error(Utf8(start + e.valid_up_to + zeros))
+    }
+    match string.from_utf8(take raw) {
+        Ok(s) => Ok(take s),
+        Error(_) => Error(Utf8(start))
+    }
+}
+
+const KEY_BYTES_RULE: u32 = 1
+
+fn schema_bytes_type(mut s: Schema) -> Result[(), EncodeError] {
+    if storage_mode(s) {
+        storage_family(mut s.cur, "key.bytes", KEY_BYTES_RULE)
+        return Ok(())
+    }
+    opcode(mut s, 14)
+    opcode(mut s, 3)
+    Ok(())
+}
+
+pub fn key_u8() -> Key[u8] noalloc {
+    Key(encoder: code.describe(key_sink.write_u8), decoder: code.describe(take_key_u8),
+        describer: code.describe(key_schema_u8), structural: true)
+}
+
+fn key_schema_u8(mut s: Schema) -> Result[(), EncodeError] {
+    schema_u8(mut s);
+    Ok(())
+}
+
+pub fn key_u16() -> Key[u16] noalloc {
+    Key(encoder: code.describe(key_sink.write_u16), decoder: code.describe(take_key_u16),
+        describer: code.describe(key_schema_u16), structural: true)
+}
+
+fn key_schema_u16(mut s: Schema) -> Result[(), EncodeError] {
+    schema_u16(mut s);
+    Ok(())
+}
+
+pub fn key_u32() -> Key[u32] noalloc {
+    Key(encoder: code.describe(key_sink.write_u32), decoder: code.describe(take_key_u32),
+        describer: code.describe(key_schema_u32), structural: true)
+}
+
+fn key_schema_u32(mut s: Schema) -> Result[(), EncodeError] {
+    schema_u32(mut s);
+    Ok(())
+}
+
+pub fn key_u64() -> Key[u64] noalloc {
+    Key(encoder: code.describe(key_sink.write_u64), decoder: code.describe(take_key_u64),
+        describer: code.describe(key_schema_u64), structural: true)
+}
+
+fn key_schema_u64(mut s: Schema) -> Result[(), EncodeError] {
+    schema_u64(mut s);
+    Ok(())
+}
+
+pub fn key_i8() -> Key[i8] noalloc {
+    Key(encoder: code.describe(key_sink.write_i8), decoder: code.describe(take_key_i8),
+        describer: code.describe(key_schema_i8), structural: true)
+}
+
+fn key_schema_i8(mut s: Schema) -> Result[(), EncodeError] {
+    schema_i8(mut s);
+    Ok(())
+}
+
+pub fn key_i16() -> Key[i16] noalloc {
+    Key(encoder: code.describe(key_sink.write_i16), decoder: code.describe(take_key_i16),
+        describer: code.describe(key_schema_i16), structural: true)
+}
+
+fn key_schema_i16(mut s: Schema) -> Result[(), EncodeError] {
+    schema_i16(mut s);
+    Ok(())
+}
+
+pub fn key_i32() -> Key[i32] noalloc {
+    Key(encoder: code.describe(key_sink.write_i32), decoder: code.describe(take_key_i32),
+        describer: code.describe(key_schema_i32), structural: true)
+}
+
+fn key_schema_i32(mut s: Schema) -> Result[(), EncodeError] {
+    schema_i32(mut s);
+    Ok(())
+}
+
+pub fn key_i64() -> Key[i64] noalloc {
+    Key(encoder: code.describe(key_sink.write_i64), decoder: code.describe(take_key_i64),
+        describer: code.describe(key_schema_i64), structural: true)
+}
+
+fn key_schema_i64(mut s: Schema) -> Result[(), EncodeError] {
+    schema_i64(mut s);
+    Ok(())
+}
+
+pub fn key_bool() -> Key[bool] noalloc {
+    Key(encoder: code.describe(key_sink.write_bool), decoder: code.describe(take_key_bool),
+        describer: code.describe(key_schema_bool), structural: true)
+}
+
+fn key_schema_bool(mut s: Schema) -> Result[(), EncodeError] {
+    schema_bool(mut s);
+    Ok(())
+}
+
+pub fn key_bytes() -> Key[Bytes] noalloc {
+    Key(encoder: code.describe(key_sink.write_bytes), decoder: code.describe(take_key_bytes),
+        describer: code.describe(schema_bytes_type), structural: true)
+}
+
+pub fn key_string() -> Key[String] noalloc {
+    Key(encoder: code.describe(key_sink.write_string), decoder: code.describe(take_key_string),
+        describer: code.describe(key_schema_string), structural: true)
+}
+
+fn key_schema_string(mut s: Schema) -> Result[(), EncodeError] {
+    schema_string(mut s);
+    Ok(())
+}

@@ -4,11 +4,6 @@
     "raise_revision": 4,
     "reason": "hirsel-fmt-width-wrap-3525"
   },
-  "core/std/codec.hirsel": {
-    "lines": 3337,
-    "raise_revision": 9,
-    "reason": "6389-decoder-dos: S10-F2 zero-width List refusal and bounded Map/transcode counts"
-  },
   "core/std/tests/codec.hirsel": {
     "lines": 3088,
     "raise_revision": 8,

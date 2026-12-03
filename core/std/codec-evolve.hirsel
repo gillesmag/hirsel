@@ -1,0 +1,1198 @@
+// The resolution planner compiles each pair of writer and reader types once.
+/// A codec ready to read bytes written under one writer's schema.
+pub opaque type Reader[T]: shareable + send {
+    c: Codec[T],
+    same: bool,
+    ops: List[u64],
+    defaults: List[SchemaDefault]
+}
+
+type Plan {
+    all: Bytes,
+    wlen: u64,
+    wdefs: List[u64],
+    rdefs: List[u64],
+    ops: List[u64],
+    memo: Map[(u64, u64), u64],
+    tasks: List[(u64, u64, u64)],
+    // Each task's place in the writer's type: (the task it came from or SKIP, step, a, b),
+    // the steps of `codec_mismatch.place`.
+    steps: List[(u64, u64, u64, u64)],
+    // The task being compiled, SKIP at the root, and the writer's root type.
+    at_task: u64,
+    root: u64,
+    faults: List[Mismatch],
+    defaults: List[SchemaDefault],
+    aliases: List[SchemaAlias],
+    has_never: bool
+}
+
+/// One part of a writer's schema that does not resolve against a reader's, with its
+/// field path (SEM-10; fields in `codec_mismatch`).
+pub type Mismatch = codec_mismatch.Mismatch
+
+pub type MismatchKind = codec_mismatch.MismatchKind
+
+fn type_text(p: Plan, at: u64) -> String {
+    let mut out = string.new()
+    let _ = codec_mismatch.push_type(mut out, p.all, p.wlen, p.wdefs, p.rdefs, at)
+    take out
+}
+
+fn variant_text(p: Plan, fields_at: u64) -> String {
+    codec_mismatch.variant_text(p.all, p.wlen, p.wdefs, p.rdefs, fields_at)
+}
+
+// The path of task t's type from the root (SKIP: the root itself).
+fn place(p: Plan, t: u64) -> String {
+    codec_mismatch.place(p.all, p.wlen, p.wdefs, p.rdefs, p.root, p.steps, t)
+}
+
+// The path of the entry named at `name_at` in the definition being compiled.
+fn entry_place(p: Plan, name_at: u64) -> String {
+    let mut out = place(p, p.at_task)
+    string.push(mut out, ".")
+    string.push(mut out, codec_mismatch.name_text(p.all, name_at))
+    take out
+}
+
+fn fault(mut p: Plan, at: u64, take path: String, kind: MismatchKind, take stored: String,
+    take declared: String) {
+    list.push(mut p.faults, codec_mismatch.Mismatch(at, path: take path, kind, stored: take stored,
+        declared: take declared))
+}
+
+const SKIP: u64 = 0xffffffffffffffff
+
+const DEFAULT: u64 = 0x8000000000000000
+
+const EMPTY_NODE: u64 = 0x8000000000000000
+
+// Four little-endian bytes in a schema whose enclosing bounds were checked.
+fn count_at(b: Bytes, at: u64) -> u64 noalloc {
+    let a: u64 = int.widen(b[at])
+    let c: u64 = int.widen(b[at + 1])
+    let d: u64 = int.widen(b[at + 2])
+    let e: u64 = int.widen(b[at + 3])
+    a | (c << 8) | (d << 16) | (e << 24)
+}
+
+// The end of the name at `at`, or None past `end`.
+fn name_end(b: Bytes, at: u64, end: u64) -> Option[u64] noalloc {
+    if end - at < 4 {
+        return None
+    }
+    let n = count_at(b, at)
+    if end - at - 4 < n {
+        return None
+    }
+    if let Error(_) = utf8.validate(list.slice(b, at + 4, at + 4 + n)) {
+        return None
+    }
+    Some(at + 4 + n)
+}
+
+// The end of the type at `at`, below `end`, every reference below `defs`: a count of the
+// types still owed, so no nesting reaches the call stack. Error: the offset at fault.
+fn type_end(b: Bytes, at: u64, end: u64, defs: u64) -> Result[u64, u64] noalloc {
+    let mut i = at
+    let mut owed: u64 = 1
+    while owed > 0 {
+        if i >= end {
+            return Error(i)
+        }
+        let x = b[i]
+        owed -= 1
+        i += 1
+        if x == 14 || x == 16 {
+            owed += 1
+        } else if x == 15 || x == 17 {
+            owed += 2
+        } else if x == 18 || x == 19 {
+            if end - i < 4 {
+                return Error(i - 1)
+            }
+            let n = count_at(b, i)
+            if x == 19 && n >= defs {
+                return Error(i - 1)
+            }
+            if x == 18 {
+                if n > end - i {
+                    return Error(i - 1)
+                }
+                owed += n
+            }
+            i += 4
+        } else if x > 13 && x != 20 {
+            return Error(i - 1)
+        }
+    }
+    Ok(i)
+}
+
+// The end of the definition at `at`; Error: the offset at fault.
+fn def_end(b: Bytes, at: u64, end: u64, defs: u64) -> Result[u64, u64] noalloc {
+    let mut i = match name_end(b, at, end) {
+        Some(e) => e,
+        None => return Error(at)
+    }
+    if end - i < 5 {
+        return Error(i)
+    }
+    let args = count_at(b, i)
+    i += 4
+    for _ in 0u64 .. args {
+        i = type_end(b, i, end, defs)?
+    }
+    if i >= end {
+        return Error(i)
+    }
+    let kind = b[i]
+    i += 1
+    if kind == 2 {
+        return type_end(b, i, end, defs)
+    }
+    if kind > 2 || end - i < 4 {
+        return Error(i - 1)
+    }
+    let n = count_at(b, i)
+    i += 4
+    for _ in 0u64 .. n {
+        if i >= end || b[i] > 1 {
+            return Error(i)
+        }
+        let Some(after) = name_end(b, i + 1, end) else {
+            return Error(i)
+        }
+        i = after
+        if kind == 0 {
+            i = type_end(b, i, end, defs)?
+        } else {
+            if end - i < 4 {
+                return Error(i)
+            }
+            let fields = count_at(b, i)
+            i += 4
+            for _ in 0u64 .. fields {
+                i = type_end(b, i, end, defs)?
+            }
+        }
+    }
+    Ok(i)
+}
+
+// The definitions' offsets in `all` of the schema at `from`, checked; Error: the offset.
+fn scan(all: Bytes, from: u64, end: u64, mut defs: List[u64]) -> Result[u64, u64] {
+    if end == from || all[from] != 3 {
+        return Error(from)
+    }
+    if end - from < 5 {
+        return Error(from + 1)
+    }
+    let n = count_at(all, from + 1)
+    if n > end - from {
+        return Error(from + 1)
+    }
+    list.reserve(mut defs, n)
+    let mut i = from + 5
+    for _ in 0u64 .. n {
+        push_plain(mut defs, i)
+        i = match def_end(all, i, end, n) {
+            Ok(e) => e,
+            Error(e) => return Error(e)
+        }
+    }
+    let root = i
+    match type_end(all, i, end, n) {
+        Ok(e) => if e != end {
+            return Error(e)
+        },
+        Error(e) => return Error(e)
+    }
+    Ok(root)
+}
+
+// The end of the type at `at` in a checked schema.
+fn skip(b: Bytes, at: u64) -> u64 noalloc {
+    match type_end(b, at, list.len(b), SKIP) {
+        Ok(e) => e,
+        Error(e) => e
+    }
+}
+
+// The offset of the kind byte of the definition at d.
+fn kind_at(b: Bytes, d: u64) -> u64 noalloc {
+    let mut i = d + 4 + count_at(b, d)
+    let args = count_at(b, i)
+    i += 4
+    for _ in 0u64 .. args {
+        i = skip(b, i)
+    }
+    i
+}
+
+fn same_name(b: Bytes, x: u64, y: u64) -> bool noalloc {
+    let n = count_at(b, x)
+    n == count_at(b, y) && list.slice(b, x + 4, x + 4 + n) == list.slice(b, y + 4, y + 4 + n)
+}
+
+// The entries of the record or sum whose kind byte is at k: (live, name, type or fields).
+fn entries(b: Bytes, k: u64, mut out: List[(bool, u64, u64)]) {
+    let n = count_at(b, k + 1)
+    let mut i = k + 5
+    for _ in 0u64 .. n {
+        let live = b[i] == 0
+        let at_name = i + 1
+        i = at_name + 4 + count_at(b, at_name)
+        list.push(mut out, (live, at_name, i))
+        if b[k] == 0 {
+            i = skip(b, i)
+        } else {
+            let fields = count_at(b, i)
+            i += 4
+            for _ in 0u64 .. fields {
+                i = skip(b, i)
+            }
+        }
+    }
+}
+
+fn find(b: Bytes, es: List[(bool, u64, u64)], name_at: u64) -> u64 noalloc {
+    let mut i: u64 = 0
+    for (_, n, _) in es {
+        if same_name(b, n, name_at) {
+            return i
+        }
+        i += 1
+    }
+    SKIP
+}
+
+fn emit(mut p: Plan, x: u64) {
+    push_plain(mut p.ops, x)
+}
+
+fn task(mut p: Plan, w: u64, r: u64, slot: u64, step: u64, a: u64, b: u64) {
+    list.push(mut p.tasks, (w, r, slot))
+    list.push(mut p.steps, (p.at_task, step, a, b))
+}
+
+// Whether the reader's definition `def` declares the name at old_at as an earlier name of
+// its entry named at entry_at, or of its own path when entry_at is SKIP.
+fn aliased(p: Plan, def: u64, entry_at: u64, old_at: u64) -> bool noalloc {
+    let n = count_at(p.all, old_at)
+    let old = list.slice(p.all, old_at + 4, old_at + 4 + n)
+    for a in p.aliases {
+        if a.def != def || string.as_bytes(a.old) != old {
+            continue
+        }
+        if entry_at == SKIP {
+            if string.byte_len(a.entry) == 0 {
+                return true
+            }
+        } else {
+            let m = count_at(p.all, entry_at)
+            if string.as_bytes(a.entry) == list.slice(p.all, entry_at + 4, entry_at + 4 + m) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+// The reader's entry that declares the name at old_at as an earlier name, or SKIP.
+fn find_was(p: Plan, def: u64, es: List[(bool, u64, u64)], old_at: u64) -> u64 noalloc {
+    let mut i: u64 = 0
+    for (_, n, _) in es {
+        if aliased(p, def, n, old_at) {
+            return i
+        }
+        i += 1
+    }
+    SKIP
+}
+
+fn def_at(p: Plan, at: u64) -> u64 noalloc {
+    let index = count_at(p.all, at + 1)
+    if at < p.wlen {
+        p.wdefs[index]
+    } else {
+        p.rdefs[index]
+    }
+}
+
+// A fault at the type pair at w and r: the two types differ.
+fn type_changed(mut p: Plan, w: u64, r: u64) {
+    let path = place(p, p.at_task)
+    let stored = type_text(p, w)
+    let declared = type_text(p, r)
+    fault(mut p, w, take path, TypeChanged, take stored, take declared)
+}
+
+// The node of the type pair at w (the writer's) and r. A pair that does not resolve adds
+// its faults to the plan, and its node is then meaningless.
+fn type_node(mut p: Plan, w: u64, r: u64) -> u64 {
+    let x = p.all[w]
+    if x != p.all[r] {
+        type_changed(mut p, w, r)
+        return 0
+    }
+    let index = list.len(p.ops)
+    if x == 20 {
+        p.has_never = true
+        emit(mut p, EMPTY_NODE)
+        emit(mut p, 20)
+    } else if x <= 13 {
+        emit(mut p, 0)
+        emit(mut p, int.widen(x))
+    } else if x == 14 || x == 16 {
+        emit(mut p, if x == 14 {
+            1
+        } else {
+            3
+        })
+        emit(mut p, 0)
+        task(mut p, w + 1, r + 1, index + 1, if x == 14 {
+            1
+        } else {
+            4
+        }, 0, 0)
+    } else if x == 15 || x == 17 {
+        emit(mut p, if x == 15 {
+            2
+        } else {
+            4
+        })
+        emit(mut p, 0)
+        emit(mut p, 0)
+        task(mut p, w + 1, r + 1, index + 1, if x == 15 {
+            2
+        } else {
+            5
+        }, 0, 0)
+        let w2 = skip(p.all, w + 1)
+        let r2 = skip(p.all, r + 1)
+        task(mut p, w2, r2, index + 2, if x == 15 {
+            3
+        } else {
+            6
+        }, 0, 0)
+    } else if x == 18 {
+        let n = count_at(p.all, w + 1)
+        if n != count_at(p.all, r + 1) {
+            type_changed(mut p, w, r)
+            return 0
+        }
+        emit(mut p, 5)
+        emit(mut p, n)
+        let mut cw = w + 5
+        let mut cr = r + 5
+        let mut k: u64 = 0
+        while k < n {
+            emit(mut p, 0)
+            task(mut p, cw, cr, index + 2 + k, 7, k, 0)
+            cw = skip(p.all, cw)
+            cr = skip(p.all, cr)
+            k += 1
+        }
+    } else {
+        let wd = def_at(p, w)
+        let rd = def_at(p, r)
+        match map.get(p.memo, (wd, rd)) {
+            Some(known) => return known,
+            None => {}
+        }
+        return definition(mut p, wd, rd)
+    }
+    index
+}
+
+fn kind_text(kind: u8) -> String noalloc {
+    match kind {
+        0 => "record",
+        1 => "sum",
+        _ => "via",
+    }
+}
+
+// The node of a pair of definitions, entered in the memo before its fields, so a
+// recursive type reaches it again as a reference.
+fn definition(mut p: Plan, wd: u64, rd: u64) -> u64 {
+    let reader_def = def_index(p.rdefs, rd)
+    // The writer's path is the reader's own or one the reader declares `was`.
+    if !same_name(p.all, wd, rd) && !aliased(p, reader_def, SKIP, wd) {
+        let path = place(p, p.at_task)
+        let stored = codec_mismatch.name_text(p.all, wd)
+        let declared = codec_mismatch.name_text(p.all, rd)
+        fault(mut p, wd, take path, TypeChanged, take stored, take declared)
+        return 0
+    }
+    let wk = kind_at(p.all, wd)
+    let rk = kind_at(p.all, rd)
+    let kind = p.all[wk]
+    if kind != p.all[rk] {
+        let path = place(p, p.at_task)
+        let other = p.all[rk]
+        fault(mut p, wk, take path, TypeChanged, kind_text(kind), kind_text(other))
+        return 0
+    }
+    let index = list.len(p.ops)
+    map.insert(mut p.memo, (wd, rd), index)
+    if kind == 2 {
+        emit(mut p, 8)
+        emit(mut p, 0)
+        task(mut p, wk + 1, rk + 1, index + 1, 10, 0, 0)
+        return index
+    }
+    let mut ws: List[(bool, u64, u64)] = list.new()
+    let mut rs: List[(bool, u64, u64)] = list.new()
+    entries(p.all, wk, mut ws)
+    entries(p.all, rk, mut rs)
+    if kind == 0 {
+        record_node(mut p, wd, reader_def, ws, rs)
+    } else {
+        sum_node(mut p, wk, reader_def, ws, rs)
+    }
+}
+
+// Writer fields in the writer's order, each to a reader position or dropped (a field the
+// reader removed, still checked and resolved against the tombstone's type); a writer's
+// tombstone is a field it lacks. Then the reader's fields from the writer or a default.
+// Identity (1): the same fields in the same order, copied as they come; otherwise (0)
+// the record's fields are relinked in the reader's order when it ends. A writer's field
+// whose name the reader lacks matches the reader's entry that declares the name `was`,
+// when the writer has no live field of that entry's name and no other field claims it.
+fn record_node(mut p: Plan, wd: u64, reader_def: u64, ws: List[(bool, u64, u64)], rs: List[(bool,
+    u64, u64)]) -> u64 {
+    let index = list.len(p.ops)
+    let mut wn: u64 = 0
+    for (live, _, _) in ws {
+        if live {
+            wn += 1
+        }
+    }
+    let mut rn: u64 = 0
+    for (live, _, _) in rs {
+        if live {
+            rn += 1
+        }
+    }
+    emit(mut p, 6)
+    emit(mut p, 1)
+    emit(mut p, wn)
+    let mut identity = wn == rn
+    // Per reader entry, the writer's live field that reaches it by an earlier name.
+    let mut claimed: List[u64] = list.with_capacity(list.len(rs))
+    for _ in rs {
+        push_plain(mut claimed, SKIP)
+    }
+    let mut j: u64 = 0
+    for (live, name_at, type_at) in ws {
+        // A writer's tombstone writes nothing and is a field the writer lacks.
+        if !live {
+            continue
+        }
+        let mut q = find(p.all, rs, name_at)
+        if q == SKIP {
+            q = find_was(p, reader_def, rs, name_at)
+            if q == SKIP {
+                let path = entry_place(p, name_at)
+                let stored = type_text(p, type_at)
+                fault(mut p, name_at - 1, take path, FieldNotDeclared, take stored, string.new())
+                continue
+            }
+            let current = find(p.all, ws, rs[q].1)
+            if claimed[q] != SKIP || (current != SKIP && ws[current].0) {
+                let path = entry_place(p, name_at)
+                let stored = codec_mismatch.name_text(p.all, name_at)
+                let declared = codec_mismatch.name_text(p.all, rs[q].1)
+                fault(mut p, name_at - 1, take path, AmbiguousRename, take stored, take declared)
+                continue
+            }
+            let _ = list.set(mut claimed, q, j)
+        }
+        let slot = list.len(p.ops) + 1
+        if rs[q].0 {
+            let position = live_position(rs, q)
+            if position != j {
+                identity = false
+            }
+            emit(mut p, position)
+            emit(mut p, 0)
+            task(mut p, type_at, rs[q].2, slot, 8, name_at, 0)
+        } else {
+            identity = false
+            emit(mut p, SKIP)
+            emit(mut p, 0)
+            task(mut p, type_at, rs[q].2, slot, 8, name_at, 0)
+        }
+        j += 1
+    }
+    emit(mut p, rn)
+    let mut i: u64 = 0
+    for (live, name_at, type_at) in rs {
+        i += 1
+        if !live {
+            continue
+        }
+        let k = find(p.all, ws, name_at)
+        if k != SKIP && ws[k].0 {
+            emit(mut p, live_position(ws, k))
+        } else if claimed[i - 1] != SKIP {
+            emit(mut p, claimed[i - 1])
+        } else {
+            identity = false
+            let d = default_of(p, reader_def, name_at)
+            if d == SKIP {
+                let path = entry_place(p, name_at)
+                let declared = type_text(p, type_at)
+                fault(mut p, wd, take path, FieldNotStored, string.new(), take declared)
+                continue
+            }
+            emit(mut p, DEFAULT + d)
+        }
+    }
+    let _ = list.set(mut p.ops, index + 1, if identity {
+        1
+    } else {
+        0
+    })
+    index
+}
+
+fn live_position(es: List[(bool, u64, u64)], k: u64) -> u64 noalloc {
+    let mut n: u64 = 0
+    let mut i: u64 = 0
+    while i < k {
+        if es[i].0 {
+            n += 1
+        }
+        i += 1
+    }
+    n
+}
+
+fn def_index(defs: List[u64], at: u64) -> u64 noalloc {
+    let mut i: u64 = 0
+    for d in defs {
+        if d == at {
+            return i
+        }
+        i += 1
+    }
+    SKIP
+}
+
+fn default_of(p: Plan, def: u64, name_at: u64) -> u64 noalloc {
+    let n = count_at(p.all, name_at)
+    let wanted = list.slice(p.all, name_at + 4, name_at + 4 + n)
+    let mut i: u64 = 0
+    for d in p.defaults {
+        if d.def == def && string.as_bytes(d.field) == wanted {
+            return i
+        }
+        i += 1
+    }
+    SKIP
+}
+
+// Variants keep their declared index, so tags pass through. A writer's variant the reader
+// removed resolves, and a value holding it is Schema at the writer's entry for it; a
+// variant the writer removed resolves whatever the reader has, and a value holding it is
+// Invalid at its tag. The reader may append variants.
+fn sum_node(mut p: Plan, wk: u64, reader_def: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u64,
+    u64)]) -> u64 {
+    let wn = list.len(ws)
+    let rn = list.len(rs)
+    let mut extra = rn
+    while extra < wn {
+        let path = entry_place(p, ws[extra].1)
+        let stored = variant_text(p, ws[extra].2)
+        fault(mut p, wk, take path, VariantNotDeclared, take stored, string.new())
+        extra += 1
+    }
+    let index = list.len(p.ops)
+    emit(mut p, 7)
+    emit(mut p, wn)
+    let mut t: u64 = 0
+    while t < wn {
+        emit(mut p, 0)
+        t += 1
+    }
+    t = 0
+    for (live, name_at, fields_at) in ws {
+        if t >= rn {
+            break
+        }
+        let (rlive, rname, rfields) = rs[t]
+        // The variant at a tag keeps its name or has the writer's as an earlier one.
+        if !same_name(p.all, name_at, rname) && !aliased(p, reader_def, rname, name_at) {
+            let path = entry_place(p, name_at)
+            let stored = codec_mismatch.name_text(p.all, name_at)
+            let declared = codec_mismatch.name_text(p.all, rname)
+            fault(mut p, name_at - 1, take path, VariantMoved, take stored, take declared)
+            t += 1
+            continue
+        }
+        let here = list.len(p.ops)
+        let _ = list.set(mut p.ops, index + 2 + t, here)
+        if live {
+            // Matched by a live variant or a tombstone, its types resolve against the
+            // reader's; a value holding a variant the reader removed is Schema at the
+            // writer's entry for it.
+            let m = count_at(p.all, fields_at)
+            if m != count_at(p.all, rfields) {
+                let path = entry_place(p, name_at)
+                let stored = variant_text(p, fields_at)
+                let declared = variant_text(p, rfields)
+                fault(mut p, name_at - 1, take path, TypeChanged, take stored, take declared)
+                t += 1
+                continue
+            }
+            if rlive {
+                emit(mut p, 0)
+            } else {
+                emit(mut p, 1)
+                emit(mut p, name_at - 1)
+            }
+            emit(mut p, m)
+            let base = list.len(p.ops)
+            let mut cw = fields_at + 4
+            let mut cr = rfields + 4
+            let mut k: u64 = 0
+            while k < m {
+                emit(mut p, 0)
+                task(mut p, cw, cr, base + k, 9, name_at, k)
+                cw = skip(p.all, cw)
+                cr = skip(p.all, cr)
+                k += 1
+            }
+        } else {
+            // The writer removed it, so no value of the writer's holds it.
+            emit(mut p, 2)
+            emit(mut p, 0)
+        }
+        t += 1
+    }
+    index
+}
+
+// The plan: the root pair's node first (index 0), then every task until none is left.
+// Faults are kept in the order met, the writer's first, level by level; a plan with
+// faults is not run.
+fn compile(mut p: Plan, w: u64, r: u64) {
+    let _ = type_node(mut p, w, r)
+    let mut t: u64 = 0
+    while t < list.len(p.tasks) {
+        let (cw, cr, slot) = p.tasks[t]
+        p.at_task = t
+        let n = type_node(mut p, cw, cr)
+        if slot < list.len(p.ops) {
+            let _ = list.set(mut p.ops, slot, n)
+        }
+        t += 1
+    }
+}
+
+// A product is empty when a required field is empty. Repeat over the compiled
+// graph until no flag changes, because a definition can refer to another node
+// before or after it. The iteration starts with only Never and removed variants.
+fn mark_empty(mut ops: List[u64]) noalloc {
+    let mut changed = true
+    while changed {
+        changed = false
+        let mut node: u64 = 0
+        while node < list.len(ops) {
+            let head = ops[node]
+            let kind = head & (EMPTY_NODE - 1)
+            let (end, empty) = match kind {
+                0 => (node + 2, false),
+                1 => (node + 2, false),
+                3 => (node + 2, false),
+                2 => (node + 3, false),
+                4 => (node + 3, ops[ops[node + 1]] >= EMPTY_NODE && ops[ops[node + 2]] >=
+                    EMPTY_NODE),
+                5 => {
+                    let n = ops[node + 1]
+                    (node + 2 + n, empty_fields(ops, node + 2, n, 1))
+                },
+                6 => {
+                    let n = ops[node + 2]
+                    let tail = node + 3 + 2 * n
+                    (tail + 1 + ops[tail], empty_fields(ops, node + 4, n, 2))
+                },
+                7 => {
+                    let count = ops[node + 1]
+                    let mut tail = node + 2 + count
+                    let mut all_empty = true
+                    for i in 0u64 .. count {
+                        let v = ops[node + 2 + i]
+                        let state = ops[v]
+                        let live = state & (EMPTY_NODE - 1)
+                        let n_at = v + if live == 1 {
+                            2u64
+                        } else {
+                            1u64
+                        }
+                        let n = ops[n_at]
+                        tail = n_at + 1 + n
+                        if state < EMPTY_NODE && live != 2 {
+                            if empty_fields(ops, n_at + 1, n, 1) {
+                                let _ = list.set(mut ops, v, state | EMPTY_NODE)
+                                changed = true
+                            } else {
+                                all_empty = false
+                            }
+                        }
+                    }
+                    (tail, all_empty)
+                },
+                _ => (node + 2, ops[ops[node + 1]] >= EMPTY_NODE),
+            }
+            if empty && head < EMPTY_NODE {
+                let _ = list.set(mut ops, node, head | EMPTY_NODE)
+                changed = true
+            }
+            node = end
+        }
+    }
+}
+
+fn empty_fields(ops: List[u64], start: u64, count: u64, stride: u64) -> bool noalloc {
+    for i in 0u64 .. count {
+        if ops[ops[start + i * stride]] >= EMPTY_NODE {
+            return true
+        }
+    }
+    false
+}
+
+fn malformed(at: u64) -> List[Mismatch] {
+    let mut found: List[Mismatch] = list.new()
+    list.push(mut found, codec_mismatch.Mismatch(at, path: string.new(), kind: Malformed,
+        stored: string.new(), declared: string.new()))
+    take found
+}
+
+// The plan that reads the writer's schema as `mine`, or every part that does not resolve.
+fn planned(writer: Bytes, mine: Bytes, take defaults: List[SchemaDefault], take aliases: List[
+    SchemaAlias]) -> Result[Plan, List[Mismatch]] {
+    let wlen = list.len(writer)
+    let mut all: Bytes = list.with_capacity(wlen + list.len(mine))
+    list.append(mut all, writer)
+    list.append(mut all, mine)
+    let mut wdefs: List[u64] = list.new()
+    let wroot = match scan(all, 0, wlen, mut wdefs) {
+        Ok(root) => root,
+        Error(e) => return Error(malformed(e))
+    }
+    let mut rdefs: List[u64] = list.new()
+    let rroot = match scan(all, wlen, list.len(all), mut rdefs) {
+        Ok(root) => root,
+        Error(e) => return Error(malformed(e))
+    }
+    let mut p = Plan(all: take all, wlen, wdefs: take wdefs, rdefs: take rdefs, ops: list.new(),
+        memo: map.new(), tasks: list.new(), steps: list.new(), at_task: SKIP, root: wroot,
+        faults: list.new(), defaults: take defaults, aliases: take aliases, has_never: false)
+    compile(mut p, wroot, rroot)
+    if list.len(p.faults) != 0 {
+        return Error(replace(mut p.faults, list.new()))
+    }
+    Ok(take p)
+}
+
+/// Every part of the schema `writer` that does not resolve against the schema `reader`
+/// (SEM-10), in the writer's order; empty when a reader of that schema reads the writer's
+/// values. Schema bytes carry no defaults, so a field only the reader has is always a
+/// `FieldNotStored`: it resolves only if the reader's declaration gives it a default.
+/// They carry no earlier names either, so a field, variant or type the reader declares
+/// `was` is reported under its stored name.
+pub fn schema_mismatches(writer: Bytes, reader: Bytes) -> List[Mismatch] {
+    if writer == reader {
+        return list.new()
+    }
+    match planned(writer, reader, list.new(), list.new()) {
+        Ok(_) => list.new(),
+        Error(found) => take found,
+    }
+}
+
+/// Resolves the writer's schema against c's (SEM-10). Error: every part of the writer's
+/// schema that does not resolve, at least one, each with its field path, in the writer's
+/// order. Equal schemas read with c's own decode.
+/// Ex: `let r = codec.resolve(rows, stored)?`
+pub fn resolve[T](c: Codec[T], writer: Bytes) -> Result[Reader[T], List[Mismatch]] {
+    let mut s = built(c) ?=> |_| malformed(0)
+    let mut mine: Bytes = list.new()
+    finish(s, 3, mut mine) ?=> |_| malformed(0)
+    if mine == writer {
+        return Ok(Reader(c, same: true, ops: list.new(), defaults: list.new()))
+    }
+    let defaults = replace(mut s.defaults, list.new())
+    let aliases = replace(mut s.aliases, list.new())
+    let mut p = planned(writer, mine, take defaults, take aliases)?
+    if p.has_never {
+        mark_empty(mut p.ops)
+    }
+    let ops = replace(mut p.ops, list.new())
+    let kept = replace(mut p.defaults, list.new())
+    Ok(Reader(c, same: false, ops: take ops, defaults: take kept))
+}
+
+// A compound item being read: a List's or Map's entries, a tuple's or variant's fields,
+// a record's fields (segs: where each writer field starts in out, then the end), a Map's
+// keys so far, in the reader's layout.
+// The transcoder's output: bytes in the order it checks them (the writer's), and a list
+// of chunks of them, (lo, hi, next), linked in the reader's order. A reordered record
+// relinks its fields' chunk runs when it ends, so no byte moves twice and nesting costs
+// nothing; the reader's bytes are the chunks walked once from chunk 0.
+type Out {
+    raw: Bytes,
+    chunks: List[(u64, u64, u64)],
+    last: u64
+}
+
+// raw[lo..] was just written: the last chunk grows over it, or a new chunk follows it.
+fn grow(mut o: Out, lo: u64) {
+    let last = o.last
+    let (clo, chi, next) = o.chunks[last]
+    if chi == lo {
+        let hi = list.len(o.raw)
+        let _ = list.set(mut o.chunks, last, (clo, hi, next))
+        return
+    }
+    let c = chunk(mut o, lo)
+}
+
+// A new chunk from raw[lo..] to the end of raw, linked after the last; it becomes last.
+fn chunk(mut o: Out, lo: u64) -> u64 {
+    let c = list.len(o.chunks)
+    let hi = list.len(o.raw)
+    list.push(mut o.chunks, (lo, hi, SKIP))
+    let prev = o.last
+    link(mut o, prev, c)
+    o.last = c
+    c
+}
+
+fn link(mut o: Out, from: u64, to: u64) noalloc {
+    let (lo, hi, _) = o.chunks[from]
+    let _ = list.set(mut o.chunks, from, (lo, hi, to))
+}
+
+// The reader's bytes of the run of chunks from `first` through `last`, appended to out.
+fn run_bytes(o: Out, first: u64, last: u64, mut out: Bytes) {
+    let mut c = first
+    loop {
+        let (lo, hi, next) = o.chunks[c]
+        list.append(mut out, list.slice(o.raw, lo, hi))
+        if c == last {
+            return
+        }
+        c = next
+    }
+}
+
+type Frame {
+    kind: u64,
+    node: u64,
+    i: u64,
+    n: u64,
+    before: u64,
+    key_at: u64,
+    keyed: bool,
+    runs: List[u64],
+    keys: Map[Bytes, ()]
+}
+
+fn frame(kind: u64, node: u64, n: u64, before: u64) -> Frame noalloc {
+    Frame(kind, node, i: 0, n, before, key_at: 0, keyed: false, runs: list.new(), keys: map.new())
+}
+
+fn push_frame(mut stack: List[Frame], take f: Frame) {
+    list.push(mut stack, take f)
+}
+
+/// Steps `at` over the scalar or String of opcode `code`, checked as its take checks it; no alloc.
+pub fn skip_scalar(code: u64, b: Bytes, mut at: u64) -> Result[(), DecodeError] noalloc {
+    let start = at
+    if code == 0 {
+        return Ok(())
+    } else if code == 1 {
+        let _ = take_bool(b, mut at)?
+    } else if code == 2 {
+        let _ = take_char(b, mut at)?
+    } else if code == 11 {
+        let _ = take_f32(b, mut at)?
+    } else if code == 12 {
+        let _ = take_f64(b, mut at)?
+    } else if code == 13 {
+        let n: u64 = int.widen(take_u32(b, mut at)?)
+        if list.len(b) - at < n {
+            return Error(Truncated(start))
+        }
+        if let Error(e) = utf8.validate(list.slice(b, at, at + n)) {
+            return Error(Utf8(at + e.valid_up_to))
+        }
+        at += n
+    } else {
+        let width: u64 = if code == 3 || code == 7 {
+            1
+        } else if code == 4 || code == 8 {
+            2
+        } else if code == 5 || code == 9 {
+            4
+        } else {
+            8
+        }
+        need(b, at, width)?
+        at += width
+    }
+    Ok(())
+}
+
+fn word(mut o: Out, x: u64, at: u64) -> Result[(), DecodeError] {
+    let lo = list.len(o.raw)
+    codec_sink.put_count(mut o.raw, x) ?=> |_| Invalid(at)
+    grow(mut o, lo)
+    Ok(())
+}
+
+fn tag_word(mut o: Out, x: u32) {
+    let lo = list.len(o.raw)
+    put_tag(mut o.raw, x)
+    grow(mut o, lo)
+}
+
+// Checks the writer's bytes by the plan and writes the reader's layout into o; the
+// offset where the value ends. marks: (offset in o.raw, offset in b) of each via value.
+fn transcode(ops: List[u64], defaults: List[SchemaDefault], b: Bytes, start: u64, mut o: Out,
+    mut marks: List[(u64, u64)]) -> Result[u64, DecodeError] {
+    let mut stack: List[Frame] = list.new()
+    let mut at = start
+    let mut next: u64 = 0
+    let mut starting = true
+    loop {
+        if starting {
+            starting = false
+            let k = ops[next]
+            if k >= EMPTY_NODE {
+                return Error(Invalid(at))
+            } else if k == 0 {
+                let (lo, from) = (list.len(o.raw), at)
+                skip_scalar(ops[next + 1], b, mut at)?
+                list.append(mut o.raw, list.slice(b, from, at))
+                grow(mut o, lo)
+            } else if k == 1 || k == 2 {
+                let list_at = at
+                let n: u64 = int.widen(take_u32(b, mut at)?)
+                word(mut o, n, at)?
+                if n > 0 {
+                    push_frame(mut stack, frame(k, next, n, if k == 1 {
+                        list_at
+                    } else {
+                        0
+                    }))
+                }
+            } else if k == 3 || k == 4 {
+                let tag_at = at
+                let small = take_tag(b, mut at, 2)?
+                let tag: u64 = int.widen(small)
+                if k == 4 || tag == 1 {
+                    next = ops[next + 1 + if k == 4 {
+                        tag
+                    } else {
+                        0
+                    }]
+                    if ops[next] >= EMPTY_NODE {
+                        return Error(Invalid(tag_at))
+                    }
+                    starting = true
+                }
+                tag_word(mut o, small)
+            } else if k == 5 {
+                if ops[next + 1] > 0 {
+                    push_frame(mut stack, frame(5, next + 2, ops[next + 1], 0))
+                }
+            } else if k == 6 {
+                if ops[next + 2] > 0 || ops[next + 1] != 1 {
+                    push_frame(mut stack, frame(6, next, ops[next + 2], o.last))
+                }
+            } else if k == 7 {
+                let tag_at = at
+                let small = take_u32(b, mut at)?
+                let tag: u64 = int.widen(small)
+                if tag >= ops[next + 1] {
+                    return Error(Invalid(tag_at))
+                }
+                let v = ops[next + 2 + tag]
+                if ops[v] >= EMPTY_NODE || ops[v] == 2 {
+                    return Error(Invalid(tag_at))
+                }
+                if ops[v] == 1 {
+                    return Error(Schema(ops[v + 1]))
+                }
+                tag_word(mut o, small)
+                if ops[v + 1] > 0 {
+                    push_frame(mut stack, frame(5, v + 2, ops[v + 1], 0))
+                }
+            } else {
+                list.push(mut marks, (list.len(o.raw), at))
+                next = ops[next + 1]
+                starting = true
+            }
+            continue
+        }
+        let mut f = match list.pop(mut stack) {
+            Some(top) => take top,
+            None => return Ok(at)
+        }
+        if f.kind == 1 {
+            // A List of zero-byte elements has no encoding (SEM-10); its first element
+            // shows it, before a count of them can run.
+            if f.i == 1 && at == f.key_at {
+                return Error(Invalid(f.before))
+            }
+            if f.i < f.n {
+                f.i += 1
+                f.key_at = at
+                next = ops[f.node + 1]
+                starting = true
+                push_frame(mut stack, take f)
+            }
+        } else if f.kind == 2 {
+            if f.keyed {
+                // The key's reader bytes, from its first chunk to the last.
+                let mut key: Bytes = list.new()
+                run_bytes(o, f.before, o.last, mut key)
+                if map.contains(f.keys, key) {
+                    return Error(Duplicate(f.key_at))
+                }
+                map.insert(mut f.keys, take key, ())
+                f.keyed = false
+                next = ops[f.node + 2]
+                starting = true
+                push_frame(mut stack, take f)
+            } else if f.i < f.n {
+                f.i += 1
+                f.keyed = true
+                f.key_at = at
+                let here = list.len(o.raw)
+                f.before = chunk(mut o, here)
+                next = ops[f.node + 1]
+                starting = true
+                push_frame(mut stack, take f)
+            }
+        } else if f.kind == 5 {
+            if f.i < f.n {
+                next = ops[f.node + f.i]
+                f.i += 1
+                starting = true
+                push_frame(mut stack, take f)
+            }
+        } else if ops[f.node + 1] == 1 {
+            if f.i < f.n {
+                next = ops[f.node + 4 + 2 * f.i]
+                f.i += 1
+                starting = true
+                push_frame(mut stack, take f)
+            }
+        } else {
+            // A reordered record: each writer field is a run of its own chunks.
+            if f.i > 0 {
+                list.push(mut f.runs, o.last)
+            }
+            if f.i < f.n {
+                let here = list.len(o.raw)
+                let first = chunk(mut o, here)
+                list.push(mut f.runs, first)
+                next = ops[f.node + 4 + 2 * f.i]
+                f.i += 1
+                starting = true
+                push_frame(mut stack, take f)
+            } else {
+                relink(ops, f.node, f.before, f.runs, defaults, mut o)
+            }
+        }
+    }
+}
+
+// The record's runs in the reader's order after `before`, each reader field the writer's
+// run or a default's new chunk; a removed field's run is left out.
+fn relink(ops: List[u64], node: u64, before: u64, runs: List[u64], defaults: List[SchemaDefault],
+    mut o: Out) {
+    let wn = ops[node + 2]
+    let rn = ops[node + 3 + 2 * wn]
+    o.last = before
+    let mut q: u64 = 0
+    while q < rn {
+        let from_slot = ops[node + 4 + 2 * wn + q]
+        if from_slot >= DEFAULT {
+            let lo = list.len(o.raw)
+            list.append(mut o.raw, defaults[from_slot - DEFAULT].value)
+            let _ = chunk(mut o, lo)
+        } else {
+            let prev = o.last
+            link(mut o, prev, runs[2 * from_slot])
+            o.last = runs[2 * from_slot + 1]
+        }
+        q += 1
+    }
+    let end = o.last
+    link(mut o, end, SKIP)
+}
+
+// The offset in o.raw of the reader's byte i, walking the chunks; SKIP past the end.
+fn raw_at(o: Out, i: u64) -> u64 noalloc {
+    let mut c: u64 = 0
+    let mut pos: u64 = 0
+    while c != SKIP {
+        let (lo, hi, next) = o.chunks[c]
+        if i < pos + (hi - lo) {
+            return lo + (i - pos)
+        }
+        pos += hi - lo
+        c = next
+    }
+    SKIP
+}
+
+/// Decodes all of b, written under the schema r was resolved against, as decode does;
+/// offsets are into b. Ex: `codec.read(r, stored)?`
+pub fn read[T](r: Reader[T], b: Bytes) -> Result[T, DecodeError] {
+    read_at(r, b, 0)
+}
+
+/// Reads b from `start` to its end, as read does; offsets are into b. A stored value
+/// behind a header is read in place. Ex: `codec.read_at(r, row, 2)?`
+pub fn read_at[T](r: Reader[T], b: Bytes, start: u64) -> Result[T, DecodeError] {
+    if r.same {
+        return decode_at(r.c, b, start)
+    }
+    if start > list.len(b) {
+        return Error(Truncated(list.len(b)))
+    }
+    let mut o = Out(raw: list.new(), chunks: list.new(), last: 0)
+    let mut marks: List[(u64, u64)] = list.new()
+    let mut out: Bytes = list.new()
+    list.push(mut o.chunks, (0, 0, SKIP))
+    let end = transcode(r.ops, r.defaults, b, start, mut o, mut marks)?
+    if end != list.len(b) {
+        return Error(Trailing(end))
+    }
+    run_bytes(o, 0, o.last, mut out)
+    let mut at: u64 = 0
+    match (code.callable(r.c.decoder))(out, mut at) {
+        Ok(x) => Ok(take x),
+        Error(Value(i)) => {
+            let raw = raw_at(o, i)
+            for (mo, w) in marks {
+                if mo == raw {
+                    return Error(Value(w))
+                }
+            }
+            Error(Value(i))
+        }
+        Error(e) => Error(e),
+    }
+}
