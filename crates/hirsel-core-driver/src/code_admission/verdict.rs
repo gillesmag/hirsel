@@ -6,12 +6,14 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-/// An admitted module decoded on demand from the verified `BodySource`, or constructed
-/// directly from an already-decoded module during single-decode runtime assembly.
-/// Stream-verified admissions retain no resident `Module`s until an emitter asks for one.
+enum AdmittedBody {
+    Stored(Arc<BodySource>, BodyRef),
+    Verified(Box<[u8]>),
+}
+
+/// An admitted module decoded on demand from its verified bytes or already owned by an emitter.
 pub(crate) struct AdmittedModule {
-    source: Option<Arc<BodySource>>,
-    code: BodyRef,
+    source: Option<AdmittedBody>,
     values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
     decoded: std::sync::OnceLock<hirsel_core_ir::Module>,
 }
@@ -23,25 +25,26 @@ impl AdmittedModule {
         values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
     ) -> Self {
         Self {
-            source: Some(source),
-            code,
+            source: Some(AdmittedBody::Stored(source, code)),
+            values,
+            decoded: std::sync::OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn verified_bytes(
+        body: Vec<u8>,
+        values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
+    ) -> Self {
+        Self {
+            source: Some(AdmittedBody::Verified(body.into_boxed_slice())),
             values,
             decoded: std::sync::OnceLock::new(),
         }
     }
 
     pub(crate) fn owned(module: hirsel_core_ir::Module) -> Self {
-        let empty = ObjectRef {
-            hash: ContentHash::default(),
-            len: 0,
-        };
         Self {
             source: None,
-            code: BodyRef {
-                body: empty,
-                annex: empty,
-                pack: None,
-            },
             values: Vec::new(),
             decoded: std::sync::OnceLock::from(module),
         }
@@ -55,12 +58,16 @@ impl AdmittedModule {
         if let Some(module) = self.decoded.get() {
             return module.clone();
         }
-        let mut module = self
+        let mut module = match self
             .source
             .as_ref()
-            .expect("owned AdmittedModule already holds its decoded Module")
-            .read_module(&self.code)
-            .expect("verified body present in BodySource");
+            .expect("admitted body or decoded module")
+        {
+            AdmittedBody::Stored(source, code) => source
+                .read_module(code)
+                .expect("verified body present in BodySource"),
+            AdmittedBody::Verified(bytes) => hirsel_core_ir::normal::assembly_module(bytes),
+        };
         if !self.values.is_empty() {
             bind_module_constants(&mut module, &self.values);
         }

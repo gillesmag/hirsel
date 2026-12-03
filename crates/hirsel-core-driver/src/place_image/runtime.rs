@@ -123,19 +123,26 @@ impl crate::code_admission::RuntimeRelease {
                     }
                 }
             }
-            if !source.values.is_empty() {
-                let bindings: Vec<_> = source
-                    .values
-                    .iter()
-                    .map(|(path, value)| (path.clone(), (**value).clone()))
-                    .collect();
-                crate::instances::bind_values(&mut decoded.module, &bindings);
-            }
+            let module = if options.backend == Backend::Llvm {
+                // The projection has already verified these bytes. Let LLVM bind
+                // the source map before keeping the decoded bodies for lowering.
+                crate::code_admission::AdmittedModule::verified_bytes(bytes, source.values.clone())
+            } else {
+                if !source.values.is_empty() {
+                    let bindings: Vec<_> = source
+                        .values
+                        .iter()
+                        .map(|(path, value)| (path.clone(), (**value).clone()))
+                        .collect();
+                    crate::instances::bind_values(&mut decoded.module, &bindings);
+                }
+                crate::code_admission::AdmittedModule::owned(decoded.module)
+            };
             units.insert(
                 identity,
                 crate::code_admission::AssemblyUnit {
                     code: source.code,
-                    module: crate::code_admission::AdmittedModule::owned(decoded.module),
+                    module,
                     values: source.values.clone(),
                     annex: Arc::clone(&source.annex),
                     builtins: source.builtins.clone(),
