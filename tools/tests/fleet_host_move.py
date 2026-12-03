@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 from threading import Event
+import time
 from urllib.request import urlopen
 
 from fleet_deploy_delivery import (
@@ -15,23 +16,86 @@ from fleet_deploy_delivery import (
     submit_fixture, until,
 )
 from fleet_journal_law import build_cell_place, head_frames, kill_child, swap
-from store_archive_server import ArchiveServer, KEYS
+from store_archive_server import ArchiveServer, KEYS, etag
 
 
 HEAD = "fleet/place/173/head"
 
 
+@dataclass(frozen=True)
+class BucketReply:
+    at_ns: int
+    method: str
+    path: str
+    status: int
+    body_bytes: int
+    conditional_put: bool
+    tag: str | None
+    applied_epoch: int | None
+
+
 class MoveBucket(SeatHandler):
     def answer(self, code, data=b"", etag=None, span=None):
         bucket = self.server
-        if code == 200 and self.command == "PUT" and self.path == "/drill/" + HEAD:
+        at_ns = time.monotonic_ns()
+        epoch = None
+        is_head = self.path == "/drill/" + HEAD
+        conditional_put = self.command == "PUT" and (
+            "If-Match" in self.headers or "If-None-Match" in self.headers
+        )
+        if code == 200 and self.command == "PUT" and is_head:
             head = bucket.objects[HEAD]
             epoch = int.from_bytes(head[48:56], "little")
             if epoch == bucket.stop_epoch and not bucket.claimed.is_set():
+                assert conditional_put
                 bucket.claimed_head = head
+                bucket.held_ns = at_ns
+                bucket.replies.append(BucketReply(
+                    at_ns, self.command, self.path, 200, 0, conditional_put, etag, epoch,
+                ))
                 bucket.claimed.set()
                 bucket.release.wait()
+                self.close_connection = True
+                return
         super().answer(code, data, etag, span)
+        bucket.replies.append(BucketReply(
+            at_ns, self.command, self.path, self.response_status, self.response_bytes,
+            conditional_put, etag, epoch,
+        ))
+
+    def send_response(self, code, message=None):
+        self.response_status = code
+        super().send_response(code, message)
+
+    def send_header(self, keyword, value):
+        if keyword == "Content-Length":
+            self.response_bytes = int(value) if self.command != "HEAD" else 0
+        super().send_header(keyword, value)
+
+
+def recovery_io_budget(bucket, started_ns, released_ns, acknowledged_ns, stale_attempted):
+    replies = [reply for reply in bucket.replies if started_ns <= reply.at_ns <= acknowledged_ns]
+    head = [reply for reply in replies if reply.path == "/drill/" + HEAD]
+    applied = [reply for reply in head if reply.applied_epoch == bucket.stop_epoch]
+    assert len(applied) == 1 and applied[0].at_ns == bucket.held_ns, head
+    readbacks = [reply for reply in head if reply.at_ns >= released_ns and reply.method == "GET"
+                 and reply.status in (200, 206) and reply.body_bytes
+                 and reply.tag == etag(bucket.claimed_head)]
+    assert readbacks, head
+    recovery = [reply for reply in replies if reply.at_ns >= released_ns]
+    print("fleet_move_recovery_io_budget " + json.dumps({
+        "topology": "two installed hosts on one loopback machine",
+        "intentional_hold_ms": (released_ns - bucket.held_ns) / 1e6,
+        "release_to_ack_ms": (acknowledged_ns - released_ns) / 1e6,
+        "head_attempts": sum(reply.method == "HEAD" for reply in recovery),
+        "get_attempts": sum(reply.method == "GET" for reply in recovery),
+        "conditional_put_attempts": sum(reply.conditional_put for reply in recovery),
+        "response_body_bytes": sum(reply.body_bytes for reply in recovery),
+        "applied_lost_reply_claims": len(applied),
+        "claim_readbacks": len(readbacks),
+        "conditional_put_refusals": sum(reply.conditional_put and reply.status == 412 for reply in recovery),
+        "stale_client_write_failures": int(stale_attempted),
+    }), flush=True)
 
 
 @dataclass
@@ -79,6 +143,7 @@ def move(hirsel, work):
         bucket.RequestHandlerClass = MoveBucket
         bucket.uploads = {}
         bucket.conditions, bucket.controller_reads, bucket.writer_responses = [], [], []
+        bucket.replies = []
         bucket.stop_epoch = None
         bucket.claimed, bucket.release = Event(), Event()
         control_env = dict(env, HIRSEL_FLEET_BUCKET_ENDPOINT=f"http://127.0.0.1:{bucket.server_port}",
@@ -100,9 +165,15 @@ def move(hirsel, work):
                        "--state", state, "--operator-listen", state / "operator.sock",
                        *host_settings, "--set", "host.fleet.listen=" + endpoint,
                        "--set", "host.bucket.cred=sealed:fleet_bucket"]
-            launcher = stack.enter_context(process(command, env, state / "operator.sock"))
+            log = state / "launcher.log"
+            with log.open("wb") as errors:
+                launcher = stack.enter_context(process(command, env, state / "operator.sock", stderr=errors))
             host = Host(state, state / "context.hcfg", address(), launcher)
-            pin_host(state, host.context)
+            try:
+                pin_host(state, host.context)
+            except (OSError, ValueError) as error:
+                error.add_note(log.read_text())
+                raise
             enroll_host(state, receipt)
             cache = state / "web/live"
             cache.mkdir(parents=True)
@@ -122,12 +193,14 @@ def move(hirsel, work):
             image = release_artifact(source.state, json.load(response)["digest"])
         epoch = int.from_bytes(bucket.objects[HEAD][48:56], "little")
         bucket.stop_epoch = epoch + 1
+        started_ns = time.monotonic_ns()
         assert run("fleet", "drain", "2", "--state", control)["record"]["accepted"]
         assert bucket.claimed.wait(60), "the destination never claimed the source's Store"
         assert head_frames(bucket.claimed_head)[0x00E0][24] == 0, "handoff requires a Permit"
         assert status(target)["store_id"] is None, "PlaceOpened preceded the claim reply"
         child, = serving_pids(target.launcher)
         kill_child(target.launcher, child)
+        released_ns = time.monotonic_ns()
         bucket.release.set()
         recovered = until("the destination did not recover its lost open",
                           lambda: (s := status(target))["health"] == "Serving" and s)
@@ -137,9 +210,11 @@ def move(hirsel, work):
         origin = head_frames(recovered_head)[0x00E0]
         assert origin[24] == 1 and origin[25:49] == head_frames(bucket.claimed_head)[0x00E0][0:24]
         assert swap(hirsel, env, target.state, target.listen, 174) == 173
+        acknowledged_ns = time.monotonic_ns()
         # A stale serving process must lose its next durable write. A source
         # that already observed the fence may have parked the group first.
-        if status(source)["health"] == "Serving":
+        stale_attempted = status(source)["health"] == "Serving"
+        if stale_attempted:
             stale = subprocess.run([hirsel, "call", image, "--url", f"ws://{source.listen}/hirsel",
                                     "--set", "place.n_place=1048576", "--", "main/swap", "--arg", "999"],
                                    env=env, text=True, capture_output=True)
@@ -149,6 +224,7 @@ def move(hirsel, work):
         assert swap(hirsel, env, target.state, target.listen, 175) == 174
         assert run("fleet", "drain", "2", "--wait=60s", "--state", control)["record"]["completed"]
         assert not bucket.denied
+        recovery_io_budget(bucket, started_ns, released_ns, acknowledged_ns, stale_attempted)
 
 
 if __name__ == "__main__":
