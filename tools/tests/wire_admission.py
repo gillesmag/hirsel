@@ -854,7 +854,6 @@ def cli_dev_restores_subscription():
         work = Path(tmp)
         server = work / 'board'
         server.mkdir()
-        (work / 'hirsel.hcfg').write_text('pkg_v1.Workspace(members: ["board", "store", "runner"])\n')
         (server / 'hirsel.hcfg').write_text(
             '''pkg_v1.Package(
     name: "local/board",
@@ -864,69 +863,55 @@ def cli_dev_restores_subscription():
     sources: [("main.hirsel", "main"), ("ingress_fixture.hirsel", "ingress_fixture")],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
-        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Tasks])),
-        ("runner", Path(
-            package: "runner",
-            major: 1,
-            path: "../runner",
-            authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred],
-        )),
+        ("store", Toolchain(package: "store", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
     ],
     program: Some(Program(exports: Some([
         ("replay", Export(role: Replay, function: "replay")),
     ]))),
 )
 ''')
-        for package in ('store', 'runner'):
-            original = root / 'core/programs' / package
-            shutil.copytree(original, work / package, ignore=shutil.ignore_patterns('hirsel.lock', '.hirsel-*'))
-        libraries = work / 'libraries'
-        programs = libraries / 'programs'
-        programs.mkdir(parents=True)
-        for library in ('core', 'std'):
-            (libraries / library).symlink_to(root / 'core' / library, target_is_directory=True)
-        for package in ('store', 'runner'):
-            (programs / package).symlink_to(work / package, target_is_directory=True)
         source = server / 'main.hirsel'
         shutil.copyfile(root / 'core/programs/wire/dev.hirsel', source)
         shutil.copyfile(root / 'core/programs/runner/fixtures/ingress.hirsel',
                         server / 'ingress_fixture.hirsel')
-        command = [CLI['compiler'], 'dev', str(server),
-                   '--libraries', str(libraries), '--source-core', '--source-std',
-                   '--backend', 'cranelift', '--runtime', CLI['runtime'],
-                   '--platform-host', str(Path(os.environ['HIRSEL_PLACE_TEST_HOST']) / 'platform_main')]
-        with (work / 'stderr').open('w+') as log:
-            dev = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log, text=True)
-            try:
-                for line in dev.stdout:
-                    if line.startswith('hirsel dev listen service=public address='):
-                        port = int(line.split()[4].rsplit(':', 1)[1])
-                        break
-                else:
-                    raise AssertionError(f'dev exited before listening: {dev.poll()}')
-                with connect(port) as client:
-                    client.settimeout(180)
-                    wants = (
-                        blob(b'\x02board@1/main/current(store@1/store/Tx,(),take())->core@1/core/Result[runner@1/runner/Answer[u64],core@1/core/Capacity]')
-                        + u64(fingerprint(0)) + u64(crc64(blob(b'\x03\0\0\0\0\x06') + u32(0)))
-                    )
-                    client.sendall(upgrade_request(CREDENTIAL) + frame(2, u32(0) + u32(1) + wants))
-                    assert head(client).startswith(b'HTTP/1.1 101 ')
-                    assert receive(client)[0] == 'welcome'
-                    placed = receive(client)
-                    assert placed == ('placed', 0, 0), placed
-                    client.sendall(frame(2, u32(2) + u32(7) + u32(0) + blob(b'') + u32(0) + u32(0) + u32(0)))
-                    before = receive(client)
-                    assert before[0] == 'batch' and before[2:] == ([('complete', 7, u64(41), [])], []), before
-                    source.write_text(source.read_text().replace('Answer[u64]', 'Answer[u32]').replace('41u64', '42u32'))
-                    after = receive(client)
-                    assert after[0] == 'batch' and after[2:] == ([('complete', 7, u32(42), [])], []), after
-                    assert after[1] > before[1], (before, after)
-            finally:
-                stop_process(dev)
-                print(dev.stdout.read(), end='')
-                log.seek(0)
-                print(log.read(), end='')
+        command = [CLI['compiler'], 'dev', str(server), '--backend', 'cranelift',
+                   '--set', 'place.n_place=1048576']
+        dev = subprocess.Popen(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            for line in dev.stdout:
+                print(line, end='', flush=True)
+                if line.startswith('hirsel dev: build failed:'):
+                    raise AssertionError(line.strip())
+                if line.startswith('hirsel dev listen service=public address='):
+                    port = int(line.split()[4].rsplit(':', 1)[1])
+                    break
+            else:
+                raise AssertionError(f'dev exited before listening: {dev.poll()}')
+            with connect(port) as client:
+                client.settimeout(180)
+                wants = (
+                    blob(b'\x02local%2Fboard@1/main/current(store@1/store/Tx,(),take())->core@1/core/Result[runner@1/runner/Answer[u64],core@1/core/Capacity]')
+                    + u64(fingerprint(0)) + u64(crc64(blob(b'\x03\0\0\0\0\x06') + u32(0))) + u32(0)
+                )
+                hello_frame = u32(0) + u32(1) + wants + HELLO_DEMAND + u32(0)
+                client.sendall(upgrade_request(CREDENTIAL) + frame(2, hello_frame))
+                response = head(client)
+                assert response.startswith(b'HTTP/1.1 101 '), response
+                welcome = receive(client)
+                assert welcome[0] == 'welcome', welcome
+                placed = receive(client)
+                assert placed == ('placed', 0, 0), placed
+                client.sendall(frame(2, u32(2) + u32(7) + u32(0) + blob(b'') + u32(0) + u32(0) + u32(0)))
+                before = receive(client)
+                assert before[0] == 'batch' and before[2:] == ([('complete', 7, u64(41), [])], []), before
+                source.write_text(source.read_text().replace('Answer[u64]', 'Answer[u32]').replace('41u64', '42u32'))
+                after = receive(client)
+                assert after[0] == 'batch' and after[2:] == ([('complete', 7, u32(42), [])], []), after
+                assert after[1] > before[1], (before, after)
+        finally:
+            stop_process(dev)
+            print(dev.stdout.read(), end='')
 
 
 CASES = {f.__name__: f for f in (store_identity_placement, hello_order, slot_out_of_range, gone_slot_v5, second_hello_closes,
@@ -934,12 +919,14 @@ CASES = {f.__name__: f for f in (store_identity_placement, hello_order, slot_out
          history_below_latest, reply_over_done_max, faulted_owner_releases_slot, welcome_with_small_budget, welcome_samples_store_stream_time,
          cli_call_exact_value, cli_call_fingerprint_mismatch, supplied_id_never_rotates, cli_query_caller_cuts,
          cli_mcp_drive, cli_mcp_lost_reply)}
+STANDALONE_CASES = {f.__name__: f for f in (cli_dry_run_conflict, cli_dev_restores_subscription,
+                                           supplied_id_never_rotates)}
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--server', type=Path)
-    p.add_argument('--case', action='append', choices=[*CASES, 'cli_dry_run_conflict', 'cli_dev_restores_subscription'])
+    p.add_argument('--case', action='append', choices=CASES | STANDALONE_CASES)
     p.add_argument('--report', type=Path)
     p.add_argument('--compiler', type=Path, help='hirsel, for the hirsel call laws')
     p.add_argument('--runtime', type=Path)
@@ -949,8 +936,8 @@ def main():
     rows = []
     selected = args.case or CASES
     for name in selected:
-        if name in ('cli_dry_run_conflict', 'cli_dev_restores_subscription', 'supplied_id_never_rotates'):
-            globals()[name]()
+        if standalone := STANDALONE_CASES.get(name):
+            standalone()
             rows.append({'law': name, 'passed': True})
             print(f'{name}: PASS', flush=True)
             continue

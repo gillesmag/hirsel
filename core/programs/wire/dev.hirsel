@@ -24,7 +24,7 @@ pub fn main(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, pro
         return Ok(())
     }
     runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[(), (), ()],
-        runner.MainError] waits {
+        runner.MainError] {
         configuration(d, n, c, random, tasks, a, trace_sink)
     })
 }
@@ -33,8 +33,8 @@ fn serve(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, proces
     errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
     runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
         runner.Ended, runner.MainError] waits {
-        let configured = ingress_fixture.serving(configuration(d, n, c, random, tasks, a,
-            trace_sink)?)
+        let configured = ingress_fixture.serving(
+            configuration(d, n, c, random, tasks, a, trace_sink)?)
         Ok(runner.serve_installed(a, take configured, take stop, result.unwrap(
             runner.status_root()), errors) ?=> Start)
     })
@@ -46,8 +46,8 @@ fn configuration(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args
         sizes: store.default_settings(), selection: runner.launch_selection(a) ?=> Usage,
         place: code.describe(place), n_place: 1048576u64, schema: code.describe(schema),
         session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
-        max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(
-        std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: random,
+        max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(8388608u64),
+        listen: Network(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: random,
         telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), triggers: None,
         idle: None, http: None, members: None))
 }

@@ -16,15 +16,16 @@ TESTS = ROOT / 'tools/tests'
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--compiler', type=Path, required=True)
+    parser.add_argument('--compiler', type=Path, required=True,
+                        help='hirsel executable (installed toolchain for cli_dev_restores_subscription)')
     parser.add_argument('--runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_ARCHIVE'))
     parser.add_argument('--backend', choices=['cranelift', 'llvm'], default='cranelift')
-    parser.add_argument('--case', choices=['resend_same_p'])
+    parser.add_argument('--case', choices=['resend_same_p', 'cli_dev_restores_subscription'])
     args = parser.parse_args()
-    if args.runtime is None:
+    if args.runtime is None and args.case != 'cli_dev_restores_subscription':
         parser.error('pass --runtime or set HIRSEL_CORE_RT_ARCHIVE')
     compiler = args.compiler.resolve()
-    runtime = str(args.runtime.resolve())
+    runtime = str(args.runtime.resolve()) if args.runtime else None
     with tempfile.TemporaryDirectory(prefix='wire-gate-') as tmp:
         out = Path(tmp)
 
@@ -34,12 +35,14 @@ def main():
         build = [sys.executable, str(TESTS / 'wire_build.py'), '--compiler', str(compiler),
                  '--runtime', runtime, '--backend', args.backend, '--output', str(out)]
         admission = [sys.executable, str(TESTS / 'wire_admission.py'), '--compiler', str(compiler)]
-        admission += ['--runtime', runtime]
+        if runtime is not None:
+            admission += ['--runtime', runtime]
         if args.case:
             report = out / 'case.json'
             command = admission + ['--case', args.case, '--report', str(report)]
-            subprocess.run(build + ['--admission-only'], cwd=ROOT, check=True)
-            command += ['--server', fixture('admission')]
+            if args.case == 'resend_same_p':
+                subprocess.run(build + ['--admission-only'], cwd=ROOT, check=True)
+                command += ['--server', fixture('admission')]
             subprocess.run(command, cwd=ROOT, check=True)
             rows = json.loads(report.read_text())
             if rows != [{'law': args.case, 'passed': True}]:
