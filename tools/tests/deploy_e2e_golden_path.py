@@ -1,17 +1,12 @@
 """SAM GO deterministic golden-path `hirsel deploy` E2E suite.
 
-Exercises the real `hirsel` CLI end-to-end with zero raw `operator.sock` framing
-and zero Python approval loops:
-  1. `hirsel data check <manifest>` (offline schema validation)
-  2. `hirsel deploy <manifest> --plan --offline --plan-out <file>`
-  3. Ephemeral local host (`hirsel dev launcher`) + `hirsel login <STATE> --local`
-  4. `hirsel secret init` / `secret set` / `secret status --manifest`
-  5. `hirsel deploy <manifest> --approve all --wait` (v1 initial creation)
-  6. Live HTTP + WebSocket on Dedicated Hub, Packed Root (`sidecar`), and Packed
-     Class Child (`item_worker`, exercising `places.Seed` + Store persistence)
-  7. Full launcher restart on the same state dir + Store/Seed survival
-  8. `hirsel deploy <manifest-v2> --approve held --wait` (v2 upgrade + Store survival)
-  9. Clean retirement via `hirsel host retire` + `hirsel op decide --approve @PLAN`
+Exercises the real `hirsel` CLI end-to-end through public commands:
+  1. Scaffold a Place and run its printed dev command from a path with a space.
+  2. Validate and offline-plan a Stack, then boot and pair with a local host.
+  3. Observe pending Creation under --approve held, then refuse both roots.
+  4. Approve both roots with public op decisions and call the live Places.
+  5. Check Store identity and data across restart and a Hub upgrade.
+  6. Retire both roots with public op decisions.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -22,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -221,16 +217,10 @@ def running_launcher(hirsel, state, env, log_path):
                 ) from err
             yield proc
         finally:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=5)
+            stop_process(proc)
 
 
-def build_recipe(hirsel, env, work, fixture_name, entry, code_store, grants):
+def build_recipe(hirsel, env, work, fixture_name, entry, grants):
     pkg = work / f"src-{fixture_name}"
     shutil.copytree(FIXTURE_ROOT / fixture_name, pkg)
     local_code = work / f"code-{fixture_name}"
@@ -414,6 +404,91 @@ def retire_group(hirsel, env, work, group_name):
     assert retired["result"]["phase"] == "retired", retired
 
 
+def scaffold_dev(hirsel, env, work):
+    project = work / "starter place"
+    stdout, _ = run_cli(hirsel, env, "new", project.name, "--place", cwd=work)
+    dev = next(line for line in stdout.splitlines() if line.strip().startswith("hirsel dev --"))
+    _, *args = shlex.split(dev)
+    log = work / "starter.log"
+    with log.open("wb") as output:
+        proc = subprocess.Popen(
+            [hirsel, *args], env=env, cwd=project, stdin=subprocess.DEVNULL,
+            stdout=output, stderr=output,
+        )
+        try:
+            def listening():
+                text = log.read_text(errors="replace")
+                assert proc.poll() is None, text
+                match = re.search(r"service=public address=(127\.0\.0\.1:[0-9]+)", text)
+                return match[1] if match else None
+
+            try:
+                # Match the installed Place starter laws' cold dev startup deadline.
+                addr = until("scaffolded Place did not listen", listening, limit=300.0)
+            except AssertionError as err:
+                raise AssertionError(f"{err}\n{log.read_text(errors='replace')}") from err
+            wait_ready(addr, on_fail=lambda: log.read_text(errors="replace"))
+            token, _ = run_cli(hirsel, env, "dev", "token", cwd=project)
+            client_env = dict(env, HIRSEL_STARTER_TOKEN=token.strip().encode().hex())
+            args = [
+                "call", "--url", f"ws://{addr}/hirsel", "--credential-env", "HIRSEL_STARTER_TOKEN",
+                "--set", "cli.call_timeout_ms=15000",
+            ]
+            receipt = run_json(
+                hirsel, client_env, *args, "--", "main/write_note",
+                "--id", "19", "--text", "space-path note",
+            )
+            assert receipt["tag"] == "Returned" and receipt["value"] == {"tag": "Ok", "value": 19}, receipt
+            read, _ = run_cli(hirsel, client_env, *args, "--", "main/notes")
+            cut = json.loads(read.strip().splitlines()[-1])
+            assert cut["tag"] == "Cut" and cut["complete"], cut
+            assert cut["rows"] == [{
+                "slot": "notes",
+                "key": "00000013",
+                "value": {"tag": "Some", "value": {"owner": "local", "text": "space-path note"}},
+            }], cut
+        finally:
+            stop_process(proc)
+
+
+def decide(hirsel, env, operation, plan, verdict, *, expected_code):
+    digest = plan["result"]["plan_digest"]
+    doc = f'host_v1.Decision(plan_digest: "{digest}", verdict: {verdict}, entries: [])'
+    return run_json(
+        hirsel, env, "op", "decide", operation, "--decision", "-", "--wait", "--json",
+        stdin=doc, expected_code=expected_code,
+    )
+
+
+def approve_creation(hirsel, env, row):
+    operation = row["operation"]
+    for stage, exit_code in (("creation", 75), ("admission", 0)):
+        assert row["outcome"]["kind"] == "AwaitDecision", row
+        assert row["result"]["facts"]["stage"] == stage, row
+        row = decide(hirsel, env, operation, row, "Approve", expected_code=exit_code)
+        assert row["operation"]["id"] == operation, row
+    assert row["outcome"]["kind"] == "Completed" and row["result"]["phase"] == "installed", row
+
+
+def assert_unpublished(hirsel, env, group, addr):
+    groups = run_json(hirsel, env, "ps", "--json")["result"]["groups"]
+    assert all(row["group"] != group for row in groups), groups
+    host, port = addr.rsplit(":", 1)
+    with socket.socket() as sock:
+        sock.settimeout(1.0)
+        assert sock.connect_ex((host, int(port))) != 0, (group, addr)
+
+
+def stop_process(proc):
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
 def run_golden_path(hirsel, work):
     t0 = time.monotonic()
 
@@ -436,6 +511,9 @@ def run_golden_path(hirsel, work):
         TMPDIR=str(work),
     )
 
+    scaffold_dev(hirsel, env, work)
+    mark("called scaffolded Place from a path with a space")
+
     hub_grants = [
         "Clock",
         "Random",
@@ -454,9 +532,9 @@ def run_golden_path(hirsel, work):
     ]
     recipes = {}
     partial_stores = []
-    with ThreadPoolExecutor(max_workers=len(build_specs)) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [
-            pool.submit(build_recipe, hirsel, env, work, name, entry, code_store, grants)
+            pool.submit(build_recipe, hirsel, env, work, name, entry, grants)
             for name, entry, grants in build_specs
         ]
         for fut in futures:
@@ -548,31 +626,38 @@ def run_golden_path(hirsel, work):
         present = run_json(hirsel, env, "secret", "status", "--manifest", manifest_v1, "--json")
         assert present["ok"] is True and present["summary"]["present"] == 1 and present["summary"]["missing"] == 0
 
-        # 5. Deploy v1 stack via real CLI (`--approve all --wait` on first creation).
-        mark("starting deploy v1")
-        deployed_v1 = run_json(
-            hirsel,
-            env,
-            "deploy",
-            manifest_v1,
-            "--code-store",
-            code_store,
-            *member_settings,
-            "--approve",
-            "all",
-            "--wait",
-            "--json",
-        )
-        mark(
-            "finished deploy v1: "
-            + ", ".join(
-                f"{r['group']} assemble_ns={r['result'].get('report', {}).get('assemble_ns')}"
-                for r in deployed_v1["result"]["roots"]
+        def pending_creation(*settings):
+            pending = run_json(
+                hirsel, env, "deploy", manifest_v1, "--code-store", code_store, *member_settings,
+                *settings, "--approve", "held", "--wait", "--json", expected_code=75,
             )
-        )
-        assert deployed_v1["exit"] == 0, deployed_v1
-        for row in deployed_v1["result"]["roots"]:
-            assert row["result"]["phase"] == "installed", row
+            roots = {row["group"]: row for row in pending["result"]["roots"]}
+            assert set(roots) == {"hub", "sidecar"}, roots
+            for group, addr in (("hub", hub_addr), ("sidecar", sidecar_addr)):
+                held = roots[group]
+                assert held["outcome"]["kind"] == "AwaitDecision", held
+                observed = run_json(hirsel, env, "op", "get", held["operation"], "--json")
+                assert observed["result"]["facts"]["stage"] == "creation", observed
+                assert observed["result"]["plan_digest"] == held["result"]["plan_digest"], observed
+                assert_unpublished(hirsel, env, group, addr)
+            return pending["result"]["revision"], roots
+
+        mark("submitting v1 Stack with --approve held")
+        refused_revision, refusals = pending_creation()
+        for group, addr in (("hub", hub_addr), ("sidecar", sidecar_addr)):
+            held = refusals[group]
+            operation = held["operation"]
+            denied = decide(hirsel, env, operation, held, "Refuse", expected_code=1)
+            assert denied["outcome"]["kind"] == "Failed" and denied["result"]["class"] == "denied", denied
+            status = run_json(hirsel, env, "op", "get", operation, "--json")
+            assert status["result"] == denied["result"], status
+            assert_unpublished(hirsel, env, group, addr)
+        mark("refused both pending creations and verified neither root was published")
+
+        v1_revision, roots = pending_creation("--set", f"deploy.stack.previous={refused_revision}")
+        for row in roots.values():
+            approve_creation(hirsel, env, row)
+        mark("explicitly approved both v1 roots")
 
         def diag():
             parts = []
@@ -603,6 +688,16 @@ def run_golden_path(hirsel, work):
         sidecar = run_json(hirsel, env, "status", "--group", "sidecar", "--json")["result"]
         sidecar_module = state / "objects/modules" / sidecar["assembly"]
         hub = run_json(hirsel, env, "status", "--group", "hub", "--json")["result"]
+        store_ids = {"hub": hub["store_id"], "sidecar": sidecar["store_id"]}
+        assert all(store_ids.values()) and len(set(store_ids.values())) == 2, store_ids
+
+        def verify_root(group, recipe, activation=None):
+            status = run_json(hirsel, env, "status", "--group", group, "--json")["result"]
+            assert status["store_id"] == store_ids[group] and status["recipe"] == recipe, status
+            if activation is not None:
+                assert int(status["activation"]) > int(activation), status
+            return status
+
         item = next(row for row in hub["class_rollouts"] if row["param"] == "items")
         assert item["recipe"] == item_v1, item
         child_module = state / "objects/modules" / item["assembly"]
@@ -672,11 +767,13 @@ def run_golden_path(hirsel, work):
         # 7. Restart launcher on the same state dir and assert Store + Seed survival.
         launcher_stack.close()
         launcher_stack = stack.enter_context(ExitStack())
-        launcher_proc = launcher_stack.enter_context(running_launcher(hirsel, state, env, log_path))
+        launcher_stack.enter_context(running_launcher(hirsel, state, env, log_path))
         stack.enter_context(dump_on_error())
 
         wait_ready(hub_addr, on_fail=diag)
         wait_ready(sidecar_addr, on_fail=diag)
+        assert verify_root("hub", hub_v1)["activation"] == hub["activation"]
+        assert verify_root("sidecar", sidecar_v1)["activation"] == sidecar["activation"]
         assert ws_query(hirsel, env, hub_image, hub_url, "main/get_note", "k1") == {
             "tag": "Some",
             "value": "hello-v1",
@@ -696,7 +793,6 @@ def run_golden_path(hirsel, work):
         mark("verified restart Store + Seed survival")
 
         # 8. Deploy v2 update via real CLI (`--approve held --wait`) and verify v2 behavior + v1 Store survival.
-        v1_revision = deployed_v1["result"]["revision"]
         deployed_v2 = run_json(
             hirsel,
             env,
@@ -732,6 +828,8 @@ def run_golden_path(hirsel, work):
             limit=60.0,
         )
         hub_image = state / "objects/images" / hub_v2_status["digest"]
+        verify_root("hub", hub_v2, hub["activation"])
+        verify_root("sidecar", sidecar_v1)
 
         info_v2 = http_json(f"http://{hub_addr}/info")
         assert info_v2 == {
