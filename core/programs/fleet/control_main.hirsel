@@ -102,30 +102,7 @@ fn next_incarnation(mut db: store.Db, cell: store.Cell[u64]) -> Option[u64] wait
 }
 
 fn refuse(err: Stderr, command: String, text: String, status: u8) -> Exit waits {
-    let mut line = string.from("hirsel fleet ")
-    string.push(mut line, command)
-    string.push(mut line, ": ")
-    string.push(mut line, text)
-    string.push(mut line, "\n")
-    let _ = stderr.write(err, line)
-    Exit(status: status)
-}
-
-fn read_identity(d: Dir) -> Option[quic.handshake.Identity] waits {
-    let mut raw: Bytes = list.new()
-    if let Error(_) = std.file.read(d, mut raw, "key.der") {
-        return None
-    }
-    let mut cert: Bytes = list.new()
-    if let Error(_) = std.file.read(d, mut cert, "cert.der") {
-        return None
-    }
-    let Ok(take key) = secret.seal(take raw, "tls_serve sign(p256)") else {
-        return None
-    }
-    let mut chain: List[Bytes] = list.new()
-    list.push(mut chain, take cert)
-    Some(Identity(chain: take chain, key: take key, alg: P256))
+    cli_support.refuse(err, "hirsel fleet \(command)", text, status)
 }
 
 // The Fleet's assignment key: `assign.der` is the PKCS#8 Ed25519 private key and
@@ -289,7 +266,7 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
         }
         dns = Some(take configured)
     }
-    let Some(take identity) = read_identity(keys) else {
+    let Some(take identity) = cli_support.read_identity(keys) else {
         return Error(refuse(err, "control",
             "STATE/identity needs key.der (PKCS#8 P-256) and cert.der", 66u8))
     }
@@ -571,23 +548,6 @@ fn disposition_word(d: live.Disposition) -> String {
     }
 }
 
-fn push_field(mut out: String, name: String, value: u64) {
-    string.push(mut out, "\"")
-    string.push(mut out, name)
-    string.push(mut out, "\":")
-    string.push_u64(mut out, value)
-}
-
-fn push_flag(mut out: String, name: String, value: bool) {
-    string.push(mut out, "\"")
-    string.push(mut out, name)
-    string.push(mut out, if value {
-        "\":true"
-    } else {
-        "\":false"
-    })
-}
-
 fn dns_word(s: steering.Status) -> String {
     match s {
         Unconfigured => "unconfigured",
@@ -601,37 +561,37 @@ fn dns_word(s: steering.Status) -> String {
     }
 }
 
-fn push_node_json(mut out: String, s: live.DrainStatus) {
-    string.push(mut out, "{")
-    push_field(mut out, "node", s.node)
-    string.push(mut out, ",")
-    push_field(mut out, "incarnation", s.incarnation)
-    string.push(mut out, ",\"state\":\"")
-    string.push(mut out, state_word(s))
-    string.push(mut out, "\",\"dns\":\"")
-    string.push(mut out, dns_word(s.dns))
-    string.push(mut out, "\",")
-    push_flag(mut out, "accepted", s.accepted)
-    string.push(mut out, ",")
-    push_flag(mut out, "completed", s.completed)
-    string.push(mut out, ",")
-    push_field(mut out, "held", s.held)
-    string.push(mut out, ",")
-    push_field(mut out, "incoming_permits", s.incoming_permits)
-    string.push(mut out, ",\"places\":[")
-    for i in 0u64 .. list.len(s.places) {
-        if i > 0u64 {
-            string.push(mut out, ",")
-        }
-        string.push(mut out, "{")
-        push_field(mut out, "place", s.places[i].place)
-        string.push(mut out, ",\"disposition\":\"")
-        string.push(mut out, disposition_word(s.places[i].disposition))
-        string.push(mut out, "\"}")
-    }
-    string.push(mut out, "],")
-    push_field(mut out, "as_of_ns", s.as_of_ns)
-    string.push(mut out, "}")
+fn write_controller_fields(w: std.json.Writer, mut out: String, mut items: std.json.Items,
+    controller: u64, incarnation: u64) {
+    std.json.field_u64(w, mut out, mut items, "controller", controller)
+    std.json.field_u64(w, mut out, mut items, "controller_incarnation", incarnation)
+}
+
+fn write_node_json(w: std.json.Writer, mut out: String, depth: u64, s: live.DrainStatus) {
+    std.json.object(w, mut out, depth, scoped fn(w2, mut obj_out, mut items) {
+        std.json.field_u64(w2, mut obj_out, mut items, "node", s.node)
+        std.json.field_u64(w2, mut obj_out, mut items, "incarnation", s.incarnation)
+        std.json.field_string(w2, mut obj_out, mut items, "state", state_word(s))
+        std.json.field_string(w2, mut obj_out, mut items, "dns", dns_word(s.dns))
+        std.json.field_bool(w2, mut obj_out, mut items, "accepted", s.accepted)
+        std.json.field_bool(w2, mut obj_out, mut items, "completed", s.completed)
+        std.json.field_u64(w2, mut obj_out, mut items, "held", s.held)
+        std.json.field_u64(w2, mut obj_out, mut items, "incoming_permits", s.incoming_permits)
+        std.json.write_member(w2, mut obj_out, mut items, "places")
+        std.json.array(w2, mut obj_out, items.depth, scoped fn(w3, mut arr_out, mut place_items) {
+            for i in 0u64 .. list.len(s.places) {
+                std.json.element(w3, mut arr_out, mut place_items)
+                std.json.object(w3, mut arr_out, place_items.depth, scoped fn(w4, mut place_out,
+                    mut place_fields) {
+                    std.json.field_u64(w4, mut place_out, mut place_fields, "place",
+                        s.places[i].place)
+                    std.json.field_string(w4, mut place_out, mut place_fields, "disposition",
+                        disposition_word(s.places[i].disposition))
+                })
+            }
+        })
+        std.json.field_u64(w2, mut obj_out, mut items, "as_of_ns", s.as_of_ns)
+    })
 }
 
 fn push_node_text(mut out: String, s: live.DrainStatus) {
@@ -650,28 +610,26 @@ fn push_node_text(mut out: String, s: live.DrainStatus) {
     string.push(mut out, "\n")
 }
 
-fn push_controller_json(mut out: String, controller: u64, incarnation: u64) {
-    push_field(mut out, "controller", controller)
-    string.push(mut out, ",")
-    push_field(mut out, "controller_incarnation", incarnation)
-}
-
 fn status_text(all: List[live.DrainStatus], json: bool) -> String {
     let mut out = string.from("")
     if json {
-        string.push(mut out, "{")
-        if list.len(all) > 0u64 {
-            push_controller_json(mut out, all[0].controller, all[0].controller_incarnation)
-            string.push(mut out, ",")
-        }
-        string.push(mut out, "\"nodes\":[")
-        for i in 0u64 .. list.len(all) {
-            if i > 0u64 {
-                string.push(mut out, ",")
-            }
-            push_node_json(mut out, all[i])
-        }
-        string.push(mut out, "]}\n")
+        std.json.write(mut out, false, scoped fn(w: std.json.Writer, mut root_out: String) {
+            std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
+                if list.len(all) > 0u64 {
+                    write_controller_fields(w2, mut obj_out, mut items, all[0].controller,
+                        all[0].controller_incarnation)
+                }
+                std.json.write_member(w2, mut obj_out, mut items, "nodes")
+                std.json.array(w2, mut obj_out, items.depth, scoped fn(w3, mut arr_out,
+                    mut node_items) {
+                    for i in 0u64 .. list.len(all) {
+                        std.json.element(w3, mut arr_out, mut node_items)
+                        write_node_json(w3, mut arr_out, node_items.depth, all[i])
+                    }
+                })
+            })
+        })
+        string.push(mut out, "\n")
         return take out
     }
     if list.len(all) > 0u64 {
@@ -692,13 +650,20 @@ fn status_text(all: List[live.DrainStatus], json: bool) -> String {
 fn drain_text(receipt: live.DrainReceipt, s: live.DrainStatus, json: bool) -> String {
     let mut out = string.from("")
     if json {
-        string.push(mut out, "{\"receipt\":{")
-        push_field(mut out, "node", receipt.node)
-        string.push(mut out, ",")
-        push_controller_json(mut out, receipt.controller, receipt.controller_incarnation)
-        string.push(mut out, "},\"record\":")
-        push_node_json(mut out, s)
-        string.push(mut out, "}\n")
+        std.json.write(mut out, false, scoped fn(w: std.json.Writer, mut root_out: String) {
+            std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
+                std.json.write_member(w2, mut obj_out, mut items, "receipt")
+                std.json.object(w2, mut obj_out, items.depth, scoped fn(w3, mut rec_out,
+                    mut rec_fields) {
+                    std.json.field_u64(w3, mut rec_out, mut rec_fields, "node", receipt.node)
+                    write_controller_fields(w3, mut rec_out, mut rec_fields, receipt.controller,
+                        receipt.controller_incarnation)
+                })
+                std.json.write_member(w2, mut obj_out, mut items, "record")
+                write_node_json(w2, mut obj_out, items.depth, s)
+            })
+        })
+        string.push(mut out, "\n")
         return take out
     }
     string.push(mut out, if s.completed {
@@ -757,15 +722,15 @@ fn removal_reply(place: u64, generation: u64, phase: live.RemovalPhase, outstand
     }
     let mut line = string.new()
     if json {
-        string.push(mut line, "{\"place\":")
-        string.push_u64(mut line, place)
-        string.push(mut line, ",\"generation\":")
-        string.push_u64(mut line, generation)
-        string.push(mut line, ",\"phase\":\"")
-        string.push(mut line, name)
-        string.push(mut line, "\",\"outstanding\":")
-        string.push_u64(mut line, outstanding)
-        string.push(mut line, "}\n")
+        std.json.write(mut line, false, scoped fn(w: std.json.Writer, mut root_out: String) {
+            std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
+                std.json.field_u64(w2, mut obj_out, mut items, "place", place)
+                std.json.field_u64(w2, mut obj_out, mut items, "generation", generation)
+                std.json.field_string(w2, mut obj_out, mut items, "phase", name)
+                std.json.field_u64(w2, mut obj_out, mut items, "outstanding", outstanding)
+            })
+        })
+        string.push(mut line, "\n")
     } else {
         string.push(mut line, "Place ")
         string.push_u64(mut line, place)
@@ -823,11 +788,14 @@ fn ask_invite(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr
         Some(Invitation(token)) => {
             let mut line = string.new()
             if json {
-                string.push(mut line, "{\"token\":\"")
-            }
-            string.push(mut line, token)
-            if json {
-                string.push(mut line, "\"}")
+                std.json.write(mut line, false, scoped fn(w: std.json.Writer,
+                    mut root_out: String) {
+                    std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
+                        std.json.field_string(w2, mut obj_out, mut items, "token", token)
+                    })
+                })
+            } else {
+                string.push(mut line, token)
             }
             string.push(mut line, "\n")
             let _ = stdout.write(out, line)
@@ -844,18 +812,22 @@ fn write_recipients(take received: Option[live.OperatorAnswer], out: Stdout, err
     (), Exit] waits {
     match received {
         Some(RecipientList(rows)) => {
-            let mut line = string.from("[")
-            for i in 0u64 .. list.len(rows) {
-                if i != 0 {
-                    string.push(mut line, ",")
-                }
-                string.push(mut line, "{\"node\":")
-                string.push_u64(mut line, rows[i].0)
-                string.push(mut line, ",\"recipient\":\"")
-                std.hex.encode(mut line, rows[i].1)
-                string.push(mut line, "\"}")
-            }
-            string.push(mut line, "]\n")
+            let mut line = string.new()
+            std.json.write(mut line, false, scoped fn(w: std.json.Writer, mut root_out: String) {
+                std.json.array(w, mut root_out, 0u64, scoped fn(w2, mut arr_out, mut items) {
+                    for i in 0u64 .. list.len(rows) {
+                        std.json.element(w2, mut arr_out, mut items)
+                        std.json.object(w2, mut arr_out, items.depth, scoped fn(w3, mut obj_out,
+                            mut fields) {
+                            std.json.field_u64(w3, mut obj_out, mut fields, "node", rows[i].0)
+                            let mut hex = string.new()
+                            std.hex.encode(mut hex, rows[i].1)
+                            std.json.field_string(w3, mut obj_out, mut fields, "recipient", hex)
+                        })
+                    }
+                })
+            })
+            string.push(mut line, "\n")
             let _ = stdout.write(out, line)
             Ok(())
         },

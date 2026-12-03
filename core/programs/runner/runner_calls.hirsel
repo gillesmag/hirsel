@@ -281,21 +281,6 @@ fn k_named() -> Bytes {
     key_of(code.identity(code.describe(named)), std.codec.of_string(), reply(), Some(Recovered))
 }
 
-// A String of n bytes, encoded; with `trailing`, one byte more, so its decode reads the
-// whole String before it is refused Malformed.
-fn string_arg(n: u64, trailing: bool) -> Bytes {
-    let mut s: Bytes = list.new()
-    for _ in 0u64 .. n {
-        list.push(mut s, 97u8)
-    }
-    let mut b: Bytes = list.new()
-    result.unwrap(std.codec.put_string(mut b, result.unwrap(string.from_utf8(take s))))
-    if trailing {
-        list.push(mut b, 0u8)
-    }
-    b
-}
-
 fn k_tally() -> Bytes {
     key_of(code.identity(code.describe(tally)), std.codec.of_u64(), reply(), Some(Recovered))
 }
@@ -704,7 +689,7 @@ fn survives(d: Drive, n: u64, frames: u64) -> bool waits {
     let Some(take cn) = try_conn(d, 1u64, n) else {
         return false
     }
-    let bad = string_arg(4096u64, true)
+    let bad = fixture.string_arg(4096u64, true)
     let mut all = true
     let mut i = 0u64
     while all && i < frames {

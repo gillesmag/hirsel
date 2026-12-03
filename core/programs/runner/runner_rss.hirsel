@@ -33,19 +33,6 @@ fn k_named() -> Bytes {
         result.unwrap(std.codec.schema_fingerprint(carried)), Some(Recovered))
 }
 
-fn string_arg(n: u64, trailing: bool) -> Bytes {
-    let mut s: Bytes = list.new()
-    for _ in 0u64 .. n {
-        list.push(mut s, 97u8)
-    }
-    let mut b: Bytes = list.new()
-    result.unwrap(std.codec.put_string(mut b, result.unwrap(string.from_utf8(take s))))
-    if trailing {
-        list.push(mut b, 0u8)
-    }
-    b
-}
-
 type D: send {
     head: Sender[runner.HeadInput],
     post: runner.PublisherPost,
@@ -77,7 +64,7 @@ fn drive(take d: D) -> () waits {
     let (cn, session) = result.unwrap(wire_client.pair(d.tasks, d.net, HostSockets, d.clock,
         d.random, take unbound, d.head, d.post, code.describe(place), requested, None, 1u64,
         2097152u64))
-    let bad = string_arg(4096u64, true)
+    let bad = fixture.string_arg(4096u64, true)
     let birth = host.wall_ms(d.clock)
     for _ in 0u64 .. d.flood {
         let a: Bytes = clone(bad)
@@ -89,7 +76,7 @@ fn drive(take d: D) -> () waits {
         }
     }
     wire_client.send_call(cn, store.StreamId(t: birth, n: 0u64), 0u64, 0u32, 4294967295u32,
-        string_arg(4096u64, false))
+        fixture.string_arg(4096u64, false))
     match answer(cn) {
         Returned(_) => (),
         _ => fail("runner_rss: the valid call not Returned"),

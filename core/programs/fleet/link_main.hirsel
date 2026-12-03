@@ -18,28 +18,7 @@ const NODE_POLL_NS: u64 = 1000000000u64
 const REPORT_NS: u64 = 100000000u64
 
 fn refuse(err: Stderr, text: String, status: u8) -> Exit waits {
-    let mut line = string.from("hirsel fleet_link: ")
-    string.push(mut line, text)
-    string.push(mut line, "\n")
-    let _ = stderr.write(err, line)
-    Exit(status: status)
-}
-
-fn read_identity(d: Dir) -> Option[quic.handshake.Identity] waits {
-    let mut raw: Bytes = list.new()
-    if let Error(_) = std.file.read(d, mut raw, "key.der") {
-        return None
-    }
-    let mut cert: Bytes = list.new()
-    if let Error(_) = std.file.read(d, mut cert, "cert.der") {
-        return None
-    }
-    let Ok(take key) = secret.seal(take raw, "tls_serve sign(p256)") else {
-        return None
-    }
-    let mut chain: List[Bytes] = list.new()
-    list.push(mut chain, take cert)
-    Some(Identity(chain: take chain, key: take key, alg: P256))
+    cli_support.refuse(err, "hirsel fleet_link", text, status)
 }
 
 fn ask_host(n: Net, c: Clock, ask: platform.operator.Ask) -> Option[
@@ -102,7 +81,7 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
         return Error(refuse(err, "ROSTER-ROW expects a roster row as hex", 64u8))
     }
     // The host shows this end as `LinkIdentityMissing`.
-    let Some(take identity) = read_identity(keys) else {
+    let Some(take identity) = cli_support.read_identity(keys) else {
         return Error(refuse(err, "STATE/fleet needs key.der (PKCS#8 P-256) and cert.der", 66u8))
     }
     let Ok(take links) = host_links.open_links(c, r, node, incarnation, controller, take identity,
@@ -325,7 +304,7 @@ pub fn redeem(keys: Dir, clock: Clock, random: Random, network: Net, argv: Args,
         return Error(refuse(err, "expected the host listen address", 64))
     }
     let listen = std.net.parse_addr(address) ?=> |_| Exit(status: 64)
-    let Some(take identity) = read_identity(keys) else {
+    let Some(take identity) = cli_support.read_identity(keys) else {
         return Error(refuse(err, "host link identity unavailable", 66))
     }
     let mut recipient: Bytes = list.new()

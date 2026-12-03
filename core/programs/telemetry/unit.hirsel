@@ -181,9 +181,9 @@ pub fn traces(mut w: otlp.Writer, raw: Bytes, from: u64, c: Clocks, service: Str
             let lo = be(raw, h + 8)
             if kept(r, hi, lo, raw[h + 24]) {
                 let start: u64 = list.word_le(raw, r.body)
-                let s = otlp.Span(trace_hi: hi, trace_lo: lo, id: be(raw, h + 16), parent: be(raw,
-                    h + 25), kind: int.widen(raw[h + 33]), start_ns: unix_ns(c, if r.flags &
-                    START_LOST != 0 {
+                let s = otlp.Span(trace_hi: hi, trace_lo: lo, id: be(raw, h + 16),
+                    parent: be(raw, h + 25), kind: int.widen(raw[h + 33]), start_ns: unix_ns(c,
+                    if r.flags & START_LOST != 0 {
                     r.stamp
                 } else {
                     start
@@ -498,11 +498,11 @@ const ATTEMPT_MS: u64 = 10000
 
 fn post(mut l: Link, c: Clock, path: String, body: Bytes) -> Answer waits {
     let mut headers: List[std.http_client.Header] = list.new()
-    list.push(mut headers, std.http_client.Header(name: "content-type", value: Public(
-        string.into_bytes(string.from("application/x-protobuf")))))
+    list.push(mut headers, std.http_client.Header(name: "content-type",
+        value: Public(string.into_bytes(string.from("application/x-protobuf")))))
     if let Some(key) = view l.key {
-        list.push(mut headers, std.http_client.Header(name: clone(l.header), value: Protected(
-            list.new(), secret.share(key))))
+        list.push(mut headers, std.http_client.Header(name: clone(l.header),
+            value: Protected(list.new(), secret.share(key))))
     }
     let mut url = string.from(l.endpoint)
     string.push(mut url, path)
@@ -600,7 +600,7 @@ pub fn fill(mut b: Batch, mut o: Own, drain: scoped fn(u64, u64, mut Inline[u8, 
         } else {
             ((slot + 1) % slots, 0)
         }
-        let mut chunk: Inline[u8, 4096] =[0; 4096]
+        let mut chunk: Inline[u8, 4096] = [0; 4096]
         let n = drain(slot, sink, mut chunk)
         if n == 0 {
             remaining -= 1
@@ -616,13 +616,8 @@ pub fn fill(mut b: Batch, mut o: Own, drain: scoped fn(u64, u64, mut Inline[u8, 
 const IDLE_MS: u64 = 1000
 
 fn number_arg(argv: Args, i: u64) -> Result[u64, Exit] {
-    let Some(s) = args.get(argv, i) else {
-        return Error(Exit(status: 64u8))
-    }
-    match int.parse_uint(s, 10u32) {
-        Ok(n) => Ok(n),
-        Error(_) => Error(Exit(status: 64u8))
-    }
+    let s = args.get(argv, i) ?=> |_| Exit(status: 64u8)
+    Ok(int.parse_uint(s, 10u32) ?=> |_| Exit(status: 64u8))
 }
 
 /// The unit when the host gives no credential. The launcher starts it with the endpoint,
@@ -659,8 +654,8 @@ fn run(source: TelemetrySource, n: Net, c: Clock, tasks: Tasks, take key: Option
         Some(trimmed) => string.from(trimmed),
         None => string.from(endpoint),
     }
-    let mut l = Link(client: std.http_client.handle(pool), endpoint: take base, header: string.from(
-        header), key, reply: list.with_capacity(4096))
+    let mut l = Link(client: std.http_client.handle(pool), endpoint: take base,
+        header: string.from(header), key, reply: list.with_capacity(4096))
     let service = string.from("hirsel")
     let mut b = batch(batch_bytes)
     let mut o = own()

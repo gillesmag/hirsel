@@ -28,11 +28,14 @@ fn http_bind_refusal(why: BindRefusal, policy: operator.HttpPolicy) -> Result[st
         Unavailable => http_bind_retry_reply(policy),
         Underfunded(_) => http_bind_retry_reply(policy),
         SubjectTooLong(limit, actual) => {
-            let mut body = string.from("{\"refused\":\"subject_too_long\",\"limit\":")
-            string.push_u64(mut body, limit)
-            string.push(mut body, ",\"actual\":")
-            string.push_u64(mut body, actual)
-            string.push(mut body, "}")
+            let mut body = string.new()
+            std.json.write(mut body, false, scoped fn(w: std.json.Writer, mut root_out: String) {
+                std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
+                    std.json.field_string(w2, mut obj_out, mut items, "refused", "subject_too_long")
+                    std.json.field_u64(w2, mut obj_out, mut items, "limit", limit)
+                    std.json.field_u64(w2, mut obj_out, mut items, "actual", actual)
+                })
+            })
             http_reply(400u16, take body, false, None, false)
         },
         ReservedIssuer => http_reply(500u16, "{\"refused\":\"reserved_issuer\",\"issuer\":1}",
@@ -59,8 +62,14 @@ fn http_refusal(take why: Refusal, retry_s: u64) -> Result[std.http.Response,
         NoEntry => http_reply(404u16, "", false, None, false),
         NotAllowed => http_reply(403u16, "", false, None, false),
         Malformed(detail) => {
-            let mut body_text = string.from("{\"refused\":\"malformed\",\"kind\":")
-            string.push(mut body_text, "\(detail.kind)}")
+            let mut body_text = string.new()
+            std.json.write(mut body_text, false, scoped fn(w: std.json.Writer,
+                mut root_out: String) {
+                std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
+                    std.json.field_string(w2, mut obj_out, mut items, "refused", "malformed")
+                    std.json.field_u64(w2, mut obj_out, mut items, "kind", int.widen(detail.kind))
+                })
+            })
             http_reply(400u16, take body_text, false, None, false)
         },
         Overloaded => http_reply(503u16, "", false, Some(retry_s), false),
@@ -71,8 +80,14 @@ fn http_refusal(take why: Refusal, retry_s: u64) -> Result[std.http.Response,
             false),
         HistoryUnavailable => http_reply(410u16, "", false, None, false),
         StreamFuture(at) => {
-            let mut body_text = string.from("{\"refused\":\"stream_future\",\"now\":")
-            string.push(mut body_text, "\(at)}")
+            let mut body_text = string.new()
+            std.json.write(mut body_text, false, scoped fn(w: std.json.Writer,
+                mut root_out: String) {
+                std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
+                    std.json.field_string(w2, mut obj_out, mut items, "refused", "stream_future")
+                    std.json.field_u64(w2, mut obj_out, mut items, "now", at)
+                })
+            })
             let mut response = http_reply(400u16, take body_text, false, None, false)?
             let mut now = string.new()
             string.push_u64(mut now, at)
@@ -83,35 +98,36 @@ fn http_refusal(take why: Refusal, retry_s: u64) -> Result[std.http.Response,
 }
 
 fn http_fault(detail: Fault, replayed: bool) -> Result[std.http.Response, std.http.HandlerError] {
-    let mut text = string.from("{\"fault\":")
-    match detail {
-        Raised(kind) => {
-            string.push(mut text, "\"raised\",\"kind\":")
-            string.push_u64(mut text, int.widen(kind))
-        },
-        OutOfBytes(cap) => {
-            string.push(mut text, "\"out_of_bytes\",\"requested\":")
-            string.push_u64(mut text, cap.requested)
-            string.push(mut text, ",\"available\":")
-            string.push_u64(mut text, cap.available)
-        },
-        ReplyMax(over) => {
-            string.push(mut text, "\"reply_max\",\"reply_max\":")
-            string.push_u64(mut text, over.reply_max)
-            string.push(mut text, ",\"size\":")
-            string.push_u64(mut text, over.size)
-        },
-        OutOfTime(steps_used) => {
-            string.push(mut text, "\"out_of_time\",\"steps\":")
-            string.push_u64(mut text, steps_used)
-        },
-        Gone => string.push(mut text, "\"gone\""),
-        Conflict(name) => {
-            string.push(mut text, "\"conflict\",\"name\":")
-            std.json.push_quoted(mut text, name)
-        },
-    }
-    string.push(mut text, "}")
+    let mut text = string.new()
+    std.json.write(mut text, false, scoped fn(w: std.json.Writer, mut root_out: String) {
+        std.json.object(w, mut root_out, 0u64, scoped fn(w2, mut obj_out, mut items) {
+            match detail {
+                Raised(kind) => {
+                    std.json.field_string(w2, mut obj_out, mut items, "fault", "raised")
+                    std.json.field_u64(w2, mut obj_out, mut items, "kind", int.widen(kind))
+                },
+                OutOfBytes(cap) => {
+                    std.json.field_string(w2, mut obj_out, mut items, "fault", "out_of_bytes")
+                    std.json.field_u64(w2, mut obj_out, mut items, "requested", cap.requested)
+                    std.json.field_u64(w2, mut obj_out, mut items, "available", cap.available)
+                },
+                ReplyMax(over) => {
+                    std.json.field_string(w2, mut obj_out, mut items, "fault", "reply_max")
+                    std.json.field_u64(w2, mut obj_out, mut items, "reply_max", over.reply_max)
+                    std.json.field_u64(w2, mut obj_out, mut items, "size", over.size)
+                },
+                OutOfTime(steps_used) => {
+                    std.json.field_string(w2, mut obj_out, mut items, "fault", "out_of_time")
+                    std.json.field_u64(w2, mut obj_out, mut items, "steps", steps_used)
+                },
+                Gone => std.json.field_string(w2, mut obj_out, mut items, "fault", "gone"),
+                Conflict(name) => {
+                    std.json.field_string(w2, mut obj_out, mut items, "fault", "conflict")
+                    std.json.field_string(w2, mut obj_out, mut items, "name", name)
+                },
+            }
+        })
+    })
     http_reply(500u16, take text, false, None, replayed)
 }
 

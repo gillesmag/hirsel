@@ -26,6 +26,7 @@ pkg_v1.Package(
         ("scale_sim.hirsel", "scale_sim"),
         ("placement_sim.hirsel", "placement_sim"),
         ("fleet_sim_main.hirsel", "fleet_sim"),
+        ("cli_support.hirsel", "cli_support"),
         ("control_main.hirsel", "fleet_control"),
         ("control_store.hirsel", "fleet_control"),
         ("link_main.hirsel", "fleet_link"),

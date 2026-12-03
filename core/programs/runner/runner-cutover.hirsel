@@ -1,0 +1,211 @@
+// Module runner (head cutover, write pause, and admission drain).
+type DrainWindow: shareable + send {
+    admission: u64,
+    deadline: u64
+}
+
+pub type CutoverWork: send {
+    request: store.Cutover,
+    result_to: Sender[Result[(u64, bool), store.DeployError]]
+}
+
+type WritePause {
+    rows: bool,
+    deadline: u64,
+    attempt: Bytes,
+    deadline_task: Task[()],
+    work: Option[CutoverWork],
+}
+
+type HeadDrain {
+    finish: Receiver[()],
+    events: Sender[LifeEvent],
+    window: Latest[Option[DrainWindow]],
+    clock: Clock,
+    tasks: Tasks,
+    head_to: Sender[HeadInput],
+    n_place: u64,
+    cut: CutActivity,
+    idle: Option[u64],
+    fields: ServingFields,
+}
+
+fn cutover_store[G: send, H: shareable + inert + send](mut db: store.Db, request: store.Cutover,
+    reg: Registry[G, H], n_place: u64, fields: ServingFields, before_cut: scoped fn() -> bool) ->
+    Result[u64, store.DeployError] waits {
+    let binding = match activation_of(reg, n_place, list.new(), release_image(fields)) {
+        Ok((_, ReleaseRecord(binding: take binding, ..))) => take binding,
+        Error(Full(c)) => {
+            store.release_export(mut db, request.attempt);
+            return Error(Store(Full(Allocation(c))))
+        },
+        Error(_) => {
+            store.release_export(mut db, request.attempt);
+            return Error(Drift)
+        },
+    }
+    cutover_bound_store(mut db, request, binding, before_cut)
+}
+
+pub type CutoverOutcome =
+    Installed(u64, Result[(), store.Error])
+    | Refused(store.DeployError, store.Db)
+
+// The request reaches this point only after the head settles its admitted
+// calls. Once installed, the callback retires publication and the sessions;
+// the caller cannot regain a writer for the old image.
+pub fn cutover[G: send, H: shareable + inert + send](take db: store.Db, request: store.Cutover,
+    reg: Registry[G, H], n_place: u64, retire: scoped fn(u64) -> () waits) -> CutoverOutcome waits {
+    let mut owned = take db
+    match cutover_store(mut owned, request, reg, n_place, standalone_fields(launch_env()),
+        scoped fn() -> bool {
+        true
+    }) {
+        Ok(version) => {
+            retire(version)
+            Installed(version, store.close(take owned))
+        },
+        Error(take problem) => Refused(take problem, take owned),
+    }
+}
+
+fn closing_at(drain: Latest[Option[DrainWindow]], clock: Clock) -> bool {
+    match drain_window(latest.read(drain)) {
+        Some(window) => host.mono_ns(clock) >= window.admission,
+        None => false
+    }
+}
+
+fn head_next(inbox: Receiver[HeadInput], waiting: bool) -> Option[HeadInput] waits {
+    if waiting {
+        match channel.receive(inbox) {
+            Ok(take req) => Some(take req),
+            _ => None
+        }
+    } else {
+        match channel.try_receive(inbox) {
+            Ok(take req) => Some(take req),
+            _ => None
+        }
+    }
+}
+
+fn close_head_admission[G: send, H: shareable + inert + send](mut head: Head[G, H]) -> Result[(),
+    store.Error] waits {
+    close_keyed_admission(mut head)?
+    // A parked call is cancelled; its position stays Admitted and is re-admitted as Abandoned.
+    let parked = replace(mut head.parked, list.new())
+    for take entry in take parked {
+        refuse_parked(mut head, take entry)?
+    }
+    let waiting = replace(mut head.waiting, list.new())
+    for take entry in take waiting {
+        let Waiting(req: take req, ..) = take entry
+        commitless(mut head, take req, Refused(Overloaded))?
+    }
+    Ok(())
+}
+
+fn start_write_pause(mut pause: Option[WritePause], take work: CutoverWork, control: HeadDrain) ->
+    Result[(), store.DeployError] waits {
+    let attempt: Bytes = clone(work.request.attempt)
+    if let Some(take previous) = replace(mut pause, None) {
+        let mut active = take previous
+        if !none(active.work) {
+            pause = Some(take active)
+            return Error(AttemptBusy)
+        }
+        if work.request.deadline != 0u64 || active.attempt != attempt {
+            pause = Some(take active)
+            return Error(ExportMismatch)
+        }
+        let CutoverWork(request: take request, result_to: take host_result) = take work
+        let store.Cutover(attempt: take id, digest: digest, ..) = take request
+        active.work = Some(CutoverWork(
+            request: store.Cutover(attempt: take id, digest: digest, deadline: active.deadline),
+            result_to: take host_result))
+        pause = Some(take active)
+        return Ok(())
+    }
+    let deadline = work.request.deadline
+    if host.mono_ns(control.clock) >= deadline {
+        return Error(Expired)
+    }
+    let timer = std.clock.alarm(control.tasks, control.clock, deadline, control.head_to,
+        PauseDeadline(deadline))
+    pause = Some(WritePause(rows: false, deadline: deadline, attempt: take attempt,
+        deadline_task: take timer, work: Some(take work)))
+    let _ = channel.send(control.events, WritesPaused)
+    Ok(())
+}
+
+fn end_write_pause(mut db: store.Db, mut pause: Option[WritePause], control: HeadDrain,
+    take why: store.DeployError) -> () waits {
+    if let Some(take active) = replace(mut pause, None) {
+        let WritePause(attempt: take id, deadline_task: take timer, work: take work, ..) =
+            take active
+        let _ = task.cancel_join(take timer)
+        store.release_export(mut db, id)
+        if let Some(CutoverWork(result_to: host_result, ..)) = take work {
+            let _ = channel.try_send(host_result, Error(take why))
+        }
+        let _ = channel.send(control.events, WritesResumed)
+    }
+}
+
+fn pause_progress[G: send, H: shareable + inert + send](mut head: Head[G, H], mut pause: Option[
+    WritePause], control: HeadDrain, waiting: bool) -> Result[bool, store.Error] waits {
+    let deadline = match pause {
+        Some(active) => active.deadline,
+        None => return Ok(false)
+    }
+    if !store.cutover_settled(mut head.db)? {
+        let now = host.mono_ns(control.clock)
+        host.sleep_until(control.clock,
+            std.order.min(deadline, int.saturating_add(now, 1000000u64)))
+        return Ok(false)
+    }
+    if unreleased(head) {
+        gate(mut head)?
+    }
+    let mut active = option.unwrap(replace(mut pause, None))
+    let work = replace(mut active.work, None)
+    let CutoverWork(request: take request, result_to: take host_result) = option.unwrap(take work)
+    let activate_cut = scoped fn() -> bool {
+        if !none(drain_window(latest.read(control.window))) {
+            return false
+        }
+        latest.publish(control.cut.root, arc.share(control.cut.started))
+        true
+    }
+    let committed = cutover_store(mut head.db, request, head.r, control.n_place, control.fields,
+        activate_cut)
+    match take committed {
+        Ok(version) => {
+            let _ = replace(mut pause, None)
+            let _ = channel.try_send(host_result, Ok((version, waiting)))
+            Ok(true)
+        },
+        Error(Drift) => {
+            latest.publish(control.cut.root, arc.share(control.cut.stopped))
+            let row_build = active.rows
+            pause = Some(take active)
+            if row_build {
+                end_write_pause(mut head.db, mut pause, control, Drift)
+            }
+            let _ = channel.try_send(host_result, Error(Drift))
+            Ok(false)
+        },
+        Error(Store(Poisoned(e))) => {
+            let _ = channel.try_send(host_result, Error(Store(Poisoned(e))))
+            Error(Poisoned(e))
+        },
+        Error(take why) => {
+            latest.publish(control.cut.root, arc.share(control.cut.stopped))
+            pause = Some(take active)
+            let _ = channel.try_send(host_result, Error(take why))
+            end_write_pause(mut head.db, mut pause, control, AttemptBusy)
+            Ok(false)
+        },
+    }
+}

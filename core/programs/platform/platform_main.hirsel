@@ -248,13 +248,8 @@ fn fleet_listen(argv: Args, i: u64) -> Option[String] {
 }
 
 fn number(argv: Args, i: u64) -> Result[u64, Exit] {
-    let Some(s) = args.get(argv, i) else {
-        return Error(Exit(status: 64u8))
-    }
-    match int.parse_uint(s, 10u32) {
-        Ok(n) => Ok(n),
-        Error(_) => Error(Exit(status: 64u8))
-    }
+    let s = args.get(argv, i) ?=> |_| Exit(status: 64u8)
+    Ok(int.parse_uint(s, 10u32) ?=> |_| Exit(status: 64u8))
 }
 
 // The installed offline pin reader, `libexec/hirsel/pin_reader ID` with its Dir at

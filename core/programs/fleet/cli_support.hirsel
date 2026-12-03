@@ -1,0 +1,26 @@
+// Module cli_support (package fleet): shared CLI refusal formatting and TLS link identity loader.
+pub fn refuse(err: Stderr, prefix: String, text: String, status: u8) -> Exit waits {
+    let mut line = string.from(prefix)
+    string.push(mut line, ": ")
+    string.push(mut line, text)
+    string.push(mut line, "\n")
+    let _ = stderr.write(err, line)
+    Exit(status: status)
+}
+
+pub fn read_identity(d: Dir) -> Option[quic.handshake.Identity] waits {
+    let mut raw: Bytes = list.new()
+    if let Error(_) = std.file.read(d, mut raw, "key.der") {
+        return None
+    }
+    let mut cert: Bytes = list.new()
+    if let Error(_) = std.file.read(d, mut cert, "cert.der") {
+        return None
+    }
+    let Ok(take key) = secret.seal(take raw, "tls_serve sign(p256)") else {
+        return None
+    }
+    let mut chain: List[Bytes] = list.new()
+    list.push(mut chain, take cert)
+    Some(Identity(chain: take chain, key: take key, alg: P256))
+}

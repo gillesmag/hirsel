@@ -339,8 +339,7 @@ type WirePending: send {
     wire_slot: u32,
     deadline: u32,
     arg: Bytes,
-    at: u64,
-    grows: bool
+    at: u64
 }
 
 type BatchCall: send = StreamCall(WirePending) | LocalCall(LocalItem, u64)
@@ -852,7 +851,7 @@ pub type ServicePlan: send =
 fn wire_plan_call[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H],
     take pending: WirePending) -> Result[ServicePlan, u16] {
     let WirePending(stream: stream, p: p, wire_slot: wire_slot, deadline: deadline_ms,
-        arg: take arg, at: at, grows: _) = take pending
+        arg: take arg, at: at) = take pending
     let index: u64 = int.widen(wire_slot)
     let (caller, key): (Caller, Bytes) = match s.seat.handshake {
         Open(caller, entries) => {
@@ -1590,8 +1589,9 @@ fn wire_owned_input[G: send](mut s: WireSession[G], mut work: WireWork, take inp
                 for take item in calls {
                     let CallItem(stream, p, slot: wire_slot, deadline_ms, arg: take arg, ..) =
                         take item
-                    list.push(mut s.calls.pending, StreamCall(WirePending(stream, p, wire_slot,
-                        deadline: deadline_ms, arg: take arg, at, grows: true)))
+                    list.push(mut s.calls.pending, StreamCall(
+                        WirePending(stream, p, wire_slot, deadline: deadline_ms, arg: take arg,
+                        at)))
                 }
                 for take item in local {
                     list.push(mut s.calls.pending, LocalCall(take item, at))

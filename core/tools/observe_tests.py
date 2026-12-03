@@ -95,7 +95,7 @@ def traced_calls(files, work):
     }
     let slot = wire_client.slot(client_keys(), key)
     trace_send(mut cn, store.StreamId(t: birth, n: int.widen(stream)), p, key, slot, take arg, ms, after)''')
-    text = replace(text, '    let bad = string_arg(4096u64, true)', '    let mut cn = take available\n    let bad = string_arg(4096u64, true)')
+    text = replace(text, '    let bad = fixture.string_arg(4096u64, true)', '    let mut cn = take available\n    let bad = fixture.string_arg(4096u64, true)')
     # Record all decoded batches, including malformed-frame probes and try_down.
     text = replace(text, '        Ok(take d) => take d,',
                    '        Ok(take d) => { trace_replies(cn, d); take d },')

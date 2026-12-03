@@ -60,7 +60,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         let at = host.mono_ns(clock)
         result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(
             stream: store.StreamId(t: 0u64, n: int.widen(stream)), p: 0u64, wire_slot: 0u32,
-            deadline: 10000u32, arg: take arg, at: at, grows: true)))
+            deadline: 10000u32, arg: take arg, at: at)))
     }
     if wire_units(s) != 5u64 {
         return false
@@ -90,7 +90,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         let at = host.mono_ns(clock)
         result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(
             stream: store.StreamId(t: 0u64, n: int.widen(stream)), p: 0u64, wire_slot: 1u32,
-            deadline: 10000u32, arg: take arg, at: at, grows: true)))
+            deadline: 10000u32, arg: take arg, at: at)))
         let RunRequests(take posted) = result.unwrap(channel.try_receive(requests)) else {
             return false
         }
@@ -301,7 +301,7 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
     let at = host.mono_ns(clock)
     result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(
         stream: store.StreamId(t: 0u64, n: 1u64), p: 2u64, wire_slot: 0xffffffffu32,
-        deadline: 10u32, arg: list.new(), at: at, grows: true)))
+        deadline: 10u32, arg: list.new(), at: at)))
     let refused = match transport_receive(mut s, mut work) {
         Some(Batch(0u64, _, _, _, ds, _)) => list.len(ds) == 1u64 && match ds[0u64].outcome {
             Refused(NoEntry) => true,
@@ -488,8 +488,7 @@ fn w3c_send(mut rig: W3cRig, stream: u32, p: u64, wire_slot: u32, take arg: Byte
     let at = host.mono_ns(rig.owner.origin.clock)
     let named = w3c_stream(rig, stream)
     result.unwrap(wire_call_ready(mut rig.owner, rig.head.r, mut rig.work, WirePending(
-        stream: named, p: p, wire_slot: wire_slot, deadline: 10000u32, arg: take arg, at: at,
-        grows: true)))
+        stream: named, p: p, wire_slot: wire_slot, deadline: 10000u32, arg: take arg, at: at)))
     if let Some(take out) = transport_receive(mut rig.owner, mut rig.work) {
         return take out
     }
@@ -623,7 +622,7 @@ pub fn law_full_head_waits(tasks: Tasks, clock: Clock, random: Random, trace_sin
     for stream in 0u32 .. 5u32 {
         let at = host.mono_ns(clock)
         let pending = WirePending(stream: store.StreamId(t: 0u64, n: int.widen(stream)), p: 0u64,
-            wire_slot: 0u32, deadline: 10000u32, arg: w3c_arg(7u32), at: at, grows: true)
+            wire_slot: 0u32, deadline: 10000u32, arg: w3c_arg(7u32), at: at)
         result.unwrap(wire_call_ready(mut rig.owner, rig.head.r, mut rig.work, take pending))
         if let Some(_) = transport_receive(mut rig.owner, mut rig.work) {
             return false

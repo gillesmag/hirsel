@@ -45,26 +45,13 @@ fn e1(take x: u64) -> Result[u64, Capacity] {
 // A key as a client builds it: identity ++ fingerprint(A) ++ fingerprint(R), from
 // code.identity and the std codec, not from the runner.
 fn key_of[A, R](id: View[Bytes], ca: std.codec.Codec[A], cr: std.codec.Codec[R]) -> Bytes {
-    runner.entry_key(id, result.unwrap(std.codec.schema_fingerprint(ca)), result.unwrap(
-        std.codec.schema_fingerprint(cr)), None)
+    runner.entry_key(id, result.unwrap(std.codec.schema_fingerprint(ca)),
+        result.unwrap(std.codec.schema_fingerprint(cr)), None)
 }
 
 fn u32_arg(x: u32) -> Bytes {
     let mut b: Bytes = list.new()
     std.codec.put_u32(mut b, x)
-    b
-}
-
-fn string_arg(n: u64, trailing: bool) -> Bytes {
-    let mut s: Bytes = list.new()
-    for _ in 0u64 .. n {
-        list.push(mut s, 97u8)
-    }
-    let mut b: Bytes = list.new()
-    result.unwrap(std.codec.put_string(mut b, result.unwrap(string.from_utf8(take s))))
-    if trailing {
-        list.push(mut b, 0u8)
-    }
     b
 }
 
@@ -97,8 +84,8 @@ pub fn law_p01_call() -> bool {
         Returned(b) => list.len(b) == 1u64 && b[0u64] == 0u8,
         _ => false,
     }
-    let fault = match runner.call(r, key_of(code.identity(code.describe(boom)), std.codec.of_u32(),
-        std.codec.of_u32()), four) {
+    let fault = match runner.call(r,
+        key_of(code.identity(code.describe(boom)), std.codec.of_u32(), std.codec.of_u32()), four) {
         Failed(Raised(2u32)) => true,
         _ => false,
     }
@@ -106,8 +93,8 @@ pub fn law_p01_call() -> bool {
         Refused(NoEntry) => true,
         _ => false,
     }
-    let other_kind = match runner.call(r, key_of(code.identity(code.describe(stamp)),
-        std.codec.of_u32(), std.codec.of_u64()), four) {
+    let other_kind = match runner.call(r,
+        key_of(code.identity(code.describe(stamp)), std.codec.of_u32(), std.codec.of_u64()), four) {
         Refused(NoEntry) => true,
         _ => false,
     }
@@ -314,12 +301,12 @@ pub fn law_p15_types_roundtrip() -> bool {
     ok = ok && trip(c, Failed(OutOfBytes(runner.Room(requested: 2u64, available: 1u64)))) && trip(c,
         Failed(OutOfTime(77u64)))
     ok = ok && trip(c, Failed(ReplyMax(runner.ReplyOver(reply_max: 8192u64, size: 8193u64))))
-    ok = ok && trip(c, Failed(Gone)) && trip(c, Refused(NoEntry)) && trip(c, Refused(Malformed(
-        runner.Bad(kind: 3u32, at: 11u64))))
-    ok = ok && trip(c, Refused(Overloaded)) && trip(c, Refused(Deadline)) && trip(c, Refused(Budget(
-        runner.Room(requested: 5u64, available: 4u64))))
-    ok = ok && trip(c, Refused(NotAllowed)) && trip(c, Refused(RequestMismatch)) && trip(c, Refused(
-        HistoryUnavailable)) && trip(c, Abandoned) && trip(c, InDoubt)
+    ok = ok && trip(c, Failed(Gone)) && trip(c, Refused(NoEntry)) && trip(c,
+        Refused(Malformed(runner.Bad(kind: 3u32, at: 11u64))))
+    ok = ok && trip(c, Refused(Overloaded)) && trip(c, Refused(Deadline)) && trip(c,
+        Refused(Budget(runner.Room(requested: 5u64, available: 4u64))))
+    ok = ok && trip(c, Refused(NotAllowed)) && trip(c, Refused(RequestMismatch)) && trip(c,
+        Refused(HistoryUnavailable)) && trip(c, Abandoned) && trip(c, InDoubt)
     let dc: std.codec.Codec[runner.Described] = std.codec.of()
     let mut id: Bytes = list.new()
     list.push(mut id, 1u8)
@@ -421,7 +408,7 @@ fn valid_peak(r: Reg, key: Bytes, arg: Bytes, n: u64) -> u64 {
 pub fn law_l4_malformed_flood() -> bool {
     let r = sized(16384u64)
     let key = key_of(code.identity(code.describe(size)), std.codec.of_string(), std.codec.of_u64())
-    let valid = string_arg(4096u64, false)
+    let valid = fixture.string_arg(4096u64, false)
     let small = match runner.call(sized(1024u64), key, valid) {
         Failed(OutOfBytes(_)) => true,
         _ => false,
@@ -436,7 +423,7 @@ pub fn law_l4_malformed_flood() -> bool {
         _ => false,
     }
     let peak = valid_peak(r, key, valid, n)
-    let bad = string_arg(4096u64, true)
+    let bad = fixture.string_arg(4096u64, true)
     let flood = bound bytes peak {
         let mut all = true
         for _ in 0u64 .. 10000u64 {
@@ -678,8 +665,8 @@ pub fn law_step_bounds(c: Clock, tasks: Tasks) -> bool waits {
     result.unwrap(runner.granted(mut owned, code.describe(grant_returns), 65536u64, 32u64))
     let ko = key_of(code.identity(code.describe(grant_returns)), ca, cr)
     let g = result.unwrap(BusyGrant(clock: c))
-    let finalizing = match runner.start(owned, tasks, take g, store.Caller(issuer: 0u8,
-        subject: list.new()), ko, u32_arg(2u32)) {
+    let finalizing = match runner.start(owned, tasks, take g,
+        store.Caller(issuer: 0u8, subject: list.new()), ko, u32_arg(2u32)) {
         Ok(take t) => take t,
         _ => return false,
     }

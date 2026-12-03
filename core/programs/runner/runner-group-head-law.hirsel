@@ -16,8 +16,8 @@ fn group_caller(rig: W3cRig) -> Caller {
 // A put of `value` at (stream, p), as the session prepares it for the head.
 fn group_request(rig: W3cRig, lease: HeadLease, ask: GroupCall) -> HeadIn {
     let codec: std.codec.Codec[Result[u64, u32]] = std.codec.of()
-    let key = w3c_key(code.identity(code.describe(w3c_put)), std.codec.of_u32(), codec, Some(
-        Recovered))
+    let key = w3c_key(code.identity(code.describe(w3c_put)), std.codec.of_u32(), codec,
+        Some(Recovered))
     let arg = w3c_arg(ask.value)
     let digest = store.request_digest(key, arg)
     let id = w3c_stream(rig, ask.stream)
@@ -25,9 +25,9 @@ fn group_request(rig: W3cRig, lease: HeadLease, ask: GroupCall) -> HeadIn {
     let stream = wire_stream(caller, id)
     let deadline = int.saturating_add(host.mono_ns(rig.owner.origin.clock), 10000000000u64)
     Requested(Request(caller: take caller, stream: take stream, stream_id: id, p: ask.p,
-        key: take key, arg: take arg, digest: digest, deadline: deadline, claim: None, origin: Wire(
-        None), live: latest.handle(lease.live), identity: latest.handle(lease.identity),
-        seed: result.unwrap(owner_seed(lease))))
+        key: take key, arg: take arg, digest: digest, deadline: deadline, claim: None,
+        origin: Wire(None), live: latest.handle(lease.live), identity: latest.handle(
+        lease.identity), seed: result.unwrap(owner_seed(lease))))
 }
 
 fn group_one(rig: W3cRig, lease: HeadLease, to: WirePort, ask: GroupCall) -> Requests {
@@ -155,8 +155,8 @@ fn group_arm(tasks: Tasks, clock: Clock, random: Random, calls: List[GroupCall],
                 at += 1u64
                 k += 1u64
             }
-            if let Error(_) = channel.try_send(to_head, RunRequests(Requests(to: Some(copy_port(
-                me)), items: take items))) {
+            if let Error(_) = channel.try_send(to_head,
+                RunRequests(Requests(to: Some(copy_port(me)), items: take items))) {
                 fail("group law: the chunk inbox is full")
             }
             sent += 1u64
@@ -164,14 +164,14 @@ fn group_arm(tasks: Tasks, clock: Clock, random: Random, calls: List[GroupCall],
         let _ = take to_head
         let mut no_triggers: Option[triggers.Tables] = None
         let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
-        let _ = result.unwrap(serve_head(mut rig.head, take from_head, None, mut no_triggers,
-            mut failed_cleanup))
+        let _ = result.unwrap(
+            serve_head(mut rig.head, take from_head, None, mut no_triggers, mut failed_cleanup))
         whole = group_drain(rig, mut rows) && whole
     }
     let at_last = store.snapshot(rig.head.db)
     let version = store.version(at_last)
-    let value = result.unwrap(store.get(result.unwrap(store.reader(rig.head.db, 0u64)), at_last,
-        rig.head.h.data, 0u64))
+    let value = result.unwrap(
+        store.get(result.unwrap(store.reader(rig.head.db, 0u64)), at_last, rig.head.h.data, 0u64))
     let _ = take lease
     w3c_close(take rig)
     GroupArm(rows: take rows, version: version, value: value, whole: whole)
@@ -209,7 +209,7 @@ fn group_same_stream(a: List[Bytes], b: List[Bytes], stream: u8) -> bool {
 pub fn law_group_partition(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) ->
     Result[(), u64] waits {
     let mut calls: List[GroupCall] = list.new()
-    for (stream, p, value) in[(0u32, 0u64, 7u32), (1u32, 0u64, 8u32), (0u32, 0u64, 7u32), (2u32,
+    for (stream, p, value) in [(0u32, 0u64, 7u32), (1u32, 0u64, 8u32), (0u32, 0u64, 7u32), (2u32,
         0u64, 9u32), (0u32, 1u64, 10u32), (1u32, 0u64, 11u32), (1u32, 1u64, 12u32), (2u32, 1u64,
         13u32), (0u32, 1u64, 10u32), (2u32, 1u64, 14u32), (0u32, 2u64, 15u32), (1u32, 2u64,
         16u32)] {
@@ -349,8 +349,7 @@ pub fn law_group_deadline_in_flight(tasks: Tasks, clock: Clock, random: Random,
     let at = host.mono_ns(rig.owner.origin.clock)
     let stream = w3c_stream(rig, 0u32)
     result.unwrap(wire_call_ready(mut rig.owner, rig.head.r, mut rig.work, WirePending(
-        stream: stream, p: 0u64, wire_slot: 0u32, deadline: 10000u32, arg: w3c_arg(7u32), at: at,
-        grows: true)))
+        stream: stream, p: 0u64, wire_slot: 0u32, deadline: 10000u32, arg: w3c_arg(7u32), at: at)))
     if let Some(_) = transport_receive(mut rig.owner, mut rig.work) {
         return false
     }
@@ -398,8 +397,9 @@ pub fn law_group_deadline_in_flight(tasks: Tasks, clock: Clock, random: Random,
         Some(_) => false,
     }
     let at_last = store.snapshot(rig.head.db)
-    let stands = store.version(at_last) == 2u64 && result.unwrap(store.get(result.unwrap(
-        store.reader(rig.head.db, 0u64)), at_last, rig.head.h.data, 0u64)) == Some(7u32)
+    let stands = store.version(at_last) == 2u64 && result.unwrap(
+        store.get(result.unwrap(store.reader(rig.head.db, 0u64)), at_last, rig.head.h.data,
+        0u64)) == Some(7u32)
     w3c_close(take rig)
     abandoned && once && stands
 }
