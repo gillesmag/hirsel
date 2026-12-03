@@ -27,7 +27,7 @@ pub fn control_limits() -> AdmissionLimits {
     AdmissionLimits {
         recipe_bytes: 16 << 20,
         closure_objects: 196_608,
-        object_bytes: 512 << 20,
+        object_bytes: 2 << 30,
         decoded_bytes: 2 << 30,
         members: 65_536,
         edges: 4 << 20,

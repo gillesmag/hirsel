@@ -22,7 +22,7 @@ Bounds the members of one release closure besides its root and fixes the outstan
 
 ## `admission.object_bytes`
 
-Accepts a `u64` in bytes from 1 through 18446744073709551615. Defaults to 536870912 bytes.
+Accepts a `u64` in bytes from 1 through 18446744073709551615. Defaults to 2147483648 bytes.
 
 Bounds the bytes of one uploaded closure bundle.
 

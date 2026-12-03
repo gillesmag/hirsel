@@ -623,7 +623,7 @@ pub const ADMISSION_CLOSURE: Number = Number {
     ..ADMISSION_RECIPE
 };
 pub const ADMISSION_OBJECT: Number = Number {
-    default: Some(512 << 20),
+    default: Some(2 << 30),
     key: "admission.object_bytes",
     max: u64::MAX,
     effect: "Bounds the bytes of one uploaded closure bundle.",

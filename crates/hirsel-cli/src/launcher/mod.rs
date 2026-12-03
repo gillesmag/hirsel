@@ -44,6 +44,8 @@ pub(crate) mod session;
 #[cfg(test)]
 mod source_laws;
 pub(crate) mod spawn;
+#[cfg(test)]
+mod staging_limit_laws;
 pub(crate) mod store_open;
 mod stores;
 mod supervision;
@@ -103,9 +105,6 @@ pub(crate) fn private_dir(path: PathBuf) -> io::Result<PathBuf> {
     }
     path.canonicalize()
 }
-
-/// The staging bound of the launcher's code store.
-pub(super) const STAGING_BYTES: u64 = 512 << 20;
 
 /// What the launcher runs for an assembly record: its image and the recipe's launch words.
 pub(crate) struct Image {

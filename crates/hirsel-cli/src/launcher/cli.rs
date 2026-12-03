@@ -9,7 +9,7 @@ use super::admit::{Admission, launcher_envelope, write_envelope};
 use super::bootstrap;
 use super::cgroup::Lifecycle;
 use super::stores::Stores;
-use super::{Launcher, STAGING_BYTES, private_dir};
+use super::{Launcher, private_dir};
 
 use crate::launch_settings as settings;
 
@@ -223,18 +223,14 @@ pub(crate) fn run(
             if production {
                 write_envelope(&state, &envelope, policy)?;
             }
-            let mut opened = Admission::open(
+            admission = Some(open_admission(
                 compiler,
                 &state,
                 stores.records(),
                 envelope,
-                STAGING_BYTES,
                 policy,
-            )?;
-            if production {
-                opened.tree_limits = super::admit::TreeLimits::admitted();
-            }
-            admission = Some(opened);
+                production,
+            )?);
             Ok(stores)
         },
         |state| {
@@ -395,6 +391,22 @@ pub(crate) fn run(
             std::process::exit(code);
         }
     }
+}
+
+pub(super) fn open_admission(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    state: &Path,
+    records: std::sync::Arc<super::objects::Records>,
+    envelope: hirsel_core_driver::code_admission::AdmissionLimits,
+    policy: settings::HostPolicy,
+    production: bool,
+) -> io::Result<Admission> {
+    let staging = envelope.object_bytes;
+    let mut opened = Admission::open(compiler, state, records, envelope, staging, policy)?;
+    if production {
+        opened.tree_limits = super::admit::TreeLimits::admitted();
+    }
+    Ok(opened)
 }
 
 /// Bind a control socket at `path` that only its owner can connect to. A stale socket
