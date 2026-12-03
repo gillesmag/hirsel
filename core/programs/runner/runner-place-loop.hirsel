@@ -261,7 +261,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                             serve: channel.sender(serve_to), publisher: share_post(pub_to),
                             front: replace(mut front_control, None)))
                     }
-                    if !none(_front_owner) {
+                    if option.is_some(_front_owner) {
                         local_intake = Some(channel.sender(listener.fence.responses))
                     }
                     hint_front = Some((channel.sender(listener.fence.responses),

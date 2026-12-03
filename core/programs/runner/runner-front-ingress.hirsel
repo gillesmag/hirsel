@@ -1314,7 +1314,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             BindingClosed(session, take cause) => front_binding_ended(mut group, session,
                 take cause, out),
             PlaceOutput(DrainAccept(generation, cut)) => {
-                if generation != limits.generation || !none(admission_cut) {
+                if generation != limits.generation || option.is_some(admission_cut) {
                     break
                 }
                 admission_cut = Some(cut)
