@@ -12,6 +12,9 @@ pub type Input: codec + send =
     | Record(u64, Change)
     | Inspect(u64, launcher.Child)
     | Snapshot(u64)
+    | Schedule(u64, launcher.Child, Signal)
+    | SignalQueued(u64, launcher.Child, Signal)
+    | NextStart(u64)
 
 pub type Change: codec + send =
     Reserved(launcher.Child, Option[launcher.Selection])
@@ -29,6 +32,7 @@ pub type Effect: codec + send =
     | RefuseSpawn(u64)
     | Inspected(u64, Option[launcher.ChildState])
     | Inventoried(u64, List[launcher.ChildState])
+    | SpawnChild(u64, launcher.Child, Signal)
 
 type PendingExec {
     signal: Signal,
@@ -37,11 +41,12 @@ type PendingExec {
 
 pub opaque type State {
     children: Map[launcher.Child, launcher.ChildState],
+    queue: Map[launcher.Child, Signal],
     pending: Map[u64, PendingExec]
 }
 
 pub fn initial() -> State {
-    State(children: map.new(), pending: map.new())
+    State(children: map.new(), queue: map.new(), pending: map.new())
 }
 
 pub fn children(s: State) -> View[Map[launcher.Child, launcher.ChildState]] in s noalloc {
@@ -106,11 +111,50 @@ pub fn record(mut s: State, take change: Change) {
     map.insert(mut s.children, take child, take row)
 }
 
+// A Map iterates in insertion order. Updating a queued signal keeps that position.
+fn next_start(mut s: State, op: u64, mut out: List[Effect]) {
+    if map.len(s.pending) >= 64u64 {
+        return
+    }
+    let next: Option[launcher.Child] = {
+        let mut first: Option[launcher.Child] = None
+        for (c, _) in s.queue {
+            first = Some(clone(c))
+            break
+        }
+        take first
+    }
+    if let Some(take child) = take next {
+        let signal = option.unwrap(map.remove(mut s.queue, child))
+        list.push(mut out, SpawnChild(op, take child, signal))
+    }
+}
+
 pub fn turn(take state: State, input: Input, now: u64) -> (State, List[Effect]) {
     let mut s = take state
     let mut out: List[Effect] = list.new()
     match input {
         Hello => (),
+        Schedule(op, c, signal) => {
+            if !map.contains(s.queue, c) {
+                map.insert(mut s.queue, clone(c), signal)
+            }
+            next_start(mut s, op, mut out)
+        },
+        SignalQueued(_, c, signal) => {
+            let update = match map.get(s.queue, c) {
+                None => false,
+                Some(NonePending) => true,
+                Some(_) => match signal {
+                    Kill => true,
+                    _ => false
+                },
+            }
+            if update {
+                map.insert(mut s.queue, clone(c), signal)
+            }
+        },
+        NextStart(op) => next_start(mut s, op, mut out),
         Record(_, change) => record(mut s, clone(change)),
         Inspect(op, c) => {
             let held: Option[launcher.ChildState] = match inspect(s, c) {

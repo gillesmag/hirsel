@@ -88,6 +88,9 @@ pub(super) enum Input<'a> {
     Record(Change<'a>),
     Inspect(&'a Child),
     Snapshot,
+    Schedule(&'a Child, Signal),
+    SignalQueued(&'a Child, Signal),
+    NextStart,
 }
 
 pub(super) enum Effect {
@@ -98,6 +101,7 @@ pub(super) enum Effect {
     RefuseSpawn,
     Inspected(Option<ChildState>),
     Inventory(Vec<ChildState>),
+    Spawn(Child, Signal),
 }
 
 pub(super) struct Control {
@@ -204,6 +208,10 @@ impl Control {
         }
     }
 
+    pub(super) fn invalid(&mut self, reason: &'static str) {
+        self.fault = Some(malformed(reason));
+    }
+
     pub(super) fn exchange(&mut self, op: u64, input: Input<'_>) -> io::Result<Effect> {
         self.sequence = self
             .sequence
@@ -223,6 +231,9 @@ impl Control {
             Input::Record(_) => 6,
             Input::Inspect(_) => 7,
             Input::Snapshot => 8,
+            Input::Schedule(..) => 9,
+            Input::SignalQueued(..) => 10,
+            Input::NextStart => 11,
         };
         w.u32(tag);
         if !matches!(input, Input::Hello) {
@@ -237,6 +248,10 @@ impl Control {
             Input::PipeClosed(early) => w.bool(early),
             Input::Record(change) => change.put(&mut w),
             Input::Inspect(child) => child.put(&mut w),
+            Input::Schedule(child, sig) | Input::SignalQueued(child, sig) => {
+                child.put(&mut w);
+                w.u32(sig as u32);
+            }
             _ => {}
         }
         if w.0.len() > MAX_FRAME {
@@ -274,6 +289,7 @@ impl Control {
                             .map(|_| ChildState::get(&mut r))
                             .collect::<io::Result<_>>()?,
                     ),
+                    6 => Effect::Spawn(Child::get(&mut r)?, Signal::decode(r.u32()?)?),
                     _ => return Err(malformed("supervision effect")),
                 }
             }

@@ -816,11 +816,16 @@ pub fn restore_unavailable(conn: u64) -> Event {
 
 // A successful simulated spawn registers the operation and supplies the same
 // empty error-pipe observation as the native actuator.
-fn spawn_effects(mut f: Fake) -> List[supervision.Effect] {
+fn spawn_effects(mut f: Fake, c: Child) -> List[supervision.Effect] {
     let op = f.next_spawn
     f.next_spawn += 1u64
-    let (take pending, _) = supervision.turn(replace(mut f.supervisor, supervision.initial()),
-        Pending(op, NonePending, false), 0u64)
+    let (take scheduled, take requested_effects) = supervision.turn(
+        replace(mut f.supervisor, supervision.initial()), Schedule(op, clone(c), NonePending), 0u64)
+    let signal = match requested_effects[0u64] {
+        SpawnChild(_, _, requested) => requested,
+        _ => fail("unexpected synchronous spawn effect"),
+    }
+    let (take pending, _) = supervision.turn(take scheduled, Pending(op, signal, false), 0u64)
     let (take settled, take effects) = supervision.turn(take pending, PipeClosed(op, false), 0u64)
     f.supervisor = take settled
     take effects
@@ -895,7 +900,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                         _ => list.new(),
                     }
                     supervision.record(mut f.supervisor, Reserved(clone(child), take selected))
-                    let effects = spawn_effects(mut f)
+                    let effects = spawn_effects(mut f, child)
                     if list.len(effects) == 1u64 && (match effects[0] {
                         Promote(_) => true,
                         _ => false,

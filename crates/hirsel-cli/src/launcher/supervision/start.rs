@@ -329,7 +329,6 @@ impl Drop for ChildSupervisor {
     fn drop(&mut self) {
         self.tokens.clear();
         self.start_queue.clear();
-        self.queued_signals.clear();
         for (_, mut entry) in self.pending.drain() {
             entry.error_watch.take();
             entry.pidfd_watch.take();

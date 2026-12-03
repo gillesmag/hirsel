@@ -461,8 +461,8 @@ fn duplicate_start_and_hello_while_pending_never_double_started() {
     assert_eq!(launched_count, 1, "expected exactly one Started event");
 }
 
-/// Bounded concurrent starts: starting more than `MAX_CONCURRENT_STARTS` children queues
-/// the overflow and drains every start to `Phase::Started` without dropping or duplicating.
+/// Hello lists all accepted children, including starts queued beyond the 64 pending execs.
+/// Each child subsequently starts and exits once.
 #[test]
 fn bounded_concurrent_starts_drain_overflow_queue() {
     let dir = tempfile::tempdir().unwrap();
@@ -494,7 +494,7 @@ fn bounded_concurrent_starts_drain_overflow_queue() {
         Ok(TestImages { paths: vec![ok] })
     })
     .unwrap();
-    let total = super::supervision::MAX_CONCURRENT_STARTS + 16;
+    let total = 64 + 16;
     for i in 0..total {
         let g = grp(&format!("g-{i}"));
         launcher.handle(Request::Bind(g, "127.0.0.1:0".into()));
@@ -512,6 +512,27 @@ fn bounded_concurrent_starts_drain_overflow_queue() {
                 lo: 1,
             }),
         ));
+    }
+    if crate::host::spawn::PENDING_EXEC {
+        launcher.handle(Request::Hello);
+        let inventory = launcher.take_events();
+        let [Event::Inventory(rows, _, _)] = inventory.as_slice() else {
+            panic!("{inventory:?}")
+        };
+        for i in 0..total {
+            let wanted = Child {
+                group: grp(&format!("g-{i}")),
+                role: Role::Describe(super::session::Attempt {
+                    hi: i as u64,
+                    lo: 1,
+                }),
+            };
+            assert!(
+                rows.iter()
+                    .any(|row| row.child == wanted && row.phase == Phase::Pending),
+                "accepted child missing from Hello: {wanted:?}"
+            );
+        }
     }
     let mut started = BTreeSet::new();
     let mut ended = BTreeSet::new();

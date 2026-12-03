@@ -13,15 +13,11 @@ use super::{Conn, Image, spawn};
 use hirsel_core_ids::hex;
 use listening::{Listening, Socket};
 use rustc_hash::FxHashMap;
-use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
 use std::net::TcpListener;
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
-
-/// Maximum children simultaneously awaiting kernel exec acknowledgement.
-pub(super) const MAX_CONCURRENT_STARTS: usize = 64;
 
 /// Group admission availability for `Request::Admit`.
 pub(super) enum GroupAdmitState {
@@ -128,8 +124,7 @@ pub(super) struct ChildSupervisor {
     pub(super) listeners: FxHashMap<Box<str>, Listening>,
     children: FxHashMap<Child, Kept>,
     pending: FxHashMap<Child, PendingChild>,
-    queued_signals: FxHashMap<Child, Option<i32>>,
-    start_queue: VecDeque<QueuedStart>,
+    start_queue: FxHashMap<Child, QueuedStart>,
     group_live: FxHashMap<Group, usize>,
     group_serving: FxHashMap<Group, usize>,
     tokens: FxHashMap<u64, WatchTarget>,
@@ -160,8 +155,7 @@ impl ChildSupervisor {
             listeners: FxHashMap::default(),
             children: FxHashMap::default(),
             pending: FxHashMap::default(),
-            queued_signals: FxHashMap::default(),
-            start_queue: VecDeque::new(),
+            start_queue: FxHashMap::default(),
             group_live: FxHashMap::default(),
             group_serving: FxHashMap::default(),
             tokens: FxHashMap::default(),
@@ -348,16 +342,19 @@ impl ChildSupervisor {
             activation.map(|a| super::session::Selection::new(a, launch.assembly.clone()));
         self.control
             .record(control::Change::Reserved(&child, selection));
-        if self.pending.len() >= MAX_CONCURRENT_STARTS {
-            self.queued_signals.insert(child, pending_signal);
-            self.start_queue.push_back(QueuedStart {
+        let signal = pending_signal.map_or(control::Signal::None, control::Signal::requested);
+        self.start_queue.insert(
+            child.clone(),
+            QueuedStart {
                 launch,
                 program,
                 journal,
-            });
-            return;
-        }
-        self.begin_spawn(poll, launch, program, journal, pending_signal, notices);
+            },
+        );
+        let next = self
+            .control
+            .dispatch(0, control::Input::Schedule(&child, signal));
+        self.spawn_scheduled(poll, next, notices);
     }
 
     fn fail_active_start(
@@ -465,21 +462,42 @@ impl ChildSupervisor {
         self.already_exited.extend(exits);
     }
 
+    fn spawn_scheduled(
+        &mut self,
+        poll: &Readiness,
+        effect: Option<control::Effect>,
+        notices: &mut Vec<ChildNotice>,
+    ) -> bool {
+        let (child, signal) = match effect {
+            Some(control::Effect::Spawn(child, signal)) => (child, signal),
+            Some(control::Effect::None) | None => return false,
+            _ => {
+                self.control.invalid("unexpected spawn effect");
+                return false;
+            }
+        };
+        let Some(queued) = self.start_queue.remove(&child) else {
+            self.control
+                .invalid("supervisor scheduled an unknown launch");
+            return false;
+        };
+        self.begin_spawn(
+            poll,
+            queued.launch,
+            queued.program,
+            queued.journal,
+            signal.number(),
+            notices,
+        );
+        true
+    }
+
     fn pump_start_queue(&mut self, poll: &Readiness, notices: &mut Vec<ChildNotice>) {
-        while self.pending.len() < MAX_CONCURRENT_STARTS {
-            let Some(queued) = self.start_queue.pop_front() else {
+        while !self.start_queue.is_empty() {
+            let next = self.control.dispatch(0, control::Input::NextStart);
+            if !self.spawn_scheduled(poll, next, notices) {
                 break;
-            };
-            let child = queued.launch.child();
-            let pending_signal = self.queued_signals.remove(&child).flatten();
-            self.begin_spawn(
-                poll,
-                queued.launch,
-                queued.program,
-                queued.journal,
-                pending_signal,
-                notices,
-            );
+            }
         }
     }
 
@@ -512,10 +530,11 @@ impl ChildSupervisor {
             }
             return;
         }
-        if let Some(slot) = self.queued_signals.get_mut(child)
-            && (signal == libc::SIGKILL || slot.is_none())
-        {
-            *slot = Some(signal);
+        if self.start_queue.contains_key(child) {
+            self.control.dispatch(
+                0,
+                control::Input::SignalQueued(child, control::Signal::requested(signal)),
+            );
         }
     }
 
@@ -916,6 +935,6 @@ impl ChildSupervisor {
             .is_some_and(|kept| kept.process.is_some())
             || self.draining.contains_key(child)
             || self.pending.contains_key(child)
-            || self.queued_signals.contains_key(child)
+            || self.start_queue.contains_key(child)
     }
 }
