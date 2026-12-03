@@ -159,6 +159,10 @@ pub enum RtOp {
     ServingFields {
         view: TypeId,
     },
+    /// Borrow the immutable one-shot Prepare input.
+    PrepareFields {
+        view: TypeId,
+    },
     /// Borrow the class Install input pinned by this Execution.
     ClassInstallFields {
         view: TypeId,
@@ -708,6 +712,7 @@ impl RtOp {
             }
             RtOp::LaunchTarget { view }
             | RtOp::ServingFields { view }
+            | RtOp::PrepareFields { view }
             | RtOp::ClassInstallFields { view } => (vec![out(view)], vec![]),
             RtOp::DescribeEmit | RtOp::ClassInstallReply => (vec![V(p)], vec![bool_]),
             RtOp::Flow(_) => (vec![V(p), V(p), V(p)], vec![]),
@@ -865,6 +870,7 @@ impl RtOp {
             RtOp::ByteCapacity { carrier } => rewrite(carrier),
             RtOp::LaunchTarget { view }
             | RtOp::ServingFields { view }
+            | RtOp::PrepareFields { view }
             | RtOp::ClassInstallFields { view } => rewrite(view),
             RtOp::Cancel
             | RtOp::CheckCancel

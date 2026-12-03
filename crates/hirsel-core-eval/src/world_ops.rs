@@ -303,7 +303,9 @@ impl Machine<'_> {
                     vec![0]
                 }
             }
-            RtOp::ClassInstallFields { .. } | RtOp::ClassInstallReply => {
+            RtOp::PrepareFields { .. }
+            | RtOp::ClassInstallFields { .. }
+            | RtOp::ClassInstallReply => {
                 return Err(Stop::Cause("no class Install Execution"));
             }
             RtOp::ServingFields { .. } => {

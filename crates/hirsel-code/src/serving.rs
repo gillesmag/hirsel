@@ -26,6 +26,22 @@ impl ServingInstallation {
     }
 }
 
+/// Pins the Prepare wrapper and its binding table through the last Unit.
+pub struct PrepareInstallation {
+    prepare: usize,
+    bindings: Arc<Bindings>,
+}
+
+impl PrepareInstallation {
+    pub fn prepare(&self) -> usize {
+        self.prepare
+    }
+
+    pub fn bindings(&self) -> &Arc<Bindings> {
+        &self.bindings
+    }
+}
+
 pub struct ServingInstaller {
     loader: Loader,
 }
@@ -61,6 +77,42 @@ impl ServingInstaller {
         self.loader
             .load_image(bytes, assembly_digest, None, true, Some(self))
             .map(Installed)
+    }
+
+    pub fn install_prepare(
+        &self,
+        recipe: &hirsel_mod::PrepareRecipe,
+        bytes: &[u8],
+        assembly_digest: ContentHash,
+    ) -> Result<PrepareInstallation, Refusal> {
+        let module = Module::parse(bytes).map_err(Refusal::Malformed)?;
+        if module.header.coreir != recipe.root {
+            return Err(Refusal::Mismatch("release recipe"));
+        }
+        if module.serving_factory().map_err(Refusal::Malformed)?
+            != Some(recipe.factory.descriptor())
+        {
+            return Err(Refusal::Mismatch("serving factory"));
+        }
+        let entry = module
+            .entry(&recipe.entry.member)
+            .filter(|entry| {
+                entry.role == hirsel_mod::EntryRole::Prepare
+                    && entry.signature == recipe.entry.signature
+                    && entry.waits == recipe.entry.waits
+            })
+            .ok_or(Refusal::Mismatch("Prepare entry"))?;
+        if module.descriptor(&entry).map_err(Refusal::Malformed)?
+            != Some(recipe.entry.descriptor.descriptor())
+        {
+            return Err(Refusal::Mismatch("Prepare descriptor"));
+        }
+        let installed = self.install(bytes, assembly_digest)?;
+        let bindings = installed.bindings(bytes)?.ok_or(Refusal::NoEntry)?;
+        Ok(PrepareInstallation {
+            prepare: installed.0.text + entry.text as usize,
+            bindings: Arc::new(bindings),
+        })
     }
 
     /// Check the package identities before publishing the image to the serving pool.

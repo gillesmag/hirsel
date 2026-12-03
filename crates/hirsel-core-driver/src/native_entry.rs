@@ -679,12 +679,18 @@ impl<'a> Plan<'a> {
 impl Plan<'_> {
     /// The fixed host entry ABI around a packed factory with the Serve entry's
     /// checked grant parameters and result layout.
-    pub(crate) fn emit_place_entries(&self, target: Target, install: &Plan<'_>) -> Result<Vec<u8>> {
+    pub(crate) fn emit_place_entries(
+        &self,
+        target: Target,
+        install: &Plan<'_>,
+        prepare: &Plan<'_>,
+    ) -> Result<Vec<u8>> {
         let mut object = object(target)?;
         let mut unwind = Unwind::new(object.isa()).map_err(error)?;
         for (symbol, plan) in [
             (hirsel_mod::SERVING_FACTORY, self),
             (hirsel_mod::CLASS_INSTALL, install),
+            (hirsel_mod::PREPARE, prepare),
         ] {
             let signature = signature(&object, &[I64, I64, I64], Some(I8));
             let entry = object

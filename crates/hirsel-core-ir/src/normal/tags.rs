@@ -512,6 +512,7 @@ tags!(RtOp {
     139 => SeatRight,
     140 => ClassInstallFields { view },
     141 => ClassInstallReply,
+    142 => PrepareFields { view },
 });
 
 tags!(Wait {

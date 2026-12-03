@@ -135,8 +135,12 @@ impl FunctionEmitter<'_> {
             RtOp::FrontSession => {
                 self.native_call(hirsel_core_front_session, &[U], &[ptr(CONTEXT)])
             }
-            RtOp::ServingFields { .. } | RtOp::ClassInstallFields { .. } => self.native_call(
-                if matches!(op, RtOp::ClassInstallFields { .. }) {
+            RtOp::ServingFields { .. }
+            | RtOp::PrepareFields { .. }
+            | RtOp::ClassInstallFields { .. } => self.native_call(
+                if matches!(op, RtOp::PrepareFields { .. }) {
+                    hirsel_core_prepare_fields
+                } else if matches!(op, RtOp::ClassInstallFields { .. }) {
                     hirsel_core_class_install_fields
                 } else {
                     hirsel_core_serving_fields

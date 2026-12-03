@@ -13,7 +13,7 @@ pub use binding::{
     has_bindings_getter,
 };
 mod descriptor;
-pub use descriptor::{Descriptor, InstallEntry, PinnedDescriptor, ServingRecipe};
+pub use descriptor::{Descriptor, InstallEntry, PinnedDescriptor, PrepareRecipe, ServingRecipe};
 
 /// Why bytes are not a well-formed version 1 module.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -197,6 +197,7 @@ impl<'a> Module<'a> {
         let mut activation_descriptor = None;
         let mut factory_descriptor = None;
         let mut install_descriptor = None;
+        let mut prepare_descriptor = None;
         for record in entries.chunks_exact(ENTRY) {
             let role = EntryRole::decode(u32_at(record, 76)).ok_or(Malformed::Entries)?;
             let entry = entry(record, role);
@@ -218,6 +219,7 @@ impl<'a> Module<'a> {
                         | EntryRole::Activation
                         | EntryRole::ServingFactory
                         | EntryRole::ClassInstall
+                        | EntryRole::Prepare
                 ) && entry.descriptor == NO_DESCRIPTOR)
             {
                 return Err(Malformed::Entries);
@@ -230,6 +232,11 @@ impl<'a> Module<'a> {
                 }
                 EntryRole::ServingFactory => {
                     if factory_descriptor.replace(entry.descriptor).is_some() {
+                        return Err(Malformed::Entries);
+                    }
+                }
+                EntryRole::Prepare => {
+                    if prepare_descriptor.replace(entry.descriptor).is_some() {
                         return Err(Malformed::Entries);
                     }
                 }
@@ -252,12 +259,15 @@ impl<'a> Module<'a> {
             activation_descriptor,
             factory_descriptor,
             install_descriptor,
+            prepare_descriptor,
         ];
         if factory_descriptor.is_some() != install_descriptor.is_some()
+            || factory_descriptor.is_some() != prepare_descriptor.is_some()
             || (factory_descriptor.is_some()
                 && (activation_descriptor.is_none()
                     || activation_descriptor == factory_descriptor
                     || activation_descriptor == install_descriptor
+                    || private[..3].contains(&prepare_descriptor)
                     || factory_descriptor == install_descriptor))
         {
             return Err(Malformed::Entries);
@@ -292,14 +302,23 @@ impl<'a> Module<'a> {
         if from != bytes.len() {
             return Err(Malformed::Names);
         }
-        if let Some(install) = self
+        for install in self
             .entries()
-            .find(|row| row.role == EntryRole::ClassInstall)
+            .filter(|row| matches!(row.role, EntryRole::ClassInstall | EntryRole::Prepare))
         {
+            let symbol = if install.role == EntryRole::Prepare {
+                crate::PREPARE
+            } else {
+                crate::CLASS_INSTALL
+            };
             let at = starts
                 .binary_search(&install.text)
                 .map_err(|_| Malformed::Entries)?;
-            if self.name(at) != crate::CLASS_INSTALL
+            if self.name(at) != symbol
+                || self
+                    .descriptor(&install)?
+                    .and_then(|d| d.revision)
+                    .is_none()
                 || !self.data_fixups().any(|fixup| {
                     fixup.site == install.descriptor
                         && fixup.kind == Kind::Rel64Text
@@ -307,7 +326,7 @@ impl<'a> Module<'a> {
                 })
                 || self
                     .entry_records()
-                    .any(|row| row.role != EntryRole::ClassInstall && row.text == install.text)
+                    .any(|row| row.role != install.role && row.text == install.text)
             {
                 return Err(Malformed::Entries);
             }

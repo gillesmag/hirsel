@@ -29,6 +29,13 @@ fn operate_prepare[G: send, H: shareable + inert + send, S: send, A: send](take 
 fn prepare_placed[G: send, H: shareable + inert + send, S: send, A: send](take p: PlaceRun[G, H, S,
     A], take options: store.Opening, n_place: u64, take attempt: Bytes, take image: Bytes,
     take fates: places.Fates) -> Result[Ended, StartError] waits {
+    let setup = prepare_setup(take p, take options, n_place, take attempt, take image, take fates)?
+    prepare_ended(prepare_deploy(setup))
+}
+
+fn prepare_setup[G: send, H: shareable + inert + send, S: send, A: send](take p: PlaceRun[G, H, S,
+    A], take options: store.Opening, n_place: u64, take attempt: Bytes, take image: Bytes,
+    take fates: places.Fates) -> Result[PrepareConfig[G, H], StartError] {
     let PlaceRun(backing: take backing, place: place, schema: schema, clock: clock, tasks: tasks,
         triggers: take config, ..) = take p
     let Disk(scratch, ..) = view backing.source else {
@@ -38,10 +45,13 @@ fn prepare_placed[G: send, H: shareable + inert + send, S: send, A: send](take p
         Some(TriggerConfig(entries: take listed, ..)) => take listed,
         None => triggers.empty_entries(),
     }
-    let setup = PrepareConfig(scratch: scratch, options: take options, attempt: take attempt,
+    Ok(PrepareConfig(scratch: scratch, options: take options, attempt: take attempt,
         image_digest: take image, clock: clock, tasks: tasks, n_place: n_place, place: place,
-        schema: schema, triggers: take entries, fates: take fates)
-    match prepare_deploy(setup) {
+        schema: schema, triggers: take entries, fates: take fates))
+}
+
+fn prepare_ended(take prepared: Result[(), PrepareError]) -> Result[Ended, StartError] {
+    match take prepared {
         Ok(()) => Ok(Unstarted),
         Error(Open(take problem)) => Error(Open(take problem)),
         Error(Identity) => Error(Open(IdentityUnknown)),
@@ -49,6 +59,52 @@ fn prepare_placed[G: send, H: shareable + inert + send, S: send, A: send](take p
         Error(Deploy(Scratch(Limit(Triggers)))) => Error(Open(Store(Limit(Triggers)))),
         Error(Deploy(_)) => Error(Missing("prepared")),
     }
+}
+
+fn prepare_projection() -> bool {
+    false
+}
+
+fn prepare_fields_view(clock: Clock) -> View[Bytes] in clock {
+    fail("Prepare requires an Execution")
+}
+
+type PackedPrepareFields: codec + send {
+    n_place: u64,
+    revision: Bytes,
+    digest: Bytes,
+    target: String,
+    attempt: Bytes,
+    fates: Bytes,
+}
+
+fn run_packed_prepare[G: send, H: shareable + inert + send, A: send](take p: PlaceRun[G, H, (),
+    A]) -> Result[Ended, MainError] waits {
+    let codec: std.codec.Codec[PackedPrepareFields] = std.codec.of()
+    let fields = std.codec.decode(codec, prepare_fields_view(p.clock)) ?=> |_| Start(Missing("Prepare fields"))
+    let PackedPrepareFields(n_place, revision: take revision, digest: take digest, target: take target,
+        attempt: take attempt, fates: take raw) = take fields
+    if list.len(revision) != 32u64 || list.len(digest) != 32u64 || list.len(attempt) != 16u64 {
+        return Error(Start(Missing("Prepare fields")))
+    }
+    let Some(take fates) = fate.decode(raw) else {
+        return Error(Start(Missing("prepare fates")))
+    }
+    let (take options, _, _, _, _) = reserve_place_store(shape_of(placed(p.place, n_place)),
+        operator.defaults(), p, n_place, n_place, true, scoped fn(_short: store.Shortage,
+        _cap: Capacity) -> () {}) ?=> Start
+    let image = ReleaseImage(revision: take revision, digest: clone(digest), target: take target)
+    let setup = prepare_setup(take p, take options, n_place, take attempt, take digest, take fates) ?=> Start
+    let source = prepare_result(store.open_export(setup.scratch, setup.clock, setup.attempt,
+        setup.options))
+    let outcome = match take source {
+        Ok(take opened) => {
+            let mut export = take opened
+            prepare_export_image(setup, mut export, lifecycle_session(), take image)
+        },
+        Error(take problem) => Error(take problem),
+    }
+    Ok(prepare_ended(take outcome) ?=> Start)
 }
 
 pub type PrepareError: send = Open(OpenError) | Deploy(store.DeployError) | Identity
@@ -197,6 +253,14 @@ pub fn prepare_deploy[G: send, H: shareable + inert + send](p: PrepareConfig[G, 
 
 fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
     mut source: store.Preparation, take control: Option[Socket]) -> Result[(), PrepareError] waits {
+    let launch = launch_env()
+    prepare_export_image(p, mut source, take control, ReleaseImage(revision: launch_bytes(
+        launch.revision), digest: launch_bytes(launch.digest), target: owned_launch_target(launch.target)))
+}
+
+fn prepare_export_image[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
+    mut source: store.Preparation, take control: Option[Socket], take image: ReleaseImage) -> Result[(),
+    PrepareError] waits {
     // §3.4 Completion witness: remove any stale unwitnessed PREPARED before preparing.
     let _ = host.remove(p.scratch, "PREPARED")
     let old = prepare_old_entries(source)?
@@ -221,8 +285,8 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
     let mut staged = store.finish_export_declaration(source, take declaration,
         p.image_digest) ?=> |problem| Open(Migrate(problem))
     store.validate_export_migration(source, staged) ?=> |problem| Open(Migrate(problem))
-    let (take description, take record) = prepare_activation(registered, p.n_place,
-        prepare_open_result(store.describe_declarations(p.clock, p.schema))?) ?=> |problem| Open(
+    let (take description, take record) = activation_of(registered, p.n_place,
+        prepare_open_result(store.describe_declarations(p.clock, p.schema))?, take image) ?=> |problem| Open(
         Place(problem))
     stage_session_table(registered, mut staged) ?=> |problem| Open(Migrate(problem))
     if let Error(take problem) = store.validate_preparation(source, staged) {

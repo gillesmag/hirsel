@@ -16,8 +16,27 @@ pub struct ServingRecipe {
     pub registration: PinnedDescriptor,
     pub factory: PinnedDescriptor,
     pub install: InstallEntry,
+    pub prepare: InstallEntry,
 
     pub schema: hirsel_core_ids::ContentHash,
+}
+
+/// Checked startup contract for one invocation of a Packed root's Prepare entry.
+#[derive(Clone, Debug)]
+pub struct PrepareRecipe {
+    pub root: hirsel_core_ids::ContentHash,
+    pub factory: PinnedDescriptor,
+    pub entry: InstallEntry,
+}
+
+impl ServingRecipe {
+    pub fn prepare_recipe(&self) -> PrepareRecipe {
+        PrepareRecipe {
+            root: self.root,
+            factory: self.factory.clone(),
+            entry: self.prepare.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

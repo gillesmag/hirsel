@@ -230,6 +230,7 @@ macro_rules! native_imports {
             hirsel_core_port_fill Provider,
             hirsel_core_port_next Provider,
             hirsel_core_port_reply Provider,
+            hirsel_core_prepare_fields Provider Runner,
             hirsel_core_process_trigger Provider,
             hirsel_core_promote_frame_list Metered,
             hirsel_core_provide_clock Provider,

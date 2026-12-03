@@ -773,6 +773,7 @@ impl Function<'_, '_, '_> {
             | RtOp::RunnerTransactAttempt { .. }
             | RtOp::RunnerFencedAttempt { .. }
             | RtOp::LaunchTarget { .. }
+            | RtOp::PrepareFields { .. }
             | RtOp::ClassInstallFields { .. }
             | RtOp::ServingFields { .. }
             | RtOp::FrontSession

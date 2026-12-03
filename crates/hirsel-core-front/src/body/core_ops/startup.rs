@@ -221,12 +221,13 @@ impl Cx<'_, '_, '_> {
                     .map(|v| v[0]),
             );
         }
-        if matches!(u16::MAX - binding, 1 | 7 | 21) {
+        if matches!(u16::MAX - binding, 1 | 7 | 21 | 23) {
             let view = self.runtime_type(result, n)?;
             let output = self.new_slot(PlaceTy::Declared(view), n);
             let op = match u16::MAX - binding {
                 1 => RtOp::LaunchTarget { view },
                 7 => RtOp::ServingFields { view },
+                23 => RtOp::PrepareFields { view },
                 _ => RtOp::ClassInstallFields { view },
             };
             self.runtime_row(op, &[Arg::Address(output)], n)?;

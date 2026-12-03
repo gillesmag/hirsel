@@ -13,8 +13,11 @@ impl Function<'_, '_, '_> {
         Ok(match op {
             RtOp::LaunchTarget { .. }
             | RtOp::ServingFields { .. }
+            | RtOp::PrepareFields { .. }
             | RtOp::ClassInstallFields { .. } => {
-                let symbol = if matches!(op, RtOp::ClassInstallFields { .. }) {
+                let symbol = if matches!(op, RtOp::PrepareFields { .. }) {
+                    hirsel_core_prepare_fields
+                } else if matches!(op, RtOp::ClassInstallFields { .. }) {
                     hirsel_core_class_install_fields
                 } else if matches!(op, RtOp::ServingFields { .. }) {
                     hirsel_core_serving_fields

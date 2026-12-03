@@ -14,7 +14,8 @@ mod write;
 
 pub use read::{
     ACTIVATOR, BindingCandidate, BindingOperation, BindingTable, Descriptor, Handoff, InstallEntry,
-    Malformed, Module, PinnedDescriptor, RegistrationKind, ServingRecipe, has_bindings_getter,
+    Malformed, Module, PinnedDescriptor, PrepareRecipe, RegistrationKind, ServingRecipe,
+    has_bindings_getter,
 };
 pub use rows::{ROWS, private_runner_row};
 
@@ -124,7 +125,8 @@ pub fn rows_digest() -> ContentHash {
 /// Revision 17 binds the same-image serving handoff to its closed result.
 /// Revision 18 freezes the reusable-slot byte-bound fast path offsets in Context and SlotState.
 /// Revision 19 binds the private class Install entry to the checked Serve member.
-pub const ABI: u32 = 19;
+/// Revision 20 adds the one-shot Packed root Prepare entry.
+pub const ABI: u32 = 20;
 
 /// The runtime ABI digest of this build: [`ABI`] and the row table.
 pub fn abi() -> ContentHash {
@@ -279,6 +281,7 @@ pub struct Fixup {
     pub addend: i64,
 }
 
+pub const PREPARE: &str = "hirsel_pack_prepare";
 pub const CLASS_INSTALL: &str = "hirsel_pack_class_install";
 pub const SERVING_FACTORY: &str = "hirsel_pack_serve";
 
@@ -291,6 +294,7 @@ pub enum EntryRole {
     Program = 3,
     ServingFactory = 4,
     ClassInstall = 5,
+    Prepare = 6,
 }
 
 impl EntryRole {
@@ -302,6 +306,7 @@ impl EntryRole {
             3 => Self::Program,
             4 => Self::ServingFactory,
             5 => Self::ClassInstall,
+            6 => Self::Prepare,
             _ => return None,
         })
     }

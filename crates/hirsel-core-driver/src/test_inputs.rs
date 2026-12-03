@@ -59,6 +59,7 @@ fn outside(callee: Callee) -> Option<&'static str> {
         | RtOp::RunnerTransactAttempt { .. }
         | RtOp::RunnerQuery { .. }
         | RtOp::RunnerFencedAttempt { .. }
+        | RtOp::PrepareFields { .. }
         | RtOp::ClassInstallFields { .. }
         | RtOp::ClassInstallReply
         | RtOp::ServingFields { .. }

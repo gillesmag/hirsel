@@ -40,6 +40,7 @@ pub(crate) fn visit(
                 | RtOp::SeatRight
                 | RtOp::LifecycleSession
                 | RtOp::StartupScratch
+                | RtOp::PrepareFields { .. }
                 | RtOp::ClassInstallFields { .. }
                 | RtOp::ClassInstallReply
                 | RtOp::ServingFields { .. }

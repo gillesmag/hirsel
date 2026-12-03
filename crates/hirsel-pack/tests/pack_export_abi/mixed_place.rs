@@ -195,6 +195,10 @@ fn read_place(
         audit,
         [
             ("registration", definition(recipe.registration.descriptor())),
+            (
+                "prepare",
+                definition(recipe.prepare.descriptor.descriptor()),
+            ),
             ("serving_factory", definition(recipe.factory.descriptor())),
             (
                 "class_install",
@@ -413,7 +417,7 @@ fn exercise_class_install(artifacts: &Path) {
     let mut previous = None;
     for capture in [37u8, 53] {
         let name = format!("class-{capture}");
-        let (bytes, recipe, _) = read_place(
+        let (bytes, recipe, release) = read_place(
             &artifacts.join(format!("{name}.mod")),
             &artifacts.join(format!("{name}-release")),
             &std::fs::read(artifacts.join(format!("{name}.json"))).unwrap(),
@@ -434,7 +438,38 @@ fn exercise_class_install(artifacts: &Path) {
         let admit = |recipe: &hirsel_mod::ServingRecipe, bytes: &[u8]| {
             installer.install_place(recipe, bytes, digest)
         };
+        let prepare = release.prepare_recipe().unwrap().unwrap();
+        let admit_prepare = |recipe: &hirsel_mod::PrepareRecipe, bytes: &[u8]| {
+            installer.install_prepare(recipe, bytes, digest)
+        };
+        let prepared = admit_prepare(&prepare, &bytes).unwrap();
+        assert_ne!(prepared.prepare(), prepared.bindings().activator);
+        for (mutate, expected) in [
+            (0, "release recipe"),
+            (1, "serving factory"),
+            (2, "Prepare entry"),
+            (3, "Prepare entry"),
+            (4, "Prepare entry"),
+            (5, "Prepare descriptor"),
+            (6, "Prepare descriptor"),
+        ] {
+            let mut wrong = prepare.clone();
+            match mutate {
+                0 => wrong.root.0[0] ^= 1,
+                1 => wrong.factory.revision.0[0] ^= 1,
+                2 => wrong.entry.member = recipe.install.member,
+                3 => wrong.entry.signature.0[0] ^= 1,
+                4 => wrong.entry.waits = !wrong.entry.waits,
+                5 => wrong.entry.descriptor.revision.0[0] ^= 1,
+                _ => wrong.entry.descriptor.identity.push(0),
+            }
+            assert_eq!(
+                admit_prepare(&wrong, &bytes).err(),
+                Some(Refusal::Mismatch(expected))
+            );
+        }
         let installed = admit(&recipe, &bytes).unwrap();
+        assert_ne!(installed.class_install(), prepared.prepare());
         let mut wrong = recipe.clone();
         wrong.install.signature.0[0] ^= 1;
         assert_eq!(
@@ -445,10 +480,22 @@ fn exercise_class_install(artifacts: &Path) {
         // PACK-2 text starts at the offset in section directory row zero.
         let word = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
         altered[word(128)] ^= 1;
+        assert_eq!(
+            admit_prepare(&prepare, &altered).err(),
+            Some(Refusal::NotAdmitted)
+        );
         assert_eq!(admit(&recipe, &altered).err(), Some(Refusal::NotAdmitted));
         let module = Module::parse(&bytes).unwrap();
         let entries = word(128 + 8 * 5);
         for (old, new) in [
+            (
+                hirsel_mod::EntryRole::Prepare,
+                hirsel_mod::EntryRole::Callable,
+            ),
+            (
+                hirsel_mod::EntryRole::ServingFactory,
+                hirsel_mod::EntryRole::Prepare,
+            ),
             (
                 hirsel_mod::EntryRole::ClassInstall,
                 hirsel_mod::EntryRole::Callable,
@@ -466,69 +513,83 @@ fn exercise_class_install(artifacts: &Path) {
                 Some(Refusal::Malformed(hirsel_mod::Malformed::Entries))
             );
         }
-        for has_arg in [false, true] {
-            let execution = Execution::contained();
-            let startup = ClassInstall::bind(
-                &execution,
-                ClassInstallInput {
-                    digest,
-                    factory_revision: recipe.factory.revision,
-                    target: "x86_64-unknown-linux-gnu".into(),
-                    allowance: 262144,
-                    store_id: (1, 2),
-                    claim: vec![],
-                    predecessor_activation: 3,
-                    predecessor_binding: ContentHash([4; 32]),
-                    candidate_binding: ContentHash([5; 32]),
-                },
-                128,
-            )
-            .unwrap();
-            let mut result = MainResult::default();
-            let mut refusal = Vec::new();
-            let status = configured_worker(
-                64 << 20,
-                &[],
-                |ctx| {
-                    // The initializer pins the five checked startup words and the Args vector;
-                    // the admitted role specifies the same Entry ABI as a program launch.
-                    let entry: Entry = unsafe { std::mem::transmute(installed.class_install()) };
-                    let status = unsafe { entry(ctx, (*ctx).run, &mut result) };
-                    if status != 0 {
-                        let chain = unsafe { &(*ctx).causes };
-                        if let Some(message) = chain.iter().find_map(|cause| cause.message()) {
-                            refusal.extend_from_slice(unsafe {
-                                std::slice::from_raw_parts(message.data, message.len as usize)
-                            });
+        let installed_prepare = prepared.prepare();
+        let prepare_owner = Arc::clone(prepared.bindings());
+        let installed_class = installed.class_install();
+        drop(prepared);
+        drop(installed);
+        for (entry, expected_refusal) in [
+            (
+                installed_class,
+                b"ClassInstallCallsServingFactory".as_slice(),
+            ),
+            (installed_prepare, b"PrepareCallsServingFactory".as_slice()),
+        ] {
+            for has_arg in [false, true] {
+                let execution = Execution::contained();
+                let startup = ClassInstall::bind(
+                    &execution,
+                    ClassInstallInput {
+                        digest,
+                        factory_revision: recipe.factory.revision,
+                        target: "x86_64-unknown-linux-gnu".into(),
+                        allowance: 262144,
+                        store_id: (1, 2),
+                        claim: vec![],
+                        predecessor_activation: 3,
+                        predecessor_binding: ContentHash([4; 32]),
+                        candidate_binding: ContentHash([5; 32]),
+                    },
+                    128,
+                )
+                .unwrap();
+                let mut result = MainResult::default();
+                let mut refusal = Vec::new();
+                let status = configured_worker(
+                    64 << 20,
+                    &[],
+                    |ctx| {
+                        // The initializer pins the five checked startup words and the Args vector;
+                        // the admitted role specifies the same Entry ABI as a program launch.
+                        let entry: Entry = unsafe { std::mem::transmute(entry) };
+                        let status = unsafe { entry(ctx, (*ctx).run, &mut result) };
+                        if status != 0 {
+                            let chain = unsafe { &(*ctx).causes };
+                            if let Some(message) = chain.iter().find_map(|cause| cause.message()) {
+                                refusal.extend_from_slice(unsafe {
+                                    std::slice::from_raw_parts(message.data, message.len as usize)
+                                });
+                            }
                         }
-                    }
-                    0
-                },
-                |cfg, trampoline| {
-                    let grants = [0u64; 5];
-                    let arg = hirsel_rt_kernel::provider::Buffer {
-                        data: b"x".as_ptr().cast_mut(),
-                        len: 1,
-                        capacity: 0,
-                    };
-                    let cfg = hirsel_rt_kernel::process::Config {
-                        grants: grants.as_ptr(),
-                        grants_len: grants.len(),
-                        args: &arg,
-                        args_len: usize::from(has_arg),
-                        ..*cfg
-                    };
-                    unsafe { run_contained_worker(&execution, &cfg, trampoline) }
-                },
-            );
-            assert_eq!(status, Ok(0));
-            if has_arg {
-                assert_eq!(refusal, b"ClassInstallCallsServingFactory");
-            } else {
-                assert_eq!((result.kind, result.exit), (2, capture));
+                        0
+                    },
+                    |cfg, trampoline| {
+                        let grants = [0u64; 5];
+                        let arg = hirsel_rt_kernel::provider::Buffer {
+                            data: b"x".as_ptr().cast_mut(),
+                            len: 1,
+                            capacity: 0,
+                        };
+                        let cfg = hirsel_rt_kernel::process::Config {
+                            grants: grants.as_ptr(),
+                            grants_len: grants.len(),
+                            args: &arg,
+                            args_len: usize::from(has_arg),
+                            ..*cfg
+                        };
+                        unsafe { run_contained_worker(&execution, &cfg, trampoline) }
+                    },
+                );
+                assert_eq!(status, Ok(0));
+                if has_arg {
+                    assert_eq!(refusal, expected_refusal);
+                } else {
+                    assert_eq!((result.kind, result.exit), (2, capture));
+                }
+                assert!(startup.answer().is_none());
             }
-            assert!(startup.answer().is_none());
         }
+        drop(prepare_owner);
     }
 }
 
@@ -596,11 +657,12 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
                 (selected.definition.0.name.clone(), row.role)
             })
             .collect::<Vec<_>>();
-        roots.sort_by(|a, b| a.0.cmp(&b.0));
+        roots.sort_by_key(|(name, role)| (name.clone(), *role as u32));
         assert_eq!(
             roots,
             [
                 ("main".into(), hirsel_mod::EntryRole::ClassInstall),
+                ("main".into(), hirsel_mod::EntryRole::Prepare),
                 ("place".into(), hirsel_mod::EntryRole::Activation),
                 ("serve".into(), hirsel_mod::EntryRole::ServingFactory),
             ],
@@ -715,7 +777,9 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
         for server in module.entries().filter(|row| {
             matches!(
                 row.role,
-                hirsel_mod::EntryRole::ClassInstall | hirsel_mod::EntryRole::ServingFactory
+                hirsel_mod::EntryRole::ClassInstall
+                    | hirsel_mod::EntryRole::Prepare
+                    | hirsel_mod::EntryRole::ServingFactory
             )
         }) {
             assert_eq!(

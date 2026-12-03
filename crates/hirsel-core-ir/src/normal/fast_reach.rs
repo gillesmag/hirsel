@@ -649,6 +649,7 @@ impl FastReachState<'_, '_> {
             | RtOp::ResourceOrigin { item } => self.visit_type(item.index(), false),
             RtOp::LaunchTarget { view }
             | RtOp::ServingFields { view }
+            | RtOp::PrepareFields { view }
             | RtOp::ClassInstallFields { view } => {
                 self.visit_type(view.index(), false);
             }

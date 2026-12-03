@@ -531,6 +531,7 @@ fn refused_operation(op: RtOp) -> Option<&'static str> {
         RtOp::LaunchWord
         | RtOp::LaunchTarget { .. }
         | RtOp::InstalledBindings { .. }
+        | RtOp::PrepareFields { .. }
         | RtOp::ClassInstallFields { .. }
         | RtOp::ClassInstallReply
         | RtOp::ServingFields { .. }

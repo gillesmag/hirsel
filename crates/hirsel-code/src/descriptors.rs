@@ -53,7 +53,10 @@ impl Installed {
             .binary_search_by_key(identity, |row| row.identity)
             .ok()?;
         let row = &entries[index];
-        if row.role == hirsel_mod::EntryRole::ClassInstall {
+        if matches!(
+            row.role,
+            hirsel_mod::EntryRole::ClassInstall | hirsel_mod::EntryRole::Prepare
+        ) {
             return None;
         }
         let offset = row.descriptor;

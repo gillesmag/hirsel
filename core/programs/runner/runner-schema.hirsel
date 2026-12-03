@@ -450,6 +450,9 @@ fn selection_of(take s: Selecting) -> Result[Selection, Exit] {
 
 // Keep these options in Args so they are also present during Run tape replay.
 pub fn launch_selection(a: Args) -> Result[Selection, Exit] {
+    if prepare_projection() {
+        return Ok(Reopen)
+    }
     if class_install_projection() {
         let fields = class_install_fields(a) ?=> |_| Exit(status: 1u8)
         return Ok(ClassInstall(fields.activation))

@@ -6,12 +6,19 @@
 pub fn store_place[G: send, H: shareable + inert + send, A: send](process: Process, errors: Stderr,
     tasks: Tasks, configure: scoped fn() -> Result[PlaceSetup[G, H, A], MainError] waits) -> Result[
     (), Exit] waits {
+    if prepare_projection() {
+        let setup = match configure() {
+            Ok(take setup) => take setup,
+            Error(take problem) => return private_start_exit(Error(take problem)),
+        }
+        return private_start_exit(run_packed_prepare(local_place_run(store_config(take setup))))
+    }
     if class_install_projection() {
         let setup = match configure() {
             Ok(take setup) => take setup,
-            Error(take problem) => return class_install_exit(Error(take problem)),
+            Error(take problem) => return private_start_exit(Error(take problem)),
         }
-        return class_install_exit(run_class_install(local_place_run(store_config(take setup))))
+        return private_start_exit(run_class_install(local_place_run(store_config(take setup))))
     }
     serve_main(process, errors, tasks, scoped fn(take _stop: Receiver[()]) -> Result[Ended,
         MainError] waits {
@@ -22,13 +29,16 @@ pub fn store_place[G: send, H: shareable + inert + send, A: send](process: Proce
 /// Run a hosted Place's executable install, preview or prepare without a diagnostic grant.
 pub fn store_hosted[G: send, H: shareable + inert + send, A: send](take config: HostedConfig[G, H,
     (), A]) -> Result[(), Exit] waits {
+    if prepare_projection() {
+        return private_start_exit(run_packed_prepare(hosted_place_run(take config)))
+    }
     if class_install_projection() {
-        return class_install_exit(run_class_install(hosted_place_run(take config)))
+        return private_start_exit(run_class_install(hosted_place_run(take config)))
     }
     hosted_exit(run_store_place(hosted_place_run(take config), None), None)
 }
 
-fn class_install_exit(take ended: Result[Ended, MainError]) -> Result[(), Exit] {
+fn private_start_exit(take ended: Result[Ended, MainError]) -> Result[(), Exit] {
     match take ended {
         Ok(Unstarted) => Ok(()),
         Error(Usage(exit)) => Error(exit),

@@ -110,15 +110,20 @@ impl ModulePlacement {
             role,
         })
         .collect();
-        let entry = module
-            .entries()
-            .find(|row| row.role == hirsel_mod::EntryRole::ClassInstall)
-            .expect("parsed Place");
-        roots.push(Root {
-            name: install.to_string(),
-            identity: entry.identity.to_string(),
-            role: "class_install",
-        });
+        for (role, label) in [
+            (hirsel_mod::EntryRole::ClassInstall, "class_install"),
+            (hirsel_mod::EntryRole::Prepare, "prepare"),
+        ] {
+            let entry = module
+                .entries()
+                .find(|row| row.role == role)
+                .expect("parsed Place");
+            roots.push(Root {
+                name: install.to_string(),
+                identity: entry.identity.to_string(),
+                role: label,
+            });
+        }
         Self::new(roots, module)
     }
 

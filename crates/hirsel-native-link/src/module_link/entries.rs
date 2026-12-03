@@ -10,7 +10,10 @@ pub(super) fn finish_bindings(
     if activation {
         let binding = binding.ok_or("an activation has no binding table")?;
         if let Some(descriptor) = binding.class_install.as_ref() {
-            append_install_descriptor(image, descriptor)?;
+            append_private_descriptor(image, hirsel_mod::EntryRole::ClassInstall, descriptor)?;
+        }
+        if let Some(descriptor) = binding.prepare.as_ref() {
+            append_private_descriptor(image, hirsel_mod::EntryRole::Prepare, descriptor)?;
         }
         // An adapter the Place's code never names has no descriptor and no row.
         let texts: FxHashMap<ContentHash, u32> = image
@@ -68,15 +71,16 @@ pub(super) fn finish_bindings(
 
 /// The private entry has the checked Serve identity, a revision carrier and a
 /// code distance to the Install wrapper. No ordinary callable names this row.
-fn append_install_descriptor(
+fn append_private_descriptor(
     image: &mut Image,
+    role: hirsel_mod::EntryRole,
     pin: &hirsel_mod::PinnedDescriptor,
 ) -> Result<(), String> {
     let entry = image
         .entries
         .iter_mut()
-        .find(|entry| entry.role == hirsel_mod::EntryRole::ClassInstall)
-        .ok_or("missing class Install root")?;
+        .find(|entry| entry.role == role)
+        .ok_or("missing private root")?;
     image.data.resize(image.data.len().next_multiple_of(8), 0);
     let at = image.data.len();
     let offset = offset32(

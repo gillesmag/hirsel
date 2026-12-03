@@ -158,7 +158,7 @@ revision carrier a length word followed by its bytes. ABI revision 15 preserves 
 owners when the checked adapter captures alone would permit freezing. ABI revision 16
 records the operation and closed capture type of each binding candidate. ABI revision 17 binds the serving handoff
 to its closed result type and same-image descriptor. ABI revision 18 freezes the task and
-funding offsets used by native reusable-slot byte bounds (PACK-11). ABI revision 19 binds role 5 to the checked Serve member and its startup declaration. Installation requires the
+funding offsets used by native reusable-slot byte bounds (PACK-11). ABI revision 20 binds private roles 5 (class Install) and 6 (root Prepare) to distinct process-entry wrappers of the checked Serve setup. Prepare takes the explicit Place allowance, factory revision, assembly digest, target, attempt and fates from the one-shot Execution. Installation requires the
 matching ABI digest.
 
 ### Fixups

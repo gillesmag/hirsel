@@ -208,6 +208,7 @@ fn guest_loaders_refuse_private_runner_rows() {
     let mut expected = vec![
         "hirsel_core_adopt_bindings",
         "hirsel_core_class_install_fields",
+        "hirsel_core_prepare_fields",
         "hirsel_core_class_install_reply",
         "hirsel_core_front_session",
         "hirsel_core_installed_bindings",

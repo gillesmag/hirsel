@@ -4,12 +4,26 @@ use super::*;
 use crate::code_admission::{AdmittedModule, AssemblyUnit, BodySource, ExportClosure};
 use hirsel_core_ir::{Callee, Inst, Terminator};
 
-fn private(id: &Identity) -> Identity {
+#[derive(Copy, Clone, PartialEq)]
+enum Helper {
+    Install,
+    Prepare,
+}
+impl Helper {
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Install => "$class_install$",
+            Self::Prepare => "$prepare$",
+        }
+    }
+}
+#[path = "refuse_factory.rs"]
+mod refusal;
+use refusal::refuse_factory;
+
+fn private(id: &Identity, helper: Helper) -> Identity {
     let mut id = id.clone();
-    id.definition
-        .item_mut()
-        .name
-        .insert_str(0, "$class_install$");
+    id.definition.item_mut().name.insert_str(0, helper.prefix());
     id
 }
 
@@ -55,14 +69,31 @@ pub(super) fn project(
     serving: &ExportClosure<()>,
     source: &Arc<BodySource>,
     out: &mut ExportClosure<AdmittedModule>,
+) -> Result<[Identity; 2], NativeStop> {
+    let mut project =
+        |helper| project_helper(helper, main, placement, toolchain, serving, source, out);
+    Ok([project(Helper::Install)?, project(Helper::Prepare)?])
+}
+
+fn project_helper(
+    helper: Helper,
+    main: &Identity,
+    placement: &wire::Placement,
+    toolchain: &[hirsel_core_ids::PackageId],
+    serving: &ExportClosure<()>,
+    source: &Arc<BodySource>,
+    out: &mut ExportClosure<AdmittedModule>,
 ) -> Result<Identity, NativeStop> {
     let factory = &placement.factory.identity;
     let predicate = |id: &Identity| {
-        crate::placement::runner_member(
-            &id.definition,
-            "class_install_projection",
-            toolchain.binary_search(&id.definition.0.package).is_ok(),
-        )
+        let checked = toolchain.binary_search(&id.definition.0.package).is_ok();
+        [
+            (Helper::Install, "class_install_projection"),
+            (Helper::Prepare, "prepare_projection"),
+        ]
+        .into_iter()
+        .find(|(_, name)| crate::placement::runner_member(&id.definition, name, checked))
+        .map(|(role, _)| role == helper)
     };
     let by_address: BTreeMap<_, _> = serving.addresses.iter().map(|(id, at)| (*at, id)).collect();
     let mut callers = BTreeMap::<_, Vec<_>>::new();
@@ -73,7 +104,7 @@ pub(super) fn project(
     }
     let mut changed = BTreeSet::new();
     let mut pending = vec![main, factory];
-    pending.extend(serving.units.keys().filter(|id| predicate(id)));
+    pending.extend(serving.units.keys().filter(|id| predicate(id).is_some()));
     while let Some(id) = pending.pop() {
         if changed.insert(id)
             && let Some(parents) = callers.get(&serving.addresses[id])
@@ -115,7 +146,7 @@ pub(super) fn project(
             .iter()
             .map(|f| module.identity(f.instance))
             .collect();
-        let private_id = private(id);
+        let private_id = private(id, helper);
         let added = bind_module(&mut module, &unit.annex, Some(&private_id.symbol()));
         let bound = binding::Bound::of(&unit.annex, Some(added));
         let map = binding::projected_sources(
@@ -135,7 +166,7 @@ pub(super) fn project(
                 continue;
             }
             if &ids[row] == factory {
-                refuse_factory(&mut module, row);
+                refuse_factory(&mut module, row, helper);
             } else {
                 let body = module.functions[row].body.as_mut().unwrap();
                 // The front emits unconsumed FunctionRefs to pin placement peers in
@@ -149,7 +180,7 @@ pub(super) fn project(
                             .flat_map(|i| hirsel_core_ir::extent::terminator_uses(body, i)),
                     )
                     .collect();
-                let mut selected = BTreeSet::new();
+                let mut selected = BTreeMap::new();
                 for inst in &mut body.insts {
                     if let Inst::FunctionRef { result, .. } = *inst
                         && !used.contains(&result.index())
@@ -159,7 +190,7 @@ pub(super) fn project(
                     if let Inst::Call { call } = *inst
                         && let c = &body.calls[call.index()]
                         && let Callee::Direct(f) = c.callee
-                        && predicate(&ids[f.index()])
+                        && let Some(value) = predicate(&ids[f.index()])
                     {
                         let [result] = c.results.get(&body.pools.values).unwrap() else {
                             return Err(NativeStop::Module(
@@ -168,16 +199,16 @@ pub(super) fn project(
                         };
                         *inst = Inst::Const {
                             result: *result,
-                            bits: 1,
+                            bits: u64::from(value),
                         };
-                        selected.insert(*result);
+                        selected.insert(*result, value);
                     }
                 }
                 for (block, term) in body.blocks.iter_mut().zip(&mut body.terminators) {
-                    if let Terminator::Branch { condition, yes, .. } = *term
-                        && selected.contains(&condition)
+                    if let Terminator::Branch { condition, yes, no } = *term
+                        && let Some(&value) = selected.get(&condition)
                     {
-                        *term = Terminator::Jump(yes);
+                        *term = Terminator::Jump(if value { yes } else { no });
                         block.decision = false;
                     }
                 }
@@ -213,7 +244,7 @@ pub(super) fn project(
                 .definition
                 .item_mut()
                 .name
-                .insert_str(0, "$class_install$");
+                .insert_str(0, helper.prefix());
         }
         let revisions: BTreeMap<_, _> = revisions
             .into_iter()
@@ -270,131 +301,7 @@ pub(super) fn project(
             },
         );
     }
-    Ok(private(main))
-}
-
-/// A direct call or a call through the factory descriptor reaches this
-/// implementation in the private projection. Keep the factory's exact ABI.
-fn refuse_factory(module: &mut Module, row: usize) {
-    use hirsel_core_ir::{
-        AddressBase, AddressId, AddressInfo, Block, Body, PlaceTy, PoolRange, RaiseCause, Scalar,
-        SeqWord, SlotId, Static, StaticId, Step, TypeId, ValueId,
-    };
-    use hirsel_core_layout::{Carried, Field, FieldTy, Repr, Shape};
-    let text = b"ClassInstallCallsServingFactory";
-    let data = StaticId(module.statics.len() as u32);
-    module.statics.push(Static::Bytes {
-        align: 1,
-        bytes: text.to_vec(),
-    });
-    let string = TypeId(module.types.len() as u32);
-    module.types.push(Arc::new(Shape {
-        name: "$class_install_failure".into(),
-        repr: Repr::Own,
-        carried: Carried::Address,
-        body: hirsel_core_layout::Body::Record(vec![Field {
-            name: "text".into(),
-            ty: FieldTy::Seq(Box::new(FieldTy::Scalar(Scalar::U8))),
-        }]),
-        presentation: Default::default(),
-        finalizer: None,
-        clone: None,
-        codec: None,
-        key_codec: None,
-        held: None,
-        send: true,
-        grant: 0,
-    }));
-    let old = module.functions[row].body.take().unwrap();
-    let mut body = Body::default();
-    let params = old.blocks[0].params.get(&old.pools.values).unwrap();
-    body.values
-        .extend(params.iter().map(|p| old.values[p.index()]));
-    let params = PoolRange::push(
-        &mut body.pools.values,
-        (0..params.len()).map(|i| ValueId(i as u32)),
-    );
-    let slot = SlotId(0);
-    body.slots.push(PlaceTy::Declared(string));
-    body.insts.push(Inst::StorageLive { slot });
-    // A failure message may outlive the helper call. StaticString pins the
-    // image's literals with the same ownership as an ordinary Hirsel fail.
-    let mut value = |ty| {
-        let v = ValueId(body.values.len() as u32);
-        body.values.push(ty);
-        v
-    };
-    let literal = value(SeqWord::Data.ty());
-    let len = value(SeqWord::Len.ty());
-    let data_ptr = value(SeqWord::Data.ty());
-    let cap = value(SeqWord::Cap.ty());
-    body.insts.push(Inst::ReadStatic {
-        result: literal,
-        data,
-    });
-    body.insts.push(Inst::Const {
-        result: len,
-        bits: text.len() as u64,
-    });
-    let op = hirsel_core_ir::RtOp::StaticString;
-    let signature = hirsel_core_ir::SigId(module.signatures.len() as u32);
-    module.signatures.push(op.signature());
-    body.calls.push(hirsel_core_ir::CallSite {
-        callee: Callee::Runtime(op),
-        signature,
-        args: PoolRange::push(
-            &mut body.pools.args,
-            [
-                hirsel_core_ir::Arg::Value(literal),
-                hirsel_core_ir::Arg::Value(len),
-            ],
-        ),
-        results: PoolRange::push(&mut body.pools.values, [data_ptr, cap]),
-        fail: None,
-        cold: false,
-    });
-    body.insts.push(Inst::Call {
-        call: hirsel_core_ir::CallId(0),
-    });
-    for (word, v) in [
-        (SeqWord::Data, data_ptr),
-        (SeqWord::Len, len),
-        (SeqWord::Cap, cap),
-    ] {
-        let address = AddressId(body.addresses.len() as u32);
-        body.addresses.push(AddressInfo {
-            base: AddressBase::Slot(slot),
-            steps: PoolRange::push(&mut body.pools.steps, [Step::Field(0), Step::Seq(word)]),
-            ty: PlaceTy::Value(word.ty()),
-        });
-        body.insts.push(Inst::Address {
-            address,
-            fail: None,
-        });
-        body.insts.push(Inst::Store { address, value: v });
-    }
-    let whole = AddressId(body.addresses.len() as u32);
-    body.addresses.push(AddressInfo {
-        base: AddressBase::Slot(slot),
-        steps: PoolRange::EMPTY,
-        ty: PlaceTy::Declared(string),
-    });
-    body.insts.push(Inst::Address {
-        address: whole,
-        fail: None,
-    });
-    body.blocks.push(Block {
-        params,
-        insts: PoolRange::new(0, body.insts.len() as u32),
-        anchor: None,
-        decision: false,
-    });
-    body.inst_anchors.resize(body.insts.len(), None);
-    body.terminators.push(Terminator::Raise {
-        cause: RaiseCause::Fail(whole),
-        cleanup: None,
-    });
-    module.functions[row].body = Some(body);
+    Ok(private(main, helper))
 }
 
 pub(super) fn serving_recipe_from_root(
@@ -463,25 +370,35 @@ pub(super) fn serving_recipe_from_root(
     let mut name = vec![hirsel_core_ids::CODE_IDENTITY_VERSION];
     name.extend_from_slice(definition.as_bytes());
     name.extend_from_slice(header);
-    let signature = ContentHash::of_parts(
-        "hirsel.class-install-entry.v1",
-        std::iter::once(main.signature.0.as_slice()).chain(
-            parameters
-                .iter()
-                .flat_map(|p| [p.ty.as_bytes(), p.name.as_bytes()]),
-        ),
-    );
+    let signature = |domain| {
+        ContentHash::of_parts(
+            domain,
+            std::iter::once(main.signature.0.as_slice()).chain(
+                parameters
+                    .iter()
+                    .flat_map(|p| [p.ty.as_bytes(), p.name.as_bytes()]),
+            ),
+        )
+    };
     let install = hirsel_mod::InstallEntry {
         member: main.identity.digest(),
-        signature,
+        signature: signature("hirsel.class-install-entry.v1"),
         waits,
         descriptor: hirsel_mod::PinnedDescriptor {
             identity: name,
             revision: hirsel_core_ir::code_revision(main.address),
         },
     };
+    budget.allocation::<u8>(install.descriptor.identity.len())?;
+    let prepare = hirsel_mod::InstallEntry {
+        member: private(&main.identity, Helper::Prepare).digest(),
+        signature: signature("hirsel.prepare-entry.v1"),
+        waits,
+        descriptor: install.descriptor.clone(),
+    };
     Ok(hirsel_mod::ServingRecipe {
         root,
+        prepare,
         install,
         registration: pin(&descriptors[0], placement.registration.address)?,
         schema: hirsel_mod::Descriptor {

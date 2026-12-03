@@ -123,7 +123,7 @@ impl crate::code_admission::RuntimeRelease {
                 }))
             },
         )?;
-        let install = class_install::project(
+        let helpers = class_install::project(
             &main.identity,
             placement,
             &self.recipe().toolchain,
@@ -139,7 +139,7 @@ impl crate::code_admission::RuntimeRelease {
             &self.recipe().toolchain,
             placement,
             &place.recipe,
-            (&main.identity, &install),
+            (&main.identity, &helpers),
             export,
             &decl,
             options,
