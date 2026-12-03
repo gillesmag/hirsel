@@ -14,6 +14,7 @@ use hirsel_rt_kernel::Context;
 use std::{
     io::{self, Read},
     os::fd::{AsRawFd, OwnedFd},
+    os::unix::net::UnixStream,
     sync::{Arc, Mutex},
 };
 use zeroize::Zeroizing;
@@ -32,10 +33,69 @@ pub struct SeatRights {
     text: [String; 4],
     net: crate::net::RulesStorage,
     cred: crate::cred::Granted,
+    journal_data: Mutex<Option<OwnedFd>>,
+    journal_control: Mutex<Option<OwnedFd>>,
+}
+
+fn verify_journal_stream(fd: OwnedFd) -> io::Result<OwnedFd> {
+    // SAFETY: getsockopt and getsockname query kernel state for an owned descriptor.
+    unsafe {
+        let mut kind: libc::c_int = 0;
+        let mut len = std::mem::size_of_val(&kind) as libc::socklen_t;
+        if libc::getsockopt(
+            fd.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_TYPE,
+            (&raw mut kind).cast(),
+            &mut len,
+        ) < 0
+            || kind != libc::SOCK_STREAM
+        {
+            return Err(refusal());
+        }
+        let mut listening: libc::c_int = 0;
+        let mut listening_len = std::mem::size_of_val(&listening) as libc::socklen_t;
+        if libc::getsockopt(
+            fd.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_ACCEPTCONN,
+            (&raw mut listening).cast(),
+            &mut listening_len,
+        ) < 0
+            || listening != 0
+        {
+            return Err(refusal());
+        }
+        let mut addr: libc::sockaddr_storage = std::mem::zeroed();
+        let mut addr_len = std::mem::size_of_val(&addr) as libc::socklen_t;
+        if libc::getsockname(fd.as_raw_fd(), (&raw mut addr).cast(), &mut addr_len) < 0
+            || addr.ss_family != libc::AF_UNIX as libc::sa_family_t
+        {
+            return Err(refusal());
+        }
+    }
+    let stream = UnixStream::from(fd.try_clone()?);
+    if !stream.local_addr()?.is_unnamed() || !stream.peer_addr()?.is_unnamed() {
+        return Err(refusal());
+    }
+    stream.set_nonblocking(true)?;
+    Ok(fd)
+}
+
+fn parse_journal_fd(record: SecretRight, secret_fd: i32) -> io::Result<i32> {
+    if record.policy != "fd" {
+        return Err(refusal());
+    }
+    let fd: i32 = std::str::from_utf8(&record.material)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|&fd| fd > libc::STDERR_FILENO && fd != secret_fd && !(4..=7).contains(&fd))
+        .ok_or_else(refusal)?;
+    Ok(fd)
 }
 
 impl SeatRights {
-    fn load(mut records: Vec<SecretRight>) -> io::Result<Self> {
+    fn load(mut records: Vec<SecretRight>, allow_fd: Option<i32>) -> io::Result<Self> {
         use secret_rights::*;
         let mut get = |number| {
             let at = records
@@ -81,6 +141,22 @@ impl SeatRights {
             .filter(|r| r.policy == source.policy)
             .ok_or_else(refusal)?;
         cred.sealed = Some(Arc::new(SecretBytes::new(material.material)));
+        let (journal_data, journal_control) =
+            match (get(SEAT_JOURNAL_DATA), get(SEAT_JOURNAL_CONTROL)) {
+                (None, None) => (None, None),
+                (Some(data), Some(control)) => {
+                    let secret_fd = allow_fd.ok_or_else(refusal)?;
+                    let data_fd = parse_journal_fd(data, secret_fd)?;
+                    let control_fd = parse_journal_fd(control, secret_fd)?;
+                    if data_fd == control_fd {
+                        return Err(refusal());
+                    }
+                    let data = verify_journal_stream(crate::entry::take_inherited(data_fd)?)?;
+                    let control = verify_journal_stream(crate::entry::take_inherited(control_fd)?)?;
+                    (Some(data), Some(control))
+                }
+                _ => return Err(refusal()),
+            };
         if !records.is_empty() {
             return Err(refusal());
         }
@@ -88,12 +164,32 @@ impl SeatRights {
             text: [endpoint, region, bucket, prefix],
             net: crate::net::RulesStorage::new(rules),
             cred,
+            journal_data: Mutex::new(journal_data),
+            journal_control: Mutex::new(journal_control),
         })
     }
 
     /// The rights descriptor on a Start order to the pack host.
     pub fn receive(pipe: OwnedFd) -> io::Result<Self> {
-        Self::load(read_descriptor(pipe)?)
+        Self::load(read_descriptor(pipe)?, None)
+    }
+
+    /// Attach the connected journal slot pair received over the pack host order stream.
+    pub fn attach_journal(&mut self, data: OwnedFd, control: OwnedFd) -> io::Result<()> {
+        let mut data_slot = self.journal_data.lock().unwrap();
+        let mut control_slot = self.journal_control.lock().unwrap();
+        if data_slot.is_some() || control_slot.is_some() {
+            return Err(refusal());
+        }
+        *data_slot = Some(verify_journal_stream(data)?);
+        *control_slot = Some(verify_journal_stream(control)?);
+        Ok(())
+    }
+
+    /// Whether this seat carries a streamed Fleet journal slot pair.
+    pub fn has_journal(&self) -> bool {
+        self.journal_data.lock().unwrap().is_some()
+            || self.journal_control.lock().unwrap().is_some()
     }
 }
 
@@ -176,7 +272,7 @@ pub(crate) unsafe fn bootstrap()
         .into_iter()
         .partition(|right| right.label >> 32 == u64::from(secret_rights::FLEET_SEAT));
     let seat = (!seat.is_empty())
-        .then(|| SeatRights::load(seat))
+        .then(|| SeatRights::load(seat, Some(fd)))
         .transpose()?;
     let mut rights = public_rights(public)?;
     // Only the corresponding typed entry can receive its binding. In particular,
@@ -260,6 +356,26 @@ pub unsafe fn seat(context: *mut Context, index: u64, role: u64) -> u64 {
                 .into()
         }),
         _ => 0,
+    }
+}
+
+/// Take one streamed journal slot descriptor from this Execution's Fleet seat.
+///
+/// # Safety
+/// The guest entry pins the context and its host files on this worker.
+pub unsafe fn take_seat_journal(context: *mut Context, control: bool) -> Option<OwnedFd> {
+    // SAFETY: the live context pins its configuration. Only the OS provider owns seats.
+    let provider = unsafe { &*(*(*context).run).provider };
+    if !crate::os::owns(provider) {
+        return None;
+    }
+    // SAFETY: the checked provider callbacks identify this as an OS provider.
+    let os = unsafe { &*provider.state.cast::<crate::os::OsProvider>() };
+    let seat = os.seat.as_ref().map(|seat| &***seat)?;
+    if control {
+        seat.journal_control.lock().unwrap().take()
+    } else {
+        seat.journal_data.lock().unwrap().take()
     }
 }
 

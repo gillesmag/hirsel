@@ -236,6 +236,8 @@ pub(crate) enum Request {
     StartLink(String, u64, u64, Vec<u8>),
     /// The whole edge routing table from the catalog (launch.md "The edge feed").
     EdgeRoutes(Vec<u8>),
+    StartJournal(u64, String, String, String, String),
+    JournalDecision(u64, Child, Option<String>),
     SuspendServing(Child),
     RestoreOperation(u64, Vec<u8>),
     EraseSeat(u64, u64, Seat, Vec<u8>),
@@ -267,25 +269,6 @@ impl Finding {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Status {
-    Code(i32),
-    Signal(i32),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct End {
-    pub(crate) status: Status,
-    pub(crate) report: Option<Option<u64>>,
-    pub(crate) readable: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Phase {
-    Started,
-    Exited(End),
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Selection {
     pub(crate) activation: u64,
@@ -299,18 +282,6 @@ pub(crate) struct ChildState {
     pub(crate) selection: Option<Selection>,
     pub(crate) answer: Option<HostReply>,
     pub(crate) store_accepted: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Refusal {
-    Held,
-    Retiring,
-    UnknownGroup,
-    Mismatch,
-    Image(String),
-    Spawn(String),
-    Unbuilt(String),
-    FrontCapacity { requested: u64, available: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -343,6 +314,9 @@ pub(crate) enum Event {
     PlaceSought(String),
     /// The link helper started for this incarnation ended.
     LinkEnded(u64, End),
+    JournalConnected(u64),
+    JournalOffered(u64, Child),
+    JournalEnded(u64, End),
     PublishAdmitted(Attempt, Vec<u8>, Summary, Vec<[u8; 32]>),
     PublishAssembled(Attempt, Vec<u8>, u64, u64, Vec<u8>),
     /// The Telemetry Unit exited 64 and will not be restarted.
@@ -738,6 +712,18 @@ session_wire!(Request, "request tag", w, r;
         }
         Self::EdgeRoutes(table)
     },
+    24 => StartJournal(incarnation, endpoint, region, bucket, prefix) {
+        w.u64(*incarnation);
+        w.bytes(endpoint.as_bytes());
+        w.bytes(region.as_bytes());
+        w.bytes(bucket.as_bytes());
+        w.bytes(prefix.as_bytes());
+    } => Self::StartJournal(r.u64()?, r.string()?, r.string()?, r.string()?, r.string()?),
+    25 => JournalDecision(transfer, child, reason) {
+        w.u64(*transfer);
+        child.put(w);
+        w.option(reason, |w, why| w.bytes(why.as_bytes()));
+    } => Self::JournalDecision(r.u64()?, Child::get(r)?, r.option(Reader::string)?),
     26 => SuspendServing(child) { child.put(w); } => Self::SuspendServing(Child::get(r)?),
     27 => RestoreOperation(conn, ask) { w.u64(*conn); w.bytes(ask); } => Self::RestoreOperation(r.u64()?, r.bytes()?),
     28 => EraseSeat(place, generation, seat, claim) { w.u64(*place); w.u64(*generation); seat.put(w); w.bytes(claim); } => Self::EraseSeat(r.u64()?, r.u64()?, Seat::get(r)?, r.bytes()?),
@@ -768,85 +754,6 @@ session_wire!(Request, "request tag", w, r;
     32 => StageAssetsEnd(a) { a.put(w); } => Self::StageAssetsEnd(Attempt::get(r)?),
 );
 
-impl Wire for End {
-    fn put(&self, w: &mut Writer) {
-        match self.status {
-            Status::Code(code) => (w.u32(0), w.i32(code)).1,
-            Status::Signal(signal) => (w.u32(1), w.i32(signal)).1,
-        }
-        w.option(&self.report, |w, report| {
-            w.option(report, |w, &due| w.u64(due));
-        });
-        w.bool(self.readable);
-    }
-    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
-        let status = match r.u32()? {
-            0 => Status::Code(r.i32()?),
-            1 => Status::Signal(r.i32()?),
-            _ => return Err(malformed("status tag")),
-        };
-        Ok(Self {
-            status,
-            report: r.option(|r| r.option(Reader::u64))?,
-            readable: r.bool()?,
-        })
-    }
-}
-
-impl Wire for Phase {
-    fn put(&self, w: &mut Writer) {
-        match self {
-            Self::Started => w.u32(0),
-            Self::Exited(end) => (w.u32(1), end.put(w)).1,
-        }
-    }
-    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
-        Ok(match r.u32()? {
-            0 => Self::Started,
-            1 => Self::Exited(End::get(r)?),
-            _ => return Err(malformed("phase tag")),
-        })
-    }
-}
-
-impl Wire for Refusal {
-    fn put(&self, w: &mut Writer) {
-        match self {
-            Self::Held => w.u32(0),
-            Self::Retiring => w.u32(1),
-            Self::UnknownGroup => w.u32(2),
-            Self::Mismatch => w.u32(3),
-            Self::Image(why) => (w.u32(4), w.bytes(why.as_bytes())).1,
-            Self::Spawn(why) => (w.u32(5), w.bytes(why.as_bytes())).1,
-            Self::Unbuilt(why) => (w.u32(6), w.bytes(why.as_bytes())).1,
-            Self::FrontCapacity {
-                requested,
-                available,
-            } => {
-                w.u32(7);
-                w.u64(*requested);
-                w.u64(*available);
-            }
-        }
-    }
-    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
-        Ok(match r.u32()? {
-            0 => Self::Held,
-            1 => Self::Retiring,
-            2 => Self::UnknownGroup,
-            3 => Self::Mismatch,
-            4 => Self::Image(r.string()?),
-            5 => Self::Spawn(r.string()?),
-            6 => Self::Unbuilt(r.string()?),
-            7 => Self::FrontCapacity {
-                requested: r.u64()?,
-                available: r.u64()?,
-            },
-            _ => return Err(malformed("refusal tag")),
-        })
-    }
-}
-
 #[path = "session_event_wire.rs"]
 mod event_wire;
 
@@ -854,7 +761,7 @@ mod event_wire;
 mod mode;
 #[cfg(test)]
 pub(super) use mode::StoreControl;
-pub(crate) use mode::{InstallKind, Mode, Recording, Seat};
+pub(crate) use mode::{End, InstallKind, Mode, Phase, Recording, Refusal, Seat, Status};
 #[cfg(test)]
 use mode::{MoveEnvelopeTooLarge, Serve};
 

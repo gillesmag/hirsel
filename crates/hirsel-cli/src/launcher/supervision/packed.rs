@@ -180,6 +180,7 @@ impl PackHost {
         image: &Image,
         scratch: PathBuf,
         bucket: Option<&super::super::seat::Credentials>,
+        journal: Option<(UnixStream, UnixStream)>,
     ) -> io::Result<StartTokens> {
         let Mode::Serving(_, serve) = &launch.mode else {
             unreachable!("a packed start is a serving launch")
@@ -219,12 +220,18 @@ impl PackHost {
         } else {
             (None, None)
         };
+        let has_journal = journal.is_some();
         let rights: Vec<RawFd> = [&theirs, &place]
             .into_iter()
             .chain(&hub)
             .map(AsRawFd::as_raw_fd)
             .chain(seat.iter().map(AsRawFd::as_raw_fd))
             .chain(resolver.iter().map(AsRawFd::as_raw_fd))
+            .chain(
+                journal
+                    .iter()
+                    .flat_map(|(data, control)| [data.as_raw_fd(), control.as_raw_fd()]),
+            )
             .collect();
         let prepared = PreparedChild {
             secret_delivery,
@@ -256,6 +263,7 @@ impl PackHost {
             scratch,
             places: hub.is_some(),
             resolver: instance,
+            journal: has_journal,
         }));
         if hirsel_rt_kernel::wake_phases::enabled()
             && let Mode::Serving(generation, serve) = &kept.mode
@@ -303,9 +311,10 @@ impl ChildSupervisor {
         poll: &Readiness,
         launch: Launch,
         image: Image,
+        journal: Option<(UnixStream, UnixStream)>,
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
-    ) -> Option<(Launch, Image)> {
+    ) -> Option<(Launch, Image, Option<(UnixStream, UnixStream)>)> {
         let packs = matches!(launch.mode, Mode::Serving(..))
             && launch.recording.is_none()
             && image.place().is_some()
@@ -324,10 +333,10 @@ impl ChildSupervisor {
                 );
                 return None;
             }
-            return Some((launch, image));
+            return Some((launch, image, journal));
         };
         let child = launch.child();
-        match pack.order_start(poll, launch, &image, scratch, self.bucket.as_ref()) {
+        match pack.order_start(poll, launch, &image, scratch, self.bucket.as_ref(), journal) {
             Ok(tokens) => {
                 if let Some(token) = tokens.secret {
                     self.tokens

@@ -14,6 +14,21 @@ fn ingress_place(transfer: u64) -> Option[Socket] noalloc {
     None
 }
 
+fn journal_data(transfer: u64) -> Option[Socket] noalloc {
+    None
+}
+
+/// Take one journal slot pair transferred by the launcher for the Fleet journal helper.
+pub fn fleet_journal_pair(transfer: u64) -> Option[JournalPair] {
+    let Some(take data) = journal_data(transfer) else {
+        return None
+    }
+    let Some(take control) = ingress_place(transfer) else {
+        return None
+    }
+    Some(JournalPair(data: take data, control: take control))
+}
+
 // The host's shared TCP listener for 443 (`port` 0) or 80 (`port` 1), when the launcher
 // bound them (docs/spec/launch.md "The Front terminates public TLS"). Each is given once.
 // Returns None when no public edge is configured or the listener was already taken.

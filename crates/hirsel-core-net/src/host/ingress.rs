@@ -53,6 +53,9 @@ pub const TELEMETRY_ENV: &str = "HIRSEL_TELEMETRY";
 /// The link helper inherits its already-bound UDP socket at this slot.
 pub const FLEET_UDP_ENV: &str = "HIRSEL_FLEET_UDP";
 pub const FLEET_UDP_FD: i32 = 3;
+/// `PPID:RIGHTS_FD:JOURNAL_CONTROL_FD`, set only for the Fleet journal helper the launcher spawned.
+pub const JOURNAL_ENV: &str = "HIRSEL_JOURNAL";
+pub const JOURNAL_CONTROL_FD: i32 = 6;
 pub const RIGHTS_FD: i32 = 3;
 pub const CONTROL_FD: i32 = 4;
 /// The shared 443 (TCP), 80 (TCP) and 443 (UDP) edge descriptors (launch.md "The Front terminates public TLS").
@@ -72,6 +75,11 @@ pub fn ingress_designation(parent: i32, edge: Option<bool>) -> String {
         Some(false) => format!("{parent}:{RIGHTS_FD}:{CONTROL_FD}:{EDGE_HTTP_FD}"),
         None => format!("{parent}:{RIGHTS_FD}:{CONTROL_FD}"),
     }
+}
+
+/// The value of `JOURNAL_ENV` for a Fleet journal helper started by `parent`.
+pub fn journal_designation(parent: i32) -> String {
+    format!("{parent}:{RIGHTS_FD}:{JOURNAL_CONTROL_FD}")
 }
 
 pub const CHALLENGE: u8 = 2;

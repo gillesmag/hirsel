@@ -180,6 +180,7 @@ fn switch(install: &Path, work: &Path) {
         scratch: scratch.path().to_owned(),
         places: false,
         resolver: None,
+        journal: false,
     };
     HostPool::scope(2, POOL_BYTES, |pool| {
         let installer = hirsel_pack::start_serving(hirsel_pack::config(

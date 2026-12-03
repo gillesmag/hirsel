@@ -21,6 +21,7 @@ pub type Input: send =
     | LinkJoined(Socket)
     | LinkAsked(u64, Bytes)
     | PlacementReply(u64, operator.Answer)
+    | JournalJoined(u64, ReadHalf, WriteHalf)
     | JournalAsked(u64, journal_wire.Ask, Sender[journal_wire.Answer])
 
 type Armed {
@@ -78,6 +79,7 @@ pub fn step(mut h: Host, mut d: Driver, take input: Input, now: Now) -> List[
         Lost => list.new(),
         Joined(_) => list.new(),
         LinkJoined(_) => list.new(),
+        JournalJoined(_, _, _) => list.new(),
     }
     settle(mut d, h)
     take out

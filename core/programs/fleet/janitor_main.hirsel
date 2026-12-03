@@ -36,16 +36,22 @@ fn client(tasks: Tasks, c: Clock, r: Random, n: Net, home: s3.Bucket, prefix: St
         StaticKey(id, key) => (std.cred.from_secret(string.from(id), secret.share(key),
             string.new()), None),
         Refreshing(grant) => {
-            let source = std.cred.refresh_source(grant, std.cred.RefreshSettings(
-                refresh_lead_s: None, retry_initial_ms: None)) ?=> |_| Missing("host.bucket.cred")
             let keys = std.cred.credentials(grant, At(c, deadline)) ?=> |_| Missing(
                 "host.bucket.cred")
-            (take keys, Some(take source))
+            let renewal: Option[std.cred.RefreshSource] = if keys.expires_ns ==
+                18446744073709551615u64 || !std.string.starts_with(home.endpoint, "https://") {
+                None
+            } else {
+                Some(std.cred.refresh_source(grant,
+                    std.cred.RefreshSettings(refresh_lead_s: None, retry_initial_ms: None)) ?=> |_| Missing(
+                    "host.bucket.cred"))
+            }
+            (take keys, take renewal)
         },
     }
-    let bucket = s3.Bucket(endpoint: string.from(home.endpoint), aws_region: string.from(
-        home.aws_region), bucket: string.from(home.bucket), prefix: string.from(prefix),
-        style: home.style)
+    let bucket = s3.Bucket(endpoint: string.from(home.endpoint),
+        aws_region: string.from(home.aws_region), bucket: string.from(home.bucket),
+        prefix: string.from(prefix), style: home.style)
     Ok(s3.start(n, tasks, take bucket, take keys, renewal, System, c, r, lanes,
         deadline) ?=> |problem| Remote(take problem))
 }
@@ -84,8 +90,8 @@ fn cleanup(mut h: Host) -> Result[(), ()] waits {
         }
         if let Some((take group, number, take attempt)) = take authorization {
             if let Ok(take object) = place_client(h, prefix) {
-                let authority = store.object_authority(take object, store.janitor_ask_level(
-                    observed), h.op_ms)
+                let authority = store.object_authority(take object,
+                    store.janitor_ask_level(observed), h.op_ms)
                 let mut settings = store.default_settings()
                 settings.create = Some(false)
                 let opening = store.writer_opening(Bucket(h.lanes), h.share, settings)
@@ -107,8 +113,8 @@ fn give(mut h: Host, transfer: u64, child: platform.launcher.Child, number: u64,
     }
     let mut object = place_client(h, prefix) ?=> |_| "cannot open assigned prefix"
     let existing = match store.head_view(mut object, None, h.op_ms) {
-        Ok(take head) => Some(platform.journal_wire.Observation(id: head.store, pair: clone(
-            head.claim), origin: clone(head.origin))),
+        Ok(take head) => Some(platform.journal_wire.Observation(id: head.store,
+            pair: clone(head.claim), origin: clone(head.origin))),
         Error(NotFound) => None,
         Error(_) => return Error("cannot verify Place head"),
     }
@@ -211,4 +217,12 @@ pub fn serve(argv: Args, tasks: Tasks, c: Clock, r: Random, take rights: Rights)
         }
     }
     Error(Exit(status: 75))
+}
+
+pub fn main(tasks: Tasks, c: Clock, r: Random, argv: Args) -> Result[(), Exit] waits {
+    let Some((take catalog, endpoint_net, take home, cred)) = runner.fleet_journal_rights() else {
+        return Error(Exit(status: 74))
+    }
+    serve(argv, tasks, c, r, Rights(catalog: take catalog, endpoint_net, home: take home,
+        credential: Refreshing(cred), transfer: runner.fleet_journal_pair))
 }

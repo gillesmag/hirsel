@@ -44,6 +44,8 @@ pub const SEAT_PREFIX: u32 = 3;
 pub const SEAT_NET: u32 = 5;
 pub const SEAT_CRED: u32 = 7;
 pub const SEAT_CRED_MATERIAL: u32 = 9;
+pub const SEAT_JOURNAL_DATA: u32 = 10;
+pub const SEAT_JOURNAL_CONTROL: u32 = 11;
 /// Entry grant indices, counted separately for each grant kind.
 pub const ENTRY_SECRET: u32 = 4;
 pub const ENTRY_CRED: u32 = 5;

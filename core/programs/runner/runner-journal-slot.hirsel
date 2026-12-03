@@ -55,8 +55,8 @@ fn receive_frames(take work: ReceiveFrames) waits {
         if let Ok(take acks) = store.host_stream.transfer_attach(local_slot, id, epoch, prefix) {
             if let Ok(take first) = conn.receive(acks) {
                 let started = match first {
-                    SlotGranted(inc, _) => channel.try_send(binding, SlotBinding(store: id, epoch,
-                        inc)),
+                    SlotGranted(inc, _) => channel.try_send(binding,
+                        SlotBinding(store: id, epoch, inc)),
                     _ => {
                         let _ = channel.send(ready, (take first, take acks))
                         let _ = channel.try_send(done, ())
@@ -188,11 +188,140 @@ pub fn export_journal_slot(take work: ExportSlot) waits {
         done: channel.sender(done)), receive_reports) else {
         return
     }
-    let Ok(take ack_task) = task.try_spawn(tasks, bytes SLOT_PUMP_BYTES, SendDecisions(
-        output: take output, ready: take decisions, done: take done), send_decisions) else {
+    let Ok(take ack_task) = task.try_spawn(tasks, bytes SLOT_PUMP_BYTES,
+        SendDecisions(output: take output, ready: take decisions, done: take done),
+        send_decisions) else {
         return
     }
     if let Ok(()) = channel.send(admission, true) {
         let _ = channel.receive(ended)
     }
+}
+
+fn write_exact(mut output: WriteHalf, body: Bytes, until: Until) -> bool waits {
+    let mut offset = 0u64
+    let empty = list.slice(body, 0u64, 0u64)
+    while offset < list.len(body) {
+        match host.send_pair(mut output, list.slice(body, offset, list.len(body)), empty, until) {
+            Ok(n) if n > 0u64 => {
+                offset += n
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+type SendFrames: send {
+    output: WriteHalf,
+    messages: Inbox[store.host_stream.SlotMsg],
+    acks: Sender[core.Client[store.journal.SlotAck]]
+}
+
+fn send_frames(take work: SendFrames) waits {
+    let SendFrames(output: take output, messages: take messages, acks: take acks) = take work
+    let mut w = take output
+    let co: std.codec.Codec[JournalData] = std.codec.of()
+    while let Ok(take msg) = conn.receive(messages) {
+        match take msg {
+            SlotAttach(hi, lo, epoch, take prefix, take client) => {
+                if let Error(_) = channel.send(acks, take client) {
+                    return
+                }
+                if !journal_write(mut w, co, Bind(hi, lo, epoch, take prefix)) {
+                    return
+                }
+            },
+            SlotFrame(width, seq, take piece) => {
+                if !journal_write(mut w, co, Frame(width, seq)) {
+                    return
+                }
+                if !write_exact(mut w, piece, Never) {
+                    return
+                }
+            },
+            SlotMore(take piece) => {
+                if !write_exact(mut w, piece, Never) {
+                    return
+                }
+            },
+        }
+    }
+}
+
+type SendReports: send {
+    output: WriteHalf,
+    reports: Inbox[store.host_stream.SlotReport]
+}
+
+fn send_reports(take work: SendReports) waits {
+    let SendReports(output: take output, reports: take reports) = take work
+    let mut w = take output
+    let co: std.codec.Codec[store.host_stream.SlotReport] = std.codec.of()
+    while let Ok(take report) = conn.receive(reports) {
+        if !journal_write(mut w, co, report) {
+            return
+        }
+    }
+}
+
+type ReceiveAcks: send {
+    input: ReadHalf,
+    acks: Receiver[core.Client[store.journal.SlotAck]]
+}
+
+fn receive_acks(take work: ReceiveAcks) waits {
+    let ReceiveAcks(input: take input, acks: take acks) = take work
+    let mut r = take input
+    let co: std.codec.Codec[store.journal.SlotAck] = std.codec.of()
+    let Ok(take client) = channel.receive(acks) else {
+        return
+    }
+    while let Some(take ack) = journal_read(mut r, co, SLOT_CONTROL_BYTES) {
+        if let Error(_) = conn.send(client, take ack) {
+            return
+        }
+    }
+}
+
+fn drain_bells(take bells: Inbox[u32]) waits {
+    while let Ok(_) = conn.receive(bells) {}
+}
+
+pkg type JournalSlotRelay {
+    frames: Task[()],
+    reports: Task[()],
+    acks: Task[()],
+    bells: Task[()]
+}
+
+pkg fn import_journal_slot(tasks: Tasks, take frames: store.SeatFrames, take control: Socket) ->
+    Result[(store.JournalSlot, JournalSlotRelay), store.Error] waits {
+    let (take ack_in, take report_out) = net.split(take control)
+    let mut ack_reader = take ack_in
+    let grant_co: std.codec.Codec[store.host_stream.SlotGrant] = std.codec.of()
+    let Some(take grant) = journal_read(mut ack_reader, grant_co, SLOT_CONTROL_BYTES) else {
+        return Error(Io(Closed))
+    }
+    let slot_bytes = grant.slot_bytes
+    let (take data_socket, take journal_slot, take relay) = store.transferred_slot(take frames,
+        grant)?
+    let (take _unused_read, take data_out) = net.split(take data_socket)
+    let store.host_stream.SlotRelay(data: take msg_inbox, bells: take bell_inbox,
+        reports: take report_inbox) = take relay
+    let (ack_tx, ack_rx): (Sender[core.Client[store.journal.SlotAck]], Receiver[core.Client[
+        store.journal.SlotAck]]) = channel.new(1u64)
+    let frames_task = task.try_spawn(tasks, bytes slot_bytes + SLOT_PUMP_BYTES,
+        SendFrames(output: take data_out, messages: take msg_inbox, acks: take ack_tx),
+        send_frames) ?=> |(cap, _)| Full(Allocation(cap))
+    let reports_task = task.try_spawn(tasks, bytes SLOT_PUMP_BYTES,
+        SendReports(output: take report_out, reports: take report_inbox), send_reports) ?=> |(cap,
+        _)| Full(Allocation(cap))
+    let acks_task = task.try_spawn(tasks, bytes SLOT_PUMP_BYTES,
+        ReceiveAcks(input: take ack_reader, acks: take ack_rx), receive_acks) ?=> |(cap, _)| Full(
+        Allocation(cap))
+    let bells_task = task.try_spawn(tasks, bytes 4096u64, take bell_inbox, drain_bells) ?=> |(cap,
+        _)| Full(Allocation(cap))
+    Ok((take journal_slot, JournalSlotRelay(frames: take frames_task, reports: take reports_task,
+        acks: take acks_task, bells: take bells_task)))
 }

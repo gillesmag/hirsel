@@ -59,6 +59,7 @@ pub(super) struct Start {
     pub(super) scratch: PathBuf,
     pub(super) places: bool,
     pub(super) resolver: Option<resolver::Instance>,
+    pub(super) journal: bool,
 }
 
 /// One replacement: the Place it replaces, and where the launcher keeps the
@@ -144,6 +145,7 @@ impl Wire for Order {
                 w.bytes(text(&start.scratch));
                 w.bool(start.places);
                 w.option(&start.resolver, |w, instance| w.bytes(instance));
+                w.bool(start.journal);
             }
             Self::Stop(child) => {
                 w.u32(2);
@@ -188,6 +190,7 @@ impl Wire for Order {
                         .try_into()
                         .map_err(|_| malformed("resolver instance"))
                 })?,
+                journal: r.bool()?,
             })),
             2 => Self::Stop(Child::get(r)?),
             3 => Self::Kill(Child::get(r)?),
@@ -668,12 +671,29 @@ impl Host<'_> {
                     } else {
                         Resolver::default()
                     };
+                    let journal = start
+                        .journal
+                        .then(|| {
+                            Ok::<_, io::Error>((
+                                rights.next().ok_or_else(absent)?,
+                                rights.next().ok_or_else(absent)?,
+                            ))
+                        })
+                        .transpose()?;
                     if rights.next().is_some() {
                         return Err(absent());
                     }
                     let started = seat
                         .map(SeatRights::receive)
                         .transpose()
+                        .and_then(|mut seat| {
+                            if let Some((data, control)) = journal {
+                                seat.as_mut()
+                                    .ok_or_else(absent)?
+                                    .attach_journal(data, control)?;
+                            }
+                            Ok(seat)
+                        })
                         .map_err(Error::from)
                         .and_then(|seat| {
                             self.start(runtime, *start, control, front, places, seat, resolver)

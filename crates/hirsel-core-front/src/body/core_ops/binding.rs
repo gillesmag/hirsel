@@ -648,6 +648,7 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "installed_bindings" => u16::MAX - 9,
             "ingress_session" => INGRESS_SESSION,
             "ingress_listener" => INGRESS_SESSION - 1,
+            "journal_data" => INGRESS_SESSION - 1,
             "ingress_place" => INGRESS_SESSION - 2,
             "ingress_edge" => INGRESS_SESSION - 3,
             "launcher_udp" => INGRESS_SESSION - 4,
@@ -655,8 +656,10 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "secret_right_label" => SECRET_RIGHT - 1,
             "seat_net" => SEAT_RIGHT,
             "seat_cred" => SEAT_RIGHT - 1,
+            "seat_journal_frames" => SEAT_RIGHT - 2,
             "seat_text_len" => SEAT_RIGHT - 3,
             "seat_text_byte" => SEAT_RIGHT - 4,
+            "seat_journal_control" => SEAT_RIGHT - 5,
             "adopt_bindings" => ADOPT_BINDINGS,
             "release_bindings" => RELEASE_BINDINGS,
             name => {

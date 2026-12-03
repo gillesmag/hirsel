@@ -162,9 +162,9 @@ impl Cx<'_, '_, '_> {
                 false => Some(Some(word)),
             };
         }
-        if let Some(kind @ 0..=4) = binding::SEAT_RIGHT.checked_sub(binding) {
+        if let Some(kind @ 0..=5) = binding::SEAT_RIGHT.checked_sub(binding) {
             let integer = Ty::Scalar(Scalar::U64);
-            let index = if kind >= 3 {
+            let index = if matches!(kind, 3 | 4) {
                 vals[0]?
             } else {
                 self.konst(integer, 0, n)?
@@ -172,10 +172,28 @@ impl Cx<'_, '_, '_> {
             let role = self.konst(integer, u64::from(kind), n)?;
             let [word, ..] =
                 self.runtime_row(RtOp::SeatRight, &[Arg::Value(index), Arg::Value(role)], n)?;
-            return if kind >= 3 {
-                Some(Some(word))
-            } else {
-                self.optional_handle(word, result, n)
+            return match kind {
+                3 | 4 => Some(Some(word)),
+                2 => {
+                    let has_handle = self.runtime_nonzero(integer, word, n)?;
+                    Some(self.runtime_result(
+                        result,
+                        has_handle,
+                        n,
+                        |cx, to, ty| {
+                            if let Some(at) = cx.runtime_field(
+                                to,
+                                &[Step::CaseField { case: 1, field: 0 }],
+                                ty,
+                                n,
+                            ) {
+                                cx.runtime_store(at, &[Step::Field(0)], integer, word, n);
+                            }
+                        },
+                        |_, _, _| {},
+                    ))
+                }
+                _ => self.optional_handle(word, result, n),
             };
         }
         if binding == u16::MAX - 2 {

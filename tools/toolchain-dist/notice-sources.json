@@ -72,6 +72,9 @@
     "libexec/hirsel/fleet_link": {
       "contents": "the Hirsel Fleet host link helper, linked with the shipped runtime archive"
     },
+    "libexec/hirsel/fleet_janitor": {
+      "contents": "the Hirsel Fleet host journal helper, linked with the shipped runtime archive"
+    },
     "libexec/hirsel/places_harness": {
       "contents": "the Hirsel places stream harness for hirsel test and hirsel dev, linked with the shipped runtime archive"
     },

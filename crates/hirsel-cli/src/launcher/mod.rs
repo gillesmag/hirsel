@@ -26,6 +26,7 @@ mod grants;
 mod incident_law;
 mod ingress;
 mod joining;
+mod journal;
 #[cfg(test)]
 mod laws;
 mod lifecycle;
@@ -79,9 +80,11 @@ use cutovers::{Cutovers, Route};
 use hirsel_core_ids::hex;
 use lifecycle::ObjectLifecycle;
 use ready::{READ, Readiness, ReadyEvent, Watch};
+#[cfg(test)]
+use session::Launch;
 use session::{
-    Approvals, Attempt, Child, Event, Failure, Group, HostCommand, HostReply, Input, Launch,
-    Refusal, Request, Role, Status, Wire,
+    Approvals, Attempt, Child, Event, Failure, Group, HostCommand, HostReply, Input, Refusal,
+    Request, Role, Status, Wire,
 };
 use spawn::RunningChild;
 use std::collections::{BTreeMap, BTreeSet};
@@ -95,7 +98,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
-use supervision::{ChildNotice, ChildSupervisor, GroupAdmitState, StartCheck};
+use supervision::{ChildNotice, ChildSupervisor, GroupAdmitState};
 
 pub(crate) use admit::{Admission, Compiler, deploy_foreign_lines};
 #[cfg(test)]
@@ -270,6 +273,8 @@ pub(crate) struct Launcher<I> {
     assets: assets::AssetStager,
     /// The Fleet link helper the host starts (fleet.md FLT-10).
     link: link::Link,
+    /// The Fleet host journal helper the host starts (fleet.md FLT-10).
+    journal: journal::Journal,
     controller: Option<found::Controller>,
     /// The platform host, when this launcher starts it; then only its process may hold the
     /// control session.
@@ -391,6 +396,7 @@ impl<I: Images> Launcher<I> {
             cutovers: Cutovers::default(),
             controller: None,
             link: link::Link::new(None, state.to_path_buf()),
+            journal: journal::Journal::new(None, state.to_path_buf()),
             bootstrap: None,
             telemetry: None,
             remote_operator: None,
@@ -571,9 +577,9 @@ impl<I: Images> Launcher<I> {
                 } else {
                     libc::SIGTERM
                 };
-                self.supervisor.signal(&child, sig);
+                self.signal_child(&child, sig);
             }
-            Request::Kill(child) => self.supervisor.signal(&child, libc::SIGKILL),
+            Request::Kill(child) => self.signal_child(&child, libc::SIGKILL),
             Request::Acknowledge(child) => self.supervisor.acknowledge(&child),
             Request::Command(child, command) => self.command(child, &command),
             Request::Retire(group) => {
@@ -657,6 +663,12 @@ impl<I: Images> Launcher<I> {
             Request::StageAssetsEnd(attempt) => {
                 let events = self.assets.end(attempt);
                 self.session.extend(events);
+            }
+            Request::StartJournal(inc, endpoint, region, bucket, prefix) => {
+                self.start_journal(inc, endpoint, region, bucket, prefix);
+            }
+            Request::JournalDecision(transfer, child, reason) => {
+                self.journal_decision(transfer, child, reason);
             }
         }
     }
@@ -745,6 +757,7 @@ impl<I: Images> Launcher<I> {
             admitting.clear();
         }
         self.assets.clear();
+        self.hello_journal();
         let (children, cold, replayed) = self.supervisor.inventory_for_hello();
         let cutovers = self.cutovers.held();
         self.emit(Event::Inventory(children, cold, cutovers));
@@ -758,26 +771,6 @@ impl<I: Images> Launcher<I> {
         for (child, reply) in replayed {
             self.session.emit(Event::Placed(child, reply));
         }
-    }
-
-    fn start(&mut self, launch: Launch) {
-        let child = launch.child();
-        let program = match self.supervisor.check_start(&launch, &mut self.objects) {
-            StartCheck::Existing(phase, install_reply) => {
-                self.emit(Event::Launched(child.clone(), phase));
-                if let Some(reply) = install_reply {
-                    self.emit(Event::Placed(child, reply));
-                }
-                return;
-            }
-            StartCheck::Pending => return,
-            StartCheck::Refused(why) => return self.emit(Event::Refused(child, why)),
-            StartCheck::Ready(program) => program,
-        };
-        let mut notices = Vec::new();
-        self.supervisor
-            .start_reserved(&self.poll, launch, program, &mut notices);
-        self.apply_notices(notices);
     }
 
     fn command(&mut self, child: Child, command: &HostCommand) {
@@ -941,6 +934,7 @@ impl<I: Images> Launcher<I> {
         self.session.extend(self.erasures.turn(events));
         let ended = self.link.turn(events);
         self.session.extend(ended);
+        self.turn_journal(events)?;
         let policy = self
             .bootstrap
             .as_ref()

@@ -105,6 +105,10 @@ pub(super) enum ChildProgram {
 struct QueuedStart {
     launch: Launch,
     program: ChildProgram,
+    journal: Option<(
+        std::os::unix::net::UnixStream,
+        std::os::unix::net::UnixStream,
+    )>,
 }
 
 pub(super) struct ChildSupervisor {
@@ -292,6 +296,11 @@ impl ChildSupervisor {
         poll: &Readiness,
         launch: Launch,
         program: ChildProgram,
+        journal: Option<(
+            std::os::unix::net::UnixStream,
+            std::os::unix::net::UnixStream,
+        )>,
+        pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
     ) {
         let child = launch.child();
@@ -303,11 +312,15 @@ impl ChildSupervisor {
             return;
         }
         if self.pending.len() >= MAX_CONCURRENT_STARTS {
-            self.queued_signals.insert(child, None);
-            self.start_queue.push_back(QueuedStart { launch, program });
+            self.queued_signals.insert(child, pending_signal);
+            self.start_queue.push_back(QueuedStart {
+                launch,
+                program,
+                journal,
+            });
             return;
         }
-        self.begin_spawn(poll, launch, program, None, notices);
+        self.begin_spawn(poll, launch, program, journal, pending_signal, notices);
     }
 
     fn fail_active_start(
@@ -328,6 +341,10 @@ impl ChildSupervisor {
         poll: &Readiness,
         mut launch: Launch,
         program: ChildProgram,
+        journal: Option<(
+            std::os::unix::net::UnixStream,
+            std::os::unix::net::UnixStream,
+        )>,
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
     ) {
@@ -343,7 +360,8 @@ impl ChildSupervisor {
             }
         }
         super::flight::Recorder::configure(self.flight.as_ref(), &mut launch);
-        let Some(started) = self.start_program(poll, launch, program, pending_signal, notices)
+        let Some(started) =
+            self.start_program(poll, launch, program, journal, pending_signal, notices)
         else {
             return;
         };
@@ -537,7 +555,14 @@ impl ChildSupervisor {
             };
             let child = queued.launch.child();
             let pending_signal = self.queued_signals.remove(&child).flatten();
-            self.begin_spawn(poll, queued.launch, queued.program, pending_signal, notices);
+            self.begin_spawn(
+                poll,
+                queued.launch,
+                queued.program,
+                queued.journal,
+                pending_signal,
+                notices,
+            );
         }
     }
 
@@ -966,33 +991,5 @@ impl ChildSupervisor {
             .is_some_and(|kept| kept.process.is_some())
             || self.pending.contains_key(child)
             || self.queued_signals.contains_key(child)
-    }
-}
-
-impl Drop for ChildSupervisor {
-    fn drop(&mut self) {
-        self.tokens.clear();
-        self.start_queue.clear();
-        self.queued_signals.clear();
-        for (_, mut entry) in self.pending.drain() {
-            entry.error_watch.take();
-            entry.pidfd_watch.take();
-            if let Some(spawn) = entry.spawn.take() {
-                spawn.kill_and_reap();
-            }
-            if let Some(group) = entry.prepared.cgroup.take() {
-                let _ = cleanup_cgroup(group);
-            }
-        }
-        for (_, mut kept) in self.children.drain() {
-            if let Some(mut process) = kept.process.take()
-                && let Some(child) = process.child.take()
-            {
-                process.watch.take();
-                if child.signal(libc::SIGKILL).is_ok() {
-                    let _ = child.wait();
-                }
-            }
-        }
     }
 }

@@ -145,7 +145,7 @@ impl ExecutionGrants {
             target: view(&plan.target),
             directory_ops: &crate::os::hirsel_core_os_directory_ops,
             process_ops: &crate::stop_signals::EXECUTION_PROCESS_OPS,
-            socket_activation: if granted(NET) {
+            socket_activation: if granted(NET) || seat.is_some() {
                 &crate::os_net::hirsel_core_os_socket_activation
             } else {
                 std::ptr::null()

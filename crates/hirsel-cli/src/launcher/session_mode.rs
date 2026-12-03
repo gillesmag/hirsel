@@ -250,3 +250,113 @@ impl Wire for Mode {
         })
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Status {
+    Code(i32),
+    Signal(i32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct End {
+    pub(crate) status: Status,
+    pub(crate) report: Option<Option<u64>>,
+    pub(crate) readable: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Phase {
+    Started,
+    Exited(End),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    Held,
+    Retiring,
+    UnknownGroup,
+    Mismatch,
+    Image(String),
+    Spawn(String),
+    Unbuilt(String),
+    FrontCapacity { requested: u64, available: u64 },
+}
+
+impl Wire for End {
+    fn put(&self, w: &mut Writer) {
+        match self.status {
+            Status::Code(code) => (w.u32(0), w.i32(code)).1,
+            Status::Signal(signal) => (w.u32(1), w.i32(signal)).1,
+        }
+        w.option(&self.report, |w, report| {
+            w.option(report, |w, &due| w.u64(due));
+        });
+        w.bool(self.readable);
+    }
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        let status = match r.u32()? {
+            0 => Status::Code(r.i32()?),
+            1 => Status::Signal(r.i32()?),
+            _ => return Err(malformed("status tag")),
+        };
+        Ok(Self {
+            status,
+            report: r.option(|r| r.option(Reader::u64))?,
+            readable: r.bool()?,
+        })
+    }
+}
+
+impl Wire for Phase {
+    fn put(&self, w: &mut Writer) {
+        match self {
+            Self::Started => w.u32(0),
+            Self::Exited(end) => (w.u32(1), end.put(w)).1,
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(match r.u32()? {
+            0 => Self::Started,
+            1 => Self::Exited(End::get(r)?),
+            _ => return Err(malformed("phase tag")),
+        })
+    }
+}
+
+impl Wire for Refusal {
+    fn put(&self, w: &mut Writer) {
+        match self {
+            Self::Held => w.u32(0),
+            Self::Retiring => w.u32(1),
+            Self::UnknownGroup => w.u32(2),
+            Self::Mismatch => w.u32(3),
+            Self::Image(why) => (w.u32(4), w.bytes(why.as_bytes())).1,
+            Self::Spawn(why) => (w.u32(5), w.bytes(why.as_bytes())).1,
+            Self::Unbuilt(why) => (w.u32(6), w.bytes(why.as_bytes())).1,
+            Self::FrontCapacity {
+                requested,
+                available,
+            } => {
+                w.u32(7);
+                w.u64(*requested);
+                w.u64(*available);
+            }
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(match r.u32()? {
+            0 => Self::Held,
+            1 => Self::Retiring,
+            2 => Self::UnknownGroup,
+            3 => Self::Mismatch,
+            4 => Self::Image(r.string()?),
+            5 => Self::Spawn(r.string()?),
+            6 => Self::Unbuilt(r.string()?),
+            7 => Self::FrontCapacity {
+                requested: r.u64()?,
+                available: r.u64()?,
+            },
+            _ => return Err(malformed("refusal tag")),
+        })
+    }
+}

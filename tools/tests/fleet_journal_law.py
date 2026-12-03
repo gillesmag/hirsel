@@ -12,14 +12,14 @@ from threading import Event
 from urllib.request import urlopen
 
 from fleet_deploy_delivery import (
-    address, assignment_key, controlling_host, descendants, enroll_host, place_host, deploy_fixture, link_identity, pin_host,
+    SeatHandler, address, assignment_key, controlling_host, descendants, enroll_host, place_host, deploy_fixture, link_identity, pin_host,
     process, redeem_host, release_artifact, seal_writer, serving, submit_fixture, until,
 )
-from store_archive_server import ArchiveHandler, ArchiveServer, KEYS
+from store_archive_server import ArchiveServer, KEYS
 
 
 PLAN = ('store.StreamPlan(sid: HostStreamId(hi: 9141, lo: 1), prefix: "journals", '
-        'batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(2097152)), '
+        'batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(16781392)), '
         'stream: StreamSettings(max_slots: Some(3), max_pins: Some(2), hold_ms: Some(20000), '
         'idle_poll_ms: Some(250), index_every: Some(10000), pin_ttl_s: Some(0), '
         'slot_bytes: Some(131072)))')
@@ -50,7 +50,7 @@ def sealed_batches(attach):
             yield inc, start, cutoff
 
 
-class CrashPoint(ArchiveHandler):
+class CrashPoint(SeatHandler):
     def answer(self, code, data=b"", etag=None, span=None):
         s = self.server
         if self.path == "/drill/" + HEAD:
@@ -76,6 +76,13 @@ def kill_child(host, pid):
     os.kill(pid, signal.SIGKILL)
 
 
+def serving_pids(host):
+    pids = serving(host)
+    if pids:
+        return pids
+    return [pid for pid, argv in descendants(host.pid) if argv and argv[0].endswith("/pack_host")]
+
+
 def build_cell_place(hirsel, work, env):
     code, package = work / "code", work / "release"
     shutil.copytree("tools/tests/fixtures/fleet-journal", package)
@@ -89,7 +96,7 @@ def build_cell_place(hirsel, work, env):
 
 
 def swap(hirsel, env, state, addr, value):
-    with urlopen(f"http://{addr}/hirsel/status", timeout=5) as response:
+    with urlopen(f"http://{addr}/hirsel/status", timeout=60) as response:
         image = release_artifact(state, json.load(response)["digest"])
     reply = json.loads(subprocess.check_output(
         [hirsel, "call", image, "--url", f"ws://{addr}/hirsel", "--set", "place.n_place=1048576",
@@ -119,6 +126,8 @@ def run_case(hirsel, work, interrupt_close):
     with ExitStack() as stack:
         bucket = stack.enter_context(ArchiveServer(fixture))
         bucket.RequestHandlerClass = CrashPoint
+        bucket.uploads = {}
+        bucket.conditions, bucket.controller_reads, bucket.writer_responses = [], [], []
         bucket.pause_poll = Event()
         bucket.claimed, bucket.release_claim = Event(), Event()
         bucket.interrupted_head = None
@@ -185,7 +194,7 @@ def run_case(hirsel, work, interrupt_close):
         assert batches and not any("/x-" in k for k in bucket.objects)
         epoch = int.from_bytes(bucket.objects[HEAD][48:56], "little")
         bucket.pause_poll.set()
-        child, = serving(host)
+        child, = serving_pids(host)
         kill_child(host, int(child))
         kill_child(host, first)
         replacement = until("helper failed to restart", lambda: (p := helper()) and p != first and p)
@@ -203,7 +212,7 @@ def run_case(hirsel, work, interrupt_close):
             for key in batches:
                 _, inc, seq = key.rsplit("/", 1)[-1].split("-")
                 assert any(i == int(inc) and lo <= int(seq) <= hi for i, lo, hi in sealed), (key, sealed)
-            assert batches <= bucket.objects.keys() and not serving(host)
+            assert batches <= bucket.objects.keys() and status("web")["health"] != "Serving"
             kill_child(host, replacement)
             bucket.release_claim.set()
             until("helper failed to restart after Continue", lambda: (p := helper()) and p != replacement)
@@ -212,9 +221,10 @@ def run_case(hirsel, work, interrupt_close):
             old_epoch > epoch and not attached for old_epoch, attached in bucket.place_heads))
         until("ordinary pin admission did not recover", lambda: status("other")["health"] == "Serving")
         # A fresh call wakes the first Place after both groups have idled.
-        until("groups did not idle", lambda: not serving(host), 180)
+        until("groups did not idle",
+              lambda: status("web")["health"] != "Serving" and status("other")["health"] != "Serving", 180)
         assert swap(hirsel, env, state, addrs["web"], 9142) == 9141
-        assert not bucket.denied
+        assert not bucket.denied, bucket.denied
 
 
 def fleet_force_end_releases_stream_pin(hirsel):

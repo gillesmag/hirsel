@@ -2,8 +2,8 @@
 //! its launcher and answers the challenge before any worker or guest code runs.
 use hirsel_core_net::ingress::{
     CHALLENGE, CHALLENGE_LEN, CONFIRM, CONTROL_FD, EDGE_HTTP_FD, EDGE_HTTPS_FD, EDGE_QUIC_FD,
-    INGRESS_ENV, RIGHTS_FD, TELEMETRY_ENV, VERSION, challenge, ingress_designation, refusal,
-    rights,
+    INGRESS_ENV, JOURNAL_CONTROL_FD, JOURNAL_ENV, RIGHTS_FD, TELEMETRY_ENV, VERSION, challenge,
+    ingress_designation, journal_designation, refusal, rights,
 };
 use std::{
     io,
@@ -15,6 +15,7 @@ use std::{
 pub struct Receiver {
     socket: UnixDatagram,
     nonce: [u8; 16],
+    journal: bool,
     control: Option<OwnedFd>,
     latest: Option<u64>,
     place: Option<(u64, UnixStream)>,
@@ -31,6 +32,7 @@ impl Receiver {
         Self {
             socket,
             nonce,
+            journal: false,
             control: None,
             latest: None,
             place: None,
@@ -39,12 +41,34 @@ impl Receiver {
     }
 
     /// Role 0 is the control session, role 1 the listener of a transfer newer than every
-    /// earlier one (none for a group with no listener, whose stream it still receives),
-    /// role 2 the Place stream that arrived with that transfer, role 3 the shared TCP
+    /// earlier one (none for a group with no listener, whose stream it still receives) or
+    /// the data stream of a journal slot transfer, role 2 the Place stream (or journal
+    /// control stream) that arrived with that transfer, role 3 the shared TCP
     /// listener for 443 (`transfer` 0) or 80 (`transfer` 1), and role 4 the shared UDP
     /// socket for 443 (`transfer` 0). Each is taken once. A datagram for any other
     /// receiver or transfer is consumed and closed.
     pub fn take(&mut self, transfer: u64, role: u64) -> Option<OwnedFd> {
+        if self.journal {
+            return match role {
+                0 => self.control.take(),
+                1 => {
+                    if self.latest.is_some_and(|last| transfer <= last) {
+                        return None;
+                    }
+                    self.place = None;
+                    let (data, control) =
+                        receive_journal_pair(&self.socket, self.nonce, transfer).ok()?;
+                    self.latest = Some(transfer);
+                    self.place = Some((transfer, control));
+                    Some(data.into())
+                }
+                2 => match self.place.take() {
+                    Some((held, stream)) if held == transfer => Some(stream.into()),
+                    _ => None,
+                },
+                _ => None,
+            };
+        }
         match role {
             0 => self.control.take(),
             1 => {
@@ -129,15 +153,15 @@ impl Receiver {
 /// No other thread exists, and the launcher transferred the designated descriptors.
 pub unsafe fn bootstrap() -> io::Result<()> {
     use hirsel_core_net::ingress::{FLEET_UDP_ENV, FLEET_UDP_FD};
-    let names = [INGRESS_ENV, TELEMETRY_ENV, FLEET_UDP_ENV];
+    let names = [INGRESS_ENV, TELEMETRY_ENV, FLEET_UDP_ENV, JOURNAL_ENV];
     let designated = names.map(std::env::var_os);
     for name in names {
         // SAFETY: the environment is read before any other thread starts.
         unsafe { std::env::remove_var(name) };
     }
     let (value, unit) = match designated {
-        [None, None, None] => return Ok(()),
-        [None, None, Some(pid)] => {
+        [None, None, None, None] => return Ok(()),
+        [None, None, Some(pid), None] => {
             // SAFETY: getppid has no preconditions.
             if pid.to_str().and_then(|s| s.parse::<i32>().ok()) != Some(unsafe { libc::getppid() })
             {
@@ -147,8 +171,28 @@ pub unsafe fn bootstrap() -> io::Result<()> {
                 Some(shared_udp(crate::entry::take_inherited(FLEET_UDP_FD)?)?);
             return Ok(());
         }
-        [Some(value), None, None] => (value, false),
-        [None, Some(value), None] => (value, true),
+        [None, None, None, Some(value)] => {
+            // SAFETY: getppid has no failure.
+            let parent = unsafe { libc::getppid() };
+            if value.to_str() != Some(&journal_designation(parent)) {
+                return Err(refusal());
+            }
+            let slot = crate::entry::take_inherited(RIGHTS_FD)?;
+            let control = crate::entry::take_inherited(JOURNAL_CONTROL_FD)?;
+            if hirsel_rt_kernel::host::sys::socket_domain(control.as_raw_fd())? != libc::AF_UNIX
+                || rights::option(&control, libc::SOL_SOCKET, libc::SO_TYPE)? != libc::SOCK_STREAM
+            {
+                return Err(refusal());
+            }
+            UnixStream::from(control.try_clone()?).set_nonblocking(true)?;
+            let mut receiver = Receiver::verify(slot)?;
+            receiver.journal = true;
+            receiver.control = Some(control);
+            *RECEIVER.lock().unwrap() = Some(receiver);
+            return Ok(());
+        }
+        [Some(value), None, None, None] => (value, false),
+        [None, Some(value), None, None] => (value, true),
         _ => return Err(refusal()),
     };
     // SAFETY: getppid has no failure.
@@ -243,6 +287,37 @@ pub fn take_right(transfer: u64, role: u64) -> Option<OwnedFd> {
         return FLEET_UDP.lock().unwrap().take();
     }
     RECEIVER.lock().unwrap().as_mut()?.take(transfer, role)
+}
+
+fn receive_journal_pair(
+    socket: &UnixDatagram,
+    receiver: [u8; 16],
+    transfer: u64,
+) -> io::Result<(UnixStream, UnixStream)> {
+    let mut delivered = rights::expect(
+        socket,
+        &hirsel_core_net::ingress::attach_record(receiver, transfer),
+    )?;
+    if delivered.len() != 2 {
+        return Err(refusal());
+    }
+    let control = delivered.pop().unwrap();
+    let data = delivered.pop().unwrap();
+    let check = |fd: OwnedFd| -> io::Result<UnixStream> {
+        if hirsel_rt_kernel::host::sys::socket_domain(fd.as_raw_fd())? != libc::AF_UNIX
+            || rights::option(&fd, libc::SOL_SOCKET, libc::SO_TYPE)? != libc::SOCK_STREAM
+            || hirsel_rt_kernel::host::sys::listening(fd.as_raw_fd())?
+        {
+            return Err(refusal());
+        }
+        let stream = UnixStream::from(fd);
+        if !stream.local_addr()?.is_unnamed() || !stream.peer_addr()?.is_unnamed() {
+            return Err(refusal());
+        }
+        stream.set_nonblocking(true)?;
+        Ok(stream)
+    };
+    Ok((check(data)?, check(control)?))
 }
 
 #[cfg(target_os = "linux")]

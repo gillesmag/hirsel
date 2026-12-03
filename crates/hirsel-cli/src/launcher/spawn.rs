@@ -337,6 +337,7 @@ pub(super) fn spawn_child(
     pack_host: Option<&Path>,
     sinks: Option<&super::telemetry::Sinks>,
     bucket: Option<&super::seat::Credentials>,
+    journal: Option<(UnixStream, UnixStream)>,
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
     let workdir = match &image.edge {
@@ -454,6 +455,28 @@ pub(super) fn spawn_child(
             let (ours, theirs) = UnixStream::pair()?;
             let mut resolver = image.services.resolver.clone();
             rights.extend(super::seat::rights(launch, bucket, &mut resolver, state)?);
+            if let Some((data, control)) = journal {
+                use hirsel_core_net::secret_rights::{
+                    FLEET_SEAT, SEAT_JOURNAL_CONTROL, SEAT_JOURNAL_DATA, SecretRight, label,
+                };
+                const SEAT_JOURNAL_DATA_FD: RawFd = 10;
+                const SEAT_JOURNAL_CONTROL_FD: RawFd = 11;
+                slots.push((above_launch_slots(data.as_raw_fd())?, SEAT_JOURNAL_DATA_FD));
+                slots.push((
+                    above_launch_slots(control.as_raw_fd())?,
+                    SEAT_JOURNAL_CONTROL_FD,
+                ));
+                rights.push(SecretRight {
+                    label: label(FLEET_SEAT, SEAT_JOURNAL_DATA),
+                    policy: "fd".into(),
+                    material: SEAT_JOURNAL_DATA_FD.to_string().into_bytes().into(),
+                });
+                rights.push(SecretRight {
+                    label: label(FLEET_SEAT, SEAT_JOURNAL_CONTROL),
+                    policy: "fd".into(),
+                    material: SEAT_JOURNAL_CONTROL_FD.to_string().into_bytes().into(),
+                });
+            }
             let control = if resolver.needed() {
                 resolver.start(&mut command, Some(&theirs))?
             } else {

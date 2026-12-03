@@ -26,6 +26,7 @@ pub type Host {
     registry_readiness: Option[RegistryReadiness],
     fleet: Option[FleetSettings],
     bucket: Option[BucketCredentials],
+    journal: Option[JournalSettings],
 }
 
 pub type RegistryReadiness {
@@ -41,6 +42,13 @@ pub type RegistryReadiness {
 
 pub type BucketCredentials {
     cred: String,
+}
+
+pub type JournalSettings {
+    plan: Option[String],
+    op_ms: Option[u64],
+    lanes: Option[String],
+    janitor_share: Option[u64],
 }
 
 /// The Telemetry Unit (launch.md "The Telemetry Unit"). Every default is policy.

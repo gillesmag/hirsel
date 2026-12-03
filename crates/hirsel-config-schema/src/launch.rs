@@ -746,6 +746,10 @@ pub const RECORDING: &str = "build.recording";
 pub const OPERATOR_LISTEN: &str = "host.operator_listen";
 pub const FLEET_LISTEN: &str = "host.fleet.listen";
 pub const BUCKET_CRED: &str = "host.bucket.cred";
+pub const JOURNAL: &str = "host.journal";
+pub const JOURNAL_OP_MS: &str = "host.journal.op_ms";
+pub const JOURNAL_LANES: &str = "host.journal.lanes";
+pub const JOURNAL_JANITOR_SHARE: &str = "host.journal.janitor_share";
 
 pub enum RootLimit {
     Development,
@@ -810,5 +814,6 @@ pub fn reference() -> String {
     writeln!(out, "\n<a id=\"host-operator-listen\"></a>\n\n## `{OPERATOR_LISTEN}`\n\nAccepts an `IP:PORT` at launcher startup and has no default. With an operator socket, the launcher binds QUIC on UDP and pairing on TCP at this address.").unwrap();
     writeln!(out, "\n<a id=\"host-fleet-listen\"></a>\n\n## `{FLEET_LISTEN}`\n\nAccepts an `IP:PORT` at launcher startup and has no default. Binds only with an operator socket. On an enrolled host the launcher runs the Fleet link helper `fleet_link` on this UDP address; without it the host runs no link endpoint.").unwrap();
     writeln!(out, "\n<a id=\"host-bucket-credentials\"></a>\n\n## `host.bucket` credentials\n\n`{BUCKET_CRED}` names a host-sealed Fleet seat credential as `sealed:NAME`. It has no default. Host startup opens the envelope, and each seat launch reads its current generation. The catalog refuses a bucket-backed order with `NoCredentials` before recording its generation.").unwrap();
+    writeln!(out, "\n<a id=\"host-journal\"></a>\n\n## `host.journal` settings\n\n`{JOURNAL}` holds a `store.StreamPlan` document for a streamed Fleet host, paired with `{JOURNAL_OP_MS}` (positive milliseconds), `{JOURNAL_LANES}` (`COUNT,BYTES`, both positive), and `{JOURNAL_JANITOR_SHARE}` (positive Store opening bytes). None has a default; setting any requires all four, an operator socket, and `{BUCKET_CRED}`.").unwrap();
     out
 }

@@ -187,6 +187,14 @@ pub(crate) fn run(
         )
         .into());
     }
+    let journal_config = super::journal::Config::resolve(
+        &mut settings,
+        file.as_mut().and_then(|host| host.journal.take()),
+        production,
+    )?;
+    if journal_config.is_some() && bucket.is_none() {
+        return Err("host.journal requires host.bucket.cred".into());
+    }
     settings.finish()?;
     let state = private_dir(state_arg)?;
     // A host with an edge KEK runs `certs@1` from this installation's helper, on a Store
@@ -348,6 +356,11 @@ pub(crate) fn run(
                 .as_ref()
                 .map(|bucket| bucket.preview()),
         );
+        args.push(OsString::from(if journal_config.is_some() {
+            "streamed"
+        } else {
+            "-"
+        }));
         if let Some(listen) = fleet_listen {
             let link = crate::operator_cli::installed("fleet_link")?;
             if !link.is_file() {
@@ -359,6 +372,18 @@ pub(crate) fn run(
                 .into());
             }
             launcher.supervise_link(link, state.clone(), listen.parse()?);
+        }
+        if let Some(config) = journal_config {
+            let janitor = crate::operator_cli::installed("fleet_janitor")?;
+            if !janitor.is_file() {
+                return Err(format!(
+                    "{}: the installation has no fleet_janitor at {}",
+                    settings::JOURNAL,
+                    janitor.display()
+                )
+                .into());
+            }
+            launcher.supervise_journal(janitor, config, state.clone());
         }
         // The host's one Dir is STATE/catalog; it creates the catalog store inside it.
         std::fs::create_dir_all(state.join("catalog"))?;

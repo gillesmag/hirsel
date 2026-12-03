@@ -71,6 +71,7 @@ product_v1.Product(
                 Net(UnixListen(label: "ctl", path: "{operator}")),
                 Net(UnixConnect(label: "ctl", path: "launcher-operator.sock")),
                 Net(UnixListen(label: "ctl", path: "fleet-link.sock")),
+                Net(UnixListen(label: "ctl", path: "fleet-journal.sock")),
                 Net(Connect(cidr: "127.0.0.0/8", first_port: 1, last_port: 65535)),
                 Net(Connect(cidr: "::1/128", first_port: 1, last_port: 65535)),
                 Dir("{cwd}/catalog"),
@@ -245,6 +246,18 @@ product_v1.Product(
             ],
             source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory",
                 "store", "runner", "platform"]),
+        )),
+        ("fleet_janitor", Helper(
+            package: Some("fleet"),
+            entry: "fleet_janitor/main",
+            grants: [
+                Clock,
+                Random,
+                Tasks,
+            ],
+            source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory",
+                "store", "runner", "platform"]),
+            root_limit: Some(4294967296),
         )),
         ("store_erase", Helper(
             entry: "store_tool/erase_seat",

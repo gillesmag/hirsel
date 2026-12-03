@@ -125,6 +125,78 @@ fn write_operator(take seed: Writer) -> () waits {
 // listener").
 const LINK_SOCKET: String = "fleet-link.sock"
 
+// The Fleet journal helper's private catalog socket in the state directory.
+const JOURNAL_SOCKET: String = "fleet-journal.sock"
+
+type JournalAccepter: send {
+    listener: UnixListener,
+    to: Sender[platform.Input]
+}
+
+fn read_journal_session(mut r: ReadHalf) -> Option[u64] waits {
+    let mut raw: Bytes = list.with_capacity(8u64)
+    while list.len(raw) < 8u64 {
+        match host.recv_bounded(mut r, mut raw, 8u64 - list.len(raw), Never) {
+            Ok(n) if n > 0u64 => (),
+            _ => return None,
+        }
+    }
+    let mut at = 0u64
+    match std.codec.take_u64(raw, mut at) {
+        Ok(session) => Some(session),
+        Error(_) => None,
+    }
+}
+
+fn accept_journal(take seed: JournalAccepter) -> () waits {
+    let JournalAccepter(listener: take listener, to: take to) = take seed
+    let mut l = take listener
+    while let Ok(take s) = host.accept_unix(mut l, Never) {
+        let (take rd, take wr) = net.split(take s)
+        let mut r = take rd
+        if let Some(session) = read_journal_session(mut r) {
+            if let Error(_) = channel.send(to, JournalJoined(session, take r, take wr)) {
+                return
+            }
+        }
+    }
+}
+
+type JournalServer: send {
+    session: u64,
+    input: ReadHalf,
+    output: WriteHalf,
+    to: Sender[platform.Input]
+}
+
+fn serve_journal(take seed: JournalServer) -> () waits {
+    let JournalServer(session, input: take input, output: take output, to: take to) = take seed
+    let mut r = take input
+    let mut w = take output
+    let rx: std.codec.Codec[platform.journal_wire.Ask] = std.codec.of()
+    let tx: std.codec.Codec[platform.journal_wire.Answer] = std.codec.of()
+    while let Some(raw) = runner.read_frame(mut r, platform.journal_wire.FRAME_BYTES, Never) {
+        let Ok(take ask) = std.codec.decode(rx, raw) else {
+            return
+        }
+        let (reply_tx, reply_rx): (Sender[platform.journal_wire.Answer], Receiver[
+            platform.journal_wire.Answer]) = channel.new(1u64)
+        if let Error(_) = channel.send(to, JournalAsked(session, take ask, take reply_tx)) {
+            return
+        }
+        let Ok(take ans) = channel.receive(reply_rx) else {
+            return
+        }
+        let mut body: Bytes = list.new()
+        if let Error(_) = std.codec.encode(tx, mut body, ans) {
+            return
+        }
+        if !runner.send_frame(mut w, body, platform.journal_wire.FRAME_BYTES, Never) {
+            return
+        }
+    }
+}
+
 fn joining(i: platform.Input) -> bool {
     match i {
         Joined(_) => true,
@@ -347,6 +419,10 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let Some(target) = args.get(argv, 38u64) else {
         return Error(Exit(status: 64u8))
     }
+    let streamed = match args.get(argv, 41u64) {
+        Some(mode) if mode == "streamed" => true,
+        _ => false,
+    }
     let bounds = operator.Bounds(recipe_bytes: number(argv, 31)?, closure_objects: number(argv,
         32)?, object_bytes: number(argv, 33)?, decoded_bytes: number(argv, 34)?,
         members: number(argv, 35)?, edges: number(argv, 36)?, source_bytes: number(argv, 7)?,
@@ -370,6 +446,17 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         Ok(take l) => take l,
         Error(_) => return Error(Exit(status: 74u8))
     }
+    let journal_accepting: Option[Task[()]] = if streamed {
+        let journal_listener = match host.listen_unix(n, root, JOURNAL_SOCKET, 16u16) {
+            Ok(take l) => take l,
+            Error(_) => return Error(Exit(status: 74u8))
+        }
+        Some(task.spawn(tasks, bytes 1048576u64,
+            JournalAccepter(listener: take journal_listener, to: channel.sender(to)),
+            accept_journal))
+    } else {
+        None
+    }
     let accepting = task.spawn(tasks, bytes 1048576u64,
         Accepter(listener: take listener, link: false, to: channel.sender(to)), accept_operators)
     let link_accepting = task.spawn(tasks, bytes 1048576u64,
@@ -380,7 +467,13 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let operators = channel.sender(to)
     let mut conns: Map[u64, Conn] = map.new()
     let mut next_conn = 1u64
+    let mut journal_pending: Map[u64, (ReadHalf, WriteHalf)] = map.new()
+    let mut journal_connected: Option[u64] = None
+    let mut journal_active: Option[Task[()]] = None
     let mut h = take h0
+    if streamed {
+        platform.enable_fleet_journal(mut h)
+    }
     platform.set_publish_toolchain(mut h, take identity)
     platform.set_operator_bounds(mut h, take bounds)
     let (placement_to, placement_from): (Sender[platform.PlacementCall], Receiver[
@@ -398,6 +491,21 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     while sent {
         let next = match channel.receive(from) {
             Ok(Lost) => break,
+            Ok(JournalJoined(session, take rd, take wr)) => {
+                if journal_connected == Some(session) {
+                    if let Some(take prior) = replace(mut journal_active, None) {
+                        let _ = task.cancel_join(take prior)
+                    }
+                    if let Ok(take serving) = task.try_spawn(tasks, bytes 1048576u64, JournalServer(
+                        session, input: take rd, output: take wr, to: channel.sender(operators)),
+                        serve_journal) {
+                        journal_active = Some(take serving)
+                    }
+                } else {
+                    map.insert(mut journal_pending, session, (take rd, take wr))
+                }
+                continue
+            },
             Ok(take joined) if joining(joined) => {
                 let (take rd, take wr, take peer): (ReadHalf, WriteHalf, Peer) = match take joined {
                     Joined(take s) => {
@@ -483,8 +591,35 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
             },
             _ => (),
         }
+        let journal_event: Option[Option[u64]] = match next {
+            Got(JournalConnected(session)) => Some(Some(session)),
+            Got(JournalEnded(_, _)) => Some(None),
+            _ => None,
+        }
         let now = platform.Now(wall_ms: host.wall_ms(c), mono_ns: host.mono_ns(c))
         let reqs = platform.step(mut h, mut driving, take next, now)
+        match journal_event {
+            Some(Some(session)) => {
+                journal_connected = Some(session)
+                if let Some((take rd, take wr)) = map.remove(mut journal_pending, session) {
+                    if let Some(take prior) = replace(mut journal_active, None) {
+                        let _ = task.cancel_join(take prior)
+                    }
+                    if let Ok(take serving) = task.try_spawn(tasks, bytes 1048576u64, JournalServer(
+                        session, input: take rd, output: take wr, to: channel.sender(operators)),
+                        serve_journal) {
+                        journal_active = Some(take serving)
+                    }
+                }
+            },
+            Some(None) => {
+                journal_connected = None
+                if let Some(take prior) = replace(mut journal_active, None) {
+                    let _ = task.cancel_join(take prior)
+                }
+            },
+            None => (),
+        }
         for req in reqs {
             sent = sent && send_request(mut w, req)
         }
@@ -494,6 +629,12 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         if platform.sync_failed(h) {
             break
         }
+    }
+    if let Some(take active) = take journal_active {
+        let _ = task.cancel_join(take active)
+    }
+    if let Some(take journal_acc) = take journal_accepting {
+        let _ = task.cancel_join(take journal_acc)
     }
     let _ = task.cancel_join(take placing)
     platform.stop(take driving)

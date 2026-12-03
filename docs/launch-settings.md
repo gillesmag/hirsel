@@ -615,3 +615,9 @@ Accepts an `IP:PORT` at launcher startup and has no default. Binds only with an 
 ## `host.bucket` credentials
 
 `host.bucket.cred` names a host-sealed Fleet seat credential as `sealed:NAME`. It has no default. Host startup opens the envelope, and each seat launch reads its current generation. The catalog refuses a bucket-backed order with `NoCredentials` before recording its generation.
+
+<a id="host-journal"></a>
+
+## `host.journal` settings
+
+`host.journal` holds a `store.StreamPlan` document for a streamed Fleet host, paired with `host.journal.op_ms` (positive milliseconds), `host.journal.lanes` (`COUNT,BYTES`, both positive), and `host.journal.janitor_share` (positive Store opening bytes). None has a default; setting any requires all four, an operator socket, and `host.bucket.cred`.

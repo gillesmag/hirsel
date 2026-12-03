@@ -171,6 +171,15 @@ session_wire!(Event, "event tag", w, r;
         w.u64(*incarnation);
         end.put(w);
     } => Self::LinkEnded(r.u64()?, End::get(r)?),
+    23 => JournalConnected(session) { w.u64(*session); } => Self::JournalConnected(r.u64()?),
+    24 => JournalOffered(transfer, child) {
+        w.u64(*transfer);
+        child.put(w);
+    } => Self::JournalOffered(r.u64()?, Child::get(r)?),
+    25 => JournalEnded(incarnation, end) {
+        w.u64(*incarnation);
+        end.put(w);
+    } => Self::JournalEnded(r.u64()?, End::get(r)?),
     26 => PublishAdmitted(a, root, summary, roots) {
         a.put(w); w.bytes(root); summary.put(w); put_roots(w, roots);
     } => Self::PublishAdmitted(Attempt::get(r)?, r.bytes()?, Summary::get(r)?, get_roots(r)?),

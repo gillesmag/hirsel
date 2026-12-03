@@ -91,14 +91,18 @@ impl ChildSupervisor {
         poll: &Readiness,
         launch: Launch,
         program: ChildProgram,
+        journal: Option<(
+            std::os::unix::net::UnixStream,
+            std::os::unix::net::UnixStream,
+        )>,
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
     ) -> Option<StartResult> {
         let scratch = self.scratch_of(&launch.group);
         Some(match program {
             ChildProgram::Application(image) => {
-                let (launch, image) =
-                    self.start_packed(poll, launch, image, pending_signal, notices)?;
+                let (launch, image, journal) =
+                    self.start_packed(poll, launch, image, journal, pending_signal, notices)?;
                 spawn_child(
                     poll,
                     self.cgroup_root.as_deref(),
@@ -109,6 +113,7 @@ impl ChildSupervisor {
                     self.pack.as_ref().map(|pack| pack.program()),
                     self.sinks.as_ref(),
                     self.bucket.as_ref(),
+                    journal,
                     #[cfg(test)]
                     self.stderr.as_ref(),
                 )
@@ -315,6 +320,34 @@ impl ChildSupervisor {
                     ""
                 }
             );
+        }
+    }
+}
+
+impl Drop for ChildSupervisor {
+    fn drop(&mut self) {
+        self.tokens.clear();
+        self.start_queue.clear();
+        self.queued_signals.clear();
+        for (_, mut entry) in self.pending.drain() {
+            entry.error_watch.take();
+            entry.pidfd_watch.take();
+            if let Some(spawn) = entry.spawn.take() {
+                spawn.kill_and_reap();
+            }
+            if let Some(group) = entry.prepared.cgroup.take() {
+                let _ = super::cleanup_cgroup(group);
+            }
+        }
+        for (_, mut kept) in self.children.drain() {
+            if let Some(mut process) = kept.process.take()
+                && let Some(child) = process.child.take()
+            {
+                process.watch.take();
+                if child.signal(libc::SIGKILL).is_ok() {
+                    let _ = child.wait();
+                }
+            }
         }
     }
 }

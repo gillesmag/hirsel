@@ -25,11 +25,16 @@ pub type SimBacking: send {
     claim_auth: Option[store.ClaimAuth]
 }
 
-type OpenedBacking = Result[(store.Db, Option[TemporaryBacking]), BackingOpenError]
+type BackingGuard = TempGuard(TemporaryBacking) | JournalGuard(JournalSlotRelay)
+
+type OpenedBacking = Result[(store.Db, Option[BackingGuard]), BackingOpenError]
 
 type OpenStore = Result[store.Db, BackingOpenError]
 
 type OpenWith[B] = fn(take B, store.Opening, Tasks, Clock, Random, bool) -> OpenStore waits
+
+type OpenSeat = fn(take SeatTuning, store.Opening, Tasks, Clock, Random, bool) ->
+    OpenedBacking waits
 
 pub opaque type Backing: send {
     source: BackingSource,
@@ -43,7 +48,7 @@ type BackingSource: send =
     | Temp(Dir, fn(Dir, mut String, store.Opening, Tasks, Clock, Random) -> OpenStore waits)
     | Bucket(BucketBacking, OpenWith[BucketBacking])
     | StreamedBucket(BucketBacking, store.JournalSlot, OpenWith[(BucketBacking, store.JournalSlot)])
-    | Seat(SeatTuning, OpenWith[SeatTuning], bool)
+    | Seat(SeatTuning, OpenSeat, bool)
     | Sim(SimBacking, OpenWith[SimBacking])
 
 pub fn memory_backing() -> Backing {
@@ -256,10 +261,10 @@ fn open_selected_for(take backing: Backing, options: store.Opening, tasks: Tasks
                 Error((cap, _)) => return Error(Start(hosting_shortage(cap)))
             }
             let db = open(parent, mut cleanup.name, options, tasks, clock, random)?
-            return Ok((take db, Some(take cleanup)))
+            return Ok((take db, Some(TempGuard(take cleanup))))
         },
-        Seat(take tuning, open, _) => open(take tuning, options, tasks, clock, random,
-            managed_auth)?,
+        Seat(take tuning, open, _) => return open(take tuning, options, tasks, clock, random,
+            managed_auth),
         Sim(take sim, open) => open(take sim, options, tasks, clock, random, managed_auth)?,
         Bucket(take bucket, open) => open(take bucket, options, tasks, clock, random,
             managed_auth)?,
@@ -322,12 +327,22 @@ fn open_bucket(take bucket: BucketBacking, options: store.Opening, tasks: Tasks,
 }
 
 fn open_seat(take tuning: SeatTuning, options: store.Opening, tasks: Tasks, clock: Clock,
-    random: Random, _managed_auth: bool) -> OpenStore waits {
+    random: Random, _managed_auth: bool) -> OpenedBacking waits {
     let SeatTuning(lanes, level: take level, op_ms, cache) = take tuning
     let (net, take place, take credentials) = seat_connection(clock, op_ms)?
     let bucket = BucketBacking(net, place: take place, credentials: take credentials, lanes,
         level: take level, op_ms, cache, claim_auth: None)
-    open_bucket(take bucket, options, tasks, clock, random, true)
+    match (seat_journal_frames(), seat_journal_control()) {
+        (Some(take frames), Some(take control)) => {
+            let (take journal_slot, take relay) = import_journal_slot(tasks, take frames,
+                take control) ?=> backing_store_error
+            let db = open_streamed_bucket((take bucket, take journal_slot), options, tasks, clock,
+                random, true)?
+            Ok((take db, Some(JournalGuard(take relay))))
+        },
+        (None, None) => Ok((open_bucket(take bucket, options, tasks, clock, random, true)?, None)),
+        _ => Error(Start(NoSeat)),
+    }
 }
 
 // A serving Place and the standalone eraser receive the same private Bucket seat.
@@ -392,7 +407,7 @@ type ServingHead[G: send, H: shareable + inert + send] {
     drain: Option[HeadDrain],
     tasks: Tasks,
     grants: Option[PlaceGrants[G]],
-    temporary: Option[TemporaryBacking],
+    temporary: Option[BackingGuard],
 }
 
 fn managed_head_error(take problem: OpenError) -> StartError {

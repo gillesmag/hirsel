@@ -190,9 +190,12 @@ impl OsProcess {
             let (listener, operator) = if let Some(activation) = net_ops
                 && !installing
                 && !dry_run
-                && input.grant_mask & (1 << NET) != 0
             {
-                let received = ((activation.receive)()?, (activation.operator)()?);
+                let received = if input.grant_mask & (1 << NET) != 0 {
+                    ((activation.receive)()?, (activation.operator)()?)
+                } else {
+                    (None, None)
+                };
                 // SAFETY: startup is single-threaded until the workers below start.
                 unsafe { (activation.ingress)() }?;
                 received
@@ -213,6 +216,9 @@ impl OsProcess {
                 Some(receive) => receive()?,
                 None => None,
             };
+            if seat.as_deref().is_some_and(|seat| seat.has_journal()) && !wake {
+                return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
+            }
             let receive_launch = net_ops
                 .map(|ops| ops.receive_launch)
                 .or_else(|| input.cred_ops.as_ref().map(|ops| ops.receive_launch))
