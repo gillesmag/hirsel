@@ -351,6 +351,8 @@ pkg_v1.Package(
                 ])),
             )),
             ("runner@1/runner_calls/test_fixture_granted", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/fixture_disk_backing_persists_and_upgrades", TestRun(
+                root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_frame_argument_decodes_once", TestRun(root_limit: Some(
                 1342177280))),
             ("runner@1/runner_calls/test_subscription_drops_expired_row", TestRun(root_limit: Some(

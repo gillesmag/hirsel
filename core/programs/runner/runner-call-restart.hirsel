@@ -1195,3 +1195,170 @@ fn presence_follows_session(parent: Dir, clock: Clock, random: Random, tasks: Ta
     result.unwrap(std.dir.remove_all(parent, name))
     Ok(())
 }
+
+fn disk_fixture_place_v1(mut r: Calls) -> Result[(), runner.RegisterError] {
+    runner.transact_recovered(mut r, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
+    runner.query(mut r, code.describe(everything), query_slots()?, 65536u64, runner.DEFAULT_STEPS)
+}
+
+fn disk_fixture_read(mut tx: store.Tx, h: Hd, _author: runner.Caller, take k: u64) -> Result[Option[
+    u64], u32] {
+    match store.fetch(tx, h.t, k) {
+        Ok(value) => Ok(value),
+        Error(_) => Error(1u32),
+    }
+}
+
+fn disk_fixture_place_v2(mut r: Calls) -> Result[(), runner.RegisterError] {
+    runner.transact_recovered(mut r, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(disk_fixture_read), 65536u64,
+        runner.DEFAULT_STEPS)?
+    runner.query(mut r, code.describe(everything), query_slots()?, 65536u64, runner.DEFAULT_STEPS)
+}
+
+fn disk_fixture_config(take backing: runner.Backing, take selection: runner.Selection,
+    target_place: StaticFn[fn(mut Calls) -> Result[(), runner.RegisterError]], clock: Clock,
+    random: Random, tasks: Tasks, net: Net, trace_sink: Telemetry) -> runner.PlaceConfig[(), Hd, (),
+    ()] {
+    let mut cfg = fixture_settings(clock, random, tasks, net, false, false, trace_sink)
+    cfg.backing = take backing
+    cfg.selection = take selection
+    cfg.place = target_place
+    cfg.sizes = {
+        let mut supplied_store = store.default_settings()
+        supplied_store.resident_limit = Some(1048576u64)
+        supplied_store.checkpoint_bytes = Some(4194304u64)
+        supplied_store.pack_bytes = Some(512u64)
+        supplied_store.group_bytes = Some(1048576u64)
+        supplied_store.group_commits = Some(2u32)
+        take supplied_store
+    }
+    take cfg
+}
+
+fn disk_u64_bytes(n: u64) -> Bytes {
+    let mut out: Bytes = list.new()
+    std.codec.put_u64(mut out, n)
+    out
+}
+
+/// bug: `fixture.start` rejects `runner.disk_backing(dir)` with `Start(Missing("backing"))`, preventing disk reopen, crash-cut, and `Install` upgrade laws from running through `fixture.start`.
+/// oracle: RUNNER-SPEC §12.3: a `runner.disk_backing(dir)` Place started via `fixture.start` persists committed rows across `fixture.end` + reopen, across drop-without-end + reopen, and across an `Install` upgrade reopen; `Temp(d)` still deletes its subdirectory on close, and remote/seat backings remain refused with `Start(Missing("backing"))`.
+@test
+fn fixture_disk_backing_persists_and_upgrades(parent: Dir, clock: Clock, random: Random,
+    tasks: Tasks, net: Net, trace_sink: Telemetry) -> Result[(), ()] waits {
+    let mut disk_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let disk_dir = result.unwrap(host.mkdtemp(parent, mut disk_name))
+    let mut temp_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let temp_parent = result.unwrap(host.mkdtemp(parent, mut temp_name))
+    let put_entry = fixture.transact_entry(code.describe(write))
+    let read_entry = fixture.transact_entry(code.describe(disk_fixture_read))
+    let all_entry = fixture.query_entry(code.describe(everything), result.unwrap(query_slots()))
+    // 1. Genesis on runner.disk_backing(disk_dir), write two rows, close cleanly.
+    let f1 = result.unwrap(fixture.start(disk_fixture_config(runner.disk_backing(disk_dir),
+        Current(0u64), code.describe(disk_fixture_place_v1), clock, random, tasks, net, trace_sink),
+        5000u64))
+    let v1_activation = fixture.status(f1).activation
+    want(v1_activation >= 1u64, "fixture disk: genesis activation must be at least 1")
+    let mut c1 = result.unwrap(fixture.client(f1, client.worker_cost(SocketWorkers), None, 5000u64))
+    match result.unwrap(fixture.call(mut c1, put_entry, 42u64, 2000u32)).answer {
+        Returned(Ok(_)) => (),
+        _ => fail("fixture disk: first write did not commit"),
+    }
+    match result.unwrap(fixture.call(mut c1, put_entry, 99u64, 2000u32)).answer {
+        Returned(Ok(_)) => (),
+        _ => fail("fixture disk: second write did not commit"),
+    }
+    fixture.close(take c1)
+    if let Ok(Stopped(None)) = fixture.end(take f1, 5000u64) {} else {
+        fail("fixture disk: clean close did not return Stopped(None)")
+    }
+    let mut disk_entries: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(disk_dir, mut disk_entries, None))
+    want(list.len(disk_entries) > 0u64, "fixture disk: directory was cleared on close")
+    // 2. Reopen on same disk_dir at the exact activation, verify persisted rows, write a third row,
+    // then drop the fixture without calling end (crash cut).
+    let f2 = result.unwrap(fixture.start(disk_fixture_config(runner.disk_backing(disk_dir),
+        Current(v1_activation), code.describe(disk_fixture_place_v1), clock, random, tasks, net,
+        trace_sink), 5000u64))
+    want(fixture.status(f2).activation == v1_activation,
+        "fixture disk: reopen changed activation version")
+    let mut c2 = result.unwrap(fixture.client(f2, client.worker_cost(SocketWorkers), None, 5000u64))
+    let sub2 = result.unwrap(fixture.subscribe(mut c2, all_entry, 0u32, 5000u64))
+    let seen2 = result.unwrap(fixture.seen_at(mut c2, sub2, 0u64, 5000u64))
+    want(list.len(seen2.rows) == 2u64 && seen2.rows[0u64].value == Some(disk_u64_bytes(42u64)) &&
+        seen2.rows[1u64].value == Some(disk_u64_bytes(99u64)),
+        "fixture disk: rows did not persist across close + reopen")
+    match result.unwrap(fixture.call(mut c2, put_entry, 105u64, 2000u32)).answer {
+        Returned(Ok(_)) => (),
+        _ => fail("fixture disk: third write did not commit"),
+    }
+    fixture.close(take c2)
+    let _ = take f2
+    // 3. Reopen after drop-without-end (crash cut), verify all three rows survived.
+    let f3 = result.unwrap(fixture.start(disk_fixture_config(runner.disk_backing(disk_dir), Reopen,
+        code.describe(disk_fixture_place_v1), clock, random, tasks, net, trace_sink), 5000u64))
+    let mut c3 = result.unwrap(fixture.client(f3, client.worker_cost(SocketWorkers), None, 5000u64))
+    let sub3 = result.unwrap(fixture.subscribe(mut c3, all_entry, 0u32, 5000u64))
+    let seen3 = result.unwrap(fixture.seen_at(mut c3, sub3, 0u64, 5000u64))
+    want(list.len(seen3.rows) == 3u64 && seen3.rows[2u64].value == Some(disk_u64_bytes(105u64)),
+        "fixture disk: committed row did not survive drop-without-end reopen")
+    fixture.close(take c3)
+    if let Ok(Stopped(None)) = fixture.end(take f3, 5000u64) {} else {
+        fail("fixture disk: close after crash reopen did not return Stopped(None)")
+    }
+    // 4. Upgrade via Install + reopen through fixture.start: mismatched release is refused before
+    // Install, then Install activates v2 and fixture.start reopens v2 with all prior rows intact.
+    if let Error(Start(Open(NotCurrent(_)))) = fixture.start(disk_fixture_config(
+        runner.disk_backing(disk_dir), Reopen, code.describe(disk_fixture_place_v2), clock, random,
+        tasks, net, trace_sink), 5000u64) {} else {
+        fail("fixture disk: mismatched release was not refused NotCurrent before Install")
+    }
+    let (_keep, stop_install): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let installed = runner.operate(disk_fixture_config(runner.disk_backing(disk_dir),
+        Install(runner.fate.none()), code.describe(disk_fixture_place_v2), clock, random, tasks,
+        net, trace_sink), take stop_install, result.unwrap(runner.status_root()), None)
+    if let Ok(Unstarted) = installed {} else {
+        fail("fixture disk: Install did not finish cleanly")
+    }
+    let f4 = result.unwrap(fixture.start(disk_fixture_config(runner.disk_backing(disk_dir), Reopen,
+        code.describe(disk_fixture_place_v2), clock, random, tasks, net, trace_sink), 5000u64))
+    want(fixture.status(f4).activation > v1_activation,
+        "fixture disk: Install did not advance activation version")
+    let mut c4 = result.unwrap(fixture.client(f4, client.worker_cost(SocketWorkers), None, 5000u64))
+    let sub4 = result.unwrap(fixture.subscribe(mut c4, all_entry, 0u32, 5000u64))
+    let seen4 = result.unwrap(fixture.seen_at(mut c4, sub4, 0u64, 5000u64))
+    want(list.len(seen4.rows) == 3u64 && seen4.rows[0u64].value == Some(disk_u64_bytes(42u64)) &&
+        seen4.rows[1u64].value == Some(disk_u64_bytes(99u64)) && seen4.rows[2u64].value == Some(
+        disk_u64_bytes(105u64)), "fixture disk: rows did not persist across Install upgrade")
+    match result.unwrap(fixture.call(mut c4, read_entry, 99u64, 2000u32)).answer {
+        Returned(Ok(Some(99u64))) => (),
+        _ => fail("fixture disk: upgraded v2 entry did not read persisted row"),
+    }
+    fixture.close(take c4)
+    if let Ok(Stopped(None)) = fixture.end(take f4, 5000u64) {} else {
+        fail("fixture disk: close after upgrade did not return Stopped(None)")
+    }
+    // 5. Temp(d) still deletes its subdirectory on close without leaking temp state.
+    let f_temp = result.unwrap(fixture.start(disk_fixture_config(runner.temp_backing(temp_parent),
+        Current(0u64), code.describe(disk_fixture_place_v1), clock, random, tasks, net, trace_sink),
+        5000u64))
+    if let Ok(Stopped(None)) = fixture.end(take f_temp, 5000u64) {} else {
+        fail("fixture temp: close did not return Stopped(None)")
+    }
+    let mut temp_entries: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(temp_parent, mut temp_entries, None))
+    want(list.len(temp_entries) == 0u64, "fixture temp: leaked temporary subdirectory after close")
+    // 6. Remote/seat backings remain refused with Start(Missing("backing")).
+    let seat_backing = runner.seat(runner.SeatTuning(
+        lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        level: runner.FLEET_BUCKET_LEVEL, op_ms: 5000u64, cache: None))
+    if let Error(Start(Missing("backing"))) = fixture.start(disk_fixture_config(take seat_backing,
+        Current(0u64), code.describe(disk_fixture_place_v1), clock, random, tasks, net, trace_sink),
+        5000u64) {} else {
+        fail("fixture seat: non-local backing was not refused Start(Missing(\"backing\"))")
+    }
+    result.unwrap(std.dir.remove_all(parent, disk_name))
+    result.unwrap(std.dir.remove_all(parent, temp_name))
+    Ok(())
+}

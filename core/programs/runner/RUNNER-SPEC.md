@@ -1203,7 +1203,7 @@ A supervisor can compare the manifest with the readiness response. A 503 gives t
 
 The [fixture](fixture.hirsel) starts the application’s real place and schema through operate. The TCP fixture uses the granted loopback Net. A separate dialed fixture exercises the in-process transport.
 
-`start` accepts Memory or Temp and a loopback listener on port zero. Refused backing or listener gives Start(Missing("backing")) or Start(Missing("listen")). It exposes status and returns only after Ready. A failed startup returns Start(e), and a monotonic timeout returns Deadline(within_ms) after stopping the place and releasing its resources. The Store share follows §12.1, including a zero follower reservation on these backings.
+`start` accepts Memory, Temp or Disk and a loopback listener on port zero. Refused backing or listener gives Start(Missing("backing")) or Start(Missing("listen")). It exposes status and returns only after Ready. A failed startup returns Start(e), and a monotonic timeout returns Deadline(within_ms) after stopping the place and releasing its resources. The Store share follows §12.1, including a zero follower reservation on these backings.
 
 **Fixture root.** The place task's grant is `operate_task_bytes(p)` (§12.1) plus a 64 MiB working room, the same for every backing, plus 64 KiB for the fixture's own state. A store that needs more declares it in `p.sizes` (`resident_limit`), which raises `operate_task_bytes`. When the test's task cannot fund the place task, `start` returns `Start(Full(StartCapacity))` from `hosting_shortage`: it names the grant (the test's `root_limit` for a test entry), the requested and available bytes and the minimum grant that fits. `Full(cap)` is left for a status root or dial queue the fixture cannot allocate. All fixture timeouts use the supplied Clock.
 
@@ -1223,7 +1223,7 @@ The [fixture](fixture.hirsel) starts the application’s real place and schema t
 
 **End.** `end` sends the stop and waits for `operate`'s `Ended`. The drain closes every session, so a `Client` used afterwards gets `Closed`, and `operate` removes the `Temp` subdirectory. It returns `Ended`. A `Client` still open at `end` holds its session until the drain's grace deadline, so `Ended` is then `Forced`; close clients first for `Stopped`. If `within_ms` passes, the result is `Deadline(within_ms)`, returned after the group is cancelled and joined. **Dropping a `Fixture` without `end`** cancels and joins its task group (CONC-8). That drops the listener and the `Db` (a crash cut, §1.10), and `operate`'s cleanup removes the `Temp` subdirectory. Every resource the fixture made is released on either path.
 
-**Grants.** A test that uses the fixture needs `Net` (listen and connect on 127.0.0.1), `Tasks`, `Clock` and `Random`, plus `Dir` for `Temp`. It receives them as ordinary capability parameters (PROG-4) and places them in `PlaceConfig`.
+**Grants.** A test that uses the fixture needs `Net` (listen and connect on 127.0.0.1), `Tasks`, `Clock` and `Random`, plus `Dir` for `Temp` or `Disk`. It receives them as ordinary capability parameters (PROG-4) and places them in `PlaceConfig`.
 
 ### 12.5 The head's upkeep
 

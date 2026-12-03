@@ -320,7 +320,7 @@ fn started[G: send, H: shareable + inert + send, S: send, A: send](take p: runne
     S, A], take dialing: Option[Inbox[std.wsock.Dialer]], take settings: Option[
     runner.operator.BoundPlace], take probe: Option[Sender[runner.PlaceChargeProbe]],
     errors: Option[Stderr], within_ms: u64) -> Result[Fixture, FixtureError] waits {
-    if runner.persistent_backing(p.backing) {
+    if !runner.fixture_backing(p.backing) {
         return Error(Start(Missing("backing")))
     }
     let keys = match place_keys(p.place) {

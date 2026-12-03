@@ -107,6 +107,18 @@ pkg fn persistent_backing(backing: Backing) -> bool {
     }
 }
 
+pkg fn fixture_backing(backing: Backing) -> bool {
+    match backing {
+        Memory(_) => true,
+        Disk(..) => true,
+        Temp(..) => true,
+        Bucket(..) => false,
+        StreamedBucket(..) => false,
+        Seat(..) => false,
+        Sim(..) => false,
+    }
+}
+
 pub fn backing_kind(backing: Backing) -> store.Kind {
     match backing {
         Memory(_) => Memory,
