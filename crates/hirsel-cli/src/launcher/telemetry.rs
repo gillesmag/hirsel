@@ -524,8 +524,7 @@ impl Unit {
                 delivery.watch.set(super::ready::WRITE)?;
             }
             let exit = poll.watch_exit(&process)?;
-            let mut rights = poll.watch(start.as_raw_fd());
-            rights.set(READ)?;
+            let rights = poll.watch(start.as_raw_fd(), READ)?;
             let mut control = Conn::new(poll, ours)?;
             control.watch()?;
             Ok::<_, io::Error>((exit, rights, control))

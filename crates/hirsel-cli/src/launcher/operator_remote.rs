@@ -144,8 +144,7 @@ impl Remote {
         let (wake, notify) = UnixDatagram::pair()?;
         wake.set_nonblocking(true)?;
         notify.set_nonblocking(true)?;
-        let mut ready_watch = poll.watch(wake.as_raw_fd());
-        ready_watch.set(READ)?;
+        let ready_watch = poll.watch(wake.as_raw_fd(), READ)?;
         let (out, offers) = mpsc::sync_channel(PENDING);
         let (session, sessions) = watch::channel(None);
         let (stop, stopped) = oneshot::channel();

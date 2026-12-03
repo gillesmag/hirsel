@@ -34,8 +34,7 @@ pub(super) fn invalid(attempt: Attempt, why: impl Into<String>) -> Event {
 impl Admissions {
     pub(super) fn new(poll: &Readiness, admission: Admission) -> io::Result<Self> {
         let (wake, write) = pipe()?;
-        let mut watch = poll.watch(wake.as_raw_fd());
-        watch.set(READ)?;
+        let watch = poll.watch(wake.as_raw_fd(), READ)?;
         let (sender, notes) = mpsc::channel();
         Ok(Self {
             admission: Arc::new(admission),

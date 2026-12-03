@@ -514,3 +514,40 @@ fn bounded_concurrent_starts_drain_overflow_queue() {
         }
     }
 }
+
+#[test]
+fn old_readiness_batch_cannot_fire_a_replacement_watch() {
+    use super::ready::{READ, Readiness, ReadyEvent};
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+
+    let poll = Readiness::new().unwrap();
+    let (slot, mut first) = UnixStream::pair().unwrap();
+    let previous = poll.watch(slot.as_raw_fd(), READ).unwrap();
+    first.write_all(b"old").unwrap();
+    let mut events = [ReadyEvent::EMPTY; 4];
+    let count = poll
+        .wait(Some(Duration::from_secs(1)), &mut events)
+        .unwrap();
+    assert!(previous.fired(&events[..count]));
+    drop(previous);
+
+    let (next, mut second) = UnixStream::pair().unwrap();
+    // SAFETY: both descriptors are ours. The slot now owns a duplicate of the
+    // successor socket at the same number that produced the saved event.
+    assert_eq!(
+        unsafe { libc::dup2(next.as_raw_fd(), slot.as_raw_fd()) },
+        slot.as_raw_fd()
+    );
+    let successor = poll.watch(slot.as_raw_fd(), READ).unwrap();
+    assert!(
+        !successor.fired(&events[..count]),
+        "retired readiness reached the successor"
+    );
+    second.write_all(b"new").unwrap();
+    let count = poll
+        .wait(Some(Duration::from_secs(1)), &mut events)
+        .unwrap();
+    assert!(successor.fired(&events[..count]));
+}

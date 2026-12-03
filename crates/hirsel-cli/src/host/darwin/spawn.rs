@@ -17,10 +17,6 @@ use hirsel_core_net::darwin_spawn::{self, Actions, Attributes};
 #[cfg(test)]
 pub(crate) const PENDING_EXEC: bool = false;
 
-/// Exit watches share the launcher's token space with descriptors, which are
-/// below 2^31; a child's exit is keyed above them by its PID.
-const EXIT_TOKEN: u64 = 1 << 40;
-
 /// A started child, pinned by its PID until it is reaped: the launcher is its
 /// parent and reaps it only through `wait_pid`.
 pub(crate) struct Spawned {
@@ -71,12 +67,8 @@ impl Spawned {
 
     /// The child's exit source for a readiness set: `EVFILT_PROC` on its PID,
     /// a one-shot registration nothing removes.
-    pub(crate) fn exit_source(&self) -> (hirsel_core_net::ready::Child<'_>, u64, Option<RawFd>) {
-        (
-            hirsel_core_net::ready::Child::new(self.pid),
-            EXIT_TOKEN | self.pid as u64,
-            None,
-        )
+    pub(crate) fn exit_source(&self) -> (hirsel_core_net::ready::Child<'_>, Option<RawFd>) {
+        (hirsel_core_net::ready::Child::new(self.pid), None)
     }
 }
 
@@ -160,7 +152,7 @@ impl PendingSpawn {
         match self.0 {}
     }
 
-    pub(crate) fn exit_source(&self) -> (hirsel_core_net::ready::Child<'_>, u64, Option<RawFd>) {
+    pub(crate) fn exit_source(&self) -> (hirsel_core_net::ready::Child<'_>, Option<RawFd>) {
         match self.0 {}
     }
 

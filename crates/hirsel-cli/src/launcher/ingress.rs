@@ -414,9 +414,8 @@ impl Ingress {
                     error,
                 )
             })?;
-            let mut rights = poll.watch(start.as_raw_fd());
-            rights
-                .set(READ)
+            let rights = poll
+                .watch(start.as_raw_fd(), READ)
                 .map_err(|error| wrap_error("watch ingress rights socket for read", error))?;
             let mut control = Conn::new(poll, ours)
                 .map_err(|error| wrap_error("initialize ingress control connection", error))?;

@@ -36,7 +36,7 @@ impl Conn {
     pub(super) fn new(poll: &Readiness, stream: UnixStream) -> io::Result<Self> {
         stream.set_nonblocking(true)?;
         Ok(Self {
-            watch: poll.watch(stream.as_raw_fd()),
+            watch: poll.watch(stream.as_raw_fd(), super::ready::NONE)?,
             stream,
             input: Vec::new(),
             output: Vec::new(),
@@ -216,8 +216,7 @@ impl ControlSession {
     /// Serve the control session on `listener`; the socket's permission is the host's.
     pub(super) fn listen(&mut self, poll: &Readiness, listener: UnixListener) -> io::Result<()> {
         listener.set_nonblocking(true)?;
-        let mut watch = poll.watch(listener.as_raw_fd());
-        watch.set(READ)?;
+        let watch = poll.watch(listener.as_raw_fd(), READ)?;
         self.control_watch = Some(watch);
         self.control = Some(listener);
         Ok(())

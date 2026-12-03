@@ -26,8 +26,7 @@ pub(super) struct Deletions {
 impl Deletions {
     pub(super) fn new(poll: &Readiness) -> io::Result<Self> {
         let (wake, write) = pipe()?;
-        let mut watch = poll.watch(wake.as_raw_fd());
-        watch.set(READ)?;
+        let watch = poll.watch(wake.as_raw_fd(), READ)?;
         let (sender, ended) = mpsc::channel();
         Ok(Self {
             running: BTreeSet::new(),

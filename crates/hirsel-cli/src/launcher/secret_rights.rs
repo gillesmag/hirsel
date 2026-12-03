@@ -36,7 +36,7 @@ impl SecretDelivery {
         let bytes = secret_rights::encode(rights)?;
         let (read, pipe) = secret_rights::pipe()?;
         let delivery = Self {
-            watch: poll.watch(pipe.as_raw_fd()),
+            watch: poll.watch(pipe.as_raw_fd(), super::ready::NONE)?,
             pipe,
             bytes,
             sent: 0,

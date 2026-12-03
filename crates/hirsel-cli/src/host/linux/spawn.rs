@@ -42,11 +42,10 @@ impl Spawned {
         unsafe { libc::poll(&raw mut record, 1, 0) > 0 && record.revents & libc::POLLIN != 0 }
     }
 
-    /// The child's exit source for a readiness set: its pidfd, which the set
-    /// removes when the watch ends, under the pidfd's number.
-    pub(crate) fn exit_source(&self) -> (hirsel_core_net::ready::Child<'_>, u64, Option<RawFd>) {
+    /// The child's exit source for a readiness set: its pidfd, removed from the set when its watch ends.
+    pub(crate) fn exit_source(&self) -> (hirsel_core_net::ready::Child<'_>, Option<RawFd>) {
         let fd = self.pidfd.as_raw_fd();
-        (self.pidfd.as_fd(), fd as u64, Some(fd))
+        (self.pidfd.as_fd(), Some(fd))
     }
 }
 
@@ -108,10 +107,10 @@ impl PendingSpawn {
         self.errors.as_raw_fd()
     }
 
-    pub(crate) fn exit_source(&self) -> (hirsel_core_net::ready::Child<'_>, u64, Option<RawFd>) {
+    pub(crate) fn exit_source(&self) -> (hirsel_core_net::ready::Child<'_>, Option<RawFd>) {
         let pidfd = self.pidfd.as_ref().expect("pending pidfd");
         let fd = pidfd.as_raw_fd();
-        (pidfd.as_fd(), fd as u64, Some(fd))
+        (pidfd.as_fd(), Some(fd))
     }
 
     pub(crate) fn signal(&self, signal: i32) -> io::Result<()> {

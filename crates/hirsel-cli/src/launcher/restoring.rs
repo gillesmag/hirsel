@@ -29,8 +29,7 @@ pub(super) struct Restoring {
 impl Restoring {
     pub(super) fn new(poll: &Readiness, state: &Path) -> io::Result<Self> {
         let (wake, write) = pipe()?;
-        let mut watch = poll.watch(wake.as_raw_fd());
-        watch.set(READ)?;
+        let watch = poll.watch(wake.as_raw_fd(), READ)?;
         let (sender, replies) = mpsc::channel();
         Ok(Self {
             state: state.into(),

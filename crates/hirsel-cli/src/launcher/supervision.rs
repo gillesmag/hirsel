@@ -244,10 +244,10 @@ impl ChildSupervisor {
                 Ok(listener) => listener,
                 Err(error) => return Event::BindFailed(group, error.to_string()),
             };
-            let mut watch = poll.watch(listener.as_raw_fd());
-            if let Err(error) = watch.set(READ) {
-                return Event::BindFailed(group, error.to_string());
-            }
+            let watch = match poll.watch(listener.as_raw_fd(), READ) {
+                Ok(watch) => watch,
+                Err(error) => return Event::BindFailed(group, error.to_string()),
+            };
             self.tokens
                 .insert(watch.token(), WatchTarget::Listener(group.clone()));
             Some(Box::new(Socket { watch, listener }))
@@ -394,16 +394,15 @@ impl ChildSupervisor {
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
     ) {
-        let mut error_watch = poll.watch(pending_spawn.error_fd());
-        let error_token = error_watch.token();
-        let (source, exit_token, exit_fd) = pending_spawn.exit_source();
-        let watch_setup = error_watch
-            .set(READ)
-            .and_then(|()| poll.watch_exit_source(source, exit_token, exit_fd));
-        let pidfd_watch = match watch_setup {
-            Ok(watch) => watch,
+        let watches = (|| {
+            let error_watch = poll.watch(pending_spawn.error_fd(), READ)?;
+            let (source, fd) = pending_spawn.exit_source();
+            let exit_watch = poll.watch_exit_source(source, fd)?;
+            Ok::<_, io::Error>((error_watch, exit_watch))
+        })();
+        let (error_watch, pidfd_watch) = match watches {
+            Ok(watches) => watches,
             Err(error) => {
-                drop(error_watch);
                 pending_spawn.kill_and_reap();
                 if let Some(group) = prepared.cgroup.take() {
                     let _ = cleanup_cgroup(group);
@@ -415,7 +414,7 @@ impl ChildSupervisor {
             let _ = pending_spawn.signal(libc::SIGKILL);
         }
         self.tokens
-            .insert(error_token, WatchTarget::ExecPipe(child.clone()));
+            .insert(error_watch.token(), WatchTarget::ExecPipe(child.clone()));
         self.tokens
             .insert(pidfd_watch.token(), WatchTarget::PendingExit(child.clone()));
         let exited_early = pidfd_watch.is_exited();
@@ -903,8 +902,7 @@ impl ChildSupervisor {
         if let Some(group) = &running.group
             && !group.empty()?
         {
-            let mut watch = poll.watch(group.event_fd());
-            watch.set(CHANGE)?;
+            let watch = poll.watch(group.event_fd(), CHANGE)?;
             self.tokens
                 .insert(watch.token(), WatchTarget::ChildExit(child.clone()));
             process.watch = Some(watch);
