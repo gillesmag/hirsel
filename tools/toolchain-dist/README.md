@@ -13,6 +13,32 @@ build, set `HIRSEL_CONFIG_EXPORTER` to the path printed by
 `python3 tools/buck2/bootstrap_config_exporter.py` before running the release
 tools.
 
+### First schema 3 catalog publication
+
+`catalog --tool CURRENT migrate-g27 TAG --old-tool PRE_G27 --review REVIEW --key KEY`
+advances a reviewed origin snapshot. Use a staged schema 3 prerelease or
+supply `--envelope SIGNED_CANARY --upload-from SEALED_ASSETS` for the
+combined canary path.
+
+The review JSON has these entries.
+
+- `old_verifier` and `new_verifier` each contain the full Git `source` SHA and
+  the executable's `sha256`. Record these when building the verifier pair.
+  The current verifier's source must match the signed successor commit.
+- `successor` contains the exact `tag` and signed `record_sha256`.
+- `objects` maps the exact commit object address and the affected channel
+  object address to `etag`, `sha256` of the full origin body, and `legacy`.
+  Use JSON null for the ETag and body digest of a missing object. The
+  `legacy` map contains only the reviewed schema 2 selector names and their
+  signed record digests. Share one snapshot and ETag across the three slots
+  in `releases/v2/channels.json`.
+
+A partial write requires a fresh review of the affected origin objects. A
+commit pointer that advanced before a failed channel write now uses the
+current verifier. Preserve the existing pointer at any selector whose rank
+or order wins, and keep the prior record objects for existing readers.
+
+
 Each bundle ships `hirsel-exec-helper` for the desktop targets of its runtime
 archives. The Linux build links those helpers with the pinned link kit. For
 an embedded launch, read `exec_helper` from `hirsel env --json --target TARGET`

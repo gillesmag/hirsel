@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import time
@@ -36,6 +37,8 @@ MUTABLE = "public, max-age=60, s-maxage=60"
 IMMUTABLE = "public, max-age=31536000, immutable"
 LIMIT = 128 << 10
 DAY = 86400
+G27_PREDECESSOR_SOURCE = "d38e472c4ab3cfd6150107178bc8d7ba0f455002"
+SHA256 = r"[0-9a-f]{64}"
 SERIES = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 ROLLING_TAG = rf"v{SERIES}\.(?:0|[1-9][0-9]*)-(canary|nightly)\.\d{{14}}\.g[0-9a-f]{{7}}"
 
@@ -232,7 +235,7 @@ class Catalog:
         require(obj is not None, f"no staged record for {tag}")
         return self.record(tag, obj.body)
 
-    def current(self, selector, wire):
+    def current(self, selector, wire, *, expected_digest=None):
         if wire is None:
             return None
         # Verify at the signed issue instant so an expired pointer remains a sequence checkpoint.
@@ -242,8 +245,14 @@ class Catalog:
         pointer = self.file("pointer", encode(wire))
         args = (self.root, self.keys, selector, str(hint), "0", pointer)
         checked = json.loads(self.run("inspect-pointer", *args))
-        target = self.store.get(V2 + f"records/{checked['record_sha256']}.json")
+        digest = checked["record_sha256"]
+        require(expected_digest is None or digest == expected_digest, f"unreviewed record for {selector}")
+        target = self.store.get(V2 + f"records/{digest}.json")
         require(target is not None, f"missing record for {selector}")
+        if expected_digest is not None:
+            payload = base64.b64decode(decode(target.body)["payload"], validate=True)
+            require(hashlib.sha256(payload).hexdigest() == expected_digest,
+                    f"record bytes differ from the review for {selector}")
         record = self.record(checked["tag"], target.body)
         self.run("verify-pointer", *args, self.scratch / "record")
         return checked, record
@@ -335,10 +344,10 @@ class Catalog:
         for path, (before, body) in pending.items():
             self.store.put(path, encode(body), previous=before.etag if before else None)
 
-    def promote(self, record, key, lifetime):
+    def promote(self, record, key, lifetime, *, verify_served_bytes=False):
         require(record.kind in ("stable", "pre"), "promote requires a tagged record")
         self.check_exact(record)
-        check_assets(record, rolling=False)
+        check_assets(record, rolling=False, verify_served_bytes=verify_served_bytes)
         deadline = self.now + lifetime
         selectors = [record.kind, "latest"]
         if record.kind == "stable":
@@ -439,6 +448,111 @@ class Catalog:
             self.store.delete(path, etag)
 
 
+def pin_verifier(tool, pin, destination):
+    require(isinstance(pin, dict) and set(pin) == {"source", "sha256"}
+            and all(isinstance(value, str) for value in pin.values())
+            and re.fullmatch(r"[a-f0-9]{40}", pin["source"]) and re.fullmatch(SHA256, pin["sha256"]),
+            "invalid verifier identity")
+    # Execute only a private copy of the exact reviewed artifact.
+    with tool.resolve(strict=True).open("rb") as source, destination.open("xb") as output:
+        shutil.copyfileobj(source, output)
+    with destination.open("rb") as copied:
+        require(hash_stream(copied) == pin["sha256"], f"verifier artifact differs from its pin: {tool}")
+    destination.chmod(0o500)
+    return destination
+
+
+class G27Migration(Catalog):
+    """Advance the reviewed schema 2 origin snapshot through normal publication."""
+
+    def __init__(self, store, old_tool, new_tool, scratch, now, review):
+        require(isinstance(review, dict) and set(review) == {"old_verifier", "new_verifier", "successor", "objects"}
+                and all(isinstance(value, dict) for value in review.values()), "invalid G-27 review")
+        require(review["old_verifier"]["source"] == G27_PREDECESSOR_SOURCE,
+                "unexpected G-27 predecessor source")
+        current = pin_verifier(new_tool, review["new_verifier"], scratch / "current-verifier")
+        super().__init__(store, current, scratch, now)
+        old = pin_verifier(old_tool, review["old_verifier"], scratch / "predecessor-verifier")
+        self.old = Catalog(store, old, scratch, now)
+        self.review = review
+
+    def migrate(self, tag, *, envelope, upload_from, key, lifetime, retention):
+        self.old.root = self.root
+        if envelope is None:
+            require(upload_from is None, "a tagged migration uses an exact staged record")
+            record = self.tag_record(tag)
+            require(record.kind == "pre", "G-27 tagged migration requires a prerelease")
+        else:
+            require(upload_from is not None, "G-27 canary migration requires its sealed upload directory")
+            with envelope.open("rb") as stream:
+                record = self.record(tag, bounded(stream, LIMIT))
+            require(record.kind == "canary", "G-27 rolling migration requires a canary")
+        require(record.fields["schema"] == 3 and record.fields["commit"] == self.review["new_verifier"]["source"]
+                and self.review["successor"] == {"tag": record.tag, "record_sha256": record.digest},
+                "successor differs from the reviewed record or verifier source")
+
+        commit = f"commit:{record.fields['commit']}"
+        self.primary = pointer_path(record.kind)
+        targets = {pointer_path(commit): (commit,),
+                   self.primary: FLOATING if record.kind == "pre" else ("canary",)}
+        objects = self.review["objects"]
+        require(objects.keys() == targets.keys(), "review must name exactly the affected origin objects")
+        self.snapshots, self.checkpoints, self.legacy = {}, {}, set()
+        for path, selectors in targets.items():
+            obj, body = super().snapshot(path)
+            pin = objects[path]
+            require(isinstance(pin, dict) and set(pin) == {"etag", "sha256", "legacy"}
+                    and isinstance(pin["legacy"], dict) and pin["legacy"].keys() <= set(selectors),
+                    f"invalid predecessor review for {path}")
+            require((pin["etag"], pin["sha256"]) ==
+                    ((obj.etag, hashlib.sha256(obj.body).hexdigest()) if obj else (None, None)),
+                    f"reviewed origin object changed: {path}")
+            self.snapshots[path] = obj, body
+            for selector in selectors:
+                wire = body[selector] if path == CHANNELS else body
+                if selector in pin["legacy"]:
+                    expected = pin["legacy"][selector]
+                    require(wire is not None and isinstance(expected, str) and re.fullmatch(SHA256, expected),
+                            f"invalid predecessor record pin for {selector}")
+                    checkpoint = self.old.current(selector, wire, expected_digest=expected)
+                    predecessor = checkpoint[1]
+                    require(predecessor.fields["schema"] == 2 and predecessor.kind in ("pre", "canary"),
+                            f"unexpected G-27 predecessor for {selector}")
+                    self.legacy.add(selector)
+                else:
+                    checkpoint = super().current(selector, wire)
+                self.checkpoints[selector] = wire, checkpoint
+        require(self.legacy, "G-27 review contains no schema 2 predecessors")
+        if record.kind == "canary":
+            self.publish(record, key, lifetime, retention, upload_from=upload_from)
+        else:
+            self.promote(record, key, lifetime, verify_served_bytes=True)
+
+    def snapshot(self, key):
+        obj, body = self.snapshots[key]
+        return obj, body.copy() if isinstance(body, dict) else body
+
+    def current(self, selector, wire):
+        approved, checkpoint = self.checkpoints[selector]
+        require(wire == approved, f"unreviewed predecessor pointer for {selector}")
+        return checkpoint
+
+    def apply(self, pending):
+        require(self.primary in pending, "G-27 successor did not advance the channel")
+        for selector in self.legacy:
+            # Commit priority can preserve a higher-ranked same-commit
+            # predecessor. Every reviewed floating predecessor must advance.
+            path = pointer_path(selector)
+            if path != self.primary:
+                continue
+            _, body = pending[path]
+            wire = body[selector] if path == CHANNELS else body
+            require(wire != self.checkpoints[selector][0], f"G-27 successor did not advance {selector}")
+        for path, (before, _) in self.snapshots.items():
+            require(super().snapshot(path)[0] == before, f"reviewed origin object changed: {path}")
+        super().apply(pending)
+
+
 def checksum_rows(body):
     require(body.endswith(b"\n"), "truncated SHA256SUMS")
     rows = {}
@@ -460,7 +574,7 @@ def hash_stream(stream, size=None):
     return digest.hexdigest()
 
 
-def check_assets(record, *, rolling):
+def check_assets(record, *, rolling, verify_served_bytes=False):
     base = (DOWNLOAD + "assets/" if rolling else GITHUB) + quote(record.tag, safe="") + "/"
     product_hosts = load_product()["hosts"]
     linux = {host for host, row in product_hosts.items() if row["platform"].startswith("Linux-")}
@@ -480,13 +594,25 @@ def check_assets(record, *, rolling):
     assets = {asset["name"]: asset for host in record.fields["hosts"] for asset in (host, *host["assets"])}
     if rolling:
         require(rows.keys() == assets.keys(), "rolling inventory differs from the signed host assets")
+    if verify_served_bytes:
+        installers = {"install.sh"}
+        if "aarch64-apple-darwin" in qualified:
+            installers.add("install-macos.sh")
+        require(installers <= rows.keys(), "checksum inventory omits a tagged installer")
+        require(all(len(host["assets"]) == 2 for host in record.fields["hosts"]),
+                "signed tagged inventory omits a host worker or launcher")
+    full_read = rolling or verify_served_bytes
     for name, asset in assets.items():
         require(rows.get(name) == asset["sha256"], f"{name} disagrees with SHA256SUMS")
-        with public(base + quote(name, safe=""), method="GET" if rolling else "HEAD") as response:
-            if rolling:
+        with public(base + quote(name, safe=""), method="GET" if full_read else "HEAD") as response:
+            if full_read:
                 require(hash_stream(response, asset.get("size")) == asset["sha256"], f"wrong digest for {name}")
             elif "size" in asset:
                 require(response.headers.get("Content-Length") == str(asset["size"]), f"wrong length for {name}")
+    if verify_served_bytes:
+        for name in sorted(rows.keys() - assets.keys()):
+            with public(base + quote(name, safe="")) as response:
+                require(hash_stream(response) == rows[name], f"wrong digest for {name}")
     return linux_sums
 
 
@@ -549,6 +675,15 @@ def main():
             command.add_argument("--retention", type=int, help="rolling retention in seconds")
         if name == "renew":
             command.add_argument("--after", type=int, default=DAY, help="renewal age threshold in seconds")
+    migration = commands.add_parser("migrate-g27", help="advance one reviewed G-27 predecessor snapshot")
+    migration.add_argument("tag")
+    migration.add_argument("--review", type=Path, required=True)
+    migration.add_argument("--old-tool", type=Path, required=True)
+    migration.add_argument("--key", type=Path, required=True)
+    migration.add_argument("--envelope", type=Path, help="signed schema 3 canary envelope")
+    migration.add_argument("--upload-from", type=Path, help="sealed canary assets")
+    migration.add_argument("--lifetime", type=int)
+    migration.add_argument("--retention", type=int)
     args = parser.parse_args()
     if args.command != "upload" and not args.tool:
         parser.error("pass --tool or set HIRSEL_RELEASE_TOOL")
@@ -561,7 +696,12 @@ def main():
         if args.command == "upload":
             upload(store, args.tag, args.directory)
             return
-        catalog = Catalog(store, args.tool.resolve(), Path(scratch), int(time.time()))
+        if args.command == "migrate-g27":
+            with args.review.open("rb") as stream:
+                review = decode(bounded(stream, LIMIT))
+            catalog = G27Migration(store, args.old_tool, args.tool, Path(scratch), int(time.time()), review)
+        else:
+            catalog = Catalog(store, args.tool.resolve(), Path(scratch), int(time.time()))
         if args.command == "publish-keys":
             catalog.publish_keys(args.envelope)
             return
@@ -576,7 +716,10 @@ def main():
         retention = (90 if rolling == "nightly" else 14) * DAY if retention is None else retention
         lifetime = (7 if rolling in ("canary", "nightly") else 30) * DAY if lifetime is None else lifetime
         require(retention > 0 and lifetime > 0 and getattr(args, "after", 0) >= 0, "invalid publication settings")
-        if args.command == "withdraw":
+        if args.command == "migrate-g27":
+            catalog.migrate(args.tag, envelope=args.envelope, upload_from=args.upload_from, key=args.key,
+                            lifetime=lifetime, retention=retention)
+        elif args.command == "withdraw":
             catalog.withdraw(args.tag, retention)
         elif args.command == "renew":
             catalog.renew(args.selector, args.key, lifetime, retention, args.after)

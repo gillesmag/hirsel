@@ -99,7 +99,7 @@ def fixture_host(product, target):
 
 def write_release(directory, version, targets=None, *, reported_version=None,
                   reported_target=None, smoke_failure=False, omit=(), extra=None, inventory_members=0,
-                  edit_inventory=None):
+                  edit_inventory=None, commit="0" * 40):
     """Write the host archives and sums for one tag to an asset directory.
 
     `omit` drops members by path; `extra(archive)` appends raw members.
@@ -121,7 +121,7 @@ def write_release(directory, version, targets=None, *, reported_version=None,
             member("hirsel", compiler, 0o755)
             member(RESOURCE, f"SYNTHETIC Hirsel {version} for {target}\n".encode())
             member("SYNTHETIC-RELEASE-FIXTURE", b"Test data only.\n")
-            build = dict(synthetic=True, version=version, commit="0" * 40, patch_sha256=hashlib.sha256(b"").hexdigest(),
+            build = dict(synthetic=True, version=version, commit=commit, patch_sha256=hashlib.sha256(b"").hexdigest(),
                          hirsel_sha256=hashlib.sha256(compiler).hexdigest())
             member("hirsel-build.json", json.dumps(build).encode())
             inventory, registered, host_files, recipe = fixture_host(product, target)
