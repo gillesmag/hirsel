@@ -604,6 +604,7 @@ pub fn main(compiler: hirsel_core_ids::CompilerIdentity, mut args: Vec<String>) 
         Err(e) => e,
     };
     if let Some(command) = structured {
+        launch::check_memory_limit(error.as_ref());
         use operator_cli::finite::{Envelope, Failure};
         let mut env = Envelope::read(command);
         env.contract = "execute";
@@ -974,6 +975,7 @@ fn run_compiler(
         && matches!(name, "check" | "fix" | "build")
         && let Err(error) = &result
     {
+        launch::check_memory_limit(error.as_ref());
         use operator_cli::finite::{Envelope, Failure};
         let mut env = Envelope::read(name);
         if name != "check" {

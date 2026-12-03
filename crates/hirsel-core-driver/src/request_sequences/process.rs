@@ -23,6 +23,7 @@ struct Step {
     /// case is about a failure, so no step passes by failing for an
     /// unrelated cause in both stores.
     exit: i32,
+    missing_grant: Option<&'static str>,
     /// App files the manifest names by a path relative to the request's
     /// working directory; the rest it names absolutely.
     relative: &'static [&'static str],
@@ -55,6 +56,7 @@ fn step(command: &'static str, files: &[(&'static str, &'static str, &str)]) -> 
         copied: false,
         output: "out/program",
         exit: 0,
+        missing_grant: None,
         relative: &[],
     }
 }
@@ -255,10 +257,17 @@ fn run_case(case: &Case) -> Vec<String> {
                 case.name
             ));
         }
+        if let Some(name) = step.missing_grant {
+            assert!(
+                fresh.stderr.contains(&format!("not granted: `{name}`")),
+                "{}",
+                fresh.stderr
+            );
+        }
         if fresh.exit != Some(step.exit) {
             failures.push(format!(
-                "{} step {n}: the empty store's request exited {:?}, the case needs {:?}",
-                case.name, fresh.exit, step.exit
+                "{} step {n}: the empty store's request exited {:?}, the case needs {:?}: {}",
+                case.name, fresh.exit, step.exit, fresh.stderr
             ));
         }
         let hit_stage = if step.command == "build" {
@@ -289,7 +298,7 @@ fn with(mut step: Step, change: impl FnOnce(&mut Step)) -> Step {
     change(&mut step);
     step
 }
-/// Remove the blob holding the executable the last primed step wrote.
+/// Remove the image in the link slot the last primed step used.
 fn delete_stored_executable(root: &Path) {
     for path in stored_executable(root) {
         std::fs::remove_file(path).unwrap();
@@ -309,18 +318,12 @@ fn stored_executable(root: &Path) -> Vec<PathBuf> {
     let Ok(program) = std::fs::read(root.join("primed-run/out/program")) else {
         return vec![];
     };
-    let mut found = vec![];
-    let mut dirs = vec![cache_for(&root.join("primed-store"))];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else if std::fs::read(&path).is_ok_and(|bytes| bytes == program) {
-                found.push(path);
-            }
-        }
-    }
+    let slots = crate::native_debug::detached::slots::root(&root.join("primed-store"));
+    let found: Vec<_> = std::fs::read_dir(slots)
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("image"))
+        .filter(|path| std::fs::read(path).is_ok_and(|bytes| bytes == program))
+        .collect();
     assert!(
         !found.is_empty(),
         "the primed store holds no copy of the executable"
@@ -351,6 +354,12 @@ fn cases() -> Vec<Case> {
     let check = |text: &str| step("check", &[("main.hirsel", "main", text)]);
     let build = |text: &str| step("build", &[("main.hirsel", "main", text)]);
     let llvm = |step: Step| opt(step, &["--backend", "llvm"]);
+    let granted = |dir: &str| opt(build(MAIN_GRANTS), &["--dir", dir, "--grant", "Clock"]);
+    let missing = |name, args: &[&str]| Step {
+        exit: 2,
+        missing_grant: Some(name),
+        ..opt(build(MAIN_GRANTS), args)
+    };
     let (low_limit, memory_main) = memory_limit_request(MAIN);
     let memory_check = || check(&memory_main);
     let low = |step: Step| {
@@ -423,7 +432,7 @@ fn cases() -> Vec<Case> {
                 hit(check(MAIN)),
                 Step {
                     exit: 7,
-                    ..step("run", &[("main.hirsel", "main", MAIN)])
+                    ..llvm(step("run", &[("main.hirsel", "main", MAIN)]))
                 },
                 hit(build(MAIN)),
             ],
@@ -477,17 +486,18 @@ fn cases() -> Vec<Case> {
         Case {
             name: "native options answer apart",
             steps: vec![
-                build(MAIN_GRANTS),
-                llvm(build(MAIN_GRANTS)),
+                granted("."),
+                llvm(granted(".")),
                 opt(
-                    build(MAIN_GRANTS),
+                    granted("."),
                     &["--release", "--set", "build.root_limit=67108864"],
                 ),
-                opt(build(MAIN_GRANTS), &["--debug-lines", "on"]),
-                opt(build(MAIN_GRANTS), &["--set", "build.root_limit=1048576"]),
-                opt(build(MAIN_GRANTS), &["--dir", "."]),
-                opt(build(MAIN_GRANTS), &["--grant", "Clock"]),
-                hit(build(MAIN_GRANTS)),
+                opt(granted("."), &["--debug-lines", "on"]),
+                opt(granted("."), &["--set", "build.root_limit=1048576"]),
+                missing("clock", &["--dir", "."]),
+                granted("<root>/src"),
+                missing("files", &["--grant", "Clock"]),
+                hit(granted(".")),
             ],
         },
         // A C driver that links differently: another toolchain.

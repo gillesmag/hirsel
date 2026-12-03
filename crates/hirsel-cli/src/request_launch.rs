@@ -86,7 +86,18 @@ pub(super) mod fleet_cli;
 #[path = "store_cli.rs"]
 pub(super) mod store_cli;
 
+pub(crate) fn check_memory_limit(error: &(dyn std::error::Error + 'static)) {
+    let mut current = Some(error);
+    while let Some(err) = current {
+        if let Some(io) = err.downcast_ref::<io::Error>() {
+            hirsel_guard::exit_on_os_exhausted(io);
+        }
+        current = err.source();
+    }
+}
+
 pub(crate) fn report_request_error(error: &(dyn std::error::Error + 'static)) -> i32 {
+    check_memory_limit(error);
     // A failed request keeps the cache entries it did produce.
     let _ = hirsel_core_driver::store::commit_all();
     let mut stderr = io::stderr().lock();

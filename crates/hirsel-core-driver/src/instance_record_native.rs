@@ -451,8 +451,9 @@ fn library_request(app: &str, lib: &str, core: &Path, dir: &Path, store: &str) -
 }
 fn library_check(app: &str, lib: &str, core: &Path, dir: &Path, store: &str) -> Arc<CheckProduct> {
     Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(
+        .check_reachable_with_core_product(
             library_request(app, lib, core, dir, store),
+            &dir.join(store).join("products"),
             &mut Meter::new(false),
         )
         .unwrap()
@@ -476,36 +477,36 @@ fn build_diagnostics(
     found.sort();
     found
 }
-fn malformed_literal(start: u32) -> Vec<(String, String, u32, u32)> {
-    ["LANG-3", "LANG-5"]
-        .iter()
-        .map(|rule| (rule.to_string(), "lib@1/api".to_string(), start, start + 5))
-        .collect()
+fn wrong_types(start: u32) -> Vec<(String, String, u32, u32)> {
+    [start, start + 5]
+        .map(|at| ("LANG-11".to_owned(), "lib@1/api".to_owned(), at, at + 3))
+        .into()
 }
 const PROBE_MAIN: &str = "pub fn main() -> Result[(), Exit] { if probe() == 7u64 { Ok(()) } else { Error(Exit(status: 91u8)) } }\n";
 
-/// Law: a build reports the diagnostics of every library body it reaches,
-/// also behind an instance walk that stopped. An edit makes the malformed
-/// `lib.api.broken` reachable through the app's `probe`; the walk stops at
-/// `probe`, and only the stopped-walk fallback in reachability reaches
-/// `broken`. In a store primed by the valid build, and in a fresh one, the
-/// build stops on LANG-3 and LANG-5 at `0u128` (bytes 21..26 of api.hirsel,
-/// counted by hand). Mutant: no fallback (`if false`), red: no diagnostics.
+/// Law: a build reports the diagnostics of every refused library body, also
+/// behind an instance walk that stopped, and rejects unreached source refusals
+/// in a primed store as in a fresh one. The store is primed by a valid build;
+/// an edit then breaks `lib.api.broken` and calls it through the app's `probe`
+/// so the walk stops at `probe`. Both the primed store and a fresh one report
+/// both type errors at their exact source spans, whether or not `probe` calls
+/// `broken`.
 fn new_reachable_diagnostic(backend: Backend) {
-    const LIB: &str = "pub fn broken()->u64{0u128}\n";
+    const VALID_LIB: &str = "pub fn broken()->u64{7}\n";
+    const BROKEN_LIB: &str = "pub fn broken()->u64{let flag: bool = 1u8; 2u8}\n";
     let before = format!("fn probe() -> u64 {{ 7 }}\n{PROBE_MAIN}");
     let after = format!("fn probe() -> u64 {{ lib.api.broken() }}\n{PROBE_MAIN}");
     let dir = tempfile::tempdir().unwrap();
     let core = core_sources();
     let options = native_options(backend, dir.path());
-    let primed = library_check(&before, LIB, &core, dir.path(), "store");
+    let primed = library_check(&before, VALID_LIB, &core, dir.path(), "store");
     assert_eq!(
         executable_bytes(&primed, &options).1,
         Some(0),
         "{backend:?}: primed"
     );
     let edited = build_diagnostics(
-        &library_check(&after, LIB, &core, dir.path(), "store"),
+        &library_check(&after, BROKEN_LIB, &core, dir.path(), "store"),
         &options,
     );
     let fresh_options = NativeOptions {
@@ -513,11 +514,16 @@ fn new_reachable_diagnostic(backend: Backend) {
         ..native_options(backend, dir.path())
     };
     let fresh = build_diagnostics(
-        &library_check(&after, LIB, &core, dir.path(), "fresh"),
+        &library_check(&after, BROKEN_LIB, &core, dir.path(), "fresh"),
         &fresh_options,
     );
-    assert_eq!(edited, malformed_literal(21), "{backend:?}: primed store");
-    assert_eq!(fresh, malformed_literal(21), "{backend:?}: fresh store");
+    let unreached = build_diagnostics(
+        &library_check(&before, BROKEN_LIB, &core, dir.path(), "store"),
+        &options,
+    );
+    assert_eq!(edited, wrong_types(38), "{backend:?}: primed store");
+    assert_eq!(fresh, wrong_types(38), "{backend:?}: fresh store");
+    assert_eq!(unreached, wrong_types(38), "{backend:?}: unreached refusal");
 }
 #[test]
 #[ignore = "explicit native integration target"]
@@ -531,27 +537,23 @@ fn new_reachable_diagnostic_llvm() {
 }
 
 /// Law: a library body rejected in a store is rebuilt from its repaired
-/// source. The app's `probe` calls `lib.api.get`, whose `0u128` is malformed:
-/// the build stops on LANG-3 and LANG-5 at bytes 18..23 of api.hirsel
-/// (counted by hand), reached only behind the stopped walk. After the repair
-/// to `7`, the build in that store runs `main` to status 0 and its executable
-/// equals a fresh store's. Mutant: no stopped-walk fallback, red: no
-/// diagnostics before the repair.
+/// source. The app's `probe` calls `lib.api.get`, whose body has two
+/// type errors. Repairing the body must produce the empty store's executable.
 fn rejected_repair(backend: Backend) {
     let app = format!("fn probe() -> u64 {{ lib.api.get() }}\n{PROBE_MAIN}");
     let dir = tempfile::tempdir().unwrap();
     let core = core_sources();
-    let options = native_options(backend, dir.path());
+    let options = standalone_options(backend, dir.path());
     let rejected = library_check(
         &app,
-        "pub fn get()->u64{0u128}\n",
+        "pub fn get()->u64{let flag: bool = 1u8; 2u8}\n",
         &core,
         dir.path(),
         "store",
     );
     assert_eq!(
         build_diagnostics(&rejected, &options),
-        malformed_literal(18),
+        wrong_types(35),
         "{backend:?}: rejected"
     );
     const REPAIRED: &str = "pub fn get()->u64{7}\n";
@@ -563,7 +565,7 @@ fn rejected_repair(backend: Backend) {
         &library_check(&app, REPAIRED, &core, dir.path(), "fresh"),
         &NativeOptions {
             cas: dir.path().join("fresh-cas"),
-            ..native_options(backend, dir.path())
+            ..standalone_options(backend, dir.path())
         },
     );
     assert_eq!(repaired.1, Some(0), "{backend:?}: repaired");
