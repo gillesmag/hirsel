@@ -179,7 +179,7 @@ pub fn children_for_functions(
 /// Retained external functions, also used to continue reach diagnostics when
 /// materialization stopped before the complete instance graph was built.
 pub fn external_functions(module: &Module, root: FuncId) -> BTreeSet<FuncId> {
-    hirsel_core_ir::normal::RetainedReach::visit(module, root, |_, _, _| {})
+    hirsel_core_ir::normal::FastReach::visit(module, root, |_, _, _| {})
         .external_functions()
         .collect()
 }

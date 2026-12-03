@@ -80,8 +80,6 @@ impl LocalParse {
         file.tree.tokens.shrink_to_fit();
         file.tree.nodes.shrink_to_fit();
         file.tree.edges.shrink_to_fit();
-        file.tree.canonical.shrink_to_fit();
-        file.tree.canonical_offsets.shrink_to_fit();
         let bound = Bound::from(output);
         let clean =
             (bound.diagnostics.is_empty() && bound.resource_refusal.is_none()).then(|| Self {
@@ -129,8 +127,6 @@ impl LocalParse {
             + allocation(&syntax.tree.tokens)
             + allocation(&syntax.tree.nodes)
             + allocation(&syntax.tree.edges)
-            + allocation(&syntax.tree.canonical)
-            + allocation(&syntax.tree.canonical_offsets)
             + std::mem::size_of_val(&*self.relocations)
             + std::mem::size_of_val(&*self.bindings)
             + std::mem::size_of_val(&*self.names)

@@ -1,6 +1,217 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct Path1Entry {
+    pub(super) generation: u32,
+    pub(super) scope: u32,
+    pub(super) name: Symbol,
+    pub(super) flags: u8,
+    pub(super) target: Target,
+}
+impl Default for Path1Entry {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            scope: 0,
+            name: sym::NONE,
+            flags: 0,
+            target: Target::Missing,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Path2Entry {
+    pub(super) generation: u32,
+    pub(super) scope: u32,
+    pub(super) head: Symbol,
+    pub(super) tail: Symbol,
+    pub(super) flags: u8,
+    pub(super) target: Target,
+    pub(super) projected: bool,
+}
+impl Default for Path2Entry {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            scope: 0,
+            head: sym::NONE,
+            tail: sym::NONE,
+            flags: 0,
+            target: Target::Missing,
+            projected: false,
+        }
+    }
+}
+
 impl Resolver<'_, '_> {
+    pub(super) fn use_two_segment<
+        const TYPE_CONTEXT: bool,
+        const CONSTRUCT: bool,
+        const CALLEE: bool,
+    >(
+        &mut self,
+        n: NodeId,
+        tok_start: u32,
+        tok_end: u32,
+        flags: u8,
+        generation: u32,
+    ) {
+        let head_token = TokenId(tok_start);
+        let tail_token = TokenId(tok_start + 2);
+        let head = self.name(head_token);
+        let tail = self.name(tail_token);
+        let slot = ((head.0.wrapping_mul(31) ^ tail.0) as usize) & 63;
+        let cached = self.scratch.paths2[slot];
+        if cached.generation == generation
+            && cached.scope == self.scope_id
+            && cached.head == head
+            && cached.tail == tail
+            && cached.flags == flags
+        {
+            let projections = if cached.projected {
+                Span {
+                    start: tail_token.0,
+                    end: tok_end,
+                }
+            } else {
+                Span::default()
+            };
+            self.out.names.push(ResolvedUse {
+                node: n,
+                target: cached.target,
+                projections,
+            });
+            return;
+        }
+        let before = self.out.diagnostics.len();
+        let mut projections = Span::default();
+        let target =
+            if !TYPE_CONTEXT && let Some(target) = self.local_target(n, head, Namespace::Value) {
+                if matches!(target, Target::Binder(_)) {
+                    projections = Span {
+                        start: tail_token.0,
+                        end: tok_end,
+                    };
+                }
+                target
+            } else {
+                let (scope, first) = self.qualified_head(n, head, TYPE_CONTEXT);
+                match first {
+                    Some(Target::Module(module)) => self
+                        .module_path_two::<TYPE_CONTEXT, CONSTRUCT>(scope, n, module, tail_token),
+                    Some(Target::Definition(id))
+                        if self.index.get(id).kind == DefinitionKind::Function =>
+                    {
+                        self.function_head(n, head_token, id)
+                    }
+                    Some(t) => {
+                        projections = Span {
+                            start: tail_token.0,
+                            end: tok_end,
+                        };
+                        t
+                    }
+                    None if self.lost => Target::Missing,
+                    None => {
+                        let ns = if TYPE_CONTEXT {
+                            Namespace::Type
+                        } else {
+                            Namespace::Value
+                        };
+                        let own = self.index.packages[self.package.0 as usize].short;
+                        let head_text = self.index.symbols.text(head);
+                        let message = if own == head {
+                            let bare = self.index.symbols.text(tail);
+                            format!("`{head_text}` is this package; name its module bare: `{bare}`")
+                        } else {
+                            format!("`{head_text}` is not a local, module, package or constant")
+                        };
+                        let mut diagnostic = Refusal::new("LANG-7", self.site(n), message);
+                        if own != head {
+                            diagnostic = diagnostic.with_unresolved(
+                                self.index.symbols.text(tail),
+                                self.item.token_span(tail_token),
+                                NameScope::UnqualifiedPath {
+                                    modules: vec![head_text.to_owned()],
+                                    namespace: ns,
+                                    constructor: CONSTRUCT,
+                                },
+                            );
+                        }
+                        diagnostic.primary.span = self.item.token_span(head_token);
+                        self.out.diagnostics.push(diagnostic);
+                        Target::Missing
+                    }
+                }
+            };
+        let target = self.foreign_use(n, tail_token, target, CALLEE);
+        if !self.lost && self.out.diagnostics.len() == before && target != Target::Missing {
+            self.scratch.paths2[slot] = Path2Entry {
+                generation,
+                scope: self.scope_id,
+                head,
+                tail,
+                flags,
+                target,
+                projected: projections.start != projections.end,
+            };
+        }
+        self.out.names.push(ResolvedUse {
+            node: n,
+            target,
+            projections,
+        });
+    }
+
+    pub(super) fn missing(&mut self, n: NodeId) -> Target {
+        self.missing_name(n, None)
+    }
+    pub(super) fn missing_name(
+        &mut self,
+        n: NodeId,
+        lookup: Option<(TokenId, NameScope)>,
+    ) -> Target {
+        let path = path_tokens(self.item, n)
+            .map(|t| self.index.symbols.text(self.name(t)))
+            .collect::<Vec<_>>()
+            .join(".");
+        let mut refusal = Refusal::new(
+            "LANG-7",
+            self.site(n),
+            format!("name `{path}` was not found"),
+        );
+        if let Some((token, scope)) = lookup {
+            refusal = refusal.with_unresolved(
+                self.index.symbols.text(self.name(token)),
+                self.item.token_span(token),
+                scope,
+            );
+        }
+        self.out.diagnostics.push(refusal);
+        Target::Missing
+    }
+    pub(super) fn function_head(&mut self, n: NodeId, token: TokenId, id: DefinitionId) -> Target {
+        if self.foreign_use(n, token, Target::Definition(id), false) == Target::Missing {
+            return Target::Missing;
+        }
+        let mut diagnostic = Refusal::new(
+            "LANG-7",
+            self.site(n),
+            "a function cannot be the head of a dotted path",
+        );
+        diagnostic.primary.span = self.item.token_span(token);
+        diagnostic
+            .causal
+            .push(Cause::declared(self.index.get(id).site));
+        diagnostic = diagnostic.with_comparison(
+            "function",
+            "local, module, package or constant as a dotted-path head",
+        );
+        self.out.diagnostics.push(diagnostic);
+        Target::Missing
+    }
+
     /// A generated package qualifier names the package by identity. Only the
     /// qualified lookup uses that package's scope. Source names copied into
     /// the same generated item still resolve in the declaring module.
@@ -10,12 +221,13 @@ impl Resolver<'_, '_> {
         name: Symbol,
         type_context: bool,
     ) -> (PackageKey, Option<Target>) {
-        if let Some((package, version)) = self
-            .index
-            .symbols
-            .text(name)
-            .strip_prefix("pkg$")
-            .and_then(|s| s.split_once('$'))
+        if self.index.symbols.has_own_pkg_qualifier()
+            && let Some((package, version)) = self
+                .index
+                .symbols
+                .text(name)
+                .strip_prefix("pkg$")
+                .and_then(|s| s.split_once('$'))
             && let Some(key) = self
                 .index
                 .symbols
@@ -54,6 +266,49 @@ impl Resolver<'_, '_> {
             }),
         );
         m.map(Target::Module)
+    }
+
+    pub(super) fn module_path_two<const TYPE_CONTEXT: bool, const CONSTRUCT: bool>(
+        &mut self,
+        scope_package: PackageKey,
+        n: NodeId,
+        mut module: ModuleId,
+        last: TokenId,
+    ) -> Target {
+        if let Some(p) = self.index.path_package(module)
+            && let Some(root) = self.index.root_module(p)
+        {
+            if self.name(last) == p.short {
+                let mut site = self.site(n);
+                site.span = self.item.token_span(last);
+                self.out.diagnostics.push(Refusal::new(
+                    "LANG-7",
+                    site,
+                    format!("name `{}` was not found", self.index.symbols.text(p.short)),
+                ));
+                return Target::Missing;
+            }
+            module = root;
+        }
+        let ns = if TYPE_CONTEXT {
+            Namespace::Type
+        } else {
+            Namespace::Value
+        };
+        self.qualified_member(scope_package, n, module, last, ns, CONSTRUCT)
+            .unwrap_or_else(|| {
+                self.missing_name(
+                    n,
+                    Some((
+                        last,
+                        NameScope::ModuleMember {
+                            module: self.index.module_path(module),
+                            namespace: ns,
+                            constructor: CONSTRUCT,
+                        },
+                    )),
+                )
+            })
     }
 
     pub(super) fn module_path<const TYPE_CONTEXT: bool, const CONSTRUCT: bool>(
@@ -219,7 +474,7 @@ impl Resolver<'_, '_> {
             self.out.diagnostics.push(refusal);
         }
         if d.kind == DefinitionKind::Function
-            && self.index.symbols.text(name) == "write"
+            && Some(name) == self.write_sym
             && matches!(result, LookupResult::Found(_))
         {
             self.read_format_writers(n, d);
@@ -238,6 +493,15 @@ impl Resolver<'_, '_> {
         construct: bool,
     ) -> Option<Target> {
         let name = self.name(token);
+        if let Ok(mut first) = self.index.direct_member_row(scope, module, name, ns, false) {
+            if first.is_none() && construct {
+                first = self
+                    .index
+                    .direct_member_row(scope, module, name, Namespace::Type, true)
+                    .unwrap_or(None);
+            }
+            return self.selected(n, LookupScope::Module(module), name, ns, construct, first);
+        }
         let mut candidates =
             self.index
                 .member_rows_from(self.module, scope, module, name, ns, false);

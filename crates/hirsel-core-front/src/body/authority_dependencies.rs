@@ -109,7 +109,7 @@ pub fn dependencies(
     }
     let mut numeric = BTreeSet::new();
     let mut runtime = Vec::new();
-    let reach = hirsel_core_ir::normal::RetainedReach::visit(module, root, |func, body, blocks| {
+    let reach = hirsel_core_ir::normal::FastReach::visit(module, root, |func, body, blocks| {
         for site in templates
             .get(&func)
             .into_iter()
@@ -271,10 +271,8 @@ impl Source<'_> {
             let row = &self.module.types[ty.index()];
             let function = match hook {
                 Hook::Finalizer => {
-                    let mut shape = (**row).clone();
-                    shape.map_refs(&mut |field| {
+                    row.for_each_ref(&mut |field| {
                         pending.push(TypeId(field.0));
-                        field
                     });
                     row.finalizer
                 }

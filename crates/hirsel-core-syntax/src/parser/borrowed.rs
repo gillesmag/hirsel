@@ -31,7 +31,7 @@ pub fn parse_data(bytes: &[u8]) -> Result<DataSyntax<'_>, DataParseError> {
 }
 
 /// Parse a source-preserving host document with the same first-error and
-/// nesting rules as the guest. The owned tree also retains canonical tokens.
+/// nesting rules as the guest. The owned tree interns its names.
 pub fn parse_data_file(bytes: &[u8]) -> Result<SyntaxFile, DataParseError> {
     let parsed = parse_document(bytes, Some(&mut Symbols::default()))?;
     Ok(SyntaxFile {
@@ -80,11 +80,7 @@ fn parse_document<'a>(
         data_error: None,
         tokens: output.tokens,
         significant: output.significant,
-        tree: Tree {
-            canonical: output.canonical,
-            canonical_offsets: output.canonical_offsets,
-            ..Tree::default()
-        },
+        tree: Tree::default(),
         current,
         current_index: first,
         pos: 0,

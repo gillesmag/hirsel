@@ -463,12 +463,12 @@ impl<T> Table<T> {
         let Some(prefix) = &self.prefix else {
             return self.own.get(index);
         };
-        let base = prefix.descriptor.len as usize;
-        if index >= base {
-            return self.own.get(index - base);
+        if index >= prefix.descriptor.len as usize {
+            return self.own.get(index - prefix.descriptor.len as usize);
         }
-        self.overrides
-            .get(&index)
+        (!self.overrides.is_empty())
+            .then(|| self.overrides.get(&index))
+            .flatten()
             .or_else(|| Some(prefix.row(index)))
     }
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &T> + ExactSizeIterator {

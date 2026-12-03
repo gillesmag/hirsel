@@ -77,32 +77,6 @@ fn header_tokens(item: Item<'_>, end: usize) -> Range<u32> {
     tokens
 }
 
-/// The item's full header, including bindings read by its own body. A
-/// syntax-refused item gets its own domain so it cannot select a clean
-/// request's declared tables.
-fn header_identity(item: Item<'_>, tokens: Range<u32>) -> ContentHash {
-    let domain = if item.range.has_errors {
-        "hirsel.header-tokens.syntax-refused.v1"
-    } else {
-        "hirsel.header-tokens.v2"
-    };
-    if let Some(canonical) = item.tree.canonical_slice(tokens.clone(), usize::MAX) {
-        return ContentHash::of_parts(domain, [canonical]);
-    }
-    // A deserialized syntax tree has no runtime canonical stream.
-    ContentHash::of_parts_stream(domain, |parts| {
-        for token in &item.tree.tokens[tokens.start as usize..tokens.end as usize] {
-            if token.kind.is_trivia() || matches!(token.kind, TokenKind::Eof) {
-                continue;
-            }
-            let text = &item.text[token.span.start as usize..token.span.end as usize];
-            parts.part_byte_slice(token.kind as u8, text.as_bytes());
-        }
-        Ok(())
-    })
-    .expect("semantic token hash")
-}
-
 /// A signature's identity as its readers depend on it, the header row's
 /// `digest`. A reader's reported sites are all in its own item
 /// (`DiskCheckRef::of`), so the header's layout is not part of it. Nor is the
@@ -117,6 +91,7 @@ fn signature_identity(
     item: Item<'_>,
     tokens: Range<u32>,
     shape: ContentHash,
+    framed: &shape::HeaderTokens,
     bindings: &mut Vec<(Symbol, usize)>,
 ) -> ContentHash {
     let root = item.tree.node(item.root);
@@ -156,23 +131,16 @@ fn signature_identity(
         }
     }
     bindings.sort_unstable_by_key(|&(_, i)| i);
-    // The parsed tree's canonical stream frames each significant token as
-    // `part_byte_slice(kind, spelling)` does (trivia adds no bytes), so the
-    // header hashes as its stream with each binding's spelling left out.
-    let canonical = |from: usize, to: usize| {
-        let offsets = &tree.canonical_offsets;
-        &tree.canonical[offsets[from] as usize..offsets[to] as usize]
-    };
     ContentHash::of_parts_stream("hirsel.signature-tokens.v1", |parts| {
         // The frame holds a one-byte token kind and no spelling.
         const BINDING: [u8; 9] = [1, 0, 0, 0, 0, 0, 0, 0, TokenKind::Ident as u8];
         let mut from = start;
         for &(_, binding) in bindings.iter() {
-            parts.framed_parts(canonical(from, binding));
+            parts.framed_parts(framed.slice(from - start, binding - start));
             parts.framed_parts(&BINDING);
             from = binding + 1;
         }
-        parts.framed_parts(canonical(from, stop));
+        parts.framed_parts(framed.slice(from - start, stop - start));
         Ok(())
     })
     .expect("signature token hash")
@@ -315,11 +283,12 @@ pub(crate) struct Keys {
     modules: Demand<ContentHash>,
     packages: Demand<ContentHash>,
     anchors: hirsel_core_ids::published::Map<crate::ItemAt, DefPath>,
-    // One closure hash per definition, memoised across the bodies of a request.
-    closures: std::cell::RefCell<rustc_hash::FxHashMap<u32, ContentHash>>,
+    // One closure hash per own definition, memoised across the bodies of a request.
+    closures: std::cell::RefCell<Vec<Option<ContentHash>>>,
     // `closure`'s traversal state, emptied by each traversal and kept for the next.
     walk: std::cell::RefCell<Walk>,
     signature_reads: std::cell::RefCell<SignatureReads>,
+    pending_buf: std::cell::RefCell<Vec<usize>>,
     // Contextual constructor candidates in index order, per (module, name).
     constructors: std::cell::RefCell<rustc_hash::FxHashMap<(u32, Symbol), Arc<[DefinitionId]>>>,
     // The core prelude types every body's signatures read
@@ -335,6 +304,9 @@ pub(crate) struct Keys {
     siblings: Vec<Siblings>,
     /// `forms`' definitions as a bit set, tested for every name of every body.
     form_bits: Vec<u64>,
+    lookup_buf: std::cell::RefCell<Vec<u8>>,
+    encode_buf: std::cell::RefCell<Vec<u8>>,
+    components_buf: std::cell::RefCell<Vec<ContentHash>>,
 }
 /// `Keys::closure`'s traversal: visit order and low link per node, the node
 /// stack, the frames, and the component being hashed.
@@ -490,6 +462,7 @@ impl Keys {
             closures: Default::default(),
             walk: Default::default(),
             signature_reads: Default::default(),
+            pending_buf: Default::default(),
             constructors: Default::default(),
             prelude: vec![],
             prelude_closure: Default::default(),
@@ -497,7 +470,17 @@ impl Keys {
             forms: vec![],
             form_bits: vec![],
             siblings: vec![],
+            lookup_buf: Default::default(),
+            encode_buf: Default::default(),
+            components_buf: Default::default(),
         }
+    }
+
+    fn hash_encoded<T: Serialize>(&self, domain: &str, value: &T) -> io::Result<ContentHash> {
+        let mut buf = self.encode_buf.borrow_mut();
+        buf.clear();
+        hirsel_core_ids::encoding::write_fixed_vec(&mut buf, value)?;
+        Ok(ContentHash::of_parts(domain, [&buf[..]]))
     }
 
     fn dependency(&self, index: &NameIndex, id: usize) -> io::Result<&Header> {
@@ -515,20 +498,17 @@ impl Keys {
     fn definition_identity(&self, index: &NameIndex, id: DefinitionId) -> io::Result<ContentHash> {
         self.definitions
             .get_or_try_init(id.0 as u64, || {
-                Ok(ContentHash::of_parts(
+                self.hash_encoded(
                     "hirsel.key-identity.definition.v1",
-                    [&encode(&index.definition_path_ref(id))?[..]],
-                ))
+                    &index.definition_path_ref(id),
+                )
             })
             .copied()
     }
     fn module_identity(&self, index: &NameIndex, id: ModuleId) -> io::Result<ContentHash> {
         self.modules
             .get_or_try_init(id.0 as u64, || {
-                Ok(ContentHash::of_parts(
-                    "hirsel.key-identity.module.v1",
-                    [&encode(&index.module_path(id))?[..]],
-                ))
+                self.hash_encoded("hirsel.key-identity.module.v1", &index.module_path(id))
             })
             .copied()
     }
@@ -544,10 +524,7 @@ impl Keys {
                     name: index.symbols.text(p.name).into(),
                     version: index.symbols.text(p.version).into(),
                 };
-                Ok(ContentHash::of_parts(
-                    "hirsel.key-identity.package.v1",
-                    [&encode(&package)?[..]],
-                ))
+                self.hash_encoded("hirsel.key-identity.package.v1", &package)
             })
             .copied()
     }
@@ -578,11 +555,13 @@ impl Keys {
     }
     /// A closure already known: hashed earlier in this request, or sealed in
     /// the image this request's prefix comes from.
+    #[inline]
     fn known(&self, id: usize) -> Option<ContentHash> {
-        if let Some(&hash) = self.closures.borrow().get(&(id as u32)) {
-            return Some(hash);
+        let base = self.headers.closures.len();
+        if id < base {
+            return self.headers.closures.get(id).copied().flatten();
         }
-        self.headers.closures.get(id).copied().flatten()
+        self.closures.borrow().get(id - base).copied().flatten()
     }
     /// The closure hash of `start`: a Merkle hash over the condensation of the
     /// header-read graph. Each strongly connected component hashes its members'
@@ -670,12 +649,19 @@ impl Keys {
                 }
                 Ok(())
             })?;
+            let base = self.headers.closures.len();
+            let needed = index.definitions.len().saturating_sub(base);
             let mut closures = self.closures.borrow_mut();
+            if closures.len() < needed {
+                closures.resize(needed, None);
+            }
             for m in stack.drain(at..) {
-                closures.insert(m as u32, hash);
+                if let Some(slot) = m.checked_sub(base) {
+                    closures[slot] = Some(hash);
+                }
             }
         }
-        Ok(self.closures.borrow()[&(start as u32)])
+        Ok(self.known(start).expect("start closure computed"))
     }
     /// One hash over the closures of the core prelude types, which lowering
     /// builds, matches or lays out with no resolved name of the body reaching
@@ -757,13 +743,15 @@ impl Keys {
                 ))
             })?;
         let module = module.id;
-        let pending = self.signature_start(index, module, own, resolution);
+        let mut pending = self.pending_buf.borrow_mut();
+        self.signature_start_into(index, module, own, resolution, &mut pending);
         // The forms among the definitions the body names.
         let mut named = vec![];
         let signatures = {
             hirsel_core_front::cost_scope!("key work", "signature closure");
-            let mut components = Vec::with_capacity(pending.len() + 1);
-            for &id in &pending {
+            let mut components = self.components_buf.borrow_mut();
+            components.clear();
+            for &id in pending.iter() {
                 if self
                     .form_bits
                     .get(id >> 6)
@@ -786,6 +774,7 @@ impl Keys {
                 components.iter().map(|c| &c.0[..]),
             )
         };
+        drop(pending);
         let lookups = {
             hirsel_core_front::cost_scope!("key work", "lookup rows");
             self.lookups(index, module, resolution)?
@@ -855,7 +844,8 @@ impl Keys {
         resolution: &Resolution,
     ) -> io::Result<ContentHash> {
         ContentHash::of_parts_stream("hirsel.body-lookups.v4", |parts| {
-            let mut row = Vec::with_capacity(64 * resolution.reads.len() + 8);
+            let mut row = self.lookup_buf.borrow_mut();
+            row.clear();
             row.extend_from_slice(&[0; 8]);
             let mut count = 0u64;
             for r in &resolution.reads {
@@ -998,7 +988,8 @@ mod tests {
             commented.item(1),
             changed.item(1),
         );
-        let header = |item| header_identity(item, header_tokens(item, header_end(item)));
+        let mut framed = shape::HeaderTokens::default();
+        let mut header = |item| framed.encode(item, header_tokens(item, header_end(item)));
         assert_eq!(header(o), header(m));
         assert_eq!(body_identity(o), body_identity(m));
         assert_eq!(header(o), header(c));

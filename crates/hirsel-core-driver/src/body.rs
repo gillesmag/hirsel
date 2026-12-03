@@ -49,7 +49,7 @@ impl DefinitionProduct {
 /// hasher costs a dispatched write per encoded field.
 pub(crate) fn ir_hash(module: &Module, scratch: &mut Vec<u8>) -> io::Result<ContentHash> {
     scratch.clear();
-    encoding::write_fixed(scratch, module)?;
+    encoding::write_fixed_vec(scratch, module)?;
     Ok(Store::ir_hash(scratch))
 }
 
@@ -284,25 +284,35 @@ impl DefinitionProduct {
     /// rows. The module's hash is `ir_hash`.
     fn frame(&mut self) -> io::Result<crate::store::Framed> {
         let checked = DiskCheckRef::of(self)?;
-        let mut head = encode(&checked)?;
-        if !checked.columns.is_empty() {
-            if checked.computed.is_empty() {
-                encoding::write_fixed(&mut head, checked.computed)?;
-            }
-            encoding::write_fixed(&mut head, &checked.columns)?;
-        }
         let ir = self.ir.get().expect("a fresh product holds its IR");
-        let rows = encode(&hirsel_core_ir::debug_bundle::DebugRows::of(ir))?;
+        let debug_rows = hirsel_core_ir::debug_bundle::DebugRows::of(ir);
         thread_local! {
-            static SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+            static HEAD_SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+            static IR_SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
         }
-        let (record, ir_hash, bytes) = SCRATCH.with_borrow_mut(|scratch| {
-            scratch.clear();
+        let (record, ir_hash, bytes) = HEAD_SCRATCH.with_borrow_mut(|head| {
+            head.clear();
             {
                 hirsel_core_front::cost_scope!("encoding", "canonical key encoding");
-                encoding::write_fixed(scratch, ir)?;
+                encoding::write_fixed_vec(head, &checked)?;
+                if !checked.columns.is_empty() {
+                    if checked.computed.is_empty() {
+                        encoding::write_fixed_vec(head, checked.computed)?;
+                    }
+                    encoding::write_fixed_vec(head, &checked.columns)?;
+                }
             }
-            Ok::<_, io::Error>(Store::frame_body(&head, scratch, &rows))
+            IR_SCRATCH.with_borrow_mut(|scratch| {
+                scratch.clear();
+                let ir_len = {
+                    hirsel_core_front::cost_scope!("encoding", "canonical key encoding");
+                    encoding::write_fixed_vec(scratch, ir)?;
+                    let ir_len = scratch.len();
+                    encoding::write_fixed_vec(scratch, &debug_rows)?;
+                    ir_len
+                };
+                Ok::<_, io::Error>(Store::frame_body_from_bufs(head, scratch, ir_len))
+            })
         })?;
         self.record = record;
         self.ir_hash = ir_hash;

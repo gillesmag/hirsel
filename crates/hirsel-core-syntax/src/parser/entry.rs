@@ -54,8 +54,6 @@ pub(crate) fn parse_derived(
     let output = crate::lexer::lex_derived(text, symbols, derived);
     let lexical_diagnostics = output.diagnostics.len();
     let significant = output.significant;
-    let canonical = output.canonical;
-    let canonical_offsets = output.canonical_offsets;
     let node_capacity = significant.len();
     let mut p = Parser::<false> {
         text,
@@ -72,8 +70,6 @@ pub(crate) fn parse_derived(
             tokens: vec![],
             nodes: Vec::with_capacity(node_capacity),
             edges: Vec::with_capacity(node_capacity),
-            canonical,
-            canonical_offsets,
         },
         base: 0,
         whitespace: 0,

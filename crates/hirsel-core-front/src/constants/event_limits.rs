@@ -3,6 +3,69 @@ use super::*;
 use hirsel_core_resolve::{ModuleId, ModulePath, Target};
 
 impl Program<'_> {
+    /// Locate `runner.EventLimits` from the name index alone, without touching
+    /// declaration tables or library image rows. Returns `None` when no toolchain
+    /// `runner` package with `EventLimits` is present.
+    pub(super) fn find_event_limits(
+        &self,
+    ) -> Option<(hirsel_core_resolve::DefinitionId, ModuleId)> {
+        let runner_sym = self.index.symbols.find("runner")?;
+        let type_sym = self.index.symbols.find("EventLimits")?;
+        for package in self.index.packages.iter() {
+            let id = hirsel_core_ids::PackageId {
+                name: self.index.symbols.text(package.name).to_owned(),
+                version: self.index.symbols.text(package.version).to_owned(),
+            };
+            if !id.is_toolchain_runner(self.index.supplied_by_toolchain(&id)) {
+                continue;
+            }
+            if let Some(module) = self.index.child(package.root, runner_sym)
+                && let Some(def) = self.index.definition(module, type_sym)
+            {
+                return Some((def, module));
+            }
+        }
+        None
+    }
+
+    pub(super) fn check_all_event_limits(&mut self) {
+        let Some((target_def, runner_mod)) = self.find_event_limits() else {
+            return;
+        };
+        let runner_pkg = self.index.module_package(runner_mod);
+        for m in self.library_modules..self.modules.len() {
+            // Runner itself uses a zero budget to represent an entry that cannot emit.
+            if self.index.module_package(self.modules[m].id) == runner_pkg {
+                continue;
+            }
+            for i in 0..self.modules[m].syntax.items().len() {
+                let at = ItemRef {
+                    module: m as u32,
+                    item: i as u32,
+                };
+                let item = self.item(at);
+                if item.range.has_errors || item.tree.node(item.root).kind == NodeKind::Constant {
+                    continue;
+                }
+                let mut calls = Vec::new();
+                for n in item.range.nodes.clone() {
+                    let n = NodeId(n);
+                    if item.tree.node(n).kind == NodeKind::Call {
+                        let children = item.tree.children(n);
+                        if let Some(&head) = children.first()
+                            && self.target(at, head) == Some(&Target::Definition(target_def))
+                        {
+                            calls.push(n);
+                        }
+                    }
+                }
+                for call in calls {
+                    self.check_event_limit_call(at, call, runner_mod);
+                }
+            }
+        }
+    }
+
     pub(super) fn event_limits_module(&self, at: ItemRef, d: DeclId) -> Option<ModuleId> {
         let decl = &self.decls[d.index()];
         let path = &decl.path.0;
@@ -56,18 +119,9 @@ impl Program<'_> {
         })
     }
 
-    pub(super) fn check_event_limit_arguments(&mut self, at: ItemRef, call: NodeId) {
+    pub(super) fn check_event_limit_call(&mut self, at: ItemRef, call: NodeId, runner: ModuleId) {
         let item = self.item(at);
-        let [head, args @ ..] = item.tree.children(call) else {
-            return;
-        };
-        let Some(Target::Definition(id)) = self.target(at, *head) else {
-            return;
-        };
-        let Some(Def::Type(decl)) = self.by_definition[id.0 as usize] else {
-            return;
-        };
-        let Some(runner) = self.event_limits_module(at, decl) else {
+        let [_, args @ ..] = item.tree.children(call) else {
             return;
         };
         let args = args.to_vec();

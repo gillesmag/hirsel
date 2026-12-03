@@ -114,7 +114,30 @@ impl Types {
     ) -> Option<ColumnsArgument> {
         match types.kind(ty) {
             TyKind::Param(i) => Some(ColumnsArgument::Parameters(vec![*i])),
-            TyKind::Adt(..) | TyKind::Anchored(..) | TyKind::Array(..) | TyKind::Tuple(_) => self
+            TyKind::Adt(d, _) => {
+                let decl = &decls[d.index()];
+                if decl.finalizer.is_none()
+                    && let Some(role) = decl.role
+                    && !matches!(
+                        role,
+                        Role::Box
+                            | Role::Rc
+                            | Role::Arc
+                            | Role::Shared
+                            | Role::List
+                            | Role::Columns
+                            | Role::Map
+                            | Role::Cell
+                    )
+                {
+                    return None;
+                }
+                self.arguments
+                    .entry(ty)
+                    .or_insert_with(|| row_argument(decls, types, ty))
+                    .clone()
+            }
+            TyKind::Anchored(..) | TyKind::Array(..) | TyKind::Tuple(_) => self
                 .arguments
                 .entry(ty)
                 .or_insert_with(|| row_argument(decls, types, ty))

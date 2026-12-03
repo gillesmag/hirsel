@@ -327,15 +327,24 @@ impl DefPath {
         })
     }
     /// Compare a core@1 identity without constructing or allocating a path.
+    #[inline]
     pub fn is_core(&self, name: &str) -> bool {
-        self.package_is("core", "1")
-            && self
-                .0
-                .modules
-                .iter()
-                .map(String::as_str)
-                .chain(std::iter::once(self.0.name.as_str()))
-                .eq(name.split('.'))
+        if !self.package_is("core", "1") {
+            return false;
+        }
+        let Some(prefix) = name.strip_suffix(self.0.name.as_str()) else {
+            return false;
+        };
+        if self.0.name.contains('.') {
+            return false;
+        }
+        match self.0.modules.as_slice() {
+            [] => prefix.is_empty(),
+            [m] => !m.contains('.') && prefix.strip_suffix('.') == Some(m.as_str()),
+            modules => prefix
+                .strip_suffix('.')
+                .is_some_and(|rest| modules.iter().map(String::as_str).eq(rest.split('.'))),
+        }
     }
     /// Match a complete package identity, independent of modules and item name.
     pub fn package_is(&self, name: &str, version: &str) -> bool {

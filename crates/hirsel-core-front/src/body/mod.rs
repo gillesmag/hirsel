@@ -104,42 +104,8 @@ pub(crate) use types::{
     float_binary_bits, float_negate_bits, float_suffix, int_magnitude, int_suffix, parse_float_bits,
 };
 
-/// Source conventions survive physical sealing. Generated fixed-ABI glue has the
-/// same source and physical convention, recorded unchanged here.
-#[derive(Default)]
-pub(super) struct SourceSignatures {
-    functions: Vec<Option<SigId>>,
-    signatures: HashMap<(Signature, scalar_abi::SignatureAbi), SigId>,
-    abis: std::collections::BTreeMap<SigId, scalar_abi::SignatureAbi>,
-}
-impl SourceSignatures {
-    fn get(&self, function: FuncId) -> Option<SigId> {
-        self.functions.get(function.index()).copied().flatten()
-    }
-    fn remember(&mut self, function: FuncId, signature: SigId) {
-        self.functions
-            .resize(self.functions.len().max(function.index() + 1), None);
-        self.functions[function.index()] = Some(signature);
-    }
-    fn intern(
-        &mut self,
-        module: &mut Module,
-        sig: Signature,
-        abi: scalar_abi::SignatureAbi,
-    ) -> SigId {
-        let key = (sig, abi);
-        if let Some(&id) = self.signatures.get(&key) {
-            return id;
-        }
-        let id = SigId(module.signatures.len() as u32);
-        module.signatures.push(key.0.clone());
-        if key.1.result || key.1.params.iter().any(|x| *x) {
-            self.abis.insert(id, key.1.clone());
-        }
-        self.signatures.insert(key, id);
-        id
-    }
-}
+mod source_signatures;
+use source_signatures::SourceSignatures;
 
 /// The module being emitted: one row per instance, made on first mention, so a call
 /// can name a function whose body is checked later.
@@ -147,7 +113,7 @@ impl SourceSignatures {
 pub struct Emitter {
     pub module: Module,
     editor_types: Option<Vec<EditorType>>,
-    funcs: HashMap<InstanceKey, FuncId>,
+    funcs: hashbrown::HashTable<(u64, FuncId)>,
     callable_adapters: HashMap<(FuncId, SigId), (FuncId, Option<GenericTemplate>)>,
     #[cfg(test)]
     pub(crate) callable_signature_builds: usize,
@@ -362,14 +328,14 @@ impl Emitter {
                 }
             }
         }
+        if let Some(function) = self.find_func_parts(&fd.path, &rows, &dictionaries) {
+            return Ok((function, self.source_signature(function)));
+        }
         let key = InstanceKey {
             definition: fd.path.clone(),
             arguments: rows,
             dictionaries,
         };
-        if let Some(&function) = self.funcs.get(&key) {
-            return Ok((function, self.source_signature(function)));
-        }
         let (signature, abi) = self.signature_inst(p, t, f, signed)?;
         let function = self.add_function_abi(key, signature, abi);
         if arguments.iter().any(|&ty| has_param(t, ty)) {
@@ -446,12 +412,12 @@ impl Emitter {
         key: InstanceKey,
         sealed: impl FnOnce(&Module) -> Signature,
     ) -> FuncId {
-        if let Some(&f) = self.funcs.get(&key) {
+        if let Some(f) = self.find_func(&key) {
             return f;
         }
         let signature = self.sig(sealed(&self.module));
         let instance = InstanceId(self.module.instances.len() as u32);
-        self.module.instances.push(key.clone());
+        self.module.instances.push(key);
         let f = FuncId(self.module.functions.len() as u32);
         self.module.functions.push(Function {
             instance,
@@ -462,7 +428,7 @@ impl Emitter {
             pack_export: false,
         });
         self.source_signatures.remember(f, signature);
-        self.funcs.insert(key, f);
+        self.insert_func(f);
         f
     }
     fn add_function_abi(
@@ -472,13 +438,13 @@ impl Emitter {
         abi: scalar_abi::SignatureAbi,
     ) -> FuncId {
         crate::cost_scope!("instance row request", format!("{key:?}"));
-        if let Some(&f) = self.funcs.get(&key) {
+        if let Some(f) = self.find_func(&key) {
             return f;
         }
         let versioned = sig.has_vectors();
         let signature = self.sig_abi(sig, abi);
         let instance = InstanceId(self.module.instances.len() as u32);
-        self.module.instances.push(key.clone());
+        self.module.instances.push(key);
         let f = FuncId(self.module.functions.len() as u32);
         self.module.functions.push(Function {
             instance,
@@ -489,7 +455,7 @@ impl Emitter {
             pack_export: false,
         });
         self.source_signatures.remember(f, signature);
-        self.funcs.insert(key, f);
+        self.insert_func(f);
         f
     }
 }
@@ -1060,6 +1026,8 @@ struct BodyInstance {
 pub(crate) struct ClosedTypeFacts {
     kind: std::sync::OnceLock<Option<Kind>>,
     scoped_copies: std::sync::OnceLock<bool>,
+    pub(super) admitted: std::sync::atomic::AtomicU8,
+    pub(super) columns_none: std::sync::atomic::AtomicU8,
 }
 
 impl ClosedTypeFacts {

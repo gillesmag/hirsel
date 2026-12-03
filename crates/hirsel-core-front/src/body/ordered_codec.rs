@@ -173,10 +173,16 @@ impl Emitter {
         ty: TyId,
         row: TypeId,
     ) {
+        if self.module.types[row.index()].key_codec.is_some() {
+            return;
+        }
         let Some((of, rows)) = self.ordered_codec_rows(p, t, ty, row) else {
             return;
         };
-        let maker = codec_glue::row(&mut self.module, &of, &rows, CodecOp::Of);
+        let op = CodecOp::Of;
+        let maker = self.glue_function(op.instance(&of, &rows), |m| {
+            op.sealed(m, rows.tuple, rows.codec, rows.decoded, &rows, rows.format)
+        });
         std::sync::Arc::make_mut(&mut self.module.types[row.index()]).key_codec =
             Some(hirsel_core_layout::FuncRef(maker.0));
     }

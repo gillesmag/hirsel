@@ -45,6 +45,7 @@ pub(crate) fn entry_grants(p: &Program<'_>, fd: &crate::FnDecl) -> &'static [&'s
 }
 
 pub(crate) fn check(p: &mut Program<'_>) {
+    let library_has_tests = p.has_test_functions;
     let tests: HashSet<ItemRef> = (p.fns.base_len()..p.fns.len())
         .filter(|&f| p.fns[f].is_test)
         .map(|f| p.fns[f].at)
@@ -109,7 +110,9 @@ pub(crate) fn check(p: &mut Program<'_>) {
             }
             for named in &info.resolution.names {
                 if let Target::Definition(id) = named.target
+                    && (library_has_tests || (id.0 as usize) >= p.by_definition.base_len())
                     && let Some(Def::Fn(f)) = p.by_definition[id.0 as usize]
+                    && (library_has_tests || (f as usize) >= p.fns.base_len())
                     && p.fns[f as usize].is_test
                 {
                     let mut r = refusal(

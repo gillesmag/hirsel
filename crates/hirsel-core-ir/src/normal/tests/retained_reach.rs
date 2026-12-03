@@ -103,4 +103,35 @@ pub(super) fn assert_retained_reach(module: &Module, root: FuncId) {
             .filter_map(|ty| ty.finalizer.map(|f| retained_id(FuncId(f.0))))
             .collect::<Vec<_>>(),
     );
+    let mut fast_bodies =
+        std::collections::BTreeMap::<FuncId, std::collections::BTreeSet<usize>>::new();
+    let fast = FastReach::visit(module, root, |f, _body, blocks| {
+        fast_bodies.insert(f, blocks.iter().copied().collect());
+    });
+    let mut ref_bodies =
+        std::collections::BTreeMap::<FuncId, std::collections::BTreeSet<usize>>::new();
+    let _ = RetainedReach::visit(module, root, |f, _body, blocks| {
+        ref_bodies.insert(f, blocks.iter().copied().collect());
+    });
+    assert_eq!(fast_bodies, ref_bodies, "FastReach bodies/blocks mismatch");
+    assert_eq!(
+        fast.external_functions()
+            .collect::<std::collections::BTreeSet<_>>(),
+        reach
+            .external_functions()
+            .collect::<std::collections::BTreeSet<_>>(),
+        "FastReach external_functions mismatch"
+    );
+    assert_eq!(
+        fast.layouts().collect::<std::collections::BTreeSet<_>>(),
+        reach.layouts().collect::<std::collections::BTreeSet<_>>(),
+        "FastReach layouts mismatch"
+    );
+    assert_eq!(
+        fast.finalizers().collect::<std::collections::BTreeSet<_>>(),
+        reach
+            .finalizers()
+            .collect::<std::collections::BTreeSet<_>>(),
+        "FastReach finalizers mismatch"
+    );
 }

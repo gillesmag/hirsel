@@ -100,11 +100,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             anchors: vec![],
             never: result == NEVER,
         };
-        if let Some(&row) = self
+        if let Some(row) = self
             .e
             .source_signatures
-            .signatures
-            .get(&(signature.clone(), abi.clone()))
+            .find(&self.e.module, &signature, &abi)
         {
             *buffer = signature.params;
             Ok(row)
@@ -344,7 +343,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         });
         match &descriptor_key {
             Some(key) => {
-                if let Some(&row) = self.e.funcs.get(key) {
+                if let Some(row) = self.e.find_func(key) {
                     return Some(row);
                 }
             }

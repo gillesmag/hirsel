@@ -554,7 +554,7 @@ impl Driver {
                     resolutions.clone(),
                     library,
                     declared,
-                    dev.is_none(),
+                    false,
                 )
             });
             if installed.is_some() {
@@ -566,7 +566,7 @@ impl Driver {
             }
             let retain_declarations = dev.is_some() && (retained.is_none() || installed.is_none());
             let mut p = installed.unwrap_or_else(|| {
-                Program::declare_cached(
+                Program::declare_cached_branches(
                     &index,
                     &modules,
                     resolutions.clone(),
@@ -578,6 +578,7 @@ impl Driver {
                             parse_keys.as_slice(),
                         )
                     }),
+                    false,
                 )
             });
             if retain_declarations && let Some((build, _)) = &mut dev {
@@ -656,11 +657,6 @@ impl Driver {
                 0..0
             };
             let scheduled = selected.iter().flatten().copied().chain(all);
-            if dev.is_some() {
-                for f in scheduled.clone() {
-                    p.decide_body_branches(f);
-                }
-            }
             // A duplicate definition is a refusal of the declarations.
             let duplicated: BTreeSet<&DefPath> = if declarations_accepted {
                 BTreeSet::new()
@@ -772,6 +768,9 @@ impl Driver {
                         });
                     }
                 }
+            }
+            for body in misses.iter().filter(|b| !b.refused) {
+                p.decide_body_branches(body.f);
             }
             let checked = body_pool::check(&p, &store, editor.is_some(), keys.anchors(), misses)?;
             let mut checked = checked.into_iter();

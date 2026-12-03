@@ -65,31 +65,44 @@ impl FormatFunction {
 }
 impl Resolver<'_, '_> {
     pub(super) fn read_format_helpers(&mut self) {
-        if let Some(core) = self.index.core {
-            let index = self.index;
-            let root = index.packages[core.0 as usize].root;
-            for helper in FormatFunction::ALL {
-                let (module, name) = helper.path();
-                let Some(module) = index
-                    .symbols
-                    .find(module)
-                    .and_then(|m| index.child(root, m))
-                else {
-                    continue;
-                };
-                let Some(name) = index.symbols.find(name) else {
-                    continue;
-                };
-                let found = index.definition(module, name).map(Target::Definition);
-                self.record(
-                    self.item.root,
-                    Namespace::Value,
-                    LookupScope::Module(module),
-                    name,
-                    false,
-                    found.map_or(LookupResult::Missing, LookupResult::Found),
-                );
+        if self.scratch.format_helpers.is_none() {
+            let mut helpers = Vec::new();
+            if let Some(core) = self.index.core {
+                let index = self.index;
+                let root = index.packages[core.0 as usize].root;
+                for helper in FormatFunction::ALL {
+                    let (module, name) = helper.path();
+                    let Some(module) = index
+                        .symbols
+                        .find(module)
+                        .and_then(|m| index.child(root, m))
+                    else {
+                        continue;
+                    };
+                    let Some(name) = index.symbols.find(name) else {
+                        continue;
+                    };
+                    let found = index.definition(module, name).map(Target::Definition);
+                    helpers.push((
+                        module,
+                        name,
+                        found.map_or(LookupResult::Missing, LookupResult::Found),
+                    ));
+                }
             }
+            self.scratch.format_helpers = Some(helpers);
+        }
+        let len = self.scratch.format_helpers.as_ref().map_or(0, Vec::len);
+        for i in 0..len {
+            let (module, name, result) = self.scratch.format_helpers.as_ref().unwrap()[i];
+            self.record(
+                self.item.root,
+                Namespace::Value,
+                LookupScope::Module(module),
+                name,
+                false,
+                result,
+            );
         }
     }
 }

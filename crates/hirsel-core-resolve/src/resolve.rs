@@ -9,6 +9,8 @@ mod loops;
 pub use format::{FormatFunction, is_format_write};
 mod private_access;
 mod qualified;
+mod reads;
+use reads::{ReadSet, ReadWord, lookup_key};
 
 /// Expression nesting the resolver walks before it refuses the item as a resource
 /// refusal (PROG-6).
@@ -124,6 +126,8 @@ pub fn resolve(
     ResolutionScratch::default().resolve(index, module, source, ordinal, item)
 }
 
+use qualified::{Path1Entry, Path2Entry};
+
 /// Request-owned work tables reused across items. Results own only their output rows.
 #[derive(Default)]
 pub struct ResolutionScratch {
@@ -137,8 +141,27 @@ pub struct ResolutionScratch {
     local_words: Vec<ReadWord>,
     local_stride: usize,
     local_limit: usize,
+    paths1: Vec<Path1Entry>,
+    paths2: Vec<Path2Entry>,
+    cached_index: (usize, usize, usize),
+    write_sym: Option<Symbol>,
+    format_helpers: Option<Vec<(ModuleId, Symbol, LookupResult)>>,
 }
 impl ResolutionScratch {
+    fn sync_index_cache(&mut self, index: &NameIndex) {
+        let key = (
+            index as *const NameIndex as usize,
+            index.definitions.len(),
+            index.symbols.len(),
+        );
+        if self.cached_index == key {
+            return;
+        }
+        self.cached_index = key;
+        self.write_sym = index.symbols.find("write");
+        self.format_helpers = None;
+    }
+
     pub fn resolve(
         &mut self,
         index: &NameIndex,
@@ -147,6 +170,8 @@ impl ResolutionScratch {
         ordinal: u32,
         item: Item<'_>,
     ) -> Resolution {
+        self.sync_index_cache(index);
+        let write_sym = self.write_sym;
         let size = item.range.resolution_size;
         let queries = size.names as usize
             + size.binders as usize
@@ -181,10 +206,18 @@ impl ResolutionScratch {
         }
         self.recorded.resize(index.symbols.len(), [0; 10]);
         self.module_heads.resize(index.symbols.len(), None);
+        if self.paths1.is_empty() {
+            self.paths1.resize(32, Path1Entry::default());
+            self.paths2.resize(64, Path2Entry::default());
+        }
         if self.seen.generation == 1 {
             self.recorded.fill([0; 10]);
+            self.paths1.fill(Path1Entry::default());
+            self.paths2.fill(Path2Entry::default());
         }
         let package = index.module_package(module);
+        let initial_reads = (queries * 2).min(read_capacity).min(256)
+            + usize::from(size.format) * FormatFunction::ALL.len();
         let mut r = Resolver {
             index,
             module,
@@ -209,12 +242,12 @@ impl ResolutionScratch {
             scope_id: 0,
             next_scope: 1,
             depth: 0,
-            paths: [None; 8],
+            write_sym,
 
             out: Resolution {
                 names: Vec::with_capacity(size.names as usize),
                 binders: Vec::with_capacity(size.binders as usize),
-                reads: Vec::with_capacity(read_capacity),
+                reads: Vec::with_capacity(initial_reads),
                 ..Resolution::default()
             },
         };
@@ -277,7 +310,7 @@ struct Resolver<'a, 's> {
     scope_id: u32,
     next_scope: u32,
     depth: u32,
-    paths: [Option<((u32, Symbol, bool, bool, bool), Target)>; 8],
+    write_sym: Option<Symbol>,
 
     out: Resolution,
 }
@@ -306,46 +339,68 @@ impl<'a> Resolver<'a, '_> {
         constructor: bool,
         result: LookupResult,
     ) {
-        // Current-module and prelude lookups have four namespace/mode keys.
-        // Module-head and variant queries always use Value/false and Value/true.
-        let mode = (namespace == Namespace::Value) as usize * 2 + constructor as usize;
-        let dense = match scope {
-            LookupScope::Module(module) if module == self.module => Some(mode),
-            LookupScope::Prelude(_) => Some(4 + mode),
-            LookupScope::Modules(_) => Some(MODULE_HEAD_COLUMN),
-            LookupScope::Variants(_) => Some(9),
-            _ => None,
-        };
-        let local = if let LookupScope::Local(id) = scope {
-            (id as usize * 2 + (namespace == Namespace::Value) as usize)
-                .saturating_mul(self.scratch.local_stride)
-                .saturating_add(symbol.0 as usize / 64)
-        } else {
-            usize::MAX
-        };
-        let fresh = if local < self.scratch.local_limit {
-            let word = &mut self.scratch.local_words[local];
-            let bit = 1u64 << (symbol.0 & 63);
-            if word.generation != self.scratch.seen.generation {
-                word.generation = self.scratch.seen.generation;
-                word.bits = 0;
+        let generation = self.scratch.seen.generation;
+        let fresh = match scope {
+            LookupScope::Local(id) => {
+                let local = (id as usize * 2 + (namespace == Namespace::Value) as usize)
+                    .saturating_mul(self.scratch.local_stride)
+                    .saturating_add(symbol.0 as usize / 64);
+                if local < self.scratch.local_limit {
+                    let word = &mut self.scratch.local_words[local];
+                    let bit = 1u64 << (symbol.0 & 63);
+                    if word.generation != generation {
+                        word.generation = generation;
+                        word.bits = 0;
+                    }
+                    if word.bits & bit != 0 {
+                        return;
+                    }
+                    word.bits |= bit;
+                    true
+                } else {
+                    self.scratch
+                        .seen
+                        .insert(lookup_key(scope, symbol, namespace, constructor))
+                }
             }
-            if word.bits & bit != 0 {
-                return;
+            LookupScope::Module(module) if module == self.module => {
+                let col = (namespace == Namespace::Value) as usize * 2 + constructor as usize;
+                let stamp = &mut self.scratch.recorded[symbol.0 as usize][col];
+                if *stamp == generation {
+                    return;
+                }
+                *stamp = generation;
+                true
             }
-            word.bits |= bit;
-            true
-        } else if let Some(column) = dense {
-            let stamp = &mut self.scratch.recorded[symbol.0 as usize][column];
-            if *stamp == self.scratch.seen.generation {
-                return;
+            LookupScope::Prelude(_) => {
+                let col = 4 + (namespace == Namespace::Value) as usize * 2 + constructor as usize;
+                let stamp = &mut self.scratch.recorded[symbol.0 as usize][col];
+                if *stamp == generation {
+                    return;
+                }
+                *stamp = generation;
+                true
             }
-            *stamp = self.scratch.seen.generation;
-            true
-        } else {
-            self.scratch
+            LookupScope::Modules(_) => {
+                let stamp = &mut self.scratch.recorded[symbol.0 as usize][MODULE_HEAD_COLUMN];
+                if *stamp == generation {
+                    return;
+                }
+                *stamp = generation;
+                true
+            }
+            LookupScope::Variants(_) => {
+                let stamp = &mut self.scratch.recorded[symbol.0 as usize][9];
+                if *stamp == generation {
+                    return;
+                }
+                *stamp = generation;
+                true
+            }
+            _ => self
+                .scratch
                 .seen
-                .insert(lookup_key(scope, symbol, namespace, constructor))
+                .insert(lookup_key(scope, symbol, namespace, constructor)),
         };
         if fresh {
             self.out.reads.push(Lookup {
@@ -366,11 +421,12 @@ impl<'a> Resolver<'a, '_> {
         (b != u32::MAX).then_some(b)
     }
     fn local_target(&mut self, n: NodeId, name: Symbol, ns: Namespace) -> Option<Target> {
-        let local = if self.refused_bindings.contains(&(name, ns)) {
-            Some(Target::Missing)
-        } else {
-            self.local_in(name, ns).map(Target::Binder)
-        };
+        let local =
+            if !self.refused_bindings.is_empty() && self.refused_bindings.contains(&(name, ns)) {
+                Some(Target::Missing)
+            } else {
+                self.local_in(name, ns).map(Target::Binder)
+            };
         self.record_local(n, name, ns, local);
         local
     }
@@ -517,49 +573,6 @@ impl<'a> Resolver<'a, '_> {
             candidate,
         )
     }
-    fn missing(&mut self, n: NodeId) -> Target {
-        self.missing_name(n, None)
-    }
-    fn missing_name(&mut self, n: NodeId, lookup: Option<(TokenId, NameScope)>) -> Target {
-        let path = path_tokens(self.item, n)
-            .map(|t| self.index.symbols.text(self.name(t)))
-            .collect::<Vec<_>>()
-            .join(".");
-        let mut refusal = Refusal::new(
-            "LANG-7",
-            self.site(n),
-            format!("name `{path}` was not found"),
-        );
-        if let Some((token, scope)) = lookup {
-            refusal = refusal.with_unresolved(
-                self.index.symbols.text(self.name(token)),
-                self.item.token_span(token),
-                scope,
-            );
-        }
-        self.out.diagnostics.push(refusal);
-        Target::Missing
-    }
-    fn function_head(&mut self, n: NodeId, token: TokenId, id: DefinitionId) -> Target {
-        if self.foreign_use(n, token, Target::Definition(id), false) == Target::Missing {
-            return Target::Missing;
-        }
-        let mut diagnostic = Refusal::new(
-            "LANG-7",
-            self.site(n),
-            "a function cannot be the head of a dotted path",
-        );
-        diagnostic.primary.span = self.item.token_span(token);
-        diagnostic
-            .causal
-            .push(Cause::declared(self.index.get(id).site));
-        diagnostic = diagnostic.with_comparison(
-            "function",
-            "local, module, package or constant as a dotted-path head",
-        );
-        self.out.diagnostics.push(diagnostic);
-        Target::Missing
-    }
     fn bare_target<const TYPE_CONTEXT: bool, const CONSTRUCT: bool>(
         &mut self,
         n: NodeId,
@@ -633,41 +646,65 @@ impl<'a> Resolver<'a, '_> {
         let type_context = TYPE_CONTEXT;
         let construct = CONSTRUCT;
         let node = self.item.tree.node(n);
-        let simple = node.origin.tokens.end == node.origin.tokens.start + 1;
-        let name = self.name(node.token.unwrap());
-        if simple && type_context && builtin(name) {
-            self.out.names.push(ResolvedUse {
-                node: n,
-                target: Target::Builtin(name),
-                projections: Span::default(),
-            });
-            return;
-        }
-        let key = (self.scope_id, name, type_context, construct, CALLEE);
+        let tok_start = node.origin.tokens.start;
+        let tok_end = node.origin.tokens.end;
+        let simple = tok_end == tok_start + 1;
+        let flags = u8::from(type_context) | (u8::from(construct) << 1) | (u8::from(CALLEE) << 2);
+        let generation = self.scratch.seen.generation;
         if simple {
-            if let Some((old, target)) = self.paths[key.1.0 as usize & 7] {
-                if old == key {
-                    self.out.names.push(ResolvedUse {
-                        node: n,
-                        target,
-                        projections: Span::default(),
-                    });
-                    return;
-                }
+            let token = node.token.unwrap();
+            let name = self.name(token);
+            if type_context && builtin(name) {
+                self.out.names.push(ResolvedUse {
+                    node: n,
+                    target: Target::Builtin(name),
+                    projections: Span::default(),
+                });
+                return;
             }
-        }
-        if simple {
+            let slot = name.0 as usize & 31;
+            let cached = self.scratch.paths1[slot];
+            if cached.generation == generation
+                && cached.scope == self.scope_id
+                && cached.name == name
+                && cached.flags == flags
+            {
+                self.out.names.push(ResolvedUse {
+                    node: n,
+                    target: cached.target,
+                    projections: Span::default(),
+                });
+                return;
+            }
             let before = self.out.diagnostics.len();
-            let target = self.bare_target::<TYPE_CONTEXT, CONSTRUCT>(n, key.1);
-            let target = self.foreign_use(n, node.token.unwrap(), target, CALLEE);
-            if self.out.diagnostics.len() == before && target != Target::Missing {
-                self.paths[key.1.0 as usize & 7] = Some((key, target));
+            let target = self.bare_target::<TYPE_CONTEXT, CONSTRUCT>(n, name);
+            let target = self.foreign_use(n, token, target, CALLEE);
+            if !self.lost && self.out.diagnostics.len() == before && target != Target::Missing {
+                self.scratch.paths1[slot] = Path1Entry {
+                    generation,
+                    scope: self.scope_id,
+                    name,
+                    flags,
+                    target,
+                };
             }
             self.out.names.push(ResolvedUse {
                 node: n,
                 target,
                 projections: Span::default(),
             });
+            return;
+        }
+        let tokens = &self.item.tree.tokens;
+        let t0 = tok_start as usize;
+        if tok_end == tok_start + 3
+            && tokens[t0].kind == hirsel_core_syntax::TokenKind::Ident
+            && tokens[t0 + 1].kind != hirsel_core_syntax::TokenKind::Ident
+            && tokens[t0 + 2].kind == hirsel_core_syntax::TokenKind::Ident
+        {
+            self.use_two_segment::<TYPE_CONTEXT, CONSTRUCT, CALLEE>(
+                n, tok_start, tok_end, flags, generation,
+            );
             return;
         }
         let mut parts = path_tokens(self.item, n);
@@ -1178,76 +1215,4 @@ impl<'a> Resolver<'a, '_> {
         }
         self.depth = initial_depth;
     }
-}
-
-#[inline]
-fn lookup_key(scope: LookupScope, symbol: Symbol, ns: Namespace, construct: bool) -> u128 {
-    let (tag, id) = match scope {
-        LookupScope::Local(id) => (0u128, id),
-        LookupScope::Bind(id) => (1, id),
-        LookupScope::Label(id) => (2, id),
-        LookupScope::Module(id) => (3, id.0),
-        LookupScope::Prelude(id) => (4, id.0),
-        LookupScope::Modules(id) => (5, id.0),
-        LookupScope::Children(id) => (6, id.0),
-        LookupScope::Variants(id) => (7, id.0),
-    };
-    ((id as u128) << 42)
-        | (tag << 39)
-        | ((construct as u128) << 38)
-        | (((ns == Namespace::Value) as u128) << 37)
-        | symbol.0 as u128
-}
-
-#[derive(Clone, Copy, Default)]
-struct ReadBucket {
-    low: u64,
-    high: u32,
-    generation: u32,
-}
-#[derive(Default)]
-struct ReadSet {
-    buckets: Vec<ReadBucket>,
-    generation: u32,
-}
-impl ReadSet {
-    fn reset(&mut self, bound: usize) {
-        let capacity = bound.saturating_mul(2).max(16).next_power_of_two();
-        if capacity > self.buckets.len() {
-            self.buckets.resize(capacity, ReadBucket::default());
-        }
-        self.generation = self.generation.wrapping_add(1);
-        if self.generation == 0 {
-            self.buckets.fill(ReadBucket::default());
-            self.generation = 1;
-        }
-    }
-    #[inline]
-    fn insert(&mut self, key: u128) -> bool {
-        let mixed = (key as u64) ^ ((key >> 64) as u64).wrapping_mul(0x517cc1b727220a95);
-        let hash = mixed.rotate_left(26).wrapping_mul(0x517cc1b727220a95);
-        let mask = self.buckets.len() - 1;
-        let mut slot = (hash ^ (hash >> 32)) as usize & mask;
-        loop {
-            let b = &mut self.buckets[slot];
-            if b.generation != self.generation {
-                *b = ReadBucket {
-                    low: key as u64,
-                    high: (key >> 64) as u32,
-                    generation: self.generation,
-                };
-                return true;
-            }
-            if b.low == key as u64 && b.high == (key >> 64) as u32 {
-                return false;
-            }
-            slot = (slot + 1) & mask;
-        }
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-struct ReadWord {
-    bits: u64,
-    generation: u32,
 }

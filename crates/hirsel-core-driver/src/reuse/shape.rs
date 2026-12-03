@@ -13,36 +13,78 @@ pub(crate) struct ItemDigest {
 /// These digests use spellings and item-relative offsets, independent of interning.
 pub(crate) type FileHeaders = BTreeMap<ContentHash, Arc<[ItemDigest]>>;
 
-fn item_digests(module: &ModuleInput) -> Arc<[ItemDigest]> {
+/// The framed tokens of the current header. Body identity reads source bytes
+/// directly, so bodies need neither framed bytes nor a token offset table.
+#[derive(Default)]
+pub(super) struct HeaderTokens {
+    bytes: Vec<u8>,
+    offsets: Vec<usize>,
+}
+
+impl HeaderTokens {
+    pub(super) fn encode(&mut self, item: Item<'_>, range: Range<u32>) -> ContentHash {
+        self.bytes.clear();
+        self.offsets.clear();
+        for token in &item.tree.tokens[range.start as usize..range.end as usize] {
+            self.offsets.push(self.bytes.len());
+            if !token.kind.is_trivia() && token.kind != TokenKind::Eof {
+                let text =
+                    &item.text.as_bytes()[token.span.start as usize..token.span.end as usize];
+                self.bytes
+                    .extend_from_slice(&(text.len() as u64 + 1).to_le_bytes());
+                self.bytes.push(token.kind as u8);
+                self.bytes.extend_from_slice(text);
+            }
+        }
+        self.offsets.push(self.bytes.len());
+        let domain = if item.range.has_errors {
+            "hirsel.header-tokens.syntax-refused.v1"
+        } else {
+            "hirsel.header-tokens.v2"
+        };
+        ContentHash::of_parts(domain, [self.bytes.as_slice()])
+    }
+
+    pub(super) fn slice(&self, from: usize, to: usize) -> &[u8] {
+        &self.bytes[self.offsets[from]..self.offsets[to]]
+    }
+}
+
+fn item_digests(module: &ModuleInput, need_names: bool) -> Arc<[ItemDigest]> {
     let mut bindings = Vec::new();
+    let mut framed = HeaderTokens::default();
     module
         .syntax
         .items()
         .map(|item| {
             let end = header_end(item);
             let tokens = header_tokens(item, end);
-            let header = header_identity(item, tokens.clone());
+            let header = framed.encode(item, tokens.clone());
             // Function parameter and result types never enter the name index.
             // Every other declaration keeps its full header (including clone
             // hooks, constant expressions, variants and generated makers).
-            let root = item.tree.node(item.root);
-            let names = match (root.kind, root.token) {
-                (NodeKind::Function, Some(token)) if !item.range.has_errors => {
-                    ContentHash::of_parts(
-                        "hirsel.function-name.v1",
-                        [
-                            &[hirsel_core_resolve::Visibility::of_item(item) as u8][..],
-                            item.tree.token_text(item.text, token).as_bytes(),
-                        ],
-                    )
+            let names = if need_names {
+                let root = item.tree.node(item.root);
+                match (root.kind, root.token) {
+                    (NodeKind::Function, Some(token)) if !item.range.has_errors => {
+                        ContentHash::of_parts(
+                            "hirsel.function-name.v1",
+                            [
+                                &[hirsel_core_resolve::Visibility::of_item(item) as u8][..],
+                                item.tree.token_text(item.text, token).as_bytes(),
+                            ],
+                        )
+                    }
+                    _ => header,
                 }
-                _ => header,
+            } else {
+                header
             };
             ItemDigest {
                 names,
                 end,
                 header,
-                signature: signature_identity(item, tokens, header, &mut bindings),
+                signature: signature_identity(item, tokens, header, &framed, &mut bindings),
                 source: body_identity(item),
             }
         })
@@ -85,11 +127,11 @@ impl Shape {
                     let value = prior
                         .remove(&key)
                         .or_else(|| next.get(&key).cloned())
-                        .unwrap_or_else(|| item_digests(m));
+                        .unwrap_or_else(|| item_digests(m, true));
                     next.insert(key, Arc::clone(&value));
                     value
                 } else {
-                    item_digests(m)
+                    item_digests(m, false)
                 };
                 for item in row.iter() {
                     parts.part_byte_slice(1, &item.header.0);

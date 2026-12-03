@@ -59,7 +59,7 @@ const ANNEX_MAGIC: &[u8] = b"HIRANNEX\0\x08\x00";
 const SIGNATURE_DOMAIN: &str = "hirsel.code-signature.v2";
 
 mod plan;
-pub use plan::RetainedReach;
+pub use plan::{FastReach, RetainedReach};
 mod results;
 use results::results;
 mod charge;
@@ -356,12 +356,10 @@ impl<'m> ModuleOrder<'m> {
             }) {
                 break;
             }
-            let mut shape = Shape::clone(original);
-            shape.map_refs(&mut |ty| {
+            original.for_each_ref(&mut |ty| {
                 if reserve(meter, &mut pending, 1) {
                     pending.push(ty.index());
                 }
-                ty
             });
         }
     }

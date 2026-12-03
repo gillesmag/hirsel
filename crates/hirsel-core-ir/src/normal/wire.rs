@@ -674,6 +674,9 @@ macro_rules! tags {
 
 impl Wire for DefPath {
     fn write(&self, out: &mut Write<'_, '_, '_>) {
+        if out.module.planning {
+            return;
+        }
         if out.closure {
             self.0.write(out);
         } else {

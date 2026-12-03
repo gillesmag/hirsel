@@ -249,7 +249,7 @@ impl Emitter {
         let mut key =
             self.module.instances[self.module.functions[raw.index()].instance.index()].clone();
         key.definition.0.name.push_str("$pack_export");
-        if let Some(&existing) = self.funcs.get(&key) {
+        if let Some(existing) = self.find_func(&key) {
             return Some(existing);
         }
         let TyKind::Fn(source_params, result, _, Callable::Plain) = t.kind(ty).clone() else {

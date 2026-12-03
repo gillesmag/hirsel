@@ -642,7 +642,7 @@ impl<'a> Program<'a> {
         resolutions: Vec<Vec<std::sync::Arc<Resolution>>>,
         library: Option<(&Library, &'a dyn DataDeclarations)>,
     ) -> Self {
-        Self::declare_cached(index, modules, resolutions, library, None)
+        Self::declare_cached_branches(index, modules, resolutions, library, None, true)
     }
 
     pub fn declare_cached(
@@ -656,8 +656,23 @@ impl<'a> Program<'a> {
             &[hirsel_core_ids::ContentHash],
         )>,
     ) -> Self {
+        let all_branches = cache.is_none();
+        Self::declare_cached_branches(index, modules, resolutions, library, cache, all_branches)
+    }
+
+    pub fn declare_cached_branches(
+        index: &'a NameIndex,
+        modules: &'a [ModuleInput],
+        resolutions: Vec<Vec<std::sync::Arc<Resolution>>>,
+        library: Option<(&Library, &'a dyn DataDeclarations)>,
+        cache: Option<(
+            &mut SignatureCache,
+            hirsel_core_ids::ContentHash,
+            &[hirsel_core_ids::ContentHash],
+        )>,
+        all_branches: bool,
+    ) -> Self {
         crate::cost_scope!("phase", "declaration summaries");
-        let dev = cache.is_some();
         let mut cache = cache;
         let restored = cache
             .as_ref()
@@ -698,12 +713,14 @@ impl<'a> Program<'a> {
         p.bind_codec_makers();
         if within_limits {
             p.validate_headers();
-            p.prepare_constant_branches(!dev);
+            p.prepare_constant_branches(all_branches);
             test_functions::check(&mut p);
         }
 
         for f in p.fns.base_len()..p.fns.len() {
-            let toolchain = p.index.supplied_by_toolchain(&p.fns[f].path.0.package);
+            let module_id = p.modules[p.fns[f].at.module as usize].id;
+            let toolchain =
+                p.index.packages[p.index.module_package(module_id).0 as usize].toolchain;
             p.core_operations
                 .push(body::core_ops::binding(&p.fns[f], toolchain));
         }

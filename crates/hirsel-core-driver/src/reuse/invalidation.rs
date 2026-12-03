@@ -13,14 +13,15 @@ pub(super) struct Changed {
 impl Keys {
     /// The definitions whose signatures a body reads directly: its own header,
     /// every resolved name and every non-negative lookup result, each once.
-    pub(super) fn signature_start(
+    pub(super) fn signature_start_into(
         &self,
         index: &NameIndex,
         module: ModuleId,
         own: DefinitionId,
         resolution: &Resolution,
-    ) -> Vec<usize> {
-        let mut pending = Vec::with_capacity(1 + resolution.names.len() + resolution.reads.len());
+        pending: &mut Vec<usize>,
+    ) {
+        pending.clear();
         let mut reads = self.signature_reads.borrow_mut();
         let epoch = reads.begin(index.definitions.len());
         let mut insert = |id: DefinitionId| {
@@ -54,6 +55,16 @@ impl Keys {
                 LookupResult::Ambiguous | LookupResult::Missing => {}
             }
         }
+    }
+    pub(super) fn signature_start(
+        &self,
+        index: &NameIndex,
+        module: ModuleId,
+        own: DefinitionId,
+        resolution: &Resolution,
+    ) -> Vec<usize> {
+        let mut pending = Vec::new();
+        self.signature_start_into(index, module, own, resolution, &mut pending);
         pending.sort_unstable();
         pending
     }

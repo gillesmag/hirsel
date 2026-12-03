@@ -274,8 +274,8 @@ pub(crate) enum Framed {
     /// A body's head entry (the head and the module's hash) and its IR
     /// entry (the module and its debug rows).
     Body {
-        head: Vec<u8>,
-        ir: Vec<u8>,
+        head: Arc<[u8]>,
+        ir: Arc<[u8]>,
     },
 }
 pub(crate) struct ArchiveWriter {
@@ -691,32 +691,40 @@ impl Store {
         hirsel_core_front::cost_scope!("non-check", "archive write and digest");
         ContentHash::of_parts(IR, [ir])
     }
-    /// A body record: `head`, then the encoded module `ir` and its encoded
-    /// debug rows. Returns its address, the module's hash and the entries.
-    /// The address covers the head and the module's hash, never the IR, so
-    /// a body's head names it whatever debug rows ride with its module.
+    /// A body record: `head` (whose buffer receives the trailing 32-byte module
+    /// hash), then `ir_buf` holding `ir_len` bytes of encoded module followed by
+    /// its encoded debug rows. Returns its address, the module's hash and the
+    /// entries without copying the buffers a second time.
+    pub(crate) fn frame_body_from_bufs(
+        head: &mut Vec<u8>,
+        ir_buf: &[u8],
+        ir_len: usize,
+    ) -> (ContentHash, ContentHash, Framed) {
+        let ir_hash = Self::ir_hash(&ir_buf[..ir_len]);
+        head.extend_from_slice(&ir_hash.0);
+        hirsel_core_front::cost_scope!("non-check", "archive write and digest");
+        let address = ContentHash::of_parts(BODY, [&head[..]]);
+        (
+            address,
+            ir_hash,
+            Framed::Body {
+                head: Arc::from(head.as_slice()),
+                ir: Arc::from(ir_buf),
+            },
+        )
+    }
+    #[cfg(test)]
     pub(crate) fn frame_body(
         head: &[u8],
         ir: &[u8],
         rows: &[u8],
     ) -> (ContentHash, ContentHash, Framed) {
-        let ir_hash = Self::ir_hash(ir);
-        let mut head_entry = Vec::with_capacity(head.len() + 32);
-        head_entry.extend_from_slice(head);
-        head_entry.extend_from_slice(&ir_hash.0);
-        hirsel_core_front::cost_scope!("non-check", "archive write and digest");
-        let address = ContentHash::of_parts(BODY, [&head_entry[..]]);
-        let mut ir_entry = Vec::with_capacity(ir.len() + rows.len());
-        ir_entry.extend_from_slice(ir);
-        ir_entry.extend_from_slice(rows);
-        (
-            address,
-            ir_hash,
-            Framed::Body {
-                head: head_entry,
-                ir: ir_entry,
-            },
-        )
+        let mut head_buf = Vec::with_capacity(head.len() + 32);
+        head_buf.extend_from_slice(head);
+        let mut ir_buf = Vec::with_capacity(ir.len() + rows.len());
+        ir_buf.extend_from_slice(ir);
+        ir_buf.extend_from_slice(rows);
+        Self::frame_body_from_bufs(&mut head_buf, &ir_buf, ir.len())
     }
     /// A body record read back under its address: its IR entry and the
     /// module's hash its head entry carries. Either missing or damaged is
@@ -765,8 +773,8 @@ impl Store {
         match framed {
             Framed::Record(payload) => self.put_entry(kind::RECORD, hash, Arc::from(payload)),
             Framed::Body { head, ir } => {
-                self.put_entry(kind::IR, hash, Arc::from(ir))?;
-                self.put_entry(kind::HEAD, hash, Arc::from(head))
+                self.put_entry(kind::IR, hash, ir)?;
+                self.put_entry(kind::HEAD, hash, head)
             }
         }
     }

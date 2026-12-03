@@ -5,10 +5,6 @@ pub struct LexOutput {
     pub tokens: Vec<Token>,
     pub significant: Vec<usize>,
     pub diagnostics: Vec<Diagnostic>,
-    /// Length-framed semantic token bytes, shared by body and header reuse keys.
-    pub canonical: Vec<u8>,
-    /// Canonical byte offsets before each token and after the final token.
-    pub canonical_offsets: Vec<u32>,
 }
 pub fn lex(text: &str, symbols: &mut Symbols) -> LexOutput {
     lex_derived(text, symbols, usize::MAX)
@@ -135,8 +131,6 @@ impl<'a> Scanner<'a, &'a mut Symbols, false> {
                 tokens: Vec::with_capacity(bytes.len() / 2 + 1),
                 significant: Vec::with_capacity(bytes.len() / 2 + 1),
                 diagnostics: vec![],
-                canonical: Vec::with_capacity(bytes.len() + 8),
-                canonical_offsets: vec![0],
             },
             symbols,
             first_error: None,
@@ -154,9 +148,6 @@ impl<'a> Scanner<'a, &'a mut Symbols, false> {
             symbol: sym::NONE,
             line_before: self.newline,
         });
-        self.output
-            .canonical_offsets
-            .push(self.output.canonical.len() as u32);
         self.output
     }
 }
@@ -188,21 +179,6 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
             symbol,
             line_before: self.newline,
         });
-        if !DATA && !kind.is_trivia() && !matches!(kind, TokenKind::Eof) {
-            let length = (self.pos - start + 1) as u64;
-            self.output
-                .canonical
-                .extend_from_slice(&length.to_le_bytes());
-            self.output.canonical.push(kind as u8);
-            self.output
-                .canonical
-                .extend_from_slice(&self.bytes[start..self.pos]);
-        }
-        if !DATA {
-            self.output
-                .canonical_offsets
-                .push(self.output.canonical.len() as u32);
-        }
         // No token spans a line feed (LANG-1), so only whitespace sets the flag.
         if !kind.is_trivia() {
             self.newline = false;

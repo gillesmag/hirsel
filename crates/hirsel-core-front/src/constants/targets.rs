@@ -174,6 +174,7 @@ impl Program<'_> {
             parts: self.constant_parts.len() - self.constant_parts.base_len(),
             strings: self.constant_strings.len() - self.constant_strings.base_len(),
         });
+        self.check_all_event_limits();
         if all {
             for m in self.library_modules..self.modules.len() {
                 for i in 0..self.modules[m].syntax.items().len() {
@@ -186,7 +187,7 @@ impl Program<'_> {
         }
     }
 
-    /// A selected dev body needs only its own branch values. The declaration
+    /// A selected body needs only its own branch values. The declaration
     /// record ends before the values and scratch types this evaluation appends.
     pub fn decide_body_branches(&mut self, f: usize) {
         if self.branch_base.is_some() {
@@ -204,10 +205,6 @@ impl Program<'_> {
             let want = match item.tree.node(n).kind {
                 NodeKind::Match => None,
                 NodeKind::If => Some(BOOL),
-                NodeKind::Call => {
-                    self.check_event_limit_arguments(at, n);
-                    continue;
-                }
                 _ => continue,
             };
             let head = item.tree.children(n)[0];

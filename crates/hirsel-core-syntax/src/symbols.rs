@@ -153,6 +153,8 @@ pub struct Symbols {
     index: FxHashMap<Arc<str>, Symbol>,
     #[serde(skip)]
     single: [Symbol; 128],
+    #[serde(skip)]
+    has_pkg_qualifier: bool,
 }
 fn empty_single() -> [Symbol; 128] {
     [sym::NONE; 128]
@@ -167,17 +169,24 @@ impl<'de> serde::Deserialize<'de> for Symbols {
         let base = wire.strings.base_len();
         let known = Self::default();
         let mut index = known.index;
+        let mut has_pkg_qualifier = false;
         index.extend(
             wire.strings
                 .own_iter()
                 .enumerate()
                 .filter(|(_, s)| !s.is_empty())
-                .map(|(i, s)| (s.clone(), Symbol((base + i) as u32))),
+                .map(|(i, s)| {
+                    if s.starts_with("pkg$") {
+                        has_pkg_qualifier = true;
+                    }
+                    (s.clone(), Symbol((base + i) as u32))
+                }),
         );
         Ok(Self {
             strings: wire.strings,
             index,
             single: known.single,
+            has_pkg_qualifier,
         })
     }
 }
@@ -336,6 +345,7 @@ impl Default for Symbols {
                 .map(|(i, s)| (s.clone(), Symbol(i as u32)))
                 .collect(),
             strings: strings.into(),
+            has_pkg_qualifier: false,
         }
     }
 }
@@ -356,7 +366,12 @@ impl Symbols {
             strings: writer.indexed_table(&self.strings)?,
             index: known.index,
             single: known.single,
+            has_pkg_qualifier: false,
         })
+    }
+    #[inline(always)]
+    pub fn has_own_pkg_qualifier(&self) -> bool {
+        self.has_pkg_qualifier
     }
     pub fn intern(&mut self, text: &str) -> Symbol {
         let single = match text.as_bytes() {
@@ -373,21 +388,26 @@ impl Symbols {
         }
         let id = if let Some(&id) = self.index.get(text) {
             id
-        } else if let Some(row) = self.strings.find_published(text) {
-            let id = Symbol(row);
-            self.index.insert(Arc::from(text), id);
-            id
         } else {
-            let id = Symbol(
-                self.strings
-                    .len()
-                    .try_into()
-                    .expect("symbol table exceeds address space"),
-            );
-            let text: Arc<str> = Arc::from(text);
-            self.strings.push(text.clone());
-            self.index.insert(text, id);
-            id
+            if text.starts_with("pkg$") {
+                self.has_pkg_qualifier = true;
+            }
+            if let Some(row) = self.strings.find_published(text) {
+                let id = Symbol(row);
+                self.index.insert(Arc::from(text), id);
+                id
+            } else {
+                let id = Symbol(
+                    self.strings
+                        .len()
+                        .try_into()
+                        .expect("symbol table exceeds address space"),
+                );
+                let text: Arc<str> = Arc::from(text);
+                self.strings.push(text.clone());
+                self.index.insert(text, id);
+                id
+            }
         };
         if let Some(b) = single {
             self.single[b] = id;
@@ -586,6 +606,7 @@ mod tests {
             strings: reader.table(descriptor).unwrap(),
             index: FxHashMap::default(),
             single: original.single,
+            has_pkg_qualifier: false,
         };
         let own = published.intern("own_name");
         let wire = serde_json::to_value(&published).unwrap();

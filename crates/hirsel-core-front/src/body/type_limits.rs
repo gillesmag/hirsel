@@ -91,16 +91,34 @@ impl Cx<'_, '_, '_> {
             }
         }
         if callee.body.is_some() {
-            let arguments = types
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &ty)| {
-                    self.type_limits
-                        .columns
-                        .argument(&self.p.decls, &mut self.t, ty)
-                        .map(|arg| (i as u32, arg))
-                })
-                .collect::<Vec<_>>();
+            let mut arguments = Vec::new();
+            for (i, &ty) in types.iter().enumerate() {
+                let shared = self.closed_type_facts.get(ty.0 as usize);
+                if let Some(facts) = shared
+                    && facts
+                        .columns_none
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                        == 1
+                {
+                    continue;
+                }
+                match self
+                    .type_limits
+                    .columns
+                    .argument(&self.p.decls, &mut self.t, ty)
+                {
+                    Some(arg) => arguments.push((i as u32, arg)),
+                    None => {
+                        if let Some(facts) = shared
+                            && !has_param(&self.p.types, ty)
+                        {
+                            facts
+                                .columns_none
+                                .store(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
             if !arguments.is_empty() {
                 self.out.columns.calls.push(crate::ColumnsCall {
                     callee: callee.path.clone(),
@@ -138,7 +156,17 @@ impl Cx<'_, '_, '_> {
 
     /// Admit a type before a query walks its expanded tree or renders its name.
     pub(super) fn admit_type(&mut self, ty: TyId, n: NodeId) -> bool {
-        if ty <= HOLE || self.type_limits.admitted.contains(&ty) {
+        if ty <= HOLE {
+            return true;
+        }
+        let shared = self.closed_type_facts.get(ty.0 as usize);
+        if let Some(facts) = shared
+            && facts.admitted.load(std::sync::atomic::Ordering::Relaxed) == 1
+            && self.out.resource_refusal.is_none()
+        {
+            return true;
+        }
+        if self.type_limits.admitted.contains(&ty) {
             return true;
         }
         if self.out.resource_refusal.is_some() {
@@ -181,6 +209,13 @@ impl Cx<'_, '_, '_> {
                     return false;
                 }
                 self.type_limits.admitted.insert(ty);
+                if let Some(facts) = shared
+                    && !has_param(&self.p.types, ty)
+                {
+                    facts
+                        .admitted
+                        .store(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 return true;
             }
         };

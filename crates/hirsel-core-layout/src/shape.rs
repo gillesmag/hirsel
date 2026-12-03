@@ -442,6 +442,38 @@ impl FieldTy {
             | FieldTy::FrozenBytes => false,
         }
     }
+    /// Visit every row this field names, in field order, without cloning.
+    pub fn for_each_ref(&self, f: &mut impl FnMut(TypeRef)) {
+        match self {
+            FieldTy::Inline(id)
+            | FieldTy::Box(id)
+            | FieldTy::Rc(id)
+            | FieldTy::Arc(id)
+            | FieldTy::Shared(id)
+            | FieldTy::RegionRef(id)
+            | FieldTy::Link(id) => f(*id),
+            FieldTy::Seq(ty)
+            | FieldTy::Columns(ty)
+            | FieldTy::Array(ty, _)
+            | FieldTy::View(ty)
+            | FieldTy::Locator(ty)
+            | FieldTy::FixedSpan(ty)
+            | FieldTy::SeqSpan(ty)
+            | FieldTy::IndexedSpan(ty) => ty.for_each_ref(f),
+            FieldTy::Map(k, v) => {
+                k.for_each_ref(f);
+                v.for_each_ref(f);
+            }
+            FieldTy::Scalar(_)
+            | FieldTy::Vector(_)
+            | FieldTy::Fn
+            | FieldTy::OwnFn
+            | FieldTy::Borrow
+            | FieldTy::Handle(_)
+            | FieldTy::Text
+            | FieldTy::FrozenBytes => {}
+        }
+    }
     /// Rewrite every row this field names, in field order.
     pub fn map_refs(&mut self, f: &mut impl FnMut(TypeRef) -> TypeRef) {
         match self {
@@ -553,6 +585,19 @@ impl Shape {
                     .iter()
                     .any(|c| c.fields.iter().any(|x| x.ty.names_row())),
             }
+    }
+    /// Visit every row the body names, in field order, then the rows `held` names.
+    pub fn for_each_ref(&self, f: &mut impl FnMut(TypeRef)) {
+        match &self.body {
+            Body::Record(fields) => fields.iter().for_each(|x| x.ty.for_each_ref(f)),
+            Body::Variant(cases) => cases
+                .iter()
+                .flat_map(|c| &c.fields)
+                .for_each(|x| x.ty.for_each_ref(f)),
+        }
+        if let Some(held) = &self.held {
+            held.for_each_ref(f);
+        }
     }
     /// Rewrite every row the body names, in field order, then the rows `held` names.
     pub fn map_refs(&mut self, f: &mut impl FnMut(TypeRef) -> TypeRef) {

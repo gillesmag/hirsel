@@ -167,12 +167,11 @@ impl Emitter {
             && c.rows.iter().all(|(f, _)| !self.rows.contains_key(f))
             && c.open_instances
                 .iter()
-                .all(|&i| !self.funcs.contains_key(&c.instances[i]))
+                .all(|&i| self.find_func(&c.instances[i]).is_none())
             && c.open_signatures.iter().all(|&i| {
-                !self
-                    .source_signatures
-                    .signatures
-                    .contains_key(&(c.signatures[i].clone(), c.conventions[i].clone()))
+                self.source_signatures
+                    .find(&self.module, &c.signatures[i], &c.conventions[i])
+                    .is_none()
             })
     }
 
@@ -300,14 +299,14 @@ impl Emitter {
         if now[0] - funcs != n || now[3] - interned != signatures_added.len() {
             return None;
         }
-        let mut conventions = vec![None; signatures_added.len()];
-        if now[3] > interned {
-            for ((_, abi), id) in &self.source_signatures.signatures {
-                if id.0 >= signatures {
-                    conventions[(id.0 - signatures) as usize] = Some(abi.clone());
-                }
-            }
-        }
+        let conventions = if now[3] > interned {
+            self.source_signatures
+                .conventions
+                .get(m.signatures..m.signatures + signatures_added.len())?
+                .to_vec()
+        } else {
+            vec![]
+        };
         // An added entry naming a row or function held before `m` is the module's.
         let rows_added: Vec<(usize, FuncId)> = if now[1] > defined {
             self.rows
@@ -330,7 +329,6 @@ impl Emitter {
         if rows_added.len() != now[1] - defined || program_type_rows.len() != now[2] - typed {
             return None;
         }
-        let conventions: Option<Vec<SignatureAbi>> = conventions.into_iter().collect();
         let recipes = self
             .recipes
             .get(m.rows..)
@@ -355,7 +353,7 @@ impl Emitter {
                 .filter(|&i| names_no_row(&signatures_added[i]))
                 .collect(),
             signatures: signatures_added,
-            conventions: conventions?,
+            conventions,
             open_instances: (0..instances_added.len())
                 .filter(|&i| instances_added[i].arguments.is_empty())
                 .collect(),
@@ -405,15 +403,15 @@ impl Emitter {
             .iter()
             .zip(&c.conventions)
             .map(|(s, abi)| {
-                let key = (map_rows(s, row), abi.clone());
+                let mapped = map_rows(s, row);
                 let found = places(s)
                     .all(held)
-                    .then(|| self.source_signatures.signatures.get(&key))
+                    .then(|| self.source_signatures.find(&self.module, &mapped, abi))
                     .flatten();
                 match found {
-                    Some(&id) => id,
+                    Some(id) => id,
                     None => {
-                        fresh_signatures.push(key);
+                        fresh_signatures.push((mapped, abi.clone()));
                         next += 1;
                         SigId(next - 1)
                     }
@@ -421,25 +419,28 @@ impl Emitter {
             })
             .collect();
         let (mut next, mut fresh_functions) = (functions, vec![]);
+        let mut arg_buf = Vec::new();
         let func_at: Vec<FuncId> = c
             .instances
             .iter()
             .enumerate()
             .map(|(i, k)| {
-                let key = InstanceKey {
-                    definition: k.definition.clone(),
-                    arguments: k.arguments.iter().map(|&a| row(a)).collect(),
-                    dictionaries: k.dictionaries.clone(),
-                };
+                arg_buf.clear();
+                arg_buf.extend(k.arguments.iter().map(|&a| row(a)));
                 let found = k
                     .arguments
                     .iter()
                     .all(|&a| held(a))
-                    .then(|| self.funcs.get(&key))
+                    .then(|| self.find_func_parts(&k.definition, &arg_buf, &k.dictionaries))
                     .flatten();
                 match found {
-                    Some(&f) => f,
+                    Some(f) => f,
                     None => {
+                        let key = InstanceKey {
+                            definition: k.definition.clone(),
+                            arguments: arg_buf.clone(),
+                            dictionaries: k.dictionaries.clone(),
+                        };
                         fresh_functions.push((i, key));
                         next += 1;
                         FuncId(next - 1)
@@ -509,18 +510,15 @@ impl Emitter {
                 self.recipes.push(Arc::new(r));
             }
         }
-        for (key, id) in fresh_signatures.into_iter().zip(signatures..) {
+        for ((sig, abi), id) in fresh_signatures.into_iter().zip(signatures..) {
             let id = SigId(id);
-            self.module.signatures.push(key.0.clone());
-            if key.1.result || key.1.params.iter().any(|x| *x) {
-                self.source_signatures.abis.insert(id, key.1.clone());
-            }
-            self.source_signatures.signatures.insert(key, id);
+            self.source_signatures.insert_existing(id, &sig, abi);
+            self.module.signatures.push(sig);
         }
         for ((i, key), n) in fresh_functions.into_iter().zip(0..) {
             let f = &c.functions[i];
             let id = FuncId(functions + n);
-            self.module.instances.push(key.clone());
+            self.module.instances.push(key);
             self.module.functions.push(hirsel_core_ir::Function {
                 instance: hirsel_core_ir::InstanceId(instances + n),
                 signature: sig_at[f.signature.index()],
@@ -531,7 +529,7 @@ impl Emitter {
             });
             self.source_signatures
                 .remember(id, sig_at[c.source_signatures[i].index()]);
-            self.funcs.insert(key, id);
+            self.insert_func(id);
         }
         for &i in &fresh_rows {
             let s = shape(i);
@@ -630,20 +628,19 @@ impl Emitter {
         for &(ty, r) in &c.program_type_rows {
             self.program_type_rows.insert(ty, row(r));
         }
-        for (i, k) in c.instances.iter().enumerate() {
+        for i in 0..c.instances.len() {
             let f = function(FuncId(i as u32));
-            self.funcs.insert(key(k), f);
+            self.insert_func(f);
             self.source_signatures
                 .remember(f, signature(c.source_signatures[i]));
         }
-        for (i, (s, abi)) in c.signatures.iter().zip(&c.conventions).enumerate() {
+        for (i, abi) in c.conventions.iter().enumerate() {
             let id = signature(SigId(i as u32));
-            if abi.result || abi.params.iter().any(|x| *x) {
-                self.source_signatures.abis.insert(id, abi.clone());
-            }
-            self.source_signatures
-                .signatures
-                .insert((renumber(s, rows), abi.clone()), id);
+            self.source_signatures.insert_existing(
+                id,
+                &self.module.signatures[id.index()],
+                abi.clone(),
+            );
         }
         TypeRef(c.row.0 + rows)
     }
@@ -681,15 +678,12 @@ impl Closure {
             return None;
         }
         let functions = e.module.functions.len();
-        let mut conventions = vec![None; e.module.signatures.len()];
-        for ((_, abi), id) in std::mem::take(&mut e.source_signatures.signatures) {
-            conventions[id.index()] = Some(abi);
-        }
-        let interned = conventions.iter().all(Option::is_some)
+        let interned = e.source_signatures.signatures.len() == e.module.signatures.len()
+            && e.source_signatures.conventions.len() == e.module.signatures.len()
             && e.funcs.len() == functions
             && e.funcs
-                .values()
-                .all(|f| e.module.functions[f.index()].instance.index() == f.index());
+                .iter()
+                .all(|&(_, f)| e.module.functions[f.index()].instance.index() == f.index());
         let source_signatures: Option<Vec<SigId>> = (0..functions)
             .map(|f| e.source_signatures.get(FuncId(f as u32)))
             .collect();
@@ -706,7 +700,7 @@ impl Closure {
             row,
             recipes: e.recipes,
             source_signatures,
-            conventions: conventions.into_iter().flatten().collect(),
+            conventions: e.source_signatures.conventions,
             rows: e.rows.into_iter().collect(),
             program_type_rows: e.program_type_rows.into_iter().collect(),
             types: e.module.types,

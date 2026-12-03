@@ -49,17 +49,23 @@ pub(crate) fn check(
         stack: hirsel_guard::JOB_STACK,
     };
     hirsel_guard::in_order_on(pool, bodies, |body: BodyCheck| {
+        thread_local! {
+            static EMITTER: std::cell::RefCell<Emitter> = std::cell::RefCell::new(Emitter::new());
+        }
         let fd = &p.fns[body.f];
-        let mut emitter = Emitter::new();
-        let (check, types) = match (editing, body.refused) {
-            (_, true) => (CoreCheck::default(), None),
-            (true, false) => {
-                let (check, types) = p.check_lower_editor(body.f, &mut emitter);
-                (check, Some(types))
-            }
-            (false, false) => (p.check_lower(body.f, &mut emitter), None),
-        };
-        emitter.seal();
+        let (check, types, module) = EMITTER.with_borrow_mut(|emitter| {
+            let (check, types) = match (editing, body.refused) {
+                (_, true) => (CoreCheck::default(), None),
+                (true, false) => {
+                    let (check, types) = p.check_lower_editor(body.f, emitter);
+                    (check, Some(types))
+                }
+                (false, false) => (p.check_lower(body.f, emitter), None),
+            };
+            emitter.seal();
+            let module = emitter.take_module_and_reset();
+            (check, types, module)
+        });
         let incomplete: Vec<Incomplete> = check
             .gaps
             .iter()
@@ -73,7 +79,7 @@ pub(crate) fn check(
         let mut product = DefinitionProduct::fresh(
             fd.path.clone(),
             check,
-            emitter.module,
+            module,
             body.key,
             anchors,
             incomplete,
@@ -109,7 +115,9 @@ pub(crate) fn capture_anchors(
         let Some(at) = crate::item_at(site) else {
             return;
         };
-        if let Some(path) = anchors.get(&at) {
+        if !captured.contains_key(&at)
+            && let Some(path) = anchors.get(&at)
+        {
             captured.insert(at, path.clone());
         }
     };
