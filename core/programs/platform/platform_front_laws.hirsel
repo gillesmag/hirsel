@@ -948,3 +948,43 @@ fn edge_ticket_key_rotation_and_expiry(n: Net, r: Random, tasks: Tasks, c: Clock
     }
     Ok(())
 }
+
+@test
+fn front_refusals_name_policy_and_ip_challenge(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let empty_http: operator.Forward = Http(list.new())
+    let bad_policy = group_with_front("empty-http", "127.0.0.1:8085",
+        front_with("empty.example", clone(empty_http)))
+    let Error(e1) = add_group(mut r.h, bad_policy) else {
+        fail("empty HTTP route list was admitted")
+    }
+    let FrontConfig(InvalidPolicy) = view e1 else {
+        fail("empty HTTP route list did not return InvalidPolicy")
+    }
+    expect(refused_text(e1) == "an HTTP front requires at least one valid route policy",
+        "InvalidPolicy refusal text must name the empty or invalid route policy")
+    let mut reg = registration("empty-op", "/empty-op")
+    reg.listen = "127.0.0.1:8086"
+    reg.fronts = [front_with("empty-op.example", take empty_http)]
+    let d = request_id(1u64)
+    let conn = register_as(mut r, d, take reg)
+    let Some(FailedPhase(InvalidClass, why, _)) = phase_on(r, conn) else {
+        fail("operator registration with empty HTTP route list was not refused")
+    }
+    expect(why == "an HTTP front requires at least one valid route policy",
+        "operator refusal did not preserve the InvalidPolicy explanation")
+    let mut ip_names: List[operator.FrontName] = list.new()
+    list.push(mut ip_names, operator.FrontName(name: "127.0.0.1", challenge: Some(Dns01)))
+    let ip_dns = group_with_front("ip-dns", "127.0.0.1:8087",
+        operator.Front(names: take ip_names, forward: Http(runner.edge_default_routes())))
+    let Error(e2) = add_group(mut r.h, ip_dns) else {
+        fail("DNS-01 challenge on IP address was admitted")
+    }
+    let FrontConfig(ChallengeForIp(ip)) = view e2 else {
+        fail("DNS-01 challenge on IP address did not return ChallengeForIp")
+    }
+    expect(ip == "127.0.0.1", "ChallengeForIp did not name the IP address")
+    expect(refused_text(e2) == "DNS-01 challenge is not valid for IP address: 127.0.0.1",
+        "ChallengeForIp refusal text must name the IP address")
+    Ok(())
+}

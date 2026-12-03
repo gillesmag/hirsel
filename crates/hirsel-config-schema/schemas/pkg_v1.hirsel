@@ -382,6 +382,9 @@ fn deploy_problem(d: Deploy) -> Option[String] {
         map.insert(mut params, take param, true)
     }
     if let Some(routes) = d.edge_policy {
+        if list.len(routes) == 0 {
+            return Some("edge_policy needs at least one route")
+        }
         let mut seen: Map[(String, String), bool] = map.new()
         for route in routes {
             let path = match route.policy.prefix {

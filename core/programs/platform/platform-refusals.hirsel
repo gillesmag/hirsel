@@ -60,8 +60,10 @@ pub fn refused_text(e: Refused) -> String {
         FrontConfig(InvalidName(name)) => "invalid SNI name: \(name)",
         FrontConfig(NoNames) => "a front needs at least one SNI name",
         FrontConfig(InvalidListener(addr)) => "invalid front listener: \(addr)",
+        FrontConfig(InvalidPolicy) => "an HTTP front requires at least one valid route policy",
+        FrontConfig(ChallengeForIp(name)) =>
+            "DNS-01 challenge is not valid for IP address: \(name)",
         FrontConfig(TableFull) => "the edge routing table is full",
-        FrontConfig(_) => "invalid front configuration",
         WrongIncarnation(_) => "signed for another incarnation of this node",
         Stale(_) => "a stale assignment generation",
         NoCredentials => "NoCredentials",

@@ -9,7 +9,7 @@ fn refused_of(r: platform.Refused) -> Refused {
         Missing(what) => Failed(string.from(what)),
         Denied(why) => Failed(string.from(why)),
         Store(e) => Failed(store_text("catalog store: ", e)),
-        FrontConfig(_) => Failed("invalid front configuration"),
+        FrontConfig(_) => Failed(platform.refused_text(r)),
         WrongIncarnation(_) => Failed("signed for another incarnation of this node"),
         Stale(_) => Failed("a stale assignment generation"),
         Place(_) => Failed("the group or the Place is recorded under another Place"),

@@ -302,6 +302,24 @@ fn deployment_stack_checks_dependencies_and_routes() {
             route("headers:[]").replace("/api", "/api/../private"),
             "path",
         ),
+        (
+            stack.replace("places: [],", "places: [], edge_policy: Some([]),"),
+            "edge_policy",
+        ),
+        (
+            stack.replace(
+                r#"serve: Some([Http(["orders.example"])]),"#,
+                "serve: Some([]),",
+            ),
+            "serve",
+        ),
+        (
+            stack.replace(
+                r#"serve: Some([Http(["orders.example"])]),"#,
+                "serve: Some([Http([])]),",
+            ),
+            "hostname",
+        ),
         (stack.replace("orders.example", "127.0.0.1"), "IP address"),
         (stack.replace("orders.example", "bad_.example"), "hostname"),
         (
