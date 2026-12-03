@@ -59,7 +59,11 @@ if [ -n "${HIRSEL_RELEASE_DIR-}" ]; then
     [ -n "${HIRSEL_CANDIDATE-}" ] || fail 'a local rolling inventory needs a candidate'
     fetch "$bootstrap" SHA256SUMS
 else
-    fetch "$bootstrap" "$installer_name" "$sums_name"
+    if [ "$sums_name" = SHA256SUMS-macos ]; then
+        fetch "$bootstrap" "$installer_name" "$sums_name" SHA256SUMS
+    else
+        fetch "$bootstrap" "$installer_name" "$sums_name"
+    fi
 python3 - "$private" "$installer_name" "$sums_name" <<'PY'
 import hashlib
 from pathlib import Path
@@ -161,11 +165,21 @@ for directory in (generation, *generation.parents[:3]):
             f"no verified generation for {tag}: {generation}")
 
 if requested:
-    sums = Path(sums_path).read_bytes()
+    manifest = Path(sums_path)
+    sums = manifest.read_bytes()
+    require(sums.endswith(b"\n"), "truncated checksum inventory")
+    archive_inventory = sums
+    if manifest.name == "SHA256SUMS-macos":
+        primary = manifest.with_name("SHA256SUMS").read_bytes()
+        require(primary.endswith(b"\n"), "truncated primary checksum inventory")
+        archive_inventory = primary + sums
+        require(hashlib.sha256(archive_inventory).hexdigest() == record["sums_sha256"],
+                "published checksum inventories differ from the signed record")
     asset = host["name"].encode()
-    rows = [line for line in sums.splitlines() if line.split() and line.split()[-1].lstrip(b"*") == asset]
+    rows = [line for line in archive_inventory.splitlines()
+            if line.split() and line.split()[-1].lstrip(b"*") == asset]
     row = re.fullmatch(rb"([0-9a-fA-F]{64}) [ *]" + re.escape(asset), rows[0]) if len(rows) == 1 else None
-    require(sums.endswith(b"\n") and row and row[1].decode().lower() == archive,
+    require(row and row[1].decode().lower() == archive,
             "installed archive differs from the published manifest")
     receipt = dict(tag=tag, target=target, archive_sha256=archive,
                    sums_sha256=hashlib.sha256(sums).hexdigest(), managed=True, record_sha256=default)
