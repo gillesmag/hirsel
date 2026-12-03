@@ -1,0 +1,165 @@
+// Shared IP matching, control-channel text codec, and alarm helpers for
+// simulated network providers (`sim.net` and `sim.udp`).
+pkg fn v6(ip: Ip) -> bool noalloc {
+    match ip {
+        V6(_, _, _, _, _, _, _, _) => true,
+        _ => false
+    }
+}
+
+pkg fn unspecified(ip: Ip) -> bool noalloc {
+    ip == net.UNSPECIFIED_V4 || ip == net.UNSPECIFIED_V6
+}
+
+pkg fn covers(local: Ip, peer: Ip) -> bool noalloc {
+    local == peer || (unspecified(local) && v6(local) == v6(peer))
+}
+
+pkg fn answer(mut port: Served[NetOp], take call: Call[NetOp], reply: NetReply) -> bool {
+    match provide.reply(mut port, take call, provide.net_reply(reply)) {
+        Ok(()) => true,
+        Error(_) => false
+    }
+}
+
+pkg fn read_text(c: Call[NetOp], field: u64, size: u64) -> Option[String] {
+    let mut raw: Bytes = list.with_capacity(size)
+    provide.payload(c, field, mut raw)
+    match string.from_utf8(take raw) {
+        Ok(take text) => Some(take text),
+        Error(_) => None,
+    }
+}
+
+pkg fn numbers(text: String) -> Option[List[u64]] {
+    let mut out: List[u64] = list.new()
+    let mut at = 0u64
+    while let Some((word, next)) = string.next_split(text, at, " ") {
+        match int.parse_uint(word, 10) {
+            Ok(value) => list.push(mut out, value),
+            Error(_) => return None,
+        }
+        at = next
+    }
+    Some(out)
+}
+
+pkg fn ip_at(words: List[u64], at: u64) -> Option[Ip] noalloc {
+    if words[at] == 4 && words[at + 1] <= 0xffffffff && words[at + 2] == 0 {
+        Some(net.from_v4_bits(int.truncate(words[at + 1])))
+    } else if words[at] == 6 {
+        Some(net.from_v6_bits(words[at + 1], words[at + 2]))
+    } else {
+        None
+    }
+}
+
+pkg fn push_ip(mut text: String, ip: Ip) {
+    match net.v4_bits(ip) {
+        Some(bits) => {
+            string.push(mut text, " 4 ")
+            string.push_u64(mut text, int.widen(bits))
+            string.push(mut text, " 0")
+        },
+        None => {
+            let (hi, lo) = option.unwrap(net.v6_bits(ip))
+            string.push(mut text, " 6 ")
+            string.push_u64(mut text, hi)
+            string.push(mut text, " ")
+            string.push_u64(mut text, lo)
+        },
+    }
+}
+
+pkg fn send_change(n: Net, link_path: String, kind: String, from: Ip, to: Ip, extra: List[u64]) ->
+    Result[(), NetError] waits {
+    let mut text: String = clone(kind)
+    push_ip(mut text, from)
+    push_ip(mut text, to)
+    for value in extra {
+        string.push(mut text, " ")
+        string.push_u64(mut text, value)
+    }
+    match host.connect_unix(n, text, link_path, Never) {
+        Error(Refused) => Ok(()),
+        Error(e) => Error(e),
+        Ok(take socket) => {
+            let _ = take socket
+            Error(Denied)
+        },
+    }
+}
+
+type Alarm: send {
+    network: Net,
+    clock: Clock,
+    at: u64,
+    alarm_path: String
+}
+
+fn ring(take a: Alarm) waits {
+    host.sleep_until(a.clock, a.at)
+    let mut text = string.new()
+    string.push_u64(mut text, a.at)
+    let _ = host.connect_unix(a.network, text, a.alarm_path, Never)
+}
+
+pkg fn arm_alarm(tasks: Tasks, mut timers: Map[u64, Task[()]], network: Net, clock: Clock, at: u64,
+    alarm_path: String) {
+    if !map.contains(timers, at) {
+        map.insert(mut timers, at, task.spawn(tasks, bytes 4096,
+            Alarm(network, clock, at, alarm_path: clone(alarm_path)), ring))
+    }
+}
+
+pkg type LinkChange {
+    kind: u64,
+    from: Ip,
+    to: Ip,
+    words: List[u64]
+}
+
+pkg fn decode_control(mut timers: Map[u64, Task[()]], mut port: Served[NetOp], take call: Call[
+    NetOp], root: u64, path: u64, alarm_path: String, link_path: String) -> Option[(LinkChange,
+    Call[NetOp])] waits {
+    let c = take call
+    let (Some(text), Some(place)) = (read_text(c, 0, root), read_text(c, 1, path)) else {
+        let _ = answer(mut port, take c, Failed(Denied))
+        return None
+    }
+    if place == alarm_path {
+        let _ = answer(mut port, take c, Failed(Refused))
+        if let Ok(at) = int.parse_uint(text, 10) {
+            if let Some(take timer) = map.remove(mut timers, at) {
+                let _ = task.join(take timer)
+            }
+        }
+        return None
+    }
+    if place != link_path {
+        let _ = answer(mut port, take c, Failed(Denied))
+        return None
+    }
+    let Some(take words) = numbers(text) else {
+        let _ = answer(mut port, take c, Failed(Denied))
+        return None
+    }
+    if list.len(words) < 7 {
+        let _ = answer(mut port, take c, Failed(Denied))
+        return None
+    }
+    let (Some(from), Some(to)) = (ip_at(words, 1), ip_at(words, 4)) else {
+        let _ = answer(mut port, take c, Failed(Denied))
+        return None
+    }
+    Some((LinkChange(kind: words[0], from, to, words: take words), take c))
+}
+
+pkg fn reply_change(mut port: Served[NetOp], take call: Call[NetOp], applied: bool) {
+    let error: NetError = if applied {
+        Refused
+    } else {
+        Denied
+    }
+    let _ = answer(mut port, take call, Failed(error))
+}

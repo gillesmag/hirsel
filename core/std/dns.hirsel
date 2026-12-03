@@ -593,8 +593,8 @@ fn open_udp(n: Net, server: Addr, capacity: u64) -> Result[UdpSocket, NetError] 
         capacity
     }
     let slot_bytes: u32 = int.narrow(((room + 7) / 8) * 8 + 256)
-    host.udp_open(n, ipv6(server), UdpOptions(slots: 4, slot_bytes: slot_bytes, recv_bytes: 0,
-        send_bytes: 0))
+    host.udp_open(n, ipv6(server),
+        UdpOptions(slots: 4, slot_bytes: slot_bytes, recv_bytes: 0, send_bytes: 0))
 }
 
 fn send_udp(mut socket: UdpSocket, server: Addr, body: Bytes, until: Until) -> Result[(),
@@ -636,16 +636,6 @@ pub fn exchange_udp(n: Net, server: Addr, body: Bytes, mut reply: Bytes, until: 
     Ok(receive_udp(mut socket, server, mut reply, until) ?=> Net)
 }
 
-fn read_exact(mut r: ReadHalf, mut b: Bytes, end: u64, until: Until) -> Result[(), Error] waits {
-    while list.len(b) < end {
-        let n = host.recv_bounded(mut r, mut b, end - list.len(b), until) ?=> Net
-        if n == 0 {
-            return Error(TruncatedStream)
-        }
-    }
-    Ok(())
-}
-
 fn frame_send(mut w: WriteHalf, body: Bytes, until: Until) -> Result[(), Error] waits {
     let n = list.len(body)
     let mut length: Bytes = list.with_capacity(2)
@@ -678,19 +668,18 @@ pub fn exchange_tcp(n: Net, server: Addr, body: Bytes, mut reply: Bytes, until: 
     let mut w = take writer
     frame_send(mut w, body, until)?
     let mut length: Bytes = list.with_capacity(2)
-    read_exact(mut r, mut length, 2, until)?
+    if !(net.read_exact(mut r, mut length, 2, until) ?=> Net) {
+        return Error(TruncatedStream)
+    }
     let size: u64 = int.widen((list.word_be(length, 0) : u16))
     let start = list.len(reply)
     if size == 0 || size > list.capacity(reply) - start {
         return Error(FrameLength)
     }
-    match read_exact(mut r, mut reply, start + size, until) {
-        Ok(()) => Ok(size),
-        Error(take e) => {
-            list.truncate(mut reply, start)
-            Error(take e)
-        },
+    if !(net.read_exact(mut r, mut reply, size, until) ?=> Net) {
+        return Error(TruncatedStream)
     }
+    Ok(size)
 }
 
 fn receive_match(mut socket: UdpSocket, server: Addr, state: Plan, mut reply: Bytes,
@@ -767,8 +756,8 @@ pub fn query(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, kind: Rr
             },
             SendTcp(server: index) => {
                 let mut reply: Bytes = list.with_capacity(maximum)
-                match exchange_tcp(n, cfg.servers[index], request, mut reply, At(clock,
-                    attempt_end)) {
+                match exchange_tcp(n, cfg.servers[index], request, mut reply,
+                    At(clock, attempt_end)) {
                     Ok(_) => {
                         next_event = Reply(take reply)
                     },
@@ -898,8 +887,8 @@ pub fn srv(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, deadline_n
     for take row in take rows {
         let Record(data: take data, ..) = take row
         if let Srv(priority: p, weight: w, port: port, target: take target) = take data {
-            list.push(mut remaining, Service(priority: p, weight: w, port: port,
-                target: take target))
+            list.push(mut remaining,
+                Service(priority: p, weight: w, port: port, target: take target))
         }
     }
     Ok(weighted_order(mut remaining, mut rng))
@@ -924,8 +913,9 @@ type Plan {
 }
 
 fn plan(take qname: Name, kind: RrType, cfg: Config) -> Plan noalloc {
-    Plan(name: take qname, kind: kind, cname_chain_max: cfg.cname_chain_max, servers: list.len(
-        cfg.servers), attempts: cfg.attempts, server: 0, attempt: 0, id: 0, tcp: false)
+    Plan(name: take qname, kind: kind, cname_chain_max: cfg.cname_chain_max,
+        servers: list.len(cfg.servers), attempts: cfg.attempts, server: 0, attempt: 0, id: 0,
+        tcp: false)
 }
 
 fn plan_set_id(mut s: Plan, id: u16) noalloc {

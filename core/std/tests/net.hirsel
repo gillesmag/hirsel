@@ -1925,3 +1925,64 @@ fn delayed_send_does_not_block_other_connections(tasks: Tasks) -> bool waits {
     a_sent == Some(1) && b_sent == Some(1) && b_connected_at == 10 && a_got == Some((1000, b'a')) &&
         b_got == Some((1010, b'b'))
 }
+
+fn fragment_network(take input: OwnNetwork) waits {
+    let OwnNetwork(port: take port, clock, tasks, network: link) = take input
+    let network = sim.net.new(sim.net.Config(queue_bytes: 16, fragment_bytes: 1, latency_ns: 0))
+    let mut plan = sim.world.plan(1)
+    let _ = sim.net.serve(tasks, link, network, mut plan, clock, take port)
+}
+
+fn send_all(mut w: WriteHalf, data: Bytes) waits {
+    let mut at = 0u64
+    while at < list.len(data) {
+        at += result.unwrap(host.send_pair(mut w, list.slice(data, at, list.len(data)), b"", Never))
+    }
+}
+
+// expect: run read_exact_fragments_eof_and_timeout(tasks) = true
+fn read_exact_fragments_eof_and_timeout(tasks: Tasks) -> bool waits {
+    let (world, c) = sim.world.new(1, 0, 0)
+    let (n, port) = provide.net(bytes 65536)
+    let driver = task.spawn(tasks, bytes 65536, take world, own_address_clock)
+    let server = task.spawn(tasks, bytes 4194304,
+        OwnNetwork(port: take port, clock: c, tasks, network: n), fragment_network)
+    let at = Addr(ip: V4(10, 0, 0, 2), port: 80)
+    let (take made, _) = result.unwrap(host.listen(n, at, 4))
+    let mut listener = take made
+    let (a_rx, a_tx) = net.split(result.unwrap(host.connect(n, at, Never)))
+    let (accepted, _) = result.unwrap(host.accept(mut listener, Never))
+    let (b_rx, b_tx) = net.split(take accepted)
+    let _ = take a_rx
+    let _ = take b_tx
+    let mut writer = take a_tx
+    let mut reader = take b_rx
+    let mut buf: Bytes = clone(b"!")
+    let zero_ok = match net.read_exact(mut reader, mut buf, 0, Never) {
+        Ok(true) => buf == b"!",
+        _ => false,
+    }
+    send_all(mut writer, b"hello")
+    let full_ok = match net.read_exact(mut reader, mut buf, 5, Never) {
+        Ok(true) => buf == b"!hello",
+        _ => false,
+    }
+    send_all(mut writer, b"x")
+    let mut timed: Bytes = clone(b"p")
+    let timeout_ok = match net.read_exact(mut reader, mut timed, 3, At(c, 500)) {
+        Error(TimedOut) => host.mono_ns(c) == 500 && timed == b"p",
+        _ => false,
+    }
+    send_all(mut writer, b"y")
+    let _ = take writer
+    let mut truncated: Bytes = clone(b"e")
+    let eof_ok = match net.read_exact(mut reader, mut truncated, 3, Never) {
+        Ok(false) => truncated == b"e",
+        _ => false,
+    }
+    let _ = take reader
+    let _ = take listener
+    result.unwrap(task.join(take server))
+    result.unwrap(task.join(take driver))
+    zero_ok && full_ok && timeout_ok && eof_ok
+}

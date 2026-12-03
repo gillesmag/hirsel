@@ -33,6 +33,12 @@ listen. These operations borrow their handles
 expected IP address and port, closing other accepted connections. It preserves
 the original deadline across accepts.
 
+`std.net.read_exact(mut reader, mut out, count, until)` reserves `count` bytes
+in `out` and appends `count` bytes from `reader` under one absolute deadline. It
+returns `Ok(true)` once all `count` bytes arrive, `Ok(false)` if the stream ends
+before `count` bytes, or `Error(NetError)` on failure or timeout. `Ok(false)`
+and `Error` leave `out` at its entry length.
+
 ## Name lookup
 
 `std.net.lookup(n: Net, mut out: List[Ip], name: String, until: Until) -> Result[(), LookupError] waits`

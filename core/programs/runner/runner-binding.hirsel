@@ -148,14 +148,14 @@ fn bound_caller[G: send](tasks: Tasks, take job: BindingJob[G], allowance: u64) 
 }
 
 fn read_exact(mut input: ReadHalf, mut out: Bytes, size: u64, until: Until) -> bool waits {
-    while list.len(out) < size {
-        let left = size - list.len(out)
-        match host.recv_bounded(mut input, mut out, left, until) {
-            Ok(n) if n > 0u64 => (),
-            _ => return false,
-        }
+    let have = list.len(out)
+    if have >= size {
+        return true
     }
-    true
+    match std.net.read_exact(mut input, mut out, size - have, until) {
+        Ok(complete) => complete,
+        Error(_) => false,
+    }
 }
 
 // One length-prefixed frame of up to the supplied maximum, or None at the stream's end.

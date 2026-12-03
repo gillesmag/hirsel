@@ -45,21 +45,6 @@ fn drop_one(loss: Loss, mut bad: bool, mut plan: sim.world.Plan) -> bool noalloc
     dropped
 }
 
-fn v6(ip: Ip) -> bool noalloc {
-    match ip {
-        V6(_, _, _, _, _, _, _, _) => true,
-        _ => false
-    }
-}
-
-fn unspecified(ip: Ip) -> bool noalloc {
-    ip == net.UNSPECIFIED_V4 || ip == net.UNSPECIFIED_V6
-}
-
-fn covers(local: Ip, peer: Ip) -> bool noalloc {
-    local == peer || (unspecified(local) && v6(local) == v6(peer))
-}
-
 fn fnv(payload: Bytes) -> u64 noalloc {
     let mut hash = 0xcbf29ce484222325u64
     for byte in payload {
@@ -205,20 +190,13 @@ type State {
     pending: Map[u64, Call[NetOp]]
 }
 
-fn answer(mut port: Served[NetOp], take call: Call[NetOp], reply: NetReply) -> bool {
-    match provide.reply(mut port, take call, provide.net_reply(reply)) {
-        Ok(()) => true,
-        Error(_) => false
-    }
-}
-
 fn target(state: State, to: Addr) -> Option[u64] noalloc {
     for (id, binding) in state.bindings {
         let addr = match binding.outside {
             Some(outside) => outside,
             None => binding.local
         }
-        if addr.port == to.port && covers(addr.ip, to.ip) {
+        if addr.port == to.port && sim.control.covers(addr.ip, to.ip) {
             return Some(id)
         }
     }
@@ -227,13 +205,13 @@ fn target(state: State, to: Addr) -> Option[u64] noalloc {
 
 fn conflicts(state: State, addr: Addr) -> bool noalloc {
     for (_, binding) in state.bindings {
-        if binding.local.port == addr.port && (covers(binding.local.ip, addr.ip) || covers(addr.ip,
-            binding.local.ip)) {
+        if binding.local.port == addr.port && (sim.control.covers(binding.local.ip, addr.ip) ||
+            sim.control.covers(addr.ip, binding.local.ip)) {
             return true
         }
         if let Some(outside) = binding.outside {
-            if outside.port == addr.port && (covers(outside.ip, addr.ip) || covers(addr.ip,
-                outside.ip)) {
+            if outside.port == addr.port && (sim.control.covers(outside.ip, addr.ip) ||
+                sim.control.covers(addr.ip, outside.ip)) {
                 return true
             }
         }
@@ -275,14 +253,15 @@ fn create(mut state: State, wanted: Addr, opened: bool, options: Options, mut po
         Some((wanted, state.ephemeral))
     }
     let Some((local, cursor)) = actual else {
-        let _ = answer(mut port, take call, Failed(InUse))
+        let _ = sim.control.answer(mut port, take call, Failed(InUse))
         return
     }
     let first = state.next_id
     let members: u64 = int.widen(options.members)
     map.reserve(mut state.bindings, 1)
     map.reserve(mut state.sockets, members)
-    if answer(mut port, take call, UdpSockets(first, count: options.members, addr: local)) {
+    if sim.control.answer(mut port, take call,
+        UdpSockets(first, count: options.members, addr: local)) {
         state.ephemeral = cursor
         state.next_id += members
         let packet_room: u64 = int.widen(options.slot_bytes - 256u32)
@@ -356,18 +335,18 @@ fn transmit(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64
     data_len: u64, count: u64, mut port: Served[NetOp], take call: Call[NetOp]) {
     let c = take call
     let Some(key) = binding_id(state.sockets, id) else {
-        let _ = answer(mut port, take c, Failed(Reset))
+        let _ = sim.control.answer(mut port, take c, Failed(Reset))
         return
     }
     let mut binding: Binding = clone(option.unwrap(map.get(state.bindings, key)))
     if count == 0 {
-        let _ = answer(mut port, take c, Count(0))
+        let _ = sim.control.answer(mut port, take c, Count(0))
         return
     }
     let mut cursor = state.ephemeral
     if binding.local.port == 0 {
         let Some((local, following)) = ephemeral(state, binding.local.ip) else {
-            let _ = answer(mut port, take c, Failed(InUse))
+            let _ = sim.control.answer(mut port, take c, Failed(InUse))
             return
         }
         binding.local = local
@@ -377,7 +356,7 @@ fn transmit(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64
     let mut packets: Bytes = list.with_capacity(count * 36)
     provide.payload(c, 1, mut data)
     provide.payload(c, 2, mut packets)
-    if !answer(mut port, take c, Count(count)) {
+    if !sim.control.answer(mut port, take c, Count(count)) {
         return
     }
     state.ephemeral = cursor
@@ -385,9 +364,9 @@ fn transmit(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64
     for i in 0u64 .. count {
         let at = i * 36
         let to = address(packets, at)
-        let peer_ip = if !unspecified(binding.local.ip) {
+        let peer_ip = if !sim.control.unspecified(binding.local.ip) {
             binding.local.ip
-        } else if v6(to.ip) {
+        } else if sim.control.v6(to.ip) {
             config.source_v6
         } else {
             config.source_v4
@@ -452,7 +431,7 @@ fn receive(mut state: State, id: u64, room: u64, entries: u64, waits: bool, mut 
     let count: u64 = match map.get(state.sockets, id) {
         Some(sock) => stage(sock, room, entries, mut port, mut c),
         None => {
-            let _ = answer(mut port, take c, Failed(Reset))
+            let _ = sim.control.answer(mut port, take c, Failed(Reset))
             return
         }
     }
@@ -460,7 +439,7 @@ fn receive(mut state: State, id: u64, room: u64, entries: u64, waits: bool, mut 
         map.insert(mut state.pending, id, take c)
         return
     }
-    if answer(mut port, take c, UdpPackets(count)) && count != 0 {
+    if sim.control.answer(mut port, take c, UdpPackets(count)) && count != 0 {
         let _ = map.update(mut state.sockets, id, scoped fn(mut socket: Socket) {
             let total = list.len(socket.queue)
             for at in count .. total {
@@ -493,8 +472,8 @@ fn stage(socket: Socket, room: u64, entries: u64, mut port: Served[NetOp], mut c
 
 fn enqueue(mut state: State, first: u64, take datagram: Datagram) {
     let binding = option.unwrap(map.get(state.bindings, first))
-    let member: u64 = int.widen(steer_member(binding.steer, binding.members, datagram.peer,
-        datagram.data))
+    let member: u64 = int.widen(
+        steer_member(binding.steer, binding.members, datagram.peer, datagram.data))
     let id = first + member
     let space = match map.get(state.sockets, id) {
         Some(socket) => list.len(socket.queue) < socket.slots,
@@ -511,18 +490,18 @@ fn capture(mut state: State, r: Record) {
     let Some(first) = target(state, r.destination) else {
         return
     }
-    if v6(r.source.ip) != v6(r.destination.ip) || r.ecn > 3 {
+    if sim.control.v6(r.source.ip) != sim.control.v6(r.destination.ip) || r.ecn > 3 {
         return
     }
-    let limit = if v6(r.source.ip) {
+    let limit = if sim.control.v6(r.source.ip) {
         65527u64
     } else {
         65507u64
     }
     let size = list.len(r.payload)
     match r.capture {
-        Ordinary if size <= limit => enqueue(mut state, first, Datagram(peer: r.source,
-            to: r.destination, ecn: r.ecn, data: clone(r.payload))),
+        Ordinary if size <= limit => enqueue(mut state, first,
+            Datagram(peer: r.source, to: r.destination, ecn: r.ecn, data: clone(r.payload))),
         Gro(stride, captured) if stride != 0 && stride <= limit => {
             let room: u64 = option.unwrap(map.get(state.bindings, first)).room
             let end = order.min(order.min(captured, room), size)
@@ -533,8 +512,8 @@ fn capture(mut state: State, r: Record) {
                     break
                 }
                 let payload: Bytes = clone(list.slice(r.payload, at, next))
-                enqueue(mut state, first, Datagram(peer: r.source, to: r.destination, ecn: r.ecn,
-                    data: take payload))
+                enqueue(mut state, first,
+                    Datagram(peer: r.source, to: r.destination, ecn: r.ecn, data: take payload))
                 at = next
             }
         },
@@ -595,12 +574,12 @@ fn incoming(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64
             } else {
                 net.UNSPECIFIED_V4
             }
-            create(mut state, Addr(ip, port: 0), true, Options(slots, slot_bytes, members: 1,
-                steer: Hash), mut port, take call)
+            create(mut state, Addr(ip, port: 0), true,
+                Options(slots, slot_bytes, members: 1, steer: Hash), mut port, take call)
         },
         UdpBind(addr: addr, slots: slots, slot_bytes: slot_bytes, recv_bytes: _, send_bytes: _,
-            members: members, steer: steer) => create(mut state, addr, false, Options(slots,
-            slot_bytes, members, steer), mut port, take call),
+            members: members, steer: steer) => create(mut state, addr, false,
+            Options(slots, slot_bytes, members, steer), mut port, take call),
         UdpSend(socket: id, data: data, pkts: count) => transmit(config, mut state, mut plan, now,
             id, data, count, mut port, take call),
         UdpRecv(socket: id, room: room, entries: entries) => {
@@ -611,18 +590,18 @@ fn incoming(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64
             entries, false, mut port, take call),
         UdpLocal(socket: id) => {
             let reply = match map.get(state.sockets, id) {
-                Some(socket) => Address(option.unwrap(map.get(state.bindings,
-                    socket.binding)).local),
+                Some(socket) => Address(
+                    option.unwrap(map.get(state.bindings, socket.binding)).local),
                 None => Failed(Reset)
             }
-            let _ = answer(mut port, take call, reply)
+            let _ = sim.control.answer(mut port, take call, reply)
         },
         Released(id: id, part: Whole) => {
             let _ = take call
             release(mut state, id)
         },
         _ => {
-            let _ = answer(mut port, take call, Failed(Denied))
+            let _ = sim.control.answer(mut port, take call, Failed(Denied))
         }
     }
 }
@@ -636,61 +615,14 @@ fn rule(rules: List[Rule], from: Ip, to: Ip) -> Option[Link] noalloc {
     None
 }
 
-fn read_text(c: Call[NetOp], field: u64, size: u64) -> Option[String] {
-    let mut raw: Bytes = list.with_capacity(size)
-    provide.payload(c, field, mut raw)
-    match string.from_utf8(take raw) {
-        Ok(take text) => Some(take text),
-        Error(_) => None,
-    }
-}
-
-fn numbers(text: String) -> Option[List[u64]] {
-    let mut out: List[u64] = list.new()
-    let mut at = 0u64
-    while let Some((word, next)) = string.next_split(text, at, " ") {
-        match int.parse_uint(word, 10) {
-            Ok(n) => list.push(mut out, n),
-            Error(_) => return None,
-        }
-        at = next
-    }
-    Some(out)
-}
-
-fn ip_at(words: List[u64], at: u64) -> Option[Ip] noalloc {
-    if words[at] == 4 && words[at + 1] <= 0xffffffff && words[at + 2] == 0 {
-        Some(net.from_v4_bits(int.truncate(words[at + 1])))
-    } else if words[at] == 6 {
-        Some(net.from_v6_bits(words[at + 1], words[at + 2]))
-    } else {
-        None
-    }
-}
-
-fn change(mut state: State, text: String) -> bool {
-    let Some(words) = numbers(text) else {
-        return false
-    }
-    let count = list.len(words)
-    if count < 7 {
-        return false
-    }
-    let (Some(from), Some(to)) = (ip_at(words, 1), ip_at(words, 4)) else {
-        return false
-    }
-    let mut kept: List[Rule] = list.new()
-    for r in state.rules {
-        if r.from != from || r.to != to {
-            list.push(mut kept, clone(r))
-        }
-    }
-    let next: Option[Link] = match (words[0], count) {
+fn change(mut state: State, req: sim.control.LinkChange) -> bool {
+    let count = list.len(req.words)
+    let next: Option[Link] = match (req.kind, count) {
         (0, 7) => None,
         (1, 7) => Some(Cut),
         (2, 13) => {
-            let i = Impairment(loss: words[7], delay_ns: words[8], jitter_ns: words[9],
-                reorder: words[10], reorder_ns: words[11], duplicate: words[12])
+            let i = Impairment(loss: req.words[7], delay_ns: req.words[8], jitter_ns: req.words[9],
+                reorder: req.words[10], reorder_ns: req.words[11], duplicate: req.words[12])
             if i.loss > ppm || i.reorder > ppm || i.duplicate > ppm || i.jitter_ns ==
                 0xffffffffffffffff {
                 return false
@@ -699,36 +631,17 @@ fn change(mut state: State, text: String) -> bool {
         },
         _ => return false,
     }
+    let mut kept: List[Rule] = list.new()
+    for r in state.rules {
+        if r.from != req.from || r.to != req.to {
+            list.push(mut kept, clone(r))
+        }
+    }
     if let Some(l) = next {
-        list.push(mut kept, Rule(from, to, link: l))
+        list.push(mut kept, Rule(from: req.from, to: req.to, link: l))
     }
     state.rules = take kept
     true
-}
-
-fn control(mut state: State, mut timers: Map[u64, Task[()]], mut port: Served[NetOp],
-    take call: Call[NetOp], root: u64, path: u64) waits {
-    let c = take call
-    let (Some(text), Some(place)) = (read_text(c, 0, root), read_text(c, 1, path)) else {
-        let _ = answer(mut port, take c, Failed(Denied))
-        return
-    }
-    if place == ALARM_PATH {
-        let _ = answer(mut port, take c, Failed(Refused))
-        if let Ok(at) = int.parse_uint(text, 10) {
-            if let Some(take timer) = map.remove(mut timers, at) {
-                let _ = task.join(take timer)
-            }
-        }
-        return
-    }
-    let applied = place == LINK_PATH && change(mut state, text)
-    let reply: NetReply = if applied {
-        Failed(Refused)
-    } else {
-        Failed(Denied)
-    }
-    let _ = answer(mut port, take c, reply)
 }
 
 pub type Server: send {
@@ -743,18 +656,6 @@ pub type Server: send {
 
 fn alarm(take timer: (Clock, u64)) waits noalloc {
     host.sleep_until(timer.0, timer.1)
-}
-
-type Ring: send {
-    network: Net,
-    clock: Clock,
-    at: u64,
-    serial: String
-}
-
-fn ring(take r: Ring) waits {
-    host.sleep_until(r.clock, r.at)
-    let _ = host.connect_unix(r.network, r.serial, ALARM_PATH, Never)
 }
 
 fn advance(mut world: sim.world.World, tasks: Tasks, clock: Clock, arrivals: Heap[Arrival]) ->
@@ -795,63 +696,27 @@ pub fn start(tasks: Tasks, config: Config, take plan: sim.world.Plan, take world
     (network, task.spawn(tasks, bytes 8388608, Started(server: take server, network), run_started))
 }
 
-fn push_ip(mut text: String, ip: Ip) {
-    match net.v4_bits(ip) {
-        Some(a) => {
-            string.push(mut text, " 4 ")
-            string.push_u64(mut text, int.widen(a))
-            string.push(mut text, " 0")
-        },
-        None => {
-            let (hi, lo) = option.unwrap(net.v6_bits(ip))
-            string.push(mut text, " 6 ")
-            string.push_u64(mut text, hi)
-            string.push(mut text, " ")
-            string.push_u64(mut text, lo)
-        },
-    }
-}
-
-fn send_change(n: Net, from: Ip, to: Ip, kind: String, extra: List[u64]) -> Result[(),
-    NetError] waits {
-    let mut text: String = clone(kind)
-    push_ip(mut text, from)
-    push_ip(mut text, to)
-    for value in extra {
-        string.push(mut text, " ")
-        string.push_u64(mut text, value)
-    }
-    match host.connect_unix(n, text, LINK_PATH, Never) {
-        Error(Refused) => Ok(()),
-        Error(e) => Error(e),
-        Ok(take socket) => {
-            let _ = take socket
-            Error(Denied)
-        },
-    }
-}
-
 /// Sets the directed link from `from` to `to` on the provider serving `n`.
 /// The source is the sender's bound IP, or the configured source when the
 /// socket is bound to the unspecified address. Datagrams already in flight
 /// still arrive. Error(Denied) for an impairment outside its range.
 pub fn link(n: Net, from: Ip, to: Ip, l: Link) -> Result[(), NetError] waits {
     match l {
-        Cut => send_change(n, from, to, "1", list.new()),
+        Cut => sim.control.send_change(n, LINK_PATH, "1", from, to, list.new()),
         Impaired(rate) => {
             let mut extra: List[u64] = list.with_capacity(6)
-            for value in[rate.loss, rate.delay_ns, rate.jitter_ns, rate.reorder, rate.reorder_ns,
+            for value in [rate.loss, rate.delay_ns, rate.jitter_ns, rate.reorder, rate.reorder_ns,
                 rate.duplicate] {
                 list.push(mut extra, value)
             }
-            send_change(n, from, to, "2", extra)
+            sim.control.send_change(n, LINK_PATH, "2", from, to, extra)
         },
     }
 }
 
 /// Returns the directed link from `from` to `to` to the global configuration.
 pub fn restore(n: Net, from: Ip, to: Ip) -> Result[(), NetError] waits {
-    send_change(n, from, to, "0", list.new())
+    sim.control.send_change(n, LINK_PATH, "0", from, to, list.new())
 }
 
 fn run(take server: Server, network: Option[Net]) waits {
@@ -865,10 +730,10 @@ fn run(take server: Server, network: Option[Net]) waits {
     assert(config.duplicate <= ppm)
     assert(config.rebind <= ppm)
     assert(config.jitter_ns != 0xffffffffffffffff)
-    assert(v6(config.source_v6))
-    assert(!unspecified(config.source_v6))
-    assert(!v6(config.source_v4))
-    assert(!unspecified(config.source_v4))
+    assert(sim.control.v6(config.source_v6))
+    assert(!sim.control.unspecified(config.source_v6))
+    assert(!sim.control.v6(config.source_v4))
+    assert(!sim.control.unspecified(config.source_v4))
     let mut port = take served
     let mut plan = take initial
     let mut world = take driver
@@ -884,11 +749,8 @@ fn run(take server: Server, network: Option[Net]) waits {
         let now = host.mono_ns(clock)
         drain(mut state, now, mut port)
         if let (Some(net), Some(at)) = (network, next_arrival(state.arrivals)) {
-            if at > now && !map.contains(timers, at) {
-                let mut serial = ""
-                string.push_u64(mut serial, at)
-                map.insert(mut timers, at, task.spawn(tasks, bytes 4096, Ring(network: net, clock,
-                    at, serial: take serial), ring))
+            if at > now {
+                sim.control.arm_alarm(tasks, mut timers, net, clock, at, ALARM_PATH)
             }
         }
         match provide.next(mut port) {
@@ -897,7 +759,11 @@ fn run(take server: Server, network: Option[Net]) waits {
                 let current = host.mono_ns(clock)
                 drain(mut state, current, mut port)
                 if let ConnectUnix(root, path) = provide.net_op(call) {
-                    control(mut state, mut timers, mut port, take call, root, path)
+                    if let Some((req, take c)) = sim.control.decode_control(mut timers, mut port,
+                        take call, root, path, ALARM_PATH, LINK_PATH) {
+                        let applied = change(mut state, req)
+                        sim.control.reply_change(mut port, take c, applied)
+                    }
                 } else {
                     incoming(config, mut state, mut plan, current, mut port, take call)
                 }

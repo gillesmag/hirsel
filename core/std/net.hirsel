@@ -27,6 +27,34 @@ pub fn accept_from(mut listener: Listener, expected: Addr, until: Until) -> Resu
     }
 }
 
+/// Appends `count` bytes from `r` to `out` under one absolute deadline.
+/// Returns `Ok(true)` once all `count` bytes arrive, or `Ok(false)` on EOF
+/// before `count` bytes. `Ok(false)` and `Error` leave `out` at its entry
+/// length. Alloc: reserves `count` bytes in `out`. Waits until filled, EOF,
+/// or `until`. Ex: `net.read_exact(mut r, mut out, 4, until)?`.
+pub fn read_exact(mut r: ReadHalf, mut out: Bytes, count: u64, until: Until) -> Result[bool,
+    NetError] waits {
+    let start = list.len(out)
+    list.reserve(mut out, count)
+    let mut remaining = count
+    while remaining != 0 {
+        match host.recv_bounded(mut r, mut out, remaining, until) {
+            Ok(0) => {
+                list.truncate(mut out, start)
+                return Ok(false)
+            },
+            Ok(n) => {
+                remaining -= n
+            },
+            Error(error) => {
+                list.truncate(mut out, start)
+                return Error(error)
+            },
+        }
+    }
+    Ok(true)
+}
+
 // NET-7 graceful TCP end, composed from existing ownership and host.recv_bounded.
 pub type FinishError: send = Network(NetError)
 
