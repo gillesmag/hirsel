@@ -422,12 +422,11 @@ fn bound_removal_rechecks_detached_head(network: Net, clock: Clock, random: Rand
     bound_removal_case(network, clock, random, tasks, false)
 }
 
-fn bound_removal_case(network: Net, clock: Clock, random: Random, tasks: Tasks,
-    earlier_move: bool) -> Result[(), ()] waits {
-    let mut cl = move_cluster(network, clock, random, tasks)
-    let who = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
-    let mut public: Bytes = list.with_capacity(32)
-    let key = law_attestation(random, mut public)
+// A Place bound by node 2's genesis writer, removed after that node is evicted and its
+// Bucket rights are revoked. Returns the removal generation, the first signed order as
+// node 1 received it, and its Detach claim.
+fn bound_removal_detach(mut cl: MoveCluster, network: Net, clock: Clock, random: Random,
+    take public: Bytes, earlier_move: bool) -> (u64, Bytes, live.Order, platform.EraseClaim) waits {
     let written = result.unwrap(store.run(mut cl.db, None,
         (store.copy_env(cl.deliveries.tables.catalog_keys), take public), fn(mut tx, e) -> Result[
         (), store.Error] {
@@ -472,6 +471,18 @@ fn bound_removal_case(network: Net, clock: Clock, random: Random, tasks: Tasks,
         None {
         fail("bound removal must depose the writer first")
     }
+    (generation, first, order, take detach)
+}
+
+fn bound_removal_case(network: Net, clock: Clock, random: Random, tasks: Tasks,
+    earlier_move: bool) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let who = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
+    let mut public: Bytes = list.with_capacity(32)
+    let key = law_attestation(random, mut public)
+    let (generation, first, order, detach) = bound_removal_detach(mut cl, network, clock, random,
+        take public, earlier_move)
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     if next_erase_order(mut cl, clock, random) != first {
         fail("final erase preceded the removal head")
     }
@@ -510,5 +521,64 @@ fn bound_removal_case(network: Net, clock: Clock, random: Random, tasks: Tasks,
     let RemovalRecorded(_, Removed, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("bound removal did not settle")
     }
+    move_done(take cl)
+}
+
+/// bug: the controller or the eraser takes a head for the eraser's detached removal head because its epoch and ORIGIN match the removal permit, although a stream writer opened it under that permit and still holds it attached; the final erase then deletes a Store with a live stream attachment.
+/// oracle: FLT-10 "The eraser" step 2 and STORE-SPEC 12.11.8. A head that carries ATTACH is not the detached removal head: the controller issues no FinishErase order, the eraser's final step deletes nothing, and the Store's head stays readable.
+@test
+fn fleet_finish_erase_requires_stream_proofs(network: Net, clock: Clock, random: Random,
+    tasks: Tasks) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let mut public: Bytes = list.with_capacity(32)
+    let _ = law_attestation(random, mut public)
+    let (_, first, _, detach) = bound_removal_detach(mut cl, network, clock, random, take public,
+        false)
+    let fleet = fleet_bucket(network, cl.port, cl.key)
+    let limits = store.StreamSettings(max_slots: Some(2u32), max_pins: Some(4u32),
+        hold_ms: Some(60000u64), idle_poll_ms: Some(1000u64), index_every: Some(512u64),
+        pin_ttl_s: Some(86400u64), slot_bytes: Some(65536u64))
+    let plan = store.StreamPlan(sid: store.HostStreamId(hi: 9u64, lo: 254u64),
+        prefix: string.from("streams"),
+        batching: store.Batching(max_wait_ms: Some(0u64), max_batch_bytes: Some(16781392u64)),
+        stream: take limits)
+    let service_client = result.unwrap(live.place_client(fleet, tasks, clock, random))
+    let budget = result.unwrap(store.stream_service_bytes(plan, fleet.op_ms))
+    let Ok(take started) = store.journal_service(tasks,
+        store.object_authority(take service_client, "bucket", fleet.op_ms), plan, budget, clock,
+        random) else {
+        fail("stream service fixture")
+    }
+    let mut service = take started
+    let slot = result.unwrap(store.journal_slot(mut service))
+    let at = live.place_at(fleet, 2)
+    let writer_client = result.unwrap(live.place_client(at, tasks, clock, random))
+    let authority = result.unwrap(
+        store.streamed(store.object_authority(take writer_client, "bucket", at.op_ms), take slot))
+    let mut opening = store.writer_opening(Bucket(at.lanes), at.share, at.sizes)
+    opening.settings.create = Some(false)
+    opening.expect = detach.store
+    opening.claim_auth = Some(clone(detach.auth))
+    let opened: Result[store.Db, store.Error] = match store.open_authority(tasks, take authority,
+        clock, random, opening) {
+        Ok(take db) => Ok(take db),
+        Error(store.Refusal(error: take problem, ..)) => Error(take problem),
+    }
+    let writer = result.unwrap(take opened)
+    for _ in 0u64 .. 3 {
+        if next_erase_order(mut cl, clock, random) != first {
+            fail("an attached head authorized the final erase")
+        }
+    }
+    let mut client = result.unwrap(live.place_client(at, tasks, clock, random))
+    if let Ok(_) = store.finish_erase(mut client, detach.store, detach.auth, 15000) {
+        fail("the eraser accepted an attached head as its detached removal head")
+    }
+    let remains = result.unwrap(store.head_view(mut client, detach.store, 15000))
+    if remains.origin == None {
+        fail("the attached Store lost its head")
+    }
+    let _ = store.close(take writer)
+    result.unwrap(store.close_journal_service(take service))
     move_done(take cl)
 }

@@ -80,7 +80,7 @@ fn erase_head(mut client: s3.Client, install: Option[Random], id: Option[StoreId
         Error(NotFound) => return Ok(false),
         Error(take problem) => return Error(Remote(take problem)),
     }
-    let (capture, _) = failure_result_from_rep(history.history_decode_head_attach(raw))?
+    let (capture, attach) = failure_result_from_rep(history.history_decode_head_attach(raw))?
     failure_result_from_rep(
         manifest.check_expected_store(optional_store_key_to_rep(id), capture.head.store))?
     failure_result_from_rep(history.history_check_namespace(capture, client))?
@@ -91,12 +91,12 @@ fn erase_head(mut client: s3.Client, install: Option[Random], id: Option[StoreId
         return Error(Missing("removal predecessor"))
     }
     if !history_claim_matches_pair(pair, capture.head.pair) {
-        let v = history_head_view(capture.head)?
-        if let Some(o) = v.origin {
-            if Some(v.claim.epoch) == int.checked_add(pair.epoch, 1u64) && o.epoch ==
-                v.claim.epoch && o.class == Permit && o.attempt == auth.attempt {
-                return Ok(true)
-            }
+        let attached = match attach {
+            Some(_) => true,
+            None => false,
+        }
+        if removal_head(capture.head, attached, auth)? != None {
+            return Ok(true)
         }
         return Error(history_superseded_head(capture.head)?)
     }
@@ -116,4 +116,51 @@ fn erase_head(mut client: s3.Client, install: Option[Random], id: Option[StoreId
         RegisterClaimUndecided => Error(Undecided),
         RegisterClaimRefused(take e) => Error(Remote(take e)),
     }
+}
+
+// The head a removal under `auth` installed (fleet.md FLT-10 "The eraser" step 2): the
+// predecessor's epoch plus one, this permit's ORIGIN, and no stream attachment. A writer
+// that opened through a stream under the same permit holds a head with ATTACH, which is
+// never the detached removal head.
+fn removal_head(current: history.HistoryHead, attached: bool, auth: ClaimAuth) -> Result[Option[
+    Claim], Error] {
+    let Some(pair) = view auth.expect else {
+        return Ok(None)
+    }
+    let v = history_head_view(current)?
+    let Some(o) = view v.origin else {
+        return Ok(None)
+    }
+    if attached || Some(v.claim.epoch) != int.checked_add(pair.epoch, 1u64) || o.epoch !=
+        v.claim.epoch || o.class != Permit || o.attempt != auth.attempt {
+        return Ok(None)
+    }
+    Ok(Some(clone(v.claim)))
+}
+
+/// One read of `id`'s head for the Fleet controller's removal barrier. Returns the
+/// successor pair when the head is the detached removal head `auth` installed, and `None`
+/// for any other head of that Store. An absent head is `NotFound`. Performs zero writes.
+pub fn removal_head_view(mut client: s3.Client, id: StoreId, auth: ClaimAuth, op_ms: u64) -> Result[
+    Option[Claim], Error] waits {
+    if auth.expect_progress != None || auth.class != Permit || list.len(auth.attempt) != 16 ||
+        auth.expect == None {
+        return Error(Missing("removal permit"))
+    }
+    let deadline = s3.deadline_after_ms(client, op_ms)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    match history.history_fetch_head(mut client, mut raw, deadline) {
+        Ok(_) => (),
+        Error(NotFound) => return Error(NotFound),
+        Error(take problem) => return Error(Remote(take problem)),
+    }
+    let (capture, attach) = failure_result_from_rep(history.history_decode_head_attach(raw))?
+    failure_result_from_rep(
+        manifest.check_expected_store(optional_store_key_to_rep(Some(id)), capture.head.store))?
+    failure_result_from_rep(history.history_check_namespace(capture, client))?
+    let attached = match attach {
+        Some(_) => true,
+        None => false,
+    }
+    removal_head(capture.head, attached, auth)
 }
