@@ -591,13 +591,22 @@ def deliver(store, transport, clock=time.monotonic, wall=time.time):
     with lock(store.root / 'notify.lock') as owned:
         if not owned:
             return
-        for item in store.deliveries():
+        # A failed alert delivery must not hold the board's attempt receipts behind it.
+        deliveries = store.deliveries()
+        error = None
+        for item in sorted(deliveries, key=lambda item: item['type'] != 'run'):
             payload = item
             if item['type'] == 'run':
                 report = read_json(store.root / 'runs' / item['run'] / 'canary.json')
                 payload = {'type': 'run', 'report': report}
-            transport(payload, deadline.cap(3))
-            store.delivered(item['id'], utc(wall()))
+            try:
+                transport(payload, deadline.cap(3))
+            except (OSError, RuntimeError, subprocess.SubprocessError) as failure:
+                error = error or failure
+            else:
+                store.delivered(item['id'], utc(wall()))
+        if error is not None:
+            raise error
 
 
 def receive(briefs, payload):

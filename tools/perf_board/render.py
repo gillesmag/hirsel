@@ -32,10 +32,13 @@ def _attempt_status(scope):
     state = terminal["disposition"] or terminal["state"]
     if state == "open":
         state = "running" if attempt["claimed_at"] else "scheduled"
+    elif terminal["missing_delivery"]:
+        state = f"{state} · undelivered"
     reason = terminal["reason"]
     at = (terminal.get("finished_at") or attempt["fenced_at"] or attempt["released_at"]
           or attempt["claimed_at"] or attempt["selected_at"])
-    return Attempt(attempt["commit_sha"], state, at, reason, len(terminal["missing_delivery"]), scope["epoch"])
+    return Attempt(attempt["commit_sha"], state, at, reason, len(terminal["missing_delivery"]), scope["epoch"],
+                   scope["non_ok_streak"])
 
 
 def _matches_policy(arm, policy, engine, metric):

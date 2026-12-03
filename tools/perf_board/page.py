@@ -41,6 +41,7 @@ class Attempt:
     reason: str | None = None
     outstanding: int = 0
     epoch: int = 0
+    non_ok_streak: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -316,7 +317,12 @@ def markdown(rows, attempts, checks, now, *, directory, evidence_root):
         latest = max((arm.measured_at for view in group for arm in view.row.arms.values()), key=_datetime, default=None)
         cutoff = min((arm.measured_at for arm in shown), key=_datetime, default=None)
         incomplete = " · never complete" if len(shown) < len(required) else ""
-        summary.append(f"Measured through {_utc(cutoff)} · latest valid {_utc(latest)}{incomplete}")
+        age = ""
+        if latest:
+            minutes = max(0, int((_datetime(now) - _datetime(latest)).total_seconds() // 60))
+            hours, minutes = divmod(minutes, 60)
+            age = f" ({hours}h {minutes}m old)"
+        summary.append(f"Measured through {_utc(cutoff)} · latest valid {_utc(latest)}{age}{incomplete}")
         # Each machine label is its own series, so each counts its own fresh rows.
         for host in sorted({view.row.host for view in group}):
             labelled = [view for view in group if view.row.host == host]
@@ -332,8 +338,13 @@ def markdown(rows, attempts, checks, now, *, directory, evidence_root):
             reason = f" · {_text(attempt.reason)}" if attempt.reason else ""
             outstanding = f" · {attempt.outstanding} deliveries pending" if attempt.outstanding else ""
             epoch = f" · epoch {attempt.epoch}" if attempt.epoch else ""
+            streak = ""
+            if attempt.non_ok_streak:
+                count = sum(attempt.non_ok_streak.values())
+                detail = ", ".join(f"{n} {state}" for state, n in attempt.non_ok_streak.items())
+                streak = f" · {count} consecutive non-ok ({_text(detail)})"
             summary.append(f"Attempt {_text(slot)} · {attempt.commit[:8]} · {_text(attempt.state)}"
-                           f" · {_utc(attempt.at)}{reason}{outstanding}{epoch}")
+                           f" · {_utc(attempt.at)}{reason}{outstanding}{epoch}{streak}")
         if not attempts.get(suite):
             summary.append("Awaiting first attempt")
         lag = {view.row.timing.tip_lag for view in group if view.row.timing.tip_lag is not None}

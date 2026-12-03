@@ -13,7 +13,7 @@ except ModuleNotFoundError:
 
 SCHEMA = "hirsel.perf/1"
 SAMPLE_STATUS = {"ok", "failed", "refused", "not-run"}
-FINISH_STATUS = SAMPLE_STATUS | {"timed-out", "deferred", "deferred-capacity", "not-ready", "lost"}
+FINISH_STATUS = SAMPLE_STATUS | {"partial", "timed-out", "deferred", "deferred-capacity", "not-ready", "lost"}
 COMMON = {"schema", "kind", "attempt_id", "event_id", "catalog_revision", "suite", "shard", "commit"}
 SAMPLE = {"row", "engine", "contract", "cohort", "host", "pins", "started_at", "measured_at",
           "rounds", "failures", "status", "evidence", "metrics"}

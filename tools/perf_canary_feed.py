@@ -78,12 +78,19 @@ def publish(report, ticket, plan, out, evidence, *, submit=None):
                 raise ValueError(f"{name}: no immutable acquisition timestamp")
             producer.sample(row_id(name), "hirsel", pins, start.replace("+00:00", "Z"), end.replace("+00:00", "Z"),
                             f'{report["id"]}/canary.json', values_for(by_id[name], observation))
-    reason = report["reason"] or (report["status"] if not report["complete"] else None)
-    disposition = report["status"] if report["status"] in ("not-ready", "deferred-capacity") else None
-    if report["status"] == "timeout":
-        disposition = "timed-out"
-    elif report["status"] == "host-deferred":
-        disposition = "deferred"
+    status = report["status"]
+    if status == "green":
+        disposition = "ok" if report["complete"] and producer.samples else "partial"
+    else:
+        disposition = {"red": "failed", "warning": "failed", "unbaselined": "not-ready",
+                       "contract-mismatch": "not-ready", "host-deferred": "deferred",
+                       "deferred-capacity": "deferred-capacity", "not-ready": "not-ready",
+                       "timeout": "timed-out", "incomplete": "partial"}.get(
+                           status, "partial" if producer.samples else "failed")
+    reason = report["reason"] or (status if disposition != "ok" else None)
+    if oldest := report.get("oldest_undelivered"):
+        pending = f"canary outbox pending since {oldest}"
+        reason = f"{reason} · {pending}" if reason else pending
     producer.finish(report["finished"].replace("+00:00", "Z"), reason=reason, disposition=disposition)
 
 

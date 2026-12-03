@@ -2,10 +2,11 @@
 
 from contextlib import closing
 from datetime import datetime
+import fcntl
 import json
 from pathlib import Path
 import subprocess
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from perf_board import wire
 from perf_board.catalog import Catalog
@@ -23,9 +24,17 @@ def vopr_receipts(store, receipts):
 
 
 def canary_pending(store, catalog, repository, briefs, activated_at):
+    directory = briefs / "fast-perf-canary/perf-inbox"
+    if not directory.is_dir():
+        return
+    with (directory / ".import.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _import_canary(store, catalog, repository, briefs, activated_at, directory)
+
+
+def _import_canary(store, catalog, repository, briefs, activated_at, directory):
     from perf_canary_feed import publish as publish_receipt, specs
 
-    directory = briefs / "fast-perf-canary/perf-inbox"
     pending = sorted(directory.glob("*.json"))
     if not pending:
         return
@@ -55,9 +64,16 @@ def canary_pending(store, catalog, repository, briefs, activated_at):
         if claimed is None:
             ticket = store.claim(catalog, "canary", "canary", "main", sha, attempt_id=attempt)
         out = briefs / "fast-perf-canary" / "runs" / identifier / "perf-events"
-        publish_receipt(report, ticket, plan, out, "fast-perf-canary/runs",
-                        submit=lambda raw: store.submit("canary", raw))
-        path.unlink(missing_ok=True)
+        # Stage immutable events before submitting the finish. Its delivery list
+        # makes an interrupted sample import visible and lets the next tick replay it.
+        finish = out / f'{uuid5(UUID(attempt), "finish")}.json'
+        if not finish.is_file():
+            publish_receipt(report, ticket, plan, out, "fast-perf-canary/runs")
+        receipt = store.submit("canary", finish.read_bytes())
+        for event in receipt["missing_delivery"]:
+            store.submit("canary", (out / f"{event}.json").read_bytes())
+        if not store.terminal(attempt)["missing_delivery"]:
+            path.unlink(missing_ok=True)
 
 
 def timings(state, catalog, deployment, now):

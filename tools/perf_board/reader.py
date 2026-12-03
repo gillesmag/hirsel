@@ -1,5 +1,6 @@
 """Read one publication generation for the board renderer and alert exporter."""
 
+from collections import Counter
 import json
 
 from perf_board import freshness, wire
@@ -97,6 +98,27 @@ def _catalog_scope(catalog):
                     yield (suite, shard, host), policy["kind"]
 
 
+def _non_ok_streak(db, scope):
+    counts = Counter()
+    for record in db.execute("""
+        SELECT COALESCE(x.disposition,f.disposition,'lost') AS disposition,
+            EXISTS(SELECT 1 FROM expected_delivery d
+                LEFT JOIN delivered_sample s USING(event_id)
+                WHERE d.attempt_id=a.attempt_id AND s.event_id IS NULL) AS undelivered
+        FROM attempt a
+        LEFT JOIN finish f USING(attempt_id)
+        LEFT JOIN fence_outcome x USING(attempt_id)
+        WHERE (a.suite,a.shard,a.host_class)=(?,?,?) AND a.purpose='ordinary'
+            AND a.generation>=? AND (a.fenced_at IS NOT NULL OR f.attempt_id IS NOT NULL)
+        ORDER BY a.generation DESC,a.rowid DESC""",
+        (scope["suite"], scope["shard"], scope["host_class"], scope["minimum_generation"])):
+        disposition = "undelivered" if record["undelivered"] else record["disposition"]
+        if disposition == "ok":
+            break
+        counts[disposition] += 1
+    return dict(counts)
+
+
 def snapshot(db, catalog, terminal, *, catalogs=None):
     generation = db.execute("SELECT version FROM page_generation WHERE id=1").fetchone()[0]
     rendered = db.execute("SELECT acknowledged_generation FROM page_render WHERE id=1").fetchone()[0]
@@ -166,7 +188,8 @@ def snapshot(db, catalog, terminal, *, catalogs=None):
                 rows[row] = {"policy": recipe, "arms": arms}
         scopes.append(dict(suite=suite, shard=shard, host_class=host, epoch=epoch,
                            catalog_revision=active_catalog.revision if active_catalog else None,
-                           attempt=_attempt_summary(attempt), terminal=outcome, rows=rows))
+                           attempt=_attempt_summary(attempt), terminal=outcome, rows=rows,
+                           non_ok_streak=_non_ok_streak(db, scope) if scope is not None else {}))
     return dict(generation=generation, rendered_generation=rendered, scopes=scopes, active_alert_ids=[item["id"] for item in active],
                 active_alerts=active, alerts=transitions,
                 acknowledged_alert_id=cursor)

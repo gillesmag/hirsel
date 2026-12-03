@@ -256,6 +256,67 @@ class CanaryLaw(CanaryFixture):
         self.assertEqual((sample["row"], sample["started_at"], sample["measured_at"], sample["metrics"]),
                          ("towers", starts, ends, {"instructions": {"value": 1_000_000, "unit": "instructions:u"}}))
         self.assertEqual(documents["finish"]["sample_event_ids"], [sample["event_id"]])
+        self.assertEqual(documents["finish"]["disposition"], "failed")
+
+    def test_board_import_counts_non_ok_attempts_and_replays_undelivered_samples(self):
+        from perf_board.catalog import Catalog
+        from perf_board.live import canary_pending
+        from perf_board.store import Store as BoardStore
+        from perf_canary_feed import catalog
+
+        contract = "e" * 64
+        self.seed(contract)
+        host = {"host": "fixture-05", "cpu_model": "fixture i9", "affinity": [8, 10],
+                "reserved": [8, 9, 10, 11], "kernel": "6.17"}
+        shard = {"kind": "perf", "hosts": ["fixture"], "rows": catalog(PLAN)}
+        board_catalog = Catalog({"hosts": {"fixture": {}}, "suites": {"canary": {
+            "owner": "canary", "shards": {"main": shard}}}})
+        briefs = self.root / "briefs"
+        board = BoardStore(self.root / "board")
+        for failure in ("host-deferred", "not-ready"):
+            report = self.report(SHA2, {}, failure=failure, contract=contract) | {"host": None, "reason": failure}
+            entry.receive(briefs, {"type": "run", "report": report})
+
+        def ingest():
+            with (patch("perf_board.live.subprocess.check_output", return_value=f"{SHA1}\n{SHA2}\n"),
+                  patch("perf_canary_feed.specs", return_value=PLAN)):
+                canary_pending(board, board_catalog, self.root, briefs, START)
+
+        def streak():
+            with board.snapshot() as db:
+                from perf_board.reader import snapshot
+
+                scope, = snapshot(db, board_catalog, board._terminal)["scopes"]
+                return scope["non_ok_streak"]
+
+        ingest()
+        self.assertEqual(streak(), {"not-ready": 1, "deferred": 1})
+        incomplete = self.report(SHA2, {}, contract=contract)
+        entry.receive(briefs, {"type": "run", "report": incomplete | {
+            "host": None, "reason": None, "status": "incomplete"}})
+        ingest()
+        self.assertEqual(streak(), {"partial": 1, "not-ready": 1, "deferred": 1})
+        measured = fixture()
+        for row in measured.values():
+            row.update(started_at=utc(self.now - 1), measured_at=utc(self.now))
+        green = self.report(SHA2, measured, contract=contract) | {"host": host, "reason": None,
+                                             "oldest_undelivered": utc(START)}
+        entry.receive(briefs, {"type": "run", "report": green})
+        submit = board.submit
+
+        def interrupt(owner, raw):
+            if json.loads(raw)["kind"] == "sample":
+                raise OSError("receiver interrupted")
+            return submit(owner, raw)
+
+        with patch.object(board, "submit", side_effect=interrupt):
+            with self.assertRaisesRegex(OSError, "receiver interrupted"):
+                ingest()
+        self.assertEqual(streak(), {"undelivered": 1, "partial": 1, "not-ready": 1, "deferred": 1})
+        ingest()
+        self.assertEqual(streak(), {})
+        inbox = briefs / "fast-perf-canary/perf-inbox"
+        self.assertEqual(list(inbox.glob("*.json")), [])
 
     def test_threshold_equality_passes(self):
         self.seed()
@@ -427,10 +488,10 @@ class CanaryLaw(CanaryFixture):
 
         with self.assertRaisesRegex(OSError, 'disconnected'):
             entry.deliver(self.store, transport, clock=lambda: 20, wall=lambda: self.now)
-        entry.deliver(self.store, transport, clock=lambda: 20, wall=lambda: self.now)
-        self.assertEqual(self.store.deliveries(), [])
         canary = destination / 'fast-perf-canary'
         self.assertEqual(read_json(canary / 'perf-inbox' / f'{report["id"]}.json'), report)
+        entry.deliver(self.store, transport, clock=lambda: 20, wall=lambda: self.now)
+        self.assertEqual(self.store.deliveries(), [])
         for lane in ('verification', 'store-runner'):
             files = list((destination / 'fast-perf-canary' / 'alerts' / lane).glob('*.json'))
             self.assertEqual(len(files), 1)
