@@ -446,14 +446,20 @@ fn restore_from_archive_funded(tasks: Tasks, take sink: s3.Client, parent: Store
         target, attempt, op_ms)
 }
 
+fn publication_point(take resolution: RestoreResolution) -> Result[RestorePoint, DeployError] {
+    match take resolution {
+        RestorePresent(point) => Ok(point),
+        BelowFloor(_) => Error(Store(BelowFloor)),
+        _ => Error(ExportMismatch),
+    }
+}
+
 fn restore_from_archive_selected(tasks: Tasks, take sink: s3.Client, parent: StoreId, to: Dir,
     c: Clock, r: Random, options: RestoreFunding, target: RestoreTarget, attempt: Inline[u8, 16],
     op_ms: u64) -> Result[Restored, DeployError] waits {
     let mut src = take sink
-    let RestorePresent(point) = deploy_result(plan_archive_restore(mut src, parent, target,
-        op_ms))? else {
-        return Error(ExportMismatch)
-    }
+    let point = publication_point(
+        deploy_result(plan_archive_restore(mut src, parent, target, op_ms))?)?
     let mut input = ArchivedStore(take src, parent, op_ms)
     restore_directory(tasks, mut input, to, c, r, options, point, attempt,
         restore_is_pinned(target))

@@ -18,20 +18,21 @@ fn restore_bucket_staged(tasks: Tasks, mut source: RestoreSource, mut dst: s3.Cl
     let recovered = open_copied(work, c, stamp.attempt, plan, false)?
     point = bucket_restore_release(recovered.db, point, verify)?
     let _ = take recovered
-    if let Some((published, saved)) = deploy_result(restore_bucket_published(mut dst, requested,
-        exact_retry, op_ms))? {
+    if let Some((published, saved)) = deploy_result(
+        restore_bucket_published(mut dst, requested, exact_retry, op_ms))? {
         return Ok(Restored(child: published, point: restore_saved_point(point, saved), attempt))
     }
     restore_fold(tasks, work, c, r, plan, point, stamp)?
-    let (child, origin) = deploy_result(restore_bucket_reservation(mut dst, requested, exact_retry,
-        r, op_ms))?
+    let (child, origin) = deploy_result(
+        restore_bucket_reservation(mut dst, requested, exact_retry, r, op_ms))?
     point = restore_saved_point(point, origin)
     scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdir(work, "foundation"))))?
-    let foundation = scratch_result(failure_result_from_rep(manifest.disk_io(host.open_dir(work,
-        "foundation"))))?
+    let foundation = scratch_result(
+        failure_result_from_rep(manifest.disk_io(host.open_dir(work, "foundation"))))?
     deploy_result(restore_write_foundation(work, foundation, child, point, origin))?
-    deploy_result(restore_emit_bucket(mut dst, foundation, child, origin, RestoreRelease(
-        activation: point.activation, binding: point.binding), level_name, r, op_ms))?
+    deploy_result(restore_emit_bucket(mut dst, foundation, child, origin,
+        RestoreRelease(activation: point.activation, binding: point.binding), level_name, r,
+        op_ms))?
     // The head now carries the reservation's identity and provenance.
     let due = s3.deadline_after_ms(dst, op_ms)
     let _ = s3.erase(mut dst, RESTORE_RESERVATION, due)
@@ -61,23 +62,21 @@ fn restore_to_bucket_selected(tasks: Tasks, take input: RestoreSource, mut desti
     let mut source = take input
     deploy_result(restore_disjoint(s3.bucket_config(destination), source, namespaces))?
     let resolution = bucket_restore_selection(mut source, target)?
-    let RestorePresent(point) = take resolution else {
-        return Error(ExportMismatch)
-    }
+    let point = publication_point(take resolution)?
     let checking = s3.deadline_after_ms(destination, op_ms)
-    deploy_result(failure_result_from_rep(history.history_check_endpoint(mut destination,
-        checking)))?
+    deploy_result(
+        failure_result_from_rep(history.history_check_endpoint(mut destination, checking)))?
     let mut tmp = string.with_capacity(64)
     string.push(mut tmp, "restore-")
     let mut staging = RestoreStaging(dir: scratch, path: take tmp, armed: false) ?=> |(room,
         _)| Scratch(Full(Allocation(room)))
-    let work = scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdtemp(scratch,
-        mut staging.path))))?
+    let work = scratch_result(
+        failure_result_from_rep(manifest.disk_io(host.mkdtemp(scratch, mut staging.path))))?
     staging.armed = true
     let answer_out = restore_bucket_staged(tasks, mut source, mut destination, work, c, r, options,
         point, attempt, restore_is_pinned(target), level_name, op_ms, verify)
-    scratch_result(failure_result_from_rep(manifest.disk_io(host.remove_tree(scratch,
-        staging.path))))?
+    scratch_result(
+        failure_result_from_rep(manifest.disk_io(host.remove_tree(scratch, staging.path))))?
     staging.armed = false
     take answer_out
 }
@@ -86,8 +85,8 @@ fn bucket_restore_selection(mut source: RestoreSource, target: RestoreTarget) ->
     RestoreResolution, DeployError] waits {
     match source {
         StampedBackup(d) => plan_backup_restore(d, target),
-        ArchivedStore(mut src, parent, ms) => deploy_result(plan_archive_restore(mut src, parent,
-            target, ms)),
+        ArchivedStore(mut src, parent, ms) => deploy_result(
+            plan_archive_restore(mut src, parent, target, ms)),
     }
 }
 

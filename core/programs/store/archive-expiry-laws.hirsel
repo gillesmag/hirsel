@@ -6,7 +6,8 @@ fn test_la7_expiry_fences(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
         Error(take why) => Error(take why),
     }
     let _ = s3.bucket.finish(take sim)
-    answer
+    answer?
+    materialized_restore_race(d, c, r, tasks)
 }
 
 fn expiry_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
@@ -96,6 +97,17 @@ fn expiry_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
     let BelowFloor(_) = plan_archive_restore(mut inspect, id, Boundary(initial.token),
         DF_OP_MS)? else {
         fail("expired boundary was not below the floor")
+    }
+    let publication_reader = arch_law_sink_client(sim, tasks, 909, "expiry-run/")?
+    let dest = disk_test_directory(d)
+    match restore_from_archive(tasks, take publication_reader, id, dest, sim.time, r,
+        writer_opening(Directory, 2147483648u64, default_settings()),
+        BranchBoundary(initial.branch, initial.token), [97u8; 16], DF_OP_MS) {
+        Error(Store(BelowFloor)) => (),
+        _ => fail("L-A7: pinned publication after expiry did not report BelowFloor"),
+    }
+    if failure_result_from_rep(manifest.manifest_exists(dest))? {
+        fail("L-A7: expired restore published a child")
     }
     let _ = archive_hold_put(mut db, rows, 3, 0x33, 64)?
     let cut3 = checkpoint(mut db)?
@@ -676,4 +688,79 @@ fn expiry_branch_history(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks)
         fail("time expiry changed the side branch boundary")
     }
     close(take db)
+}
+
+// Suspend the materializer's manifest GET until it loses its base. The first
+// GET of that manifest belongs to selection, before it creates the child fence.
+fn materialized_restore_race(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let setup = df_complete_expired_sim(tasks, c, 34820)
+    let src = disk_test_directory(d)
+    let sink = arch_law_sink_client(setup, tasks, 907, RESTORE_LAW_PREFIX)?
+    let mut probe = arch_law_sink_client(setup, tasks, 908, RESTORE_LAW_PREFIX)?
+    let options = archive_hold_options(true)
+    let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let auth = archived(log_authority(src), take sink, 1)?
+    let mut db = match open_authority_funded(tasks, take auth, setup.time, r,
+        archive_law_plan(options, a_opts)) {
+        Ok(take opened) => take opened,
+        Error(Refusal(error: take e, ..)) => return Error(take e),
+    }
+    let id = db.store
+    let rows = archive_hold_table(mut db)?
+    let mut points: List[RestorePoint] = list.new()
+    for i in [1u64, 2u64] {
+        let _ = archive_hold_put(mut db, rows, i, 0x11, 64)?
+        let cut = checkpoint(mut db)?
+        durable(mut db, cut)?
+        let _ = archive_drain(mut db, 16)?
+        let RestorePresent(point) = plan_archive_restore(mut probe, id, Latest, DF_OP_MS)? else {
+            fail("L-A7: missing materialization base")
+        }
+        list.push(mut points, point)
+    }
+    close(take db)?
+    let (take head, _) = preview_head(mut probe, id, s3.deadline_after_ms(probe, DF_OP_MS))?
+    let b = points[0].token.boundary
+    let key = format.archive_key(store_key_to_rep(id), head.incarnation,
+        format.archive_log_manifest_rel(b.base_ordinal, b.base_digest))
+    let mut full_key = string.from(RESTORE_LAW_PREFIX)
+    string.push(mut full_key, key)
+    let _ = take probe
+    let original = s3.bucket.finish(take setup)
+    for expire in [true, false] {
+        let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
+        let mut hold = restore_parallel_hold(full_key, Applied("DELETE", clone(full_key), 1))
+        hold.from = 2
+        list.push(mut holds, take hold)
+        let sim = walk_budget_sim(tasks, c, 34821, take holds, 0, original)?
+        let dest = disk_test_directory(d)
+        let job = ParallelRestoreCall(endpoint: sim.endpoint, time: sim.time, tasks,
+            point: points[0], dest, random: r, opts: clone(options))
+        let running = task.spawn(tasks, bytes 268435456, take job, restore_parallel_call)
+        result.unwrap(s3.sim.requested(sim.endpoint, "GET", full_key, 2))
+        let mut owner = arch_law_sink_client(sim, tasks, 34822, RESTORE_LAW_PREFIX)?
+        if expire {
+            let settings = ArchiveExpirySettings(
+                keep_from: KeepFromBase(points[1].token.boundary.base_ordinal))
+            let work = disk_test_directory(d)
+            let proposal = archive_expire(mut owner, id, settings, None, None, work, DF_OP_MS)?
+            let raised = archive_expire(mut owner, id, settings, None, Some(proposal.plan), work,
+                DF_OP_MS)?
+            if raised.plan.floor.boundary.base_ordinal <= b.base_ordinal || raised.deleted == 0 {
+                fail("L-A7: expiry did not pass the suspended restore")
+            }
+        } else {
+            s3.erase(mut owner, key, s3.deadline_after_ms(owner, DF_OP_MS)) ?=> Remote
+        }
+        match result.unwrap(task.join(take running)) {
+            Error(Store(BelowFloor)) if expire => (),
+            Error(Store(Lost)) if !expire => (),
+            _ => fail("L-A7: missing materialization dependency had the wrong floor outcome"),
+        }
+        restore_parallel_clean(dest)
+        let _ = take owner
+        let _ = s3.bucket.finish(take sim)
+    }
+    Ok(())
 }
