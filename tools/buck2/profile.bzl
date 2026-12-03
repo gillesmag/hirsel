@@ -37,6 +37,8 @@ DIST_FLAGS = RELEASE_FLAGS + ["-Cembed-bitcode=yes", "-Clto=" + DIST_LTO, "-Ccod
 RUNTIME_FLAGS = RELEASE_FLAGS + ["-Cembed-bitcode=yes", "-Clto=fat", "-Ccodegen-units=1"]
 
 COLD_RUNTIME_CRATES = [
+    "hirsel_core_ids",
+    "hirsel_core_layout",
     "serde",
     "serde_core",
     "serde_json",

@@ -268,6 +268,7 @@ static PROGRAM: EmbedProgram = EmbedProgram {
     sources: ptr::null(),
     entry: fixture_entry,
     probe_dir: Some(|_, _| Ok(())),
+    ops: hirsel_core_rt::embed::EmbedGrantOps::all(),
 };
 
 #[unsafe(no_mangle)]

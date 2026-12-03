@@ -31,6 +31,25 @@ pub(super) fn emit(
     };
     let triple = target.triple();
     let target_data = data::bytes(object, None, triple.as_bytes().to_vec(), 1)?;
+    let has_param = |name: &str| {
+        let kind = grant_kind(name).unwrap();
+        plan.parameters.iter().any(|p| p.kind == kind)
+    };
+    let mut ops_pointers = Vec::new();
+    for (offset, present, symbol) in [
+        (0u32, has_param("Net"), "hirsel_embed_net_ops"),
+        (8u32, has_param("Secret"), "hirsel_embed_secret_ops"),
+        (16u32, has_param("Exec"), "hirsel_embed_exec_ops"),
+        (24u32, has_param("Compiler"), "hirsel_core_os_compiler_ops"),
+    ] {
+        if present {
+            let id = object
+                .declare_data(symbol, Linkage::Import, false, false)
+                .map_err(error)?;
+            ops_pointers.push((offset, id));
+        }
+    }
+    let grant_ops = data::define(object, None, vec![0; 32], 8, &ops_pointers)?;
 
     let mut start = object.make_context();
     start.func.signature = signature(object, &[I64, I64, I64], Some(I32));
@@ -79,6 +98,7 @@ pub(super) fn emit(
         f.constant(plan.foreign_pins.len() as u64),
         f.address(tables.sources),
         f.b.ins().func_addr(I64, entry),
+        f.address(grant_ops),
     ];
     let status = f.value_call("hirsel_embed_archive_start", I32, &args)?;
     f.b.ins().return_(&[status]);

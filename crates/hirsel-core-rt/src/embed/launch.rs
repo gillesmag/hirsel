@@ -4,6 +4,7 @@ use super::{
     EmbedProgram,
     dial::OwnedClient,
     grants::{OpenedDir, ResolvedGrants, resolve_embedded_grants},
+    stop::{EmbedStopProvider, StopState, notify_process_stop},
 };
 use hirsel_core_ids::launch::Metadata;
 use hirsel_rt_host::{
@@ -12,18 +13,18 @@ use hirsel_rt_host::{
         STDOUT, TASKS, TELEMETRY,
     },
     os::{OsProvider, hirsel_core_os_directory_ops},
-    provider::deliver,
 };
+use hirsel_rt_kernel::installed::Installed;
 use hirsel_rt_kernel::run_stop::Execution;
 use hirsel_rt_kernel::{
     cause,
     entry::Grant,
     process::{Config, View},
-    provider::{Outcome, Provider, Request, STEP_PENDING, Step, Wait},
+    provider::Provider,
     run_stop::EndReason,
 };
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     os::fd::OwnedFd,
     ptr,
     sync::{
@@ -33,93 +34,6 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-
-// ---------------------------------------------------------------------------
-// In-process Process stop provider (no SIGINT/SIGTERM signal handlers!)
-// ---------------------------------------------------------------------------
-
-#[derive(Default)]
-struct StopState {
-    stopped: bool,
-    tokens: BTreeSet<u64>,
-}
-
-pub(crate) struct EmbedStopProvider {
-    state: Arc<Mutex<StopState>>,
-    provider: Provider,
-}
-
-// SAFETY: `provider.state` points to the pinned `Arc<Mutex<StopState>>` inside this struct.
-unsafe impl Send for EmbedStopProvider {}
-unsafe impl Sync for EmbedStopProvider {}
-
-impl EmbedStopProvider {
-    pub(crate) fn new() -> Box<Self> {
-        let state = Arc::new(Mutex::new(StopState::default()));
-        let ptr = Arc::as_ptr(&state).cast_mut().cast();
-        Box::new(Self {
-            state,
-            provider: Provider {
-                state: ptr,
-                wait: embed_stop_wait,
-                issue: embed_stop_issue,
-                resume: embed_stop_issue,
-                abort: embed_stop_abort,
-                deliver,
-            },
-        })
-    }
-
-    pub(crate) fn provider_ptr(&self) -> *const Provider {
-        &self.provider
-    }
-}
-
-fn notify_process_stop(state: &Mutex<StopState>, owner: &Execution) {
-    let tokens = {
-        let mut state = state.lock().unwrap();
-        state.stopped = true;
-        std::mem::take(&mut state.tokens)
-    };
-    for token in tokens {
-        hirsel_rt_kernel::readiness::ready_execution(&owner.generation.end, token);
-    }
-}
-
-unsafe extern "C" fn embed_stop_wait(_: *mut u8, _: *mut Request, _: u64) -> Wait {
-    Wait::default()
-}
-
-unsafe extern "C" fn embed_stop_issue(state: *mut u8, _: *mut Request, token: u64) -> Step {
-    // SAFETY: `EmbedStopProvider` pins `Mutex<StopState>` for the whole generation.
-    let mut g = unsafe { &*state.cast::<Mutex<StopState>>() }
-        .lock()
-        .unwrap();
-    if g.stopped {
-        Step::default()
-    } else {
-        g.tokens.insert(token);
-        Step {
-            kind: STEP_PENDING,
-            ..Step::default()
-        }
-    }
-}
-
-unsafe extern "C" fn embed_stop_abort(
-    state: *mut u8,
-    _: *mut Request,
-    token: u64,
-    _: u8,
-) -> Outcome {
-    // SAFETY: `EmbedStopProvider` pins `Mutex<StopState>` for the whole generation.
-    unsafe { &*state.cast::<Mutex<StopState>>() }
-        .lock()
-        .unwrap()
-        .tokens
-        .remove(&token);
-    Outcome::CANCELLED
-}
 
 // ---------------------------------------------------------------------------
 // Dialer capture hook (called by `units_lang.rs::hirsel_core_conn_new`)
@@ -362,11 +276,11 @@ struct EmbedProcessState {
     _compiler: Option<hirsel_rt_host::entry::CompilerBinding>,
     _stop: Box<EmbedStopProvider>,
     _metadata: Box<[Grant]>,
-    _net_rules: Option<hirsel_rt_host::net::RulesStorage>,
-    _secrets: Vec<hirsel_rt_host::secret::Granted>,
+    _net_rules: Option<Installed<hirsel_rt_host::net::RulesStorage>>,
+    _secrets: Option<Installed<Vec<hirsel_rt_host::secret::Granted>>>,
     /// The Exec grants, whose children the embedder's helper holds. Closing
     /// them ends the helper, which kills and reaps every child first.
-    _exec: Box<[hirsel_rt_host::exec::Grant]>,
+    _exec: Option<Installed<Box<[hirsel_rt_host::exec::Grant]>>>,
     grants: Vec<u64>,
     _launch: Box<Metadata>,
     diagnostic_buf: Vec<u8>,
@@ -422,7 +336,7 @@ fn build_embed_process(
     digest: Option<[u8; 32]>,
     n_place: u64,
     resolved: ResolvedGrants,
-    exec: Box<[hirsel_rt_host::exec::Grant]>,
+    exec: Option<Installed<Box<[hirsel_rt_host::exec::Grant]>>>,
     bridge: Arc<LifecycleBridge>,
 ) -> Result<Box<EmbedProcessState>, String> {
     let mut os = Box::new(OsProvider::from_streams(None, None));
@@ -461,31 +375,26 @@ fn build_embed_process(
         )
     })?;
 
-    let net_rules = if resolved.grant_mask & (1 << NET) != 0 {
-        let storage = if resolved.net_rules.is_empty() {
-            hirsel_rt_host::net::RulesStorage::default()
-        } else {
-            let parsed = hirsel_core_net::NetGrant::parse(&resolved.net_rules)?;
-            hirsel_rt_host::net::RulesStorage::new(parsed.rules)
-        };
-        Some(storage)
-    } else {
-        None
-    };
+    let net_rules = (resolved.grant_mask & (1 << NET) != 0)
+        // SAFETY: `program.ops.net` points to immutable static `EmbedNetOps` when non-null.
+        .then(|| unsafe { program.ops.net.as_ref() })
+        .flatten()
+        .map(|ops| (ops.build_rules)(&resolved.net_rules))
+        .transpose()?;
 
-    let mut secrets = Vec::with_capacity(resolved.secrets.len());
-    for (idx, s) in resolved.secrets.iter().enumerate() {
-        let src = format!("file:{}", s.path.display());
-        let granted = hirsel_rt_host::secret::read_grant(
-            [s.param.as_bytes(), src.as_bytes(), s.policy.as_bytes()],
-            idx as u64,
-        )
-        .map_err(|detail| format!("Secret grant `{}` {detail}", s.param))?;
-        secrets.push(granted);
-    }
+    let secrets = (!resolved.secrets.is_empty())
+        .then(|| {
+            // SAFETY: `program.ops.secret` points to immutable static `EmbedSecretOps` when non-null.
+            let ops = unsafe { program.ops.secret.as_ref() }
+                .ok_or_else(|| "GrantMissing(Secret)".to_owned())?;
+            (ops.read_all)(&resolved.secrets)
+        })
+        .transpose()?;
 
+    // SAFETY: `program.ops.compiler` points to immutable static `CompilerOperations` when non-null.
     let compiler_ops = (resolved.grant_mask & (1 << COMPILER) != 0)
-        .then_some(&hirsel_rt_host::host::compiler::hirsel_core_os_compiler_ops);
+        .then(|| unsafe { program.ops.compiler.as_ref() })
+        .flatten();
     let provider = Box::new(os.provider_with(Some(dir_ops), compiler_ops, None));
     let provider_ptr: *const Provider = &*provider;
     let stop_provider = EmbedStopProvider::new();
@@ -498,7 +407,7 @@ fn build_embed_process(
     let launch = Box::new(launch);
 
     let mut metadata = Vec::new();
-    for secret in &secrets {
+    for secret in secrets.iter().flat_map(|s| s.iter()) {
         metadata.push(Grant {
             kind: SECRET,
             provider: provider_ptr,
@@ -520,6 +429,9 @@ fn build_embed_process(
         .map_err(|e| e.to_string())?;
     for kind in (NET..=TASKS).chain([COMPILER, TELEMETRY]) {
         if resolved.grant_mask & (1 << kind) != 0 {
+            if (kind == COMPILER && compiler.is_none()) || (kind == NET && net_rules.is_none()) {
+                continue;
+            }
             metadata.push(Grant {
                 kind,
                 provider: if kind == PROCESS {
@@ -538,7 +450,7 @@ fn build_embed_process(
             });
         }
     }
-    metadata.extend(exec.iter().map(|grant| Grant {
+    metadata.extend(exec.iter().flat_map(|e| e.iter()).map(|grant| Grant {
         kind: EXEC,
         provider: provider_ptr,
         handle: std::ptr::from_ref(grant) as u64,
@@ -651,14 +563,22 @@ impl LaunchedPlace {
             grants,
             program.parameters,
             parameter_names,
+            &program.ops,
         )?;
         let generation_end = Arc::new(Execution::contained());
-        let exec = hirsel_rt_host::host::embed_exec(
-            &resolved.exec_grants,
-            exec_helper,
-            start_timeout_ms,
-            &generation_end,
-        )?;
+        let exec = (!resolved.exec_grants.is_empty())
+            .then(|| {
+                // SAFETY: `program.ops.exec` points to immutable static `EmbedExecOps` when non-null.
+                let ops = unsafe { program.ops.exec.as_ref() }
+                    .ok_or_else(|| "GrantOutsideWants(Exec)".to_owned())?;
+                (ops.start)(
+                    &resolved.exec_grants,
+                    exec_helper,
+                    start_timeout_ms,
+                    &generation_end,
+                )
+            })
+            .transpose()?;
 
         // 3. Arm embedded fault handler (EMB-3: verifies no replacement).
         hirsel_rt_kernel::fiber::arm_embedded().map_err(|e| match e {
@@ -952,6 +872,7 @@ fn embedded_place_retires_parked_units_and_idle_peer_before_restart() {
         sources: ptr::null(),
         entry,
         probe_dir: None,
+        ops: super::EmbedGrantOps::all(),
     };
     let store = tempfile::tempdir().unwrap();
     let mut previous_key = None;

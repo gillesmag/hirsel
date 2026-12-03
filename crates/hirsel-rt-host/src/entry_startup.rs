@@ -15,6 +15,7 @@ use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 pub(super) fn prepare_host() -> io::Result<()> {
     // Arm the parent-death notification before acquiring store authority.
     if let Some(parent) = std::env::var_os("HIRSEL_HOST_PID") {
@@ -32,6 +33,7 @@ pub(super) fn prepare_host() -> io::Result<()> {
 
 /// # Safety
 /// The launcher pins the requirements and operation table until startup returns.
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 pub(super) unsafe fn requirements(input: &OsConfig, describe: bool) -> io::Result<&[Requirement]> {
     if input.parameters_len == 0 {
         return Ok(&[]);
@@ -166,6 +168,7 @@ impl Services {
     ///
     /// # Safety
     /// `requirements` are `input`'s, and its grant records are the linked ones.
+    #[cfg_attr(hirsel_runtime_size, optimize(size))]
     pub(super) unsafe fn bind(
         &self,
         input: &OsConfig,
@@ -278,11 +281,13 @@ impl StartupError {
     }
 }
 
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 pub unsafe fn report_startup(error: StartupError, stderr: i32, names: *const View) {
+    use std::io::Write;
     let mut line = b"not started: ".to_vec();
     match error {
         StartupError::UnixProbe(error) => {
-            line.extend_from_slice(format!("{error}\n").as_bytes());
+            let _ = writeln!(line, "{error}");
         }
         StartupError::NetRules => {
             line.extend_from_slice(b"Net requires --grant ");
@@ -294,13 +299,12 @@ pub unsafe fn report_startup(error: StartupError, stderr: i32, names: *const Vie
             line.push(b'\n');
         }
         StartupError::EnvSecretOverlap(name) => {
-            line.extend_from_slice(
-                format!("Env grant covers Secret source variable {name:?}\n").as_bytes(),
-            );
+            let _ = writeln!(line, "Env grant covers Secret source variable {name:?}");
         }
         StartupError::DirSecretOverlap(dir, source) => {
-            line.extend_from_slice(
-                format!("Dir grant {dir:?} exposes Secret source file {source:?}\n").as_bytes(),
+            let _ = writeln!(
+                line,
+                "Dir grant {dir:?} exposes Secret source file {source:?}"
             );
         }
         StartupError::Missing(missing) => {
@@ -330,13 +334,11 @@ pub unsafe fn report_startup(error: StartupError, stderr: i32, names: *const Vie
             }
         }
         StartupError::Malformed(service, detail) => {
-            line.extend_from_slice(
-                format!(
-                    "the launcher's {} is malformed: {detail}{}",
-                    service.noun(),
-                    service.remedy()
-                )
-                .as_bytes(),
+            let _ = write!(
+                line,
+                "the launcher's {} is malformed: {detail}{}",
+                service.noun(),
+                service.remedy()
             );
         }
         StartupError::UnsupportedHostOpenat2(_) => {
@@ -351,12 +353,10 @@ pub unsafe fn report_startup(error: StartupError, stderr: i32, names: *const Vie
             line.push(b'\n');
         }
         StartupError::NonUtf8Arg(n) => {
-            line.extend_from_slice(format!("argument {n} is not valid UTF-8\n").as_bytes());
+            let _ = writeln!(line, "argument {n} is not valid UTF-8");
         }
         StartupError::Io(error) => {
-            line.extend_from_slice(
-                format!("host grants could not be configured: {error}\n").as_bytes(),
-            );
+            let _ = writeln!(line, "host grants could not be configured: {error}");
         }
     }
     // SAFETY: the configured diagnostic fd and line live through this write.
@@ -592,6 +592,7 @@ fn resolve_directory(slot: &[u8]) -> Result<PathBuf, StartupError> {
 
 impl super::OsProcess {
     /// Bind parameters and report every missing grant in declaration order.
+    #[cfg_attr(hirsel_runtime_size, optimize(size))]
     pub(super) fn bind_parameters(
         &mut self,
         requirements: &[super::Requirement],

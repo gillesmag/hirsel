@@ -750,6 +750,7 @@ impl Files {
             + self.tls_hellos.len()
     }
 
+    #[cfg_attr(hirsel_runtime_size, optimize(size))]
     pub unsafe fn close_all(&mut self, context: *mut Context) {
         self.sockets = hirsel_core_net::Sockets::default();
         self.udp_sockets.clear();

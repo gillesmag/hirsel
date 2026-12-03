@@ -156,6 +156,7 @@ pub(crate) unsafe fn adopt_listener(request: *mut Request, fd: OwnedFd) -> Step 
 
 /// The platform launcher pins the image across exec, including the serving shell's
 /// exec. Consume its descriptor before any grants or process metadata are opened.
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 pub(crate) fn receive_launch_image() -> io::Result<Option<[u8; 32]>> {
     let Some(value) = std::env::var_os(hirsel_core_ids::launch::LAUNCH_IMAGE_ENV) else {
         return Ok(None);

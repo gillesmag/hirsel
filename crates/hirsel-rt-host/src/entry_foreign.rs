@@ -1,6 +1,6 @@
 //! OS startup for a native run that reaches foreign code.
 use super::{
-    Config, Entry, OsConfig, View, arguments, input_views, io, launch_options, native_metadata,
+    Config, Entry, OsConfig, View, input_views, io, launch_options, native_metadata,
     report_startup, run_sourced_with_options,
 };
 
@@ -58,8 +58,7 @@ unsafe fn run_os_foreign<const UNITS: bool>(
     use hirsel_rt_kernel::{foreign, process, units};
     // SAFETY: the OS entry supplies the declared extent of each table.
     unsafe {
-        let args = arguments(input_views(input));
-        let options = match launch_options::parse(args, input) {
+        let options = match launch_options::parse(input_views(input), input) {
             Ok(options) => options,
             Err(error) => {
                 report_startup(error, input.stderr_fd, names);

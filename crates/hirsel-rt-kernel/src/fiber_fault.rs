@@ -126,6 +126,7 @@ pub fn arm_code() -> Result<(), ArmError> {
     arm_through(FAULT_COUNT)
 }
 
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 fn arm_through(count: usize) -> Result<(), ArmError> {
     let _guard = ARM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let armed = ARMED.load(Ordering::Acquire);
@@ -323,6 +324,7 @@ unsafe fn redirect_recoverable_stop(
 
 #[cold]
 #[inline(never)]
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 unsafe fn chain_previous(
     signal: libc::c_int,
     info: *mut libc::siginfo_t,

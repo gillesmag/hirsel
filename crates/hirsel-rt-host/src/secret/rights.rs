@@ -24,7 +24,8 @@ const FIRST_ORDINAL: u64 = 1 << 32;
 static RIGHTS: Mutex<Vec<(u64, Secret)>> = Mutex::new(Vec::new());
 static ENTRIES: Mutex<Vec<(u64, Secret)>> = Mutex::new(Vec::new());
 
-pub(crate) type Receive = unsafe fn() -> io::Result<Option<SeatRights>>;
+pub(crate) type Receive =
+    unsafe fn() -> io::Result<Option<hirsel_rt_kernel::installed::Installed<Box<SeatRights>>>>;
 
 /// Runner-private launch rights pinned by one Execution's OS provider.
 pub struct SeatRights {
@@ -154,7 +155,8 @@ pub fn receive(pipe: OwnedFd) -> io::Result<Vec<(u64, Secret)>> {
 /// process holds no secret right.
 /// # Safety
 /// No other thread exists, and the launcher transferred the designated descriptor.
-pub(crate) unsafe fn bootstrap() -> io::Result<Option<SeatRights>> {
+pub(crate) unsafe fn bootstrap()
+-> io::Result<Option<hirsel_rt_kernel::installed::Installed<Box<SeatRights>>>> {
     let Some(value) = std::env::var_os(SECRET_RIGHTS_ENV) else {
         return Ok(None);
     };
@@ -185,7 +187,7 @@ pub(crate) unsafe fn bootstrap() -> io::Result<Option<SeatRights>> {
         })
         .collect();
     *RIGHTS.lock().unwrap() = rights;
-    Ok(seat)
+    Ok(seat.map(|seat| hirsel_rt_kernel::installed::Installed::new(Box::new(seat))))
 }
 
 /// `what` 1 is the label of right `index`, 0 for none; `what` 0 is a new holder of its
@@ -230,7 +232,7 @@ pub unsafe fn seat(context: *mut Context, index: u64, role: u64) -> u64 {
     }
     // SAFETY: the checked provider callbacks identify this as an OS provider.
     let os = unsafe { &*provider.state.cast::<crate::os::OsProvider>() };
-    let Some(seat) = os.seat.as_deref() else {
+    let Some(seat) = os.seat.as_ref().map(|seat| &***seat) else {
         return 0;
     };
     match role {

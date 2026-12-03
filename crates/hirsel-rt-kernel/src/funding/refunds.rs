@@ -784,6 +784,7 @@ impl Funding {
             finish(payer, bytes);
         }
     }
+    #[cfg_attr(hirsel_runtime_size, optimize(size))]
     pub(super) fn drain_locked(&self, remote: &mut Remote, retired: bool) {
         // A live drain takes each folded post from another unit, by its limit
         // ordinal; the last handle's drop folds after the unit's `END`.

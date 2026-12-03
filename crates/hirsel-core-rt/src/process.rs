@@ -386,6 +386,7 @@ unsafe fn enter_foreign(
     result
 }
 
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 fn map_hash_key() -> std::io::Result<[u8; 16]> {
     match hirsel_rt_kernel::run_stop::current_execution() {
         Some(execution) => execution.map_seed(fresh_map_hash_key),
@@ -393,6 +394,7 @@ fn map_hash_key() -> std::io::Result<[u8; 16]> {
     }
 }
 
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 fn fresh_map_hash_key() -> std::io::Result<[u8; 16]> {
     let mut key = [0; 16];
     let mut remaining = &mut key[..];
@@ -519,6 +521,7 @@ unsafe fn run_pinned_root(
 #[unsafe(no_mangle)]
 pub extern "C" fn hirsel_core_test_io_sweep() {}
 
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 unsafe fn run_prepared_config(
     config: &Config,
     entry: Entry,

@@ -697,6 +697,7 @@ fn region() -> Option<Region<'static>> {
 ///
 /// # Safety
 /// No other thread exists.
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 pub unsafe fn bootstrap() -> io::Result<()> {
     use hirsel_core_ids::launch::{
         INGRESS_TELEMETRY_SINK_FD, TELEMETRY_SINK_ENV, TELEMETRY_SINK_FD,

@@ -7,9 +7,13 @@ pub mod gate;
 pub mod grants;
 pub mod launch;
 pub(crate) mod measure;
+pub mod ops;
 mod pipe;
 pub mod registry;
+mod stop;
 pub mod ws;
+
+pub use ops::EmbedGrantOps;
 
 use hirsel_rt_kernel::process::Entry;
 use hirsel_rt_kernel::{abi_sites::SourceTable, entry::Requirement};
@@ -33,6 +37,8 @@ pub struct EmbedProgram {
     pub entry: Entry,
     /// Optional directory probe override (`None` runs `OsProvider::probe_directory`).
     pub probe_dir: Option<fn(&hirsel_rt_host::os::OsProvider, u64) -> std::io::Result<()>>,
+    /// Grant-gated startup operations (linked only for grants declared in `parameters`).
+    pub ops: EmbedGrantOps,
 }
 
 // SAFETY: `EmbedProgram` holds immutable static program tables and function pointer.
@@ -158,6 +164,7 @@ pub unsafe extern "C" fn hirsel_embed_harness_register(
         sources,
         entry,
         probe_dir: None,
+        ops: EmbedGrantOps::all(),
     }));
     register_program(program);
     0

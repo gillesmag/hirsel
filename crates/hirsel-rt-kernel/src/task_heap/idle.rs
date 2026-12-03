@@ -9,6 +9,7 @@ pub fn has_retaining() -> bool {
 /// Return every retained slab's and dedicated page's native pages to the
 /// host. A worker calls this after an `idle_wait` that found nothing, or
 /// before it parks without a poller.
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 pub fn purge() {
     returns::purge();
     crate::shards::purge().unwrap_or_else(|_| host_memory());

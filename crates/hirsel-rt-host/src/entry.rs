@@ -138,7 +138,7 @@ pub struct OsProcess {
     _args: Vec<Vec<u8>>,
     _carriers: Vec<Buffer>,
     _metadata: Box<[Grant]>,
-    _net_rules: Option<crate::net::RulesStorage>,
+    _net_rules: Option<hirsel_rt_kernel::installed::Installed<crate::net::RulesStorage>>,
     secrets: Bindings<crate::secret::Granted>,
     _creds: Bindings<crate::cred::Granted>,
     _env: Option<crate::env::Binding>,
@@ -350,7 +350,7 @@ impl OsProcess {
             };
             let mut os = Box::new(OsProvider::from_streams(stdout, stderr));
             os.resolver = broker;
-            os.seat = seat.map(Box::new);
+            os.seat = seat;
             if !describe_mode && isolated_store.is_none() {
                 *os.inherited_listener.get_mut().unwrap() = inherited;
                 *os.inherited_unix.get_mut().unwrap() = operator;
@@ -396,7 +396,12 @@ impl OsProcess {
             let net_rules = if describe_mode {
                 None
             } else if isolated {
-                net_granted.then(crate::net::RulesStorage::default)
+                if net_granted {
+                    let ops = net_ops.ok_or(StartupError::NetRules)?;
+                    Some((ops.empty_rules)())
+                } else {
+                    None
+                }
             } else if input.net_rules_len != 0 {
                 let ops = net_ops.ok_or(StartupError::NetRules)?;
                 let rules = (ops.rules)(rows).ok_or(StartupError::NetRules)?;
@@ -914,7 +919,7 @@ unsafe fn run_sourced<'a>(
             sources,
             entry,
             launch_metadata,
-            |views| launch_options::parse(arguments(views), input),
+            |views| launch_options::parse(views, input),
             run,
         )
     }
@@ -961,7 +966,7 @@ pub unsafe fn run_with_probe(
             entry,
             probe,
             hirsel_rt_kernel::host::native_metadata,
-            |views| launch_options::parse(arguments(views), input),
+            |views| launch_options::parse(views, input),
             |config, entry| launch(config, entry),
         )
     }

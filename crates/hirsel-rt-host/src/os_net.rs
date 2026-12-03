@@ -54,7 +54,10 @@ pub static TLS_OPERATIONS: Operations = Operations {
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_socket_activation: SocketActivation = SocketActivation {
     receive: receive_listener,
-    rules: RulesStorage::from_views,
+    rules: |rows| {
+        unsafe { RulesStorage::from_views(rows) }.map(hirsel_rt_kernel::installed::Installed::new)
+    },
+    empty_rules: || hirsel_rt_kernel::installed::Installed::new(RulesStorage::default()),
     unix_probe: hirsel_core_net::unix::probe,
     unix_roots: crate::os_unix::configure_roots,
     operator: receive_operator,

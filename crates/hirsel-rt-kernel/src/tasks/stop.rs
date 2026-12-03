@@ -181,6 +181,7 @@ pub unsafe fn on_host_stack<T>(
 ///
 /// # Safety
 /// The dispatcher has exited and no task of `run` is running.
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 pub(super) unsafe fn teardown_ended(run: &mut Scheduler, root: *mut Task) -> EndReason {
     let execution = crate::run_stop::current_execution();
     // SAFETY: the stopped scheduler still owns its root and its caller's context.

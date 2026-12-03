@@ -14,7 +14,13 @@ use std::{io, os::fd::OwnedFd};
 /// Starts an OS Net grant and receives a launcher-owned listener.
 pub struct SocketActivation {
     pub(crate) receive: unsafe fn() -> io::Result<Option<OwnedFd>>,
-    pub(crate) rules: unsafe fn(&[hirsel_core_net::RuleView]) -> Option<crate::net::RulesStorage>,
+    pub(crate) rules: unsafe fn(
+        &[hirsel_core_net::RuleView],
+    ) -> Option<
+        hirsel_rt_kernel::installed::Installed<crate::net::RulesStorage>,
+    >,
+    pub(crate) empty_rules:
+        fn() -> hirsel_rt_kernel::installed::Installed<crate::net::RulesStorage>,
     pub(crate) unix_probe: fn() -> io::Result<()>,
     pub(crate) unix_roots:
         unsafe fn(&mut OsProvider, &[hirsel_core_net::RuleView]) -> Result<(), StartupError>,

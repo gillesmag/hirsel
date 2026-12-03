@@ -80,7 +80,7 @@ pub struct OsProvider {
     /// Written only while the run starts, before any unit issues.
     pub unix_roots: UnixRoots,
     pub resolver: crate::host::resolver::Resolver,
-    pub(crate) seat: Option<Box<crate::secret::rights::SeatRights>>,
+    pub(crate) seat: Option<Installed<Box<crate::secret::rights::SeatRights>>>,
     next: AtomicU64,
     temporary: AtomicU64,
     pub(crate) inherited_listener: Mutex<Option<OwnedFd>>,
@@ -98,6 +98,7 @@ impl OsProvider {
         Self::from_streams(Some(stdout), Some(stderr))
     }
 
+    #[cfg_attr(hirsel_runtime_size, optimize(size))]
     pub fn from_streams(stdout: Option<OwnedFd>, stderr: Option<OwnedFd>) -> Self {
         let epoch = hirsel_rt_kernel::tasks::clock::monotonic_ns();
         #[cfg(feature = "standalone")]

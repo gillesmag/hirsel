@@ -198,11 +198,13 @@ fn configure_place(
     Ok(launch)
 }
 
-#[inline(always)]
-pub(super) fn parse<'a>(
-    argv: impl Iterator<Item = &'a [u8]>,
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
+pub(super) unsafe fn parse<'a>(
+    views: &'a [super::View],
     config: &OsConfig,
 ) -> Result<LaunchOptions<'a>, StartupError> {
+    // SAFETY: the OS launch pins the bytes of every declared view.
+    let argv = unsafe { super::arguments(views) };
     let image_allowance = (config.place > 1).then(|| config.place - 1);
     let mut launch_allowance = None;
     let mut describe_mode = false;
@@ -473,6 +475,7 @@ impl LaunchOptions<'_> {
 
     /// Checks the private options' combinations, `preparing` for a
     /// `--hirsel-prepare` launch.
+    #[cfg_attr(hirsel_runtime_size, optimize(size))]
     pub(super) fn check(&self, preparing: bool, directories: usize) -> Result<(), StartupError> {
         let installing = self.installing();
         if (self.wake && (self.describe_mode || preparing || installing))
@@ -490,6 +493,7 @@ impl LaunchOptions<'_> {
     }
 }
 
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 pub fn prepare_hex<const N: usize>(text: &[u8]) -> io::Result<[u8; N]> {
     if text.len() != 2 * N {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
@@ -518,6 +522,7 @@ pub(crate) fn receive_resolver_launch() -> Result<LaunchChannels, StartupError> 
     Ok(LaunchChannels { resolver, control })
 }
 
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 pub(super) fn receive_plain_launch() -> Result<LaunchChannels, StartupError> {
     Ok(LaunchChannels {
         resolver: Resolver::without_channel()
@@ -526,6 +531,7 @@ pub(super) fn receive_plain_launch() -> Result<LaunchChannels, StartupError> {
     })
 }
 
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 fn receive_host_control(
     receive_control: impl FnOnce() -> io::Result<OwnedFd>,
 ) -> io::Result<Option<HostStreams>> {
@@ -541,6 +547,7 @@ fn receive_host_control(
     )))
 }
 
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 fn connected_stream(slot: i32) -> io::Result<OwnedFd> {
     let fd = super::startup::take_inherited(slot)?;
     // SAFETY: the launcher transfers this slot. The option and address outputs are writable.
@@ -574,6 +581,7 @@ fn connected_stream(slot: i32) -> io::Result<OwnedFd> {
 }
 
 /// Hex of any even length, as the prepare launch passes its fates.
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 fn prepare_hex_bytes(text: &[u8]) -> io::Result<Vec<u8>> {
     let invalid = || io::Error::from_raw_os_error(libc::EINVAL);
     if text.len() % 2 != 0 {

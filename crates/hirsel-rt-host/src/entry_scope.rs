@@ -30,7 +30,8 @@ pub(crate) struct Scope<'a> {
     pub(crate) listener: Option<OwnedFd>,
     pub(crate) operator: Option<(OwnedFd, u32)>,
     pub(crate) resolver: crate::host::resolver::Resolver,
-    pub(crate) seat: Option<crate::secret::rights::SeatRights>,
+    pub(crate) seat:
+        Option<hirsel_rt_kernel::installed::Installed<Box<crate::secret::rights::SeatRights>>>,
     /// The lifecycle and Front streams of a serving launch.
     pub(crate) control: Option<(OwnedFd, OwnedFd)>,
     /// The serving launch's scratch directory, an absolute path.
@@ -64,7 +65,7 @@ impl OsProcess {
         // SAFETY: forwarded caller contract.
         unsafe {
             Self::new_with_options(input, probe, launch_metadata, |views| {
-                launch_options::parse(arguments(views), input)
+                launch_options::parse(views, input)
             })
         }
     }

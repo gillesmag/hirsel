@@ -193,7 +193,7 @@ impl ExecutionGrants {
             listener: None,
             operator: None,
             resolver,
-            seat,
+            seat: seat.map(|seat| hirsel_rt_kernel::installed::Installed::new(Box::new(seat))),
             control,
             scratch,
             exec: None,

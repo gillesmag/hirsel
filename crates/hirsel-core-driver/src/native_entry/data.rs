@@ -77,7 +77,7 @@ pub(super) fn spawns(object: &mut ObjectModule, rows: &[(Vec<u8>, Vec<u8>)]) -> 
     define(object, None, bytes, 8, &pointers)
 }
 
-fn define(
+pub(super) fn define(
     object: &mut ObjectModule,
     name: Option<&str>,
     bytes: Vec<u8>,

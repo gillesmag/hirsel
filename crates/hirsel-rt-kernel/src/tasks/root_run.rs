@@ -186,6 +186,7 @@ struct RootContinuation {
 }
 
 /// Bind the scheduler and reserve its first guarded stack before guest entry.
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
 unsafe fn open_root(
     bindings: &mut RootBindings<'_>,
     context: *mut Context,

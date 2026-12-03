@@ -215,6 +215,7 @@ pub unsafe extern "C" fn hirsel_embed_archive_start(
     foreign_pins_len: usize,
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     entry: hirsel_rt_kernel::process::Entry,
+    ops: *const super::EmbedGrantOps,
 ) -> HirselStatus {
     // SAFETY: the emitter supplies these immutable static tables.
     unsafe {
@@ -235,6 +236,7 @@ pub unsafe extern "C" fn hirsel_embed_archive_start(
             sources,
             entry,
             probe_dir: None,
+            ops: *ops,
         };
         let names = std::slice::from_raw_parts(names, parameters_len);
         start(config, out, reason, Some(&program), Some(names))

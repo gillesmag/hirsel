@@ -934,6 +934,7 @@ impl Clone for Funding {
     }
 }
 impl Drop for Funding {
+    #[cfg_attr(hirsel_runtime_size, optimize(size))]
     fn drop(&mut self) {
         let domain = self.payer.get().slot().domain;
         let d = self.payer.get().domain();

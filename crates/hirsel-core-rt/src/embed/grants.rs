@@ -107,6 +107,7 @@ pub(crate) fn resolve_embedded_grants(
     grants_raw: &[u8],
     parameters: &[Requirement],
     parameter_names: &[&str],
+    ops: &super::EmbedGrantOps,
 ) -> Result<ResolvedGrants, String> {
     let target = Target::from_triple(target_triple)
         .ok_or_else(|| format!("TargetUnknown({target_triple})"))?;
@@ -119,6 +120,15 @@ pub(crate) fn resolve_embedded_grants(
     let bases = DirBases::parse(dir_bases_raw)?;
     let grants_text = std::str::from_utf8(grants_raw)
         .map_err(|_| "GrantSyntax(grants is not UTF-8)".to_owned())?;
+    // SAFETY: `ops` holds immutable pointers to static grant operation tables.
+    let net_ops = unsafe { ops.net.as_ref() };
+    let secret_ops = unsafe { ops.secret.as_ref() };
+    let exec_ops = unsafe { ops.exec.as_ref() };
+    let valid_secret_policy = secret_ops.map(|o| o.valid_policy);
+    let check_net_rule = |rule: &str| match net_ops {
+        Some(o) => (o.check_target_rule)(target, rule),
+        None => check_target_net_rule_minimal(target, rule),
+    };
 
     let mut grant_mask: u64 = 0;
     let mut dir_specs = Vec::new();
@@ -135,7 +145,7 @@ pub(crate) fn resolve_embedded_grants(
         // Support either one grant per line or space-separated tokens, while
         // keeping `Secret:<param>=<src> <uses>` on its own line cleanly.
         if let Some(rest) = line.strip_prefix("Secret:") {
-            let secret = parse_secret_grant(line, rest)?;
+            let secret = parse_secret_grant(line, rest, valid_secret_policy)?;
             secrets.push(secret);
             grant_mask |= 1 << SECRET;
             continue;
@@ -145,14 +155,17 @@ pub(crate) fn resolve_embedded_grants(
             continue;
         }
         if let Some(rule) = line.strip_prefix("Net=") {
-            check_target_net_rule(target, rule)?;
+            check_net_rule(rule)?;
             net_rules.extend(rule.split(';').map(str::to_owned));
             grant_mask |= 1 << NET;
             continue;
         }
         if let Some(request) = line.strip_prefix("Exec=") {
             check_target_exec(target, line)?;
-            let request = exec::Request::parse(request)?;
+            let Some(exec_ops) = exec_ops else {
+                return Err("GrantOutsideWants(Exec)".into());
+            };
+            let request = (exec_ops.parse_request)(request)?;
             if !Path::new(&request.file).is_absolute() {
                 return Err(format!("ExecSource({})", request.file));
             }
@@ -167,7 +180,7 @@ pub(crate) fn resolve_embedded_grants(
             if let Some(spec) = directory_spec(token) {
                 dir_specs.push(spec);
             } else if let Some(rule) = token.strip_prefix("Net=") {
-                check_target_net_rule(target, rule)?;
+                check_net_rule(rule)?;
                 net_rules.extend(rule.split(';').map(str::to_owned));
                 grant_mask |= 1 << NET;
             } else if token == "Exec" || token.starts_with("Exec=") {
@@ -176,7 +189,7 @@ pub(crate) fn resolve_embedded_grants(
             } else if token.starts_with("Env") {
                 return Err(format!("EnvSource({token})"));
             } else if let Some(rest) = token.strip_prefix("Secret:") {
-                let secret = parse_secret_grant(token, rest)?;
+                let secret = parse_secret_grant(token, rest, valid_secret_policy)?;
                 secrets.push(secret);
                 grant_mask |= 1 << SECRET;
             } else {
@@ -368,7 +381,7 @@ fn check_target_exec(target: Target, grant: &str) -> Result<(), String> {
     }
 }
 
-fn check_target_net_rule(target: Target, rules: &str) -> Result<(), String> {
+pub(crate) fn check_target_net_rule_full(target: Target, rules: &str) -> Result<(), String> {
     let find = |kind: fn(&GrantRule) -> bool| {
         rules
             .split(';')
@@ -392,7 +405,39 @@ fn check_target_net_rule(target: Target, rules: &str) -> Result<(), String> {
     }
 }
 
-fn parse_secret_grant(full: &str, rest: &str) -> Result<ParsedSecret, String> {
+/// Target-capability check used when the embedded archive declares no `Net`
+/// grant and therefore omits `hirsel_core_net::GrantRule::parse`.
+fn check_target_net_rule_minimal(target: Target, rules: &str) -> Result<(), String> {
+    match target.os() {
+        Os::Ios => match rules.split(';').find(|row| {
+            matches!(
+                row.split_whitespace().next(),
+                Some("UnixConnect" | "UnixListen" | "UnixBind" | "UnixSend")
+            )
+        }) {
+            Some(row) => Err(format!(
+                "TargetCapabilityUnsupported(ios, Net={row}: Unix socket naming needs `pthread_fchdir_np`, which iOS does not offer)"
+            )),
+            None => Ok(()),
+        },
+        Os::Linux => match rules
+            .split(';')
+            .find(|row| row.split_whitespace().next() == Some("Resolve"))
+        {
+            Some(row) => Err(format!(
+                "TargetCapabilityUnsupported(linux, Net={row}: only a Hirsel launcher resolves names on Linux)"
+            )),
+            None => Ok(()),
+        },
+        Os::Macos => Ok(()),
+    }
+}
+
+fn parse_secret_grant(
+    full: &str,
+    rest: &str,
+    valid_policy: Option<fn(&str) -> bool>,
+) -> Result<ParsedSecret, String> {
     let Some((param, rhs)) = rest.split_once('=') else {
         return Err(format!("SecretSource({full})"));
     };
@@ -404,7 +449,7 @@ fn parse_secret_grant(full: &str, rest: &str) -> Result<ParsedSecret, String> {
         Some((s, p)) => (s, p.trim()),
         None => return Err(format!("SecretSource({full})")),
     };
-    if policy.is_empty() || hirsel_core_net::SecretPolicy::parse(policy).is_none() {
+    if policy.is_empty() || valid_policy.is_some_and(|check| !check(policy)) {
         return Err(format!("SecretSource({full})"));
     }
     // EMB-3: only `file:<abs>` is admitted; `env:<VAR>` and relative paths refuse
@@ -465,6 +510,26 @@ mod tests {
     use super::*;
     use std::os::unix::{ffi::OsStrExt, fs::symlink};
 
+    fn resolve_all(
+        target_triple: &str,
+        store_dir_raw: &[u8],
+        dir_bases_raw: &[u8],
+        grants_raw: &[u8],
+        parameters: &[Requirement],
+        parameter_names: &[&str],
+    ) -> Result<ResolvedGrants, String> {
+        let ops = super::super::EmbedGrantOps::all();
+        resolve_embedded_grants(
+            target_triple,
+            store_dir_raw,
+            dir_bases_raw,
+            grants_raw,
+            parameters,
+            parameter_names,
+            &ops,
+        )
+    }
+
     #[test]
     fn dir_bases_and_xdg_resolution() {
         let tmp = tempfile::tempdir().unwrap();
@@ -474,7 +539,7 @@ mod tests {
         std::fs::create_dir_all(&data_base).unwrap();
 
         let bases = format!("data={}\n", data_base.display());
-        let resolved = resolve_embedded_grants(
+        let resolved = resolve_all(
             "x86_64-unknown-linux-gnu",
             store.as_os_str().as_bytes(),
             bases.as_bytes(),
@@ -501,7 +566,7 @@ mod tests {
         assert!(data_base.join("myapp").is_dir());
 
         // Missing base -> DirBase
-        let err = resolve_embedded_grants(
+        let err = resolve_all(
             "x86_64-unknown-linux-gnu",
             store.as_os_str().as_bytes(),
             b"",
@@ -517,7 +582,7 @@ mod tests {
         assert!(err.starts_with("DirBase(xdg-data)"), "got {err}");
 
         // Relative path -> DirSource
-        let err = resolve_embedded_grants(
+        let err = resolve_all(
             "x86_64-unknown-linux-gnu",
             store.as_os_str().as_bytes(),
             b"",
@@ -551,7 +616,7 @@ mod tests {
 
         let check = |dir: &Path| {
             let grants = format!("Dir={}\n", dir.display());
-            resolve_embedded_grants(
+            resolve_all(
                 "x86_64-unknown-linux-gnu",
                 store.as_os_str().as_bytes(),
                 b"",
@@ -612,7 +677,7 @@ mod tests {
         std::fs::create_dir_all(&store).unwrap();
         std::fs::write(&sec, b"s3cr3t").unwrap();
 
-        let err = resolve_embedded_grants(
+        let err = resolve_all(
             "x86_64-unknown-linux-gnu",
             store.as_os_str().as_bytes(),
             b"",
@@ -633,7 +698,7 @@ mod tests {
         .unwrap();
         assert!(err.starts_with("SecretSource("), "got {err}");
 
-        let ok = resolve_embedded_grants(
+        let ok = resolve_all(
             "x86_64-unknown-linux-gnu",
             store.as_os_str().as_bytes(),
             b"",
@@ -657,7 +722,7 @@ mod tests {
     fn ios_target_grants() {
         let store = tempfile::tempdir().unwrap();
         let resolve = |target, grants: &str, parameters, names| {
-            resolve_embedded_grants(
+            resolve_all(
                 target,
                 store.path().as_os_str().as_bytes(),
                 b"",
@@ -737,5 +802,60 @@ mod tests {
                 [GrantRule::Tls(rule)] if rule.trust() == hirsel_core_net::TlsTrust::System
             ));
         }
+    }
+
+    #[test]
+    fn grant_gated_null_ops_preserve_target_and_source_refusals() {
+        let store = tempfile::tempdir().unwrap();
+        let null_ops = super::super::EmbedGrantOps {
+            net: std::ptr::null(),
+            secret: std::ptr::null(),
+            exec: std::ptr::null(),
+            compiler: std::ptr::null(),
+        };
+        let resolve = |target, grants: &str| {
+            resolve_embedded_grants(
+                target,
+                store.path().as_os_str().as_bytes(),
+                b"",
+                grants.as_bytes(),
+                &[],
+                &[],
+                &null_ops,
+            )
+        };
+        assert!(
+            resolve("aarch64-apple-ios", "Net=UnixConnect work peer.sock")
+                .err()
+                .unwrap()
+                .starts_with("TargetCapabilityUnsupported(ios,")
+        );
+        assert!(
+            resolve("x86_64-unknown-linux-gnu", "Net=Resolve example.com")
+                .err()
+                .unwrap()
+                .starts_with("TargetCapabilityUnsupported(linux,")
+        );
+        assert_eq!(
+            resolve("x86_64-unknown-linux-gnu", "Exec=/profiles.toml child")
+                .err()
+                .unwrap(),
+            "GrantOutsideWants(Exec)"
+        );
+        assert!(
+            resolve("aarch64-apple-ios", "Exec=/profiles.toml child")
+                .err()
+                .unwrap()
+                .starts_with("TargetCapabilityUnsupported(ios,")
+        );
+        assert!(
+            resolve(
+                "x86_64-unknown-linux-gnu",
+                "Secret:k=env:DO_NOT_READ verify"
+            )
+            .err()
+            .unwrap()
+            .starts_with("SecretSource(")
+        );
     }
 }
