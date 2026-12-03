@@ -20,14 +20,15 @@ pub type TailStop = StopAbsent | StopBeyond | StopTerm | StopHeadMoved
 pub type TailBuffers {
     index: Bytes,
     slice: Bytes,
-    moved_head: Option[Bytes]
+    moved_head: Option[Bytes],
+    place: Option[s3.Client]
 }
 
 pub fn stream_tail_buffers() -> Result[TailBuffers, types.Failure] {
     let probe: Bytes = types.capacity(bound bytes (format.STREAM_INDEX_PROBE + 64) {
         list.with_capacity(format.STREAM_INDEX_PROBE)
     })?
-    Ok(TailBuffers(index: take probe, slice: list.new(), moved_head: None))
+    Ok(TailBuffers(index: take probe, slice: list.new(), moved_head: None, place: None))
 }
 
 // One range GET of `key` into `into`, its bytes [lo, hi) charged before the
@@ -54,12 +55,9 @@ pub fn stream_resolve_404(mut client: s3.Client, mut lane: StreamLane, mut buffe
     in_sealed_range: bool, seen_higher_batch: bool, deadline: u64) -> Result[Option[TailBatch],
     types.Failure] waits {
     stream_reg_read(mut lane, mut client, deadline)?
-    let head_key = types.capacity(bound bytes format.round8(string.byte_len(place_prefix) + 4) {
-        stream_key(place_prefix, "head")
-    })?
     let mut head_scratch: Bytes = list.new()
     types.capacity(list.try_reserve(mut head_scratch, order.max(65776u64, list.len(head_witness))))?
-    let _ = history.history_fetch(mut client, head_key, mut head_scratch, deadline)?
+    tail_head_read(mut client, mut buffers.place, place_prefix, mut head_scratch, deadline)?
     if head_scratch != head_witness {
         buffers.moved_head = Some(take head_scratch)
         return Ok(Some(TailHeadMoved))
@@ -107,4 +105,19 @@ pub fn stream_at_root[R, E](mut client: s3.Client, body: scoped fn(mut s3.Client
     let result = body(mut client)
     let _ = s3.set_prefix(mut client, take place)
     take result
+}
+
+// A removal has distinct Place and stream credentials. Ordinary claims use their
+// existing client, already positioned at the bucket root during a scan.
+pkg fn tail_head_read(mut client: s3.Client, mut place: Option[s3.Client], prefix: String,
+    mut raw: Bytes, deadline: u64) -> Result[(), types.Failure] waits {
+    if let Some(mut scoped_place) = place {
+        let _ = history.history_fetch(mut scoped_place, "head", mut raw, deadline)?
+    } else {
+        let key = types.capacity(bound bytes format.round8(string.byte_len(prefix) + 4) {
+            stream_key(prefix, "head")
+        })?
+        let _ = history.history_fetch(mut client, key, mut raw, deadline)?
+    }
+    Ok(())
 }

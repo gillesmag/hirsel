@@ -1,0 +1,179 @@
+fn check_terminal_stream(removal: TerminalRemoval, restriction: TerminalRecovery,
+    mut streams: Option[s3.Client], deadline: u64) -> Result[(), Error] waits {
+    if let Some(root) = view restriction.sealed_root {
+        if let Some(mut stream) = streams {
+            let config = s3.bucket_config(stream)
+            if config.prefix != root || root != host_stream.stream_root_dir(root) ||
+                host_stream.stream_overlaps(removal.place.prefix, root) || config.endpoint !=
+                removal.place.endpoint || config.aws_region != removal.place.aws_region ||
+                config.bucket != removal.place.bucket {
+                return Error(Foreign)
+            }
+            if removal.authority_kind == 2 && !s3.simulated(stream) {
+                return Error(Endpoint(NotSimulator))
+            }
+            failure_result_from_rep(history.history_check_endpoint(mut stream, deadline))?
+        } else {
+            return Error(Foreign)
+        }
+    } else if let Some(_) = streams {
+        return Error(Foreign)
+    }
+    if let Exact(root, _, _) = restriction.predecessor {
+        if restriction.sealed_root != Some(string.from(root)) {
+            return Error(Conflict("stream_predecessor"))
+        }
+    }
+    Ok(())
+}
+
+fn check_terminal_predecessor(recovery: Option[TerminalRecovery], live_tail: Option[(u64, u64)]) ->
+    Result[(), Error] {
+    if let Some(restriction) = view recovery {
+        let expected = match restriction.predecessor {
+            NoLivePredecessor => None,
+            Exact(_, hi, lo) => Some((hi, lo)),
+        }
+        if expected != live_tail {
+            return Error(Conflict("stream_predecessor"))
+        }
+    }
+    Ok(())
+}
+
+type TerminalReplay =
+    TerminalMoved
+    | TerminalSettled
+    | TerminalTail(format.StreamRef, pager.JournalReplay)
+
+fn terminal_load(mut source: history.ObjectPackRead, head: history.HistoryHead, attachment: Option[
+    format.Attach], recovery: Option[TerminalRecovery], mut streams: Option[s3.Client],
+    witness: Bytes, mut compare: Bytes) -> Result[TerminalReplay, Error] waits {
+    let Some(attached) = view attachment else {
+        let _ = history_load_admitted(mut source, head, None)?
+        return Ok(TerminalSettled)
+    }
+    let Some(restriction) = view recovery else {
+        return Error(
+            Attached(optional_host_stream_id_from_rep(format.stream_attached_sid(attached))))
+    }
+    let Some(root) = view restriction.sealed_root else {
+        return Error(Conflict("stream_predecessor"))
+    }
+    let mut buffers = failure_result_from_rep(host_stream.stream_tail_buffers())?
+    let prefix = open_place_prefix(source.client)?
+    let loaded = stream_load_settled_scoped(mut source, head, attached, root, prefix, witness,
+        head.authority_kind, mut buffers, None, mut streams)?
+    let Some(take replay) = take loaded else {
+        compare = option.unwrap(replace(mut buffers.moved_head, None))
+        return Ok(TerminalMoved)
+    }
+    if let Some(tail) = attached.live {
+        return Ok(TerminalTail(tail, take replay))
+    }
+    Ok(TerminalSettled)
+}
+
+fn terminal_live_attempt(take place: s3.Client, take stream: s3.Client, domain: core.Cell[u64],
+    head: history.HistoryHead, tail: format.StreamRef, take replay: pager.JournalReplay,
+    random: Random, holder: types.StoreKey, op_ms: u64, witness: Bytes, mut compare: Bytes,
+    mut body: Bytes, deadline: u64) -> Result[(s3.Client, s3.Client, bool), Error] waits {
+    let root = s3.bucket_config(stream)
+    let mut client = take stream
+    let mut lane = failure_result_from_rep(
+        host_stream.stream_lane(tail.sid, head.authority_kind, 2 * format.STREAM_MAX_SLOTS,
+        holder))?
+    lane.dir = host_stream.stream_key(root.prefix, lane.dir)
+    let mut buffers = failure_result_from_rep(host_stream.stream_tail_buffers())?
+    buffers.place = Some(take place)
+    let mut recovered = take replay
+    let mut cursor = host_stream.TailScan(next: tail.from_seq, last_x: None)
+    let store = store_key_from_rep(head.store)
+    let epoch = head.pair.epoch
+    let reserved = cell.get(domain)
+    let prescan = host_stream.stream_at_root(mut client, scoped fn(mut c: s3.Client) -> Result[bool,
+        Error] waits {
+        failure_result_from_rep(host_stream.stream_reg_read(mut lane, mut c, deadline))?
+        if lane.reg.inc < tail.inc {
+            return Error(failure_from_rep(format.disk_fault("reg", 0, Regressed)))
+        }
+        if lane.reg.inc > tail.inc {
+            return Ok(true)
+        }
+        if lane.reg.collecting {
+            return Error(failure_from_rep(format.disk_fault("reg", 0, Malformed)))
+        }
+        if !stream_tail_prescan_xindex(domain, mut c, mut lane, mut buffers, "", witness, tail,
+            store, epoch, mut cursor, mut recovered, deadline)? {
+            return Ok(false)
+        }
+        match stream_tail_scan(domain, mut c, mut lane, mut buffers, "", witness, tail, store,
+            epoch, mut cursor, 18446744073709551615u64, mut recovered, deadline)? {
+            StopHeadMoved => Ok(false),
+            _ => Ok(true),
+        }
+    })
+    let ready = match take prescan {
+        Error(Changed(_)) if cell.get(domain) > reserved => {
+            compare = clone(witness)
+            false
+        },
+        other => (take other)?,
+    }
+    if !ready {
+        if let Some(take moved) = replace(mut buffers.moved_head, None) {
+            compare = take moved
+        }
+        return Ok((option.unwrap(replace(mut buffers.place, None)), take client, false))
+    }
+    let token = if lane.reg.inc == tail.inc {
+        Some(failure_result_from_rep(types.capacity(types.disk_identity(random)))?)
+    } else {
+        None
+    }
+    let (take transport, take finished, completed) = failure_result_from_rep(
+        host_stream.terminal_live(take client, take lane, take buffers, token, head.store, epoch,
+        tail.inc, op_ms, witness, mut compare, mut body, deadline, scoped fn(mut c: s3.Client,
+        mut active: host_stream.StreamLane, mut scratch: host_stream.TailBuffers, stop: Option[u64],
+        mut final_head: Bytes, mut encoded: Bytes) -> Result[Option[s3.PendingStore],
+        types.Failure] waits {
+        let scanned = host_stream.stream_at_root(mut c, scoped fn(mut at_root: s3.Client) -> Result[
+            bool, Error] waits {
+            if let Some(rev) = stop {
+                return match stream_tail_scan(domain, mut at_root, mut active, mut scratch, "",
+                    witness, tail, store, epoch, mut cursor, rev, mut recovered, deadline)? {
+                    StopHeadMoved => Ok(false),
+                    _ => Ok(true),
+                }
+            }
+            stream_no_hold_scan(domain, mut at_root, mut active, mut scratch, "", witness, tail,
+                store, epoch, head.authority_kind, mut cursor, mut recovered, deadline)
+        })
+        match take scanned {
+            Ok(false) => {
+                final_head = option.unwrap(replace(mut scratch.moved_head, None))
+                return Ok(None)
+            },
+            Error(Changed(_)) if cell.get(domain) > reserved => {
+                final_head = clone(witness)
+                return Ok(None)
+            },
+            other => {
+                let _ = (take other) ?=> |why| failure_to_rep(take why)
+            },
+        }
+        if let Some(mut scoped_place) = scratch.place {
+            let tag = history.history_fetch_head(mut scoped_place, mut final_head,
+                deadline) ?=> Remote
+            if final_head != witness {
+                return Ok(None)
+            }
+            Ok(Some(history.history_write_head_issue(mut scoped_place, Match(tag), mut encoded,
+                deadline) ?=> Remote))
+        } else {
+            fail("terminal recovery lost the Place client")
+        }
+    }))?
+    let mut scratch = take finished
+    Ok((option.unwrap(replace(mut scratch.place, None)), take transport, completed))
+}

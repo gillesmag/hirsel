@@ -259,12 +259,34 @@ fn removal_serving_head(raw: Bytes, client: s3.Client, removal: TerminalRemoval)
 /// a serving Store returns its identity and pair for the issuer to authorize a new Permit.
 pub fn prepare_place_tombstone(take client: s3.Client, random: Random, removal: TerminalRemoval,
     grant_levels: List[String], op_ms: u64) -> Result[TerminalInstall, Error] waits {
+    terminal_install(take client, None, random, removal, None, grant_levels, op_ms)
+}
+
+pub type TerminalRecovery: send {
+    sealed_root: Option[String],
+    predecessor: host_stream.StreamPredecessor
+}
+
+pub fn prepare_place_tombstone_recover(take client: s3.Client, take stream_client: Option[
+    s3.Client], random: Random, removal: TerminalRemoval, recovery: TerminalRecovery,
+    grant_levels: List[String], op_ms: u64) -> Result[TerminalInstall, Error] waits {
+    terminal_install(take client, take stream_client, random, removal, Some(clone(recovery)),
+        grant_levels, op_ms)
+}
+
+fn terminal_install(take client: s3.Client, take stream_client: Option[s3.Client], random: Random,
+    removal: TerminalRemoval, recovery: Option[TerminalRecovery], grant_levels: List[String],
+    op_ms: u64) -> Result[TerminalInstall, Error] waits {
     let epoch = terminal_removal_epoch(client, removal)?
     let authority_kind = removal.authority_kind
     if authority_kind == 1 && list.len(grant_levels) != 1 {
         return Error(Missing("removal authority"))
     }
     let deadline = s3.deadline_after_ms(client, op_ms)
+    let mut streams = take stream_client
+    if let Some(restriction) = view recovery {
+        check_terminal_stream(removal, restriction, mut streams, deadline)?
+    }
     let mut source = history.history_reader(take client, deadline)
     source.authority_kind = authority_kind
     failure_result_from_rep(history.history_check_endpoint(mut source.client, deadline))?
@@ -273,54 +295,84 @@ pub fn prepare_place_tombstone(take client: s3.Client, random: Random, removal: 
     let mut final_head = failure_result_from_rep(
         manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
     let mut body = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
-    let mut found = history.history_fetch_head(mut source.client, mut observed, deadline)
+    let mut exists = match history.history_fetch_head(mut source.client, mut observed, deadline) {
+        Ok(_) => true,
+        Error(NotFound) => false,
+        Error(take why) => return Error(Remote(take why)),
+    }
     // Unbounded: every request and retry uses the same operation deadline.
     loop forever {
         if s3.deadline_after_ms(source.client, 0) >= deadline {
             return Error(Undecided)
         }
-        let (store, bound, take declaration) = match replace(mut found, Error(NotFound)) {
-            Error(NotFound) if removal.id == None && removal.pinned == None => {
-                let config = history.HistoryConfig(place: s3.bucket_config(source.client),
-                    levels: clone(grant_levels))
-                (types.StoreKey(hi: 0, lo: 0), false, failure_result_from_rep(
-                    history.history_config_bytes(config))?)
-            },
-            Error(NotFound) => return Error(NotFound),
-            Error(take why) => return Error(Remote(take why)),
-            Ok(_) => {
-                if let Some(removed) = failure_result_from_rep(
-                    history.history_decode_place_tombstone(observed, source.client))? {
-                    return Ok(TerminalInstalled(check_terminal_removal(removed, removal, epoch)?))
-                }
-                let (take captured, take attachment) = removal_serving_head(observed, source.client,
-                    removal)?
-                let head = captured.head
-                if removal.pinned != None {
-                    return Error(Lost)
-                }
-                let Some(predecessor) = view removal.permit.expect else {
-                    return Ok(
-                        ServingWinner(store_key_from_rep(head.store), claim_from_pair(head.pair)?))
-                }
-                if !history_claim_matches_pair(predecessor, head.pair) {
-                    return Error(history_superseded_head(head)?)
-                }
-                if let Some(attached) = attachment {
+        let mut live_tail: Option[(history.HistoryHead, format.StreamRef, pager.JournalReplay)] =
+            None
+        let (store, take declaration) = if !exists {
+            if removal.id != None || removal.pinned != None {
+                return Error(NotFound)
+            }
+            check_terminal_predecessor(recovery, None)?
+            let config = history.HistoryConfig(place: s3.bucket_config(source.client),
+                levels: clone(grant_levels))
+            (types.StoreKey(hi: 0, lo: 0), failure_result_from_rep(
+                history.history_config_bytes(config))?)
+        } else {
+            if let Some(removed) = failure_result_from_rep(
+                history.history_decode_place_tombstone(observed, source.client))? {
+                return Ok(TerminalInstalled(check_terminal_removal(removed, removal, epoch)?))
+            }
+            let (take captured, take attachment) = removal_serving_head(observed, source.client,
+                removal)?
+            let head = captured.head
+            if removal.pinned != None {
+                return Error(Lost)
+            }
+            let Some(predecessor) = view removal.permit.expect else {
+                return Ok(
+                    ServingWinner(store_key_from_rep(head.store), claim_from_pair(head.pair)?))
+            }
+            if !history_claim_matches_pair(predecessor, head.pair) {
+                return Error(history_superseded_head(head)?)
+            }
+            if option.is_none(recovery) {
+                if let Some(attached) = view attachment {
                     return Error(Attached(
                         optional_host_stream_id_from_rep(format.stream_attached_sid(attached))))
                 }
-                if captured.config.levels != grant_levels {
-                    return Error(Declared(
-                        string.from(captured.config.levels[list.len(captured.config.levels) - 1])))
-                }
-                let _ = history_load_admitted(mut source, head, None)?
-                let authority_end = failure_result_from_rep(history.history_authority_end(
-                    observed))?
-                let payload = failure_result_from_rep(
-                    types.copied(list.slice(observed, 240, authority_end)))?
-                (head.store, true, take payload)
-            },
+            }
+            if captured.config.levels != grant_levels {
+                return Error(Declared(
+                    string.from(captured.config.levels[list.len(captured.config.levels) - 1])))
+            }
+            check_terminal_predecessor(recovery, format.attach_live_sid(attachment))?
+            let reserved = cell.get(source.direct_floor)
+            let recovered = terminal_load(mut source, head, attachment, recovery, mut streams,
+                observed, mut final_head)
+            match take recovered {
+                Ok(TerminalSettled) => (),
+                Ok(TerminalTail(tail, take replay)) => {
+                    live_tail = Some((head, tail, take replay))
+                },
+                Ok(TerminalMoved) => {
+                    observed = replace(mut final_head, list.new())
+                    continue
+                },
+                Error(Changed(_)) if cell.get(source.direct_floor) > reserved => continue,
+                Error(HistoryMissing(take path, _)) => {
+                    let _ = history.history_fetch_head(mut source.client, mut final_head,
+                        deadline) ?=> Remote
+                    if observed == final_head {
+                        return Error(failure_from_rep(format.disk_fault(path, 0, Absent)))
+                    }
+                    observed = replace(mut final_head, list.new())
+                    continue
+                },
+                Error(take why) => return Error(take why),
+            }
+            let authority_end = failure_result_from_rep(history.history_authority_end(observed))?
+            let payload = failure_result_from_rep(
+                types.copied(list.slice(observed, 240, authority_end)))?
+            (head.store, take payload)
         }
         let mut attempt: Inline[u8, 16] = [0; 16]
         for i in 0u64 .. 16 {
@@ -332,13 +384,31 @@ pub fn prepare_place_tombstone(take client: s3.Client, random: Random, removal: 
         let claim = claim_from_pair(pair)?
         failure_result_from_rep(
             history.history_encode_place_tombstone(mut body, terminal, declaration))?
-        let precondition: s3.Precondition = if bound {
+        if let Some((head, tail, take replay)) = take live_tail {
+            let Some(take stream) = replace(mut streams, None) else {
+                fail("live recovery requires a scoped stream client")
+            }
+            let domain = cell.new(cell.get(source.direct_floor))
+            let history.ObjectPackRead(client: take place, ..) = take source
+            let (take restored, take stream_back, completed) = terminal_live_attempt(take place,
+                take stream, domain, head, tail, take replay, random, holder, op_ms, observed,
+                mut final_head, mut body, deadline)?
+            if completed {
+                return Ok(TerminalInstalled(take claim))
+            }
+            source = history.history_reader(take restored, deadline)
+            source.authority_kind = authority_kind
+            cell.set(source.direct_floor, cell.get(domain))
+            streams = Some(take stream_back)
+            observed = replace(mut final_head, list.new())
+            continue
+        }
+        let precondition: s3.Precondition = if exists {
             let tag = history.history_fetch_head(mut source.client, mut final_head,
                 deadline) ?=> Remote
             if observed != final_head {
                 let previous = replace(mut observed, list.new())
                 observed = replace(mut final_head, take previous)
-                found = Ok(tag)
                 continue
             }
             Match(tag)
@@ -351,14 +421,14 @@ pub fn prepare_place_tombstone(take client: s3.Client, random: Random, removal: 
         match take written {
             Ok(Applied(_)) => return Ok(TerminalInstalled(take claim)),
             Ok(Mismatch) => {
-                let Ok(tag) = history.history_fetch_head(mut source.client, mut observed,
+                let Ok(_) = history.history_fetch_head(mut source.client, mut observed,
                     deadline) else {
                     return Error(Undecided)
                 }
                 if observed == body {
                     return Ok(TerminalInstalled(take claim))
                 }
-                found = Ok(tag)
+                exists = true
             },
             Error(Uncertain(_)) | Error(Retriable(Status(409, _))) => return Error(Undecided),
             Error(take why) => return Error(Remote(take why)),

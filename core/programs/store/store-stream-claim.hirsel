@@ -44,8 +44,13 @@ fn stream_tail_batch(domain: core.Cell[u64], mut client: s3.Client,
                 return Error(failure_from_rep(format.disk_fault(key, row.offset, Absent)))
             }
             failure_result_from_rep(format.stream_slice_check(key, row, buffers.slice))?
-            let moved = stream_tail_apply(domain, mut client, place_prefix, head_witness, deadline,
-                key, buffers.slice, row, seq, store, epoch, skip, mut replay, ceiling)?
+            let moved = if let Some(mut place) = buffers.place {
+                stream_tail_apply(domain, mut place, "", head_witness, deadline, key, buffers.slice,
+                    row, seq, store, epoch, skip, mut replay, ceiling)?
+            } else {
+                stream_tail_apply(domain, mut client, place_prefix, head_witness, deadline, key,
+                    buffers.slice, row, seq, store, epoch, skip, mut replay, ceiling)?
+            }
             if let Some(take observed) = take moved {
                 buffers.moved_head = Some(take observed)
                 return Ok(TailHeadMoved)
@@ -231,8 +236,8 @@ fn stream_no_hold_scan(domain: core.Cell[u64], mut client: s3.Client,
             StopAbsent => {
                 let mut observed = failure_result_from_rep(
                     manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
-                let _ = failure_result_from_rep(history.history_fetch(mut client,
-                    host_stream.stream_key(place_prefix, "head"), mut observed, deadline))?
+                failure_result_from_rep(host_stream.tail_head_read(mut client,
+                    mut tail_buffers.place, place_prefix, mut observed, deadline))?
                 if observed != head_witness {
                     tail_buffers.moved_head = Some(take observed)
                     return Ok(false)
@@ -436,6 +441,15 @@ fn stream_load_settled(mut read_source: history.ObjectPackRead, head: history.Hi
     attach: format.Attach, root: String, place_prefix: String, head_witness: Bytes,
     authority_kind: u8, mut buffers: host_stream.TailBuffers, ceiling: Option[u64]) -> Result[
     Option[pager.JournalReplay], Error] waits {
+    let mut streams: Option[s3.Client] = None
+    stream_load_settled_scoped(mut read_source, head, attach, root, place_prefix, head_witness,
+        authority_kind, mut buffers, ceiling, mut streams)
+}
+
+fn stream_load_settled_scoped(mut read_source: history.ObjectPackRead, head: history.HistoryHead,
+    attach: format.Attach, root: String, place_prefix: String, head_witness: Bytes,
+    authority_kind: u8, mut buffers: host_stream.TailBuffers, ceiling: Option[u64],
+    mut streams: Option[s3.Client]) -> Result[Option[pager.JournalReplay], Error] waits {
     if list.len(attach.sealed) == 0 {
         return Ok(Some(history_load_admitted(mut read_source, head, ceiling)?))
     }
@@ -475,9 +489,16 @@ fn stream_load_settled(mut read_source: history.ObjectPackRead, head: history.Hi
                 part, mut recovered, ceiling, deadline)?
             done_seq = st.at
         }
-        if !stream_apply_sealed_tail(read_source.direct_floor, mut read_source.client, mut buffers,
-            root, place_prefix, head_witness, authority_kind, st, store_key_from_rep(head.store),
-            mut recovered, ceiling, deadline)? {
+        if let Some(take transport) = replace(mut streams, None) {
+            buffers.place = Some(replace(mut read_source.client, take transport))
+        }
+        let completed = stream_apply_sealed_tail(read_source.direct_floor, mut read_source.client,
+            mut buffers, root, place_prefix, head_witness, authority_kind, st,
+            store_key_from_rep(head.store), mut recovered, ceiling, deadline)
+        if let Some(take place) = replace(mut buffers.place, None) {
+            streams = Some(replace(mut read_source.client, take place))
+        }
+        if !(take completed)? {
             return Ok(None)
         }
     }

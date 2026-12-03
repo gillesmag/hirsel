@@ -375,23 +375,31 @@ fn fleet_stream_index(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(format.Str
 fn fleet_stream_clearance_survives_election(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let (take sim, take blocked_batch) = fleet_shared_bucket(c, tasks, 30217)
-    let outcome = fleet_shared_clear_run(sim, tasks, r, blocked_batch)
+    let outcome = fleet_shared_clear_run(sim, tasks, r, blocked_batch, false)
     let _ = s3.bucket.finish(take sim)
     outcome
 }
 
-fn fleet_shared_clear_run(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, blocked_batch: String) ->
-    Result[(), Error] waits {
+fn fleet_shared_clear_run(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, blocked_batch: String,
+    terminal: bool) -> Result[(), Error] waits {
     let mut service = stream_gc_service(sim, tasks, r, 80, 6, 8, 512)?
     let (take x, take y, _) = fleet_shared_writers(sim, tasks, r, mut service, blocked_batch)?
     let x_store = x.store
     let y_store = y.store
     let y_epoch = claim_of(y)?.epoch
     let mut eraser = stream_service_client(sim, tasks, 86, "pX/", "us-east-1")?
-    let request = fleet_stream_request(mut eraser, r, "pX/")?
+    let request = if terminal {
+        terminal_law_install(sim, tasks, r, "pX/", terminal_law_exact(), Some("streams/"))?
+    } else {
+        fleet_stream_request(mut eraser, r, "pX/")?
+    }
     let token = StoreId(hi: 77, lo: 1)
     stream_unhold_raw_hold(sim, tasks, 87, y_store, y_epoch, token)?
-    let cleared = journal_clear_stream(mut service, clone(request))?
+    let cleared = if terminal {
+        journal_clear_terminal_stream(mut service, clone(request))?
+    } else {
+        journal_clear_stream(mut service, clone(request))?
+    }
     let (reg, observed_index) = fleet_stream_index(sim, tasks)?
     if reg.rev != cleared.revision || list.len(reg.rows) != 1 || reg.rows[0u64].store !=
         store_key_to_rep(y_store) || reg.rows[0u64].token != store_key_to_rep(token) {
@@ -408,18 +416,35 @@ fn fleet_shared_clear_run(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, blocke
     let _ = take y
     close_journal_service(take service)?
     let mut successor = stream_gc_service(sim, tasks, r, 88, 6, 8, 512)?
-    let again = journal_clear_stream(mut successor, clone(request))?
+    let again = if terminal {
+        journal_clear_terminal_stream(mut successor, clone(request))?
+    } else {
+        journal_clear_stream(mut successor, clone(request))?
+    }
     if again.incarnation <= cleared.incarnation || again.revision <= cleared.revision {
         fail("the new holder did not commit the redelivered request")
     }
-    let _ = s3.erase(mut eraser, "head", s3.deadline_after_ms(eraser, GC_OP_MS)) ?=> Remote
+    if !terminal {
+        let _ = s3.erase(mut eraser, "head", s3.deadline_after_ms(eraser, GC_OP_MS)) ?=> Remote
+    }
     close_journal_service(take successor)?
     let mut final_holder = stream_gc_service(sim, tasks, r, 89, 6, 8, 512)?
     // Checkpoint an unrelated detached Place after the removed head is gone.
     stream_gc_make_place(sim, tasks, r, 90, "pZ/")?
-    let mut other = stream_service_client(sim, tasks, 91, "pZ/", "us-east-1")?
-    let z = fleet_stream_request(mut other, r, "pZ/")?
-    let _ = journal_clear_stream(mut final_holder, take z)?
+    if terminal {
+        let recovery = TerminalRecovery(sealed_root: None, predecessor: NoLivePredecessor)
+        let z = terminal_law_install(sim, tasks, r, "pZ/", recovery, None)?
+        terminal_law_check_pin(sim, tasks, mut final_holder, z)?
+        let first = journal_clear_terminal_stream(mut final_holder, clone(z))?
+        let again_z = journal_clear_terminal_stream(mut final_holder, take z)?
+        if again_z.incarnation != first.incarnation || again_z.revision <= first.revision {
+            fail("clearance without a row did not commit a new revision")
+        }
+    } else {
+        let mut other = stream_service_client(sim, tasks, 91, "pZ/", "us-east-1")?
+        let z = fleet_stream_request(mut other, r, "pZ/")?
+        let _ = journal_clear_stream(mut final_holder, take z)?
+    }
     let (_, after_election) = fleet_stream_index(sim, tasks)?
     fleet_assert_shared_pin(after_election, x_store, y_store, Some(later_store))?
     let mut survivor = stream_gc_open_attached(sim, tasks, r, mut final_holder, 92, "pY/")?

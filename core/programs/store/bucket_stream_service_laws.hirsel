@@ -733,6 +733,11 @@ fn stream_reissue_settle(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result
 @test
 fn fleet_stream_hold_fenced_by_clearance(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
+    fleet_hold_clear_run(c, r, tasks, false)
+}
+
+fn fleet_hold_clear_run(c: Clock, r: Random, tasks: Tasks, terminal: bool) -> Result[(),
+    Error] waits {
     let reg = stream_service_key(string.from("reg"))
     let mut spec = s3.bucket.spec(30215)
     list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: clone(reg), from: 3, count: 1,
@@ -748,8 +753,14 @@ fn fleet_stream_hold_fenced_by_clearance(c: Clock, r: Random, tasks: Tasks) -> R
     let challenger = task.spawn(tasks, bytes 33554432, take job, stream_unhold_claim_task)
     result.unwrap(s3.sim.requested(sim.endpoint, "PUT", reg, 3))
     let mut eraser = stream_service_client(sim, tasks, 242, "p1/", "us-east-1")?
-    let removal = fleet_stream_request(mut eraser, r, "p1/")?
-    let _ = journal_clear_stream(mut service, take removal)?
+    if terminal {
+        let request = terminal_law_install(sim, tasks, r, "p1/", terminal_law_exact(),
+            Some("streams/"))?
+        let _ = journal_clear_terminal_stream(mut service, take request)?
+    } else {
+        let removal = fleet_stream_request(mut eraser, r, "p1/")?
+        let _ = journal_clear_stream(mut service, take removal)?
+    }
     stream_service_marker(sim, tasks, string.from("release-old-hold"))?
     let _ = take eraser
     let outcome = result.unwrap(task.join(take challenger))
@@ -775,7 +786,8 @@ fn fleet_stream_hold_fenced_by_clearance(c: Clock, r: Random, tasks: Tasks) -> R
         fail("the old hold did not conflict with the clearance CAS")
     }
     match take outcome {
-        Error(Superseded(..)) => Ok(()),
+        Error(PlaceRemoved) if terminal => Ok(()),
+        Error(Superseded(..)) if !terminal => Ok(()),
         _ => fail("the claimant did not report the superseding removal"),
     }
 }

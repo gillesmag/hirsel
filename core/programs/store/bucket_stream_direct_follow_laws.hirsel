@@ -21,8 +21,9 @@ fn df_plan(sid: HostStreamId, max_slots: u32, max_wait_ms: u64, op_ms: u64) -> S
     limits.hold_ms = Some(order.max(DF_HOLD_MS, 4 * op_ms))
     limits.idle_poll_ms = Some(DF_IDLE_MS)
     limits.index_every = Some(512)
-    StreamPlan(sid, prefix: string.from(STREAM_SERVICE_ROOT), batching: Batching(max_wait_ms: Some(
-        max_wait_ms), max_batch_bytes: Some(FRAME_LIMIT + 4096)), stream: take limits)
+    StreamPlan(sid, prefix: string.from(STREAM_SERVICE_ROOT), batching: Batching(
+        max_wait_ms: Some(max_wait_ms), max_batch_bytes: Some(FRAME_LIMIT + 4096)),
+        stream: take limits)
 }
 
 fn df_client_host(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks, host_name: String,
@@ -95,8 +96,8 @@ fn df_open_follower(s: s3.bucket.Bucket, tasks: Tasks, mut ids: Followers, owner
     plan: FollowerPlan, host_name: String, seed: u64, place_prefix: String) -> Result[Follower,
     Error] waits {
     let client = df_client_host(s.endpoint, s.time, tasks, host_name, seed, place_prefix, 2)?
-    let read_auth = stream_reader(object_authority(take client, "bucket", DF_OP_MS), StreamRoot(
-        prefix: string.from(STREAM_SERVICE_ROOT)))?
+    let read_auth = stream_reader(object_authority(take client, "bucket", DF_OP_MS),
+        StreamRoot(prefix: string.from(STREAM_SERVICE_ROOT)))?
     let slot = follower_slot(owner, plan)?
     follower(mut ids, take slot, take read_auth, s.time, None)
 }
@@ -162,7 +163,7 @@ fn df_l90_8_direct_and_missed(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     // "spare.test" is clean for services, followers, and normal cuts.
     let s = df_complete_expired_sim(tasks, c, 9081)
     let fsvc = bucket_law_start_followers(tasks, fplan, 1, "L90-8 followers")
-    let outcome = df_l90_8_run(s, tasks, r, fsvc, fplan)
+    let outcome = df_l90_8_run(s, tasks, r, fsvc, fplan, false)
     let _ = close_follower_service(take fsvc)
     let report = s3.bucket.finish(take s)
     outcome?
@@ -182,7 +183,7 @@ fn df_l90_8_direct_and_missed(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
 }
 
 fn df_l90_8_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random, fsvc: FollowerService,
-    fplan: FollowerPlan) -> Result[(), Error] waits {
+    fplan: FollowerPlan, remove: bool) -> Result[(), Error] waits {
     // `svc_clean` uses "spare.test" (clean, for table creation and final open-time cut).
     // `svc_a` and `svc_b` use "s3.test" (where `CompleteExpired` refuses multipart
     // pack uploads in cuts while single-PUTs for batches/reg/head/entries succeed).
@@ -194,8 +195,8 @@ fn df_l90_8_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random, fsvc: FollowerServ
     // --- Part 1: 8 migrations with refused cuts -> direct service ---
     // Create p1/ and its "rows" table on clean "spare.test", then commit row 1
     // (v1 in sealed tail 1) on svc_clean, and crash (drop handle).
-    let mut db1 = df_open_attached_host(s, tasks, r, mut svc_clean, "spare.test", 103, string.from(
-        "p1/"), true)?
+    let mut db1 = df_open_attached_host(s, tasks, r, mut svc_clean, "spare.test", 103,
+        string.from("p1/"), true)?
     bucket_law_commit(mut db1, 1)?
     let p1_tbl = bucket_law_rows_table(mut db1)?
     let _ = take db1
@@ -239,12 +240,27 @@ fn df_l90_8_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random, fsvc: FollowerServ
     if head_after_direct.entry.seq < 3 {
         fail("L90-8: direct service did not write CLAIM and v2 as chain entries")
     }
+    if remove {
+        df_marker(s, tasks, "spare.test", "sealed-no-root")?
+        let missing = TerminalRecovery(sealed_root: None, predecessor: NoLivePredecessor)
+        if let Error(Conflict("stream_predecessor")) = terminal_law_install(s, tasks, r, "p1/",
+            missing, None) {} else {
+            fail("a sealed-only attachment recovered without its enrolled root")
+        }
+        df_marker(s, tasks, "spare.test", "sealed-start")?
+        let sealed = TerminalRecovery(sealed_root: Some("streams/"), predecessor: NoLivePredecessor)
+        let _ = terminal_law_install(s, tasks, r, "p1/", sealed, Some("streams/"))?
+        df_marker(s, tasks, "spare.test", "sealed-end")?
+        close_journal_service(take svc_a)?
+        close_journal_service(take svc_b)?
+        return close_journal_service(take svc_clean)
+    }
     // Cold `stream_reader` follower recovers v1..v2 (all 9 rows) with 0 GET reg calls!
     let mut ids = followers()
     let owner = follower_owner(fsvc)?
     df_marker(s, tasks, "spare.test", string.from("cold-direct-start"))?
-    let cold_f = df_open_follower(s, tasks, mut ids, owner, fplan, "spare.test", 127, string.from(
-        "p1/"))?
+    let cold_f = df_open_follower(s, tasks, mut ids, owner, fplan, "spare.test", 127,
+        string.from("p1/"))?
     df_marker(s, tasks, "spare.test", string.from("cold-direct-end"))?
     if df_follower_rows(cold_f, p1_tbl)? != 9 {
         fail("L90-8: cold follower did not recover all 9 rows across 8 sealed tails + direct entry")
@@ -271,12 +287,12 @@ fn df_l90_8_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random, fsvc: FollowerServ
     }
     close(take db_recovered)?
     // --- Part 2: Follower that missed two migrations applies the middle sealed tail ---
-    let mut p2_a = df_open_attached_host(s, tasks, r, mut svc_clean, "spare.test", 130, string.from(
-        "p2/"), true)?
+    let mut p2_a = df_open_attached_host(s, tasks, r, mut svc_clean, "spare.test", 130,
+        string.from("p2/"), true)?
     bucket_law_commit(mut p2_a, 1)?
     let p2_tbl = bucket_law_rows_table(mut p2_a)?
-    let mut f2 = df_open_follower(s, tasks, mut ids, owner, fplan, "spare.test", 131, string.from(
-        "p2/"))?
+    let mut f2 = df_open_follower(s, tasks, mut ids, owner, fplan, "spare.test", 131,
+        string.from("p2/"))?
     if df_follower_rows(f2, p2_tbl)? != 1 {
         fail("L90-8(missed-2): initial follower did not see row 1")
     }
@@ -394,14 +410,14 @@ fn df_l90_f_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random, fsvc: FollowerServ
     // svc_b uses "s3.test" so migrating p1/ to svc_b hits `CompleteExpired` on
     // its forced open-time cut, leaving batch m in `sealed` for Case B.
     let mut svc_b = df_start_service_host(s, tasks, r, "s3.test", 202, df_sid_b(), 6, 0, DF_OP_MS)?
-    let mut db_a = df_open_attached_host(s, tasks, r, mut svc_a, "spare.test", 203, string.from(
-        "p1/"), true)?
+    let mut db_a = df_open_attached_host(s, tasks, r, mut svc_a, "spare.test", 203,
+        string.from("p1/"), true)?
     bucket_law_commit(mut db_a, 1)?
     let p1_tbl = bucket_law_rows_table(mut db_a)?
     let mut ids = followers()
     let owner = follower_owner(fsvc)?
-    let mut f = df_open_follower(s, tasks, mut ids, owner, fplan, "spare.test", 204, string.from(
-        "p1/"))?
+    let mut f = df_open_follower(s, tasks, mut ids, owner, fplan, "spare.test", 204,
+        string.from("p1/"))?
     if df_follower_rows(f, p1_tbl)? != 1 {
         fail("L90-F: follower did not publish through batch n")
     }
@@ -410,16 +426,17 @@ fn df_l90_f_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random, fsvc: FollowerServ
     bucket_law_commit(mut db_a, 2)?
     // Place a raw Held row on S_A/reg for (p1, epoch 1).
     let hold_tok = StoreId(hi: 0xF011, lo: 1)
-    let mut hold_lane = failure_result_from_rep(host_stream.stream_lane(host_stream_id_to_rep(
-        df_sid_a()), 1, 12, store_key_to_rep(StoreId(hi: 0xF012, lo: 1))))?
-    hold_lane.dir = host_stream.stream_key(host_stream.stream_root_dir(string.from(
-        STREAM_SERVICE_ROOT)), host_stream.stream_dir(host_stream_id_to_rep(df_sid_a())))
+    let mut hold_lane = failure_result_from_rep(host_stream.stream_lane(
+        host_stream_id_to_rep(df_sid_a()), 1, 12, store_key_to_rep(StoreId(hi: 0xF012, lo: 1))))?
+    hold_lane.dir = host_stream.stream_key(
+        host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
+        host_stream.stream_dir(host_stream_id_to_rep(df_sid_a())))
     let mut hc = df_client_host(s.endpoint, s.time, tasks, "spare.test", 205, "", 1)?
     let due_h = s3.deadline_after_ms(hc, DF_OP_MS)
     failure_result_from_rep(host_stream.stream_reg_read(mut hold_lane, mut hc, due_h))?
     let _ = failure_result_from_rep(host_stream.stream_reg_write(mut hold_lane, mut hc, Hold(
-        format.RegRow(store: store_key_to_rep(db_a.store), epoch: 1, token: store_key_to_rep(
-        hold_tok), rev_hold: 0, abandoned: false), 1), due_h))?
+        format.RegRow(store: store_key_to_rep(db_a.store), epoch: 1,
+        token: store_key_to_rep(hold_tok), rev_hold: 0, abandoned: false), 1), due_h))?
     // While the hold stands, follower `fresh` must return Behind and publish nothing new!
     let due1 = clock.deadline_after_ms(host.mono_ns(s.time), 500)
     match fresh(mut f, due1) {
@@ -439,8 +456,8 @@ fn df_l90_f_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random, fsvc: FollowerServ
     // Abandon the hold so A unholds by rule (b), then verify clean round publishes n + 1!
     let due_a = s3.deadline_after_ms(hc, DF_OP_MS)
     failure_result_from_rep(host_stream.stream_reg_read(mut hold_lane, mut hc, due_a))?
-    let _ = failure_result_from_rep(host_stream.stream_reg_write(mut hold_lane, mut hc, Abandon(
-        store_key_to_rep(hold_tok)), due_a))?
+    let _ = failure_result_from_rep(host_stream.stream_reg_write(mut hold_lane, mut hc,
+        Abandon(store_key_to_rep(hold_tok)), due_a))?
     let _ = take hc
     std.clock.sleep_ns(s.time, (DF_IDLE_MS + 100) * 1000000)
     df_marker(s, tasks, "spare.test", string.from("l90-f-clean-start"))?

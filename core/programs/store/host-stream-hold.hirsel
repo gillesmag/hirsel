@@ -83,12 +83,13 @@ fn hold_issue(mut guard: HoldGuard, store: types.StoreKey, epoch: u64, witness: 
     let against = guard.against
     let row = format.RegRow(store, epoch, token, rev_hold: 0, abandoned: false)
     let place = s3.set_prefix(mut guard.client, string.new())
-    let key = stream_key(place, "head")
+    let mut scoped_place = replace(mut guard.buffers.place, None)
     let issue = stream_reg_write_if(mut guard.lane, mut guard.client, Hold(row, against), deadline,
         scoped fn(mut c: s3.Client) -> Result[bool, types.Failure] waits {
-        let _ = history.history_fetch(mut c, key, mut compare, deadline)?
+        tail_head_read(mut c, mut scoped_place, place, mut compare, deadline)?
         Ok(compare == witness)
     })
+    guard.buffers.place = take scoped_place
     let _ = s3.set_prefix(mut guard.client, take place)
     match take issue {
         Ok(None) => HeadChanged,
@@ -288,14 +289,13 @@ fn claim_pre_h_failure[T](mut machine: ClaimMachine[T], take armed: Armed,
     (take client, take lane, take buffers, ClaimFailed(take problem))
 }
 
-fn claim_restart[T](take armed: Armed) -> (s3.Client, StreamLane, TailBuffers, ClaimStep[T]) waits {
+fn abandon_before_publication(take armed: Armed) -> (s3.Client, StreamLane, TailBuffers) waits {
     match take armed {
         Guarded(take guard) => {
             let (take client, take lane, take buffers, _) = hold_abandon(take guard)
-            (take client, take lane, take buffers, ClaimRestart)
+            (take client, take lane, take buffers)
         },
-        Unguarded(take client, take lane, take buffers) => (take client, take lane, take buffers,
-            ClaimRestart),
+        Unguarded(take client, take lane, take buffers) => (take client, take lane, take buffers),
     }
 }
 
@@ -426,7 +426,10 @@ fn claim_build_and_publish[T](mut machine: ClaimMachine[T], take replay: pager.J
     }
     let (tag, head, live, take prepared, take authority, take admitted) = match take built {
         Ok(Some(take candidate)) => take candidate,
-        Ok(None) => return claim_restart(take armed),
+        Ok(None) => {
+            let (take c, take lane, take buffers) = abandon_before_publication(take armed)
+            return (take c, take lane, take buffers, ClaimRestart)
+        },
         Error(take problem) => return claim_pre_h_failure(mut machine, take armed, take problem),
     }
     match hold_handoff(take armed, tag, take prepared, deadline) {
