@@ -1512,7 +1512,7 @@ fn edit_kinds_publish_the_fresh_build() {
             "{kind}"
         );
         let open = |store: &Path| {
-            let store = Store::new(store).unwrap();
+            let store = Store::cas(store).unwrap();
             check_index::ProgramIndex::open(&store).unwrap()
         };
         let index = open(&incremental);

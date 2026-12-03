@@ -114,8 +114,8 @@ mod build_identity {
     }
 
     /// A test's Dir slot and its Exec policy directory are the launch's:
-    /// identical packages in two places give identical executable keys and
-    /// identical test binaries, and each run still uses its own directory.
+    /// identical packages in two places export the same named test binaries,
+    /// and each run still uses its own directory.
     #[test]
     fn test_binaries_take_no_place() {
         use hirsel_pkg::package_content::archive_digest;
@@ -158,34 +158,22 @@ mod build_identity {
                 law.path("data/probe").is_file(),
                 "the Dir slot is this place's"
             );
-            // Each binary, and the name of the executable record that holds it.
-            let records = law.path("cache/hirsel/cas/keys");
+            let slots = crate::native_debug::detached::slots::root(&law.path("cache/hirsel/cas"));
+            assert!(
+                !slots.exists(),
+                "test executables are not retained in link slots"
+            );
             let run = tests.map(|test| {
                 let test = DefPath::from_full(&format!("local/app@1/main/{test}")).unwrap();
                 let name = ContentHash::of_bytes(test.to_string().as_bytes()).to_string();
-                let binary = std::fs::read(out.join(name)).unwrap();
-                let digest = archive_digest(&binary);
-                let keys = walkdir(&records)
-                    .into_iter()
-                    .filter(|record| {
-                        std::fs::read(record)
-                            .unwrap()
-                            .windows(32)
-                            .any(|window| window == digest)
-                    })
-                    .map(|record| record.strip_prefix(&records).unwrap().to_owned())
-                    .collect::<Vec<_>>();
-                assert_eq!(keys.len(), 1, "one executable record names {test}");
-                (binary, keys)
+                let bytes = std::fs::read(out.join(name)).unwrap();
+                object::File::parse(bytes.as_slice()).expect("exported test executable");
+                bytes
             });
             runs.push(run);
         }
         for (test, (a, b)) in tests.iter().zip(runs[0].iter().zip(&runs[1])) {
-            assert!(a.0 == b.0, "{test}: the binaries differ between places");
-            assert_eq!(
-                a.1, b.1,
-                "{test}: the executable keys differ between places"
-            );
+            assert!(a == b, "{test}: the binaries differ between places");
         }
     }
 

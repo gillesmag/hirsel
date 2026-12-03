@@ -19,41 +19,19 @@ pub(super) fn runner_launch_fixture(
 
 fn runner_request(directory: &Path, runner_override: Option<&Path>) -> CheckRequest {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut request =
-        CheckRequest::libraries(&root.join("core"), &directory.join("store")).unwrap();
-    // Bind only the store and runner members exercised by the launch fixture.
-    let store = hirsel_pkg::package_resolve::open_directory(
-        &root.join("core/programs/store"),
-        Some(&root.join("core")),
-        crate::installation::installed_packages,
+    let mut request = CheckRequest::program(
+        &root.join("core/programs/runner"),
+        &root.join("core"),
+        &directory.join("store"),
     )
     .unwrap();
-    let store = store.package;
-    let directory = root.join("core/programs/runner");
-    hirsel_core_eval::validate::install();
-    let hirsel_config_schema::pkg_v1::Package { sources, .. } =
-        hirsel_config_schema::read_file(&directory.join("hirsel.hcfg")).unwrap();
-    let mut runner = hirsel_core_resolve::PackageManifest {
-        namespace: None,
-        package: crate::package("runner"),
-        sources: sources
-            .into_iter()
-            .map(|(file, module)| hirsel_core_resolve::ModuleSource {
-                foreign: None,
-                captured: None,
-                file: directory.join(file),
-                modules: vec![module],
-                signatures: false,
-            })
-            .collect(),
-        dependencies: vec![
-            crate::package("core"),
-            crate::package("std"),
-            crate::package("store"),
-        ],
-        toolchain: true,
-    };
-    request.inputs.packages.push(store);
+    request.entry = None;
+    let runner = request
+        .inputs
+        .packages
+        .iter_mut()
+        .find(|package| package.package == crate::package("runner"))
+        .unwrap();
     if let Some(path) = runner_override {
         let source = runner
             .sources
@@ -63,14 +41,20 @@ fn runner_request(directory: &Path, runner_override: Option<&Path>) -> CheckRequ
         source.file = path.to_owned();
         source.captured = None;
     }
+    let file = root.join("crates/hirsel-core-driver/src/testdata/runner_launch.hirsel");
     runner.sources.push(hirsel_core_resolve::ModuleSource {
         foreign: None,
-        captured: None,
-        file: root.join("crates/hirsel-core-driver/src/testdata/runner_launch.hirsel"),
+        captured: Some(hirsel_core_resolve::CapturedSource {
+            bytes: std::fs::read(&file).unwrap().into(),
+            name: None,
+            on_disk: true,
+            package_path: None,
+            test: true,
+        }),
+        file,
         modules: vec!["runner_launch".into()],
         signatures: false,
     });
-    request.inputs.packages.push(runner);
     request
 }
 
@@ -401,7 +385,12 @@ fn crash_request(directory: &Path) -> CheckRequest {
         let raw = std::fs::read(&manifest).unwrap();
         let package = Manifest::parse(&raw, &manifest).unwrap().package.unwrap();
         std::fs::write(target.join("hirsel.hcfg"), raw).unwrap();
-        for file in package.sources.keys().chain(package.test_sources.keys()) {
+        for file in package
+            .sources
+            .keys()
+            .chain(package.test_sources.keys())
+            .chain(&package.refusal_cases)
+        {
             let destination = target.join(file);
             std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
             std::fs::write(destination, std::fs::read(original.join(file)).unwrap()).unwrap();

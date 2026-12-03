@@ -74,9 +74,8 @@ pub struct NativeOptions {
     pub output_kind: OutputKind,
     /// Standalone executable builds refuse entries with missing grants (R3).
     pub require_entry_grants: bool,
-    /// A `hirsel build` executable, delivered at `output` to run without this
-    /// store: it is linked whole, never as a slab script, and its detached
-    /// debug file and debug bundle sit beside it (docs/spec/profiling.md).
+    /// Link a whole executable for delivery outside this store or for a
+    /// reader that needs the native image's symbols or source sections.
     pub standalone: bool,
     /// Optional explicit list of closed function exports for `OutputKind::Module` (PACK-14/15).
     pub module_exports: Vec<crate::ExportSelection>,

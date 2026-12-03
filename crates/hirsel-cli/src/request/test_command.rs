@@ -102,9 +102,9 @@ impl Request<'_> {
             capture,
             remote,
         } = self;
-        // The property corpus reads the raising site's native source section.
-        // A slab script has no native sections for the reader.
-        options.standalone |= corpus_path.is_some();
+        // Exported tests must run without the store's slab host. The
+        // property corpus reads the raising site's native source section.
+        options.standalone |= corpus_path.is_some() || temporary_output.is_none() && !test_explain;
         let compiler = options.compiler;
         // Failures are recorded per package directory.
         let scope =
