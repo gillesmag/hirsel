@@ -23,5 +23,259 @@
     "wake_p10_ms": 2.806603,
     "wake_p50_ms": 3.0692625,
     "wake_p90_ms": 3.346749
+  },
+  "wake_phases": {
+    "mode": "packed",
+    "places": 64,
+    "from_child_start_us": {
+      "child_start": {
+        "p50_us": 0.0,
+        "p90_us": 0.0,
+        "count": 64
+      },
+      "pool_adopted": {
+        "p50_us": 69323.2,
+        "p90_us": 73495.5,
+        "count": 64
+      },
+      "image_slot_selected": {
+        "p50_us": 69406.5,
+        "p90_us": 73630.2,
+        "count": 64
+      },
+      "activation_bound": {
+        "p50_us": 69648.4,
+        "p90_us": 81018.5,
+        "count": 64
+      },
+      "store_open_start": {
+        "p50_us": 71045.4,
+        "p90_us": 89940.2,
+        "count": 64
+      },
+      "store_manifest_decoded": {
+        "p50_us": 72584.2,
+        "p90_us": 91314.1,
+        "count": 64
+      },
+      "store_journal_replay_done": {
+        "p50_us": 74971.7,
+        "p90_us": 94393.8,
+        "count": 64
+      },
+      "front_registered": {
+        "p50_us": 80234.8,
+        "p90_us": 105217.1,
+        "count": 64
+      },
+      "first_dispatch": {
+        "p50_us": 82045.3,
+        "p90_us": 106589.1,
+        "count": 64
+      }
+    },
+    "deltas_us": {
+      "child_start_to_pool_adopted": {
+        "p50_us": 69323.2,
+        "p90_us": 73495.5,
+        "count": 64
+      },
+      "pool_adopted_to_image_slot_selected": {
+        "p50_us": 98.9,
+        "p90_us": 360.8,
+        "count": 64
+      },
+      "image_slot_selected_to_activation_bound": {
+        "p50_us": 99.1,
+        "p90_us": 139.9,
+        "count": 64
+      },
+      "activation_bound_to_store_open_start": {
+        "p50_us": 1098.8,
+        "p90_us": 6417.9,
+        "count": 64
+      },
+      "store_open_start_to_store_manifest_decoded": {
+        "p50_us": 1237.7,
+        "p90_us": 4473.4,
+        "count": 64
+      },
+      "store_manifest_decoded_to_store_journal_replay_done": {
+        "p50_us": 1583.4,
+        "p90_us": 4527.5,
+        "count": 64
+      },
+      "store_journal_replay_done_to_front_registered": {
+        "p50_us": 5702.7,
+        "p90_us": 9909.7,
+        "count": 64
+      },
+      "front_registered_to_first_dispatch": {
+        "p50_us": 1492.5,
+        "p90_us": 2950.8,
+        "count": 64
+      }
+    },
+    "warm_pack_host": {
+      "places": 63,
+      "child_start_to_pool_adopted_p50_us": 69312.3,
+      "child_start_to_pool_adopted_p90_us": 73076.7,
+      "first_dispatch_p50_us": 81970.9,
+      "first_dispatch_p90_us": 105571.9
+    },
+    "cold_first": {
+      "launcher_start_order_to_child_start_us": 31114.0,
+      "child_start_to_pool_adopted_us": 13995094.0,
+      "first_dispatch_us": 14035611.6
+    },
+    "cold_wake_probe_cranelift": {
+      "cold_wake_ms": 330.244,
+      "cold_wake_flag_off_ms": 322.799,
+      "child_start_to_pool_adopted_us": 227026.474,
+      "pool_adopted_to_image_slot_selected_us": 453.995,
+      "image_slot_selected_to_activation_bound_us": 136.557,
+      "activation_bound_to_store_open_start_us": 714.996,
+      "store_open_start_to_store_manifest_decoded_us": 1201.382,
+      "store_manifest_decoded_to_store_journal_replay_done_us": 880.858,
+      "store_journal_replay_done_to_front_registered_us": 3037.398,
+      "front_registered_to_first_dispatch_us": 1178.96,
+      "store_open": {
+        "segments_replayed": 1,
+        "frames_replayed": 0,
+        "sweep_entries": 9
+      }
+    }
+  },
+  "store_open": {
+    "segments_replayed": {
+      "min": 2,
+      "p50": 2.0,
+      "p90": 3,
+      "max": 3,
+      "sum": 141,
+      "count": 64
+    },
+    "frames_replayed": {
+      "min": 0,
+      "p50": 0.0,
+      "p90": 0,
+      "max": 0,
+      "sum": 0,
+      "count": 64
+    },
+    "sweep_entries": {
+      "min": 11,
+      "p50": 11.0,
+      "p90": 13,
+      "max": 13,
+      "sum": 730,
+      "count": 64
+    }
+  },
+  "fd_roles": {
+    "packed_64_host_total": {
+      "dev_null": 128,
+      "eventfd": 8,
+      "io_uring": 12,
+      "memfd": 1,
+      "scratch_dir": 64,
+      "stdio_dev_null": 1,
+      "stdio_log": 2,
+      "store_dir": 64,
+      "store_journal": 64,
+      "store_journal_end": 64,
+      "store_lock": 64,
+      "unix_launcher_control": 1,
+      "unix_stream_connected": 130
+    },
+    "packed_64_sum_total": 603,
+    "packed_64_per_place": 9.4219,
+    "dedicated_fixed_per_place": {
+      "dev_null": 2,
+      "eventfd_stop_and_file_rings": 3,
+      "io_uring_file_rings": 2,
+      "scratch_dir": 1,
+      "stdio_dev_null": 3,
+      "store_dir": 1,
+      "store_journal": 1,
+      "store_journal_end": 1,
+      "store_lock": 1,
+      "unix_front_session": 1,
+      "unix_launcher_control": 1
+    },
+    "dedicated_fixed_sum": 17,
+    "dedicated_per_worker_fds": {
+      "io_uring": 2,
+      "eventfd": 1
+    }
+  },
+  "sync_wake_64": {
+    "summary": {
+      "mode": "packed",
+      "places": 64,
+      "total_wave_ms": 20755.16,
+      "child_start": {
+        "min_ms": 86.54,
+        "p50_ms": 18357.77,
+        "p90_ms": 20209.2,
+        "max_ms": 20668.65
+      },
+      "store_open_start": {
+        "min_ms": 16032.34,
+        "p50_ms": 18429.32,
+        "p90_ms": 20280.98,
+        "max_ms": 20741.93
+      },
+      "store_manifest_decoded": {
+        "min_ms": 16034.78,
+        "p50_ms": 18430.44,
+        "p90_ms": 20282.84,
+        "max_ms": 20742.98
+      },
+      "store_journal_replay_done": {
+        "min_ms": 16037.89,
+        "p50_ms": 18432.2,
+        "p90_ms": 20284.97,
+        "max_ms": 20747.69
+      },
+      "launcher_front_attached": {
+        "min_ms": 16041.9,
+        "p50_ms": 18435.32,
+        "p90_ms": 20287.52,
+        "max_ms": 20750.06
+      },
+      "front_registered": {
+        "min_ms": 16044.58,
+        "p50_ms": 18437.99,
+        "p90_ms": 20290.23,
+        "max_ms": 20752.95
+      },
+      "first_dispatch": {
+        "min_ms": 16051.36,
+        "p50_ms": 18439.38,
+        "p90_ms": 20291.47,
+        "max_ms": 20754.56
+      },
+      "ready": {
+        "min_ms": 16052.44,
+        "p50_ms": 18440.05,
+        "p90_ms": 20292.13,
+        "max_ms": 20755.16
+      },
+      "front_minus_store_open": {
+        "min_ms": 7.17,
+        "p50_ms": 11.36,
+        "p90_ms": 22.57,
+        "max_ms": 32.01
+      },
+      "front_minus_store_replay_done": {
+        "min_ms": 3.78,
+        "p50_ms": 6.4,
+        "p90_ms": 8.7,
+        "max_ms": 14.19
+      },
+      "store_open_before_front_count": 64,
+      "front_before_store_open_count": 0
+    }
   }
 }

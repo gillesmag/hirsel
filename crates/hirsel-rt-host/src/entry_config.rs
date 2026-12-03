@@ -142,6 +142,20 @@ impl OsConfig {
             ..*self
         }
     }
+
+    pub(super) unsafe fn init_wake_phases(&self) {
+        // SAFETY: `place_ops` is non-null only for Place programs; `self` is pinned by the launcher.
+        if let Some(ops) = unsafe { self.place_ops.as_ref() } {
+            unsafe { (ops.init_wake_phases)(self) };
+        }
+    }
+
+    pub(super) fn note_image_slot(&self, launch: &hirsel_core_ids::launch::Metadata) {
+        // SAFETY: `place_ops` is non-null only for Place programs.
+        if let Some(ops) = unsafe { self.place_ops.as_ref() } {
+            (ops.note_image_slot)(launch);
+        }
+    }
 }
 
 /// Look up an explicitly configured kind/ordinal before entry. Zero is missing.

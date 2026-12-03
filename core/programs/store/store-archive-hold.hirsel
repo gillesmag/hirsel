@@ -155,7 +155,7 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
             }
             let (take validated, take prefix, take holds) = select_page_manifest_repairing(d, id,
                 take page_record, c, options.lock_poll_ns, preview,
-                repair_images(options, store_key_to_rep(id)), mut repaired)?
+                repair_images(options, store_key_to_rep(id)), mut repaired, options.telemetry)?
             let bound_id = validated.manifest.binding_id
             if bound_id != 0 {
                 match mode {
@@ -200,6 +200,9 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
             let genesis = failure_result_from_rep(
                 types.capacity(pages.main_state(pages.empty_roots(), 0, 0)))?
             let page_disk = manifest.genesis_pack_disk()
+            note_wake_phase(options.telemetry, WAKE_STORE_MANIFEST_DECODED)
+            note_wake_phase(options.telemetry, WAKE_STORE_JOURNAL_REPLAY_DONE)
+            note_store_open(options.telemetry, 0u64, 0u64, 0u64)
             return Ok(journal.DiskStartup(streams_max: page_record.streams_max,
                 credit: format.no_keyed_credit(), pager_plan: None, store: id, fence: 0,
                 state: take genesis, live: 0, tiered: 0, resident_pages: 0, uncovered: 0,
@@ -228,7 +231,8 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
     let recovered = recover_directory_prefix(d, store_key_from_rep(loaded.store), take prefix,
         take initial, preview)?
     let journal.JournalRecovered(replay: take replay, seq: last_seq, end: last_end,
-        uncovered: uncovered, introduced: take introduced) = take recovered
+        uncovered: uncovered, introduced: take introduced, segments_replayed, frames_replayed) =
+        take recovered
     check_evolution_open(evolution, store_key_from_rep(loaded.store), replay.state)?
     let live_bytes = failure_result_from_rep(journal.journal_account(replay))?
     let pager.JournalReplay(state: take state, next_node: next_node, tiered: tiered,
@@ -268,12 +272,14 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
     for (damaged, _) in repaired {
         failure_result_from_rep(manifest.mark_pack_damaged(mut page_disk, damaged))?
     }
-    let kept_receipts = failure_result_from_rep(
-        manifest.cleanup_page_manifest_with_holds(d, page_record, take holds))?
+    let (take kept_receipts, sweep_entries) = failure_result_from_rep(
+        manifest.cleanup_page_manifest_with_holds_counted(d, page_record, take holds))?
     // Fence the removal of an orphan END before making its successor HEADER.
     let orphan_end = failure_result_from_rep(manifest.journal_path(seq, ".end"))?
     let _ = failure_result_from_rep(manifest.disk_remove_optional(d, orphan_end))?
     failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
+    note_wake_phase(options.telemetry, WAKE_STORE_JOURNAL_REPLAY_DONE)
+    note_store_open(options.telemetry, segments_replayed, frames_replayed, sweep_entries)
     Ok(journal.DiskStartup(streams_max: page_record.streams_max, credit, pager_plan, store: id,
         fence: page_record.fence, state: take state, live: live_bytes, tiered: tiered.total,
         resident_pages: resident_pages, uncovered: uncovered, next_node: next_node,

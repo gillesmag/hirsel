@@ -274,6 +274,7 @@ pub enum LauncherOption {
     HostState(String),
     OperatorListen(String),
     PlatformHost(String),
+    WakePhases,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

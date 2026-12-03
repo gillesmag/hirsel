@@ -23,8 +23,8 @@ fn select_directory_prefix(d: Dir, id: StoreId, first: u64, c: Clock, poll_ns: u
         }
         failure_result_from_rep(manifest.journal_wait_shared(mut file, c, poll_ns))?
         let mut source = failure_result_from_rep(journal.journal_input(take file, true))?
-        let following = failure_result_from_rep(journal.journal_following(d, store_key_to_rep(id),
-            seq, Some((c, poll_ns))))?
+        let following = failure_result_from_rep(
+            journal.journal_following(d, store_key_to_rep(id), seq, Some((c, poll_ns))))?
         let boundary = match following {
             Some(h) => Some(h.prev_end),
             None => failure_result_from_rep(journal.disk_end(d, store_key_to_rep(id), seq))?
@@ -39,8 +39,8 @@ fn select_directory_prefix(d: Dir, id: StoreId, first: u64, c: Clock, poll_ns: u
             if let Commit(commit) = view event {
                 for op in commit.data {
                     if let Some(place) = view op.direct {
-                        failure_result_from_rep(types.capacity(list.try_reserve(
-                            mut selected.introduced, 1)))?
+                        failure_result_from_rep(
+                            types.capacity(list.try_reserve(mut selected.introduced, 1)))?
                         list.push(mut selected.introduced, arc.share(place))
                         selected.high_stamp = order.max(selected.high_stamp, place.stamp)
                     }
@@ -66,8 +66,8 @@ fn select_directory_prefix(d: Dir, id: StoreId, first: u64, c: Clock, poll_ns: u
                 let next_path = failure_result_from_rep(manifest.journal_path(seq + 1, ""))?
                 if final_item && no_end && seq == first && !failure_result_from_rep(
                     journal.disk_exists(d, next_path))? {
-                    if let Error(Corrupt(_)) = failure_result_from_rep(manifest.journal_header(d,
-                        store_key_to_rep(id), seq, None)) {
+                    if let Error(Corrupt(_)) = failure_result_from_rep(
+                        manifest.journal_header(d, store_key_to_rep(id), seq, None)) {
                         return Ok(take prefix)
                     }
                 }
@@ -91,11 +91,18 @@ fn journal_recover(d: Dir, id: StoreId, first: u64, c: Clock, take initial: page
     recover_directory_prefix(d, id, take prefix, take initial, None)
 }
 
+type RecoverAcc {
+    replay: pager.JournalReplay,
+    frames: u64
+}
+
 fn recover_directory_prefix(d: Dir, id: StoreId, take prefix: DirectoryJournalPrefix,
     take initial: pager.JournalReplay, preview: Option[View[pager.PreviewRead]]) -> Result[
     journal.JournalRecovered, Error] waits {
-    let mut replay = take initial
-    replay.next_node = order.max(replay.next_node, prefix.high_stamp)
+    let mut replay_init = take initial
+    replay_init.next_node = order.max(replay_init.next_node, prefix.high_stamp)
+    let mut acc = RecoverAcc(replay: take replay_init, frames: 0u64)
+    let segments_replayed = list.len(prefix.ends)
     let mut seq = prefix.first - 1
     let mut end = 0u64
     for boundary in prefix.ends {
@@ -103,18 +110,20 @@ fn recover_directory_prefix(d: Dir, id: StoreId, take prefix: DirectoryJournalPr
         let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
         let file = failure_result_from_rep(manifest.disk_io(host.open(d, path, Read)))?
         let mut input = failure_result_from_rep(journal.journal_input(take file, false))?
-        let _ = journal_scan(mut input, path, id, seq, 72, Some(boundary), false, mut replay,
-            scoped fn(mut state: pager.JournalReplay, take event: format.JournalEvent) -> Result[(),
+        let _ = journal_scan(mut input, path, id, seq, 72, Some(boundary), false, mut acc,
+            scoped fn(mut state: RecoverAcc, take event: format.JournalEvent) -> Result[(),
             Error] waits {
-            let ready = directory_replay_event(d, id, state, preview, take event)?
-            journal_apply(path, mut state, take ready)
+            state.frames += 1u64
+            let ready = directory_replay_event(d, id, state.replay, preview, take event)?
+            journal_apply(path, mut state.replay, take ready)
         })?
         failure_result_from_rep(manifest.disk_io(host.close(format.take_journal_file(take input))))?
         end = boundary
     }
+    let RecoverAcc(replay: take replay, frames: frames_replayed) = take acc
     let DirectoryJournalPrefix(introduced: take introduced, uncovered, ..) = take prefix
     Ok(journal.JournalRecovered(replay: take replay, seq: seq, end: end, uncovered,
-        introduced: take introduced))
+        introduced: take introduced, segments_replayed, frames_replayed))
 }
 
 fn capture_scan(dir: Dir, id: StoreId, deadline: Option[(Clock, u64)],
@@ -145,8 +154,8 @@ fn capture_scan(dir: Dir, id: StoreId, deadline: Option[(Clock, u64)],
             stored_end
         }
         let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
-        let mut source = failure_result_from_rep(journal.journal_input_with_deadline(take opened,
-            torn, deadline))?
+        let mut source = failure_result_from_rep(
+            journal.journal_input_with_deadline(take opened, torn, deadline))?
         failure_result_from_rep(journal.journal_refresh_size(mut source, boundary))?
         let scanned = journal_scan(mut source, path, id, seq, 72, boundary, torn, mut replay,
             scoped fn(mut recovered_state: pager.JournalReplay, take event: format.JournalEvent) ->
@@ -187,6 +196,6 @@ fn journal_apply(file: String, mut replay: pager.JournalReplay, take event: form
 fn journal_apply_ops(file: String, mut ids: u64, mut tree: pages.PageTree, ops: List[
     format.JournalOp], mut account: pager.ReplayTieredAccount, immutable: bool) -> Result[(),
     Error] {
-    failure_result_from_rep(txn.journal_apply_ops(file, mut ids, mut tree, ops, mut account,
-        immutable))
+    failure_result_from_rep(
+        txn.journal_apply_ops(file, mut ids, mut tree, ops, mut account, immutable))
 }

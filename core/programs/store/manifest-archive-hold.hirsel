@@ -259,8 +259,8 @@ fn collect_directory_archive_holds(d: Dir, id: types.StoreKey, current: PageMani
         let digest = std.check.xxh3(raw, 0, list.len(raw))
         types.capacity(list.try_reserve(mut kept_receipts, 1))?
         list.push(mut kept_receipts, HeldReceipt(generation: gen, binding_id: parsed.binding_id,
-            first_live: parsed.first_live, prev_first: parsed.prev_first, manifest_bytes: list.len(
-            raw), digest, packs: take packs))
+            first_live: parsed.first_live, prev_first: parsed.prev_first,
+            manifest_bytes: list.len(raw), digest, packs: take packs))
     }
     if current.binding_id != 0 {
         for (_, place) in retained_segment_packs(d, id, current.prev_first, current.first_live)? {
@@ -394,13 +394,21 @@ pub fn carry_historical_packs(mut state: PackDiskState, kept: Map[u64, ()]) -> R
 
 pub fn cleanup_page_manifest_with_holds(d: Dir, current: PageManifest,
     take holds: CollectedArchiveHolds) -> Result[List[HeldReceipt], types.Failure] waits {
+    let (take kept, _) = cleanup_page_manifest_with_holds_counted(d, current, take holds)?
+    Ok(take kept)
+}
+
+pub fn cleanup_page_manifest_with_holds_counted(d: Dir, current: PageManifest,
+    take holds: CollectedArchiveHolds) -> Result[(List[HeldReceipt], u64), types.Failure] waits {
     let CollectedArchiveHolds(kept_receipts: take kept_receipts,
         protected_packs: take protected_packs, stale_files: take stale_files) = take holds
     let mut name = disk_allocation(scoped fn() -> Result[String, types.Failure] {
         Ok(string.with_capacity(32))
     })?
+    let mut sweep_entries = 0u64
     let _ = disk_remove_optional(d, "MANIFEST.tmp")?
     for (gen, temporary) in stale_files {
+        sweep_entries += 1u64
         string.truncate(mut name, 0)
         string.push(mut name, "m-\(gen)")
         if temporary {
@@ -408,15 +416,17 @@ pub fn cleanup_page_manifest_with_holds(d: Dir, current: PageManifest,
         }
         let _ = disk_remove_optional(d, name)?
     }
-    cleanup_dead_packs_keeping(d, map.new(), Some(view protected_packs), mut name)?
+    sweep_entries += cleanup_dead_packs_keeping_counted(d, map.new(), Some(view protected_packs),
+        mut name)?
     if current.binding_id == 0 {
         for old in current.prev_first .. current.first_live {
+            sweep_entries += 1u64
             remove_numbered(d, "j-", old, true, mut name)?
         }
     } else {
         cleanup_segments_below(d, current.prev_first, mut name)?
     }
-    Ok(take kept_receipts)
+    Ok((take kept_receipts, sweep_entries))
 }
 
 fn optional_file_size(d: Dir, path: String) -> Result[u64, types.Failure] waits {
@@ -506,11 +516,12 @@ pub fn plan_directory_archive_cut(d: Dir, id: types.StoreKey, hold: DirArchiveHo
         for r in hold.receipts {
             list.push(mut after, r.generation)
         }
-        return Ok(DirArchiveCutPlan(new_binding: 0, new_prev_first: order.min(ordinary_prev_first,
-            hold.prev_first), archive_seg_first: None, save_current_receipt: None,
-            unlink_before_sync: list.new(), unlink_after_sync: take after,
-            kept_receipts: list.new(), protected_packs: take protected_packs,
-            released_unarchived: false, effective_hold_bytes: 0))
+        return Ok(DirArchiveCutPlan(new_binding: 0,
+            new_prev_first: order.min(ordinary_prev_first, hold.prev_first),
+            archive_seg_first: None, save_current_receipt: None, unlink_before_sync: list.new(),
+            unlink_after_sync: take after, kept_receipts: list.new(),
+            protected_packs: take protected_packs, released_unarchived: false,
+            effective_hold_bytes: 0))
     }
     let effective_budget = hold.hold_bytes
     // Bind cut (Unbound -> Bound, or rebind to a new binding_id): fresh start at generation g+1.
@@ -550,8 +561,9 @@ pub fn plan_directory_archive_cut(d: Dir, id: types.StoreKey, hold: DirArchiveHo
     if need_current {
         types.capacity(list.try_reserve(mut candidates, 1))?
         list.push(mut candidates, HeldReceipt(generation: current_gen, binding_id: new_binding,
-            first_live: old_first_live, prev_first: hold.prev_first, manifest_bytes: list.len(
-            current_raw), digest: current_digest, packs: clone(live_packs_old)))
+            first_live: old_first_live, prev_first: hold.prev_first,
+            manifest_bytes: list.len(current_raw), digest: current_digest,
+            packs: clone(live_packs_old)))
     }
     let n = list.len(candidates)
     let mut chosen = n

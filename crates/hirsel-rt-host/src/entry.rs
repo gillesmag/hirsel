@@ -869,6 +869,8 @@ unsafe fn run_os_with_sources<const UNITS: bool>(
 ) -> u8 {
     #[cfg(feature = "prof")]
     let _profile = hirsel_rt_kernel::prof::Run::start();
+    // SAFETY: input borrows the OS configuration pinned by the launcher.
+    unsafe { (*input).init_wake_phases() };
     if UNITS {
         struct Shared<T>(T);
         // SAFETY: the caller pins the configuration and tables for the whole launch.
@@ -984,6 +986,7 @@ unsafe fn run_with_sources_and_probe<'a>(
     // SAFETY: input tables are borrowed from the OS entry's configuration.
     match unsafe { OsProcess::new_with_options(input, probe, launch_metadata, options) } {
         Ok(mut process) => {
+            input.note_image_slot(&process._launch);
             // SAFETY: table is borrowed until this call completes reporting.
             unsafe { crate::abi_sites::hirsel_core_os_process_set_sources(&mut *process, sources) };
             // The Box pins Config and all grants through run and cleanup.

@@ -117,6 +117,12 @@ impl PackHost {
         for (key, _) in std::env::vars_os() {
             command.env_remove(key);
         }
+        if hirsel_rt_kernel::wake_phases::enabled() {
+            command.arg(hirsel_rt_kernel::wake_phases::FLAG);
+            if let Some(value) = hirsel_rt_kernel::wake_phases::sink_env_value() {
+                command.env(hirsel_rt_kernel::wake_phases::ENV, value);
+            }
+        }
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
             (above_launch_slots(null.as_raw_fd())?, 0),
@@ -251,6 +257,18 @@ impl PackHost {
             places: hub.is_some(),
             resolver: instance,
         }));
+        if hirsel_rt_kernel::wake_phases::enabled()
+            && let Mode::Serving(generation, serve) = &kept.mode
+        {
+            hirsel_rt_kernel::wake_phases::emit_direct(
+                "packed",
+                &child.group.name,
+                *generation,
+                serve.store_id,
+                "launcher_start_order",
+                hirsel_rt_kernel::wake_phases::now_ns(),
+            );
+        }
         self.order(poll, &order, &rights)?;
         self.launches.insert(child.clone(), kept);
         self.starting.insert(child, prepared);

@@ -81,6 +81,19 @@ use hirsel_test_platform::openat2_required;
 /// Enter the serving worker on the order stream installed by its launcher.
 pub use launcher::pack_host::describe_packed_place;
 pub use launcher::pack_host::run_worker as serve_packed_places;
+
+/// Opt-in wake-phase flag spelling shared with `hirsel-pack-host`.
+pub const WAKE_PHASES_FLAG: &str = hirsel_rt_kernel::wake_phases::FLAG;
+
+/// Enable opt-in wake-phase instrumentation from `HIRSEL_WAKE_PHASES`.
+pub fn enable_wake_phases_from_env() {
+    hirsel_rt_kernel::wake_phases::enable_from_env();
+}
+
+/// Enable opt-in wake-phase instrumentation from the CLI flag.
+pub fn enable_wake_phases() {
+    hirsel_rt_kernel::wake_phases::enable(None);
+}
 #[cfg(test)]
 mod front_laws;
 #[cfg(test)]

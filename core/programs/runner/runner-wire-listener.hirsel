@@ -361,6 +361,7 @@ type ServeDrain {
     idle: Option[u64],
     first_write: Option[Sender[u64]],
     report: Option[Stderr],
+    telemetry: Option[Telemetry],
     measure_charge: bool,
 }
 
@@ -489,9 +490,9 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](take seed: Ser
     }
     let served = serve_rows(take transport, Some(ServeDrain(events: take events,
         head: channel.sender(head_to), replace_front, window: take drain, status: take status,
-        idle: idle, first_write: take first_write, report: report, measure_charge)), make,
-        wire_allocator(take registered, n_place), take sessions, take announce, wire_park_service,
-        resume, false)
+        idle: idle, first_write: take first_write, report: report, telemetry, measure_charge)),
+        make, wire_allocator(take registered, n_place), take sessions, take announce,
+        wire_park_service, resume, false)
     if let Some(take driver) = take limiter {
         let _ = task.join(take driver)
     }
@@ -926,6 +927,12 @@ fn serve_rows_loop(take seed: ServeTransport, lifecycle: Option[ServeDrain], tak
             return Error(Network(Reset))
         }
     }
+    let serve_telemetry = match lifecycle {
+        Some(control) => control.telemetry,
+        None => None,
+    }
+    note_wake_phase(serve_telemetry, DIAG_PHASE_FRONT_REGISTERED)
+    let mut first_dispatched = false
     let (taken, relay_wait): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut front_taken = take taken
     let mut accepting: Option[Task[()]] = Some(task.spawn(tasks, bytes 8192u64, (take incoming,
@@ -1316,6 +1323,10 @@ fn serve_rows_loop(take seed: ServeTransport, lifecycle: Option[ServeDrain], tak
                 }
             },
             Arrived(take envelope, at, acknowledge) => {
+                if !first_dispatched {
+                    first_dispatched = true
+                    note_wake_phase(serve_telemetry, DIAG_PHASE_FIRST_DISPATCH)
+                }
                 let arrival = box.unbox(take envelope)
                 if acknowledge {
                     let _ = channel.try_send(front_taken, ())

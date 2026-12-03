@@ -15,7 +15,9 @@ pub type JournalRecovered {
     seq: u64,
     end: u64,
     uncovered: u64,
-    introduced: List[Arc[format.DirectBlob]]
+    introduced: List[Arc[format.DirectBlob]],
+    segments_replayed: u64,
+    frames_replayed: u64
 }
 
 // A live reader may stat before the writer extends the file and then read a
@@ -44,9 +46,9 @@ pub fn journal_apply_fork(file: String, mut replay: pager.JournalReplay,
             }
             let mut roots = pages.share_roots(source.roots)
             if let Some(layer) = view source.roots.collections.replay {
-                roots.collections.replay = Some(arc.new(pages.ReplayBranch(collections: clone(
-                    layer.collections), fork_time: Some(clone(layer.collections)), ids: layer.ids,
-                    charged: layer.charged)))
+                roots.collections.replay = Some(arc.new(pages.ReplayBranch(
+                    collections: clone(layer.collections), fork_time: Some(clone(
+                    layer.collections)), ids: layer.ids, charged: layer.charged)))
             }
             return Ok((take roots, source.at, string.from(name)))
         }
@@ -63,8 +65,8 @@ pub fn journal_apply_fork(file: String, mut replay: pager.JournalReplay,
     list.push(mut replay.state.tips, pages.Tip(id: id, name: take name, parent: parent,
         forked_at: forked_at, roots: take roots, head: forked_at, at: at))
     replay.record_bytes += charge
-    list.push(mut replay.forked, manifest.LineageFork(child: id, parent: parent,
-        watermark: watermark, adopted: false))
+    list.push(mut replay.forked,
+        manifest.LineageFork(child: id, parent: parent, watermark: watermark, adopted: false))
     replay.state.next_branch = id + 1
     replay.next_node = order.max(replay.next_node, watermark - 1)
     replay.tiered.exact = false
@@ -128,8 +130,8 @@ pub fn capture_walk(d: Dir, id: types.StoreKey, first: u64, restarted: bool) -> 
         let boundary_read = capture_end(id, seq, image)?
         let header_read = manifest.read_disk_bytes(mut file, path, 0, 72)
         let parsed_header = match take header_read {
-            Ok(take head_bytes) => manifest.disk_read_header(path, head_bytes, 2, Some(seq), Some(
-                id)),
+            Ok(take head_bytes) => manifest.disk_read_header(path, head_bytes, 2, Some(seq),
+                Some(id)),
             Error(take problem) => Error(take problem),
         }
         let header = match take parsed_header {

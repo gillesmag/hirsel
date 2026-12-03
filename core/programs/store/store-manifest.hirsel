@@ -931,12 +931,20 @@ fn cleanup_dead_packs(d: Dir, inventory: Map[u64, pages.PagePack], mut name: Str
 pub fn cleanup_dead_packs_keeping(d: Dir, inventory: Map[u64, pages.PagePack],
     extra_protected: Option[View[Map[u64, ()]]], mut name: String) -> Result[(),
     types.Failure] waits {
+    let _ = cleanup_dead_packs_keeping_counted(d, inventory, extra_protected, mut name)?
+    Ok(())
+}
+
+pub fn cleanup_dead_packs_keeping_counted(d: Dir, inventory: Map[u64, pages.PagePack],
+    extra_protected: Option[View[Map[u64, ()]]], mut name: String) -> Result[u64,
+    types.Failure] waits {
     let (take buf_init, take batch_init) = disk_allocation(fn() -> Result[(Bytes, List[(u64,
         bool)]), types.Failure] {
         Ok((list.with_capacity(1024), list.with_capacity(64)))
     })?
     let mut buf = take buf_init
     let mut batch = take batch_init
+    let mut scanned = 0u64
     // Unbounded: batched directory rescans until a pass fits.
     loop forever {
         list.clear(mut batch)
@@ -951,6 +959,7 @@ pub fn cleanup_dead_packs_keeping(d: Dir, inventory: Map[u64, pages.PagePack],
             }
             let mut offset = 0u64
             while offset < list.len(buf) limit list.len(buf) {
+                scanned += 1u64
                 let kind = buf[offset]
                 let size: u16 = list.word_le(buf, offset + 1)
                 let from = offset + 3
@@ -1003,7 +1012,7 @@ pub fn cleanup_dead_packs_keeping(d: Dir, inventory: Map[u64, pages.PagePack],
             break
         }
     }
-    Ok(())
+    Ok(scanned)
 }
 
 pub fn cleanup_page_manifest(d: Dir, validated: ValidatedPageManifest) -> Result[(),

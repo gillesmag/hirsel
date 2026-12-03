@@ -26,6 +26,7 @@ pub(crate) fn run(
     let (mut operator, mut platform_host) = (None, None);
     let mut joined = false;
     let mut external_controller = false;
+    let mut wake_phases = false;
     let mut ports = None;
     let mut settings = settings::Assignments::default();
     for option in invocation.options {
@@ -39,7 +40,12 @@ pub(crate) fn run(
             Opt::OperatorListen(value) => operator = Some(PathBuf::from(value)),
             Opt::PlatformHost(value) => platform_host = Some(PathBuf::from(value)),
             Opt::Setting(value) => settings.insert(&value)?,
+            Opt::WakePhases => wake_phases = true,
         }
+    }
+    hirsel_rt_kernel::wake_phases::enable_from_env();
+    if wake_phases {
+        hirsel_rt_kernel::wake_phases::enable(None);
     }
     let state_arg = state.ok_or("--state DIR is required")?;
     let control = control.ok_or("--control SOCKET is required")?;

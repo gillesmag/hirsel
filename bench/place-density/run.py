@@ -23,7 +23,9 @@ import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "core/tools"))
+from wake_phases import enumerate_fd_roles, sample_wake_phases
 from operator_fixture import deploy_fixture, pin_host, submit_fixture
 from bench_cpus import busy_percent, cpu_list, cpu_ticks, sibling_cpus
 from scratch_xdg import scratch_xdg
@@ -112,6 +114,19 @@ def served_children(launcher):
     return children
 
 
+def pack_host_pids(launcher):
+    hosts = []
+    for pid_text in Path(f"/proc/{launcher}/task/{launcher}/children").read_text().split():
+        proc = Path("/proc") / pid_text
+        try:
+            argv = (proc / "cmdline").read_bytes().split(b"\0")
+            if argv and Path(argv[0].decode(errors="replace")).name == "pack_host":
+                hosts.append(int(pid_text))
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    return hosts
+
+
 def live_children(launcher):
     children = []
     for pid in Path(f"/proc/{launcher}/task/{launcher}/children").read_text().split():
@@ -164,15 +179,20 @@ def stop_places(launcher):
 
 
 @contextmanager
-def host(compiler, state, log_path, *, measured=False, places=PLACES, idle_ms=HOST_IDLE_MS):
+def host(compiler, state, log_path, *, measured=False, places=PLACES, idle_ms=HOST_IDLE_MS,
+         wake_phases_log=None):
     command = [compiler, 'dev', 'launcher', '--control', str(state / 'launcher.sock'), '--operator-listen', str(state / 'operator.sock'), '--state', state, '--set', f"host.max_places={places}",
                '--set', f"host.idle_ms={idle_ms}"]
+    env = None
+    if wake_phases_log is not None:
+        command.append("--hirsel-wake-phases")
+        env = os.environ | {"HIRSEL_WAKE_PHASES": str(wake_phases_log)}
     names = ("hirsel",)
     if measured and in_timing_slice():
         command = scoped_command(command, memory_bytes=2 << 30)
         names += (Path(sys.executable).name,)
     with log_path.open("w+") as log:
-        process = subprocess.Popen(command, stdout=log, stderr=log)
+        process = subprocess.Popen(command, stdout=log, stderr=log, env=env)
         try:
             def listening():
                 if process.poll() is not None:
@@ -203,7 +223,7 @@ def host(compiler, state, log_path, *, measured=False, places=PLACES, idle_ms=HO
 
 def ready(port):
     def request():
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         try:
             started = time.monotonic_ns()
             connection.request("GET", "/hirsel/status")
@@ -219,7 +239,7 @@ def ready(port):
         finally:
             connection.close()
 
-    return wait_until(request, f"Place on port {port} did not listen")
+    return wait_until(request, f"Place on port {port} did not listen", seconds=60)
 
 
 def register_places(compiler, scratch, state, recipe, launcher, places=PLACES):
@@ -243,7 +263,7 @@ def register_places(compiler, scratch, state, recipe, launcher, places=PLACES):
         answer = submit_fixture([
             compiler, "deploy", "--recipe", recipe, *binding, "--context", pin,
             "--code-store", scratch / "code", "--json", "--wait",
-        ], timeout=120)["result"]
+        ], timeout=300)["result"]
         if answer["phase"] != "installed":
             raise RuntimeError(f"{work.name} registration failed: {answer}")
         return ready(addresses[work])[2]
@@ -448,11 +468,58 @@ def sample(compiler, state, addresses, digest, scratch, *, idle=True):
         with record_forks(launcher, trace) if idle else nullcontext():
             replies = {work: ready(port) for work, port in addresses.items()}
         children = served_children(launcher)
+        packed_hosts = pack_host_pids(launcher) if not children else []
+        if any(served != digest for _, _, served in replies.values()):
+            raise RuntimeError("the Places do not serve the registered image")
+        if packed_hosts:
+            wakes = {work: (ended - started) / 1e6 for work, (started, ended, _) in replies.items()}
+            time.sleep(SETTLE_SECONDS)
+            host_samples = [dict(place=f"pack_host-{pid}", pid=pid, **proc_values(pid)) for pid in packed_hosts]
+            if idle:
+                count, elapsed_ns = idle_instructions(packed_hosts)
+            if pack_host_pids(launcher) != packed_hosts:
+                raise RuntimeError("pack_host exited before sampling finished")
+            totals = {key: sum(h[key] for h in host_samples)
+                      for key in sorted(host_samples[0].keys() - {"place", "pid"})}
+            result = {key: totals[key] / places for key in totals}
+            role_totals = {}
+            specimens = []
+            for pid in packed_hosts:
+                roles, specimen = enumerate_fd_roles(pid, scratch, state, launcher)
+                for role, cnt in roles.items():
+                    role_totals[role] = role_totals.get(role, 0) + cnt
+                specimens.append({"pid": pid, "fds": specimen})
+            if sum(role_totals.values()) != totals["fds"]:
+                raise RuntimeError(f"pack_host FD role sum {sum(role_totals.values())} != {totals['fds']}")
+            durations = sorted(wakes.values())
+            evidence = {
+                "places": places,
+                "mode": "packed",
+                "metrics": result,
+                "samples": host_samples,
+                "image": digest,
+                "fd_roles": {
+                    "host_total": dict(sorted(role_totals.items())),
+                    "mean_per_place": {r: round(c / places, 4) for r, c in sorted(role_totals.items())},
+                    "sum_total": sum(role_totals.values()),
+                    "sum_mean": round(sum(role_totals.values()) / places, 4),
+                    "specimen": specimens[0],
+                },
+            }
+            if idle:
+                result.update(dirty_swap_kib=result["private_dirty_kib"] + result["swap_kib"],
+                              idle_instructions_per_second=count / (elapsed_ns / 1e9) / places,
+                              wake_p10_ms=durations[math.ceil(places * 0.1) - 1],
+                              wake_p50_ms=statistics.median(durations),
+                              wake_p90_ms=durations[math.ceil(places * 0.9) - 1])
+                evidence.update(quiet_ns=elapsed_ns, idle_instructions=count)
+            return evidence
+
         if children.keys() != addresses.keys():
             raise RuntimeError(f"expected {places} Places after readiness, observed {len(children)}")
         images = {(Path(f"/proc/{pid}/exe").stat().st_dev, Path(f"/proc/{pid}/exe").stat().st_ino)
                   for pid in children.values()}
-        if len(images) != 1 or any(served != digest for _, _, served in replies.values()):
+        if len(images) != 1:
             raise RuntimeError("the Places do not share the registered executable inode")
         wakes = {}
         if idle:
@@ -471,11 +538,42 @@ def sample(compiler, state, addresses, digest, scratch, *, idle=True):
             count, elapsed_ns = idle_instructions(children.values())
         if served_children(launcher) != children:
             raise RuntimeError("a Place exited before sampling finished")
+        fd_roles_per_place = {}
+        fd_specimen = None
+        for work, pid in sorted(children.items()):
+            roles, specimen = enumerate_fd_roles(pid, work, state, launcher)
+            fd_roles_per_place[work.name] = roles
+            if fd_specimen is None:
+                fd_specimen = {"place": work.name, "pid": pid, "fds": specimen}
 
     durations = sorted(wakes.values())
     result = {key: statistics.mean(place[key] for place in samples)
               for key in sorted(samples[0].keys() - {"place", "pid", "wake_ms"})}
-    evidence = {"places": places, "metrics": result, "samples": samples, "image": digest}
+    all_role_names = sorted({role for roles in fd_roles_per_place.values() for role in roles})
+    fd_roles_mean = {
+        role: round(statistics.mean(roles.get(role, 0) for roles in fd_roles_per_place.values()), 4)
+        for role in all_role_names
+    }
+    for observed in samples:
+        roles = fd_roles_per_place[observed["place"]]
+        if sum(roles.values()) != observed["fds"]:
+            raise RuntimeError(
+                f"{observed['place']} FD role sum {sum(roles.values())} != fds {observed['fds']}"
+            )
+        observed["fd_roles"] = roles
+    evidence = {
+        "places": places,
+        "mode": "dedicated",
+        "metrics": result,
+        "samples": samples,
+        "image": digest,
+        "fd_roles": {
+            "mean_per_place": fd_roles_mean,
+            "sum_mean": round(sum(fd_roles_mean.values()), 4),
+            "uniform_across_places": len({tuple(sorted(r.items())) for r in fd_roles_per_place.values()}) == 1,
+            "specimen": fd_specimen,
+        },
+    }
     if idle:
         for observed, work in zip(samples, sorted(children), strict=True):
             observed["wake_ms"] = wakes[work]
@@ -516,10 +614,16 @@ def measure(compiler, scratch, prepared, cpus):
     idle = check_idle(set(cpus) | set(sibling_cpus(cpus)))
     addresses, digest = prepared
     result = sample(compiler, scratch / "host", addresses, digest, scratch)
+    wake_diag = sample_wake_phases(
+        compiler, scratch / "host", addresses, digest, scratch,
+        host_fn=host, served_children_fn=served_children, pack_host_pids_fn=pack_host_pids,
+        record_forks_fn=record_forks, fork_times_fn=fork_times, ready_fn=ready,
+        wait_until_fn=wait_until,
+    )
     cpu_model = re.search(r"^model name\s*:\s*(.+)$", Path("/proc/cpuinfo").read_text(), re.M)
     if not cpu_model:
         raise RuntimeError("cannot determine benchmark CPU model")
-    return dict(result, cpus=list(cpus), cpu_model=cpu_model[1], preflight_busy_percent=idle,
+    return dict(result, **wake_diag, cpus=list(cpus), cpu_model=cpu_model[1], preflight_busy_percent=idle,
                 settle_seconds=SETTLE_SECONDS, quiet_seconds=QUIET_SECONDS,
                 source_commit=checked(["git", "-C", ROOT, "rev-parse", "HEAD"], timeout=5))
 

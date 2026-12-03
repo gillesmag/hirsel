@@ -788,3 +788,26 @@ fn front_add_parses_names_address_ttl_proxied_provider_and_host_flags() {
     assert!(run(&["front", "add", "a.example.org", "--proxied", "--proxied"]).is_err());
     assert!(run(&["front", "unknown"]).is_err());
 }
+
+#[test]
+fn launcher_wake_phases_flag_is_opt_in() {
+    use crate::{Action, Invocation, LauncherOption, parse};
+    let run = |args: &[&str]| parse(args.iter().map(|word| (*word).to_owned()));
+
+    let Action::Invoke(Invocation::Launcher(default_req)) =
+        run(&["dev", "launcher", "--state", "s"]).unwrap()
+    else {
+        panic!("expected launcher invocation");
+    };
+    assert!(!default_req.options.contains(&LauncherOption::WakePhases));
+
+    for cmd in [
+        &["dev", "launcher", "--state", "s", "--hirsel-wake-phases"][..],
+        &["launcher", "--state", "s", "--hirsel-wake-phases"][..],
+    ] {
+        let Action::Invoke(Invocation::Launcher(req)) = run(cmd).unwrap() else {
+            panic!("expected launcher invocation for {cmd:?}");
+        };
+        assert!(req.options.contains(&LauncherOption::WakePhases));
+    }
+}

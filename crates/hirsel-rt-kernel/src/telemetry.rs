@@ -780,6 +780,13 @@ unsafe fn body<'a>(data: *const u8, len: u64) -> &'a [u8] {
 /// `data` is readable for `len` bytes, or `len` is zero.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_telemetry_emit(name: u32, data: *const u8, len: u64) {
+    if name >= crate::wake_phases::DIAG_NAME_BASE {
+        if crate::wake_phases::enabled() {
+            // SAFETY: the caller's contract is this function's.
+            crate::wake_phases::handle_diag(name, unsafe { body(data, len) });
+        }
+        return;
+    }
     if let Some(sink) = sink() {
         // SAFETY: the caller's contract is this function's.
         sink.emit(name, unsafe { body(data, len) }, now());

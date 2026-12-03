@@ -436,6 +436,10 @@ impl Metadata {
         self
     }
 
+    pub fn store_id(&self) -> Option<(u64, u64)> {
+        self.store_id
+    }
+
     pub fn with_store_id(mut self, store_id: Option<(u64, u64)>) -> Self {
         self.store_id = store_id;
         self

@@ -443,6 +443,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
     }
     let persistent = persistent_backing(backing)
     let mut opening = take options
+    opening.telemetry = telemetry
     let mut head_source = Some(take head_registry)
     let mut registration: Option[(Registry[G, H], Bytes, ReleaseRecord)] = None
     if fields.wake {
@@ -473,6 +474,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
         opening.binding = Some(clone(record.binding))
         registration = Some((take reg, take description, take record))
     }
+    note_wake_phase(telemetry, DIAG_PHASE_STORE_OPEN_START)
     let (take opened, take temporary) = match open_selected_for(take backing, opening, tasks, clock,
         random, fields.wake) {
         Ok(take opened) => take opened,

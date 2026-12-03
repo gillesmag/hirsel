@@ -165,7 +165,14 @@ pub unsafe extern "C" fn hirsel_core_installed_bindings(
         .as_flattened()
         .try_into()
         .unwrap();
-    unsafe { leases::take(execution, context, out, (descriptor, ContentHash(hash))) }
+    let status = unsafe { leases::take(execution, context, out, (descriptor, ContentHash(hash))) };
+    if status == 0 && hirsel_rt_kernel::wake_phases::enabled() {
+        hirsel_rt_kernel::wake_phases::record_phase_once(
+            Some(std::ptr::from_ref(execution) as usize),
+            "activation_bound",
+        );
+    }
+    status
 }
 
 unsafe fn invoke(

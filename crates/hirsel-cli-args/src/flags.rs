@@ -212,6 +212,7 @@ flags! {
     UpFleetListen ["--fleet-listen"] "IP:PORT" => "Install a managed founder Fleet controller unit listening on IP:PORT.";
     PrintPin ["--print-pin"] => "Wait for startup and print a single-use operator pairing code to standard output.";
     ExternalController ["--external-controller"] => "Do not start the embedded Fleet controller; a separate controller unit owns fleet.sock.";
+    WakePhases ["--hirsel-wake-phases"] => "Emit monotonic cold-wake phase timelines and Store-open replay counters.";
     FleetFounder ["--founder"] => "Initialize founder identity on first start and enable founder enrollment.";
     FleetListen ["--listen"] "IP:PORT" => "UDP address of the controller's Fleet links.";
     FleetPlace ["--place"] "P" => "Fleet Place number to remove.";

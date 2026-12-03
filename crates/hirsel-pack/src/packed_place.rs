@@ -743,14 +743,21 @@ impl PackedPlace {
                 } = self;
                 let generation = ServedGeneration(Arc::new(Mutex::new(Some(instance))));
                 let root = generation.clone();
+                let exec_key = std::ptr::from_ref(&*execution) as usize;
                 // SAFETY: the loader checked the factory ABI. The retirement callback
                 // retains the installed image and every grant through the last Unit.
-                unsafe {
+                let admitted = unsafe {
                     pool.admit_entry(
                         execution,
                         config,
                         std::mem::transmute::<usize, hirsel_rt_kernel::process::Entry>(entry),
                         move |worker, status| {
+                            if hirsel_rt_kernel::wake_phases::enabled() {
+                                hirsel_rt_kernel::wake_phases::flush_execution(
+                                    Some(exec_key),
+                                    true,
+                                );
+                            }
                             let closed = match root.take() {
                                 Some(mut instance) => instance.close(worker),
                                 None => Ok(()),
@@ -764,9 +771,16 @@ impl PackedPlace {
                             ended(status);
                         },
                     )
+                };
+                if admitted.is_ok() && hirsel_rt_kernel::wake_phases::enabled() {
+                    hirsel_rt_kernel::wake_phases::record_phase_once(
+                        Some(exec_key),
+                        "activation_bound",
+                    );
                 }
-                .map(|()| generation)
-                .map_err(|err| PackedError::Admission(err.kind()))
+                admitted
+                    .map(|()| generation)
+                    .map_err(|err| PackedError::Admission(err.kind()))
             })
             .map_err(PackedError::Entry)?
             .ok_or(PackedError::Entry(Refusal::NoEntry))?

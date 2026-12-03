@@ -448,13 +448,31 @@ impl Host<'_> {
         let Mode::Serving(generation, serve) = &start.launch.mode else {
             return Err("a pack host serves only a serving launch".into());
         };
+        let trace_wake = hirsel_rt_kernel::wake_phases::enabled();
+        let child_start_ns = trace_wake.then(hirsel_rt_kernel::wake_phases::now_ns);
         let (plan, recipe, image) = self.admit(&start.code, start.root, &start.module)?;
+        let pool_adopted_ns = trace_wake.then(hirsel_rt_kernel::wake_phases::now_ns);
         let loader = self.installer.loader();
         let slot = PackedSlot::new(loader);
         let place = slot
             .stage(runtime, 0, &image, plan.root_limit, start.n_place)
             .and_then(|staged| staged.publish(runtime))
             .map_err(|error| format!("publish: {error:?}"))?;
+        if let (Some(child_start_ns), Some(pool_adopted_ns)) = (child_start_ns, pool_adopted_ns) {
+            let image_slot_selected_ns = hirsel_rt_kernel::wake_phases::now_ns();
+            hirsel_rt_kernel::wake_phases::register_execution(
+                std::ptr::from_ref(place.execution()) as usize,
+                "packed",
+                &child.group.name,
+                *generation,
+                serve.store_id,
+                &[
+                    ("child_start", child_start_ns),
+                    ("pool_adopted", pool_adopted_ns),
+                    ("image_slot_selected", image_slot_selected_ns),
+                ],
+            );
+        }
         let head = place.head_checkout();
         let launch = serving_launch(&recipe, start.digest, &plan.target, start.n_place)
             .with_wake(serve.idle)

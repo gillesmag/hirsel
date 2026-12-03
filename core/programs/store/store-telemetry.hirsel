@@ -22,8 +22,9 @@ resource type AttemptSpan {
     id: u64,
     attempt: u32
 } drop(s) {
-    telemetry.close(s.t, telemetry.SpanId(id: s.id), std.telemetry.failed(telemetry.Name(
-        id: TXN_NAME)), TxnRecord(result: result_tag(Abandoned), attempt: s.attempt, version: 0))
+    telemetry.close(s.t, telemetry.SpanId(id: s.id),
+        std.telemetry.failed(telemetry.Name(id: TXN_NAME)),
+        TxnRecord(result: result_tag(Abandoned), attempt: s.attempt, version: 0))
 }
 
 fn result_tag(r: TxnResult) -> u8 noalloc {
@@ -104,8 +105,8 @@ fn end_attempt(take span: Option[AttemptSpan], r: TxnResult, committed: u64) {
         Parked => name,
         _ => std.telemetry.failed(name),
     }
-    telemetry.close(t, telemetry.SpanId(id), named, TxnRecord(result: result_tag(r),
-        attempt: attempt, version: committed))
+    telemetry.close(t, telemetry.SpanId(id), named,
+        TxnRecord(result: result_tag(r), attempt: attempt, version: committed))
 }
 
 /// The scope of the attempt this transaction body runs in: its sink and the attempt's
@@ -114,5 +115,40 @@ pub fn tx_scope(tx: Tx) -> Option[std.telemetry.Scope] noalloc {
     match tx.sink {
         Some(t) => Some(std.telemetry.scope(t, tx.info.trace)),
         None => None,
+    }
+}
+
+// Opt-in cold-wake diagnostics (hirsel_rt_kernel::wake_phases). Ignored with zero
+// cost unless `--hirsel-wake-phases` / `HIRSEL_WAKE_PHASES` is enabled, and never
+// admitted to the OTLP telemetry ring.
+const WAKE_PHASE_NAME: u32 = 0x7FFF0001u32
+
+const STORE_OPEN_STATS_NAME: u32 = 0x7FFF0002u32
+
+const WAKE_STORE_MANIFEST_DECODED: u64 = 2u64
+
+const WAKE_STORE_JOURNAL_REPLAY_DONE: u64 = 3u64
+
+type WakePhaseRecord {
+    phase: u64
+}
+
+type StoreOpenRecord {
+    segments_replayed: u64,
+    frames_replayed: u64,
+    sweep_entries: u64
+}
+
+fn note_wake_phase(t: Option[Telemetry], phase: u64) {
+    if let Some(sink) = t {
+        telemetry.emit(sink, telemetry.Name(id: WAKE_PHASE_NAME), WakePhaseRecord(phase))
+    }
+}
+
+fn note_store_open(t: Option[Telemetry], segments_replayed: u64, frames_replayed: u64,
+    sweep_entries: u64) {
+    if let Some(sink) = t {
+        telemetry.emit(sink, telemetry.Name(id: STORE_OPEN_STATS_NAME),
+            StoreOpenRecord(segments_replayed, frames_replayed, sweep_entries))
     }
 }

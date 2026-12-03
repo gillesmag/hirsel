@@ -243,6 +243,9 @@ fn with_workers<R>(
         if result.is_ok() {
             // SAFETY: every required worker and the memory thread have started.
             unsafe { crate::unit::enable_pool() };
+            if crate::wake_phases::enabled() {
+                crate::wake_phases::record_phase(None, "pool_adopted");
+            }
             for (i, execution) in roots.iter().enumerate() {
                 create_unit(i as u32, execution);
             }
@@ -259,6 +262,9 @@ fn with_workers<R>(
     crate::recording::flush();
     if xstats_enabled() {
         report::print(p);
+    }
+    if crate::wake_phases::enabled() {
+        crate::wake_phases::flush_all();
     }
     Ok(output)
 }

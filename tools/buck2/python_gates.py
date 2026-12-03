@@ -132,7 +132,8 @@ def python_gates(out, reads, root):
     out.append("\n" + call("filegroup", name="fast-perf-canary-place-sources", copy=False,
                             visibility=["//bench/perf-canary:"], srcs={
         path: path for path in (
-            "bench/place-density/run.py", "bench/place-density/hirsel.hcfg", "bench/place-density/main.hirsel",
+            "bench/place-density/run.py", "bench/place-density/wake_phases.py",
+            "bench/place-density/hirsel.hcfg", "bench/place-density/main.hirsel",
             "core/tools/bench_cpus.py", "core/tools/operator_fixture.py", "core/tools/scratch_xdg.py",
             "core/tools/timing_shield.py",
         )

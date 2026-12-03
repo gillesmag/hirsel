@@ -84,6 +84,7 @@ pub mod telemetry;
 pub mod unit;
 pub mod units;
 pub mod units_lang;
+pub mod wake_phases;
 pub mod worker_fault;
 pub mod worker_tls;
 

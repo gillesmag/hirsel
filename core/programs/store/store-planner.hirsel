@@ -56,6 +56,7 @@ type OpenPlan: send {
     // records them; None records today's ceilings, and an open with None
     // takes the recorded ones. An open naming others is LimitsDiffer.
     limits: Option[StoreLimits],
+    telemetry: Option[Telemetry],
 }
 
 pub type Shortage: send {
@@ -610,7 +611,7 @@ fn make_sized_options(kind: Kind, o: Settings, commits: u32, group: u64, checkpo
         lease_generations: history.size_or(lifetime.lease_generations, DEFAULT_LEASE_GENERATIONS),
         stream_retention_ms: history.size_or(o.stream_retention_ms, STREAM_RETENTION_MS),
         streams_per_caller_max: history.size_or(o.streams_per_caller_max,
-        DEFAULT_STREAMS_PER_CALLER), streams_max: o.streams_max, limits: o.limits)
+        DEFAULT_STREAMS_PER_CALLER), streams_max: o.streams_max, limits: o.limits, telemetry: None)
 }
 
 // The Directory Log Unit's grant beyond its group buffer, holding its

@@ -419,6 +419,12 @@ pub(super) fn spawn_child(
                 command.env(FRONT_REATTACH_ENV, host_pid.to_string());
             }
             command.arg("--hirsel-wake");
+            if hirsel_rt_kernel::wake_phases::enabled() {
+                command.arg(hirsel_rt_kernel::wake_phases::FLAG);
+                if let Some(value) = hirsel_rt_kernel::wake_phases::sink_env_value() {
+                    command.env(hirsel_rt_kernel::wake_phases::ENV, value);
+                }
+            }
             command.arg(format!("--hirsel-generation={generation}"));
             if serve.idle != 0 {
                 command.arg(format!("--hirsel-idle={}", serve.idle));

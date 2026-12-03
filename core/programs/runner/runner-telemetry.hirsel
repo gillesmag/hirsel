@@ -486,3 +486,24 @@ fn note_place_end(t: Option[Telemetry], ended: Result[Ended, StartError]) {
     }
     telemetry.emit(sink, named, PlaceEnd(result, number))
 }
+
+// Opt-in cold-wake diagnostics (hirsel_rt_kernel::wake_phases). Ignored with zero
+// cost unless `--hirsel-wake-phases` / `HIRSEL_WAKE_PHASES` is enabled, and never
+// admitted to the OTLP telemetry ring.
+const DIAG_WAKE_PHASE_NAME: u32 = 0x7FFF0001u32
+
+const DIAG_PHASE_STORE_OPEN_START: u64 = 1u64
+
+const DIAG_PHASE_FRONT_REGISTERED: u64 = 4u64
+
+const DIAG_PHASE_FIRST_DISPATCH: u64 = 5u64
+
+type WakePhaseDiag {
+    phase: u64
+}
+
+fn note_wake_phase(t: Option[Telemetry], phase: u64) {
+    if let Some(sink) = t {
+        telemetry.emit(sink, telemetry.Name(id: DIAG_WAKE_PHASE_NAME), WakePhaseDiag(phase))
+    }
+}

@@ -684,11 +684,12 @@ pub type Opening: send {
     binding: Option[Bytes],
     claim_auth: Option[ClaimAuth],
     evolution: Option[EvolutionOpen],
+    telemetry: Option[Telemetry],
 }
 
 pub fn writer_opening(kind: Kind, share: u64, settings: Settings) -> Opening {
     Opening(kind, share, settings: clone(settings), expect: None, activation: None, binding: None,
-        claim_auth: None, evolution: None)
+        claim_auth: None, evolution: None, telemetry: None)
 }
 
 fn resolve_opening(input: Opening, settings: Settings) -> Result[OpenPlan, Error] {
@@ -711,6 +712,7 @@ fn resolve_opening(input: Opening, settings: Settings) -> Result[OpenPlan, Error
         resolved.activation = input.activation
         resolved.binding = clone(input.binding)
         resolved.claim_auth = clone(input.claim_auth)
+        resolved.telemetry = input.telemetry
         Ok(take resolved)
     })
 }

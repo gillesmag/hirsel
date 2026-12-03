@@ -16,14 +16,19 @@ fn generation_lease() -> Result<Option<std::os::fd::OwnedFd>, Box<dyn std::error
 }
 
 fn main() {
+    hirsel_cli::enable_wake_phases_from_env();
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if let Some((first, rest)) = args.split_first() {
         if first == "--describe" {
             let status = hirsel_cli::describe_packed_place(hirsel_compiler_id::IDENTITY, rest);
             std::process::exit(status);
         }
-        eprintln!("hirsel pack host takes its orders on the launcher stream");
-        std::process::exit(2);
+        if first == hirsel_cli::WAKE_PHASES_FLAG && rest.is_empty() {
+            hirsel_cli::enable_wake_phases();
+        } else {
+            eprintln!("hirsel pack host takes its orders on the launcher stream");
+            std::process::exit(2);
+        }
     }
     // The launcher holds its own lease until it exits. Keep the generation
     // pinned while the pack worker finishes draining after that exit.

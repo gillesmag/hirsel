@@ -143,6 +143,16 @@ impl ChildSupervisor {
             },
         ) {
             Ok(transfer) => {
+                if hirsel_rt_kernel::wake_phases::enabled() {
+                    hirsel_rt_kernel::wake_phases::emit_direct(
+                        "launcher",
+                        &group.name,
+                        cut,
+                        None,
+                        "launcher_front_attached",
+                        hirsel_rt_kernel::wake_phases::now_ns(),
+                    );
+                }
                 process.front = FrontEnd::Sent(*sockets_max);
                 self.fronts.accepting.insert(
                     group.clone(),

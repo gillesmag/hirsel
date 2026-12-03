@@ -117,6 +117,7 @@ pub(super) struct LaunchOptions<'a> {
     pub(super) describe_mode: bool,
     pub(super) preview_mode: bool,
     pub(super) wake: bool,
+    pub(super) wake_phases: bool,
     pub(super) generation: Option<u64>,
     pub(super) install_child: Option<u64>,
     pub(super) move_envelope: Vec<u8>,
@@ -167,12 +168,16 @@ pub struct PlaceOperations {
         usize,
     ) -> Result<PlaceWords<'b>, StartupError>,
     pub(super) configure: fn(Metadata, &PlaceWords<'_>, &[Vec<u8>]) -> io::Result<Metadata>,
+    pub(super) init_wake_phases: unsafe fn(&OsConfig),
+    pub(super) note_image_slot: fn(&Metadata),
 }
 
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_place_ops: PlaceOperations = PlaceOperations {
     words: place_words,
     configure: configure_place,
+    init_wake_phases,
+    note_image_slot: note_image_slot_selected,
 };
 
 fn place_words<'b>(
@@ -215,6 +220,7 @@ pub(super) unsafe fn parse<'a>(
     let mut describe_mode = false;
     let mut preview_mode = false;
     let mut wake = false;
+    let mut wake_phases = false;
     let mut generation = None;
     let mut install_child = None;
     let mut move_envelope = None;
@@ -332,6 +338,11 @@ pub(super) unsafe fn parse<'a>(
                 return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
             }
             wake = true;
+        } else if argument == b"--hirsel-wake-phases" {
+            if wake_phases {
+                return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
+            }
+            wake_phases = true;
         } else if let Some(value) = argument.strip_prefix(b"--hirsel-idle=") {
             if idle_ms.is_some() {
                 return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
@@ -401,6 +412,7 @@ pub(super) unsafe fn parse<'a>(
         describe_mode,
         preview_mode,
         wake,
+        wake_phases,
         generation,
         install_child,
         move_envelope: move_envelope.unwrap_or_default(),
@@ -642,5 +654,33 @@ pub(super) unsafe fn load_env(
         }
         Ok((!describe_mode)
             .then(|| crate::env::Binding::new(Box::new(crate::env::Env::snapshot(patterns)))))
+    }
+}
+
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
+pub(super) unsafe fn init_wake_phases(input: &OsConfig) {
+    hirsel_rt_kernel::wake_phases::enable_from_env();
+    // SAFETY: input_views borrows the OS argv table pinned by the launcher.
+    if !hirsel_rt_kernel::wake_phases::enabled()
+        && unsafe { super::arguments(super::input_views(input)) }
+            .any(|arg| arg == b"--hirsel-wake-phases")
+    {
+        hirsel_rt_kernel::wake_phases::enable(None);
+    }
+    if hirsel_rt_kernel::wake_phases::enabled() {
+        hirsel_rt_kernel::wake_phases::record_phase(None, "child_start");
+    }
+}
+
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
+pub(super) fn note_image_slot_selected(launch: &Metadata) {
+    if hirsel_rt_kernel::wake_phases::enabled() {
+        hirsel_rt_kernel::wake_phases::set_process_identity(
+            "dedicated",
+            None,
+            launch.serving_generation(),
+            launch.store_id(),
+        );
+        hirsel_rt_kernel::wake_phases::record_phase(None, "image_slot_selected");
     }
 }
