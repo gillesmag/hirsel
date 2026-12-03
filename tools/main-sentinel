@@ -278,16 +278,23 @@ class Checkout:
         if verdicts is None:
             fallback = first_errors(done.stdout) or [f"full-tests exited {done.returncode} without a verdict report"]
             return "unknown", {}, [], fallback
-        passed = sum(1 for outcome in verdicts.values() if outcome == "pass")
-        failed = sum(1 for outcome in verdicts.values() if outcome == "fail")
-        if failed > 0:
+        verdicts = {target: outcome if outcome in ("pass", "fail") else "unknown"
+                    for target, outcome in verdicts.items()}
+        selected = report.get("selected_targets")
+        incomplete = (not universe or type(selected) is not int or selected != len(verdicts)
+                      or not verdicts.keys() <= set(universe) or "unknown" in verdicts.values())
+        if incomplete:
+            verdict = "incomplete"
+            if not errors:
+                errors = first_errors(done.stdout) or ["full-tests did not account for the entire selection"]
+        elif "fail" in verdicts.values():
             verdict = "red"
-        elif passed > 0 or (len(verdicts) == 0 and report.get("buck_exit_code") == 0):
+        elif done.returncode == 0 and report.get("buck_exit_code") == 0:
             verdict = "green"
         else:
-            verdict = "unknown"
+            verdict = "incomplete"
             if not errors:
-                errors = first_errors(done.stdout) or [f"full-tests exited {done.returncode} with no definite verdicts"]
+                errors = first_errors(done.stdout) or [f"full-tests exited {done.returncode}"]
         return verdict, verdicts, universe, errors
 
 
@@ -364,14 +371,15 @@ def publish_test_shard(share, sha, shard_index, total_shards, shard_verdict, ver
             "verdict": shard_verdict,
             "checked_at": stamp,
             "total": len(verdicts),
+            "selected": verdicts,
             "pass": sum(1 for outcome in verdicts.values() if outcome == "pass"),
             "fail": sum(1 for outcome in verdicts.values() if outcome == "fail"),
             "unknown": sum(1 for outcome in verdicts.values() if outcome == "unknown"),
         }
-        if shard_verdict == "unknown" and errors:
+        if shard_verdict in ("unknown", "incomplete") and errors:
             shard_entry["errors"] = errors[:5]
         shards[shard_key] = shard_entry
-        next_shard = (shard_index % total_shards) + 1 if shard_verdict != "unknown" else shard_index
+        next_shard = (shard_index % total_shards) + 1 if shard_verdict in ("green", "red") else shard_index
         state["full_test_next_shard"] = next_shard
         state["full_test_shards"] = shards
         state["full_test_targets"] = targets
@@ -412,7 +420,7 @@ def judge_tests(checkout, share, sha, shard_index=None, total_shards=FULL_TEST_S
     failed = sum(1 for outcome in verdicts.values() if outcome == "fail")
     unknown = sum(1 for outcome in verdicts.values() if outcome == "unknown")
     summary = f"tests shard {shard_index}/{total_shards} at {sha[:12]} is {verdict} ({passed} pass, {failed} fail, {unknown} unknown)"
-    log(summary + (f": {errors[0]}" if verdict == "unknown" and errors else ""))
+    log(summary + (f": {errors[0]}" if verdict in ("unknown", "incomplete") and errors else ""))
     return publish_test_shard(share, sha, shard_index, total_shards, verdict, verdicts, universe, errors)
 
 

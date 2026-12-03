@@ -388,11 +388,36 @@ class Cycle(unittest.TestCase):
         })
         self.tick()
         state = self.finish('tests', infra)
-        self.assertEqual(state['full_test_shards']['1/8']['verdict'], 'unknown')
+        self.assertEqual(state['full_test_shards']['1/8']['verdict'], 'incomplete')
         self.assertEqual(state['full_test_next_shard'], 1)
         self.assertEqual(state['full_test_reds'], {})
         self.assertFalse((self.top / 'scratch-tests').exists())
         self.assertIn('tests-checkout', self.kills.read_text().splitlines())
+
+    def test_partial_shard_identifies_missing_targets_at_the_attempted_sha(self):
+        self.tick()
+        self.finish('tests', self.base)
+        current = self.state()
+        current['full_test_next_shard'] = 1
+        (self.share / 'state.json').write_text(json.dumps(current))
+        for observed, definite in [('pass', {}), ('fail', {'root//:qual-test-00': 'fail'})]:
+            with self.subTest(observed=observed):
+                sha = self.commit(observed, **{
+                    'test-outcomes.json': json.dumps(definite | {'root//:qual-test-08': 'infra'}),
+                })
+                self.tick()
+                state = self.finish('tests', sha)
+                attempt = state['full_test_shards']['1/8']
+                self.assertEqual((attempt['sha'], attempt['verdict']), (sha, 'incomplete'))
+                self.assertEqual(attempt['selected'], {
+                    '//:qual-test-00': observed, '//:qual-test-08': 'unknown',
+                })
+                self.assertEqual(state['full_test_targets']['//:qual-test-08']['sha'], self.base)
+                self.assertEqual(state['full_test_next_shard'], 1)
+                self.assertTrue(entry.should_run_tests(state, sha))
+                if observed == 'fail':
+                    self.assertEqual(state['full_test_reds']['//:qual-test-00']['sha'], sha)
+        self.assertEqual([alert['sha'] for alert in self.alerts()], [sha])
 
     def test_backwards_compatible_upgrade_from_legacy_state_json_and_target_pruning(self):
         legacy = {
