@@ -3,11 +3,29 @@ use crate::operator;
 use std::io;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::os::unix::net::UnixStream;
+use std::thread::JoinHandle;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
+use tokio::sync::oneshot;
 
 pub(crate) mod tls;
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub(crate) struct ClientRelay {
+    stop: Option<oneshot::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for ClientRelay {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
 
 pub(crate) fn address(host: &str) -> io::Result<impl Iterator<Item = SocketAddr>> {
     host.to_socket_addrs()
@@ -22,8 +40,9 @@ pub(super) fn connect(
     let (client, remote) = UnixStream::pair()?;
     remote.set_nonblocking(true)?;
     let (ready, connected) = std::sync::mpsc::sync_channel(1);
+    let (stop, mut stopped) = oneshot::channel();
     let host = host.to_owned();
-    std::thread::Builder::new()
+    let thread = std::thread::Builder::new()
         .name("hirsel-operator".into())
         .spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -37,7 +56,10 @@ pub(super) fn connect(
                 }
             };
             runtime.block_on(async {
-                let result = open(&host, pin, &identity).await;
+                let result = tokio::select! {
+                    result = open(&host, pin, &identity) => result,
+                    _ = &mut stopped => return,
+                };
                 let (endpoint, conn, send, recv, evidence) = match result {
                     Ok(exchange) => exchange,
                     Err(e) => {
@@ -47,12 +69,15 @@ pub(super) fn connect(
                 };
                 if ready.send(Ok(evidence)).is_ok() {
                     if let Ok(local) = tokio::net::UnixStream::from_std(remote) {
-                        relay(local, send, recv).await;
+                        tokio::select! {
+                            () = relay(local, send, recv) => (),
+                            _ = &mut stopped => (),
+                        }
                     }
                 }
                 conn.close(0u32.into(), b"");
-                // Give the peer the close once; its exchange also has a negotiated idle timeout.
-                drop(endpoint);
+                // Keep the endpoint running long enough to send the close before the CLI exits.
+                let _ = tokio::time::timeout(CONNECT_TIMEOUT, endpoint.wait_idle()).await;
             });
         })?;
     let evidence = loop {
@@ -65,9 +90,14 @@ pub(super) fn connect(
             Err(_) => return Err(io::ErrorKind::BrokenPipe.into()),
         }
     };
-    let mut operator = operator::Connection::stream(client, operator::MAX_FRAME as u64);
-    operator.peer_evidence = Some(evidence);
-    Ok(operator)
+    Ok(operator::Connection::remote(
+        client,
+        evidence,
+        ClientRelay {
+            stop: Some(stop),
+            thread: Some(thread),
+        },
+    ))
 }
 
 async fn open(

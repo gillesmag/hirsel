@@ -5,11 +5,13 @@
 use crate::launcher::session::{
     Attempt, Grants, Group, Reader, Wire, Writer, get_object_key, malformed, put_object_key,
 };
+use crate::operator_cli::transport::ClientRelay;
 use hirsel_core_driver::code_admission::ObjectKey;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::sync::Arc;
 
 mod wire;
 include!(concat!(env!("OUT_DIR"), "/operator_wire.rs"));
@@ -257,6 +259,7 @@ pub(crate) struct Connection {
     reply_bytes: u64,
     stream: UnixStream,
     observer: Option<crate::operator_cli::Observer>,
+    relay: Option<Arc<ClientRelay>>,
 }
 
 /// The operator UID: this process's effective UID.
@@ -409,7 +412,19 @@ impl Connection {
             reply_bytes,
             observer: None,
             peer_evidence: None,
+            relay: None,
         }
+    }
+
+    pub(crate) fn remote(
+        stream: UnixStream,
+        evidence: hirsel_tls::PeerEvidence,
+        relay: ClientRelay,
+    ) -> Self {
+        let mut connection = Self::stream(stream, MAX_FRAME as u64);
+        connection.peer_evidence = Some(evidence);
+        connection.relay = Some(Arc::new(relay));
+        connection
     }
 
     pub(crate) fn limit_replies(&mut self, bytes: u64) {
@@ -422,6 +437,7 @@ impl Connection {
             stream: self.stream.try_clone()?,
             observer: self.observer,
             peer_evidence: self.peer_evidence.clone(),
+            relay: self.relay.clone(),
         })
     }
 

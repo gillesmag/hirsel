@@ -143,13 +143,7 @@ fn protocol_constants_agree_with_hirsel() {
             sender.write_all(&body).unwrap();
         }
         drop(sender);
-        Connection {
-            stream,
-            reply_bytes: cap,
-            peer_evidence: None,
-            observer: None,
-        }
-        .recv()
+        Connection::stream(stream, cap).recv()
     };
     assert_eq!(
         read(total, std::slice::from_ref(&answer)).unwrap(),
