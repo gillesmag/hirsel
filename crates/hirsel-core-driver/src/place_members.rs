@@ -5,8 +5,9 @@ use crate::native::module::activation;
 use hirsel_core_ir::extent::{ViewContracts, ViewUses};
 use hirsel_native_link::module_link::{Binding, Layout, LinkMember};
 
-use place_objects::Member;
+use place_objects::{Member, PlaceMember};
 type Definitions = BTreeMap<ContentHash, Member>;
+type PlaceDefinitions = BTreeMap<ContentHash, PlaceMember>;
 type Unit = crate::code_admission::AssemblyUnit<crate::code_admission::AdmittedModule>;
 
 /// Cold launcher misses can reopen their admitted inputs from the published
@@ -56,7 +57,7 @@ impl PendingUnit<'_> {
     }
 }
 
-fn held(definitions: BTreeMap<ContentHash, place_objects::Held>) -> Definitions {
+fn held_place(definitions: BTreeMap<ContentHash, place_objects::Held>) -> PlaceDefinitions {
     definitions
         .into_iter()
         .map(|(identity, held)| (identity, held.member))
@@ -71,12 +72,31 @@ struct Product {
     definitions: Definitions,
 }
 
+struct UnitProduct {
+    annex: ContentHash,
+    member: PlaceMember,
+    sites: Arc<binding::Bound>,
+    definitions: PlaceDefinitions,
+}
+
 /// What a unit's body decides alone. An equal body hash decodes to an equal
 /// module, so these are kept by that hash.
 pub(super) struct Facts {
     uses: ViewUses,
     pub(super) bindings: Binding,
-    view: bool,
+    pub(super) view: bool,
+}
+
+impl Facts {
+    pub(super) fn compute(module: &hirsel_core_ir::Module) -> Result<Self, NativeStop> {
+        let mut bindings = Binding::default();
+        activation::collect_bindings(module, &mut bindings)?;
+        Ok(Self {
+            uses: ViewUses::of(module, &module.link_symbols()),
+            bindings,
+            view: crate::instances::view_results::defines_view(module),
+        })
+    }
 }
 
 /// The contracts of the view-defining units, named by identity and body.
@@ -200,7 +220,7 @@ pub(super) struct Members {
     contracts: Option<Contracts>,
     support: BTreeMap<ContentHash, Member>,
     definitions: BTreeMap<(bool, ContentHash), Member>,
-    pub(super) glue: Definitions,
+    pub(super) glue: PlaceDefinitions,
     pub(super) emitted: usize,
     pub(super) reads: Reads,
 }
@@ -218,12 +238,24 @@ impl Default for Reads {
 }
 
 impl Reads {
-    pub(super) fn decode(&self, bytes: &[u8]) -> Result<Member, String> {
+    pub(super) fn is_observing(&self) -> bool {
+        self.observed.is_some()
+    }
+
+    pub(super) fn observe(&self, bytes: &[u8]) {
         if let Some(hashes) = &self.observed {
             let hash = ContentHash::of_bytes(bytes).to_string();
             hashes.lock().unwrap_or_else(|e| e.into_inner()).push(hash);
         }
-        LinkMember::read(bytes).map(Arc::new)
+    }
+
+    pub(super) fn decode(&self, bytes: &[u8]) -> Result<Member, String> {
+        self.decode_shared(Arc::from(bytes))
+    }
+
+    pub(super) fn decode_shared(&self, bytes: Arc<[u8]>) -> Result<Member, String> {
+        self.observe(&bytes);
+        LinkMember::read_shared(bytes).map(Arc::new)
     }
 
     pub(super) fn report(&self) {
@@ -255,15 +287,7 @@ impl Members {
     ) -> Result<Arc<Facts>, NativeStop> {
         let facts = match prior.and_then(|p| p.facts.get(&body)) {
             Some(hit) => hit.clone(),
-            None => {
-                let mut bindings = Binding::default();
-                activation::collect_bindings(module, &mut bindings)?;
-                Arc::new(Facts {
-                    uses: ViewUses::of(module, &module.link_symbols()),
-                    bindings,
-                    view: crate::instances::view_results::defines_view(module),
-                })
-            }
+            None => Arc::new(Facts::compute(module)?),
         };
         if self.retain {
             self.facts.insert(body, facts.clone());
@@ -315,13 +339,14 @@ impl Members {
         units: Vec<(Identity, Unit, &Facts)>,
         options: &NativeOptions,
         contracts: &ViewContracts,
-    ) -> Result<Vec<(Identity, Member, Arc<binding::Bound>)>, NativeStop> {
+    ) -> Result<Vec<(Identity, PlaceMember, Arc<binding::Bound>)>, NativeStop> {
         if options.backend == Backend::Llvm {
             return Err(NativeStop::Entry(
                 "LLVM Place modules assemble through partitioned release emission".into(),
             ));
         }
         let cleanups = place_objects::Cleanups::new(
+            self.retain,
             prior
                 .filter(|link| link.cleanup_environment == Some(environment))
                 .map(|link| &link.definitions),
@@ -357,17 +382,31 @@ impl Members {
             )?;
             let optimized = crate::native::options::optimized(options, &identity);
             let product = match prior.and_then(|p| p.units.get(&key)) {
-                Some(hit) if hit.annex == annex => Some(hit.clone()),
-                Some(hit) => Some(Product {
+                Some(hit) if hit.annex == annex => Some(UnitProduct {
                     annex,
-                    sites: Arc::new(hit.sites.at(&unit.annex)),
-                    ..hit.clone()
+                    member: PlaceMember::Loaded(hit.member.clone()),
+                    sites: hit.sites.clone(),
+                    definitions: hit
+                        .definitions
+                        .iter()
+                        .map(|(&h, m)| (h, PlaceMember::Loaded(m.clone())))
+                        .collect(),
                 }),
-                None => place_objects::read(&cleanups, key, optimized)?.map(|stored| Product {
+                Some(hit) => Some(UnitProduct {
+                    annex,
+                    member: PlaceMember::Loaded(hit.member.clone()),
+                    sites: Arc::new(hit.sites.at(&unit.annex)),
+                    definitions: hit
+                        .definitions
+                        .iter()
+                        .map(|(&h, m)| (h, PlaceMember::Loaded(m.clone())))
+                        .collect(),
+                }),
+                None => place_objects::read(&cleanups, key, optimized)?.map(|stored| UnitProduct {
                     annex,
                     member: stored.member,
                     sites: Arc::new(binding::Bound::with(&unit.annex, stored.anchored)),
-                    definitions: held(stored.definitions),
+                    definitions: held_place(stored.definitions),
                 }),
             };
             if product.is_none() {
@@ -424,11 +463,7 @@ impl Members {
                     definition: identity.definition.clone(),
                     message,
                 })?;
-                let member = cleanups
-                    .reads
-                    .decode(&object.bytes)
-                    .map_err(NativeStop::Module)?;
-                place_objects::write(
+                let written = place_objects::write(
                     store,
                     key,
                     &object.bytes,
@@ -436,15 +471,26 @@ impl Members {
                     sites.anchored.clone(),
                 )?;
                 let large = !retain && object.bytes.len() >= 1 << 20;
-                drop(object);
+                let member = match (retain, written) {
+                    (false, Some(bare)) => {
+                        drop(object);
+                        PlaceMember::Blob(bare)
+                    }
+                    _ => PlaceMember::Loaded(
+                        cleanups
+                            .reads
+                            .decode_shared(Arc::from(object.bytes))
+                            .map_err(NativeStop::Module)?,
+                    ),
+                };
                 if large {
                     crate::working_sets::release_unused_pages();
                 }
-                let product = Product {
+                let product = UnitProduct {
                     annex: code.annex.hash,
                     member,
                     sites: Arc::new(sites),
-                    definitions: held(required.definitions),
+                    definitions: held_place(required.definitions),
                 };
                 Ok::<_, NativeStop>((index, product))
             },
@@ -462,15 +508,46 @@ impl Members {
             let product = product.expect("every miss was emitted");
             for (&hash, definition) in &product.definitions {
                 if self.retain {
-                    self.definitions
-                        .entry((optimized, hash))
-                        .or_insert_with(|| definition.clone());
+                    let loaded = definition
+                        .as_loaded()
+                        .expect("retained Place definitions are loaded")
+                        .clone();
+                    self.definitions.entry((optimized, hash)).or_insert(loaded);
                 }
                 self.glue.entry(hash).or_insert_with(|| definition.clone());
             }
             if self.retain {
-                members.push((identity, product.member.clone(), product.sites.clone()));
-                self.units.insert(key, product);
+                let loaded = product
+                    .member
+                    .as_loaded()
+                    .expect("retained Place members are loaded")
+                    .clone();
+                let retained_defs: Definitions = product
+                    .definitions
+                    .into_iter()
+                    .map(|(h, m)| {
+                        (
+                            h,
+                            m.as_loaded()
+                                .expect("retained Place definitions are loaded")
+                                .clone(),
+                        )
+                    })
+                    .collect();
+                members.push((
+                    identity,
+                    PlaceMember::Loaded(loaded.clone()),
+                    product.sites.clone(),
+                ));
+                self.units.insert(
+                    key,
+                    Product {
+                        annex: product.annex,
+                        member: loaded,
+                        sites: product.sites,
+                        definitions: retained_defs,
+                    },
+                );
             } else {
                 members.push((identity, product.member, product.sites));
             }

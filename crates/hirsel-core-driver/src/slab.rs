@@ -206,17 +206,11 @@ fn script(
             None => Vec::new(),
         }
     };
-    let read = |bytes: &[u8]| {
-        hirsel_native_link::module_link::LinkMember::read(bytes)
-            .map(Arc::new)
-            .map_err(|e| NativeStop::Link(format!("slab member: {e}")))
-    };
-    let mut objects = Vec::with_capacity(members.len() + 1);
-    objects.push(read(entry)?);
-    for member in members {
-        objects.push(read(&member)?);
-        drop(member);
-    }
+    let mut raw = Vec::with_capacity(members.len() + 1);
+    raw.push(Arc::from(entry));
+    raw.extend(members);
+    let objects = hirsel_native_link::module_link::LinkMember::read_all_shared(raw)
+        .map_err(|e| NativeStop::Link(format!("slab member: {e}")))?;
     let image = hirsel_native_link::module_link::link_slab(target, &objects, launch)
         .map_err(|e| NativeStop::Link(format!("slab link: {e}")))?;
     drop(objects);

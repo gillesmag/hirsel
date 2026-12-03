@@ -10,7 +10,7 @@ pub(super) fn finish_bindings(
     if activation {
         let binding = binding.ok_or("an activation has no binding table")?;
         // An adapter the Place's code never names has no descriptor and no row.
-        let texts: BTreeMap<ContentHash, u32> = image
+        let texts: FxHashMap<ContentHash, u32> = image
             .entries
             .iter()
             .filter(|entry| entry.role == hirsel_mod::EntryRole::LocalCallable)
@@ -63,23 +63,29 @@ pub(super) fn finish_bindings(
     Ok(())
 }
 
-pub(super) fn local_callables(link: &Link<'_>, image: &mut Image) -> Result<(), String> {
-    let named: BTreeSet<u32> = image.entries.iter().map(|row| row.descriptor).collect();
-    let text_targets: BTreeMap<u32, i64> = image
+pub(super) fn local_callables(link: &ResolvedLink<'_>, image: &mut Image) -> Result<(), String> {
+    let named: FxHashSet<u32> = image.entries.iter().map(|row| row.descriptor).collect();
+    let text_targets: FxHashMap<u32, i64> = image
         .data_fixups
         .iter()
         .filter(|fixup| fixup.kind == Kind::Rel64Text)
         .map(|fixup| (fixup.site, fixup.addend))
         .collect();
-    for (&name, &(object, symbol, _)) in &link.globals {
-        let Some(adapter) = name.strip_suffix(hirsel_core_ir::PACK_CALLABLE_SUFFIX.as_bytes())
-        else {
-            continue;
-        };
+    let suffix = hirsel_core_ir::PACK_CALLABLE_SUFFIX.as_bytes();
+    let mut callables: Vec<(&[u8], usize, SymbolIndex)> = link
+        .globals
+        .iter()
+        .filter_map(|(name, &(object, symbol, _))| {
+            let adapter = name.bytes.strip_suffix(suffix)?;
+            Some((adapter, object, symbol))
+        })
+        .collect();
+    callables.sort_unstable_by_key(|&(adapter, _, _)| adapter);
+    for (adapter, object, symbol) in callables {
         let Target::Place(part, offset) = link.resolve(object, symbol, 0)? else {
             continue;
         };
-        let Some(start) = link.at.starts.get(&part) else {
+        let Some(start) = link.at.start_of(part) else {
             continue;
         };
         let descriptor = offset32(start + offset, "local callable descriptor")?;

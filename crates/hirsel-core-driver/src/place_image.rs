@@ -5,6 +5,10 @@ use crate::native::module::{activation, baseline_fma};
 use hirsel_mod::EntryRole;
 use hirsel_native_link::module_link;
 
+#[path = "place_image/cold.rs"]
+mod cold;
+use cold::{ColdBytes, ColdInput, PlaceInputs, ReadOnlyMap};
+
 #[path = "place_image/runtime.rs"]
 mod runtime;
 pub use runtime::read_serve_services;
@@ -218,6 +222,7 @@ impl VerifiedRelease {
             counters,
             retained,
             body_source,
+            None,
             library,
         )
     }
@@ -264,6 +269,7 @@ fn assemble_place_closure(
     mut counters: crate::reach::ReachCounters,
     mut retained: Option<&mut PlaceLink>,
     body_source: Option<Arc<crate::code_admission::BodySource>>,
+    precomputed_facts: Option<BTreeMap<Identity, Arc<place_members::Facts>>>,
     library: Option<&Path>,
 ) -> Result<BuildProduct, NativeStop> {
     let schema = Some(serving_recipe.schema);
@@ -461,17 +467,14 @@ fn assemble_place_closure(
         let mut raw_members = Vec::with_capacity(emitted.objects.len());
         let mut keys = Vec::with_capacity(emitted.objects.len());
         let mut compiled = 0usize;
-        let mut objects = Vec::with_capacity(emitted.objects.len());
         for object in emitted.objects {
             compiled += usize::from(object.compiled);
             let bytes = object.bytes.expect("a held release object");
-            objects.push(members.reads.decode(&bytes).map_err(NativeStop::Module)?);
             keys.push((object.identity, object.check));
             raw_members.push(bytes);
         }
         let (sources, _) =
             crate::native_entry::runtime_sources(&sources, sources_key, &raw_members, &keys)?;
-        drop(raw_members);
         drop(phase);
         let phase = crate::meter::trace::span("Place carriers and sites");
         let sites = crate::native_entry::encode_module_sources(&sources)
@@ -483,14 +486,31 @@ fn assemble_place_closure(
             &[],
         )
         .map_err(|e| NativeStop::Module(e.to_string()))?;
-        let symbols = members.reads.decode(&symbols).map_err(NativeStop::Module)?;
+        let symbols = members
+            .reads
+            .decode_shared(Arc::from(symbols))
+            .map_err(NativeStop::Module)?;
         drop(phase);
-        (objects, symbols, sites, compiled, false)
+        let objects: Vec<ColdInput> = raw_members
+            .into_iter()
+            .map(|bytes| ColdInput::Raw(bytes, false))
+            .collect();
+        (PlaceInputs::Cold(objects), symbols, sites, compiled, false)
     } else {
         let mut bound = BTreeMap::new();
         let phase = crate::meter::trace::span("Place member emission");
         let mut objects = Vec::with_capacity(export.units.len());
-        let facts = if retained.is_some() {
+        let facts = if let Some(mut precomputed) = precomputed_facts {
+            export
+                .units
+                .keys()
+                .map(|identity| {
+                    precomputed
+                        .remove(identity)
+                        .expect("every runtime Place unit fact was computed during projection")
+                })
+                .collect()
+        } else if retained.is_some() {
             export
                 .units
                 .values()
@@ -565,7 +585,13 @@ fn assemble_place_closure(
             sources.encoded
         };
         drop(phase);
-        (objects, symbols, sites, members.emitted, true)
+        (
+            PlaceInputs::Members(objects),
+            symbols,
+            sites,
+            members.emitted,
+            true,
+        )
     };
     let carriers = members.revision_carriers(
         if use_retained {
@@ -577,10 +603,9 @@ fn assemble_place_closure(
         &revisions,
     )?;
     drop(revisions);
-    let mut inputs = vec![carriers, symbols, wrapper];
-    if let Some(bytes) = baseline_fma(target) {
+    let baseline = if let Some(bytes) = baseline_fma(target) {
         let key = key("hirsel.place-baseline.v1", &target.triple())?;
-        inputs.push(members.support(
+        Some(members.support(
             if use_retained {
                 retained.as_deref()
             } else {
@@ -588,29 +613,11 @@ fn assemble_place_closure(
             },
             key,
             || Ok(bytes.to_vec()),
-        )?);
-    }
-    inputs.extend(objects);
-    if retained.is_some() {
-        inputs.extend(members.glue.values().cloned());
+        )?)
     } else {
-        inputs.extend(std::mem::take(&mut members.glue).into_values());
-        crate::working_sets::release_unused_pages();
-    }
-    let phase = crate::meter::trace::span("Place link and encode");
-    let linked = module_link::link_members(
-        header,
-        &inputs,
-        &roots,
-        sites,
-        Some(table),
-        if use_retained {
-            retained.as_deref_mut().map(|r| &mut r.layout)
-        } else {
-            None
-        },
-    )
-    .map_err(|reason| {
+        None
+    };
+    let map_link_err = |reason: String| {
         if let Some(symbol_name) = reason.strip_prefix("the release reaches ")
             && let Some(row) = hirsel_mod::row(symbol_name)
             && !hirsel_mod::Mask::PROVIDER.admits_row(row, true)
@@ -623,11 +630,112 @@ fn assemble_place_closure(
             };
         }
         NativeStop::Module(reason)
-    })?;
-    drop(inputs);
-    if retained.is_none() {
+    };
+    let phase = crate::meter::trace::span("Place link and encode");
+    let linked = if use_retained && retained.is_some() {
+        let mut inputs = vec![carriers, symbols, wrapper];
+        if let Some(baseline) = baseline {
+            inputs.push(baseline);
+        }
+        match objects {
+            PlaceInputs::Members(placed) => {
+                for member in placed {
+                    inputs.push(
+                        member
+                            .as_loaded()
+                            .expect("retained Place inputs are loaded")
+                            .clone(),
+                    );
+                }
+            }
+            PlaceInputs::Cold(_) => unreachable!("retained Place link never uses cold inputs"),
+        }
+        inputs.extend(members.glue.values().map(|member| {
+            member
+                .as_loaded()
+                .expect("retained Place glue is loaded")
+                .clone()
+        }));
+        let linked = module_link::link_members(
+            header,
+            &inputs,
+            &roots,
+            sites,
+            Some(table),
+            retained.as_deref_mut().map(|r| &mut r.layout),
+        )
+        .map_err(map_link_err)?;
+        drop(inputs);
+        linked
+    } else {
+        let mut cold_inputs = vec![
+            ColdInput::Raw(carriers.raw_bytes(), true),
+            ColdInput::Raw(symbols.raw_bytes(), true),
+            ColdInput::Raw(wrapper.raw_bytes(), true),
+        ];
+        drop((carriers, symbols, wrapper));
+        if let Some(baseline) = baseline {
+            cold_inputs.push(ColdInput::Raw(baseline.raw_bytes(), true));
+            drop(baseline);
+        }
+        match objects {
+            PlaceInputs::Cold(raw) => cold_inputs.extend(raw),
+            PlaceInputs::Members(placed) => {
+                cold_inputs.extend(placed.into_iter().map(ColdInput::from_place_member));
+            }
+        }
+        cold_inputs.extend(
+            std::mem::take(&mut members.glue)
+                .into_values()
+                .map(ColdInput::from_place_member),
+        );
+        // Flush pending emitted blobs into immutable read-only mapped packs before
+        // linking so `store.pending` releases its heap buffer and streaming reads
+        // borrow straight from mapped pack bytes without copying.
+        store.commit()?;
         crate::working_sets::release_unused_pages();
-    }
+        let observed_once: Vec<std::sync::atomic::AtomicBool> = if members.reads.is_observing() {
+            (0..cold_inputs.len())
+                .map(|_| std::sync::atomic::AtomicBool::new(false))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let linked = module_link::link_streaming(
+            header,
+            cold_inputs.len(),
+            |index| {
+                let (raw, already_observed) = match &cold_inputs[index] {
+                    ColdInput::Raw(bytes, observed) => {
+                        (ColdBytes::Raw(Arc::clone(bytes)), *observed)
+                    }
+                    ColdInput::Blob(bare) => {
+                        let entry = store
+                            .get_blob(*bare)
+                            .map_err(|e| e.to_string())?
+                            .ok_or_else(|| {
+                                format!("missing stored Place object {}", bare.address)
+                            })?;
+                        (ColdBytes::Entry(entry), false)
+                    }
+                };
+                if !already_observed
+                    && let Some(flag) = observed_once.get(index)
+                    && !flag.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    members.reads.observe(raw.as_ref());
+                }
+                Ok(raw)
+            },
+            &roots,
+            sites,
+            Some(table),
+        )
+        .map_err(map_link_err)?;
+        drop(cold_inputs);
+        crate::working_sets::release_unused_pages();
+        linked
+    };
     crate::native::placement::check_serving_pack7_imports(&linked.imports)?;
     let opened = std::fs::OpenOptions::new()
         .read(true)
@@ -828,84 +936,5 @@ impl VerifiedRelease {
                 root, module, activation, factory, accessors, revisions, handoff,
             )
         })
-    }
-}
-
-/// Read-only private file mapping used to validate a freshly streamed `.hirsel-mod`
-/// without allocating a second whole-module heap buffer (counted against `RLIMIT_DATA`).
-#[cfg(unix)]
-struct ReadOnlyMap {
-    at: *mut libc::c_void,
-    len: usize,
-}
-
-#[cfg(unix)]
-impl ReadOnlyMap {
-    fn open(file: &std::fs::File) -> std::io::Result<Self> {
-        use std::os::fd::AsRawFd;
-        let len = usize::try_from(file.metadata()?.len())
-            .map_err(|_| std::io::Error::other("module file exceeds address space"))?;
-        if len == 0 {
-            return Ok(Self {
-                at: std::ptr::null_mut(),
-                len: 0,
-            });
-        }
-        // SAFETY: read-only private mapping of `len > 0` bytes of an open file
-        // that we have finished writing and flushing.
-        let at = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                len,
-                libc::PROT_READ,
-                libc::MAP_PRIVATE,
-                file.as_raw_fd(),
-                0,
-            )
-        };
-        if at == libc::MAP_FAILED {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(Self { at, len })
-    }
-
-    fn bytes(&self) -> &[u8] {
-        if self.len == 0 {
-            &[]
-        } else {
-            // SAFETY: `self.at` is valid for `self.len` immutable bytes until `Drop`.
-            unsafe { std::slice::from_raw_parts(self.at.cast::<u8>(), self.len) }
-        }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for ReadOnlyMap {
-    fn drop(&mut self) {
-        if self.len != 0 {
-            // SAFETY: `self.at` and `self.len` come from `Self::open`'s `mmap`.
-            unsafe {
-                libc::munmap(self.at, self.len);
-            }
-        }
-    }
-}
-
-#[cfg(not(unix))]
-struct ReadOnlyMap(Vec<u8>);
-
-#[cfg(not(unix))]
-impl ReadOnlyMap {
-    fn open(file: &std::fs::File) -> std::io::Result<Self> {
-        use std::io::{Read, Seek};
-        let mut file = file.try_clone()?;
-        file.seek(std::io::SeekFrom::Start(0))?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        Ok(Self(bytes))
-    }
-
-    fn bytes(&self) -> &[u8] {
-        &self.0
     }
 }

@@ -864,4 +864,39 @@ fn streaming_cold_link_matches_retained_layout_byte_for_byte() {
     let parsed = Module::parse(&cold).unwrap();
     assert_eq!(parsed.text()[20], 0x8d);
     assert_eq!(parsed.spans().count(), 2);
+
+    // Two-pass streaming link must match both cold and retained links byte-for-byte
+    // and only reload kept members in Pass 2.
+    let raw_inputs: Vec<Arc<[u8]>> = vec![
+        Arc::from(bytes_a.as_slice()),
+        Arc::from(bytes_weak.as_slice()),
+        Arc::from(bytes_strong.as_slice()),
+    ];
+    let loads = [
+        std::sync::atomic::AtomicUsize::new(0),
+        std::sync::atomic::AtomicUsize::new(0),
+        std::sync::atomic::AtomicUsize::new(0),
+    ];
+    let streamed = link_streaming(
+        header(),
+        raw_inputs.len(),
+        |i| {
+            loads[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(Arc::clone(&raw_inputs[i]))
+        },
+        &root(),
+        vec![],
+        None,
+    )
+    .unwrap()
+    .encode();
+    assert_eq!(streamed, cold);
+    // obj_a and obj_strong are kept (Pass 1 + Pass 2 = 2 loads); obj_weak is unreached
+    // because strong overrides weak, so Pass 2 skips reloading it (1 load only).
+    assert_eq!(loads[0].load(std::sync::atomic::Ordering::Relaxed), 2);
+    assert_eq!(loads[1].load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(loads[2].load(std::sync::atomic::Ordering::Relaxed), 2);
 }
+
+#[path = "tests_streaming.rs"]
+mod streaming;

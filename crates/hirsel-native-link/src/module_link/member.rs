@@ -1,14 +1,26 @@
 //! Immutable linker input. Only the compiler that emits a changed member reads
 //! its object file. The next layout resolves its neighbors from these symbol and section rows.
 use super::*;
+use std::ops::Range;
 use std::sync::OnceLock;
 
+/// A decoded object member borrowing its section payloads directly from `raw`
+/// without per-section `Box<[u8]>` copies.
 pub struct LinkMember {
+    pub(super) raw: Arc<[u8]>,
+    pub(super) header: MemberHeader,
+}
+
+/// Compact object metadata retained across Pass 1 and Pass 2 of a streaming
+/// link without keeping raw section payload bytes resident in memory.
+pub(super) struct MemberHeader {
     pub(super) format: ObjectFormat,
     pub(super) arch: object::Architecture,
     names: Box<[u8]>,
     symbols: Box<[Symbol]>,
-    sections: Box<[(u32, Section)]>,
+    sections: Box<[Section]>,
+    /// Dense map from object section index to position in `sections`, or `u32::MAX`.
+    section_map: Box<[u32]>,
 }
 
 const SYM_GLOBAL: u8 = 1 << 0;
@@ -27,6 +39,7 @@ const HOME_SECTION: u8 = 5;
 #[derive(PartialEq)]
 pub(super) struct Symbol {
     pub(super) address: u64,
+    pub(super) name_hash: u64,
     pub(super) index: u32,
     name_start: u32,
     name_len: u32,
@@ -70,12 +83,14 @@ pub(super) struct Function {
 }
 
 pub(super) struct Section {
+    pub(super) index: u32,
     pub(super) name: Box<str>,
     pub(super) kind: SectionKind,
     pub(super) address: u64,
     pub(super) align: u64,
     pub(super) size: u64,
-    pub(super) data: Result<Box<[u8]>, String>,
+    /// Byte range inside the owning object's `raw` bytes, or the read error.
+    pub(super) data: Result<Range<usize>, String>,
     pub(super) relocations: Box<[Reloc]>,
     pub(super) functions: Box<[Function]>,
     pub(super) displacements: OnceLock<Box<[(u64, u8)]>>,
@@ -97,6 +112,15 @@ const RELOC_MACHO_LEN_SHIFT: u8 = 5;
 const RELOC_MACHO_LEN_MASK: u8 = 0b11;
 const RELOC_RIP_LOAD: u8 = 1 << 7;
 
+pub(super) const MACHO_SUB_NONE: u8 = 0;
+pub(super) const MACHO_SUB_LOW12_ADD: u8 = 1;
+pub(super) const MACHO_SUB_LOW12_LOAD: u8 = 2;
+pub(super) const MACHO_SUB_DATA_ERR: u8 = 3;
+pub(super) const MACHO_SUB_OUTSIDE: u8 = 4;
+pub(super) const MACHO_SUB_SHORT_WORD: u8 = 5;
+pub(super) const MACHO_SUB_SHORT_INSN: u8 = 6;
+pub(super) const MACHO_SUB_UNSUPPORTED: u8 = 7;
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Reloc {
     pub(super) site: u64,
@@ -105,6 +129,7 @@ pub(super) struct Reloc {
     target: u32,
     subtractor: u32,
     bits: u8,
+    pub(super) macho_sub: u8,
 }
 
 impl Reloc {
@@ -152,12 +177,90 @@ pub(super) enum SectionKind {
     Tls,
 }
 
-impl LinkMember {
-    pub fn read(bytes: &[u8]) -> Result<Self, String> {
+fn subslice_range(raw: &[u8], slice: &[u8]) -> Result<Range<usize>, String> {
+    if slice.is_empty() {
+        return Ok(0..0);
+    }
+    let base = raw.as_ptr() as usize;
+    let ptr = slice.as_ptr() as usize;
+    let start = ptr
+        .checked_sub(base)
+        .ok_or_else(|| "section bytes outside object buffer".to_owned())?;
+    let end = start
+        .checked_add(slice.len())
+        .filter(|&end| end <= raw.len())
+        .ok_or_else(|| "section bytes exceed object buffer".to_owned())?;
+    Ok(start..end)
+}
+
+fn predecode_macho(
+    r_type: object::macho::RelocationType,
+    r_pcrel: bool,
+    r_length: u8,
+    site: u64,
+    raw_addend: i64,
+    data: Result<&[u8], &String>,
+) -> (i64, u8) {
+    use object::macho::*;
+    let Ok(sec_bytes) = data else {
+        return (raw_addend, MACHO_SUB_DATA_ERR);
+    };
+    let Some(bytes) = usize::try_from(site).ok().and_then(|i| sec_bytes.get(i..)) else {
+        return (raw_addend, MACHO_SUB_OUTSIDE);
+    };
+    if (r_type, r_pcrel, r_length) == (ARM64_RELOC_UNSIGNED, false, 3) {
+        let Some(field) = bytes.first_chunk::<8>() else {
+            return (raw_addend, MACHO_SUB_SHORT_WORD);
+        };
+        return (
+            i64::from_le_bytes(*field).wrapping_add(raw_addend),
+            MACHO_SUB_NONE,
+        );
+    }
+    let Some(field) = bytes.first_chunk::<4>() else {
+        return (raw_addend, MACHO_SUB_SHORT_INSN);
+    };
+    let word = u32::from_le_bytes(*field);
+    match (r_type, r_pcrel, r_length) {
+        (ARM64_RELOC_BRANCH26, true, 2) => (
+            raw_addend + i64::from(((word << 6) as i32) >> 4),
+            MACHO_SUB_NONE,
+        ),
+        (ARM64_RELOC_GOT_LOAD_PAGE21, true, 2) | (ARM64_RELOC_GOT_LOAD_PAGEOFF12, false, 2) => {
+            (raw_addend, MACHO_SUB_NONE)
+        }
+        (ARM64_RELOC_PAGE21, true, 2) => {
+            let imm = ((word >> 5) & 0x7ffff) << 2 | ((word >> 29) & 3);
+            (
+                raw_addend + ((i64::from(imm) << 43 >> 43) << 12),
+                MACHO_SUB_NONE,
+            )
+        }
+        (ARM64_RELOC_PAGEOFF12, false, 2) if word & 0x7fc0_0000 == 0x1100_0000 => (
+            raw_addend + i64::from((word >> 10) & 0xfff),
+            MACHO_SUB_LOW12_ADD,
+        ),
+        (ARM64_RELOC_PAGEOFF12, false, 2) if word & 0x3b00_0000 == 0x3900_0000 => {
+            let scale = if word & 0xc480_0000 == 0x0480_0000 {
+                4
+            } else {
+                word >> 30
+            };
+            (
+                raw_addend + (i64::from((word >> 10) & 0xfff) << scale),
+                MACHO_SUB_LOW12_LOAD,
+            )
+        }
+        _ => (raw_addend, MACHO_SUB_UNSUPPORTED),
+    }
+}
+
+impl MemberHeader {
+    pub(super) fn parse(bytes: &[u8]) -> Result<Self, String> {
         let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
         let format =
             crate::native_debug::object_format(file.format()).map_err(|e| e.to_string())?;
-        let mut sections: Vec<(u32, Section, Vec<Function>)> = Vec::new();
+        let mut sections: Vec<(Section, Vec<Function>)> = Vec::new();
         for section in file.sections() {
             let name = section.name().map_err(|e| e.to_string())?;
             let kind = match section.flags() {
@@ -211,6 +314,10 @@ impl LinkMember {
                 flags => return refuse(format_args!("unsupported section flags {flags:?}")),
             };
             let data = section.data().map_err(|e| e.to_string());
+            let data_range = data
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|slice| subslice_range(bytes, slice));
             let mut relocations = Vec::new();
             for (site, relocation) in section.relocations() {
                 let rip_load = site
@@ -229,21 +336,41 @@ impl LinkMember {
                     ),
                     _ => (RELOC_TARGET_OTHER, 0),
                 };
-                let (flags_bits, r_type) = match relocation.flags() {
-                    RelocationFlags::Elf { r_type } => {
-                        (RELOC_FLAGS_ELF << RELOC_FLAGS_SHIFT, r_type.0)
-                    }
+                let (flags_bits, r_type, addend, macho_sub) = match relocation.flags() {
+                    RelocationFlags::Elf { r_type } => (
+                        RELOC_FLAGS_ELF << RELOC_FLAGS_SHIFT,
+                        r_type.0,
+                        relocation.addend(),
+                        MACHO_SUB_NONE,
+                    ),
                     RelocationFlags::MachO {
                         r_type,
                         r_pcrel,
                         r_length,
-                    } if r_length <= RELOC_MACHO_LEN_MASK => (
-                        (RELOC_FLAGS_MACHO << RELOC_FLAGS_SHIFT)
-                            | if r_pcrel { RELOC_MACHO_PCREL } else { 0 }
-                            | (r_length << RELOC_MACHO_LEN_SHIFT),
-                        u32::from(r_type.0),
+                    } if r_length <= RELOC_MACHO_LEN_MASK => {
+                        let (addend, macho_sub) = predecode_macho(
+                            r_type,
+                            r_pcrel,
+                            r_length,
+                            site,
+                            relocation.addend(),
+                            data.as_deref(),
+                        );
+                        (
+                            (RELOC_FLAGS_MACHO << RELOC_FLAGS_SHIFT)
+                                | if r_pcrel { RELOC_MACHO_PCREL } else { 0 }
+                                | (r_length << RELOC_MACHO_LEN_SHIFT),
+                            u32::from(r_type.0),
+                            addend,
+                            macho_sub,
+                        )
+                    }
+                    _ => (
+                        RELOC_FLAGS_OTHER << RELOC_FLAGS_SHIFT,
+                        0,
+                        relocation.addend(),
+                        MACHO_SUB_NONE,
                     ),
-                    _ => (RELOC_FLAGS_OTHER << RELOC_FLAGS_SHIFT, 0),
                 };
                 let subtractor = match relocation.subtractor() {
                     Some(i) => {
@@ -258,24 +385,25 @@ impl LinkMember {
                 let bits = target_kind | flags_bits | if rip_load { RELOC_RIP_LOAD } else { 0 };
                 relocations.push(Reloc {
                     site,
-                    addend: relocation.addend(),
+                    addend,
                     r_type,
                     target,
                     subtractor,
                     bits,
+                    macho_sub,
                 });
             }
             let index =
                 u32::try_from(section.index().0).map_err(|_| "section index exceeds u32")?;
             sections.push((
-                index,
                 Section {
+                    index,
                     name: name.into(),
                     kind,
                     address: section.address(),
                     align: section.align(),
                     size: section.size(),
-                    data: data.map(Into::into),
+                    data: data_range,
                     relocations: relocations.into_boxed_slice(),
                     functions: Box::new([]),
                     displacements: OnceLock::new(),
@@ -283,19 +411,34 @@ impl LinkMember {
                 Vec::new(),
             ));
         }
-        sections.sort_unstable_by_key(|(index, _, _)| *index);
+        sections.sort_unstable_by_key(|(section, _)| section.index);
+
+        let max_section_index = sections
+            .last()
+            .map_or(0, |(section, _)| section.index as usize + 1);
+        let section_map_len =
+            max_section_index.min(sections.len().saturating_mul(8).saturating_add(64));
+        let mut section_map = vec![u32::MAX; section_map_len];
+        for (pos, (section, _)) in sections.iter().enumerate() {
+            if let Some(slot) = section_map.get_mut(section.index as usize) {
+                *slot = pos as u32;
+            }
+        }
 
         let mut names = Vec::new();
         let mut symbols = Vec::new();
         for symbol in file.symbols() {
             let section_pos = symbol.section_index().and_then(|i| {
+                if let Some(&pos) = section_map.get(i.0) {
+                    return (pos != u32::MAX).then_some(pos as usize);
+                }
                 u32::try_from(i.0)
                     .ok()
-                    .and_then(|idx| sections.binary_search_by_key(&idx, |(k, _, _)| *k).ok())
+                    .and_then(|idx| sections.binary_search_by_key(&idx, |(s, _)| s.index).ok())
             });
             let address = symbol
                 .address()
-                .checked_sub(section_pos.map_or(0, |pos| sections[pos].1.address))
+                .checked_sub(section_pos.map_or(0, |pos| sections[pos].0.address))
                 .ok_or("symbol before its section")?;
             let raw = symbol.name_bytes().map_err(|e| e.to_string())?;
             let name = match format {
@@ -306,6 +449,7 @@ impl LinkMember {
                 u32::try_from(names.len()).map_err(|_| "symbol name table exceeds 4 GiB")?;
             let name_len = u32::try_from(name.len()).map_err(|_| "symbol name exceeds 4 GiB")?;
             names.extend_from_slice(name);
+            let name_hash = fx_hash_bytes(name);
             let (home_kind, home_section) = match symbol.section() {
                 SymbolSection::Unknown => (HOME_UNKNOWN, 0),
                 SymbolSection::None => (HOME_NONE, 0),
@@ -332,6 +476,7 @@ impl LinkMember {
                 u32::try_from(symbol.index().0).map_err(|_| "symbol index exceeds u32")?;
             symbols.push(Symbol {
                 address,
+                name_hash,
                 index: sym_index,
                 name_start,
                 name_len,
@@ -341,7 +486,7 @@ impl LinkMember {
             if symbol.kind() == object::SymbolKind::Text
                 && let Some(pos) = section_pos
             {
-                sections[pos].2.push(Function {
+                sections[pos].1.push(Function {
                     address,
                     size: symbol.size(),
                     name: symbol.index(),
@@ -352,7 +497,7 @@ impl LinkMember {
 
         let sections = sections
             .into_iter()
-            .map(|(index, mut section, mut functions)| {
+            .map(|(mut section, mut functions)| {
                 match format {
                     ObjectFormat::Elf => (),
                     ObjectFormat::MachO => {
@@ -370,7 +515,7 @@ impl LinkMember {
                     }
                 }
                 section.functions = functions.into_boxed_slice();
-                Ok((index, section))
+                Ok(section)
             })
             .collect::<Result<Vec<_>, String>>()?
             .into_boxed_slice();
@@ -381,6 +526,7 @@ impl LinkMember {
             names: names.into_boxed_slice(),
             symbols: symbols.into_boxed_slice(),
             sections,
+            section_map: section_map.into_boxed_slice(),
         })
     }
 
@@ -388,7 +534,7 @@ impl LinkMember {
         &self.symbols
     }
 
-    pub(super) fn sections(&self) -> &[(u32, Section)] {
+    pub(super) fn sections(&self) -> &[Section] {
         &self.sections
     }
 
@@ -397,14 +543,34 @@ impl LinkMember {
         &self.names[start..start + symbol.name_len as usize]
     }
 
-    pub(super) fn section(&self, n: usize) -> Result<&Section, String> {
-        let key =
-            u32::try_from(n).map_err(|_| "a reference into an unallocated or missing section")?;
+    pub(super) fn symbol_hashed_name(&self, symbol: &Symbol) -> PrehashedName<'_> {
+        PrehashedName {
+            hash: symbol.name_hash,
+            bytes: self.symbol_name(symbol),
+        }
+    }
+
+    pub(super) fn section_pos_opt(&self, n: usize) -> Option<usize> {
+        if let Some(&pos) = self.section_map.get(n) {
+            return (pos != u32::MAX).then_some(pos as usize);
+        }
+        let key = u32::try_from(n).ok()?;
         self.sections
-            .binary_search_by_key(&key, |(index, _)| *index)
+            .binary_search_by_key(&key, |section| section.index)
             .ok()
-            .map(|pos| &self.sections[pos].1)
+    }
+
+    pub(super) fn section_pos(&self, n: usize) -> Result<usize, String> {
+        self.section_pos_opt(n)
             .ok_or_else(|| "a reference into an unallocated or missing section".into())
+    }
+
+    pub(super) fn section(&self, n: usize) -> Result<&Section, String> {
+        self.section_pos(n).map(|pos| &self.sections[pos])
+    }
+
+    pub(super) fn section_at(&self, pos: usize) -> &Section {
+        &self.sections[pos]
     }
 
     pub(super) fn symbol(&self, index: SymbolIndex) -> Result<&Symbol, String> {
@@ -424,6 +590,89 @@ impl LinkMember {
     }
 }
 
+impl LinkMember {
+    pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        Self::read_shared(Arc::from(bytes))
+    }
+
+    pub fn read_shared(raw: Arc<[u8]>) -> Result<Self, String> {
+        let header = MemberHeader::parse(&raw)?;
+        Ok(Self { raw, header })
+    }
+
+    /// Decode a batch of shared object buffers in parallel via `hirsel_guard::in_order`,
+    /// preserving input order and returning the first error in input order.
+    pub fn read_all_shared(objects: Vec<Arc<[u8]>>) -> Result<Vec<Arc<Self>>, String> {
+        if objects.len() <= 1 || hirsel_guard::jobs() <= 1 {
+            return objects
+                .into_iter()
+                .map(|raw| Self::read_shared(raw).map(Arc::new))
+                .collect();
+        }
+        let chunk_size = chunk_size_for(objects.len(), 8);
+        let mut chunks = Vec::with_capacity(objects.len().div_ceil(chunk_size));
+        let mut iter = objects.into_iter();
+        loop {
+            let chunk: Vec<_> = iter.by_ref().take(chunk_size).collect();
+            if chunk.is_empty() {
+                break;
+            }
+            chunks.push(chunk);
+        }
+        let decoded = parallel_in_order(chunks, |chunk| {
+            chunk
+                .into_iter()
+                .map(|raw| Self::read_shared(raw).map(Arc::new))
+                .collect::<Result<Vec<_>, _>>()
+        })?;
+        Ok(decoded.into_iter().flatten().collect())
+    }
+
+    pub fn raw_bytes(&self) -> Arc<[u8]> {
+        Arc::clone(&self.raw)
+    }
+
+    pub(super) fn raw(&self) -> &[u8] {
+        &self.raw
+    }
+
+    pub(super) fn format(&self) -> ObjectFormat {
+        self.header.format
+    }
+
+    pub(super) fn arch(&self) -> object::Architecture {
+        self.header.arch
+    }
+
+    pub(super) fn symbols(&self) -> &[Symbol] {
+        self.header.symbols()
+    }
+
+    pub(super) fn sections(&self) -> &[Section] {
+        self.header.sections()
+    }
+
+    pub(super) fn symbol_name(&self, symbol: &Symbol) -> &[u8] {
+        self.header.symbol_name(symbol)
+    }
+
+    pub(super) fn section(&self, n: usize) -> Result<&Section, String> {
+        self.header.section(n)
+    }
+
+    pub(super) fn section_bytes(&self, section: &Section) -> Result<&[u8], String> {
+        section.bytes_in(&self.raw)
+    }
+
+    pub(super) fn rip_fields<'a>(&self, section: &'a Section) -> Result<&'a [(u64, u8)], String> {
+        if let Some(fields) = section.displacements.get() {
+            return Ok(fields);
+        }
+        let computed = section.compute_rip_fields(self.section_bytes(section)?)?;
+        Ok(section.displacements.get_or_init(|| computed))
+    }
+}
+
 impl Section {
     /// The band of a kept section. A slab host keeps its data writable, so a slab
     /// link places writable data there too.
@@ -439,12 +688,30 @@ impl Section {
         }
     }
 
-    pub(super) fn bytes(&self) -> Result<&[u8], String> {
-        self.data.as_deref().map_err(Clone::clone)
+    pub(super) fn data_len(&self) -> usize {
+        self.data.as_ref().map_or(self.size as usize, |r| r.len())
     }
 
-    pub(super) fn compute_rip_fields(&self) -> Result<Box<[(u64, u8)]>, String> {
-        let code = self.bytes()?;
+    pub(super) fn band_len(&self, band: Band) -> usize {
+        match band {
+            Band::Text => self.data_len(),
+            Band::Data => self.data.as_ref().map_or(self.size as usize, |r| {
+                if r.is_empty() {
+                    self.size as usize
+                } else {
+                    r.len()
+                }
+            }),
+        }
+    }
+
+    pub(super) fn bytes_in<'a>(&self, raw: &'a [u8]) -> Result<&'a [u8], String> {
+        let range = self.data.as_ref().map_err(Clone::clone)?;
+        raw.get(range.clone())
+            .ok_or_else(|| "section bytes exceed object buffer".into())
+    }
+
+    pub(super) fn compute_rip_fields(&self, code: &[u8]) -> Result<Box<[(u64, u8)]>, String> {
         let boundaries = self
             .functions
             .iter()
@@ -453,13 +720,5 @@ impl Section {
             .map(|offset| offset as usize)
             .collect();
         Ok(relocation::x86_rip_fields(code, boundaries))
-    }
-
-    pub(super) fn rip_fields(&self) -> Result<&[(u64, u8)], String> {
-        if let Some(fields) = self.displacements.get() {
-            return Ok(fields);
-        }
-        let computed = self.compute_rip_fields()?;
-        Ok(self.displacements.get_or_init(|| computed))
     }
 }

@@ -18,6 +18,33 @@ pub(super) enum Use {
     Distance,
 }
 
+pub(super) enum RipSource<'a> {
+    /// Cold/streaming link: decode RIP displacements into a section-local scratch slot
+    /// on demand without retaining tables inside `LinkMember`.
+    Cold {
+        section: &'a Section,
+        raw: &'a [u8],
+        cache: &'a mut Option<Box<[(u64, u8)]>>,
+    },
+    /// Retained dev layout: cache RIP displacements in `LinkMember`'s `OnceLock`.
+    Retained {
+        member: &'a LinkMember,
+        section: &'a Section,
+    },
+}
+
+/// Output target for relocating a single kept section into its disjoint band slice.
+pub(super) struct SectionOut<'a> {
+    pub(super) bytes: &'a mut [u8],
+    pub(super) text_len: u64,
+    pub(super) data_len: u64,
+    pub(super) text_fixups: &'a mut Vec<Fixup>,
+    pub(super) data_fixups: &'a mut Vec<Fixup>,
+    pub(super) words: &'a mut Vec<hirsel_mod::slab::Word>,
+    pub(super) text_align: &'a mut u64,
+    pub(super) rip_source: RipSource<'a>,
+}
+
 const R_X86_64_PLT32: u32 = elf::R_X86_64_PLT32.0;
 const R_X86_64_PC32: u32 = elf::R_X86_64_PC32.0;
 const R_X86_64_GOTPCREL: u32 = elf::R_X86_64_GOTPCREL.0;
@@ -74,47 +101,40 @@ impl member::Reloc {
                 r_pcrel,
                 r_length,
             } => {
-                let bytes = section
-                    .bytes()?
-                    .get(self.site as usize..)
-                    .ok_or("relocation outside section")?;
-                if (r_type, r_pcrel, r_length) == (ARM64_RELOC_UNSIGNED, false, 3) {
-                    let field = bytes.first_chunk().ok_or("short Mach-O address word")?;
-                    return Ok((
-                        Use::Word,
-                        i64::from_le_bytes(*field).wrapping_add(self.addend),
-                    ));
+                match self.macho_sub {
+                    member::MACHO_SUB_DATA_ERR => {
+                        return Err(section
+                            .data
+                            .as_ref()
+                            .expect_err("data error marker matches section error")
+                            .clone());
+                    }
+                    member::MACHO_SUB_OUTSIDE => return Err("relocation outside section".into()),
+                    member::MACHO_SUB_SHORT_WORD => {
+                        return Err("short Mach-O address word".into());
+                    }
+                    member::MACHO_SUB_SHORT_INSN => return Err("short Mach-O instruction".into()),
+                    member::MACHO_SUB_UNSUPPORTED => {
+                        return refuse(format_args!(
+                            "unsupported Mach-O relocation {:?} at {:#x}",
+                            self.flags(),
+                            self.site
+                        ));
+                    }
+                    member::MACHO_SUB_LOW12_ADD => {
+                        return Ok((Use::Direct(Kind::Low12AddData), self.addend));
+                    }
+                    member::MACHO_SUB_LOW12_LOAD => {
+                        return Ok((Use::Direct(Kind::Low12LoadData), self.addend));
+                    }
+                    _ => {}
                 }
-                let field = bytes.first_chunk().ok_or("short Mach-O instruction")?;
-                let word = u32::from_le_bytes(*field);
-                let (kind, implicit) = match (r_type, r_pcrel, r_length) {
-                    (ARM64_RELOC_BRANCH26, true, 2) => {
-                        (Use::Branch, i64::from(((word << 6) as i32) >> 4))
-                    }
-                    (ARM64_RELOC_GOT_LOAD_PAGE21, true, 2) => (Use::Pointer, 0),
-                    (ARM64_RELOC_GOT_LOAD_PAGEOFF12, false, 2) => (Use::PointerLow, 0),
-                    (ARM64_RELOC_PAGE21, true, 2) => {
-                        let imm = ((word >> 5) & 0x7ffff) << 2 | ((word >> 29) & 3);
-                        (
-                            Use::Direct(Kind::PageData),
-                            (i64::from(imm) << 43 >> 43) << 12,
-                        )
-                    }
-                    (ARM64_RELOC_PAGEOFF12, false, 2) if word & 0x7fc0_0000 == 0x1100_0000 => (
-                        Use::Direct(Kind::Low12AddData),
-                        i64::from((word >> 10) & 0xfff),
-                    ),
-                    (ARM64_RELOC_PAGEOFF12, false, 2) if word & 0x3b00_0000 == 0x3900_0000 => {
-                        let scale = if word & 0xc480_0000 == 0x0480_0000 {
-                            4
-                        } else {
-                            word >> 30
-                        };
-                        (
-                            Use::Direct(Kind::Low12LoadData),
-                            i64::from((word >> 10) & 0xfff) << scale,
-                        )
-                    }
+                let kind = match (r_type, r_pcrel, r_length) {
+                    (ARM64_RELOC_UNSIGNED, false, 3) => Use::Word,
+                    (ARM64_RELOC_BRANCH26, true, 2) => Use::Branch,
+                    (ARM64_RELOC_GOT_LOAD_PAGE21, true, 2) => Use::Pointer,
+                    (ARM64_RELOC_GOT_LOAD_PAGEOFF12, false, 2) => Use::PointerLow,
+                    (ARM64_RELOC_PAGE21, true, 2) => Use::Direct(Kind::PageData),
                     _ => {
                         return refuse(format_args!(
                             "unsupported Mach-O relocation {:?} at {:#x}",
@@ -123,7 +143,7 @@ impl member::Reloc {
                         ));
                     }
                 };
-                Ok((kind, self.addend + implicit))
+                Ok((kind, self.addend))
             }
             flags => refuse(format_args!("relocation {flags:?}")),
         }
@@ -170,66 +190,67 @@ pub(super) fn write_word(
     Ok(())
 }
 
-impl Link<'_> {
-    pub(super) fn resolve_relocation(
-        &self,
-        arch: Arch,
-        part: Part,
-        section: &Section,
-        relocation: &member::Reloc,
-    ) -> Result<Reference, String> {
-        let site = relocation.site;
-        let (kind, mut addend) = relocation.decode(arch, section)?;
-        let subtract = relocation
-            .subtractor()
-            .map(|index| self.resolve(part.0, index, 0))
-            .transpose()?;
-        let target = match relocation.target() {
-            RelocationTarget::Symbol(symbol) => {
-                // Absolute words and ELF S+A-P include A in the symbol's offset.
-                let offset = if matches!(kind, Use::Word | Use::Distance) && subtract.is_none() {
-                    std::mem::take(&mut addend)
-                } else {
-                    0
-                };
-                self.resolve(part.0, symbol, offset)?
-            }
-            RelocationTarget::Section(index) if matches!(kind, Use::Word) && subtract.is_none() => {
-                // A non-external Mach-O pointer contains the input address of its target.
-                let home = self.objects[part.0].section(index.0)?;
-                let offset = (addend as u64)
-                    .checked_sub(home.address)
-                    .ok_or("pointer before its input section")?;
-                addend = 0;
-                Target::Place((part.0, index.0), offset)
-            }
-            _ => return refuse("unsupported section-relative relocation"),
-        };
-        let takes_address = match arch {
-            Arch::X86_64 => relocation.rip_load() && matches!(target, Target::Place(..)),
-            Arch::Aarch64 => false,
-        };
-        Ok(Reference {
-            part,
-            site,
-            kind,
-            target,
-            addend,
-            subtract,
-            takes_address,
-        })
-    }
+pub(super) fn resolve_relocation_with(
+    headers: &HeaderStore<'_>,
+    mut resolve: impl FnMut(usize, SymbolIndex, i64) -> Result<Target, String>,
+    arch: Arch,
+    part: Part,
+    section: &Section,
+    relocation: &member::Reloc,
+) -> Result<Reference, String> {
+    let site = relocation.site;
+    let (kind, mut addend) = relocation.decode(arch, section)?;
+    let subtract = relocation
+        .subtractor()
+        .map(|index| resolve(part.0, index, 0))
+        .transpose()?;
+    let target = match relocation.target() {
+        RelocationTarget::Symbol(symbol) => {
+            // Absolute words and ELF S+A-P include A in the symbol's offset.
+            let offset = if matches!(kind, Use::Word | Use::Distance) && subtract.is_none() {
+                std::mem::take(&mut addend)
+            } else {
+                0
+            };
+            resolve(part.0, symbol, offset)?
+        }
+        RelocationTarget::Section(index) if matches!(kind, Use::Word) && subtract.is_none() => {
+            // A non-external Mach-O pointer contains the input address of its target.
+            let header = headers.get(part.0);
+            let pos = header.section_pos(index.0)?;
+            let home = header.section_at(pos);
+            let offset = (addend as u64)
+                .checked_sub(home.address)
+                .ok_or("pointer before its input section")?;
+            addend = 0;
+            Target::Place((part.0, pos), offset)
+        }
+        _ => return refuse("unsupported section-relative relocation"),
+    };
+    let takes_address = match arch {
+        Arch::X86_64 => relocation.rip_load() && matches!(target, Target::Place(..)),
+        Arch::Aarch64 => false,
+    };
+    Ok(Reference {
+        part,
+        site,
+        kind,
+        target,
+        addend,
+        subtract,
+        takes_address,
+    })
 }
 
 impl Placement {
-    /// Write one resolved relocation into the bands.
+    /// Write one resolved relocation into `out.bytes`, which holds the section's
+    /// disjoint slice of its band starting at `site == 0`.
     pub(super) fn apply(
         &self,
         arch: Arch,
-        objects: &[Arc<LinkMember>],
         slots: u64,
         reference: &Reference,
-        out: &mut Bands<'_>,
+        out: &mut SectionOut<'_>,
     ) -> Result<(), String> {
         let Reference {
             part,
@@ -240,18 +261,17 @@ impl Placement {
             subtract,
             takes_address,
         } = *reference;
-        let band = self.bands[&part];
-        let at = self.starts[&part] + site;
-        let field = match band {
-            Band::Text => at as usize,
-            Band::Data => (at - slots) as usize,
-        };
+        let section_start = self
+            .start_of(part)
+            .ok_or("a reference into a section the image does not hold")?;
+        let at = section_start + site;
+        let field = site as usize;
         match (kind, target) {
             (Use::Word, Target::Import(import)) if subtract.is_none() => {
                 // Only a slab link keeps such a word (`link_core` refuses it for a pack).
                 out.words.push(hirsel_mod::slab::Word {
                     site: offset32(at, "data")?,
-                    import: self.rows[&import],
+                    import: self.row_slot(import),
                     addend,
                 });
             }
@@ -267,7 +287,7 @@ impl Placement {
                     base,
                     addend,
                     at,
-                    &mut out.data[field..field + 8],
+                    &mut out.bytes[field..field + 8],
                     out.data_fixups,
                 )?;
             }
@@ -282,7 +302,7 @@ impl Placement {
                             offset,
                             addend,
                             0,
-                            slots + out.data.len() as u64,
+                            slots + out.data_len,
                             "AArch64 local-data",
                         )?,
                     }),
@@ -292,10 +312,10 @@ impl Placement {
                         *out.text_align = (*out.text_align).max(4096);
                         let target = offset
                             .checked_add_signed(addend)
-                            .filter(|&n| n <= out.text.len() as u64)
+                            .filter(|&n| n <= out.text_len)
                             .ok_or("AArch64 local address outside text")?;
                         let word: &mut [u8; 4] =
-                            (&mut out.text[field..field + 4]).try_into().unwrap();
+                            (&mut out.bytes[field..field + 4]).try_into().unwrap();
                         *word = kind
                             .patch_aarch64(u32::from_le_bytes(*word), at, target)
                             .ok_or("invalid AArch64 local-text instruction or address")?
@@ -305,20 +325,25 @@ impl Placement {
             }
             (Use::Branch, _) => {
                 let (to, offset) = match target {
-                    Target::Import(row) => (Band::Text, self.row_stubs[&row]),
+                    Target::Import(row) => (Band::Text, self.row_stub(row)),
                     other => self.place(other)?,
                 };
                 match (to, arch) {
                     (Band::Data, Arch::X86_64) => {
                         // x86-64 PIC `R_X86_64_PC32` addressing local data (`[rip + disp32]`).
                         // `S + A - P = (D + offset + addend + bias) - (T + at + bias)`.
-                        let section = objects[part.0].section(part.1)?;
-                        let fields: &[(u64, u8)] = match out.cold_rip_fields.as_deref_mut() {
-                            Some(slot) => match slot {
+                        let fields: &[(u64, u8)] = match &mut out.rip_source {
+                            RipSource::Cold {
+                                section,
+                                raw,
+                                cache,
+                            } => match cache {
                                 Some(fields) => fields,
-                                None => slot.insert(section.compute_rip_fields()?),
+                                None => cache.insert(section.compute_rip_fields(raw)?),
                             },
-                            None => section.rip_fields()?,
+                            RipSource::Retained { member, section } => {
+                                member.rip_fields(section)?
+                            }
                         };
                         let bias = fields
                             .binary_search_by_key(&site, |&(field, _)| field)
@@ -333,7 +358,7 @@ impl Placement {
                                 offset,
                                 addend,
                                 bias,
-                                slots + out.data.len() as u64,
+                                slots + out.data_len,
                                 "PC32",
                             )?,
                         });
@@ -345,7 +370,7 @@ impl Placement {
                         let Ok(value) = i32::try_from(distance) else {
                             return refuse("a branch farther than 2 GiB");
                         };
-                        out.text[field..field + 4].copy_from_slice(&value.to_le_bytes());
+                        out.bytes[field..field + 4].copy_from_slice(&value.to_le_bytes());
                     }
                     (Band::Text, Arch::Aarch64) => {
                         let distance = i128::from(offset) + i128::from(addend) - i128::from(at);
@@ -353,9 +378,9 @@ impl Placement {
                             return refuse("a branch farther than 128 MiB");
                         }
                         let word =
-                            u32::from_le_bytes(out.text[field..field + 4].try_into().unwrap());
+                            u32::from_le_bytes(out.bytes[field..field + 4].try_into().unwrap());
                         let word = word & 0xfc00_0000 | (distance >> 2) as u32 & 0x03ff_ffff;
-                        out.text[field..field + 4].copy_from_slice(&word.to_le_bytes());
+                        out.bytes[field..field + 4].copy_from_slice(&word.to_le_bytes());
                     }
                 }
             }
@@ -372,14 +397,14 @@ impl Placement {
                 };
                 if takes_address {
                     let (to, offset) = self.place(target)?;
-                    out.text[field - 2] = 0x8d;
+                    out.bytes[field - 2] = 0x8d;
                     match to {
                         Band::Text => {
                             let distance = offset as i64 - (at as i64 + i64::from(bias));
                             let Ok(value) = i32::try_from(distance) else {
                                 return refuse("code farther than 2 GiB");
                             };
-                            out.text[field..field + 4].copy_from_slice(&value.to_le_bytes());
+                            out.bytes[field..field + 4].copy_from_slice(&value.to_le_bytes());
                         }
                         Band::Data => out.text_fixups.push(Fixup {
                             site: fixed,
@@ -409,11 +434,13 @@ impl Placement {
 /// Decode the original executable section. ELF function symbols can omit private
 /// helpers. Restart at known function boundaries so padding before a symbol
 /// cannot change the decoding of that function.
-pub(super) fn x86_rip_fields(code: &[u8], boundaries: BTreeSet<usize>) -> Box<[(u64, u8)]> {
+pub(super) fn x86_rip_fields(code: &[u8], mut boundaries: Vec<usize>) -> Box<[(u64, u8)]> {
     use iced_x86::{Decoder, DecoderOptions, Register};
+    boundaries.sort_unstable();
+    boundaries.dedup();
     let mut fields = Vec::new();
     let mut start = 0;
-    for end in boundaries.iter().copied().chain([code.len()]) {
+    for end in boundaries.into_iter().chain([code.len()]) {
         let mut decoder =
             Decoder::with_ip(64, &code[start..end], start as u64, DecoderOptions::NONE);
         while decoder.can_decode() {

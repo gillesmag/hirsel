@@ -87,9 +87,13 @@ impl crate::code_admission::RuntimeRelease {
         drop(main_bytes);
 
         let phase = crate::meter::trace::span("Place verified projection");
+        let server_adapter_id =
+            crate::program_exports::adapter_identity(&placement.factory.identity);
+        let keep_all_decoded = options.backend == Backend::Llvm;
+        let mut precomputed_facts = (!keep_all_decoded).then(BTreeMap::new);
         let mut queue = std::collections::VecDeque::from([
             placement.activation.identity.clone(),
-            crate::program_exports::adapter_identity(&placement.factory.identity),
+            server_adapter_id.clone(),
         ]);
         let mut units = BTreeMap::new();
         let mut addresses = BTreeMap::new();
@@ -123,11 +127,7 @@ impl crate::code_admission::RuntimeRelease {
                     }
                 }
             }
-            let module = if options.backend == Backend::Llvm {
-                // The projection has already verified these bytes. Let LLVM bind
-                // the source map before keeping the decoded bodies for lowering.
-                crate::code_admission::AdmittedModule::verified_bytes(bytes, source.values.clone())
-            } else {
+            let module = if let Some(facts) = precomputed_facts.as_mut() {
                 if !source.values.is_empty() {
                     let bindings: Vec<_> = source
                         .values
@@ -136,7 +136,26 @@ impl crate::code_admission::RuntimeRelease {
                         .collect();
                     crate::instances::bind_values(&mut decoded.module, &bindings);
                 }
-                crate::code_admission::AdmittedModule::owned(decoded.module)
+                // Stream non-entry, non-view Core IR modules during Cranelift cold assembly:
+                // compute compact `Facts` now and drop the decoded `Module` immediately so
+                // `members.units` reloads bodies lazily from `body_source` without holding
+                // thousands of decoded IR modules resident at once.
+                let fact = place_members::Facts::compute(&decoded.module)?;
+                let keep_module = fact.view
+                    || identity == placement.factory.identity
+                    || identity == server_adapter_id
+                    || identity == placement.activation.identity;
+                facts.insert(identity.clone(), Arc::new(fact));
+                if keep_module {
+                    crate::code_admission::AdmittedModule::owned(decoded.module)
+                } else {
+                    drop(decoded);
+                    crate::code_admission::AdmittedModule::owned(hirsel_core_ir::Module::default())
+                }
+            } else {
+                // The projection has already verified these bytes. Let LLVM bind
+                // the source map before keeping the decoded bodies for lowering.
+                crate::code_admission::AdmittedModule::verified_bytes(bytes, source.values.clone())
             };
             units.insert(
                 identity,
@@ -150,6 +169,7 @@ impl crate::code_admission::RuntimeRelease {
             );
         }
         body_source.clear_pack_cache();
+        crate::working_sets::release_unused_pages();
         let export = crate::code_admission::ExportClosure {
             units,
             addresses: Arc::new(addresses),
@@ -167,6 +187,7 @@ impl crate::code_admission::RuntimeRelease {
             Default::default(),
             None,
             Some(body_source),
+            precomputed_facts,
             library.as_deref(),
         )
     }

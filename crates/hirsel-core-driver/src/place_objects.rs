@@ -18,6 +18,24 @@ use std::sync::{Mutex, OnceLock};
 
 pub(super) type Member = Arc<LinkMember>;
 
+/// A member handle carried between emission and linking: retained dev links keep
+/// decoded `LinkMember`s in memory, while cold Place links keep only the 40-byte
+/// CAS blob reference and stream object bytes in two passes during linking.
+#[derive(Clone)]
+pub(super) enum PlaceMember {
+    Loaded(Member),
+    Blob(Bare),
+}
+
+impl PlaceMember {
+    pub(super) fn as_loaded(&self) -> Option<&Member> {
+        match self {
+            Self::Loaded(member) => Some(member),
+            Self::Blob(_) => None,
+        }
+    }
+}
+
 const SCHEMA: u32 = 1;
 
 /// A stored unit: its object, the cleanup objects it requires by identity,
@@ -30,17 +48,18 @@ struct Record {
     anchored: Vec<(u32, u32)>,
 }
 
-/// A cleanup object in hand: its decoded member, and its blob when the
+/// A cleanup object in hand: its member handle, and its blob when the
 /// content store holds it.
 #[derive(Clone)]
 pub(super) struct Held {
-    pub(super) member: Member,
+    pub(super) member: PlaceMember,
     blob: Option<Bare>,
 }
 
 /// The cleanup objects of one build, each read or emitted once, by the first
 /// unit that requires it.
 pub(super) struct Cleanups<'a> {
+    pub(super) retain: bool,
     pub(super) prior: Option<&'a BTreeMap<(bool, ContentHash), Member>>,
     pub(super) store: &'a Store,
     pub(super) environment: ContentHash,
@@ -50,12 +69,14 @@ pub(super) struct Cleanups<'a> {
 
 impl<'a> Cleanups<'a> {
     pub(super) fn new(
+        retain: bool,
         prior: Option<&'a BTreeMap<(bool, ContentHash), Member>>,
         store: &'a Store,
         environment: ContentHash,
         reads: &'a super::place_members::Reads,
     ) -> Self {
         Self {
+            retain,
             prior,
             store,
             environment,
@@ -82,9 +103,15 @@ impl<'a> Cleanups<'a> {
             return held.clone().map(Some).map_err(NativeStop::Module);
         }
         let member = match self.prior.and_then(|p| p.get(&(optimized, identity))) {
-            Some(member) => member.clone(),
+            Some(member) => PlaceMember::Loaded(member.clone()),
             None => match self.store.get_blob(blob)? {
-                Some(bytes) => self.reads.decode(&bytes).map_err(NativeStop::Module)?,
+                Some(bytes) if self.retain => {
+                    PlaceMember::Loaded(self.reads.decode(&bytes).map_err(NativeStop::Module)?)
+                }
+                Some(bytes) => {
+                    drop(bytes);
+                    PlaceMember::Blob(blob)
+                }
                 None => return Ok(None),
             },
         };
@@ -115,18 +142,32 @@ impl<'a> Cleanups<'a> {
             let prior = self.prior.and_then(|p| p.get(&(optimized, identity)));
             Ok(match (prior, stored) {
                 (Some(member), stored) => Held {
-                    member: member.clone(),
+                    member: PlaceMember::Loaded(member.clone()),
                     blob: stored.map(|(bare, _)| bare),
                 },
-                (None, Some((bare, bytes))) => Held {
-                    member: self.reads.decode(&bytes)?,
-                    blob: Some(bare),
-                },
+                (None, Some((bare, bytes))) => {
+                    let member = if self.retain {
+                        PlaceMember::Loaded(self.reads.decode(&bytes)?)
+                    } else {
+                        drop(bytes);
+                        PlaceMember::Blob(bare)
+                    };
+                    Held {
+                        member,
+                        blob: Some(bare),
+                    }
+                }
                 (None, None) => {
                     let bytes = emit()?;
                     let bare = self.store.put_keyed_blob(key, &bytes).map_err(io)?;
+                    let member = if self.retain {
+                        PlaceMember::Loaded(self.reads.decode_shared(Arc::from(bytes))?)
+                    } else {
+                        drop(bytes);
+                        PlaceMember::Blob(bare)
+                    };
                     Held {
-                        member: self.reads.decode(&bytes)?,
+                        member,
                         blob: Some(bare),
                     }
                 }
@@ -169,7 +210,7 @@ impl hirsel_core_ir::source::CleanupObjects for Required<'_, '_> {
 /// binding's added items. None when the record, its object or any cleanup is
 /// missing or fails its check.
 pub(super) struct Stored {
-    pub(super) member: Member,
+    pub(super) member: PlaceMember,
     pub(super) definitions: BTreeMap<ContentHash, Held>,
     pub(super) anchored: Vec<(u32, u32)>,
 }
@@ -197,7 +238,12 @@ pub(super) fn read(
             None => return Ok(None),
         };
     }
-    let member = cleanups.reads.decode(&object).map_err(NativeStop::Module)?;
+    let member = if cleanups.retain {
+        PlaceMember::Loaded(cleanups.reads.decode(&object).map_err(NativeStop::Module)?)
+    } else {
+        drop(object);
+        PlaceMember::Blob(record.object)
+    };
     Ok(Some(Stored {
         member,
         definitions,
@@ -206,20 +252,21 @@ pub(super) fn read(
 }
 
 /// Store an emitted unit under `key`, unless a cleanup it requires is held
-/// only in the prior link (its bytes are not in hand).
+/// only in the prior link (its bytes are not in hand). Returns the stored object
+/// blob handle when written.
 pub(super) fn write(
     store: &Store,
     key: ContentHash,
     object: &[u8],
     definitions: &BTreeMap<ContentHash, Held>,
     anchored: Vec<(u32, u32)>,
-) -> io::Result<()> {
+) -> io::Result<Option<Bare>> {
     let Some(definitions) = definitions
         .iter()
         .map(|(&identity, held)| Some((identity, held.blob?)))
         .collect::<Option<Vec<_>>>()
     else {
-        return Ok(());
+        return Ok(None);
     };
     let object = store.put_blob(object)?;
     store.put_keyed(
@@ -230,5 +277,6 @@ pub(super) fn write(
             definitions,
             anchored,
         })?,
-    )
+    )?;
+    Ok(Some(object))
 }

@@ -1,0 +1,377 @@
+//! Prehashed symbol lookup tables, dense section placement maps, and parallel
+//! worker dispatch helpers for `module_link`.
+use super::*;
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hash, Hasher};
+
+/// A symbol name paired with its precomputed `FxHasher` digest so global table
+/// insertions and lookups never re-hash symbol bytes.
+#[derive(Clone, Copy)]
+pub(super) struct PrehashedName<'a> {
+    pub(super) hash: u64,
+    pub(super) bytes: &'a [u8],
+}
+
+impl<'a> PrehashedName<'a> {
+    pub(super) fn from_bytes(bytes: &'a [u8]) -> Self {
+        Self {
+            hash: fx_hash_bytes(bytes),
+            bytes,
+        }
+    }
+}
+
+impl PartialEq for PrehashedName<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.hash == other.hash && self.bytes == other.bytes
+    }
+}
+
+impl Eq for PrehashedName<'_> {}
+
+impl Hash for PrehashedName<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash);
+    }
+}
+
+#[derive(Default)]
+pub(super) struct IdentityHasher(u64);
+
+impl Hasher for IdentityHasher {
+    fn write(&mut self, _bytes: &[u8]) {
+        unreachable!("IdentityHasher hashes precomputed u64 digests only")
+    }
+
+    fn write_u64(&mut self, i: u64) {
+        self.0 = i;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+pub(super) type PrehashedMap<'a, V> =
+    HashMap<PrehashedName<'a>, V, BuildHasherDefault<IdentityHasher>>;
+
+pub(super) fn fx_hash_bytes(bytes: &[u8]) -> u64 {
+    let mut hasher = rustc_hash::FxHasher::default();
+    hasher.write(bytes);
+    hasher.finish()
+}
+
+struct LinkErr(String);
+
+impl From<std::io::Error> for LinkErr {
+    fn from(error: std::io::Error) -> Self {
+        Self(error.to_string())
+    }
+}
+
+impl From<String> for LinkErr {
+    fn from(error: String) -> Self {
+        Self(error)
+    }
+}
+
+pub(super) fn chunk_size_for(len: usize, min_chunk: usize) -> usize {
+    let jobs = hirsel_guard::jobs().max(1);
+    (len / (jobs * 4)).max(min_chunk)
+}
+
+pub(super) fn parallel_in_order<T: Send, R: Send>(
+    tasks: Vec<T>,
+    run: impl Fn(T) -> Result<R, String> + Sync,
+) -> Result<Vec<R>, String> {
+    hirsel_guard::in_order(tasks, |task| run(task).map_err(LinkErr))
+        .map_err(|LinkErr(message)| message)
+}
+
+pub(super) enum HeaderStore<'a> {
+    Loaded(&'a [Arc<LinkMember>]),
+    Streamed(Vec<MemberHeader>),
+}
+
+impl<'a> HeaderStore<'a> {
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Loaded(objects) => objects.len(),
+            Self::Streamed(headers) => headers.len(),
+        }
+    }
+
+    pub(super) fn get(&self, index: usize) -> &MemberHeader {
+        match self {
+            Self::Loaded(objects) => &objects[index].header,
+            Self::Streamed(headers) => &headers[index],
+        }
+    }
+}
+
+/// Immutable Pass-2 symbol/placement state shared across parallel worker threads.
+pub(super) struct ResolvedLink<'a> {
+    pub(super) headers: &'a HeaderStore<'a>,
+    pub(super) globals: PrehashedMap<'a, (usize, SymbolIndex, bool)>,
+    pub(super) at: Placement,
+    pub(super) imports: Imports,
+    pub(super) hosts: PrehashedMap<'a, u32>,
+}
+
+const BAND_NONE: u8 = 0;
+const BAND_TEXT: u8 = 1;
+const BAND_DATA: u8 = 2;
+
+#[derive(Clone, Copy, Default)]
+struct SectionPlace {
+    start: u64,
+    band: u8,
+}
+
+/// Where a link put its kept sections and slots. A retained layout keeps it to
+/// relocate a replaced section again without resolving a symbol.
+#[derive(Default)]
+pub(super) struct Placement {
+    /// Prefix sums of section counts per object (`len == member_count + 1`).
+    member_section_offsets: Vec<usize>,
+    /// Dense placement entry per `(object, dense_section_pos)`.
+    places: Vec<SectionPlace>,
+    /// Dense map from import row index to slot index, or `u32::MAX` if absent.
+    rows: Vec<u32>,
+    pub(super) row_count: u32,
+    pub(super) pointers: FxHashMap<Target, u32>,
+    /// Dense map from import row index to text stub offset, or `u64::MAX` if absent.
+    pub(super) row_stubs: Vec<u64>,
+}
+
+pub(super) fn resolve_symbol<'a>(
+    headers: &'a HeaderStore<'a>,
+    globals: &PrehashedMap<'a, (usize, SymbolIndex, bool)>,
+    imports: Imports,
+    mut host_lookup: impl FnMut(PrehashedName<'a>) -> u32,
+    object: usize,
+    symbol: SymbolIndex,
+    addend: i64,
+) -> Result<Target, String> {
+    let file = headers.get(object);
+    let mut found = file.symbol(symbol)?;
+    let mut home = object;
+    if found.global() || found.undefined() {
+        let name = file.symbol_hashed_name(found);
+        match globals.get(&name) {
+            Some(&(other, index, _)) => {
+                home = other;
+                found = headers.get(other).symbol(index)?;
+            }
+            None if imports == Imports::Host => {
+                return Ok(Target::Import(host_lookup(name)));
+            }
+            None => {
+                let name = String::from_utf8_lossy(name.bytes);
+                let Some(row) = hirsel_mod::row(&name) else {
+                    return refuse(format_args!("import {name} is not in the row table"));
+                };
+                let class = ROWS[row as usize].1;
+                if matches!(class, Class::Foreign | Class::Exec) {
+                    return refuse(format_args!("the release reaches {name}"));
+                }
+                if addend != 0 {
+                    return refuse(format_args!("an offset into import {name}"));
+                }
+                return Ok(Target::Import(row));
+            }
+        }
+    }
+    match found.home() {
+        SymbolSection::Absolute => Ok(Target::Absolute(found.address.wrapping_add_signed(addend))),
+        SymbolSection::Section(section) => {
+            let offset = found.address.checked_add_signed(addend);
+            match offset {
+                Some(offset) => {
+                    let pos = headers
+                        .get(home)
+                        .section_pos_opt(section.0)
+                        .unwrap_or(MISSING_SECTION);
+                    Ok(Target::Place((home, pos), offset))
+                }
+                None => refuse("a relocation before its section"),
+            }
+        }
+        other => refuse(format_args!("a symbol in {other:?}")),
+    }
+}
+
+impl<'a> ResolvedLink<'a> {
+    /// What `symbol` of `object` names, with `addend` applied to a place.
+    pub(super) fn resolve(
+        &self,
+        object: usize,
+        symbol: SymbolIndex,
+        addend: i64,
+    ) -> Result<Target, String> {
+        resolve_symbol(
+            self.headers,
+            &self.globals,
+            self.imports,
+            |name| {
+                *self
+                    .hosts
+                    .get(&name)
+                    .expect("Pass 1 recorded every reached host import")
+            },
+            object,
+            symbol,
+            addend,
+        )
+    }
+}
+
+impl Placement {
+    pub(super) fn new(headers: &HeaderStore<'_>) -> Self {
+        let mut offsets = Vec::with_capacity(headers.len() + 1);
+        let mut total = 0usize;
+        offsets.push(0);
+        for i in 0..headers.len() {
+            total += headers.get(i).sections().len();
+            offsets.push(total);
+        }
+        Self {
+            member_section_offsets: offsets,
+            places: vec![SectionPlace::default(); total],
+            rows: Vec::new(),
+            row_count: 0,
+            pointers: FxHashMap::default(),
+            row_stubs: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn dense_index(&self, part: Part) -> Option<usize> {
+        let (object, pos) = part;
+        let start = *self.member_section_offsets.get(object)?;
+        let end = *self.member_section_offsets.get(object + 1)?;
+        let idx = start.checked_add(pos)?;
+        (idx < end).then_some(idx)
+    }
+
+    #[inline]
+    pub(super) fn band_of(&self, part: Part) -> Option<Band> {
+        let place = self.places[self.dense_index(part)?];
+        match place.band {
+            BAND_TEXT => Some(Band::Text),
+            BAND_DATA => Some(Band::Data),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub(super) fn start_of(&self, part: Part) -> Option<u64> {
+        let place = self.places[self.dense_index(part)?];
+        (place.band != BAND_NONE).then_some(place.start)
+    }
+
+    #[inline]
+    pub(super) fn set_band(&mut self, part: Part, band: Band) {
+        let idx = self.dense_index(part).expect("valid kept section index");
+        self.places[idx].band = match band {
+            Band::Text => BAND_TEXT,
+            Band::Data => BAND_DATA,
+        };
+    }
+
+    #[inline]
+    pub(super) fn set_start(&mut self, part: Part, start: u64) {
+        let idx = self.dense_index(part).expect("valid kept section index");
+        self.places[idx].start = start;
+    }
+
+    pub(super) fn mark_row(&mut self, row: u32) {
+        let idx = row as usize;
+        if idx >= self.rows.len() {
+            self.rows.resize(idx + 1, u32::MAX);
+        }
+        self.rows[idx] = 0;
+    }
+
+    pub(super) fn mark_row_stub(&mut self, row: u32) {
+        let idx = row as usize;
+        if idx >= self.row_stubs.len() {
+            self.row_stubs.resize(idx + 1, u64::MAX);
+        }
+        self.row_stubs[idx] = 0;
+    }
+
+    pub(super) fn finalize_rows(&mut self) -> Vec<u32> {
+        let mut ordered = Vec::new();
+        for (row, slot) in self.rows.iter_mut().enumerate() {
+            if *slot != u32::MAX {
+                *slot = ordered.len() as u32;
+                ordered.push(row as u32);
+            }
+        }
+        self.row_count = ordered.len() as u32;
+        ordered
+    }
+
+    pub(super) fn finalize_row_stubs(&self) -> Vec<u32> {
+        self.row_stubs
+            .iter()
+            .enumerate()
+            .filter_map(|(row, &offset)| (offset != u64::MAX).then_some(row as u32))
+            .collect()
+    }
+
+    pub(super) fn finalize_pointers(&mut self) -> Vec<Target> {
+        let mut ordered: Vec<Target> = self.pointers.keys().copied().collect();
+        ordered.sort_unstable();
+        for (i, &target) in ordered.iter().enumerate() {
+            *self
+                .pointers
+                .get_mut(&target)
+                .expect("pointer key came from map") = i as u32;
+        }
+        ordered
+    }
+
+    #[inline]
+    pub(super) fn row_slot(&self, row: u32) -> u32 {
+        self.rows[row as usize]
+    }
+
+    #[inline]
+    pub(super) fn row_slot_opt(&self, row: u32) -> Option<u32> {
+        self.rows
+            .get(row as usize)
+            .copied()
+            .filter(|&slot| slot != u32::MAX)
+    }
+
+    #[inline]
+    pub(super) fn row_stub(&self, row: u32) -> u64 {
+        self.row_stubs[row as usize]
+    }
+
+    pub(super) fn place(&self, target: Target) -> Result<(Band, u64), String> {
+        let Target::Place(part, offset) = target else {
+            unreachable!("only a place has an offset")
+        };
+        let Some(idx) = self.dense_index(part) else {
+            return refuse("a reference into a section the image does not hold");
+        };
+        let place = self.places[idx];
+        let band = match place.band {
+            BAND_TEXT => Band::Text,
+            BAND_DATA => Band::Data,
+            _ => return refuse("a reference into a section the image does not hold"),
+        };
+        Ok((band, place.start + offset))
+    }
+
+    /// The data offset of the slot a pointer load of `target` reads.
+    pub(super) fn slot(&self, target: Target) -> u64 {
+        match target {
+            Target::Import(row) => 8 * u64::from(self.row_slot(row)),
+            _ => 8 * (u64::from(self.row_count) + u64::from(self.pointers[&target])),
+        }
+    }
+}

@@ -6,7 +6,7 @@ use std::ops::Range;
 #[derive(Default)]
 pub struct Layout {
     members: Vec<Arc<LinkMember>>,
-    ranges: BTreeMap<(usize, usize), (Band, Range<usize>)>,
+    ranges: FxHashMap<(usize, usize), (Band, Range<usize>)>,
     linked: Option<Linked>,
     text: Vec<u8>,
     data: Vec<u8>,
@@ -17,7 +17,7 @@ pub struct Layout {
 impl Layout {
     pub(super) fn new(
         members: &[Arc<LinkMember>],
-        ranges: BTreeMap<(usize, usize), (Band, Range<usize>)>,
+        ranges: FxHashMap<(usize, usize), (Band, Range<usize>)>,
         text: &[u8],
         data: &[u8],
     ) -> Self {
@@ -43,9 +43,9 @@ impl Layout {
 #[derive(Default)]
 pub(super) struct Names {
     /// The definition every global name resolved to.
-    pub(super) defined: BTreeMap<Box<[u8]>, (usize, usize)>,
+    pub(super) defined: FxHashMap<Box<[u8]>, (usize, usize)>,
     /// The names a member leaves undefined or more than one member defines.
-    pub(super) shared: BTreeSet<Box<[u8]>>,
+    pub(super) shared: FxHashSet<Box<[u8]>>,
 }
 
 struct Linked {
@@ -53,7 +53,7 @@ struct Linked {
     image: Image,
     at: Placement,
     references: Vec<Reference>,
-    applied: BTreeMap<Part, Applied>,
+    applied: FxHashMap<Part, Applied>,
     names: Names,
 }
 
@@ -87,7 +87,7 @@ impl Layout {
         image: &Image,
         at: Placement,
         references: Vec<Reference>,
-        applied: BTreeMap<Part, Applied>,
+        applied: FxHashMap<Part, Applied>,
         names: Names,
     ) {
         self.linked = Some(Linked {
@@ -147,14 +147,14 @@ impl Layout {
         let read = |name: &[u8]| {
             linked.names.shared.contains(name) || name.ends_with(suffix) || rooted(name)
         };
-        let mut renamed = BTreeSet::new();
+        let mut renamed = FxHashSet::default();
         let mut patches = Vec::new();
         for (object, (prior, next)) in self.members.iter().zip(members).enumerate() {
             if Arc::ptr_eq(prior, next) {
                 continue;
             }
-            if prior.format != next.format
-                || prior.arch != next.arch
+            if prior.format() != next.format()
+                || prior.arch() != next.arch()
                 || prior.symbols().len() != next.symbols().len()
                 || prior.sections().len() != next.sections().len()
             {
@@ -179,7 +179,7 @@ impl Layout {
                 }
                 // A sized function's name is its span's name in the image.
                 if old.undefined()
-                    || prior.sections().iter().any(|(_, section)| {
+                    || prior.sections().iter().any(|section| {
                         section
                             .functions
                             .iter()
@@ -198,8 +198,8 @@ impl Layout {
                     return Err("a member renamed a global another resolution reads");
                 }
             }
-            for &(index_u32, ref old) in prior.sections() {
-                let index = index_u32 as usize;
+            for (pos, old) in prior.sections().iter().enumerate() {
+                let index = old.index as usize;
                 let section = next
                     .section(index)
                     .map_err(|_| "a member's section moved")?;
@@ -217,8 +217,8 @@ impl Layout {
                 let Some((band, range)) = self.ranges.get(&key) else {
                     continue;
                 };
-                let raw = section
-                    .bytes()
+                let raw = next
+                    .section_bytes(section)
                     .map_err(|_| "a member's section has no bytes")?;
                 let original = match band {
                     Band::Text => &self.text[range.clone()],
@@ -234,13 +234,15 @@ impl Layout {
                 let relocated = if section.relocations.is_empty() {
                     None
                 } else {
-                    match next.format {
-                        ObjectFormat::Elf => Some(
+                    match next.format() {
+                        ObjectFormat::Elf => Some((
+                            object,
+                            section,
                             linked
                                 .applied
-                                .get(&(object, index))
+                                .get(&(object, pos))
                                 .ok_or("a changed section has no retained references")?,
-                        ),
+                        )),
                         // A Mach-O relocation reads its addend from the bytes it
                         // relocates, so the retained references name the old ones.
                         ObjectFormat::MachO => {
@@ -257,32 +259,38 @@ impl Layout {
             data_align: image.header.data_align,
             ..header
         };
-        let slots = 8 * linked.at.rows.len() as u64;
+        let slots = 8 * u64::from(linked.at.row_count);
+        let text_len = image.text.len() as u64;
+        let data_len = image.data.len() as u64;
         let mut text_align = u64::from(image.header.text_align);
         for (band, range, raw, relocated) in patches {
             let bytes = match band {
-                Band::Text => &mut image.text,
-                Band::Data => &mut image.data,
+                Band::Text => &mut image.text[range],
+                Band::Data => &mut image.data[range],
             };
-            bytes[range].copy_from_slice(raw);
-            let Some(applied) = relocated else {
+            bytes.copy_from_slice(raw);
+            let Some((object, section, applied)) = relocated else {
                 continue;
             };
             let (mut text_fixups, mut data_fixups, mut words) =
                 (Vec::new(), Vec::new(), Vec::new());
             for reference in &linked.references[applied.references.clone()] {
-                let mut out = Bands {
-                    text: &mut image.text,
-                    data: &mut image.data,
+                let mut out = relocation::SectionOut {
+                    bytes,
+                    text_len,
+                    data_len,
                     text_fixups: &mut text_fixups,
                     data_fixups: &mut data_fixups,
                     words: &mut words,
                     text_align: &mut text_align,
-                    cold_rip_fields: None,
+                    rip_source: relocation::RipSource::Retained {
+                        member: &members[object],
+                        section,
+                    },
                 };
                 linked
                     .at
-                    .apply(header.target.arch(), members, slots, reference, &mut out)
+                    .apply(header.target.arch(), slots, reference, &mut out)
                     .map_err(|_| "a retained reference no longer applies")?;
             }
             if text_fixups.len() != applied.text_fixups.len()
@@ -300,35 +308,30 @@ impl Layout {
     }
 }
 
-pub(super) fn append(
+pub(super) fn copy_retained_section(
     previous: Option<&Layout>,
-    next: Option<&mut BTreeMap<(usize, usize), (Band, Range<usize>)>>,
-    destination: &mut Vec<u8>,
+    next: &mut FxHashMap<(usize, usize), (Band, Range<usize>)>,
+    destination: &mut [u8],
+    range: Range<usize>,
     band: Band,
     member: &Arc<LinkMember>,
-    index: usize,
     section: &Section,
 ) -> Result<(), String> {
-    let key = (Arc::as_ptr(member) as usize, index);
-    let start = destination.len();
+    let key = (Arc::as_ptr(member) as usize, section.index as usize);
     if let Some(previous) = previous
-        && let Some((band, range)) = previous.ranges.get(&key)
+        && let Some((prev_band, prev_range)) = previous.ranges.get(&key)
     {
-        let source = match band {
+        let source = match prev_band {
             Band::Text => &previous.text,
             Band::Data => &previous.data,
         };
-        destination.extend_from_slice(&source[range.clone()]);
+        destination.copy_from_slice(&source[prev_range.clone()]);
     } else {
-        let bytes = section.bytes()?;
-        if band == Band::Data && bytes.is_empty() {
-            destination.resize(start + section.size as usize, 0);
-        } else {
-            destination.extend_from_slice(bytes);
+        let bytes = member.section_bytes(section)?;
+        if !(band == Band::Data && bytes.is_empty()) {
+            destination.copy_from_slice(bytes);
         }
     }
-    if let Some(next) = next {
-        next.insert(key, (band, start..destination.len()));
-    }
+    next.insert(key, (band, range));
     Ok(())
 }
