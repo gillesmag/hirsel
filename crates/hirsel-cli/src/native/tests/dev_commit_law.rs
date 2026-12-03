@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn dev_save_pack_commit_budget() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::dedicated();
     let (seeded, _, store) = seed_old(&fixture);
     fixture.trace_commit = true;
     let mut dev = fixture.dev("pack-budget", &["--set", "host.dev.rescan=3600000"]);

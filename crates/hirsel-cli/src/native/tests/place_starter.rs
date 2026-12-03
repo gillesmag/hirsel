@@ -9,7 +9,7 @@ use std::{
 
 const LINK: &str = "hirsel dev listen service=link address=";
 
-fn checked(command: &mut Command) {
+pub(super) fn checked(command: &mut Command) {
     eprintln!("{command:?} started");
     let started = Instant::now();
     let output = command

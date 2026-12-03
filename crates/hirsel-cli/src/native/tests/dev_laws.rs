@@ -35,9 +35,22 @@ struct Fixture {
     allowance: String,
     cc: PathBuf,
     trace_commit: bool,
+    dev_args: &'static [&'static str],
 }
 
 impl Fixture {
+    /// The install laws execute each generation's seed/probe and interrupt its install process.
+    /// A loopback UDP bind grant selects the dedicated executor for those generations.
+    fn dedicated() -> Self {
+        Self {
+            dev_args: &[
+                "--grant",
+                "Net=Listen 127.0.0.1/32 0-65535;UdpBind 127.0.0.1/32 32000-32000",
+            ],
+            ..Self::new()
+        }
+    }
+
     fn new() -> Self {
         let law = PackageLaw::new();
         let options = super::native_options(
@@ -47,17 +60,12 @@ impl Fixture {
         );
         let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata");
         // Match the workspace seeded by //:dev-fixture-cache.
-        let laid = Command::new("/bin/sh")
-            .arg(testdata.join("dev_fixture.sh"))
-            .arg(&law.libraries)
-            .arg(&testdata)
-            .arg(law.dir.path())
-            .output()
-            .unwrap();
-        assert!(
-            laid.status.success(),
-            "{}",
-            String::from_utf8_lossy(&laid.stderr)
+        place_starter::checked(
+            Command::new("/bin/sh")
+                .arg(testdata.join("dev_fixture.sh"))
+                .arg(&law.libraries)
+                .arg(&testdata)
+                .arg(law.dir.path()),
         );
         let seed = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -97,6 +105,7 @@ impl Fixture {
             allowance: ALLOWANCE.to_string(),
             cc,
             trace_commit: false,
+            dev_args: &[],
         };
         fixture.release(0);
         fixture
@@ -161,6 +170,7 @@ impl Fixture {
             .arg(self.law.path("libraries"))
             .arg("--platform-host")
             .arg(place_starter::platform_host())
+            .args(self.dev_args)
             .args(args)
             .current_dir(self.law.dir.path())
             .env("XDG_RUNTIME_DIR", self.law.path("run"))
@@ -505,7 +515,7 @@ fn restore_predecessor(
 
 #[test]
 fn package_dev_s1_recovers_before_state_publication_and_after_refused_edits() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::dedicated();
     fixture.prepare_faults();
     let (before_state, cut) = fixture.fault("before-state", "hold-state");
     before_state.interrupt_at(&cut);
@@ -537,7 +547,7 @@ fn package_dev_s1_recovers_before_state_publication_and_after_refused_edits() {
 
 #[test]
 fn package_dev_s1_recovers_before_store_install() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::dedicated();
     fixture.prepare_faults();
     let (old_ref, old_image, id) = seed_old(&fixture);
 
@@ -560,7 +570,7 @@ fn package_dev_s1_recovers_before_store_install() {
 
 #[test]
 fn package_dev_s1_persistence_and_fencing() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::dedicated();
     let (old_ref, old_image, id) = seed_old(&fixture);
     let (new_ref, new_image, version) = activate_release_two(&fixture, &old_ref);
 
@@ -589,7 +599,7 @@ fn package_dev_s1_persistence_and_fencing() {
 
 #[test]
 fn package_dev_s1_recovers_after_store_install() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::dedicated();
     fixture.prepare_faults();
     let (old_ref, old_image, id) = seed_old(&fixture);
     let (new_ref, new_image, _) = activate_release_two(&fixture, &old_ref);
@@ -770,7 +780,7 @@ fn package_dev_s1_store_ownership() {
 // unchanged; NEW's head then runs attempt n + 1 on NEW's code, once.
 #[test]
 fn package_dev_releases_held_runs() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::dedicated();
     fixture.prepare_faults();
     let mut old = fixture.dev("old", &[]);
     old.wait_for(PUBLIC);
