@@ -190,30 +190,56 @@ hfl_touch:
         let bytes = std::fs::read(dir.path().join(archive)).unwrap();
         append_archive(bytes, archive, &[], &runtime, &link_recipe(target))
     };
-    for (target, base, auxv, tls) in [
-        ("x86_64-unknown-linux-gnu", "2.2.5", "2.16", "2.3"),
-        ("aarch64-unknown-linux-gnu", "2.17", "2.17", "2.17"),
+    for (target, base, auxv, tls, eventfd_ver, pipe2_ver) in [
+        (
+            "x86_64-unknown-linux-gnu",
+            "2.2.5",
+            "2.16",
+            "2.3",
+            "2.7",
+            "2.9",
+        ),
+        (
+            "aarch64-unknown-linux-gnu",
+            "2.17",
+            "2.17",
+            "2.17",
+            "2.17",
+            "2.17",
+        ),
     ] {
-        let error = link(target, "dlsym.a", ".quad dlsym").unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "FFI-3: archive dlsym.a of ffi_laws@1/native for {target}: member laws.o imports dlsym, which no admitted input defines"
-            )
-        );
+        for refused in [
+            "dlsym",
+            "_setjmp",
+            "longjmp",
+            "ceilf",
+            "getaddrinfo",
+            "open",
+            "mprotect",
+            "getenv",
+            "strcpy",
+        ] {
+            let archive = format!("{refused}.a");
+            let error = link(target, &archive, &format!(".quad {refused}")).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "FFI-3: archive {archive} of ffi_laws@1/native for {target}: member laws.o imports {refused}, which no admitted input defines"
+                )
+            );
+        }
         let mut imports = String::new();
         for (symbol, version) in [
-            ("ceilf", base),
-            ("expf", "2.27"),
-            ("floorf", base),
             ("logf", "2.27"),
             ("sqrtf", base),
             ("roundf", base),
             ("llrint", base),
-            ("_setjmp", base),
-            ("longjmp", base),
             ("getauxval", auxv),
             ("__tls_get_addr", tls),
+            ("eventfd", eventfd_ver),
+            ("memfd_create", "2.27"),
+            ("pipe", base),
+            ("pipe2", pipe2_ver),
         ] {
             writeln!(
                 imports,

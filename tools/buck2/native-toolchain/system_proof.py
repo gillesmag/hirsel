@@ -86,8 +86,8 @@ def glibc_math_abi(clang, kit, work, targets):
         target = manifest[triple]
         loader = Path(target["interpreter"]).name
         imports = [
-            ("libc.so.6", rows["libc.so.6"], {"_setjmp", "longjmp", "getauxval"}),
-            ("libm.so.6", rows["libm.so.6"], {"ceilf", "expf", "floorf", "logf", "sqrtf", "roundf", "llrint"}),
+            ("libc.so.6", rows["libc.so.6"], {"getauxval", "eventfd", "memfd_create", "pipe", "pipe2"}),
+            ("libm.so.6", rows["libm.so.6"], {"logf", "sqrtf", "roundf", "llrint"}),
             (loader, rows[loader], {"__tls_get_addr"}),
         ]
         obj = work / f"{triple}-glibc-math-abi.o"
