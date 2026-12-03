@@ -679,12 +679,13 @@ fn serve_edits(run: &mut Run, mut dev: Dev, source_libraries: bool, store: PathB
                     1
                 );
             }
+            let launcher = attempt
+                .phases
+                .iter()
+                .find(|trace| trace["pid"] == supervisor)
+                .expect("the dev launcher reported phases");
+            let published = phase_ns(launcher, "resident published", "mark");
             if revision > 1 {
-                let launcher = attempt
-                    .phases
-                    .iter()
-                    .find(|trace| trace["pid"] == supervisor)
-                    .expect("the dev launcher reported phases");
                 let admitted = phase_ns(launcher, "assemble/admit", "end");
                 let activated = phase_ns(launcher, "activate", "end");
                 let compiler = attempt
@@ -697,7 +698,7 @@ fn serve_edits(run: &mut Run, mut dev: Dev, source_libraries: bool, store: PathB
                 let terminal = attempt.client["terminal_ns"].as_u64().unwrap();
                 let done = terminal.max(replied);
                 assert!(saved <= checked && checked <= admitted);
-                assert!(admitted <= activated && activated <= done);
+                assert!(admitted <= published && published <= activated && activated <= done);
                 let (serving, total) = if write {
                     ("transact_serving", "transact_total")
                 } else {

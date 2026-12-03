@@ -280,6 +280,7 @@ impl Supervisor<'_> {
                 if let Err(error) = packed.publish(digest, stopped) {
                     return self.recover_stage(pending, error);
                 }
+                hirsel_core_driver::meter::trace::mark("resident published");
                 let proof = PlaceReady {
                     version,
                     release: digest.to_vec(),
