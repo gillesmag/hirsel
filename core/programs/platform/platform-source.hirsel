@@ -413,24 +413,171 @@ fn sweep_group_blobs(mut tx: store.Tx, t: Tables, name: String, incarnation: u64
     sweep_blobs(mut tx, t, incarnation, kept)
 }
 
-// The manifest request d installs: its source's, or none for another input.
+// Extract the canonical desired bytes for group `name` from a `hirsel.deploy.desired.v1`
+// declaration so sibling changes in a multi-member Stack do not invalidate unchanged members.
+// Falls back to `desired` verbatim when the declaration has a single row or is opaque bytes.
+fn member_desired(name: String, desired: Bytes) -> Bytes {
+    let Ok(text) = string.from_utf8(clone(desired)) else {
+        return clone(desired)
+    }
+    let mut parts: List[String] = list.new()
+    let parsed = std.json.decode(text, scoped fn(s: String, mut c: std.json.Cursor) -> Result[
+        Option[String], std.json.Error] {
+        std.json.list_of(mut parts, s, mut c, scoped fn(item_s: String, mut ic: std.json.Cursor) ->
+            Result[String, std.json.Error] {
+            let raw = std.json.read_raw(item_s, mut ic)?
+            Ok(string.from(raw))
+        })?
+        if list.len(parts) != 2u64 || parts[0u64] != "\"hirsel.deploy.desired.v1\"" {
+            return Ok(None)
+        }
+        let rows_text = view parts[1u64]
+        let row = std.json.decode(rows_text, scoped fn(rs: String, mut rc: std.json.Cursor) ->
+            Result[(u64, Option[String]), std.json.Error] {
+            std.json.record_of(rs, mut rc, (0u64, None), scoped fn(key: String, os: String,
+                mut oc: std.json.Cursor, mut acc: (u64, Option[String])) -> Result[(),
+                std.json.Error] {
+                acc.0 += 1u64
+                if key == name {
+                    let raw = std.json.read_raw(os, mut oc)?
+                    acc.1 = Some(string.from(raw))
+                } else {
+                    std.json.skip_value(os, mut oc)?
+                }
+                Ok(())
+            })
+        })?
+        let (count, found) = take row
+        if count > 1u64 {
+            return Ok(take found)
+        }
+        Ok(None)
+    })
+    match parsed {
+        Ok(Some(take row_json)) => string.into_bytes(take row_json),
+        _ => clone(desired),
+    }
+}
+
+// Canonical digest of a single group's full desired release state: host bindings,
+// Place classes, Foreign/Exec approval lines, and its own desired catalog row.
+fn release_desired_digest(name: String, spec: operator.Registration, foreign: List[String],
+    exec: List[String]) -> Bytes {
+    let mut policy = group_policy(spec)
+    policy.desired = member_desired(name, spec.desired)
+    let payload: (String, operator.Registration, List[operator.ClassLine], List[String], List[
+        String]) = ("hirsel.host.release.desired.v1", take policy, clone(spec.classes), clone(
+        foreign), clone(exec))
+    digest_of(plan_bytes(payload))
+}
+
+fn installed_recipe_of(r: RequestRow) -> Bytes {
+    match r.input {
+        AttestedInput(root, _) => clone(root),
+        PublicationInput(root) => clone(root),
+        SourceInput(manifest) => match r.admission_plan {
+            Some(facts) => match facts.root {
+                Some(root) => clone(root),
+                None => digest_of(manifest),
+            },
+            None => digest_of(manifest),
+        },
+        RecoveredInput(_) => match r.admission_plan {
+            Some(facts) => match facts.root {
+                Some(root) => clone(root),
+                None => list.new(),
+            },
+            None => list.new(),
+        },
+    }
+}
+
+// Returns `Some((recipe, desired_digest))` when group `name` is already active at the
+// exact desired release requested by a Begin, with no pending class template rollout.
+fn group_already_at(h: Host, name: String, row: GroupRow, input: operator.BeginInput, foreign: List[
+    String], exec: List[String], spec: operator.Registration) -> Option[(Bytes, Bytes)] waits {
+    if list.len(row.assembly) == 0u64 || list.len(row.recipe) != 32u64 || list.len(
+        row.desired_digest) != 32u64 || list.len(spec.desired) == 0u64 {
+        return None
+    }
+    if !is_none(row.retiring) || !is_none(row.class) || !is_none(row.recovery) || registering(h,
+        name) {
+        return None
+    }
+    if !same_bindings(name, row, spec) {
+        return None
+    }
+    let Ok(live) = live_classes(h, name) else {
+        return None
+    }
+    if !is_none(class_reshaped(live, spec.classes)) {
+        return None
+    }
+    let Ok((grants, _)) = class_changes(h, name, live, row.tenant, row.store, spec.classes) else {
+        return None
+    }
+    if list.len(grants.added) != 0u64 || list.len(grants.dropped) != 0u64 {
+        return None
+    }
+    for (_, c) in live {
+        if !is_none(c.ending) || !is_none(c.pending) {
+            return None
+        }
+        if let FixedTemplate(_) = c.template {
+            if is_none(c.image) {
+                return None
+            }
+        }
+    }
+    let recipe_matches = match input {
+        AttestedBegin(r, _) => r == row.recipe,
+        PublicationBegin(r) => r == row.recipe,
+        SourceBegin(manifest, false) => row.source == Some(clone(manifest)),
+        SourceBegin(_, true) => false,
+    }
+    if !recipe_matches {
+        return None
+    }
+    let desired_digest = release_desired_digest(name, spec, foreign, exec)
+    if desired_digest != row.desired_digest {
+        return None
+    }
+    Some((clone(row.recipe), take desired_digest))
+}
+
+// The manifest, recipe and desired-state digest request d installs.
 fn select_input(mut g: GroupRow, tx: store.Tx, t: Tables, d: Bytes) -> Result[(), Refused] {
     let Some(r) = st(store.fetch(tx, t.requests, d))? else {
         g.source = None
+        g.recipe = list.new()
+        g.desired_digest = list.new()
         return Ok(())
     }
     g.source = match r.input {
         SourceInput(b) => Some(clone(b)),
         _ => None,
     }
+    g.recipe = installed_recipe_of(r)
     match operator.decode_ask(r.begin) {
-        Some(BeginAsk(_, _, _, _, _, spec, _)) => {
+        Some(BeginAsk(_, _, _, foreign, exec, spec, _)) => {
             g.desired = clone(spec.desired)
+            g.desired_digest = if list.len(spec.desired) > 0u64 {
+                release_desired_digest(spec.name, spec, foreign, exec)
+            } else {
+                list.new()
+            }
         },
-        Some(RegisterAsk(_, spec, _, _, _, _, _)) => {
+        Some(RegisterAsk(_, spec, _, foreign, exec, _, _)) => {
             g.desired = clone(spec.desired)
+            g.desired_digest = if list.len(spec.desired) > 0u64 {
+                release_desired_digest(spec.name, spec, foreign, exec)
+            } else {
+                list.new()
+            }
         },
-        _ => (),
+        _ => {
+            g.desired_digest = list.new()
+        },
     }
     Ok(())
 }

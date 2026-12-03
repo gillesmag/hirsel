@@ -471,6 +471,8 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             "creating a group from an attested recipe requires --set deploy.trusted=true",
         ));
     }
+    let subject_name = subject.name.clone();
+    let subject_generation = subject.generation;
     let ask = save_intent(
         &loc,
         &d,
@@ -494,6 +496,10 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         plan,
     }
     .run(&ask, env)?;
+    if env.outcome["kind"] == "AlreadyAt" {
+        env.target["group"] = json!(subject_name);
+        env.target["incarnation"] = json!(subject_generation.to_string());
+    }
     if let Some(approve) = approve.as_ref() {
         decision::auto_approve(
             &target,

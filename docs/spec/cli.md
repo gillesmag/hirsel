@@ -412,6 +412,7 @@ can reach confirmation. A mismatch or incomplete closure leaves the installed
 release in place and the request records an Invalid failure. An authorized Wire
 exchange uses the same frames, request ID and receipt as the Unix socket.
 An ordinary deployment can proceed as soon as policy clears its effects. A hold returns 75. An explicit plan returns 0 at the hold with effect `none`.
+If the target group is already active at the exact submitted recipe and desired release state (bindings, classes, approvals and desired row), the host answers `AlreadyAt { recipe, desired_digest }` immediately without opening an admission or creating a new operation; `hirsel deploy` (including `--wait`, `--json`, `--approve`, and unchanged members of a Stack deploy) exits `0` with outcome `AlreadyAt` and effect `none`. Submitting an already-recorded `--request-id` still replays that request's recorded outcome.
 
 The host binds a loopback listener on an available port and uses `STATE/groups/NAME` as its working
 directory, with its store in `live` and recordings in `recordings`. Operator settings

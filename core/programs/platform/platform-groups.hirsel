@@ -318,7 +318,7 @@ fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[B
         incarnation: meta.next_incarnation, retiring: None, args: clone(spec.args),
         record: clone(spec.record), packages: list.new(), source: None, class: clone(class),
         class_template: None, class_root_limit: 0u64, class_binding: list.new(), open_binding: None,
-        desired: list.new())
+        desired: list.new(), recipe: list.new(), desired_digest: list.new())
     if let Some(selected) = restore {
         enroll_restored_bucket(mut tx, t, spec.name, mut g, 0u64, selected)?
     }
@@ -369,7 +369,7 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         record: clone(spec.record), packages: list.new(), source: None, class: None,
         class_template: None, class_root_limit: 0u64, class_binding: list.new(),
         open_binding: Some(Binding(identity: take identity, n_place: max, bucket_cutover: true)),
-        desired: list.new())
+        desired: list.new(), recipe: list.new(), desired_digest: list.new())
     let groups: std.codec.Codec[GroupRow] = std.codec.of()
     let wakes: std.codec.Codec[WakeRow] = std.codec.of()
     let stores: std.codec.Codec[String] = std.codec.of()
@@ -537,4 +537,27 @@ fn host_config(h: Host) -> Result[LiveLimits, Refused] waits {
         Some(c) => Ok(c),
         None => Error(Missing("config"))
     }
+}
+
+pub fn status(h: Host) -> Status waits {
+    let mut dirty = 0u64
+    let mut max_places = 0u64
+    if let Ok(Some(m)) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db),
+        h.t.meta, 0u64) {
+        dirty = m.dirty
+    }
+    if let Ok(Some(c)) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db),
+        h.t.config, 0u64) {
+        max_places = c.max_places
+    }
+    let mut failing: List[Failing] = list.new()
+    for (name, v) in h.vol {
+        if v.failing {
+            list.push(mut failing, Failing(name: string.from(name), count: v.count,
+                retry_at: v.retry_at, last: failing_last(h, name, v.last)))
+        }
+    }
+    let queued: List[Queued] = clone(h.queue)
+    Status(dirty: dirty, max_places: max_places, probes: h.probes, due_wakes: h.due_wakes,
+        arrival_wakes: h.arrival_wakes, queued: take queued, failing: take failing)
 }

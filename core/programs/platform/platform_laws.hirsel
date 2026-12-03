@@ -55,6 +55,14 @@ fn image_two() -> Bytes {
     b
 }
 
+fn image_three() -> Bytes {
+    let mut b: Bytes = list.with_capacity(32u64)
+    for _ in 0u64 .. 32u64 {
+        list.push(mut b, 11u8)
+    }
+    b
+}
+
 // Hands each request to the fake launcher in order and applies each event it answers in
 // stream order; the host's answering requests join the end of the queue.
 fn pump(mut r: Rig, take reqs: List[launcher.Request]) waits {
@@ -1361,7 +1369,8 @@ fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
                         claim_attempt: list.new(), moved: list.new(), incarnation: 1000000u64 + i,
                         retiring: None, args: list.new(), record: None, packages: list.new(),
                         source: None, class: None, class_template: None, class_root_limit: 0u64,
-                        class_binding: list.new(), open_binding: None, desired: list.new())
+                        class_binding: list.new(), open_binding: None, desired: list.new(),
+                        recipe: list.new(), desired_digest: list.new())
                     st(store.put(mut tx, call_env.3.groups, name, g))?
                     let at: Option[u64] = if i < call_env.0 {
                         Some(T0 + 10u64)

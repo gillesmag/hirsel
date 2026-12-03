@@ -25,13 +25,13 @@ fn operator_request_identity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let planned = begin_input(mut b, first, AttestedBegin(image_two(), b"recipe"), true)
     expect(errored(b, planned, ConflictClass) && admits(b) == 0u64,
         "a different completion policy changed the recorded intent")
-    let cut = begin_new(mut b)
+    let second = request_id(b.conns + 1u64)
+    let cut = begin_with(mut b, second, AttestedInput(image_three(), b"recipe"))
     let a1 = b.a
     expect(admits(b) == 1u64, "L49: a new request ID did not admit")
     hang_up(mut b, cut)
     expect(released(b, a1), "L49: an upload cut off before its end kept its attempt")
-    let second: Bytes = clone(b.req)
-    let _ = begin_with(mut b, second, AttestedInput(image_two(), b"recipe"))
+    let _ = begin_with(mut b, second, AttestedInput(image_three(), b"recipe"))
     expect(admits(b) == 2u64 && !same_attempt(a1, b.a),
         "L49: the repeated Begin did not admit again under a fresh attempt")
     // The second request reaches its own deploy row; the first's Status is unchanged.
@@ -690,5 +690,82 @@ fn observing_a_parked_place_leaves_it_parked(c: Clock, rnd: Random) -> Result[()
     expect(list.len(r.asked) == requests && launches(r, "p") == 1u64 && is_clean(r, "p"),
         "observing a parked place woke it or took its lease")
     unplug(mut r)
+    Ok(())
+}
+
+fn already_at_on(r: Rig, conn: u64) -> Option[(Bytes, Bytes)] {
+    for x in got_on(r, conn) {
+        if let AlreadyAtAnswer(recipe, desired_digest) = x {
+            return Some((clone(recipe), clone(desired_digest)))
+        }
+    }
+    None
+}
+
+// B8 idempotence receipt: once a group installs `(recipe, desired_digest)`, a repeated
+// Begin with a new request ID returns `AlreadyAt` with zero admission and no RequestRow,
+// while `--request-id` dedup still replays the original installed request, and any change
+// to recipe, desired catalog bytes, or Foreign/Exec approvals admits normally.
+@test
+fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "g", "t")
+    op_wake(mut r, "g")
+    let old = last(r, "g")
+    let go = prepared(mut r, old)
+    pump(mut r, take go)
+    answer(mut r, old, PlaceInstalled(2u64, true))
+    let first: Bytes = clone(r.req)
+    expect(is_installed(phase_on(r, r.conn)), "B8: initial deploy did not install")
+    // Restart to confirm installed recipe & desired_digest survive durably in the catalog.
+    let mut b = restart(take r, 4u64)
+    let expected_spec = fixture_policy(b, "g")
+    let expected_digest = release_desired_digest("g", expected_spec, list.new(), list.new())
+    // 1. New request ID with identical (recipe, desired_digest) -> AlreadyAt, 0 admits, no RequestRow.
+    let dup_id = request_id(901u64)
+    let dup_conn = begin_with(mut b, dup_id, AttestedInput(image_two(), b"recipe"))
+    let Some((got_recipe, got_digest)) = already_at_on(b, dup_conn) else {
+        fail("B8: identical redeploy did not return AlreadyAt")
+    }
+    expect(got_recipe == image_two() && got_digest == expected_digest && admits(b) == 0u64,
+        "B8: AlreadyAt carried wrong recipe/digest or triggered admission")
+    send(mut b, 902u64, StatusAsk(clone(dup_id)))
+    expect(errored(b, 902u64, UnknownRequestClass), "B8: AlreadyAt created a redundant RequestRow")
+    // 2. Original request ID still replays InstalledPhase (--request-id dedup preserved).
+    let replay = begin_with(mut b, first, AttestedInput(image_two(), b"recipe"))
+    expect(is_installed(phase_on(b, replay)) && admits(b) == 0u64,
+        "B8: original request ID did not replay Installed")
+    // 3. Changing desired catalog bytes triggers a normal admission (not AlreadyAt).
+    let mut changed_spec = fixture_policy(b, "g")
+    changed_spec.desired = b"changed desired policy"
+    let target_desired = must(subject_of(b.h, "g"), "read subject")
+    b.conns += 1u64
+    let desired_conn = b.conns
+    send(mut b, desired_conn, BeginAsk(request_id(903u64), take target_desired,
+        AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), take changed_spec, false))
+    expect(is_none(already_at_on(b, desired_conn)) && admits(b) == 1u64,
+        "B8: changed desired policy falsely returned AlreadyAt")
+    hang_up(mut b, desired_conn)
+    b.now = Now(wall_ms: b.now.wall_ms + DEFAULT_ADMISSION_MS + 1u64, mono_ns: b.now.mono_ns)
+    // 4. Changing Foreign/Exec approvals triggers a normal admission (not AlreadyAt).
+    let target_foreign = must(subject_of(b.h, "g"), "read subject")
+    let mut foreign_lines: List[String] = list.new()
+    list.push(mut foreign_lines, "Foreign=app@1/main/I")
+    b.conns += 1u64
+    let foreign_conn = b.conns
+    let foreign_spec = fixture_policy(b, "g")
+    send(mut b, foreign_conn, BeginAsk(request_id(904u64), take target_foreign,
+        AttestedBegin(image_two(), b"recipe"), take foreign_lines, list.new(), take foreign_spec,
+        false))
+    expect(is_none(already_at_on(b, foreign_conn)) && admits(b) == 2u64,
+        "B8: changed Foreign approval falsely returned AlreadyAt")
+    hang_up(mut b, foreign_conn)
+    b.now = Now(wall_ms: b.now.wall_ms + DEFAULT_ADMISSION_MS + 1u64, mono_ns: b.now.mono_ns)
+    // 5. Changing recipe triggers a normal admission (not AlreadyAt).
+    let changed_recipe_conn = begin_with(mut b, request_id(905u64),
+        AttestedInput(image_three(), b"recipe"))
+    expect(is_none(already_at_on(b, changed_recipe_conn)) && admits(b) == 3u64,
+        "B8: changed recipe falsely returned AlreadyAt")
+    unplug(mut b)
     Ok(())
 }

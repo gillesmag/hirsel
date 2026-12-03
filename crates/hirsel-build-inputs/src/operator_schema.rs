@@ -444,6 +444,11 @@ fn constructor(ty: &str, variant: &str, fields: &[String]) -> String {
         };
         // Preserve the named fields in the CLI's existing representation.
         format!("{variant} {{ manifest: {manifest}, gate: {gate} }}")
+    } else if (ty, variant) == ("Answer", "AlreadyAt") {
+        let [recipe, desired_digest] = fields else {
+            panic!("expected a recipe and desired_digest in AlreadyAtAnswer");
+        };
+        format!("{variant} {{ recipe: {recipe}, desired_digest: {desired_digest} }}")
     } else if fields.is_empty() {
         variant.into()
     } else {

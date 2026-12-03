@@ -15,6 +15,7 @@ type StackMember: codec + send {
     intent_digest: Bytes,
     dependencies: List[operator.StackDependency],
     job: bool,
+    already_at: bool,
     predecessor: Option[operator.StackSelection],
     candidate: Option[operator.StackSelection],
     approval: Option[operator.StackApproval],
@@ -285,13 +286,66 @@ fn stack_new_member(h: Host, name: String, root: operator.StackRoot, id: Bytes,
             None
         },
     }
+    let mut already_at = false
+    let mut candidate: Option[operator.StackSelection] = None
+    if !root.job {
+        if let Some(BeginAsk(_, _, input, foreign, exec, _, _)) = operator.decode_ask(root.begin) {
+            if let Ok(Some(g)) = group_row(h, subject.name) {
+                if !is_none(group_already_at(h, subject.name, g, input, foreign, exec, spec)) {
+                    already_at = true
+                    candidate = clone(predecessor)
+                }
+            }
+        }
+    }
     Ok(StackMember(stack: string.from(name), name: string.from(subject.name),
         intent_digest: clone(root.intent_digest), dependencies: clone(root.dependencies),
-        job: root.job, predecessor: take predecessor, candidate: None, approval: None,
-        job_result: None, dispatch_failure: None))
+        job: root.job, already_at: already_at, predecessor: take predecessor,
+        candidate: take candidate, approval: None, job_result: None, dispatch_failure: None))
 }
 
-fn stack_save(mut h: Host, plan: operator.StackPlan) -> Result[Bytes, StackError] waits {
+fn stack_root_already_at(h: Host, root: operator.StackRoot) -> Result[Option[(Bytes, Bytes)],
+    StackError] waits {
+    if root.job {
+        return Ok(None)
+    }
+    if digest_of(root.begin) != root.intent_digest {
+        return Error(StackInvalid("the root intent digest does not match its saved request"))
+    }
+    let Some(ask) = operator.decode_ask(root.begin) else {
+        return Error(StackInvalid("stack roots require a saved Begin or Register request"))
+    }
+    if operator.ask_bytes(ask) != root.begin {
+        return Error(StackInvalid("the root intent is not canonical"))
+    }
+    let BeginAsk(id, subject, input, foreign, exec, spec, _) = ask else {
+        return Ok(None)
+    }
+    if list.len(id) != 16u64 || subject.name == "" || subject.name == CERTS_GROUP || spec.name !=
+        subject.name {
+        return Error(StackInvalid("invalid root name or request ID"))
+    }
+    if !matches_subject(h, subject) {
+        return Ok(None)
+    }
+    let Some(g) = group_row(h, subject.name) ?=> |e| StackStore(take e) else {
+        return Ok(None)
+    }
+    if g.incarnation != subject.generation {
+        return Ok(None)
+    }
+    if let Some(active_id) = stack_get(h, h.t.active, subject.name)? {
+        if let Some(active_row) = stack_request(h, active_id)? {
+            match active_row.status {
+                Done(_) => (),
+                _ => return Ok(None),
+            }
+        }
+    }
+    Ok(group_already_at(h, subject.name, g, input, foreign, exec, spec))
+}
+
+fn stack_save(mut h: Host, plan: operator.StackPlan) -> Result[operator.Answer, StackError] waits {
     let count = list.len(plan.roots)
     if plan.name == "" || count == 0u64 || count > STACK_ROOTS_MAX || plan.parallel == 0u64 ||
         plan.parallel > count {
@@ -304,9 +358,58 @@ fn stack_save(mut h: Host, plan: operator.StackPlan) -> Result[Bytes, StackError
     let digest = digest_of(plan_bytes(hash_input))
     let previous = stack_get(h, h.t.stack_heads, plan.name)?
     if previous == Some(clone(digest)) {
-        return Ok(take digest)
+        return Ok(StackSavedAnswer(take digest))
     }
     if previous != plan.previous {
+        if is_none(plan.previous) {
+            if let Some(prior) = previous {
+                let mut open_prior = false
+                let prior_revision = stack_current(h, prior)?
+                for id in prior_revision.requests {
+                    if let Some(r) = stack_request(h, id)? {
+                        if !operator.terminal(phase_of(h, id, r)) {
+                            open_prior = true
+                        }
+                    }
+                }
+                if !open_prior {
+                    let mut all_matched = true
+                    let mut single_recipe: Bytes = list.new()
+                    let mut single_desired: Bytes = list.new()
+                    let mut whole_desired: Bytes = list.new()
+                    let mut seen_names: Map[String, ()] = map.new()
+                    for i in 0u64 .. count {
+                        let root = view plan.roots[i]
+                        let (_, subject, spec, _) = stack_intent(root)?
+                        if let Some(_) = map.get(seen_names, subject.name) {
+                            return Error(StackInvalid("duplicate root name"))
+                        }
+                        map.insert(mut seen_names, string.from(subject.name), ())
+                        if i == 0u64 {
+                            whole_desired = digest_of(spec.desired)
+                        }
+                        match stack_root_already_at(h, root)? {
+                            Some((recipe, desired_digest)) => {
+                                if count == 1u64 {
+                                    single_recipe = take recipe
+                                    single_desired = take desired_digest
+                                }
+                            },
+                            None => {
+                                all_matched = false
+                                break
+                            },
+                        }
+                    }
+                    if all_matched {
+                        if count == 1u64 {
+                            return Ok(AlreadyAtAnswer(take single_recipe, take single_desired))
+                        }
+                        return Ok(AlreadyAtAnswer(list.new(), take whole_desired))
+                    }
+                }
+            }
+        }
         return Error(StackConflict("the desired stack revision changed"))
     }
     if let Some(prior) = previous {
@@ -365,7 +468,7 @@ fn stack_save(mut h: Host, plan: operator.StackPlan) -> Result[Bytes, StackError
         })
     }
     decided(mut h, take made) ?=> |e| StackStore(take e)
-    Ok(take digest)
+    Ok(StackSavedAnswer(take digest))
 }
 
 fn stack_live(h: Host, name: String, selected: operator.StackSelection, public: bool) ->
@@ -405,12 +508,14 @@ fn stack_satisfies(h: Host, id: Bytes, root: StackMember, edge: operator.StackDe
             return Ok(result.succeeded || edge.optional)
         }
     }
-    let Some(row) = stack_request(h, id)? else {
-        return Ok(false)
-    }
-    let phase = phase_of(h, id, row)
-    let InstalledPhase(_, _, _) = view phase else {
-        return Ok(edge.optional && operator.terminal(phase))
+    if !root.already_at {
+        let Some(row) = stack_request(h, id)? else {
+            return Ok(false)
+        }
+        let phase = phase_of(h, id, row)
+        let InstalledPhase(_, _, _) = view phase else {
+            return Ok(edge.optional && operator.terminal(phase))
+        }
     }
     let Some(candidate) = view root.candidate else {
         return Error(StackStore(Missing("installed stack candidate")))

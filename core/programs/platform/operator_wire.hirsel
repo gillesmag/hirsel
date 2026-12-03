@@ -200,6 +200,11 @@ fn operator_vectors() -> Result[(), ()] {
         "07000000010000006703000000000000000100000000000000020000000000000009000000000000000100000062") &&
         ok
     ok = vector_answer(BackupOfflineAnswer("/s"), "08000000020000002f73") && ok
+    ok = vector_answer(AlreadyAtAnswer(
+        hex_bytes(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        hex_bytes(b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")),
+        "1f00000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") &&
+        ok
     if ok {
         Ok(())
     } else {

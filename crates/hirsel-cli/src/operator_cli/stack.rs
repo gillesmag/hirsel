@@ -97,7 +97,7 @@ pub(super) fn submit(
             dependencies,
             job,
         });
-        children.push((id, loc, ask, prepared.upload));
+        children.push((name.to_owned(), id, loc, ask, prepared.upload));
     }
     let revision = StackPlan {
         name: declaration
@@ -113,6 +113,45 @@ pub(super) fn submit(
     env.outcome["effect"] = json!("possible");
     eprintln!("stack request {}", hex::encode(request));
     let digest = match target.query(authority, &Ask::StackSave(revision), wait)? {
+        Answer::AlreadyAt {
+            recipe,
+            desired_digest,
+        } => {
+            let desired_hex = hex::encode(&desired_digest);
+            let recipe_hex = hex::encode(&recipe);
+            let mut results = Vec::with_capacity(children.len());
+            for (name, _, loc, ask, _) in children {
+                let member_recipe = match &ask {
+                    Ask::Begin(_, _, crate::operator::BeginInput::Attested(r, _), ..)
+                    | Ask::Begin(_, _, crate::operator::BeginInput::Publication(r), ..) => {
+                        hex::encode(r)
+                    }
+                    _ => recipe_hex.clone(),
+                };
+                env.text.push(format!(
+                    "{name}: already at recipe {member_recipe} (desired_digest {desired_hex})"
+                ));
+                results.push(json!({
+                    "group": name,
+                    "operation": loc.id,
+                    "outcome": {"kind": "AlreadyAt", "effect": "none"},
+                    "result": {
+                        "already_at": true,
+                        "recipe": member_recipe,
+                        "desired_digest": desired_hex,
+                    },
+                }));
+            }
+            env.exit = 0;
+            env.outcome = json!({"kind": "AlreadyAt", "effect": "none"});
+            env.result = json!({
+                "already_at": true,
+                "desired_digest": desired_hex,
+                "recipe": (!recipe.is_empty()).then_some(recipe_hex),
+                "roots": results,
+            });
+            return Ok(());
+        }
         Answer::StackSaved(hash) if hash.len() == 32 => hash,
         Answer::Error(c, v) => return Err(Failure::authority(c, v)),
         _ => return Err(Failure::damaged("expected stack revision digest")),
@@ -126,7 +165,7 @@ pub(super) fn submit(
         _ => return Err(Failure::damaged("expected the current stack revision")),
     };
     let mut results = Vec::new();
-    for ((id, loc, ask, upload), row) in children.into_iter().zip(status) {
+    for ((_, id, loc, ask, upload), row) in children.into_iter().zip(status) {
         if row.request != id || row.intent_digest != Sha256::digest(ask.encode()).as_slice() {
             return Err(Failure::damaged(
                 "stack receipt differs from the saved intent",
@@ -170,10 +209,24 @@ pub(super) fn submit(
             (1, _) | (_, 1) => 1,
             (n, m) => n.max(m),
         };
+        if child.outcome["kind"] == "AlreadyAt" {
+            for line in &child.text {
+                env.text.push(format!("{}: {line}", row.name));
+            }
+        }
         env.next.extend(child.next);
         results.push(json!({"group":row.name,"operation":loc.id,"outcome":child.outcome,"result":child.result}));
     }
+    let all_already_at = !results.is_empty()
+        && results
+            .iter()
+            .all(|row| row["outcome"]["kind"] == "AlreadyAt");
     env.result = json!({"desired_digest":desired,"revision":hex::encode(&digest),"roots":results});
-    env.outcome = json!({"kind":"StackSaved","effect":"catalog"});
+    if all_already_at {
+        env.result["already_at"] = json!(true);
+        env.outcome = json!({"kind":"AlreadyAt","effect":"none"});
+    } else {
+        env.outcome = json!({"kind":"StackSaved","effect":"catalog"});
+    }
     Ok(())
 }

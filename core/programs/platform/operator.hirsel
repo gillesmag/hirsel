@@ -824,6 +824,9 @@ pub type Answer: codec + send =
     | RestoreAnswer(Bytes)
     | BucketSourcesAnswer(List[BucketSource])
     | RemoveReceiptAnswer(Bytes)
+    // AlreadyAt(recipe, desired_digest): the group is already active at this exact
+    // release recipe and desired-state digest; no admission or operation was started.
+    | AlreadyAtAnswer(Bytes, Bytes)
 
 pub fn terminal(p: Phase) -> bool {
     match p {

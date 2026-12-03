@@ -644,7 +644,8 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
         claim_attempt: list.new(), moved: list.new(), incarnation: incarnation, retiring: None,
         args: clone(spec.args), record: clone(spec.record), packages: clone(spec.packages),
         source: None, class: None, class_template: None, class_root_limit: 0u64,
-        class_binding: list.new(), open_binding: None, desired: clone(spec.desired))
+        class_binding: list.new(), open_binding: None, desired: clone(spec.desired),
+        recipe: list.new(), desired_digest: list.new())
 }
 
 // A drop records its approval before retiring any child. The Hub's own deploy

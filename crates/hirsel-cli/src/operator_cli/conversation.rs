@@ -145,6 +145,25 @@ impl Exchange<'_> {
                     env.outcome["effect"] = json!("none");
                     return Err(Failure::authority(c, v));
                 }
+                Answer::AlreadyAt {
+                    recipe,
+                    desired_digest,
+                } => {
+                    let recipe_hex = hex::encode(&recipe);
+                    let desired_hex = hex::encode(&desired_digest);
+                    env.operation["evidence"] = json!("authority_catalog");
+                    env.result = json!({
+                        "already_at": true,
+                        "recipe": recipe_hex,
+                        "desired_digest": desired_hex,
+                    });
+                    env.text = vec![format!(
+                        "already at recipe {recipe_hex} (desired_digest {desired_hex})"
+                    )];
+                    env.exit = 0;
+                    env.outcome = json!({"kind": "AlreadyAt", "effect": "none"});
+                    return Ok(());
+                }
                 Answer::Plan(p, h) => {
                     validate(&p, &h, self.authority, self.d)?;
                     env.result = plan_json(&p, &h);

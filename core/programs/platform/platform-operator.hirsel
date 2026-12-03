@@ -345,7 +345,7 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
         StackSaveAsk(plan) => {
             let saved = stack_save(mut h, plan)
             match take saved {
-                Ok(digest) => say(mut h, conn, StackSavedAnswer(take digest), true),
+                Ok(take reply) => say(mut h, conn, take reply, true),
                 Error(e) => stack_refuse(mut h, conn, e),
             }
         },
@@ -877,6 +877,11 @@ fn begin(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask,
         return
     }
     if class_hold(mut h, conn, principal, d, g, spec, requested, canonical) {
+        return
+    }
+    if let Some((recipe, desired_digest)) = group_already_at(h, g.name, row, input, foreign, exec,
+        spec) {
+        say(mut h, conn, AlreadyAtAnswer(take recipe, take desired_digest), true)
         return
     }
     let Some(deadline) = admission_deadline(h, now) else {

@@ -365,6 +365,13 @@ fn operator_vectors() {
             "07000000010000006703000000000000000100000000000000020000000000000009000000000000000100000062",
         ),
         (Answer::BackupOffline("/s".into()), "08000000020000002f73"),
+        (
+            Answer::AlreadyAt {
+                recipe: vec![0xaa; 32],
+                desired_digest: vec![0xbb; 32],
+            },
+            "1f00000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        ),
     ];
     for (value, expected) in &asks {
         assert_eq!(value.encode(), hex(expected), "{value:?}");

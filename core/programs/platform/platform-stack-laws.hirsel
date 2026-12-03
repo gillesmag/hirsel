@@ -326,3 +326,80 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
         "an interrupted child did not resume under its recorded request ID")
     unplug(mut recovered)
 }
+
+fn stack_law_root_with(r: Rig, name: String, id: u64, recipe: Bytes, desired: Bytes,
+    dependencies: List[operator.StackDependency]) -> operator.StackRoot waits {
+    let target = must(subject_of(r.h, name), "read stack subject")
+    let mut spec = fixture_policy(r, name)
+    spec.desired = clone(desired)
+    let frame = operator.ask_bytes(BeginAsk(request_id(id), take target,
+        AttestedBegin(clone(recipe), b"recipe"), list.new(), list.new(), take spec, false))
+    let digest = digest_of(frame)
+    operator.StackRoot(begin: take frame, intent_digest: take digest,
+        dependencies: clone(dependencies), job: false)
+}
+
+// B8 mixed & identical multi-member stack law:
+// 1. Repeated identical StackSave with previous=None returns AlreadyAt with 0 admissions.
+// 2. Mixed replacement StackSave (hub unchanged, api changed, api depends on Healthy(hub)):
+//    api is unblocked by AlreadyAt hub, hub returns AlreadyAt with 0 admissions, api deploys.
+@test
+fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "hub", "t")
+    add(mut r, "api", "t")
+    let desired_v1 = b"[\"hirsel.deploy.desired.v1\",{\"api\":{\"v\":1},\"hub\":{\"v\":1}}]"
+    let hub_v1 = stack_law_root_with(r, "hub", 601u64, image_two(), desired_v1, list.new())
+    let api_v1 = stack_law_root_with(r, "api", 602u64, image_two(), desired_v1,
+        [stack_law_edge("hub", StackHealthy)])
+    send(mut r, 200u64, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 2u64,
+        roots: [clone(hub_v1), clone(api_v1)])))
+    let rev1 = stack_law_saved(r, 200u64)
+    // Install hub v1 and bring it Ready.
+    let _ = stack_law_send(mut r, hub_v1)
+    let hub_a = r.a
+    stack_law_admit(mut r, hub_a, "")
+    let old_hub = stack_law_prepare(mut r, "hub", hub_a)
+    answer(mut r, old_hub, PlaceInstalled(2u64, true))
+    answer_opened(mut r, "hub", 2u64)
+    // Install api v1.
+    let _ = stack_law_send(mut r, api_v1)
+    let api_a = r.a
+    stack_law_admit(mut r, api_a, "")
+    let old_api = stack_law_prepare(mut r, "api", api_a)
+    answer(mut r, old_api, PlaceInstalled(2u64, true))
+    answer_opened(mut r, "api", 2u64)
+    let admits_after_v1 = admits(r)
+    // 1. Repeated identical StackSave (previous: None) returns AlreadyAt immediately.
+    let hub_same = stack_law_root_with(r, "hub", 611u64, image_two(), desired_v1, list.new())
+    let api_same = stack_law_root_with(r, "api", 612u64, image_two(), desired_v1,
+        [stack_law_edge("hub", StackHealthy)])
+    send(mut r, 201u64, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 2u64,
+        roots: [take hub_same, take api_same])))
+    expect(!is_none(already_at_on(r, 201u64)) && admits(r) == admits_after_v1,
+        "B8 stack: repeated identical StackSave did not return AlreadyAt")
+    // 2. Mixed replacement (hub unchanged, api changed -> image_three + {"v":2}).
+    let desired_v2 = b"[\"hirsel.deploy.desired.v1\",{\"api\":{\"v\":2},\"hub\":{\"v\":1}}]"
+    let hub_v2 = stack_law_root_with(r, "hub", 621u64, image_two(), desired_v2, list.new())
+    let api_v2 = stack_law_root_with(r, "api", 622u64, image_three(), desired_v2,
+        [stack_law_edge("hub", StackHealthy)])
+    send(mut r, 202u64, StackSaveAsk(operator.StackPlan(name: "app", previous: Some(clone(rev1)),
+        parallel: 2u64, roots: [clone(hub_v2), clone(api_v2)])))
+    let rev2 = stack_law_saved(r, 202u64)
+    let receipts = stack_law_receipts(mut r, rev2)
+    expect(list.len(receipts[1u64].blocked) == 0u64,
+        "B8 stack: api was blocked on unchanged healthy hub")
+    // Unchanged hub returns AlreadyAt without opening an admission.
+    let hub_conn = stack_law_send(mut r, hub_v2)
+    let Some((hub_recipe, _)) = already_at_on(r, hub_conn) else {
+        fail("B8 stack: unchanged hub did not return AlreadyAt")
+    }
+    expect(hub_recipe == image_two() && admits(r) == admits_after_v1,
+        "B8 stack: unchanged hub admitted or returned wrong recipe")
+    // Changed api admits normally.
+    let api_conn = stack_law_send(mut r, api_v2)
+    expect(is_none(already_at_on(r, api_conn)) && admits(r) == admits_after_v1 + 1u64,
+        "B8 stack: changed api did not open admission")
+    unplug(mut r)
+    Ok(())
+}
