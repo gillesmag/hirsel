@@ -104,3 +104,131 @@ fn only_a_pure_run_stops_at_a_closed_function() {
 }
 
 mod limits;
+
+/// HCFG-VALIDATE-1 admits a descriptor read in an embedded run, and LANG-20
+/// refuses it in a constant. A bodiless callable has no adapter on either route.
+#[test]
+fn revision_reads_and_bodiless_calls_obey_pure_admission() {
+    use eval::pure::{Embed, Pure, run_embedded};
+    use eval::{Limit, Machine, PureOperation, PureScope, PureWorkspace};
+    use hirsel_core_ids::{ContentHash, DefPath};
+
+    struct Scope;
+    impl PureScope for Scope {
+        fn admit(&self, _: PureOperation) -> Result<(), eval::EnclosingRefusal> {
+            Ok(())
+        }
+        fn reserve(&self, _: PureWorkspace) -> Result<(), eval::WorkspaceCapacity> {
+            Ok(())
+        }
+        fn release(&self, _: PureWorkspace) {}
+    }
+    struct NoArguments(Limit);
+    impl<'m> Embed<'m> for NoArguments {
+        fn root(&self) -> Limit {
+            self.0.clone()
+        }
+        fn install(&mut self, _: &mut Machine<'m, Pure<'m>>) -> Vec<u64> {
+            Vec::new()
+        }
+        fn finish(&mut self, _: &Machine<'m, Pure<'m>>, _: Option<u64>) {}
+    }
+
+    let widen = Identity::plain(DefPath::core("float.widen"));
+    let address = builtin_address(&widen).unwrap();
+    let expected = ContentHash::of_parts("hirsel.code-revision.v2", [&address.0[..]]);
+    let mut module = load(
+        "embedded revision read",
+        &format!(
+            r#"core v1
+type t0 = own "Bytes" {{ data: seq u8 }}
+static d0 = align 1 hex 776964656e
+static d1 = align 1 hex {expected}
+sig g0 = () -> (i8)
+sig g1 = (ptr, ptr) -> (u8)
+sig g2 = (ptr, u64, ptr, u64) -> (i8)
+sig g3 = (f32) -> (f64)
+sig g4 = () -> ()
+inst n0 = app@1/main/read [] []
+inst n1 = core@1/float/widen [] []
+inst n2 = app@1/main/indirect [] []
+inst n3 = core@1/code/revision [] []
+fn f0 = n0 g0 {{
+  slot s0 = t0
+  addr a0 = s0 : t0
+  addr a1 = s0 field 0 byte v0 : ptr
+  addr a2 = s0 field 0 byte v1 : u64
+b0:
+  live s0
+  v0: u64 = const 0
+  v1: u64 = const 8
+  address a0
+  v2: ptr = descriptor f1, d0
+  v3: ptr = pointer a0
+  v4: u8 = call rt.code_revision g1 (v2, v3)
+  v5: u8 = const 0
+  v6: bool = eq v4, v5
+  branch v6, b1, b2
+b1:
+  v7: i8 = const 2
+  return v7
+b2:
+  address a1
+  address a2
+  v8: ptr = read a1
+  v9: u64 = read a2
+  v10: ptr = static d1
+  v11: u64 = const 32
+  v12: i8 = call rt.compare_bytes g2 (v8, v9, v10, v11)
+  return v12
+}}
+fn f1 = n1 g3 {{
+b0(v0: f32):
+  v1: f64 = float_resize v0
+  return v1
+}}
+fn f2 = n2 g4 {{
+b0:
+  v0: ptr = fnref f3
+  call v0 g4 ()
+  return
+}}
+fn f3 = n3 g4 extern
+"#,
+        ),
+    );
+    module
+        .descriptor_revisions
+        .insert(FuncId(1), RevisionRoot::Intrinsic(widen));
+    wf::module(&module).unwrap();
+    let prepared = eval::PureModule::new(&module);
+    for engine in [eval::Engine::Flat, eval::Engine::Tree] {
+        let input = eval::PureInput {
+            engine,
+            ..eval::PureInput::constant()
+        };
+        for (f, embedded) in [
+            (FuncId(0), eval::Outcome::Returned(vec![0])),
+            (FuncId(2), eval::Outcome::Stopped(eval::PureStop::Closed)),
+        ] {
+            let run = run_embedded(
+                &prepared,
+                f,
+                input,
+                &Scope,
+                &mut NoArguments(Limit::new(1 << 20, None, 0)),
+            );
+            assert_eq!(run.outcome, embedded, "{engine:?} {f:?}");
+            let constant = eval::run_pure(&prepared, f, &[], input);
+            assert_eq!(
+                constant.outcome,
+                eval::Outcome::Stopped(eval::PureStop::Closed),
+                "{engine:?} {f:?}",
+            );
+            assert_eq!(constant.reached, Some("code.revision"));
+            if f == FuncId(2) {
+                assert_eq!(run.reached, Some("code.revision"), "{engine:?}");
+            }
+        }
+    }
+}

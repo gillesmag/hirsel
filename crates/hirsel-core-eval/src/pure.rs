@@ -296,10 +296,6 @@ pub(super) fn run_embedded<'m>(
     scope: &'m dyn PureScope,
     embed: &mut dyn Embed<'m>,
 ) -> PureRun {
-    let input = PureInput {
-        engine: Engine::Flat,
-        ..input
-    };
     pure_root(m, f, &[], &input, Some(scope), Some(embed))
 }
 
@@ -544,6 +540,11 @@ fn admit_frame(
 }
 
 impl Pure<'_> {
+    fn stop_closed(&mut self, index: usize) -> Stop {
+        self.reached = Some(index as u8);
+        Stop::Run(PureStop::Closed)
+    }
+
     pub(super) fn admit(&self, op: PureOperation) -> X<()> {
         check_enclosing(self.scope, op).map_err(Stop::Run)
     }
@@ -595,8 +596,16 @@ impl<'m> Host<'m> for Pure<'m> {
     }
     fn slice_end(_: &mut Machine<'m, Self>) {}
     fn enter_call(_: &mut Machine<'m, Self>, _: &Task, _: usize) {}
-    fn rt(_: &mut Machine<'m, Self>, _: &mut Task, op: RtOp, a: &[u64]) -> X<Vec<u64>> {
+    fn rt(m: &mut Machine<'m, Self>, _: &mut Task, op: RtOp, a: &[u64]) -> X<Vec<u64>> {
         match op {
+            RtOp::CodeRevision if m.host.embedded => Ok(vec![m.code_revision(a[0], a[1])]),
+            RtOp::CodeRevision => {
+                let index = hirsel_core_ir::CLOSED
+                    .iter()
+                    .position(|&name| name == "code.revision")
+                    .expect("LANG-20 includes code.revision");
+                Err(m.host.stop_closed(index))
+            }
             RtOp::StaticString => Ok(vec![a[0], 0]),
             RtOp::DropStaticStrings => Ok(vec![]),
             RtOp::ShareStaticFrozen => Ok(vec![u64::from(
@@ -621,10 +630,17 @@ impl<'m> Host<'m> for Pure<'m> {
         if m.host.embedded && hirsel_core_ir::CLOSED.get(usize::from(i)) == Some(&"code.revision") {
             return Ok(());
         }
-        m.host.reached = Some(i);
-        Err(Stop::Run(PureStop::Closed))
+        Err(m.host.stop_closed(usize::from(i)))
     }
     fn bodiless(m: &mut Machine<'m, Self>, _: &Task, f: FuncId) -> Stop {
+        let function = &m.m.functions[f.index()];
+        let definition = &m.m.instances[function.instance.index()].definition;
+        if let Some(index) = hirsel_core_ir::CLOSED
+            .iter()
+            .position(|entry| definition.is_core(entry))
+        {
+            return m.host.stop_closed(index);
+        }
         m.host.foreign = Some(f);
         Stop::Run(PureStop::Foreign)
     }

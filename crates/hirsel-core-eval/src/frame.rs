@@ -12,18 +12,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     #[inline(never)]
     pub(super) fn activation(&mut self, t: &mut Task, f: FuncId, args: &[u64]) -> X<()> {
         let Some(b) = self.m.functions[f.index()].body.as_ref() else {
-            // A bodiless function reached through a value: a closed-list function
-            // (LANG-20) or a foreign one, which runs only natively.
-            let m = self.m;
-            let definition = &m.instances[m.functions[f.index()].instance.index()].definition;
-            match hirsel_core_ir::CLOSED
-                .iter()
-                .position(|entry| definition.is_core(entry))
-            {
-                Some(i) => H::closed(self, i as u8)?,
-                None => return Err(H::bodiless(self, t, f)),
-            }
-            unreachable!("external functions do not run here");
+            return Err(H::bodiless(self, t, f));
         };
         // Measure from inside this shared entry so the root and child dispatch
         // frames below it do not affect the guest allowance.

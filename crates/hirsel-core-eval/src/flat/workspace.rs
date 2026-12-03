@@ -62,13 +62,6 @@ impl<'m> Machine<'m, Pure<'m>> {
     ) -> X<()> {
         let function = &self.m.functions[f.index()];
         let Some(body) = &function.body else {
-            let definition = &self.m.instances[function.instance.index()].definition;
-            if let Some(i) = hirsel_core_ir::CLOSED
-                .iter()
-                .position(|entry| definition.is_core(entry))
-            {
-                Pure::closed(self, i as u8)?;
-            }
             return Err(Pure::bodiless(self, t, f));
         };
         let l = self.host.lowered[f.index()].get_or_init(|| self.lower(body));

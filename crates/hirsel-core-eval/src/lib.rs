@@ -612,8 +612,8 @@ trait Host<'m>: Sized {
     fn closed(_: &mut Machine<'m, Self>, _: u8) -> X<()> {
         Ok(())
     }
-    /// A call reached bodiless function `f`, which only a native build links: a
-    /// foreign function (FFI-2). A pure run stops at it (LANG-20).
+    /// A call reached bodiless function `f`. Pure runs refuse it as a closed-list
+    /// or foreign call (LANG-20, FFI-2).
     fn bodiless(_: &mut Machine<'m, Self>, _: &Task, _: FuncId) -> Stop {
         unreachable!("external functions do not run here")
     }

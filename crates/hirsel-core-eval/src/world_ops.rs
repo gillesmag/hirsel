@@ -499,25 +499,7 @@ impl Machine<'_> {
                 self.store(a[1] + 16, 8, 0);
                 vec![]
             }
-            RtOp::CodeRevision => {
-                let d = a[0] & !1;
-                // The revision word is the distance to the carrier: a length,
-                // then the bytes.
-                let rev = if d == 0 {
-                    0
-                } else {
-                    d.wrapping_add(self.load(d + 16, 8))
-                };
-                let len = if rev == 0 { 0 } else { self.load(rev, 8) };
-                if len == 0 {
-                    vec![0]
-                } else {
-                    self.store(a[1], 8, rev + 8);
-                    self.store(a[1] + 8, 8, len);
-                    self.store(a[1] + 16, 8, 0);
-                    vec![1]
-                }
-            }
+            RtOp::CodeRevision => vec![self.code_revision(a[0], a[1])],
             RtOp::ResourceOrigin { .. } | RtOp::ReleaseStaticBytes => vec![],
             RtOp::StaticString => vec![a[0], 0],
             RtOp::DropStaticStrings => vec![],

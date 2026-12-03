@@ -2,6 +2,27 @@
 use super::*;
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
+    /// Read the revision carrier addressed by a Code descriptor (PROG-9).
+    pub(super) fn code_revision(&mut self, code: u64, dest: u64) -> u64 {
+        let descriptor = code & !1;
+        if descriptor == 0 {
+            return 0;
+        }
+        let revision = descriptor.wrapping_add(self.load(descriptor + 16, 8));
+        let length = if revision == 0 {
+            0
+        } else {
+            self.load(revision, 8)
+        };
+        if length == 0 {
+            return 0;
+        }
+        self.store(dest, 8, revision + 8);
+        self.store(dest + 8, 8, length);
+        self.store(dest + 16, 8, 0);
+        1
+    }
+
     /// One descriptor per described instance, as the linker keeps one per program:
     /// `{code, length, revision}` then the identity bytes, where `code` and
     /// `revision` are the distances from the descriptor to a function token
