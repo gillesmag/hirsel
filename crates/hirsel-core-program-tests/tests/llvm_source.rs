@@ -2149,11 +2149,7 @@ fn carrier_program_cases(target: Target) {
             .filter_map(|line| line.trim().strip_prefix("// words: "))
             .flat_map(str::split_whitespace)
         {
-            let twin = format!("{}.words", symbol(&module, names[callee]));
-            assert!(
-                object.windows(twin.len()).any(|w| w == twin.as_bytes()),
-                "{name}: {callee} takes no word path"
-            );
+            assert_word_twin(&object, &symbol(&module, names[callee]), callee);
         }
         let reports = execute_target_object(
             &module,
@@ -2224,10 +2220,10 @@ fn cancelled(tasks: Tasks) -> u64 waits {
     ))
     .unwrap();
     let object = module.llvm_program(target, false, false, &[names["cancelled"]]);
-    let twin = format!("{}.words", symbol(&module, names["grow_then_check"]));
-    assert!(
-        object.windows(twin.len()).any(|w| w == twin.as_bytes()),
-        "no {twin}"
+    assert_word_twin(
+        &object,
+        &symbol(&module, names["grow_then_check"]),
+        "grow_then_check",
     );
     let case = Case {
         function: names["cancelled"],

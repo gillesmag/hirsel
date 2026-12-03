@@ -41,3 +41,23 @@ fn counter_folds(folds: &hirsel_llvm_lazy::CounterRangeFolds, symbol: &str) -> u
         })
         .sum()
 }
+
+fn assert_word_twin(bytes: &[u8], symbol: &str, callee: &str) {
+    use object::{Object, ObjectSymbol};
+    let object = object::File::parse(bytes).unwrap();
+    let prefix = if object.format() == object::BinaryFormat::MachO {
+        "_"
+    } else {
+        ""
+    };
+    let definitions: Vec<_> = object
+        .symbols()
+        .filter(|s| s.is_definition())
+        .filter_map(|s| s.name().ok()?.strip_prefix(prefix))
+        .filter(|s| s.starts_with(symbol))
+        .collect();
+    assert!(
+        definitions.iter().any(|name| name.ends_with(".words")),
+        "{callee} takes no word path: {definitions:?}"
+    );
+}

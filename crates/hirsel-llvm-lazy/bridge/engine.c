@@ -104,7 +104,7 @@ static void finish_worker_debug(LLVMDIBuilderRef debug) {
 }
 // The parameters a function marks "hirsel-carriers" = "I:K[:N],...": LLVM parameter
 // I points to a sequence header (data pointer, length, capacity) lent as K, where
-// `m` (mut or take) comes back and `v` (view) does not. N, when present, is the
+// `m` (mut or take) comes back, r also returns the exact input address, and `v` (view) does not. N, when present, is the
 // exclusive bound of its length and capacity words (FORM #113's `!range`).
 #define MAX_CARRIERS 8
 typedef struct { unsigned index; char kind; uint64_t bound; } Carrier;
@@ -118,7 +118,7 @@ static unsigned carriers_of(LLVMValueRef f, Carrier *out) {
     for (unsigned i = 0; i <= len && n < MAX_CARRIERS; ++i) {
         char c = i < len ? text[i] : ',';
         if (c >= '0' && c <= '9') number = number * 10 + (uint64_t)(c - '0');
-        else if (c == 'm' || c == 'v') out[n].kind = c;
+        else if (c == 'm' || c == 'v' || c == 'r') out[n].kind = c;
         else if (c == ':') {
             if (field == 0) { out[n].index = (unsigned)number; out[n].bound = 0; }
             number = 0; ++field;
@@ -196,7 +196,8 @@ static void copy_attributes(LLVMValueRef f, unsigned from, LLVMValueRef target, 
 static LLVMValueRef call_twin(LLVMBuilderRef builder, LLVMContextRef context,
                               LLVMValueRef twin, LLVMTypeRef new_ty, LLVMValueRef *args,
                               unsigned count, const int *carried, const uint64_t *bounds,
-                              unsigned outs, int has_ret, LLVMValueRef *new_args, unsigned np) {
+                              unsigned outs, int has_ret, LLVMValueRef *new_args, unsigned np,
+                              int returned, LLVMTypeRef old_ret, LLVMValueRef *call) {
     LLVMTypeRef i64 = LLVMInt64TypeInContext(context), i8 = LLVMInt8TypeInContext(context);
     LLVMTypeRef word_ty[3] = {LLVMPointerTypeInContext(context, 0), i64, i64};
     LLVMValueRef back[MAX_CARRIERS];
@@ -215,9 +216,10 @@ static LLVMValueRef call_twin(LLVMBuilderRef builder, LLVMContextRef context,
             }
             new_args[a++] = word;
         }
-        if (carried[i] == 'm') back[nb++] = args[i];
+        if (carried[i] != 'v') back[nb++] = args[i];
     }
     LLVMValueRef r = LLVMBuildCall2(builder, new_ty, twin, new_args, np, "");
+    *call = r;
     LLVMSetInstructionCallConv(r, LLVMGetFunctionCallConv(twin));
     // The call states the twin's parameter ABI (extensions, `sret`, word
     // ranges), and its result's while the result is the definition's.
@@ -232,7 +234,19 @@ static LLVMValueRef call_twin(LLVMBuilderRef builder, LLVMContextRef context,
             LLVMValueRef s = LLVMBuildStore(builder, LLVMBuildExtractValue(builder, r, at++, "word"), p);
             LLVMSetAlignment(s, 1);
         }
-    return has_ret ? LLVMBuildExtractValue(builder, r, 0, "inner") : r;
+    if (returned < 0) return has_ret ? LLVMBuildExtractValue(builder, r, 0, "inner") : r;
+    LLVMValueRef status = LLVMBuildExtractValue(builder, r, 0, "status");
+    LLVMTypeRef field = LLVMStructGetTypeAtIndex(old_ret, 0);
+    LLVMTypeRef status_field = LLVMStructGetTypeAtIndex(old_ret, 1);
+    LLVMValueRef address = args[returned];
+    if (LLVMGetTypeKind(field) == LLVMIntegerTypeKind)
+        address = LLVMBuildPtrToInt(builder, address, field, "address");
+    LLVMValueRef ok = LLVMBuildICmp(builder, LLVMIntEQ, status, LLVMConstNull(i8), "ok");
+    address = LLVMBuildSelect(builder, ok, address, LLVMConstNull(field), "view");
+    LLVMValueRef status_out = status_field == i8
+        ? status : LLVMBuildZExt(builder, status, status_field, "status");
+    LLVMValueRef value = LLVMBuildInsertValue(builder, LLVMGetPoison(old_ret), address, 0, "");
+    return LLVMBuildInsertValue(builder, value, status_out, 1, "inner");
 }
 
 // Short carriers as words on cold edges. A call the front marked cold (the
@@ -282,8 +296,25 @@ static void register_carriers(LLVMModuleRef module, LLVMContextRef context,
         unsigned regs = return_words(old_ret);
         for (unsigned i = 0; i < count; ++i)
             if (LLVMGetEnumAttributeAtIndex(f, i + 1, sret)) regs = 99;
+        // A returned carrier is place-blind except for the exact address
+        // returned on success. Its caller already has that address, so only
+        // the status and the three updated header words cross this call.
+        int returned = -1;
+        if (regs == 2 && LLVMGetTypeKind(old_ret) == LLVMStructTypeKind &&
+            LLVMCountStructElementTypes(old_ret) == 2 &&
+            (LLVMStructGetTypeAtIndex(old_ret, 1) == i8 || LLVMStructGetTypeAtIndex(old_ret, 1) == i64) &&
+            (LLVMStructGetTypeAtIndex(old_ret, 0) == pointer || LLVMStructGetTypeAtIndex(old_ret, 0) == i64)) {
+            for (unsigned i = 0; i < n; ++i)
+                if (cs[i].kind == 'r' && cs[i].index < count &&
+                    LLVMTypeOf(LLVMGetParam(f, cs[i].index)) == pointer && registers >= 4) {
+                    returned = (int)cs[i].index;
+                    regs = 4;
+                    break;
+                }
+        }
         unsigned kept = 0;
         for (unsigned i = 0; i < n; ++i) {
+            if (cs[i].kind == 'r' && returned != (int)cs[i].index) continue;
             if (cs[i].kind == 'm') {
                 if (regs + 3 > registers) continue;
                 regs += 3;
@@ -306,7 +337,7 @@ static void register_carriers(LLVMModuleRef module, LLVMContextRef context,
         for (unsigned i = 0; i < n; ++i) {
             carried[cs[i].index] = cs[i].kind;
             bounds[cs[i].index] = cs[i].bound;
-            outs += cs[i].kind == 'm';
+            outs += cs[i].kind != 'v';
         }
         // Twin parameters: each carried pointer becomes three words.
         LLVMTypeRef *old_params = malloc(count * sizeof(*old_params));
@@ -322,7 +353,7 @@ static void register_carriers(LLVMModuleRef module, LLVMContextRef context,
         if (outs) {
             LLVMTypeRef fields[1 + 3 * MAX_CARRIERS];
             unsigned nf = 0;
-            if (has_ret) fields[nf++] = old_ret;
+            if (has_ret) fields[nf++] = returned < 0 ? old_ret : i8;
             for (unsigned k = 0; k < outs; ++k)
                 for (unsigned w = 0; w < 3; ++w) fields[nf++] = word_ty[w];
             result = LLVMStructTypeInContext(context, fields, nf, 0);
@@ -373,7 +404,7 @@ static void register_carriers(LLVMModuleRef module, LLVMContextRef context,
                 LLVMSetAlignment(s, 8);
             }
             args[i] = place;
-            if (carried[i] == 'm') places[nplace++] = place;
+            if (carried[i] != 'v') places[nplace++] = place;
         }
         LLVMValueRef inner = LLVMBuildCall2(builder, old_ty, f, args, count, "");
         LLVMSetInstructionCallConv(inner, LLVMGetFunctionCallConv(f));
@@ -388,7 +419,15 @@ static void register_carriers(LLVMModuleRef module, LLVMContextRef context,
         } else {
             LLVMValueRef output = LLVMGetPoison(result);
             unsigned slot = 0;
-            if (has_ret) output = LLVMBuildInsertValue(builder, output, inner, slot++, "output");
+            if (has_ret) {
+                LLVMValueRef value = inner;
+                if (returned >= 0) {
+                    value = LLVMBuildExtractValue(builder, inner, 1, "status");
+                    if (LLVMTypeOf(value) != i8)
+                        value = LLVMBuildTrunc(builder, value, i8, "status");
+                }
+                output = LLVMBuildInsertValue(builder, output, value, slot++, "output");
+            }
             for (unsigned k = 0; k < nplace; ++k)
                 for (unsigned w = 0; w < 3; ++w) {
                     LLVMValueRef offset = LLVMConstInt(i64, w * 8, 0);
@@ -406,14 +445,14 @@ static void register_carriers(LLVMModuleRef module, LLVMContextRef context,
             LLVMPositionBuilderBefore(builder, old_call);
             LLVMSetCurrentDebugLocation2(builder, LLVMInstructionGetDebugLoc(old_call));
             for (unsigned i = 0; i < count; ++i) args[i] = LLVMGetArgOperand(old_call, i);
+            LLVMValueRef call;
             LLVMValueRef r = call_twin(builder, context, twin, new_ty, args, count, carried,
-                bounds, outs, has_ret, new_args, np);
+                bounds, outs, has_ret, new_args, np, returned, old_ret, &call);
             // The call's own hints (cold, noinline) stay on it.
             unsigned na = LLVMGetCallSiteAttributeCount(old_call, LLVMAttributeFunctionIndex);
             LLVMAttributeRef *attrs = malloc((na + 1) * sizeof(*attrs));
             LLVMGetCallSiteAttributes(old_call, LLVMAttributeFunctionIndex, attrs);
-            for (unsigned j = 0; j < na; ++j) LLVMAddCallSiteAttribute(LLVMIsACallInst(r)
-                ? r : LLVMGetOperand(r, 0), LLVMAttributeFunctionIndex, attrs[j]);
+            for (unsigned j = 0; j < na; ++j) LLVMAddCallSiteAttribute(call, LLVMAttributeFunctionIndex, attrs[j]);
             free(attrs);
             if (has_ret) LLVMReplaceAllUsesWith(old_call, r);
             LLVMInstructionEraseFromParent(old_call);

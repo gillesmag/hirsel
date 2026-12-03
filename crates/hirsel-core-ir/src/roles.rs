@@ -340,7 +340,8 @@ impl Facts {
                 for (i, s) in shapes[k].iter().enumerate() {
                     let Some(s) = s else { continue };
                     let n = facts[k].sealed[i].len();
-                    let (sealed, blind) = Seal::new(m, s.b, &s.defs, &s.locs, &facts[k]).facts(n);
+                    let (sealed, blind) =
+                        Seal::new(m, s.b, &s.defs, &s.locs, &facts[k]).facts(n, true);
                     let now = &mut facts[k];
                     for p in 0..n {
                         for (now, new) in [
@@ -657,7 +658,7 @@ impl<'a> Seal<'a> {
     }
 
     /// Which parameters this body keeps sealed, and which place-blind.
-    fn facts(mut self, params: usize) -> (Vec<bool>, Vec<bool>) {
+    fn facts(mut self, params: usize, observe_return: bool) -> (Vec<bool>, Vec<bool>) {
         self.open = vec![false; params];
         self.exposed = vec![false; params];
         let b = self.b;
@@ -695,6 +696,9 @@ impl<'a> Seal<'a> {
                     self.used(*v, Use::Other)
                 }
                 Terminator::Return(vs) => {
+                    if !observe_return {
+                        continue;
+                    }
                     for v in vs.get(&b.pools.values).unwrap_or(&[]) {
                         self.used(*v, Use::Other);
                     }
@@ -960,3 +964,5 @@ impl<'a> Seal<'a> {
         }
     }
 }
+
+mod returned;

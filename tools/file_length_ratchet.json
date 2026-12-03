@@ -325,7 +325,7 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-llvm/src/core/mod.rs": {
-    "lines": 2189,
+    "lines": 2130,
     "raise_revision": 10,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
