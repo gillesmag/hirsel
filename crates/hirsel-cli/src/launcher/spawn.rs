@@ -348,7 +348,7 @@ pub(super) fn spawn_child(
         Artifact::Packed(packed) if matches!(launch.mode, Mode::Describe(_)) => {
             return spawn_packed_describe(
                 cgroup_root,
-                workdir,
+                &workdir,
                 launch,
                 image.n_place,
                 packed,
