@@ -274,19 +274,23 @@ fn test_la11_host_adopts_restored_child(d: Dir, c: Clock, rnd: Random, tasks: Ta
     let _ = take client
     unplug(mut duplicate)
     let events = s3.bucket.finish(take sim)
-    let mut applied_genesis = false
+    let mut applied_genesis = 0u64
     let mut readback = false
+    let mut deleted_reservation = false
     for req in events.requests {
         if req.key == "restored/restore-reservation" && req.method == "DELETE" {
+            deleted_reservation = true
             break
         }
         if req.key == "restored/head" && req.method == "PUT" && req.applied {
-            applied_genesis = true
+            applied_genesis += 1u64
         }
-        if applied_genesis && req.key == "restored/head" && req.method == "GET" {
+        if applied_genesis == 1u64 && req.key == "restored/head" && req.method == "GET" {
             readback = true
         }
     }
+    expect(deleted_reservation && applied_genesis == 1u64,
+        "restore must apply exactly one genesis before deleting its reservation")
     expect(readback, "genesis lost-reply schedule did not fire")
     Ok(())
 }
