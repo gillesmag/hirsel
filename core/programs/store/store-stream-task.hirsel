@@ -284,8 +284,8 @@ fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] w
                 }
                 let _ = channel.send(answers, take result)
             },
-            Ok(ClearStream(take request, take answers)) => {
-                let applied = stream_clear_removal(mut s, request)
+            Ok(ClearStream(take request, terminal, take answers)) => {
+                let applied = stream_clear_removal(mut s, request, terminal)
                 let _ = channel.send(answers, take applied)
             },
             Ok(RetireStream(sid, take known, take answers)) => {

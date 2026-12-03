@@ -804,6 +804,13 @@ fn fleet_stream_clearance_without_row_or_pin(c: Clock, r: Random, tasks: Tasks) 
     stream_unhold_make_place(sim, tasks, r)?
     let mut eraser = stream_service_client(sim, tasks, 242, "p1/", "us-east-1")?
     let request = fleet_stream_request(mut eraser, r, "p1/")?
+    let mut serving: StreamClearRequest = clone(request)
+    serving.root = host_stream.stream_root_dir(serving.root)
+    stream_service_marker(sim, tasks, "terminal-proof-start")?
+    if let Error(Lost) = journal_clear_terminal_stream(mut service, take serving) {} else {
+        fail("a detached serving head with the pinned pair and ORIGIN supplied terminal proof")
+    }
+    stream_service_marker(sim, tasks, "terminal-proof-end")?
     if let Error(Remote(_)) = journal_clear_stream(mut service, clone(request)) {} else {
         fail("a failed checkpoint CAS returned clearance")
     }
@@ -839,6 +846,9 @@ fn fleet_stream_clearance_without_row_or_pin(c: Clock, r: Random, tasks: Tasks) 
     let _ = take eraser
     close_journal_service(take elected)?
     let report = s3.bucket.finish(take sim)
+    if claim_law_count_puts(report, "terminal-proof-start", Some("terminal-proof-end"), None) != 0 {
+        fail("the rejected terminal clearance attempted a register or checkpoint write")
+    }
     let key = stream_service_key(string.from("reg"))
     let Some(body) = map.get(report.objects, key) else {
         fail("the cleared register is absent")

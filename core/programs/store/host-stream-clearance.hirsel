@@ -8,13 +8,18 @@ pub type DetachedStore: send {
 
 pub fn clear_stream(mut s: ServiceHandle, root: String, sid: types.HostStreamIdRep,
     take request: DetachedStore) -> Result[(u64, u64), types.Failure] waits {
-    if !format.stream_same(sid, s.sid) || stream_root_dir(root) != s.root || stream_overlaps(
-        request.prefix, s.root) {
+    clear_stream_witness(mut s, root, sid, take request, false)
+}
+
+pkg fn clear_stream_witness(mut s: ServiceHandle, root: String, sid: types.HostStreamIdRep,
+    take request: DetachedStore, terminal: bool) -> Result[(u64, u64), types.Failure] waits {
+    if (terminal && root != s.root) || !format.stream_same(sid, s.sid) || stream_root_dir(root) !=
+        s.root || stream_overlaps(request.prefix, s.root) {
         return Error(Foreign)
     }
     let (to, reply): (Sender[Result[(u64, u64), types.Failure]], Receiver[Result[(u64, u64),
         types.Failure]]) = channel.new(1)
-    if let Error(_) = channel.send(s.control, ClearStream(take request, take to)) {
+    if let Error(_) = channel.send(s.control, ClearStream(take request, terminal, take to)) {
         return Error(Io(Closed))
     }
     if let Error(_) = conn.send(s.bell, STREAM_CONTROL_RING) {
@@ -57,11 +62,13 @@ fn stream_fence_removed(mut s: StreamService, store: types.StoreKey) -> Result[(
     Ok(())
 }
 
-fn stream_verify_removal(mut s: StreamService, expected: DetachedStore, deadline: u64) -> Result[(),
-    types.Failure] waits {
+fn stream_verify_removal(mut s: StreamService, expected: DetachedStore, terminal: bool,
+    deadline: u64) -> Result[(), types.Failure] waits {
     let original = s3.set_prefix(mut s.client, string.from(expected.prefix))
     let fetched = history.history_fetch(mut s.client, "head", mut s.lane.compare, deadline)
     let validated = match take fetched {
+        Ok(_) if terminal => stream_terminal_head(s.client, s.lane.compare, s.lane.authority_kind,
+            expected),
         Ok(_) => stream_detached_head(s.client, s.lane.compare, s.lane.authority_kind, expected),
         Error(take why) => Error(take why),
     }
@@ -91,12 +98,32 @@ fn stream_detached_head(client: s3.Client, raw: Bytes, kind: u8, expected: Detac
     Ok(())
 }
 
-fn stream_clear_removal(mut s: StreamService, expected: DetachedStore) -> Result[(u64, u64),
-    types.Failure] waits {
+fn stream_terminal_head(client: s3.Client, raw: Bytes, kind: u8, expected: DetachedStore) -> Result[
+    (), types.Failure] {
+    let Some(removed) = history.history_decode_place_tombstone(raw, client)? else {
+        let (take capture, _) = history.history_decode_head_attach(raw)?
+        history.history_check_namespace(capture, client)?
+        if capture.head.store != expected.store || capture.head.authority_kind != kind {
+            return Error(Foreign)
+        }
+        return Error(Lost)
+    }
+    if removed.store != expected.store || removed.authority_kind != kind {
+        return Error(Foreign)
+    }
+    if removed.pair.epoch != expected.epoch || removed.pair.holder != expected.holder ||
+        !history.history_origin_same_bytes(removed.attempt, expected.attempt) {
+        return Error(Lost)
+    }
+    Ok(())
+}
+
+fn stream_clear_removal(mut s: StreamService, expected: DetachedStore, terminal: bool) -> Result[(
+    u64, u64), types.Failure] waits {
     stream_latched(s.lane)?
     stream_fence_removed(mut s, expected.store)?
     let deadline = s3.deadline_after_ms(s.client, s.op_ms)
-    stream_verify_removal(mut s, expected, deadline)?
+    stream_verify_removal(mut s, expected, terminal, deadline)?
     stream_reg_read(mut s.lane, mut s.client, deadline)?
     if s.lane.reg.holder != s.lane.holder || s.lane.reg.inc != s.lane.inc {
         return Error(stream_latch(mut s.lane, Superseded))
