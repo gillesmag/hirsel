@@ -1,4 +1,5 @@
 use super::super::session::{HostCommand, HostReply, InstallRefusal, Role, tests::serve_fixture};
+use super::open_place_law::{check_status, status_route};
 use super::*;
 use std::fs;
 use std::net::Shutdown;
@@ -154,10 +155,11 @@ fn switch(install: &Path, work: &Path) {
     assert_ne!(first.revision, next.revision);
     let scratch = tempfile::tempdir().unwrap();
     let (control, mut head) = UnixStream::pair().unwrap();
-    let (front, _ingress) = UnixStream::pair().unwrap();
+    let (front, mut ingress) = UnixStream::pair().unwrap();
     let (notices, mut launcher) = UnixStream::pair().unwrap();
     let wait = Duration::from_secs(120);
     head.set_read_timeout(Some(wait)).unwrap();
+    ingress.set_read_timeout(Some(wait)).unwrap();
     launcher.set_read_timeout(Some(wait)).unwrap();
     let child = Child {
         group: super::super::laws::group(),
@@ -230,6 +232,21 @@ fn switch(install: &Path, work: &Path) {
                     n_place: N_PLACE,
                 }))
             };
+
+            let route = status_route(&mut ingress);
+            order(&mut host, runtime, stage(&next), &[]);
+            assert_eq!(notice(&mut launcher), Notice::Staged(child.clone()));
+            check_status(&mut ingress, route, 1, &ready.release);
+            order(&mut host, runtime, Order::Abandon(child.clone()), &[]);
+            order(&mut host, runtime, Order::Publish(child.clone()), &[]);
+            assert_eq!(
+                notice(&mut launcher),
+                Notice::Unstaged(
+                    child.clone(),
+                    Unstaged::Failed("no replacement is staged".into())
+                )
+            );
+            check_status(&mut ingress, route, 2, &ready.release);
 
             for (switch, release) in [&next, &first].into_iter().enumerate() {
                 let activation = ready.version + switch as u64;

@@ -304,7 +304,8 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
             fs::write(&retained, &first_bytes[..first_bytes.len() - 1]).unwrap();
             assert!(read(n_place).is_none());
             write_message(&mut life, &HostCommand::StoreAccepted.encode(), &[]).unwrap();
-            check_status(&mut ingress, &opened.release);
+            let route = status_route(&mut ingress);
+            check_status(&mut ingress, route, 1, &opened.release);
 
             order(&mut host, runtime, Order::Stop(child.clone()), &[]);
             assert_eq!(notice(&mut launcher), Notice::Drain(child.clone()));
@@ -316,9 +317,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
     .unwrap();
 }
 
-/// Send the exchange a launcher Front would send after parsing the HTTP head.
-fn check_status(front: &mut UnixStream, release: &[u8]) {
-    const SESSION: u64 = 1;
+pub(super) fn status_route(front: &mut UnixStream) -> u64 {
     let (routes, _) = read_message(front).unwrap();
     let mut routes = Reader::new(&routes);
     assert_eq!(routes.u32().unwrap(), 0);
@@ -329,21 +328,24 @@ fn check_status(front: &mut UnixStream, release: &[u8]) {
             status_route = Some(u64::from(key));
         }
     }
+    status_route.expect("published status route")
+}
+
+/// Send the exchange a launcher Front would send after parsing the HTTP head.
+pub(super) fn check_status(front: &mut UnixStream, route: u64, session: u64, release: &[u8]) {
     let mut open = Writer::default();
     open.u32(0);
-    open.u64(SESSION);
+    open.u64(session);
     open.u32(0); // Peer4
     open.u32(0x7f000001);
     open.0.extend_from_slice(&12345u16.to_le_bytes());
     open.bytes(b"GET");
     open.bytes(b"/hirsel/status");
-    open.option(
-        &Some(status_route.expect("published status route")),
-        |w, key| w.u64(*key),
-    );
+    open.option(&Some(route), |w, key| w.u64(*key));
     open.u64(hirsel_host_tools::monotonic_ns().unwrap());
     open.u32(0); // No trace context.
     open.u32(0); // No Caller.
+    open.bytes(b""); // No credential.
     write_message(front, &open.0, &[]).unwrap();
 
     let request = b"GET /hirsel/status HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n";
@@ -354,14 +356,14 @@ fn check_status(front: &mut UnixStream, release: &[u8]) {
         let mut frame = Reader::new(&payload);
         match frame.u32().unwrap() {
             1 => {
-                assert_eq!(frame.u64().unwrap(), SESSION);
+                assert_eq!(frame.u64().unwrap(), session);
                 let credit = usize::try_from(frame.u64().unwrap()).unwrap();
                 let end = (sent + credit).min(request.len());
                 if end > sent {
                     let mut chunk = Writer::default();
                     chunk.u32(1); // Chunk.
                     chunk.u32(1); // One span.
-                    chunk.u64(SESSION);
+                    chunk.u64(session);
                     chunk.u64((end - sent) as u64);
                     chunk.bytes(&request[sent..end]);
                     write_message(front, &chunk.0, &[]).unwrap();
@@ -371,7 +373,7 @@ fn check_status(front: &mut UnixStream, release: &[u8]) {
             3 => {
                 let mut bytes = 0usize;
                 for _ in 0..frame.u32().unwrap() {
-                    assert_eq!(frame.u64().unwrap(), SESSION);
+                    assert_eq!(frame.u64().unwrap(), session);
                     bytes += usize::try_from(frame.u64().unwrap()).unwrap();
                 }
                 let data = frame.bytes().unwrap();
@@ -379,12 +381,17 @@ fn check_status(front: &mut UnixStream, release: &[u8]) {
                 response.extend(data);
                 let mut written = Writer::default();
                 written.u32(5); // Written.
-                written.u64(SESSION);
+                written.u64(session);
                 written.u64(bytes as u64);
                 write_message(front, &written.0, &[]).unwrap();
             }
-            4 | 5 | 12 => {
-                assert_eq!(frame.u64().unwrap(), SESSION);
+            11 => {
+                // Watermarks advance the Front's release fence independently of this exchange.
+                let _generation = frame.u64().unwrap();
+                let _position = frame.u64().unwrap();
+            }
+            4 | 5 | 14 => {
+                assert_eq!(frame.u64().unwrap(), session);
                 break; // Close, Reusable, or ReleaseExchange.
             }
             other => panic!("unexpected Front reply {other}"),
