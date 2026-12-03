@@ -402,3 +402,208 @@ fn test_unique_conflict_wire(clock: Clock, random: Random, trace_sink: Telemetry
     }
     Ok(())
 }
+
+fn placed_call_serve(take job: (PlaceFront, Tasks, Clock)) waits {
+    let (take place, tasks, time) = take job
+    let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
+    config.n_pool = 3145728u64
+    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
+        serve_inbox_capacity(1u64))
+    let (pub_to, _rounds) = publisher_channel(4u64, RowsOnly)
+    let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let _answers = task.spawn(tasks, bytes 4096u64,
+        ProtocolTimeAnswers(requests: take requests, clock: time), protocol_answer_time)
+    let transport = ServeTransport(listener: take place, config: clone(config),
+        window: operator.call_window(operator.defaults()), tasks, clock: time, limit: 1u64,
+        room_owner_bytes: 0u64, bind_owner_bytes: 0u64, proxies: list.new(), publisher: take pub_to,
+        inbox: take inbox, to: take to, only: None)
+    let make: scoped[view] fn(bool) -> Service[WireSession[()]] = fn(_ingress: bool) -> Service[
+        WireSession[()]] {
+        wire_service_seed(provide.random(1u64), no_wire(), head, time, tasks, config, string.new())
+    }
+    let allocate = result.unwrap(
+        wire_place_allocator(code.describe(placing_law_single), 1048576u64))
+    let _ = result.unwrap(serve_sockets(take transport, None, make, take allocate, None, None))
+}
+
+fn placed_call_next(mut owner: FrontInput, mut front: FramedLaw, session: u64) -> FrontOut waits {
+    loop {
+        let next = opening_law_next(mut owner)
+        match take next {
+            ReleaseExchange(id) => {
+                assert(id == session)
+                framed_law_send(mut front, ReleaseExchange(id))
+            },
+            take other => return take other,
+        }
+    }
+}
+
+// Relay the owner's grants in link order. Keep the next Unit until the test delivers it.
+fn placed_call_unit(mut owner: FrontInput, mut front: FramedLaw, session: u64) -> FrontOut waits {
+    loop {
+        let next = placed_call_next(mut owner, mut front, session)
+        match next {
+            Unit(id, ..) if id == session => return take next,
+            Credit(id, _) if id == session => framed_law_send(mut front, take next),
+            Bound(id, _, _) if id == session => framed_law_send(mut front, take next),
+            Close(_, code) => fail("unexpected Close \(code) while waiting for the Wire reply"),
+            _ => fail("unexpected owner output"),
+        }
+    }
+}
+
+fn placed_call_deliver(mut front: FramedLaw, mut peer: ReadHalf, take unit: FrontOut) ->
+    Frame waits {
+    let size = match unit {
+        Unit(_, _, data) => list.len(data),
+        _ => fail("expected a frame unit"),
+    }
+    framed_law_send(mut front, take unit)
+    let mut packet: Bytes = list.with_capacity(size)
+    assert(read_exact(mut peer, mut packet, size, Never))
+    let mut decoder = std.websocket.decoder(Client, 65536u64)
+    let mut at = 0u64
+    let Message(take body) = std.websocket.next(mut decoder, packet, mut at) else {
+        fail("the peer did not receive a complete binary frame")
+    }
+    assert(at == size)
+    result.unwrap(std.codec.decode((std.codec.of() : std.codec.Codec[Frame]), body))
+}
+
+fn placed_call_send(mut peer: WriteHalf, msg: Frame) waits {
+    let mut body: Bytes = list.new()
+    result.unwrap(std.codec.encode((std.codec.of() : std.codec.Codec[Frame]), mut body, msg))
+    let mut encoder = std.websocket.client_encoder(65536u64)
+    let mut packet: Bytes = list.new()
+    result.unwrap(std.websocket.encode_client(mut encoder, mut packet, true, 2u8, body, [1u8, 2u8,
+        3u8, 4u8]))
+    assert(edge_law_send_all(mut peer, packet, Never))
+}
+
+fn placed_call_messages(mut front: FramedLaw, mut owner: FrontOutput, session: u64) waits {
+    let message = framed_law_receive(mut front)
+    {
+        let Messages(spans, _) = view message else {
+            fail("Front refused the credited client frame")
+        }
+        assert(list.len(spans) == 1u64 && spans[0u64].0 == session)
+    }
+    opening_law_send(mut owner, take message)
+}
+
+fn placed_call_sent(mut front: FramedLaw, session: u64) -> FrontIn waits {
+    let sent = framed_law_receive(mut front)
+    let Sent(id) = sent else {
+        fail("the Front did not report the completed write first")
+    }
+    assert(id == session)
+    Sent(id)
+}
+
+fn placed_call_trial(tasks: Tasks, early: bool) waits {
+    let (time, take control) = provide.clock(0u64, 0u64)
+    let mut timer = take control
+    let (network, take port) = provide.net(bytes 65536u64)
+    let serving_net = task.spawn(tasks, bytes 4194304u64, (take port, time, tasks, network),
+        event_law_net)
+    let mut front = framed_law(network, time, tasks)
+    let (session, take reader, take writer) = framed_law_client(mut front, network)
+    let mut peer = take reader
+    let mut client_out = take writer
+    let (take relay, take link) = local_front_link()
+    let (take input, take output) = split_front_link(take relay)
+    let mut owner_in = take input
+    let mut owner_out = take output
+    let (take place, take _handles) = result.unwrap(start_front_sessions(take link, tasks, 1u64,
+        2u64, result.unwrap(wire_front_funding(2u64, 65536u64, false))))
+    let server = task.spawn(tasks, bytes 16777216u64, (take place, tasks, time), placed_call_serve)
+    let Routes(_) = opening_law_next(mut owner_in) else {
+        fail("missing routes")
+    }
+    opening_law_send(mut owner_out, Open(session, peer: Local, method: b"GET", uri: b"/hirsel",
+        route_key: Some(0u64), accepted_ns: 0u64, trace: None, caller: None, credential: b""))
+    let Framed(id, ..) = opening_law_next(mut owner_in) else {
+        fail("missing framed session")
+    }
+    assert(id == session)
+    let read_credit = placed_call_next(mut owner_in, mut front, session)
+    let Credit(credited, count) = read_credit else {
+        fail("missing initial read credit")
+    }
+    assert(credited == session && count >= 2u64)
+    framed_law_send(mut front, Credit(credited, count))
+    let keys = result.unwrap(fixture.entry_keys(code.describe(placing_law_single)))
+    placed_call_send(mut client_out, Hello(wire_client.wants(keys),
+        WindowWant(calls: 1u32, byte_count: 48u64, head_bytes: 48u32), None))
+    placed_call_messages(mut front, mut owner_out, session)
+    let welcome = placed_call_unit(mut owner_in, mut front, session)
+    let Welcome(_, _, grant, _, _, _, _, _, birth, _, _, _) = placed_call_deliver(mut front,
+        mut peer, take welcome) else {
+        fail("missing Welcome")
+    }
+    assert(grant.calls >= 1u64 && grant.byte_count >= 48u64)
+    opening_law_send(mut owner_out, placed_call_sent(mut front, session))
+    let final_unit = placed_call_unit(mut owner_in, mut front, session)
+    let stream = store.StreamId(t: birth, n: 9u64)
+    let request = single_call(stream, 0u64, 0u32, 1000u32, b"\x15\x00\x00\x00\x00\x00\x00\x00")
+    if early {
+        placed_call_send(mut client_out, request)
+        placed_call_messages(mut front, mut owner_out, session)
+    }
+    let Placed(Ready(0u32)) = placed_call_deliver(mut front, mut peer, take final_unit) else {
+        fail("the client did not receive its final slot")
+    }
+    if !early {
+        placed_call_send(mut client_out, request)
+    }
+    let ack = placed_call_sent(mut front, session)
+    if !early {
+        // Withhold the real Front's earlier Sent to challenge the owner with opposite link order.
+        placed_call_messages(mut front, mut owner_out, session)
+    }
+    let _ = clock.idle(mut timer)
+    // A dispatched Call returns its read credit even if its reply still needs the writer.
+    if let Mail(from) = view owner_in {
+        if let Error(Empty) = conn.try_receive(from) {} else {
+            fail("owner returned read credit or wrote output before final Sent")
+        }
+    } else {
+        fail("expected the local Front link")
+    }
+    opening_law_send(mut owner_out, take ack)
+    let reply = placed_call_unit(mut owner_in, mut front, session)
+    let Batch(_, _, _, _, done, local) = placed_call_deliver(mut front, mut peer, take reply) else {
+        fail("expected the compute reply")
+    }
+    assert(list.len(done) == 1u64 && list.len(local) == 0u64)
+    let Done(stream: named, p: 0u64, outcome: Returned(value)) = done[0u64] else {
+        fail("wrong compute outcome")
+    }
+    assert(named == stream && value == b"\x2a\x00\x00\x00\x00\x00\x00\x00")
+    opening_law_send(mut owner_out, placed_call_sent(mut front, session))
+    placed_call_send(mut client_out, Ping(93u64))
+    placed_call_messages(mut front, mut owner_out, session)
+    loop {
+        let next = placed_call_unit(mut owner_in, mut front, session)
+        match placed_call_deliver(mut front, mut peer, take next) {
+            Credit(..) => opening_law_send(mut owner_out, placed_call_sent(mut front, session)),
+            Pong(93u64) => break,
+            _ => fail("extra reply before Pong"),
+        }
+    }
+    let _ = task.cancel_join(take server)
+    let FramedLaw(group: take group, ..) = take front
+    let _ = task.cancel_join(take group)
+    let _ = task.cancel_join(take serving_net)
+}
+
+/// A credited Call may already be queued when the final Placed write completes. The owner
+/// waits for Sent, then executes it once. The peer receives the registered compute's value.
+@test
+fn call_at_final_placed(tasks: Tasks) -> Result[(), ()] waits {
+    for early in [false, true] {
+        placed_call_trial(tasks, early)
+    }
+    Ok(())
+}
