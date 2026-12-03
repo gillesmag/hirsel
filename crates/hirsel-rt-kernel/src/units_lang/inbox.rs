@@ -244,6 +244,11 @@ unsafe fn conn_receive<const REC: bool>(
                     local::took(u, inbox.addr());
                 } else {
                     crate::tasks::host_input::pump_unit(u, waited, None);
+                    // The pump can take this task's cancel while it is still running.
+                    if wait && tasks::cancel_pending_for(context, task) {
+                        spun = true;
+                        continue;
+                    }
                 }
             }
             let received = c.receive_cross(|bytes, flat, content, sockets| {

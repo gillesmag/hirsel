@@ -109,6 +109,9 @@ pub unsafe fn wait_end<const REC: bool>(
             if matches!((*h).state, JoinState::Running(_)) {
                 u.reach();
                 pump(u);
+                if !shielded && tasks::cancel_pending_for(context, tasks::current_task()) {
+                    continue;
+                }
             }
             if matches!((*h).state, JoinState::Ended(_)) {
                 return Some(true);
