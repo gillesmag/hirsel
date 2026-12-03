@@ -76,7 +76,13 @@ _pic_staticlib = rule(
 )
 
 def hirsel_pic_staticlib(name, library):
-    _pic_staticlib(name = name, library = library, visibility = ["PUBLIC"])
+    configured = name + "-panic-abort"
+    native.configured_alias(
+        name = configured,
+        actual = library,
+        platform = "root//tools/buck2:checked-panic-abort",
+    )
+    _pic_staticlib(name = name, library = ":" + configured, visibility = ["PUBLIC"])
 
 def hirsel_core_runtime_archives(name, library, archive_name, shipped = True, embed = False, host_bundle = False):
     """The Core runtime, in its own archive namespace on every runtime target.

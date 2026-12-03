@@ -42,3 +42,23 @@ fn compiler_issue_parks_and_abort_releases_the_call() {
     assert!(call.pending.is_none());
     assert!(call.reply.is_empty());
 }
+
+#[test]
+fn compiler_settings_runs_registry_validation_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("settings.hcfg");
+    std::fs::write(
+        &settings,
+        "registry.Settings(\n    host: Host(\n        registry: Some(Registry(\n            upload: Some(Upload(frame_bytes: Some(200), total_bytes: Some(100))),\n        )),\n    ),\n)\n",
+    )
+    .unwrap();
+    let error =
+        (hirsel_core_os_compiler_ops.bind)("/absent-hirsel-worker".into(), Some(&settings), &[])
+            .err()
+            .expect("invalid upload bounds must be rejected by check_upload hook");
+    let text = error.to_string();
+    assert!(
+        text.contains("host.registry.upload.frame_bytes exceeds host.registry.upload.total_bytes"),
+        "expected check_upload diagnostic, got: {text}"
+    );
+}

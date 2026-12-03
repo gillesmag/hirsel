@@ -91,6 +91,13 @@ pub static hirsel_core_os_compiler_ops: CompilerOperations = CompilerOperations 
     abort,
 };
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+unsafe extern "Rust" {
+    /// Installs the canonical validation engine in `hirsel-core-rt` before
+    /// reading a hooked host settings schema (`registry::Settings`).
+    fn hirsel_rt_install_validation_engine();
+}
+
 impl Binding {
     pub(crate) fn new(
         worker: PathBuf,
@@ -106,6 +113,9 @@ impl Binding {
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
+            // SAFETY: `hirsel-core-rt` provides this idempotent registration hook
+            // only for binaries that link `hirsel_core_os_compiler_ops`.
+            unsafe { hirsel_rt_install_validation_engine() };
             let memory = hirsel_rt_kernel::host::envelope::HostEnvelope::observe()?
                 .memory_limit
                 .unwrap_or(isize::MAX as u64);

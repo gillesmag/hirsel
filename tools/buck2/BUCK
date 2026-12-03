@@ -199,6 +199,20 @@ platform(
     visibility = ["PUBLIC"],
 )
 
+# Checked runtime archives (`hirsel_pic_staticlib`): keep checked assertions
+# while aborting on panic, matching shipped runtime archives and eliminating
+# dead `.gcc_except_table` sections in linked test binaries.
+platform(
+    name = "checked-panic-abort",
+    constraint_values = [
+        "prelude//os/constraints:linux",
+        "prelude//cpu/constraints:" + HOST_CPU,
+        ":profile_checked",
+        ":panic_abort",
+    ],
+    visibility = ["PUBLIC"],
+)
+
 host_transition(
     name = "test_tool_transition",
     configuration_name = "root//tools/buck2:checked",

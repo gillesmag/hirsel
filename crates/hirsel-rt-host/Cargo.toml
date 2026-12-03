@@ -27,7 +27,6 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(hirsel_runtime_size)"] }
 
 [dependencies]
 hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
-hirsel-core-eval = { path = "../hirsel-core-eval" }
 hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }

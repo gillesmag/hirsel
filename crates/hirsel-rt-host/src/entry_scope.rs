@@ -76,9 +76,6 @@ impl OsProcess {
         launch_metadata: fn(&str, u64, bool) -> Metadata,
         options: impl FnOnce(&'a [View]) -> Result<launch_options::LaunchOptions<'a>, StartupError>,
     ) -> Result<Box<Self>, StartupError> {
-        // Host reads of a hooked schema, settings included, run its rules on the
-        // canonical evaluator, whichever entry starts the process.
-        hirsel_core_eval::validate::install();
         // SAFETY: copy launcher input before acquiring any program grant.
         unsafe {
             let views = input_views(input);

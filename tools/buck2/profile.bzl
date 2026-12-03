@@ -44,7 +44,7 @@ COLD_RUNTIME_CRATES = [
 ]
 
 def runtime_profile_flags(crate):
-    if crate in ("hirsel_core_rt", "hirsel_rt_kernel"):
+    if crate in ("hirsel_core_rt", "hirsel_rt_host", "hirsel_rt_kernel"):
         return ["--check-cfg=cfg(hirsel_runtime_size)"] + select({
             "root//tools/buck2:profile_runtime": ["--cfg=hirsel_runtime_size", "-Zcrate-attr=feature(optimize_attribute)"],
             "DEFAULT": [],

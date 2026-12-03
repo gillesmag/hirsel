@@ -377,7 +377,6 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                 to,
                 "hirsel-rt-kernel"
                     | "hirsel-compiler"
-                    | "hirsel-core-eval"
                     | "hirsel-core-ids"
                     | "hirsel-core-layout"
                     | "hirsel-core-net"
