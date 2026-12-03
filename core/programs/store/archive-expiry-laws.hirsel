@@ -45,7 +45,7 @@ fn expiry_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
     }
     let wanted = option.unwrap(head2.through).gen
     let plan = archive_expire(mut inspect, id,
-        ArchiveExpirySettings(keep_from: KeepFromBase(wanted)), None, None, work, DF_OP_MS)?
+        ArchiveExpirySettings(keep_from: KeepFromBase(wanted)), None, work, DF_OP_MS)?
     if plan.plan.floor.boundary.base_ordinal <= plan.plan.previous.boundary.base_ordinal {
         fail("floor did not advance")
     }
@@ -82,8 +82,7 @@ fn expiry_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
     let key = format.archive_key(store_key_to_rep(id), head2.incarnation, future)
     arch_law_put_garbage(mut inspect, key, 3, 16, DF_OP_MS)?
     let raised = archive_expire(mut inspect, id,
-        ArchiveExpirySettings(keep_from: KeepFromBase(wanted)), None, Some(plan.plan), work,
-        DF_OP_MS)?
+        ArchiveExpirySettings(keep_from: KeepFromBase(wanted)), Some(plan.plan), work, DF_OP_MS)?
     if raised.deleted == 0 || raised.plan.floor != plan.plan.floor {
         fail("expiry skipped old base")
     }
@@ -115,16 +114,15 @@ fn expiry_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
     let _ = archive_drain(mut db, 16)?
     // A decision prepared at head2 no longer authorizes a floor CAS at head3.
     match archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: KeepFromBase(wanted)),
-        None, Some(plan.plan), work, DF_OP_MS) {
+        Some(plan.plan), work, DF_OP_MS) {
         Error(Conflict(_)) => (),
         _ => fail("stale expiry decision changed the archive")
     }
     let latest = archive_expire(mut inspect, id,
-        ArchiveExpirySettings(keep_from: KeepFromBase(18446744073709551615)), None, None, work,
-        DF_OP_MS)?
+        ArchiveExpirySettings(keep_from: KeepFromBase(18446744073709551615)), None, work, DF_OP_MS)?
     let _ = archive_expire(mut inspect, id,
-        ArchiveExpirySettings(keep_from: KeepFromBase(18446744073709551615)), None,
-        Some(latest.plan), work, DF_OP_MS)?
+        ArchiveExpirySettings(keep_from: KeepFromBase(18446744073709551615)), Some(latest.plan),
+        work, DF_OP_MS)?
     let prefix = expiry_push_namespace(mut inspect, store_key_to_rep(id), head2.incarnation)
     let _ = expiry_erase(mut inspect, head2.source_kind, floor, held, DF_OP_MS)?
     let _ = s3.set_prefix(mut inspect, take prefix)
@@ -133,7 +131,7 @@ fn expiry_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Res
     }
     let _ = archive_expire(mut inspect, id,
         ArchiveExpirySettings(keep_from: KeepFromBase(point.token.boundary.base_ordinal)), None,
-        None, work, DF_OP_MS)?
+        work, DF_OP_MS)?
     let last_key = format.archive_key(store_key_to_rep(id), head2.incarnation,
         format.archive_log_manifest_rel(point.token.boundary.base_ordinal,
         point.token.boundary.base_digest))
@@ -209,8 +207,8 @@ fn preview_floor_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> 
         PreviewSettings(until_ms: maximum), DF_OP_MS))
     result.unwrap(preview_extend(mut inspect, older, PreviewSettings(until_ms: maximum), DF_OP_MS))
     let cutoff = KeepFromBase(later.token.boundary.base_ordinal)
-    let plan = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None, None,
-        work, DF_OP_MS)?
+    let plan = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None, work,
+        DF_OP_MS)?
     if plan.plan.floor.boundary.base_ordinal != initial.token.boundary.base_ordinal || list.len(
         plan.limiting_holds) != 1 || plan.limiting_holds[0].child != store_key_to_rep(first) ||
         plan.limiting_holds[0].until_ms != maximum {
@@ -238,13 +236,13 @@ fn preview_floor_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> 
         std.clock.sleep_ns(sim.time, format.PREVIEW_GRACE_MS * 1000000)
     }
     let expiry = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None,
-        None, work, DF_OP_MS)?
+        work, DF_OP_MS)?
     let (take before_retire, stale_tag) = preview_head(mut inspect, id, due)?
     let mut stale_extension = take before_retire
     let slot = preview_position(stale_extension, store_key_to_rep(first))
     stale_extension.holds[slot].until_ms = maximum
     stale_extension.rev += 1
-    let _ = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None,
+    let _ = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff),
         Some(expiry.plan), work, DF_OP_MS)?
     let ArchiveCasConflict(_, _) = failure_result_from_rep(history.archive_head_cas(mut inspect,
         store_key_to_rep(id), Match(stale_tag), stale_extension, due))? else {
@@ -547,9 +545,9 @@ fn timeline_expiry_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -
         fail("L-A7: the first Page is not two rows of a longer scan")
     }
     let cutoff = KeepFromBase(later_base)
-    let plan = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None, None,
-        work, DF_OP_MS)?
-    let raised = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None,
+    let plan = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None, work,
+        DF_OP_MS)?
+    let raised = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff),
         Some(plan.plan), work, DF_OP_MS)?
     if raised.deleted == 0 || raised.plan.floor.boundary.base_ordinal != later_base {
         fail("L-A7: expiry did not move the floor past the mount's base and erase")
@@ -675,9 +673,8 @@ fn expiry_branch_history(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks)
         fail("wrong side version before expiry")
     }
     let keep = ArchiveExpirySettings(keep_from: KeepFromTime(cutoff))
-    let review = archive_expire(mut inspect, db.store, keep, None, None, work, DF_OP_MS)?
-    let raised = archive_expire(mut inspect, db.store, keep, None, Some(review.plan), work,
-        DF_OP_MS)?
+    let review = archive_expire(mut inspect, db.store, keep, None, work, DF_OP_MS)?
+    let raised = archive_expire(mut inspect, db.store, keep, Some(review.plan), work, DF_OP_MS)?
     if raised.deleted == 0 || raised.plan.floor == raised.plan.previous {
         fail("branch protection kept an unreachable pre-fork base")
     }
@@ -744,8 +741,8 @@ fn materialized_restore_race(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
             let settings = ArchiveExpirySettings(
                 keep_from: KeepFromBase(points[1].token.boundary.base_ordinal))
             let work = disk_test_directory(d)
-            let proposal = archive_expire(mut owner, id, settings, None, None, work, DF_OP_MS)?
-            let raised = archive_expire(mut owner, id, settings, None, Some(proposal.plan), work,
+            let proposal = archive_expire(mut owner, id, settings, None, work, DF_OP_MS)?
+            let raised = archive_expire(mut owner, id, settings, Some(proposal.plan), work,
                 DF_OP_MS)?
             if raised.plan.floor.boundary.base_ordinal <= b.base_ordinal || raised.deleted == 0 {
                 fail("L-A7: expiry did not pass the suspended restore")
@@ -780,7 +777,7 @@ type PendingExpiry: send {
 fn apply_pending_expiry(take job: PendingExpiry) -> Result[ExpiryResult, Error] waits {
     let mut sink = df_client_host(job.endpoint, job.clock, job.tasks, "spare.test", 912,
         RESTORE_LAW_PREFIX, 2)?
-    archive_expire(mut sink, job.parent, job.settings, None, Some(job.plan), job.work, DF_OP_MS)
+    archive_expire(mut sink, job.parent, job.settings, Some(job.plan), job.work, DF_OP_MS)
 }
 
 // An owner has already minted a plan. Park its Match while a successor reads
@@ -801,7 +798,7 @@ fn expiry_takeover_law(d: Dir, c: Clock, tasks: Tasks, original: s3.sim.Report, 
         let sim = walk_budget_sim(tasks, c, 34823, take holds, 0, original)?
         let mut successor = arch_law_sink_client(sim, tasks, 34824, RESTORE_LAW_PREFIX)?
         let work = disk_test_directory(d)
-        let minted = archive_expire(mut successor, parent, settings, None, None, work, DF_OP_MS)?
+        let minted = archive_expire(mut successor, parent, settings, None, work, DF_OP_MS)?
         let job = PendingExpiry(endpoint: sim.endpoint, clock: sim.time, tasks, parent, settings,
             plan: minted.plan, work: disk_test_directory(d))
         let pending = task.spawn(tasks, bytes 134217728, take job, apply_pending_expiry)
@@ -810,8 +807,7 @@ fn expiry_takeover_law(d: Dir, c: Clock, tasks: Tasks, original: s3.sim.Report, 
             let _ = result.unwrap(preview_admit(mut successor, StoreId(hi: 493, lo: 1), early.token,
                 PreviewSettings(until_ms: 18446744073709551615u64), DF_OP_MS))
         }
-        let successor_plan = archive_expire(mut successor, parent, settings, None, None, work,
-            DF_OP_MS)?
+        let successor_plan = archive_expire(mut successor, parent, settings, None, work, DF_OP_MS)?
         stream_service_marker(sim, tasks, string.from("release-floor"))?
         let outcome = result.unwrap(task.join(take pending))
         match (schedule, take outcome) {

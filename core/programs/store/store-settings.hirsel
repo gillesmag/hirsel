@@ -118,7 +118,7 @@ pub type PreviewSettings: cross {
 }
 
 pub type ArchiveExpirySettings: cross {
-    /// Required retained base ordinal or wall time in milliseconds. A time cutoff preserves restore boundaries on every branch, including equal-time transitions. Preview holds can lower the floor. Erasure requires approval of the current plan and a published floor.
+    /// Required retained base ordinal or wall time in milliseconds. A time cutoff preserves restore boundaries on every branch, including equal-time transitions. Preview holds can lower the floor. A Fleet-managed head enforces its installed recovery window and residual obligations on every plan. Erasure requires approval of the exact plan and readback of its committed floor.
     keep_from: ExpiryCutoff,
 }
 

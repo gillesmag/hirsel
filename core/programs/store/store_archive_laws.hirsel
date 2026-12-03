@@ -883,9 +883,9 @@ fn archive_trace_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: R
     let keep = option.unwrap(survivor.through).gen
     let scratch = disk_test_directory(d)
     let expiry_plan = archive_expire(mut expired, db_rec.store,
-        ArchiveExpirySettings(keep_from: KeepFromBase(keep)), None, None, scratch, DF_OP_MS)?
+        ArchiveExpirySettings(keep_from: KeepFromBase(keep)), None, scratch, DF_OP_MS)?
     let expiry = archive_expire(mut expired, db_rec.store,
-        ArchiveExpirySettings(keep_from: KeepFromBase(keep)), None, Some(expiry_plan.plan), scratch,
+        ArchiveExpirySettings(keep_from: KeepFromBase(keep)), Some(expiry_plan.plan), scratch,
         DF_OP_MS)?
     if expiry.plan.floor.boundary.base_ordinal != keep ||
         expiry.plan.previous.boundary.base_ordinal >= keep || expiry.deleted == 0 {

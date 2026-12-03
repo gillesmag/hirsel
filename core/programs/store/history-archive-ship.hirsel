@@ -89,7 +89,7 @@ fn check_archive_authority(existing: format.ArchiveHeadRep, binding_id: u64, hol
         }
         return Ok(false)
     }
-    if allow_rebind && binding_id > existing.binding_id {
+    if option.is_none(existing.protection) && allow_rebind && binding_id > existing.binding_id {
         return Ok(true)
     }
     Error(Fenced(holder_epoch))
@@ -252,7 +252,7 @@ fn archive_create_head(r: Random, mut sink: s3.Client, store: types.StoreKey, so
     types.Failure] waits {
     let candidate = format.ArchiveHeadRep(store, source_kind, binding_id, holder_epoch, rev: 1,
         open_gap: false, through: None, floor_base: None, index_tail: None, intervals: list.new(),
-        incarnation: archive_incarnation(r)?, holds: list.new())
+        incarnation: archive_incarnation(r)?, holds: list.new(), protection: None)
     match archive_head_cas(mut sink, store, Absent, candidate, deadline)? {
         ArchiveCasApplied(tag) => Ok((take candidate, tag)),
         ArchiveCasConflict(take other, tag) => Ok((take other, tag)),
@@ -358,7 +358,8 @@ fn archive_publish_dir_base(d: Dir, store: types.StoreKey, binding_id: u64, mut 
     }
     let candidate = format.ArchiveHeadRep(store, source_kind: format.ARCHIVE_SOURCE_LOG, binding_id,
         holder_epoch: 0, rev, open_gap: false, through: Some(cursor), floor_base: take floor_base,
-        index_tail: Some(new_tail), intervals: take final_ivs, incarnation: inc, holds: take holds)
+        index_tail: Some(new_tail), intervals: take final_ivs, incarnation: inc, holds: take holds,
+        protection: clone(prev_head.protection))
     let acked_prev_seg = if m_rec.first_live > 0 {
         m_rec.first_live - 1
     } else {
@@ -407,7 +408,7 @@ fn archive_commit_gap(mut sink: s3.Client, store: types.StoreKey, source_kind: u
         rev: prev_head.rev + 1, open_gap: true, through: prev_head.through,
         floor_base: clone(prev_head.floor_base), index_tail: prev_head.index_tail,
         intervals: take closed_ivs, incarnation: prev_head.incarnation,
-        holds: clone(prev_head.holds))
+        holds: clone(prev_head.holds), protection: clone(prev_head.protection))
     match archive_head_cas(mut sink, store, Match(tag), candidate, deadline)? {
         ArchiveCasApplied(_) => {
             push_trace(mut trace, TraceGap(after_cursor))
@@ -424,8 +425,16 @@ fn archive_commit_gap(mut sink: s3.Client, store: types.StoreKey, source_kind: u
     }
 }
 
-pub fn kept_preview_holds(holds: List[format.PreviewHoldRep], now_ms: u64) -> Result[List[
+pub fn kept_preview_holds(head: format.ArchiveHeadRep, sink: s3.Client) -> Result[List[
     format.PreviewHoldRep], types.Failure] {
+    let now_ms = match view head.protection {
+        Some(record) => match format.managed_time(record) {
+            Some(lower) => lower,
+            None => return Ok(clone(head.holds)),
+        },
+        None => s3.client_wall_ms(sink),
+    }
+    let holds = view head.holds
     let mut kept: List[format.PreviewHoldRep] = list.new()
     types.capacity(list.try_reserve(mut kept, list.len(holds)))?
     for h in holds {
@@ -441,7 +450,7 @@ fn retire_preview_tick(mut sink: s3.Client, head: format.ArchiveHeadRep, tag: s3
     if list.len(head.holds) == 0 {
         return Ok(false)
     }
-    let kept = kept_preview_holds(head.holds, s3.client_wall_ms(sink))?
+    let kept = kept_preview_holds(head, sink)?
     if list.len(kept) == list.len(head.holds) {
         return Ok(false)
     }
@@ -525,7 +534,8 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
                     binding_id, holder_epoch: 0, rev: prev_head.rev + 1, open_gap: false,
                     through: Some(next_cur), floor_base: clone(prev_head.floor_base),
                     index_tail: prev_head.index_tail, intervals: take next_ivs,
-                    incarnation: prev_head.incarnation, holds: clone(prev_head.holds))
+                    incarnation: prev_head.incarnation, holds: clone(prev_head.holds),
+                    protection: clone(prev_head.protection))
                 return match archive_head_cas(mut sink, store, Match(tag), cand, deadline)? {
                     ArchiveCasApplied(_) => Ok(ArchiveStepResult(advanced: true,
                         gap_committed: false, head: Some(take cand), acked_gen: cur.gen,
@@ -586,7 +596,8 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
                 binding_id, holder_epoch: 0, rev: prev_head.rev + 1, open_gap: false,
                 through: Some(next_cur), floor_base: clone(prev_head.floor_base),
                 index_tail: prev_head.index_tail, intervals: take next_ivs,
-                incarnation: prev_head.incarnation, holds: clone(prev_head.holds))
+                incarnation: prev_head.incarnation, holds: clone(prev_head.holds),
+                protection: clone(prev_head.protection))
             return match archive_head_cas(mut sink, store, Match(tag), cand, deadline)? {
                 ArchiveCasApplied(_) => Ok(ArchiveStepResult(advanced: true, gap_committed: false,
                     head: Some(take cand), acked_gen: cur.gen, acked_digest: cur.digest,
@@ -636,7 +647,7 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
             holder_epoch: 0, rev: prev_head.rev + 1, open_gap: false, through: Some(next_cur),
             floor_base: clone(prev_head.floor_base), index_tail: prev_head.index_tail,
             intervals: take next_ivs, incarnation: prev_head.incarnation,
-            holds: clone(prev_head.holds))
+            holds: clone(prev_head.holds), protection: clone(prev_head.protection))
         return match archive_head_cas(mut sink, store, Match(tag), cand, deadline)? {
             ArchiveCasApplied(_) => Ok(ArchiveStepResult(advanced: true, gap_committed: false,
                 head: Some(take cand), acked_gen: cur.gen, acked_digest: cur.digest,
@@ -965,7 +976,7 @@ fn archive_publish_objects_base(reader: ArchiveObjectReader, mut sink: s3.Client
     let cand = format.ArchiveHeadRep(store, source_kind: format.ARCHIVE_SOURCE_OBJECTS, binding_id,
         holder_epoch, rev, open_gap: false, through: Some(cursor), floor_base: take floor_base,
         index_tail: Some(new_tail), intervals: take final_ivs, incarnation: reader.incarnation,
-        holds: take holds)
+        holds: take holds, protection: clone(prev_head.protection))
     match archive_head_cas(mut sink, store, pre, cand, deadline)? {
         ArchiveCasApplied(_) => Ok(ArchiveStepResult(advanced: true, gap_committed: false,
             head: Some(take cand), acked_gen: m_rec.generation, acked_digest: mark_ref.digest,
@@ -1064,7 +1075,8 @@ fn archive_extend_objects(reader: ArchiveObjectReader, mut sink: s3.Client, bind
     let cand = format.ArchiveHeadRep(store, source_kind: format.ARCHIVE_SOURCE_OBJECTS, binding_id,
         holder_epoch, rev: prev_head.rev + 1, open_gap: false, through: Some(next_cur),
         floor_base: clone(prev_head.floor_base), index_tail: prev_head.index_tail,
-        intervals: take next_ivs, incarnation: prev_head.incarnation, holds: clone(prev_head.holds))
+        intervals: take next_ivs, incarnation: prev_head.incarnation, holds: clone(prev_head.holds),
+        protection: clone(prev_head.protection))
     match archive_head_cas(mut sink, store, Match(tag), cand, deadline)? {
         ArchiveCasApplied(_) => Ok(ArchiveStepResult(advanced: true, gap_committed: false,
             head: Some(take cand), acked_gen: 0, acked_digest: 0, acked_seg: 0,

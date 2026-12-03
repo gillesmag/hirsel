@@ -215,8 +215,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
     }
     s3.erase(mut sink, dst, due) ?=> Remote
     if let Ok(_) = archive_expire(mut sink, id,
-        ArchiveExpirySettings(keep_from: KeepFromBase(m.generation)), None, None, scratch,
-        DF_OP_MS) {
+        ArchiveExpirySettings(keep_from: KeepFromBase(m.generation)), None, scratch, DF_OP_MS) {
         fail("expiry accepted damage to a promised pack")
     }
     let next_path = failure_result_from_rep(manifest.journal_path(seq + 1, ""))?

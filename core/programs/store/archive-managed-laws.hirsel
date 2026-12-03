@@ -1,0 +1,217 @@
+fn law_policy_proof(key: Secret, r: Random, grant: ArchiveBinding, parent: StoreId, rev: u64,
+    days: Option[u32], at: u64) -> ArchivePolicyDecisionProof {
+    let mut request: Bytes = list.with_capacity(16)
+    list.put_word_le(mut request, 1u64)
+    list.put_word_le(mut request, rev)
+    let decision = ArchivePolicyDecision(request: take request, binding: clone(grant),
+        store_id: parent, policy: ArchiveRetentionPolicy(revision: rev, pitr_days: days),
+        committed_at_ms: at)
+    let mut signature: Bytes = list.with_capacity(64)
+    let _ = result.unwrap(
+        secret.sign(key, Ed25519, r, archive_policy_decision_message(decision), mut signature))
+    ArchivePolicyDecisionProof(decision: take decision, signature: take signature)
+}
+
+fn law_time_proof(key: Secret, r: Random, fleet: Bytes, lower_ms: u64) -> format.FleetTimeProof {
+    let sample = format.FleetTimeBound(fleet: clone(fleet), lower_ms)
+    let mut signature: Bytes = list.with_capacity(64)
+    let _ = result.unwrap(
+        secret.sign(key, Ed25519, r, format.fleet_time_message(sample), mut signature))
+    format.FleetTimeProof(sample: take sample, signature: take signature)
+}
+
+@test
+fn test_la7_managed_protection(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let sim = df_complete_expired_sim(tasks, c, 34825)
+    let outcome = managed_policy_law(d, sim, r, tasks)
+    let _ = s3.bucket.finish(take sim)
+    outcome
+}
+
+fn managed_policy_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let src = disk_test_directory(d)
+    let work = disk_test_directory(d)
+    let sink = arch_law_sink_client(sim, tasks, 907, "managed/")?
+    let mut operator = arch_law_sink_client(sim, tasks, 908, "managed/")?
+    let options = archive_hold_options(true)
+    let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let auth = archived(log_authority(src), take sink, 1)?
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r,
+        archive_law_plan(options, a_opts)) {
+        Ok(take opened) => take opened,
+        Error(Refusal(error: take e, ..)) => return Error(take e),
+    }
+    let id = db.store
+    let rows = archive_hold_table(mut db)?
+    let mut physical: List[RestorePoint] = list.new()
+    for i in [1u64, 2u64] {
+        let _ = archive_hold_put(mut db, rows, i, 0x11, 64)?
+        let cut = checkpoint(mut db)?
+        durable(mut db, cut)?
+        let _ = archive_drain(mut db, 16)?
+        let RestorePresent(point) = plan_archive_restore(mut operator, id, Latest, DF_OP_MS)? else {
+            fail("L-A7: policy fixture did not publish its base")
+        }
+        list.push(mut physical, point)
+    }
+    let coordinates = s3.bucket_config(operator)
+    let mut seed_bytes: Bytes = list.with_capacity(32)
+    host.random(r, mut seed_bytes)
+    let seed = result.unwrap(secret.seal(take seed_bytes, "seed(ed25519)"))
+    let mut public: Bytes = list.with_capacity(32)
+    let key = result.unwrap(secret.sign_key_from_seed(Ed25519, seed, "sign(ed25519)", mut public))
+    let grant = ArchiveBinding(id: 1, fleet: take public, group_incarnation: 9, attachment_epoch: 2,
+        sink: ArchiveSink(endpoint: clone(coordinates.endpoint),
+        aws_region: clone(coordinates.aws_region), bucket: clone(coordinates.bucket),
+        prefix: clone(coordinates.prefix)), target: Existing(id))
+    let (take before, tag) = preview_head(mut operator, id,
+        s3.deadline_after_ms(operator, DF_OP_MS))?
+    let initial_ms = physical[1].at
+    let first = law_policy_proof(key, r, grant, id, 1, Some(7u32), initial_ms)
+    // A valid signed decision cannot turn an independent archive into a managed one.
+    match install_archive_policy(mut operator, id, first, DF_OP_MS) {
+        Error(Foreign) => (),
+        _ => fail("L-A7: policy decision self-enrolled an archive"),
+    }
+    let co: std.codec.Codec[ArchiveBinding] = std.codec.of()
+    let mut grant_bytes: Bytes = list.new()
+    result.unwrap(std.codec.encode(co, mut grant_bytes, grant))
+    // Installed bootstrap bytes from an earlier serving owner. The new installer
+    // receives the archive client and signed policy, never the Fleet signing key.
+    let mut enrolled_head = take before
+    enrolled_head.rev += 1
+    enrolled_head.protection = Some(format.ManagedProtection(fleet: clone(grant.fleet),
+        binding: take grant_bytes, installed: None, installed_rev: 0, residuals: list.new(),
+        clock: None))
+    let ArchiveCasApplied(_) = failure_result_from_rep(history.archive_head_cas(mut operator,
+        store_key_to_rep(id), Match(tag), enrolled_head, s3.deadline_after_ms(operator,
+        DF_OP_MS)))? else {
+        fail("L-A7: enrollment fixture lost its predecessor")
+    }
+    let receipt = install_archive_policy(mut operator, id, first, DF_OP_MS)?
+    let retry = install_archive_policy(mut operator, id, first, DF_OP_MS)?
+    if receipt != retry || receipt.decision != first.decision || list.len(receipt.head_etag) == 0 {
+        fail("L-A7: repeated decision changed the installed head")
+    }
+    let settings = ArchiveExpirySettings(
+        keep_from: KeepFromBase(physical[1].token.boundary.base_ordinal))
+    match archive_expire(mut operator, id, settings, None, work, DF_OP_MS) {
+        Error(PitrWindowConflict) => (),
+        _ => fail("L-A7: expiry moved without signed Fleet time"),
+    }
+    let clock = law_time_proof(key, r, grant.fleet, initial_ms)
+    let mut tampered: format.FleetTimeProof = clone(clock)
+    tampered.sample.lower_ms += 1
+    match record_archive_time(mut operator, id, tampered, DF_OP_MS) {
+        Error(Foreign) => (),
+        _ => fail("L-A7: edited time proof advanced the managed head"),
+    }
+    record_archive_time(mut operator, id, clock, DF_OP_MS)?
+    let (_, clock_tag) = preview_head(mut operator, id, s3.deadline_after_ms(operator, DF_OP_MS))?
+    record_archive_time(mut operator, id, clock, DF_OP_MS)?
+    let (_, replay_tag) = preview_head(mut operator, id, s3.deadline_after_ms(operator, DF_OP_MS))?
+    if replay_tag != clock_tag {
+        fail("L-A7: replay of equal time changed the head")
+    }
+    if initial_ms > 0 {
+        let older = law_time_proof(key, r, grant.fleet, initial_ms - 1)
+        match record_archive_time(mut operator, id, older, DF_OP_MS) {
+            Error(Conflict(_)) => (),
+            _ => fail("L-A7: valid older time moved a managed head backward"),
+        }
+    }
+    let until_ms = initial_ms + 1000
+    let child = StoreId(hi: 771, lo: 11)
+    let hold = result.unwrap(
+        preview_admit(mut operator, child, physical[0].token, PreviewSettings(until_ms), DF_OP_MS))
+    let (take with_hold, _) = preview_head(mut operator, id,
+        s3.deadline_after_ms(operator, DF_OP_MS))?
+    let (fast, take control) = provide.clock(host.mono_ns(sim.time), until_ms +
+        format.PREVIEW_GRACE_MS + 1)
+    let other = df_client_host(sim.endpoint, fast, tasks, "spare.test", 912, "managed/", 1)?
+    if s3.client_wall_ms(other) < until_ms + format.PREVIEW_GRACE_MS {
+        fail("L-A7: second owner did not cross the standalone retirement time")
+    }
+    let first_kept = failure_result_from_rep(history.kept_preview_holds(with_hold, operator))?
+    let second_kept = failure_result_from_rep(history.kept_preview_holds(with_hold, other))?
+    if list.len(first_kept) != 1 || list.len(second_kept) != 1 || first_kept[0].child !=
+        store_key_to_rep(child) || second_kept[0].child != first_kept[0].child {
+        fail("L-A7: two owners at different wall times disagreed on a managed hold")
+    }
+    let Some(active_policy) = view with_hold.protection else {
+        fail("missing enrolled protection")
+    }
+    let mut broken: format.ManagedProtection = clone(active_policy)
+    broken.clock = Some(take tampered)
+    let mut damaged: format.ArchiveHeadRep = clone(with_hold)
+    damaged.protection = Some(take broken)
+    let KeepFloor = managed_floor(damaged, operator)? else {
+        fail("L-A7: a corrupted signed time unpinned the floor")
+    }
+    if list.len(failure_result_from_rep(history.kept_preview_holds(damaged, other))?) != 1 {
+        fail("L-A7: a corrupted signed time retired a hold")
+    }
+    let _ = take other
+    let _ = take control
+    result.unwrap(preview_release(mut operator, hold, DF_OP_MS))
+    let retiring = law_policy_proof(key, r, grant, id, 2, None, initial_ms + 1)
+    let mut forged: ArchivePolicyDecisionProof = clone(retiring)
+    forged.decision.committed_at_ms += 1
+    match install_archive_policy(mut operator, id, forged, DF_OP_MS) {
+        Error(Foreign) => (),
+        _ => fail("L-A7: unauthenticated decision time changed a seven-day promise"),
+    }
+    match archive_expire(mut operator, id, settings, None, work, DF_OP_MS) {
+        Error(PitrWindowConflict) => (),
+        _ => fail("L-A7: planning before the Catalog commit weakened a seven-day promise"),
+    }
+    let _ = install_archive_policy(mut operator, id, retiring, DF_OP_MS)?
+    match install_archive_policy(mut operator, id, first, DF_OP_MS) {
+        Error(Conflict(_)) => (),
+        _ => fail("L-A7: replay revived a retired revision"),
+    }
+    match archive_expire(mut operator, id, settings, None, work, DF_OP_MS) {
+        Error(PitrWindowConflict) => (),
+        _ => fail("L-A7: disabling erased the residual seven-day promise"),
+    }
+    let (take retired, _) = preview_head(mut operator, id, s3.deadline_after_ms(operator,
+        DF_OP_MS))?
+    let Some(policy) = view retired.protection else {
+        fail("missing retired policy")
+    }
+    if list.len(policy.residuals) != 1 || policy_proof(policy.residuals[0].began, grant, id)? !=
+        first.decision || policy_proof(policy.residuals[0].ended, grant, id)? != retiring.decision {
+        fail("L-A7: residual lost its signed old duration or its Catalog commit time")
+    }
+    let RestorePresent(again) = plan_archive_restore(mut operator, id, Boundary(physical[0].token),
+        DF_OP_MS)? else {
+        fail("L-A7: refused expiry erased protected history")
+    }
+    if again.token != physical[0].token {
+        fail("L-A7: protected boundary changed")
+    }
+    let clock_late = law_time_proof(key, r, grant.fleet, initial_ms + 7 * 86400000 + 2)
+    record_archive_time(mut operator, id, clock_late, DF_OP_MS)?
+    let after_residual = archive_expire(mut operator, id, settings, None, work, DF_OP_MS)?
+    if after_residual.plan.floor.boundary.base_ordinal != physical[1].token.boundary.base_ordinal {
+        fail("L-A7: signed time beyond the residual horizon did not release its floor")
+    }
+    let raised = archive_expire(mut operator, id, settings, Some(after_residual.plan), work,
+        DF_OP_MS)?
+    if raised.deleted == 0 {
+        fail("L-A7: expired residual test did not reclaim earlier coverage")
+    }
+    let (take after_sweep, _) = preview_head(mut operator, id,
+        s3.deadline_after_ms(operator, DF_OP_MS))?
+    let Some(swept) = view after_sweep.protection else {
+        fail("L-A7: floor CAS dropped enrollment")
+    }
+    if swept.installed != policy.installed || swept.binding != policy.binding ||
+        format.managed_time(swept) != Some(clock_late.sample.lower_ms) {
+        fail("L-A7: floor CAS lost its signed policy or time proof")
+    }
+    close(take db)
+}

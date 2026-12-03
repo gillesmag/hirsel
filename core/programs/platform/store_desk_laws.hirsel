@@ -499,9 +499,8 @@ fn archive_desk_law(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: T
     }
     let keep = store.ArchiveExpirySettings(keep_from: KeepFromBase(tip.token.boundary.base_ordinal))
     let expiry_work = desk_law_scratch(d)
-    let plan = store.archive_expire(mut src, parent, keep, None, None, expiry_work, DESK_OP_MS)?
-    let _ = store.archive_expire(mut src, parent, keep, None, Some(plan.plan), expiry_work,
-        DESK_OP_MS)?
+    let plan = store.archive_expire(mut src, parent, keep, None, expiry_work, DESK_OP_MS)?
+    let _ = store.archive_expire(mut src, parent, keep, Some(plan.plan), expiry_work, DESK_OP_MS)?
     store.close(take db)?
     let mut targets: List[store.RestoreTarget] = list.new()
     list.push(mut targets, Boundary(initial.token))

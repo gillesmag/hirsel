@@ -490,7 +490,7 @@ Store binds this `u64` at admission or extension. Required absolute wall time in
 
 ## `archive.keep_from`
 
-Store binds this `ExpiryCutoff` when planning expiry. Required retained base ordinal or wall time in milliseconds. A time cutoff preserves restore boundaries on every branch, including equal-time transitions. Preview holds can lower the floor. Erasure requires approval of the current plan and a published floor.
+Store binds this `ExpiryCutoff` when planning expiry. Required retained base ordinal or wall time in milliseconds. A time cutoff preserves restore boundaries on every branch, including equal-time transitions. Preview holds can lower the floor. A Fleet-managed head enforces its installed recovery window and residual obligations on every plan. Erasure requires approval of the exact plan and readback of its committed floor.
 
 <a id="host-journal-batching-max-wait-ms"></a>
 

@@ -430,6 +430,7 @@ pub fn refusal_name(e: Error) -> String {
         Foreign => "Foreign",
         Lost => "Lost",
         BelowFloor => "BelowFloor",
+        PitrWindowConflict => "PitrWindowConflict",
         Tiered(_) => "Tiered",
         Remote(_) => "Remote",
         Decode(_) => "Decode",

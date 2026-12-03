@@ -245,6 +245,29 @@ fn read_preview_hold(raw: Bytes, at: u64) -> PreviewHoldRep {
         until_ms: read_le(raw, at + 73, 8), stamp: read_le(raw, at + 81, 8))
 }
 
+// The signed decisions retain their Fleet wire encoding. Each residual names
+// the older promise and the Catalog commit that closed it.
+pub type ArchiveResidual: codec + shareable + send {
+    began: Bytes,
+    ended: Bytes
+}
+
+pub type ManagedProtection: codec + shareable + send {
+    fleet: Bytes,
+    binding: Bytes,
+    installed: Option[Bytes],
+    installed_rev: u64,
+    residuals: List[ArchiveResidual],
+    clock: Option[FleetTimeProof]
+}
+
+pub fn managed_time(record: ManagedProtection) -> Option[u64] {
+    match view record.clock {
+        Some(proof) => verified_fleet_time_ms(proof, record.fleet),
+        None => None,
+    }
+}
+
 pub type ArchiveHeadRep: shareable + send {
     store: types.StoreKey,
     source_kind: u8,
@@ -257,7 +280,8 @@ pub type ArchiveHeadRep: shareable + send {
     index_tail: Option[ArchiveIndexRefRep],
     intervals: List[ArchiveIntervalRep],
     incarnation: Inline[u8, 16],
-    holds: List[PreviewHoldRep]
+    holds: List[PreviewHoldRep],
+    protection: Option[ManagedProtection]
 }
 
 pub fn archive_base_summary(base: ArchiveBaseRowRep) -> ArchiveBaseRowRep {
@@ -551,6 +575,13 @@ pub fn encode_archive_head(head: ArchiveHeadRep) -> Result[Bytes, types.Failure]
     for h in head.holds {
         put_preview_hold(mut payload, h)
     }
+    let policy: std.codec.Codec[Option[ManagedProtection]] = std.codec.of()
+    let size = std.codec.encoded_len(policy, head.protection) ?=> |_| Limit(Manifest)
+    if size > ARCHIVE_HEAD_LIMIT - order.min(ARCHIVE_HEAD_LIMIT, 88 + list.len(payload)) {
+        return Error(Limit(Manifest))
+    }
+    types.capacity(list.try_reserve(mut payload, size))?
+    std.codec.encode(policy, mut payload, head.protection) ?=> |_| Limit(Manifest)
     if 88 + list.len(payload) > ARCHIVE_HEAD_LIMIT {
         return Error(Limit(Manifest))
     }
@@ -651,7 +682,7 @@ pub fn decode_archive_head(key: String, expected_store: types.StoreKey, raw: Byt
     }
     at += 16
     let hold_count = disk_number(key, p, mut at, 4)?
-    if hold_count > PREVIEW_HOLDS_MAX || list.len(p) - at != hold_count * PREVIEW_HOLD_BYTES {
+    if hold_count > PREVIEW_HOLDS_MAX || list.len(p) - at < hold_count * PREVIEW_HOLD_BYTES {
         return Error(disk_fault(key, 72 + at, Malformed))
     }
     let mut holds: List[PreviewHoldRep] = list.new()
@@ -672,9 +703,22 @@ pub fn decode_archive_head(key: String, expected_store: types.StoreKey, raw: Byt
         list.push(mut holds, h)
         at += PREVIEW_HOLD_BYTES
     }
+    if at == list.len(p) {
+        return Error(Unsupported(int.widen(KIND_ARCHIVE_HEAD)))
+    }
+    let policy: std.codec.Codec[Option[ManagedProtection]] = std.codec.of()
+    let protection = std.codec.decode_at(policy, p, at) ?=> |_| disk_fault(key, start + at,
+        Malformed)
+    if let Some(record) = view protection {
+        if list.len(record.fleet) != 32 || list.len(record.binding) == 0 || record.installed_rev >
+            rev || (option.is_none(record.installed) != (record.installed_rev == 0)) ||
+            (record.installed_rev == 0 && list.len(record.residuals) != 0) {
+            return Error(disk_fault(key, start + at, Malformed))
+        }
+    }
     Ok(ArchiveHeadRep(store: ctx.store, source_kind, binding_id, holder_epoch, rev,
         open_gap: gap_byte == 1, through, floor_base: take floor_base, index_tail,
-        intervals: take intervals, incarnation, holds: take holds))
+        intervals: take intervals, incarnation, holds: take holds, protection: take protection))
 }
 
 pub fn encode_archive_index(store: types.StoreKey, source_kind: u8, seg: ArchiveIndexSegmentRep) ->

@@ -251,7 +251,7 @@ fn expiry_command(mut src: s3.Client, parent: store.StoreId, work: Dir, out: Std
         None
     }
     let answer = match store.archive_expire(mut src, parent,
-        store.ArchiveExpirySettings(keep_from: cutoff), None, approved, work, ARCHIVE_OP_MS) {
+        store.ArchiveExpirySettings(keep_from: cutoff), approved, work, ARCHIVE_OP_MS) {
         Ok(take result) => take result,
         Error(e) => return archive_failure(err, e),
     }
