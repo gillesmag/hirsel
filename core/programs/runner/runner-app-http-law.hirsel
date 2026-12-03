@@ -936,3 +936,98 @@ fn app_http_managed_unrecovered_calls(c: Clock, r: Random, tasks: Tasks, n: Net,
     app_http_law_end(take served)
     Ok(())
 }
+
+fn app_http_law_nonce(_req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder,
+    context: Ctx) -> Result[std.http.Outcome, std.http.HandlerError] {
+    let mut raw: Bytes = list.with_capacity(16u64)
+    host.random(ctx.random(context), mut raw)
+    let mut nonce_hex = string.new()
+    std.hex.encode(mut nonce_hex, raw)
+    Ok(Reply(std.http.response(200u16, clone(string.as_bytes(nonce_hex)), false)?))
+}
+
+fn app_http_nonce_config(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    PlaceConfig[(), SseLawTables, (), ()] {
+    let mut app = app_http_law_app(app_http_law_http())
+    list.push(mut app.managed, HttpHandlerRoute(method: "GET", path: "/nonce",
+        handler: app_http_law_nonce, calls: list.new(), reads: list.new(),
+        subscriptions: list.new(), renderer: None, stream_bytes: None, arg_max: 4096u64,
+        body_max: Some(0u64), steps: None))
+    app_http_law_config(c, r, tasks, n, take app, trace_sink)
+}
+
+fn app_http_valid_hex32(body: Bytes) -> bool noalloc {
+    if list.len(body) != 32u64 {
+        return false
+    }
+    for byte in body {
+        let digit = byte >= b'0' && byte <= b'9'
+        let lower = byte >= b'a' && byte <= b'f'
+        if !digit && !lower {
+            return false
+        }
+    }
+    true
+}
+
+/// bug: managed HTTP handlers had no access to the Place's `Random` capability through `runner.Ctx`,
+/// forcing per-response nonce or token generation through a Store transaction or mint.
+/// oracle: docs/spec/http.md B-1: `ctx.random(context)` exposes the Place's `Random` capability
+/// (`noalloc`, zero Store writes), producing distinct nonces across consecutive responses driven by
+/// the Place's supplied `Random` provider (never ambient randomness).
+@test
+fn app_http_managed_ctx_random(c: Clock, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
+    ()] waits {
+    let served = result.unwrap(fixture.start(
+        app_http_nonce_config(c, provide.random(777u64), tasks, n, trace_sink), 5000u64))
+    let addr = app_http_law_addr(served)
+    let r1 = http_law_exchange(n, c, addr,
+        b"GET /nonce HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    let r2 = http_law_exchange(n, c, addr,
+        b"GET /nonce HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    let r3 = http_law_exchange(n, c, addr,
+        b"GET /nonce HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    let unauth = http_law_exchange(n, c, addr,
+        b"GET /nonce HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    if r1.status != 200u16 || r2.status != 200u16 || r3.status != 200u16 {
+        fail("managed /nonce route did not return 200")
+    }
+    if unauth.status != 401u16 {
+        fail("managed /nonce route did not enforce binding before ctx.random")
+    }
+    if !app_http_valid_hex32(r1.body) || !app_http_valid_hex32(r2.body) || !app_http_valid_hex32(
+        r3.body) {
+        fail("managed /nonce route did not return 32-byte hex nonces")
+    }
+    if r1.body == r2.body || r1.body == r3.body || r2.body == r3.body {
+        fail("consecutive managed /nonce responses collided")
+    }
+    // Zero Store writes: reading after all nonce responses still observes version 1 empty.
+    let mut events = sse_law_dial(n, c, addr, "/events", false)
+    result.unwrap(std.http_client.finish_request(mut events, 65536u64))
+    let after = sse_law_event(mut events)
+    if after != sse_law_vector(B9_EMPTY, 1u64) {
+        fail("snapshot after /nonce was not version 1 empty")
+    }
+    sse_law_check_read(n, c, addr, after)
+    std.http_client.close(take events)
+    app_http_law_end(take served)
+    // Provenance: same Place Random seed reproduces the first nonce; a different seed diverges.
+    let same = result.unwrap(fixture.start(
+        app_http_nonce_config(c, provide.random(777u64), tasks, n, trace_sink), 5000u64))
+    let same_reply = http_law_exchange(n, c, app_http_law_addr(same),
+        b"GET /nonce HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    app_http_law_end(take same)
+    if same_reply.status != 200u16 || same_reply.body != r1.body {
+        fail("ctx.random did not follow the Place's deterministic Random provider")
+    }
+    let other = result.unwrap(fixture.start(
+        app_http_nonce_config(c, provide.random(778u64), tasks, n, trace_sink), 5000u64))
+    let other_reply = http_law_exchange(n, c, app_http_law_addr(other),
+        b"GET /nonce HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n")
+    app_http_law_end(take other)
+    if other_reply.status != 200u16 || other_reply.body == r1.body {
+        fail("ctx.random did not change when given a different Place Random provider")
+    }
+    Ok(())
+}

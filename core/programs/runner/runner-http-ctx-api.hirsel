@@ -3,6 +3,12 @@ pub fn caller(context: runner.Ctx) -> runner.Caller {
     runner.context_caller(context)
 }
 
+/// Returns the Place's `Random` capability for per-request entropy (such as nonces or tokens)
+/// without mutating Store state or starting a transaction.
+pub fn random(context: runner.Ctx) -> Random noalloc {
+    runner.context_random(context)
+}
+
 /// Calls a recovered or compute entry named by the matched route.
 pub fn call(context: runner.Ctx, take want: runner.CallWant) -> runner.Outcome waits {
     runner.context_call(context, take want)

@@ -958,7 +958,10 @@ The runner's generated handler takes opaque connection state `HttpConnection[G, 
 reaches it through `runner.http_app(conn) -> View[A] in conn`. The
 matched route tag selects the registered binding and its entry for admission (B-2).
 An application-defined managed handler receives a request-scoped `runner.Ctx`.
-`ctx.caller` returns the admitted Caller. The route declares which entries `calls`
+`ctx.caller` returns the admitted Caller, and `ctx.random` (`runner.context_random`)
+returns the Place's `Random` capability (`noalloc`, zero Store writes) for per-request
+entropy such as nonces or tokens without starting a transaction or introducing ambient
+randomness. The route declares which entries `calls`
 may invoke (`Compute`, `Recovered`, `Unrecovered` or `Participating` `Transact` entries),
 which queries `ctx.read` may read and which queries `ctx.subscribe` may
 subscribe to. A call outside its list, or after binding expiry or revocation, returns

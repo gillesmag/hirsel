@@ -1,6 +1,7 @@
 /// Request-scoped authority for an application-defined managed HTTP handler.
 pub opaque scoped type Ctx {
     caller: View[Caller],
+    random: Random,
     invoke: scoped[view] fn(take CallWant) -> Outcome waits,
     invoke_unrecovered: scoped[view] fn(take Bytes, take Bytes, u32) -> Outcome waits,
     read: scoped[view] fn(std.http.Responder, take Bytes, take Bytes) -> Result[std.http.Outcome,
@@ -29,6 +30,11 @@ pub type HttpHandlerRoute: shareable + send {
 
 pub fn context_caller(context: Ctx) -> Caller {
     clone(context.caller)
+}
+
+/// Returns the Place's `Random` capability for per-request entropy without a Store write.
+pub fn context_random(context: Ctx) -> Random noalloc {
+    context.random
 }
 
 pub fn context_call(context: Ctx, take want: CallWant) -> Outcome waits {
@@ -295,7 +301,8 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](req: std.
             http_render_allowance(route.renderer), take key, take arg,
             std.order.max(at_least, resumed))?))
     }
-    let access = Ctx(caller: view context.caller, invoke, invoke_unrecovered, read, subscribe)
+    let access = Ctx(caller: view context.caller, random: state.random, invoke, invoke_unrecovered,
+        read, subscribe)
     (route.handler)(req, scratch, mut resp, access)
 }
 

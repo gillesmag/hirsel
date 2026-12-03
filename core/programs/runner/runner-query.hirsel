@@ -201,6 +201,12 @@ type QueryEntry[H: send]: send {
     run: QueryRun[H]
 }
 
+/// Registers a Caller-independent query view.
+///
+/// The body returns `Result[Answer[R], Capacity]`, where `Error(Capacity)` is reserved for actual
+/// byte exhaustion. Model application-domain query outcomes as a codec `R` (such as
+/// `Result[Value, Problem]`) inside `Answer.value`, with covers chosen deliberately for what the
+/// caller may observe.
 pub fn query[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],
     f: StaticFn[fn(store.Tx, H, take A) -> Result[Answer[R], Capacity]], take declarations: Slots[
     H], n: u64, s: u64) -> Result[(), RegisterError] {
@@ -214,6 +220,12 @@ pub fn query_with_reads[G: send, H: shareable + inert + send, A: codec, R: codec
         None)
 }
 
+/// Registers a Caller-scoped query view.
+///
+/// The body returns `Result[Answer[R], Capacity]`, where `Error(Capacity)` is reserved for actual
+/// byte exhaustion. Model application-domain query failures (for example unauthorized or missing
+/// domain state) as a codec `R = Result[Value, Problem]` inside `Answer.value`, with covers chosen
+/// deliberately for what this Caller may observe, keeping capacity exhaustion distinct.
 pub fn query_as[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],
     f: StaticFn[fn(store.Tx, H, Caller, take A) -> Result[Answer[R], Capacity]],
     take declarations: Slots[H], n: u64, s: u64) -> Result[(), RegisterError] {

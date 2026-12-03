@@ -410,8 +410,10 @@ pub fn grant_binds_of[G: send](running: PlaceGrants[G], take w: Wire[G]) -> Opti
     }
 }
 
-fn grant_attempts_of[G: send](running: PlaceGrants[G]) -> Option[Sender[MintRequest[TriggerContext,
-    G]]] {
+/// Returns the running attempt mint's inbox for driving granted triggers outside `operate`
+/// (for example with `run_due_triggers`). None when there is no attempt mint.
+pub fn grant_attempts_of[G: send](running: PlaceGrants[G]) -> Option[Sender[MintRequest[
+    TriggerContext, G]]] {
     match running.attempts {
         Some(to) => Some(channel.sender(to)),
         None => None
