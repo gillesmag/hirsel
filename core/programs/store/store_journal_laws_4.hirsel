@@ -822,8 +822,7 @@ fn disk_window_width(commit_number: u64) -> u64 {
     }
 }
 
-fn disk_window_work(mut db: Db, t: Table[u64, Bytes], tasks: Tasks, out: Stdout) -> Result[(),
-    Error] waits {
+fn disk_window_work(mut db: Db, t: Table[u64, Bytes], out: Stdout) -> Result[(), Error] waits {
     for commit_number in 0u64 .. 5 {
         let width = disk_window_width(commit_number)
         let start_end = file_end(db)
@@ -842,11 +841,7 @@ fn disk_window_work(mut db: Db, t: Table[u64, Bytes], tasks: Tasks, out: Stdout)
         }
         durable(mut db, done.ticket)?
         journal_note(out, pages.holder_heads(db.holders)[0].head)
-        // The journal gets its idle turn before the next commit is queued.
-        let (wake, signal): (Sender[()], Receiver[()]) = channel.new(1)
-        let turn = task.spawn(tasks, bytes 4096, take signal, journal_place_idle_turn)
-        result.unwrap(channel.send(wake, ()))
-        result.unwrap(task.join(take turn))
+        journal_law_await_end(db)?
     }
     Ok(())
 }
@@ -915,14 +910,15 @@ fn disk_window_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out:
     }
     if phase == "write" {
         options.create = false
-        let mut db = match open_funded(tasks, d, c, r, options) {
+        let mut db = match open_directory(tasks, d, c, r, options,
+            journal.directory_cadence(DEFAULT_BULK_BYTES, 1, 1)) {
             Ok(take opened) => take opened,
             Error(Io(_)) => return Ok(()),
             Error(_) => return Error(Exit(status: 72)),
         }
         let t = table(mut db, "window", std.codec.key_u64(), std.codec.of_bytes()) ?=> |_| Exit(
             status: 72)
-        let worked = disk_window_work(mut db, t, tasks, out)
+        let worked = disk_window_work(mut db, t, out)
         let closed = close(take db)
         if poisoned {
             if !journal_is_poisoned(take worked) || !journal_is_poisoned(take closed) {

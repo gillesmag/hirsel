@@ -171,7 +171,8 @@ fn disk_crash_follower_poison(d: Dir, c: Clock, r: Random, tasks: Tasks, out: St
     Error] waits {
     let mut options = disk_crash_options("checkpoint")
     options.group_commits = 1
-    let mut writer = open_funded(tasks, d, c, r, options)?
+    let mut writer = open_directory(tasks, d, c, r, options,
+        journal.directory_cadence(DEFAULT_BULK_BYTES, DEFAULT_SMALL_GROUPS, 64))?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let plan = follower_law_plan(Directory, options)
     let service = follower_law_service(tasks, plan, 1)?
@@ -248,13 +249,16 @@ fn disk_crash_restart_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdo
     Error] waits {
     let mut options = disk_crash_options("checkpoint")
     options.group_commits = 1
-    let mut writer = open_funded(tasks, d, c, r, options)?
+    let mut writer = open_directory(tasks, d, c, r, options,
+        journal.directory_cadence(DEFAULT_BULK_BYTES, DEFAULT_SMALL_GROUPS, 64))?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let base = version(snapshot(writer))
     let trunk = main_branch(writer)
     let at = snapshot(writer)
     let (side, _) = fork(mut writer, "side", at)?
     let fork_end = file_end(writer)
+    let _ = stdout.write(out, "BL9 advance to END")
+    journal_law_await_end(writer)?
     let _ = stdout.write(out, "ARM")
     let mut tickets: List[Ticket] = list.new()
     for k in 0u64 .. 64 {
@@ -467,7 +471,8 @@ fn disk_crash_cut_reader(take job: CutReader) -> Result[u64, Error] waits {
 
 fn disk_crash_follower_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[u64,
     Error] waits {
-    let mut writer = open_funded(tasks, d, c, r, disk_crash_options("checkpoint"))?
+    let mut writer = open_directory(tasks, d, c, r, disk_crash_options("checkpoint"),
+        JOURNAL_LAW_NAMED_END_CADENCE)?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let base = version(snapshot(writer))
     let walker = task.spawn(tasks, bytes 8388608, CutReader(d: d, c: c), disk_crash_cut_reader)
@@ -489,6 +494,7 @@ fn disk_crash_follower_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdou
         fail("BL7: no commit followed the cut")
     }
     durable(mut writer, final_ticket)?
+    journal_law_await_end(writer)?
     let top = version(snapshot(writer))
     if top != base + 4 {
         fail("BL7: the commits behind the cut did not all land")

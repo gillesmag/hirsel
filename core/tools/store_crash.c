@@ -13,7 +13,7 @@
 
 extern void *store_crash_new(uint64_t);
 extern void store_crash_damage_seed(void *,uint64_t);
-extern uint64_t store_crash_manifest_inode(void *);
+extern uint64_t store_crash_manifest_inode(void *, uint8_t);
 extern void store_crash_phase(void *, uint64_t);
 extern HirselCoreHostOutcome store_crash_op(void *, uint8_t, uint8_t, uint64_t,
     const uint8_t *, size_t, uint8_t *, size_t, size_t);
@@ -116,10 +116,15 @@ HirselCoreStatOutcome __wrap_hirsel_core_host_stat(HirselCoreContext *ctx,uint8_
 extern HirselCoreTransfer __real_hirsel_core_send(HirselCoreContext*,HirselCoreChannel*,void*,uint64_t);
 HirselCoreTransfer __wrap_hirsel_core_send(HirselCoreContext *ctx,HirselCoreChannel *channel,void *value,uint64_t site) {
     cancel_wait(ctx);
-    HirselCoreTransfer sent=__real_hirsel_core_send(ctx,channel,value,site);
+    return __real_hirsel_core_send(ctx,channel,value,site);
+}
+typedef struct { uint8_t outcome,status; } ConnSend;
+extern ConnSend __real_hirsel_core_conn_send(HirselCoreContext*,void*,void*,uint64_t,bool);
+ConnSend __wrap_hirsel_core_conn_send(HirselCoreContext *ctx,void *client,void *value,uint64_t site,bool wait) {
+    ConnSend sent=__real_hirsel_core_conn_send(ctx,client,value,site,wait);
     if(window.enabled && window.phase==1 && ctx==cancellation.root && window.issuing) {
         window.issuing=0;
-        if(sent.transferred) window.issued++;
+        if(!sent.status && !sent.outcome) window.issued++;
     }
     return sent;
 }
@@ -208,7 +213,7 @@ static HirselCoreWait ready(void *state,HirselCoreHostRequest *request,uint64_t 
     return (HirselCoreWait){0};
 }
 static uint64_t scratch_dirs;
-static uint64_t park_wall_ms;
+static uint64_t park_wall_ms, mono_offset;
 static HirselCoreStep issue(void *state,HirselCoreHostRequest *r,uint64_t token) {
     (void)token;
     if(window.enabled && window.phase==1 && r->operation==12 &&
@@ -218,6 +223,7 @@ static HirselCoreStep issue(void *state,HirselCoreHostRequest *r,uint64_t token)
         if(!gate.reached) gate.early=1;
         gate.released=1;
     }
+    if(r->operation==12 && r->buffer.len==18 && !memcmp(r->buffer.data,"BL9 advance to END",18)) mono_offset+=10000000;
     if(park_wall_ms && r->operation==10) return (HirselCoreStep){.outcome.value=park_wall_ms};
     const uint64_t scratch_handle=UINT64_C(1)<<48;
     if(r->operation==7) {
@@ -231,15 +237,27 @@ static HirselCoreStep issue(void *state,HirselCoreHostRequest *r,uint64_t token)
     uint8_t path[4096];
     const uint8_t *used_path=r->path;
     size_t path_len=r->path_len;
-    if(r->handle>=scratch_handle && (r->operation==0 || r->operation==8 || r->operation==44 || r->operation==46)) {
-        int count=snprintf((char *)path,sizeof path,"scratch-%llu/",(unsigned long long)(r->handle-scratch_handle));
-        if(count<0 || r->path_len>sizeof path-(size_t)count) abort();
-        memcpy(path+count,r->path,r->path_len);
+    if(r->handle>=scratch_handle && (r->operation==0 || r->operation==8 || r->operation==14 ||
+                                    r->operation==44 || r->operation==46)) {
+        char prefix[32];
+        size_t n=(size_t)snprintf(prefix,sizeof prefix,"scratch-%llu/",(unsigned long long)(r->handle-scratch_handle));
+        size_t prefixes=r->operation==14 ? 2 : 1;
+        if(n>=sizeof prefix || r->path_len>sizeof path-prefixes*n) abort();
+        memcpy(path,prefix,n);
+        memcpy(path+n,r->path,r->path_len);
+        if(r->operation==14) {
+            const uint8_t *sep=memchr(r->path,0,r->path_len);
+            if(!sep) abort();
+            size_t second=(size_t)(sep-r->path)+1;
+            memcpy(path+n+second,prefix,n);
+            memcpy(path+2*n+second,r->path+second,r->path_len-second);
+        }
         used_path=path;
-        path_len=(size_t)count+r->path_len;
+        path_len+=prefixes*n;
     }
     HirselCoreHostOutcome out=store_crash_op(state,r->operation,r->mode,r->handle,
         used_path,path_len,r->buffer.data,r->buffer.len,r->buffer.capacity);
+    if(r->operation==11) out.value+=mono_offset;
     if(!out.error.tag) {
         if(r->operation==1 || r->operation==37) r->buffer.len+=(size_t)out.value;
         if(r->operation==18 || r->operation==45) r->buffer.len+=(size_t)out.written;
@@ -410,15 +428,16 @@ static uint8_t run_crash(const HirselCoreOsConfig *input,HirselCoreEntry entry,i
     int reopen=orphan_end || checkpoint_reopen || late || eio_reopen;
     int read_only=!strcmp(scenario,"read-only");
     int publication=!strcmp(scenario,"publication-retain");
-    uint64_t original_manifest=0;
+    uint64_t original_manifest[2]={0};
     uint8_t status=0;
     uint64_t total_runs=load_only?1:(reopen && !recovery_failure?4:3);
     for(uint64_t run=0;run<total_runs;run++) {
         uint64_t phase=load_only?2:(reopen?reopen_order[run]:run);
         store_crash_phase(state,phase);
         if(phase==2 && read_only) store_crash_expect_read_only(state);
-        if(phase==1 && read_only && input->args_len==4) original_manifest=store_crash_manifest_inode(state);
-        if(phase==1 && publication) original_manifest=store_crash_manifest_inode(state);
+        if(phase==1 && (read_only || publication)) {
+            for(uint8_t slot=0;slot<2;slot++) original_manifest[slot]=store_crash_manifest_inode(state,slot);
+        }
         cancellation.phase=phase; window.phase=phase;
         /* Law 8 opens at midnight, noon and the following midnight. */
         park_wall_ms=!strcmp(scenario,"steps-park")?1000+phase*UINT64_C(43200000):0;
@@ -432,13 +451,15 @@ static uint8_t run_crash(const HirselCoreOsConfig *input,HirselCoreEntry entry,i
         hold.child_probe=phase==1 && fork_image==5;
         hold.schedule_probe=seed && phase==1 &&
             (!strcmp(scenario,"journal-group") || !strcmp(scenario,"journal-rotate"));
-        /* This fixture syncs an intentionally corrupt MANIFEST.tmp. Its
-         * rename can survive even if the directory sync never returned. */
-        int torn_manifest=phase==2 && read_only && input->args_len==4
-            && store_crash_manifest_inode(state)!=original_manifest;
-        const char *expected=store_crash_acked(state)||torn_manifest?"new":"prefix";
+        unsigned replaced=0;
+        if(phase==2 && (read_only || publication)) {
+            for(uint8_t slot=0;slot<2;slot++)
+                replaced+=store_crash_manifest_inode(state,slot)!=original_manifest[slot];
+        }
+        /* Readers tolerate one torn slot. A newer valid slot publishes its generation. */
+        const char *expected=store_crash_acked(state)||(read_only && replaced==2)?"new":"prefix";
         if(phase==2 && publication) {
-            int committed=store_crash_manifest_inode(state)!=original_manifest;
+            int committed=replaced!=0;
             if(store_crash_acked(state) && !committed) {
                 fprintf(stderr,"publication acknowledged before its MANIFEST was durable\n");status=120;break;
             }
@@ -456,14 +477,15 @@ static uint8_t run_crash(const HirselCoreOsConfig *input,HirselCoreEntry entry,i
         }
         snprintf(floor,sizeof floor,"%llu",(unsigned long long)store_crash_floor(state));
         const char *fixture=checkpoint_reopen?"checkpoint":scenario;
-        HirselCoreBuffer args[4]={
+        HirselCoreBuffer args[5]={
             {(uint8_t*)phases[phase],strlen(phases[phase]),0},
             {(uint8_t*)fixture,strlen(fixture),0},
             {(uint8_t*)expected,strlen(expected),0},
-            {(uint8_t*)floor,strlen(floor),0}
+            {(uint8_t*)floor,strlen(floor),0},
+            {(uint8_t*)"scheduled",9,0}
         };
         HirselCoreProcessConfig cfg={0};
-        cfg.root_limit=input->root_limit; cfg.args=args; cfg.args_len=4;
+        cfg.root_limit=input->root_limit; cfg.args=args; cfg.args_len=seed?5:4;
         cfg.grants=grants; cfg.grants_len=input->parameters_len;
         cfg.provider=&provider; cfg.state=state; cfg.diagnostic=diagnostic;
         cfg.stop_fd=2; cfg.capabilities=caps; cfg.capabilities_len=input->parameters_len;

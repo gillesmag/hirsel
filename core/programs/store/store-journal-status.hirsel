@@ -259,7 +259,8 @@ fn durable_groups(mut db: Db, t: Ticket) -> Result[u64, Error] waits {
         }
     }
     let drained = journal_poll_groups(mut db)
-    if object_writer_open(db) && covered(db, t.mark) {
+    // A later failure in the same drain cannot undo this ticket's acknowledgement.
+    if covered(db, t.mark) {
         return Ok(match drained {
             Ok(groups) => groups,
             Error(_) => 0u64

@@ -10,13 +10,17 @@ fn crash_schema(mut d: Declare) -> Result[(), Error] {
     Ok(())
 }
 
+fn install_u64_table(mut d: Declare, name: String) -> Result[(), Error] {
+    let declared = declare_table(mut d, name, std.codec.key_u64(), std.codec.of_u64())?
+    let _ = finish(mut d, take declared)?
+    Ok(())
+}
+
 // The first install: rows and other, staged for an activation.
 fn install_old(db: Db) -> Result[StagedMigration, Error] {
     let mut d = declare(db, Migrate)?
-    let rows = declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let _ = finish(mut d, take rows)?
-    let other = declare_table(mut d, "other", std.codec.key_u64(), std.codec.of_u64())?
-    let _ = finish(mut d, take other)?
+    install_u64_table(mut d, "rows")?
+    install_u64_table(mut d, "other")?
     finish_migration(db, take d)
 }
 
@@ -27,6 +31,11 @@ fn stage_next(source: Preparation) -> Result[StagedMigration, Error] waits {
     crash_rewrite(mut d, "rows")?
     crash_rewrite(mut d, "other")?
     installed_schema(mut d)?
+    match system_table(source.db, "kept", std.codec.key_u64(), std.codec.of_u64()) {
+        Ok(_) => install_u64_table(mut d, "kept")?,
+        Error(Missing(_)) => (),
+        Error(take problem) => return Error(take problem),
+    }
     finish_export_declaration(source, take d, install_fixture_bytes(32, 4))
 }
 

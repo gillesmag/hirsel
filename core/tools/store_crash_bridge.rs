@@ -721,13 +721,12 @@ pub unsafe extern "C" fn store_crash_damage_seed(p: *mut c_void, seed: u64) {
 /// # Safety
 /// `p` is the live, exclusively accessed pointer from `store_crash_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn store_crash_manifest_inode(p: *mut c_void) -> u64 {
+pub unsafe extern "C" fn store_crash_manifest_inode(p: *mut c_void, slot: u8) -> u64 {
     let bridge = unsafe { &mut *p.cast::<Bridge>() };
     bridge
         .fs
-        .inode("MANIFEST.a")
-        .or_else(|| bridge.fs.inode("MANIFEST.b"))
-        .expect("read-only fixture has a MANIFEST slot")
+        .inode(if slot == 0 { "MANIFEST.a" } else { "MANIFEST.b" })
+        .expect("fixture has both MANIFEST slots")
 }
 
 /// # Safety

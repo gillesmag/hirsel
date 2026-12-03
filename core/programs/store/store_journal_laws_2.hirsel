@@ -554,8 +554,12 @@ fn journal_sync_count(take db: Db, t: Table[u64, u64], out: Stdout) -> Result[()
     close(take owned)
 }
 
+fn journal_observe_end(take input: (Dir, types.StoreKey, u64)) -> Result[Option[u64], Error] waits {
+    failure_result_from_rep(journal.disk_end(input.0, input.1, input.2))
+}
+
 fn journal_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, scenario: String,
-    cadence_spec: journal.JournalCadence) -> Result[(), Error] waits {
+    cadence_spec: journal.JournalCadence, scheduled: bool) -> Result[(), Error] waits {
     let mut options = journal_crash_options()
     if scenario == "journal-place-idle" {
         options.group_commits = 1
@@ -631,6 +635,14 @@ fn journal_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, s
     let pair = scenario == "journal-group"
     let large = scenario == "journal" || scenario == "journal-rotate"
     for k in 0u64 .. 6 {
+        let observing = if scheduled && (pair || scenario == "journal-rotate") {
+            let segment = (d, store_key_to_rep(db.store), file_seq(db))
+            let first = task.spawn(tasks, bytes 16384, segment, journal_observe_end)
+            let second = task.spawn(tasks, bytes 16384, segment, journal_observe_end)
+            Some((take first, take second))
+        } else {
+            None
+        }
         let committed = run(mut db, None, (copy_env(t), copy_env(k), pair, large), fn(mut tx,
             call_env) -> Result[(), Error] {
             put(mut tx, call_env.0, call_env.1, call_env.1 + 10)?
@@ -653,6 +665,18 @@ fn journal_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, s
         // worker can receive the frame. The filesystem cut inventory is unchanged.
         if scenario == "journal-group" || scenario == "journal-rotate" {
             result.unwrap(stdout.write(out, "SCHEDULE"))
+        }
+        if let Some((take first, take second)) = take observing {
+            let a = result.unwrap(task.join(take first))?
+            let b = result.unwrap(task.join(take second))?
+            for seen in [a, b] {
+                let Some(boundary) = seen else {
+                    fail("concurrent reader lost the published END")
+                }
+                if boundary < 72 || boundary > file_end(db) {
+                    fail("concurrent END exceeds the issued journal")
+                }
+            }
         }
         if scenario != "journal-group" || k % 3 == 2 {
             durable(mut db, commit_ticket)?
@@ -1018,7 +1042,8 @@ pub fn journal_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args,
                 _ => Error(Exit(status: 32))
             }
         }
-        match journal_crash_write(d, c, r, tasks, out, scenario, cadence_spec) {
+        match journal_crash_write(d, c, r, tasks, out, scenario, cadence_spec, args.get(argv, 4) ==
+            Some("scheduled")) {
             Ok(()) => {
                 let _ = stdout.write(out, "DONE");
                 Ok(())

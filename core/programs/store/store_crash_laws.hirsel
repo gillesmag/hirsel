@@ -328,12 +328,12 @@ fn crash_install_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     DeployError] waits {
     let mut db = deploy_result(open_funded(tasks, d, c, r, disk_crash_options("install")))?
     let attempt = install_fixture_bytes(16u64, 7u8)
+    let old_journal_limit = disk_state(db).options.journal_limit
     let (scratch, base) = crash_install_prepared(mut db, d, c, tasks, attempt)?
     if base != 97u64 {
         fail("fixture base")
     }
     let first = crash_import(mut db, scratch, c, tasks, attempt, 66u8, 16781392u64)?
-    let fitted_meta = crash_prepared_meta(scratch)?
     let second = crash_import(mut db, scratch, c, tasks, attempt, 70u8, 16781392u64)?
     if first == second {
         fail("candidate digests are equal")
@@ -343,7 +343,9 @@ fn crash_install_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
         _ => fail("cutover accepted a superseded candidate"),
     }
     let (scratch_limit, _) = crash_install_prepared(mut db, d, c, tasks, attempt)?
-    let before = deploy_result(failure_result_from_rep(manifest.read_page_manifest_bytes(d)))?
+    // A fresh export has a new terminal segment. Compare imports of the same stamp.
+    let _ = crash_import(mut db, scratch_limit, c, tasks, attempt, 66u8, 16781392u64)?
+    let fitted_meta = crash_prepared_meta(scratch_limit)?
     let blocked = crash_import(mut db, scratch_limit, c, tasks, attempt, 66u8, 16781391u64)?
     let limited_meta = crash_prepared_meta(scratch_limit)?
     let fitted: u64 = list.word_le(fitted_meta, 252)
@@ -353,15 +355,22 @@ fn crash_install_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
         320) {
         fail("PREPARED did not preserve the exact target options")
     }
+    // keep_import publishes its pin. The refused cutover must preserve that manifest.
+    let before = deploy_result(failure_result_from_rep(manifest.read_page_manifest_bytes(d)))?
     match crash_apply(mut db, attempt, blocked) {
         Error(FullNew(Journal(problem))) if problem.requested == 16781392 && problem.available ==
             16781391 => (),
         _ => fail("cutover ignored NEW's journal floor"),
     }
     let after = deploy_result(failure_result_from_rep(manifest.read_page_manifest_bytes(d)))?
-    if version(snapshot(db)) != base || before != after || disk_state(db).options.journal_limit !=
-        268435456 {
-        fail("a refused install changed OLD")
+    if version(snapshot(db)) != base {
+        fail("a refused install changed OLD's head")
+    }
+    if before != after {
+        fail("a refused install changed OLD's manifest")
+    }
+    if disk_state(db).options.journal_limit != old_journal_limit {
+        fail("a refused install changed OLD's journal limit")
     }
     let (scratch_writes, _) = crash_install_prepared(mut db, d, c, tasks, attempt)?
     let stale = crash_import(mut db, scratch_writes, c, tasks, attempt, 66u8, 16781392u64)?
@@ -381,7 +390,11 @@ fn crash_install_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     }
     let (scratch_schema, _) = crash_install_prepared(mut db, d, c, tasks, attempt)?
     let stale_schema = crash_import(mut db, scratch_schema, c, tasks, attempt, 66u8, 16781392u64)?
-    let _ = deploy_result(law_table(mut db, "kept", std.codec.key_u64(), std.codec.of_u64()))?
+    let mut schema = deploy_result(declare(db, Migrate))?
+    for name in ["rows", "other", "kept"] {
+        deploy_result(install_u64_table(mut schema, name))?
+    }
+    let _ = deploy_result(seal(mut db, take schema))?
     match crash_apply(mut db, attempt, stale_schema) {
         Error(Drift) => (),
         _ => fail("cutover accepted an intervening schema commit"),
@@ -653,8 +666,7 @@ pub fn disk_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, ou
 fn disk_crash_torn_manifest(d: Dir) -> Result[(), Error] waits {
     let raw = failure_result_from_rep(manifest.read_page_manifest_bytes(d))?
     let torn = list.slice(raw, 0, list.len(raw) - 1)
-    failure_result_from_rep(manifest.write_manifest_slots_synced(d, torn))?
-    failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))
+    failure_result_from_rep(manifest.publish_manifest_slots(d, torn))
 }
 
 fn disk_crash_read_only(d: Dir, c: Clock, torn: bool) -> Result[(), Error] waits {
