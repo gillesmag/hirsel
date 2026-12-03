@@ -132,6 +132,7 @@ pub(crate) struct Api {
         unsafe extern "C" fn(Raw, *const c_char, usize, *const CleanupPlan, usize, *mut Output),
     pub cleanup_definition: unsafe extern "C" fn(Raw, *const u8) -> Raw,
     pub import_cleanup: unsafe extern "C" fn(Raw, *const u8),
+    pub preserve_most: unsafe extern "C" fn(Raw),
 }
 
 pub(crate) struct Context {

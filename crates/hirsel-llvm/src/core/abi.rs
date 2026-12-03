@@ -214,6 +214,7 @@ impl Return {
     pub fn signature(&self, params: Vec<Parameter>) -> FnSig {
         FnSig {
             result: self.ty.clone(),
+            preserve_most: false,
             // An internal result in one integer register narrower than a word
             // (a packed payload and status, as i40) is zero-extended by its
             // callee on every target, so no caller re-masks the high bits; the

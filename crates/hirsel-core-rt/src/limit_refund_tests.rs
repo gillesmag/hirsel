@@ -122,6 +122,51 @@ impl Foreign {
 }
 
 #[test]
+fn a_step_boundary_credits_the_child_and_keeps_parent_refunds_on_the_parent() {
+    use hirsel_rt_kernel::steps::{
+        SLICE, hirsel_core_step_enter, hirsel_core_step_leave, hirsel_core_step_out,
+    };
+
+    unsafe extern "C" fn root(ctx: *mut Context, out: *mut u8, _: *mut u8) -> u8 {
+        // The root owns the context and result slot. The worker only queues a refund.
+        unsafe {
+            let start = (*ctx).available();
+            let parent = Block::new(&*ctx, Some(11), 11, 1).unwrap();
+            (*ctx).limit_enter(32).unwrap();
+            assert!(hirsel_core_step_enter(ctx, SLICE + 1));
+            let child = Foreign(vec![Block::new(&*ctx, Some(7), 7, 1).unwrap()]);
+            drop(parent);
+            std::thread::spawn(move || child.release()).join().unwrap();
+            assert_eq!((*ctx).available(), 25);
+            // Consume the same counter window as native step instructions.
+            for _ in 0..SLICE {
+                (*ctx).steps -= 1;
+                if (*ctx).steps <= 0 {
+                    assert_eq!(hirsel_core_step_out(ctx, 71), 0);
+                }
+            }
+            assert_eq!((*ctx).available(), 32);
+            hirsel_core_step_leave(ctx);
+            (*ctx).limit_exit();
+            assert_eq!((*ctx).available(), start);
+            out.cast::<u64>().write(start);
+        }
+        0
+    }
+
+    let (room, events) = crate::tasks_tests::run(root, ());
+    assert!(room >= 43);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == hirsel_core_layout::event::STEP_SLICE)
+            .map(|e| e.value)
+            .collect::<Vec<_>>(),
+        [SLICE]
+    );
+}
+
+#[test]
 fn nested_limits_keep_their_charges_through_growth_and_exit() {
     let mut context = context::new(4096);
     let mut blocks = Vec::new();

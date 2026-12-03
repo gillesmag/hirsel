@@ -20,13 +20,8 @@ pub(super) struct State {
 }
 
 impl State {
-    pub fn new(body: &Body, observe_charge: bool) -> Self {
-        // An empty bound makes no runtime call, so it has nothing to fuse.
-        let plan = if !observe_charge && super::fast::empty_bound(body) {
-            Plan::default()
-        } else {
-            hirsel_core_ir::contain::plan(body, &|_| false, &|_| false)
-        };
+    pub fn new(body: &Body, omitted: &c::byte_scopes::NativeRows) -> Self {
+        let plan = hirsel_core_ir::contain::plan(body, &|row| omitted.contains(row), &|_| false);
         Self {
             plan,
             row: 0,

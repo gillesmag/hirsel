@@ -336,6 +336,10 @@ impl NativeSink {
         }
     }
     fn signature_attributes(&mut self, target: Raw, sig: &FnSig) {
+        if sig.preserve_most {
+            // SAFETY: target is a function or call in this unit.
+            unsafe { (self.api.preserve_most)(target) };
+        }
         self.extension(target, RETURN, sig.extension);
         if sig.nonnull {
             self.attribute(target, RETURN, NONNULL, None, 0);

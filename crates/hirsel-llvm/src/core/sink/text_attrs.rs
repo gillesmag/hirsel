@@ -83,3 +83,17 @@ impl Linkage {
         }
     }
 }
+
+pub(in crate::core) fn result_type(out: &mut String, sig: &FnSig) {
+    if sig.preserve_most {
+        out.push_str("preserve_mostcc ");
+    }
+    out.push_str(sig.extension.text().trim_start());
+    if sig.extension != Extension::None {
+        out.push(' ');
+    }
+    if sig.nonnull {
+        out.push_str("nonnull ");
+    }
+    write!(out, "{}", sig.result).unwrap();
+}

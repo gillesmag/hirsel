@@ -9,6 +9,60 @@ pub(super) fn release_last_signature() -> FnSig {
     FnSig::plain(Type::Void, [Type::Ptr])
 }
 
+// Only one certified byte scope can be active in an activation.
+pub(super) const OMITTED: Local = Local::Named("hirsel.limit.omitted");
+
+const EMPTY_ENTER: &str = "core_empty_scope_enter";
+const EMPTY_EXIT: &str = "core_empty_scope_exit";
+
+fn empty_enter_sig() -> FnSig {
+    FnSig {
+        preserve_most: true,
+        ..FnSig::plain(
+            Type::structure([Type::Ptr, Type::I64]),
+            [Type::Ptr, Type::I64],
+        )
+    }
+}
+fn empty_exit_sig() -> FnSig {
+    FnSig {
+        preserve_most: true,
+        ..FnSig::plain(Type::Void, [Type::Ptr])
+    }
+}
+
+/// Emit the cold callees requested by inline memory operations in this partition.
+pub(super) fn private_glue(
+    module: &Module,
+    target: Target,
+    recipes: &[hirsel_core_layout::RecipeRow],
+    failures: &failure::Failures,
+    facts: bool,
+    sink: &mut dyn Sink,
+    items: &mut Items,
+) -> Result<()> {
+    if items.empty_scope_calls {
+        let body = Body::default();
+        cleanup::glue_emitter(
+            module,
+            recipes,
+            failures,
+            facts,
+            &body,
+            abi::Return::internal_on_target(target, &[]),
+            false,
+            int(0),
+            sink,
+            items,
+        )
+        .define_empty_scope_calls();
+    }
+    let lasts = items.take_release_lasts();
+    cleanup::release_lasts(
+        module, target, recipes, failures, facts, &lasts, sink, items,
+    )
+}
+
 impl FunctionEmitter<'_> {
     pub(super) fn field_pointer(&mut self, p: &Value, offset: usize) -> Value {
         if offset == 0 {
@@ -164,14 +218,109 @@ impl FunctionEmitter<'_> {
             self.cold_void(hirsel_core_observe_charge, &[]);
         }
     }
+    /// Keep the C aggregate return slot and the register saves on the rare
+    /// path. Both adapters stay private to the LLVM module that uses them.
+    pub(super) fn define_empty_scope_calls(&mut self) {
+        let definition = FnAttrs {
+            inline: Inline::Never,
+            cold: true,
+            nounwind: true,
+            ..FnAttrs::private()
+        };
+        let enter = empty_enter_sig();
+        let bytes = Local::Named("bytes");
+        self.sink
+            .begin_function(EMPTY_ENTER, &enter, &[Local::CONTEXT, bytes], &definition);
+        let (payer, room) = self.allocation(hirsel_core_limit_enter, &[ptr(CONTEXT), word(bytes)]);
+        let result = self.emit(Operation::Insert(
+            &enter.result,
+            &Value::Poison,
+            &Type::Ptr,
+            &payer,
+            0,
+        ));
+        let result = self.emit(Operation::Insert(
+            &enter.result,
+            &result,
+            &Type::I64,
+            &room,
+            1,
+        ));
+        self.effect(Operation::Return(Some((&enter.result, &result))));
+        self.sink.end_function();
+
+        self.sink.begin_function(
+            EMPTY_EXIT,
+            &empty_exit_sig(),
+            &[Local::CONTEXT],
+            &definition,
+        );
+        self.runtime_void(hirsel_core_limit_exit, &[ptr(CONTEXT)]);
+        self.effect(Operation::Return(None));
+        self.sink.end_function();
+    }
+
     /// Empty scopes have no admission or external observer between entry/exit.
     /// Their reservation and refund cancel; the source Capacity check remains.
     pub(super) fn empty_bound(&mut self, charge: &Value) -> (Value, Value) {
+        let table = self.load_native(&CONTEXT, CONTEXT_LIMIT_FAST, Type::Ptr);
+        let armed = self.cmp(Predicate::Ne, &Type::Ptr, &table, &Value::Null);
+        let n = self.counter();
+        let check_room = Label::new("empty_enter_room", n);
+        let fast = Label::new("empty_enter", n);
+        let full = Label::new("empty_enter_full", n);
+        let done = Label::new("empty_enter_done", n);
+        self.likely(&armed, check_room, full);
+        self.block(check_room);
         let payer = self.current_payer();
-        let (fits, available) = self.admission_test(&payer, charge);
-        let admitted = self.zext(&Type::I1, &fits, &Type::I8);
-        let room = self.select(&Type::I64, &fits, &int(0), &available);
-        (admitted, room)
+        let available = self.load_native(&payer, LIMIT_AVAILABLE, Type::I64);
+        let fits = self.cmp(Predicate::Ule, &Type::I64, charge, &available);
+        self.likely(&fits, fast, full);
+        self.block(fast);
+        self.store(&Type::I1, &true.into(), &OMITTED.into(), 1);
+        self.br(done);
+        self.block(full);
+        self.store(&Type::I1, &false.into(), &OMITTED.into(), 1);
+        self.items.empty_scope_calls = true;
+        let sig = empty_enter_sig();
+        let result = self.call(
+            &sig,
+            &Value::global(EMPTY_ENTER),
+            &[CONTEXT, charge.clone()],
+            &CallAttrs {
+                cold: true,
+                ..CallAttrs::default()
+            },
+        );
+        let p = self.extract(&sig.result, &result, 0);
+        let room = self.extract(&sig.result, &result, 1);
+        let ok = self.cmp(Predicate::Ne, &Type::Ptr, &p, &Value::Null);
+        let ok = self.zext(&Type::I1, &ok, &Type::I8);
+        self.br(done);
+        self.block(done);
+        let ok = self.emit(Operation::Phi(&Type::I8, &[(int(1), fast), (ok, full)]));
+        let room = self.emit(Operation::Phi(&Type::I64, &[(int(0), fast), (room, full)]));
+        (ok, room)
+    }
+
+    pub(super) fn empty_exit(&mut self) {
+        let omitted = self.load(&Type::I1, &OMITTED.into(), 1);
+        let n = self.counter();
+        let full = Label::new("empty_exit_full", n);
+        let done = Label::new("empty_exit_done", n);
+        self.likely(&omitted, done, full);
+        self.block(full);
+        self.call(
+            &empty_exit_sig(),
+            &Value::global(EMPTY_EXIT),
+            &[CONTEXT],
+            &CallAttrs {
+                cold: true,
+                ..CallAttrs::default()
+            },
+        );
+        self.br(done);
+        self.block(done);
     }
 
     /// Reusable-slot fast path for `bound bytes` entry. Falls back to the cold

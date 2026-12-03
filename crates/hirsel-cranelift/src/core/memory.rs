@@ -658,24 +658,19 @@ impl Function<'_, '_, '_> {
                 if self.fused_limit_enter(admitted, available, bytes)? {
                     return Ok(());
                 }
-                if self.empty_bound {
-                    let payer = self.current_limit();
-                    let (ok, available_value) = self.admission(payer, bytes)?;
-                    let zero = self.b.ins().iconst(types::I64, 0);
-                    let room = self.b.ins().select(ok, zero, available_value);
-                    self.set(admitted, ok);
-                    self.set(available, room);
-                    return Ok(());
-                }
-                let (ok, room) = self.limit_enter_fast(bytes)?;
+                let (ok, room) = if self.empty_bounds.contains(self.contain.row) {
+                    self.empty_enter(bytes)?
+                } else {
+                    self.limit_enter_fast(bytes)?
+                };
                 self.set(admitted, ok);
                 self.set(available, room);
             }
             Inst::Step { fail } => self.step(fail)?,
             Inst::StackCheck { fail } => self.stack_check(fail)?,
             Inst::LimitExit => {
-                if self.empty_bound {
-                    return Ok(());
+                if self.empty_bounds.contains(self.contain.row) {
+                    return self.empty_exit();
                 }
                 self.leave(hirsel_core_limit_exit)?;
             }

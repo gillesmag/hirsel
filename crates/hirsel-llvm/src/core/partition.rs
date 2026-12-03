@@ -27,6 +27,8 @@ pub(super) fn prepare<'m>(
 pub(super) struct Analyses {
     /// The unit's symbols, levels, step dispatch and callback sites.
     pub(super) items: Items,
+    pub(super) byte_scopes:
+        std::collections::BTreeMap<FuncId, hirsel_core_ir::byte_scopes::NativeRows>,
     pub(super) failures: failure::Failures,
     pub(super) result_cases: hirsel_core_ir::result_cases::ResultCases,
     /// Each defined body's definition-inline decision, read before any
@@ -50,6 +52,7 @@ impl Analyses {
         source: SourceEmission,
         provided: EmissionFacts<'_>,
         facts: bool,
+        observe_charge: bool,
     ) -> Self {
         let mut items = Items::new(module);
         if let Some(symbols) = provided.symbols {
@@ -127,6 +130,10 @@ impl Analyses {
             .collect();
         Self {
             items,
+            byte_scopes: hirsel_core_ir::byte_scopes::native_rows(
+                module,
+                observe_charge || source.test_hooks,
+            ),
             failures,
             result_cases: hirsel_core_ir::result_cases::ResultCases::new(module, recipes),
             inline,
@@ -167,6 +174,7 @@ impl Analyses {
     pub(super) fn items(&self) -> Items {
         let items = &self.items;
         Items {
+            empty_scope_calls: false,
             function_symbols: items.function_symbols.clone(),
             versioned: items.versioned.clone(),
             step_dispatch: items.step_dispatch.clone(),
@@ -866,7 +874,7 @@ pub(crate) fn emit_release_unit<R: Send, E: Send>(
     let debug_items = number_sites.then(|| std::sync::Arc::<[_]>::from(module.items.clone()));
     let mut module = prepare(Cow::Owned(module), &recipes, source, provided);
     let facts = facts_enabled();
-    let analyses = Analyses::new(&module, &recipes, source, provided, facts);
+    let analyses = Analyses::new(&module, &recipes, source, provided, facts, observe_charge);
     let plan = partitions(&module, &analyses.items.function_symbols, own, bound);
     let printed = std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE");
     let count = plan.as_ref().map_or(1, Vec::len);

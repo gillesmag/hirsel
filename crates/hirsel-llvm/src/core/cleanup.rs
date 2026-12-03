@@ -214,7 +214,7 @@ pub(super) fn glue_emitter<'a>(
         row: 0,
         view_invariants: Vec::new(),
         view_ends_before_exit: false,
-        empty_bounds: empty::EmptyBounds::default(),
+        empty_bounds: hirsel_core_ir::byte_scopes::NativeRows::empty(),
         sink,
         items,
         next: 0,

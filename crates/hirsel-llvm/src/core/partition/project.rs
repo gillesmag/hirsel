@@ -230,6 +230,7 @@ impl Projection {
         let items = &analyses.items;
         let analyses = Analyses {
             items: Items {
+                empty_scope_calls: false,
                 function_symbols: order
                     .iter()
                     .map(|f| items.function_symbols[f.index()].clone())
@@ -262,6 +263,16 @@ impl Projection {
                     })
                     .collect(),
             },
+            byte_scopes: members
+                .iter()
+                .enumerate()
+                .filter_map(|(i, f)| {
+                    analyses
+                        .byte_scopes
+                        .get(f)
+                        .map(|rows| (FuncId(i as u32), rows.clone()))
+                })
+                .collect(),
             result_cases: analyses.result_cases.project(&order),
             inline: order.iter().map(|f| analyses.inline[f.index()]).collect(),
             noreturn: by(&analyses.noreturn),
@@ -340,6 +351,7 @@ impl Projection {
                     &items.versioned,
                     &items.step_dispatch,
                     &analyses.failures.may_fail,
+                    &analyses.byte_scopes,
                     &analyses.result_cases,
                     inline,
                     &analyses.noreturn,

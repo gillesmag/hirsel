@@ -394,6 +394,7 @@ impl From<Type> for Parameter {
 }
 #[derive(Clone, Debug)]
 pub(super) struct FnSig {
+    pub preserve_most: bool,
     pub result: Type,
     pub extension: Extension,
     pub nonnull: bool,
@@ -403,6 +404,7 @@ impl FnSig {
     pub fn new(result: Type, params: Vec<Parameter>) -> Self {
         Self {
             result,
+            preserve_most: false,
             extension: Extension::None,
             nonnull: false,
             params,
@@ -655,16 +657,7 @@ fn scopes(out: &mut String, scoped: &Option<Scoped>) {
         }
     }
 }
-pub(super) fn result_type(out: &mut String, sig: &FnSig) {
-    out.push_str(sig.extension.text().trim_start());
-    if sig.extension != Extension::None {
-        out.push(' ');
-    }
-    if sig.nonnull {
-        out.push_str("nonnull ");
-    }
-    write!(out, "{}", sig.result).unwrap();
-}
+pub(super) use text_attrs::result_type;
 fn md_string(out: &mut String, text: &str) {
     out.push('!');
     quoted(out, text);

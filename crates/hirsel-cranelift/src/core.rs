@@ -689,6 +689,10 @@ fn emit_with(
     let mut object = object_module(isa.clone(), "hirsel-core")?;
     drop(object_setup);
     let call_layouts = c::native_layout::CallLayouts::new(&input.types, layouts);
+    let byte_scopes = c::byte_scopes::native_rows(
+        input,
+        observe_charge || !matches!(test_hooks, TestHooks::None),
+    );
     let (signatures, pack_signatures) = {
         let _span = observer.enter("signature_setup");
         let signatures = input
@@ -894,6 +898,9 @@ fn emit_with(
             sig,
             &tables,
             record.as_ref(),
+            byte_scopes
+                .get(&c::FuncId(index as u32))
+                .unwrap_or(c::byte_scopes::NativeRows::empty()),
         )?;
         if let Some(record) = record {
             fragment.add(input, c::FuncId(index as u32), &record.sites);

@@ -22,6 +22,57 @@ impl Function<'_, '_, '_> {
     pub fn current_limit(&mut self) -> Value {
         self.load_word(self.context, memory_layout::CONTEXT_CURRENT_LIMIT)
     }
+    pub fn empty_enter(&mut self, bytes: Value) -> Result<(Value, Value)> {
+        let slow = self.cold_block();
+        let check_room = self.b.create_block();
+        let fast = self.b.create_block();
+        let done = self.b.create_block();
+        let ok = self.b.append_block_param(done, types::I8);
+        let room = self.b.append_block_param(done, types::I64);
+        let table = self.load_word(self.context, memory_layout::CONTEXT_LIMIT_FAST);
+        self.b.ins().brif(table, check_room, &[], slow, &[]);
+        self.b.switch_to_block(check_room);
+        let payer = self.current_limit();
+        let available = self.load_word(payer, memory_layout::LIMIT_AVAILABLE);
+        let fits = self
+            .b
+            .ins()
+            .icmp(IntCC::UnsignedLessThanOrEqual, bytes, available);
+        self.b.ins().brif(fits, fast, &[], slow, &[]);
+        self.b.switch_to_block(fast);
+        let yes = self.b.ins().iconst(types::I8, 1);
+        let zero = self.b.ins().iconst(types::I64, 0);
+        self.b.def_var(self.scope_omitted.unwrap(), yes);
+        self.b.ins().jump(done, &[yes.into(), zero.into()]);
+        self.b.switch_to_block(slow);
+        let no = self.b.ins().iconst(types::I8, 0);
+        self.b.def_var(self.scope_omitted.unwrap(), no);
+        let values = self.c_call(
+            hirsel_core_limit_enter,
+            &[P, U],
+            &[P, U, U],
+            &[self.context, bytes],
+        )?;
+        let admitted = self.b.ins().icmp_imm_s(IntCC::NotEqual, values[0], 0);
+        self.b
+            .ins()
+            .jump(done, &[admitted.into(), values[2].into()]);
+        self.b.switch_to_block(done);
+        Ok((ok, room))
+    }
+
+    pub fn empty_exit(&mut self) -> Result<()> {
+        let omitted = self.b.use_var(self.scope_omitted.unwrap());
+        let slow = self.cold_block();
+        let done = self.b.create_block();
+        self.b.ins().brif(omitted, done, &[], slow, &[]);
+        self.b.switch_to_block(slow);
+        self.c_call(hirsel_core_limit_exit, &[P], &[], &[self.context])?;
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(done);
+        Ok(())
+    }
+
     pub fn limit_enter_fast(&mut self, bytes: Value) -> Result<(Value, Value)> {
         if self.observe_charge || self.testing {
             let values = self.c_call(
@@ -788,34 +839,4 @@ pub(super) fn release(
     b.ins().jump(done, &[]);
     b.switch_to_block(done);
     Ok(())
-}
-
-// This common empty-bound shape has no operation that can charge, refund or
-// observe a limit while it is active. The successful reservation/refund cancels;
-// preserve its checked admission and failure-injection event alone. Other shapes
-// retain ordinary runtime scope identity, including nested scopes and calls.
-pub(super) fn empty_bound(body: &Body) -> bool {
-    let mut enters = 0;
-    let mut exits = 0;
-    for inst in &body.insts {
-        match inst {
-            Inst::LimitEnter { .. } => enters += 1,
-            Inst::LimitExit => exits += 1,
-            Inst::Alloc { .. }
-            | Inst::Grow { .. }
-            | Inst::Free { .. }
-            | Inst::FrameAdmit { .. }
-            | Inst::FrameActive { .. }
-            | Inst::FrameRefund { .. }
-            | Inst::PromoteFrame { .. }
-            | Inst::Drop { .. }
-            | Inst::Call { .. }
-            | Inst::RegionOpen { .. }
-            | Inst::RegionClose { .. }
-            | Inst::Trim { .. }
-            | Inst::Release { .. } => return false,
-            _ => {}
-        }
-    }
-    enters == 1 && exits == 1
 }

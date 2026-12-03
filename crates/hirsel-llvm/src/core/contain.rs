@@ -22,16 +22,13 @@ impl FunctionEmitter<'_> {
             let start = row.insts.start as usize;
             blocks[start..start + row.insts.len as usize].fill(block);
         }
-        let bounds = &self.empty_bounds;
-        self.contain = hirsel_core_ir::contain::plan(
-            body,
-            &|row| match body.insts[row] {
-                Inst::LimitEnter { admitted, .. } => bounds.enters.contains(&admitted),
-                Inst::LimitExit => bounds.exits.contains(&row),
-                _ => false,
-            },
-            &|row| regions.iter().any(|plan| plan.covers(blocks[row])),
-        );
+        let bounds = self.empty_bounds;
+        if !bounds.is_empty() {
+            self.sink.alloca(fast::OMITTED, &Type::I1, 1);
+        }
+        self.contain = hirsel_core_ir::contain::plan(body, &|row| bounds.contains(row), &|row| {
+            regions.iter().any(|plan| plan.covers(blocks[row]))
+        });
         if !self.contain.enters.is_empty() {
             self.sink.alloca(MADE, &Type::I64, 8);
             self.sink.alloca(ROOM, &Type::I64, 8);

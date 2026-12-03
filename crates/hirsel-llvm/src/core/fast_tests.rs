@@ -1,5 +1,30 @@
 use super::*;
 
+fn scope_target() -> Target {
+    if std::env::consts::OS == "macos" {
+        Target::Aarch64Darwin
+    } else {
+        Target::X86_64Linux
+    }
+}
+
+fn shipping_scope_ir(module: &Module) -> String {
+    emit_ir_target_with_facts(
+        module,
+        scope_target(),
+        false,
+        facts_enabled(),
+        SourceEmission {
+            batch_steps: false,
+            test_hooks: false,
+            relocatable_sites: false,
+            debug_lines: false,
+            fixed_sites: &[],
+        },
+    )
+    .unwrap()
+}
+
 #[test]
 fn empty_bounds_keep_refusal_and_injection_without_a_payer_identity() {
     let module = text::parse(
@@ -27,11 +52,16 @@ b4:
     )
     .unwrap();
     wf::module(&module).unwrap();
-    let ir = emit_ir(&module).unwrap();
-    assert!(!ir.contains("@hirsel_core_limit_enter"));
-    assert!(!ir.contains("@hirsel_core_limit_exit"));
+    let ir = shipping_scope_ir(&module);
+    assert!(ir.contains("empty_enter_full"));
+    assert!(!ir.contains("limit_exit_fast"));
+    assert!(
+        emit_ir(&module)
+            .unwrap()
+            .contains("@hirsel_core_limit_enter")
+    );
     let mut cases = Vec::new();
-    for charge in [0, 16, 101] {
+    for charge in [0, 16, 100, 101] {
         for branch in [0, 1] {
             cases.push(Case {
                 function: FuncId(0),
@@ -50,6 +80,121 @@ b4:
         });
     }
     agree_cases(&module, &cases, true);
+}
+
+#[test]
+fn byte_scope_call_checks_room_and_preserves_a_callees_actual_grant() {
+    let source = include_str!("../../tests/core_runtime/byte-scope-call.core");
+    for reads_grant in [false, true] {
+        let source = if reads_grant {
+            source.replace("store a0, v1\n  return v3", "v4: u64, v5: u64 = call rt.current_grant g2 ()\n  v6: u64 = const 2\n  v7: bool = eq v4, v6\n  store a0, v5\n  return v7")
+        } else {
+            source.to_owned()
+        };
+        let module = text::parse(&source).unwrap();
+        wf::module(&module).unwrap();
+        let ir = shipping_scope_ir(&module);
+        assert_eq!(ir.contains("empty_enter_full"), !reads_grant);
+        assert_eq!(ir.contains("limit_exit_fast"), reads_grant);
+        let cases: Vec<_> = [(16, 16, None), (16, 15, None), (0, 0, Some((1, false)))]
+            .into_iter()
+            .map(|(bytes, limit, injection)| Case {
+                function: FuncId(0),
+                args: vec![bytes, 11],
+                limit,
+                injection,
+            })
+            .collect();
+        let llvm = hirsel_llvm_lazy::core::emit_object_for_target(
+            &module,
+            scope_target(),
+            hirsel_llvm_lazy::core::Optimization::Speed,
+            false,
+            &[],
+        )
+        .unwrap();
+        let text_object =
+            hirsel_llvm_lazy::compile_ir_for_target(&ir, true, scope_target()).unwrap();
+        assert_eq!(
+            llvm, text_object,
+            "private admission ABI in both LLVM builders"
+        );
+        let clif = hirsel_cranelift::core::emit_object(
+            &module,
+            &hirsel_cranelift::core::Options {
+                target: scope_target().triple(),
+                optimize: false,
+                debug_lines: false,
+            },
+            hirsel_core_ids::ContentHash([0; 32]),
+        )
+        .unwrap();
+        for object in [llvm, clif.bytes] {
+            let got = execute_object(&module, &cases, "", "", Optimization::Speed, Some(object));
+            assert_eq!(
+                got[0].outcome,
+                eval::Outcome::Returned(vec![1, 0, if reads_grant { 16 } else { 11 }])
+            );
+            assert_eq!(got[1].outcome, eval::Outcome::Returned(vec![0, 15, 7]));
+            assert_eq!(got[2].outcome, eval::Outcome::Returned(vec![0, 0, 7]));
+            check_native_reports(
+                &module,
+                &hirsel_core_ir::source::module_sites(&module),
+                &cases,
+                got,
+                true,
+            );
+        }
+    }
+}
+
+#[test]
+fn byte_scope_partition_key_tracks_the_consumed_callee_proof() {
+    fn caller(source: &str) -> (hirsel_core_ids::ContentHash, String) {
+        let module = text::parse(source).unwrap();
+        wf::module(&module).unwrap();
+        let symbol = module.link_symbols().remove(0);
+        let facts = hirsel_core_ir::roles::Facts::new(&module);
+        let Ok(parts) = hirsel_llvm_lazy::lower_release(
+            module,
+            &hirsel_core_ids::PackageId {
+                name: "tests".into(),
+                version: "0".into(),
+            },
+            &facts,
+            scope_target(),
+            false,
+            true,
+            1,
+            1,
+            &|part| {
+                let key = part.key.expect("the unit has separate partitions");
+                part.print().map(|ir| (key, ir))
+            },
+        ) else {
+            panic!("the partitioned unit lowers");
+        };
+        assert_eq!(parts.len(), 2);
+        parts
+            .into_iter()
+            .find(|(_, ir)| {
+                ir.lines()
+                    .any(|line| line.starts_with("define ") && line.contains(&symbol))
+            })
+            .expect("one partition defines the caller")
+    }
+    let source = include_str!("../../tests/core_runtime/byte-scope-call.core");
+    let (base_key, base_ir) = caller(source);
+    // Release partitions discard local labels. Only the full path debits the payer.
+    assert!(!base_ir.contains(" = sub i64 "), "{base_ir}");
+    let (same_key, _) = caller(&source.replace("lt v2, v1", "lt v1, v2"));
+    assert_eq!(base_key, same_key, "both comparisons preserve the payer");
+    let (changed_key, changed_ir) = caller(&source.replace(
+        "store a0, v1",
+        "v4: u64, v5: u64 = call rt.current_grant g2 ()\n  store a0, v5",
+    ));
+    assert_ne!(base_key, changed_key);
+    assert!(changed_ir.contains(" = sub i64 "), "{changed_ir}");
 }
 
 #[test]

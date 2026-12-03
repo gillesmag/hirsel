@@ -76,7 +76,8 @@ pub(super) struct Function<'a, 'b, 'c> {
     pub cause_slot: Option<ir::StackSlot>,
     pub calls: calls::Calls<'c>,
     pub testing: bool,
-    pub empty_bound: bool,
+    pub empty_bounds: &'c c::byte_scopes::NativeRows,
+    pub scope_omitted: Option<cranelift_frontend::Variable>,
     pub contain: super::contain::State,
     pub observe_charge: bool,
     pub(super) law: Option<c::law::Hooks>,
@@ -90,6 +91,7 @@ pub(super) fn emit(
     signature: &abi::Signature,
     tables: &super::Tables<'_>,
     coverage: Option<&super::coverage::Record>,
+    empty_bounds: &c::byte_scopes::NativeRows,
 ) -> Result<()> {
     let function = &tables.input.functions[id.index()];
     let body = function.body.as_ref().unwrap();
@@ -300,6 +302,7 @@ pub(super) fn emit(
         )));
     }
     let coverage = coverage.map(|record| super::coverage::Flags::new(record, object, b.func));
+    let scope_omitted = (!empty_bounds.is_empty()).then(|| b.declare_var(types::I8));
     let mut f = Function {
         b,
         object,
@@ -343,8 +346,9 @@ pub(super) fn emit(
         propagation: None,
         cause_slot: None,
         testing: tables.test_admissions,
-        empty_bound: !tables.observe_charge && fast::empty_bound(body),
-        contain: super::contain::State::new(body, tables.observe_charge),
+        empty_bounds,
+        scope_omitted,
+        contain: super::contain::State::new(body, empty_bounds),
         observe_charge: tables.observe_charge,
         law: c::law::Hooks::pick(input, function, body, layouts),
         calls: calls::Calls::new(

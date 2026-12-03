@@ -235,6 +235,7 @@ fn emit_ir_target_with_role_facts(
 /// Deferred module items in the order of their LLVM text lines: globals, then
 /// declarations by result type and name, then the shared byte order.
 struct Items {
+    empty_scope_calls: bool,
     function_symbols: Vec<String>,
     versioned: Option<Vec<bool>>,
     /// The free body each selecting entry chooses with no step bound current.
@@ -264,6 +265,7 @@ enum Item {
 impl Items {
     fn new(module: &Module) -> Self {
         Self {
+            empty_scope_calls: false,
             function_symbols: hirsel_core_ir::capture::link_symbols(module),
             versioned: None,
             step_dispatch: vec![None; module.functions.len()],
@@ -376,7 +378,7 @@ fn emit_module(
     let recipes = hirsel_core_layout::compute(&module.types).expect("producer layouts");
     let module = prepare(module, &recipes, source, provided);
     let mut sites = provided.release_sites.then(ReleaseSites::default);
-    let analyses = Analyses::new(&module, &recipes, source, provided, facts);
+    let analyses = Analyses::new(&module, &recipes, source, provided, facts, observe_charge);
     emit_prepared(
         &module,
         &recipes,
@@ -754,11 +756,10 @@ fn emit_prepared(
                 observe_charge,
                 law: hirsel_core_ir::law::Hooks::pick(module, f, body, &recipes),
                 facts,
-                empty_bounds: if observe_charge {
-                    empty::EmptyBounds::default()
-                } else {
-                    empty::EmptyBounds::new(body, &failures.constants[i])
-                },
+                empty_bounds: analyses
+                    .byte_scopes
+                    .get(&FuncId(i as u32))
+                    .unwrap_or(hirsel_core_ir::byte_scopes::NativeRows::empty()),
                 sink: &mut *sink,
                 items: &mut items,
                 next: 0,
@@ -1009,10 +1010,7 @@ fn emit_prepared(
     task_entry::emit(
         module, members, target, &recipes, analyses, facts, sink, &mut items,
     )?;
-    let lasts = items.take_release_lasts();
-    cleanup::release_lasts(
-        module, target, &recipes, failures, facts, &lasts, sink, &mut items,
-    )?;
+    fast::private_glue(module, target, recipes, failures, facts, sink, &mut items)?;
     *release_sites = items.emit(sink);
     coverage::retain(&records, sink);
     Ok(foreign)
@@ -1233,7 +1231,7 @@ struct FunctionEmitter<'a> {
     shadow_callee: Option<FuncId>,
     failures: &'a failure::Failures,
     constants: &'a [Option<u64>],
-    empty_bounds: empty::EmptyBounds,
+    empty_bounds: &'a hirsel_core_ir::byte_scopes::NativeRows,
     observe_charge: bool,
     law: Option<hirsel_core_ir::law::Hooks>,
     facts: bool,

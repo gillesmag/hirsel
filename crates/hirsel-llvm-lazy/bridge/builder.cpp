@@ -397,6 +397,10 @@ static LLVMMetadataRef di_location(HirselLlvmBuilder *u, unsigned line, unsigned
 static LLVMMetadataRef di_lexical_block_file(HirselLlvmBuilder *u, LLVMMetadataRef scope, LLVMMetadataRef file) {
     return wrap(DILexicalBlockFile::get(u->context, unwrap(scope), unwrap(file), 0));
 }
+static void preserve_most(LLVMValueRef value) {
+    if (auto *f = dyn_cast<Function>(unwrap(value))) f->setCallingConv(CallingConv::PreserveMost);
+    else cast<CallBase>(unwrap(value))->setCallingConv(CallingConv::PreserveMost);
+}
 extern "C" const HirselLlvmBuilderApi *hirsel_llvm_no_folder_api() {
     static const HirselLlvmBuilderApi api = {
         context_new, context_drop, unit_new, unit_drop, unit_take, module_drop, print, print_text,
@@ -408,6 +412,6 @@ extern "C" const HirselLlvmBuilderApi *hirsel_llvm_no_folder_api() {
         atomic_rmw, fence, branch, conditional, switch_value, return_value, unreachable,
         module_asm, metadata_ref, metadata_string, metadata_integer, metadata_tuple, metadata_bind, named_metadata,
         attach, location, metadata_value, di_file, di_compile_unit, di_subroutine_type, di_subprogram, di_location,
-        di_lexical_block_file, shuffle, extract_element, insert_element, unit_forward, end_body, used, module_print, cleanup_names, cleanup_definition, import_cleanup};
+        di_lexical_block_file, shuffle, extract_element, insert_element, unit_forward, end_body, used, module_print, cleanup_names, cleanup_definition, import_cleanup, preserve_most};
     return &api;
 }

@@ -971,7 +971,7 @@ impl FunctionEmitter<'_> {
                     let steps = self.contain_operand(enter.operand);
                     let (made, room) = self.contain_enter(0, &n, &steps, enter.second);
                     (self.made(Predicate::Ne, &made, 0), room)
-                } else if self.empty_bounds.enters.contains(&admitted) {
+                } else if self.empty_bounds.contains(index) {
                     self.empty_bound(&n)
                 } else {
                     self.limit_enter_fast(&n)
@@ -981,11 +981,8 @@ impl FunctionEmitter<'_> {
             }
             Inst::Step { fail } => self.step(fail),
             Inst::StackCheck { fail } => self.stack_check(fail),
-            Inst::LimitExit => {
-                if !self.empty_bounds.exits.contains(&index) {
-                    self.leave(hirsel_core_limit_exit);
-                }
-            }
+            Inst::LimitExit if self.empty_bounds.contains(index) => self.empty_exit(),
+            Inst::LimitExit => self.leave(hirsel_core_limit_exit),
             Inst::RegionOpen { result } => {
                 let slot = self.temp(Type::Ptr);
                 self.store(&Type::Ptr, &Value::Null, &slot, 8);
