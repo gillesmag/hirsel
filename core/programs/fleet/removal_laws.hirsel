@@ -50,7 +50,8 @@ fn fleet_genesis_history_begins_at_catalog_creation(clock: Clock, random: Random
             if !store.has_table(snap, "fleet.genesis")? {
                 fail("the controller did not declare its recipient ledger")
             }
-            if store.has_table(snap, "fleet.genesis_from_creation")? == old {
+            if store.has_table(snap, "fleet.genesis_from_creation")? == old || store.has_table(snap,
+                "fleet.streams_from_creation")? == old {
                 fail(
                     "the controller lost the distinction between historical and fresh genesis ledgers")
             }
@@ -89,12 +90,19 @@ fn fleet_removal_closes_placement(network: Net, clock: Clock, random: Random, ta
 @test
 fn fleet_removal_requires_complete_genesis_history(clock: Clock, random: Random) -> Result[(),
     store.Error] waits {
-    for old in [true, false] {
+    // An older catalog either predates the recipient ledger, or was sealed with its marker
+    // before the stream inventory existed.
+    for (old, recipients) in [(true, false), (true, true), (false, false)] {
         let mut db = store.memory(clock, random,
             store.writer_opening(Memory, 16777216u64, store.default_settings()))?
         if old {
             let mut first = store.declare(db, Migrate)?
             let _ = live.control_declare(mut first)?
+            if recipients {
+                let marker = store.declare_table(mut first, "fleet.genesis_from_creation",
+                    std.codec.key_u8(), std.codec.of_u8())?
+                let _ = store.finish(mut first, take marker)?
+            }
             let _ = store.seal(mut db, take first)?
         }
         let mut decl = store.declare(db, Migrate)?
@@ -427,10 +435,21 @@ fn bound_removal_rechecks_detached_head(network: Net, clock: Clock, random: Rand
 // node 1 received it, and its Detach claim.
 fn bound_removal_detach(mut cl: MoveCluster, network: Net, clock: Clock, random: Random,
     take public: Bytes, earlier_move: bool) -> (u64, Bytes, live.Order, platform.EraseClaim) waits {
+    bound_genesis(mut cl, clock, random, take public)
+    if earlier_move {
+        let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1))
+    }
+    bound_removal_order(mut cl, clock, random)
+}
+
+// Place 2 deployed to node 2 at incarnation 7 and generation 1, its head bound by that
+// node's genesis writer. Both catalogs attest under `public`.
+fn bound_genesis(mut cl: MoveCluster, clock: Clock, random: Random, take public: Bytes) waits {
     let written = result.unwrap(store.run(mut cl.db, None,
         (store.copy_env(cl.deliveries.tables.catalog_keys), take public), fn(mut tx, e) -> Result[
         (), store.Error] {
-        store.put(mut tx, e.0, 1u64, clone(e.1))
+        store.put(mut tx, e.0, 1u64, clone(e.1))?
+        store.put(mut tx, e.0, 2u64, clone(e.1))
     }))
     let Committed(saved) = written else {
         fail("catalog enrollment fixture")
@@ -451,9 +470,10 @@ fn bound_removal_detach(mut cl: MoveCluster, network: Net, clock: Clock, random:
         move_step(mut cl, clock, random)
         check_time(clock, start, "controller did not bind genesis head")
     }
-    if earlier_move {
-        let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1))
-    }
+}
+
+fn bound_removal_order(mut cl: MoveCluster, clock: Clock, random: Random) -> (u64, Bytes,
+    live.Order, platform.EraseClaim) waits {
     let RemovalRecorded(generation, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("missing genesis fence")
     }
@@ -580,5 +600,112 @@ fn fleet_finish_erase_requires_stream_proofs(network: Net, clock: Clock, random:
     }
     let _ = store.close(take writer)
     result.unwrap(store.close_journal_service(take service))
+    move_done(take cl)
+}
+
+// A stream grant request for stream `(9, lo)` at root "streams", signed as the catalog signs
+// it (fleet.md FLT-10 "Who could hold a pin"): the request domain, a zero byte, then Place,
+// node, catalog incarnation, assignment generation and the two HostStreamId words as u64
+// little-endian, then the stream root.
+fn law_stream_request(random: Random, key: Secret, place: u64, node: u64, incarnation: u64,
+    generation: u64, lo: u64) -> platform.operator.StreamGrant {
+    let mut message = string.into_bytes(string.from("hirsel fleet stream request v1"))
+    list.push(mut message, 0u8)
+    for word in [place, node, incarnation, generation, 9u64, lo] {
+        list.put_word_le(mut message, word)
+    }
+    list.append(mut message, string.as_bytes("streams"))
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result.unwrap(secret.sign(key, Ed25519, random, message, mut sig))
+    platform.operator.StreamGrant(entry: platform.operator.StreamEntry(place, node, incarnation,
+        root: "streams", stream_hi: 9, stream_lo: lo), generation, signature: take sig)
+}
+
+fn law_grant(mut cl: MoveCluster, request: platform.operator.StreamGrant) -> Option[
+    platform.operator.StreamGrant] waits {
+    result.unwrap(live.grant_stream(mut cl.db, cl.control.tables, cl.deliveries.tables,
+        cl.deliveries.signer, request.entry.node, clone(request)))
+}
+
+// The inventory entries the controller holds for Place 2.
+fn law_inventory(cl: MoveCluster) -> u64 waits {
+    let reader = result.unwrap(store.reader(cl.db, 0u64))
+    let from: store.Bound[platform.operator.StreamEntry] = Unbounded
+    let mut rows = result.unwrap(store.scan(reader, store.snapshot(cl.db),
+        cl.deliveries.tables.streams, take from, Unbounded))
+    let mut count = 0u64
+    while let Some((entry, _)) = result.unwrap(store.next(reader, mut rows)) {
+        if entry.place == 2u64 {
+            count += 1u64
+        }
+    }
+    count
+}
+
+/// bug: the controller signs a stream grant without first recording the entry, signs one for a host it never assigned or after the Place entered Removing, or drops entries when a move is requested or a stream ID changes; a stream that could hold a pin is then missing from the frozen inventory and final erase runs with its Held row and pin live.
+/// oracle: fleet.md FLT-10 "Who could hold a pin" and "The eraser". A grant is signed by the Fleet key in the grant domain only for an assigned node incarnation and only after its entry is durable. Every entry survives a later move and a changed stream ID. After Removing every grant is refused, a matching retry included, and adds no entry. A Place whose inventory holds an unproven entry gets Detach again and keeps its head.
+@test
+fn fleet_stream_grant_precedes_use(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let mut public: Bytes = list.with_capacity(32)
+    let key = law_attestation(random, mut public)
+    bound_genesis(mut cl, clock, random, take public)
+    let mut foreign: Bytes = list.with_capacity(32)
+    let stranger = law_attestation(random, mut foreign)
+    let unsigned = law_grant(mut cl, law_stream_request(random, stranger, 2, 2, 7, 1, 254))
+    let unassigned = law_grant(mut cl, law_stream_request(random, key, 2, 1, 6, 1, 254))
+    if unsigned != None || unassigned != None || law_inventory(cl) != 0u64 {
+        fail("the controller granted a stream to a foreign key or a host it never assigned")
+    }
+    let genesis = law_stream_request(random, key, 2, 2, 7, 1, 254)
+    let Some(grant) = law_grant(mut cl, genesis) else {
+        fail("the controller refused the assigned genesis host its stream grant")
+    }
+    let mut signed = string.into_bytes(string.from("hirsel fleet stream grant v1"))
+    list.push(mut signed, 0u8)
+    for word in [2u64, 2u64, 7u64, 1u64, 9u64, 254u64] {
+        list.put_word_le(mut signed, word)
+    }
+    list.append(mut signed, string.as_bytes("streams"))
+    if grant.entry != genesis.entry || grant.generation != 1u64 || !ed25519.verify(
+        live.fleet_key(cl.deliveries), signed, grant.signature) || law_inventory(cl) != 1u64 {
+        fail("the grant is not the Fleet's signature over a recorded entry")
+    }
+    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1))
+    let destination = law_grant(mut cl, law_stream_request(random, key, 2, 1, 6, 2, 254))
+    let changed = law_grant(mut cl, law_stream_request(random, key, 2, 2, 7, 1, 255))
+    let wrong = law_grant(mut cl, law_stream_request(random, key, 2, 2, 7, 2, 256))
+    if destination == None || changed == None || wrong != None || law_inventory(cl) != 3u64 {
+        fail("a move destination or a changed stream ID lost an inventory entry")
+    }
+    let _ = result.unwrap(store.checkpoint(mut cl.db))
+    let mut decl = result.unwrap(store.declare(cl.db, Migrate))
+    let _ = result.unwrap(host_links.declare(mut decl))
+    let _ = result.unwrap(live.control_declare(mut decl))
+    let _ = result.unwrap(live.delivery_declare(mut decl, store.snapshot(cl.db)))
+    let _ = result.unwrap(steering.declare(mut decl))
+    let _ = result.unwrap(store.seal(mut cl.db, take decl))
+    if law_inventory(cl) != 3u64 {
+        fail("checkpoint and reopening the declaration lost an inventory entry")
+    }
+    let (_, first, _, detach) = bound_removal_order(mut cl, clock, random)
+    let late = law_grant(mut cl, law_stream_request(random, key, 2, 2, 7, 1, 256))
+    let retry = law_grant(mut cl, genesis)
+    if late != None || retry != None || law_inventory(cl) != 3u64 {
+        fail("the controller granted a stream after the Place entered Removing")
+    }
+    let mut client = result.unwrap(
+        live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    result.unwrap(store.prepare_erase(mut client, random, detach.store, detach.auth, 15000))
+    for _ in 0u64 .. 3 {
+        if next_erase_order(mut cl, clock, random) != first {
+            fail("an unproven stream entry authorized the final erase")
+        }
+    }
+    let remains = result.unwrap(store.head_view(mut client, detach.store, 15000))
+    if remains.claim.epoch != 2u64 {
+        fail("the detached head was lost with a stream entry unproven")
+    }
     move_done(take cl)
 }

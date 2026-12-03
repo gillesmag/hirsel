@@ -874,3 +874,150 @@ fn worker_bucket_requires_signature_and_launcher_open(c: Clock, rnd: Random) -> 
         "restarting lost the worker's pinned Bucket or its original node")
     Ok(())
 }
+
+// The bytes of a stream request or grant as fleet.md FLT-10 "Who could hold a pin" binds
+// them: the domain, a zero byte, then Place, node, catalog incarnation, assignment
+// generation and the two HostStreamId words as u64 little-endian, then the stream root.
+fn law_stream_message(domain: String, place: u64, generation: u64, root: String, lo: u64) -> Bytes {
+    let mut message = string.into_bytes(string.from(domain))
+    list.push(mut message, 0u8)
+    for word in [place, 7u64, 1u64, generation, 9u64, lo] {
+        list.put_word_le(mut message, word)
+    }
+    list.append(mut message, string.as_bytes(root))
+    message
+}
+
+fn law_stream_grant(rnd: Random, lo: u64) -> operator.StreamGrant {
+    operator.StreamGrant(entry: operator.StreamEntry(place: 1, node: 7, incarnation: 1,
+        root: "streams", stream_hi: 9, stream_lo: lo), generation: 1,
+        signature: fleet_signed_by_key(rnd,
+        law_stream_message("hirsel fleet stream grant v1", 1, 1, "streams", lo)))
+}
+
+// One journal helper ask on session 5, answered within the turn.
+fn law_journal(mut h: Host, take ask: journal_wire.Ask) -> journal_wire.Answer waits {
+    let (to, from): (Sender[journal_wire.Answer], Receiver[journal_wire.Answer]) = channel.new(1)
+    let _ = journal_request(mut h, 5u64, take ask, take to)
+    match channel.try_receive(from) {
+        Ok(take reply) => take reply,
+        Error(_) => fail("the catalog did not answer its journal helper"),
+    }
+}
+
+// A helper connected on session 5 under stream `(9, lo)` at root "streams", offered `child`.
+fn law_journal_offer(mut h: Host, child: launcher.Child, lo: u64, now: Now) waits {
+    let _ = event(mut h, JournalConnected(5u64), now)
+    let Done = law_journal(mut h, Plan("streams", 9u64, lo)) else {
+        fail("the catalog did not take its helper's plan")
+    }
+    let _ = event(mut h, JournalOffered(5u64, clone(child)), now)
+}
+
+fn law_stream_need(mut h: Host, conn: u64, now: Now) -> Option[operator.StreamGrant] waits {
+    let ask: operator.Ask = StreamNeedAsk(0u64)
+    let _ = link_asked(mut h, conn, operator.ask_bytes(ask), now)
+    let mut need: Option[operator.StreamGrant] = None
+    for sent in outgoing(mut h, now.mono_ns) {
+        if sent.conn == conn {
+            if let StreamNeedAnswer(Some(request)) = sent.answer {
+                need = Some(clone(request))
+            }
+        }
+    }
+    need
+}
+
+fn law_grant(mut h: Host, conn: u64, take grant: operator.StreamGrant, now: Now) waits {
+    let ask: operator.Ask = StreamGrantAsk(take grant)
+    let _ = link_asked(mut h, conn, operator.ask_bytes(ask), now)
+    let _ = outgoing(mut h, now.mono_ns)
+}
+
+/// bug: the catalog hands a Place's writer to the host's stream service before the controller has recorded that stream for the Place, or under a grant for another stream or a signature the Fleet key did not make; the stream then holds a Held row and a pin the removal inventory never lists, and final erase deletes the Store under it.
+/// oracle: fleet.md FLT-10 "Who could hold a pin". The catalog asks for a grant naming Place, node, catalog incarnation, stream root and HostStreamId, signed in its own domain. It admits a stream operation only under the Fleet-signed grant for that exact entry and assignment generation, records first use durably before admitting, reuses a matching grant after restart, and needs a new grant for a different stream.
+@test
+fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
+    let mut config = settings(Some(4u64), Some(1000u64))
+    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
+    let db = result.unwrap(
+        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let (take opened, _) = must(open(take db, rnd, config), "open")
+    let mut h = take opened
+    let mut setup: List[launcher.Request] = list.new()
+    reconcile(mut h, list.new(), list.new(), list.new(), now, mut setup)
+    let _ = turned(mut h, take setup)
+    must(enroll(mut h, 7u64, join_seed()), "enroll")
+    let public = must(catalog_public_key(h), "attestation")
+    let group = NewGroup(name: "a", tenant: "t", workdir: "a", author: Trusted,
+        listen: "127.0.0.1:0", fronts: [], store: string.new(), memory: None, assembly: image(),
+        activation: 1u64, args: list.new(), record: None)
+    let _ = must(add_group(mut h, group), "register")
+    let genesis = Assignment(group: "a", place: 1, node: 7, incarnation: 1, generation: 1)
+    let launch = must(assign(mut h, genesis, signed_a_7_1_1()), "genesis")
+    let Some(Start(started)) = list.get(launch, 0) else {
+        fail("fixture did not start genesis")
+    }
+    let child = launcher.Child(group: clone(started.group), role: Serving(1u64))
+    law_journal_offer(mut h, child, 254u64, now)
+    let Idle = law_journal(mut h, Next) else {
+        fail("the catalog admitted a stream without the controller's grant")
+    }
+    let Some(request) = law_stream_need(mut h, 40u64, now) else {
+        fail("the catalog did not ask for its stream grant")
+    }
+    expect(request.entry == law_stream_grant(rnd, 254u64).entry && request.generation == 1u64 &&
+        ed25519.verify(public,
+        law_stream_message("hirsel fleet stream request v1", 1, 1, "streams", 254),
+        request.signature),
+        "the catalog's request does not bind its Place, node, incarnation, root and stream")
+    // The catalog's own request signature is not the Fleet's grant.
+    law_grant(mut h, 41u64, clone(request), now)
+    // A Fleet-signed grant for another stream of the same root.
+    law_grant(mut h, 42u64, law_stream_grant(rnd, 255u64), now)
+    let Idle = law_journal(mut h, Next) else {
+        fail("the catalog admitted a stream under a forged grant or another stream's grant")
+    }
+    law_grant(mut h, 43u64, law_stream_grant(rnd, 254u64), now)
+    let Attach(5u64, _, 1u64, prefix) = law_journal(mut h, Next) else {
+        fail("the catalog refused a stream the controller granted")
+    }
+    expect(prefix == "f/place/1/", "the granted stream attached another Place's prefix")
+    let (take again, _) = must(open(close(take h), rnd, config), "reopen")
+    let mut resumed = take again
+    let reader = result.unwrap(store.reader(resumed.db, 0u64))
+    let row = result.unwrap(store.get(reader, store.snapshot(resumed.db), resumed.t.stream_grants,
+        law_stream_grant(rnd, 254u64).entry))
+    let unused = result.unwrap(store.get(reader, store.snapshot(resumed.db),
+        resumed.t.stream_grants, law_stream_grant(rnd, 255u64).entry))
+    match (row, unused) {
+        (Some(first), Some(other)) => expect(first.used && !other.used,
+            "first use was not durable before the stream was admitted"),
+        _ => fail("a restart lost the controller's stream grants"),
+    }
+    let mut resumed_setup: List[launcher.Request] = list.new()
+    reconcile(mut resumed, list.new(), list.new(), list.new(), now, mut resumed_setup)
+    let _ = turned(mut resumed, take resumed_setup)
+    law_journal_offer(mut resumed, child, 300u64, now)
+    let Idle = law_journal(mut resumed, Next) else {
+        fail("a changed stream ID was admitted under the earlier stream's grant")
+    }
+    let renewed = match law_stream_need(mut resumed, 44u64, now) {
+        Some(next) => next.entry.stream_lo == 300u64,
+        None => false,
+    }
+    expect(renewed, "the catalog did not ask for a grant for its changed stream ID")
+    law_journal_offer(mut resumed, child, 254u64, now)
+    let Attach(5u64, _, 1u64, _) = law_journal(mut resumed, Next) else {
+        fail("a restarted catalog did not reuse its matching grant")
+    }
+    let sig = fleet_signed_by_key(rnd, genesis_fence_message(1, 7, 1, 2))
+    let _ = fence_genesis(mut resumed, 1, 7, 1, 2, sig)
+    let BoundId(None) = law_journal(mut resumed, Bind(clone(child), 1, None)) else {
+        fail("a removal floor between the offer and binding allowed a journal slot")
+    }
+    expect(!must(journal_admit(mut resumed, "a"), "read grant floor"),
+        "a cached stream grant bypassed the removal floor")
+    Ok(())
+}

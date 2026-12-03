@@ -40,6 +40,15 @@ type AssignmentRow: codec + send {
     restored: Option[operator.RestoredSeat],
 }
 
+// The controller's grant for one stream entry: the highest assignment generation it was
+// signed at, and whether this catalog has admitted a stream operation under it. `used` is
+// durable before the first admission and never cleared.
+type StreamGrantRow: codec + send {
+    generation: u64,
+    signature: Bytes,
+    used: bool
+}
+
 // Place slots fleet@1 holds on this node for a move of `group` (§14.12.3), until the
 // group's assignment at that generation consumes them or this incarnation ends.
 type ReservationRow: codec + send {
@@ -694,6 +703,84 @@ fn fence_genesis(mut h: Host, place: u64, node: u64, incarnation: u64, generatio
         return Error(Missing("catalog signature"))
     }
     Ok(FenceReceiptAnswer(take receipt))
+}
+
+// The next stream grant this catalog lacks (fleet.md FLT-10 "Who could hold a pin"): the
+// assigned Place with the smallest number above `after` whose entry on the connected helper's
+// plan has no grant at the assignment's generation. The request is signed with the catalog
+// attestation key in its own domain. It reads catalog rows only.
+fn stream_need(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
+    let Some((root, hi, lo)) = view h.journal.plan else {
+        return Ok(StreamNeedAnswer(None))
+    }
+    let Some(node) = enrolled(h) else {
+        return Ok(StreamNeedAnswer(None))
+    }
+    let snap = store.snapshot(h.db)
+    let reader = st(store.reader(h.db, 0u64))?
+    let first: store.Bound[String] = Unbounded
+    let mut made = st(store.scan(reader, snap, h.t.assignments, take first, Unbounded))?
+    let mut next: Option[(operator.StreamEntry, u64)] = None
+    while let Some((_, a)) = st(store.next(reader, mut made))? {
+        if a.place <= after {
+            continue
+        }
+        if let Some((found, _)) = view next {
+            if found.place <= a.place {
+                continue
+            }
+        }
+        let entry = operator.StreamEntry(place: a.place, node, incarnation: a.incarnation,
+            root: string.from(root), stream_hi: hi, stream_lo: lo)
+        if let Some(row) = st(store.get(reader, snap, h.t.stream_grants, clone(entry)))? {
+            if row.generation == a.generation {
+                continue
+            }
+        }
+        next = Some((take entry, a.generation))
+    }
+    let Some((take entry, generation)) = take next else {
+        return Ok(StreamNeedAnswer(None))
+    }
+    let mut public: Bytes = list.with_capacity(32)
+    let key = catalog_signing_key(h, mut public)?
+    let message = operator.stream_request_message(entry, generation)
+    let mut signature: Bytes = list.with_capacity(64)
+    let width = secret.sign(key, Ed25519, h.random, message, mut signature) ?=> |_| Missing(
+        "catalog signature")
+    if width != 64u64 {
+        return Error(Missing("catalog signature"))
+    }
+    Ok(StreamNeedAnswer(
+        Some(operator.StreamGrant(entry: take entry, generation, signature: take signature))))
+}
+
+// Record the controller's signed grant for one of this catalog's stream entries. The row
+// keeps the highest generation granted, and a recorded first use stays recorded.
+fn stream_granted(mut h: Host, grant: operator.StreamGrant) -> Result[operator.Answer,
+    Refused] waits {
+    if grant.entry.place == 0u64 || grant.generation == 0u64 || grant.entry.incarnation == 0u64 ||
+        grant.entry.incarnation > h.node.incarnation || enrolled(h) != Some(grant.entry.node) ||
+        !fleet_signed(h, operator.stream_grant_message(grant.entry, grant.generation),
+        grant.signature) {
+        return Error(Denied("invalid stream grant"))
+    }
+    let table = store.copy_env(h.t.stream_grants)
+    let written = store.run(mut h.db, None, (take table, (clone(grant) : operator.StreamGrant)), fn(
+        mut tx, env) -> Result[(), Refused] {
+        let mut used = false
+        if let Some(prior) = st(store.fetch(tx, env.0, clone(env.1.entry)))? {
+            if prior.generation >= env.1.generation {
+                return Ok(())
+            }
+            used = prior.used
+        }
+        st(store.put(mut tx, env.0, clone(env.1.entry),
+            StreamGrantRow(generation: env.1.generation, signature: clone(env.1.signature), used)))
+    })
+    decided(mut h, take written)?
+    synced(mut h)?
+    Ok(StreamNeedAnswer(None))
 }
 
 fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] waits {

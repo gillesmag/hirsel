@@ -129,6 +129,7 @@ fn row_places(c: Control) -> List[u64] {
 
 pub type ControlTables {
     places: store.Table[u64, PlaceRow],
+    incumbent_generations: store.Table[u64, u64],
     removals: store.Table[u64, Removal],
     fences: store.Table[GenesisRecipient, FenceEvidence],
     erasers: store.Table[u64, EraseTarget],
@@ -168,8 +169,11 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         take detached_codec)?
     let revoked = store.declare_table(mut d, "fleet.revoked_buckets", std.codec.key_u64(),
         std.codec.of_u64())?
-    Ok(ControlTables(places, removals: store.finish(mut d, take removals)?,
-        fences: store.finish(mut d, take fences)?, erasers: store.finish(mut d, take erasers)?,
+    let generations = store.declare_table(mut d, "fleet.incumbent_generations", std.codec.key_u64(),
+        std.codec.of_u64())?
+    Ok(ControlTables(places, incumbent_generations: store.finish(mut d, take generations)?,
+        removals: store.finish(mut d, take removals)?, fences: store.finish(mut d, take fences)?,
+        erasers: store.finish(mut d, take erasers)?,
         erase_orders: store.finish(mut d, take dispatches)?,
         detached: store.finish(mut d, take detached)?,
         revoked_buckets: store.finish(mut d, take revoked)?,
@@ -293,10 +297,14 @@ pub fn control_start(db: store.Db, me: u64, take tables: ControlTables,
     Ok(take c)
 }
 
-fn save(mut c: Control, mut db: store.Db, place: u64, take row: PlaceRow) -> Result[(),
-    MoveError] waits {
-    let ran = store.run(mut db, None, (store.copy_env(c.tables.places), place, store.copy_env(row)),
-        fn(mut tx, input) -> Result[(), store.Error] {
+fn save(mut c: Control, mut db: store.Db, place: u64, take row: PlaceRow, winner: Option[u64]) ->
+    Result[(), MoveError] waits {
+    let ran = store.run(mut db, None, (store.copy_env(c.tables.places), place, store.copy_env(row),
+        store.copy_env(c.tables.incumbent_generations), winner), fn(mut tx, input) -> Result[(),
+        store.Error] {
+        if let Some(generation) = input.4 {
+            store.put(mut tx, input.3, input.1, generation)?
+        }
         store.put(mut tx, input.0, input.1, clone(input.2))
     }) ?=> |_| Storage
     let Committed(take done) = take ran else {
@@ -327,7 +335,13 @@ fn observe(mut c: Control, mut db: store.Db, place: u64) -> Result[(), MoveError
     let (take kernel, _) = fleet_kernel.move_kernel.step_with(c.policy, row.kernel, HeadRead(head))
     if row.head_store == None || kernel.known_head != row.kernel.known_head || list.len(
         kernel.open_permits) != list.len(row.kernel.open_permits) {
-        save(mut c, mut db, place, PlaceRow(kernel: take kernel, head_store: Some(id)))?
+        let mut winner: Option[u64] = None
+        for permit in row.kernel.open_permits {
+            if let SettledWon(_) = fleet_kernel.move_kernel.settle_permit(permit, head) {
+                winner = Some(permit.generation)
+            }
+        }
+        save(mut c, mut db, place, PlaceRow(kernel: take kernel, head_store: Some(id)), winner)?
         map.insert(mut c.sent_at, place, 0)
     }
     Ok(())
@@ -367,7 +381,7 @@ pub fn assign(mut c: Control, mut db: store.Db, place: u64, node: u64, incarnati
         holder: fleet_kernel.move_kernel.id16_zero()), origin: None)
     save(mut c, mut db, place, PlaceRow(
         kernel: fleet_kernel.move_kernel.init_state(place, 1, node, incarnation, unread),
-        head_store: None))?
+        head_store: None), None)?
     observe(mut c, mut db, place)
 }
 
@@ -387,7 +401,7 @@ pub fn request_move(mut c: Control, mut db: store.Db, hub: host_links.HostLinks,
     target: u64) -> Result[fleet_kernel.move_kernel.Id16, MoveError] waits {
     let row = prepare_move(mut c, mut db, hub, place, target)?
     let attempt = row.kernel.open_permits[0].attempt
-    save(mut c, mut db, place, take row)?
+    save(mut c, mut db, place, take row, None)?
     Ok(attempt)
 }
 
@@ -842,7 +856,7 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: host_links.HostLi
                     RequestRecovery(target, m.incarnation, primary.generation, 0))
                 if list.len(next.open_permits) == 2 {
                     row.kernel = take next
-                    save(mut c, mut db, place, clone(row))?
+                    save(mut c, mut db, place, clone(row), None)?
                 }
             }
         }

@@ -381,6 +381,10 @@ pub type Ask: codec + send =
     | WorkerBucketAsk(WorkerBucket, Bytes)
     | StackRollbackAsk(Bytes)
     | OperatorKeysAsk
+    // StreamNeed(after): the next stream grant this catalog lacks for a Place above `after`.
+    | StreamNeedAsk(u64)
+    // StreamGrant(grant): the controller's signed grant for one of this catalog's requests.
+    | StreamGrantAsk(StreamGrant)
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -435,6 +439,44 @@ pub type RestoredAssignment: codec + key + send {
     incarnation: u64,
     generation: u64,
     seat: RestoredSeat,
+}
+
+// One entry of the controller's stream inventory (fleet.md FLT-10 "Who could hold a pin"):
+// the catalog `incarnation` of `node` that an assignment of `place` named, and the stream
+// root and `HostStreamId` its journal helper runs.
+pub type StreamEntry: codec + key + send {
+    place: u64,
+    node: u64,
+    incarnation: u64,
+    root: String,
+    stream_hi: u64,
+    stream_lo: u64
+}
+
+// One entry at one assignment generation. A catalog signs its request under its enrolled
+// key. The controller signs the grant it committed under the Fleet key.
+pub type StreamGrant: codec + key + send {
+    entry: StreamEntry,
+    generation: u64,
+    signature: Bytes
+}
+
+fn stream_message(domain: String, entry: StreamEntry, generation: u64) -> Bytes {
+    let mut message = string.into_bytes(string.from(domain))
+    for word in [entry.place, entry.node, entry.incarnation, generation, entry.stream_hi,
+        entry.stream_lo] {
+        list.put_word_le(mut message, word)
+    }
+    list.append(mut message, string.as_bytes(entry.root))
+    take message
+}
+
+pub fn stream_request_message(entry: StreamEntry, generation: u64) -> Bytes {
+    stream_message("hirsel fleet stream request v1\x00", entry, generation)
+}
+
+pub fn stream_grant_message(entry: StreamEntry, generation: u64) -> Bytes {
+    stream_message("hirsel fleet stream grant v1\x00", entry, generation)
 }
 
 pub fn restored_assignment_message(order: RestoredAssignment) -> Bytes {
@@ -874,6 +916,7 @@ pub type Answer: codec + send =
     | AlreadyAtAnswer(Bytes, Bytes)
     | StackRollbackAnswer(StackRollbackPlan)
     | OperatorKeysAnswer(List[Bytes])
+    | StreamNeedAnswer(Option[StreamGrant])
 
 pub fn terminal(p: Phase) -> bool {
     match p {

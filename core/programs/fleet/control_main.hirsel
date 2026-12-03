@@ -441,6 +441,10 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
                         mut db, from_node, inc, data) {
                         return Error(refuse(err, "control", "the delivery table failed", 74u8))
                     }
+                    if let Error(Storage) = live.stream_message(deliveries, control, mut db,
+                        mut hub, from_node, data) {
+                        return Error(refuse(err, "control", "the stream grant table failed", 74u8))
+                    }
                 },
                 PlaceMessage(..) => (),
                 JoinDatagram(conn, raw) => {
@@ -467,6 +471,9 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
         }
         if let Error(Storage) = live.delivery_pump(mut deliveries, mut db, mut hub, c) {
             return Error(refuse(err, "control", "the delivery table failed", 74u8))
+        }
+        if let Error(Storage) = live.stream_pump(mut deliveries, control, mut db, hub, c) {
+            return Error(refuse(err, "control", "the stream grant table failed", 74u8))
         }
         if let Error(_) = live.move_pump(mut deliveries, control, mut hub, c) {
             return Error(refuse(err, "control", "the Fleet key did not sign a move", 74u8))

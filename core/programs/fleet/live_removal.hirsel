@@ -24,6 +24,171 @@ fn declare_genesis_history(mut d: store.Declare, before: store.Snapshot) -> Resu
     Ok(())
 }
 
+// The stream inventory (fleet.md FLT-10 "Who could hold a pin") carries its own marker,
+// sealed with the ledger at version zero as the genesis marker is.
+const STREAM_HISTORY: String = "fleet.streams_from_creation"
+
+fn stream_history_complete(snap: store.Snapshot) -> Result[bool, store.Error] {
+    store.has_table(snap, STREAM_HISTORY)
+}
+
+fn declare_streams(mut d: store.Declare, before: store.Snapshot) -> Result[store.Table[
+    platform.operator.StreamEntry, u64], store.Error] {
+    if store.version(before) == 0 || stream_history_complete(before)? {
+        let marker = store.declare_table(mut d, STREAM_HISTORY, std.codec.key_u8(),
+            std.codec.of_u8())?
+        let _ = store.finish(mut d, take marker)?
+    }
+    let key: std.codec.Key[platform.operator.StreamEntry] = std.codec.key_of()
+    let table = store.declare_table(mut d, "fleet.stream_grants", take key, std.codec.of_u64())?
+    store.finish(mut d, take table)
+}
+
+// Whether the controller ever assigned `request`'s Place to its node incarnation at its
+// generation: the deployed order, the serving incumbent, or an open move's destination.
+fn stream_assigned(tx: store.Tx, control: ControlTables, orders: DeliveryTables,
+    request: platform.operator.StreamGrant) -> Result[bool, store.Error] {
+    let entry = view request.entry
+    let Some(row) = store.fetch(tx, control.places, entry.place)? else {
+        return Ok(false)
+    }
+    let k = view row.kernel
+    if k.incumbent_node == entry.node && k.incumbent_incarnation == entry.incarnation {
+        if let Some(generation) = store.fetch(tx, control.incumbent_generations, entry.place)? {
+            if generation == request.generation {
+                return Ok(true)
+            }
+        } else if let Some(sent) = store.fetch(tx, orders.orders, entry.place)? {
+            let o = view sent.order
+            if o.node == entry.node && o.incarnation == entry.incarnation && o.generation ==
+                request.generation {
+                return Ok(true)
+            }
+        }
+    }
+    for permit in k.open_permits {
+        if permit.target_node == entry.node && permit.target_incarnation == entry.incarnation &&
+            permit.generation == request.generation {
+            return Ok(true)
+        }
+    }
+    Ok(false)
+}
+
+/// Record and sign the stream grant catalog `from` asks for. The entry commits in the
+/// transaction that reads the Place's removal row, so a grant either precedes `Removing`
+/// and is in the frozen inventory, or is refused. `None` is a refusal: no row, no signature.
+pub fn grant_stream(mut db: store.Db, control: ControlTables, orders: DeliveryTables, s: Signer,
+    from: u64, request: platform.operator.StreamGrant) -> Result[Option[
+    platform.operator.StreamGrant], MoveError] waits {
+    let entry = view request.entry
+    if entry.place == 0 || entry.node != from || entry.incarnation == 0 || request.generation ==
+        0 || list.len(request.signature) != 64 {
+        return Ok(None)
+    }
+    let snap = store.snapshot(db)
+    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let Some(key) = store.get(reader, snap, orders.catalog_keys, from) ?=> |_| Storage else {
+        return Ok(None)
+    }
+    if !ed25519.verify(key, platform.operator.stream_request_message(entry, request.generation),
+        request.signature) {
+        return Ok(None)
+    }
+    let ran = store.run(mut db, None, (store.copy_env(control), store.copy_env(orders), (clone(
+        request) : platform.operator.StreamGrant)), fn(mut tx, e) -> Result[bool, store.Error] {
+        if let Some(_) = store.fetch(tx, e.0.removals, e.2.entry.place)? {
+            return Ok(false)
+        }
+        if !stream_assigned(tx, e.0, e.1, e.2)? {
+            return Ok(false)
+        }
+        let prior = match store.fetch(tx, e.1.streams, clone(e.2.entry))? {
+            Some(generation) => generation,
+            None => 0u64,
+        }
+        store.put(mut tx, e.1.streams, clone(e.2.entry), std.order.max(prior, e.2.generation))?
+        Ok(true)
+    }) ?=> |_| Storage
+    let Committed(store.Done(value: granted, ticket: ticket, ..)) = ran else {
+        return Error(Storage)
+    }
+    if !granted {
+        return Ok(None)
+    }
+    let _ = store.durable(mut db, ticket) ?=> |_| Storage
+    let Some(take signature) = sign_bytes(s,
+        platform.operator.stream_grant_message(entry, request.generation)) else {
+        return Error(Storage)
+    }
+    Ok(Some(platform.operator.StreamGrant(entry: clone(entry), generation: request.generation,
+        signature: take signature)))
+}
+
+/// A catalog's stream grant request from its link. Only the entry's own node is heard.
+pub fn stream_message(d: Deliveries, c: Control, mut db: store.Db, mut hub: host_links.HostLinks,
+    from: u64, data: Bytes) -> Result[(), MoveError] waits {
+    let Some(StreamAsk(take request)) = decode(data) else {
+        return Ok(())
+    }
+    if let Some(take grant) = grant_stream(mut db, c.tables, d.tables, d.signer, from,
+        take request)? {
+        send(mut hub, from, 0, StreamGranted(take grant))
+    }
+    Ok(())
+}
+
+/// The controller's own node has no link. Ask its catalog for one missing grant and hand
+/// the signed grant back over the operator socket.
+pub fn stream_pump(mut d: Deliveries, c: Control, mut db: store.Db, hub: host_links.HostLinks,
+    clock: Clock) -> Result[(), MoveError] waits {
+    let now = host.mono_ns(clock)
+    let Some(net) = d.local_catalog_net else {
+        return Ok(())
+    }
+    if now - d.stream_asked_ns < ASSIGN_RESEND_NS {
+        return Ok(())
+    }
+    d.stream_asked_ns = now
+    let asked = platform.operator.exchange(net, "fleet", "operator.sock",
+        StreamNeedAsk(d.stream_cursor), REGISTRATION_FRAME,
+        At(clock, std.clock.deadline_after_ms(now, HEAD_OP_MS)))
+    d.stream_cursor = 0
+    let Some(StreamNeedAnswer(Some(take request))) = take asked else {
+        return Ok(())
+    }
+    d.stream_cursor = request.entry.place
+    let Some(take grant) = grant_stream(mut db, c.tables, d.tables, d.signer,
+        host_links.local_node(hub), take request)? else {
+        return Ok(())
+    }
+    let _ = platform.operator.exchange(net, "fleet", "operator.sock", StreamGrantAsk(take grant),
+        REGISTRATION_FRAME, At(clock, std.clock.deadline_after_ms(now, HEAD_OP_MS)))
+    Ok(())
+}
+
+// The stream barrier of final erase: the inventory is complete from creation and holds no
+// entry for the Place. A removal row already refuses every later grant, so this read is of
+// the frozen inventory.
+fn streams_proven(db: store.Db, orders: DeliveryTables, place: u64) -> Result[bool,
+    MoveError] waits {
+    let snap = store.snapshot(db)
+    if !(stream_history_complete(snap) ?=> |_| Storage) {
+        return Ok(false)
+    }
+    let Some(end) = int.checked_add(place, 1u64) else {
+        return Ok(false)
+    }
+    let reader = store.reader(db, 1048576u64) ?=> |_| Storage
+    let first = platform.operator.StreamEntry(place, node: 0, incarnation: 0, root: string.new(),
+        stream_hi: 0, stream_lo: 0)
+    let last = platform.operator.StreamEntry(place: end, node: 0, incarnation: 0,
+        root: string.new(), stream_hi: 0, stream_lo: 0)
+    let mut entries = store.scan(reader, snap, orders.streams, Included(first), Excluded(
+        last)) ?=> |_| Storage
+    Ok((store.next(reader, mut entries) ?=> |_| Storage) == None)
+}
+
 pub type RemovalPhase: key + codec + send = Fencing | ReadyToErase | Erasing | Removed
 
 // Only the final order authorizes an erase receipt. Keep the existing removal table
@@ -59,7 +224,8 @@ pub fn record_removal(mut db: store.Db, control: ControlTables, orders: Delivery
         return Error(UnknownPlace)
     }
     let snap = store.snapshot(db)
-    if !(genesis_history_complete(snap) ?=> |_| Storage) {
+    if !(genesis_history_complete(snap) ?=> |_| Storage) || !(stream_history_complete(
+        snap) ?=> |_| Storage) {
         return Ok(HistoryUnavailable)
     }
     let reader = store.reader(db, 1048576u64) ?=> |_| Storage
@@ -357,7 +523,12 @@ fn record_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, hub: host
     let (id, pair, step): (Option[store.StoreId], Option[store.Claim], platform.EraseStep) =
         match current {
         Ok(take seen) => (Some(seen.store), Some(clone(seen.claim)), Detach),
-        Error(NotFound) if bound_store == None => (None, None, FinishErase),
+        Error(NotFound) if bound_store == None => {
+            if !streams_proven(db, d.tables, place)? {
+                return Ok(None)
+            }
+            (None, None, FinishErase)
+        },
         _ => return Ok(None),
     }
     let mut attempt: Bytes = list.with_capacity(16)
@@ -436,9 +607,8 @@ fn recheck_detached(mut c: Control, mut db: store.Db, place: u64, generation: u6
     Ok(false)
 }
 
-// A kernel that has never allocated a move attempt has sent serving authority only to
-// the genesis recipients. Each has proved it never launched or has been evicted and
-// Bucket-revoked. A kernel with move history needs separate stream cleanup evidence.
+// The exact detached head has been read twice. The final order waits for the stream
+// barrier over the frozen inventory, and Detach repeats until then.
 fn resume_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, place: u64) -> Result[Option[
     EraseDelivery], MoveError] waits {
     let reader = store.reader(db, 1048576u64) ?=> |_| Storage
@@ -455,6 +625,9 @@ fn resume_erase_order(mut c: Control, d: Deliveries, mut db: store.Db, place: u6
         return Error(Storage)
     }
     if !recheck_detached(mut c, mut db, place, prior.order.generation, id, claim.auth)? {
+        return Ok(Some(take prior))
+    }
+    if !streams_proven(db, d.tables, place)? {
         return Ok(Some(take prior))
     }
     let Some(active) = store.get(reader, snap, c.tables.places, place) ?=> |_| Storage else {

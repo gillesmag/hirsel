@@ -14,6 +14,8 @@ pub type Ask: codec + send =
     | Bind(launcher.Child, u64, Option[Observation])
     | Granted(u64, launcher.Child)
     | Refused(u64, launcher.Child, String)
+    // The helper's stream root and `HostStreamId`, once per connection before any other ask.
+    | Plan(String, u64, u64)
 
 pub type Answer: codec + send =
     Idle

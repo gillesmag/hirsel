@@ -52,6 +52,9 @@ pub type Wire: codec + key + send =
     | WorkerBucketRead(u64)
     | WorkerBucketPart(u64, u64, Inline[u8, 32], Bytes)
     | RestoredOrder(platform.operator.RestoredAssignment, Bytes)
+    // A catalog's signed request for a stream grant, and the controller's signed grant.
+    | StreamAsk(platform.operator.StreamGrant)
+    | StreamGranted(platform.operator.StreamGrant)
 
 /// Where a host opens Places' Stores: `bucket` is the Fleet's bucket at its root prefix, and
 /// Place P's Store is `platform.fleet_place_bucket(bucket, P)`.

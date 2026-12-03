@@ -207,12 +207,86 @@ type JournalState {
     connection: Option[u64],
     offers: List[(u64, launcher.Child)],
     active: Option[(u64, launcher.Child)],
-    closing: Option[(launcher.Group, u64)]
+    closing: Option[(launcher.Group, u64)],
+    // The connected helper's stream root and `HostStreamId`.
+    plan: Option[(String, u64, u64)]
 }
 
 fn journal_idle() -> JournalState {
     JournalState(enabled: false, helper: link_idle(), connection: None, offers: list.new(),
-        active: None, closing: None)
+        active: None, closing: None, plan: None)
+}
+
+// The inventory entry a stream operation for `group` falls under on the connected helper's
+// plan, and the assignment generation its grant must carry.
+fn journal_stream(h: Host, group: String) -> Result[Option[(operator.StreamEntry, u64)],
+    Refused] waits {
+    let Some((root, hi, lo)) = view h.journal.plan else {
+        return Ok(None)
+    }
+    let Some(node) = enrolled(h) else {
+        return Ok(None)
+    }
+    let reader = st(store.reader(h.db, 0u64))?
+    let Some(a) = st(store.get(reader, store.snapshot(h.db), h.t.assignments, group))? else {
+        return Ok(None)
+    }
+    Ok(Some((operator.StreamEntry(place: a.place, node, incarnation: a.incarnation,
+        root: string.from(root), stream_hi: hi, stream_lo: lo), a.generation)))
+}
+
+// Whether `group` may use the helper's stream (fleet.md FLT-10 "Who could hold a pin"). The
+// controller's grant for this exact plan and assignment generation must be recorded, and
+// its first use is durable before the caller answers the helper.
+fn journal_admit(mut h: Host, group: String) -> Result[bool, Refused] waits {
+    let Some((take entry, generation)) = journal_stream(h, group)? else {
+        return Ok(false)
+    }
+    let ran = {
+        let grants = view h.t.stream_grants
+        store.run(mut h.db, None,
+            (store.copy_env(grants), take entry, generation, store.copy_env(h.t.genesis_floors)),
+            fn(mut tx, e) -> Result[bool, Refused] {
+            if let Some(floor) = st(store.fetch(tx, e.3, e.1.place))? {
+                if e.2 < floor {
+                    return Ok(false)
+                }
+            }
+            let Some(row) = st(store.fetch(tx, e.0, clone(e.1)))? else {
+                return Ok(false)
+            }
+            if row.generation != e.2 {
+                return Ok(false)
+            }
+            if !row.used {
+                let mut next = row
+                next.used = true
+                st(store.put(mut tx, e.0, clone(e.1), next))?
+            }
+            Ok(true)
+        })
+    }
+    let granted = decided(mut h, take ran)?
+    synced(mut h)?
+    Ok(granted)
+}
+
+fn journal_allowed(mut h: Host, group: String) -> bool waits {
+    match journal_admit(mut h, group) {
+        Ok(granted) => granted,
+        Error(_) => false,
+    }
+}
+
+// The first queued offer whose group holds a grant. An offer without one waits in the queue.
+fn journal_granted_offer(mut h: Host) -> Option[u64] waits {
+    for i in 0u64 .. list.len(h.journal.offers) {
+        let name = string.from(h.journal.offers[i].1.group.name)
+        if journal_allowed(mut h, name) {
+            return Some(i)
+        }
+    }
+    None
 }
 
 pub fn enable_fleet_journal(mut h: Host) {
@@ -246,6 +320,7 @@ fn journal_ended(mut h: Host, incarnation: u64, now: u64) {
         return
     }
     h.journal.connection = None
+    h.journal.plan = None
     h.journal.offers = list.new()
     h.journal.active = None
     h.journal.closing = None
@@ -272,12 +347,18 @@ fn journal_request(mut h: Host, session: u64, take request: journal_wire.Ask, ta
         return take requests
     }
     let response: journal_wire.Answer = match take request {
+        Plan(take root, hi, lo) => {
+            h.journal.plan = Some((take root, hi, lo))
+            Done
+        },
         Next => {
-            if option.is_some(h.journal.active) || option.is_some(h.journal.closing) || list.len(
-                h.journal.offers) == 0 {
-                Idle
+            let ready = if option.is_some(h.journal.active) || option.is_some(h.journal.closing) {
+                None
             } else {
-                let (transfer, take child) = list.remove(mut h.journal.offers, 0)
+                journal_granted_offer(mut h)
+            }
+            if let Some(at) = ready {
+                let (transfer, take child) = list.remove(mut h.journal.offers, at)
                 let coords: Option[operator.BucketCoordinates] = match pinned_seed(h) {
                     Some(seed) => clone(seed.bucket),
                     None => None,
@@ -297,6 +378,8 @@ fn journal_request(mut h: Host, session: u64, take request: journal_wire.Ask, ta
                         Idle
                     },
                 }
+            } else {
+                Idle
             }
         },
         Lookup(id) => match journal_place(h, id) {
@@ -308,7 +391,7 @@ fn journal_request(mut h: Host, session: u64, take request: journal_wire.Ask, ta
                 Some((_, waiting)) => launcher.same_child(waiting, child),
                 None => false,
             }
-            if awaiting {
+            if awaiting && journal_allowed(mut h, child.group.name) {
                 match journal_bind(mut h, child, number, seen) {
                     Ok(id) => BoundId(Some(id)),
                     Error(_) => BoundId(None),
@@ -321,7 +404,16 @@ fn journal_request(mut h: Host, session: u64, take request: journal_wire.Ask, ta
             if option.is_some(h.journal.closing) || option.is_some(h.journal.active) {
                 Claim(None)
             } else {
-                match journal_close_claim(mut h, id, prefix, pair, origin) {
+                let granted = match journal_place(h, id) {
+                    Ok(Some((g, _, _))) => journal_allowed(mut h, g.name),
+                    _ => false,
+                }
+                let allowed = if granted {
+                    journal_close_claim(mut h, id, prefix, pair, origin)
+                } else {
+                    Ok(None)
+                }
+                match take allowed {
                     Ok(Some((take g, number, take attempt))) => {
                         h.journal.closing = Some((clone(g), number))
                         Claim(Some((take g, number, take attempt)))
