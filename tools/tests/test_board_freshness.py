@@ -613,7 +613,7 @@ class PerfBoardPageTest(unittest.TestCase):
 
             shown = page()
             self.assertIn("1/1 fresh · boat-zen5 · next due 2026-11-30 11:00:00Z", shown)
-            self.assertIn("1/1 fresh · i9-p-core · fallback", shown)
+            self.assertIn("1/1 fresh · i9-p-core · fallback", [line.rstrip() for line in shown.splitlines()])
             labelled = {line.split(" | ")[2]: line.split(" | ")[-1]
                         for line in shown.splitlines() if line.startswith("| awfy / mandelbrot |")}
             self.assertEqual({value.split("]")[0]: label.split("<br>")[0] for value, label in labelled.items()},

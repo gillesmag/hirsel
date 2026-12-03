@@ -323,7 +323,7 @@ def markdown(rows, attempts, checks, now, *, directory, evidence_root):
             fresh = sum(engine in view.fresh for view in labelled for engine in view.row.required)
             total = sum(len(view.row.required) for view in labelled)
             if all(view.row.timing.standby for view in labelled):
-                due = "fallback, measured while its primary class is out of starts"
+                due = "fallback"
             else:
                 due = "next due " + _utc(min((view.row.timing.next_due for view in labelled
                                               if view.row.timing.next_due), key=_datetime, default=None))
