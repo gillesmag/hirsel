@@ -236,9 +236,9 @@ fn prepared_read_boundary_sweep(d: Dir, tasks: Tasks) -> bool waits {
 
 pub fn disk_law_import_read_boundaries(d: Dir, c: Clock, tasks: Tasks) -> bool waits {
     let empty: Bytes = list.new()
-    // A zero-byte read spends only the 256-byte charge for the 252-byte EXPORT buffer.
+    // The EOF probe needs the 32-byte isolate cell and an eight-byte buffer.
     result.unwrap(std.file.write(d, "EXPORT", empty))
-    let empty_export = joined_read(tasks, ExportRead(d: d, c: c, limit: 256), law_export_read)
+    let empty_export = joined_read(tasks, ExportRead(d: d, c: c, limit: 40), law_export_read)
     match take empty_export {
         ReadReturned(Some(Store(Corrupt(fault)))) => if fault.offset != 0 {
             return false
@@ -248,9 +248,8 @@ pub fn disk_law_import_read_boundaries(d: Dir, c: Clock, tasks: Tasks) -> bool w
     let mut fixture: Bytes = list.with_capacity(253)
     list.fill(mut fixture, 253, 0u8)
     result.unwrap(std.file.write(d, "EXPORT", list.slice(fixture, 0, 1)))
-    // d6b92dd2 made Store disk reads return their refusals (L85), so the short
-    // read's 8-byte admission comes back as a value on the scratch side.
-    let short_export = joined_read(tasks, ExportRead(d: d, c: c, limit: 256), law_export_read)
+    // The one-byte file holds eight charged bytes when its EOF probe asks for eight more.
+    let short_export = joined_read(tasks, ExportRead(d: d, c: c, limit: 40), law_export_read)
     match take short_export {
         ReadReturned(Some(Scratch(Full(Allocation(admission))))) => if admission.requested != 8 ||
             admission.available != 0 {

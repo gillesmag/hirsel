@@ -2,8 +2,8 @@ fn law_leaf_range_stop(c: Clock) -> bool waits {
     let mut db = test_db(c, 1073741824)
     let format = std.codec.key_u64()
     let dictionary = std.codec.of_u64()
-    let (t, neighbor) = result.unwrap(law_pair(mut db, "leaves", format, dictionary, "neighbor",
-        format, dictionary))
+    let (t, neighbor) = result.unwrap(
+        law_pair(mut db, "leaves", format, dictionary, "neighbor", format, dictionary))
     if !typed_put(mut db, neighbor, 0, 10) {
         return false
     }
@@ -14,8 +14,8 @@ fn law_leaf_range_stop(c: Clock) -> bool waits {
     }
     let s = snapshot(db)
     let sh = view t
-    let root = option.unwrap(page_layout.collection_child(s.roots.collections.root, result.unwrap(
-        failure_result_from_rep(catalog.prefix(sh.id)))))
+    let root = option.unwrap(page_layout.collection_child(s.roots.collections.root,
+        result.unwrap(failure_result_from_rep(catalog.prefix(sh.id)))))
     let Some(first) = page_layout.child(root, 0) else {
         return false
     }
@@ -27,11 +27,11 @@ fn law_leaf_range_stop(c: Clock) -> bool waits {
     let mut middle_key: Bytes = list.new()
     assert(page_layout.key_at(mut middle_key, leaf, n / 2))
     let middle = result.unwrap(std.codec.decode_key(format, middle_key))
-    for reverse in[false, true] {
+    for reverse in [false, true] {
         if !scan_matches_rows(s, sh, 0, edge, Excluded(edge), reverse) || !scan_matches_rows(s, sh,
-            middle, 1024, Unbounded, reverse) || !scan_matches_rows(s, sh, 1, middle + 1, Included(
-            middle), reverse) || !scan_matches_rows(s, sh, 0, middle + 1, Excluded(middle + 1),
-            reverse) || !scan_matches_rows(s, sh, edge, middle, Excluded(middle), reverse) {
+            middle, 1024, Unbounded, reverse) || !scan_matches_rows(s, sh, 1, middle + 1,
+            Included(middle), reverse) || !scan_matches_rows(s, sh, 0, middle + 1, Excluded(middle +
+            1), reverse) || !scan_matches_rows(s, sh, edge, middle, Excluded(middle), reverse) {
             return false
         }
     }
@@ -123,8 +123,8 @@ pub fn law_frame_size(c: Clock) -> bool {
             let mut value: Bytes = list.with_capacity(width)
             list.fill(mut value, width, int.truncate(operation))
             size = result.unwrap(edit_frame(ops, below, 0, physical, Some(width), size, 16777280))
-            let _ = txn.save_data_op(mut ops, below, false, mut rows, take physical, Some(PageValue(
-                take value)), None)
+            let _ = txn.save_data_op(mut ops, below, false, mut rows, take physical,
+                Some(PageValue(take value)), None)
             model[k].present = true
             model[k].op = 1
             model[k].size = width
@@ -248,8 +248,8 @@ pub fn disk_law_frames() -> bool {
     if raw != manifest.law_file_header(3, 7) {
         return false
     }
-    let header = result.unwrap(failure_result_from_rep(manifest.disk_read_header("p-7", raw, 3,
-        Some(7), optional_store_key_to_rep(Some(id)))))
+    let header = result.unwrap(failure_result_from_rep(
+        manifest.disk_read_header("p-7", raw, 3, Some(7), optional_store_key_to_rep(Some(id)))))
     if header.prev_end != 0 || header.context.seq != 7 {
         return false
     }
@@ -267,12 +267,12 @@ pub fn disk_law_frames() -> bool {
             return false
         }
     }
-    if !disk_corrupt(failure_result_from_rep(manifest.disk_read_frame("p-8", format.DiskContext(
-        store: store_key_to_rep(id), role: 3, seq: 8), raw, 0))) {
+    if !disk_corrupt(failure_result_from_rep(manifest.disk_read_frame("p-8",
+        format.DiskContext(store: store_key_to_rep(id), role: 3, seq: 8), raw, 0))) {
         return false
     }
-    if !disk_corrupt(failure_result_from_rep(manifest.disk_read_frame("j-7", format.DiskContext(
-        store: store_key_to_rep(id), role: 2, seq: 7), raw, 0))) {
+    if !disk_corrupt(failure_result_from_rep(manifest.disk_read_frame("j-7",
+        format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7), raw, 0))) {
         return false
     }
     if !disk_corrupt(failure_result_from_rep(manifest.disk_read_header("p-7", raw, 3, Some(7),
@@ -289,8 +289,8 @@ pub fn disk_law_frames() -> bool {
     let optional = result.unwrap(format.disk_seal(ctx, 72, 0x0066, 0, payload))
     let mut file = result.unwrap(failure_result_from_rep(types.copied(raw)))
     list.append(mut file, optional)
-    let following_frame = result.unwrap(failure_result_from_rep(manifest.disk_read_frame("p-7", ctx,
-        file, 72)))
+    let following_frame = result.unwrap(
+        failure_result_from_rep(manifest.disk_read_frame("p-7", ctx, file, 72)))
     if following_frame.kind != 0x0066 || following_frame.end != 96 {
         return false
     }
@@ -310,7 +310,7 @@ pub fn disk_law_frames() -> bool {
         return false
     }
     // §11.14's Leaf A and its frame bound to offset 72 of pack 3.
-    let outer: Inline[u8, 75] =[
+    let outer: Inline[u8, 75] = [
         33,
         0,
         1,
@@ -403,17 +403,18 @@ pub fn disk_law_frames() -> bool {
     }
     let mut pack = result.unwrap(format.disk_header_bytes(page_ctx, 0, 0))
     list.append(mut pack, page_frame)
-    let read_back = result.unwrap(failure_result_from_rep(manifest.disk_read_frame("p-3", page_ctx,
-        pack, 72)))
-    let image = result.unwrap(page_layout.decode(result.unwrap(failure_result_from_rep(types.copied(
-        list.slice(pack, read_back.payload, read_back.end)))), Collection))
+    let read_back = result.unwrap(
+        failure_result_from_rep(manifest.disk_read_frame("p-3", page_ctx, pack, 72)))
+    let image = result.unwrap(page_layout.decode(result.unwrap(
+        failure_result_from_rep(types.copied(list.slice(pack, read_back.payload, read_back.end)))),
+        Collection))
     read_back.kind == 0x0021 && read_back.end == 147 && page_layout.stamp(image) == 5 &&
         page_layout.level(image) == 0 && page_layout.count(image) == 2 && fork_frame_vector(id)
 }
 
 // L37: AP19's beta vector, with the outer checksum from libxxhash.
 fn fork_frame_bytes() -> Bytes {
-    let wire: Inline[u8, 46] =[
+    let wire: Inline[u8, 46] = [
         19,
         0,
         1,
@@ -584,26 +585,27 @@ pub fn journal_law_end() -> bool {
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 4, seq: 7)
     let header = result.unwrap(format.disk_header_bytes(ctx, 0, 0))
     let empty: Bytes = list.new()
-    for value in[72u64, 169u64] {
+    for value in [72u64, 169u64] {
         let mut payload: Bytes = list.new()
         result.unwrap(format.le(mut payload, value, 8))
         let end = result.unwrap(format.disk_seal(ctx, 72, 0x0012, 1, payload))
         let mut plain = result.unwrap(failure_result_from_rep(types.copied(header)))
         list.append(mut plain, end)
-        if result.unwrap(failure_result_from_rep(journal.disk_read_end("j-7.end", store_key_to_rep(
-            id), 7, plain))) != value {
+        if result.unwrap(failure_result_from_rep(
+            journal.disk_read_end("j-7.end", store_key_to_rep(id), 7, plain))) != value {
             return false
         }
         for n in 0u64 .. 96 {
-            if !disk_corrupt(failure_result_from_rep(journal.disk_read_end("j-7.end",
-                store_key_to_rep(id), 7, list.slice(plain, 0, n)))) {
+            if !disk_corrupt(failure_result_from_rep(
+                journal.disk_read_end("j-7.end", store_key_to_rep(id), 7, list.slice(plain, 0,
+                n)))) {
                 return false
             }
             let mut broken = result.unwrap(failure_result_from_rep(types.copied(plain)))
             let byte = broken[n] ^ 1u8
             let _ = list.set(mut broken, n, byte)
-            if !disk_corrupt(failure_result_from_rep(journal.disk_read_end("j-7.end",
-                store_key_to_rep(id), 7, broken))) {
+            if !disk_corrupt(failure_result_from_rep(
+                journal.disk_read_end("j-7.end", store_key_to_rep(id), 7, broken))) {
                 return false
             }
         }
@@ -614,31 +616,32 @@ pub fn journal_law_end() -> bool {
         list.append(mut extended, optional)
         list.append(mut extended, shifted)
         list.append(mut extended, tail)
-        if result.unwrap(failure_result_from_rep(journal.disk_read_end("j-7.end", store_key_to_rep(
-            id), 7, extended))) != value {
+        if result.unwrap(failure_result_from_rep(
+            journal.disk_read_end("j-7.end", store_key_to_rep(id), 7, extended))) != value {
             return false
         }
         let required = result.unwrap(format.disk_seal(ctx, 96, 0x7ffe, 1, empty))
         let mut newer = result.unwrap(failure_result_from_rep(types.copied(plain)))
         list.append(mut newer, required)
-        match failure_result_from_rep(journal.disk_read_end("j-7.end", store_key_to_rep(id), 7,
-            newer)) {
+        match failure_result_from_rep(
+            journal.disk_read_end("j-7.end", store_key_to_rep(id), 7, newer)) {
             Error(Unsupported(0x7ffe)) => {},
             _ => return false
         }
         let duplicate = result.unwrap(format.disk_seal(ctx, 96, 0x0012, 1, payload))
         let mut doubled = result.unwrap(failure_result_from_rep(types.copied(plain)))
         list.append(mut doubled, duplicate)
-        if !disk_corrupt(failure_result_from_rep(journal.disk_read_end("j-7.end", store_key_to_rep(
-            id), 7, doubled))) {
+        if !disk_corrupt(failure_result_from_rep(
+            journal.disk_read_end("j-7.end", store_key_to_rep(id), 7, doubled))) {
             return false
         }
     }
     let optional = result.unwrap(format.disk_seal(ctx, 72, 0x7ffe, 0, empty))
     let mut missing = result.unwrap(failure_result_from_rep(types.copied(header)))
     list.append(mut missing, optional)
-    if !disk_corrupt(failure_result_from_rep(journal.disk_read_end("j-7.end", store_key_to_rep(id),
-        7, missing))) {
+    if !disk_corrupt(
+        failure_result_from_rep(journal.disk_read_end("j-7.end", store_key_to_rep(id), 7,
+        missing))) {
         return false
     }
     // UNKNOWN_ROOM includes heads. Fifteen full optional frames plus one
@@ -660,14 +663,14 @@ pub fn journal_law_end() -> bool {
     result.unwrap(format.le(mut boundary, 169, 8))
     let final_end = result.unwrap(format.disk_seal(ctx, list.len(room_file), 0x0012, 1, boundary))
     list.append(mut room_file, final_end)
-    if result.unwrap(failure_result_from_rep(journal.disk_read_end("j-7.end", store_key_to_rep(id),
-        7, room_file))) != 169 {
+    if result.unwrap(failure_result_from_rep(
+        journal.disk_read_end("j-7.end", store_key_to_rep(id), 7, room_file))) != 169 {
         return false
     }
     let overflow = result.unwrap(format.disk_seal(ctx, list.len(room_file), 0x7ffe, 0, empty))
     list.append(mut room_file, overflow)
-    if !disk_corrupt(failure_result_from_rep(journal.disk_read_end("j-7.end", store_key_to_rep(id),
-        7, room_file))) {
+    if !disk_corrupt(failure_result_from_rep(
+        journal.disk_read_end("j-7.end", store_key_to_rep(id), 7, room_file))) {
         return false
     }
     let mut overlong: Bytes = list.new()
@@ -676,8 +679,8 @@ pub fn journal_law_end() -> bool {
     let invalid = result.unwrap(format.disk_seal(ctx, 72, 0x0012, 1, overlong))
     let mut invalid_file = result.unwrap(failure_result_from_rep(types.copied(header)))
     list.append(mut invalid_file, invalid)
-    disk_corrupt(failure_result_from_rep(journal.disk_read_end("j-7.end", store_key_to_rep(id), 7,
-        invalid_file)))
+    disk_corrupt(failure_result_from_rep(
+        journal.disk_read_end("j-7.end", store_key_to_rep(id), 7, invalid_file)))
 }
 
 @test
@@ -689,19 +692,14 @@ fn journal_test_end() -> Result[(), ()] {
     }
 }
 
-fn disk_session_close(take session: journal.DiskSession) -> Result[(), Error] waits {
-    let journal.DiskSession(lock: take lock, startup: _) = take session
-    failure_result_from_rep(manifest.disk_io(host.close(take lock)))
-}
-
 type WaitedLock: send {
     d: Dir,
     clock: Clock
 }
 
 fn wait_lock(take waiting: WaitedLock) -> bool waits {
-    match failure_result_from_rep(journal.disk_lock(waiting.d, waiting.clock, 1000u64,
-        DEFAULT_LOCK_POLL_NS)) {
+    match failure_result_from_rep(
+        journal.disk_lock(waiting.d, waiting.clock, 1000u64, DEFAULT_LOCK_POLL_NS)) {
         Ok(take held) => {
             let _ = take held;
             true
@@ -718,45 +716,42 @@ pub fn disk_law_opening(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits
     options.resident_limit = 1048576
     options.pack_bytes = 512
     options.create = false
-    match disk_session(d, c, r, options) {
+    match open_funded(tasks, d, c, r, options) {
         Error(NotFound) => {},
         _ => return false
     }
     options.create = true
-    let first = result.unwrap(disk_session(d, c, r, options))
-    let id = first.startup.store
-    if first.startup.seq != 1 || first.startup.state.tips[0].head != 0 || first.startup.next_node !=
-        0 || first.startup.next_table != 1 {
+    let first = result.unwrap(open_funded(tasks, d, c, r, options))
+    let id = identity(first)
+    if file_seq(first) != 1 || version(snapshot(first)) != 0 || pages.holder_next_node(
+        first.holders) != 0 || catalog.next_table_id(first.schema) != 1 {
         return false
     }
-    match disk_session(d, c, r, options) {
+    match open_funded(tasks, d, c, r, options) {
         Error(Held) => {},
         _ => return false
     }
-    result.unwrap(disk_session_close(take first))
-    let second = result.unwrap(disk_session(d, c, r, options))
-    if second.startup.seq != 2 || !types.same(second.startup.store.hi, second.startup.store.lo,
-        id.hi, id.lo) {
+    result.unwrap(close(take first))
+    let second = result.unwrap(open_funded(tasks, d, c, r, options))
+    if file_seq(second) != 2 || identity(second) != id {
         return false
     }
-    result.unwrap(disk_session_close(take second))
+    result.unwrap(close(take second))
     {
-        let third = result.unwrap(disk_session(d, c, r, options))
-        if third.startup.seq != 3 || !types.same(third.startup.store.hi, third.startup.store.lo,
-            id.hi, id.lo) {
+        let third = result.unwrap(open_funded(tasks, d, c, r, options))
+        if file_seq(third) != 3 || identity(third) != id {
             return false
         }
     }
-    let fourth = result.unwrap(disk_session(d, c, r, options))
-    let good = fourth.startup.seq == 4 && types.same(fourth.startup.store.hi,
-        fourth.startup.store.lo, id.hi, id.lo)
-    result.unwrap(disk_session_close(take fourth))
+    let fourth = result.unwrap(open_funded(tasks, d, c, r, options))
+    let good = file_seq(fourth) == 4 && identity(fourth) == id
+    result.unwrap(close(take fourth))
     if !good {
         return false
     }
     {
-        let held = result.unwrap(failure_result_from_rep(journal.disk_lock(d, c, 0u64,
-            DEFAULT_LOCK_POLL_NS)))
+        let held = result.unwrap(
+            failure_result_from_rep(journal.disk_lock(d, c, 0u64, DEFAULT_LOCK_POLL_NS)))
         let waiting = task.spawn(tasks, bytes 16384, WaitedLock(d: d, clock: c), wait_lock)
         host.sleep_until(c, std.clock.deadline_after_ms(host.mono_ns(c), 20u64))
         let _ = take held
@@ -766,7 +761,8 @@ pub fn disk_law_opening(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits
     }
     let mut too_new = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     too_new.fence = 3
-    result.unwrap(failure_result_from_rep(manifest.disk_publish_manifest(d, id, too_new)))
+    result.unwrap(
+        failure_result_from_rep(manifest.disk_publish_manifest(d, store_key_to_rep(id), too_new)))
     let left: Bytes = list.new()
     result.unwrap(failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.tmp", left)))
     match open_funded(tasks, d, c, r, options) {
@@ -781,12 +777,13 @@ pub fn disk_law_opening(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits
     damaged.next_pack = 2
     damaged.next_stamp = 2
     damaged.pack_root = page_layout.PagePtr(pack: 1, offset: 72, len: 60, checksum: 0, stamp: 1)
-    result.unwrap(failure_result_from_rep(manifest.disk_publish_manifest(d, id, damaged)))
+    result.unwrap(
+        failure_result_from_rep(manifest.disk_publish_manifest(d, store_key_to_rep(id), damaged)))
     let empty: Bytes = list.new()
     result.unwrap(failure_result_from_rep(manifest.disk_write_synced(d, "p-1", empty)))
     result.unwrap(failure_result_from_rep(manifest.disk_write_synced(d, "p-2", empty)))
     result.unwrap(failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.tmp", empty)))
-    match disk_session(d, c, r, options) {
+    match open_funded(tasks, d, c, r, options) {
         Error(Corrupt(_)) => {},
         _ => return false
     }
@@ -899,9 +896,9 @@ pub fn disk_law_branches(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wait
     result.unwrap(close(take db))
     let mut reopened = result.unwrap(open_funded(tasks, d, c, r, options))
     let main_now = snapshot(reopened)
-    if version(main_now) != 2 || result.unwrap(get(result.unwrap(reader(reopened, 0u64)), main_now,
-        sh, 1)) != Some(100u64) || result.unwrap(get(result.unwrap(reader(reopened, 0u64)),
-        main_now, sh, 5)) != None {
+    if version(main_now) != 2 || result.unwrap(
+        get(result.unwrap(reader(reopened, 0u64)), main_now, sh, 1)) != Some(100u64) ||
+        result.unwrap(get(result.unwrap(reader(reopened, 0u64)), main_now, sh, 5)) != None {
         return false
     }
     let again_b = match branch(reopened, "b") {
@@ -909,9 +906,9 @@ pub fn disk_law_branches(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wait
         None => return false
     }
     let at_b = result.unwrap(snapshot_of(reopened, again_b))
-    if again_b.id != 1 || version(at_b) != 3 || result.unwrap(get(result.unwrap(reader(reopened,
-        0u64)), at_b, sh, 1)) != Some(200u64) || result.unwrap(get(result.unwrap(reader(reopened,
-        0u64)), at_b, sh, 5)) != Some(555u64) {
+    if again_b.id != 1 || version(at_b) != 3 || result.unwrap(
+        get(result.unwrap(reader(reopened, 0u64)), at_b, sh, 1)) != Some(200u64) || result.unwrap(
+        get(result.unwrap(reader(reopened, 0u64)), at_b, sh, 5)) != Some(555u64) {
         return false
     }
     let again_c = match branch(reopened, "c") {
@@ -966,9 +963,10 @@ pub fn disk_law_branches(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wait
         Some(s) => s,
         None => return false
     }
-    let good = settled_open.accounting.resident == 448 && result.unwrap(get(result.unwrap(reader(
-        settled_open, 0u64)), snapshot(settled_open), st, 1)) == Some(21u64) && result.unwrap(get(
-        result.unwrap(reader(settled_open, 0u64)), held, st, 1)) == Some(1u64)
+    let good = settled_open.accounting.resident == 448 && result.unwrap(
+        get(result.unwrap(reader(settled_open, 0u64)), snapshot(settled_open), st, 1)) == Some(
+        21u64) && result.unwrap(get(result.unwrap(reader(settled_open, 0u64)), held, st, 1)) ==
+        Some(1u64)
     result.unwrap(close(take settled_open))
     if !good {
         return false

@@ -24,7 +24,7 @@ except ModuleNotFoundError:
     from tools.lib import hcfg
 
 from case_progress import run_case
-from std_native import ROOT, library_sources
+from std_native import ROOT, Evaluator, library_sources
 
 
 BYTE_LAWS = ('refused_reply', 'directory_overwrite_images',
@@ -36,6 +36,10 @@ BYTE_LAWS = ('refused_reply', 'directory_overwrite_images',
              'frame_size', 'stored_size', 'shared_payload_copy', 'branches', 'pin_settle',
              'fork_shared_head', 'fork_old_snapshot', 'fork_settle', 'pinned_delete', 'step_bounds',
              'streams', 'request_digest', 'keyset_pages')
+
+
+# Measured on 100,000 overwrites with every resident-account check, plus 25% rounded up.
+INSTRUCTION_ALLOWANCES = {'overwrite_account': 2_938_057_059}  # measured 2_350_445_647
 
 
 # package_content::TOOLCHAIN in hirsel-core-driver, std aside.
@@ -351,9 +355,11 @@ def checker_controls(root, compiler, work, controls=CHECKER_CONTROLS):
             modules=[control], signatures=False)
         if control in DEPENDENT_CONTROLS:
             dependencies = ['core', 'store']
-            if control in ('history_register_refused', 'history_pack_stream_refused', 'stream_settle_view_refused',
-                           'stream_hold_guard_refused', 'issued_register_head_refused'):
+            if control == 'history_pack_stream_refused':
                 dependencies.append('std')
+            if control in ('history_register_refused', 'stream_settle_view_refused',
+                           'stream_hold_guard_refused', 'issued_register_head_refused'):
+                dependencies.append('hirsel.ai/s3')
             negative['packages'].append({
                 'package': {'name': control, 'version': '1'},
                 'dependencies': [{'name': name, 'version': '1'} for name in dependencies],
@@ -472,17 +478,18 @@ def main():
                 if args.evaluator is None:
                     p.error('evaluator backend requires --evaluator')
                 laws = eval_shard_laws(*args.eval_shard) if args.eval_shard else BYTE_LAWS
-                for name in laws:
-                    command = [str(args.evaluator.resolve()), str(manifest), 'store@1/store/law_' + name]
-                    result = run_case(name, engine, command, capture_output=True, text=True)
-                    try:
-                        report = json.loads(result.stdout)
-                    except ValueError:
-                        report = {'stdout': result.stdout, 'stderr': result.stderr}
-                    good = result.returncode == 0 and report.get('outcome') == {'kind': 'returned', 'values': [1]}
-                    rows.append(dict(engine=engine, law=name, passed=good, result=report))
-                    print(f'{engine} {name}: {"PASS" if good else "FAIL"}; admitted={report.get("used")}'
-                          + (f'; {report.get("error")}' if not good else ''), flush=True)
+                with Evaluator(args.evaluator.resolve()) as evaluator:
+                    for name in laws:
+                        result = evaluator.evaluate(manifest, 'store@1/store/law_' + name,
+                                                    instructions=INSTRUCTION_ALLOWANCES.get(name))
+                        try:
+                            report = json.loads(result.stdout)
+                        except ValueError:
+                            report = {'stdout': result.stdout.decode(errors='replace'), 'stderr': result.stderr.decode(errors='replace')}
+                        good = result.returncode == 0 and report.get('outcome') == {'kind': 'returned', 'values': [1]}
+                        rows.append(dict(engine=engine, law=name, passed=good, result=report))
+                        print(f'{engine} {name}: {"PASS" if good else "FAIL"}; admitted={report.get("used")}'
+                              + (f'; {report.get("error")}' if not good else ''), flush=True)
             else:
                 if args.compiler is None or args.runtime is None:
                     p.error('native backends require --compiler and --runtime')
