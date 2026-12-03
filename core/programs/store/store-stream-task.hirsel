@@ -115,6 +115,7 @@ type StreamService {
     waiting: List[(u64, u64)],
     tickets: List[StallTicket],
     prefixes: Map[types.StoreKey, String],
+    removed: Map[types.StoreKey, bool],
     observed_rows: List[ObservedRow],
     active_settles: List[ActiveSettle],
     stall_polls: List[StallPoll],
@@ -169,7 +170,7 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
     let _ = channel.send(ready, Ok(()))
     let mut service = StreamService(lane: take lane, client: take client, clock, plan: take plan,
         op_ms, slots: list.new(), rings: take rings, reports: take reports, control: take control,
-        waiting: list.new(), tickets: list.new(), prefixes: take prefixes,
+        waiting: list.new(), tickets: list.new(), prefixes: take prefixes, removed: map.new(),
         observed_rows: list.new(), active_settles: list.new(), stall_polls: list.new(),
         next_settle_id: 1, last_reg_ns: now, tasks, bell: take bell, timer: None, poll_at: 0,
         gc: take gc, janitor_asks: list.new())
@@ -218,12 +219,15 @@ fn stream_service_wake(mut s: StreamService) -> Result[bool, types.Failure] wait
             return Ok(true)
         }
         if s.plan.batching.max_wait_ms != 0 {
-            host.sleep_until(s.clock, std.clock.deadline_after_ms(host.mono_ns(s.clock),
-                s.plan.batching.max_wait_ms))
+            host.sleep_until(s.clock,
+                std.clock.deadline_after_ms(host.mono_ns(s.clock), s.plan.batching.max_wait_ms))
             stream_drain_rings(s)
             stream_gather(mut s, mut batch)?
         }
         stream_service_batch(mut s, take batch)?
+        if !stream_service_control(mut s)? {
+            return Ok(false)
+        }
         stream_service_reports(mut s)?
     }
 }
@@ -279,6 +283,10 @@ fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] w
                     }
                 }
                 let _ = channel.send(answers, take result)
+            },
+            Ok(ClearStream(take request, take answers)) => {
+                let applied = stream_clear_removal(mut s, request)
+                let _ = channel.send(answers, take applied)
             },
             Ok(StopService) => return Ok(false),
             Error(_) => return Ok(true),
@@ -339,6 +347,9 @@ fn stream_new_slot(mut s: StreamService, reserved: bool) -> Result[(Client[SlotM
 }
 
 fn stream_slot_unused(slot: ServiceSlot) -> bool {
+    if let Some(_) = slot.unsent {
+        return false
+    }
     if let Some(_) = slot.inbox {
         return false
     }
@@ -476,6 +487,11 @@ fn stream_gather(mut s: StreamService, mut batch: List[BatchEntry]) -> Result[()
             match take message {
                 SlotAttach(hi, lo, epoch, take place_prefix, take answers) => {
                     let store = types.StoreKey(hi, lo)
+                    if map.contains(s.removed, store) {
+                        let _ = conn.try_send(answers, SlotLatched(Superseded))
+                        stream_reap_slot(mut s, i)
+                        break
+                    }
                     let _ = map.try_reserve(mut s.prefixes, 1)
                     map.insert(mut s.prefixes, store, take place_prefix)
                     s.slots[i].place = Some(SlotPlace(store, epoch, fenced: false, settled_from: 0,
@@ -612,10 +628,10 @@ fn stream_service_batch(mut s: StreamService, take batch: List[BatchEntry]) -> R
                 }
             },
         }
-        host.sleep_until(s.clock, std.clock.deadline_after_ms(host.mono_ns(s.clock),
-            s.plan.limits.idle_poll_ms))
-        outcome = stream_decide_pending(mut s.lane, mut s.client, s3.deadline_after_ms(s.client,
-            s.op_ms))
+        host.sleep_until(s.clock,
+            std.clock.deadline_after_ms(host.mono_ns(s.clock), s.plan.limits.idle_poll_ms))
+        outcome = stream_decide_pending(mut s.lane, mut s.client,
+            s3.deadline_after_ms(s.client, s.op_ms))
     }
 }
 

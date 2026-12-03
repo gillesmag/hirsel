@@ -44,6 +44,7 @@ type ServiceControl: send =
     | JanitorStill(JanitorAsk, Sender[bool])
     | MissingPrefixes(Sender[Result[List[types.StoreKey], types.Failure]])
     | ResolvePrefix(types.StoreKey, String, Sender[Result[(), types.Failure]])
+    | ClearStream(DetachedStore, Sender[Result[(u64, u64), types.Failure]])
     | StopService
 
 const STREAM_SERVICE_FIXED: u64 = 262144
@@ -155,8 +156,8 @@ pub fn slot_attach(mut link: SlotLink, store: types.StoreKey, epoch: u64, place_
     let Some(take answer_client) = replace(mut link.answer_client, None) else {
         return Error(format.disk_fault("slot", 0, Malformed))
     }
-    if let Error(_) = conn.send(link.data, SlotAttach(store.hi, store.lo, epoch, string.from(
-        place_prefix), take answer_client)) {
+    if let Error(_) = conn.send(link.data,
+        SlotAttach(store.hi, store.lo, epoch, string.from(place_prefix), take answer_client)) {
         return Error(Io(Closed))
     }
     slot_ring(link)
@@ -308,9 +309,9 @@ pub opaque type ServicePlan: cross {
 pub fn service_plan(sid: types.HostStreamIdRep, prefix: String, max_wait_ms: u64,
     max_batch_bytes: u64, max_slots: u32, max_pins: u32, hold_ms: u64, idle_poll_ms: u64,
     index_every: u64, pin_ttl_s: u64, slot_bytes: u64) -> ServicePlan {
-    ServicePlan(sid, prefix: string.from(prefix), batching: ServiceBatching(max_wait_ms,
-        max_batch_bytes), limits: ServiceLimits(max_slots, max_pins, hold_ms, idle_poll_ms,
-        index_every, pin_ttl_s, slot_bytes))
+    ServicePlan(sid, prefix: string.from(prefix),
+        batching: ServiceBatching(max_wait_ms, max_batch_bytes), limits: ServiceLimits(max_slots,
+        max_pins, hold_ms, idle_poll_ms, index_every, pin_ttl_s, slot_bytes))
 }
 
 pub fn validate_slot(slot: ServiceSlotHandle, client: s3.Client) -> Result[(), types.Failure] {
@@ -342,8 +343,8 @@ pub fn stream_service_start(tasks: Tasks, take client: s3.Client, plan: ServiceP
     c: Clock, kind: u8, holder: types.StoreKey, op_ms: u64) -> Result[ServiceHandle, (s3.Client,
     types.Failure)] waits {
     let home = s3.bucket_config(client)
-    let mut root = string.with_capacity(string.byte_len(home.prefix) + string.byte_len(
-        plan.prefix) + 1)
+    let mut root = string.with_capacity(
+        string.byte_len(home.prefix) + string.byte_len(plan.prefix) + 1)
     string.push(mut root, home.prefix)
     string.push(mut root, stream_root_dir(plan.prefix))
     let slots: u64 = int.widen(plan.limits.max_slots)
@@ -390,9 +391,9 @@ pub fn stream_service_start(tasks: Tasks, take client: s3.Client, plan: ServiceP
         }
     }
     Ok(ServiceHandle(task: take running, control: take control_send, bell: take bell,
-        reports: take report_client, workers: take workers, sid: plan.sid, endpoint: string.from(
-        home.endpoint), aws_region: string.from(home.aws_region), bucket: string.from(home.bucket),
-        root: take root, slot_bytes: plan.limits.slot_bytes,
+        reports: take report_client, workers: take workers, sid: plan.sid,
+        endpoint: string.from(home.endpoint), aws_region: string.from(home.aws_region),
+        bucket: string.from(home.bucket), root: take root, slot_bytes: plan.limits.slot_bytes,
         max_batch_bytes: plan.batching.max_batch_bytes, max_rows: 2 * slots))
 }
 
@@ -417,10 +418,10 @@ fn journal_slot_kind(mut s: ServiceHandle, reserved: bool) -> Result[ServiceSlot
         Error(_) => return Error(Io(Closed)),
     }
     Ok(ServiceSlotHandle(data: take data, bell: conn.client(s.bell), reports: conn.client(
-        s.reports), slot, sid: s.sid, endpoint: string.from(s.endpoint), aws_region: string.from(
-        s.aws_region), bucket: string.from(s.bucket), root: string.from(s.root),
-        slot_bytes: s.slot_bytes, max_batch_bytes: s.max_batch_bytes, max_rows: s.max_rows,
-        genesis: None))
+        s.reports), slot, sid: s.sid, endpoint: string.from(s.endpoint),
+        aws_region: string.from(s.aws_region), bucket: string.from(s.bucket),
+        root: string.from(s.root), slot_bytes: s.slot_bytes, max_batch_bytes: s.max_batch_bytes,
+        max_rows: s.max_rows, genesis: None))
 }
 
 pub fn journal_janitor_still(mut s: ServiceHandle, ask: JanitorAsk) -> Result[bool,
@@ -505,11 +506,12 @@ pub fn slot_link(slot: ServiceSlotHandle) -> Result[SlotLink, types.Failure] {
     let made: Result[(Client[journal.SlotAck], Inbox[journal.SlotAck]), Capacity] = conn.new(
         STREAM_SLOT_ACKS, bytes 0)
     let (take answer_client, take answers) = types.capacity(take made)?
-    Ok(SlotLink(data: conn.client(slot.data), bell: conn.client(slot.bell), reports: conn.client(
-        slot.reports), slot: slot.slot, sid: slot.sid, chunk: stream_slot_chunk(slot.slot_bytes),
-        max_batch_bytes: slot.max_batch_bytes, answers: Some(take answers), answer_client: Some(
-        take answer_client), inc: 0, last_batch_seq: 0, commit_batches: list.new(),
-        root: string.from(slot.root), max_rows: slot.max_rows, genesis: slot.genesis))
+    Ok(SlotLink(data: conn.client(slot.data), bell: conn.client(slot.bell),
+        reports: conn.client(slot.reports), slot: slot.slot, sid: slot.sid,
+        chunk: stream_slot_chunk(slot.slot_bytes), max_batch_bytes: slot.max_batch_bytes,
+        answers: Some(take answers), answer_client: Some(take answer_client), inc: 0,
+        last_batch_seq: 0, commit_batches: list.new(), root: string.from(slot.root),
+        max_rows: slot.max_rows, genesis: slot.genesis))
 }
 
 pub fn journal_slot(mut s: ServiceHandle) -> Result[ServiceSlotHandle, types.Failure] waits {

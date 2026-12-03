@@ -140,6 +140,9 @@ fn stream_service_reports(mut s: StreamService) -> Result[(), types.Failure] wai
             },
             ReportHead(_, hi, lo, obs_inc, obs_seq, ranges) => {
                 let store = types.StoreKey(hi, lo)
+                if map.contains(s.removed, store) {
+                    continue
+                }
                 let now = host.mono_ns(s.clock)
                 stream_gc_record_head(mut s.gc, s.prefixes, s.lane.reg.low_inc, s.lane.reg.low_seq,
                     store, obs_inc, obs_seq, ranges, now)?
@@ -149,7 +152,7 @@ fn stream_service_reports(mut s: StreamService) -> Result[(), types.Failure] wai
 }
 
 fn stream_report_matches(s: StreamService, slot: u64, store: types.StoreKey, epoch: u64) -> bool {
-    if slot >= list.len(s.slots) {
+    if slot >= list.len(s.slots) || map.contains(s.removed, store) {
         return false
     }
     match s.slots[slot].place {
@@ -390,8 +393,8 @@ fn stream_process_reg(mut s: StreamService, deadline: u64) -> Result[(), types.F
                 let sid_num = s.next_settle_id
                 s.next_settle_id += 1
                 types.capacity(list.try_reserve(mut s.active_settles, 1))?
-                list.push(mut s.active_settles, ActiveSettle(id: sid_num, slot: slot_i, store,
-                    epoch, tokens: take tokens))
+                list.push(mut s.active_settles,
+                    ActiveSettle(id: sid_num, slot: slot_i, store, epoch, tokens: take tokens))
                 let through_seq = if s.lane.seq > 1 {
                     s.lane.seq - 1
                 } else {
@@ -404,8 +407,8 @@ fn stream_process_reg(mut s: StreamService, deadline: u64) -> Result[(), types.F
             // Orphan-row head poll (§12.11.6 A2, A4): apply rule (c) or (f),
             // or ask the host's janitor to open and close X if the oldest Held
             // row has reached `hold_ms` and X still names (S, inc) as live.
-            stream_orphan_head_poll(mut s, store, epoch, now >= int.saturating_add(oldest_ns,
-                hold_ns), deadline)?
+            stream_orphan_head_poll(mut s, store, epoch,
+                now >= int.saturating_add(oldest_ns, hold_ns), deadline)?
         }
     }
     Ok(())
@@ -421,6 +424,9 @@ fn stream_pair_in(pairs: List[(types.StoreKey, u64)], store: types.StoreKey, epo
 }
 
 fn stream_push_janitor_ask(mut s: StreamService, take ask: JanitorAsk) {
+    if map.contains(s.removed, ask.store) {
+        return
+    }
     for existing in s.janitor_asks {
         if existing.cause == ask.cause && types.same(existing.store.hi, existing.store.lo,
             ask.store.hi, ask.store.lo) && history.history_pair_matches(existing.pair, ask.pair) {
@@ -620,8 +626,8 @@ fn stream_service_unstall(mut s: StreamService, store: types.StoreKey, epoch: u6
             }
             if serving {
                 acked_slot = match acked_slot {
-                    Some((sl, th, bs)) => Some((sl, order.max(th, t.through), order.max(bs,
-                        t.batch_seq))),
+                    Some((sl, th, bs)) => Some(
+                        (sl, order.max(th, t.through), order.max(bs, t.batch_seq))),
                     None => Some((t.slot, t.through, t.batch_seq)),
                 }
             }
@@ -663,6 +669,9 @@ fn stream_service_latched(mut s: StreamService, cause: status.StreamLatch) waits
 // pin. Either gone means the cleanup is done.
 fn stream_janitor_cause_holds(s: StreamService, ask: JanitorAsk) -> bool {
     let store = ask.store
+    if map.contains(s.removed, store) {
+        return false
+    }
     match ask.cause {
         OrphanHold => {
             let pair = ask.pair

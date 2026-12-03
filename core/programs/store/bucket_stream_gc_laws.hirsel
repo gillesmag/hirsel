@@ -14,8 +14,9 @@ fn stream_gc_plan(max_slots: u32, max_pins: u32, index_every: u64) -> StreamPlan
     limits.hold_ms = Some(GC_HOLD_MS)
     limits.idle_poll_ms = Some(GC_IDLE_MS)
     limits.index_every = Some(index_every)
-    StreamPlan(sid: stream_law_sid(), prefix: string.from(STREAM_SERVICE_ROOT), batching: Batching(
-        max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)), stream: take limits)
+    StreamPlan(sid: stream_law_sid(), prefix: string.from(STREAM_SERVICE_ROOT),
+        batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)),
+        stream: take limits)
 }
 
 fn stream_gc_service(s: s3.bucket.Bucket, tasks: Tasks, r: Random, seed: u64, max_slots: u32,
@@ -229,8 +230,8 @@ fn stream_b4_sealed_range(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error
     let Some(reg_obj) = map.get(report.objects, reg) else {
         fail("L90-B4(3): reg missing")
     }
-    let final_reg = failure_result_from_rep(manifest.stream_register_decode(reg_obj.data,
-        host_stream_id_to_rep(stream_law_sid()), 0))?
+    let final_reg = failure_result_from_rep(
+        manifest.stream_register_decode(reg_obj.data, host_stream_id_to_rep(stream_law_sid()), 0))?
     if final_reg.low_inc > 1 || (final_reg.low_inc == 1 && final_reg.low_seq > 10) {
         fail("L90-B4(3): low passed batch 10 while X's sealed entry contained it")
     }
@@ -349,4 +350,140 @@ fn stream_pin_limit_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[
     std.clock.sleep_ns(s.time, 50 * 1000000)
     let _slot2 = journal_slot(mut svc)?
     close_journal_service(take svc)
+}
+
+fn fleet_stream_index(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(format.StreamRegister,
+    format.XIndex), Error] waits {
+    let mut client = stream_service_client(sim, tasks, 247, "", "us-east-1")?
+    let mut lane = failure_result_from_rep(host_stream.stream_lane(
+        host_stream_id_to_rep(stream_law_sid()), 1, 16, types.StoreKey(hi: 1, lo: 2)))?
+    lane.dir = host_stream.stream_key(host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
+        lane.dir)
+    let due = s3.deadline_after_ms(client, GC_OP_MS)
+    failure_result_from_rep(host_stream.stream_reg_read(mut lane, mut client, due))?
+    let Some(meta) = lane.reg.index else {
+        fail("clearance left no register checkpoint")
+    }
+    let Some(take checkpoint_body) = failure_result_from_rep(
+        host_stream.stream_xindex_fetch(mut client, lane.dir, lane.sid, meta, due))? else {
+        fail("clearance pointed at an unreadable checkpoint")
+    }
+    Ok((clone(lane.reg), take checkpoint_body))
+}
+
+@test
+fn fleet_stream_clearance_survives_election(c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let mut spec = s3.bucket.spec(30217)
+    let third = stream_service_key(string.from("b-00000000000000000001-00000000000000000004"))
+    list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: clone(third), from: 1, count: 1,
+        until: Requested("GET", "both-queued", 1), then: Apply))
+    let sim = s3.bucket.start(tasks, c, take spec)
+    let outcome = fleet_shared_clear_run(sim, tasks, r, third)
+    let _ = s3.bucket.finish(take sim)
+    outcome
+}
+
+fn fleet_shared_clear_run(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, third: String) -> Result[
+    (), Error] waits {
+    let mut service = stream_gc_service(sim, tasks, r, 80, 6, 8, 512)?
+    stream_gc_make_place(sim, tasks, r, 81, "pX/")?
+    stream_gc_make_place(sim, tasks, r, 82, "pY/")?
+    let mut x = stream_gc_open_attached(sim, tasks, r, mut service, 83, "pX/")?
+    let mut y = stream_gc_open_attached(sim, tasks, r, mut service, 84, "pY/")?
+    stream_gc_make_place(sim, tasks, r, 93, "park/")?
+    let mut parked = stream_gc_open_attached(sim, tasks, r, mut service, 94, "park/")?
+    let x_store = x.store
+    let y_store = y.store
+    let y_epoch = claim_of(y)?.epoch
+    let park_ticket = stream_unhold_commit_ticket(mut parked, 1)?
+    result.unwrap(s3.sim.requested(sim.endpoint, "PUT", third, 1))
+    let tx = stream_unhold_commit_ticket(mut x, 1)?
+    let ty = stream_unhold_commit_ticket(mut y, 1)?
+    stream_service_marker(sim, tasks, "both-queued")?
+    durable(mut x, tx)?
+    durable(mut y, ty)?
+    durable(mut parked, park_ticket)?
+    close(take parked)?
+    let mut eraser = stream_service_client(sim, tasks, 86, "pX/", "us-east-1")?
+    let request = fleet_stream_request(mut eraser, r, "pX/")?
+    let token = StoreId(hi: 77, lo: 1)
+    stream_unhold_raw_hold(sim, tasks, 87, y_store, y_epoch, token)?
+    let cleared = journal_clear_stream(mut service, clone(request))?
+    let (reg, observed_index) = fleet_stream_index(sim, tasks)?
+    if reg.rev != cleared.revision || list.len(reg.rows) != 1 || reg.rows[0u64].store !=
+        store_key_to_rep(y_store) || reg.rows[0u64].token != store_key_to_rep(token) {
+        fail("the clearance did not preserve the neighboring hold")
+    }
+    fleet_assert_shared_pin(observed_index, x_store, y_store, None)?
+    stream_gc_make_place(sim, tasks, r, 95, "later/")?
+    let mut later = stream_gc_open_attached(sim, tasks, r, mut service, 96, "later/")?
+    let later_store = later.store
+    bucket_law_commit(mut later, 1)?
+    let _ = take later
+    let _ = take x
+    // An election after losing the launcher's reply must permit the same request to clear again.
+    let _ = take y
+    close_journal_service(take service)?
+    let mut successor = stream_gc_service(sim, tasks, r, 88, 6, 8, 512)?
+    let again = journal_clear_stream(mut successor, clone(request))?
+    if again.incarnation <= cleared.incarnation || again.revision <= cleared.revision {
+        fail("the new holder did not commit the redelivered request")
+    }
+    let _ = s3.erase(mut eraser, "head", s3.deadline_after_ms(eraser, GC_OP_MS)) ?=> Remote
+    close_journal_service(take successor)?
+    let mut final_holder = stream_gc_service(sim, tasks, r, 89, 6, 8, 512)?
+    // Checkpoint an unrelated detached Place after the removed head is gone.
+    stream_gc_make_place(sim, tasks, r, 90, "pZ/")?
+    let mut other = stream_service_client(sim, tasks, 91, "pZ/", "us-east-1")?
+    let z = fleet_stream_request(mut other, r, "pZ/")?
+    let _ = journal_clear_stream(mut final_holder, take z)?
+    let (_, after_election) = fleet_stream_index(sim, tasks)?
+    fleet_assert_shared_pin(after_election, x_store, y_store, Some(later_store))?
+    let mut survivor = stream_gc_open_attached(sim, tasks, r, mut final_holder, 92, "pY/")?
+    if bucket_law_rows(mut survivor)? != 1 {
+        fail("the surviving Place lost its acknowledged frame from the shared batch")
+    }
+    close(take survivor)?
+    close_journal_service(take final_holder)
+}
+
+fn fleet_assert_shared_pin(checkpoint_body: format.XIndex, x: StoreId, y: StoreId, later: Option[
+    StoreId]) -> Result[(), Error] {
+    let mut found_y = false
+    let mut found_later = false
+    for held_pin in checkpoint_body.pins {
+        if held_pin.store == store_key_to_rep(y) {
+            found_y = true
+            continue
+        }
+        if let Some(st) = later {
+            if held_pin.store == store_key_to_rep(st) {
+                found_later = true
+                continue
+            }
+        }
+        fail("a released pin reappeared in the checkpoint")
+    }
+    if !found_y || (later != None && !found_later) {
+        fail("the checkpoint lost a covered or uncovered pin")
+    }
+    let mut x_in_shared = false
+    let mut y_in_shared = false
+    for e in checkpoint_body.entries {
+        for (inc, seq) in e.batches {
+            if inc == 1 && seq == 5 {
+                if e.store == store_key_to_rep(x) {
+                    x_in_shared = true
+                }
+                if e.store == store_key_to_rep(y) {
+                    y_in_shared = true
+                }
+            }
+        }
+    }
+    if !x_in_shared || !y_in_shared {
+        fail("the checkpoint lost a frame location or the fixture did not share batch five")
+    }
+    Ok(())
 }

@@ -24,8 +24,8 @@ fn janitor_observation(cause: JanitorCause, capture: history.HistoryCapture, pre
         return None
     }
     Some(JanitorAsk(cause, store: capture.head.store, prefix: string.from(prefix),
-        pair: capture.head.pair, origin: clone(capture.head.origin), level: string.from(
-        capture.config.levels[0])))
+        pair: capture.head.pair, origin: clone(capture.head.origin),
+        level: string.from(capture.config.levels[0])))
 }
 
 // Per-foreign-stream janitor watcher (§12.11.8 "Dead and collecting streams"):
@@ -181,81 +181,25 @@ pub fn stream_collecting_sweep(mut lane: StreamLane, mut gc: StreamGcState, mut 
     }
     let (new_low_inc, new_low_seq) = stream_gc_compute_low(gc, lane.reg, lane.inc, 1)
     if !format.stream_pair_below(lane.reg.low_inc, lane.reg.low_seq, new_low_inc, new_low_seq) {
-        stream_collecting_delete_below(mut gc, lane, mut client, 0, 0, deadline)?
+        stream_collecting_delete_below(mut gc, lane, mut client, deadline)?
         return Ok(list.len(gc.pins) == 0)
     }
-    let old_k = match lane.reg.index {
-        Some(x) => x.k,
-        None => 0u64,
-    }
-    let next_k = old_k + 1
-    stream_gc_refresh_pins(mut gc, prefixes, new_low_inc, new_low_seq, now)?
-    let mut snap_entries: List[format.XIndexEntry] = list.new()
-    for e in gc.entries {
-        let mut bs: List[(u64, u64)] = list.new()
-        for (bi, bseq) in e.batches {
-            if !format.stream_pair_below(bi, bseq, new_low_inc, new_low_seq) {
-                types.capacity(list.try_reserve(mut bs, 1))?
-                list.push(mut bs, (bi, bseq))
-            }
-        }
-        if list.len(bs) != 0 {
-            types.capacity(list.try_reserve(mut snap_entries, 1))?
-            list.push(mut snap_entries, format.XIndexEntry(store: e.store, epoch: e.epoch,
-                batches: take bs))
-        }
-    }
-    let snap_pins = manifest.disk_allocation(scoped fn() -> Result[List[format.StreamPin],
-        types.Failure] {
-        Ok(clone(gc.pins))
-    })?
     let covers_inc = lane.inc - 1
     let covers_seq = match stream_gc_fence_of(gc.fences, covers_inc) {
         Some(term) if term > 1 => term - 1,
         _ => 0u64,
     }
-    let xidx = format.XIndex(k: next_k, low_inc: new_low_inc, low_seq: new_low_seq, covers_inc,
-        covers_seq, entries: take snap_entries, pins: take snap_pins)
-    let mut xbuf: Bytes = list.new()
-    let reg_idx = format.stream_xindex_encode(mut xbuf, lane.sid, lane.inc, lane.authority_kind,
-        xidx)?
-    let mut xname = string.with_capacity(32)
-    stream_xindex_key(mut xname, next_k)
-    let xkey = stream_key(lane.dir, xname)
-    let (take created, take back) = s3.store_if_retry(mut client, xkey, Absent, take xbuf, deadline)
-    xbuf = take back
-    match take created {
-        Ok(Applied(_)) => (),
-        Ok(Mismatch) => {
-            let mut cmp: Bytes = list.new()
-            types.capacity(list.try_reserve(mut cmp, list.len(xbuf)))?
-            let (take got, take cback) = s3.fetch(mut client, xkey, take cmp, deadline)
-            cmp = take cback
-            if let Error(_) = got {
-                return Ok(false)
-            }
-            if cmp != xbuf {
-                return Error(format.disk_fault(xkey, 0, Malformed))
-            }
-        },
-        Error(take problem) => return Error(Remote(take problem)),
-    }
-    match stream_reg_write(mut lane, mut client, Checkpoint(new_low_inc, new_low_seq, reg_idx),
-        deadline)? {
-        Written => (),
-        Moved => return Error(Latched(Superseded)),
-    }
-    let _ = stream_gc_prune_entries(mut gc, lane.reg.low_inc, lane.reg.low_seq)?
-    stream_gc_refresh_pins(mut gc, prefixes, lane.reg.low_inc, lane.reg.low_seq, now)?
-    stream_collecting_delete_below(mut gc, lane, mut client, old_k, next_k, deadline)?
+    stream_publish_index(mut lane, mut gc, prefixes, mut client, new_low_inc, new_low_seq,
+        covers_inc, covers_seq, None, now, deadline)?
+    stream_collecting_delete_below(mut gc, lane, mut client, deadline)?
     Ok(list.len(gc.pins) == 0)
 }
 
 // Deletes every retired batch and TERM from `gc.deleted` up to `lane.reg.low`,
-// then the superseded XINDEX `old_k`. A failed DELETE ends the pass with
+// then each XINDEX below the published k, including skipped orphans. A failed DELETE ends the pass with
 // `gc.deleted` at the batch it could not delete, so the next sweep retries it.
 fn stream_collecting_delete_below(mut gc: StreamGcState, lane: StreamLane, mut client: s3.Client,
-    old_k: u64, next_k: u64, deadline: u64) -> Result[(), types.Failure] waits {
+    deadline: u64) -> Result[(), types.Failure] waits {
     let mut name = string.with_capacity(48)
     // Unbounded: walks batch keys from the deleted watermark up to low.
     while format.stream_pair_below(gc.deleted_inc, gc.deleted_seq, lane.reg.low_inc,
@@ -279,11 +223,16 @@ fn stream_collecting_delete_below(mut gc: StreamGcState, lane: StreamLane, mut c
         gc.deleted_seq += 1
     }
     gc.deleted_seq = order.max(gc.deleted_seq, 1)
-    if old_k > 0 && old_k < next_k {
-        stream_xindex_key(mut name, old_k)
-        let old_x = stream_key(lane.dir, name)
-        if let Error(take problem) = s3.erase(mut client, old_x, deadline) {
-            return Error(Remote(take problem))
+    if let Some(meta) = lane.reg.index {
+        while gc.next_delete_index < meta.k forever {
+            stream_xindex_key(mut name, gc.next_delete_index)
+            let key = stream_key(lane.dir, name)
+            match s3.erase(mut client, key, deadline) {
+                Ok(_) => (),
+                Error(NotFound) => (),
+                Error(take why) => return Error(Remote(take why)),
+            }
+            gc.next_delete_index += 1
         }
     }
     Ok(())

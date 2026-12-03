@@ -166,7 +166,7 @@ pub type RegIntent: send =
     | Unhold(List[types.StoreKey])
     | ClearEpoch(types.StoreKey, u64)
     | ClearDetached(types.StoreKey, u64)
-    | Checkpoint(u64, u64, format.RegIndex)
+    | Checkpoint(u64, u64, format.RegIndex, Option[types.StoreKey])
 
 // `Moved`: the register's incarnation rose past the one a hold was taken
 // against, so no row was written and the claim takes the no-hold rule.
@@ -232,9 +232,16 @@ fn stream_intent_present(intent: RegIntent, reg: format.StreamRegister) -> bool 
             }
             true
         },
-        Checkpoint(low_inc, low_seq, idx) => {
+        Checkpoint(low_inc, low_seq, idx, cleared) => {
+            if let Some(store) = cleared {
+                for row in reg.rows {
+                    if row.store == store {
+                        return false
+                    }
+                }
+            }
             let idx_ok = match reg.index {
-                Some(cur) => cur.k >= idx.k,
+                Some(cur) => cur.k == idx.k && cur.digest == idx.digest && cur.len == idx.len,
                 None => false,
             }
             idx_ok && !format.stream_pair_below(reg.low_inc, reg.low_seq, low_inc, low_seq)
@@ -302,18 +309,24 @@ fn stream_intent_apply(intent: RegIntent, base: format.StreamRegister, max_rows:
                 }
             }
         },
-        Checkpoint(low_inc, low_seq, idx) => {
+        Checkpoint(low_inc, low_seq, idx, cleared) => {
+            if let Some(store) = cleared {
+                for row in base.rows {
+                    if row.store == store {
+                        return Error(Lost)
+                    }
+                }
+            }
             if format.stream_pair_below(built.low_inc, built.low_seq, low_inc, low_seq) {
                 built.low_inc = low_inc
                 built.low_seq = low_seq
             }
-            let replace_idx = match built.index {
-                Some(cur) => idx.k > cur.k,
-                None => true,
+            if let Some(cur) = built.index {
+                if idx.k <= cur.k {
+                    return Error(Lost)
+                }
             }
-            if replace_idx {
-                built.index = Some(idx)
-            }
+            built.index = Some(idx)
         },
     }
     Ok(take built)
@@ -333,7 +346,7 @@ fn stream_intent_moved(intent: RegIntent, reg: format.StreamRegister, inc: u64) 
         Unhold(_) => reg.inc != inc,
         ClearEpoch(_, _) => reg.inc != inc,
         ClearDetached(_, _) => reg.inc != inc,
-        Checkpoint(_, _, _) => reg.inc != inc,
+        Checkpoint(_, _, _, _) => reg.inc != inc,
     }
 }
 
@@ -376,11 +389,19 @@ fn stream_reg_write_if(mut lane: StreamLane, mut client: s3.Client, intent: RegI
             },
             Ok(Mismatch) => {
                 stream_reg_read(mut lane, mut client, deadline)?
-                if lane.compare == lane.body || stream_intent_present(intent, lane.reg) {
-                    return Ok(Some(Written))
-                }
                 if stream_intent_moved(intent, lane.reg, lane.inc) {
                     return Ok(Some(Moved))
+                }
+                if lane.compare == lane.body {
+                    return Ok(Some(Written))
+                }
+                if stream_intent_present(intent, lane.reg) {
+                    if let Checkpoint(_, _, _, Some(_)) = intent {
+                        // A later row write can confirm the index but cannot tell us the
+                        // revision at which it was published. Redelivery writes a new checkpoint.
+                        return Error(Undecided)
+                    }
+                    return Ok(Some(Written))
                 }
                 uncertain = false
                 candidate = stream_intent_apply(intent, lane.reg, lane.max_rows)?

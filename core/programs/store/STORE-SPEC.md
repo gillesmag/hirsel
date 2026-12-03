@@ -3873,7 +3873,14 @@ holder can verify the request and perform the clearance again. The catalog
 persists its signed receipt before delivery. This uses the stream's register and
 index and the Fleet catalogs. Removal writes no Bucket tombstone.
 
-**Index checkpoint**, every `index_every` batches: create `x-<k+1>`; CAS `reg` with the new `index`, `low` at the highest seq the release rule allows, and the rows rules (c) and (f) drop; then delete the objects below the new `low`. 2 Class A.
+**Index checkpoint.** Every `index_every` batches the holder conditionally creates
+`x-<k+1>` and publishes it by register CAS. The CAS sets `index`, advances `low`
+as far as the release rule permits, and drops the rows allowed by rules (c)
+and (f). This takes two Class A operations on the ordinary path. If a failed
+publication left different bytes at the candidate key, the holder tries the
+next greater key. Only the register identifies the published XINDEX. Readers
+and clearance follow that reference. The janitor deletes retired batches below
+`low` and superseded or skipped XINDEX keys below the published `k`.
 
 **A 404 is never an end of stream by itself.** On a 404 for batch (inc, s), the reader GETs `reg` and then X's head, both issued after the 404:
 

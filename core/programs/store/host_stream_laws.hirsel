@@ -13,9 +13,10 @@ fn report_law_service(take client: s3.Client, c: Clock, tasks: Tasks) -> Result[
     let service = StreamService(lane: take lane, client: take client, clock: c, plan: take plan,
         op_ms: 2000, slots: list.with_capacity(1), rings: take ring_inbox,
         reports: take report_inbox, control: take control, waiting: list.new(), tickets: list.new(),
-        prefixes: map.new(), observed_rows: list.new(), active_settles: list.with_capacity(1),
-        stall_polls: list.new(), next_settle_id: 2, last_reg_ns: 0, tasks, bell: take bell,
-        timer: None, poll_at: 0, gc: take gc, janitor_asks: list.new())
+        prefixes: map.new(), removed: map.new(), observed_rows: list.new(),
+        active_settles: list.with_capacity(1), stall_polls: list.new(), next_settle_id: 2,
+        last_reg_ns: 0, tasks, bell: take bell, timer: None, poll_at: 0, gc: take gc,
+        janitor_asks: list.new())
     Ok((take service, take report))
 }
 

@@ -111,3 +111,45 @@ pub fn janitor_close(tasks: Tasks, mut service: JournalService, take authority: 
     close(take db)?
     Ok(JanitorClosed)
 }
+
+pub type StreamClearRequest: cross {
+    generation: u64,
+    root: String,
+    sid: HostStreamId,
+    prefix: String,
+    store: StoreId,
+    detached: Claim,
+    origin: Origin
+}
+
+pub type StreamClearance: cross {
+    request: StreamClearRequest,
+    incarnation: u64,
+    revision: u64
+}
+
+// The Fleet launcher owns this handle and authenticates the request before dispatch.
+pub fn journal_clear_stream(mut service: JournalService, take request: StreamClearRequest) ->
+    Result[StreamClearance, Error] waits {
+    let expected = stream_removal_binding(request)?
+    let (incarnation, revision) = failure_result_from_rep(host_stream.clear_stream(
+        mut service.inner, request.root, host_stream_id_to_rep(request.sid), take expected))?
+    Ok(StreamClearance(request: take request, incarnation, revision))
+}
+
+fn stream_removal_binding(request: StreamClearRequest) -> Result[host_stream.DetachedStore, Error] {
+    let claim = view request.detached
+    let origin = view request.origin
+    if list.len(claim.holder) != 16 || origin.class != Permit || origin.epoch != claim.epoch ||
+        origin.permit_epoch != claim.epoch || list.len(origin.attempt) != 16 || origin.attempt !=
+        origin.permit_attempt {
+        return Error(Missing("detached removal claim"))
+    }
+    let mut attempt: Inline[u8, 16] = [0; 16]
+    for i in 0u64 .. 16 {
+        attempt[i] = origin.attempt[i]
+    }
+    Ok(host_stream.DetachedStore(store: store_key_to_rep(request.store),
+        prefix: string.from(request.prefix), epoch: claim.epoch, holder: types.StoreKey(
+        hi: format.read_le(claim.holder, 0, 8), lo: format.read_le(claim.holder, 8, 8)), attempt))
+}
