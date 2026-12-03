@@ -22,6 +22,8 @@ Code Hirsel adapts into its own sources is listed in [third-party/NOTICES.md](th
 | `hirsel-host.json` | the host payload inventory and shared-library floor | Hirsel |
 | `libexec/hirsel/fleet_sim` | the Hirsel Fleet simulator, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/fleet_control` | the Hirsel Fleet controller, linked with the shipped runtime archive | Hirsel |
+| `libexec/hirsel/fleet_control_ha` | the Hirsel HA Fleet controller for Bucket-backed control Stores, linked with the shipped runtime archive | Hirsel |
+| `libexec/hirsel/fleet_control_publish` | the Hirsel Fleet controller Bucket publication helper, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/fleet_ask` | the Hirsel Fleet operator client, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/certs_host` | the host of the Hirsel certificate Place certs@1, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/fleet_redeem` | the Hirsel Fleet enrollment client, linked with the shipped runtime archive | Hirsel |
@@ -191,7 +193,7 @@ Every registry package in Cargo.lock that the shipped files' workspace packages 
 | linux-raw-sys-0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `hirsel`, `libexec/hirsel/prof`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53` |
 | log-0.4.34 | MIT OR Apache-2.0 | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6` |
 | lru-slab-0.1.3 | MIT OR Apache-2.0 OR Zlib | `hirsel` | `4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f` |
-| mach2-0.6.0 | BSD-2-Clause OR MIT OR Apache-2.0 | none | `dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b` |
+| mach2-0.6.0 | BSD-2-Clause OR MIT OR Apache-2.0 | `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b` |
 | md-5-0.11.0 | MIT OR Apache-2.0 | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98` |
 | memchr-2.8.3 | Unlicense OR MIT | `hirsel`, `libexec/hirsel/prof`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98` |
 | memfd-0.6.6 | MIT OR Apache-2.0 | `hirsel`, `runtime/*/*/hirsel-exec-helper`, `runtime/*/*/libhirsel_core_rt.a` | `57804b2c9b69967f1536a56f86297e367a33b19e98852ed624b84551cdbc0d90` |
@@ -1679,7 +1681,10 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "checksum": "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b",
    "crate": "mach2-0.6.0",
    "license": "BSD-2-Clause OR MIT OR Apache-2.0",
-   "linked": []
+   "linked": [
+    "runtime/*/*/hirsel-exec-helper",
+    "runtime/*/*/libhirsel_core_rt.a"
+   ]
   },
   {
    "checksum": "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98",
@@ -3027,6 +3032,14 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
   {
    "contents": "the Hirsel Fleet controller, linked with the shipped runtime archive",
    "path": "libexec/hirsel/fleet_control"
+  },
+  {
+   "contents": "the Hirsel HA Fleet controller for Bucket-backed control Stores, linked with the shipped runtime archive",
+   "path": "libexec/hirsel/fleet_control_ha"
+  },
+  {
+   "contents": "the Hirsel Fleet controller Bucket publication helper, linked with the shipped runtime archive",
+   "path": "libexec/hirsel/fleet_control_publish"
   },
   {
    "contents": "the Hirsel Fleet operator client, linked with the shipped runtime archive",

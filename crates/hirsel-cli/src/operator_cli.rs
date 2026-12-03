@@ -18,12 +18,12 @@ use std::time::Duration;
 
 pub(crate) mod adopt;
 pub(crate) mod archive;
-pub(crate) mod control_bucket;
 mod archive_decision;
 pub(crate) mod bounds;
 mod bucket;
 pub(crate) mod config;
 pub(crate) mod context;
+pub(crate) mod control_bucket;
 pub(crate) mod fleet_bucket;
 
 pub(crate) fn secret_state(selected: Option<&str>) -> Result<PathBuf, finite::Failure> {

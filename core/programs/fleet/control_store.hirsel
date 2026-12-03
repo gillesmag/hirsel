@@ -45,12 +45,19 @@ fn shared_control(vars: Env, credential: Cred) -> Option[SharedControl] {
 fn control_client(cfg: SharedControl, n: Net, tasks: Tasks, c: Clock, r: Random,
     lanes: s3.LaneConfig) -> Result[s3.Client, store.Error] waits {
     let until = std.clock.deadline_after_ms(host.mono_ns(c), 5000)
-    let keys = std.cred.credentials(cfg.credential, At(c, until)) ?=> |_| Missing(
-        "sealed Fleet control credential")
-    let fresh = std.cred.refresh_source(cfg.credential,
-        std.cred.RefreshSettings(refresh_lead_s: None, retry_initial_ms: None)) ?=> |_| Missing(
-        "Fleet control credential")
-    Ok(s3.start(n, tasks, clone(cfg.root), take keys, Some(take fresh), System, c, r, lanes,
+    let keys = std.cred.credentials(cfg.credential, At(c, until)) ?=> |reason| match reason {
+        Malformed => Missing("malformed sealed Fleet control credential"),
+        Invalid => Missing("invalid Fleet control credential grant"),
+        _ => Missing("unavailable Fleet control credential"),
+    }
+    let renewal: Option[std.cred.RefreshSource] = if keys.expires_ns == 18446744073709551615u64 {
+        None
+    } else {
+        Some(std.cred.refresh_source(cfg.credential,
+            std.cred.RefreshSettings(refresh_lead_s: None, retry_initial_ms: None)) ?=> |_| Missing(
+            "Fleet control credential"))
+    }
+    Ok(s3.start(n, tasks, clone(cfg.root), take keys, take renewal, System, c, r, lanes,
         until) ?=> |problem| Remote(take problem))
 }
 
