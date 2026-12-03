@@ -41,6 +41,13 @@ pub type HistoryCapture {
     config: HistoryConfig
 }
 
+pub type PlaceTombstone {
+    store: types.StoreKey,
+    authority_kind: u8,
+    pair: HistoryPair,
+    attempt: Inline[u8, 16]
+}
+
 pub fn history_key(lead: String, reference: pages.HistoryRef) -> String {
     let mut key = string.with_capacity(60)
     pager.history_fill_key(mut key, lead, reference)
@@ -127,8 +134,7 @@ fn history_config(raw: Bytes, frame_at: u64, authority_kind: u8) -> Result[Histo
     Ok(HistoryConfig(place: take place, levels: take names))
 }
 
-pub fn history_head_frame(raw: Bytes) -> Result[(format.DiskContext, format.DiskFrame),
-    types.Failure] {
+fn history_head_context(raw: Bytes) -> Result[format.DiskContext, types.Failure] {
     if list.len(raw) < 72 {
         return Error(format.disk_fault("head", 0, Truncated))
     }
@@ -149,11 +155,56 @@ pub fn history_head_frame(raw: Bytes) -> Result[(format.DiskContext, format.Disk
     if raw[29] != 1 && raw[29] != 2 {
         return Error(Unsupported(int.widen(raw[29])))
     }
+    Ok(context)
+}
+
+pub fn history_head_frame(raw: Bytes) -> Result[(format.DiskContext, format.DiskFrame),
+    types.Failure] {
+    let context = history_head_context(raw)?
     let field = manifest.history_frame("head", context, raw, 72, 0x00A0)?
     if field.end - field.payload != 136 {
         return Error(format.disk_fault("head", 72, Malformed))
     }
     Ok((context, field))
+}
+
+fn tombstone_header_valid(context: format.DiskContext, epoch: u64) -> bool noalloc {
+    context.seq == 0 && epoch != 0 && epoch < HISTORY_OPEN_LIMIT && (epoch != 1 ||
+        (context.store.hi == 0 && context.store.lo == 0))
+}
+
+/// Validate the terminal wire record and its binding to the live Bucket client.
+pub fn history_decode_place_tombstone(raw: Bytes, client: s3.Client) -> Result[Option[
+    PlaceTombstone], types.Failure] {
+    if list.len(raw) < 74 || format.read_le(raw, 72, 2) != int.widen(format.TOMBSTONE_KIND) {
+        return Ok(None)
+    }
+    let context = history_head_context(raw)?
+    let epoch = format.read_le(raw, 48, 8)
+    if !tombstone_header_valid(context, epoch) {
+        return Error(format.disk_fault("head", 0, Malformed))
+    }
+    let terminal = manifest.history_frame("head", context, raw, 72, format.TOMBSTONE_KIND)?
+    if terminal.end - terminal.payload != format.TOMBSTONE_PAYLOAD_BYTES {
+        return Error(format.disk_fault("head", 72, Malformed))
+    }
+    let declaration = manifest.history_frame("head", context, raw, terminal.end, 0x00D0)?
+    if declaration.end - declaration.payload > AUTHORITY_LIMIT {
+        return Error(format.disk_fault("head", terminal.end, Malformed))
+    }
+    let authority_kind = raw[29]
+    let config = history_config(list.slice(raw, declaration.payload, declaration.end), terminal.end,
+        authority_kind)?
+    let seal = manifest.history_frame("head", context, raw, declaration.end, 0x00E0)?
+    let origin = history_origin_decode(raw, seal, epoch, 1)?
+    if origin.class != 0 || seal.end != list.len(raw) {
+        return Error(format.disk_fault("head", declaration.end, Malformed))
+    }
+    history_check_bucket_namespace(config.place, client)?
+    let holder = types.StoreKey(hi: format.read_le(raw, terminal.payload, 8),
+        lo: format.read_le(raw, terminal.payload + 8, 8))
+    Ok(Some(PlaceTombstone(store: context.store, authority_kind, pair: HistoryPair(epoch, holder),
+        attempt: origin.attempt)))
 }
 
 fn history_frame_pair(raw: Bytes, field: format.DiskFrame) -> HistoryPair {
@@ -190,8 +241,8 @@ pub fn history_origin_same_bytes(a: Inline[u8, 16], b: Inline[u8, 16]) -> bool {
     true
 }
 
-fn history_origin_decode(raw: Bytes, frame: format.DiskFrame, head_epoch: u64) -> Result[
-    HistoryOrigin, types.Failure] {
+fn history_origin_decode(raw: Bytes, frame: format.DiskFrame, head_epoch: u64, min_epoch: u64) ->
+    Result[HistoryOrigin, types.Failure] {
     let at = frame.payload - 16
     if frame.flags != 1 {
         return Error(format.disk_fault("head", at, Flags))
@@ -213,7 +264,7 @@ fn history_origin_decode(raw: Bytes, frame: format.DiskFrame, head_epoch: u64) -
     }
     // Rules O3–O4: ORIGIN.epoch == HEAD.epoch, class in 0..=2, and permit
     // fields match the class invariant.
-    if epoch != head_epoch || head_epoch < 2 || class > 2 {
+    if epoch != head_epoch || head_epoch < min_epoch || class > 2 {
         return Error(format.disk_fault("head", at, Malformed))
     }
     if class == 0 {
@@ -313,11 +364,11 @@ pub fn history_decode_head_attach(raw: Bytes) -> Result[(HistoryCapture, Option[
             at = first_tail.end
             if at < list.len(raw) {
                 let second_tail = manifest.history_frame("head", context, raw, at, 0x00E0)?
-                origin = Some(history_origin_decode(raw, second_tail, epoch)?)
+                origin = Some(history_origin_decode(raw, second_tail, epoch, 2)?)
                 at = second_tail.end
             }
         } else {
-            origin = Some(history_origin_decode(raw, first_tail, epoch)?)
+            origin = Some(history_origin_decode(raw, first_tail, epoch, 2)?)
             at = first_tail.end
         }
     }
@@ -450,6 +501,35 @@ pub fn history_encode_head(mut raw_bytes: Bytes, head: HistoryHead, authority: B
             format.DiskContext(store: head.store, role: 7, seq: head.entry.seq), o)?
     }
     Ok(())
+}
+
+/// Encode a terminal head with the exact AUTHORITY payload of its grant or predecessor.
+pub fn history_encode_place_tombstone(mut raw: Bytes, terminal: PlaceTombstone, authority: Bytes) ->
+    Result[(), types.Failure] {
+    let context = format.DiskContext(store: terminal.store, role: 7, seq: 0)
+    let pair = terminal.pair
+    if !tombstone_header_valid(context, pair.epoch) {
+        return Error(format.disk_fault("head", 0, Malformed))
+    }
+    let needed = 72 + 16 + format.TOMBSTONE_PAYLOAD_BYTES + 16 + list.len(authority) +
+        ORIGIN_FRAME_BYTES + format.BINDING_BYTES
+    if list.capacity(raw) < needed {
+        return Error(Full(Allocation(Capacity(requested: needed, available: list.capacity(raw)))))
+    }
+    list.clear(mut raw)
+    types.capacity(
+        format.history_append_header(mut raw, context, pair.epoch, terminal.authority_kind))?
+    list.fill(mut raw, 16, 0u8)
+    list.put_word_le(mut raw, pair.holder.hi)
+    list.put_word_le(mut raw, pair.holder.lo)
+    types.capacity(format.history_seal(mut raw, context, 72, format.TOMBSTONE_KIND))?
+    let at = list.len(raw)
+    list.fill(mut raw, 16, 0u8)
+    list.append(mut raw, authority)
+    types.capacity(format.history_seal(mut raw, context, at, 0x00D0))?
+    history_origin_append(mut raw, context, HistoryOrigin(epoch: pair.epoch,
+        attempt: terminal.attempt, class: 0, permit_epoch: pair.epoch,
+        permit_attempt: terminal.attempt))
 }
 
 pub fn object_history_config(take place: s3.Bucket, take single_name: String) -> HistoryConfig {

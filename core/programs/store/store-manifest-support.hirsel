@@ -366,9 +366,10 @@ pub fn disk_check_frame_kind(file: String, ctx: format.DiskContext, kind: u16, f
     if kind == 0x0001 && at != 0 {
         return Error(format.disk_fault(file, at, Header))
     }
-    if kind == 0x00E0 || (kind >= 0x0100 && kind <= 0x0105) || ((kind == 0x0011 || kind ==
-        0x0013) && ctx.role != 2) || (kind == 0x0012 && ctx.role != 4) || ((kind >= 0x0021 &&
-        kind <= 0x0023) && ctx.role != 3) || (kind == 0x0031 && ctx.role != 1) {
+    if kind == format.TOMBSTONE_KIND || kind == 0x00E0 || (kind >= 0x0100 && kind <= 0x0105) ||
+        ((kind == 0x0011 || kind == 0x0013) && ctx.role != 2) || (kind == 0x0012 && ctx.role !=
+        4) || ((kind >= 0x0021 && kind <= 0x0023) && ctx.role != 3) || (kind == 0x0031 &&
+        ctx.role != 1) {
         return Error(format.disk_fault(file, at, Kind(int.widen(kind))))
     }
     if (kind == 0x0013 || kind == 0x0023) && flags != 1 {
@@ -1000,6 +1001,9 @@ pub fn history_frame(path: String, ctx: format.DiskContext, raw: Bytes, at: u64,
 
 // The objects@1 head's own frame kinds (ORIGIN), then archive and host stream.
 fn history_kind_limit(kind: u16) -> Option[u64] noalloc {
+    if kind == format.TOMBSTONE_KIND {
+        return Some(format.TOMBSTONE_PAYLOAD_BYTES)
+    }
     if kind == 0x00E0 {
         return Some(ORIGIN_PAYLOAD_BYTES)
     }

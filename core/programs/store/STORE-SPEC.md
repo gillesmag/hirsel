@@ -3202,7 +3202,8 @@ Store data. Validate the entire record, including the namespace in AUTHORITY,
 before treating it as terminal evidence. A malformed record supplies none.
 
 - For an existing Store, copy its HEADER identity, authority kind and exact
-  AUTHORITY bytes. Set the epoch to the predecessor's checked epoch plus one.
+  AUTHORITY payload. Seal the AUTHORITY frame with the tombstone's sequence and
+  frame offset (§2.1). Set the epoch to the predecessor's checked epoch plus one.
   The standalone removal owner issues the local removal permit. A Fleet eraser
   obtains it through the designated removal order. Check the StoreId, permit
   and predecessor, recover the admitted head
