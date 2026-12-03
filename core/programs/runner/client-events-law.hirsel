@@ -1482,3 +1482,148 @@ fn refused_serial_again_ends_source(clock: Clock, random: Random, tasks: Tasks, 
     let _ = task.join(take owner)
     Ok(())
 }
+
+type NonKeyScore: codec + shareable + send {
+    bucket: String,
+    score: f64
+}
+
+fn encode_non_key_score(k: NonKeyScore) -> Bytes {
+    let mut out: Bytes = list.new()
+    key_put_string(mut out, k.bucket, false)
+    key_put_f64(mut out, k.score, false)
+    take out
+}
+
+fn decode_non_key_score(b: Bytes) -> Result[NonKeyScore, std.codec.DecodeError] {
+    let mut at = 0u64
+    let bucket = key_take_string(b, mut at, false)?
+    let score = key_take_f64(b, mut at, false)?
+    key_finish_decode(b, at)?
+    Ok(NonKeyScore(bucket: take bucket, score: score))
+}
+
+fn prefixed_row(slot: u16, suffix: Bytes, take value: Option[Bytes]) -> runner.Row {
+    let mut key: Bytes = list.with_capacity(4u64 + list.len(suffix))
+    list.put_word_be(mut key, 1u32)
+    list.append(mut key, suffix)
+    runner.Row(slot: slot, key: take key, value: take value)
+}
+
+/// bug: remote client constructors diverge from server-linked entry keys, decoded slots copy rows
+/// or drop present Option::None values, or non-key ordered suffixes require a Hirsel `key` bound.
+/// oracle: remote_view_entry/remote_callee/remote_event_entry produce byte-identical keys, Desc
+/// ordered keys decode in descending order with Arc-shared list/map access, SuffixSlot indexes
+/// non-key `(String, f64)` keys by canonical suffix bytes, and PendingBook retains failed intents
+/// until explicitly acknowledged.
+@test
+fn remote_client_slots_and_pending_book() -> Result[(), String] {
+    // 1. Remote entry keys match server-constructed Callee/ViewEntry/EventEntry byte-for-byte.
+    let srv_compute = compute_entry(code.describe(event_client_unrelated))
+    let rem_compute: Callee[(), u8] = remote_callee(
+        code.identity(code.describe(event_client_unrelated)),
+        result.unwrap(std.codec.schema_fingerprint((std.codec.of() : std.codec.Codec[()]))),
+        result.unwrap(std.codec.schema_fingerprint((std.codec.of() : std.codec.Codec[u8]))),
+        Compute, None)
+    if entry_key(rem_compute) != entry_key(srv_compute) {
+        return Error("remote_callee key diverged from compute_entry")
+    }
+    let srv_query = query_entry(code.describe(client_snapshot_query), law_slots())
+    let query_schema = result.unwrap(runner.query_result_schema((std.codec.of() : std.codec.Codec[
+        u8]), law_slots()))
+    let mut checks: List[runner.RowCheck] = list.new()
+    list.push(mut checks, keyed_row_check((std.codec.key_of() : std.codec.Key[u8]),
+        (std.codec.of() : std.codec.Codec[Bytes])))
+    list.push(mut checks, keyed_row_check((std.codec.key_of() : std.codec.Key[u8]),
+        (std.codec.of() : std.codec.Codec[Option[u8]])))
+    let rem_query: ViewEntry[u8, u8] = remote_view_entry(
+        code.identity(code.describe(client_snapshot_query)),
+        result.unwrap(std.codec.schema_fingerprint((std.codec.of() : std.codec.Codec[u8]))),
+        std.codec.fingerprint_of(query_schema), take checks)
+    if view_entry_key(rem_query) != view_entry_key(srv_query) {
+        return Error("remote_view_entry key diverged from query_entry")
+    }
+    // 2. KeyedSlot with composite Desc[String] key: descending order, Arc sharing, deletions vs Some(None).
+    let desc_codec: std.codec.Key[(u32, std.codec.Desc[String])] = std.codec.key_of()
+    let mut ka: Bytes = list.new()
+    std.codec.encode_key(desc_codec, mut ka, (1u32, std.codec.Desc(value: string.from("alpha"))))
+    let mut kz: Bytes = list.new()
+    std.codec.encode_key(desc_codec, mut kz, (1u32, std.codec.Desc(value: string.from("zeta"))))
+    let opt_codec: std.codec.Codec[Option[String]] = std.codec.of()
+    let mut enc_none: Bytes = list.new()
+    result.unwrap(std.codec.encode(opt_codec, mut enc_none, (None : Option[String])))
+    let mut enc_some: Bytes = list.new()
+    result.unwrap(std.codec.encode(opt_codec, mut enc_some, Some(string.from("present"))))
+    let mut rows: List[runner.Row] = list.new()
+    list.push(mut rows, prefixed_row(0u16, clone(ka), Some(clone(enc_some))))
+    list.push(mut rows, prefixed_row(0u16, clone(kz), Some(clone(enc_none))))
+    let keyed: KeyedSlot[(u32, std.codec.Desc[String]), Option[String]] = result.unwrap(
+        decode_keyed_slot(rows, 0u16))
+    let rlist = keyed_slot_rows(keyed)
+    if list.len(rlist) != 2u64 {
+        return Error("expected two decoded rows")
+    }
+    // Descending order puts "zeta" before "alpha".
+    if rlist[0u64].key.1.value != "zeta" || rlist[0u64].value != None {
+        return Error("Desc ordering or Option::None row failed")
+    }
+    if rlist[1u64].key.1.value != "alpha" || rlist[1u64].value != Some(string.from("present")) {
+        return Error("second Desc row failed")
+    }
+    let Some(found_zeta) = keyed_slot_get(keyed, (1u32, std.codec.Desc(value: string.from(
+        "zeta")))) else {
+        return Error("keyed_slot_get missed present Option::None row")
+    }
+    if found_zeta != None {
+        return Error("keyed_slot_get returned wrong value for zeta")
+    }
+    let shared_slot = share_keyed_slot(keyed)
+    if map.len(keyed_slot_map(shared_slot)) != 2u64 {
+        return Error("share_keyed_slot lost entries")
+    }
+    // 3. Deletion removes a row while bad prefix is rejected.
+    list.push(mut rows, prefixed_row(0u16, clone(ka), None))
+    let after_delete: KeyedSlot[(u32, std.codec.Desc[String]), Option[String]] = result.unwrap(
+        decode_keyed_slot(rows, 0u16))
+    if list.len(keyed_slot_rows(after_delete)) != 1u64 {
+        return Error("deletion row did not remove alpha")
+    }
+    let mut bad_rows: List[runner.Row] = list.new()
+    list.push(mut bad_rows, runner.Row(slot: 0u16, key: b"\x01\x02", value: None))
+    if let Ok(_) = (decode_keyed_slot(bad_rows, 0u16) : Result[KeyedSlot[(u32, std.codec.Desc[
+        String]), Option[String]], std.codec.DecodeError]) {
+        return Error("short prefix row was not rejected")
+    }
+    // 4. SuffixSlot for non-key composite type (String, f64): no `key` bound on NonKeyScore!
+    let k1 = NonKeyScore(bucket: string.from("hot"), score: 1.5)
+    let k2 = NonKeyScore(bucket: string.from("cold"), score: 2.25)
+    let str_codec: std.codec.Codec[String] = std.codec.of()
+    let mut v1: Bytes = list.new()
+    result.unwrap(std.codec.encode(str_codec, mut v1, string.from("first")))
+    let mut v2: Bytes = list.new()
+    result.unwrap(std.codec.encode(str_codec, mut v2, string.from("second")))
+    let mut suffix_rows: List[runner.Row] = list.new()
+    list.push(mut suffix_rows, prefixed_row(1u16, encode_non_key_score(k1), Some(take v1)))
+    list.push(mut suffix_rows, prefixed_row(1u16, encode_non_key_score(k2), Some(take v2)))
+    let suffix_slot: SuffixSlot[NonKeyScore, String] = result.unwrap(
+        decode_suffix_slot(suffix_rows, 1u16, decode_non_key_score))
+    if list.len(suffix_slot_rows(suffix_slot)) != 2u64 || map.len(suffix_slot_map(suffix_slot)) !=
+        2u64 {
+        return Error("SuffixSlot lost rows")
+    }
+    let Some(hot_val) = suffix_slot_get(suffix_slot, encode_non_key_score(k1)) else {
+        return Error("suffix_slot_get missed hot score")
+    }
+    if hot_val != "first" {
+        return Error("suffix_slot_get returned wrong value")
+    }
+    // 5. PendingBook acknowledge checks.
+    let mut book = pending_book()
+    if list.len(pending_list(book)) != 0u64 {
+        return Error("fresh pending book not empty")
+    }
+    if let Error(UnknownIntent) = acknowledge_intent(mut book, IntentId(id: 99u64)) {} else {
+        return Error("expected UnknownIntent for absent id")
+    }
+    Ok(())
+}

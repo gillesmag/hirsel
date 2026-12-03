@@ -131,6 +131,7 @@ pkg_v1.Package(
         ("client-publication.hirsel", "client"),
         ("client-events.hirsel", "client"),
         ("client-queue.hirsel", "client"),
+        ("client-remote.hirsel", "client"),
         ("fixture.hirsel", "fixture"),
         ("client-credential.hirsel", "credential"),
         ("client-socket.hirsel", "wire_client"),

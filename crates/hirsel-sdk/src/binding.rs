@@ -142,7 +142,212 @@ pub struct BindingEntry<'a> {
     pub binding: EntryBinding,
 }
 
+/// How a native Hirsel decoded slot indexes its rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotKeyIndex {
+    /// The decoded key satisfies Hirsel's `key` bound and indexes `Map[K, Arc[Row[K, V]]]` directly.
+    TypedKey,
+    /// The decoded key has a SEM-10 ordered codec without a Hirsel `key` bound; the slot indexes
+    /// canonical ordered suffix `Bytes` (`Map[Bytes, Arc[Row[K, V]]]`) and encodes lookup keys internally.
+    EncodedSuffix,
+}
+
+impl QuerySlot {
+    pub fn key_index(&self) -> SlotKeyIndex {
+        if self.kind == SlotKind::Cell || self.key.is_hirsel_key() {
+            SlotKeyIndex::TypedKey
+        } else {
+            SlotKeyIndex::EncodedSuffix
+        }
+    }
+}
+
+impl Schema {
+    /// Whether the Hirsel type emitted for this schema satisfies Hirsel's `key` bound (OWN-4).
+    pub fn is_hirsel_key(&self) -> bool {
+        let mut active = vec![false; self.definitions.len()];
+        schema_node_is_key(&self.root, &self.definitions, &mut active)
+    }
+
+    /// Whether the Hirsel type emitted for this schema has a compiler-synthesized
+    /// `std.codec.key_of()` ordered key codec (`ordered_codec.rs`).
+    pub fn supports_ordered_key_of(&self) -> bool {
+        let mut active = vec![false; self.definitions.len()];
+        schema_node_supports_key_of(&self.root, &self.definitions, &mut active)
+    }
+
+    /// Whether the Hirsel type emitted for this schema is a moving (`own`) type rather than `plain`.
+    pub fn is_moving(&self) -> bool {
+        let mut active = vec![false; self.definitions.len()];
+        schema_node_is_moving(&self.root, &self.definitions, &mut active)
+    }
+}
+
+pub(crate) fn schema_node_is_moving(
+    expr: &serde_json::Value,
+    definitions: &[serde_json::Value],
+    active: &mut [bool],
+) -> bool {
+    match expr[0].as_u64() {
+        Some(0..=12 | 20) => false,
+        Some(13 | 14 | 15) => true,
+        Some(16 | 21) => schema_node_is_moving(&expr[1], definitions, active),
+        Some(17) => {
+            schema_node_is_moving(&expr[1], definitions, active)
+                || schema_node_is_moving(&expr[2], definitions, active)
+        }
+        Some(18) => expr[1].as_array().is_some_and(|parts| {
+            parts
+                .iter()
+                .any(|p| schema_node_is_moving(p, definitions, active))
+        }),
+        Some(19) => {
+            let Some(index) = expr[1].as_u64().and_then(|i| usize::try_from(i).ok()) else {
+                return true;
+            };
+            let Some(def) = definitions.get(index) else {
+                return true;
+            };
+            // Recursive nominal types are wrapped in Box[Name], which is moving.
+            if active[index] {
+                return true;
+            }
+            active[index] = true;
+            let moving = match def["kind"].as_u64() {
+                Some(0) => def["body"].as_array().is_some_and(|fields| {
+                    fields
+                        .iter()
+                        .filter(|f| f["removed"] != true)
+                        .any(|f| schema_node_is_moving(&f["type"], definitions, active))
+                }),
+                Some(1) => def["body"].as_array().is_some_and(|variants| {
+                    variants.iter().filter(|v| v["removed"] != true).any(|v| {
+                        v["fields"].as_array().is_some_and(|fields| {
+                            fields
+                                .iter()
+                                .any(|f| schema_node_is_moving(f, definitions, active))
+                        })
+                    })
+                }),
+                Some(2) => schema_node_is_moving(&def["body"], definitions, active),
+                _ => true,
+            };
+            active[index] = false;
+            moving
+        }
+        _ => true,
+    }
+}
+
+fn schema_node_is_key(
+    expr: &serde_json::Value,
+    definitions: &[serde_json::Value],
+    active: &mut [bool],
+) -> bool {
+    match expr[0].as_u64() {
+        Some(0..=10 | 13 | 20) => true,
+        Some(11 | 12 | 15) => false,
+        Some(14 | 16 | 21) => schema_node_is_key(&expr[1], definitions, active),
+        Some(17) => {
+            schema_node_is_key(&expr[1], definitions, active)
+                && schema_node_is_key(&expr[2], definitions, active)
+        }
+        Some(18) => expr[1].as_array().is_some_and(|parts| {
+            parts
+                .iter()
+                .all(|p| schema_node_is_key(p, definitions, active))
+        }),
+        Some(19) => {
+            let Some(index) = expr[1].as_u64().and_then(|i| usize::try_from(i).ok()) else {
+                return false;
+            };
+            let Some(def) = definitions.get(index) else {
+                return false;
+            };
+            if active[index] {
+                return true;
+            }
+            active[index] = true;
+            let ok = match def["kind"].as_u64() {
+                Some(0) => def["body"].as_array().is_some_and(|fields| {
+                    fields
+                        .iter()
+                        .filter(|f| f["removed"] != true)
+                        .all(|f| schema_node_is_key(&f["type"], definitions, active))
+                }),
+                Some(1) => def["body"].as_array().is_some_and(|variants| {
+                    variants.iter().filter(|v| v["removed"] != true).all(|v| {
+                        v["fields"].as_array().is_some_and(|fields| {
+                            fields
+                                .iter()
+                                .all(|f| schema_node_is_key(f, definitions, active))
+                        })
+                    })
+                }),
+                Some(2) => schema_node_is_key(&def["body"], definitions, active),
+                _ => false,
+            };
+            active[index] = false;
+            ok
+        }
+        _ => false,
+    }
+}
+
+fn schema_node_supports_key_of(
+    expr: &serde_json::Value,
+    definitions: &[serde_json::Value],
+    active: &mut [bool],
+) -> bool {
+    match expr[0].as_u64() {
+        Some(0 | 1 | 3..=10 | 13) => true,
+        Some(14) => expr[1][0].as_u64() == Some(3),
+        Some(18) => expr[1].as_array().is_some_and(|parts| {
+            parts
+                .iter()
+                .all(|p| schema_node_supports_key_of(p, definitions, active))
+        }),
+        Some(21) => schema_node_supports_key_of(&expr[1], definitions, active),
+        Some(19) => {
+            let Some(index) = expr[1].as_u64().and_then(|i| usize::try_from(i).ok()) else {
+                return false;
+            };
+            let Some(def) = definitions.get(index) else {
+                return false;
+            };
+            if active[index] {
+                return false;
+            }
+            active[index] = true;
+            let ok = match def["kind"].as_u64() {
+                Some(0) => def["body"].as_array().is_some_and(|fields| {
+                    fields
+                        .iter()
+                        .filter(|f| f["removed"] != true)
+                        .all(|f| schema_node_supports_key_of(&f["type"], definitions, active))
+                }),
+                Some(2) => schema_node_supports_key_of(&def["body"], definitions, active),
+                _ => false,
+            };
+            active[index] = false;
+            ok
+        }
+        _ => false,
+    }
+}
+
 impl<'a> BindingEntry<'a> {
+    pub fn entry_name(&self) -> &str {
+        self.path.last().map(String::as_str).unwrap_or("")
+    }
+
+    pub fn module_path(&self) -> &[String] {
+        self.path
+            .split_last()
+            .map(|(_, module)| module)
+            .unwrap_or(&[])
+    }
+
     fn new(entry: &'a Exported, path: Vec<String>) -> Result<Self, Error> {
         let result = || Schema::read(&entry.result);
         let binding = match (entry.kind, entry.recovery) {

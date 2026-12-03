@@ -694,3 +694,137 @@ fn sdk_compute_loader_fits_release_ceiling() {
         "scalar compute index.js + codec.js is {size} bytes, ceiling {ceiling}"
     );
 }
+
+#[test]
+fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
+    let mut tx = entry("main", "write_note");
+    tx.kind = EntryKind::Transact;
+    tx.recovery = Some(Recovery::Recovered);
+    tx.args = scalar(13);
+    tx.result = vec![3, 0, 0, 0, 0, 17, 5, 13];
+
+    let mut granted = entry("main", "secret_ping");
+    granted.kind = EntryKind::Granted;
+    granted.args = scalar(0);
+    granted.result = scalar(6);
+
+    // Query with:
+    //  slot 0: composite ordered Desc key `(u32, Desc[String])` (Hirsel `key` + `key_of`)
+    //  slot 1: non-key composite ordered suffix `(String, f64)` (NO Hirsel `key` bound -> SuffixSlot!)
+    //  slot 2: Cell[u64]
+    let mut desc_key = vec![4, 0, 0, 0, 0, 18, 2, 0, 0, 0, 5, 21, 13];
+    let mut desc_key_json = vec![3, 0, 0, 0, 0, 18, 2, 0, 0, 0, 5, 13];
+    let mut non_key = vec![4, 0, 0, 0, 0, 18, 2, 0, 0, 0, 13, 12];
+    let mut non_key_json = vec![3, 0, 0, 0, 0, 18, 2, 0, 0, 0, 13, 12];
+    let mut query = entry("main", "board");
+    query.kind = EntryKind::Query;
+    query.args = scalar(0);
+    query.value = scalar(0);
+    query.slots = vec![
+        ExportedSlot {
+            name: "ranked".into(),
+            kind: SlotKind::Table,
+            key: std::mem::take(&mut desc_key),
+            key_json: std::mem::take(&mut desc_key_json),
+            value: scalar(13),
+        },
+        ExportedSlot {
+            name: "scores".into(),
+            kind: SlotKind::Table,
+            key: std::mem::take(&mut non_key),
+            key_json: std::mem::take(&mut non_key_json),
+            value: scalar(6),
+        },
+        ExportedSlot {
+            name: "counter".into(),
+            kind: SlotKind::Cell,
+            key: vec![],
+            key_json: scalar(0),
+            value: scalar(6),
+        },
+    ];
+
+    // Event feed
+    let mut ev_result = Vec::new();
+    blob(&mut ev_result, b"hirsel.event.v1");
+    blob(&mut ev_result, &scalar(0));
+    ev_result.extend_from_slice(&0u32.to_le_bytes());
+    blob(&mut ev_result, &scalar(13));
+    let mut event = entry("main", "updates");
+    event.kind = EntryKind::Event;
+    event.args = scalar(0);
+    event.args_fp = codec_fingerprint(&event.args);
+    event.result = ev_result;
+    event.result_fp = codec_fingerprint(&event.result);
+    event.value = scalar(0);
+
+    // Second module entry sharing leaf name `board` to test collision-free disambiguation
+    let other_compute = entry("extra", "board");
+
+    let description = Describe {
+        digest: vec![1, 2, 3],
+        target: "x86_64-unknown-linux-gnu".into(),
+        n_place: 16_777_216,
+        revision: vec![9; 32],
+        exported: vec![tx, granted, query, event, other_compute],
+        tables: vec![],
+        bindings: vec![],
+        hooks: vec![],
+        bucket_cutover: false,
+    };
+
+    let files = generate_hirsel(&description, "board_sdk").unwrap();
+    assert_eq!(files, generate_hirsel(&description, "board_sdk").unwrap());
+
+    let manifest = &files["hirsel.hcfg"];
+    assert!(manifest.contains("name: \"local/board_sdk\""));
+    assert!(manifest.contains("Toolchain(package: \"std\", major: 1, authority: [])"));
+    assert!(manifest.contains("Toolchain(package: \"runner\", major: 1, authority: [])"));
+    assert!(!manifest.contains("store"));
+
+    let source = &files["place.hirsel"];
+    // Must never link server selectors, registries, or store tables.
+    for forbidden in [
+        "runner.table_slot",
+        "runner.Slots",
+        "runner.feed(",
+        "code.describe",
+        "store.",
+    ] {
+        assert!(
+            !source.contains(forbidden),
+            "unexpected {forbidden} in:\n{source}"
+        );
+    }
+    // Disambiguated entry names (`main_board` vs `extra_board`), typed APIs, pending & acknowledge.
+    assert!(source.contains("pub fn subscribe_main_board("));
+    assert!(source.contains("pub fn write_note("));
+    assert!(source.contains("pub fn start_write_note("));
+    assert!(source.contains("pub fn settle_write_note("));
+    assert!(source.contains("pub fn secret_ping("));
+    assert!(source.contains("pub fn subscribe_updates("));
+    assert!(source.contains("pub fn decode_updates_event("));
+    assert!(source.contains("pub fn pending(api: Api)"));
+    assert!(source.contains("pub fn acknowledge(mut api: Api,"));
+    // Desc composite key uses KeyedSlot + Arc[Row[K, V]]
+    assert!(source.contains("pub type MainBoardSlot0Key = (u32, std.codec.Desc[String])"));
+    assert!(source.contains("pub fn ranked_rows(i: MainBoardImage) -> View[List[Arc[runner.client.Row[MainBoardSlot0Key,"));
+    assert!(source.contains("pub fn ranked_map(i: MainBoardImage) -> View[Map[MainBoardSlot0Key, Arc[runner.client.Row[MainBoardSlot0Key,"));
+    assert!(source.contains("pub fn get_ranked(i: MainBoardImage, key: MainBoardSlot0Key)"));
+    // Non-key composite ordered suffix `(String, f64)` uses SuffixSlot indexed by canonical Bytes!
+    assert!(source.contains("pub type MainBoardSlot1Key = (String, f64)"));
+    assert!(source.contains("runner.client.SuffixSlot[MainBoardSlot1Key, MainBoardSlot1Row]"));
+    assert!(source.contains("pub fn scores_map(i: MainBoardImage) -> View[Map[Bytes, Arc[runner.client.Row[MainBoardSlot1Key,"));
+    assert!(source.contains("pub fn get_scores(i: MainBoardImage, key: MainBoardSlot1Key) -> Option[View[MainBoardSlot1Row]] in i {"));
+    assert!(source.contains("encode_key_e2_s1(key)"));
+    assert!(source.contains("runner.client.decode_cell_slot(rows, 2u16)?"));
+
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("board-sdk");
+    write_hirsel(&description, &out).unwrap();
+    assert!(out.join("hirsel.hcfg").is_file());
+    assert!(out.join("place.hirsel").is_file());
+    // Atomic republish overwrites cleanly, while invalid package names are refused.
+    write_hirsel(&description, &out).unwrap();
+    assert!(write_hirsel(&description, &dir.path().join("runner")).is_err());
+}

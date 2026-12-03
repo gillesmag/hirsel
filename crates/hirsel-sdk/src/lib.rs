@@ -12,6 +12,7 @@ pub mod binding;
 mod browser;
 pub mod compute;
 pub mod contract;
+pub mod hirsel;
 mod protocol;
 mod publish;
 mod rust;
@@ -823,6 +824,19 @@ pub fn write_rust_remote(
     out: &Path,
 ) -> Result<(), Error> {
     rust::write(&BindingIr::from_describe(describe)?, frame_schema, out)
+}
+
+/// Generate a typed native Hirsel Place binding package in memory from Describe.
+pub fn generate_hirsel(
+    describe: &Describe,
+    package_name: &str,
+) -> Result<BTreeMap<String, String>, Error> {
+    hirsel::generate(describe, package_name)
+}
+
+/// Write a typed native Hirsel Place binding package atomically to `out`.
+pub fn write_hirsel(describe: &Describe, out: &Path) -> Result<(), Error> {
+    hirsel::write(describe, out)
 }
 
 fn write_files(files: &BTreeMap<String, String>, out: &Path) -> Result<(), Error> {

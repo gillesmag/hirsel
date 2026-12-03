@@ -2974,7 +2974,7 @@ pub fn read_at[T](r: Reader[T], b: Bytes, start: u64) -> Result[T, DecodeError] 
 // flipped; bool one byte, 0 or 1; String and Bytes their bytes with each 0x00 written
 // 0x00 0xff, then 0x00 0x00. A key schema is a schema whose version byte is 4.
 /// Reverses the order of its value. Value codecs write the wrapped value.
-pub type Desc[T]: codec + key + ordered via T(to: desc_value, from: make_desc) {
+pub type Desc[T]: codec + key + ordered + shareable + send via T(to: desc_value, from: make_desc) {
     value: T
 }
 

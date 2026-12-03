@@ -72,7 +72,7 @@ impl Options {
         }
         if matches!(
             invocation.command.name,
-            "sdk ts" | "sdk swift" | "sdk swift-remote" | "sdk rust-remote"
+            "sdk ts" | "sdk hirsel" | "sdk swift" | "sdk swift-remote" | "sdk rust-remote"
         ) && out.is_none()
         {
             return Err(format!("{} requires --output DIR", invocation.command.name).into());
@@ -139,6 +139,13 @@ pub(crate) fn write_protocol(request: Request<Opt>) -> Result<(), Error> {
     } else {
         hirsel_sdk::write_ts_protocol(FRAME_SCHEMA, Path::new(&out))
     }
+}
+
+pub(crate) fn run_hirsel(options: Options) -> Result<i32, Error> {
+    launch_and_generate(options, describe, |description, out| {
+        let out = out.ok_or("sdk hirsel requires --output DIR")?;
+        hirsel_sdk::write_hirsel(&description, &out)
+    })
 }
 
 pub(crate) fn run_rust_remote(options: Options) -> Result<i32, Error> {
@@ -288,6 +295,9 @@ mod tests {
         }
         assert!(parse(&["sdk", "ts", "server"]).is_err());
         assert!(parse(&["sdk", "js", "server", "--output", "bindings"]).is_err());
+        let hirsel_opts = parse(&["sdk", "hirsel", "server", "-o", "place_sdk"]).unwrap();
+        assert_eq!(hirsel_opts.out, Some(PathBuf::from("place_sdk")));
+        assert!(parse(&["sdk", "hirsel", "server"]).is_err());
     }
     #[test]
     fn sdk_command_does_not_write_after_a_describe_error() {

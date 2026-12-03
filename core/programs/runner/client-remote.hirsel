@@ -1,0 +1,801 @@
+// Remote Place binding support: entry keys and codecs without server selectors or granted bodies,
+// zero-copy Arc-backed decoded slots, and tracked pending intents with explicit acknowledgement.
+/// One decoded row in a Place subscription slot. Both the ordered row list and the lookup map
+/// share each immutable `Arc[Row[K, V]]` allocation.
+pub type Row[K: shareable + send, V: shareable + send]: shareable + send {
+    key: K,
+    value: V
+}
+
+pub type Currency: key + shareable + send = Restored | Current
+
+pub type SubscriptionState[I] = Pending | Ready(Currency, I) | Ended(runner.Outcome)
+
+type KeyedSlotData[K: key + shareable + send, V: shareable + send]: shareable + send {
+    rows: List[Arc[Row[K, V]]],
+    by_key: Map[K, Arc[Row[K, V]]]
+}
+
+/// An immutable decoded slot indexed by typed Hirsel key `K`.
+pub opaque type KeyedSlot[K: key + shareable + send, V: shareable + send]: shareable + send {
+    data: Arc[KeyedSlotData[K, V]]
+}
+
+type SuffixSlotData[K: shareable + send, V: shareable + send]: shareable + send {
+    rows: List[Arc[Row[K, V]]],
+    by_suffix: Map[Bytes, Arc[Row[K, V]]]
+}
+
+/// An immutable decoded slot indexed by canonical ordered suffix `Bytes`, for keys whose SEM-10
+/// ordered codec exists without a Hirsel `key` bound.
+pub opaque type SuffixSlot[K: shareable + send, V: shareable + send]: shareable + send {
+    data: Arc[SuffixSlotData[K, V]]
+}
+
+pub fn empty_keyed_slot[K: key + shareable + send, V: shareable + send]() -> KeyedSlot[K, V] {
+    KeyedSlot(data: arc.new(KeyedSlotData(rows: list.new(), by_key: map.new())))
+}
+
+pub fn share_keyed_slot[K: key + shareable + send, V: shareable + send](slot: KeyedSlot[K, V]) ->
+    KeyedSlot[K, V] noalloc {
+    KeyedSlot(data: arc.share(slot.data))
+}
+
+pub fn keyed_slot_rows[K: key + shareable + send, V: shareable + send](slot: KeyedSlot[K, V]) ->
+    View[List[Arc[Row[K, V]]]] in slot noalloc {
+    view slot.data.rows
+}
+
+pub fn keyed_slot_map[K: key + shareable + send, V: shareable + send](slot: KeyedSlot[K, V]) ->
+    View[Map[K, Arc[Row[K, V]]]] in slot noalloc {
+    view slot.data.by_key
+}
+
+pub fn keyed_slot_get[K: key + shareable + send, V: shareable + send](slot: KeyedSlot[K, V],
+    k: K) -> Option[View[V]] in slot noalloc {
+    match map.get(slot.data.by_key, k) {
+        Some(row) => Some(view row.value),
+        None => None,
+    }
+}
+
+pub fn empty_suffix_slot[K: shareable + send, V: shareable + send]() -> SuffixSlot[K, V] {
+    SuffixSlot(data: arc.new(SuffixSlotData(rows: list.new(), by_suffix: map.new())))
+}
+
+pub fn share_suffix_slot[K: shareable + send, V: shareable + send](slot: SuffixSlot[K, V]) ->
+    SuffixSlot[K, V] noalloc {
+    SuffixSlot(data: arc.share(slot.data))
+}
+
+pub fn suffix_slot_rows[K: shareable + send, V: shareable + send](slot: SuffixSlot[K, V]) -> View[
+    List[Arc[Row[K, V]]]] in slot noalloc {
+    view slot.data.rows
+}
+
+pub fn suffix_slot_map[K: shareable + send, V: shareable + send](slot: SuffixSlot[K, V]) -> View[
+    Map[Bytes, Arc[Row[K, V]]]] in slot noalloc {
+    view slot.data.by_suffix
+}
+
+pub fn suffix_slot_get[K: shareable + send, V: shareable + send](slot: SuffixSlot[K, V],
+    suffix: Bytes) -> Option[View[V]] in slot noalloc {
+    match map.get(slot.data.by_suffix, suffix) {
+        Some(row) => Some(view row.value),
+        None => None,
+    }
+}
+
+pub fn remote_entry_key(identity: Bytes, args_fp: u64, result_fp: u64, recovery: Option[
+    runner.Recovery]) -> Bytes {
+    runner.entry_key(view identity, args_fp, result_fp, recovery)
+}
+
+pub fn remote_callee[A: codec, R: codec](identity: Bytes, args_fp: u64, result_fp: u64,
+    kind: runner.Kind, recovery: Option[runner.Recovery]) -> Callee[A, R] {
+    let key = runner.entry_key(view identity, args_fp, result_fp, recovery)
+    let local = match recovery {
+        Some(Recovered) => false,
+        Some(_) => kind == Transact,
+        None => false,
+    }
+    Callee(key: take key, kind: kind, local: local, args: std.codec.of(), reply: std.codec.of())
+}
+
+pub fn remote_view_entry[A: codec, R: codec](identity: Bytes, args_fp: u64, result_fp: u64,
+    take row_checks: List[runner.RowCheck]) -> ViewEntry[A, R] {
+    let key = runner.entry_key(view identity, args_fp, result_fp, None)
+    ViewEntry(callee: Callee(key: take key, kind: Query, local: false, args: std.codec.of(),
+        reply: std.codec.of()), row_checks: take row_checks)
+}
+
+pub fn remote_event_entry[K: codec, R: codec, P: codec](identity: Bytes, args_fp: u64,
+    result_fp: u64, take row_checks: List[runner.RowCheck]) -> EventEntry[K, R, P] {
+    let key = runner.entry_key(view identity, args_fp, result_fp, None)
+    EventEntry(callee: Callee(key: take key, kind: Event, local: false, args: std.codec.of(),
+        reply: std.codec.of()), payload: std.codec.of(), row_checks: take row_checks)
+}
+
+pub fn keyed_row_check[K, V: codec](_key: std.codec.Key[K], _value: std.codec.Codec[V]) ->
+    runner.RowCheck {
+    fn(row: runner.Row) -> Result[(), std.codec.DecodeError] {
+        if list.len(row.key) < 4u64 {
+            return Error(Invalid(0u64))
+        }
+        let ordered_key: std.codec.Key[K] = std.codec.key_of()
+        let _ = std.codec.decode_key(ordered_key, list.slice(row.key, 4u64, list.len(row.key)))?
+        if let Some(raw) = view row.value {
+            let codec: std.codec.Codec[V] = std.codec.of()
+            std.codec.validate(codec, raw)?
+        }
+        Ok(())
+    }
+}
+
+pub fn cell_row_check[V: codec](_value: std.codec.Codec[V]) -> runner.RowCheck {
+    fn(row: runner.Row) -> Result[(), std.codec.DecodeError] {
+        if list.len(row.key) != 4u64 {
+            return Error(Invalid(0u64))
+        }
+        if let Some(raw) = view row.value {
+            let codec: std.codec.Codec[V] = std.codec.of()
+            std.codec.validate(codec, raw)?
+        }
+        Ok(())
+    }
+}
+
+pub fn validate_row_value[V: codec](codec: std.codec.Codec[V], row: runner.Row) -> Result[(),
+    std.codec.DecodeError] {
+    if let Some(raw) = view row.value {
+        std.codec.validate(codec, raw)?
+    }
+    Ok(())
+}
+
+pub fn subscribe_query_visiting[A: codec, R](mut c: Client, e: ViewEntry[A, R], take a: A,
+    within_ms: u64, visit: EventVisitor) -> Result[Subscription[R], CallError] waits {
+    subscribe_visiting(mut c, e.callee, take a, e.row_checks, None, within_ms, visit)
+}
+
+pub fn current_state[R](c: Client, handle: Subscription[R], version: u64) -> Result[
+    SubscriptionState[Seen[R]], CallError] {
+    match current(c, handle, version) {
+        Ok(Some(take seen)) => Ok(Ready(Current, take seen)),
+        Ok(None) => Ok(Pending),
+        Error(SubscriptionEnded(take why)) => Ok(Ended(take why)),
+        Error(take other) => Error(take other),
+    }
+}
+
+pub fn track_event[R, P](mut images: PublicationState, slot: u32, take arg: Bytes,
+    reply: std.codec.Codec[R], row_checks: List[runner.RowCheck], payload: std.codec.Codec[P]) ->
+    u32 {
+    track(mut images, slot, take arg, reply, row_checks, Some(validator(payload)))
+}
+
+pub fn publication_value[R](images: PublicationState, id: u32, reply: std.codec.Codec[R]) -> Result[
+    Option[R], PublicationError] {
+    let Some(s) = map.get(images.subs, id) else {
+        return Error(gone(images, id))
+    }
+    let Some(raw) = view s.value else {
+        return Ok(None)
+    }
+    let value = std.codec.decode(reply, raw) ?=> Decode
+    Ok(Some(take value))
+}
+
+pub fn publication_ended(images: PublicationState, id: u32) -> Option[runner.Outcome] {
+    match map.get(images.ended, id) {
+        Some(why) => Some(clone(why)),
+        None => None,
+    }
+}
+
+pub fn decode_outcome[R: codec](codec: std.codec.Codec[R], outcome: runner.Outcome) -> Result[
+    Answer[R], std.codec.DecodeError] {
+    match outcome {
+        Returned(raw) => {
+            let value = std.codec.decode(codec, raw)?
+            Ok(Returned(take value))
+        },
+        Failed(fault) => Ok(Failed(clone(fault))),
+        Refused(why) => Ok(Refused(why)),
+        Abandoned => Ok(Abandoned),
+        InDoubt => Error(Invalid(0u64)),
+    }
+}
+
+fn collect_slot_rows[K: shareable + send, V: codec + shareable + send](rows: List[runner.Row],
+    slot_ordinal: u16, exact_prefix: bool, decode_key: scoped fn(Bytes) -> Result[K,
+    std.codec.DecodeError]) -> Result[List[(Bytes, Arc[Row[K, V]])], std.codec.DecodeError] {
+    let value_codec: std.codec.Codec[V] = std.codec.of()
+    let mut staged: Map[Bytes, Arc[Row[K, V]]] = map.new()
+    for row in rows {
+        if row.slot != slot_ordinal {
+            continue
+        }
+        let key_len = list.len(row.key)
+        if exact_prefix {
+            if key_len != 4u64 {
+                return Error(Invalid(0u64))
+            }
+        } else if key_len < 4u64 {
+            return Error(Invalid(0u64))
+        }
+        let suffix = list.slice(row.key, 4u64, key_len)
+        let decoded_key = decode_key(suffix)?
+        match view row.value {
+            Some(raw) => {
+                let decoded_val = std.codec.decode(value_codec, raw)?
+                let entry = arc.new(Row(key: take decoded_key, value: take decoded_val))
+                map.insert(mut staged, clone(suffix), take entry)
+            },
+            None => {
+                let _ = map.remove(mut staged, suffix)
+            },
+        }
+    }
+    let mut pairs: List[(Bytes, Arc[Row[K, V]])] = list.with_capacity(map.len(staged))
+    for (suffix, entry) in staged {
+        list.push(mut pairs, (clone(suffix), arc.share(entry)))
+    }
+    std.list.sort(mut pairs, fn(a: (Bytes, Arc[Row[K, V]]), b: (Bytes, Arc[Row[K, V]])) -> Order {
+        list.compare_bytes(a.0, b.0)
+    })
+    Ok(take pairs)
+}
+
+pub fn decode_keyed_slot[K: key + shareable + send, V: codec + shareable + send](rows: List[
+    runner.Row], slot_ordinal: u16) -> Result[KeyedSlot[K, V], std.codec.DecodeError] {
+    let ordered: std.codec.Key[K] = std.codec.key_of()
+    decode_keyed_slot_with(rows, slot_ordinal, scoped fn(suffix: Bytes) -> Result[K,
+        std.codec.DecodeError] {
+        std.codec.decode_key(ordered, suffix)
+    })
+}
+
+pub fn decode_keyed_slot_with[K: key + shareable + send, V: codec + shareable + send](rows: List[
+    runner.Row], slot_ordinal: u16, decode_key: scoped fn(Bytes) -> Result[K,
+    std.codec.DecodeError]) -> Result[KeyedSlot[K, V], std.codec.DecodeError] {
+    let pairs: List[(Bytes, Arc[Row[K, V]])] = collect_slot_rows(rows, slot_ordinal, false,
+        decode_key)?
+    let mut ordered_list: List[Arc[Row[K, V]]] = list.with_capacity(list.len(pairs))
+    let mut by_key: Map[K, Arc[Row[K, V]]] = map.new()
+    for take pair in take pairs {
+        let (_, take entry) = take pair
+        let key: K = clone(entry.key)
+        list.push(mut ordered_list, arc.share(entry))
+        map.insert(mut by_key, take key, take entry)
+    }
+    Ok(KeyedSlot(data: arc.new(KeyedSlotData(rows: take ordered_list, by_key: take by_key))))
+}
+
+pub fn decode_cell_slot[V: codec + shareable + send](rows: List[runner.Row], slot_ordinal: u16) ->
+    Result[KeyedSlot[(), V], std.codec.DecodeError] {
+    let pairs: List[(Bytes, Arc[Row[(), V]])] = collect_slot_rows(rows, slot_ordinal, true,
+        scoped fn(_suffix: Bytes) -> Result[(), std.codec.DecodeError] {
+        Ok(())
+    })?
+    let mut ordered_list: List[Arc[Row[(), V]]] = list.with_capacity(list.len(pairs))
+    let mut by_key: Map[(), Arc[Row[(), V]]] = map.new()
+    for take pair in take pairs {
+        let (_, take entry) = take pair
+        list.push(mut ordered_list, arc.share(entry))
+        map.insert(mut by_key, (), take entry)
+    }
+    Ok(KeyedSlot(data: arc.new(KeyedSlotData(rows: take ordered_list, by_key: take by_key))))
+}
+
+pub fn decode_suffix_slot[K: shareable + send, V: codec + shareable + send](rows: List[runner.Row],
+    slot_ordinal: u16, decode_key: scoped fn(Bytes) -> Result[K, std.codec.DecodeError]) -> Result[
+    SuffixSlot[K, V], std.codec.DecodeError] {
+    let pairs: List[(Bytes, Arc[Row[K, V]])] = collect_slot_rows(rows, slot_ordinal, false,
+        decode_key)?
+    let mut ordered_list: List[Arc[Row[K, V]]] = list.with_capacity(list.len(pairs))
+    let mut by_suffix: Map[Bytes, Arc[Row[K, V]]] = map.new()
+    for take pair in take pairs {
+        let (take suffix, take entry) = take pair
+        list.push(mut ordered_list, arc.share(entry))
+        map.insert(mut by_suffix, take suffix, take entry)
+    }
+    Ok(SuffixSlot(data: arc.new(SuffixSlotData(rows: take ordered_list,
+        by_suffix: take by_suffix))))
+}
+
+// Ordered-key primitive encoders and decoders matching SEM-10 and sdk_codec.js for keys outside
+// `std.codec.key_of()`.
+pub fn key_put_byte(mut out: Bytes, b: u8, inv: bool) {
+    list.push(mut out, if inv {
+        b ^ 255u8
+    } else {
+        b
+    })
+}
+
+pub fn key_take_byte(b: Bytes, mut at: u64, inv: bool) -> Result[u8, std.codec.DecodeError] {
+    if at >= list.len(b) {
+        return Error(Truncated(at))
+    }
+    let raw = b[at]
+    at += 1u64
+    Ok(if inv {
+        raw ^ 255u8
+    } else {
+        raw
+    })
+}
+
+pub fn key_put_bool(mut out: Bytes, x: bool, inv: bool) {
+    key_put_byte(mut out, if x {
+        1u8
+    } else {
+        0u8
+    }, inv)
+}
+
+pub fn key_take_bool(b: Bytes, mut at: u64, inv: bool) -> Result[bool, std.codec.DecodeError] {
+    let origin = at
+    let byte = key_take_byte(b, mut at, inv)?
+    if byte > 1u8 {
+        return Error(Invalid(origin))
+    }
+    Ok(byte == 1u8)
+}
+
+pub fn key_put_u16(mut out: Bytes, x: u16, inv: bool) {
+    let v = if inv {
+        x ^ 65535u16
+    } else {
+        x
+    }
+    list.put_word_be(mut out, v)
+}
+
+pub fn key_take_u16(b: Bytes, mut at: u64, inv: bool) -> Result[u16, std.codec.DecodeError] {
+    if list.len(b) < at + 2u64 {
+        return Error(Truncated(at))
+    }
+    let raw: u16 = list.word_be(b, at)
+    at += 2u64
+    Ok(if inv {
+        raw ^ 65535u16
+    } else {
+        raw
+    })
+}
+
+pub fn key_put_u32(mut out: Bytes, x: u32, inv: bool) {
+    let v = if inv {
+        x ^ 4294967295u32
+    } else {
+        x
+    }
+    list.put_word_be(mut out, v)
+}
+
+pub fn key_take_u32(b: Bytes, mut at: u64, inv: bool) -> Result[u32, std.codec.DecodeError] {
+    if list.len(b) < at + 4u64 {
+        return Error(Truncated(at))
+    }
+    let raw: u32 = list.word_be(b, at)
+    at += 4u64
+    Ok(if inv {
+        raw ^ 4294967295u32
+    } else {
+        raw
+    })
+}
+
+pub fn key_put_u64(mut out: Bytes, x: u64, inv: bool) {
+    let v = if inv {
+        x ^ 18446744073709551615u64
+    } else {
+        x
+    }
+    list.put_word_be(mut out, v)
+}
+
+pub fn key_take_u64(b: Bytes, mut at: u64, inv: bool) -> Result[u64, std.codec.DecodeError] {
+    if list.len(b) < at + 8u64 {
+        return Error(Truncated(at))
+    }
+    let raw: u64 = list.word_be(b, at)
+    at += 8u64
+    Ok(if inv {
+        raw ^ 18446744073709551615u64
+    } else {
+        raw
+    })
+}
+
+pub fn key_put_i8(mut out: Bytes, x: i8, inv: bool) {
+    let bits: u8 = int.truncate(x)
+    key_put_byte(mut out, bits ^ 128u8, inv)
+}
+
+pub fn key_take_i8(b: Bytes, mut at: u64, inv: bool) -> Result[i8, std.codec.DecodeError] {
+    let raw = key_take_byte(b, mut at, inv)?
+    Ok(int.truncate(raw ^ 128u8))
+}
+
+pub fn key_put_i16(mut out: Bytes, x: i16, inv: bool) {
+    let bits: u16 = int.truncate(x)
+    key_put_u16(mut out, bits ^ 32768u16, inv)
+}
+
+pub fn key_take_i16(b: Bytes, mut at: u64, inv: bool) -> Result[i16, std.codec.DecodeError] {
+    let raw = key_take_u16(b, mut at, inv)?
+    Ok(int.truncate(raw ^ 32768u16))
+}
+
+pub fn key_put_i32(mut out: Bytes, x: i32, inv: bool) {
+    let bits: u32 = int.truncate(x)
+    key_put_u32(mut out, bits ^ 2147483648u32, inv)
+}
+
+pub fn key_take_i32(b: Bytes, mut at: u64, inv: bool) -> Result[i32, std.codec.DecodeError] {
+    let raw = key_take_u32(b, mut at, inv)?
+    Ok(int.truncate(raw ^ 2147483648u32))
+}
+
+pub fn key_put_i64(mut out: Bytes, x: i64, inv: bool) {
+    let bits: u64 = int.truncate(x)
+    key_put_u64(mut out, bits ^ 9223372036854775808u64, inv)
+}
+
+pub fn key_take_i64(b: Bytes, mut at: u64, inv: bool) -> Result[i64, std.codec.DecodeError] {
+    let raw = key_take_u64(b, mut at, inv)?
+    Ok(int.truncate(raw ^ 9223372036854775808u64))
+}
+
+pub fn key_put_count(mut out: Bytes, n: u32, inv: bool) {
+    let v = if inv {
+        n ^ 4294967295u32
+    } else {
+        n
+    }
+    list.put_word_le(mut out, v)
+}
+
+pub fn key_take_count(b: Bytes, mut at: u64, inv: bool) -> Result[u32, std.codec.DecodeError] {
+    if list.len(b) < at + 4u64 {
+        return Error(Truncated(at))
+    }
+    let raw: u32 = list.word_le(b, at)
+    at += 4u64
+    Ok(if inv {
+        raw ^ 4294967295u32
+    } else {
+        raw
+    })
+}
+
+fn key_put_codec_fixed[T: codec](mut out: Bytes, x: T, inv: bool) {
+    let origin = list.len(out)
+    let codec: std.codec.Codec[T] = std.codec.of()
+    result.unwrap(std.codec.encode(codec, mut out, x))
+    if inv {
+        for i in origin .. list.len(out) {
+            let byte = out[i] ^ 255u8
+            let _ = list.set(mut out, i, byte)
+        }
+    }
+}
+
+fn key_take_codec_fixed[T: codec](b: Bytes, mut at: u64, width: u64, inv: bool) -> Result[T,
+    std.codec.DecodeError] {
+    if list.len(b) < at + width {
+        return Error(Truncated(at))
+    }
+    let mut raw: Bytes = clone(list.slice(b, at, at + width))
+    if inv {
+        for i in 0u64 .. width {
+            let byte = raw[i] ^ 255u8
+            let _ = list.set(mut raw, i, byte)
+        }
+    }
+    let codec: std.codec.Codec[T] = std.codec.of()
+    let val = std.codec.decode(codec, raw)?
+    at += width
+    Ok(take val)
+}
+
+pub fn key_put_char(mut out: Bytes, x: char, inv: bool) {
+    key_put_codec_fixed(mut out, x, inv)
+}
+
+pub fn key_take_char(b: Bytes, mut at: u64, inv: bool) -> Result[char, std.codec.DecodeError] {
+    key_take_codec_fixed(b, mut at, 4u64, inv)
+}
+
+pub fn key_put_f32(mut out: Bytes, x: f32, inv: bool) {
+    key_put_codec_fixed(mut out, x, inv)
+}
+
+pub fn key_take_f32(b: Bytes, mut at: u64, inv: bool) -> Result[f32, std.codec.DecodeError] {
+    key_take_codec_fixed(b, mut at, 4u64, inv)
+}
+
+pub fn key_put_f64(mut out: Bytes, x: f64, inv: bool) {
+    key_put_codec_fixed(mut out, x, inv)
+}
+
+pub fn key_take_f64(b: Bytes, mut at: u64, inv: bool) -> Result[f64, std.codec.DecodeError] {
+    key_take_codec_fixed(b, mut at, 8u64, inv)
+}
+
+pub fn key_put_bytes(mut out: Bytes, x: Bytes, inv: bool) {
+    for byte in x {
+        key_put_byte(mut out, byte, inv)
+        if byte == 0u8 {
+            key_put_byte(mut out, 255u8, inv)
+        }
+    }
+    key_put_byte(mut out, 0u8, inv)
+    key_put_byte(mut out, 0u8, inv)
+}
+
+pub fn key_take_bytes(b: Bytes, mut at: u64, inv: bool) -> Result[Bytes, std.codec.DecodeError] {
+    let mut raw: Bytes = list.new()
+    loop {
+        let byte = key_take_byte(b, mut at, inv)?
+        if byte != 0u8 {
+            list.push(mut raw, byte)
+        } else {
+            let next = key_take_byte(b, mut at, inv)?
+            if next == 0u8 {
+                return Ok(take raw)
+            }
+            if next != 255u8 {
+                return Error(Invalid(at - 1u64))
+            }
+            list.push(mut raw, 0u8)
+        }
+    }
+}
+
+pub fn key_put_string(mut out: Bytes, x: String, inv: bool) {
+    key_put_bytes(mut out, string.as_bytes(x), inv)
+}
+
+pub fn key_take_string(b: Bytes, mut at: u64, inv: bool) -> Result[String, std.codec.DecodeError] {
+    let origin = at
+    let raw = key_take_bytes(b, mut at, inv)?
+    match string.from_utf8(take raw) {
+        Ok(take text) => Ok(take text),
+        Error(_) => Error(Utf8(origin)),
+    }
+}
+
+pub fn key_finish_decode(b: Bytes, at: u64) -> Result[(), std.codec.DecodeError] {
+    if at != list.len(b) {
+        return Error(Trailing(at))
+    }
+    Ok(())
+}
+
+// Tracked pending intents and explicit acknowledgement over `client.start` / `client.finished`.
+pub type IntentId: codec + key + ordered + shareable + send {
+    id: u64
+}
+
+pub type PendingPhase: send = InFlight | Unsettled | Retained(runner.Outcome, u64) | Failed(String)
+
+pub type PendingSummary: send {
+    intent: IntentId,
+    entry_name: String,
+    entry_key: Bytes,
+    phase: PendingPhase
+}
+
+pub type AcknowledgeError: key + shareable + send = UnknownIntent | NotRetained
+
+pub type Settlement {
+    intent: IntentId,
+    entry_name: String,
+    entry_key: Bytes,
+    result: Result[(runner.Outcome, u64), CallError]
+}
+
+pub opaque type PendingBook {
+    next_id: u64,
+    items: List[PendingSummary],
+    unsettled: Map[u64, Pending]
+}
+
+pub fn pending_book() -> PendingBook {
+    PendingBook(next_id: 1u64, items: list.new(), unsettled: map.new())
+}
+
+pub fn pending_list(book: PendingBook) -> View[List[PendingSummary]] in book noalloc {
+    view book.items
+}
+
+fn find_pending_index(book: PendingBook, id: u64) -> Option[u64] noalloc {
+    let mut i = 0u64
+    let count = list.len(book.items)
+    while i < count {
+        if book.items[i].intent.id == id {
+            return Some(i)
+        }
+        i += 1u64
+    }
+    None
+}
+
+fn remove_pending_at(mut book: PendingBook, index: u64) -> PendingSummary {
+    let mut rebuilt: List[PendingSummary] = list.with_capacity(list.len(book.items) - 1u64)
+    let old = replace(mut book.items, list.new())
+    let mut removed: Option[PendingSummary] = None
+    let mut i = 0u64
+    for take item in take old {
+        if i == index {
+            removed = Some(take item)
+        } else {
+            list.push(mut rebuilt, take item)
+        }
+        i += 1u64
+    }
+    book.items = take rebuilt
+    option.unwrap(take removed)
+}
+
+fn set_pending_phase(mut book: PendingBook, id: u64, take phase: PendingPhase) {
+    let mut rebuilt: List[PendingSummary] = list.with_capacity(list.len(book.items))
+    let old = replace(mut book.items, list.new())
+    let mut next_phase: Option[PendingPhase] = Some(take phase)
+    for take item in take old {
+        if item.intent.id == id {
+            let PendingSummary(intent, entry_name: take entry_name, entry_key: take key_bytes, ..) =
+                take item
+            list.push(mut rebuilt, PendingSummary(intent, entry_name: take entry_name,
+                entry_key: take key_bytes, phase: option.unwrap(replace(mut next_phase, None))))
+        } else {
+            list.push(mut rebuilt, take item)
+        }
+    }
+    book.items = take rebuilt
+}
+
+fn describe_call_error(err: CallError) -> String {
+    match err {
+        Deadline(_) => string.from("Deadline"),
+        Closed => string.from("Closed"),
+        Protocol(why) => clone(why),
+        WindowRefused(_, _) => string.from("WindowRefused"),
+        LocallyUnknown => string.from("LocallyUnknown"),
+        Unsettled(_) => string.from("Unsettled"),
+        Decode(_) => string.from("Decode"),
+        Full(_) => string.from("Full"),
+        ConnectDenied => string.from("ConnectDenied"),
+        ConnectUnavailable(_) => string.from("ConnectUnavailable"),
+        PeerClosed(_) => string.from("PeerClosed"),
+        Incompatible(_) => string.from("Incompatible"),
+        Unbound(_) => string.from("Unbound"),
+        CallerChanged => string.from("CallerChanged"),
+        SubjectTooLong(_, _) => string.from("SubjectTooLong"),
+        Underfunded(_) => string.from("Underfunded"),
+        BindingRevoked => string.from("BindingRevoked"),
+        Backlog(_) => string.from("Backlog"),
+        SubscriptionEnded(_) => string.from("SubscriptionEnded"),
+        Tls(_) => string.from("Tls"),
+        Behind(_) => string.from("Behind"),
+        BookmarkReset => string.from("BookmarkReset"),
+        SealedOffTls => string.from("SealedOffTls"),
+    }
+}
+
+pub fn acknowledge_intent(mut book: PendingBook, intent: IntentId) -> Result[(), AcknowledgeError] {
+    let Some(index) = find_pending_index(book, intent.id) else {
+        return Error(UnknownIntent)
+    }
+    if let InFlight = book.items[index].phase {
+        return Error(NotRetained)
+    }
+    let _ = map.remove(mut book.unsettled, intent.id)
+    let _ = remove_pending_at(mut book, index)
+    Ok(())
+}
+
+pub fn start_tracked[A: codec, R: codec](mut c: Client, mut book: PendingBook, e: Callee[A, R],
+    take entry_name: String, take a: A, deadline_ms: u32) -> Result[IntentId, CallError] waits {
+    let id = book.next_id
+    start(mut c, e, take a, deadline_ms, id)?
+    book.next_id += 1u64
+    let intent = IntentId(id: id)
+    list.push(mut book.items, PendingSummary(intent, entry_name: take entry_name,
+        entry_key: entry_key(e), phase: InFlight))
+    Ok(intent)
+}
+
+pub fn poll_tracked(mut c: Client, mut book: PendingBook) -> Option[Settlement] waits {
+    poll_tracked_visiting(mut c, mut book, ignore_event)
+}
+
+pub fn poll_tracked_visiting(mut c: Client, mut book: PendingBook, visit: EventVisitor) -> Option[
+    Settlement] waits {
+    let Some(take done) = finished_visiting(mut c, visit) else {
+        return None
+    }
+    let Finished(tag, key: take key, result: take raw_result) = take done
+    let intent = IntentId(id: tag)
+    let entry_name = match find_pending_index(book, tag) {
+        Some(index) => clone(book.items[index].entry_name),
+        None => string.from(""),
+    }
+    let settlement_result: Result[(runner.Outcome, u64), CallError] = match take raw_result {
+        Ok(Landed(outcome: take outcome, version)) => {
+            match view outcome {
+                Returned(_) => {
+                    if let Some(index) = find_pending_index(book, tag) {
+                        let _ = remove_pending_at(mut book, index)
+                    }
+                    let _ = map.remove(mut book.unsettled, tag)
+                },
+                _ => {
+                    set_pending_phase(mut book, tag, Retained(clone(outcome), version))
+                },
+            }
+            Ok((take outcome, version))
+        },
+        Error(Unsettled(take pending)) => {
+            let kept: Pending = clone(pending)
+            map.insert(mut book.unsettled, tag, take pending)
+            set_pending_phase(mut book, tag, Unsettled)
+            Error(Unsettled(take kept))
+        },
+        Error(take err) => {
+            set_pending_phase(mut book, tag, Failed(describe_call_error(err)))
+            Error(take err)
+        },
+    }
+    Some(Settlement(intent, entry_name: take entry_name, entry_key: take key,
+        result: take settlement_result))
+}
+
+pub fn settle_tracked[A: codec, R: codec](mut c: Client, mut book: PendingBook, e: Callee[A, R],
+    intent: IntentId, deadline_ms: u32) -> Result[Replied[R], CallError] waits {
+    settle_tracked_visiting(mut c, mut book, e, intent, deadline_ms, ignore_event)
+}
+
+pub fn settle_tracked_visiting[A: codec, R: codec](mut c: Client, mut book: PendingBook, e: Callee[
+    A, R], intent: IntentId, deadline_ms: u32, visit: EventVisitor) -> Result[Replied[R],
+    CallError] waits {
+    let Some(take pending) = map.remove(mut book.unsettled, intent.id) else {
+        return Error(Protocol("settle: intent has no unsettled handle"))
+    }
+    match settle_visiting(mut c, e, take pending, deadline_ms, visit) {
+        Ok(take reply) => {
+            match view reply.answer {
+                Returned(_) => {
+                    if let Some(index) = find_pending_index(book, intent.id) {
+                        let _ = remove_pending_at(mut book, index)
+                    }
+                },
+                Failed(fault) => {
+                    set_pending_phase(mut book, intent.id,
+                        Retained(Failed(clone(fault)), reply.version))
+                },
+                Refused(why) => {
+                    set_pending_phase(mut book, intent.id, Retained(Refused(why), reply.version))
+                },
+                Abandoned => {
+                    set_pending_phase(mut book, intent.id, Retained(Abandoned, reply.version))
+                },
+            }
+            Ok(take reply)
+        },
+        Error(Unsettled(take still_pending)) => {
+            let kept: Pending = clone(still_pending)
+            map.insert(mut book.unsettled, intent.id, take still_pending)
+            set_pending_phase(mut book, intent.id, Unsettled)
+            Error(Unsettled(take kept))
+        },
+        Error(take err) => {
+            set_pending_phase(mut book, intent.id, Failed(describe_call_error(err)))
+            Error(take err)
+        },
+    }
+}

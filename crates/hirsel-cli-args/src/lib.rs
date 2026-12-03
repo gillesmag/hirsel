@@ -505,8 +505,12 @@ commands! {
         Fmt(FmtOption), Many: FmtCheck, FmtStdin, FmtData, Signatures, HELP;
     "explain", "explain RULE|MODULE|debug-lines|primer | explain --list [--json]", "Explain specification rules and find library declarations.";
         Explain(ExplainOption), One: ListRules, HELP, Json;
-    "sdk", "sdk <ts|json|swift|swift-remote|rust-remote|ts-protocol|rust-protocol>", "Export bindings or the schema for a place.";
+    "sdk", "sdk <ts|json|hirsel|swift|swift-remote|rust-remote|ts-protocol|rust-protocol>", "Export bindings or the schema for a place.";
         Simple(NoOption), Namespace: HELP;
+    "sdk hirsel", "sdk hirsel <program> -o DIR [options]", "Generate typed native Hirsel client bindings for a Place.";
+        Sdk(SdkOption), One: Setting as Repeatable,
+            PackageStore, Locked, Offline, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
+            Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store;
     "sdk ts", "sdk ts <program> -o DIR [options]", "Generate TypeScript bindings for a Place or the selected freestanding Wasm exports.";
         Sdk(SdkOption), One: Setting as Repeatable,
             PackageStore, Locked, Offline, Frozen, HELP, SourceCore, SourceStd, CoreProduct,

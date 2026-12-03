@@ -83,6 +83,7 @@ TEST_FILES_ENV = {
         "HIRSEL_COMPILER_WORKER": "//:hirsel-cli-bin-hirsel",
     },
     "hirsel-cli-test-sdk_manifest": {
+        "HIRSEL_PLACE_TEST_INSTALL": "//:place-test-install",
         "HIRSEL_SWIFT_LINK_KIT": "//tools/buck2/native-toolchain:kit",
         "HIRSEL_SWIFT_MAC_RUNTIME": "//:hirsel-core-rt-archives[aarch64-apple-darwin]",
         "HIRSEL_SWIFT_MAC_EMBED": "//:hirsel-core-rt-embed-archives[aarch64-apple-darwin]",

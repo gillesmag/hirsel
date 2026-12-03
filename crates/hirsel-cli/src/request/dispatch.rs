@@ -339,6 +339,7 @@ pub(super) fn run(
             let name = request.command.name;
             let options = crate::sdk_command::Options::read(request)?;
             let status = match name {
+                "sdk hirsel" => crate::sdk_command::run_hirsel(options)?,
                 "sdk swift-remote" => crate::sdk_command::run_swift_remote(options)?,
                 "sdk rust-remote" => crate::sdk_command::run_rust_remote(options)?,
                 _ => crate::sdk_command::run(options)?,

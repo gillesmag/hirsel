@@ -73,6 +73,7 @@ fn sdk_ts_describes_a_library_place() {
     let bytes = std::fs::read(bindings.join("manifest.json")).unwrap();
     assert_eq!(run(&mut sdk("json")), bytes);
     for (kind, directory, file) in [
+        ("hirsel", "hirsel_place", "place.hirsel"),
         ("rust-remote", "rust_place", "Cargo.toml"),
         ("swift-remote", "SwiftPlace", "Package.swift"),
     ] {
@@ -620,4 +621,297 @@ fn copy_tree(from: &Path, to: &Path) {
             std::fs::copy(entry.path(), target).unwrap();
         }
     }
+}
+
+#[test]
+fn sdk_hirsel_compiles_and_round_trips_a_real_place() {
+    let package_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = package_dir.join("../..").canonicalize().unwrap();
+    let hirsel = package_dir
+        .join(env!("CARGO_BIN_EXE_hirsel"))
+        .canonicalize()
+        .unwrap();
+    let runtime = root.join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap());
+    let work = tempfile::tempdir().unwrap();
+    let store = work.path().join("store");
+    let libraries = work.path().join("libraries");
+    let place_dir = packed_consumer_workspace(&root, &libraries);
+
+    let place_src = r#"
+pub type Item: codec + key + shareable + send {
+    title: String,
+    done: bool,
+}
+
+pub type UpdateEvent: codec + key + shareable + send {
+    id: u32,
+    note: String,
+}
+
+type ServerOnlySecret: shareable + send {
+    clock: Clock,
+    salt: u64,
+}
+
+pub type Handles: shareable + send {
+    ranked: store.Table[(u32, std.codec.Desc[String]), Item],
+    counter: store.Cell[u64],
+    notes: store.Table[u32, Option[String]],
+}
+
+pub fn schema(mut declaration: store.Declare) -> Result[Handles, store.Error] {
+    let ranked_decl = store.declare_table(mut declaration, "ranked", (std.codec.key_of() : std.codec.Key[(u32, std.codec.Desc[String])]), (std.codec.of() : std.codec.Codec[Item]))?
+    let ranked = store.finish(mut declaration, take ranked_decl)?
+    let counter = store.declare_cell(mut declaration, "counter", (std.codec.of() : std.codec.Codec[u64]))?
+    let notes_decl = store.declare_table(mut declaration, "notes", std.codec.key_u32(), (std.codec.of() : std.codec.Codec[Option[String]]))?
+    let notes = store.finish(mut declaration, take notes_decl)?
+    Ok(Handles(ranked: take ranked, counter: take counter, notes: take notes))
+}
+
+fn ranked_table(h: Handles) -> store.Table[(u32, std.codec.Desc[String]), Item] { clone(h.ranked) }
+fn counter_cell(h: Handles) -> store.Cell[u64] { clone(h.counter) }
+fn notes_table(h: Handles) -> store.Table[u32, Option[String]] { clone(h.notes) }
+
+fn board_slots() -> Result[runner.Slots[Handles], runner.RegisterError] {
+    let mut s: runner.Slots[Handles] = runner.slots()
+    runner.slot(mut s, "ranked", code.describe(ranked_table))?
+    runner.slot_cell(mut s, "counter", code.describe(counter_cell))?
+    runner.slot(mut s, "notes", code.describe(notes_table))?
+    Ok(take s)
+}
+
+fn board(_tx: store.Tx, h: Handles, take _arg: ()) -> Result[runner.Answer[()], Capacity] {
+    let mut c = runner.covers()
+    result.unwrap(runner.cover(mut c, "ranked", h.ranked, Unbounded, Unbounded))
+    result.unwrap(runner.cover_cell(mut c, "counter", h.counter))
+    result.unwrap(runner.cover(mut c, "notes", h.notes, Unbounded, Unbounded))
+    Ok(runner.Answer(value: (), covers: take c))
+}
+
+fn add_item(mut _tx: store.Tx, _h: Handles, _c: runner.Caller, take item: Item) -> Result[u32, String] {
+    if item.done {
+        return Ok(2u32)
+    }
+    Ok(1u32)
+}
+
+fn updates(_tx: store.Tx, _h: Handles, _c: runner.Caller, take _topic: ()) -> Result[runner.Access[()], Capacity] {
+    Ok(Allow(runner.Answer(value: (), covers: runner.covers())))
+}
+
+fn secret_salt(s: ServerOnlySecret) -> u64 { s.salt + 41u64 }
+
+fn secret_ping(g: ServerOnlySecret, _c: runner.Caller, take x: u64) -> Result[u64, Capacity] waits {
+    host.sleep_until(g.clock, 1u64)
+    Ok(x + secret_salt(g))
+}
+
+pub fn place(mut r: runner.Registry[ServerOnlySecret, Handles]) -> Result[(), runner.RegisterError] {
+    let slots = board_slots()?
+    runner.query(mut r, code.describe(board), take slots, 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(add_item), 65536u64, runner.DEFAULT_STEPS)?
+    runner.event(mut r, runner.feed(code.describe(updates), (std.codec.of() : std.codec.Codec[UpdateEvent])), runner.slots(), 65536u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut r, code.describe(secret_ping), 65536u64, runner.DEFAULT_STEPS)
+}
+"#;
+    let place_manifest = r#"pkg_v1.Package(
+    name: "local/server_place",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("place.hirsel", "main")],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Telemetry, Tasks])),
+        ("runner", Path(package: "runner", major: 1, path: "../runner", authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred, Telemetry])),
+    ],
+)
+"#;
+    std::fs::write(place_dir.join("place.hirsel"), place_src).unwrap();
+    std::fs::write(place_dir.join("hirsel.hcfg"), place_manifest).unwrap();
+    run(Command::new(&hirsel).arg("lock").arg(&place_dir));
+
+    // Generate native Hirsel bindings into an isolated remote workspace (no server_place, no store!).
+    let remote_ws = work.path().join("remote_ws");
+    let place_sdk = remote_ws.join("place_sdk");
+    run(Command::new(&hirsel)
+        .current_dir(&root)
+        .args(["sdk", "hirsel"])
+        .arg(&place_dir)
+        .args([
+            "--locked",
+            "--source-core",
+            "--source-std",
+            "--backend",
+            "cranelift",
+        ])
+        .arg("--libraries")
+        .arg(&libraries)
+        .arg("--runtime")
+        .arg(&runtime)
+        .arg("--store")
+        .arg(&store)
+        .arg("-o")
+        .arg(&place_sdk));
+
+    let gen_manifest = std::fs::read_to_string(place_sdk.join("hirsel.hcfg")).unwrap();
+    let gen_source = std::fs::read_to_string(place_sdk.join("place.hirsel")).unwrap();
+    assert!(gen_manifest.contains("name: \"local/place_sdk\""));
+    assert!(!gen_manifest.contains("store"));
+    assert!(!gen_manifest.contains("server_place"));
+    for forbidden in [
+        "type ServerOnlySecret",
+        "type Handles",
+        "secret_salt",
+        "runner.Slots",
+        "runner.table_slot",
+        "store.",
+    ] {
+        assert!(
+            !gen_source.contains(forbidden),
+            "leaked {forbidden} into generated Hirsel SDK"
+        );
+    }
+
+    // Separate remote UI consumer workspace compiled against the installed toolchain:
+    // ONLY std, runner, and generated place_sdk (no server_place, no store).
+    let install_seed = root
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap())
+        .canonicalize()
+        .unwrap();
+    let install_prefix = work.path().join("install");
+    run(Command::new("/bin/sh")
+        .args([
+            "-c",
+            "mkdir -p \"$2\" && cp -R --reflink=auto \"$1\"/. \"$2\" && chmod -R u+w \"$2\"",
+            "install",
+        ])
+        .arg(&install_seed)
+        .arg(&install_prefix));
+    let installed_hirsel = install_prefix.join("hirsel");
+
+    let consumer_dir = remote_ws.join("remote_ui");
+    std::fs::create_dir_all(&consumer_dir).unwrap();
+    std::fs::write(
+        remote_ws.join("hirsel.hcfg"),
+        "pkg_v1.Workspace(members: [\"place_sdk\", \"remote_ui\"])\n",
+    )
+    .unwrap();
+    let consumer_manifest = r#"pkg_v1.Package(
+    name: "local/remote_ui",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+        ("place_sdk", Path(package: "local/place_sdk", major: 1, path: "../place_sdk", authority: [Net, Clock, Random, Tasks, Secret])),
+    ],
+)
+"#;
+    let pure_consumer_src = r#"
+fn prefixed_key[K](k: K) -> Bytes {
+    let mut raw: Bytes = list.new()
+    list.put_word_be(mut raw, 7u32)
+    let ordered: std.codec.Key[K] = std.codec.key_of()
+    std.codec.encode_key(ordered, mut raw, k)
+    take raw
+}
+
+fn encode_val[V: codec](v: V) -> Bytes {
+    let mut raw: Bytes = list.new()
+    let codec: std.codec.Codec[V] = std.codec.of()
+    result.unwrap(std.codec.encode(codec, mut raw, v))
+    take raw
+}
+
+pub fn main() -> Result[(), Exit] {
+    // 1. Entry keys and entry descriptors exist without linking server_place or store.
+    let keys = place_sdk.place.entry_keys()
+    if list.len(keys) != 4u64 {
+        fail("expected 4 remote entry keys")
+    }
+    let _ = place_sdk.place.board_entry()
+    let _ = place_sdk.place.add_item_entry()
+    let _ = place_sdk.place.updates_entry()
+    let _ = place_sdk.place.secret_ping_entry()
+
+    // 2. Pure decoded slot round-trip: composite Desc[String] key, Cell[u64], Option[String] None vs delete.
+    let k_alpha = (1u32, std.codec.Desc(value: string.from("alpha")))
+    let k_zeta = (1u32, std.codec.Desc(value: string.from("zeta")))
+    let mut rows: List[runner.Row] = list.new()
+    list.push(mut rows, runner.Row(slot: 0u16, key: prefixed_key(k_alpha),
+        value: Some(encode_val(place_sdk.place.Item(title: string.from("alpha"), done: false)))))
+    list.push(mut rows, runner.Row(slot: 0u16, key: prefixed_key(k_zeta),
+        value: Some(encode_val(place_sdk.place.Item(title: string.from("zeta"), done: true)))))
+    list.push(mut rows, runner.Row(slot: 1u16, key: b"\x00\x00\x00\x07",
+        value: Some(encode_val(42u64))))
+    list.push(mut rows, runner.Row(slot: 2u16, key: prefixed_key(10u32),
+        value: Some(encode_val((None : Option[String])))))
+    list.push(mut rows, runner.Row(slot: 2u16, key: prefixed_key(11u32),
+        value: Some(encode_val(Some(string.from("temp"))))))
+    list.push(mut rows, runner.Row(slot: 2u16, key: prefixed_key(11u32), value: None))
+
+    let restored = result.unwrap(place_sdk.place.board_decode_rows((), rows, None))
+    if place_sdk.place.board_version(restored) != None {
+        fail("restored snapshot should have version None")
+    }
+    let ranked = place_sdk.place.ranked_rows(restored)
+    if list.len(ranked) != 2u64 || ranked[0u64].key.1.value != "zeta" || ranked[1u64].key.1.value != "alpha" {
+        fail("Desc[String] composite slot ordering failed")
+    }
+    let Some(zeta_item) = place_sdk.place.get_ranked(restored, (1u32, std.codec.Desc(value: string.from("zeta")))) else {
+        fail("get_ranked missed zeta")
+    }
+    if !zeta_item.done || map.len(place_sdk.place.ranked_map(restored)) != 2u64 {
+        fail("ranked_map / get_ranked mismatch")
+    }
+    let Some(cnt) = place_sdk.place.get_counter(restored, ()) else {
+        fail("get_counter missed cell")
+    }
+    if cnt != 42u64 {
+        fail("cell value mismatch")
+    }
+    let Some(note10) = place_sdk.place.get_notes(restored, 10u32) else {
+        fail("present Option::None note was lost")
+    }
+    if note10 != None {
+        fail("expected None value for note 10")
+    }
+    if let Some(_) = place_sdk.place.get_notes(restored, 11u32) {
+        fail("deleted note 11 was not removed")
+    }
+
+    // 3. Event payload decode + transact outcome decode.
+    let ev_bytes = encode_val(place_sdk.place.UpdateEvent(id: 9u32, note: string.from("hi")))
+    let ev = result.unwrap(place_sdk.place.decode_updates_event(ev_bytes))
+    if ev.id != 9u32 || ev.note != "hi" {
+        fail("decode_updates_event failed")
+    }
+    let tx_out = encode_val((Ok(7u32) : Result[u32, String]))
+    let decoded_tx = result.unwrap(place_sdk.place.decode_add_item_outcome(Returned(take tx_out)))
+    if let Returned(Ok(7u32)) = decoded_tx {} else {
+        fail("decode_add_item_outcome failed")
+    }
+    Ok(())
+}
+"#;
+    std::fs::write(consumer_dir.join("hirsel.hcfg"), consumer_manifest).unwrap();
+    std::fs::write(consumer_dir.join("main.hirsel"), pure_consumer_src).unwrap();
+    let xdg_cache = work.path().join("cache");
+    run(Command::new(&installed_hirsel)
+        .env("XDG_CACHE_HOME", &xdg_cache)
+        .arg("lock")
+        .arg(&remote_ws));
+
+    let consumer_exe = work.path().join("remote_ui_exe");
+    run(Command::new(&installed_hirsel)
+        .env("XDG_CACHE_HOME", &xdg_cache)
+        .args(["build", "--locked", "--backend", "cranelift"])
+        .arg(&consumer_dir)
+        .args(["--entry", "local/remote_ui@1/main/main"])
+        .arg("-o")
+        .arg(&consumer_exe));
+    run(&mut Command::new(&consumer_exe));
 }
