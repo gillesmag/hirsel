@@ -515,6 +515,7 @@ impl Publication {
         library: Option<&Path>,
     ) -> Result<BuildProduct, NativeStop> {
         let _phase = crate::meter::trace::span("assemble/admit");
+        let memory = crate::assembly_memory::Probe::enabled();
         let mut counters = counters;
         counters.std_lowered = std.as_ref().map_or(0, |std| std.lowered);
         let manifest = (options.output_kind == OutputKind::StaticLibrary)
@@ -596,7 +597,7 @@ impl Publication {
             let key = assembly.key(&options)?;
             let slot_key = options.slot_key(key)?;
             if let Some(binary) = crate::native_debug::detached::slots::load(cas, slot_key)? {
-                return link::deliver(
+                let product = link::deliver(
                     &binary,
                     &options,
                     key,
@@ -606,7 +607,17 @@ impl Publication {
                         reach: counters,
                         ..Default::default()
                     },
-                );
+                )?;
+                if let Some(probe) = &memory {
+                    let bytes = self
+                        .units
+                        .values()
+                        .filter(|unit| matches!(&unit.module, UnitModule::Decoded(_)))
+                        .map(|unit| unit.code.body.len)
+                        .sum();
+                    probe.sample("hand-off", 0, bytes);
+                }
+                return Ok(product);
             }
             assembly.early_miss = Some(slot_key);
         }
@@ -842,6 +853,9 @@ impl Publication {
         .with_release_sites(&release_sites, &release_debug_sites, &remarks)
         .with_foreign(&self.recipe.foreign_modules, Some(&self.link_archives))
         .with_manifest(manifest);
+        if let Some(probe) = &memory {
+            probe.sample("link", 0, 0);
+        }
         let result = link_objects(
             &plan,
             &[],
@@ -866,7 +880,12 @@ impl Publication {
             Some(assembly),
         )?;
         match result {
-            Linked::Built(product) => Ok(product),
+            Linked::Built(product) => {
+                if let Some(probe) = &memory {
+                    probe.sample("hand-off", 0, 0);
+                }
+                Ok(product)
+            }
             Linked::Damaged(_, _, _) => Err(NativeStop::Link(
                 "recipe object cache changed during link".into(),
             )),

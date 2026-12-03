@@ -38,6 +38,7 @@ mod check_index;
 mod check_request;
 mod columns_check;
 pub use check_request::CheckRequest;
+mod assembly_memory;
 mod comptime;
 pub mod executable;
 mod flow;

@@ -344,7 +344,7 @@ fn release_partitions_define_a_shared_descriptor_once() {
 /// produces a valid PACK-7 `hirsel_mod::Module`, and hits the release-unit cache
 /// on repeat assembly (`compiled == 0`, identical bytes).
 #[test]
-fn packed_place_llvm_uses_partitions_and_prebuilt_std_side() {
+fn tenant_assembly_memory_phases() {
     const MANIFEST: &str = r#"pkg_v1.Package(
     name: "local/hosted_open_place",
     version: "1.0.0",
@@ -482,18 +482,23 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
     super::release::RELEASE_LOWERED.set(0);
     super::release::RELEASE_PEAK.set(0);
 
-    let verified = crate::code_admission::admit_local_installed(
-        compiler,
-        &code,
-        root,
-        &limits,
-        &crate::code_admission::NativeSemantics,
-        &installed,
-    )
-    .unwrap();
-    let cold = verified
-        .assemble_place_image_with(&options, Default::default(), None, Some(&std_library))
-        .unwrap();
+    let assemble = |options| {
+        crate::assembly_memory::collect(|| {
+            let verified = crate::code_admission::admit_local_installed(
+                compiler,
+                &code,
+                root,
+                &limits,
+                &crate::code_admission::NativeSemantics,
+                &installed,
+            )
+            .unwrap();
+            verified
+                .assemble_place_image_with(options, Default::default(), None, Some(&std_library))
+                .unwrap()
+        })
+    };
+    let (cold, cold_samples) = assemble(&options);
     let cold_lowered = super::release::RELEASE_LOWERED.get();
     let cold_peak = super::release::RELEASE_PEAK.get();
 
@@ -503,19 +508,46 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
         ..options.clone()
     };
     super::release::RELEASE_LOWERED.set(0);
-    let verified_warm = crate::code_admission::admit_local_installed(
-        compiler,
-        &code,
-        root,
-        &limits,
-        &crate::code_admission::NativeSemantics,
-        &installed,
-    )
-    .unwrap();
-    let warm = verified_warm
-        .assemble_place_image_with(&warm_options, Default::default(), None, Some(&std_library))
-        .unwrap();
+    let (warm, warm_samples) = assemble(&warm_options);
     let warm_lowered = super::release::RELEASE_LOWERED.get();
+
+    for samples in [&cold_samples, &warm_samples] {
+        assert_eq!(samples.first().unwrap().phase, "admission", "{samples:?}");
+        assert_eq!(samples.last().unwrap().phase, "hand-off", "{samples:?}");
+        assert!(samples.iter().any(|sample| sample.phase == "link"));
+        for sample in samples {
+            assert_eq!(sample.pid, std::process::id());
+            use hirsel_core_layout::Os;
+            match crate::host::HOST_TARGET.os() {
+                Os::Linux => {
+                    assert!(sample.vm_data_bytes.unwrap() > 0, "{sample:?}");
+                    assert!(sample.pss_anon_bytes.unwrap() > 0, "{sample:?}");
+                    assert!(sample.pss_file_bytes.unwrap() > 0, "{sample:?}");
+                }
+                Os::Macos | Os::Ios => {
+                    assert_eq!(sample.pss_anon_bytes, None);
+                    assert_eq!(sample.pss_file_bytes, None);
+                }
+            }
+            match sample.phase {
+                "admission" => {
+                    assert_eq!(sample.active_partitions, 0);
+                    assert!(sample.decoded_body_bytes_retained > 0, "{sample:?}");
+                }
+                "lowering" => {
+                    assert!((1..=2).contains(&sample.active_partitions), "{sample:?}");
+                    assert!(sample.decoded_body_bytes_retained > 0, "{sample:?}");
+                }
+                "link" | "hand-off" => {
+                    assert_eq!(sample.active_partitions, 0);
+                    assert_eq!(sample.decoded_body_bytes_retained, 0);
+                }
+                phase => panic!("unexpected assembly phase {phase}"),
+            }
+        }
+    }
+    assert!(cold_samples.iter().any(|sample| sample.phase == "lowering"));
+    assert!(warm_samples.iter().all(|sample| sample.phase != "lowering"));
 
     super::release::RELEASE_JOBS.set(None);
     super::release::RELEASE_BUDGET.set(None);

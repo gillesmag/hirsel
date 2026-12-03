@@ -272,6 +272,7 @@ fn assemble_place_closure(
     precomputed_facts: Option<BTreeMap<Identity, Arc<place_members::Facts>>>,
     library: Option<&Path>,
 ) -> Result<BuildProduct, NativeStop> {
+    let memory = crate::assembly_memory::Probe::enabled();
     let schema = Some(serving_recipe.schema);
     let target = hirsel_core_layout::Target::from_triple(&options.target)
         .ok_or_else(|| NativeStop::Entry("unknown module target".into()))?;
@@ -656,6 +657,9 @@ fn assemble_place_closure(
                 .expect("retained Place glue is loaded")
                 .clone()
         }));
+        if let Some(probe) = &memory {
+            probe.sample("link", 0, 0);
+        }
         let linked = module_link::link_members(
             header,
             &inputs,
@@ -701,6 +705,9 @@ fn assemble_place_closure(
         } else {
             Vec::new()
         };
+        if let Some(probe) = &memory {
+            probe.sample("link", 0, 0);
+        }
         let linked = module_link::link_streaming(
             header,
             cold_inputs.len(),
@@ -817,6 +824,9 @@ fn assemble_place_closure(
         None => {
             if use_retained && let Some(retained) = retained {
                 members.retain(retained, environment);
+            }
+            if let Some(probe) = &memory {
+                probe.sample("hand-off", 0, 0);
             }
             Ok(product)
         }

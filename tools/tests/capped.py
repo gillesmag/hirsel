@@ -71,11 +71,12 @@ class Capped(unittest.TestCase):
 
     def test_stats_come_from_the_harness_without_a_time_child(self):
         stats = self.root / 'usage.json'
-        result = self.capped('--stats', str(stats), 'true')
-        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.capped('--stats', str(stats), 'sh', '-c', 'exit 3')
+        self.assertEqual(result.returncode, 3, result.stderr)
         usage = json.loads(stats.read_text())
         self.assertGreater(usage['seconds'], 0)
         self.assertGreater(usage['max_rss_kib'], 0)
+        self.assertEqual(usage['exit_status'], 3)
 
     def test_the_environment_sets_the_cap_and_the_quota(self):
         result = self.capped('true', env={'HIRSEL_MEMORY_LIMIT': '512M', 'HIRSEL_JOBS': '3'})
@@ -152,7 +153,9 @@ class Capped(unittest.TestCase):
         self.assertEqual(result.stdout, f'{512 * 1024}\n{min(2, os.cpu_count())}\n512M 2\n')
         self.assertIn('using process limits', result.stderr)
         self.assertRegex(result.stderr, r'capped: peak .* of 512M \(process limits\), [0-9.]+ s, exit 0\n')
-        self.assertIsNone(json.loads(stats.read_text())['memory_events'])
+        usage = json.loads(stats.read_text())
+        self.assertIsNone(usage['memory_events'])
+        self.assertIsNone(usage['cgroup_tree_peak_bytes'])
 
     def test_a_caller_pinned_outside_the_user_cpuset_keeps_its_cpus(self):
         # A measurement unit holds reserved CPUs the user manager's cpuset excludes; a
@@ -250,7 +253,9 @@ class Capped(unittest.TestCase):
                 self.assertEqual(capped.inside('4G', command, stats=stats), 0)
             self.assertRegex(stderr.getvalue(), r'^capped: peak 5 MiB of 4G \(systemd scope\), [0-9.]+ s, exit 0')
             delta = {name: count - start[name] for name, count in end.items()}
-            self.assertEqual(json.loads(stats.read_text())['memory_events'], delta)
+            usage = json.loads(stats.read_text())
+            self.assertEqual(usage['memory_events'], delta)
+            self.assertEqual(usage['cgroup_tree_peak_bytes'], 5 << 20)
             self.assertEqual('memory limit 4G reached' in stderr.getvalue(), bool(delta['oom_kill']))
 
     def test_two_runs_acquire_distinct_slots_and_a_third_waits(self):

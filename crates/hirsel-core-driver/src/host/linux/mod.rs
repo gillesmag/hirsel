@@ -7,6 +7,21 @@ pub fn link_sdk(_target: hirsel_core_layout::Target) -> Option<std::ffi::OsStrin
     None
 }
 
+/// Current process anonymous and file-backed proportional set sizes in bytes.
+pub(crate) fn current_process_pss() -> (Option<u64>, Option<u64>) {
+    let smaps = std::fs::read_to_string("/proc/self/smaps_rollup").ok();
+    let bytes = |key| {
+        let line = smaps
+            .as_ref()?
+            .lines()
+            .find_map(|line| line.strip_prefix(key))?;
+        let mut fields = line.split_ascii_whitespace();
+        let kib = fields.next()?.parse::<u64>().ok()?;
+        (fields.next()? == "kB").then_some(kib.checked_mul(1024)?)
+    };
+    (bytes("Pss_Anon:"), bytes("Pss_File:"))
+}
+
 /// Process `pid`'s resident set in bytes (`/proc/{pid}/statm`), or `None` if unavailable.
 pub fn process_resident_bytes(pid: u32) -> Option<u64> {
     let statm = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok()?;

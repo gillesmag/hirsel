@@ -441,22 +441,24 @@ def inside(limit: str, command: list[str], limits=None, stats=None) -> int:
         status = 128 - status
     wall = time.monotonic() - start
     events_after = memory_events(cgroup)
+    exit_rss_kib = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    tree_peak_bytes = None
+    if cgroup:
+        try:
+            tree_peak_bytes = int((cgroup / 'memory.peak').read_text())
+        except (OSError, ValueError):
+            pass
     if stats is not None:
         events = {name: count - events_before[name] for name, count in events_after.items()
                   if name in events_before}
-        usage = dict(seconds=wall, max_rss_kib=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
-                     memory_events=events or None)
+        usage = dict(seconds=wall, max_rss_kib=exit_rss_kib, exit_status=status,
+                     cgroup_tree_peak_bytes=tree_peak_bytes, memory_events=events or None)
         Path(stats).write_text(json.dumps(usage) + '\n')
-    peak = 'unknown'
-    oom = False
     if limits:
-        peak = mib(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024) + ' RSS'
-    elif cgroup:
-        try:
-            peak = mib(int((cgroup / 'memory.peak').read_text()))
-        except (OSError, ValueError):
-            pass
-        oom = events_after.get('oom_kill', 0) > events_before.get('oom_kill', 0)
+        peak = mib(exit_rss_kib * 1024) + ' RSS'
+    else:
+        peak = 'unknown' if tree_peak_bytes is None else mib(tree_peak_bytes)
+    oom = events_after.get('oom_kill', 0) > events_before.get('oom_kill', 0)
     notes = []
     if oom:
         notes.append(f'memory limit {limit} reached (HIRSEL_MEMORY_LIMIT): the kernel killed the command')
@@ -510,7 +512,7 @@ def main() -> int:
         description='Run one command under the HIRSEL_MEMORY_LIMIT cap, a HIRSEL_JOBS CPU quota.')
     parser.add_argument('--long', action='store_true',
                         help='use the separate single long-job slot')
-    parser.add_argument('--stats', type=Path, help='write wall seconds, child peak RSS in KiB, and cgroup memory events')
+    parser.add_argument('--stats', type=Path, help='write wall time, exit status, child peak RSS, and cgroup memory peak and events')
     parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()

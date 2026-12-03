@@ -505,8 +505,11 @@ fn verify_release<const ASSEMBLY: bool>(
     if let VerifyCore::Dev(prior) = verify_core {
         *prior = next;
     }
-    let (_, entry_decoded, entry_annex) =
+    let (entry_idx, entry_decoded, entry_annex) =
         entry_candidate.expect("checked Serve entry carries startup parameters");
+    if let Some(probe) = crate::assembly_memory::Probe::enabled() {
+        probe.sample("admission", 0, recipe.bodies[entry_idx].body.len);
+    }
     Ok(VerifiedRelease {
         root,
         recipe_bytes,

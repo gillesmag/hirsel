@@ -414,6 +414,7 @@ fn emit_release_image(
     store: &Store,
     closed_executable: bool,
     std: &StdSide,
+    memory: Option<(crate::assembly_memory::Probe, u64)>,
 ) -> Result<(ReleaseUnit, Parts, Vec<Held>), NativeStop> {
     joined.external_call_sites = !options.foreign_grants.is_empty();
     joined.law_observation = options.recording;
@@ -656,7 +657,6 @@ fn emit_release_image(
             let workers = partition_workers();
             // The partitions lowering now, which share the jobs.
             let running = std::sync::atomic::AtomicUsize::new(0);
-            #[cfg(test)]
             let peak = std::sync::atomic::AtomicUsize::new(0);
             let lent = std::sync::Mutex::new(None::<std::sync::Arc<Vec<u8>>>);
             #[cfg(test)]
@@ -686,14 +686,18 @@ fn emit_release_image(
                     hirsel_llvm_lazy::Lend::Borrow(&bytes)
                 };
                 let beside = running.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                #[cfg(test)]
-                peak.fetch_max(beside, std::sync::atomic::Ordering::SeqCst);
+                let new_peak = (cfg!(test) || memory.is_some())
+                    && peak.fetch_max(beside, std::sync::atomic::Ordering::SeqCst) < beside;
                 // The partitions lowered beside this one share the jobs.
                 let jobs = (jobs / beside as u32).max(1);
                 let generated = partition
                     .lower()
                     .map_err(emit)
                     .and_then(|(lowered, sites)| {
+                        if new_peak && let Some((probe, bytes)) = &memory {
+                            let active = running.load(std::sync::atomic::Ordering::SeqCst);
+                            probe.sample("lowering", active, *bytes);
+                        }
                         generation
                             .parts(|held| lowered.emit(&exports, jobs, held, lend), &emit)
                             .map(|parts| (parts, sites))
@@ -860,6 +864,8 @@ fn prepare_release_unit(
     store: &Store,
     closed_executable: bool,
 ) -> Result<(ReleaseUnit, Parts, Vec<Held>), NativeStop> {
+    let memory = crate::assembly_memory::Probe::enabled()
+        .map(|probe| (probe, units.values().map(|unit| unit.code.body.len).sum()));
     let reached = units.keys().cloned().collect::<Vec<_>>();
     let mut units = units;
     // A coverage build's unit decisions, by the symbol its anchors name.
@@ -926,6 +932,7 @@ fn prepare_release_unit(
         store,
         closed_executable,
         std,
+        memory,
     )
 }
 

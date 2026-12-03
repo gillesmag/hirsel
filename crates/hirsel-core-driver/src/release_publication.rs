@@ -140,7 +140,7 @@ impl AssemblyRecord {
 
 #[derive(Clone)]
 pub(super) struct Unit {
-    code: BodyRef,
+    pub(super) code: BodyRef,
     module: UnitModule,
     /// The values the constant slots of `code` bind (PROG-10).
     values: crate::instances::Bindings,
