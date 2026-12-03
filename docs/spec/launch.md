@@ -32,8 +32,10 @@ program assembled without revisions. It names the code, not the bytes: the same 
 Cranelift or LLVM, at another optimisation level, or as a recording build has one revision and
 different digests. The **release identity** is `revision`, `n_place`, the exported list, the HTTP route
 bindings and the per-export slot schemas (RUNNER-SPEC §6 "One identity"), and it, not the digest, binds a store, matches a host record and
-stamps a granted trigger. `digest` and `target` are diagnostics: Welcome, `Status`, refusals and
-the release rows report them, and no rule compares them. An assembly record's name is the host's
+stamps a granted trigger. Welcome, `Status`, refusals and the release rows report
+`digest` and `target`. When recovering a cold class Install, the host also
+checks the successor's image digest to identify the exact pending assembly's
+image ([PACK-17](packing.md#cold-class-install)). An assembly record's name is the host's
 and is not launch metadata: v2.51's `assembly` field and its launch option are deleted.
 
 `n_place` comes from the private option `--hirsel-n-place`<!-- doc-ref: external --> when it is
@@ -2719,7 +2721,9 @@ and the template can change in one submission under one decision.
 - After approval each child moves to the new template by the ordinary deploy steps of a
   group: a live child runs a hot deploy. At its next wake a cold child with a Store
   installs the approved release against that Store's selected predecessor before
-  serving. A child's first wake selects the approved release for genesis.
+  serving. For a Packed template the launcher enters the private Install root
+  of the selected module ([PACK-17](packing.md#cold-class-install)). A child's
+  first wake selects the approved release for genesis.
 - A live child whose install fails keeps serving its old template. A failed cold wake
   leaves the stored selection in place and the Front route unavailable. The fixed class's
   approval names recipe and grants. An install that also needs a migration or held-run
@@ -3142,7 +3146,9 @@ admission checks the enclosing definition's toolchain package and module for
 this operation. A Place whose recipe has a `Places` or `places.Seed` parameter also gets its
 own `places` stream from either executor ("The `places` service"): a dedicated child at
 descriptor 8, and a packed one with its start, after its lifecycle and Front streams.
-Describe, preview, prepare and install use their process modes.
+Describe, preview, prepare and install use their process modes. For a Packed
+cold class Install the launcher starts its pack-host helper on the selected
+module. Only a serving start can enter that module's factory.
 
 The packed endpoint keys starts, commands, stops and end reports by the same child
 identity as a process launch. A repeated start of a live child returns its existing
@@ -3728,6 +3734,7 @@ host start. Every default is policy.
 | Mode | Runs | Store | Inherited listener | Private descriptors |
 |---|---|---|---|---|
 | install (genesis, standalone) | `place`, `migrate`, `handles` | the group's store | none | its answer on stdout |
+| cold class install (Packed) | the Serve entry's Store setup and class activation | the child's existing Store under lock | none | the helper's bounded Install answer |
 | describe | `place` | none | none | its answer on stdout |
 | preview | `place` | none | none | its answer on stdout |
 | prepare | `place`, `migrate`, `handles` | the export directory | none | none |

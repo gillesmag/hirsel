@@ -199,11 +199,12 @@ An entry record is 80 bytes: `identity: [u8; 32]`, `signature: [u8; 32]`, `text:
 ([PROG-5](programs.md#prog-5-code-identity)), `signature` the digest of its lowered
 signature, `text` its code offset, `descriptor` the `data` offset of its PROG-9 descriptor
 (past the import slots) or `0xFFFFFFFF`, and `flags` bit 0 is set when the entry waits. The requested roots come first, sorted by unique identity. Their roles are callable (0),
-activation (1), program entry (3), and serving factory (4). A callable names its PACK-15 adapter.
+activation (1), program entry (3), serving factory (4), and class install (5). A callable names its PACK-15 adapter.
 An activation records the registration descriptor and its code offset. The loader locates
 the private activator by its separate span.
 A program entry uses the program-root ABI. A serving factory belongs to the packed
-Place identified by the activation in the same module (PACK-17).
+Place identified by the activation in the same module. Only the launcher's cold
+class Install can enter role 5 (PACK-17).
 
 Local callable records (role 2) follow the roots, sorted by unique adapter identity.
 Each records the descriptor and text offset for a reachable, checked `code.bind` adapter.
@@ -1244,8 +1245,8 @@ Compute, granted, transact, query and fenced-attempt entries retain their regist
 order, identities, schemas, authority checks, store replay and bounds. Local typed
 calls use PACK-15 directly. A wire or journal boundary still runs its declared codec.
 
-For a packed Place, assembly selects two closed PACK-3 roots: the registration
-function and the package's checked serving factory. The factory runs the package's
+For a packed Place, assembly selects the registration, the checked serving factory
+and the private class Install entry described below. The factory runs the package's
 Store open and constructs its router and handlers under the Place's own grants.
 The pack host admits the factory as a root Unit under the installed Execution.
 Its checked image and grants remain pinned through the last helper Unit's retirement.
@@ -1270,7 +1271,7 @@ factory takes its registration through `installed_bindings` registers once more 
 it wakes from dormancy, in its serving Execution and under the allowance and limit of
 its installation. The wake refuses rows that differ from the installed ones. Only the
 serving endpoint may enter the factory. A request for
-a published function cannot select either root. PACK-7 admits their combined imports
+a published function cannot select any of these roots. PACK-7 admits their combined imports
 before activation. On entry the packed endpoint pins the installed checkout. The
 factory runs on that Place’s Execution and the pin covers its return or contained
 stop. The endpoint retires its registration before reporting its end. A
@@ -1483,6 +1484,77 @@ allocations, execution/grant backing, allocator slack and committed worker growt
 Exclude only the shared image paid once. The target is at most 512 B per Place and
 25 MiB total on both 4 KiB Linux and 16 KiB Apple Silicon. The 64-byte hot slot in the
 design is part of that total. G8a/b cover parked Units separately.
+
+### Cold class Install
+
+When a cold class child has a Store and its approved template changes, the
+launcher runs a one-shot helper of its own pack-host binary. The helper loads
+the selected assembly's `.hirsel-mod` and enters its private class Install
+root. The next serving wake enters the factory in those same bytes. Genesis
+and a resident head's staged switch have their own launch paths.
+
+The compiler derives the Install root from the recipe's original `Serve`
+member with the launch mode fixed to class Install. It preserves the package
+code that leads to the Store setup, including early exits, captured values,
+the original `configure` callback or hosted setup, registration and schema.
+The serving factory cannot run in this mode. A package that requires it to
+configure the Store refuses the install. Only the toolchain Runner can read
+the typed Install fields and return its bounded Install reply through the
+Execution. The combined module must pass the serving installer's PACK-7 mask,
+including on an intern hit. The helper supplies no general `launch` import.
+
+Before granting access to the Store, the launcher resolves the approved
+assembly and checks its local admission for the recipe, target, toolchain and
+policy. The installer verifies the module bytes against the digest in that
+record and verifies the private role and its checked Serve member against the
+recipe, along with the factory, registration and schema. An Install-only
+source edit contributes to the module build key. Install, Describe, Preview
+and serving all see the module digest, target, approved `n_place` and the
+**serving factory revision**. The private root's revision identifies code for
+admission only. Runner derives the ordinary release record and checks its
+binding against the approved candidate before committing. An assembly name,
+a digest supplied by the child or an early
+successful exit cannot attest to an installed activation.
+
+The launcher holds the group's Store slot and binds the approved directory to
+that child's existing Store in a fresh Execution. Its Install record carries
+the StoreId, group claim, predecessor activation and binding, and approved
+candidate binding. `Args` has no serving
+arguments. A declared `places.Seed` designates this child's seed and key.
+Clock, Random and Tasks are available only as admitted for the class. All
+other application grant slots are inert. In particular there is no Front,
+listener, network, parent directory, secret or authority over another Place.
+The recipe root limit, Place registration allowance, Store reservation and
+helper resource limits apply through completion. The launcher releases the
+slot after the helper's Units and grants retire and it reaps the helper.
+
+The catalog persists the pending class install and retains OLD and NEW before
+launch. Runner opens the Store under its writer lock and checks the StoreId,
+claim and selected predecessor. From that predecessor it opens the candidate
+schema and commits the bound activation and release record in one Store
+transaction. The normal migration and held-run refusals apply. After the
+durability barrier and close, Runner returns `PlaceInstalled(v, false)`.
+The catalog accepts a typed reply only for the pending child incarnation,
+generation and candidate. It publishes the new assembly, binding and actual
+activation version in one catalog transaction. Until then the Front route
+stays unavailable. The serving wake opens that activation under its usual
+Store acceptance and routing checks.
+
+A crash during configure, commit or close, or loss of the reply, leaves the
+catalog intent pending. Recovery takes the Store slot and checks the recovered
+Store under lock. If OLD is still current, the same approved operation can
+run again. If OLD's immediate activation successor is current and matches
+NEW's binding and module digest, recovery acknowledges its stored version
+without committing another activation. Versions can advance between
+activations. A different Store or predecessor, or a different successor,
+cannot publish NEW. An inconclusive read leaves the choice pending. A
+definite install refusal preserves the old selection and the cold route stays
+unavailable. The once-only guarantee covers the activation commit.
+
+Describe and Preview evaluate the admitted Serve entry with inert grants in
+their bounded admission child. They use the Packed launch identity above and
+return their ordinary typed answers. Neither mode enters the native Install
+root, opens the child's Store or acquires its writer lock.
 
 ## PACK-18: Parked Unit density
 
