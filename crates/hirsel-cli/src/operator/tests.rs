@@ -375,3 +375,50 @@ fn operator_vectors() {
         assert_eq!(&Answer::decode(&hex(expected)).unwrap(), value);
     }
 }
+
+#[test]
+fn uid_mismatch_hints_include_sudo_user_and_config_dir() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let my_uid = operator_uid();
+    assert_eq!(service_user_hint(my_uid, my_uid, None), None);
+
+    let with_cfg = service_user_hint(0, my_uid, Some(Path::new("/var/lib/hirsel-credentials")))
+        .expect("mismatch hint");
+    assert!(with_cfg.contains("sudo -u "), "{with_cfg}");
+    assert!(
+        with_cfg.contains("env XDG_CONFIG_HOME=/var/lib/hirsel-credentials hirsel ..."),
+        "{with_cfg}"
+    );
+    assert!(with_cfg.contains(&format!("uid {my_uid}")), "{with_cfg}");
+    assert!(with_cfg.contains("current uid is 0"), "{with_cfg}");
+
+    let unknown_uid = 999_991;
+    let fallback = service_user_hint(0, unknown_uid, None).expect("fallback hint");
+    assert!(fallback.contains("uid 999991"), "{fallback}");
+    assert!(
+        fallback.contains("sudo -u #999991 hirsel ..."),
+        "{fallback}"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+    check_state_for_uid(&state, my_uid).unwrap();
+
+    let other_uid = if my_uid == 0 { 1000 } else { 0 };
+    let err = check_state_for_uid(&state, other_uid).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    let msg = err.to_string();
+    assert!(
+        msg.contains("the host state directory is not the operator's private directory"),
+        "{msg}"
+    );
+    assert!(msg.contains("sudo -u "), "{msg}");
+    assert!(msg.contains(&format!("uid {my_uid}")), "{msg}");
+    assert!(
+        msg.contains(&format!("current uid is {other_uid}")),
+        "{msg}"
+    );
+}

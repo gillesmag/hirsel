@@ -13,22 +13,31 @@ use hirsel_core_ids::{ContentHash, hex};
 use serde_json::{Value, json};
 use std::io::{self, Write};
 
+/// Built-in host groups whose canonical name carries its own `@<version>` suffix.
+const BUILTIN_VERSIONED_GROUPS: &[&str] = &["certs@1"];
+
 pub(super) fn selection(written: Option<&str>) -> Result<Option<(&str, Option<u64>)>, Failure> {
     let Some(written) = written else {
         return Ok(None);
     };
+    let bad = || Failure::input("group", "expected NAME[@INCARNATION]");
+    for &builtin in BUILTIN_VERSIONED_GROUPS {
+        if let Some(rest) = written.strip_prefix(builtin) {
+            if rest.is_empty() {
+                return Ok(Some((builtin, None)));
+            }
+            if let Some(id) = rest.strip_prefix('@') {
+                let incarnation = id.parse().map_err(|_| bad())?;
+                return Ok(Some((builtin, Some(incarnation))));
+            }
+        }
+    }
     let (name, incarnation) = match written.split_once('@') {
-        Some((name, id)) => (
-            name,
-            Some(
-                id.parse()
-                    .map_err(|_| Failure::input("group", "expected NAME[@INCARNATION]"))?,
-            ),
-        ),
+        Some((name, id)) => (name, Some(id.parse().map_err(|_| bad())?)),
         None => (written, None),
     };
     if name.is_empty() {
-        return Err(Failure::input("group", "expected NAME[@INCARNATION]"));
+        return Err(bad());
     }
     Ok(Some((name, incarnation)))
 }
@@ -495,5 +504,44 @@ pub(crate) fn live_snapshot(written: Option<&str>) -> Result<(Group, Vec<u8>), F
         other => Err(Failure::damaged(format!(
             "unexpected snapshot reply {other:?}"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_parses_regular_and_builtin_versioned_groups() {
+        assert_eq!(selection(None).unwrap(), None);
+        assert_eq!(selection(Some("web")).unwrap(), Some(("web", None)));
+        assert_eq!(selection(Some("web@3")).unwrap(), Some(("web", Some(3))));
+        assert_eq!(selection(Some("certs@1")).unwrap(), Some(("certs@1", None)));
+        assert_eq!(
+            selection(Some("certs@1@1")).unwrap(),
+            Some(("certs@1", Some(1)))
+        );
+        assert_eq!(
+            selection(Some("certs@1@42")).unwrap(),
+            Some(("certs@1", Some(42)))
+        );
+        assert_eq!(
+            selection(Some("certs@10")).unwrap(),
+            Some(("certs", Some(10)))
+        );
+
+        for invalid in [
+            "",
+            "@1",
+            "web@",
+            "web@abc",
+            "web@1@2",
+            "certs@1@",
+            "certs@1@abc",
+            "certs@1@2@3",
+        ] {
+            let err = selection(Some(invalid)).unwrap_err();
+            assert_eq!(err.field, Some("group"), "{invalid:?}");
+        }
     }
 }

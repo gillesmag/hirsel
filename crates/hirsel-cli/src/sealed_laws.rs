@@ -652,4 +652,153 @@ fn secret_status_manifest_reconciliation() {
         b"",
     );
     assert!(!bad_out.status.success());
+
+    // 8. Host config (`state/host.hcfg`, `--settings FILE`, and `identity/dns.hcfg`)
+    //    `Sealed(...)` bindings are reported as `host` rather than `stale`.
+    run_ok(&["set", "cloudflare_dns_token"], FIRST);
+    run_ok(&["set", "route53_dns_secret"], FIRST);
+    run_ok(&["set", "otel_bearer_token"], FIRST);
+    run_ok(&["set", "host_bucket_cred"], FIRST);
+    run_ok(&["set", "steering_dns_token"], FIRST);
+
+    let host_cfg_text = r#"host_v1.Host(
+        edge: Some(EdgeSettings(kek: [4])),
+        certs: Some(CertSettings(
+            dns: Some([
+                DnsEntry(
+                    name: "cloudflare-main",
+                    provider: Cloudflare(
+                        zone_id: "zone-cf",
+                        token: Sealed("cloudflare_dns_token"),
+                    ),
+                ),
+                DnsEntry(
+                    name: "route53-main",
+                    provider: Route53(
+                        hosted_zone: "Z123456",
+                        access_key_id: "AKIAEXAMPLE",
+                        secret_key: Sealed("route53_dns_secret"),
+                    ),
+                ),
+            ]),
+        )),
+        telemetry: Some(TelemetrySettings(
+            endpoint: Some("https://otel.example"),
+            credential: Some("sealed:otel_bearer_token"),
+        )),
+        bucket: Some(BucketCredentials(cred: "sealed:host_bucket_cred")),
+    )"#;
+    let external_host_cfg = root.join("custom-host.hcfg");
+    fs::write(&external_host_cfg, host_cfg_text).unwrap();
+    fs::create_dir_all(state.join("identity")).unwrap();
+    fs::write(
+        state.join("identity/dns.hcfg"),
+        r#"host_v1.FleetDnsSteering(
+            record_name: "edge.example",
+            address_zone: "example",
+            provider: Cloudflare(
+                zone_id: "zone-steer",
+                token: Sealed("steering_dns_token"),
+            ),
+            edges: [],
+        )"#,
+    )
+    .unwrap();
+
+    let assert_host_bound = |doc: &Value| {
+        assert_eq!(doc["ok"], true, "{doc}");
+        assert_eq!(doc["summary"]["present"], 2, "{doc}");
+        assert_eq!(doc["summary"]["missing"], 0, "{doc}");
+        assert_eq!(doc["summary"]["host"], 5, "{doc}");
+        assert_eq!(doc["summary"]["stale"], 1, "{doc}");
+        let by_name: std::collections::BTreeMap<&str, &Value> = doc["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| (row["name"].as_str().unwrap(), row))
+            .collect();
+        for (name, expected_member) in [
+            ("cloudflare_dns_token", "host.certs.dns"),
+            ("route53_dns_secret", "host.certs.dns"),
+            ("otel_bearer_token", "host.telemetry"),
+            ("host_bucket_cred", "host.bucket"),
+            ("steering_dns_token", "host.identity.dns"),
+        ] {
+            assert_eq!(by_name[name]["status"], "host", "{name}: {doc}");
+            assert_eq!(by_name[name]["generation"], 1, "{name}: {doc}");
+            assert_eq!(
+                by_name[name]["members"],
+                serde_json::json!([expected_member]),
+                "{name}: {doc}"
+            );
+        }
+        assert_eq!(by_name["unused_legacy"]["status"], "stale", "{doc}");
+    };
+
+    // Via explicit `--settings FILE`.
+    let explicit_json = run_ok(
+        &[
+            "status",
+            "--manifest",
+            direct_manifest.to_str().unwrap(),
+            "--settings",
+            external_host_cfg.to_str().unwrap(),
+            "--json",
+        ],
+        b"",
+    );
+    assert_host_bound(&serde_json::from_str::<Value>(&explicit_json).unwrap());
+
+    // Via auto-discovered `state/host.hcfg`.
+    fs::write(state.join("host.hcfg"), host_cfg_text).unwrap();
+    let auto_json = run_ok(
+        &[
+            "status",
+            "--manifest",
+            direct_manifest.to_str().unwrap(),
+            "--json",
+        ],
+        b"",
+    );
+    assert_host_bound(&serde_json::from_str::<Value>(&auto_json).unwrap());
+
+    let auto_text = run_ok(
+        &["status", "--manifest", direct_manifest.to_str().unwrap()],
+        b"",
+    );
+    assert!(
+        auto_text
+            .lines()
+            .any(|line| line.contains("cloudflare_dns_token")
+                && line.contains("host")
+                && !line.contains("stale")),
+        "{auto_text}"
+    );
+
+    // `--settings` without `--manifest` and `--settings` pointing to a missing file both refuse.
+    let no_manifest = invoke(
+        &host,
+        &state,
+        &["status", "--settings", external_host_cfg.to_str().unwrap()],
+        b"",
+    );
+    assert!(!no_manifest.status.success());
+    assert!(
+        String::from_utf8_lossy(&no_manifest.stderr).contains("--settings requires --manifest"),
+        "{}",
+        String::from_utf8_lossy(&no_manifest.stderr)
+    );
+    let missing_settings = invoke(
+        &host,
+        &state,
+        &[
+            "status",
+            "--manifest",
+            direct_manifest.to_str().unwrap(),
+            "--settings",
+            root.join("missing-host.hcfg").to_str().unwrap(),
+        ],
+        b"",
+    );
+    assert!(!missing_settings.status.success());
 }

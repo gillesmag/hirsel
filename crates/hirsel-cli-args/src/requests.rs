@@ -628,6 +628,7 @@ pub enum SecretOption {
     HostState(String),
     Context(String),
     SecretManifest(String),
+    SettingsFile(String),
     Json,
     RecoveryRecipient(String),
     Recipient(String),

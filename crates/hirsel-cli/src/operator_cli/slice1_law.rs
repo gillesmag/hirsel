@@ -242,6 +242,9 @@ pub(super) fn ready_age_survives_backward_wall_step() {
     );
 
     let config = root.join("config");
+    fs::create_dir_all(config.join("hirsel")).unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(config.join("hirsel"), fs::Permissions::from_mode(0o700)).unwrap();
     pin_file(&config.join("hirsel/contexts.json"), &state);
 
     let run = |exit: i32| {
@@ -450,4 +453,165 @@ pub(super) fn resolve_identify_read() {
         std::io::ErrorKind::WouldBlock
     );
     catalog_law(&exe, &root);
+}
+
+pub(super) fn builtin_certs_group_parity_across_ps_status_and_logs() {
+    use crate::operator::{EventPage, Health, Lifecycle, LifecycleEvent, Workload};
+
+    let exe = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").expect("bare driver"))
+        .canonicalize()
+        .unwrap();
+    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
+    let temp = tempfile::tempdir_in(parent).unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let state = root.join("authority");
+    let listener = listen(&state);
+
+    let certs_row = || Workload {
+        group: Group {
+            name: "certs@1".into(),
+            incarnation: 2,
+        },
+        observed_at: 1_700_000_000_000,
+        age_ms: 250,
+        activation: 1,
+        assembly: crate::launcher::CERTS_ASSEMBLY.to_vec(),
+        generation: Some(3),
+        store_id: None,
+        health: Health::Serving,
+        operation: None,
+        class_rollouts: Vec::new(),
+        template_failure: None,
+    };
+
+    let peer = std::thread::spawn(move || {
+        let (hi, lo) = ((A >> 64) as u64, A as u64);
+        // 6 CLI invocations -> 7 requests total (ps, ps --group, status --group,
+        // status --group@2, status --group@99, logs --group [Workload + Events]).
+        for _ in 0..7 {
+            let (mut socket, _) = listener.accept().unwrap();
+            assert_eq!(frame(&mut socket), Some(Ask::Identify));
+            send(&mut socket, Answer::Catalog(hi, lo));
+            let Some(Ask::Pinned(got_hi, got_lo, inner)) = frame(&mut socket) else {
+                panic!("expected pinned operator ask");
+            };
+            assert_eq!((got_hi, got_lo), (hi, lo));
+            match Ask::decode(&inner).unwrap() {
+                Ask::Workloads(None) => {
+                    send(&mut socket, Answer::Workloads(vec![certs_row()], None))
+                }
+                Ask::Workload(name, inc)
+                    if name == "certs@1" && (inc.is_none() || inc == Some(2)) =>
+                {
+                    send(&mut socket, Answer::Workload(certs_row()));
+                }
+                Ask::Workload(_, _) => send(
+                    &mut socket,
+                    Answer::Error(operator::Class::UnknownGroup, "unknown group".into()),
+                ),
+                Ask::Events(group, None) => {
+                    assert_eq!(group.name, "certs@1");
+                    assert_eq!(group.incarnation, 2);
+                    send(
+                        &mut socket,
+                        Answer::Events(EventPage {
+                            stream: 1,
+                            observed_at: 1_700_000_000_000,
+                            oldest: 1,
+                            through: 2,
+                            latest: 2,
+                            gap: false,
+                            events: vec![
+                                LifecycleEvent {
+                                    sequence: 1,
+                                    incarnation: 2,
+                                    observed_at: 1_700_000_000_000,
+                                    generation: Some(2),
+                                    activation: Some(1),
+                                    request: None,
+                                    kind: Lifecycle::StartFailed,
+                                },
+                                LifecycleEvent {
+                                    sequence: 2,
+                                    incarnation: 2,
+                                    observed_at: 1_700_000_000_100,
+                                    generation: Some(3),
+                                    activation: Some(1),
+                                    request: None,
+                                    kind: Lifecycle::Ready,
+                                },
+                            ],
+                        }),
+                    );
+                }
+                other => panic!("unexpected ask: {other:?}"),
+            }
+        }
+    });
+
+    let config = root.join("config");
+    fs::create_dir_all(config.join("hirsel")).unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(config.join("hirsel"), fs::Permissions::from_mode(0o700)).unwrap();
+    pin_file(&config.join("hirsel/contexts.json"), &state);
+
+    let run = |args: &[&str], exit: i32| {
+        let out = Command::new(&exe)
+            .current_dir(&root)
+            .env("XDG_CONFIG_HOME", &config)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(exit),
+            "{args:?}: {}\n{}\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout)
+        );
+        out.stdout
+    };
+
+    let ps_all = document(&run(&["ps", "--json"], 0), 0);
+    assert_eq!(ps_all["result"]["groups"][0]["group"], "certs@1");
+
+    let ps_one = document(&run(&["ps", "--group", "certs@1", "--json"], 0), 0);
+    assert_eq!(ps_one["result"]["groups"][0]["group"], "certs@1");
+    assert_eq!(ps_one["result"]["groups"][0]["incarnation"], "2");
+
+    let status = document(&run(&["status", "--group", "certs@1", "--json"], 0), 0);
+    assert_eq!(status["target"]["group"], "certs@1");
+    assert_eq!(status["target"]["incarnation"], "2");
+    assert_eq!(status["result"]["group"], "certs@1");
+    assert_eq!(status["result"]["health"], "Serving");
+
+    let status_inc = document(&run(&["status", "--group", "certs@1@2", "--json"], 0), 0);
+    assert_eq!(status_inc["target"]["group"], "certs@1");
+    assert_eq!(status_inc["target"]["incarnation"], "2");
+
+    let status_wrong = document(&run(&["status", "--group", "certs@1@99", "--json"], 1), 1);
+    assert_eq!(status_wrong["error"]["code"], "unknown group");
+
+    let logs_bytes = run(&["logs", "--group", "certs@1"], 0);
+    let lines: Vec<Value> = String::from_utf8(logs_bytes)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert_eq!(lines[0]["kind"], "snapshot");
+    assert_eq!(lines[0]["subject"]["group"], "certs@1");
+    assert_eq!(lines[0]["subject"]["incarnation"], "2");
+    assert_eq!(lines[1]["kind"], "event");
+    assert_eq!(lines[1]["payload"]["kind"], "StartFailed");
+    assert_eq!(lines[2]["kind"], "event");
+    assert_eq!(lines[2]["payload"]["kind"], "Ready");
+    assert_eq!(lines[3]["kind"], "end");
+    assert_eq!(lines[3]["payload"]["exit"], 0);
+
+    peer.join().unwrap();
 }

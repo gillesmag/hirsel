@@ -34,16 +34,29 @@ pub(crate) struct SecretMeta {
 const RECOVERY: &str = "hirsel host recovery v1";
 
 #[derive(Debug)]
-pub(crate) struct HostSealRefused;
+pub(crate) struct HostSealRefused(Option<String>);
 
 impl std::fmt::Display for HostSealRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("HostSealRefused")
+        match &self.0 {
+            Some(detail) => write!(f, "HostSealRefused: {detail}"),
+            None => f.write_str("HostSealRefused"),
+        }
     }
 }
 impl std::error::Error for HostSealRefused {}
-fn refused() -> io::Error {
-    io::Error::new(io::ErrorKind::PermissionDenied, HostSealRefused)
+pub(crate) fn refused() -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, HostSealRefused(None))
+}
+pub(crate) fn refused_detail(detail: String) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        HostSealRefused(Some(detail)),
+    )
+}
+pub(crate) fn is_refused(err: &io::Error) -> bool {
+    err.get_ref()
+        .is_some_and(|inner| inner.is::<HostSealRefused>())
 }
 
 #[derive(Serialize, Deserialize)]

@@ -50,10 +50,25 @@ pub(super) fn trusted_path(path: &Path, uid: u32) -> Result<(), Failure> {
     }
     for parent in path.ancestors().skip(1) {
         let meta = fs::symlink_metadata(parent).map_err(Failure::context)?;
-        if !meta.is_dir()
-            || (meta.uid() != uid && meta.uid() != 0)
-            || meta.mode() & 0o022 != 0 && !(meta.uid() == 0 && meta.mode() & 0o1000 != 0)
-        {
+        if !meta.is_dir() {
+            return Err(Failure::context(format!(
+                "untrusted directory {}",
+                parent.display()
+            )));
+        }
+        if meta.uid() != uid && meta.uid() != 0 {
+            let config_dir = if parent.file_name().is_some_and(|name| name == "hirsel") {
+                parent.parent()
+            } else {
+                operator::installed_config_hint(parent, meta.uid())
+            };
+            let detail = match operator::service_user_hint(uid, meta.uid(), config_dir) {
+                Some(hint) => format!("untrusted directory {}: {hint}", parent.display()),
+                None => format!("untrusted directory {}", parent.display()),
+            };
+            return Err(Failure::context(detail));
+        }
+        if meta.mode() & 0o022 != 0 && !(meta.uid() == 0 && meta.mode() & 0o1000 != 0) {
             return Err(Failure::context(format!(
                 "untrusted directory {}",
                 parent.display()
@@ -70,18 +85,60 @@ fn configuration() -> Result<PathBuf, Failure> {
 }
 
 fn read_private(path: &Path) -> io::Result<File> {
+    read_private_for_uid(path, operator::operator_uid())
+}
+
+fn read_private_for_uid(path: &Path, uid: u32) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.uid() != operator::operator_uid() || meta.mode() & 0o077 != 0 {
+    if meta.is_file() && meta.uid() != uid {
+        let config_dir = path
+            .parent()
+            .filter(|dir| dir.file_name().is_some_and(|name| name == "hirsel"))
+            .and_then(Path::parent);
+        let detail = match operator::service_user_hint(uid, meta.uid(), config_dir) {
+            Some(hint) => format!(
+                "expected an operator-owned private file ({}): {hint}",
+                path.display()
+            ),
+            None => "expected an operator-owned private file".into(),
+        };
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, detail));
+    }
+    if !meta.is_file() || meta.mode() & 0o077 != 0 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "expected an operator-owned private file",
         ));
     }
     Ok(file)
+}
+
+fn missing_context_hint(
+    source: &Path,
+    current_uid: u32,
+    installed_state: &Path,
+    installed_config: &Path,
+) -> Option<String> {
+    let owner_uid = fs::symlink_metadata(installed_state)
+        .ok()
+        .filter(|meta| meta.is_dir())
+        .map(|meta| meta.uid())
+        .or_else(|| {
+            fs::symlink_metadata(installed_config)
+                .ok()
+                .filter(|meta| meta.is_dir())
+                .map(|meta| meta.uid())
+        })?;
+    let hint = operator::service_user_hint(current_uid, owner_uid, Some(installed_config))?;
+    Some(format!(
+        "no host context at {}; host state {} is {hint}",
+        source.display(),
+        installed_state.display()
+    ))
 }
 
 fn private_home(dir: &Path) -> Result<(), Failure> {
@@ -227,14 +284,34 @@ fn local_socket(state: &Path, leaf: &str) -> Result<std::os::unix::net::UnixStre
     operator::check_state(state).map_err(Failure::context)?;
     let path = state.join(leaf);
     let meta = fs::symlink_metadata(&path).map_err(Failure::io)?;
-    if !meta.file_type().is_socket() || meta.uid() != uid || meta.mode() & 0o777 != 0o600 {
+    if meta.file_type().is_socket() && meta.uid() != uid {
+        let detail = match operator::service_user_hint(
+            uid,
+            meta.uid(),
+            operator::installed_config_hint(state, meta.uid()),
+        ) {
+            Some(hint) => format!("{leaf} must be an operator-owned socket with mode 0600: {hint}"),
+            None => format!("{leaf} must be an operator-owned socket with mode 0600"),
+        };
+        return Err(Failure::context(detail));
+    }
+    if !meta.file_type().is_socket() || meta.mode() & 0o777 != 0o600 {
         return Err(Failure::context(format!(
             "{leaf} must be an operator-owned socket with mode 0600"
         )));
     }
     let socket = std::os::unix::net::UnixStream::connect(path).map_err(Failure::io)?;
-    if hirsel_host_tools::peer_uid(&socket).map_err(Failure::io)? != uid {
-        return Err(Failure::context("the socket's listener is another user"));
+    let peer = hirsel_host_tools::peer_uid(&socket).map_err(Failure::io)?;
+    if peer != uid {
+        let detail = match operator::service_user_hint(
+            uid,
+            peer,
+            operator::installed_config_hint(state, peer),
+        ) {
+            Some(hint) => format!("the socket's listener is another user: {hint}"),
+            None => "the socket's listener is another user".into(),
+        };
+        return Err(Failure::context(detail));
     }
     Ok(socket)
 }
@@ -281,7 +358,24 @@ impl Target {
             None => configuration()?.join("contexts.json"),
         };
         trusted_path(&source, operator::operator_uid())?;
-        let mut contexts = load(&source)?;
+        let mut contexts: Contexts = match read_private(&source) {
+            Ok(file) => {
+                let bytes = hirsel_config_schema::read_bounded(file).map_err(Failure::context)?;
+                serde_json::from_slice(&bytes).map_err(Failure::context)?
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound && path.is_none() => {
+                if let Some(detail) = missing_context_hint(
+                    &source,
+                    operator::operator_uid(),
+                    Path::new(crate::launcher::up::STATE),
+                    Path::new(crate::launcher::up::KEY_CONFIG),
+                ) {
+                    return Err(Failure::context(detail));
+                }
+                return Err(Failure::context(err));
+            }
+            Err(err) => return Err(Failure::context(err)),
+        };
         let name = selected
             .filter(|_| path.is_none())
             .map(str::to_owned)
@@ -402,5 +496,68 @@ impl Target {
         bounds.validate().map_err(Failure::damaged)?;
         let _ = self.bounds.set(bounds.clone());
         Ok(bounds)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn context_uid_mismatch_and_missing_context_emit_actionable_sudo_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let creds = root.join("hirsel-credentials");
+        let hirsel_dir = creds.join("hirsel");
+        let state = root.join("hirsel-state");
+        fs::create_dir_all(&hirsel_dir).unwrap();
+        fs::create_dir_all(&state).unwrap();
+        fs::set_permissions(&creds, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&hirsel_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+        let ctx_file = hirsel_dir.join("contexts.json");
+        fs::write(&ctx_file, r#"{"active":null,"entries":{}}"#).unwrap();
+        fs::set_permissions(&ctx_file, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let owner_uid = fs::symlink_metadata(&state).unwrap().uid();
+        let simulated_caller_uid = if owner_uid == 0 { 1000 } else { 0 };
+
+        let missing = missing_context_hint(
+            Path::new("/root/.config/hirsel/contexts.json"),
+            simulated_caller_uid,
+            &state,
+            &creds,
+        )
+        .expect("missing context hint");
+        assert!(missing.contains("sudo -u "), "{missing}");
+        assert!(
+            missing.contains(&format!("XDG_CONFIG_HOME={}", creds.display())),
+            "{missing}"
+        );
+        assert!(missing.contains(&state.display().to_string()), "{missing}");
+
+        if owner_uid != 0 {
+            let untrusted = trusted_path(&ctx_file, 0).unwrap_err().to_string();
+            assert!(untrusted.contains("untrusted directory"), "{untrusted}");
+            assert!(untrusted.contains("sudo -u "), "{untrusted}");
+            assert!(
+                untrusted.contains(&format!("XDG_CONFIG_HOME={}", creds.display())),
+                "{untrusted}"
+            );
+        }
+
+        let priv_err = read_private_for_uid(&ctx_file, simulated_caller_uid).unwrap_err();
+        assert_eq!(priv_err.kind(), io::ErrorKind::PermissionDenied);
+        let priv_msg = priv_err.to_string();
+        assert!(
+            priv_msg.contains("expected an operator-owned private file"),
+            "{priv_msg}"
+        );
+        assert!(priv_msg.contains("sudo -u "), "{priv_msg}");
+        assert!(
+            priv_msg.contains(&format!("XDG_CONFIG_HOME={}", creds.display())),
+            "{priv_msg}"
+        );
     }
 }

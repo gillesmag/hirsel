@@ -193,5 +193,10 @@ fn slice1_ready_age_survives_backward_wall_step() {
     slice1::ready_age_survives_backward_wall_step();
 }
 
+#[test]
+fn slice1_builtin_certs_group_parity_across_ps_status_and_logs() {
+    slice1::builtin_certs_group_parity_across_ps_status_and_logs();
+}
+
 #[path = "slice1_law.rs"]
 mod slice1;

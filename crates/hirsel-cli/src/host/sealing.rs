@@ -1,6 +1,6 @@
 //! A host key lives outside the backed-up sealed store. Linux adds systemd's TPM2
 //! credential when the machine exposes a TPM2. The inner AEAD binds the seal mode.
-use crate::sealed_store::{PrivateBytes, refused};
+use crate::sealed_store::{PrivateBytes, is_refused, refused, refused_detail};
 use hirsel_core_net::{host_envelope::fresh, key_wrap};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -47,7 +47,19 @@ impl Mode {
     }
 }
 
-fn directory(create: bool, config: Option<&Path>) -> io::Result<PathBuf> {
+fn uid_mismatch_refusal(
+    current_uid: u32,
+    owner_uid: u32,
+    config_dir: Option<&Path>,
+    path: &Path,
+) -> io::Error {
+    match crate::operator::service_user_hint(current_uid, owner_uid, config_dir) {
+        Some(hint) => refused_detail(format!("sealing path {} is {hint}", path.display())),
+        None => refused(),
+    }
+}
+
+fn directory_for_uid(create: bool, config: Option<&Path>, uid: u32) -> io::Result<PathBuf> {
     let base = config
         .map(Path::to_owned)
         .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
@@ -63,15 +75,43 @@ fn directory(create: bool, config: Option<&Path>) -> io::Result<PathBuf> {
             .create(&dir)?;
         File::open(&base)?.sync_all()?;
     }
-    let meta = fs::symlink_metadata(&dir)?;
-    if !meta.is_dir() || meta.mode() & 0o077 != 0 || meta.uid() != crate::operator::operator_uid() {
+    let meta = match fs::symlink_metadata(&dir) {
+        Ok(meta) => meta,
+        Err(err)
+            if err.kind() == io::ErrorKind::NotFound && !create && uid == 0 && config.is_none() =>
+        {
+            let installed_cfg = Path::new(crate::launcher::up::KEY_CONFIG);
+            let installed_dir = installed_cfg.join("hirsel-sealing");
+            if let Ok(installed_meta) = fs::symlink_metadata(&installed_dir)
+                && installed_meta.uid() != uid
+            {
+                return Err(uid_mismatch_refusal(
+                    uid,
+                    installed_meta.uid(),
+                    Some(installed_cfg),
+                    &installed_dir,
+                ));
+            }
+            return Err(err);
+        }
+        Err(err) => return Err(err),
+    };
+    if meta.uid() != uid {
+        return Err(uid_mismatch_refusal(uid, meta.uid(), Some(&base), &dir));
+    }
+    if !meta.is_dir() || meta.mode() & 0o077 != 0 {
         return Err(refused());
     }
     Ok(dir)
 }
 
 fn host_key(create: bool, config: Option<&Path>) -> io::Result<PrivateBytes> {
-    let dir = directory(create, config).map_err(|_| refused())?;
+    host_key_for_uid(create, config, crate::operator::operator_uid())
+}
+
+fn host_key_for_uid(create: bool, config: Option<&Path>, uid: u32) -> io::Result<PrivateBytes> {
+    let dir = directory_for_uid(create, config, uid)
+        .map_err(|err| if is_refused(&err) { err } else { refused() })?;
     let path = dir.join("host.key");
     if create && !path.try_exists()? {
         let mut staged = tempfile::NamedTempFile::new_in(&dir)?;
@@ -86,14 +126,13 @@ fn host_key(create: bool, config: Option<&Path>) -> io::Result<PrivateBytes> {
     let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
+        .open(&path)
         .map_err(|_| refused())?;
     let meta = file.metadata()?;
-    if !meta.is_file()
-        || meta.mode() & 0o077 != 0
-        || meta.uid() != crate::operator::operator_uid()
-        || meta.len() != 32
-    {
+    if meta.uid() != uid {
+        return Err(uid_mismatch_refusal(uid, meta.uid(), dir.parent(), &path));
+    }
+    if !meta.is_file() || meta.mode() & 0o077 != 0 || meta.len() != 32 {
         return Err(refused());
     }
     let mut key = PrivateBytes::new(vec![0; 32]);
@@ -168,5 +207,41 @@ impl Credential {
             return Err(refused());
         }
         Ok(root)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn host_key_uid_mismatch_refuses_with_host_seal_refused_and_sudo_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("creds");
+        let sealing_dir = config.join("hirsel-sealing");
+        fs::create_dir_all(&sealing_dir).unwrap();
+        fs::set_permissions(&sealing_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let key_path = sealing_dir.join("host.key");
+        fs::write(&key_path, [0x42u8; 32]).unwrap();
+        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let owner_uid = fs::symlink_metadata(&sealing_dir).unwrap().uid();
+        let simulated_caller_uid = if owner_uid == 0 { 1000 } else { 0 };
+        let err = host_key_for_uid(false, Some(&config), simulated_caller_uid).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(is_refused(&err));
+        let msg = err.to_string();
+        assert!(msg.contains("HostSealRefused"), "{msg}");
+        assert!(msg.contains("sudo -u "), "{msg}");
+        assert!(
+            msg.contains(&format!("XDG_CONFIG_HOME={}", config.display())),
+            "{msg}"
+        );
+        assert!(msg.contains(&format!("uid {owner_uid}")), "{msg}");
+        assert!(
+            msg.contains(&format!("current uid is {simulated_caller_uid}")),
+            "{msg}"
+        );
     }
 }

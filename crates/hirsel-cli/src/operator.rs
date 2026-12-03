@@ -254,11 +254,117 @@ pub(crate) fn operator_uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+/// Resolve a Unix UID to a printable, whitespace-free passwd username if one exists.
+pub(crate) fn uid_name(uid: u32) -> Option<String> {
+    let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut buf = vec![0u8; 4096];
+    let mut result = std::ptr::null_mut();
+    // SAFETY: `pwd` and `buf` are valid writable buffers for `getpwuid_r`.
+    let rc = unsafe {
+        libc::getpwuid_r(
+            uid as libc::uid_t,
+            pwd.as_mut_ptr(),
+            buf.as_mut_ptr().cast::<libc::c_char>(),
+            buf.len(),
+            &mut result,
+        )
+    };
+    if rc != 0 || result.is_null() {
+        return None;
+    }
+    // SAFETY: `getpwuid_r` succeeded and populated `pwd` with a NUL-terminated `pw_name`.
+    let name_ptr = unsafe { (*result).pw_name };
+    if name_ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `pw_name` points to a NUL-terminated C string inside `buf`.
+    let name = unsafe { std::ffi::CStr::from_ptr(name_ptr) }
+        .to_str()
+        .ok()?
+        .to_owned();
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !matches!(b, b'\'' | b'"' | b'`' | b'\\' | b'$'))
+    {
+        return None;
+    }
+    Some(name)
+}
+
+/// Actionable command-prefix hint when the invoking UID differs from the owner of
+/// host state, sealing keys, or operator sockets (notably when running as `root`).
+pub(crate) fn service_user_hint(
+    current_uid: u32,
+    owner_uid: u32,
+    config_dir: Option<&Path>,
+) -> Option<String> {
+    if current_uid == owner_uid {
+        return None;
+    }
+    let (owner, sudo_user) = match uid_name(owner_uid) {
+        Some(name) => (format!("{name} (uid {owner_uid})"), name),
+        None => (format!("uid {owner_uid}"), format!("#{owner_uid}")),
+    };
+    let command = match config_dir {
+        Some(dir) => format!(
+            "sudo -u {sudo_user} env XDG_CONFIG_HOME={} hirsel ...",
+            dir.display()
+        ),
+        None => format!("sudo -u {sudo_user} hirsel ..."),
+    };
+    Some(format!(
+        "owned by {owner}, current uid is {current_uid}; run as that user: {command}"
+    ))
+}
+
+/// Return the installed service's `XDG_CONFIG_HOME` when `state` is the installed
+/// service state directory or when the installed credentials directory belongs to `owner_uid`.
+pub(crate) fn installed_config_hint(state: &Path, owner_uid: u32) -> Option<&'static Path> {
+    let installed_state = Path::new(crate::launcher::up::STATE);
+    if state == installed_state
+        || state
+            .canonicalize()
+            .ok()
+            .is_some_and(|path| path == installed_state)
+    {
+        return Some(Path::new(crate::launcher::up::KEY_CONFIG));
+    }
+    let key_config = Path::new(crate::launcher::up::KEY_CONFIG);
+    if std::fs::symlink_metadata(key_config)
+        .is_ok_and(|meta| meta.is_dir() && meta.uid() == owner_uid)
+    {
+        return Some(key_config);
+    }
+    None
+}
+
 use hirsel_host_tools::peer_uid;
 
 pub(crate) fn check_state(state: &Path) -> io::Result<()> {
+    check_state_for_uid(state, operator_uid())
+}
+
+pub(crate) fn check_state_for_uid(state: &Path, uid: u32) -> io::Result<()> {
     let meta = std::fs::metadata(state)?;
-    if !meta.is_dir() || meta.uid() != operator_uid() || meta.mode() & 0o077 != 0 {
+    if !meta.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the host state directory is not the operator's private directory",
+        ));
+    }
+    if meta.uid() != uid {
+        let config_dir = installed_config_hint(state, meta.uid());
+        let detail = match service_user_hint(uid, meta.uid(), config_dir) {
+            Some(hint) => format!(
+                "the host state directory is not the operator's private directory ({}): {hint}",
+                state.display()
+            ),
+            None => "the host state directory is not the operator's private directory".into(),
+        };
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, detail));
+    }
+    if meta.mode() & 0o077 != 0 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "the host state directory is not the operator's private directory",
@@ -272,11 +378,14 @@ pub(crate) fn check_state(state: &Path) -> io::Result<()> {
 pub(crate) fn connect(state: &Path) -> io::Result<Connection> {
     check_state(state)?;
     let stream = UnixStream::connect(state.join(hirsel_bundled::OPERATOR_SOCKET))?;
-    if peer_uid(&stream)? != operator_uid() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "the operator socket's listener is another user",
-        ));
+    let peer = peer_uid(&stream)?;
+    let uid = operator_uid();
+    if peer != uid {
+        let detail = match service_user_hint(uid, peer, installed_config_hint(state, peer)) {
+            Some(hint) => format!("the operator socket's listener is another user: {hint}"),
+            None => "the operator socket's listener is another user".into(),
+        };
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, detail));
     }
     let (_, policy) = crate::launcher::admit::read_envelope(state)?;
     Ok(Connection::stream(stream, policy.reply_bytes))

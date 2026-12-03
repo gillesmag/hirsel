@@ -655,6 +655,8 @@ fn secret_status_accepts_manifest_context_state_and_json() {
         "status",
         "--manifest",
         "deploy/stack.hcfg",
+        "--settings",
+        "/etc/hirsel/host.hcfg",
         "--context",
         "prod",
         "--json",
@@ -667,12 +669,24 @@ fn secret_status_accepts_manifest_context_state_and_json() {
         req.options,
         vec![
             SecretOption::SecretManifest("deploy/stack.hcfg".into()),
+            SecretOption::SettingsFile("/etc/hirsel/host.hcfg".into()),
             SecretOption::Context("prod".into()),
             SecretOption::Json,
         ]
     );
     assert!(run(&["secret", "status", "--manifest", "a", "--manifest", "b"]).is_err());
+    assert!(run(&["secret", "status", "--settings", "a", "--settings", "b"]).is_err());
     assert!(run(&["secret", "set", "api", "--manifest", "deploy"]).is_err());
+    assert!(
+        run(&[
+            "secret",
+            "set",
+            "api",
+            "--settings",
+            "/etc/hirsel/host.hcfg"
+        ])
+        .is_err()
+    );
     assert!(run(&["secret", "set", "api", "--json"]).is_err());
 }
 
