@@ -13,6 +13,8 @@ pub const EVALUATE_WORKER: &str = "__evaluate-guest";
 /// The evaluate reply tags the worker writes before its step count:
 /// returned, out of steps, out of bytes, failed.
 pub const EVALUATE_TAGS: [u8; 4] = [0, 12, 13, 14];
+/// The result cannot fit in the worker reply format.
+pub const OUTPUT_STATUS: i32 = 5;
 /// Off by default. When the host process has this variable, the module
 /// worker writes its `Meter` stages to the path it names (Slice 0
 /// measurement); nothing reads it back.
@@ -312,6 +314,7 @@ impl Designation {
                 ));
             }
             Some(4) => return Err(Refusal::Limit(Limit::Input)),
+            Some(OUTPUT_STATUS) => return Err(Refusal::Limit(Limit::Output)),
             _ => {
                 return Err(Refusal::Internal(format!(
                     "evaluate worker ended with {}",

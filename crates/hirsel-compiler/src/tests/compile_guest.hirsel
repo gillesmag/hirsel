@@ -178,6 +178,14 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
     if over.steps != 4000000 {
         fail("the caller's bound stop lost its limit")
     }
+    let Error(Failed(causes)) = std.guest.evaluate(k, guest(
+        "pub fn tick(n: u64) -> u64 { fail(\"é guest \\(n)\") }"), counted, 41u64, steps,
+        room) else {
+        fail("a failed guest did not return Failed")
+    }
+    if list.len(causes) != 1 || causes[0u64] != "é guest 41" {
+        fail("evaluate lost the guest failure text")
+    }
     // A guest that reaches a host operation is refused at its export, naming the
     // function and the adapter that calls it; nothing of it runs.
     let Error(Diagnostics(effect)) = std.guest.evaluate(k, guest(

@@ -302,6 +302,18 @@ struct Guest {
 }
 
 impl<'m> Embed<'m> for Guest {
+    fn cause_text<'a>(
+        &self,
+        machine: &'a Machine<'m, Pure<'m>>,
+        cause: &Cause,
+    ) -> std::borrow::Cow<'a, str> {
+        if cause.kind == "Fail" {
+            machine.fail_text(cause)
+        } else {
+            cause.kind.into()
+        }
+    }
+
     fn root(&self) -> Limit {
         self.root.clone()
     }

@@ -251,6 +251,13 @@ pub(super) trait Embed<'m> {
     /// Read the run's memory after it returned, failed or stopped, with the
     /// entry's result destination, if it has one.
     fn finish(&mut self, m: &Machine<'m, Pure<'m>>, destination: Option<u64>);
+    fn cause_text<'a>(
+        &self,
+        _machine: &'a Machine<'m, Pure<'m>>,
+        cause: &Cause,
+    ) -> std::borrow::Cow<'a, str> {
+        cause.kind.into()
+    }
 }
 
 /// Each function's HCFG-VALIDATE-1 activation price, `64 + 8 × values + 16 ×
@@ -390,7 +397,15 @@ fn pure_root<'m>(
     let outcome = match run {
         Ok(()) => Outcome::Returned(std::mem::take(&mut mach.results)),
         Err(Stop::Run(reason)) => Outcome::Stopped(reason),
-        Err(_) => Outcome::Failed(t.chain.iter().map(|c| c.kind.into()).collect()),
+        Err(_) => Outcome::Failed(
+            t.chain
+                .iter()
+                .map(|cause| match &embed {
+                    Some(embed) => embed.cause_text(&mach, cause).into_owned(),
+                    None => cause.kind.into(),
+                })
+                .collect(),
+        ),
     };
     if !matches!(outcome, Outcome::Returned(_)) {
         destination = None;

@@ -6,7 +6,7 @@
 //! `module/encode` and `module/reply`. With [`METRICS`] set it writes them
 //! as JSON to that path; the host forwards it only when its own environment has it.
 use bytes::Bytes;
-use hirsel_compiler::grant::module::{Diagnostic, Fix, METRICS, Span, Submission};
+use hirsel_compiler::grant::module::{Diagnostic, Fix, METRICS, OUTPUT_STATUS, Span, Submission};
 use hirsel_core_driver::validation::EvaluateRefused;
 use hirsel_core_driver::{
     Applicability, Backend, CheckProduct, CheckRequest, Driver, ExportSelection, Link, Meter,
@@ -24,6 +24,7 @@ enum Failure {
     Unsupported(String),
     Service(String),
     Input,
+    Output,
 }
 
 impl From<io::Error> for Failure {
@@ -426,9 +427,11 @@ fn evaluate(
         Evaluated::Capacity => (13, Vec::new()),
         Evaluated::Failed(causes) => {
             // The core `strings` form: a u32 count, then each as a u32 length and its bytes.
-            let mut out = (causes.len() as u32).to_le_bytes().to_vec();
+            let count = u32::try_from(causes.len()).map_err(|_| Failure::Output)?;
+            let mut out = count.to_le_bytes().to_vec();
             for cause in causes {
-                out.extend_from_slice(&(cause.len() as u32).to_le_bytes());
+                let len = u32::try_from(cause.len()).map_err(|_| Failure::Output)?;
+                out.extend_from_slice(&len.to_le_bytes());
                 out.extend_from_slice(cause.as_bytes());
             }
             (14, out)
@@ -504,5 +507,6 @@ fn serve(compiler: hirsel_core_ids::CompilerIdentity, evaluating: bool) -> i32 {
             3
         }
         Err(Failure::Input) => 4,
+        Err(Failure::Output) => OUTPUT_STATUS,
     }
 }
