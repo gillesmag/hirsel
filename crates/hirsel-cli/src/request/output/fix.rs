@@ -8,6 +8,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+#[cfg(test)]
+mod tests;
+
 pub(in crate::request) struct Run {
     pub(in crate::request) admit: Admit,
     pub(in crate::request) report: Report,

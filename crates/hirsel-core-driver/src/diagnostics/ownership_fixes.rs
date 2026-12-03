@@ -13,7 +13,15 @@ impl<'a> FixContext<'a> {
         let required = self.refusal.required.as_deref();
 
         match (declared, required) {
-            (Some("unmarked"), Some("take")) => self.own7_missing_take(primary),
+            (Some(mark @ ("unmarked" | "mut")), Some("take")) => {
+                self.own7_take_argument(primary, mark == "mut")
+            }
+            (Some("unmarked"), Some("mut")) if self.own7_has_mode_mismatch("mut", "view") => {
+                Vec::new()
+            }
+            (Some("mut"), Some("view")) if self.own7_has_mode_mismatch("unmarked", "mut") => {
+                Vec::new()
+            }
             (Some("unmarked"), Some("mut")) => self.own7_missing_mut(primary),
             (Some("unmarked"), Some(mark @ ("bytes" | "steps"))) => {
                 vec![self.single_fix(
@@ -28,7 +36,8 @@ impl<'a> FixContext<'a> {
             (Some("mut" | "bytes" | "steps"), Some("view")) => {
                 self.own7_strip_leading_mark(primary, Applicability::Safe)
             }
-            (Some("mut" | "bytes" | "steps"), Some(req @ ("take" | "mut" | "bytes" | "steps"))) => {
+            (Some("mut" | "bytes" | "steps"), Some(req @ ("mut" | "bytes" | "steps")))
+            | (Some("bytes" | "steps"), Some(req @ "take")) => {
                 self.own7_replace_leading_mark(primary, req)
             }
             (Some("view"), Some("take")) => self.own7_view_param_move(primary),
@@ -39,69 +48,98 @@ impl<'a> FixContext<'a> {
         }
     }
 
-    fn own7_missing_take(&self, primary: Span) -> Vec<Fix> {
+    // Two opposing OWN-7 refusals on one call can mean the arguments are reversed.
+    // These refusals only compare modes. Changing either mark can hide the intended order.
+    fn own7_has_mode_mismatch(&self, declared: &str, required: &str) -> bool {
+        let primary = &self.refusal.primary;
+        let path = self.enclosing_path(primary.span);
+        let [.., call, arg] = path.as_slice() else {
+            return false;
+        };
+        if self.node_kind(*call) != NodeKind::Call || self.node_span(*arg) != primary.span {
+            return false;
+        }
+        let [_, args @ ..] = self.item.tree.children(*call) else {
+            return false;
+        };
+        if !args.contains(arg) {
+            return false;
+        }
+        self.product.diagnostics.iter().any(|other| {
+            other.rule == "OWN-7"
+                && other.primary.source == primary.source
+                && other.primary.item == primary.item
+                && other.declared.as_deref() == Some(declared)
+                && other.required.as_deref() == Some(required)
+                && args
+                    .iter()
+                    .any(|&arg| self.node_span(arg) == other.primary.span)
+        })
+    }
+
+    fn own7_take_argument(&self, primary: Span, marked_mut: bool) -> Vec<Fix> {
         let Some(path) = self.path_to_span(primary) else {
             return Vec::new();
         };
-        let node = *path.last().unwrap();
+        let mut node = *path.last().unwrap();
+        let (mark, written) = if marked_mut {
+            if self.node_kind(node) != NodeKind::Unary || self.node_token_text(node) != Some("mut")
+            {
+                return Vec::new();
+            }
+            let token = self.item.tree.node(node).token.unwrap();
+            node = self.item.tree.children(node)[0];
+            (self.item.token_span(token), "take")
+        } else {
+            (
+                Span {
+                    start: primary.start,
+                    end: primary.start,
+                },
+                "take ",
+            )
+        };
         let Some((root_name, projected)) = self.place_root_ident(node) else {
             return Vec::new();
         };
+        let clone = || {
+            let argument = self.slice(Span {
+                start: mark.end,
+                end: primary.end,
+            })?;
+            let argument = argument.trim_start_matches([' ', '\t']);
+            Some(self.single_fix(Applicability::Maybe, primary, format!("clone({argument})")))
+        };
         if projected {
-            // OWN-14 forbids `take m.field`; suggest cloning the field instead.
-            let Some(expr_text) = self.slice(primary) else {
-                return Vec::new();
-            };
-            return vec![self.single_fix(
-                Applicability::Maybe,
-                primary,
-                format!("clone({expr_text})"),
-            )];
+            // OWN-14 forbids taking a projected place.
+            return clone().into_iter().collect();
         }
         match self.lookup_binding(root_name) {
             Some(BindingKind::ViewParam(param_node)) => {
                 let param_start = self.node_span(param_node).start;
                 let mut fixes = vec![self.fix(
                     Applicability::Maybe,
-                    vec![
-                        self.insert(param_start, "take "),
-                        self.insert(primary.start, "take "),
-                    ],
+                    vec![self.insert(param_start, "take "), self.edit(mark, written)],
                 )];
-                if let Some(expr_text) = self.slice(primary) {
-                    fixes.push(self.single_fix(
-                        Applicability::Maybe,
-                        primary,
-                        format!("clone({expr_text})"),
-                    ));
-                }
+                fixes.extend(clone());
                 fixes
             }
             Some(BindingKind::MutParam(_)) => {
                 // OWN-11 forbids moving a `mut` parameter.
-                let Some(expr_text) = self.slice(primary) else {
-                    return Vec::new();
-                };
-                vec![self.single_fix(Applicability::Maybe, primary, format!("clone({expr_text})"))]
+                clone().into_iter().collect()
             }
             Some(BindingKind::TakeParam(_) | BindingKind::Let { .. } | BindingKind::LetMut) => {
-                vec![self.single_fix(
-                    Applicability::Safe,
-                    Span {
-                        start: primary.start,
-                        end: primary.start,
-                    },
-                    "take ",
-                )]
+                let applicability = if marked_mut {
+                    Applicability::Maybe
+                } else {
+                    Applicability::Safe
+                };
+                vec![self.single_fix(applicability, mark, written)]
             }
-            Some(BindingKind::Other) | None => vec![self.single_fix(
-                Applicability::Maybe,
-                Span {
-                    start: primary.start,
-                    end: primary.start,
-                },
-                "take ",
-            )],
+            Some(BindingKind::Other) | None if marked_mut => Vec::new(),
+            Some(BindingKind::Other) | None => {
+                vec![self.single_fix(Applicability::Maybe, mark, written)]
+            }
         }
     }
 
