@@ -815,3 +815,33 @@ fn ap21_historical_pack_budget(d: Dir, c: Clock) -> Result[(), Error] waits {
     }
     Ok(())
 }
+
+// A canonical Existing(actual) head can receive the original signed genesis decision
+// after a lost reply. Another Store or a different archive namespace must refuse it.
+@test
+fn archive_decision_survives_genesis_reopen() -> Result[(), ()] {
+    let mut fleet: Bytes = list.new()
+    assert(std.hex.decode(mut fleet,
+        b"03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8"))
+    let mut signature: Bytes = list.new()
+    assert(std.hex.decode(mut signature,
+        b"ee2bae2c2f50af5769772ff65a301d5421bc46a5a80ccd9d849c3b4d64cd06855bd7a8081d0721987c70f656b31f0dadc9a49f82c1e2d60913d1cb998d050402"))
+    let actual = StoreId(hi: 2, lo: 7)
+    let genesis = ArchiveBinding(id: 9, fleet: clone(fleet), group_incarnation: 3,
+        attachment_epoch: 7, sink: ArchiveSink(endpoint: "https://s3.test", aws_region: "us-east-1",
+        bucket: "drill", prefix: "fleet/archive/"), target: Genesis)
+    let decision = ArchivePolicyDecision(request: b"abcdefghijklmnop", binding: clone(genesis),
+        store_id: actual, policy: ArchiveRetentionPolicy(revision: 12, pitr_days: Some(30u32)),
+        committed_at_ms: 1700000000123)
+    let proof = ArchivePolicyDecisionProof(decision: clone(decision), signature: take signature)
+    assert(authenticated_archive_decision(proof, fleet, genesis, actual) == Some(clone(decision)))
+    let mut expected: ArchiveBinding = clone(genesis)
+    expected.target = Existing(actual)
+    assert(authenticated_archive_decision(proof, fleet, expected, actual) == Some(clone(decision)))
+    expected.target = Existing(StoreId(hi: 2, lo: 8))
+    assert(authenticated_archive_decision(proof, fleet, expected, actual) == None)
+    expected.target = Existing(actual)
+    expected.sink.prefix = "another/archive/"
+    assert(authenticated_archive_decision(proof, fleet, expected, actual) == None)
+    Ok(())
+}

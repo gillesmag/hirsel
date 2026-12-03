@@ -73,6 +73,21 @@ pub fn archive_policy_decision_message(decision: ArchivePolicyDecision) -> Bytes
     take body
 }
 
+fn archive_target_matches(target: ArchiveTarget, actual: StoreId) -> bool {
+    match target {
+        Genesis => true,
+        Existing(id) => id == actual,
+    }
+}
+
+// Genesis becomes Existing(actual) once the Store allocates its identity. The
+// signature still covers the target originally chosen at the Catalog commit.
+pub fn same_archive_lineage(a: ArchiveBinding, b: ArchiveBinding, actual: StoreId) -> bool {
+    a.id != 0 && a.id == b.id && a.fleet == b.fleet && a.group_incarnation == b.group_incarnation &&
+        a.attachment_epoch == b.attachment_epoch && a.sink == b.sink && archive_target_matches(
+        a.target, actual) && archive_target_matches(b.target, actual)
+}
+
 // Only the Store installer can turn wire bytes into an authorized decision.
 // It supplies the head's independently pinned binding, StoreId and Fleet key.
 fn authenticated_archive_decision(proof: ArchivePolicyDecisionProof, pinned_fleet: Bytes,
@@ -80,16 +95,12 @@ fn authenticated_archive_decision(proof: ArchivePolicyDecisionProof, pinned_flee
     let d = view proof.decision
     if list.len(pinned_fleet) != 32 || list.len(proof.signature) != 64 || expected_binding.fleet !=
         pinned_fleet || expected_binding.id == 0 || expected_binding.attachment_epoch == 0 ||
-        d.binding != expected_binding || d.store_id != actual || list.len(d.request) != 16 ||
-        d.policy.revision == 0 || d.policy.pitr_days == Some(0u32) || !ed25519.verify(pinned_fleet,
-        archive_policy_decision_message(d), proof.signature) {
+        !same_archive_lineage(d.binding, expected_binding, actual) || d.store_id != actual ||
+        list.len(d.request) != 16 || d.policy.revision == 0 || d.policy.pitr_days == Some(0u32) ||
+        !ed25519.verify(pinned_fleet, archive_policy_decision_message(d), proof.signature) {
         return None
     }
-    match expected_binding.target {
-        Genesis => Some(clone(d)),
-        Existing(id) if id == actual => Some(clone(d)),
-        Existing(_) => None,
-    }
+    Some(clone(d))
 }
 
 // The Store installer records the definite conditional head write. An
