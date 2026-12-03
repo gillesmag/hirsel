@@ -140,6 +140,42 @@ fn first_packed_describe_runs_in_a_new_workdir() {
     );
 }
 
+#[test]
+fn packed_preview_passes_input_and_returns_the_helpers_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = super::private_dir(dir.path().join("state")).unwrap();
+    let helper = dir.path().join("pack-host");
+    fs::write(
+        &helper,
+        "#!/bin/sh\n[ \"$1\" = --preview ] && exec /bin/cat\n",
+    )
+    .unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+    let launcher =
+        Launcher::new(&state, Leader, || Ok(Modules(images(dir.path(), &[""])))).unwrap();
+    let mut rig = Rig { dir, launcher };
+    rig.bind();
+    let workdir = rig.work();
+    rig.launcher.supervise_pack_host(helper, workdir.clone());
+    let a = attempt(1);
+    let child = role(Role::Preview(a));
+    let input = vec![3, 0, 0, 5];
+    let mut events = rig.ask(launch(0, &workdir, Mode::Preview(a, input.clone())));
+    let complete = |events: &[Event]| {
+        ended(events, &child)
+            || events
+                .iter()
+                .any(|e| matches!(e, Event::Refused(c, _) if *c == child))
+    };
+    if !complete(&events) {
+        events.extend(rig.until(complete));
+    }
+    assert!(
+        events.contains(&Event::Answered(child, input)),
+        "{events:?}"
+    );
+}
+
 /// An assembly with a Place module starts no process: the pack host is ordered to start
 /// it, and its lifecycle stream, stop and end carry the identity of a process child. An
 /// assembly without a module still runs as a process. A child the pack host never

@@ -10,7 +10,7 @@
 //! replacement whose launch plan names other grants than its head's Execution
 //! was opened with is refused at Stage; the launcher replaces that Place cold.
 mod describe;
-pub use describe::describe_packed_place;
+pub use describe::inspect_packed_place;
 #[cfg(test)]
 mod open_place_law;
 #[cfg(test)]

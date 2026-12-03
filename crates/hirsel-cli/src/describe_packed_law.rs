@@ -1,5 +1,9 @@
 use super::*;
-use std::{fs, os::unix::fs::symlink};
+use std::{
+    fs,
+    io::{Seek, Write},
+    os::unix::fs::symlink,
+};
 
 const N_PLACE: u64 = 1 << 20;
 
@@ -77,6 +81,31 @@ fn packed_describe_uses_the_grant_free_entry_and_reaps_early_exit() {
                     .identity
                     .starts_with(b"\x02local%2Fhosted_open_place@1/main/answer(")
             );
+            let mut preview = Command::new(&pack_host);
+            preview
+                .env_clear()
+                .arg("--preview")
+                .arg(&code)
+                .arg(recipe.to_string())
+                .arg(&module)
+                .arg(N_PLACE.to_string())
+                .stdin(Stdio::from(empty_preview_catalog()))
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let preview = run_bounded(preview, N_PLACE, Duration::from_secs(10)).unwrap();
+            let mut reader = hirsel_sdk::Reader::new(&preview);
+            assert_eq!(reader.byte().unwrap(), 0, "expected a Preview success");
+            let candidate = hirsel_sdk::Describe::read_from(&mut reader).unwrap();
+            assert_eq!(candidate.digest, digest.0);
+            assert_eq!(candidate.revision, description.revision);
+            assert_eq!(candidate.n_place, N_PLACE);
+            assert_eq!(
+                candidate.exported[0].identity,
+                description.exported[0].identity
+            );
+            assert_eq!(reader.bytes().unwrap().len(), 32);
+            assert_eq!(reader.count().unwrap(), 0, "no old entries to answer");
+            reader.done().unwrap();
             verify_packed_launch_and_cached_describe(
                 work.path(),
                 &code,
@@ -94,6 +123,23 @@ fn packed_describe_uses_the_grant_free_entry_and_reaps_early_exit() {
             );
         }
     }
+}
+
+fn empty_preview_catalog() -> fs::File {
+    let mut snapshot = 21u64.to_le_bytes().to_vec(); // Store format word.
+    snapshot.extend(hirsel_core_ids::launch::DESCRIBE_VERSION.to_le_bytes());
+    snapshot.extend(1u32.to_le_bytes()); // Next table.
+    snapshot.push(0); // Memory Store.
+    snapshot.extend(0u32.to_le_bytes()); // Empty catalog.
+    let mut input = tempfile::tempfile().unwrap();
+    input.write_all(&4u32.to_le_bytes()).unwrap();
+    input.write_all(&0u32.to_le_bytes()).unwrap(); // Empty List[Exported].
+    input
+        .write_all(&(snapshot.len() as u32).to_le_bytes())
+        .unwrap();
+    input.write_all(&snapshot).unwrap();
+    input.rewind().unwrap();
+    input
 }
 
 fn verify_packed_launch_and_cached_describe(

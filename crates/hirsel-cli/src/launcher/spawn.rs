@@ -310,8 +310,10 @@ pub(super) fn spawn_child(
     };
     let (path, file) = match &image.artifact {
         Artifact::Executable { path, file } => (path, file),
-        Artifact::Packed(packed) if matches!(launch.mode, Mode::Describe(_)) => {
-            return spawn_packed_describe(
+        Artifact::Packed(packed)
+            if matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..)) =>
+        {
+            return spawn_packed_inspection(
                 cgroup_root,
                 &workdir,
                 launch,
@@ -662,8 +664,8 @@ pub(super) fn spawn_child(
     }
 }
 
-/// Describe a packed Place release via `pack_host --describe`, with no standalone ELF.
-fn spawn_packed_describe(
+/// Run a Packed Place's grant-free Describe or Preview in a one-shot helper.
+fn spawn_packed_inspection(
     cgroup_root: Option<&Path>,
     workdir: &Path,
     launch: &Launch,
@@ -682,20 +684,31 @@ fn spawn_packed_describe(
     for (name, _) in std::env::vars_os() {
         command.env_remove(name);
     }
+    let null = File::options().read(true).write(true).open("/dev/null")?;
+    let (flag, input) = if let Mode::Preview(_, old) = &launch.mode {
+        let mut input = tempfile::tempfile()?;
+        input.write_all(old)?;
+        input.rewind()?;
+        ("--preview", Some(input))
+    } else {
+        ("--describe", None)
+    };
     command
-        .arg("--describe")
+        .arg(flag)
         .arg(&packed.code)
         .arg(packed.root.to_string())
         .arg(&packed.module)
         .arg(n_place.to_string());
     let out = tempfile::tempfile()?;
-    let null = File::options().read(true).write(true).open("/dev/null")?;
     #[cfg(test)]
     let stderr = stderr.unwrap_or(&null);
     #[cfg(not(test))]
     let stderr = &null;
     let slots = vec![
-        (above_launch_slots(null.as_raw_fd())?, Stdio::Stdin),
+        (
+            above_launch_slots(input.as_ref().unwrap_or(&null).as_raw_fd())?,
+            Stdio::Stdin,
+        ),
         (above_launch_slots(out.as_raw_fd())?, Stdio::Stdout),
         (above_launch_slots(stderr.as_raw_fd())?, Stdio::Stderr),
     ];

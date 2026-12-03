@@ -210,6 +210,9 @@ and evaluates the admitted Serve entry in Describe mode. The launch metadata
 names the module digest and serving factory revision. It gives the entry
 inert capability designations, the requested Place allowance, and no serving
 startup record.
+Packed Preview evaluates the same entry in preview mode. The helper bounds the
+input from standard input by the Place allowance and returns the ordinary Preview
+response for that module digest and serving factory revision.
 
 The native launcher consumes the private prefix before constructing user `Args`. Every native
 executable recognises the same private options, place or not: `--hirsel-describe`<!-- doc-ref: external -->,
