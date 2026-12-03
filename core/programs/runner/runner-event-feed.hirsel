@@ -68,11 +68,11 @@ pub fn event[G: send, H: shareable + inert + send, K: codec, R: codec, P](mut r:
     }
     let adapter: StaticFn[fn(BoundEvent[H, K, R, P], Slots[H], PackedRead[H]) -> Result[Queried,
         RegisterError] waits] = bound_adapter(bound_event)
-    let row = packed_row(key, QueryAdapter(descriptor_word(adapter)), BoundEvent(feed: definition,
-        n: n, s: s), n, s)
+    let row = packed_row(QueryAdapter(descriptor_word(adapter)),
+        BoundEvent(feed: definition, n: n, s: s), n, s)
     insert(mut r, take key, mark, take description, Query(n, s, QueryEntry(by_caller: true,
-        bindings: None, ephemeral: None, slots: box.new(take declared), run: Body(take go))), Some(
-        checked_argument(ca, n, s)), take row)
+        bindings: None, ephemeral: None, slots: box.new(take declared), run: Body(take go))),
+        Some(checked_argument(ca, n, s)), take row)
 }
 
 type BoundEvent[H, K, R, P]: send {
@@ -107,8 +107,8 @@ fn event_directory[G: send, H: shareable + inert + send](r: Registry[G, H]) -> E
             let (_, _, _, take payload) = result.unwrap(decode_event_schema(row.described.result))
             let key = entry_key(row.described.identity, row.args_fp, row.result_fp, None)
             let number: u32 = int.narrow(option.unwrap(registered_ordinal(r, key)))
-            map.insert(mut entries, clone(row.described.identity), EventDeclaration(number: number,
-                schema: take payload))
+            map.insert(mut entries, clone(row.described.identity),
+                EventDeclaration(number: number, schema: take payload))
         }
     }
     arc.new(take entries)

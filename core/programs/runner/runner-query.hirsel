@@ -41,8 +41,8 @@ fn as_query[H, A, R](tx: store.Tx, h: H, caller: Caller, take a: A, f: StaticFn[
 fn query_attempt[H: inert, Env: inert + send, A, R](tx: store.Tx, attempt: QueryAttempt[H, Env, A,
     R]) -> Result[Answer[Bytes], Outcome] {
     let ran = isolate(fn() -> Result[Answer[Bytes], Outcome] {
-        let input = std.codec.decode(attempt.args, attempt.arguments) ?=> |e| Refused(Malformed(bad(
-            e)))
+        let input = std.codec.decode(attempt.args, attempt.arguments) ?=> |e| Refused(
+            Malformed(bad(e)))
         let Answer(value: take value, covers: take selected) = (attempt.body.run)(tx,
             attempt.handles, attempt.caller, take input, attempt.body.env) ?=> |f| Failed(
             OutOfBytes(capacity_room(f)))
@@ -102,8 +102,8 @@ fn query_projection[Outer: send](access: PublisherReads, read_handle: store.Read
                     old, take selections)
             }
             match take projected {
-                Ok(Ok(take spans)) => Covered(Viewed(covers: take spans, value: take value,
-                    reads: take reads)),
+                Ok(Ok(take spans)) => Covered(
+                    Viewed(covers: take spans, value: take value, reads: take reads)),
                 Ok(Error(take problem)) => finish_projection(take problem, take reads),
                 Error(limit) => Faulted(Failed(OutOfTime(limit.steps)), take reads),
             }
@@ -127,8 +127,8 @@ fn project_query_covers[H: send](access: PublisherReads, read_handle: store.Read
         Ok(Ok(Ok(take selected))) => take selected,
         Ok(Ok(Error(take why))) => return Error(ProjectionStopped(take why)),
         Ok(Error(cs)) => return Error(ProjectionStopped(projection_cause(cs))),
-        Error(problem) => return Error(ProjectionStopped(Failed(OutOfBytes(capacity_room(
-            problem))))),
+        Error(problem) => return Error(
+            ProjectionStopped(Failed(OutOfBytes(capacity_room(problem))))),
     }
     match old {
         Some(previous) => rerun_rows(access, read_handle, prior, previous, newest, spans, bindings,
@@ -207,11 +207,11 @@ pub fn query[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Re
     query_with_reads(mut r, f, take declarations, Primary, n, s)
 }
 
-pub fn query_with_reads[G: send, H: shareable + inert + send, A: codec, R: codec](
-    mut r: Registry[G, H], f: StaticFn[fn(store.Tx, H, take A) -> Result[Answer[R], Capacity]],
+pub fn query_with_reads[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G,
+    H], f: StaticFn[fn(store.Tx, H, take A) -> Result[Answer[R], Capacity]],
     take declarations: Slots[H], reads: Reads, n: u64, s: u64) -> Result[(), RegisterError] {
-    register_query(mut r, f, f, plain_query, false, take declarations, store.copy_env, n, s,
-        reads, None)
+    register_query(mut r, f, f, plain_query, false, take declarations, store.copy_env, n, s, reads,
+        None)
 }
 
 pub fn query_as[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],
@@ -221,8 +221,9 @@ pub fn query_as[G: send, H: shareable + inert + send, A: codec, R: codec](mut r:
 }
 
 pub fn query_as_with_reads[G: send, H: shareable + inert + send, A: codec, R: codec](
-    mut r: Registry[G, H], f: StaticFn[fn(store.Tx, H, Caller, take A) -> Result[Answer[R], Capacity]],
-    take declarations: Slots[H], reads: Reads, n: u64, s: u64) -> Result[(), RegisterError] {
+    mut r: Registry[G, H], f: StaticFn[fn(store.Tx, H, Caller, take A) -> Result[Answer[R],
+    Capacity]], take declarations: Slots[H], reads: Reads, n: u64, s: u64) -> Result[(),
+    RegisterError] {
     register_query(mut r, f, f, as_query, true, take declarations, store.copy_env, n, s, reads,
         None)
 }
@@ -278,11 +279,12 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
     }
     let adapter: StaticFn[fn(BoundQuery[Outer, H, Env, A, R], Slots[Outer], PackedRead[Outer]) ->
         Result[Queried, RegisterError] waits] = bound_adapter(bound_query)
-    let row = packed_row(key, QueryAdapter(descriptor_word(adapter)), BoundQuery(body: take body,
-        ca: ca, cr: cr, select: select, n: n, s: s), n, s)
+    let row = packed_row(QueryAdapter(descriptor_word(adapter)),
+        BoundQuery(body: take body, ca: ca, cr: cr, select: select, n: n, s: s), n, s)
     insert(mut r, take key, code.identity(definition), take d, Query(n, s, QueryEntry(
-        by_caller: by_caller, bindings: None, ephemeral: take ephemeral, slots: box.new(
-        take registered_slots), run: Body(take go))), Some(checked_argument(ca, n, s)), take row)
+        by_caller: by_caller, bindings: None, ephemeral: take ephemeral,
+        slots: box.new(take registered_slots), run: Body(take go))),
+        Some(checked_argument(ca, n, s)), take row)
 }
 
 // The typed capture of a packed query registration and its closed adapter (PACK-17).

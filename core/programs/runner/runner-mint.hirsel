@@ -117,8 +117,8 @@ fn bind_reader_bytes[G: send](supplied: Option[Wire[G]]) -> Result[u64, Capacity
     let Some(running) = charge.task(bytes[()], total) else {
         return Error(Capacity(requested: total, available: 0u64))
     }
-    add_place_bytes(running, option.unwrap(charge.channel(bytes[std.stream_watch.Probe],
-        BIND_PROBE_QUEUE)))
+    add_place_bytes(running,
+        option.unwrap(charge.channel(bytes[std.stream_watch.Probe], BIND_PROBE_QUEUE)))
 }
 
 fn watch_start[G: send, H: shareable + inert + send, S: send](take starting: GrantStart[G, H, S],
@@ -261,8 +261,8 @@ fn grant_start[G: send, H: shareable + inert + send, S: send](take given: Grants
 fn grant_calls[G: send, H: shareable + inert + send, S: send](starting: GrantStart[G, H, S]) ->
     Option[CallGrant[G]] {
     match starting.call {
-        Some((m, entries)) => Some(CallGrant(to: channel.sender(m.to), entries: arc.new(clone(
-            entries)))),
+        Some((m, entries)) => Some(
+            CallGrant(to: channel.sender(m.to), entries: arc.new(clone(entries)))),
         None => None
     }
 }
@@ -360,8 +360,8 @@ fn start_read_grants[G: send, H: shareable + inert + send, S: send](tasks: Tasks
                 live: live, steps: steps, inbox: take inbox)
             let run: fn(take (Tasks, u64, BindReader[G])) -> () waits = supervise_bind_reader
             let total = result.unwrap(bind_supervisor_bytes(allowance))
-            list.push(mut workers, task.spawn(tasks, bytes total, (tasks, allowance, take serving),
-                run))
+            list.push(mut workers,
+                task.spawn(tasks, bytes total, (tasks, allowance, take serving), run))
             Some(take to)
         },
         _ => None,
@@ -404,8 +404,8 @@ pub fn grant_claims_of[G: send](running: PlaceGrants[G]) -> Option[Sender[MintRe
 // without a place's head. None when there is no bind mint.
 pub fn grant_binds_of[G: send](running: PlaceGrants[G], take w: Wire[G]) -> Option[BindGrant[G]] {
     match running.binds {
-        Some(to) => Some(BindGrant(wire: take w, to: channel.sender(to), probes: copy_probes(
-            running.probes))),
+        Some(to) => Some(
+            BindGrant(wire: take w, to: channel.sender(to), probes: copy_probes(running.probes))),
         None => None
     }
 }
@@ -494,7 +494,10 @@ fn call_grant_allows[G: send, H: shareable + inert + send](grant: CallGrant[G], 
     let Some(at) = registered_ordinal(r, key) else {
         return false
     }
-    let identity = view r.t.rows[at].mark
+    let Some(exported) = r.t.rows[at].exported else {
+        return false
+    }
+    let identity = view r.t.exported[exported].described.identity
     for entry in r.t.exported {
         if entry.described.identity == identity {
             return triggers.lists_granted(grant.entries, identity, entry.described.args)

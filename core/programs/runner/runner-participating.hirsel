@@ -104,8 +104,8 @@ pub fn transact_via_participating[G: send, H: shareable + inert + send, S: codec
             run_stamped(mut tx, (take body, n))
         })
     }
-    insert_writer(mut r, take key, code.identity(definition), take d, Participating(n, s,
-        StampedRun(go: take go)), Some(checked_argument(ca, n, s)))
+    insert_writer(mut r, take key, take d, Participating(n, s, StampedRun(go: take go)),
+        Some(checked_argument(ca, n, s)))
 }
 
 type TakeoverEntry[H, S, E]: send {
@@ -115,10 +115,10 @@ type TakeoverEntry[H, S, E]: send {
 
 fn run_takeover[H: shareable + inert + send, S, E](mut tx: store.Tx, env: (TakeoverEntry[H, S, E],
     H, u64)) -> Result[Bytes, ()] {
-    match (code.callable(env.0 .hook))(mut tx, env.1, env.2) {
+    match (code.callable(env.0.hook))(mut tx, env.1, env.2) {
         Ok(session) => {
             let mut out: Bytes = list.new()
-            match std.codec.encode(env.0 .session, mut out, session) {
+            match std.codec.encode(env.0.session, mut out, session) {
                 Ok(()) => Ok(take out),
                 Error(_) => Error(()),
             }

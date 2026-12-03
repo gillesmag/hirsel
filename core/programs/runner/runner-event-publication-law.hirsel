@@ -152,8 +152,8 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     }
     for row in reg.t.rows {
         match row.index {
-            CheckedSlot(index) => if list.compare_bytes(captured_rows(reg)[index].binding.key,
-                row.key) != Equal {
+            CheckedSlot(index) => if list.compare_bytes(
+                reg.t.rows[captured_rows(reg)[index].ordinal].key, row.key) != Equal {
                 return Error("query binding has the wrong key")
             },
             Writer(_) => if let Some(Emitting(..)) = registered_writer(reg, row.key) {} else {

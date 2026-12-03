@@ -47,8 +47,8 @@ fn invoke_events[H: shareable + inert + send, F, A, R, E](mut raw: store.Tx, inp
     bind_session(mut raw, input.sent_by)
     let result = event_attempt(mut raw, input.directory, input.entry.limits, scoped fn(
         mut tx: EventTx) -> Result[R, Ran] {
-        let argument = std.codec.decode(input.entry.args, input.argument) ?=> |e| Refuse(Malformed(
-            bad(e)))
+        let argument = std.codec.decode(input.entry.args, input.argument) ?=> |e| Refuse(
+            Malformed(bad(e)))
         let returned = (input.entry.run)(mut tx, input.handles, input.author, input.boot,
             input.session, take argument, input.entry.definition)
         match take returned {
@@ -118,8 +118,8 @@ fn make_event_input[H: shareable + inert + send, F, A, R, E](entry: EventEntry[H
     declared: EventDirectory, h: H, author: Caller, sent_by: Option[SessionId], boot: u64,
     session: Bytes, take arg: Bytes) -> EventInvocation[H, F, A, R, E] {
     EventInvocation(entry: store.copy_env(entry), directory: arc.share(declared),
-        handles: store.copy_env(h), author: clone(author), sent_by, boot: boot, session: clone(
-        session), argument: take arg)
+        handles: store.copy_env(h), author: clone(author), sent_by, boot: boot,
+        session: clone(session), argument: take arg)
 }
 
 fn register_event_writer[G: send, H: shareable + inert + send, F, A: codec, R: codec, E: codec](
@@ -149,8 +149,8 @@ fn register_event_writer[G: send, H: shareable + inert + send, F, A: codec, R: c
     let fresh = fn(mut db: store.Db, take token: store.Completion, plan: store.Plan,
         declared: EventDirectory, h: H, caller: Caller, sent_by: Option[SessionId],
         mut arg: Bytes) -> EventServe waits {
-        let input = make_event_input(entry, declared, h, caller, sent_by, 0u64, list.new(), replace(
-            mut arg, list.new()))
+        let input = make_event_input(entry, declared, h, caller, sent_by, 0u64, list.new(),
+            replace(mut arg, list.new()))
         let result = store.serve_with_output(mut db, take token, plan, input, event_reply)
         let EventInvocation(argument: take restored, ..) = take input
         arg = take restored
@@ -172,24 +172,24 @@ fn register_event_writer[G: send, H: shareable + inert + send, F, A: codec, R: c
     let scheduled = fn(mut db: store.Db, declared: EventDirectory, h: H, author: Caller,
         tables: triggers.Tables, pending: triggers.Pending) -> Result[store.Outcome[(
         TriggerSettlement, EventTail), TriggerBodyError], store.Error] waits {
-        let input = make_event_input(scheduled_entry, declared, h, author, None, 0u64, b"", clone(
-            triggers.argument(pending)))
+        let input = make_event_input(scheduled_entry, declared, h, author, None, 0u64, b"",
+            clone(triggers.argument(pending)))
         store.run(mut db, Some(s), (take input, store.copy_env(tables), store.copy_env(pending), n),
             event_trigger_body)
     }
     let attempt = fn(mut db: store.Db, declared: EventDirectory, h: H, author: Caller,
         tables: triggers.Tables, active: triggers.Attempt, arg: Bytes) -> Result[store.Outcome[(
         Outcome, EventTail), FencedRefusal], store.Error] waits {
-        let input = make_event_input(attempt_entry, declared, h, author, None, 0u64, b"", clone(
-            arg))
+        let input = make_event_input(attempt_entry, declared, h, author, None, 0u64, b"",
+            clone(arg))
         store.run(mut db, Some(s), (take input, store.copy_env(tables), store.copy_env(active), n),
             event_attempt_body)
     }
     let writer = EmittingWriter(recovery: recovery, limits: limits, directory: None,
         serve: take fresh, resume: take resumed, trigger: take scheduled, attempt: take attempt,
         local: take local)
-    insert_writer(mut r, take key, code.identity(definition), take description, Emitting(n, s,
-        box.new(take writer)), Some(checked_argument(args, n, s)))?
+    insert_writer(mut r, take key, take description, Emitting(n, s, box.new(take writer)),
+        Some(checked_argument(args, n, s)))?
     r.emission_limits.count = order.max(r.emission_limits.count, limits.count)
     r.emission_limits.byte_count = order.max(r.emission_limits.byte_count, limits.byte_count)
     Ok(())

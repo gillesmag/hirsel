@@ -61,6 +61,7 @@ type Template[G: send]: shareable + send {
 type RegisteredSlot[G: send, H: shareable + inert + send]: send {
     adapter: Slot[G, H],
     binding: BoundRow,
+    ordinal: u64,
 }
 
 type RegistrySlots[G: send, H: shareable + inert + send]: send =
@@ -81,7 +82,6 @@ type EntryIndex: key + shareable + send = CheckedSlot(u64) | Writer(u64)
 // registered from.
 type SlotRow: shareable + send {
     key: Arc[Bytes],
-    mark: Bytes,
     reply_max: u64,
     index: EntryIndex,
     exported: Option[u64],
@@ -114,7 +114,7 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
 type BoundAdapters: send =
     ComputeAdapter(u64)
     | GrantedAdapter(u64)
-    | WriteAdapter(WriteDescriptors)
+    | WriteAdapter(Box[WriteDescriptors])
     | QueryAdapter(u64)
     | AttemptAdapter(u64)
 
@@ -127,7 +127,6 @@ type WriteDescriptors: send {
 }
 
 type BoundRow: send {
-    key: Bytes,
     adapters: BoundAdapters,
     room: u64,
     steps: u64,
@@ -167,14 +166,14 @@ fn capture_word[C](_capture: C) -> u64 {
     0u64
 }
 
-fn packed_row[C: inert + send](key: Bytes, adapters: BoundAdapters, take capture: C, n: u64,
-    s: u64) -> BoundRow {
-    let mut held: List[C] = list.new()
+fn packed_row[C: inert + send](take adapters: BoundAdapters, take capture: C, n: u64, s: u64) ->
+    BoundRow {
+    let mut held: List[C] = list.with_capacity(1u64)
     list.push(mut held, take capture)
     let at: own[send] fn() -> u64 = fn() -> u64 {
         capture_word(held[0u64])
     }
-    BoundRow(key: clone(key), adapters, room: n, steps: s, capture: take at)
+    BoundRow(adapters: take adapters, room: n, steps: s, capture: take at)
 }
 
 fn refusal_code(e: RegisterError) -> u64 {
@@ -244,7 +243,8 @@ fn bound_fact[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u6
         fail("runner: no such binding fact")
     }
     let rows = captured_rows(registered)
-    let r = view rows[row].binding
+    let entry_slot = view rows[row]
+    let r = view entry_slot.binding
     if field >= 10u64 {
         let WriteAdapter(members) = view r.adapters else {
             fail("runner: binding has no transaction adapter family")
@@ -279,7 +279,7 @@ fn bound_fact[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u6
     } else if field == 6u64 {
         r.steps
     } else if field == 7u64 {
-        list.len(r.key)
+        list.len(registered.t.rows[entry_slot.ordinal].key)
     } else {
         match captured_rows(registered)[row].adapter {
             Query(_, _, entry) => declaration_address(entry.slots),
@@ -302,11 +302,12 @@ fn bound_key[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u64
         fail("runner: no such binding row")
     }
     let rows = captured_rows(registered)
-    let r = view rows[row].binding
+    let entry_slot = view rows[row]
+    let key = view registered.t.rows[entry_slot.ordinal].key
     let mut packed = 0u64
     let mut i = 0u64
-    while i < 8u64 && at + i < list.len(r.key) {
-        let b: u64 = int.widen(r.key[at + i])
+    while i < 8u64 && at + i < list.len(key) {
+        let b: u64 = int.widen(key[at + i])
         packed = packed + (b << (8u64 * i))
         i += 1u64
     }
@@ -487,8 +488,8 @@ fn entry_recovery[G: send, H: shareable + inert + send](r: Registry[G, H], key: 
 }
 
 fn register_index[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes,
-    mark: Bytes, take d: Option[Exported], index: EntryIndex, argument: Option[CheckedArgument]) ->
-    Result[(), RegisterError] {
+    take d: Option[Exported], index: EntryIndex, argument: Option[CheckedArgument]) -> Result[(),
+    RegisterError] {
     if map.contains(r.t.by_key, key) {
         return Error(AlreadyRegistered(take key))
     }
@@ -502,8 +503,7 @@ fn register_index[G: send, H: shareable + inert + send](mut r: Registry[G, H], t
     } else {
         Some(list.len(r.t.exported))
     }
-    let mut row = Some(
-        SlotRow(key: arc.new(take key), mark: clone(mark), reply_max: maximum, index, exported))
+    let mut row = Some(SlotRow(key: arc.new(take key), reply_max: maximum, index, exported))
     edit_template(mut r, scoped fn(mut t: Template[G]) {
         if let Some(take e) = replace(mut carried, None) {
             list.push(mut t.exported, take e)
@@ -528,9 +528,10 @@ fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key:
         }
     }
     let index: EntryIndex = CheckedSlot(list.len(captured_rows(r)))
-    register_index(mut r, take key, mark, take d, index, argument)?
+    let ordinal = list.len(r.t.rows)
+    register_index(mut r, take key, take d, index, argument)?
     if let CapturedRows(mut rows) = r.slots {
-        list.push(mut rows, RegisteredSlot(adapter: take s, binding: take binding))
+        list.push(mut rows, RegisteredSlot(adapter: take s, binding: take binding, ordinal))
     } else {
         fail("runner: closed registration")
     }
@@ -548,7 +549,7 @@ fn unfunded_view[G: send, H: shareable + inert + send](r: Registry[G, H], stagin
         if let Some(Query(allowance, _, _)) = registered_adapter(r, row.key) {
             if allowance > largest || none(entry) {
                 largest = allowance
-                entry = Some(clone(row.mark))
+                entry = Some(clone(r.t.exported[option.unwrap(row.exported)].described.identity))
             }
         }
     }
@@ -577,10 +578,10 @@ fn view_group_allowance(reply_max: u64) -> u64 {
 }
 
 fn insert_writer[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes,
-    mark: Bytes, take d: Option[Exported], take hook: WriterHook[H], take argument: Option[
-    CheckedArgument]) -> Result[(), RegisterError] {
+    take d: Option[Exported], take hook: WriterHook[H], take argument: Option[CheckedArgument]) ->
+    Result[(), RegisterError] {
     let index: EntryIndex = Writer(list.len(r.writers))
-    register_index(mut r, take key, mark, take d, index, argument)?
+    register_index(mut r, take key, take d, index, argument)?
     list.push(mut r.writers, take hook)
     Ok(())
 }
@@ -716,7 +717,7 @@ pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
     }
     let adapter: StaticFn[fn(BoundGranted[G, A, R], take PackedGrant[G]) -> Outcome waits] =
         bound_adapter(bound_granted)
-    let row = packed_row(key, GrantedAdapter(descriptor_word(adapter)),
+    let row = packed_row(GrantedAdapter(descriptor_word(adapter)),
         BoundGranted(f: f, ca: ca, cr: cr, reply_max, s: s), n, s)
     insert(mut r, take key, code.identity(f), take d, Granted(made),
         Some(checked_argument(ca, n, s)), take row)

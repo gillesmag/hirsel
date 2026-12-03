@@ -227,7 +227,8 @@ def p19_module(path):
               '    result.unwrap(std.codec.schema(std.codec.of_u64(), mut schema))',
               '    let schema_size = list.len(schema)',
               f'    let identity_size = list.len(code.identity(code.describe(e{max(SIZES) - 1})))',
-              '    let row_bytes = 4u64 + 3u64 * 4u64 + identity_size + 2u64 * schema_size',
+              '    // Kind, two option tags, three byte-list lengths, and the reply limit.',
+              '    let row_bytes = 6u64 * 4u64 + 8u64 + identity_size + 2u64 * schema_size',
               '    let mut b: Bytes = list.with_capacity(4u64 + entries * row_bytes)', '    let made = bound bytes n {',
               '        let mut r: Reg = runner.registry()', '        let placed = match entries {']
     lines += [f'            {n}u64 => place_{n}(mut r),' for n in SIZES]

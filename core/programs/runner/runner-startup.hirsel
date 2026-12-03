@@ -416,7 +416,7 @@ fn bound_handoff[G: send, H: shareable + inert + send](mut table: BoundTable[G, 
     }
     let mut owners: List[BoundRow] = list.new()
     for take row in take rows {
-        let RegisteredSlot(adapter: take adapter, binding: take held) = take row
+        let RegisteredSlot(adapter: take adapter, binding: take held, ..) = take row
         let ordinal = list.len(owners)
         let mut writer: Option[Slot[G, H]] = None
         let mut reader: Option[Slot[G, H]] = None
