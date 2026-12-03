@@ -40,6 +40,13 @@ pub mod pinned {
     pub use super::darwin::unix::{Frozen, freeze, socket_identity};
 }
 
+/// Shared macOS `posix_spawn` action and attribute ownership used by the
+/// launcher and Exec provider; empty on non-macOS targets.
+pub mod darwin_spawn {
+    #[cfg(target_os = "macos")]
+    pub use super::darwin::spawn::{Actions, Attributes, spawn};
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod launcher;
 /// The Place's private channel to its launcher. An iOS app has no launcher,

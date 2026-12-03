@@ -1,6 +1,8 @@
 #[cfg(target_os = "macos")]
 pub(crate) mod image;
 pub(crate) mod path;
+#[cfg(target_os = "macos")]
+pub(crate) mod spawn;
 pub(crate) mod udp;
 #[cfg(target_os = "macos")]
 pub(crate) mod unix;

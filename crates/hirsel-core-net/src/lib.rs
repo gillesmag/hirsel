@@ -15,6 +15,7 @@ pub mod pool;
 pub mod resolver;
 pub mod udp;
 pub use env::{EnvPatterns, EnvSnapshot};
+pub use host::darwin_spawn;
 pub use host::ingress;
 pub use host::unix;
 

@@ -12,15 +12,13 @@ use crate::host::exec_supervisor::Birth;
 pub use crate::host::exec_supervisor::{
     Process, SetupStep, Signal, SpawnError, SpawnInput, Spawned, Supervisor, Termination,
 };
+use hirsel_core_net::darwin_spawn::{self, Actions, Attributes};
 use hirsel_core_net::ready::{Child as Watched, Selector};
 use std::{
     ffi::CString,
     fs, io, mem,
     os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
 };
-
-/// `POSIX_SPAWN_SETSID` from `<spawn.h>`, not yet exported by the libc crate.
-const POSIX_SPAWN_SETSID: libc::c_int = 0x0400;
 
 const EXEC_HOST: &str = "Exec requires posix_spawn with confined opens (macOS 26 or later)";
 
@@ -117,40 +115,20 @@ impl Platform {
         )?;
         let mut actions = Actions::new()?;
         for (&slot, target) in low.0.slots[..3].iter().zip(0..) {
-            // SAFETY: the actions object is initialized; the slot holds a stream.
-            spawned(unsafe {
-                libc::posix_spawn_file_actions_adddup2(&mut actions.0, slot, target)
-            })?;
+            actions.add_dup2(slot, target)?;
         }
-        // SAFETY: as above; the slot holds the directory through the spawn.
-        spawned(unsafe {
-            libc::posix_spawn_file_actions_addfchdir(&mut actions.0, low.0.slots[3])
-        })?;
+        actions.add_fchdir(low.0.slots[3])?;
         if terminal.is_some() {
-            spawned(unsafe {
-                libc::posix_spawn_file_actions_adddup2(&mut actions.0, low.0.slots[4], 3)
-            })?;
+            actions.add_dup2(low.0.slots[4], 3)?;
         }
         let attributes = Attributes::new(terminal.is_some())?;
-        let mut pid: libc::pid_t = 0;
         // SAFETY: path, argv and envp are NUL-terminated and pinned through
-        // the call; the actions and attributes are initialized.
-        let rc = unsafe {
-            libc::posix_spawn(
-                &mut pid,
-                image.as_ptr(),
-                &actions.0,
-                &attributes.0,
-                argv.as_ptr().cast(),
-                envp.as_ptr().cast(),
-            )
-        };
-        if rc != 0 {
-            return Err(SpawnError {
-                error: io::Error::from_raw_os_error(rc),
+        // the call; the slot descriptors stay live through the spawn.
+        let pid = unsafe { darwin_spawn::spawn(image, &actions, &attributes, &argv, &envp) }
+            .map_err(|error| SpawnError {
+                error,
                 step: Some(SetupStep::Exec),
-            });
-        }
+            })?;
         drop(low);
         let pipes = mem::take(&mut streams.parent);
         drop(streams);
@@ -228,15 +206,6 @@ fn check(status: libc::c_int) -> io::Result<()> {
         Err(io::Error::last_os_error())
     } else {
         Ok(())
-    }
-}
-
-/// `posix_spawn*` calls return their errno rather than setting it.
-fn spawned(rc: libc::c_int) -> io::Result<()> {
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::from_raw_os_error(rc))
     }
 }
 
@@ -395,66 +364,5 @@ impl Drop for Held<'_> {
                 ));
             }
         }
-    }
-}
-
-/// The spawn's file actions: stdio onto 0..=2 and the working directory.
-struct Actions(libc::posix_spawn_file_actions_t);
-
-impl Actions {
-    fn new() -> io::Result<Self> {
-        let mut actions = std::ptr::null_mut();
-        // SAFETY: init allocates the opaque actions object.
-        spawned(unsafe { libc::posix_spawn_file_actions_init(&mut actions) })?;
-        Ok(Self(actions))
-    }
-}
-
-impl Drop for Actions {
-    fn drop(&mut self) {
-        // SAFETY: initialized in `new` and destroyed once.
-        unsafe { libc::posix_spawn_file_actions_destroy(&mut self.0) };
-    }
-}
-
-/// The spawn's attributes: close every descriptor not named by an action,
-/// start a new session, default every signal and clear the mask.
-struct Attributes(libc::posix_spawnattr_t);
-
-impl Attributes {
-    fn new(suspended: bool) -> io::Result<Self> {
-        let mut attributes = std::ptr::null_mut();
-        // SAFETY: init allocates the opaque attributes object.
-        spawned(unsafe { libc::posix_spawnattr_init(&mut attributes) })?;
-        let mut this = Self(attributes);
-        let flags = (if suspended {
-            libc::POSIX_SPAWN_START_SUSPENDED
-        } else {
-            0
-        }) | libc::POSIX_SPAWN_CLOEXEC_DEFAULT
-            | POSIX_SPAWN_SETSID
-            | libc::POSIX_SPAWN_SETSIGDEF
-            | libc::POSIX_SPAWN_SETSIGMASK;
-        // SAFETY: the sets are initialized before the attributes copy them.
-        unsafe {
-            let mut all: libc::sigset_t = mem::zeroed();
-            let mut none: libc::sigset_t = mem::zeroed();
-            libc::sigfillset(&mut all);
-            libc::sigemptyset(&mut none);
-            spawned(libc::posix_spawnattr_setflags(
-                &mut this.0,
-                flags as libc::c_short,
-            ))?;
-            spawned(libc::posix_spawnattr_setsigdefault(&mut this.0, &all))?;
-            spawned(libc::posix_spawnattr_setsigmask(&mut this.0, &none))?;
-        }
-        Ok(this)
-    }
-}
-
-impl Drop for Attributes {
-    fn drop(&mut self) {
-        // SAFETY: initialized in `new` and destroyed once.
-        unsafe { libc::posix_spawnattr_destroy(&mut self.0) };
     }
 }
