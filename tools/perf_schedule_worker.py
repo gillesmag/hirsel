@@ -55,13 +55,23 @@ def select_checkout(checkout, repository, sha, deadline):
         command(["git", "-C", repository, "worktree", "add", "--detach", "--quiet", checkout, sha], deadline)
 
 
+def clean_build(checkout, deadline):
+    command([checkout / ".buck2/bin/buck2", "clean"], deadline, cwd=checkout)
+    # measurement_artifacts.py writes pins outside Buck2's v2 output tree.
+    # Consumers use the copies in the dispatch snapshot.
+    try:
+        shutil.rmtree(checkout / "buck-out/measurement")
+    except FileNotFoundError:
+        pass
+
+
 def build(request, repository, work, deadline):
     checkout = Path(request["checkout"])
     canary = request["phase"] == "canary-prebuild"
     buck = checkout / ".buck2/bin/buck2"
     if not canary and buck.exists() and (checkout / "buck-out").exists():
         # A killed worker can leave outputs before its final cleanup.
-        command([buck, "clean"], deadline, cwd=checkout)
+        clean_build(checkout, deadline)
     select_checkout(checkout, repository, request["sha"], deadline)
     receipt = {"checkout": str(checkout), "sha": request["sha"]}
     try:
@@ -123,10 +133,11 @@ def build(request, repository, work, deadline):
         return ("build-error" if error.status == "unbuildable" else "infrastructure"), receipt
     finally:
         if buck.exists():
-            # Consumers use the snapshots. A full clean also stops this checkout's daemon.
-            cleanup, grace = ("kill", BUCK_STOP_GRACE) if canary else ("clean", RETURN_GRACE)
-            command([buck, cleanup], Deadline(time.monotonic, time.monotonic() + grace),
-                    cwd=checkout, check=not canary)
+            if canary:
+                command([buck, "kill"], Deadline(time.monotonic, time.monotonic() + BUCK_STOP_GRACE),
+                        cwd=checkout, check=False)
+            else:
+                clean_build(checkout, Deadline(time.monotonic, time.monotonic() + RETURN_GRACE))
 
 
 def run_logged(argv, work, deadline, *, cwd=None, env=None, stdin=subprocess.DEVNULL):

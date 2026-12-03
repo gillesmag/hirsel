@@ -227,6 +227,58 @@ class PerfScheduleLaw(unittest.TestCase):
             self.assertEqual((rebuild["phase"], rebuild["sha"]), ("build", next_sha))
             self.assertEqual(rebuild["checkout"], build["checkout"])
 
+    def test_shared_build_cleans_checkout_outputs_but_keeps_snapshot_and_log(self):
+        sys.path.insert(0, str(TOOLS))
+        import shutil
+        import time
+        from perf_canary_runner import Deadline, command
+        from perf_schedule_worker import build
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout, work = root / "build-checkout", root / "attempt"
+            work.mkdir()
+            buck = checkout / ".buck2/bin/buck2"
+            buck.parent.mkdir(parents=True)
+            buck.touch()
+            pins = checkout / "buck-out/measurement"
+            pins.mkdir(parents=True)
+            (pins / "interrupted").write_text("interrupted build")
+            output = checkout / "buck-out/v2/art/example"
+            log = work / "build.pb.zst"
+            cleans = []
+
+            def execute(argv, deadline, *, cwd=None, **options):
+                if argv[0] == buck:
+                    self.assertEqual((argv[1:], cwd), (["clean"], checkout))
+                    cleans.append(sorted(path.name for path in pins.iterdir()))
+                    if output.parent.exists():
+                        shutil.rmtree(output.parent)
+                elif argv[0] != "git":
+                    return command(argv, deadline, cwd=cwd, **options)
+
+            def submit(*_args, **_kwargs):
+                self.assertFalse(pins.exists(), "an interrupted build's pins survived the pre-build clean")
+                output.parent.mkdir(parents=True)
+                output.write_text("fresh artifact")
+                pins.mkdir()
+                (pins / "fresh").write_text("fresh pin")
+                log.write_text("Buck event log")
+                return {"outputs": {"root//:example": str(output)}, "returncode": 0}
+
+            request = {"checkout": str(checkout), "phase": "build", "sha": "1" * 40,
+                       "targets": ["//:example"], "platform": "//tools/buck2:release"}
+            deadline = Deadline(time.monotonic, time.monotonic() + 10)
+            with (patch("perf_schedule_worker.command", side_effect=execute),
+                  patch("perf_schedule_worker.submit_inputs", side_effect=submit)):
+                outcome, receipt = build(request, root, work, deadline)
+            self.assertEqual(outcome, "ok")
+            self.assertEqual(cleans, [["interrupted"], ["fresh"]])
+            self.assertFalse(output.exists())
+            self.assertFalse(pins.exists())
+            self.assertEqual(Path(receipt["artifacts"]["//:example"]["path"]).read_text(), "fresh artifact")
+            self.assertEqual(log.read_text(), "Buck event log")
+
     def test_tick_reclaims_shared_snapshot_after_last_consumer_expires(self):
         sys.path.insert(0, str(TOOLS))
         from perf_schedule import CANONICAL_TARGETS, Job, Schedule
