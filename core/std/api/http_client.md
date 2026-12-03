@@ -160,7 +160,8 @@ pub fn pool(n: Net, c: Clock, tasks: Tasks, take trust: Trust, cfg: Limits) -> R
 pub type Identity { names: String, chain: List[Bytes], key: Secret }
 pub fn pool_presenting(n: Net, c: Clock, tasks: Tasks, take trust: Trust, take identities: List[Identity], cfg: Limits) -> Result[Pool, PoolError]
 pub opaque type Client: send
-pub fn handle(p: Pool) -> Client
+pub fn handle(p: Pool) -> Client noalloc
+pub fn share(cl: Client) -> Client noalloc
 pub opaque type Endpoint: send
 pub fn endpoint(cl: Client, base_url: String) -> Result[Endpoint, FetchError]
 pub type Fetch: send { method: String, url: String, headers: List[Header], body: List[Segment] }
@@ -199,9 +200,10 @@ while std.http_client.fetch_read(mut r, mut buf)? != 0 {
 }
 ```
 
-A server makes one `Pool` at startup and gives each connection handler its own `Client`
-from `handle`, for example through `serve_with_factory`. A `Client` holds no `Net` and no
-`Trust`. Its fetches share the pool's connections and limits.
+A server creates a `Pool` and gets its first `Client` with `handle`. A
+`serve_with_factory` callback can borrow that client and call `share` to return a
+client for each connection's handler state. All handles use the same connections,
+waiter queue and limits. The pool owns `Net` and `Trust`.
 
 `pool_presenting` is `pool` with a table of client identities. Each `Identity` names
 comma-separated TLS-3 patterns (`api.example.com`, `*.example.com`, an IP literal), a
@@ -346,8 +348,8 @@ fn put_asking(cl: std.http_client.Client, url: String, mut source: HostFile, siz
   the copy of the head it keeps, and for a decoded response an 8192-byte encoded-input
   buffer and decoder storage. Flate uses a 32 KiB window and fixed tables. Zstd uses at
   most `max_window` of history, fixed tables and buffers for blocks of at most 128 KiB
-  (RFC 8878 §3.1.1.2.4). `handle` and `endpoint` admit a sender and, for an endpoint,
-  its origin.
+  (RFC 8878 §3.1.1.2.4). `handle` and `share` add a sender without allocating.
+  `endpoint` also admits its parsed origin.
 
   A hop takes O(header bytes + URL bytes) steps of its own, plus host calls. Choosing
   a connection takes O(`conns_max`) steps in the pool's task, and serving waiters

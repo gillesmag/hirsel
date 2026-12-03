@@ -269,8 +269,8 @@ fn identity_table(take identities: List[http_client.Identity]) -> Result[List[En
                 }
             }
         }
-        list.push(mut table, Entry(patterns: take patterns, chain: arc.new(take chain),
-            key: take key))
+        list.push(mut table,
+            Entry(patterns: take patterns, chain: arc.new(take chain), key: take key))
         index += 1
     }
     Ok(take table)
@@ -361,6 +361,10 @@ pub fn handle(p: Pool) -> Client noalloc {
     Client(ask: channel.sender(p.ask), clock: p.clock, limits: p.limits)
 }
 
+pub fn share(cl: Client) -> Client noalloc {
+    Client(ask: channel.sender(cl.ask), clock: cl.clock, limits: cl.limits)
+}
+
 fn same_site(a: Arc[Site], b: Arc[Site]) -> bool noalloc {
     a.tls == b.tls && a.port == b.port && a.host == b.host
 }
@@ -400,8 +404,8 @@ fn absorb(mut co: Coordinator, mut dials: List[Dial]) waits {
                 if co.idle_ns == 0 {
                     co.live -= 1
                 } else {
-                    list.push(mut co.idle, Idle(site: take site, conn: take conn,
-                        since: host.mono_ns(co.clock)))
+                    list.push(mut co.idle,
+                        Idle(site: take site, conn: take conn, since: host.mono_ns(co.clock)))
                 }
             },
             Retire => {
@@ -455,8 +459,8 @@ fn restore(mut co: Coordinator, take grant: Grant) {
     if let Leased(take lease) = take grant {
         let Lease(site: take site, conn: take conn, reused: _, back: _, wake: _) = take lease
         if co.idle_ns != 0 && http_client.drained(conn) {
-            list.push(mut co.idle, Idle(site: take site, conn: take conn, since: host.mono_ns(
-                co.clock)))
+            list.push(mut co.idle,
+                Idle(site: take site, conn: take conn, since: host.mono_ns(co.clock)))
         } else {
             co.live -= 1
         }
@@ -537,11 +541,11 @@ fn start_dial(mut co: Coordinator, mut dials: List[Dial], take c: Checkout) {
     co.next_id += 1
     co.live += 1
     let job = DialJob(net: co.net, clock: co.clock, trust: clone(co.trust),
-        presenting: take presenting, site: arc.share(site), deadline, id, back: channel.sender(
-        co.back), wake: channel.sender(co.wake))
+        presenting: take presenting, site: arc.share(site), deadline, id,
+        back: channel.sender(co.back), wake: channel.sender(co.wake))
     match task.try_spawn(co.tasks, bytes co.dial_bytes, take job, dial_task) {
-        Ok(take t) => list.push(mut dials, Dial(id, job: take t, site: take site,
-            reply: take reply)),
+        Ok(take t) => list.push(mut dials,
+            Dial(id, job: take t, site: take site, reply: take reply)),
         Error((_, _)) => {
             co.live -= 1
             let _ = channel.try_send(reply, Refused(Busy))
@@ -578,8 +582,8 @@ fn rearm(co: Coordinator, mut timer: Option[Task[()]], mut timer_at: u64, now: u
     }
     timer = None
     timer_at = at
-    if let Ok(take t) = task.try_spawn(co.tasks, bytes ALARM_BYTES, Alarm(clock: co.clock, at,
-        wake: channel.sender(co.wake)), alarm) {
+    if let Ok(take t) = task.try_spawn(co.tasks, bytes ALARM_BYTES,
+        Alarm(clock: co.clock, at, wake: channel.sender(co.wake)), alarm) {
         timer = Some(take t)
     }
 }
@@ -722,8 +726,8 @@ fn checkout(cl: Client, site: Arc[Site], fresh: bool, deadline: u64) -> Result[L
         return Error(Http(Deadline))
     }
     let (reply, incoming): (Sender[Grant], Receiver[Grant]) = channel.new(1)
-    if let Error(_) = channel.send(cl.ask, Want(Checkout(site: arc.share(site), fresh, deadline,
-        reply: take reply))) {
+    if let Error(_) = channel.send(cl.ask,
+        Want(Checkout(site: arc.share(site), fresh, deadline, reply: take reply))) {
         return Error(Gone)
     }
     match channel.receive(incoming) {
@@ -825,18 +829,18 @@ fn is_header(name: String, expected: Bytes) -> bool noalloc {
 }
 
 fn body_header(name: String) -> bool noalloc {
-    is_header(name, string.as_bytes("content-encoding")) || is_header(name, string.as_bytes(
-        "content-language")) || is_header(name, string.as_bytes("content-location")) || is_header(
-        name, string.as_bytes("content-type")) || is_header(name, string.as_bytes("digest")) ||
-        is_header(name, string.as_bytes("last-modified"))
+    is_header(name, string.as_bytes("content-encoding")) || is_header(name,
+        string.as_bytes("content-language")) || is_header(name, string.as_bytes(
+        "content-location")) || is_header(name, string.as_bytes("content-type")) || is_header(name,
+        string.as_bytes("digest")) || is_header(name, string.as_bytes("last-modified"))
 }
 
 fn credential(h: http_client.Header) -> bool noalloc {
     if let Protected(_, _) = h.value {
         return true
     }
-    is_header(h.name, string.as_bytes("authorization")) || is_header(h.name, string.as_bytes(
-        "proxy-authorization")) || is_header(h.name, string.as_bytes("cookie"))
+    is_header(h.name, string.as_bytes("authorization")) || is_header(h.name,
+        string.as_bytes("proxy-authorization")) || is_header(h.name, string.as_bytes("cookie"))
 }
 
 fn automatic(cl: Client, method: String, headers: List[http_client.Header], strip: bool) ->
@@ -845,8 +849,9 @@ fn automatic(cl: Client, method: String, headers: List[http_client.Header], stri
         return false
     }
     for field in headers {
-        if (!strip || !credential(field)) && (is_header(field.name, string.as_bytes(
-            "accept-encoding")) || is_header(field.name, string.as_bytes("range"))) {
+        if (!strip || !credential(field)) && (is_header(field.name,
+            string.as_bytes("accept-encoding")) || is_header(field.name, string.as_bytes(
+            "range"))) {
             return false
         }
     }
@@ -868,8 +873,8 @@ fn hop_headers(source: List[http_client.Header], strip: bool, dropped: bool, off
         list.push(mut out, http_client.Header(name: take name, value: take value))
     }
     if offer {
-        list.push(mut out, http_client.Header(name: "Accept-Encoding", value: Public(
-            string.into_bytes("gzip, deflate, zstd"))))
+        list.push(mut out, http_client.Header(name: "Accept-Encoding",
+            value: Public(string.into_bytes("gzip, deflate, zstd"))))
     }
     take out
 }
@@ -959,8 +964,8 @@ fn response(cl: Client, take lease: Lease, take url: HopUrl, offer: bool, deadli
     let mut body: Option[http_coding.Body] = None
     let max = cl.limits.body_max
     if let Some(kind) = coding {
-        let _ = result.map_err(http_client.limit_response(mut held.conn, http_coding.encoded_limit(
-            max)), http_error)?
+        let _ = result.map_err(
+            http_client.limit_response(mut held.conn, http_coding.encoded_limit(max)), http_error)?
         body = Some(http_coding.body(kind, max, cl.limits.max_window, cl.clock, deadline))
     } else {
         let _ = result.map_err(http_client.limit_response(mut held.conn, max), http_error)?
@@ -1211,8 +1216,8 @@ pub fn call(e: Endpoint, req: http_client.Call, deadline_ns: u64) -> Result[Resp
     let mut text = string.with_capacity(string.byte_len(e.origin) + string.byte_len(req.target))
     string.push(mut text, e.origin)
     string.push(mut text, req.target)
-    let first = HopUrl(text: take text, parsed: None, site: arc.share(e.site), target: string.from(
-        req.target))
+    let first = HopUrl(text: take text, parsed: None, site: arc.share(e.site),
+        target: string.from(req.target))
     run(e.client, take first, req.method, req.headers, req.body, true, deadline_ns)
 }
 

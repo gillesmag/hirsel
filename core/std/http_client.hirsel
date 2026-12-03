@@ -227,8 +227,8 @@ fn persistent(wire: Bytes, h: View[http1.Head]) -> bool noalloc {
     let mut keep = h.version == 1
     for i in 0u64 .. h.count {
         let f = h.fields[i]
-        if http1.equal_ascii(list.slice(wire, f.name.start, f.name.end), string.as_bytes(
-            "connection")) {
+        if http1.equal_ascii(list.slice(wire, f.name.start, f.name.end),
+            string.as_bytes("connection")) {
             let value = list.slice(wire, f.value.start, f.value.end)
             if http1.contains(value, string.as_bytes("close")) {
                 return false
@@ -421,15 +421,15 @@ fn send_head(mut c: Connection, headers: List[Header], body: Option[View[List[Se
         http_request.secret_list(mut secrets, headers, body, encoded.secrets)
         // send_secret does not return a committed count on failure.
         c.head_committed = true
-        write_result(tls.send_secret(mut c.output, c.encoding, secrets, marks, At(c.clock,
-            c.deadline)))?
+        write_result(
+            tls.send_secret(mut c.output, c.encoding, secrets, marks, At(c.clock, c.deadline)))?
     } else {
         let end = list.len(c.encoding)
         let mut at = 0u64
         while at < end {
             check_deadline(mut c)?
-            match host.send_pair(mut c.output, list.slice(c.encoding, at, end), empty, At(c.clock,
-                c.deadline)) {
+            match host.send_pair(mut c.output, list.slice(c.encoding, at, end), empty,
+                At(c.clock, c.deadline)) {
                 Ok(0) => return Error(Write(Reset)),
                 Ok(n) => {
                     c.head_committed = true
@@ -507,8 +507,8 @@ pub fn open_tls(n: Net, address: Addr, authority: String, name: String, trust: T
     deadline_ns: u64) -> Result[Connection, Error] waits {
     let socket = connect_socket(n, address, clock, deadline_ns)?
     let alpn = http11()
-    let (take input, take output, _) = match tls.connect(n, take socket, name, trust, alpn, At(
-        clock, deadline_ns)) {
+    let (take input, take output, _) = match tls.connect(n, take socket, name, trust, alpn,
+        At(clock, deadline_ns)) {
         Ok(take stream) => take stream,
         Error(e) => return Error(connect_error(e)),
     }
@@ -737,8 +737,8 @@ pub fn write_segments(mut c: Connection, segments: List[Segment]) -> Result[(), 
                 list.push(mut secrets, secret.share(credential))
             }
         }
-        write_result(tls.send_secret(mut c.output, c.wire.head.raw, secrets, marks, At(c.clock,
-            c.deadline)))?
+        write_result(
+            tls.send_secret(mut c.output, c.wire.head.raw, secrets, marks, At(c.clock, c.deadline)))?
     } else {
         send(mut c.output, c.wire.head.raw, string.as_bytes(""), c.clock, c.deadline)?
     }
@@ -1081,8 +1081,9 @@ pub fn bind_limits(author: Limits, cfg: PoolSettings) -> Result[Limits, LimitErr
         return Error(BodyMax)
     }
     let resolved = Limits(redirects: setting(cfg.redirects, author.redirects), body_max,
-        max_window: setting(cfg.max_window, author.max_window), conns_max: setting(cfg.conns_max,
-        author.conns_max), waiters_max: setting(cfg.waiters_max, author.waiters_max),
+        max_window: setting(cfg.max_window, author.max_window),
+        conns_max: setting(cfg.conns_max, author.conns_max),
+        waiters_max: setting(cfg.waiters_max, author.waiters_max),
         idle_ns: setting(cfg.idle_ns, author.idle_ns), decode: setting(cfg.decode, author.decode),
         continue_ns: setting(cfg.continue_ns, author.continue_ns))
     check_limits(resolved)?
@@ -1136,6 +1137,11 @@ pub type Client = http_fetch.Client
 
 pub fn handle(p: Pool) -> Client noalloc {
     http_fetch.handle(p)
+}
+
+/// Adds a sendable handle to the same pool without allocating.
+pub fn share(cl: Client) -> Client noalloc {
+    http_fetch.share(cl)
 }
 
 pub type Endpoint = http_fetch.Endpoint

@@ -685,7 +685,9 @@ bodies follow HTTP-16.
 
 **Pool authority and admission.** `pool(n, c, tasks, trust, cfg)` holds the Net and Trust.
 The pool cannot be sent. Its sendable `Client` carries a coordinator handle, Clock and
-Limits. A lease holder does its own socket I/O. Each dial, leased connection or idle
+Limits. `share(cl)` adds a handle to that same coordinator without allocating. The pool
+owner controls its lifetime, and all client handles use the same slot and waiter limits.
+A lease holder does its own socket I/O. Each dial, leased connection or idle
 connection owns one [`host.http_client.conns_max`](../operator-settings.md#host-http-client-conns-max)
 slot from dial start to close.
 
