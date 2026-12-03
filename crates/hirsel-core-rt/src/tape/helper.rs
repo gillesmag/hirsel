@@ -9,7 +9,10 @@
 //! An entry holding what this slice does not write (a handle other than a
 //! capability, a closure, a capability without a snapshot) gives the helper
 //! a stream truncated at 0 and the reason in the launcher's report.
-use super::*;
+use super::{
+    lifetime::{Seal, finish},
+    *,
+};
 use hirsel_core_layout::cross::{
     CAPABILITY, CLIENT, ELEMENT, FUNCTION, MEDIA, OTHER, PADDING, SECRET, SEQ, SHARED, SOCKET,
     elements, held_guards, inside, live, width_mask,

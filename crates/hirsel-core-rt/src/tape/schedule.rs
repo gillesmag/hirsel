@@ -1,7 +1,11 @@
 //! Semantic event coordinates, independent of task pointers and host time.
 //! Like rr's Frame ticks, gaps locate inputs; Hirsel counts CONC-10 events
 //! instead of instructions so both native engines use the same coordinates.
-use super::{dispatch::Hooks, *};
+use super::{
+    dispatch::Hooks,
+    lifetime::{Seal, finish},
+    *,
+};
 use hirsel_rt_kernel::recording::group::{Group, Operations, Turn};
 
 impl Tape {
