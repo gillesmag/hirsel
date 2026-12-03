@@ -310,16 +310,16 @@ fn export_refuses_a_second_lease(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
 fn crash_prepared_meta(d: Dir) -> Result[Bytes, DeployError] waits {
     let mut file = scratch_result(
         failure_result_from_rep(manifest.disk_io(host.open(d, "PREPARED", Read))))?
-    // AP1b gives 216 + 32 bytes for this fixture's 32-byte describe and no limits.
+    // AP1b gives 288 + 32 bytes for this fixture's 32-byte describe and no limits.
     let frame = scratch_result(
-        failure_result_from_rep(manifest.read_disk_bytes(mut file, "PREPARED", 72, 16 + 248)))?
+        failure_result_from_rep(manifest.read_disk_bytes(mut file, "PREPARED", 72, 16 + 320)))?
     scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take file))))?
     let kind: u16 = list.word_le(frame, 0)
     let width: u32 = list.word_le(frame, 4)
-    if kind != 0x0081 || width != 248 {
+    if kind != 0x0081 || width != 320 {
         fail("unexpected PREPARED metadata frame")
     }
-    deploy_result(failure_result_from_rep(types.copied(list.slice(frame, 16, 264))))
+    deploy_result(failure_result_from_rep(types.copied(list.slice(frame, 16, 336))))
 }
 
 // Exercise the pre-rename refusals together with a fresh export after drift.
@@ -346,11 +346,11 @@ fn crash_install_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     let before = deploy_result(failure_result_from_rep(manifest.read_page_manifest_bytes(d)))?
     let blocked = crash_import(mut db, scratch_limit, c, tasks, attempt, 66u8, 16781391u64)?
     let limited_meta = crash_prepared_meta(scratch_limit)?
-    let fitted: u64 = list.word_le(fitted_meta, 216)
-    let limited: u64 = list.word_le(limited_meta, 216)
-    if fitted != 16781392 || limited != 16781391 || list.slice(fitted_meta, 0, 216) != list.slice(
-        limited_meta, 0, 216) || list.slice(fitted_meta, 224, 248) != list.slice(limited_meta, 224,
-        248) {
+    let fitted: u64 = list.word_le(fitted_meta, 252)
+    let limited: u64 = list.word_le(limited_meta, 252)
+    if fitted != 16781392 || limited != 16781391 || list.slice(fitted_meta, 0, 252) != list.slice(
+        limited_meta, 0, 252) || list.slice(fitted_meta, 260, 320) != list.slice(limited_meta, 260,
+        320) {
         fail("PREPARED did not preserve the exact target options")
     }
     match crash_apply(mut db, attempt, blocked) {

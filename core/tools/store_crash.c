@@ -2,6 +2,7 @@
  * FileSystem; this shim adapts the published provider ABI and runs three phases. */
 #include "hirsel_core_rt_host.h"
 #include "hirsel_core_rt_tasks.h"
+#include "hirsel_core_rt_sites.h"
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -67,10 +68,8 @@ static void cancel_wait(HirselCoreContext *ctx) {
  * itself. Each issue while the write phase's journal worker lives is one cut;
  * that cut cancels the worker alone, so a sync it issued is in flight and the
  * store's head survives to see the worker end. Resume answers the outcome
- * computed at issue. The worker is the spawn of journal_group_room(group_bytes)
- * + JOURNAL_WORKER_SLACK: the aligned group plus one tail block, with
- * journal_crash_options' group_bytes of 1 MiB. */
-enum { JOURNAL_WORKER_BYTES=1048576+4096+32768 };
+ * computed at issue. This memory-resident journal fixture opens one Log Unit
+ * in the write phase. Its handle stays owned by the Db until join. */
 static struct {
     int enabled, fired;
     uint64_t phase, target, issued, token[64];
@@ -81,7 +80,17 @@ extern HirselCoreSpawn __real_hirsel_core_spawn(HirselCoreContext*,uint64_t,uint
 HirselCoreSpawn __wrap_hirsel_core_spawn(HirselCoreContext *ctx,uint64_t tasks,uint64_t bytes,void *input,HirselCoreTaskBody body,HirselCoreTaskLayout layout,uint64_t site) {
     HirselCoreSpawn result=__real_hirsel_core_spawn(ctx,tasks,bytes,input,body,layout,site);
     if(cancellation.enabled && cancellation.phase==1 && ctx==cancellation.root && !cancellation.owner) cancellation.owner=result.task;
-    if(parked.enabled && parked.phase==1 && bytes==JOURNAL_WORKER_BYTES) parked.worker=result.task;
+    return result;
+}
+typedef struct { HirselCoreTask *task; uint64_t requested, available; uint8_t status; } SpawnUnit;
+typedef struct SpawnEntry SpawnEntry;
+extern SpawnUnit __real_hirsel_core_spawn_unit(HirselCoreContext*,uint64_t,uint64_t,void*,const SpawnEntry*,uint64_t);
+SpawnUnit __wrap_hirsel_core_spawn_unit(HirselCoreContext *ctx,uint64_t tasks,uint64_t bytes,void *input,const SpawnEntry *entry,uint64_t site) {
+    SpawnUnit result=__real_hirsel_core_spawn_unit(ctx,tasks,bytes,input,entry,site);
+    if(parked.enabled && parked.phase==1 && result.task) {
+        if(parked.worker) abort();
+        parked.worker=result.task;
+    }
     return result;
 }
 extern HirselCoreHostOutcome __real_hirsel_core_host_op(HirselCoreContext*,uint8_t,uint64_t,HirselCoreBuffer*,uint8_t,uint64_t);
@@ -120,7 +129,9 @@ HirselCoreTransfer __wrap_hirsel_core_receive(HirselCoreContext *ctx,HirselCoreC
 }
 extern HirselCoreJoin __real_hirsel_core_join(HirselCoreContext*,HirselCoreTask*,void*,uint64_t);
 HirselCoreJoin __wrap_hirsel_core_join(HirselCoreContext *ctx,HirselCoreTask *task,void *result,uint64_t site) {
-    cancel_wait(ctx); return __real_hirsel_core_join(ctx,task,result,site);
+    cancel_wait(ctx);
+    if(parked.worker==task) parked.worker=NULL;
+    return __real_hirsel_core_join(ctx,task,result,site);
 }
 static uint8_t cancellation_entry(HirselCoreContext *ctx,const HirselCoreProcessConfig *config,HirselCoreMainResult *result) {
     cancellation.root=ctx;
@@ -291,9 +302,11 @@ static HirselCoreHostOutcome deliver(void *state,HirselCoreHostRequest *r,Hirsel
 static void diagnostic(void *state,const uint8_t *data,size_t len) {
     (void)state; if(write(2,data,len)!=(ssize_t)len) abort();
 }
-uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,
-    const HirselCoreView *names,const HirselCoreSourceTable *sources,HirselCoreEntry entry) {
-    (void)names; (void)sources;
+static uint64_t scripted_seed;
+static uint8_t run_phase(const HirselCoreProcessConfig *cfg,HirselCoreEntry entry) {
+    return scripted_seed?hirsel_core_test_run_scripted(cfg,entry,scripted_seed):hirsel_core_run(cfg,entry);
+}
+static uint8_t run_crash(const HirselCoreOsConfig *input,HirselCoreEntry entry,int units) {
     if(input->args_len<2 || input->args_len>4 || input->parameters_len>16) return 120;
     char raw_cut[128]={0};
     if(input->args[1].len>=sizeof raw_cut) return 120;
@@ -456,7 +469,13 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,
         cfg.stop_fd=2; cfg.capabilities=caps; cfg.capabilities_len=input->parameters_len;
         HirselCoreEntry run_entry=(cancellation.enabled || window.enabled)?cancellation_entry:entry;
         if(seed) cfg.scheduler.event=schedule_event;
-        status=seed?hirsel_core_test_run_scripted(&cfg,run_entry,seed):hirsel_core_run(&cfg,run_entry);
+        scripted_seed=seed;
+        if(units) {
+            /* The W2 provider is shared and serial. All simulated units run on one worker. */
+            HirselCoreOsConfig serial=*input;
+            serial.workers=1;
+            status=hirsel_core_os_run_config_with_units(&serial,&cfg,run_entry,run_phase);
+        } else status=run_phase(&cfg,run_entry);
         if(status) {fprintf(stderr,"store phase %s: status %u\n",phases[phase],status);break;}
         if(phase==1 && failure && !recovery_failure && !open_sync_failure && (failure!=5 || uncut) && store_crash_failed_syncs(state)!=1) {
             fprintf(stderr,"named sync failure was not reached\n");status=120;break;
@@ -521,4 +540,15 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,
     if(!status && seed) printf("events %llu\n",(unsigned long long)schedule_hash);
     store_crash_free(state);
     return status;
+}
+
+uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,
+    const HirselCoreView *names,const HirselCoreSourceTable *sources,HirselCoreEntry entry) {
+    (void)names; (void)sources;
+    return run_crash(input,entry,0);
+}
+uint8_t __wrap_hirsel_core_os_run_with_units(const HirselCoreOsConfig *input,
+    const HirselCoreView *names,const HirselCoreSourceTable *sources,HirselCoreEntry entry,bool omit_digest) {
+    (void)names; (void)sources; (void)omit_digest;
+    return run_crash(input,entry,1);
 }

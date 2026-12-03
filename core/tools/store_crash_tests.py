@@ -80,17 +80,20 @@ def eio_cases(executable, scenario, trace, engine, env):
     if scenario not in EIO_SCENARIOS:
         return []
     calls = re.findall(r'^w2-call (\S+) ([0-9]+) (\S+) (\S+)$', trace, re.M)
-    manifest = next((call for call in calls if call[0] == 'read' and call[2:] == ('open', 'MANIFEST')), None)
-    if manifest is None:
-        raise RuntimeError(f'{scenario}: the read phase did not open MANIFEST')
+    slots = ('MANIFEST.a', 'MANIFEST.b')
+    manifests = [next((call for call in calls if call[0] == 'read' and call[2:] == ('open', slot)), None)
+                 for slot in slots]
+    if not all(manifests):
+        raise RuntimeError(f'{scenario}: the read phase did not open both MANIFEST slots')
     write = [call for call in calls if call[0] == 'write']
     if [int(call[1]) for call in write] != list(range(1, len(write) + 1)):
         raise RuntimeError(f'{scenario}: gapped or duplicate write ordinals: {write}')
-    renamed = next((i for i, call in enumerate(write) if call[2:] == ('rename', 'MANIFEST.tmp>MANIFEST')), None)
+    renamed = next((i for i, call in enumerate(write) if call[2] == 'rename' and call[3] in
+                    ('MANIFEST.tmp>MANIFEST.a', 'MANIFEST.tmp>MANIFEST.b')), None)
     removal = next((call for call in write[renamed:] if call[2] == 'remove'), None) if renamed is not None else None
     if removal is None:
         raise RuntimeError(f'{scenario}: no MANIFEST rename and removal after it in {write}')
-    cases = [':'.join(call) for call in write] + [':'.join(('reopen', *manifest[1:]))]
+    cases = [':'.join(call) for call in write] + [':'.join(('reopen', *m[1:])) for m in manifests]
     failures = []
     for case in cases:
         try:
@@ -99,7 +102,7 @@ def eio_cases(executable, scenario, trace, engine, env):
             failures.append(str(error))
     if failures:
         raise RuntimeError(f'{scenario}: {len(failures)}/{len(cases)} EIO cases failed\n' + '\n'.join(failures))
-    beyond = f'write:{len(write) + 1}:open:MANIFEST'
+    beyond = f'write:{len(write) + 1}:open:MANIFEST.a'
     never = [str(executable), scenario, 'eio:' + beyond]
     ran = run_case(' '.join(never[1:]), engine, never, capture_output=True, text=True, env=env)
     if ran.returncode != 120 or f'injected EIO {beyond} was not reached' not in ran.stderr:
@@ -184,9 +187,9 @@ def build_crash(root, compiler, runtime, bridge, cc, manifest, work, engine, ent
                        + shlex.quote(str(root / 'core/tools' / adapter)) + ' '
                        + shlex.quote(str(bridge.resolve())) + ' -I'
                        + shlex.quote(str(root / 'crates/hirsel-core-rt/include'))
-                       + ' -Wl,--wrap=hirsel_core_os_run_with_sources'
-                       + (' -Wl,--wrap=hirsel_core_os_run_with_units\n' if adapter == 'runner_crash.c' else
-                          ' -Wl,--wrap=hirsel_core_spawn -Wl,--wrap=hirsel_core_host_op'
+                       + ' -Wl,--wrap=hirsel_core_os_run_with_sources -Wl,--wrap=hirsel_core_os_run_with_units'
+                       + ('\n' if adapter == 'runner_crash.c' else
+                          ' -Wl,--wrap=hirsel_core_spawn -Wl,--wrap=hirsel_core_spawn_unit -Wl,--wrap=hirsel_core_host_op'
                           ' -Wl,--wrap=hirsel_core_host_at -Wl,--wrap=hirsel_core_host_stat'
                           ' -Wl,--wrap=hirsel_core_host_rename -Wl,--wrap=hirsel_core_send'
                           ' -Wl,--wrap=hirsel_core_receive -Wl,--wrap=hirsel_core_join\n'))
