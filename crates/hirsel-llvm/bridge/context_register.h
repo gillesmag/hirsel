@@ -130,7 +130,11 @@ static bool hoistReads(Function &F) {
 // loop). It moves to a frame slot just before code generation: volatile
 // accesses, since nothing after this may promote it again.
 static void spillCallerRegister(Function &F) {
-  if (F.isDeclaration()) return;
+  // In a leaf the saved value can stay in a caller-saved register. Forcing
+  // a spill there gives even register-only kernels a stack frame.
+  if (F.isDeclaration() || none_of(instructions(F), [](const Instruction &I) {
+        return isa<CallBase>(I) && !isa<IntrinsicInst>(I);
+      })) return;
   auto Register = targetRegister(*F.getParent());
   SmallVector<IntrinsicInst *, 2> Saves;
   for (Instruction &I : instructions(F)) {
