@@ -37,6 +37,13 @@ STALL_SECONDS = 900
 STALL_POLL_SECONDS = 10
 CANARY = 'std@1/tests/campaign_canary/seed_residue'
 GENERATED_KINDS = ('contracts', 'runner-adapters', 'canary')
+RUNNER_ARGUMENTS = {
+    'Net': 'network',
+    'Clock': 'time',
+    'Tasks': 'tasks',
+    'Random': 'provide.random(seed)',
+    'Telemetry': 'trace_sink',
+}
 SEEDED_TEST = re.compile(r'^@test\s+fn (\w+)\(([^)]*)\)', re.M)
 # Keep the 10,000-frame floods intact.
 FLOOD_SEEDS = {
@@ -151,7 +158,10 @@ def selected_laws(skips=None, probes=None, external=None):
             continue
         types = [pair.split(':')[1].strip() for pair in signature[1].split(',') if pair.strip()]
         if 'Net' in types:
-            runner[f'runner@1/runner_calls/law_{name}'] = types
+            law = f'runner@1/runner_calls/law_{name}'
+            if unknown := set(types) - RUNNER_ARGUMENTS.keys():
+                raise ValueError(f'{law}: unsupported campaign grants: {", ".join(sorted(unknown))}')
+            runner[law] = types
     laws['runner-adapters'] = runner
     for package, seeded in seeded_package_inventory(probes, external).items():
         if package in laws:
@@ -160,12 +170,13 @@ def selected_laws(skips=None, probes=None, external=None):
     return laws
 
 
-def adapter(test, module, call, expected, waits, setup=''):
+def adapter(test, module, call, expected, waits, setup='', parameters=()):
     effect = ' waits' if waits else ''
     finish = '\n    result.unwrap(task.join(take server))\n    result.unwrap(task.join(take driver))' if setup else ''
+    signature = ', '.join(('tasks: Tasks', 'seed_grant: Env', *parameters))
     return f"""
 @test
-fn {test}(tasks: Tasks, seed_grant: Env) -> Result[(), ()]{effect} {{
+fn {test}({signature}) -> Result[(), ()]{effect} {{
     let seed = option.unwrap({module}.world.test_seed(seed_grant))
     {setup}
     let verdict = {call}{finish}
@@ -174,9 +185,9 @@ fn {test}(tasks: Tasks, seed_grant: Env) -> Result[(), ()]{effect} {{
 """
 
 
-def network_adapter(test, module, call, expected, window):
+def network_adapter(test, module, call, expected, window, parameters=()):
     setup = f'let (network, time, server, driver) = start_seeded_simulation(tasks, {window}, seed)'
-    return adapter(test, module, call, expected, True, setup)
+    return adapter(test, module, call, expected, True, setup, parameters)
 
 
 def contract_inputs(group, work, source_laws=None):
@@ -260,13 +271,13 @@ def runner_inputs(group, work):
     row = next(row for row in sources if row['modules'] == ['runner_calls'])
     source = Path(row['file']).read_text() + std_native.simulation_support('std.sim')
     entries = {}
-    arguments = {'Net': 'network', 'Clock': 'time', 'Tasks': 'tasks', 'Random': 'provide.random(seed)'}
     for law, types in group.items():
         name = law.rsplit('/', 1)[-1]
-        call = f'{name}({", ".join(arguments[ty] for ty in types)})'
+        call = f'{name}({", ".join(RUNNER_ARGUMENTS[ty] for ty in types)})'
         test = f'campaign_{name}'
         window = 8192 if law in runner_tests.WIDE_WINDOW_LAWS else 8
-        source += network_adapter(test, 'std.sim', call, 'true', window)
+        parameters = ('trace_sink: Telemetry',) if 'Telemetry' in types else ()
+        source += network_adapter(test, 'std.sim', call, 'true', window, parameters)
         entries[law] = f'runner@1/runner_calls/{test}'
     path = work / 'runner_calls.hirsel'
     path.write_text(source)
@@ -418,6 +429,8 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
         source_laws = {}
         if kind == 'runner-adapters':
             inputs, entries = runner_inputs(group, scratch)
+            if any('Telemetry' in types for types in group.values()):
+                base.extend(['--grant', 'Telemetry'])
         else:
             contracts = group if kind == 'contracts' else {}
             inputs, entries = contract_inputs(contracts, scratch, source_laws)

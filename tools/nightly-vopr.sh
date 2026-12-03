@@ -113,7 +113,11 @@ fi
 phase=prepare
 python3 core/tools/sim_campaign.py --compiler "${paths[0]}" \
   --runtime "${paths[1]}" --recording-runtime "${paths[2]}" --work "$scratch/prepared" \
-  --nightly-results "$run" "${external[@]}" "${seed_budget[@]}" "${law_filter[@]}" || status=$?
+  --nightly-results "$run" "${external[@]}" "${seed_budget[@]}" "${law_filter[@]}" || exit "$?"
+if [[ ! -s $manifest ]]; then
+  echo "VOPR preparation produced no manifest: $manifest" >&2
+  exit 2
+fi
 # Earlier nights' reds first; this allocates no seeds.
 phase=reds-first
 python3 tools/sim-campaign reds-first "$manifest" "$run" || status=$?

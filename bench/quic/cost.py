@@ -40,11 +40,14 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/toolchain-dist'))
-import hcfg
-
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+try:
+    from tools.lib import hcfg
+except ModuleNotFoundError:
+    sys.path.insert(0, str(ROOT))
+    from tools.lib import hcfg
+
 sys.path.insert(0, str(ROOT / 'core/tools'))
 from pinned_workspace import quic as quic_source  # noqa: E402
 from measurement_artifacts import (  # noqa: E402

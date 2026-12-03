@@ -4,12 +4,16 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
+import os
 from pathlib import Path
 import re
 from statistics import median
 import subprocess
 import sys
 from types import SimpleNamespace
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from perf_board import wire
 from perf_board.build_diagnostics import BUILD_PHASES, classify, observe
@@ -257,15 +261,25 @@ def density(w):
     rows = configuration(w)
     label = key(place.ROW)
     wire.require(rows == density_rows(), "Place density catalog differs from the fixed Place workload")
-    cpus = ",".join(map(str, w.request["affinity"]))
+    baseline = receipt.read(place.BASELINE)
+    cpus = baseline["cpus"]
+    host = w.request["host"]
+    if isinstance(host, dict):
+        wire.require(host["cpus"]["measure"] == cpus, "Place density booking differs from the baseline CPU set")
     path = "place-density.json"
-    code = w.command(python("bench/place-density/run.py", "--hirsel", w.toolchain(), "--cpus", cpus,
-                            "--lock", weekly_jobs.BOARD, w.out / path), affinity=None)
+    code = w.command(python("bench/place-density/run.py", "--hirsel", w.toolchain(),
+                            "--cpus", ",".join(map(str, cpus)), "--lock", weekly_jobs.BOARD, w.out / path),
+                     affinity=None)
     if code:
         return verdict(code)
     result = receipt.read(w.out / path)
     wire.require(result["source_commit"] == w.ticket["commit"], "Place density receipt has a foreign SHA")
-    comparison = list(place.compare(result, receipt.read(place.BASELINE)))
+    comparison = list(place.compare(result, baseline))
+    if isinstance(host, str):
+        system = os.uname()
+        observed = {"class": host, "id": system.nodename, "kernel": system.release, "core_kind": "controller",
+                    "cpu_model": result["cpu_model"], "cpus": {"measure": result["cpus"]}}
+        w.request["host"] = observed | {"environment": sha256(wire.canonical(observed)).hexdigest()}
     sample(w, rows, label, "hirsel", result["metrics"], path)
     failed = [line for red, line in comparison if red]
     return Result("failed", 1, reason=failed[0], complete=True) if failed else Result("ok", 1, complete=True)

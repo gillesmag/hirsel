@@ -28,12 +28,13 @@ class NightlyReceipt(unittest.TestCase):
             completed, = store.check_status(job="vopr")
             self.assertEqual((completed["checked"], completed["first_error"], completed["last_completed_at"]),
                              (2048, "store@1/store/sweep seed 874", "2026-11-28T06:00:00.000000Z"))
-            for index, (scope, phase, expected, seeds) in enumerate([
-                ("full", "sweep-not-run", "zero-seeds", 0),
-                ("full", "sweep-deferred", "deferred", 0),
-                ("focused", "finished", "deferred", 17),
-            ], 1):
-                night = f"2026-11-{28 + index:02d}T011500Z-abcdef" if index < 3 else "2026-12-01T011500Z-abcdef"
+            for day, scope, phase, expected, seeds in (
+                ("2026-11-29", "full", "sweep-not-run", "zero-seeds", 0),
+                ("2026-11-30", "full", "sweep-deferred", "deferred", 0),
+                ("2026-12-01", "focused", "finished", "deferred", 17),
+                ("2026-12-02", "full", "prepare", "startup-failed", 0),
+            ):
+                night = f"{day}T011500Z-abcdef"
                 date = night.split("T", 1)[0]
                 later = previous | {"night": night, "scope": scope, "phase": phase, "status": 75,
                                     "seeds_executed": seeds, "finished_utc": f"{date}T06:00:00Z"}
@@ -410,7 +411,7 @@ sys.exit(2)
             self.assertEqual(receipts["focused-omitted"]["runner_events_witness"], {"status": "omitted", "reason": "focused"})
             self.assertEqual(receipts["focused-omitted"]["status"], 0)
 
-    def test_nightly_build_failure_retains_build_log_and_stderr_tail_in_receipt(self):
+    def test_nightly_retains_build_and_prepare_failures(self):
         tool = Path(__file__).with_name("vopr_nightly_receipt.py")
         script = Path(__file__).resolve().parents[2] / "tools/nightly-vopr.sh"
         with tempfile.TemporaryDirectory() as directory:
@@ -469,6 +470,29 @@ sys.exit(2)
             stub_receipt = json.loads((briefs / "vopr/nightly/receipts.ndjson").read_text())
             self.assertEqual((stub_receipt["phase"], stub_receipt["status"]), ("build", 3))
             self.assertIn("simulated buck2 build failure on stderr", stub_receipt["log"])
+
+            artifacts = {f"root//:{name}": "tools/nightly-vopr.sh" for name in (
+                "hirsel-cli-bin-hirsel", "core-driver-runtime-pic", "core-driver-record-runtime-pic",
+            )}
+            (fake_repo / ".buck2/bin/buck2").write_text(f"#!/bin/sh\ncat <<'EOF'\n{json.dumps(artifacts)}\nEOF\n")
+            for contents, status, expected in (("[]", 17, 17), (None, 0, 2), ("", 0, 2)):
+                with self.subTest(contents=contents, status=status):
+                    (fake_repo / "core/tools/sim_campaign.py").write_text(
+                        "from pathlib import Path\n"
+                        "import sys\n"
+                        "if '--list' not in sys.argv:\n"
+                        "    work = Path(sys.argv[sys.argv.index('--work') + 1])\n"
+                        "    work.mkdir()\n"
+                        f"    contents = {contents!r}\n"
+                        "    if contents is not None:\n"
+                        "        (work / 'manifest.json').write_text(contents)\n"
+                        f"    sys.exit({status})\n"
+                    )
+                    failed = subprocess.run([str(fake_repo / "tools/nightly-vopr.sh")],
+                                            env=env, capture_output=True, text=True)
+                    self.assertEqual(failed.returncode, expected, failed.stderr)
+                    receipt = json.loads((briefs / "vopr/nightly/receipts.ndjson").read_text())
+                    self.assertEqual((receipt["phase"], receipt["status"]), ("prepare", expected))
 
 
 if __name__ == "__main__":

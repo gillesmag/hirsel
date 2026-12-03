@@ -259,6 +259,9 @@ def _checks(records, root):
     def attempted_at(record):
         return record["finished_at"] or record["started_at"]
 
+    def recency(record):
+        return wire.utc(at) if (at := attempted_at(record)) else ""
+
     for job, label in (("laws", "Laws"), ("vopr", "VOPR")):
         selected = [record for record in records
                     if record["job"] == job and (job != "vopr" or record["subject"] == "nightly")]
@@ -271,11 +274,11 @@ def _checks(records, root):
             checked = sum(record["checked"] for record in selected)
             expected = [record["expected"] for record in selected]
             tally = str(checked) if None in expected else f"{checked}/{sum(expected)}"
-            failure = min((record for record in selected if record["first_error"]),
-                          key=lambda record: attempted_at(record) or "", default=None)
+            failure = max((record for record in selected if record["first_error"]),
+                          key=recency, default=None)
             detail = (" · " + _link(f"{failure['subject']} · {failure['first_error']}", failure["evidence"], root)
                       if failure else "")
-            latest = max(selected, key=lambda record: attempted_at(record) or "")
+            latest = max(selected, key=recency)
             age = f" · latest {latest['commit'][:8]} · {_utc(attempted_at(latest))}"
             yield f"{label} · {worst} · {tally} checked{detail}{age}"
             continue

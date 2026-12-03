@@ -6,11 +6,14 @@ from pathlib import Path
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/toolchain-dist'))
-import hcfg
-
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+try:
+    from tools.lib import hcfg
+except ModuleNotFoundError:
+    sys.path.insert(0, str(ROOT))
+    from tools.lib import hcfg
+
 MICRO = ROOT / "bench/micro/http"
 PINNED_CC = ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang"
 CAPPED = ROOT / "tools/capped"

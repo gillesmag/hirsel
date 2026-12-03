@@ -362,6 +362,7 @@ def python_gates(out, reads, root):
         ("test-ignored-tests", "tools/tests/ignored_tests.py"),
         ("test-vopr-failure-groups", "core/tools/test_vopr_failure_groups.py"),
         ("test-vopr-nightly-receipt", "core/tools/test_vopr_nightly_receipt.py"),
+        ("test-place-density-dispatch", "tools/tests/test_place_density_dispatch.py"),
         ("test-store-cross-build", "core/tools/test_store_cross_build.py"),
         ("test-store-ace", "core/tools/test_store_ace.py"),
         ("test-board-bisect", "tools/tests/test_board_bisect.py"),

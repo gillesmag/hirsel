@@ -12,6 +12,12 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+try:
+    from tools.lib import hcfg
+except ModuleNotFoundError:
+    sys.path.insert(0, str(ROOT))
+    from tools.lib import hcfg
+
 sys.path.insert(0, str(ROOT / "core/tools"))
 from measurement_artifacts import (
     ALLOCATION_RUNTIME_TARGET,
@@ -24,7 +30,6 @@ from measurement_artifacts import (
 from omap_bench import counter_command
 from pinned_workspace import realtime
 from store_tests import inputs
-import hcfg
 
 PROFILES = ("cm", "gcm128", "gcm256")
 OPERATIONS = (

@@ -480,7 +480,7 @@ class PerfBoardPageTest(unittest.TestCase):
             self.assertEqual(store.terminal(third["attempt_id"])["state"], "finished")
             self.assertTrue(store.publication_pending(page))
 
-    def test_retired_law_package_disappears_from_rendered_board(self):
+    def test_laws_show_the_newest_active_failure_and_retire_deleted_subjects(self):
         sys.path.insert(0, str(TOOLS))
         from perf_board.catalog import Catalog
         from perf_board.page import Timing
@@ -489,34 +489,40 @@ class PerfBoardPageTest(unittest.TestCase):
 
         row = {"contract": "1" * 64, "rounds": 1, "engines": {"hirsel": {"toolchain": None}},
                "metrics": {"instructions": INSTRUCTIONS}}
-        laws_with_doc = {"owner": "verification", "shards": {
-            pkg: {"kind": "check", "hosts": ["boat"], "subjects": [pkg]}
-            for pkg in ("package/doc", "package/store")
-        }}
+        shards = {
+            shard: {"kind": "check", "hosts": ["boat"], "subjects": subjects}
+            for shard, subjects in {
+                "package/doc": ["package/doc"],
+                "package/store": ["package/store"],
+                "pins/realtime": ["pins/realtime", "pins/realtime/dtls"],
+            }.items()
+        }
+        laws_with_doc = {"owner": "verification", "shards": shards}
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
             feed = Feed(base / "state", {"awfy": suite({"mandelbrot": row}), "laws": laws_with_doc})
             timing = {("awfy", "main", "boat"): Timing.for_cadence(
                 "hourly", initial_due="2026-11-30T08:00:00Z", next_due="2026-11-30T11:00:00Z")}
-            doc_ticket = feed.ticket("laws", "a" * 40, 1, shard="package/doc")
-            store_ticket = feed.ticket("laws", "a" * 40, 1, shard="package/store")
-            feed.submit(feed.event(
-                doc_ticket, "check", subject="package/doc", observed_at=feed.now, started_at=feed.now,
-                finished_at=feed.now, checked=10, expected=10, outcome="failed", complete=True,
-                first_error="doc@1/tests/d10_open_current_payload", evidence="laws/doc/tests.jsonl",
-            ))
-            feed.submit(feed.event(
-                store_ticket, "check", subject="package/store", observed_at=feed.now, started_at=feed.now,
-                finished_at=feed.now, checked=20, expected=20, outcome="ok", complete=True,
-                first_error=None, evidence="laws/store/run.log",
-            ))
+            tickets = {shard: feed.ticket("laws", "a" * 40, 1, shard=shard) for shard in shards}
+            for shard, subject, second, checked, error in (
+                ("package/store", "package/store", "00", 20, "store law failed"),
+                ("pins/realtime", "pins/realtime", "00", 0, None),
+                ("pins/realtime", "pins/realtime/dtls", "00.5", 5, "dtls law failed"),
+                ("package/doc", "package/doc", "01", 10, "doc@1/tests/d10_open_current_payload"),
+            ):
+                feed.now = f"2026-11-30T08:00:{second}Z"
+                feed.submit(feed.event(
+                    tickets[shard], "check", subject=subject, observed_at=feed.now, started_at=feed.now,
+                    finished_at=feed.now, checked=checked, expected=checked or 1,
+                    outcome="failed" if error else "ok", complete=True,
+                    first_error=error, evidence=f"laws/{subject}/run.log",
+                ))
             page = base / "board.md"
             publish(feed.store, feed.catalog, page, timing=timing, evidence_root=base / "evidence")
             self.assertIn("package/doc", page.read_text())
 
-            # After package/doc is extracted and dropped from catalog, board Laws must be green without it.
-            laws_without_doc = {"owner": "verification", "shards": {
-                "package/store": {"kind": "check", "hosts": ["boat"], "subjects": ["package/store"]},
+            laws_without_doc = laws_with_doc | {"shards": {
+                shard: spec for shard, spec in shards.items() if shard != "package/doc"
             }}
             updated = Catalog({"hosts": {"boat": {}}, "suites": {
                 "awfy": suite({"mandelbrot": row}), "laws": laws_without_doc,
@@ -524,7 +530,8 @@ class PerfBoardPageTest(unittest.TestCase):
             publish(feed.store, updated, page, timing=timing, evidence_root=base / "evidence")
             rendered = page.read_text()
             self.assertNotIn("package/doc", rendered)
-            self.assertIn("package/store · ok · 20/20 checked", rendered)
+            self.assertIn("Laws · failed · 25/26 checked · [pins/realtime/dtls · dtls law failed]", rendered)
+            self.assertNotIn("store law failed", rendered)
 
 
 if __name__ == "__main__":

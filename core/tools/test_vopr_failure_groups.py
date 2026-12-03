@@ -412,6 +412,16 @@ print(json.dumps({"tests": rows}))
             _, entries = prepare.contract_inputs(contracts, Path(held))
         self.assertEqual(entries.keys(), contracts.keys())
 
+    def test_runner_campaign_binds_the_selected_laws_grants(self):
+        laws = prepare.selected_laws()["runner-adapters"]
+        with tempfile.TemporaryDirectory() as held:
+            work = Path(held)
+            _, entries = prepare.runner_inputs(laws, work)
+            source = (work / "runner_calls.hirsel").read_text()
+        self.assertEqual(entries.keys(), laws.keys())
+        self.assertIn("fn campaign_law_calls_session_mismatch(tasks: Tasks, seed_grant: Env, trace_sink: Telemetry)", source)
+        self.assertIn("let verdict = law_calls_session_mismatch(time, provide.random(seed), tasks, network, trace_sink)", source)
+
     def test_a_pinned_member_is_staged_at_its_pinned_commit(self):
         # The pinset binds the first commit; the branch tip renames the law, so
         # staging the tip shows here.
