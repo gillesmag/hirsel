@@ -307,13 +307,19 @@ pub fn start_settled[G: send, H: shareable + inert + send, S: send, A: send](
 // place's dial connection, replaces `listen` with it, and its clients dial.
 pub fn start_dialed[G: send, H: shareable + inert + send, S: send, A: send](
     take p: runner.PlaceConfig[G, H, S, A], within_ms: u64) -> Result[Fixture, FixtureError] waits {
+    start_dialed_probed(take p, within_ms, None)
+}
+
+pub fn start_dialed_probed[G: send, H: shareable + inert + send, S: send, A: send](
+    take p: runner.PlaceConfig[G, H, S, A], within_ms: u64, take probe: Option[Sender[
+    runner.PlaceChargeProbe]]) -> Result[Fixture, FixtureError] waits {
     let (take listen, take dialing) = match runner.local_listen() {
         Ok(take pair) => take pair,
         Error(cap) => return Error(Full(cap)),
     }
     let mut placed = take p
     placed.listen = take listen
-    started(take placed, Some(take dialing), None, None, None, within_ms)
+    started(take placed, Some(take dialing), None, take probe, None, within_ms)
 }
 
 fn started[G: send, H: shareable + inert + send, S: send, A: send](take p: runner.PlaceConfig[G, H,

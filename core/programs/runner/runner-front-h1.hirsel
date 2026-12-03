@@ -230,7 +230,7 @@ fn h1_begin_direct(mut group: FrontGroup, id: u64, take opening: FrontHead, out:
         map.insert(mut group.connections, id, take client)
         return None
     }
-    client.away = None
+    front_conn_clear_away(mut client)
     group.last_session += 1u64
     let session = group.last_session
     client.session = Some(session)
@@ -443,6 +443,9 @@ fn h1_drain_exchange(mut group: FrontGroup, session: u64, mut buffered: Bytes, m
             let count = order.min(ex.head_left, credit)
             let part: Bytes = clone(list.slice(buffered, 0u64, count))
             list.drop_prefix(mut buffered, count)
+            if list.len(buffered) == 0u64 {
+                buffered = list.new()
+            }
             ex.head_left -= count
             credit -= count
             let sent = match remote {
@@ -479,6 +482,9 @@ fn h1_drain_exchange(mut group: FrontGroup, session: u64, mut buffered: Bytes, m
         if used != 0u64 {
             let part: Bytes = clone(list.slice(buffered, 0u64, used))
             list.drop_prefix(mut buffered, used)
+            if list.len(buffered) == 0u64 {
+                buffered = list.new()
+            }
             credit -= used
             let sent = match remote {
                 Some(port) => match channel.try_send(port, ReadPart(session, take part)) {
@@ -507,6 +513,9 @@ fn h1_drain_upgraded(mut group: FrontGroup, session: u64, mut buffered: Bytes, c
         let count = order.min(credit, list.len(buffered))
         let part: Bytes = clone(list.slice(buffered, 0u64, count))
         list.drop_prefix(mut buffered, count)
+        if list.len(buffered) == 0u64 {
+            buffered = list.new()
+        }
         credit -= count
         let sent = match remote {
             Some(port) => match channel.try_send(port, ReadPart(session, take part)) {
@@ -669,9 +678,7 @@ fn h1_on_direct_frame(mut group: FrontGroup, id: u64, session: u64, out: Sender[
         return front_row_end(mut group, session, out)
     }
     let tail = replace(mut conn.buffered, list.new())
-    conn.phase = H1Framed(session, None)
-    map.insert(mut group.h1_readers, id, take conn)
-    let _ = map.update(mut group.rows, session, scoped fn(mut row: FrontRow) {
+    let _ = map.update(mut group.rows, session, scoped fn(mut row: Box[FrontRow]) {
         row.shared = true
         row.shared_key = h1_shared_key(id)
     })

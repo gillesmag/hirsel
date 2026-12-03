@@ -20,12 +20,17 @@ fn pool_durable_add(mut tx: store.Tx, table: store.Table[u64, u32], author: Call
 /// still upgrading hold at most `pending_max` tokens, so the cost is measured past them.
 pub fn law_serving_budget() -> bool {
     let config = wire_defaults(65536u64, std.http_origin.native_origin())
-    let opening = config.socket.pending_max
+    let opening = order.max(config.socket.pending_max, FRONT_OPENING_WINDOW_MAX)
     let (Ok(open), Ok(cap)) = (serving_bytes(config, opening), serving_bytes(config,
         WIRE_OWNER_LIMIT)) else {
         return false
     }
-    if cap < open || cap - open > 4096u64 * (WIRE_OWNER_LIMIT - opening) {
+    let (Ok(front_open), Ok(front_cap)) = (wire_front_bytes(opening, config.socket.max_frame),
+        wire_front_bytes(WIRE_OWNER_LIMIT, config.socket.max_frame)) else {
+        return false
+    }
+    if cap < open || front_cap < front_open || (cap - open) + (front_cap - front_open) > 4096u64 *
+        (WIRE_OWNER_LIMIT - opening) {
         return false
     }
     if let Ok(_) = serving_bytes(config, WIRE_OWNER_LIMIT + 1u64) {
@@ -788,17 +793,6 @@ fn idle_wire_cycle(clock: Clock, random: Random, tasks: Tasks, net: Net, sink: T
     peak
 }
 
-@test
-fn warm_wire_place_seat_ceiling(tasks: Tasks, clock: Clock, random: Random, net: Net,
-    sink: Telemetry, out: Stdout) -> Result[(), ()] waits {
-    let plain = idle_wire_cycle(clock, random, tasks, net, sink, false, true, out)
-    let hooked = idle_wire_cycle(clock, random, tasks, net, sink, true, true, out)
-    if plain > 3800u64 || hooked > 4050u64 {
-        return Error(())
-    }
-    Ok(())
-}
-
 fn idle_wire_bounce() {
     let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(1u64)
     let wire_seat = row_port(1u64, to)
@@ -829,13 +823,28 @@ fn idle_wire_bounce() {
 fn test_wire_session(tasks: Tasks, clock: Clock, random: Random, net: Net, sink: Telemetry,
     out: Stdout) -> Result[(), ()] waits {
     let c = wire_defaults(65536u64, std.http_origin.native_origin())
-    let opening = c.socket.pending_max
+    let opening = order.max(c.socket.pending_max, FRONT_OPENING_WINDOW_MAX)
     let initial = result.unwrap(serving_bytes(c, opening))
     let full = result.unwrap(serving_bytes(c, WIRE_OWNER_LIMIT))
+    let front_initial = result.unwrap(wire_front_bytes(opening, c.socket.max_frame))
+    let front_full = result.unwrap(wire_front_bytes(WIRE_OWNER_LIMIT, c.socket.max_frame))
     let mut report = string.from("Serve inbox bytes per slot ")
     string.push_u64(mut report, bytes[ServeInput])
     string.push(mut report, "\nServing reservation bytes per seat after the opening window ")
     string.push_u64(mut report, (full - initial) / (WIRE_OWNER_LIMIT - opening))
+    string.push(mut report, "\nFront reservation bytes per seat after the opening window ")
+    string.push_u64(mut report, (front_full - front_initial) / (WIRE_OWNER_LIMIT - opening))
+    string.push(mut report, "\nJoint Runner+Front reservation bytes per seat ")
+    string.push_u64(mut report, ((full - initial) + (front_full - front_initial)) /
+        (WIRE_OWNER_LIMIT - opening))
+    string.push(mut report,
+        "\nFront widths (B): FrontConnection, FrontRow, FrontConnWriter, FrontH1Conn, FrontLocalDial, H2FrontConn, H2Stream, FrontAdmission ")
+    for size in [bytes[FrontConnection], bytes[FrontRow], bytes[FrontConnWriter],
+        bytes[FrontH1Conn], bytes[FrontLocalDial], bytes[H2FrontConn], bytes[H2Stream],
+        bytes[FrontAdmission]] {
+        string.push_u64(mut report, size)
+        string.push(mut report, " ")
+    }
     string.push(mut report,
         "\nParked Wire row, active progress, parked service state, active service, publisher slot, credit peer and update bytes ")
     for size in [bytes[ParkedWireRow[()]], bytes[WireProgress], bytes[Option[ParkedWireService[

@@ -237,6 +237,7 @@ pkg_v1.Package(
             ("runner-fixture-via-law.hirsel", "runner_calls"),
             ("runner-place-http-law.hirsel", "runner_calls"),
             ("session-laws.hirsel", "runner"),
+            ("law12-session-charge.hirsel", "runner"),
             ("runner-wire-protocol-law.hirsel", "runner"),
             ("site-laws.hirsel", "site_laws"),
             ("admission-laws.hirsel", "runner"),
@@ -340,6 +341,18 @@ pkg_v1.Package(
             )),
             ("runner@1/runner/warm_wire_place_seat_ceiling", TestRun(
                 root_limit: Some(268435456),
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
+                    Tasks,
+                    Telemetry,
+                    Stdout,
+                    Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
+            ("runner@1/runner/joint_idle_session_charge_law_12", TestRun(
+                root_limit: Some(536870912),
                 grant_change: Some(ReplaceNonDir([
                     Clock,
                     Random,

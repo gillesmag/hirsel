@@ -41,7 +41,8 @@ fn serve_place_publish(take pub_to: PublisherPost, mut connected: Option[Socket]
     watch: Option[Sender[Phase]], observer: Option[StatusObserver], mut current: Status,
     mut attached_sessions: Option[FrontTasks], mut front_owner: Option[LocalHttpFront],
     mut pending_app_front: Option[std.http_front.Front], mut ready: Option[(PlaceFront,
-    PublisherPost)], mut start_failure: Option[StartError]) -> Result[(), StartError] waits {
+    PublisherPost)], mut start_failure: Option[StartError], probed: bool, mut front_control: Option[
+    FrontControl]) -> Result[(), StartError] waits {
     if let Some(take attached) = replace(mut connected, None) {
         let funding = place_front_funding(limit, app_sockets,
             wire_config.socket.max_frame) ?=> hosting_shortage
@@ -73,17 +74,32 @@ fn serve_place_publish(take pub_to: PublisherPost, mut connected: Option[Socket]
             }
             (BindAddress(network, at, take address_to), true)
         },
-        Some(Configured(Local(take dialing))) => (LocalOpens(limit + 1u64 + app_sockets,
-            local_socket(wire_config.socket), take dialing), false),
-        Some(Embedded(open_dials)) => (EmbeddedOpens(limit + 1u64 + app_sockets,
-            local_socket(wire_config.socket), open_dials), false),
+        Some(Configured(Local(take dialing))) => (LocalOpens(front_opening_window(limit + 1u64 +
+            app_sockets), local_socket(wire_config.socket), take dialing), false),
+        Some(Embedded(open_dials)) => (EmbeddedOpens(front_opening_window(limit + 1u64 +
+            app_sockets), local_socket(wire_config.socket), open_dials), false),
         _ => {
             let _ = channel.try_send(head_to, HeadClose)
             return Ok(())
         },
     }
-    match start_shared_front(take source, limit, wire_config, tasks, clock, shared_routes) {
-        Ok((take intake, take owner, take app_front)) => {
+    let started_front: Result[(PlaceFront, LocalHttpFront, Option[std.http_front.Front], Option[
+        FrontControl]), StartError] = if probed {
+        match start_probed_shared_front(take source, limit, wire_config, tasks, clock,
+            shared_routes) {
+            Ok((take intake, take owner, take app_front, take ctrl)) => Ok((take intake, take owner,
+                take app_front, Some(take ctrl))),
+            Error(take problem) => Error(take problem),
+        }
+    } else {
+        match start_shared_front(take source, limit, wire_config, tasks, clock, shared_routes) {
+            Ok((take intake, take owner, take app_front)) => Ok((take intake, take owner,
+                take app_front, None)),
+            Error(take problem) => Error(take problem),
+        }
+    }
+    match take started_front {
+        Ok((take intake, take owner, take app_front, take ctrl)) => {
             if binds {
                 match conn.receive(addressed) {
                     Ok(Ok(address)) => {
@@ -102,6 +118,7 @@ fn serve_place_publish(take pub_to: PublisherPost, mut connected: Option[Socket]
                 }
             }
             front_owner = Some(take owner)
+            front_control = take ctrl
             pending_app_front = take app_front
             ready = Some((take intake, take pub_to))
         },
@@ -132,6 +149,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
     let mut drain_waiter: Option[Task[()]] = None
     let mut ready: Option[(PlaceFront, PublisherPost)] = None
     let mut charge_probe = take probe
+    let mut front_control: Option[FrontControl] = None
     let mut hint_front: Option[Sender[Bytes]] = None
     let mut _front_owner: Option[LocalHttpFront] = None
     let mut _attached_sessions: Option[FrontTasks] = None
@@ -232,7 +250,8 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                     let measure_charge = !none(charge_probe)
                     if let Some(take announce_probe) = replace(mut charge_probe, None) {
                         let _ = channel.try_send(announce_probe, PlaceChargeProbe(
-                            serve: channel.sender(serve_to), publisher: share_post(pub_to)))
+                            serve: channel.sender(serve_to), publisher: share_post(pub_to),
+                            front: replace(mut front_control, None)))
                     }
                     if routes_to_readers {
                         hint_front = Some(channel.sender(listener.fence.responses))
@@ -335,7 +354,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                     app_sockets, sockets_max, front_generation, wire_config, tasks, clock,
                     shared_routes, head_to, status, watch, observer, mut current,
                     mut _attached_sessions, mut _front_owner, mut pending_app_front, mut ready,
-                    mut start_failure)?
+                    mut start_failure, !none(charge_probe), mut front_control)?
             },
             ServePrepared if !place_stopping(phase) => {
                 let start_message = match replace(mut hint_front, None) {

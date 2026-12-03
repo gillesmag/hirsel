@@ -35,9 +35,9 @@ fn front_binding_ended(mut group: FrontGroup, session: u64, take cause: FrontCau
     let Some(take held) = map.remove(mut group.rows, session) else {
         return true
     }
-    let mut row = take held
+    let mut row = box.unbox(take held)
     let told = front_dismiss(mut group, session, mut row, take cause, None, false, out)
-    map.insert(mut group.rows, session, take row)
+    map.insert(mut group.rows, session, box.new(take row))
     !none(told)
 }
 
@@ -115,9 +115,12 @@ fn front_row_flush(mut group: FrontGroup, session: u64, mut row: FrontRow, out: 
         list.push(mut group.spans, (session, size))
         list.append(mut group.batch, payload)
     }
-    if row.scratch && deque.len(row.backlog) == 0u64 && !std.websocket.incomplete(row.decoder) {
-        row.scratch = false
-        group.scratch_left += row.maximum
+    if deque.len(row.backlog) == 0u64 {
+        row.backlog = deque.new()
+        if row.scratch && !std.websocket.incomplete(row.decoder) {
+            row.scratch = false
+            group.scratch_left += row.maximum
+        }
     }
     true
 }
@@ -290,10 +293,10 @@ fn front_row_bytes(mut group: FrontGroup, session: u64, data: Bytes, out: Sender
     let Some(take held) = map.remove(mut group.rows, session) else {
         return true
     }
-    let mut row = take held
+    let mut row = box.unbox(take held)
     let id = row.connection
     let kept = front_row_decode(mut group, session, mut row, data, out)
-    map.insert(mut group.rows, session, take row)
+    map.insert(mut group.rows, session, box.new(take row))
     match kept {
         None => false,
         Some(true) => true,
@@ -311,7 +314,7 @@ fn front_row_end(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> b
     let Some(take held) = map.remove(mut group.rows, session) else {
         return finish_front_client(mut group, id, out)
     }
-    let mut row = take held
+    let mut row = box.unbox(take held)
     let kept = match row.state {
         Echoing => Some(true),
         Dismissed => Some(front_drain(mut group, id)),
@@ -321,7 +324,7 @@ fn front_row_end(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> b
             Some(false)
         },
     }
-    map.insert(mut group.rows, session, take row)
+    map.insert(mut group.rows, session, box.new(take row))
     match kept {
         None => false,
         Some(true) => true,
@@ -398,8 +401,25 @@ fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bo
                 h2_shared_read(mut group, h2_conn_id_from_key(key), piece, n == 0u64)
                 true
             },
-            Ok((key, n)) if h1_is_shared_key(key) => h1_on_shared_piece(mut group,
-                h1_conn_id_from_key(key), piece, n == 0u64, out),
+            Ok((key, n)) if h1_is_shared_key(key) => {
+                let cid = h1_conn_id_from_key(key)
+                if map.contains(group.h1_readers, cid) {
+                    h1_on_shared_piece(mut group, cid, piece, n == 0u64, out)
+                } else {
+                    let direct_session = match map.get(group.connections, cid) {
+                        Some(FrontConnection(session, ..)) => session,
+                        None => None,
+                    }
+                    match direct_session {
+                        Some(s) => match out {
+                            Some(place) if n == 0u64 => front_row_end(mut group, s, place),
+                            Some(place) => front_shared_row_piece(mut group, s, piece, place),
+                            None => false,
+                        },
+                        None => true,
+                    }
+                }
+            },
             Ok((session, n)) => match out {
                 Some(place) if n == 0u64 => front_row_end(mut group, session, place),
                 Some(place) => front_shared_row_piece(mut group, session, piece, place),
@@ -522,11 +542,11 @@ fn front_framed(mut group: FrontGroup, session: u64, maximum: u64, close_ms: u64
     if let Some(_) = map.get(group.rows, session) {
         return false
     }
-    map.insert(mut group.rows, session, FrontRow(connection: id,
+    map.insert(mut group.rows, session, box.new(FrontRow(connection: id,
         decoder: std.websocket.decoder(Server, maximum), maximum, close_ms, granted: NO_CREDIT,
         spent: NO_CREDIT, credit: 0u64, backlog: deque.new(), uncovered: 0u64, scratch: false,
         shared: false, shared_key: 0u64, assembling: false, serial: 0u64, state: Live, told: false,
-        cause: None, stated: false, hello: false))
+        cause: None, stated: false, hello: false)))
     if map.contains(group.h1_readers, id) {
         return h1_on_direct_frame(mut group, id, session, out)
     }
@@ -546,7 +566,7 @@ fn front_bound(mut group: FrontGroup, session: u64, calls: u64, byte_count: u64,
     let Some(take held) = map.remove(mut group.rows, session) else {
         return none(front_connection_of(group, session))
     }
-    let mut row = take held
+    let mut row = box.unbox(take held)
     row.granted = CreditAmount(calls: order.max(row.granted.calls, calls),
         byte_count: order.max(row.granted.byte_count, byte_count))
     let first = !row.stated
@@ -588,7 +608,7 @@ fn front_bound(mut group: FrontGroup, session: u64, calls: u64, byte_count: u64,
     } else {
         Some(true)
     }
-    map.insert(mut group.rows, session, take row)
+    map.insert(mut group.rows, session, box.new(take row))
     match kept {
         None => false,
         Some(true) => true,
@@ -601,14 +621,14 @@ fn front_row_credit(mut group: FrontGroup, session: u64, grant: u64, out: Sender
     let Some(take held) = map.remove(mut group.rows, session) else {
         return true
     }
-    let mut row = take held
+    let mut row = box.unbox(take held)
     let delivered = if row.state == Live {
         row.credit = int.saturating_add(row.credit, grant)
         front_row_flush(mut group, session, mut row, out)
     } else {
         true
     }
-    map.insert(mut group.rows, session, take row)
+    map.insert(mut group.rows, session, box.new(take row))
     delivered
 }
 
@@ -625,7 +645,7 @@ fn front_place_close(mut group: FrontGroup, session: u64, code: u16, out: Sender
     }
     let waiting = match map.remove(mut group.rows, session) {
         Some(take held) => {
-            let mut row = take held
+            let mut row = box.unbox(take held)
             let mut kept = false
             if row.state == Dismissed {
                 kept = true
@@ -644,7 +664,7 @@ fn front_place_close(mut group: FrontGroup, session: u64, code: u16, out: Sender
                     None => false,
                 }
             }
-            map.insert(mut group.rows, session, take row)
+            map.insert(mut group.rows, session, box.new(take row))
             kept
         },
         None => false,
@@ -658,13 +678,16 @@ fn front_place_close(mut group: FrontGroup, session: u64, code: u16, out: Sender
                 front_writer_order(mut group, id, FinishHttp1)
             } else {
                 match map.get(group.connections, id) {
-                    Some(client) => match client.writes {
-                        H1Write(conn, serial, tx) => match channel.try_send(tx,
-                            H1WriteOrder(conn, serial, FinishHttp1)) {
-                            Ok(()) => true,
-                            Error(_) => false,
+                    Some(client) => match view client.relay {
+                        Some(rel) => match rel.writes {
+                            H1Write(conn, serial, tx) => match channel.try_send(tx,
+                                H1WriteOrder(conn, serial, FinishHttp1)) {
+                                Ok(()) => true,
+                                Error(_) => false,
+                            },
+                            _ => false,
                         },
-                        _ => false,
+                        None => false,
                     },
                     None => false,
                 }
@@ -696,17 +719,20 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
         if at <= now {
             if let Some(id) = front_connection_of(group, session) {
                 if let Some(take held) = map.remove(mut group.rows, session) {
-                    let mut row = take held
+                    let mut row = box.unbox(take held)
                     if none(row.cause) {
                         row.cause = Some(Slow)
                     }
-                    map.insert(mut group.rows, session, take row)
+                    map.insert(mut group.rows, session, box.new(take row))
                 }
                 if !finish_front_client(mut group, id, out) {
                     return None
                 }
             }
         }
+    }
+    if deque.len(group.closing) == 0u64 {
+        group.closing = deque.new()
     }
     loop {
         let (at, session, serial) = match deque.front(group.slow) {
@@ -728,14 +754,17 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
             let Some(take held) = map.remove(mut group.rows, session) else {
                 continue
             }
-            let mut row = take held
+            let mut row = box.unbox(take held)
             let told = front_dismiss(mut group, session, mut row, Slow, None, false, out)
-            map.insert(mut group.rows, session, take row)
+            map.insert(mut group.rows, session, box.new(take row))
             let _ = stop_front_client(mut group, id)
             if none(told) {
                 return None
             }
         }
+    }
+    if deque.len(group.slow) == 0u64 {
+        group.slow = deque.new()
     }
     let mut earliest = 18446744073709551615u64
     if let Some(entry) = deque.front(group.closing) {
@@ -756,7 +785,6 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
 fn new_front_group(tasks: Tasks, clock: Clock, take cfg: std.http.Config, limits: GroupLimits,
     take index: std.router.RouteIndex, take routing: Option[FrontRouting], take shared: Option[
     SharedReceive], take events: Sender[FrontEvent]) -> Result[FrontGroup, NetError] {
-    let h2_pool = h2_front_pool_new(cfg.sockets_max)?
     Ok(FrontGroup(connections: map.new(), h1_readers: map.new(), h1_writers: map.new(),
         local_dials: map.new(), write_ready: deque.new(), active_writers: 0u64,
         blocked_writers: 0u64, relayed_probes: map.new(), sessions: map.new(), rows: map.new(),
@@ -765,7 +793,7 @@ fn new_front_group(tasks: Tasks, clock: Clock, take cfg: std.http.Config, limits
         spans: list.new(), batch: list.new(), closing: deque.new(), slow: deque.new(),
         last_connection: 0u64, last_session: 0u64, cfg: take cfg, limits, index: arc.new(
         take index), clock, tasks, events: take events, legs: map.new(), routing: take routing,
-        h2: take h2_pool, draining_work: map.new(), refusals: list.new(), refusing: 0u64))
+        h2: None, draining_work: map.new(), refusals: list.new(), refusing: 0u64))
 }
 
 fn relay_front_readiness(take job: (Receiver[u64], Sender[FrontEvent])) waits {

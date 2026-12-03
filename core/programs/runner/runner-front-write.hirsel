@@ -58,8 +58,15 @@ type FrontConnWriter {
     blocked: bool,
 }
 
+type FrontLocalOpening {
+    pending: PendingFrontDial,
+    cfg: std.wsock.Config,
+    session: u64,
+    credit: u64,
+}
+
 type FrontLocalDial =
-    LocalOpening(PendingFrontDial, std.wsock.Config, u64, u64)
+    LocalOpening(Box[FrontLocalOpening])
     | LocalUpgraded(u64, Inbox[Bytes], Bytes, u64, bool)
 
 type WriteLegDialJob: send {
@@ -600,7 +607,7 @@ fn front_writer_begin_order(mut group: FrontGroup, id: u64, mut w: FrontConnWrit
             if let Some(take leg) = take finished {
                 let _ = map.update(mut group.connections, id, scoped fn(
                     mut client: FrontConnection) {
-                    client.away = None
+                    front_conn_clear_away(mut client)
                 })
                 if let Error(_) = channel.try_send(group.events, H1LegDone(id, leg.serial)) {
                     return Ok(false)
@@ -1055,6 +1062,7 @@ fn front_writer_pump(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> boo
     let mut turns = 0u64
     while turns < FRONT_WRITE_ROUND {
         let Some(id) = deque.pop_front(mut group.write_ready) else {
+            group.write_ready = deque.new()
             return true
         }
         turns += 1u64
@@ -1064,6 +1072,8 @@ fn front_writer_pump(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> boo
     }
     if deque.len(group.write_ready) > 0u64 {
         let _ = channel.try_send(group.events, SharedReady)
+    } else {
+        group.write_ready = deque.new()
     }
     true
 }
@@ -1295,11 +1305,12 @@ fn front_local_dial_start(mut group: FrontGroup, id: u64, take incoming_dial: st
     }
     group.last_session += 1u64
     let session = group.last_session
-    map.insert(mut group.connections, id, FrontConnection(session: Some(session), outstanding: 0u64,
-        orders: DirectRead, writes: DirectWrite, away: None, leg: None, lease: None))
+    map.insert(mut group.connections, id, direct_front_connection(Some(session)))
     map.insert(mut group.sessions, session, id)
     front_writer_add_local(mut group, id, take output)
-    map.insert(mut group.local_dials, id, LocalOpening(take held, take socket_cfg, session, 0u64))
+    map.insert(mut group.local_dials, id, LocalOpening(
+        box.new(FrontLocalOpening(pending: take held, cfg: take socket_cfg, session,
+        credit: 0u64))))
     send_front_input(place, announce_front(take opening, session))
 }
 
@@ -1309,9 +1320,12 @@ fn front_local_dial_credit(mut group: FrontGroup, id: u64, session: u64, grant: 
         return true
     }
     match take held {
-        LocalOpening(take pending, take cfg, s, credit) if s == session => {
-            map.insert(mut group.local_dials, id,
-                LocalOpening(take pending, take cfg, s, int.saturating_add(credit, grant)))
+        LocalOpening(take open_box) => {
+            let mut op = box.unbox(take open_box)
+            if op.session == session {
+                op.credit = int.saturating_add(op.credit, grant)
+            }
+            map.insert(mut group.local_dials, id, LocalOpening(box.new(take op)))
             true
         },
         LocalUpgraded(s, take inbox, take buf, credit0, watched0) if s == session => {
@@ -1322,6 +1336,9 @@ fn front_local_dial_credit(mut group: FrontGroup, id: u64, session: u64, grant: 
                 let count = order.min(credit, list.len(buffered))
                 let part: Bytes = clone(list.slice(buffered, 0u64, count))
                 list.drop_prefix(mut buffered, count)
+                if list.len(buffered) == 0u64 {
+                    buffered = list.new()
+                }
                 credit -= count
                 if !forward_front_part(mut group, session, take part, out) {
                     map.insert(mut group.local_dials, id,
@@ -1358,9 +1375,11 @@ fn front_local_dial_accept(mut group: FrontGroup, id: u64, session: u64, framed:
     let Some(take held) = map.remove(mut group.local_dials, id) else {
         return true
     }
-    let LocalOpening(take pending0, take cfg, s, credit) = take held else {
+    let LocalOpening(take open_box) = take held else {
         return finish_front_client(mut group, id, out)
     }
+    let FrontLocalOpening(pending: take pending0, cfg: take cfg, session: s, credit) = box.unbox(
+        take open_box)
     if s != session {
         return finish_front_client(mut group, id, out)
     }
@@ -1426,6 +1445,9 @@ fn front_local_upgraded_ready(mut group: FrontGroup, session: u64, out: Sender[F
         let count = order.min(credit, list.len(buffered))
         let part: Bytes = clone(list.slice(buffered, 0u64, count))
         list.drop_prefix(mut buffered, count)
+        if list.len(buffered) == 0u64 {
+            buffered = list.new()
+        }
         credit -= count
         if !forward_front_part(mut group, session, take part, out) {
             map.insert(mut group.local_dials, id,

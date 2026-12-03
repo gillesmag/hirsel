@@ -691,8 +691,7 @@ fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn
     let deadline = std.clock.deadline_after_ms(host.mono_ns(group.clock), group.cfg.handler_ms)
     group.last_connection = id
     group.last_session = session
-    map.insert(mut group.connections, id, FrontConnection(session: Some(session), outstanding: 0u64,
-        orders: DirectRead, writes: DirectWrite, away: None, leg: None, lease: None))
+    map.insert(mut group.connections, id, direct_front_connection(Some(session)))
     map.insert(mut group.sessions, session, id)
     map.insert(mut group.local_dials, id,
         LocalUpgraded(session, take replies, list.new(), 0u64, false))
@@ -709,7 +708,15 @@ fn begin_front_relay(mut group: FrontGroup, connection: u64, leg: LegId, take po
     if !none(client.session) {
         return false
     }
-    client.away = Some((leg, take port))
+    match client.relay {
+        Some(mut rel) => {
+            rel.away = Some((leg, take port))
+        },
+        None => {
+            client.relay = Some(box.new(FrontConnectionRelay(orders: DirectRead,
+                writes: DirectWrite, away: Some((leg, take port)), leg: None, lease: None)))
+        },
+    }
     map.insert(mut group.connections, connection, take client)
     true
 }
@@ -752,9 +759,8 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
     group.last_session += 1u64
     let session = group.last_session
     let ready = send_read_order(orders, Assigned(session))
-    map.insert(mut group.connections, connection, FrontConnection(session: Some(session),
-        outstanding: 0u64, orders: take orders, writes: take writes, away: None, leg: Some(id),
-        lease: None))
+    map.insert(mut group.connections, connection,
+        relayed_front_connection(session, take orders, take writes, id))
     map.insert(mut group.sessions, session, connection)
     map.insert(mut group.legs, id, connection)
     if let Error(_) = ready {
@@ -787,9 +793,8 @@ fn admit_front_h2_leg(mut group: FrontGroup, take leg: H2RouteLeg, out: Sender[F
     group.last_session += 1u64
     let session = group.last_session
     let ready = channel.try_send(owner, H2Cmd(conn, H2ReadOrder(stream, Assigned(session))))
-    map.insert(mut group.connections, connection, FrontConnection(session: Some(session),
-        outstanding: 0u64, orders: H2Read(conn, stream, channel.sender(owner)),
-        writes: H2Write(conn, stream, take owner), away: None, leg: Some(id), lease: None))
+    map.insert(mut group.connections, connection, relayed_front_connection(session,
+        H2Read(conn, stream, channel.sender(owner)), H2Write(conn, stream, take owner), id))
     map.insert(mut group.sessions, session, connection)
     map.insert(mut group.legs, id, connection)
     if let Error(_) = ready {
@@ -844,9 +849,8 @@ fn admit_front_h3_leg(mut group: FrontGroup, take leg: H3RouteLeg, out: Sender[F
     group.last_session += 1u64
     let session = group.last_session
     let ready = channel.try_send(inbox, H3ReadOrder(conn, stream, Assigned(session)))
-    map.insert(mut group.connections, connection, FrontConnection(session: Some(session),
-        outstanding: 0u64, orders: H3Read(conn, stream, channel.sender(inbox)),
-        writes: H3Write(conn, stream, take inbox), away: None, leg: Some(id), lease: None))
+    map.insert(mut group.connections, connection, relayed_front_connection(session,
+        H3Read(conn, stream, channel.sender(inbox)), H3Write(conn, stream, take inbox), id))
     map.insert(mut group.sessions, session, connection)
     map.insert(mut group.legs, id, connection)
     if let Error(_) = ready {
@@ -884,7 +888,10 @@ fn front_leg_session(group: FrontGroup, session: u64) -> bool noalloc {
         return false
     }
     match map.get(group.connections, id) {
-        Some(client) => !none(client.leg),
+        Some(client) => match view client.relay {
+            Some(rel) => !none(rel.leg),
+            None => false,
+        },
         None => false,
     }
 }
@@ -899,10 +906,13 @@ fn switch_front_leg(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -
         let Some(client) = map.get(group.connections, id) else {
             return false
         }
-        if none(client.leg) {
+        let Some(rel) = view client.relay else {
             return true
         }
-        if let Ok(()) = send_write_order(client.writes, LegSwitched) {
+        if none(rel.leg) {
+            return true
+        }
+        if let Ok(()) = send_write_order(rel.writes, LegSwitched) {
             return true
         }
     }
@@ -916,18 +926,24 @@ fn retire_front_leg(mut group: FrontGroup, id: u64) -> bool {
         let Some(client) = map.get(group.connections, id) else {
             return false
         }
-        if none(client.leg) {
+        let Some(rel) = view client.relay else {
             return false
         }
-        let _ = send_write_order(client.writes, LegDone)
+        if none(rel.leg) {
+            return false
+        }
+        let _ = send_write_order(rel.writes, LegDone)
     }
     if let Some(take held) = map.remove(mut group.connections, id) {
-        let FrontConnection(session, leg, ..) = take held
+        let FrontConnection(session, relay: take relay, ..) = take held
         if let Some(s) = session {
             let _ = map.remove(mut group.sessions, s)
         }
-        if let Some(relayed) = leg {
-            let _ = map.remove(mut group.legs, relayed)
+        if let Some(take rel_box) = take relay {
+            let FrontConnectionRelay(leg, ..) = box.unbox(take rel_box)
+            if let Some(relayed) = leg {
+                let _ = map.remove(mut group.legs, relayed)
+            }
         }
     }
     true

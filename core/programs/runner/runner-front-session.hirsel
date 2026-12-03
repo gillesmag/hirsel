@@ -563,6 +563,9 @@ fn front_read(id: u64, maximum: u64, output: Sender[Bytes], mut port: Served[Net
                 let count = provide.fill(mut port, mut c, list.slice(row.queued, 0u64, limit))
                 if front_net_reply(mut port, take c, Count(count)) {
                     list.drop_prefix(mut row.queued, count)
+                    if list.len(row.queued) == 0u64 {
+                        row.queued = list.new()
+                    }
                 }
             },
         }
@@ -967,7 +970,8 @@ fn start_front_sessions(take stream: FrontLink, tasks: Tasks, generation: u64, l
 fn start_place_front(take stream: FrontLink, tasks: Tasks, generation: u64, limit: u64,
     funding: FrontFunding, app: Option[(u64, u64)]) -> Result[(PlaceFront, FrontTasks, Option[
     std.http_front.Front]), StartError] {
-    let (incoming, opens): (Sender[FrontAdmission], Receiver[FrontAdmission]) = channel.new(limit)
+    let pipe = front_opening_window(limit)
+    let (incoming, opens): (Sender[FrontAdmission], Receiver[FrontAdmission]) = channel.new(pipe)
     let mut app_front: Option[std.http_front.Front] = None
     let mut app_routes: Option[Receiver[List[(String, String)]]] = None
     let recipient: FrontRecipient = match app {
@@ -991,7 +995,8 @@ fn start_place_front(take stream: FrontLink, tasks: Tasks, generation: u64, limi
 fn start_reader_front(take stream: FrontLink, tasks: Tasks, generation: u64, limit: u64,
     funding: FrontFunding, take tail: Sender[TailInput]) -> Result[(PlaceFront, FrontTasks),
     StartError] {
-    let (to, incoming): (Sender[FrontAdmission], Receiver[FrontAdmission]) = channel.new(limit)
+    let (to, incoming): (Sender[FrontAdmission], Receiver[FrontAdmission]) = channel.new(
+        front_opening_window(limit))
     let tail_route = channel.sender(tail)
     let (take routes, take fence, take handles) = start_front_transport(take stream, tasks,
         generation, limit, funding, ReaderPlace(take to, take tail))?
@@ -1014,7 +1019,8 @@ fn start_front_transport(take stream: FrontLink, tasks: Tasks, generation: u64, 
     }
     let (take input, take output) = split_front_link(take stream)
     let (network, take port) = provide.net(bytes service_bytes)
-    let (responses, outgoing): (Sender[Bytes], Receiver[Bytes]) = channel.new(limit)
+    let (responses, outgoing): (Sender[Bytes], Receiver[Bytes]) = channel.new(
+        front_opening_window(limit))
     let (routes, published): (Sender[List[(String, String)]], Receiver[List[(String, String)]]) =
         channel.new(1u64)
     let wire_to = match front_admissions(recipient) {

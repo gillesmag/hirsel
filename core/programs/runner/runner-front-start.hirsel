@@ -215,6 +215,52 @@ fn run_provided_front(take seed: ProvidedFrontStart) -> Result[(), NetError] wai
         None)
 }
 
+type ProbedFrontStart: send {
+    source: FrontSource,
+    link: FrontLink,
+    commands: FrontMailbox,
+    tasks: Tasks,
+    clock: Clock,
+    config: std.http.Config,
+    limits: GroupLimits,
+}
+
+fn run_probed_front(take seed: ProbedFrontStart) -> Result[(), NetError] waits {
+    let ProbedFrontStart(source: take source, link: take link, commands: take commands, tasks,
+        clock, config: take cfg, limits) = take seed
+    let intake: FrontIntake = match take source {
+        BindAddress(network, at, take reply) => match host.listen(network, at, 128u16) {
+            Ok((take listener, address)) => {
+                let _ = conn.send(reply, Ok(address))
+                NetworkListener(take listener)
+            },
+            Error(problem) => {
+                let _ = conn.send(reply, Error(problem))
+                return Error(problem)
+            },
+        },
+        BoundListener(take listener) => NetworkListener(take listener),
+        ProvidedBound(take listener) => NetworkListener(take listener),
+        LocalOpens(opens, socket, take reply) => {
+            let (take dialer, take dials) = match std.wsock.dials(opens) {
+                Ok(take pair) => take pair,
+                Error(_) => return Error(Exhausted),
+            }
+            let _ = conn.send(reply, take dialer)
+            local_front_dials(take dials, socket)
+        },
+        EmbeddedOpens(opens, socket, open_dials) => {
+            let open = code.callable(open_dials)
+            let Ok(take dials) = open(opens) else {
+                return Error(Exhausted)
+            }
+            local_front_dials(take dials, socket)
+        },
+    }
+    run_front_group(take intake, take link, tasks, clock, take cfg, limits, Some(take commands),
+        None)
+}
+
 // The Front is a helper Unit of the task that starts it (CONC-15). The Place's end of
 // the link is the inbox made here and the client the Unit answers with.
 fn local_front_group(take source: FrontSource, tasks: Tasks, clock: Clock, config: std.http.Config,
@@ -266,6 +312,14 @@ pub fn serve_front_group(take listener: Option[Listener], take place: Socket, ta
         Some(take commands), take routing)
 }
 
+// Opening parsers, local dial queues and Front link channels are bounded by an
+// independent opening window rather than scaling with seated idle sessions.
+const FRONT_OPENING_WINDOW_MAX: u64 = 64u64
+
+fn front_opening_window(connections: u64) -> u64 noalloc {
+    order.min(connections, FRONT_OPENING_WINDOW_MAX)
+}
+
 // A supervised group may receive h2 sockets from the host edge.
 fn wire_front_funding(sockets_max: u64, max_frame: u64, edge: bool) -> Result[FrontFunding,
     Capacity] {
@@ -285,7 +339,9 @@ fn wire_front_funding(sockets_max: u64, max_frame: u64, edge: bool) -> Result[Fr
 // A Place with app routes also carries its app router's sockets on the one stream.
 fn place_front_funding(owners: u64, app_sockets: u64, max_frame: u64) -> Result[FrontFunding,
     Capacity] {
-    Ok(front_socket_funding(place_front_sockets(owners, app_sockets)?, max_frame, 0u64))
+    let connections = place_front_sockets(owners, app_sockets)?
+    let exchanges = front_opening_window(owners + 1u64) + app_sockets
+    Ok(front_exchanges_funding(connections, exchanges, max_frame, 0u64))
 }
 
 // The app router and the Wire share the Front. One extra open can receive a Wire refusal.
@@ -299,23 +355,42 @@ fn place_front_sockets(owners: u64, app_sockets: u64) -> Result[u64, Capacity] {
     Ok(owners + 1u64 + app_sockets)
 }
 
+// Per-seat idle state retained in the shared FrontGroup (no per-connection tasks,
+// receive loans or probe channels).
+fn front_idle_group_bytes(connections: u64, h2_task: u64) -> u64 {
+    let map_cap = order.max(connections, 4u64)
+    let maps = option.unwrap(charge.map(bytes[u64], bytes[FrontConnection], map_cap)) +
+        option.unwrap(charge.map(bytes[u64], bytes[u64], map_cap)) + option.unwrap(
+        charge.map(bytes[u64], bytes[Box[FrontRow]], map_cap)) + option.unwrap(
+        charge.map(bytes[u64], bytes[FrontConnWriter], map_cap)) + option.unwrap(
+        charge.map(bytes[u64], bytes[Inbox[Bytes]], map_cap))
+    let rows = connections * (option.unwrap(charge.boxed(bytes[FrontRow])) + order.max(
+        std.wsock.local_session_bytes(), h2_task))
+    maps + rows
+}
+
 fn front_socket_funding(connections: u64, max_frame: u64, h2_task: u64) -> FrontFunding {
+    front_exchanges_funding(connections, front_opening_window(connections), max_frame, h2_task)
+}
+
+fn front_exchanges_funding(connections: u64, exchanges: u64, max_frame: u64, h2_task: u64) ->
+    FrontFunding {
     let row = std.wsock.RECEIVE_LOAN_BYTES
     let frame = order.max(row + 28u64, int.saturating_add(max_frame, 128u64))
     let reader = 131072u64
-    // One guard reply per connection writer, independent of Call credit.
-    let probe = option.unwrap(charge.channel(bytes[Option[bool]], 1u64))
-    let writer = 65536u64 + probe
-    let service = 131072u64 + frame + connections * (row + 1052u64)
+    let writer = 65536u64
+    let opening = front_opening_window(connections)
+    let service = 131072u64 + frame + exchanges * (row + 1052u64)
     // The link's reader and writer each hold a frame in hand and one in transit.
-    // The Unit also holds its link inbox and, for local opens, the dial connection with
-    // its credential room and the credential each opening dial holds.
+    // The Unit also holds its link inbox, its shared-readiness relay task, an
+    // independently funded opening window (dial queue, credentials and active
+    // head/write scratch) and the compact per-seat FrontGroup rows.
     let refusal = front_refusal_pool_bytes(std.http.defaults())
     let group = 262144u64 + refusal + 6u64 * frame + charged_task(reader + 2u64 * frame) +
-        charged_task(reader) + charged_task(writer + 2u64 * frame) + connections * (order.max(
-        charged_task(reader) + charged_task(writer), h2_task) + row + 2076u64 + bytes[Option[Sender[
-        Option[bool]]]]) + front_link_bytes(frame) + 64u64 + connections * bytes[std.wsock.Dial] +
-        2u64 * std.wsock.dial_room(connections)
+        charged_task(reader) + charged_task(writer + 2u64 * frame) + charged_task(65536u64) +
+        front_idle_group_bytes(connections, h2_task) + opening * (row + 2076u64 +
+        bytes[std.wsock.Dial]) + 2u64 * std.wsock.dial_room(opening) + front_link_bytes(frame) +
+        64u64
     FrontFunding(frame_limit: frame, row_bytes: row, group_bytes: group, reader_bytes: reader,
         writer_bytes: writer, service_bytes: service)
 }
@@ -329,12 +404,14 @@ fn wire_front_bytes(owners: u64, max_frame: u64) -> Result[u64, Capacity] {
 }
 
 fn place_front_bytes(owners: u64, app_sockets: u64, max_frame: u64) -> Result[u64, Capacity] {
+    let connections = place_front_sockets(owners, app_sockets)?
     let f = place_front_funding(owners, app_sockets, max_frame)?
+    let pipe = front_opening_window(connections)
     // The served Net and its Unit have independent grants.
     Ok(charged_task(f.group_bytes) + charged_task(f.reader_bytes + 2u64 * f.frame_limit) +
         charged_task(f.writer_bytes + 2u64 * f.frame_limit) + charged_task(f.service_bytes) +
-        f.service_bytes + 65536u64 + (owners + 1u64 + app_sockets) * (bytes[FrontAdmission] +
-        bytes[Bytes] + bytes[std.http_front.Exchange]) + front_link_bytes(f.frame_limit) + 256u64)
+        f.service_bytes + 65536u64 + pipe * (bytes[FrontAdmission] + bytes[Bytes]) + app_sockets *
+        bytes[std.http_front.Exchange] + front_link_bytes(f.frame_limit) + 256u64)
 }
 
 fn start_wire_front(take source: FrontSource, owners: u64, settings: WireConfig, tasks: Tasks,
@@ -363,4 +440,34 @@ fn start_shared_front(take source: FrontSource, owners: u64, settings: WireConfi
     let (take place, take sessions, take app_front) = start_place_front(take place_link, tasks,
         1u64, config.sockets_max, funding, app)?
     Ok((take place, LocalHttpFront(group: take group, sessions: take sessions), take app_front))
+}
+
+fn start_probed_shared_front(take source: FrontSource, owners: u64, settings: WireConfig,
+    tasks: Tasks, clock: Clock, app: Option[(u64, u64)]) -> Result[(PlaceFront, LocalHttpFront,
+    Option[std.http_front.Front], FrontControl), StartError] {
+    let app_sockets = match app {
+        Some((_, sockets)) => sockets,
+        None => 0u64,
+    }
+    let funding = place_front_funding(owners, app_sockets,
+        settings.socket.max_frame) ?=> hosting_shortage
+    let mut config = std.http.defaults()
+    config.sockets_max = place_front_sockets(owners, app_sockets) ?=> hosting_shortage
+    config.first_head_ms = settings.socket.upgrade_ms
+    let (take to_place, take from_front) = front_link_inbox(
+        funding.frame_limit) ?=> hosting_shortage
+    let (take to_front, take from_place) = front_link_inbox(
+        funding.frame_limit) ?=> hosting_shortage
+    let (take control, take commands) = front_group_control(config.inbox_cap)
+    let limits = GroupLimits(generation: 1u64, frame: funding.frame_limit,
+        reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes, scratch: 4u64 *
+        funding.frame_limit)
+    let job = ProbedFrontStart(source: take source, link: LocalLink(take from_place, take to_place),
+        commands: take commands, tasks, clock, config: clone(config), limits)
+    let group = task.try_spawn(tasks, bytes funding.group_bytes, take job, run_probed_front) ?=> |(
+        cap, _)| hosting_shortage(cap)
+    let (take place, take sessions, take app_front) = start_place_front(
+        LocalLink(take from_front, take to_front), tasks, 1u64, config.sockets_max, funding, app)?
+    Ok((take place, LocalHttpFront(group: take group, sessions: take sessions), take app_front,
+        take control))
 }

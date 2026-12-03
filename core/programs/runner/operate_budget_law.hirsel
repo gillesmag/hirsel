@@ -144,32 +144,35 @@ fn budget_task(n: u64) -> u64 {
 // pause and wall alarms, 256 KiB of state and the call reserve's cause cell (no entries).
 // Serving uses the Wire reservation for the fixture's policy and seat count. Operate
 // holds 256 KiB and keeps 64 KiB plus its own 256 KiB activation registration.
-// Front: one owner and its refusal slot make two connections, each with an 8 KiB row,
-// a 128 KiB reader and a 64 KiB writer. A link frame is the 256 KiB WebSocket frame
-// plus its 128-byte header. The link's reader and writer each hold two frames.
-// The writer grant includes a one-slot guard reply channel. Each connection row keeps
-// the corresponding sender. The group holds 256 KiB, six frames, its link tasks,
-// its end of the link (a 64-byte
-// record, a Bytes and one frame with a 16-byte length prefix), a 64-byte start answer
-// and one Dial per connection. The dial queue and opening dials each hold one
-// 4 KiB credential per connection. The served Net holds 128 KiB, one frame and a row with its
-// 1,052-byte record per connection, charged once as its task and once as its Unit,
-// beside a 64 KiB link, one admission, Bytes and Exchange per connection, the Place's
-// end of the link and its 256 bytes of start answers.
+// Front: one owner and its refusal slot make two connections inside the bounded
+// opening window. A link frame is the 256 KiB WebSocket frame plus its 128-byte
+// header. The link's reader and writer each hold two frames, and the group keeps
+// its refusal pool, shared-readiness relay task, compact per-seat FrontGroup rows
+// (connections, sessions, boxed FrontRow, writers and local inbox), its opening
+// window scratch and dial credentials, its end of the link (a 64-byte record, a
+// Bytes and one frame with a 16-byte length prefix) and a 64-byte start answer.
+// The served Net holds 128 KiB, one frame and one row with its 1,052-byte record
+// per opening exchange, charged once as its task and once as its Unit, beside a
+// 64 KiB link, the bounded admission and output pipes, the Place's end of the
+// link and its 256 bytes of start answers.
 fn budget_front_bytes() -> u64 {
     let frame = 262144u64 + 128u64
     let reader = 131072u64
-    let guard_reply = option.unwrap(charge.channel(bytes[Option[bool]], 1u64))
-    let writer = 65536u64 + guard_reply
+    let writer = 65536u64
     let link = 64u64 + bytes[Bytes] + frame + 16u64
     let service = 131072u64 + frame + 2u64 * (8192u64 + 1052u64)
-    let group = 262144u64 + 6u64 * frame + budget_task(reader + 2u64 * frame) + budget_task(
-        reader) + budget_task(writer + 2u64 * frame) + 2u64 * (budget_task(reader) + budget_task(
-        writer) + 8192u64 + 2076u64 + bytes[Option[Sender[Option[bool]]]]) + link + 64u64 + 2u64 *
-        bytes[std.wsock.Dial] + 4u64 * 4096u64
+    let refusal = front_refusal_pool_bytes(std.http.defaults())
+    let idle = option.unwrap(charge.map(bytes[u64], bytes[FrontConnection], 4u64)) + option.unwrap(
+        charge.map(bytes[u64], bytes[u64], 4u64)) + option.unwrap(charge.map(bytes[u64], bytes[Box[
+        FrontRow]], 4u64)) + option.unwrap(charge.map(bytes[u64], bytes[FrontConnWriter], 4u64)) +
+        option.unwrap(charge.map(bytes[u64], bytes[Inbox[Bytes]], 4u64)) + 2u64 * (option.unwrap(
+        charge.boxed(bytes[FrontRow])) + std.wsock.local_session_bytes())
+    let group = 262144u64 + refusal + 6u64 * frame + budget_task(reader + 2u64 * frame) +
+        budget_task(reader) + budget_task(writer + 2u64 * frame) + budget_task(65536u64) + idle +
+        2u64 * (8192u64 + 2076u64 + bytes[std.wsock.Dial]) + 4u64 * 4096u64 + link + 64u64
     budget_task(group) + budget_task(reader + 2u64 * frame) + budget_task(writer + 2u64 * frame) +
-        budget_task(service) + service + 65536u64 + 2u64 * (bytes[FrontAdmission] + bytes[Bytes] +
-        bytes[std.http_front.Exchange]) + link + 256u64
+        budget_task(service) + service + 65536u64 + 2u64 * (bytes[FrontAdmission] + bytes[Bytes]) +
+        link + 256u64
 }
 
 /// bug: the Place's reservation left out the Front, so a Place sized to its grant ran

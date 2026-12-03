@@ -37,6 +37,7 @@ type ServeChargeSample = (u64, Inline[u64, 5], u64, bool)
 pub opaque type PlaceChargeProbe: send {
     serve: Sender[ServeInput],
     publisher: PublisherPost,
+    front: Option[FrontControl],
 }
 
 pub type PlaceChargeSample {
@@ -70,6 +71,22 @@ pub fn place_charge_sample(probe: PlaceChargeProbe, until: Until) -> Result[Plac
         until) ?=> |_| ()
     Ok(PlaceChargeSample(serve_free, serve_tables, publisher_free, seats, joined,
         subscribed_sessions, quiet))
+}
+
+pub fn place_charge_front(probe: PlaceChargeProbe, until: Until) -> Result[FrontChargeSample,
+    ()] waits {
+    let Some(ctrl) = view probe.front else {
+        return Error(())
+    }
+    front_group_measure(ctrl, until)
+}
+
+pub fn place_charge_hand_h2(probe: PlaceChargeProbe, take reader: ReadHalf, take writer: WriteHalf,
+    peer: Addr, accepted: u64) -> bool {
+    let Some(ctrl) = view probe.front else {
+        return false
+    }
+    hand_front_h2_client(ctrl, take reader, take writer, peer, accepted, None, None, None)
 }
 
 type OwnerControl: send {
