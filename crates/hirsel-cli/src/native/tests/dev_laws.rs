@@ -18,6 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "dev_commit_law.rs"]
+mod commit_law;
 #[path = "place_starter.rs"]
 mod place_starter;
 
@@ -32,6 +34,7 @@ struct Fixture {
     runtime: PathBuf,
     allowance: String,
     cc: PathBuf,
+    trace_commit: bool,
 }
 
 impl Fixture {
@@ -99,6 +102,7 @@ impl Fixture {
             runtime: options.runtime.canonicalize().unwrap(),
             allowance: ALLOWANCE.to_string(),
             cc,
+            trace_commit: false,
         };
         fixture.release(0);
         fixture
@@ -171,6 +175,9 @@ impl Fixture {
             .env("XDG_STATE_HOME", self.law.path("cache/state"))
             .stdout(File::create(&output).unwrap())
             .stderr(File::create(&error).unwrap());
+        if self.trace_commit {
+            command.env("HIRSEL_TRACE_BUILD_COMMIT", "1");
+        }
         if let Some((mode, marker)) = fault {
             let preload = match hirsel_core_driver::host::HOST_TARGET.object_format() {
                 hirsel_core_layout::ObjectFormat::Elf => "LD_PRELOAD",

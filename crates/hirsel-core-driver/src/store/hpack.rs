@@ -773,12 +773,30 @@ pub(crate) fn write<B: AsRef<[u8]>>(
     write_sealed(file, Seal::Mac(key), entries)
 }
 
+pub(crate) fn write_observed<B: AsRef<[u8]>>(
+    file: &mut File,
+    key: &Key,
+    entries: Vec<Put<B>>,
+    observe: impl FnMut(&B),
+) -> io::Result<u64> {
+    write_sealed_observed(file, Seal::Mac(key), entries, observe)
+}
+
 /// Write `entries` as one pack to `out`, sealed by `seal`: a signed pack
 /// carries the `HASH` section. Returns the pack's length.
 pub(crate) fn write_sealed<B: AsRef<[u8]>>(
     out: &mut impl Write,
     seal: Seal<'_>,
+    entries: Vec<Put<B>>,
+) -> io::Result<u64> {
+    write_sealed_observed(out, seal, entries, |_| {})
+}
+
+fn write_sealed_observed<B: AsRef<[u8]>>(
+    out: &mut impl Write,
+    seal: Seal<'_>,
     mut entries: Vec<Put<B>>,
+    mut observe: impl FnMut(&B),
 ) -> io::Result<u64> {
     let signed = matches!(seal, Seal::Signed(_));
     if signed && entries.iter().any(|entry| entry.revision.is_some()) {
@@ -854,6 +872,7 @@ pub(crate) fn write_sealed<B: AsRef<[u8]>>(
             out.write_all(&rev.to_le_bytes())?;
         }
         out.write_all(bytes)?;
+        observe(&entry.bytes);
         let padding = padded(stored as usize) - u64::from(stored);
         out.write_all(&[0; ALIGN as usize][..padding as usize])?;
         offset += u64::from(stored) + padding;

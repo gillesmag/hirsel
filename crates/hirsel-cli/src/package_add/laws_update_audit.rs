@@ -54,8 +54,23 @@ pub fn read_tick[T: codec](b: Bytes) -> Result[Tick[T], std.codec.DecodeError] {
         );
     };
     app("[Clock, Secret]");
-    let audit = || {
-        let out = PackageLaw::pass(law.run(&["audit", "app", "--json"]));
+    let audit = |expected_checks, expected_hits| {
+        let mut command = law.command(&["audit", "app", "--json"], "packages");
+        command.env("HIRSEL_TRACE_PACKAGE_WORK", "1");
+        let (status, out, stderr) = PackageLaw::output(command);
+        assert_eq!(status, Some(0), "{out}\n{stderr}");
+        let work: Vec<serde_json::Value> = stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix("hirsel-package-work "))
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let count = |field: &str| {
+            work.iter()
+                .filter_map(|row| row[field].as_u64())
+                .sum::<u64>()
+        };
+        assert_eq!(count("authority_checks"), expected_checks, "{work:?}");
+        assert_eq!(count("authority_cache_hits"), expected_hits, "{work:?}");
         let json: serde_json::Value = serde_json::from_str(&out).unwrap();
         json["packages"]
             .as_array()
@@ -65,7 +80,8 @@ pub fn read_tick[T: codec](b: Bytes) -> Result[Tick[T], std.codec.DecodeError] {
             .unwrap()["card"]
             .clone()
     };
-    let declared = audit();
+    let declared = audit(1, 0);
+    assert_eq!(audit(0, 1), declared);
     assert_eq!(
         declared["reached"]["declared/share"]["kinds"],
         serde_json::json!(["Secret"]),
@@ -96,7 +112,7 @@ pub fn read_tick[T: codec](b: Bytes) -> Result[Tick[T], std.codec.DecodeError] {
             super::PACKAGE_MAIN
         ),
     );
-    assert_eq!(audit(), declared);
+    assert_eq!(audit(1, 0), declared);
 
     app("[Clock]");
     PackageLaw::pass(law.run(&["lock", "app"]));

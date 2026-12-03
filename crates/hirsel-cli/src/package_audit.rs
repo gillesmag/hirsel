@@ -131,12 +131,16 @@ pub(crate) fn check_with_libraries(
                         checked.authority.push(error);
                     }
                 }
+                hirsel_pkg::package_store::trace_work(
+                    || serde_json::json!({"authority_cache_hits": 1}),
+                );
                 for (id, card) in authority.cards {
                     checked.cards.entry(id).or_default().merge(&card);
                 }
                 continue;
             }
         }
+        hirsel_pkg::package_store::trace_work(|| serde_json::json!({"authority_checks": 1}));
         let product = driver.check_for_authority(request)?;
         if !product.accepted() {
             for refusal in &product.diagnostics {

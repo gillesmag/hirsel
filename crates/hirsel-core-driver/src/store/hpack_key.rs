@@ -1,3 +1,4 @@
+use crate::store::commit_work;
 use ring::hmac;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -101,10 +102,10 @@ fn load_or_create(path: &Path) -> io::Result<[u8; 32]> {
         .tempfile_in(parent)
         .map_err(named)?;
     staged.write_all(&key).map_err(named)?;
-    staged.as_file().sync_all().map_err(named)?;
+    commit_work::sync(staged.as_file()).map_err(named)?;
     match staged.persist_noclobber(path) {
         Ok(_) => File::open(parent)
-            .and_then(|dir| dir.sync_all())
+            .and_then(|dir| commit_work::sync(&dir))
             .map_err(named)?,
         // Another process created it first; its key is the store's.
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {

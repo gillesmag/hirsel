@@ -33,6 +33,13 @@ pub enum Entry {
     Damaged,
 }
 
+/// Emit physical package work for an opted-in diagnostic run.
+pub fn trace_work(work: impl FnOnce() -> serde_json::Value) {
+    if std::env::var_os("HIRSEL_TRACE_PACKAGE_WORK").is_some_and(|value| value == "1") {
+        eprintln!("hirsel-package-work {}", work());
+    }
+}
+
 impl PackageStore {
     pub fn new(path: Option<PathBuf>) -> Result<Self, &'static str> {
         Self::with_transport(path, Transport::online())

@@ -1,5 +1,5 @@
 use super::*;
-use crate::package_add::stage;
+use crate::package_add::{paths::sync_publication, stage};
 use hirsel_pkg::package_lock::NAME as LOCK;
 use std::io;
 use tempfile::NamedTempFile;
@@ -111,7 +111,7 @@ pub(crate) fn commit<'a>(
         let result = match after.persist(&path) {
             Ok(_) => {
                 published.push((dir, name, before, path));
-                dir.sync_all()
+                sync_publication(dir, name)
             }
             Err(error) => Err(error.error),
         };

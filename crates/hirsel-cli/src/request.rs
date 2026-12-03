@@ -53,13 +53,7 @@ fn run_compiler_request(
     let _reads = hirsel_core_driver::meter::trace::code_reads();
     let discovery = hirsel_core_driver::meter::law_report::span("discovery");
     let historical = capture.is_some();
-    let conclude = |outcome| {
-        if historical {
-            Ok(outcome)
-        } else {
-            launch::conclude_with_remote(outcome, remote.as_deref())
-        }
-    };
+    let conclude = |outcome| launch::conclude_request(outcome, remote.as_deref(), historical);
     let comparison = test_revision::Inputs::since(historical, &invocation, &package_input);
     let replay_command = command == "tape replay";
     let inspection = (command == "inspect")
@@ -806,6 +800,9 @@ fn run_compiler_request(
     let request_setup = hirsel_core_driver::meter::law_report::span("request_setup");
     let (product, key) = match checked {
         hirsel_core_driver::checked::Checked::Product(product, key) => (product, key),
+        hirsel_core_driver::checked::Checked::Unchanged if !historical => {
+            return launch::conclude_unchanged_build(remote.as_deref());
+        }
         hirsel_core_driver::checked::Checked::Unchanged => return conclude(Outcome::Exit(0)),
         hirsel_core_driver::checked::Checked::Hit(hit) => {
             let native = prepared.as_ref().and_then(|p| p.as_ref().ok());

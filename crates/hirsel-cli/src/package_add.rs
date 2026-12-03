@@ -185,7 +185,7 @@ fn publish(
     if !report.committed.contains(&path) {
         report.committed.push(path);
     }
-    directory.sync_all()?;
+    paths::sync_publication(directory, name)?;
     Ok(file)
 }
 

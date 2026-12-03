@@ -170,19 +170,104 @@ pub(super) fn conclude_with_remote(
     outcome: Outcome,
     remote: Option<&hirsel_core_driver::store::remote::Remote>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
+    conclude_observed(outcome, remote, None)
+}
+
+pub(super) fn conclude_request(
+    outcome: Outcome,
+    remote: Option<&hirsel_core_driver::store::remote::Remote>,
+    historical: bool,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
+    if historical {
+        Ok(outcome)
+    } else {
+        conclude_with_remote(outcome, remote)
+    }
+}
+
+pub(super) fn conclude_unchanged_build(
+    remote: Option<&hirsel_core_driver::store::remote::Remote>,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
+    conclude_observed(Outcome::Exit(0), remote, BuildCommit::start(None))
+}
+
+struct BuildCommit {
+    start: std::time::Instant,
+    compiled: usize,
+    linked: bool,
+}
+
+impl BuildCommit {
+    fn start(native: Option<&hirsel_core_driver::native::BuildProduct>) -> Option<Self> {
+        hirsel_core_driver::store::commit_work_enabled().then(|| Self {
+            start: std::time::Instant::now(),
+            compiled: native.map_or(0, |product| product.compiled),
+            linked: native.is_some_and(|product| product.linked),
+        })
+    }
+
+    fn emit(&self, work: hirsel_core_driver::store::CommitWork, drain: &str, drain_ns: u128) {
+        eprintln!(
+            "hirsel-build-commit {}",
+            serde_json::json!({
+                "output_close_to_return_ns": self.start.elapsed().as_nanos(),
+                "compiled": self.compiled,
+                "linked": self.linked,
+                "packs": work,
+                "remote_drain": drain,
+                "foreground_drain_ns": drain_ns,
+            }),
+        );
+    }
+}
+
+fn conclude_observed(
+    outcome: Outcome,
+    remote: Option<&hirsel_core_driver::store::remote::Remote>,
+    boundary: Option<BuildCommit>,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
     hirsel_core_driver::meter::trace::finish_code_reads();
     // A request's cache entries are committed before it answers or exits:
     // `process::exit` drops no store. A cache that fails to commit is a
     // later miss, never a wrong answer.
-    let _ = hirsel_core_driver::store::commit_all();
+    let work = if boundary.is_some() {
+        hirsel_core_driver::store::observe_commit(hirsel_core_driver::store::commit_all).1
+    } else {
+        let _ = hirsel_core_driver::store::commit_all();
+        Default::default()
+    };
     let finish_uploads = || {
+        let drain = boundary
+            .as_ref()
+            .and(remote)
+            .map(|_| std::time::Instant::now());
         if let Some(remote) = remote {
             remote.finish_uploads();
+        }
+        if let Some(boundary) = &boundary {
+            let mode = if remote.is_some() {
+                "foreground"
+            } else {
+                "none"
+            };
+            boundary.emit(
+                work,
+                mode,
+                drain.map_or(0, |start| start.elapsed().as_nanos()),
+            );
         }
     };
     if hirsel_core_driver::working_sets::serving() {
         // A test session retains its remote until its client finishes stepping it.
         // A served request's uploads drain in the background when its remote drops.
+        if let Some(boundary) = &boundary {
+            let mode = if remote.is_some() {
+                "resident_background"
+            } else {
+                "none"
+            };
+            boundary.emit(work, mode, 0);
+        }
         if !matches!(outcome, Outcome::Test(_)) {
             crate::resident::answer(&outcome);
         }
@@ -468,6 +553,9 @@ pub(super) fn finish(
             }
         }
     }
+    let commit = (command == "build")
+        .then(|| BuildCommit::start(output.native.as_ref()))
+        .flatten();
     let mut launch = None;
     let run_exit = if command == "run" || command == "tape replay" {
         if let Some(native) = &output.native {
@@ -534,7 +622,7 @@ pub(super) fn finish(
     if step() {
         return Ok(outcome);
     }
-    conclude_with_remote(outcome, remote)
+    conclude_observed(outcome, remote, commit)
 }
 
 /// Serve one request in a resident compiler: [`super::main`]'s request, with its

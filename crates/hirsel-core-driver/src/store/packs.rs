@@ -822,7 +822,7 @@ impl Packs {
                     .write(true)
                     .create_new(true)
                     .open(&staged)?;
-                hpack::write(&mut file, &self.key, entries)?;
+                super::commit_work::write_pack(&mut file, &self.key, entries)?;
             }
             fs::rename(&staged, self.path(generation, stamp))
         })();

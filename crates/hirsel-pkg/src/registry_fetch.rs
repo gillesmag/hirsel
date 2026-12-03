@@ -439,6 +439,7 @@ impl<'a> Client<'a> {
                 .checkpoint()
                 .ok_or("--offline needs a verified status replay")?
                 .check_fresh(now)?;
+            self.trace_status_work(false);
             return Ok(replay);
         }
         let head = log.current(saved.as_ref().map(|(h, _)| h), now, false)?;
@@ -446,6 +447,7 @@ impl<'a> Client<'a> {
             .checkpoint()
             .is_some_and(|prior| prior.note() == head.note())
         {
+            self.trace_status_work(false);
             return Ok(replay);
         }
         let mut evidence_head = None;
@@ -479,7 +481,18 @@ impl<'a> Client<'a> {
         let mut snapshot = VERIFIED.to_vec();
         snapshot.extend(replay.snapshot()?);
         log.save(&head, &snapshot)?;
+        self.trace_status_work(true);
         Ok(replay)
+    }
+
+    fn trace_status_work(&self, replayed: bool) {
+        crate::package_store::trace_work(|| {
+            serde_json::json!({
+                "origin": self.route.origin().to_string(),
+                "status_replays": usize::from(replayed),
+                "cached_status_reads": usize::from(!replayed),
+            })
+        });
     }
 
     fn evidence_release(

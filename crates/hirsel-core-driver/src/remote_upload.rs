@@ -13,7 +13,8 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_net::key_wrap::{self, SignAlg, SigningRandom};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::io;
+use std::io::{self, Write};
+use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -100,16 +101,22 @@ impl Uploads {
     }
 
     /// Start the writer for the queued offers, unless it runs.
-    pub(super) fn release(self: &Arc<Self>) {
+    pub(super) fn release(self: &Arc<Self>, background: bool) {
         let mut queue = self.queue.lock().unwrap();
         if !queue.running && !queue.offers.is_empty() {
             queue.running = true;
             let uploads = Arc::clone(self);
-            std::thread::spawn(move || uploads.work());
+            let trace = (background && crate::store::commit_work_enabled())
+                .then(|| io::stderr().as_fd().try_clone_to_owned().ok())
+                .flatten()
+                .map(std::fs::File::from);
+            std::thread::spawn(move || uploads.work(trace));
         }
     }
 
-    fn work(&self) {
+    fn work(&self, mut trace: Option<std::fs::File>) {
+        let start = trace.as_ref().map(|_| std::time::Instant::now());
+        let mut attempted = 0;
         loop {
             let offers = {
                 let mut queue = self.queue.lock().unwrap();
@@ -117,17 +124,26 @@ impl Uploads {
                 if offers.is_empty() {
                     queue.running = false;
                     self.idle.notify_all();
+                    drop(queue);
+                    if let Some((trace, start)) = trace.as_mut().zip(start) {
+                        let _ = writeln!(
+                            trace,
+                            "hirsel-remote-background {}",
+                            serde_json::json!({"drain_ns": start.elapsed().as_nanos(), "offers": attempted}),
+                        );
+                    }
                     return;
                 }
                 offers
             };
+            attempted += offers.len();
             self.remote.publish(offers);
         }
     }
 
     /// Release the offers and wait for the writer, up to `bound`.
     pub(super) fn drain(self: &Arc<Self>, bound: Duration) {
-        self.release();
+        self.release(false);
         let queue = self.queue.lock().unwrap();
         let _ = self
             .idle

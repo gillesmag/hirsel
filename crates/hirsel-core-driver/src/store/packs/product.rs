@@ -59,7 +59,7 @@ impl Packs {
         let mut staged = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o666))
             .tempfile_in(dir)?;
-        hpack::write(staged.as_file_mut(), &self.key, entries)?;
+        super::super::commit_work::write_pack(staged.as_file_mut(), &self.key, entries)?;
         staged.seek(SeekFrom::Start(0))?;
         let mut digest = Sha256Writer::default();
         io::copy(staged.as_file_mut(), &mut digest)?;

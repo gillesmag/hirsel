@@ -34,7 +34,23 @@ pub(crate) fn stage(
     }
     temp.write_all(contents)?;
     temp.as_file().sync_all()?;
+    if name == hirsel_pkg::package_lock::NAME {
+        hirsel_pkg::package_store::trace_work(
+            || serde_json::json!({"lock_payload_bytes": contents.len(), "lock_file_syncs": 1}),
+        );
+    }
     Ok(temp)
+}
+
+/// Sync a directory after publishing one of its entries.
+pub(crate) fn sync_publication(directory: &File, name: &str) -> io::Result<()> {
+    directory.sync_all()?;
+    if name == hirsel_pkg::package_lock::NAME {
+        hirsel_pkg::package_store::trace_work(
+            || serde_json::json!({"lock_replacements": 1, "lock_directory_syncs": 1}),
+        );
+    }
+    Ok(())
 }
 
 /// `to` spelled relative to `from`; both are workspace-relative directories.

@@ -757,6 +757,14 @@ impl Lock {
         if let Some((text, message)) = self.pending {
             let directory = hirsel_host_tools::fd_path(&workspace.root)?;
             atomic_write(&directory.join(NAME), text.as_bytes())?;
+            crate::package_store::trace_work(|| {
+                serde_json::json!({
+                    "lock_payload_bytes": text.len(),
+                    "lock_replacements": 1,
+                    "lock_file_syncs": 1,
+                    "lock_directory_syncs": 1,
+                })
+            });
             eprintln!("hirsel: {message}");
         }
         Ok(())

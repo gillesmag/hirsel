@@ -35,6 +35,8 @@ mod blob;
 mod check_records;
 #[path = "collect.rs"]
 pub mod collect;
+mod commit_work;
+pub use commit_work::{CommitWork, enabled as commit_work_enabled, observe_commit};
 pub(crate) mod hpack;
 pub use packs::repro::compare_pack_stores;
 #[path = "store_keyed.rs"]
