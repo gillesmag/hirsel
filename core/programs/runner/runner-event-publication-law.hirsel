@@ -414,7 +414,8 @@ fn witness_sse(mut client: std.http_client.Connection) -> Bytes waits {
     }
 }
 
-fn witness_trial(tasks: Tasks, c: Clock, n: Net, out: Stdout, err: Stderr) -> WitnessRows waits {
+fn witness_trial(tasks: Tasks, c: Clock, n: Net, sockets: WireSockets, out: Stdout, err: Stderr) ->
+    WitnessRows waits {
     let seed = 3791u64
     let r = provide.random(seed)
     let mut db = result.unwrap(
@@ -466,7 +467,7 @@ fn witness_trial(tasks: Tasks, c: Clock, n: Net, out: Stdout, err: Stderr) -> Wi
         fail("witness publisher startup")
     }
     let (addr, take stop, take server, take _server_owner) = sse_law_start_place(pub_in, n, c, r,
-        tasks, 65536u64, 60000u64, place)
+        tasks, 65536u64, 60000u64, place, sockets)
     let mut sse = sse_law_dial(n, c, addr, "/occurrences", false)
     result.unwrap(std.http_client.finish_request(mut sse, 65536u64))
     let mut events: List[Bytes] = list.new()
@@ -557,8 +558,8 @@ fn witness_trial(tasks: Tasks, c: Clock, n: Net, out: Stdout, err: Stderr) -> Wi
     result.unwrap(store.durable(mut db, clean))
     result.unwrap(recover_sessions(mut db, reg, handles))
     let reader = result.unwrap(store.reader(db, 0u64))
-    // This first output depends only on the disconnect hook's committed row.
-    // Both negative controls must disagree here, before any wire transcript.
+    // The timeout control disagrees at the first stdout write, which carries
+    // the disconnect hook's committed row before the wire transcript.
     let timed_row = option.unwrap(option.unwrap(result.unwrap(
         store.get(reader, store.snapshot(db), h.option_rows, int.narrow(ids[0u64].version)))))
     result.unwrap(stdout.write_bytes(out, encoded_u64(int.widen(timed_row))))
@@ -596,7 +597,7 @@ fn witness_trial(tasks: Tasks, c: Clock, n: Net, out: Stdout, err: Stderr) -> Wi
 @test
 fn runner_event_sequence(tasks: Tasks, c: Clock, n: Net, out: Stdout, err: Stderr) -> Result[(),
     ()] waits {
-    let _ = witness_trial(tasks, c, n, out, err)
+    let _ = witness_trial(tasks, c, n, HostSockets, out, err)
     Ok(())
 }
 
@@ -606,7 +607,7 @@ pub fn runner_event_witness(tasks: Tasks, out: Stdout, err: Stderr) -> Result[()
     let (n, server_port) = provide.net(bytes 65536u64)
     let serving_net = task.spawn(tasks, bytes 4194304u64,
         SseLawProvider(port: take server_port, clock: c, tasks, network: n), witness_network)
-    let transcript = witness_trial(tasks, c, n, out, err)
+    let transcript = witness_trial(tasks, c, n, ProvidedSockets, out, err)
     drop(take n)
     result.unwrap(task.join(take serving_net))
     drop(take c)

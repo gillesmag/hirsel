@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -131,17 +132,24 @@ def runner_events(compiler, runtime, work):
     result["sequence"] = sequence
     hook_write = "stdout.write_bytes(out, encoded_u64(int.widen(timed_row)))"
     hook_line = original[:original.index(hook_write)].count("\n") + 1
-    for name, old, new in [
-        ("payload", "WITNESS_PAYLOAD: u8 = 65u8", "WITNESS_PAYLOAD: u8 = 66u8"),
-        ("close_reason", "WITNESS_TIMEOUT: CloseCause = TimedOut", "WITNESS_TIMEOUT: CloseCause = PeerLost"),
+    # The Front shares the witness Unit, so its CONN_SEND (165) observes
+    # the changed event before the timeout row reaches stdout.
+    front_send = (
+        r"\[event \d+: frame OP; expected task=(\d+) op=165 object=(\d+) args=redacted; "
+        r"observed task=\1 op=165 object=\2 args=redacted\]$"
+    )
+    for name, old, new, site in [
+        ("payload", "WITNESS_PAYLOAD: u8 = 65u8", "WITNESS_PAYLOAD: u8 = 66u8", front_send),
+        ("close_reason", "WITNESS_TIMEOUT: CloseCause = TimedOut", "WITNESS_TIMEOUT: CloseCause = PeerLost",
+         re.escape(f"{candidate.name}:{hook_line}:")),
     ]:
         if original.count(old) != 1:
             raise ValueError(f"missing unique {name} control")
         candidate.write_text(original.replace(old, new))
         control = replay(compiler, None, inputs, tape, work, diagnose=True)
         result[name] = control
-        if control["exit"] != 1 or not any(
-                line.startswith("replay: Diverged(Arg) at ") and f"{candidate.name}:{hook_line}:" in line
+        if control["exit"] != 1 or "replay: revision differs" not in control["verdicts"] or not any(
+                line.startswith("replay: Diverged(Arg) at ") and re.search(site, line)
                 for line in control["verdicts"]):
             result["status"] = "failed"
     return result

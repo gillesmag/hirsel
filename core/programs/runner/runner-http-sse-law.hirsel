@@ -325,20 +325,22 @@ fn sse_law_start(to: PublisherPost, n: Net, c: Clock, r: Random, tasks: Tasks, f
 fn sse_law_start_with_lease(to: PublisherPost, n: Net, c: Clock, r: Random, tasks: Tasks,
     frame_limit: u64, lease_ms: u64) -> (Addr, Sender[u64], Task[Result[(), HttpServeError]],
     LocalHttpFront) waits {
-    sse_law_start_place(to, n, c, r, tasks, frame_limit, lease_ms, code.describe(sse_law_place))
+    sse_law_start_place(to, n, c, r, tasks, frame_limit, lease_ms, code.describe(sse_law_place),
+        HostSockets)
 }
 
 fn sse_law_start_place(to: PublisherPost, n: Net, c: Clock, r: Random, tasks: Tasks,
     frame_limit: u64, lease_ms: u64, place: StaticFn[fn(mut Registry[(), SseLawTables]) -> Result[
-    (), RegisterError]]) -> (Addr, Sender[u64], Task[Result[(), HttpServeError]],
-    LocalHttpFront) waits {
-    sse_law_start_funded(to, n, c, r, tasks, frame_limit, lease_ms, place, 65536u64, 65536u64)
+    (), RegisterError]], sockets: WireSockets) -> (Addr, Sender[u64], Task[Result[(),
+    HttpServeError]], LocalHttpFront) waits {
+    sse_law_start_funded(to, n, c, r, tasks, frame_limit, lease_ms, place, 65536u64, 65536u64,
+        sockets)
 }
 
 fn sse_law_start_funded(to: PublisherPost, n: Net, c: Clock, r: Random, tasks: Tasks,
     frame_limit: u64, lease_ms: u64, place: StaticFn[fn(mut Registry[(), SseLawTables]) -> Result[
-    (), RegisterError]], request_bytes: u64, read_bytes: u64) -> (Addr, Sender[u64], Task[Result[(),
-    HttpServeError]], LocalHttpFront) waits {
+    (), RegisterError]], request_bytes: u64, read_bytes: u64, sockets: WireSockets) -> (Addr,
+    Sender[u64], Task[Result[(), HttpServeError]], LocalHttpFront) waits {
     let addr = std.net.localhost(0u16)
     let (take listener, address) = result.unwrap(host.listen(n, addr, 8u16))
     let (stop, stopping): (Sender[u64], Receiver[u64]) = channel.new(1u64)
@@ -352,7 +354,11 @@ fn sse_law_start_funded(to: PublisherPost, n: Net, c: Clock, r: Random, tasks: T
     cfg.handler_ms = 200u64
     cfg.heartbeat_ms = 20u64
     cfg.lease = result.unwrap(std.stream.lease(lease_ms))
-    let (take http_front, take owner) = http_law_front(take listener, tasks, c, cfg)
+    let source: FrontSource = match sockets {
+        HostSockets => BoundListener(take listener),
+        ProvidedSockets => ProvidedBound(take listener),
+    }
+    let (take http_front, take owner) = http_law_front_from(take source, tasks, c, cfg)
     let seed = SseLawServer(front: take http_front, place: place, publisher: share_post(to),
         clock: c, random: r, tasks: tasks, frame_limit: frame_limit, request_bytes: request_bytes,
         read_bytes: read_bytes, config: take cfg, stop: take stopping)
@@ -1213,7 +1219,7 @@ fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()
         fail("E6 publisher did not start")
     }
     let (address, take stop, take server, take _server_owner) = sse_law_start_place(pub_in, n, c, r,
-        tasks, 65536u64, 60000u64, place)
+        tasks, 65536u64, 60000u64, place, HostSockets)
     let mut first = sse_law_dial(n, c, address, "/occurrences", false)
     result.unwrap(std.http_client.finish_request(mut first, 65536u64))
     let initial =
@@ -1323,7 +1329,7 @@ fn sse_subscription_read_bytes(c: Clock, r: Random, tasks: Tasks, n: Net) -> Res
     // The read ledger one byte short of the view: both read surfaces name the setting.
     let (short_addr, take short_stop, take short_server, take _short_owner) = sse_law_start_funded(
         pub_in, n, c, r, tasks, 65536u64, 60000u64, code.describe(sse_wide_place), 65536u64,
-        actual - 1u64)
+        actual - 1u64, HostSockets)
     let mut expected = string.from("{\"refused\":\"subscription_read_bytes\",\"limit\":")
     string.push_u64(mut expected, actual - 1u64)
     string.push(mut expected, ",\"actual\":")
@@ -1349,7 +1355,7 @@ fn sse_subscription_read_bytes(c: Clock, r: Random, tasks: Tasks, n: Net) -> Res
     // A request allowance below the view and a ledger that holds it: the view is served.
     let (wide_addr, take wide_stop, take wide_server, take _wide_owner) = sse_law_start_funded(
         pub_in, n, c, r, tasks, 65536u64, 60000u64, code.describe(sse_wide_place), actual - 1u64,
-        actual)
+        actual, HostSockets)
     let mut served = sse_law_dial(n, c, wide_addr, "/events", false)
     result.unwrap(std.http_client.finish_request(mut served, 65536u64))
     let served_status = std.http_client.status(std.http_client.head(served))

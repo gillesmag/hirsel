@@ -272,7 +272,14 @@ if mode == "tape" and args[1] == "replay":
     )
     if "--diagnose" in args:
         text = candidate.read_text()
-        if "WITNESS_PAYLOAD: u8 = 66u8" in text or "WITNESS_TIMEOUT: CloseCause = PeerLost" in text:
+        sys.stderr.write("replay: revision differs\\n")
+        if "WITNESS_PAYLOAD: u8 = 66u8" in text:
+            op = os.environ.get("FAKE_PAYLOAD_OP", "165")
+            sys.stderr.write("replay: Diverged(Arg) at 17 in root [event 18: frame OP; "
+                             f"expected task=6 op={{op}} object=7 args=redacted; "
+                             f"observed task=6 op={{op}} object=7 args=redacted]\\n")
+            sys.exit(1)
+        if "WITNESS_TIMEOUT: CloseCause = PeerLost" in text:
             sys.stderr.write("replay: Diverged(Arg) at runner-event-publication-law.hirsel:{hook_line}:1\\n")
             sys.exit(1)
         sys.exit(0)
@@ -322,6 +329,16 @@ sys.exit(2)
             self.assertEqual(damaged_row["status"], "failed")
             self.assertEqual(damaged_row["replays"]["events.tape"]["status"], "clean")
             self.assertEqual(damaged_row["replays"]["repeat.tape"]["status"], "different")
+
+            wrong_site_receipt = root / "wrong-site.jsonl"
+            wrong_site_run = subprocess.run([
+                sys.executable, witness_tool, compiler, runtime, root / "work-wrong-site",
+                wrong_site_receipt, "--runner-events",
+            ], capture_output=True, text=True, env={**subprocess.os.environ, "FAKE_PAYLOAD_OP": "12"})
+            self.assertEqual(wrong_site_run.returncode, 1, wrong_site_run.stderr)
+            wrong_site_row = json.loads(wrong_site_receipt.read_text())
+            self.assertEqual(wrong_site_row["status"], "failed")
+            self.assertEqual(wrong_site_row["payload"]["status"], "different")
 
     def test_nightly_receipt_ingests_runner_events_witness_and_gates_full_runs(self):
         from vopr_nightly_negative import CONTROL_NAMES

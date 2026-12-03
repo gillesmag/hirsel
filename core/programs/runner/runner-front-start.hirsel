@@ -137,8 +137,14 @@ fn local_front_dials(take dials: Inbox[std.wsock.Dial], socket: LocalSocket) -> 
 pub fn local_http_front(take listener: Listener, tasks: Tasks, clock: Clock,
     config: std.http.Config, funding: FrontFunding) -> Result[(std.http_front.Front,
     LocalHttpFront), StartError] waits {
-    let (take place_link, take group) = local_front_group(BoundListener(take listener), tasks,
-        clock, config, funding)?
+    local_http_front_from(BoundListener(take listener), tasks, clock, config, funding)
+}
+
+fn local_http_front_from(take source: FrontSource, tasks: Tasks, clock: Clock,
+    config: std.http.Config, funding: FrontFunding) -> Result[(std.http_front.Front,
+    LocalHttpFront), StartError] waits {
+    let (take place_link, take group) = local_front_group(take source, tasks, clock, config,
+        funding)?
     let (to, exchanges): (Sender[std.http_front.Exchange], Receiver[std.http_front.Exchange]) =
         channel.new(config.sockets_max)
     let (take routes, _, take sessions) = start_front_transport(take place_link, tasks, 1u64,
