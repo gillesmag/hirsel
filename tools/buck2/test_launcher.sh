@@ -35,6 +35,7 @@ case "${HIRSEL_TEST_DEDICATED_CASE:-}|${1:-}" in
   *\|*/store_preview.py | *\|store_preview.py | \
   *\|*/store_host_recovery.py | *\|store_host_recovery.py | \
   *\|*/cold_wake_probe.py | *\|cold_wake_probe.py | \
+  *\|*/ingress_front.py | *\|ingress_front.py | \
   *\|*/fleet_deploy_delivery.py | *\|fleet_deploy_delivery.py | \
   *\|*/fleet_host_erase.py | *\|fleet_host_erase.py | \
   *\|*/fleet_host_move.py | *\|fleet_host_move.py | \

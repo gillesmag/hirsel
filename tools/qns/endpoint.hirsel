@@ -9,6 +9,8 @@
 //     Binds 127.0.0.1:0, prints `listening <port>`, and serves the same cases for local/CI gates.
 //   endpoint client-local TESTCASE PORT PIN NAME [NAME...]
 //     Loopback verification client for all seven cases, writing replies into /downloads.
+//   endpoint client-h3 http3 PORT PIN AUTHORITY NAME [NAME...]
+//     Use AUTHORITY as both the TLS server name and the HTTP/3 authority.
 //
 // Directory grants, in order: /www, /downloads, /hq.
 const SECOND: u64 = 1000000000
@@ -526,12 +528,12 @@ fn find_h3_client(exchanges: List[H3ClientExchange], id: quic.StreamId) -> Optio
 }
 
 fn client_h3(n: Net, clock: Clock, r: Random, out: Stdout, downloads: Dir, port: u16, pin: String,
-    names: List[String]) -> Result[(), Exit] waits {
+    authority: String, names: List[String]) -> Result[(), Exit] waits {
     let mut e = result.unwrap(quic.endpoint(r, endpoint_config(r, false), list.new()))
     let (take sock, _) = bind_udp(n, out, true, 0)
     let mut socket = take sock
     let c = result.unwrap(quic.connect(mut e, host.mono_ns(clock), std.net.localhost(port),
-        "localhost", pins(pin), None, client_transport(true)))
+        clone(authority), pins(pin), None, client_transport(true)))
     let mut exchanges: List[H3ClientExchange] = list.with_capacity(list.len(names))
     for name in names {
         list.push(mut exchanges, H3ClientExchange(id: None, name: string.from(name), status: 0,
@@ -662,7 +664,7 @@ fn client_h3(n: Net, clock: Clock, r: Random, out: Stdout, downloads: Dir, port:
                     let mut fields: List[h3.qpack.Field] = list.with_capacity(4)
                     list.push(mut fields, h3_field(":method", "GET"))
                     list.push(mut fields, h3_field(":scheme", "https"))
-                    list.push(mut fields, h3_field(":authority", "localhost"))
+                    list.push(mut fields, h3_field(":authority", authority))
                     list.push(mut fields, h3_field(":path", take path))
                     match h3.request(mut conn, mut e, fields, true) {
                         Ok(sid) => {
@@ -851,15 +853,20 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, dow
         }
         return serve_hq(n, clock, r, out, www, hq, testcase, count, local)
     }
-    if role == "client-local" {
+    if role == "client-local" || (role == "client-h3" && testcase == "http3") {
         let port: u16 = result.unwrap(int.parse(argument(a, 2)))
         let pin = argument(a, 3)
+        let (authority, first_path) = if role == "client-h3" {
+            (argument(a, 4), 5u64)
+        } else {
+            (string.from("localhost"), 4u64)
+        }
         let mut names: List[String] = list.new()
-        for i in 4u64 .. args.len(a) {
+        for i in first_path .. args.len(a) {
             list.push(mut names, argument(a, i))
         }
         if testcase == "http3" {
-            return client_h3(n, clock, r, out, downloads, port, pin, names)
+            return client_h3(n, clock, r, out, downloads, port, pin, authority, names)
         }
         return client_hq(n, clock, r, out, downloads, port, pin, testcase, names)
     }

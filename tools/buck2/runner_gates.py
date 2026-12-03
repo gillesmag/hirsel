@@ -229,6 +229,26 @@ def runner_gates(out):
                                        "HIRSEL_QNS_QUIC_SRC": "//tools/buck2:qns-quic-src",
                                        "HIRSEL_QNS_BITPACK_SRC": "//tools/buck2:qns-bitpack-src"},
                             data=Raw('glob(["core/core/**", "core/std/**", "tools/qns/**", ' + WORKSPACE + '], exclude = ["core/std/tests/**"]) + ["tools/tests/qns_gate.py", "tools/tests/wire_process.py", "tools/loopback_peer.py", "//tools/toolchain-dist:hcfg.py"]')))
+    out.append("\n" + call("hirsel_script_test", name="ingress-front", script="tools/tests/ingress_front.py",
+                            host=True, args=[
+                                "--only", "edge_feed_follows_catalog",
+                                "--compiler", "buck-out/tmp/cargo-bin-exe/ingress-front/hirsel",
+                            ],
+                            bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+                                       "HIRSEL_QNS_H3_SRC": "//tools/buck2:qns-h3-src",
+                                       "HIRSEL_QNS_QUIC_SRC": "//tools/buck2:qns-quic-src",
+                                       "HIRSEL_QNS_BITPACK_SRC": "//tools/buck2:qns-bitpack-src",
+                                       "HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"},
+                            data=Raw('glob(["core/core/**", "core/std/**", "core/vendor/**", "tools/qns/**", '
+                                     '"tools/tests/fixtures/store-recovery-release/*", ' + WORKSPACE
+                                     + '], exclude = ["core/std/tests/**"]) + ' + repr([
+                                         "crates/hirsel-cli/src/launcher/fixtures/socket_activation.py",
+                                         "core/tools/operator_fixture.py", "tools/tests/fleet_deploy_delivery.py",
+                                         "tools/tests/store_archive_server.py", "tools/tests/qns_gate.py",
+                                         "tools/tests/wire_process.py", "tools/loopback_peer.py",
+                                         "//tools/toolchain-dist:hcfg.py",
+                                     ]))))
     # E-latency 168-ESM-module Edge Front latency gate prep check (A1 preload + TLS/H2 + H3 asset serve).
     out.append("\n" + call("hirsel_script_test", name="core-edge-latency-prep", script="tools/tests/edge_latency_gate.py",
                             host=True,

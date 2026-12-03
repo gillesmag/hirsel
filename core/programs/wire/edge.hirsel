@@ -334,13 +334,13 @@ fn fixture_edge_certs(c: Clock, r: Random) -> Option[std.https.Server] waits {
 
 // Production platform_main paired with fixture TLS certificates on its `ingress` arm, for
 // `edge_feed_follows_catalog` in tools/tests/ingress_front.py.
-pub fn host(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Result[(),
-    Exit] waits {
+pub fn host(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args, out: Stderr) -> Result[
+    (), Exit] waits {
     if args.get(argv, 0u64) == Some("ingress") && args.len(argv) == 1u64 {
         let Some(take certs) = fixture_edge_certs(c, r) else {
             return Error(Exit(status: 75u8))
         }
-        return match runner.serve_ingress_with(tasks, c, n, r, take certs) {
+        return match runner.serve_ingress_with(tasks, c, n, r, take certs, Some(out)) {
             Ok(_) => Ok(()),
             Error(_) => Error(Exit(status: 75u8)),
         }

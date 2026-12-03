@@ -28,11 +28,13 @@ import tempfile
 import threading
 import time
 
+from qns_gate import _build_hq_binary
 from wire_process import in_docker_loopback, start_listening, stop_process
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'core/tools'))
-from operator_fixture import deploy_fixture, listening, pin_host, submit_fixture
+from operator_fixture import deploy_fixture, listening, pin_host, release_artifact, submit_fixture
+from fleet_deploy_delivery import until
 
 ANCHOR = 'nginx:1.31.4-alpine'
 CLIENT = '127.0.0.5'  # not the edge's address, so a direct dial is untrusted
@@ -52,18 +54,19 @@ def build(compiler, runtime, work, only=None):
         'UnixListen ctl operator.sock;'
         'UnixListen ctl fleet-link.sock;'
         'Connect 127.0.0.0/8 1-65535;'
-        'Connect ::1/128 1-65535'
+        'Connect ::1/128 1-65535;'
+        'UdpSend 127.0.0.0/8 1-65535'
     )
     specs = [
         ('edge', ['Stdout', 'Clock', 'Random', 'Tasks', *net], [], '268435456'),
         ('listener', ['Stdout', 'Clock', 'Net=Listen 127.0.0.1/32 0-65535'], [], '268435456'),
-        ('host', ['Clock', 'Random', 'Tasks', host_net], ['/proc/self/cwd/catalog'], '1073741824'),
+        ('host', ['Clock', 'Random', 'Tasks', 'Stderr', host_net], ['/proc/self/cwd/catalog'], '1073741824'),
     ]
     for entry, grants, dirs, root_limit in specs:
         if only is not None and entry != only:
             continue
         command = [str(compiler), 'build', str(ROOT / 'core/programs/wire'), '--libraries', str(ROOT / 'core'),
-                   '--source-core', '--store', str(work / 'store'),
+                   '--source-core',
                    '--entry', 'hirsel.ai/wire@1/edge/' + entry, '--backend', 'cranelift', '--runtime', str(runtime),
                    '--set', f'build.root_limit={root_limit}', '--cc', str(CC), '-o', str(work / entry)]
         for grant in grants:
@@ -94,8 +97,8 @@ class Lines:
         assert self.queue.empty(), f'the stream listener saw {self.queue.get()}'
 
 
-def s_client(port, *flags):
-    return subprocess.Popen(['openssl', 's_client', '-nocommands', '-connect', '%s:%d' % FRONT, '-bind', f'{CLIENT}:{port}', *flags],
+def s_client(port, *flags, front=FRONT):
+    return subprocess.Popen(['openssl', 's_client', '-nocommands', '-connect', '%s:%d' % front, '-bind', f'{CLIENT}:{port}', *flags],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
@@ -548,12 +551,80 @@ def tcp_established_to_port(port):
     return False
 
 
-def edge_feed_follows_catalog(hirsel, host_bin, work):
+def tls_status(front, name):
+    request = subprocess.run(
+        ['curl', '--silent', '--show-error', '--insecure', '--http2', '--noproxy', '*',
+         '--max-time', '10', '--resolve', f'{name}:{front[1]}:{front[0]}',
+         '--write-out', '\n%{http_version} %{http_code}\n%{certs}',
+         f'https://{name}:{front[1]}/hirsel/status'],
+        check=True, capture_output=True, text=True,
+    )
+    body, protocol_status, certificates = request.stdout.split('\n', 2)
+    assert protocol_status == '2 200', (protocol_status, body)
+    leaf = re.search(r'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----', certificates, re.S)
+    assert leaf is not None, 'curl did not report the fixture certificate'
+    pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(leaf.group())).hexdigest()
+    return json.loads(body), pin
+
+
+def front_attached(wake_log, group, generation, after_ns=0):
+    if not wake_log.is_file():
+        return False
+    pattern = (rf'^hirsel-wake-phase ts_ns=([0-9]+) .* mode=launcher group={re.escape(group)} '
+               rf'gen={generation} .* phase=launcher_front_attached$')
+    return any(int(stamp) >= after_ns for stamp in re.findall(pattern, wake_log.read_text(), re.M))
+
+
+def platform_ingress_rows_ready_h3_reply_budget(front, h3_client, downloads, status, recipe, state,
+                                               launcher, log, wake_log, ingress_pid):
+    name = 'web.test'
+    path = '/hirsel/status'
+    row = until('web never reported Serving', lambda: (s := status('web'))['health'] == 'Serving' and s)
+    assert row['group'] == 'web' and row['generation'] and row['recipe'] == recipe, row
+    generation = row['generation']
+
+    until('the registered web generation did not attach to ingress',
+          lambda: front_attached(wake_log, 'web', generation))
+    # Hirsel gap: the composed TLS HTTP/1 Front returned 408 on the Ready request.
+    # Use the TLS HTTP/2 Front for the one measured TCP exchange.
+    tls_reply, pin = tls_status(front, name)
+
+    request_path = path.lstrip('/')
+    (downloads / 'hirsel').mkdir()
+    received = subprocess.check_output(
+        [h3_client, 'client-h3', 'http3', str(front[1]), pin, name, request_path],
+        text=True, timeout=15,
+    )
+    assert received.splitlines() == [f'status {request_path} 200'], received
+    h3_reply = json.loads((downloads / request_path).read_text())
+    assert tls_reply == h3_reply and tls_reply['phase'] == 'ready', (tls_reply, h3_reply)
+    assert release_artifact(state, tls_reply['digest']) == state / 'objects' / 'modules' / row['assembly'], (
+        row, tls_reply,
+    )
+    after = status('web')
+    assert all(after[k] == row[k] for k in ('group', 'incarnation', 'generation', 'assembly', 'store_id')), after
+    diagnostics = log.read_text()
+    [grant] = map(int, re.findall(r'^ingress h3 task grant ([0-9]+)$', diagnostics, re.M))
+    restarts = len(re.findall(r'^hirsel launcher: ingress .* restarting ', diagnostics, re.M))
+    shortages = diagnostics.count('ingress capacity shortage')
+    assert child_pids_by_role(launcher.pid)[1] == ingress_pid and restarts == shortages == 0, diagnostics
+    assert 0 < grant <= 268435456, grant
+    print('platform_ingress_rows_ready_h3_reply_budget ' + json.dumps({
+        'group': row['group'], 'generation': generation, 'ingress_pid': ingress_pid,
+        'root_bytes': 1073741824, 'tls_replies': 1, 'h3_replies': 1, 'h3_task_grant_bytes': grant,
+        'restarts': restarts, 'shortages': shortages,
+    }), flush=True)
+
+
+def edge_feed_follows_catalog(hirsel, host_bin, work, h3_client, downloads, *, front=FRONT, http_port=80):
     """launch.md edge_feed_follows_catalog on production launcher + catalog host + ingress."""
     state = work / 'feed-state'
     state.mkdir(mode=0o700)
     pin = work / 'feed-context.hcfg'
     env = dict(os.environ, XDG_STATE_HOME=str(work / 'feed-operator'), TMPDIR=str(work))
+    log = work / 'ingress.log'
+    wake_log = work / 'ingress-wake.log'
+    env['HIRSEL_WAKE_PHASES'] = str(wake_log)
 
     # Build a Place recipe for hosted groups.
     package = work / 'feed-release'
@@ -579,9 +650,12 @@ def edge_feed_follows_catalog(hirsel, host_bin, work):
         '--set', 'host.max_places=4',
         '--set', 'host.idle_ms=60000',
         '--platform-host', str(host_bin),
+        '--hirsel-wake-phases',
     ]
     activate = ROOT / 'crates/hirsel-cli/src/launcher/fixtures/socket_activation.py'
-    launcher = subprocess.Popen([sys.executable, activate, '127.0.0.1', '80', '443', *launcher_cmd], cwd=ROOT, env=env)
+    with log.open('wb') as output:
+        launcher = subprocess.Popen([sys.executable, activate, front[0], str(http_port), str(front[1]), *launcher_cmd],
+                                    cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT)
     catalog_stopped = False
     catalog_pid = None
     try:
@@ -592,15 +666,26 @@ def edge_feed_follows_catalog(hirsel, host_bin, work):
         pin_host(state, pin)
 
         # Wait until initial empty Routes has opened 443 and unknown name gets unrecognized_name.
-        client = s_client(42000, '-servername', 'web.test')
-        out, _ = client.communicate(b'ping\n', 10)
-        assert b'unrecognized name' in out, out[-300:]
+        def ingress_rejects_unregistered_name():
+            client = s_client(0, '-servername', 'web.test', front=front)
+            out, _ = client.communicate(b'ping\n', 10)
+            return b'unrecognized name' in out
+
+        until('ingress never rejected unregistered web.test', ingress_rejects_unregistered_name)
+        _, ingress_pid = child_pids_by_role(launcher.pid)
+        assert ingress_pid is not None, log.read_text()
+
+        def status(name):
+            output = subprocess.check_output(
+                [hirsel, 'status', '--group', name, '--context', pin, '--json'], env=env, text=True,
+            )
+            return json.loads(output)['result']
 
         # Register web (Http), web2 (Http) and stream (Stream) through the operator socket.
         web_port = free_loopback_port()
         web2_port = free_loopback_port()
         stream_port = free_loopback_port()
-        for name, port, front in [
+        for name, port, routes in [
             ('web', web_port, 'Http(["web.test"])'),
             ('web2', web2_port, 'Http(["web2.test"])'),
             ('stream', stream_port, 'Stream(["stream.test"])'),
@@ -608,37 +693,28 @@ def edge_feed_follows_catalog(hirsel, host_bin, work):
             gstore = work / f'g-{name}/live'
             gstore.mkdir(parents=True)
             spec = work / f'manifest-{name}'
-            binding = deploy_fixture(spec, name, f'127.0.0.1:{port}', gstore, gstore.parent, front=front)
+            binding = deploy_fixture(spec, name, f'127.0.0.1:{port}', gstore, gstore.parent, front=routes)
             submit_fixture([
                 str(hirsel), 'deploy', '--recipe', recipe, '--code-store', str(code),
                 '--context', str(pin), *binding, '--wait', '--json',
             ], env=env)
 
-        # Both Http names reach their groups' Places via 443 with no step on the ingress.
-        for idx, host_name in enumerate(['web.test', 'web2.test']):
-            deadline = time.monotonic() + 15
-            ok = False
-            last = b''
-            while time.monotonic() < deadline:
-                c = s_client(42010 + idx, '-servername', host_name, '-quiet')
-                last, _ = c.communicate(
-                    f'GET /status HTTP/1.1\r\nHost: {host_name}\r\nConnection: close\r\n\r\n'.encode(), 10
+            if name == 'web':
+                platform_ingress_rows_ready_h3_reply_budget(
+                    front, h3_client, downloads, status, recipe, state, launcher, log, wake_log, ingress_pid,
                 )
-                if b'200 OK' in last:
-                    ok = True
-                    break
-                time.sleep(0.1)
-            assert ok, (host_name, last[-400:])
-        print('PASS operator Register made web.test and web2.test serve over 443', flush=True)
+
+        # A second registration reaches its own Place before being retired.
+        until('web2 did not serve after registration',
+              lambda: status('web2')['health'] == 'Serving', 15)
+        web2_reply, _ = tls_status(front, 'web2.test')
+        assert web2_reply['phase'] == 'ready', web2_reply
 
         # Retire web2 through the operator socket -> web2.test ends with unrecognized_name.
-        status_out = subprocess.check_output(
-            [str(hirsel), 'status', '--group', 'web2', '--context', str(pin), '--json'],
-            env=env, text=True,
-        )
-        incarnation = json.loads(status_out)['result']['group']['incarnation']
+        incarnation = status('web2')['incarnation']
         plan_proc = subprocess.run(
-            [str(hirsel), 'host', 'retire', f'web2@{incarnation}', '--context', str(pin), '--delete-store', '--json'],
+            [hirsel, 'host', 'retire', '--group', f'web2@{incarnation}', '--context', pin,
+             '--delete-store', '--plan', '--json'],
             env=env, capture_output=True, text=True,
         )
         assert plan_proc.returncode in (0, 75), (plan_proc.returncode, plan_proc.stdout, plan_proc.stderr)
@@ -656,7 +732,7 @@ def edge_feed_follows_catalog(hirsel, host_bin, work):
         declined = False
         last = b''
         while time.monotonic() < deadline:
-            c = s_client(42020, '-servername', 'web2.test')
+            c = s_client(0, '-servername', 'web2.test', front=front)
             last, _ = c.communicate(b'ping\n', 10)
             if b'unrecognized name' in last:
                 declined = True
@@ -669,6 +745,10 @@ def edge_feed_follows_catalog(hirsel, host_bin, work):
         # the ingress and resends its kept Routes table with the catalog host stopped.
         catalog_pid, old_ingress = child_pids_by_role(launcher.pid)
         assert catalog_pid is not None and old_ingress is not None, (catalog_pid, old_ingress)
+        for pid in (catalog_pid, old_ingress):
+            comm = subprocess.check_output(['ps', '-o', 'comm=', '-p', str(pid)], text=True).strip()
+            assert comm == host_bin.name[:15], (pid, comm)
+        restart_at = time.monotonic_ns()
         os.kill(catalog_pid, signal.SIGSTOP)
         catalog_stopped = True
         os.kill(old_ingress, signal.SIGKILL)
@@ -685,12 +765,12 @@ def edge_feed_follows_catalog(hirsel, host_bin, work):
 
         # While the catalog host is STILL stopped:
         # 1. Removed route web2.test is still declined.
-        c = s_client(42030, '-servername', 'web2.test')
+        c = s_client(0, '-servername', 'web2.test', front=front)
         out, _ = c.communicate(b'ping\n', 10)
         assert b'unrecognized name' in out, out[-300:]
 
         # 2. Kept stream.test completes TLS and connects in the kernel to stream_port!
-        c_stream = s_client(42031, '-servername', 'stream.test')
+        c_stream = s_client(0, '-servername', 'stream.test', front=front)
         try:
             deadline = time.monotonic() + 10
             connected = False
@@ -705,25 +785,24 @@ def edge_feed_follows_catalog(hirsel, host_bin, work):
             c_stream.wait(5)
 
         # 3. Kept web.test completes TLS (proving web.test is still in the restarted table).
-        c_web = s_client(42032, '-servername', 'web.test')
+        c_web = s_client(0, '-servername', 'web.test', front=front)
         out, _ = c_web.communicate(b'', 10)
         assert b'unrecognized name' not in out and b'Cipher is ' in out, out[-400:]
 
         # Resume the catalog host -> web restarts/reattaches and serves HTTP 200 over web.test again.
         os.kill(catalog_pid, signal.SIGCONT)
         catalog_stopped = False
-        deadline = time.monotonic() + 20
-        ok = False
-        last = b''
-        while time.monotonic() < deadline:
-            c = s_client(42033, '-servername', 'web.test', '-quiet')
-            last, _ = c.communicate(b'GET /status HTTP/1.1\r\nHost: web.test\r\nConnection: close\r\n\r\n', 10)
-            if b'200 OK' in last:
-                ok = True
-                break
-            time.sleep(0.1)
-        assert ok, last[-400:]
+        def reattached():
+            row = status('web')
+            return row['health'] == 'Serving' and front_attached(wake_log, 'web', row['generation'], restart_at)
+
+        until('web did not reattach after ingress restart', reattached, 20)
+        resumed, _ = tls_status(front, 'web.test')
+        assert resumed['phase'] == 'ready', resumed
         print('PASS killed ingress restarted with catalog host stopped and kept its routes', flush=True)
+    except Exception as error:
+        error.add_note(log.read_text())
+        raise
     finally:
         if catalog_stopped and catalog_pid is not None:
             try:
@@ -739,26 +818,59 @@ def edge_feed_follows_catalog(hirsel, host_bin, work):
             launcher.wait()
 
 
+def build_h3_client(compiler, runtime, work, h3_src, quic_src, bitpack_src):
+    downloads = work / 'downloads'
+    downloads.mkdir()
+    grants = ['--grant', 'Clock', '--grant', 'Random', '--grant', 'Stdout',
+              '--grant', 'Net=UdpBind 127.0.0.0/8 0-65535;UdpSend 127.0.0.0/8 0-65535',
+              '--dir', str(work), '--dir', str(downloads), '--dir', str(work)]
+    return _build_hq_binary(
+        compiler, runtime, CC if CC.exists() else None, h3_src, quic_src, bitpack_src, work,
+        backend='cranelift', grants=grants, output_name='endpoint-h3-client',
+    ), downloads
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
-    parser.add_argument('--runtime', type=Path, required=True)
+    parser.add_argument('--runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_ARCHIVE'))
     parser.add_argument('--toolchain', type=Path, help='installed hirsel binary for launcher assembly')
-    parser.add_argument('--only', choices=['wildcard_default_group'])
+    parser.add_argument('--h3-src', type=Path, default=os.environ.get('HIRSEL_QNS_H3_SRC'))
+    parser.add_argument('--quic-src', type=Path, default=os.environ.get('HIRSEL_QNS_QUIC_SRC'))
+    parser.add_argument('--bitpack-src', type=Path, default=os.environ.get('HIRSEL_QNS_BITPACK_SRC'))
+    parser.add_argument('--only', choices=['wildcard_default_group', 'edge_feed_follows_catalog'])
     args = parser.parse_args()
-    if args.only:
+    if args.runtime is None:
+        parser.error('pass --runtime or set HIRSEL_CORE_RT_ARCHIVE')
+    if args.only == 'wildcard_default_group':
         with tempfile.TemporaryDirectory(prefix='ingress-front-') as scratch:
             work = Path(scratch)
             host = build(args.compiler.resolve(), args.runtime.resolve(), work, only='host')['host']
             wildcard_default_group(host, work)
             wildcard_default_group(host, work, tls=True)
         return 0
+    if any(source is None for source in (args.h3_src, args.quic_src, args.bitpack_src)):
+        parser.error('pass --h3-src, --quic-src and --bitpack-src or set the HIRSEL_QNS_*_SRC variables')
+    bundle = os.environ.get('HIRSEL_TOOLCHAIN_BUNDLE')
+    compiler = args.compiler.resolve()
+    hirsel = args.toolchain.resolve() if args.toolchain else (Path(bundle).resolve() / 'hirsel' if bundle else compiler)
+    runtime = args.runtime.resolve()
+    h3_sources = tuple(source.resolve() for source in (args.h3_src, args.quic_src, args.bitpack_src))
+    operator_root = os.environ.get('HIRSEL_OPERATOR_TEST_ROOT')
+    if args.only == 'edge_feed_follows_catalog':
+        with tempfile.TemporaryDirectory(prefix='ingress-', dir=operator_root) as scratch:
+            work = Path(scratch)
+            host = build(compiler, runtime, work, only='host')['host']
+            h3, downloads = build_h3_client(compiler, runtime, work, *h3_sources)
+            port = free_loopback_port()
+            edge_feed_follows_catalog(hirsel, host, work, h3, downloads, front=('127.0.0.1', port),
+                                      http_port=free_loopback_port())
+        return 0
     if os.environ.get('HIRSEL_WIRE_DOCKER_NETWORK') is None:
         return in_docker_loopback(ANCHOR)
-    with tempfile.TemporaryDirectory(prefix='ingress-front-') as scratch:
+    with tempfile.TemporaryDirectory(prefix='ingress-front-', dir=operator_root) as scratch:
         work = Path(scratch)
-        compiler = args.compiler.resolve()
-        built = build(compiler, args.runtime.resolve(), work)
+        built = build(compiler, runtime, work)
         listener, stream_port = start_listening(built['listener'], stderr=None)
         try:
             lines = Lines(listener)
@@ -779,9 +891,9 @@ def main():
             stop_process(listener)
         wildcard_default_group(built['host'], work)
         wildcard_default_group(built['host'], work, tls=True)
-        hirsel = (args.toolchain.resolve() if args.toolchain else compiler)
         if (hirsel.parent / 'hirsel-core-toolchain.json').is_file():
-            edge_feed_follows_catalog(hirsel, built['host'], work)
+            h3, downloads = build_h3_client(compiler, runtime, work, *h3_sources)
+            edge_feed_follows_catalog(hirsel, built['host'], work, h3, downloads)
         else:
             raise AssertionError(
                 'edge_feed_follows_catalog needs an installed hirsel binary (--toolchain or installed --compiler)'

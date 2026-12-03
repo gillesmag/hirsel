@@ -1128,7 +1128,7 @@ fn run_supervised_edge_law(take job: SupervisedEdgeLawJob) -> Result[(), StartEr
         take job
     supervise_ingress_loop(take session, take directory, take to, take from, take https_listener,
         take http_listener, take quic_socket, tasks, clock, n, r, take certs, true, false, limits,
-        planned)
+        planned, None)
 }
 
 // P0-1: Port-80 ACME HTTP-01 and 308 redirects must serve immediately on supervised ingress

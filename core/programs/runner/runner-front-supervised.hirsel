@@ -417,13 +417,19 @@ pub fn serve_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random) -> Result[()
         has_kek = has_kek || right.set == EDGE_KEK_RIGHTS
     }
     supervise_ingress(tasks, clock, n, r, edge_certificates_from_rights(rights), true, has_kek,
-        None)
+        None, None)
 }
 
 /// Run the ingress Execution with `certs` as its edge certificate set.
 pub fn serve_ingress_with(tasks: Tasks, clock: Clock, n: Net, r: Random,
-    take certs: std.https.Server) -> Result[(), StartError] waits {
-    supervise_ingress(tasks, clock, n, r, take certs, false, false, None)
+    take certs: std.https.Server, report: Option[Stderr]) -> Result[(), StartError] waits {
+    let outcome = supervise_ingress(tasks, clock, n, r, take certs, false, false, None, report)
+    if let Some(out) = report {
+        if let Error(Full(_)) = outcome {
+            let _ = stderr.write(out, "ingress capacity shortage\n")
+        }
+    }
+    take outcome
 }
 
 /// Runs the public ingress mode with the ports, owner grants and attachment pool in the plan.
@@ -444,12 +450,12 @@ pub fn serve_ingress_sized(tasks: Tasks, clock: Clock, n: Net, r: Random, plan: 
         has_kek = has_kek || right.set == EDGE_KEK_RIGHTS
     }
     supervise_ingress(tasks, clock, n, r, edge_certificates_from_rights(rights), true, has_kek,
-        Some(selected))
+        Some(selected), None)
 }
 
 fn supervise_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random, take certs: std.https.Server,
-    enable_feed: bool, project_names: bool, planned: Option[EffectiveIngressSizes]) -> Result[(),
-    StartError] waits {
+    enable_feed: bool, project_names: bool, planned: Option[EffectiveIngressSizes], report: Option[
+    Stderr]) -> Result[(), StartError] waits {
     let Some(take session) = ingress_session() else {
         return Error(Missing("ingress session"))
     }
@@ -473,7 +479,8 @@ fn supervise_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random, take certs: 
         None => edge_limits(),
     }
     supervise_ingress_loop(take session, take directory, take to, take from, take https, take http,
-        take udp, tasks, clock, n, r, take certs, enable_feed, project_names, limits, planned)
+        take udp, tasks, clock, n, r, take certs, enable_feed, project_names, limits, planned,
+        report)
 }
 
 // Cap HTTP/3's upfront task reservation inside `platform_main`'s 1 GiB root limit so HTTP,
@@ -515,8 +522,8 @@ fn supervise_ingress_loop(take session: Socket, take directory: FrontDirectory, 
     IngressEvent], take from: Receiver[IngressEvent], take https_listener: Option[Listener],
     take http_listener: Option[Listener], take quic_socket: Option[UdpSocket], tasks: Tasks,
     clock: Clock, n: Net, r: Random, take certs: std.https.Server, enable_feed: bool,
-    project_names: bool, limits: EdgeLimits, planned: Option[EffectiveIngressSizes]) -> Result[(),
-    StartError] waits {
+    project_names: bool, limits: EdgeLimits, planned: Option[EffectiveIngressSizes], report: Option[
+    Stderr]) -> Result[(), StartError] waits {
     let (take source, take sink) = net.split(take session)
     let mut output = take sink
     let _reading = task.spawn(tasks, bytes 1048576u64, (take source, channel.sender(to)),
@@ -645,6 +652,9 @@ fn supervise_ingress_loop(take session: Socket, take directory: FrontDirectory, 
                         let h3_serving = task.try_spawn(tasks, bytes h3_bytes, take h3_job,
                             run_edge_h3) ?=> |(cap, _)| hosting_shortage(cap)
                         list.push(mut edge_running, take h3_serving)
+                        if let Some(out) = report {
+                            let _ = stderr.write(out, "ingress h3 task grant \(h3_bytes)\n")
+                        }
                     }
                 } else if let Some(take http) = replace(mut pending_plain_http, None) {
                     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) =
