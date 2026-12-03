@@ -14,7 +14,7 @@ from std_native import ROOT, source_manifest
 from store_tests import place_fixture
 
 
-def dev_reload(compiler, node, tests):
+def dev_reload(compiler, node, tests, browser=None):
     sys.path.insert(0, str(ROOT / 'tools/tests'))
     from wire_process import stop_process
 
@@ -45,7 +45,7 @@ def dev_reload(compiler, node, tests):
         shutil.copyfile(tests / 'client_reload_place.hirsel', source)
         shutil.copyfile(tests.parent / 'fixtures/ingress.hirsel', place / 'ingress_fixture.hirsel')
         command = [compiler, 'dev', '.', '--member', 'board', '--backend', 'cranelift',
-                   '--set', 'place.n_place=1048576', '--json']
+                   '--set', 'place.n_place=1048576', '--json', '--', '--origin', '{origin}']
         dev = subprocess.Popen(command, cwd=work, stdout=subprocess.PIPE, text=True)
         try:
             for line in dev.stdout:
@@ -58,7 +58,8 @@ def dev_reload(compiler, node, tests):
                     break
             else:
                 raise AssertionError(f'dev exited before listening: {dev.wait()}')
-            subprocess.run([node, tests / 'client_reload.mjs', port, work / 'sdk/board', source],
+            script = 'client_browser_reload.mjs' if browser else 'client_reload.mjs'
+            subprocess.run([node, tests / script, port, work / 'sdk/board', source, *(browser or ())],
                            cwd=work, check=True)
         finally:
             stop_process(dev)
@@ -70,13 +71,23 @@ def main():
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_ARCHIVE'))
     parser.add_argument('--node', type=Path, required=True)
-    parser.add_argument('--case', choices=['dev_reload'],
-                        help='run the dev reload law with an installed --compiler')
+    parser.add_argument('--case', choices=['dev_reload', 'chromium_reload'],
+                        help='run a dev reload law with an installed --compiler')
+    parser.add_argument('--playwright', type=Path, help='path to the Playwright node package for chromium_reload')
+    parser.add_argument('--chrome', type=Path,
+                        default=Path.home() / '.local/share/hirsel-browser/current/chrome')
     args = parser.parse_args()
     compiler = args.compiler.resolve()
     tests = ROOT / 'core/programs/runner/tests'
-    if args.case == 'dev_reload':
-        dev_reload(compiler, args.node.resolve(), tests)
+    if args.case:
+        browser = None
+        if args.case == 'chromium_reload':
+            if not args.playwright or not (args.playwright / 'package.json').is_file():
+                parser.error('chromium_reload requires --playwright pointing to the Playwright node package')
+            if not args.chrome.is_file():
+                parser.error('chromium_reload requires the Chrome for Testing binary')
+            browser = (args.playwright.resolve(), args.chrome.absolute())
+        dev_reload(compiler, args.node.resolve(), tests, browser)
         return
     if args.runtime is None:
         parser.error('pass --runtime or set HIRSEL_CORE_RT_ARCHIVE')
