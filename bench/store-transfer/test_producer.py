@@ -250,5 +250,47 @@ class LawBoardEnvironmentTest(unittest.TestCase):
         )
 
 
+class PreparePhase0aTest(unittest.TestCase):
+    def test_prepare_phase0a_passes_port_4110_and_generates_ts_bindings(self):
+        import prepare_phase0a
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "out"
+            data_dir = root / "store"
+            data_dir.mkdir()
+            compiler = root / "hirsel"
+            runtime = root / "libhirsel_core_rt.a"
+            place = out / "store-transfer-place"
+            calls = []
+
+            def fake_build_place(args, build_out, *, directory_grant=None, listen_ports=None, **_kw):
+                calls.append(("build_place", build_out, directory_grant, listen_ports, args.compiler, args.runtime))
+                return place
+
+            def fake_checked(command, **_kw):
+                calls.append(("checked", command))
+
+            argv = [
+                "prepare_phase0a.py",
+                "--compiler", str(compiler),
+                "--runtime", str(runtime),
+                "--out", str(out),
+                "--directory", str(data_dir),
+            ]
+            with patch.object(sys, "argv", argv), \
+                 patch.object(prepare_phase0a, "build_place", side_effect=fake_build_place), \
+                 patch.object(prepare_phase0a, "checked", side_effect=fake_checked):
+                prepare_phase0a.main()
+
+            self.assertEqual(
+                calls,
+                [
+                    ("build_place", out.resolve(), data_dir.resolve(), "4110-4110", compiler.resolve(), runtime.resolve()),
+                    ("checked", [compiler.resolve(), "sdk", "ts", place, "--output", out.resolve() / "bindings"]),
+                ],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

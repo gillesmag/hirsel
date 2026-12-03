@@ -56,8 +56,8 @@ def checked(command, cwd=ROOT, stdout=None, env=None):
     return result
 
 
-def manifest(out):
-    document = runner_inputs(ROOT, tests=False, package="runner")
+def manifest(out, compiler=None):
+    document = runner_inputs(ROOT, tests=False, package="runner", compiler=compiler)
     document["packages"].append({
         "package": {"name": "local/store_transfer", "version": "1"},
         "dependencies": [{"name": "core", "version": "1"}, {"name": "std", "version": "1"},
@@ -86,20 +86,20 @@ def cost_linker(args, out):
     return wrapper
 
 
-def build_place(args, out, *, directory_grant=None, linker=None):
+def build_place(args, out, *, directory_grant=None, linker=None, listen_ports="0-65535"):
     store = out / "store"
     compile_store = args.compile_store or out / "compile-store"
     store.mkdir()
     compile_store.mkdir(parents=True, exist_ok=True)
     place = out / "store-transfer-place"
     checked([
-        args.compiler, "build", *manifest(out), "--release", "--backend", "llvm",
+        args.compiler, "build", *manifest(out, args.compiler), "--release", "--backend", "llvm",
         "--runtime", args.runtime, "--cc",
         linker or place_linker(args),
         "--store", compile_store, "--dir", directory_grant or store, "--set", f"build.root_limit={8 << 30}",
         "--set", "place.n_place=1048576",
         "--grant", "Clock", "--grant", "Random", "--grant", "Telemetry", "--grant", "Tasks", "--grant", "Process",
-        "--grant", "Stderr", "--grant", "Net=Listen 127.0.0.1/32 0-65535",
+        "--grant", "Stderr", "--grant", f"Net=Listen 127.0.0.1/32 {listen_ports}",
         "-o", place,
     ], stdout=(out / "place-build.log").open("w"))
     return place
