@@ -56,19 +56,30 @@ def _darwin_sysroot(ctx):
         else:
             path = "System/Library/Frameworks/{0}.framework/{0}.tbd".format(library)
         files[path] = kit.project(library + ".tbd")
+    if ctx.attrs.compiler_stubs:
+        stubs = ctx.attrs.compiler_stubs[DefaultInfo].default_outputs[0]
+        for library in ["libSystem", "libc++"]:
+            path = library + ".tbd"
+            files["usr/lib/" + path] = stubs.project(path)
     return [DefaultInfo(default_output = ctx.actions.copied_dir(ctx.label.name, files))]
 
 _sysroot = rule(impl = _darwin_sysroot, attrs = {
     "headers": attrs.dep(default = "root//:darwin-sysroot-headers"),
     "kit": attrs.dep(default = "root//tools/buck2/native-toolchain:kit"),
+    "compiler_stubs": attrs.option(attrs.dep(), default = None),
     "triple": attrs.string(),
     "libraries": attrs.list(attrs.string()),
 })
 
 def darwin_sysroots():
     for name, row in APPLE_TARGETS.items():
-        _sysroot(name = name + "-sysroot", triple = row["triple"],
-                 libraries = DARWIN_LIBRARIES if name == "macos" else LIBRARIES, visibility = ["PUBLIC"])
+        _sysroot(
+            name = name + "-sysroot",
+            triple = row["triple"],
+            libraries = DARWIN_LIBRARIES if name == "macos" else LIBRARIES,
+            compiler_stubs = ":macos-compiler-stubs" if name == "macos" else None,
+            visibility = ["PUBLIC"],
+        )
         native.configured_alias(
             name = name + "-sysroot-proof",
             actual = ":apple-sysroot-fixture",

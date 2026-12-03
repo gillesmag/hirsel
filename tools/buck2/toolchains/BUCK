@@ -6,7 +6,7 @@ load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
 load(":apple.bzl", "APPLE_TARGETS")
 load("@root//tools/buck2:platforms.bzl", "default_budget")
 load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST")
-load(":llvm.bzl", "linux_llvm_for_target", "llvm_cxx_tools", "llvm_tree", "source_files")
+load(":llvm.bzl", "llvm_cxx_tools", "llvm_for_target", "llvm_tree", "source_files")
 load(":rust.bzl", "rust_toolchain", "trace_std")
 
 MACOS = APPLE_TARGETS["macos"]
@@ -167,18 +167,16 @@ llvm_tree(
 # source paths.
 source_files(
     name = "llvm-libraries",
-    srcs = linux_llvm_for_target(lambda tree, host: glob([
-        tree + "/" + host["llvm_engine_dir"] + "/*.so*",
-        tree + "/" + host["llvm_library"].rsplit("/", 1)[0] + "/*.so*",
+    srcs = llvm_for_target(lambda target: [target.tree + "/" + target.library] if target.macho else glob([
+        target.tree + "/" + target.engine_dir + "/*.so*",
+        target.tree + "/" + target.library.rsplit("/", 1)[0] + "/*.so*",
     ])),
     visibility = ["PUBLIC"],
 )
 
 export_file(
     name = "engine-llvm",
-    src = linux_llvm_for_target(lambda tree, host: "{}/{}/{}".format(
-        tree, host["llvm_engine_dir"], host["llvm_library"].split("/")[-1],
-    )),
+    src = llvm_for_target(lambda target: "{}/{}/{}".format(target.tree, target.engine_dir, target.soname)),
     visibility = ["PUBLIC"],
 )
 
@@ -265,11 +263,11 @@ cxx_library(
 # libLLVM and its C headers, for llvm-sys (tools/buck2/fixups/llvm-sys).
 prebuilt_cxx_library(
     name = "libllvm",
-    shared_lib = linux_llvm_for_target(lambda tree, host: tree + "/" + host["llvm_library"]),
-    soname = linux_llvm_for_target(lambda tree, host: host["llvm_library"].split("/")[-1]),
+    shared_lib = llvm_for_target(lambda target: target.tree + "/" + target.library),
+    soname = llvm_for_target(lambda target: target.soname),
     header_dirs = select({
-        "root//tools/buck2:dist_glibc_floor": linux_llvm_for_target(lambda tree, _host: [tree + "/include", tree + "/sysroot"]),
-        "DEFAULT": linux_llvm_for_target(lambda tree, host: [tree + "/include"] + ([tree + "/sysroot"] if host["platform"] == "Linux-x86_64" else [])),
+        "root//tools/buck2:dist_glibc_floor": llvm_for_target(lambda target: [target.tree + "/include"] + ([] if target.macho else [target.tree + "/sysroot"])),
+        "DEFAULT": llvm_for_target(lambda target: [target.tree + "/include"] + ([target.tree + "/sysroot"] if target.arch == "x86_64" else [])),
     }),
     preferred_linkage = "shared",
     visibility = ["PUBLIC"],

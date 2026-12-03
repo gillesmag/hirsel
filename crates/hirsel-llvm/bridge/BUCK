@@ -1,4 +1,4 @@
-load("@toolchains//:llvm.bzl", "llvm_cxx_header_flags")
+load("@toolchains//:llvm.bzl", "llvm_cxx_header_flags", "llvm_cxx_runtime_flags")
 
 LLVM_BRIDGE_FLAGS = ["-std=c++17", "-O2", "-fno-exceptions", "-fno-rtti"] + llvm_cxx_header_flags() + select({
     "//tools/buck2:profile_profiling": ["-DHIRSEL_PROFILE_FRAME_POINTERS"],
@@ -12,7 +12,7 @@ cxx_library(
     header_namespace = "",
     compiler_flags = LLVM_BRIDGE_FLAGS,
     deps = ["toolchains//:libllvm"],
-    exported_linker_flags = ["-l:libstdc++.so.6"],
+    exported_linker_flags = llvm_cxx_runtime_flags(),
     visibility = ["PUBLIC"],
 )
 
@@ -34,7 +34,7 @@ cxx_library(
     header_namespace = "",
     compiler_flags = LLVM_BRIDGE_FLAGS,
     deps = ["toolchains//:libllvm"],
-    exported_linker_flags = ["-l:libstdc++.so.6"],
+    exported_linker_flags = llvm_cxx_runtime_flags(),
     preferred_linkage = "static",
     visibility = ["PUBLIC"],
 )

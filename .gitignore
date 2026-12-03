@@ -27,6 +27,7 @@
 /.buckconfig.local
 /tools/buck2/toolchains/rust-files/
 /tools/buck2/toolchains/llvm-files/
+/tools/buck2/toolchains/llvm-files-aarch64-apple-darwin/
 /tools/buck2/toolchains/llvm-files-*-unknown-linux-gnu/
 /tools/buck2/bin/
 /tools/buck2/preparation/.request/

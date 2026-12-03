@@ -1,0 +1,6 @@
+__DefaultRuneLocale
+___maskrune
+_fgets
+_strdup
+_wmemchr
+# LLVM bridge imports beyond the runtime link kit's libSystem allowlist.

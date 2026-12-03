@@ -4,7 +4,8 @@
 On Linux, the locked bootstrap archive provides clang, the LLVM tools and
 headers, and their stock shared library. This script adds the independently
 pinned ld.lld and engine libLLVM and flattens symlinks (Buck2 hashes a link,
-not its target).
+not its target). The cross-target Darwin tree contains only LLVM's headers and
+dylib.
 
 On a Mac, the `darwin_llvm` archive supplies libLLVM, the installed linker's
 ld.lld, the LLVM tools and headers. The upstream `darwin_clang` archive adds
@@ -85,8 +86,10 @@ DARWIN_REQUIRED = (
 )
 
 def required(target):
-    if DARWIN:
-        return DARWIN_REQUIRED
+    if target == "aarch64-apple-darwin":
+        if DARWIN:
+            return DARWIN_REQUIRED
+        return (MACOS["llvm_library"], "include/llvm-c/Core.h")
     arch = target.split("-")[0]
     return (*LINUX_REQUIRED, "sysroot/usr/include/c++/13/vector", "sysroot/usr/include/features.h",
             f"sysroot/usr/include/{arch}-linux-gnu/c++/13/bits/c++config.h")
@@ -178,8 +181,14 @@ def build_darwin(stage: pathlib.Path) -> None:
         scratch = pathlib.Path(raw)
         tree = scratch / "tree"
         with tarfile.open(fetch_built("darwin_llvm", scratch)) as archive:
-            archive.extractall(tree, filter="data")
+            members = None if DARWIN else (
+                member for member in archive
+                if member.name == MACOS["llvm_library"] or member.name.startswith("include/")
+            )
+            archive.extractall(tree, members=members, filter="data")
         place_tree(tree, stage)
+        if not DARWIN:
+            return
         records = lock_records()
         sha256, size, url = records["darwin_clang"]
         (version,) = records["llvm_version"]
@@ -242,7 +251,7 @@ def build_linux(stage: pathlib.Path, target: str) -> None:
 
 def build(stage: pathlib.Path, wanted: dict) -> None:
     stage.mkdir()
-    if DARWIN:
+    if wanted["target"] == "aarch64-apple-darwin":
         build_darwin(stage)
     else:
         build_linux(stage, wanted["target"])
@@ -275,8 +284,8 @@ def trees(output):
     yield output, receipt
     if DARWIN or output != DEFAULT_OUTPUT:
         return
-    for target, host in HOSTS.items():
-        if target != native and host["platform"].startswith("Linux-"):
+    for target in HOSTS:
+        if target != native:
             yield output.with_name("llvm-files-" + target), dict(receipt, target=target)
 
 

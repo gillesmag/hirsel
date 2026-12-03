@@ -391,11 +391,13 @@ def system_list(path, library, identity, floor=None):
     return row
 
 
-def darwin_library(library, names, zig_tbd, platform, install_name):
+def darwin_library(library, names, zig_tbd, platform, install_name, weak=()):
     """Generate a stub from a sorted allowlist of unique Mach-O names."""
     problems = [f"{name}: never importable on Darwin; use {use}" for name, use in DARWIN_BANNED.items() if name in names]
     if names != sorted(set(names)):
         problems.append(f"{library}.symbols is not sorted and unique")
+    if list(weak) != sorted(set(weak)) or set(names) & set(weak):
+        problems.append(f"{library}.symbols has unordered or duplicated weak exports")
     if library == "libSystem" and zig_tbd is not None:
         exported = tbd_exports(zig_tbd, platform)
         problems += [f"{name}: not exported by libSystem for arm64 macOS (Zig's libSystem.tbd)"
@@ -405,10 +407,29 @@ def darwin_library(library, names, zig_tbd, platform, install_name):
     listed = ", ".join(f"'{name}'" for name in names)
     text = (f"--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-{platform} ]\n"
             f"install-name: '{install_name}'\ncurrent-version: 1\nexports:\n"
-            f"  - targets: [ arm64-{platform} ]\n    symbols: [ {listed} ]\n...\n")
-    if tbd_exports(text, platform) != set(names):
+            f"  - targets: [ arm64-{platform} ]\n    symbols: [ {listed} ]\n")
+    if weak:
+        listed_weak = ", ".join(f"'{name}'" for name in weak)
+        text += f"    weak-symbols: [ {listed_weak} ]\n"
+    text += "...\n"
+    if tbd_exports(text, platform) != set(names) | set(weak):
         raise SystemExit(f"{library}: TBD exports differ from its symbol list")
     return text
+
+
+def darwin_compiler_stubs(output, base, zig, system, cxx):
+    """The host compiler's sysroot adds LLVM imports to the runtime kit."""
+    output = Path(output)
+    output.mkdir()
+    platform = "macos"
+    system_names = sorted(tbd_exports(Path(base).read_text(), platform) | set(symbol_names(system)))
+    (output / "libSystem.tbd").write_text(darwin_library(
+        "libSystem", system_names, Path(zig).read_text(), platform, DARWIN_LIBRARIES["libSystem"]))
+    cxx_names = symbol_names(cxx)
+    strong = [name for name in cxx_names if not name.startswith("weak ")]
+    weak = [name.removeprefix("weak ") for name in cxx_names if name.startswith("weak ")]
+    (output / "libc++.tbd").write_text(darwin_library(
+        "libc++", strong, None, platform, "/usr/lib/libc++.1.dylib", weak=weak))
 
 
 def darwin_kit(output, allowlists, zig_tbd, apple):
@@ -737,5 +758,7 @@ if __name__ == "__main__":
         fixture_main(sys.argv[2:])
     elif sys.argv[1:2] == ["darwin-sdk-check"]:
         darwin_sdk_check(sys.argv[2:])
+    elif sys.argv[1:2] == ["darwin-compiler-stubs"]:
+        darwin_compiler_stubs(*sys.argv[2:])
     else:
         main()

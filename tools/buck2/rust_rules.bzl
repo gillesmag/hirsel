@@ -18,7 +18,7 @@ load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NA
 load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS")
 load(":profile.bzl", "runtime_profile_flags", "workspace_profile_flags")
 load(":runtime_archives.bzl", _hirsel_exec_helpers = "hirsel_exec_helpers")
-load("@toolchains//:llvm.bzl", "linux_llvm_for_target")
+load("@toolchains//:llvm.bzl", "llvm_for_target")
 load("@prelude//rust:cargo_package.bzl", "get_reindeer_platforms")
 load("@prelude//utils:selects.bzl", "selects")
 load("@prelude//rust:rust_toolchain.bzl", "RustToolchainInfo")
@@ -91,14 +91,17 @@ def _cargo_env(package_name, crate, version):
 # also when a test runs it with a cleared environment. DT_RPATH, unlike
 # DT_RUNPATH, also serves libLLVM's own dependencies. Tests on the pool carry
 # both directories (toolchains//:llvm-libraries).
-def _llvm_rpath(tree, host):
-    base = "$ORIGIN/../../../../../../tools/buck2/toolchains/" + tree
+def _llvm_rpath(target):
+    tree = "/../../../../../../tools/buck2/toolchains/" + target.tree
+    if target.macho:
+        return ["-Clink-arg=-Wl,-rpath,@loader_path{}/{}".format(tree, target.engine_dir)]
+    base = "$ORIGIN" + tree
     return [
         "-Clink-arg=-Wl,--disable-new-dtags",
-        "-Clink-arg=-Wl,-rpath,{}/{}:{}/{}".format(base, host["llvm_engine_dir"], base, host["llvm_library"].rsplit("/", 1)[0]),
+        "-Clink-arg=-Wl,-rpath,{}/{}:{}/{}".format(base, target.engine_dir, base, target.library.rsplit("/", 1)[0]),
     ]
 
-LLVM_RPATH = linux_llvm_for_target(_llvm_rpath)
+LLVM_RPATH = llvm_for_target(_llvm_rpath)
 
 # Line tables were 61% of a whole-compiler executable (128 of 210 MB), which
 # every link uploads to the cache and every test run fetches. lld compresses

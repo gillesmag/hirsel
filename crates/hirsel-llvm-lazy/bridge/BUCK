@@ -1,5 +1,5 @@
-load("@toolchains//:llvm.bzl", "linux_llvm_for_target", "llvm_cxx_header_flags")
-load("//tools/buck2:platforms.bzl", "floor_exec")
+load("@toolchains//:llvm.bzl", "llvm_cxx_header_flags", "llvm_cxx_runtime_flags", "llvm_engine_exec", "llvm_for_target", "llvm_identity_command")
+
 cxx_library(
     name = "engine",
     srcs = ["engine.c"],
@@ -11,8 +11,7 @@ cxx_library(
     compiler_flags = ["-O2", "-fvisibility=hidden"],
     deps = ["toolchains//:libllvm", "//crates/hirsel-llvm/bridge:checked-copy-static", ":compose"],
     preferred_linkage = "shared",
-    # The compiler loads this image, so it links at the installer's glibc floor.
-    exec_compatible_with = floor_exec(),
+    exec_compatible_with = llvm_engine_exec(),
     visibility = ["PUBLIC"],
 )
 
@@ -33,10 +32,9 @@ cxx_library(
     header_namespace = "",
     compiler_flags = COMPOSE_FLAGS,
     deps = ["toolchains//:libllvm"],
-    exported_linker_flags = ["-l:libstdc++.so.6"],
+    exported_linker_flags = llvm_cxx_runtime_flags(),
     preferred_linkage = "static",
-    # Its objects bind glibc symbols in the engine image (floor_exec).
-    exec_compatible_with = floor_exec(),
+    exec_compatible_with = llvm_engine_exec(),
 )
 
 cxx_binary(
@@ -58,10 +56,10 @@ cxx_binary(
 # Embed the actual shared artifact, with no link edge from the Rust compiler
 # binary to it or libLLVM. include! resolves the adjacent image at compile time.
 IMAGE_COMMAND = """mkdir -p "$OUT"
-cp "$(location :engine[shared])" "$OUT/engine.so"
-id=`readelf -n "$(location toolchains//:engine-llvm)" | awk '/Build ID:/ {print $3}'`
+cp "$(location :engine[shared])" "$OUT/@IMAGE@"
+id=`@IDENTITY@`
 test -n "$id" || exit 1
-printf '%s\\n' 'static COMPONENT: &[u8] = include_bytes!("engine.so");' \
+printf '%s\\n' 'static COMPONENT: &[u8] = include_bytes!("@IMAGE@");' \
     'const CARGO_ENGINE: Option<(&str, &str)> = None;' \
     "const LLVM_BUILD_ID: &str = \\"$id\\";" \
     'const LLVM_LIBRARY: &str = "@LLVM_SONAME@";' \
@@ -71,10 +69,12 @@ printf '%s\\n' 'static COMPONENT: &[u8] = include_bytes!("engine.so");' \
 genrule(
     name = "image",
     out = "OUT_DIR",
-    cmd = linux_llvm_for_target(lambda tree, host: IMAGE_COMMAND
-        .replace("@TREE@", tree)
-        .replace("@ENGINE_DIR@", host["llvm_engine_dir"])
-        .replace("@LLVM_SONAME@", host["llvm_library"].split("/")[-1])),
+    cmd = llvm_for_target(lambda target: IMAGE_COMMAND
+        .replace("@IMAGE@", "engine" + target.shared_suffix)
+        .replace("@IDENTITY@", llvm_identity_command(target, '"$(location toolchains//:engine-llvm)"'))
+        .replace("@TREE@", target.tree)
+        .replace("@ENGINE_DIR@", target.engine_dir)
+        .replace("@LLVM_SONAME@", target.soname)),
     visibility = ["PUBLIC"],
 )
 

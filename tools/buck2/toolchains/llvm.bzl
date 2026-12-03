@@ -1,51 +1,85 @@
 """The pinned LLVM 23.1.5 tree (tools/buck2/bootstrap_llvm.py) as action inputs."""
 
+load("@root//tools/buck2:platforms.bzl", "floor_exec")
 load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST", "HOSTS")
 load("@prelude//cxx:cxx_toolchain_types.bzl", "LinkerType")
 load("@prelude//toolchains:cxx.bzl", "CxxToolsInfo")
 
-# Kiln executes the tools in llvm-files. A cross-built compiler loads the
-# libraries for its own architecture, including when run from a copied tree.
-def linux_llvm_for_target(value):
-    configs = {"aarch64": "prelude//cpu:arm64", "x86_64": "DEFAULT"}
+def _llvm_target(triple, cxx_runtime, macho = False):
+    host = HOSTS[triple]
+    library = host["llvm_library"]
+    directory, soname = library.rsplit("/", 1)
+    return struct(
+        tree = "llvm-files" if triple == BUCK_HOST else "llvm-files-" + triple,
+        library = library,
+        soname = soname,
+        engine_dir = host.get("llvm_engine_dir", directory),
+        arch = triple.split("-")[0],
+        cxx_runtime = cxx_runtime,
+        shared_suffix = ".dylib" if macho else ".so",
+        macho = macho,
+    )
+
+# The tools in llvm-files run on the build host. The engine and the libraries it
+# links run on the compiler's target, including when they are cross-built.
+_LLVM_TARGETS = {
+    "x86_64": _llvm_target("x86_64-unknown-linux-gnu", "-l:libstdc++.so.6"),
+    "aarch64": _llvm_target("aarch64-unknown-linux-gnu", "-l:libstdc++.so.6"),
+    "macos": _llvm_target("aarch64-apple-darwin", "-lc++", macho = True),
+}
+
+def llvm_for_target(value):
     return select({
-        configs[target.split("-")[0]]: value(
-            "llvm-files" if target == BUCK_HOST else "llvm-files-" + target,
-            host,
-        )
-        for target, host in HOSTS.items()
-        if host["platform"].startswith("Linux-")
+        "prelude//os:macos": value(_LLVM_TARGETS["macos"]),
+        "DEFAULT": select({
+            "prelude//cpu:arm64": value(_LLVM_TARGETS["aarch64"]),
+            "DEFAULT": value(_LLVM_TARGETS["x86_64"]),
+        }),
     })
 
-def _floor_cpp_headers(tree, host):
-    include = "tools/buck2/toolchains/" + tree + "/sysroot/usr/include"
-    arch = host["platform"].split("-")[1]
+def llvm_cxx_runtime_flags():
+    return llvm_for_target(lambda target: [target.cxx_runtime])
+
+def llvm_engine_exec():
+    return llvm_for_target(lambda target: [] if target.macho else floor_exec())
+
+def llvm_identity_command(target, library):
+    if target.macho:
+        return ('"$(location toolchains//:llvm)/bin/llvm-objdump" --macho --private-headers ' +
+                library + " | awk '$1 == \"uuid\" {gsub(/-/, \"\", $2); print tolower($2)}'")
+    return "readelf -n " + library + " | awk '/Build ID:/ {print $3}'"
+
+def _floor_cpp_headers(target):
+    if target.macho:
+        return []
+    include = "tools/buck2/toolchains/" + target.tree + "/sysroot/usr/include"
     return [
         "-nostdinc++",
         "-isystem", include + "/c++/13",
-        "-isystem", include + "/" + arch + "-linux-gnu/c++/13",
+        "-isystem", include + "/" + target.arch + "-linux-gnu/c++/13",
+    ]
+
+def _llvm_cpp_headers(target):
+    if target.macho or target.arch == "aarch64":
+        return []
+    sysroot = "tools/buck2/toolchains/" + target.tree + "/sysroot"
+    include = sysroot + "/usr/include"
+    multiarch = include + "/x86_64-linux-gnu"
+    return [
+        "-nostdinc++",
+        "--sysroot=" + sysroot,
+        "-isystem", include + "/c++/13",
+        "-isystem", multiarch + "/c++/13",
+        "-isystem", include,
+        "-isystem", multiarch,
     ]
 
 def llvm_cxx_header_flags():
-    tree = "llvm-files" if BUCK_HOST == "x86_64-unknown-linux-gnu" else "llvm-files-x86_64-unknown-linux-gnu"
-    sysroot = "tools/buck2/toolchains/" + tree + "/sysroot"
-    include = sysroot + "/usr/include"
-    multiarch = include + "/x86_64-linux-gnu"
     return select({
         # LLVM includes <version>, which is absent from GCC 8's headers.
         # Keep the C and link paths pointed at the floor sysroot.
-        "root//tools/buck2:dist_glibc_floor": linux_llvm_for_target(_floor_cpp_headers),
-        "DEFAULT": select({
-            "prelude//cpu:arm64": [],
-            "DEFAULT": [
-                "-nostdinc++",
-                "--sysroot=" + sysroot,
-                "-isystem", include + "/c++/13",
-                "-isystem", multiarch + "/c++/13",
-                "-isystem", include,
-                "-isystem", multiarch,
-            ],
-        }),
+        "root//tools/buck2:dist_glibc_floor": llvm_for_target(_floor_cpp_headers),
+        "DEFAULT": llvm_for_target(_llvm_cpp_headers),
     })
 
 def _tree(ctx):

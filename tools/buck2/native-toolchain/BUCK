@@ -32,6 +32,14 @@ unpack_toolchain(
 
 [http_file(name = "link-kit-" + name.replace(":", "-"), urls = [pin["url"]], sha256 = pin["sha256"], size_bytes = pin["size"]) for name, pin in LINK_KIT.items()]
 
+genrule(
+    name = "macos-compiler-stubs",
+    out = "lib",
+    cmd = "python3 $(location :link-kit-source) darwin-compiler-stubs $OUT " +
+          "$(location :kit)/aarch64-apple-darwin/libSystem.tbd $(location :link-kit-libSystem-tbd) " +
+          "$(location root//:darwin-llvm-system-symbols) $(location root//:darwin-llvm-cxx-symbols)",
+)
+
 # libgcc_s is a host link input. Hirsel programs use the kit's LLVM unwind archive.
 RUNTIME_LINK_KIT = {name: pin for name, pin in LINK_KIT.items() if name != "libgcc:arm64"}
 [
