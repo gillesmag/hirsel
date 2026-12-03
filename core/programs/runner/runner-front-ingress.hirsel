@@ -137,11 +137,9 @@ type FrontEvent: send =
     | RelayedRowEnd(u64)
     | RelayOpen(RouteLeg)
     | RelayGone(LegId)
-    | H2LegOpen(H2RouteLeg)
-    | H2LegAbort(LegId, u64, u32, Sender[FrontEvent])
+    | MuxLegOpen(MuxRouteLeg)
+    | MuxLegAbort(LegId, MuxPeer)
     | H2Cmd(u64, H2FrontCmd)
-    | H3LegOpen(H3RouteLeg)
-    | H3LegAbort(LegId, u32, u64, Sender[H3FrontInbox])
     | MeasureFront(Sender[FrontChargeSample])
 
 pub type FrontChargeSample: send {
@@ -228,21 +226,6 @@ type ClientWriteSink: send =
     | H1Write(u64, u64, Sender[FrontEvent])
     | H2Write(u64, u32, Sender[FrontEvent])
     | H3Write(u32, u64, Sender[H3FrontInbox])
-
-type DrainingWork: send =
-    DrainingH2(u64, u32, Sender[FrontEvent])
-    | DrainingH3(u32, u64, Sender[H3FrontInbox])
-
-fn notify_draining_work(take work: DrainingWork) {
-    match take work {
-        DrainingH2(conn, stream, take owner) => {
-            let _ = channel.try_send(owner, H2Cmd(conn, H2WorkDone(stream)))
-        },
-        DrainingH3(conn, stream, take inbox) => {
-            let _ = channel.try_send(inbox, H3WorkDone(conn, stream))
-        },
-    }
-}
 
 fn send_read_order(sink: ClientReadSink, take order_in: ClientReadOrder) -> Result[(), ()] {
     match sink {
@@ -437,7 +420,7 @@ type FrontGroup {
     legs: Map[LegId, u64],
     routing: Option[FrontRouting],
     h2: Option[Box[H2FrontPool]],
-    draining_work: Map[u64, DrainingWork],
+    draining_work: Map[u64, MuxPeer],
     refusals: List[FrontRefusalSlot],
     refusing: u64,
     watermark: u64,
@@ -527,7 +510,7 @@ fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writ
         receipts: deque.new(), streams: map.new(), stream_order: list.new(), next_serial: 0u64,
         connection_id: id, peer, tick_at: int.saturating_add(start_ns, H2_TICK_NS),
         settings_at: int.saturating_add(start_ns, H2_SETTINGS_TIMEOUT_NS), stop_phase: NotStopping,
-        eof: false)
+        eof: false, active_gzip: 0u32)
     h2.engine.start(mut conn.c, mut conn.out)
     let wake = h2_conn_next_wake(conn, start_ns)
     h2p.next_deadline = order.min(h2p.next_deadline, wake)
@@ -926,7 +909,7 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
             out),
         Reusable(session) => {
             if let Some(take work) = map.remove(mut group.draining_work, session) {
-                notify_draining_work(take work)
+                mux_peer_send_work_done(take work)
             }
             let direct = match front_connection_of(group, session) {
                 Some(id) if map.contains(group.h1_readers, id) => Some(id),
@@ -973,7 +956,7 @@ fn front_finish_exchange(mut group: FrontGroup, session: u64, code: u16, out: Se
         return false
     }
     if let Some(take work) = map.remove(mut group.draining_work, session) {
-        notify_draining_work(take work)
+        mux_peer_send_work_done(take work)
     }
     front_place_close(mut group, session, code, out)
 }
@@ -1280,16 +1263,13 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
                 Some(id) => finish_front_client(mut group, id, out),
                 None => true,
             },
-            H2LegOpen(take leg) => admit_front_h2_leg(mut group, take leg, out),
-            H2LegAbort(leg, h2_conn, h2_stream, take h2_owner) => abort_front_h2_leg(mut group, leg,
-                h2_conn, h2_stream, take h2_owner, out),
+            MuxLegOpen(take leg) => admit_front_mux_leg(mut group, take leg, out),
+            MuxLegAbort(leg, take mux_peer) => abort_front_mux_leg(mut group, leg, take mux_peer,
+                out),
             H2Cmd(id, take cmd) => {
                 h2_on_cmd(mut group, id, take cmd)
                 true
             },
-            H3LegOpen(take leg) => admit_front_h3_leg(mut group, take leg, out),
-            H3LegAbort(leg, h3_conn, h3_stream, take h3_inbox) => abort_front_h3_leg(mut group, leg,
-                h3_conn, h3_stream, take h3_inbox, out),
             MeasureFront(take reply) => {
                 let sample = FrontChargeSample(free: place_charge_free(),
                     connections: map.len(group.connections), sessions: map.len(group.sessions),
@@ -1398,7 +1378,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
     }
     for s in draining_ids {
         if let Some(take work) = map.remove(mut group.draining_work, s) {
-            notify_draining_work(take work)
+            mux_peer_send_work_done(take work)
         }
     }
     // Close this inbox before telling other loops that their clients are gone, so two

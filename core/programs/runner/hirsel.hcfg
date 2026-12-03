@@ -90,6 +90,7 @@ pkg_v1.Package(
         ("runner-front-edge.hirsel", "runner"),
         ("runner-edge-feed.hirsel", "runner"),
         ("edge_protocol.hirsel", "edge_protocol"),
+        ("runner-front-mux.hirsel", "runner"),
         ("runner-front-h2.hirsel", "runner"),
         ("runner-front-h3.hirsel", "runner"),
         ("runner-http-relay.hirsel", "runner"),

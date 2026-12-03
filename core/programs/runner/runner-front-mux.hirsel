@@ -1,0 +1,655 @@
+// Module runner (Front H2/H3 HTTP-to-Place mux bridge): protocol-neutral translation
+// between multiplexed HTTP/2 / HTTP/3 request streams and the Front's HTTP/1.1 Place
+// exchange path (RFC 9218 priorities, request serialization, Place response parsing,
+// O(1) connection-scoped gzip gating, response header normalization, and unified
+// MuxRouteLeg / MuxPeer admission and A4 abort tracking).
+// ---------------------------------------------------------------------------------------
+// RFC 9218 Extensible Priorities (MOONSHOT A2 defaults + `Priority` header override).
+fn ascii_lower_byte(b: u8) -> u8 noalloc {
+    if b >= b'A' && b <= b'Z' {
+        b + 32u8
+    } else {
+        b
+    }
+}
+
+fn ends_with_ascii(haystack: Bytes, suffix: Bytes) -> bool noalloc {
+    let h = list.len(haystack)
+    let s = list.len(suffix)
+    if h < s {
+        return false
+    }
+    std.http1.equal_ascii(list.slice(haystack, h - s, h), suffix)
+}
+
+fn starts_with_bytes(haystack: Bytes, prefix: Bytes) -> bool noalloc {
+    let p = list.len(prefix)
+    list.len(haystack) >= p && list.slice(haystack, 0u64, p) == prefix
+}
+
+// Path prefix without query string.
+fn uri_path_end(uri: Bytes) -> u64 noalloc {
+    match list.find_byte(uri, 0u64, list.len(uri), b'?') {
+        Some(at) => at,
+        None => list.len(uri),
+    }
+}
+
+/// Default RFC 9218 urgency from route kind (MOONSHOT A2):
+/// - document (`GET`/`HEAD` HTML or root): urgency 1, non-incremental
+/// - scripts/modules/styles/wasm (`.js`, `.mjs`, `.css`, `.wasm`): urgency 2, non-incremental
+/// - subscriptions (`Accept: text/event-stream`): urgency 3, incremental
+/// - calls/API (`POST`/`PUT`/`PATCH`/`DELETE`, `/hirsel...`): urgency 3, non-incremental
+/// - images/fonts/media: urgency 5, incremental
+pub fn front_default_priority(method: Bytes, uri: Bytes, accept_events: bool) ->
+    h2.absprio.Priority {
+    if accept_events {
+        return h2.absprio.priority(3u8, true)
+    }
+    let is_get = method == b"GET" || method == b"HEAD"
+    if !is_get {
+        return h2.absprio.priority(3u8, false)
+    }
+    let path = list.slice(uri, 0u64, uri_path_end(uri))
+    if starts_with_bytes(path, b"/hirsel") || starts_with_bytes(path, b"/.hirsel/") {
+        return h2.absprio.priority(3u8, false)
+    }
+    if ends_with_ascii(path, b".js") || ends_with_ascii(path, b".mjs") || ends_with_ascii(path,
+        b".css") || ends_with_ascii(path, b".wasm") {
+        return h2.absprio.priority(2u8, false)
+    }
+    if ends_with_ascii(path, b".png") || ends_with_ascii(path, b".jpg") || ends_with_ascii(path,
+        b".jpeg") || ends_with_ascii(path, b".webp") || ends_with_ascii(path, b".avif") ||
+        ends_with_ascii(path, b".svg") || ends_with_ascii(path, b".ico") || ends_with_ascii(path,
+        b".gif") || ends_with_ascii(path, b".woff") || ends_with_ascii(path, b".woff2") ||
+        ends_with_ascii(path, b".ttf") || ends_with_ascii(path, b".otf") || ends_with_ascii(path,
+        b".mp4") || ends_with_ascii(path, b".webm") {
+        return h2.absprio.priority(5u8, true)
+    }
+    if path == b"/" || ends_with_ascii(path, b".html") || ends_with_ascii(path, b".htm") {
+        return h2.absprio.priority(1u8, false)
+    }
+    // Check whether the last segment has an extension; extensionless GET defaults to API/call
+    // unless it ends with '/'.
+    let n = list.len(path)
+    if n > 0u64 && path[n - 1u64] == b'/' {
+        return h2.absprio.priority(1u8, false)
+    }
+    h2.absprio.priority(3u8, false)
+}
+
+/// Effective RFC 9218 priority: route default overridden by any valid `Priority` header.
+pub fn front_route_priority(method: Bytes, uri: Bytes, accept_events: bool, priority_header: Option[
+    Bytes]) -> h2.absprio.Priority {
+    let base = front_default_priority(method, uri, accept_events)
+    match priority_header {
+        Some(hdr) => h2.absprio.parse_onto(hdr, base),
+        None => base,
+    }
+}
+
+/// Default RFC 9218 urgency from route kind for HTTP/3 (identical to HTTP/2).
+pub fn front_h3_default_priority(method: Bytes, uri: Bytes, accept_events: bool) ->
+    h3.absprio.Priority {
+    let p = front_default_priority(method, uri, accept_events)
+    h3.absprio.priority(p.urgency, p.incremental)
+}
+
+/// Effective RFC 9218 priority for HTTP/3: route default overridden by any valid `Priority`
+/// request header.
+pub fn front_h3_route_priority(method: Bytes, uri: Bytes, accept_events: bool,
+    priority_header: Option[Bytes]) -> h3.absprio.Priority {
+    let base = front_h3_default_priority(method, uri, accept_events)
+    match priority_header {
+        Some(hdr) => h3.absprio.parse_onto(hdr, base),
+        None => base,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Unified H2/H3 leg admission, A4 abort draining, and async Place resolution.
+type MuxPeer: send =
+    MuxH2Peer(u64, u32, Sender[FrontEvent])
+    | MuxH3Peer(u32, u64, Sender[H3FrontInbox])
+
+type MuxRouteLeg: send {
+    id: LegId,
+    opening: FrontHead,
+    peer: MuxPeer,
+}
+
+fn mux_peer_send_closed(take peer: MuxPeer) {
+    match take peer {
+        MuxH2Peer(conn, stream, take owner) => {
+            let _ = channel.try_send(owner, H2Cmd(conn, H2LegClosed(stream)))
+        },
+        MuxH3Peer(conn, stream, take inbox) => {
+            let _ = channel.try_send(inbox, H3LegClosed(conn, stream))
+        },
+    }
+}
+
+fn mux_peer_send_work_done(take peer: MuxPeer) {
+    match take peer {
+        MuxH2Peer(conn, stream, take owner) => {
+            let _ = channel.try_send(owner, H2Cmd(conn, H2WorkDone(stream)))
+        },
+        MuxH3Peer(conn, stream, take inbox) => {
+            let _ = channel.try_send(inbox, H3WorkDone(conn, stream))
+        },
+    }
+}
+
+fn mux_peer_send_assigned(peer: MuxPeer, session: u64) -> Result[(), ()] {
+    match peer {
+        MuxH2Peer(conn, stream, owner) => match channel.try_send(owner,
+            H2Cmd(conn, H2ReadOrder(stream, Assigned(session)))) {
+            Ok(()) => Ok(()),
+            Error(_) => Error(()),
+        },
+        MuxH3Peer(conn, stream, inbox) => match channel.try_send(inbox,
+            H3ReadOrder(conn, stream, Assigned(session))) {
+            Ok(()) => Ok(()),
+            Error(_) => Error(()),
+        },
+    }
+}
+
+fn mux_peer_sinks(take peer: MuxPeer) -> (ClientReadSink, ClientWriteSink) {
+    match take peer {
+        MuxH2Peer(conn, stream, take owner) => (H2Read(conn, stream, channel.sender(owner)),
+            H2Write(conn, stream, take owner)),
+        MuxH3Peer(conn, stream, take inbox) => (H3Read(conn, stream, channel.sender(inbox)),
+            H3Write(conn, stream, take inbox)),
+    }
+}
+
+type MuxResolveTarget: send =
+    ResolveH2(u64, u32, Sender[FrontEvent])
+    | ResolveH3(u64, u32, u64, Sender[H3FrontInbox])
+
+type MuxResolveJob: send {
+    target: MuxResolveTarget,
+    key: Bytes,
+    routing: Option[FrontRouting],
+    clock: Clock,
+    timeout_ms: u64,
+}
+
+fn front_mux_resolve_place_task(take job: MuxResolveJob) waits {
+    let MuxResolveJob(target: take target, key: take key, routing: take routing, clock,
+        timeout_ms) = take job
+    let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), timeout_ms))
+    let (origin, take answer) = resolve_front_place(routing, take key, None, until)
+    match take target {
+        ResolveH2(conn_id, stream_id, take owner) => {
+            let _ = channel.send(owner,
+                H2Cmd(conn_id, H2PlaceFound(stream_id, origin, take answer)))
+        },
+        ResolveH3(serial, conn_id, stream_id, take inbox) => {
+            let _ = channel.send(inbox,
+                H3PlaceFound(serial, conn_id, stream_id, origin, take answer))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Shared formatting, request translation, policy selection, and response normalization.
+fn front_mux_append_u16_decimal(mut out: Bytes, v: u16) {
+    let mut s = string.with_capacity(5u64)
+    string.push_u64(mut s, int.widen(v))
+    list.append(mut out, string.as_bytes(s))
+}
+
+fn front_mux_append_u64_decimal(mut out: Bytes, v: u64) {
+    let mut s = string.with_capacity(20u64)
+    string.push_u64(mut s, v)
+    list.append(mut out, string.as_bytes(s))
+}
+
+fn front_mux_append_chunked_piece(mut out: Bytes, data: Bytes) {
+    if list.len(data) == 0u64 {
+        return
+    }
+    let mut prefix: Bytes = list.with_capacity(20u64)
+    std.http_writer.chunk_prefix(mut prefix, list.len(data))
+    list.append(mut out, prefix)
+    list.append(mut out, data)
+    list.append(mut out, b"\r\n")
+}
+
+fn front_mux_drop_buf(mut buf: Bytes, n: u64) {
+    list.drop_prefix(mut buf, n)
+    if list.len(buf) == 0u64 {
+        buf = list.new()
+    }
+}
+
+fn front_mux_pop_req_slice(mut buf: Bytes, mut credit: u64) -> Option[(Bytes, u64)] {
+    let n = list.len(buf)
+    if n == 0u64 || credit == 0u64 {
+        return None
+    }
+    let take_n = order.min(n, credit)
+    let part: Bytes = clone(list.slice(buf, 0u64, take_n))
+    front_mux_drop_buf(mut buf, take_n)
+    credit -= take_n
+    Some((take part, take_n))
+}
+
+fn front_mux_retry_after(status: u16) -> Option[Bytes] {
+    if status == 429u16 || status == 503u16 {
+        Some(b"1")
+    } else {
+        None
+    }
+}
+
+fn front_mux_is_sensitive_response_header(lower_name: Bytes) -> bool noalloc {
+    lower_name == string.as_bytes("set-cookie") || lower_name == string.as_bytes("authorization")
+}
+
+fn front_mux_opening(source_peer: Addr, take method: Bytes, take uri: Bytes, accepted: u64,
+    trace: Option[std.telemetry.Context]) -> FrontHead {
+    FrontHead(peer: host_front_peer(source_peer), method: take method, uri: take uri,
+        route_key: None, accepted, trace, caller: None, credential: list.new())
+}
+
+fn front_mux_strip_head_prefix(method: Bytes, take head: Bytes, prefix: u64) -> Bytes {
+    if prefix == 0u64 {
+        return take head
+    }
+    let at = list.len(method) + 1u64
+    let n = list.len(head)
+    if at + prefix >= n {
+        return take head
+    }
+    let mut rewritten: Bytes = list.with_capacity(n - prefix)
+    list.append(mut rewritten, list.slice(head, 0u64, at))
+    list.append(mut rewritten, list.slice(head, at + prefix, n))
+    take rewritten
+}
+
+type MuxParsedRequest {
+    trace: Option[std.telemetry.Context],
+    method: Bytes,
+    path: Bytes,
+    authority: Option[Bytes],
+    accept_events: bool,
+    priority_header: Option[Bytes],
+    has_content_length: bool,
+    gzip: bool,
+    // Synthesized HTTP/1.1 request head bytes (excluding body).
+    http1_head: Bytes,
+}
+
+type MuxReqAccum {
+    authority: Option[Bytes],
+    has_host: bool,
+    has_content_length: bool,
+    trace: Option[std.telemetry.Context],
+    seen_trace: bool,
+    accept_events: bool,
+    priority_combined: Bytes,
+    has_priority: bool,
+    weights: std.http1.EncodingWeights,
+    cookie_joined: Bytes,
+    headers: Bytes,
+}
+
+fn front_mux_req_accum(take authority: Option[Bytes]) -> MuxReqAccum {
+    MuxReqAccum(authority: take authority, has_host: false, has_content_length: false, trace: None,
+        seen_trace: false, accept_events: false, priority_combined: list.new(), has_priority: false,
+        weights: std.http1.encoding_weights(), cookie_joined: list.new(), headers: list.new())
+}
+
+// Accumulate one non-pseudo HTTP/2 or HTTP/3 request field into `acc`.
+// Joins multiple `cookie` fields with `; ` (RFC 9113 §8.2.3 / RFC 9114 §4.2) and multiple
+// `priority` fields with `,` (RFC 9110 §5.3), and validates `host` against `:authority`.
+fn front_mux_req_field(mut acc: MuxReqAccum, nm: Bytes, val: Bytes) -> Result[(), u16] {
+    if nm == b"host" {
+        if acc.has_host {
+            return Error(400u16)
+        }
+        if let Some(auth) = view acc.authority {
+            if !std.http1.equal_ascii(auth, val) {
+                return Error(400u16)
+            }
+        }
+        acc.has_host = true
+    } else if nm == b"content-length" {
+        acc.has_content_length = true
+    } else if nm == b"accept" {
+        if std.http1.contains(val, b"text/event-stream") {
+            acc.accept_events = true
+        }
+    } else if nm == b"accept-encoding" {
+        std.http1.accept_encoding(mut acc.weights, val)
+    } else if nm == b"traceparent" {
+        acc.trace = if acc.seen_trace {
+            None
+        } else {
+            parse_traceparent(val)
+        }
+        acc.seen_trace = true
+    } else if nm == b"priority" {
+        if acc.has_priority {
+            list.push(mut acc.priority_combined, b',')
+        }
+        list.append(mut acc.priority_combined, val)
+        acc.has_priority = true
+    } else if nm == b"cookie" {
+        if list.len(acc.cookie_joined) > 0u64 {
+            list.append(mut acc.cookie_joined, b"; ")
+        }
+        list.append(mut acc.cookie_joined, val)
+        return Ok(())
+    }
+    list.append(mut acc.headers, nm)
+    list.append(mut acc.headers, b": ")
+    list.append(mut acc.headers, val)
+    list.append(mut acc.headers, b"\r\n")
+    Ok(())
+}
+
+fn front_mux_req_finish(take acc: MuxReqAccum, take method: Bytes, take path: Bytes,
+    end_stream: bool) -> Result[MuxParsedRequest, u16] {
+    if method == b"CONNECT" {
+        return Error(501u16)
+    }
+    if !acc.has_host && none(acc.authority) {
+        return Error(400u16)
+    }
+    let MuxReqAccum(authority: take authority, has_host, has_content_length, trace, seen_trace: _,
+        accept_events, priority_combined: take priority_combined, has_priority, weights,
+        cookie_joined: take cookie_joined, headers: take headers) = take acc
+    let mut head: Bytes = list.with_capacity(list.len(method) + list.len(path) + list.len(headers) +
+        list.len(cookie_joined) + 128u64)
+    list.append(mut head, method)
+    list.push(mut head, b' ')
+    list.append(mut head, path)
+    list.append(mut head, b" HTTP/1.1\r\n")
+    if !has_host {
+        if let Some(auth) = view authority {
+            list.append(mut head, b"host: ")
+            list.append(mut head, auth)
+            list.append(mut head, b"\r\n")
+        }
+    }
+    list.append(mut head, headers)
+    if list.len(cookie_joined) > 0u64 {
+        list.append(mut head, b"cookie: ")
+        list.append(mut head, cookie_joined)
+        list.append(mut head, b"\r\n")
+    }
+    if !end_stream && !has_content_length {
+        list.append(mut head, b"transfer-encoding: chunked\r\n")
+    }
+    list.append(mut head, b"\r\n")
+    let priority_header: Option[Bytes] = if has_priority {
+        Some(take priority_combined)
+    } else {
+        None
+    }
+    Ok(MuxParsedRequest(trace, method: take method, path: take path, authority: take authority,
+        accept_events, priority_header: take priority_header, has_content_length,
+        gzip: front_wants_gzip(weights), http1_head: take head))
+}
+
+fn front_mux_select_request(binding: Option[EdgeBinding], peer: Addr, clock: Clock, routing: Option[
+    FrontRouting], mut req: MuxParsedRequest) -> Result[Option[EdgeRequestPolicy], u16] waits {
+    let Some(b) = view binding else {
+        return Ok(None)
+    }
+    let mut head = std.http1.head()
+    if std.http1.request(req.http1_head, mut head) != Complete {
+        return Error(400u16)
+    }
+    let selected = edge_request_policy(b, req.http1_head, head, peer, clock, routing)?
+    if !edge_request_headers(mut req.http1_head, mut head, selected) {
+        return Error(400u16)
+    }
+    Ok(Some(take selected))
+}
+
+fn front_mux_resolve_challenge(routing: Option[FrontRouting], take token: Bytes, clock: Clock) -> (
+    u16, Option[Bytes], Bytes, Option[Bytes]) waits {
+    let until = At(clock, int.saturating_add(host.mono_ns(clock), EDGE_CHALLENGE_NS))
+    match resolve_challenge(routing, take token, until) {
+        ChallengeFound(take answer) => (200u16, Some(b"application/octet-stream"), take answer,
+            None),
+        ChallengeMissing => (404u16, None, b"", None),
+        ChallengeUnavailable => (503u16, None, b"", Some(b"1")),
+    }
+}
+
+// Normalize a parsed HTTP/1.1 response head into lowercase protocol-neutral fields,
+// stripping hop-by-hop headers, weakening ETags on dynamic gzip, and appending
+// content-encoding / vary / alt-svc as needed.
+fn front_mux_emit_response_fields(raw: Bytes, head: std.http1.Head, mode: FrontEncoding,
+    alt_svc: Option[Bytes], push_field: scoped fn(Bytes, Bytes, bool)) {
+    let mut lower: Bytes = list.new()
+    for i in 0u64 .. head.count {
+        let field = head.fields[i]
+        let nm = list.slice(raw, field.name.start, field.name.end)
+        let val = list.slice(raw, field.value.start, field.value.end)
+        list.clear(mut lower)
+        for b in nm {
+            list.push(mut lower, ascii_lower_byte(b))
+        }
+        if h2_is_hop_by_hop(lower) || front_encoding_omit(mode, lower) {
+            continue
+        }
+        let sensitive = front_mux_is_sensitive_response_header(lower)
+        if front_encoding_weakens(mode, lower, val) {
+            let mut weak: Bytes = list.with_capacity(list.len(val) + 2u64)
+            list.append(mut weak, b"W/")
+            list.append(mut weak, val)
+            push_field(lower, weak, sensitive)
+        } else {
+            push_field(lower, val, sensitive)
+        }
+    }
+    if mode == GzipEncoding {
+        push_field(b"content-encoding", b"gzip", false)
+    }
+    if mode != Unchanged && !front_encoding_has_vary(raw, head) {
+        push_field(b"vary", b"Accept-Encoding", false)
+    }
+    if head.status >= 200u16 {
+        if let Some(val) = alt_svc {
+            if !front_has_header(raw, head, b"alt-svc") {
+                push_field(b"alt-svc", val, false)
+            }
+        }
+    }
+}
+
+fn front_mux_emit_status_fields(content_type: Option[Bytes], body_len: u64, retry_after: Option[
+    Bytes], push_field: scoped fn(Bytes, Bytes)) {
+    if let Some(ct) = content_type {
+        push_field(b"content-type", ct)
+    }
+    if let Some(ra) = retry_after {
+        push_field(b"retry-after", ra)
+    }
+    let mut len_bytes: Bytes = list.with_capacity(20u64)
+    front_mux_append_u64_decimal(mut len_bytes, body_len)
+    push_field(b"content-length", len_bytes)
+}
+
+// ---------------------------------------------------------------------------------------
+// Shared Place HTTP/1.1 response parser, O(1) connection-scoped gzip gating, and body decode.
+type MuxRespHead {
+    head: std.http1.Head,
+    cursor: std.http1.Cursor,
+}
+
+type MuxRespOutcome: key = MuxRespOk | MuxRespUpgrade101 | MuxRespError
+
+fn front_mux_drop_gzip(mut gzip_slot: Option[Box[FrontGzip]], mut active_gzip: u32) {
+    if !none(replace(mut gzip_slot, None)) {
+        active_gzip -= 1u32
+    }
+}
+
+fn front_mux_finish_gzip(mut gzip_slot: Option[Box[FrontGzip]], mut active_gzip: u32,
+    mut send_buf: Bytes) -> bool {
+    if let Some(take gzip) = replace(mut gzip_slot, None) {
+        active_gzip -= 1u32
+        let mut active = take gzip
+        return front_gzip_to_buffer(mut active, b"", true, mut send_buf)
+    }
+    true
+}
+
+fn front_mux_finish_body_eof(mut resp_decoder_slot: Option[Box[std.http.Decoder]],
+    mut gzip_slot: Option[Box[FrontGzip]], mut active_gzip: u32, mut send_buf: Bytes) -> bool {
+    let Some(take dec_box) = replace(mut resp_decoder_slot, None) else {
+        front_mux_drop_gzip(mut gzip_slot, mut active_gzip)
+        return false
+    }
+    let mut dec = box.unbox(take dec_box)
+    if let Ok(()) = std.http.body_eof(mut dec) {
+        return front_mux_finish_gzip(mut gzip_slot, mut active_gzip, mut send_buf)
+    }
+    front_mux_drop_gzip(mut gzip_slot, mut active_gzip)
+    false
+}
+
+fn front_mux_consume_response(mut resp_head_done: bool, mut resp_headers_sent: bool,
+    mut resp_body_done: bool, is_head: bool, gzip_wanted: bool, policy: Option[EdgeResponsePolicy],
+    mut resp_buf: Bytes, mut resp_head_slot: Option[Box[MuxRespHead]],
+    mut resp_decoder_slot: Option[Box[std.http.Decoder]], mut gzip_slot: Option[Box[FrontGzip]],
+    mut active_gzip: u32, mut send_buf: Bytes, data: Bytes, send_headers: scoped fn(Bytes,
+    std.http1.Head, FrontEncoding, bool) -> bool) -> MuxRespOutcome {
+    list.append(mut resp_buf, data)
+    while !resp_head_done {
+        let MuxRespHead(head: take h0, cursor: take c0) = match replace(mut resp_head_slot, None) {
+            Some(take boxed) => box.unbox(take boxed),
+            None => MuxRespHead(head: std.http1.head(), cursor: std.http1.response_cursor()),
+        }
+        let mut resp_head = take h0
+        let mut resp_cursor = take c0
+        match std.http1.resume(resp_buf, mut resp_head, mut resp_cursor) {
+            Partial => {
+                resp_head_slot = Some(
+                    box.new(MuxRespHead(head: take resp_head, cursor: take resp_cursor)))
+                return MuxRespOk
+            },
+            Bad => {
+                front_mux_drop_gzip(mut gzip_slot, mut active_gzip)
+                return MuxRespError
+            },
+            TooLarge => {
+                front_mux_drop_gzip(mut gzip_slot, mut active_gzip)
+                return MuxRespError
+            },
+            Complete => {
+                let status = resp_head.status
+                if status == 101u16 {
+                    front_mux_drop_gzip(mut gzip_slot, mut active_gzip)
+                    return MuxRespUpgrade101
+                }
+                if status < 200u16 {
+                    if !send_headers(resp_buf, resp_head, Unchanged, false) {
+                        front_mux_drop_gzip(mut gzip_slot, mut active_gzip)
+                        return MuxRespError
+                    }
+                    front_mux_drop_buf(mut resp_buf, resp_head.end)
+                    continue
+                }
+                if let Some(p) = policy {
+                    if !edge_response_headers(mut resp_buf, mut resp_head, p) {
+                        front_mux_drop_gzip(mut gzip_slot, mut active_gzip)
+                        return MuxRespError
+                    }
+                }
+                let Ok(framing) = std.http.response_framing(resp_buf, view resp_head, is_head,
+                    0xffffffffffffffffu64) else {
+                    front_mux_drop_gzip(mut gzip_slot, mut active_gzip)
+                    return MuxRespError
+                }
+                let empty_body = match framing {
+                    Empty => true,
+                    ContentLength(0u64) => true,
+                    _ => false,
+                }
+                let wanted = front_encoding(resp_buf, resp_head, framing, gzip_wanted)
+                let mut mode = wanted
+                if wanted == GzipEncoding {
+                    if active_gzip == 0u32 && none(gzip_slot) {
+                        if let Some(take encoder) = front_gzip() {
+                            gzip_slot = Some(box.new(take encoder))
+                            active_gzip += 1u32
+                        }
+                    }
+                    if none(gzip_slot) {
+                        mode = VaryEncoding
+                    }
+                }
+                if !send_headers(resp_buf, resp_head, mode, empty_body) {
+                    front_mux_drop_gzip(mut gzip_slot, mut active_gzip)
+                    return MuxRespError
+                }
+                resp_headers_sent = true
+                resp_head_done = true
+                front_mux_drop_buf(mut resp_buf, resp_head.end)
+                if empty_body {
+                    resp_decoder_slot = None
+                    resp_body_done = true
+                    return MuxRespOk
+                }
+                resp_decoder_slot = Some(box.new(
+                    std.http.decoder(framing, resp_head, 0xffffffffffffffffu64,
+                    std.http1.HEAD_MAX)))
+            },
+        }
+    }
+    while !resp_body_done {
+        let Some(take dec_box) = replace(mut resp_decoder_slot, None) else {
+            front_mux_drop_gzip(mut gzip_slot, mut active_gzip)
+            return MuxRespError
+        }
+        let mut dec = box.unbox(take dec_box)
+        match std.http.decode(mut dec, resp_buf) {
+            More => {
+                front_mux_drop_buf(mut resp_buf, dec.used)
+                resp_decoder_slot = Some(box.new(take dec))
+                break
+            },
+            Data(span) => {
+                let mut gzip_failed = false
+                {
+                    let payload = list.slice(resp_buf, span.start, span.end)
+                    if let Some(mut gzip) = gzip_slot {
+                        if !front_gzip_to_buffer(mut gzip, payload, false, mut send_buf) {
+                            gzip_failed = true
+                        }
+                    } else {
+                        list.append(mut send_buf, payload)
+                    }
+                }
+                if gzip_failed {
+                    front_mux_drop_gzip(mut gzip_slot, mut active_gzip)
+                    return MuxRespError
+                }
+                front_mux_drop_buf(mut resp_buf, dec.used)
+                resp_decoder_slot = Some(box.new(take dec))
+            },
+            Done => {
+                front_mux_drop_buf(mut resp_buf, dec.used)
+                resp_body_done = true
+                if !front_mux_finish_gzip(mut gzip_slot, mut active_gzip, mut send_buf) {
+                    return MuxRespError
+                }
+                return MuxRespOk
+            },
+            Failed(_) => {
+                front_mux_drop_gzip(mut gzip_slot, mut active_gzip)
+                return MuxRespError
+            },
+        }
+    }
+    MuxRespOk
+}

@@ -187,3 +187,174 @@ fn front_hot_session_starves_neither_a_cold_one_nor_a_deadline(n: Net, c: Clock,
         _ => Error(7u64),
     }
 }
+
+fn mux_law_check_h2_order(conn: H2FrontConn) -> Result[(), String] {
+    if list.len(conn.stream_order) != map.len(conn.streams) {
+        return Error("stream_order length diverged from streams map")
+    }
+    for (sid, s) in conn.streams {
+        let idx: u64 = int.widen(s.order_idx)
+        if idx >= list.len(conn.stream_order) || conn.stream_order[idx] != sid {
+            return Error("stream order_idx mismatch after swap-remove")
+        }
+    }
+    Ok(())
+}
+
+/// bug: O(1) swap-remove `order_idx` drifts on interleaved stream retirement, or O(1)
+/// `active_gzip` counter leaks on reset, header-send error, or truncated-body EOF and
+/// permanently disables dynamic gzip on the connection.
+/// oracle: `conn.stream_order[s.order_idx] == s.id` holds after every removal (first,
+/// middle, last, down to empty), and `conn.active_gzip` returns to 0 on every finish,
+/// reset, send-header failure, or truncated EOF so later streams can still compress.
+@test
+fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
+    let cfg = h2_front_defaults(16u64)
+    let limits = h2_front_limits(cfg)
+    let Ok(take pool0) = h2.engine.stream_pool(16u64, 16u64) else {
+        return Error("could not allocate stream pool")
+    }
+    let mut pool = take pool0
+    let Ok(take scratch0) = h2.engine.scratch(limits) else {
+        return Error("could not allocate scratch")
+    }
+    let mut scratch = take scratch0
+    let Ok(take engine) = h2.engine.new(Server, limits, pool) else {
+        return Error("could not create h2 engine")
+    }
+    let mut conn = H2FrontConn(edge: None, c: take engine, out: list.new(), out_written: 0u64,
+        plain_writer: false, write_blocked: false, queued: false, receipts: deque.new(),
+        streams: map.new(), stream_order: list.new(), next_serial: 0u64, connection_id: 1u64,
+        peer: std.net.localhost(0u16), tick_at: H2_NEVER_NS, settings_at: H2_NEVER_NS,
+        stop_phase: NotStopping, eof: false, active_gzip: 0u32)
+    h2.engine.start(mut conn.c, mut conn.out)
+    // Open 8 streams through the engine so state transitions are real.
+    let mut flight: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    list.append(mut flight, h2_law_raw_frame(4u8, 0u8, 0u32, b""))
+    for i in 0u64 .. 8u64 {
+        let sid: u32 = int.narrow(i * 2u64 + 1u64)
+        h2_law_headers(mut flight, sid, true, h2_law_block(b"/z", b"localhost"))
+    }
+    let mut at = 0u64
+    loop {
+        match h2.engine.receive(mut conn.c, mut pool, flight, mut at, mut scratch, mut conn.out) {
+            Ok(NeedMore) => break,
+            Ok(_) => {},
+            Error(_) => return Error("engine receive failed"),
+        }
+    }
+    let (ev_tx, _ev_rx): (Sender[FrontEvent], Receiver[FrontEvent]) = channel.new(16u64)
+    for i in 0u64 .. 8u64 {
+        let sid: u32 = int.narrow(i * 2u64 + 1u64)
+        let s = h2_new_stream(None, sid, StreamActive, false, false, true, list.new(), (0u64, 1u64,
+            i + 1u64), Some(channel.sender(ev_tx)), None, true, false)
+        h2_insert_stream(mut conn, take s)
+        mux_law_check_h2_order(conn)?
+    }
+    // 1. Stream 1 opens a compressible 1024-byte response (headers only) -> active_gzip == 1.
+    let head_1024 = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1024\r\n\r\n"
+    let Some(take s1_box) = map.remove(mut conn.streams, 1u32) else {
+        return Error("missing stream 1")
+    }
+    let mut s1 = box.unbox(take s1_box)
+    if !none(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s1, head_1024)) {
+        return Error("stream 1 header consume failed")
+    }
+    map.insert(mut conn.streams, 1u32, box.new(take s1))
+    if conn.active_gzip != 1u32 {
+        return Error("expected active_gzip == 1 after stream 1 headers")
+    }
+    // 2. Concurrent stream 3 must not allocate a second gzip encoder -> active_gzip stays 1.
+    let Some(take s3_box) = map.remove(mut conn.streams, 3u32) else {
+        return Error("missing stream 3")
+    }
+    let mut s3 = box.unbox(take s3_box)
+    if !none(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s3, head_1024)) {
+        return Error("stream 3 header consume failed")
+    }
+    let s3_has_gz = match view s3.out {
+        Some(o) => !none(o.gzip),
+        None => false,
+    }
+    map.insert(mut conn.streams, 3u32, box.new(take s3))
+    if s3_has_gz || conn.active_gzip != 1u32 {
+        return Error("concurrent stream 3 should not allocate second gzip encoder")
+    }
+    // 3. Reset stream 1 mid-body -> active_gzip must drop back to 0 immediately.
+    h2_on_wire_reset(mut conn, mut pool, channel.sender(ev_tx), 1u32)
+    if conn.active_gzip != 0u32 {
+        return Error("active_gzip leaked after stream 1 wire reset")
+    }
+    // 4. Stream 5 now acquires gzip, streams 1024 bytes, finishes -> active_gzip returns to 0.
+    let Some(take s5_box) = map.remove(mut conn.streams, 5u32) else {
+        return Error("missing stream 5")
+    }
+    let mut s5 = box.unbox(take s5_box)
+    if !none(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s5, head_1024)) {
+        return Error("stream 5 header consume failed")
+    }
+    if conn.active_gzip != 1u32 {
+        return Error("stream 5 did not acquire gzip after stream 1 reset")
+    }
+    let mut body_1024: Bytes = list.with_capacity(1024u64)
+    list.fill(mut body_1024, 1024u64, b'a')
+    if !none(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s5, body_1024)) {
+        return Error("stream 5 body consume failed")
+    }
+    map.insert(mut conn.streams, 5u32, box.new(take s5))
+    if conn.active_gzip != 0u32 {
+        return Error("active_gzip did not return to 0 after stream 5 completion")
+    }
+    // 5. Failing send_headers right after gzip allocation must roll back active_gzip to 0.
+    let mut err_head_done = false
+    let mut err_headers_sent = false
+    let mut err_body_done = false
+    let mut err_buf: Bytes = list.new()
+    let mut err_head: Option[Box[MuxRespHead]] = None
+    let mut err_dec: Option[Box[std.http.Decoder]] = None
+    let mut err_gz: Option[Box[FrontGzip]] = None
+    let mut err_active = 0u32
+    let mut err_send: Bytes = list.new()
+    let fail_res = front_mux_consume_response(mut err_head_done, mut err_headers_sent,
+        mut err_body_done, false, true, None, mut err_buf, mut err_head, mut err_dec, mut err_gz,
+        mut err_active, mut err_send, head_1024, scoped fn(raw: Bytes, head: std.http1.Head,
+        mode: FrontEncoding, empty: bool) -> bool {
+        false
+    })
+    if fail_res != MuxRespError || err_active != 0u32 || !none(err_gz) {
+        return Error("active_gzip leaked on send_headers failure")
+    }
+    // 6. Truncated EOF with active gzip must decrement active_gzip back to 0.
+    let mut eof_active = 0u32
+    let mut eof_gz: Option[Box[FrontGzip]] = None
+    let mut eof_head_done = false
+    let mut eof_headers_sent = false
+    let mut eof_body_done = false
+    let mut eof_buf: Bytes = list.new()
+    let mut eof_head: Option[Box[MuxRespHead]] = None
+    let mut eof_dec: Option[Box[std.http.Decoder]] = None
+    let mut eof_send: Bytes = list.new()
+    let ok_res = front_mux_consume_response(mut eof_head_done, mut eof_headers_sent,
+        mut eof_body_done, false, true, None, mut eof_buf, mut eof_head, mut eof_dec, mut eof_gz,
+        mut eof_active, mut eof_send, head_1024, scoped fn(raw: Bytes, head: std.http1.Head,
+        mode: FrontEncoding, empty: bool) -> bool {
+        true
+    })
+    if ok_res != MuxRespOk || eof_active != 1u32 {
+        return Error("expected active_gzip == 1 before truncated EOF")
+    }
+    let eof_ok = front_mux_finish_body_eof(mut eof_dec, mut eof_gz, mut eof_active, mut eof_send)
+    if eof_ok || eof_active != 0u32 || !none(eof_gz) {
+        return Error("active_gzip leaked on truncated body EOF")
+    }
+    // 7. Interleaved swap-remove across middle, first, last, and remaining streams.
+    for sid in [7u32, 1u32, 15u32, 9u32, 3u32, 13u32, 5u32, 11u32] {
+        h2_retire_stream(mut conn, mut pool, sid)
+        mux_law_check_h2_order(conn)?
+    }
+    if list.len(conn.stream_order) != 0u64 || map.len(conn.streams) != 0u64 {
+        return Error("streams not empty after retiring all 8 streams")
+    }
+    h2.engine.discard_streams(mut conn.c, mut pool)
+    Ok(())
+}
