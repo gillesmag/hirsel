@@ -1598,7 +1598,7 @@ fn registration(name: String, store_dir: String) -> operator.Registration {
     operator.Registration(name: string.from(name), tenant: "t", workdir: string.from(name),
         trusted: true, listen: "127.0.0.1:0", store: string.from(store_dir), memory: None,
         args: list.new(), record: None, fronts: list.new(), packages: list.new(),
-        classes: list.new(), desired: b"test desired policy")
+        classes: list.new(), desired: b"test desired policy", assets: None)
 }
 
 // Where in the rig's requests group `name` was first bound and first admitted, and whether

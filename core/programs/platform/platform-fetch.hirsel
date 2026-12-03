@@ -18,6 +18,7 @@ fn frame_tag(w: launcher.Wanted) -> Option[(u8, String, Bytes)] {
         ValueKey(h) => Some((5u8, "value", clone(h))),
         BlobKey(_) => None,
         RecipeKey(_) => None,
+        AssetBlobKey(_) => None,
     }
 }
 

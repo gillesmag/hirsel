@@ -765,6 +765,15 @@ public descendants of a private prefix are refused. Replacing a release may
 change its class declaration. Changing an existing group binding requires a new
 group.
 
+A `Deploy` or `StackMember` (for `Root` or `Job` roles; not `Template`) may declare
+`assets: Some([Asset(from: "web/build", to: "web")])` to stage local static-asset
+directories into `<workdir>/<to>` on the host before release admission. Asset paths
+preserve dot-prefixed directories and files (such as `.svelte-kit/` and
+`.well-known/`), are streamed content-addressed and decoupled from
+`host.operator.source_bytes`, reject symlinks and path traversal, and are
+materialized read-only (`0o444` files, `0o555` directories). A `StackMember` cannot
+declare `assets` when its embedded `Package.deploy` already declares `assets`.
+
 Desired rows are keyed by member name (by package name for a standalone Place).
 Their SHA-256 covers the UTF-8 JSON encoding of the pair
 `["hirsel.deploy.desired.v1", rows]`, with object keys in sorted order and HCFG

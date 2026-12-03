@@ -147,7 +147,8 @@ pub type RequestRow: codec + send {
     approved_entries: Option[List[operator.EntryLine]],
     fates: Option[places.Fates],
     shown: List[runner.TriggerScanRow],
-    gate: Option[launcher.Green]
+    gate: Option[launcher.Green],
+    assets_staged: bool
 }
 
 // A recording pin (launch.md "Host assembly"): the assembly record a recorded serving
@@ -1150,6 +1151,9 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             take child)),
         JournalEnded(incarnation, _) => journal_ended(mut h, incarnation, now.mono_ns),
         WorkerBucketInstalled(conn, opened) => worker_bucket_installed(mut h, conn, opened),
+        AssetsNeed(a, digests, done) => assets_needed(mut h, a, digests, done),
+        AssetsStaged(a) => assets_staged(mut h, a, now, mut out),
+        AssetsFailed(a, why) => assets_failed(mut h, a, why),
         OperatorOffer(_, _, _) => (), // platform_main opens the private handoff.
         RestoreResult(conn, raw) => restore_reply(mut h, conn, raw),
         LinkEnded(incarnation, fin) => link_ended(mut h, incarnation, fin, now.mono_ns),

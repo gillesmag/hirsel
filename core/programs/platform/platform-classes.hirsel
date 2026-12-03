@@ -599,7 +599,7 @@ fn class_hold(mut h: Host, conn: u64, principal: OperatorIdentity, d: Bytes, g: 
         begin: clone(canonical), group: clone(g), input: clone(requested),
         attempt: launcher.Attempt(hi: 0u64, lo: 0u64), deadline_ms: 0u64, status: Held(take facts),
         approved: launcher.no_grants(), admission_plan: None, prepared_plan: None, entries: None,
-        approved_entries: None, fates: None, shown: list.new(), gate: None)
+        approved_entries: None, fates: None, shown: list.new(), gate: None, assets_staged: false)
     let saved = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(proposal)),

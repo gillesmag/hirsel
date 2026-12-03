@@ -478,3 +478,105 @@ fn deployment_desired_rows_exclude_the_host_environment() {
         "Clock"
     );
 }
+
+#[test]
+fn deploy_assets_schema_and_lowering() {
+    hirsel_core_eval::validate::install();
+    let limits = Limits::default();
+    let pkg = |assets: &str| {
+        format!(
+            r#"pkg_v1.Package(
+    name: "local/web",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [],
+    program: Some(Program(grants: Some([Clock]))),
+    deploy: Some(Deploy(places: [], assets: {assets})),
+)"#
+        )
+    };
+    let ok_doc = pkg(
+        r#"Some([Asset(from: ".work/web", to: "web"), Asset(from: "public", to: "static/files")])"#,
+    );
+    let parsed = pkg_v1::Package::read(ok_doc.as_bytes(), limits).unwrap();
+    let assets = parsed.deploy.unwrap().assets.unwrap();
+    assert_eq!(assets.len(), 2);
+    assert_eq!(assets[0].from, ".work/web");
+    assert_eq!(assets[0].to, "web");
+    assert_eq!(assets[1].to, "static/files");
+
+    // Invalid `from` / `to` cases refused by built-in validator.
+    for bad in [
+        r#"Some([Asset(from: "", to: "web")])"#,
+        r#"Some([Asset(from: "web", to: "")])"#,
+        r#"Some([Asset(from: "web", to: "/etc/web")])"#,
+        r#"Some([Asset(from: "web", to: "../escape")])"#,
+        r#"Some([Asset(from: "web", to: "a/../b")])"#,
+        r#"Some([Asset(from: "web", to: "a/./b")])"#,
+        r#"Some([Asset(from: "web", to: "a\\b")])"#,
+        r#"Some([Asset(from: "web", to: "a/")])"#,
+        r#"Some([Asset(from: "a", to: "web"), Asset(from: "b", to: "web")])"#,
+        r#"Some([Asset(from: "a", to: "web"), Asset(from: "b", to: "web/sub")])"#,
+        r#"Some([Asset(from: "a", to: "web/sub"), Asset(from: "b", to: "web")])"#,
+    ] {
+        let doc = pkg(bad);
+        assert!(
+            pkg_v1::Package::read(doc.as_bytes(), limits).is_err(),
+            "expected schema refusal for {bad}"
+        );
+    }
+
+    // StackMember.assets propagates to package.deploy.assets during lowering; conflicts are refused.
+    let recipe = "1".repeat(64);
+    let stack = format!(
+        r#"pkg_v1.Stack(
+    members: [
+        ("hub", StackMember(
+            role: Root,
+            recipe: "{recipe}",
+            assets: Some([Asset(from: ".work/web", to: "web")]),
+            package: Package(
+                name: "local/hub",
+                version: "1.0.0",
+                min_hirsel: "0.4.4",
+                charge: ChargeV1,
+                sources: [("main.hirsel", "main")],
+                dependencies: [],
+                program: Some(Program(grants: Some([Clock]))),
+                deploy: Some(Deploy(places: [])),
+            ),
+        )),
+    ],
+)"#
+    );
+    let lowered = crate::deployment::lower(stack.as_bytes(), &Default::default()).unwrap();
+    let lowered_assets = &lowered.rows["hub"]["package"]["deploy"]["fields"][0]["assets"];
+    assert_eq!(lowered_assets["case"], "Some");
+    assert_eq!(lowered_assets["fields"][0][0]["from"], ".work/web");
+    assert_eq!(lowered_assets["fields"][0][0]["to"], "web");
+
+    let conflict_stack = format!(
+        r#"pkg_v1.Stack(
+    members: [
+        ("hub", StackMember(
+            role: Root,
+            recipe: "{recipe}",
+            assets: Some([Asset(from: ".work/a", to: "web")]),
+            package: Package(
+                name: "local/hub",
+                version: "1.0.0",
+                min_hirsel: "0.4.4",
+                charge: ChargeV1,
+                sources: [("main.hirsel", "main")],
+                dependencies: [],
+                program: Some(Program(grants: Some([Clock]))),
+                deploy: Some(Deploy(places: [], assets: Some([Asset(from: ".work/b", to: "web")]))),
+            ),
+        )),
+    ],
+)"#
+    );
+    assert!(pkg_v1::Stack::read(conflict_stack.as_bytes(), limits).is_err());
+}

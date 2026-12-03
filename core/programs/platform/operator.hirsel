@@ -76,6 +76,21 @@ pub type OpenLine: codec + send {
     templates: u32
 }
 
+// One static-asset file staged read-only under the group's working directory.
+pub type AssetFile: codec + send {
+    path: String,
+    digest: Bytes,
+    len: u64
+}
+
+// Static-asset directories declared by `deploy.assets`, named by content.
+// `roots` are the plain relative `to` directories; `files` are sorted unique
+// paths under those roots with 32-byte SHA-256 digests and exact byte lengths.
+pub type AssetManifest: codec + send {
+    roots: List[String],
+    files: List[AssetFile]
+}
+
 // A group the operator registers (launch.md "Registering a group"): its catalog name, the
 // tenant it is charged to, its working directory, whether its author is a trusted publisher,
 // its listener address, store directory and release memory allowance,
@@ -98,6 +113,8 @@ pub type Registration: codec + send {
     classes: List[ClassLine],
     // Canonical desired catalog rows reviewed by the operator.
     desired: Bytes,
+    // Static-asset directories staged read-only under `workdir` before release cutover.
+    assets: Option[AssetManifest],
 }
 
 // What a Begin or Register deploys (launch.md "The operator socket"): an attested recipe R,

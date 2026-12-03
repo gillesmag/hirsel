@@ -139,6 +139,9 @@ fn open_input(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Atte
     if template_admission(mut h, name, g, d, a, added, deadline_ms, mut out) {
         return
     }
+    if asset_staging(mut h, name, g, d, a, added, deadline_ms, mut out) {
+        return
+    }
     if let Some(input) = relayed_input(requested) {
         admit_request(mut h, name, g, d, a, input, foreign, exec, added, deadline_ms, now, mut out)
         return
@@ -467,8 +470,8 @@ fn release_desired_digest(name: String, spec: operator.Registration, foreign: Li
     let mut policy = group_policy(spec)
     policy.desired = member_desired(name, spec.desired)
     let payload: (String, operator.Registration, List[operator.ClassLine], List[String], List[
-        String]) = ("hirsel.host.release.desired.v1", take policy, clone(spec.classes), clone(
-        foreign), clone(exec))
+        String], Option[operator.AssetManifest]) = ("hirsel.host.release.desired.v1", take policy,
+        clone(spec.classes), clone(foreign), clone(exec), clone(spec.assets))
     digest_of(plan_bytes(payload))
 }
 

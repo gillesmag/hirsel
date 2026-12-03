@@ -409,7 +409,12 @@ recipe and answers with the exact missing object keys. The CLI sends those objec
 then ends the input. For source it sends only the manifest blobs the host requests.
 The host checks the received bytes against their declared hashes before a release
 can reach confirmation. A mismatch or incomplete closure leaves the installed
-release in place and the request records an Invalid failure. An authorized Wire
+release in place and the request records an Invalid failure. When `deploy.assets`
+declares `[Asset(from: "...", to: "...")]`, the CLI hashes those local trees
+(preserving dotfiles such as `.svelte-kit/`, decoupled from `source_bytes`, and
+refusing symlinks), includes the asset manifest in the registration, streams any
+blobs the host requests on demand, and the launcher stages them read-only into
+`<workdir>/<to>` before release admission. An authorized Wire
 exchange uses the same frames, request ID and receipt as the Unix socket.
 An ordinary deployment can proceed as soon as policy clears its effects. A hold returns 75. An explicit plan returns 0 at the hold with effect `none`.
 If the target group is already active at the exact submitted recipe and desired release state (bindings, classes, approvals and desired row), the host answers `AlreadyAt { recipe, desired_digest }` immediately without opening an admission or creating a new operation; `hirsel deploy` (including `--wait`, `--json`, `--approve`, and unchanged members of a Stack deploy) exits `0` with outcome `AlreadyAt` and effect `none`. Submitting an already-recorded `--request-id` still replays that request's recorded outcome.

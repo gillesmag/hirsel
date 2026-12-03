@@ -26,6 +26,7 @@ pub(super) struct Prepared {
     pub input: Input,
     pub upload: Option<Upload>,
     pub source: Option<Source>,
+    pub assets: Option<super::assets::AssetBundle>,
     pub approvals: Approvals,
 }
 impl Inputs {
@@ -146,11 +147,20 @@ impl Inputs {
                 return Err(Failure::input("recording", why));
             }
         }
+        let assets = if declaration.assets.is_empty() || self.rollback.is_some() {
+            None
+        } else {
+            let base = self.manifest.parent().unwrap_or(Path::new("."));
+            let bundle = super::assets::AssetBundle::capture(base, &declaration.assets)?;
+            registration.assets = Some(bundle.manifest.clone());
+            Some(bundle)
+        };
         Ok(Prepared {
             registration,
             input,
             upload,
             source,
+            assets,
             approvals,
         })
     }
@@ -563,6 +573,7 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         d: &d,
         upload: prepared.upload.as_ref(),
         source: prepared.source.as_ref(),
+        assets: prepared.assets.as_ref(),
         location: &loc,
         wait: wait.as_ref(),
         plan,
@@ -580,6 +591,7 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             &loc,
             prepared.upload.as_ref(),
             prepared.source.as_ref(),
+            prepared.assets.as_ref(),
             wait.as_ref(),
             approve,
             env,
@@ -710,6 +722,10 @@ fn registration_json(g: &Registration, pitr_days: Option<u32>, spread: Option<&[
             };
             json!({"names": names, "forward": forward})
         }).collect::<Vec<_>>(),
+        "assets": g.assets.as_ref().map(|a| json!({
+            "roots": a.roots,
+            "files": a.files.len(),
+        })),
     })
 }
 

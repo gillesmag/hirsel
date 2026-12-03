@@ -38,7 +38,7 @@ fn installed_policy(name: String, g: GroupRow) -> operator.Registration {
         workdir: string.from(g.workdir), trusted: trusted, listen: string.from(g.listen),
         store: string.from(g.store), memory: g.memory, args: clone(g.args), record: clone(g.record),
         fronts: clone(g.fronts), packages: clone(g.packages), classes: list.new(),
-        desired: clone(g.desired))
+        desired: clone(g.desired), assets: None)
 }
 
 // Classes have their own approval. A Begin can replace the desired revision only
@@ -56,7 +56,8 @@ fn group_policy(spec: operator.Registration) -> operator.Registration {
         workdir: string.from(spec.workdir), trusted: spec.trusted, listen: string.from(spec.listen),
         store: string.from(spec.store), memory: spec.memory, args: clone(spec.args),
         record: clone(spec.record), fronts: resolve_fronts(spec.fronts),
-        packages: clone(spec.packages), classes: list.new(), desired: clone(spec.desired))
+        packages: clone(spec.packages), classes: list.new(), desired: clone(spec.desired),
+        assets: None)
 }
 
 fn plan_bytes[T: codec](value: T) -> Bytes {
@@ -416,7 +417,7 @@ fn register(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.A
         group: group_of(spec.name, 0u64), input: clone(requested),
         attempt: launcher.Attempt(hi: 0u64, lo: 0u64), deadline_ms: 0u64, status: Held(take facts),
         approved: launcher.no_grants(), admission_plan: None, prepared_plan: None, entries: None,
-        approved_entries: None, fates: None, shown: list.new(), gate: None)
+        approved_entries: None, fates: None, shown: list.new(), gate: None, assets_staged: false)
     let saved = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(proposal)),
@@ -510,7 +511,7 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
                 group: group_of(call_env.3.name, g.incarnation), input: clone(call_env.1),
                 attempt: a, deadline_ms: call_env.2, status: Open, approved: launcher.no_grants(),
                 admission_plan: None, prepared_plan: None, entries: None, approved_entries: None,
-                fates: None, shown: list.new(), gate: None)))?
+                fates: None, shown: list.new(), gate: None, assets_staged: false)))?
             st(store.put(mut tx, call_env.5.active, call_env.3.name, call_env.0))?
             Ok((g, a))
         })

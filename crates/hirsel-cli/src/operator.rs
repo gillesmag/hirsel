@@ -201,10 +201,12 @@ pub(crate) enum Needed {
     Object(ObjectKey),
     Blob([u8; 32]),
     Recipe([u8; 32]),
+    AssetBlob([u8; 32]),
 }
 
 const BLOB_TAG: u32 = 5;
 const RECIPE_TAG: u32 = 6;
+const ASSET_BLOB_TAG: u32 = 7;
 
 impl Wire for Vec<Needed> {
     fn put(&self, w: &mut Writer) {
@@ -218,6 +220,10 @@ impl Wire for Vec<Needed> {
                 }
                 Needed::Recipe(digest) => {
                     w.u32(RECIPE_TAG);
+                    w.bytes(digest);
+                }
+                Needed::AssetBlob(digest) => {
+                    w.u32(ASSET_BLOB_TAG);
                     w.bytes(digest);
                 }
             }
@@ -234,6 +240,10 @@ impl Wire for Vec<Needed> {
                 RECIPE_TAG => Ok(Needed::Recipe(
                     <[u8; 32]>::try_from(r.bytes()?)
                         .map_err(|_| malformed("needed recipe digest"))?,
+                )),
+                ASSET_BLOB_TAG => Ok(Needed::AssetBlob(
+                    <[u8; 32]>::try_from(r.bytes()?)
+                        .map_err(|_| malformed("needed asset blob digest"))?,
                 )),
                 tag => Ok(Needed::Object(get_object_key(tag, r)?)),
             })

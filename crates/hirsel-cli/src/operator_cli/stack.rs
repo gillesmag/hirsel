@@ -98,7 +98,14 @@ pub(super) fn submit(
             dependencies,
             job,
         });
-        children.push((name.to_owned(), id, loc, ask, prepared.upload));
+        children.push((
+            name.to_owned(),
+            id,
+            loc,
+            ask,
+            prepared.upload,
+            prepared.assets,
+        ));
     }
     let revision = StackPlan {
         name: declaration
@@ -121,7 +128,7 @@ pub(super) fn submit(
             let desired_hex = hex::encode(&desired_digest);
             let recipe_hex = hex::encode(&recipe);
             let mut results = Vec::with_capacity(children.len());
-            for (name, _, loc, ask, _) in children {
+            for (name, _, loc, ask, _, _) in children {
                 let member_recipe = match &ask {
                     Ask::Begin(_, _, crate::operator::BeginInput::Attested(r, _), ..)
                     | Ask::Begin(_, _, crate::operator::BeginInput::Publication(r), ..) => {
@@ -166,7 +173,7 @@ pub(super) fn submit(
         _ => return Err(Failure::damaged("expected the current stack revision")),
     };
     let mut results = Vec::new();
-    for ((_, id, loc, ask, upload), row) in children.into_iter().zip(status) {
+    for ((_, id, loc, ask, upload, assets), row) in children.into_iter().zip(status) {
         if row.request != id || row.intent_digest != Sha256::digest(ask.encode()).as_slice() {
             return Err(Failure::damaged(
                 "stack receipt differs from the saved intent",
@@ -188,6 +195,7 @@ pub(super) fn submit(
             d: &id,
             upload: upload.as_ref(),
             source: None,
+            assets: assets.as_ref(),
             location: &loc,
             wait,
             plan,
@@ -201,6 +209,7 @@ pub(super) fn submit(
                 &loc,
                 upload.as_ref(),
                 None,
+                assets.as_ref(),
                 wait,
                 approve,
                 &mut child,
@@ -480,6 +489,7 @@ pub(super) fn rollback(
                     d: &id,
                     upload: upload.as_ref(),
                     source: None,
+                    assets: None,
                     location: &loc,
                     wait,
                     plan,
@@ -492,6 +502,7 @@ pub(super) fn rollback(
                         &id,
                         &loc,
                         upload.as_ref(),
+                        None,
                         None,
                         wait,
                         approve,
@@ -530,6 +541,7 @@ pub(super) fn rollback(
             d: &id,
             upload: None,
             source: None,
+            assets: None,
             location: &loc,
             wait,
             plan,
@@ -537,7 +549,7 @@ pub(super) fn rollback(
         .run(&ask, &mut child)?;
         if let Some(approve) = approve {
             decision::auto_approve(
-                target, authority, &id, &loc, None, None, wait, approve, &mut child,
+                target, authority, &id, &loc, None, None, None, wait, approve, &mut child,
             )?;
         }
         env.exit = match (env.exit, child.exit) {

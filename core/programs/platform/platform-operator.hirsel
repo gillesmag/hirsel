@@ -190,6 +190,8 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
                 chunk),
             Some(name) if list.len(chunk) > 0u64 && receiving_template(h, name) =>
                 received_template(mut h, name, d, chunk),
+            Some(name) if list.len(chunk) > 0u64 && staging_assets(h, name) => list.push(mut out,
+                StageAssetsData(a, clone(chunk))),
             Some(_) if list.len(chunk) > 0u64 => list.push(mut out, AdmitData(a, clone(chunk))),
             _ => refuse(mut h, conn, ProtocolClass,
                 "no open upload of this request and attempt on this connection"),
@@ -198,6 +200,16 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
             Some(name) if receiving(h, name) => end_received(mut h, name, d, now, mut out),
             Some(name) if receiving_template(h, name) => end_received_template(mut h, name, d, now,
                 mut out),
+            Some(name) if staging_assets(h, name) => {
+                let mut v = vol_read(h, name)
+                if let Some(take adm) = replace(mut v.admit, None) {
+                    let mut x = take adm
+                    x.ended = true
+                    v.admit = Some(take x)
+                }
+                vol_put(mut h, name, take v)
+                list.push(mut out, StageAssetsEnd(a))
+            },
             Some(name) => {
                 let mut v = vol_read(h, name)
                 if let Some(take adm) = replace(mut v.admit, None) {
@@ -909,7 +921,7 @@ fn begin(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask,
                 group: clone(call_env.1), input: clone(call_env.2), attempt: a,
                 deadline_ms: call_env.3, status: Open, approved: launcher.no_grants(),
                 admission_plan: None, prepared_plan: None, entries: None, approved_entries: None,
-                fates: None, shown: list.new(), gate: None)))?
+                fates: None, shown: list.new(), gate: None, assets_staged: false)))?
             st(store.put(mut tx, call_env.5.active, call_env.6, call_env.0))?
             Ok(a)
         })

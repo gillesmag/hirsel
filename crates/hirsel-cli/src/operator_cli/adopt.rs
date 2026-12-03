@@ -278,6 +278,7 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         d: &id,
         upload: None,
         source: None,
+        assets: None,
         location: &loc,
         wait: wait.as_ref(),
         plan,

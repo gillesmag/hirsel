@@ -10,6 +10,7 @@
 mod activation;
 pub(crate) mod admit;
 mod admitting;
+pub(crate) mod assets;
 mod bootstrap;
 mod cgroup;
 mod cli;
@@ -249,6 +250,7 @@ pub(crate) struct Launcher<I> {
     deleting: deleting::Deletions,
     restoring: restoring::Restoring,
     erasures: seat_erasure::Erasures,
+    assets: assets::AssetStager,
     /// The Fleet link helper the host starts (fleet.md FLT-10).
     link: link::Link,
     controller: Option<found::Controller>,
@@ -364,6 +366,7 @@ impl<I: Images> Launcher<I> {
             deleting,
             restoring,
             erasures: seat_erasure::Erasures::new(state),
+            assets: assets::AssetStager::new(state),
             supervisor: ChildSupervisor::new(cgroup_root, scratch),
             objects: ObjectLifecycle::new(images),
             session: ControlSession::default(),
@@ -558,6 +561,7 @@ impl<I: Images> Launcher<I> {
                 if let Some(admitting) = &mut self.admitting {
                     admitting.cancel(attempt);
                 }
+                self.assets.cancel(attempt);
                 self.objects.release(attempt);
             }
             Request::CollectBegin => {
@@ -616,6 +620,20 @@ impl<I: Images> Launcher<I> {
                 self.session.extend(failed);
             }
             Request::EdgeRoutes(table) => self.supervisor.set_edge_routes(table),
+            Request::StageAssets(group, attempt, workdir, roots, files, deadline_ms) => {
+                let events = self
+                    .assets
+                    .start(group, attempt, workdir, roots, files, deadline_ms);
+                self.session.extend(events);
+            }
+            Request::StageAssetsData(attempt, bytes) => {
+                let events = self.assets.data(attempt, &bytes);
+                self.session.extend(events);
+            }
+            Request::StageAssetsEnd(attempt) => {
+                let events = self.assets.end(attempt);
+                self.session.extend(events);
+            }
         }
     }
 
@@ -702,6 +720,7 @@ impl<I: Images> Launcher<I> {
         if let Some(admitting) = &mut self.admitting {
             admitting.clear();
         }
+        self.assets.clear();
         let (children, cold, replayed) = self.supervisor.inventory_for_hello();
         let cutovers = self.cutovers.held();
         self.emit(Event::Inventory(children, cold, cutovers));

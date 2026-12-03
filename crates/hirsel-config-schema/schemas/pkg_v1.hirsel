@@ -236,6 +236,12 @@ pub type NonDirGrant: codec =
     | Loader(String)
     | Telemetry
 
+/// One static-asset directory staged read-only under the group's working directory on deploy.
+pub type Asset: codec {
+    from: String,
+    to: String,
+}
+
 /// The desired catalog policy of one Place. Listener addresses and directories are allocated by the host.
 pub type Deploy: codec {
     serve: Option[List[Serve]],
@@ -248,6 +254,7 @@ pub type Deploy: codec {
     edge_policy: Option[List[RoutePolicy]],
     tenant: Option[String],
     trusted: Option[bool],
+    assets: Option[List[Asset]],
 }
 
 pub type Serve: codec = Http(List[String]) | Stream(List[String]) | Turn(List[String], u32)
@@ -296,6 +303,7 @@ pub type StackMember: codec {
     secrets: Option[Map[String, String]],
     tenant: Option[String],
     trusted: Option[bool],
+    assets: Option[List[Asset]],
 }
 
 pub type StackRole: key + codec = Root | Template | Job
@@ -313,7 +321,8 @@ pub type LockRow: codec {
 pub type LockRowKind: codec =
     Toolchain
     | Member(version: String, dir: String, exact_root: Option[String])
-    | Published(version: String, root: String, source: LockSource, tested: Option[List[TestedOverride]])
+    | Published(version: String, root: String, source: LockSource, tested: Option[List[
+        TestedOverride]])
 
 pub type LockSource: codec =
     Via(String)
@@ -345,7 +354,62 @@ fn readiness_name(r: Readiness) -> View[String] in r {
     }
 }
 
+fn asset_rel_path(path: String) -> bool {
+    let b = string.as_bytes(path)
+    let n = list.len(b)
+    if n == 0u64 {
+        return false
+    }
+    let mut start = 0u64
+    let mut i = 0u64
+    while i <= n {
+        if i == n || b[i] == 47u8 {
+            let width = i - start
+            if width == 0u64 {
+                return false
+            }
+            if b[start] == 46u8 && (width == 1u64 || (width == 2u64 && b[start + 1u64] == 46u8)) {
+                return false
+            }
+            start = i + 1u64
+        } else if b[i] == 0u8 || b[i] == 92u8 {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+fn asset_overlaps(a: String, b: String) -> bool {
+    a == b || std.string.starts_with(a, "\(b)/") || std.string.starts_with(b, "\(a)/")
+}
+
+fn assets_problem(assets: List[Asset]) -> Option[String] {
+    let mut seen: List[String] = list.new()
+    for entry in assets {
+        if !single_line(entry.from) {
+            return Some("asset `from` must be a nonempty single-line path")
+        }
+        if !asset_rel_path(entry.to) {
+            return Some(
+                "asset `to` must be a plain relative path without leading `/`, `..`, or `\\`")
+        }
+        for prior in seen {
+            if asset_overlaps(prior, entry.to) {
+                return Some("duplicate or overlapping asset `to` path")
+            }
+        }
+        list.push(mut seen, string.from(entry.to))
+    }
+    None
+}
+
 fn deploy_problem(d: Deploy) -> Option[String] {
+    if let Some(assets) = d.assets {
+        if let Some(problem) = assets_problem(assets) {
+            return Some(take problem)
+        }
+    }
     if let Some(tenant) = d.tenant {
         if !single_line(tenant) {
             return Some("invalid deploy tenant")
@@ -540,6 +604,22 @@ fn stack_problem(s: Stack) -> Option[String] {
             if let Some(deploy_trusted) = d.trusted {
                 if member_trusted != deploy_trusted {
                     return Some("conflicting stack member and deploy trusted")
+                }
+            }
+        }
+        if let Some(member_assets) = member.assets {
+            if let Some(problem) = assets_problem(member_assets) {
+                return Some(take problem)
+            }
+            if let Some(deploy_assets) = d.assets {
+                if list.len(member_assets) != list.len(deploy_assets) {
+                    return Some("conflicting stack member and deploy assets")
+                }
+                for i in 0u64 .. list.len(member_assets) {
+                    if member_assets[i].from != deploy_assets[i].from || member_assets[i].to !=
+                        deploy_assets[i].to {
+                        return Some("conflicting stack member and deploy assets")
+                    }
                 }
             }
         }

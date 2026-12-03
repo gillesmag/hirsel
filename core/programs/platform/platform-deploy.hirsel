@@ -370,6 +370,7 @@ fn admission_of(h: Host, name: String, d: Bytes) -> Option[Admitting] {
             Assembling => Some(clone(adm)),
             Describing(_) => Some(clone(adm)),
             Receiving => Some(clone(adm)),
+            StagingAssets => Some(clone(adm)),
             _ => None,
         },
         _ => None,
@@ -579,6 +580,7 @@ fn upload_of(h: Host, conn: u64, d: Bytes, a: launcher.Attempt) -> Option[String
     }
     let uploading = match adm.stage {
         Uploading(_, _) => !adm.ended,
+        StagingAssets => !adm.ended,
         Receiving => true,
         _ => false,
     }
@@ -661,6 +663,7 @@ pub fn detach(mut h: Host, conn: u64) -> List[launcher.Request] waits {
         // that arrived stay rooted by the unfinished request.
         let missing = match adm.stage {
             Uploading(_, _) => !adm.ended,
+            StagingAssets => !adm.ended,
             Confirming(_) => true,
             Receiving => true,
             _ => false,
@@ -690,6 +693,7 @@ fn running_admission(v: Vol) -> Option[launcher.Attempt] {
     match v.admit {
         Some(d) => match d.stage {
             Uploading(_, _) => Some(d.attempt),
+            StagingAssets => Some(d.attempt),
             Confirming(_) => Some(d.attempt),
             Assembling => Some(d.attempt),
             _ => None,

@@ -45,13 +45,16 @@ pub fn lower(bytes: &[u8], settings: &Settings) -> Result<DesiredPlan, String> {
                 some(&member["secrets"]),
                 some(&member["tenant"]),
                 some(&member["trusted"]),
+                some(&member["assets"]),
                 settings,
             )?;
             rows.insert(name.to_owned(), row);
         }
     } else {
         let name = value["name"].as_str().expect("package name");
-        let row = row(name, value, "Root", None, None, None, None, None, settings)?;
+        let row = row(
+            name, value, "Root", None, None, None, None, None, None, settings,
+        )?;
         let deploy = &row["package"]["deploy"]["fields"][0];
         if ["jobs", "readiness"].iter().any(|key| {
             some(&deploy[key])
@@ -92,6 +95,7 @@ fn row(
     secrets: Option<&Value>,
     tenant: Option<&Value>,
     trusted: Option<&Value>,
+    assets: Option<&Value>,
     settings: &Settings,
 ) -> Result<Value, String> {
     let mut package = package.clone();
@@ -109,6 +113,11 @@ fn row(
         && some(&package["deploy"]["fields"][0]["trusted"]).is_none()
     {
         package["deploy"]["fields"][0]["trusted"] = json!({"case":"Some","fields":[trusted]});
+    }
+    if let Some(assets) = assets
+        && some(&package["deploy"]["fields"][0]["assets"]).is_none()
+    {
+        package["deploy"]["fields"][0]["assets"] = json!({"case":"Some","fields":[assets]});
     }
     if let Some(bytes) = settings.memory_bytes.get(name) {
         if *bytes == 0 {

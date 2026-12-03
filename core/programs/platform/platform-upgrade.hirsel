@@ -173,7 +173,7 @@ fn upgrade_begin(mut tx: store.Tx, t: Tables, class: ClassId, key: Bytes, recipe
         attempt: fresh_attempt(mut tx, t) ?=> |_| MoveStore, deadline_ms: 0u64, status: Open,
         approved: take grants, admission_plan: None, prepared_plan: None, entries: None,
         approved_entries: None, fates: Some(clone(fates)), shown: list.new(),
-        gate: Some(clone(held.gate)))
+        gate: Some(clone(held.gate)), assets_staged: false)
     st(store.put(mut tx, t.requests, d, wanted)) ?=> |_| MoveStore
     st(store.put(mut tx, t.active, name, clone(d))) ?=> |_| MoveStore
     Ok(MoveBegin(take d, take group))

@@ -26,6 +26,7 @@ pub(super) struct Exchange<'a> {
     pub d: &'a [u8],
     pub upload: Option<&'a Upload>,
     pub source: Option<&'a Source>,
+    pub assets: Option<&'a super::assets::AssetBundle>,
     pub location: &'a receipt::Location,
     pub wait: Option<&'a Wait>,
     pub plan: bool,
@@ -56,6 +57,7 @@ pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
             };
             json!({"names": names, "forward": forward})
         }).collect::<Vec<_>>(),
+        "assets": g.assets.as_ref().map(|a| json!({"roots": a.roots, "files": a.files.len()})),
     }));
     let mut facts = super::decision_json(&p.facts);
     let entries = p
@@ -135,6 +137,7 @@ impl Exchange<'_> {
         let mut pump: Option<(Attempt, Pump)> = None;
         let mut template_upload: Option<(Attempt, Upload)> = None;
         let mut blobs = Vec::new();
+        let mut asset_blobs = Vec::new();
         let result = (|| loop {
             let ans = reader
                 .recv()
@@ -192,7 +195,32 @@ impl Exchange<'_> {
                         .map_err(Failure::io)?;
                 }
                 Answer::Need(id, a, keys, last) if id == self.d => {
-                    if keys.first().is_some_and(|k| matches!(k, Needed::Recipe(_))) {
+                    if keys
+                        .first()
+                        .is_some_and(|k| matches!(k, Needed::AssetBlob(_)))
+                    {
+                        for k in keys {
+                            let Needed::AssetBlob(h) = k else {
+                                return Err(Failure::damaged("expected asset blobs"));
+                            };
+                            asset_blobs.push(h);
+                        }
+                        if last {
+                            let bundle = self.assets.ok_or_else(|| {
+                                Failure::blocked(
+                                    "InputRequired",
+                                    "resume the original asset upload",
+                                )
+                            })?;
+                            let wanted = std::mem::take(&mut asset_blobs);
+                            let mut conn = out.lock().unwrap();
+                            bundle.stream_to(&wanted, |chunk| {
+                                conn.send(&Ask::Data(id.clone(), a, chunk))
+                                    .map_err(Failure::io)
+                            })?;
+                            conn.send(&Ask::End(id, a)).map_err(Failure::io)?;
+                        }
+                    } else if keys.first().is_some_and(|k| matches!(k, Needed::Recipe(_))) {
                         let [Needed::Recipe(hash)] = keys.as_slice() else {
                             return Err(Failure::damaged("expected a single template recipe key"));
                         };

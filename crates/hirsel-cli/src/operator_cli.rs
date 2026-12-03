@@ -19,6 +19,9 @@ use std::time::Duration;
 pub(crate) mod adopt;
 pub(crate) mod archive;
 mod archive_decision;
+#[cfg(test)]
+mod asset_staging_law;
+mod assets;
 pub(crate) mod bounds;
 pub(crate) mod bucket;
 pub(crate) mod config;

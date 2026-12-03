@@ -511,6 +511,7 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
         None,
         None,
         None,
+        None,
         &DeployApprove::Held,
         &mut env,
     )
@@ -524,6 +525,7 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
         authority,
         &operation,
         &loc,
+        None,
         None,
         None,
         None,

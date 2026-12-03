@@ -138,6 +138,7 @@ pub(crate) struct GroupPlan {
     pub manifest_digest: [u8; 32],
     pub pitr_days: Option<u32>,
     pub spread: Option<Vec<String>>,
+    pub assets: Vec<h::Asset>,
 }
 
 fn pins(package: &h::Package) -> Result<Vec<[u8; 32]>, Error> {
@@ -289,7 +290,8 @@ impl Declaration {
                     || deploy.edge_policy.is_some()
                     || deploy.memory_bytes.is_some()
                     || deploy.tenant.is_some()
-                    || deploy.trusted.is_some())
+                    || deploy.trusted.is_some()
+                    || deploy.assets.is_some())
             {
                 return Err(format!(
                     "{member}: class resources belong in the parent's class declaration"
@@ -780,6 +782,7 @@ impl Declaration {
                 classes,
                 record,
                 fronts,
+                assets: None,
             },
             desired_digest: desired.digest,
             approvals,
@@ -788,6 +791,7 @@ impl Declaration {
             manifest_digest: self.manifest_digest,
             pitr_days,
             spread,
+            assets: deploy.assets.unwrap_or_default(),
         })
     }
 }

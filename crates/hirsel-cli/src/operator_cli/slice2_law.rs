@@ -342,6 +342,7 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
                 memory: Some(67_108_864),
                 retire: Disposal::Keep,
             }],
+            assets: None,
         }),
         entries: None,
         incarnation: Some(9),
