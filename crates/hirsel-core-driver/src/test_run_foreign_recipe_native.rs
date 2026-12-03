@@ -153,6 +153,16 @@ pub fn main() -> Result[(), Exit] {
         let root = crate::native::recipe_build::parse_root(&second).unwrap();
         let bytes = std::fs::read(store.path(ObjectKind::Recipe, root)).unwrap();
         let mut recipe = Recipe::decode(&bytes, &Debit::unlimited()).unwrap();
+        assert!(
+            recipe
+                .foreign_modules
+                .iter()
+                .flat_map(|leaf| &leaf.functions)
+                .any(|function| function
+                    .header
+                    .starts_with("(core@1/core/Foreign[hirsel%2Eai%2Fffi_laws@1/laws/Laws]")),
+            "{engine}: the recipe must reach a function with an escaped interface"
+        );
         let launch_lines = |recipe: &Recipe, root| {
             crate::native::recipe_build::foreign_grant_lines(recipe, root).collect::<Vec<_>>()
         };
@@ -195,12 +205,31 @@ pub fn main() -> Result[(), Exit] {
         let extra = store.put(ObjectKind::ForeignArchive, b"abc").unwrap();
         recipe.foreign_archives = vec![selected, extra];
         recipe.foreign_archives.sort_by_key(|archive| archive.hash);
-        let extra = store
+        let extra_root = store
             .put(ObjectKind::Recipe, &recipe.encode())
             .unwrap()
             .hash;
-        let (status, _, error) = build(&extra.to_string());
+        let (status, _, error) = build(&extra_root.to_string());
         assert_eq!(status, Some(2), "{error}");
         assert!(error.contains("Extra"), "{error}");
+
+        // Both objects are now referenced, so the inventory permits the recipe.
+        // Admission must refuse the mismatch between the grant and the function.
+        let [grant] = recipe.launch.grants.as_mut_slice() else {
+            panic!("{engine}: expected one Foreign grant");
+        };
+        assert_eq!(grant.values.as_slice(), ["hirsel.ai/ffi_laws@1/laws/Laws"]);
+        assert_eq!(grant.archive, Some(selected));
+        grant.archive = Some(extra);
+        let mismatched = store
+            .put(ObjectKind::Recipe, &recipe.encode())
+            .unwrap()
+            .hash;
+        let (status, out, error) = build(&mismatched.to_string());
+        assert_eq!(status, Some(2), "{engine}: {out}{error}");
+        assert!(
+            error.contains("Binding(foreign function has no matching archive grant)"),
+            "{engine}: {error}"
+        );
     }
 }

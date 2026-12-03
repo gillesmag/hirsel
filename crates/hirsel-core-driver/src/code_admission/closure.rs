@@ -3,7 +3,7 @@ use super::{
     SlotContract, charge_map, charge_rows, require_object,
 };
 use crate::foreign_header::Abi;
-use hirsel_core_ids::ContentHash;
+use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::address::{Binding, Group, contained_address, foreign_address};
 use hirsel_core_ir::decode::Debit;
 use hirsel_core_ir::normal::{Annex, DecodedBody};
@@ -505,11 +505,18 @@ pub(super) fn check_bindings(
             ))));
         }
     }
+    // A grant names its interface as the operator spelled it (`acme.dev/json@1/laws/Laws`),
+    // while a function's ABI text carries PROG-9's escaped definition identity
+    // (`acme%2Edev%2Fjson@1/laws/Laws`). Key both by the identity: keyed by the grant's
+    // spelling, a scoped package's pin is never found and so never enforced.
     let mut grants = BTreeMap::new();
     for grant in &recipe.launch.grants {
         if let Some(archive) = grant.archive {
-            charge_rows::<(&str, ObjectRef)>(budget, 1)?;
-            let interface = grant.values[0].as_str();
+            let interface = DefPath::from_full(grant.values[0].as_str())
+                .ok_or(AdmissionError::Binding("invalid foreign grant interface"))?
+                .definition_identity();
+            charge_rows::<(String, ObjectRef)>(budget, 1)?;
+            budget.charge_bytes(interface.len())?;
             if let Some(previous) = grants.insert(interface, archive)
                 && previous != archive
             {
