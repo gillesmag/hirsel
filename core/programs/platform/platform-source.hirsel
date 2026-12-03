@@ -179,7 +179,8 @@ fn open_input(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Atte
         approved: clone(added))
     v.admit = Some(Admitting(request: clone(d), attempt: a, incarnation: g.incarnation,
         approved: clone(added), stage: Receiving, summary: None, ended: false,
-        genesis: registering(h, name), receive: Some(take receive), template: None))
+        genesis: registering(h, name), receive: Some(take receive), template: None,
+        template_fetch: None))
     vol_put(mut h, name, take v)
 }
 
@@ -202,14 +203,27 @@ fn receiving(h: Host, name: String) -> bool {
     }
 }
 
-// A source upload owns no launcher worker until its tree is ready.
+// A source or template recipe upload owns no launcher worker until its bytes are ready.
 fn expire_source_uploads(mut h: Host, now_ms: u64) waits {
-    let mut expired: List[(String, Bytes)] = list.new()
+    let mut expired: List[(String, Bytes, String)] = list.new()
     for (name, v) in h.vol {
         if let Some(adm) = v.admit {
             if let Some(receive) = adm.receive {
                 if receive.deadline_ms <= now_ms {
-                    list.push(mut expired, (string.from(name), clone(adm.request)))
+                    list.push(mut expired, (string.from(name), clone(adm.request),
+                        "source upload passed the admission deadline"))
+                }
+            } else if let Receiving = adm.stage {
+                if let Some(tf) = adm.template_fetch {
+                    if tf.deadline_ms <= now_ms {
+                        let param = match adm.template {
+                            Some(c) => string.from(c.param),
+                            None => string.new(),
+                        }
+                        let hex = hex_of(tf.hash)
+                        list.push(mut expired, (string.from(name), clone(adm.request),
+                            "template of Places `\(param)` (recipe \(hex)) passed the admission deadline"))
+                    }
                 }
             }
         }
@@ -217,8 +231,8 @@ fn expire_source_uploads(mut h: Host, now_ms: u64) waits {
     if list.len(expired) == 0u64 {
         return
     }
-    for (name, d) in expired {
-        refuse_blobs(mut h, name, d, "source upload passed the admission deadline")
+    for (name, d, why) in expired {
+        refuse_blobs(mut h, name, d, why)
     }
     notify(mut h)
 }

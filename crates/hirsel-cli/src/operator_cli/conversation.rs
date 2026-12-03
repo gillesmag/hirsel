@@ -7,15 +7,16 @@ use super::{
     receipt, state_json,
     wait::Wait,
 };
-use crate::launcher::session::Wire;
+use crate::launcher::session::{Attempt, Wire};
 use crate::operator::{
     Answer, Ask, ClassTemplate, DeployPlan, Forward, FrontChallenge, Needed, Pause, Phase,
 };
-use hirsel_core_ids::hex;
+use hirsel_core_driver::code_admission::{ObjectKind, read_stored_recipe};
+use hirsel_core_ids::{ContentHash, hex};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    io::Write,
+    io::{self, Read, Write},
     sync::{Arc, Mutex},
 };
 
@@ -131,7 +132,8 @@ impl Exchange<'_> {
         }
         self.target.send(&mut reader, self.authority, ask)?;
         env.operation["evidence"] = json!("local_only");
-        let mut pump: Option<Pump> = None;
+        let mut pump: Option<(Attempt, Pump)> = None;
+        let mut template_upload: Option<(Attempt, Upload)> = None;
         let mut blobs = Vec::new();
         let result = (|| loop {
             let ans = reader
@@ -171,7 +173,77 @@ impl Exchange<'_> {
                         .map_err(Failure::io)?;
                 }
                 Answer::Need(id, a, keys, last) if id == self.d => {
-                    if self.source.is_some()
+                    if keys.first().is_some_and(|k| matches!(k, Needed::Recipe(_))) {
+                        let [Needed::Recipe(hash)] = keys.as_slice() else {
+                            return Err(Failure::damaged("expected a single template recipe key"));
+                        };
+                        if !last {
+                            return Err(Failure::damaged("expected final template recipe need"));
+                        }
+                        if let Some((_, active)) = pump.take() {
+                            let _ = active.stop();
+                        }
+                        template_upload = None;
+                        let hash = *hash;
+                        let root = ContentHash(hash);
+                        let raw = match self.upload {
+                            Some(upload) => match upload.store.open(ObjectKind::Recipe, root) {
+                                Ok(file) => {
+                                    let limit = upload.limits.recipe_bytes as u64;
+                                    let mut bytes = Vec::new();
+                                    file.take(limit.saturating_add(1))
+                                        .read_to_end(&mut bytes)
+                                        .map_err(Failure::io)?;
+                                    if bytes.len() as u64 > limit {
+                                        return Err(Failure::input(
+                                            "recipe",
+                                            format!(
+                                                "template recipe {} exceeds the host recipe limit",
+                                                hex::encode(&hash)
+                                            ),
+                                        ));
+                                    }
+                                    let recipe = read_stored_recipe(
+                                        &upload.store,
+                                        root,
+                                        Some(upload.limits.recipe_bytes),
+                                    )
+                                    .map_err(|e| {
+                                        Failure::input(
+                                            "recipe",
+                                            format!("template recipe {}: {e}", hex::encode(&hash)),
+                                        )
+                                    })?;
+                                    template_upload = Some((
+                                        a,
+                                        Upload {
+                                            store: upload.store.clone(),
+                                            root,
+                                            recipe,
+                                            limits: upload.limits,
+                                        },
+                                    ));
+                                    Some(bytes)
+                                }
+                                Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+                                Err(err) => {
+                                    return Err(Failure::input(
+                                        "recipe",
+                                        format!("template recipe {}: {err}", hex::encode(&hash)),
+                                    ));
+                                }
+                            },
+                            None => None,
+                        };
+                        let mut conn = out.lock().unwrap();
+                        if let Some(bytes) = raw {
+                            for chunk in bytes.chunks(CHUNK) {
+                                conn.send(&Ask::Data(id.clone(), a, chunk.to_vec()))
+                                    .map_err(Failure::io)?;
+                            }
+                        }
+                        conn.send(&Ask::End(id, a)).map_err(Failure::io)?;
+                    } else if self.source.is_some()
                         || keys.first().is_some_and(|k| matches!(k, Needed::Blob(_)))
                         || self.upload.is_none() && keys.is_empty()
                     {
@@ -205,19 +277,31 @@ impl Exchange<'_> {
                                 _ => Err(Failure::damaged("expected code objects")),
                             })
                             .collect::<Result<Vec<_>, _>>()?;
+                        if pump.as_ref().is_some_and(|(pa, _)| *pa != a) {
+                            if let Some((_, active)) = pump.take() {
+                                let _ = active.stop();
+                            }
+                        }
                         if pump.is_none() {
-                            let upload = self.upload.ok_or_else(|| {
-                                Failure::blocked(
-                                    "InputRequired",
-                                    "resume the original recipe upload",
-                                )
-                            })?;
-                            pump = Some(
+                            let upload = template_upload
+                                .as_ref()
+                                .filter(|(ta, _)| *ta == a)
+                                .map(|(_, u)| u)
+                                .or(self.upload)
+                                .ok_or_else(|| {
+                                    Failure::blocked(
+                                        "InputRequired",
+                                        "resume the original recipe upload",
+                                    )
+                                })?;
+                            pump = Some((
+                                a,
                                 Pump::start(upload, &id, a, out.clone()).map_err(Failure::io)?,
-                            );
+                            ));
                         }
                         pump.as_mut()
                             .unwrap()
+                            .1
                             .need(keys, last)
                             .map_err(Failure::io)?;
                     }
@@ -285,7 +369,7 @@ impl Exchange<'_> {
             }
         })();
         reader.shutdown();
-        if let Some(pump) = pump {
+        if let Some((_, pump)) = pump {
             let _ = pump.stop();
         }
         result

@@ -1420,7 +1420,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         AdmissionFailed(a, why) => if let Some(i) = publish_attempt(h, a) {
             publish_finish(mut h, i, publish_failure(why), mut out)
         } else {
-            unadmitted(mut h, a, why)
+            unadmitted(mut h, a, why, now)
             retry_queue(mut h, now, mut out)
         },
         PublishAdmitted(a, recipe, summary, roots) => publish_admitted(mut h, a, recipe, summary,
@@ -1934,7 +1934,7 @@ pub fn detach(mut h: Host, conn: u64) -> List[launcher.Request] waits {
             _ => false,
         }
         if missing {
-            if is_none(adm.receive) {
+            if !is_receiving(adm.stage) {
                 list.push(mut out, Release(adm.attempt))
             }
             let mut v = vol_read(h, name)

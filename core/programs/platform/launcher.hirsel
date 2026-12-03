@@ -268,8 +268,9 @@ pub type Approvals: codec + send {
 }
 
 // One object the launcher needs, by kind and 32-byte hash.
-// BlobKey names a source file's bytes by SHA-256; only the host asks for it, on the operator
-// socket (launch.md "Source by content").
+// BlobKey names a source file's bytes by SHA-256; RecipeKey names a fixed-class template
+// recipe by its 32-byte digest. Only the host asks for either, on the operator socket
+// (launch.md "Source by content", "Approval assembles the template").
 pub type Wanted: codec + send =
     GroupKey(Bytes)
     | BodyKey(Bytes)
@@ -277,6 +278,7 @@ pub type Wanted: codec + send =
     | ArchiveKey(Bytes)
     | ValueKey(Bytes)
     | BlobKey(Bytes)
+    | RecipeKey(Bytes)
 
 // A grant diff (launch.md "Publish and assemble"): the sorted grant lines a new recipe
 // holds that the old one lacks, and the sorted lines of the old one it drops. A line is one

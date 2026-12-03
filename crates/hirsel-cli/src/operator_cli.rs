@@ -65,6 +65,8 @@ mod scalar_law;
 #[cfg(test)]
 mod slice2_law;
 mod source;
+#[cfg(test)]
+mod template_stream_law;
 pub(crate) mod upgrade;
 pub(crate) mod wait;
 pub(crate) use wait::Observer;

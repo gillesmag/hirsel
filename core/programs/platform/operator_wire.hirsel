@@ -177,6 +177,11 @@ fn operator_vectors() -> Result[(), ()] {
         b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"))), false),
         "01000000100000002121212121212121212121212121212108070605040302011817161514131211010000000500000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc00") &&
         ok
+    ok = vector_answer(NeedAnswer(hex_bytes(b"21212121212121212121212121212121"), attempt(), one(
+        RecipeKey(hex_bytes(b"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"))),
+        true),
+        "01000000100000002121212121212121212121212121212108070605040302011817161514131211010000000600000020000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd01") &&
+        ok
     ok = vector_answer(DisplayAnswer(hex_bytes(b"21212121212121212121212121212121"), attempt(),
         hex_bytes(b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
         "foreign: x\n"),

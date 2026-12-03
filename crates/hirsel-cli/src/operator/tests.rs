@@ -339,6 +339,10 @@ fn operator_vectors() {
             "01000000100000002121212121212121212121212121212108070605040302011817161514131211010000000500000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc00",
         ),
         (
+            Answer::Need(d(), attempt(), vec![Needed::Recipe([0xdd; 32])], true),
+            "01000000100000002121212121212121212121212121212108070605040302011817161514131211010000000600000020000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd01",
+        ),
+        (
             Answer::Display(d(), attempt(), vec![0xcc; 32], "foreign: x\n".into()),
             "0200000010000000212121212121212121212121212121210807060504030201181716151413121120000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc0b000000666f726569676e3a20780a",
         ),

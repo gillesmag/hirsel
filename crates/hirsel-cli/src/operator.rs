@@ -199,9 +199,11 @@ impl Decision {
 pub(crate) enum Needed {
     Object(ObjectKey),
     Blob([u8; 32]),
+    Recipe([u8; 32]),
 }
 
 const BLOB_TAG: u32 = 5;
+const RECIPE_TAG: u32 = 6;
 
 impl Wire for Vec<Needed> {
     fn put(&self, w: &mut Writer) {
@@ -211,6 +213,10 @@ impl Wire for Vec<Needed> {
                 Needed::Object(key) => put_object_key(w, key),
                 Needed::Blob(digest) => {
                     w.u32(BLOB_TAG);
+                    w.bytes(digest);
+                }
+                Needed::Recipe(digest) => {
+                    w.u32(RECIPE_TAG);
                     w.bytes(digest);
                 }
             }
@@ -223,6 +229,10 @@ impl Wire for Vec<Needed> {
                 BLOB_TAG => Ok(Needed::Blob(
                     <[u8; 32]>::try_from(r.bytes()?)
                         .map_err(|_| malformed("needed blob digest"))?,
+                )),
+                RECIPE_TAG => Ok(Needed::Recipe(
+                    <[u8; 32]>::try_from(r.bytes()?)
+                        .map_err(|_| malformed("needed recipe digest"))?,
                 )),
                 tag => Ok(Needed::Object(get_object_key(tag, r)?)),
             })
