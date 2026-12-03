@@ -116,12 +116,20 @@ pub enum ServingExecutor {
 
 impl VerifiedRelease {
     pub fn serving_recipe(&self) -> Result<Option<hirsel_mod::ServingRecipe>, AdmissionError> {
+        self.serving_recipe_with_budget(&Debit::unlimited())
+    }
+
+    pub(crate) fn serving_recipe_with_budget(
+        &self,
+        budget: &Debit<'_>,
+    ) -> Result<Option<hirsel_mod::ServingRecipe>, AdmissionError> {
         let main = self.recipe().serve().expect("admitted Serve");
         let Role::Serve(wire::Serve::Place(placement)) = &main.role else {
             return Ok(None);
         };
         let (body, _) = self.serve_body();
-        serving_recipe_from_root(self.root(), self.recipe(), placement, &body.module).map(Some)
+        serving_recipe_from_root(self.root(), self.recipe(), placement, &body.module, budget)
+            .map(Some)
     }
 
     /// The grants this release's Serve entry starts with, from the admitted
@@ -233,27 +241,32 @@ fn serving_recipe_from_root(
     recipe: &Recipe,
     placement: &wire::Placement,
     module: &Module,
+    budget: &Debit<'_>,
 ) -> Result<hirsel_mod::ServingRecipe, AdmissionError> {
     let descriptors = crate::placement::from_root(
         module,
         FuncId(0),
         |p| recipe.toolchain.binary_search(p).is_ok(),
-        &Debit::unlimited(),
+        budget,
     )?
     .ok_or(AdmissionError::Binding("missing placement in Serve entry"))?;
-    let pin =
-        |descriptor: &crate::placement::Descriptor<'_>, address| hirsel_mod::PinnedDescriptor {
+    let pin = |descriptor: &crate::placement::Descriptor<'_>, address| {
+        budget.allocation::<u8>(descriptor.name.len())?;
+        Ok::<_, AdmissionError>(hirsel_mod::PinnedDescriptor {
             identity: descriptor.name.to_vec(),
             revision: hirsel_core_ir::code_revision(address),
-        };
+        })
+    };
     Ok(hirsel_mod::ServingRecipe {
         root,
-        registration: pin(&descriptors[0], placement.registration.address),
-        schema: pin(&descriptors[1], placement.schema.address)
-            .descriptor()
-            .schema_fingerprint()
-            .expect("pinned revision"),
-        factory: pin(&descriptors[2], placement.factory.address),
+        registration: pin(&descriptors[0], placement.registration.address)?,
+        schema: hirsel_mod::Descriptor {
+            identity: descriptors[1].name,
+            revision: Some(&hirsel_core_ir::code_revision(placement.schema.address).0),
+        }
+        .schema_fingerprint()
+        .expect("pinned revision"),
+        factory: pin(&descriptors[2], placement.factory.address)?,
     })
 }
 

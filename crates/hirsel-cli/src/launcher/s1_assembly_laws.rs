@@ -3,10 +3,15 @@
 //! 2. Single-executor compilation (`Packed` -> `hirsel_mod` ONLY, zero ELF; `Dedicated` ->
 //!    standalone ELF ONLY, zero `hirsel_mod`).
 use super::objects::{AssembledArtifact, Records};
+use super::session::{Approvals, Event, Input, MAX_FRAME, Request, Wire, write_frame};
 use hirsel_core_driver::AssemblyRecord;
 use hirsel_core_ids::ContentHash;
 use std::fs;
+use std::io::Read;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
 
 fn count_entries(dir: &Path) -> usize {
     fs::read_dir(dir)
@@ -157,4 +162,206 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
             .unwrap()
             .is_none()
     );
+}
+
+struct LauncherProcess(Child);
+
+impl Drop for LauncherProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn exchange(session: &mut UnixStream, request: Request) -> Event {
+    write_frame(session, &request).unwrap();
+    let mut length = [0; 4];
+    session
+        .read_exact(&mut length)
+        .unwrap_or_else(|error| panic!("launcher frame length for {request:?}: {error}"));
+    let length = u32::from_le_bytes(length) as usize;
+    assert!((1..=MAX_FRAME).contains(&length));
+    let mut frame = vec![0; length];
+    session.read_exact(&mut frame).expect("launcher frame body");
+    Event::decode(&frame).unwrap()
+}
+
+fn assemble_release(
+    session: &mut UnixStream,
+    n: u64,
+    root: ContentHash,
+    records: &Records,
+) -> (AssemblyRecord, u64) {
+    let attempt = super::laws::attempt(n);
+    let admitted = exchange(
+        session,
+        Request::Admit(
+            super::laws::group(),
+            attempt,
+            Input::Publication(root.0.to_vec()),
+            Approvals::default(),
+            super::admit::fixture_deadline_ms(),
+        ),
+    );
+    let Event::Admitted(owner, admitted_root, ..) = admitted else {
+        panic!("publication admission failed: {admitted:?}");
+    };
+    assert_eq!(owner, attempt);
+    assert_eq!(admitted_root, root.0);
+    let assembled = exchange(session, Request::Assemble(attempt));
+    let Event::Assembled(owner, key, digest, _, assembly_ns) = assembled else {
+        panic!("release assembly failed: {assembled:?}");
+    };
+    assert_eq!(owner, attempt);
+    let record = records
+        .assembly(ContentHash(key.try_into().unwrap()))
+        .unwrap();
+    assert_eq!(record.recipe, root);
+    assert_eq!(record.digest.0.as_slice(), digest);
+    assert!(!record.recording);
+    write_frame(session, &Request::Release(attempt)).unwrap();
+    (record, assembly_ns)
+}
+
+#[test]
+fn s1_launcher_single_executor_and_assembly_cache_law() {
+    use hirsel_core_driver::native::recipe_build::parse_root;
+    use object::Object;
+
+    let install = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap())
+        .canonicalize()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for (name, manifest, main, packed) in [
+        (
+            "packed",
+            include_str!("../testdata/hosted_open_place/hirsel.hcfg"),
+            include_str!("../testdata/hosted_open_place/main.hirsel"),
+            true,
+        ),
+        (
+            "dedicated",
+            r#"pkg_v1.Package(name: "local/s1_dedicated", version: "1.0.0",
+                min_hirsel: "0.4.4", charge: ChargeV1,
+                sources: [("main.hirsel", "main")], dependencies: [])"#,
+            "pub fn main() -> Result[(), Exit] { Ok(()) }\n",
+            false,
+        ),
+    ] {
+        let app = dir.path().join(name);
+        fs::create_dir(&app).unwrap();
+        let state = super::private_dir(app.join("state")).unwrap();
+        fs::write(app.join("hirsel.hcfg"), manifest).unwrap();
+        fs::write(app.join("main.hirsel"), main).unwrap();
+        let command = || {
+            let mut command = Command::new(install.join("hirsel"));
+            command
+                .current_dir(&app)
+                .env("XDG_RUNTIME_DIR", app.join("run"))
+                .env("HIRSEL_JOBS", "2")
+                .env("HIRSEL_MEMORY_LIMIT", "2G");
+            command
+        };
+        let locked = command()
+            .args(["lock", ".", "--offline", "--package-store"])
+            .arg(state.join("packages"))
+            .output()
+            .unwrap();
+        assert!(locked.status.success(), "{locked:?}");
+        // Build only the recipe. The launcher owns native assembly on both attempts.
+        let built = command()
+            .args([
+                "build",
+                ".",
+                "--emit",
+                "recipe",
+                "--backend",
+                "cranelift",
+                "--frozen",
+                "--package-store",
+            ])
+            .arg(state.join("packages"))
+            .arg("--code-store")
+            .arg(state.join("code"))
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let root = parse_root(std::str::from_utf8(&built.stdout).unwrap().trim()).unwrap();
+
+        let control = state.join("control.sock");
+        let mut launcher = LauncherProcess(
+            command()
+                .args(["dev", "launcher", "--state"])
+                .arg(&state)
+                .arg("--control")
+                .arg(&control)
+                .spawn()
+                .unwrap(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut session = loop {
+            match UnixStream::connect(&control) {
+                Ok(stream) => break stream,
+                Err(error) => {
+                    assert!(launcher.0.try_wait().unwrap().is_none(), "{error}");
+                    assert!(
+                        Instant::now() < deadline,
+                        "launcher control socket: {error}"
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        };
+        session
+            .set_read_timeout(Some(Duration::from_secs(240)))
+            .unwrap();
+        let group = super::laws::group();
+        let bound = exchange(
+            &mut session,
+            Request::Bind(group.clone(), "127.0.0.1:0".into()),
+        );
+        assert!(matches!(bound, Event::Bound(owner, _) if owner == group));
+
+        let objects = state.join("objects");
+        let records = Records::read_only(&objects).unwrap();
+        assert_eq!(count_entries(&objects.join("assemblies")), 0);
+        let (cold, cold_ns) = assemble_release(&mut session, 1, root, &records);
+        assert_eq!(cold.packed, packed);
+        assert_eq!(count_entries(&objects.join("assemblies")), 1);
+        assert_eq!(count_entries(&objects.join("modules")), usize::from(packed));
+        assert_eq!(count_entries(&objects.join("images")), usize::from(!packed));
+
+        if packed {
+            let module =
+                fs::read(records.open_module(cold.identity, cold.digest).unwrap()).unwrap();
+            let module = hirsel_mod::Module::parse(&module).unwrap();
+            assert_eq!(module.header.coreir, cold.recipe);
+            assert_eq!(module.header.backend, hirsel_mod::Backend::Cranelift);
+            let (warm, warm_ns) = assemble_release(&mut session, 2, root, &records);
+            assert_eq!(warm.identity, cold.identity);
+            assert_eq!(warm.digest, cold.digest);
+            assert!(
+                warm_ns < cold_ns / 4,
+                "cached assembly took {warm_ns} ns after a {cold_ns} ns cold assembly"
+            );
+            assert_eq!(count_entries(&objects.join("assemblies")), 1);
+            assert_eq!(count_entries(&objects.join("modules")), 1);
+            assert_eq!(count_entries(&objects.join("images")), 0);
+        } else {
+            records.open_image(cold.digest).unwrap();
+            let bytes = fs::read(records.image_path(cold.digest)).unwrap();
+            let image = object::File::parse(bytes.as_slice()).unwrap();
+            assert_ne!(
+                image.entry(),
+                0,
+                "Dedicated image must have a native entry point"
+            );
+        }
+    }
 }

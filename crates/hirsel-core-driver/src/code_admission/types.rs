@@ -261,6 +261,8 @@ type PackSlot = Mutex<Option<Arc<PackedClosure>>>;
 struct BodyPackCache {
     recent: Option<(u32, Arc<PackSlot>)>,
     slots: BTreeMap<u32, Weak<PackSlot>>,
+    #[cfg(test)]
+    loads: Vec<u32>,
 }
 
 impl BodyPackCache {
@@ -397,6 +399,11 @@ impl BodySource {
         self.pack_cache.lock().unwrap().recent = None;
     }
 
+    #[cfg(test)]
+    pub(crate) fn pack_loads(&self) -> Vec<u32> {
+        self.pack_cache.lock().unwrap().loads.clone()
+    }
+
     pub(super) fn load_pack(&self, pack_idx: u32) -> Result<Arc<PackedClosure>, AdmissionError> {
         let pack_ref = self
             .packs
@@ -408,6 +415,8 @@ impl BodySource {
             return Ok(Arc::clone(pack));
         }
         let compressed = self.read_verified(ObjectKind::Body, pack_ref)?;
+        #[cfg(test)]
+        self.pack_cache.lock().unwrap().loads.push(pack_idx);
         let decoded = Arc::new(packed::decode_pack(
             &compressed,
             pack_ref.hash,

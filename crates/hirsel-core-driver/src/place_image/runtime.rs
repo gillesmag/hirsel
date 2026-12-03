@@ -1,6 +1,11 @@
 //! Runtime-release helpers for single-decode packed Place module assembly and
 //! service inspection without compiling a standalone ELF.
 use super::*;
+use crate::code_admission::{AdmittedModule, AssemblyUnit, BodySource, ExportClosure};
+
+#[cfg(test)]
+#[path = "runtime_laws.rs"]
+mod laws;
 
 impl crate::code_admission::RuntimeRelease {
     pub fn serves_place(&self) -> bool {
@@ -77,110 +82,55 @@ impl crate::code_admission::RuntimeRelease {
             options.optimize = true;
         }
 
+        let place = self
+            .closure
+            .place
+            .as_ref()
+            .expect("verified Place projection");
         let body_source = Arc::new(lease.body_source(&self.recipe().packs));
-        let main_bytes = body_source.read_body(&main_unit.code)?;
-        let main_decoded =
-            normal::decode(&main_bytes, &Debit::unlimited()).map_err(AdmissionError::from)?;
-        let serving_recipe =
-            serving_recipe_from_root(self.root(), self.recipe(), placement, &main_decoded.module)?;
-        drop(main_decoded);
-        drop(main_bytes);
-
         let phase = crate::meter::trace::span("Place verified projection");
         let server_adapter_id =
             crate::program_exports::adapter_identity(&placement.factory.identity);
-        let keep_all_decoded = options.backend == Backend::Llvm;
-        let mut precomputed_facts = (!keep_all_decoded).then(BTreeMap::new);
-        let mut queue = std::collections::VecDeque::from([
-            placement.activation.identity.clone(),
-            server_adapter_id.clone(),
-        ]);
-        let mut units = BTreeMap::new();
-        let mut addresses = BTreeMap::new();
-        while let Some(identity) = queue.pop_front() {
-            if units.contains_key(&identity) {
-                continue;
-            }
-            let source = self.closure.export.units.get(&identity).ok_or_else(|| {
-                NativeStop::Entry(format!("missing admitted Place unit {identity:?}"))
-            })?;
-            if let Some(&address) = self.closure.export.addresses.get(&identity) {
-                addresses.insert(identity.clone(), address);
-            }
-            let bytes = body_source.read_body(&source.code)?;
-            let mut decoded =
-                normal::decode(&bytes, &Debit::unlimited()).map_err(AdmissionError::from)?;
-            for (slot_index, slot) in decoded.slots.iter().enumerate() {
-                let target = decoded
-                    .slot_identity(slot_index, &Debit::unlimited())
-                    .map_err(AdmissionError::from)?;
-                match slot {
-                    hirsel_core_ir::normal::Slot::External(_) => {
-                        if !units.contains_key(&target) {
-                            queue.push_back(target);
-                        }
-                    }
-                    hirsel_core_ir::normal::Slot::Builtin(_) => {
-                        if let Some(&address) = self.closure.export.addresses.get(&target) {
-                            addresses.insert(target, address);
-                        }
-                    }
-                }
-            }
-            let module = if let Some(facts) = precomputed_facts.as_mut() {
+        let mut precomputed_facts = (options.backend != Backend::Llvm).then(BTreeMap::new);
+        let export = project_place(
+            &self.closure.export,
+            &place.bodies,
+            &body_source,
+            |identity, source, bytes, mut module| {
+                let Some(facts) = precomputed_facts.as_mut() else {
+                    return Ok(AdmittedModule::verified_bytes(bytes, source.values.clone()));
+                };
                 if !source.values.is_empty() {
                     let bindings: Vec<_> = source
                         .values
                         .iter()
                         .map(|(path, value)| (path.clone(), (**value).clone()))
                         .collect();
-                    crate::instances::bind_values(&mut decoded.module, &bindings);
+                    crate::instances::bind_values(&mut module, &bindings);
                 }
-                // Stream non-entry, non-view Core IR modules during Cranelift cold assembly:
-                // compute compact `Facts` now and drop the decoded `Module` immediately so
-                // `members.units` reloads bodies lazily from `body_source` without holding
-                // thousands of decoded IR modules resident at once.
-                let fact = place_members::Facts::compute(&decoded.module)?;
+                // Stream non-entry, non-view Core IR. Emission loads cold
+                // modules from the body source as it needs them.
+                let fact = place_members::Facts::compute(&module)?;
                 let keep_module = fact.view
-                    || identity == placement.factory.identity
-                    || identity == server_adapter_id
-                    || identity == placement.activation.identity;
+                    || identity == &placement.factory.identity
+                    || identity == &server_adapter_id
+                    || identity == &placement.activation.identity;
                 facts.insert(identity.clone(), Arc::new(fact));
-                if keep_module {
-                    crate::code_admission::AdmittedModule::owned(decoded.module)
+                Ok(AdmittedModule::owned(if keep_module {
+                    module
                 } else {
-                    drop(decoded);
-                    crate::code_admission::AdmittedModule::owned(hirsel_core_ir::Module::default())
-                }
-            } else {
-                // The projection has already verified these bytes. Let LLVM bind
-                // the source map before keeping the decoded bodies for lowering.
-                crate::code_admission::AdmittedModule::verified_bytes(bytes, source.values.clone())
-            };
-            units.insert(
-                identity,
-                crate::code_admission::AssemblyUnit {
-                    code: source.code,
-                    module,
-                    values: source.values.clone(),
-                    annex: Arc::clone(&source.annex),
-                    builtins: source.builtins.clone(),
-                },
-            );
-        }
-        body_source.clear_pack_cache();
+                    Module::default()
+                }))
+            },
+        )?;
         crate::working_sets::release_unused_pages();
-        let export = crate::code_admission::ExportClosure {
-            units,
-            addresses: Arc::new(addresses),
-        };
         drop(phase);
         let library = installed_std_library(options.compiler);
         assemble_place_closure(
             self.root(),
             &self.recipe().toolchain,
             placement,
-            &serving_recipe,
+            &place.recipe,
             export,
             &decl,
             options,
@@ -191,6 +141,59 @@ impl crate::code_admission::RuntimeRelease {
             library.as_deref(),
         )
     }
+}
+
+fn project_place(
+    serving: &ExportClosure<()>,
+    bodies: &[ContentHash],
+    source: &BodySource,
+    mut prepare: impl FnMut(
+        &Identity,
+        &AssemblyUnit<()>,
+        Vec<u8>,
+        Module,
+    ) -> Result<AdmittedModule, NativeStop>,
+) -> Result<ExportClosure<AdmittedModule>, NativeStop> {
+    let mut ordered: Vec<_> = serving
+        .units
+        .iter()
+        .filter(|(_, unit)| bodies.binary_search(&unit.code.body.hash).is_ok())
+        .collect();
+    debug_assert_eq!(ordered.len(), bodies.len());
+    // Keep BodySource's single resident pack hot throughout each chunk.
+    // The returned maps retain canonical identity order for assembly.
+    ordered.sort_by_key(|(_, unit)| unit.code.pack);
+    let mut units = BTreeMap::new();
+    let mut addresses = BTreeMap::new();
+    for (identity, unit) in ordered {
+        addresses.insert(identity.clone(), serving.addresses[identity]);
+        let bytes = source.read_body(&unit.code)?;
+        let decoded = normal::decode(&bytes, &Debit::unlimited()).map_err(AdmissionError::from)?;
+        for slot in decoded.slots {
+            if let normal::Slot::Builtin(definition) = slot {
+                let target = Identity::plain(definition);
+                if let Some(&address) = serving.addresses.get(&target) {
+                    addresses.insert(target, address);
+                }
+            }
+        }
+        let module = prepare(identity, unit, bytes, decoded.module)?;
+        units.insert(
+            identity.clone(),
+            AssemblyUnit {
+                code: unit.code,
+                module,
+                values: unit.values.clone(),
+                annex: Arc::clone(&unit.annex),
+                builtins: unit.builtins.clone(),
+            },
+        );
+    }
+    source.clear_pack_cache();
+    Ok(ExportClosure {
+        units,
+        addresses: Arc::new(addresses),
+    })
 }
 
 /// Read the launcher `Services` declared by `recipe`'s Serve entry directly from
@@ -225,7 +228,7 @@ pub fn read_packed_launch(
     if serving_executor(true, &plan) != ServingExecutor::Packed {
         return Err("the release serves in a dedicated process".into());
     }
-    let serving = serving_recipe_from_root(root, &recipe, placement, &body)
+    let serving = serving_recipe_from_root(root, &recipe, placement, &body, &Debit::unlimited())
         .map_err(|error| error.to_string())?;
     Ok((serving, plan))
 }

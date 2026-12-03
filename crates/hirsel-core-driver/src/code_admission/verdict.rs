@@ -119,6 +119,23 @@ impl VerifiedRelease {
         self.project(main, |_| ())
     }
 
+    fn runtime_place(&self, held: &Debit<'_>) -> Result<Option<RuntimePlace>, AdmissionError> {
+        let Some(groups) = &self.place_groups else {
+            return Ok(None);
+        };
+        let mut bodies = Vec::new();
+        for &group in groups {
+            let members = &self.groups[group].members;
+            held.reserve(&mut bodies, members.len())?;
+            bodies.extend(members.iter().map(|member| member.body));
+        }
+        bodies.sort_unstable();
+        let recipe = self
+            .serving_recipe_with_budget(held)?
+            .expect("verified Place projection belongs to a Place");
+        Ok(Some(RuntimePlace { bodies, recipe }))
+    }
+
     pub(crate) fn project<M>(
         &mut self,
         export: usize,
@@ -259,7 +276,13 @@ pub(crate) struct ServingClosure {
     root: ContentHash,
     limits: AdmissionLimits,
     pub export: ExportClosure<()>,
+    pub place: Option<RuntimePlace>,
     requirements: Requirements,
+}
+
+pub(crate) struct RuntimePlace {
+    pub bodies: Vec<ContentHash>,
+    pub recipe: hirsel_mod::ServingRecipe,
 }
 
 /// A pass is scoped to this launcher's immutable verifier. Eviction costs a verification.
@@ -382,10 +405,12 @@ impl AdmissionStore {
                         source,
                         load,
                     )?;
+                    let place = verified.runtime_place(held)?;
                     let pass = Arc::new(ServingClosure {
                         root,
                         limits: *limits,
                         export: verified.serving(),
+                        place,
                         requirements: observed.1.into_inner(),
                     });
                     let release = RuntimeRelease {
