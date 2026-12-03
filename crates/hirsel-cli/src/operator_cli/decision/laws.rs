@@ -210,6 +210,7 @@ fn approve_held_leaves_store_migration_awaiting_decision() {
             None,
             None,
             None,
+            None,
             &DeployApprove::Held,
             &mut env,
         )
