@@ -9,7 +9,7 @@ use std::io;
 use std::net::{TcpListener, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -81,6 +81,110 @@ pub(crate) struct Ingress {
     next_routes_serial: u64,
 }
 
+fn wrap_error(step: impl std::fmt::Display, error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{step}: {error}"))
+}
+
+fn sealed_host_path(state: &Path) -> PathBuf {
+    state.join("sealed").join("host")
+}
+
+fn edge_kek_path(state: &Path, generation: u32) -> PathBuf {
+    state
+        .join("sealed")
+        .join("values")
+        .join(format!("edge.{generation}"))
+}
+
+/// Resolve every configured `host.edge.kek` generation with concrete file path and step
+/// diagnostics on failure. Returns an empty vector without touching `sealed/` when `keks`
+/// is empty.
+fn load_edge_kek_rights(keks: &[u32], state: &Path) -> io::Result<Vec<secret_rights::SecretRight>> {
+    if keks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let host_path = sealed_host_path(state);
+    // Check every configured KEK file first so a missing or unreadable `edge.<gen>`
+    // always reports its exact path and provisioning instructions.
+    for &generation in keks {
+        let kek_path = edge_kek_path(state, generation);
+        if let Err(error) = File::open(&kek_path) {
+            let detail = if error.kind() == io::ErrorKind::NotFound {
+                let host_hint = if !host_path.exists() {
+                    format!(
+                        " (host sealing store {} is also missing; initialize it with `hirsel secret init` first)",
+                        host_path.display()
+                    )
+                } else {
+                    String::new()
+                };
+                format!(
+                    "edge KEK generation {generation} file {} is missing: {error}; \
+                     provision it with `hirsel secret edge-key {generation} --recipient <HEX>` \
+                     and `hirsel secret set edge.{generation} --encrypted`, \
+                     or remove {generation} from host.edge.kek{host_hint}",
+                    kek_path.display(),
+                )
+            } else {
+                format!(
+                    "open edge KEK generation {generation} file {}: {error}",
+                    kek_path.display(),
+                )
+            };
+            return Err(io::Error::new(error.kind(), detail));
+        }
+    }
+    // Verify the host sealing store before unsealing individual KEKs so a missing,
+    // unreadable, or refused host seal names `sealed/host` directly.
+    if let Err(error) = File::open(&host_path) {
+        let detail = if error.kind() == io::ErrorKind::NotFound {
+            format!(
+                "host sealing store {} is missing while loading host.edge.kek: {error}; \
+                 initialize it with `hirsel secret init` or recover it with `hirsel secret recover`",
+                host_path.display(),
+            )
+        } else {
+            format!(
+                "open host sealing store {} while loading host.edge.kek: {error}",
+                host_path.display(),
+            )
+        };
+        return Err(io::Error::new(error.kind(), detail));
+    }
+    crate::sealed_store::Vault::at(state)
+        .host_status()
+        .map_err(|error| {
+            wrap_error(
+                format!(
+                    "open host sealing store {} while loading host.edge.kek",
+                    host_path.display()
+                ),
+                error,
+            )
+        })?;
+    let mut rights = Vec::with_capacity(keks.len());
+    for &generation in keks {
+        let kek_path = edge_kek_path(state, generation);
+        let mut one = edge_kek_rights(&[generation], state).map_err(|error| {
+            wrap_error(
+                format!(
+                    "unseal edge KEK generation {generation} from {}",
+                    kek_path.display()
+                ),
+                error,
+            )
+        })?;
+        rights.append(&mut one);
+    }
+    Ok(rights)
+}
+
+/// Validate at launcher startup that every configured `host.edge.kek` generation exists
+/// and can be unsealed, failing fast before holding bound sockets in a restart loop.
+pub(super) fn validate_edge_keks(keks: &[u32], state: &Path) -> io::Result<()> {
+    load_edge_kek_rights(keks, state).map(drop)
+}
+
 impl Ingress {
     /// The platform host image at `program`, started on the launcher's next turn.
     pub(crate) fn new(
@@ -116,8 +220,10 @@ impl Ingress {
     }
 
     fn start(&mut self, poll: &Readiness) -> io::Result<()> {
-        let (mut start, rights) = IngressStart::pair()?;
-        let (ours, theirs) = UnixStream::pair()?;
+        let (mut start, rights) = IngressStart::pair()
+            .map_err(|error| wrap_error("create ingress rights socketpair", error))?;
+        let (ours, theirs) = UnixStream::pair()
+            .map_err(|error| wrap_error("create ingress control socketpair", error))?;
         let mut command = Command::new(&self.program);
         command.arg("ingress");
         // SAFETY: getpid has no failure.
@@ -129,33 +235,102 @@ impl Ingress {
         command.env_remove(super::bootstrap::OPERATOR_ENV);
         command.env_remove(secret_rights::SECRET_RIGHTS_ENV);
         spawn::clear_activation(&mut command);
-        let null = File::options().read(true).open("/dev/null")?;
+        let null = File::options()
+            .read(true)
+            .open("/dev/null")
+            .map_err(|error| wrap_error("open /dev/null for ingress stdin", error))?;
         let mut slots = vec![
-            (above_launch_slots(null.as_raw_fd())?, 0),
-            (above_launch_slots(libc::STDOUT_FILENO)?, 1),
-            (above_launch_slots(libc::STDERR_FILENO)?, 2),
-            (above_launch_slots(rights.as_raw_fd())?, RIGHTS_FD),
-            (above_launch_slots(theirs.as_raw_fd())?, CONTROL_FD),
+            (
+                above_launch_slots(null.as_raw_fd()).map_err(|error| {
+                    wrap_error("duplicate /dev/null stdin descriptor (fd 0)", error)
+                })?,
+                0,
+            ),
+            (
+                above_launch_slots(libc::STDOUT_FILENO).map_err(|error| {
+                    wrap_error("duplicate ingress stdout descriptor (fd 1)", error)
+                })?,
+                1,
+            ),
+            (
+                above_launch_slots(libc::STDERR_FILENO).map_err(|error| {
+                    wrap_error("duplicate ingress stderr descriptor (fd 2)", error)
+                })?,
+                2,
+            ),
+            (
+                above_launch_slots(rights.as_raw_fd()).map_err(|error| {
+                    wrap_error(
+                        format!("duplicate ingress rights descriptor (slot {RIGHTS_FD})"),
+                        error,
+                    )
+                })?,
+                RIGHTS_FD,
+            ),
+            (
+                above_launch_slots(theirs.as_raw_fd()).map_err(|error| {
+                    wrap_error(
+                        format!("duplicate ingress control descriptor (slot {CONTROL_FD})"),
+                        error,
+                    )
+                })?,
+                CONTROL_FD,
+            ),
         ];
         if let Some(edge) = &self.edge {
             if let Some(https) = &edge.https {
-                slots.push((above_launch_slots(https.as_raw_fd())?, EDGE_HTTPS_FD));
+                slots.push((
+                    above_launch_slots(https.as_raw_fd()).map_err(|error| {
+                        wrap_error(
+                            format!(
+                                "duplicate edge HTTPS socket descriptor (slot {EDGE_HTTPS_FD})"
+                            ),
+                            error,
+                        )
+                    })?,
+                    EDGE_HTTPS_FD,
+                ));
             }
-            slots.push((above_launch_slots(edge.http.as_raw_fd())?, EDGE_HTTP_FD));
+            slots.push((
+                above_launch_slots(edge.http.as_raw_fd()).map_err(|error| {
+                    wrap_error(
+                        format!("duplicate edge HTTP socket descriptor (slot {EDGE_HTTP_FD})"),
+                        error,
+                    )
+                })?,
+                EDGE_HTTP_FD,
+            ));
             if let Some(quic) = &edge.quic {
-                slots.push((above_launch_slots(quic.as_raw_fd())?, EDGE_QUIC_FD));
+                slots.push((
+                    above_launch_slots(quic.as_raw_fd()).map_err(|error| {
+                        wrap_error(
+                            format!("duplicate edge QUIC socket descriptor (slot {EDGE_QUIC_FD})"),
+                            error,
+                        )
+                    })?,
+                    EDGE_QUIC_FD,
+                ));
             }
         }
         let mut secret_delivery = if self.keks.is_empty() {
             None
         } else {
-            Some(SecretDelivery::prepare(
-                poll,
-                &mut command,
-                &mut slots,
-                FIRST_INHERITED_FD,
-                &edge_kek_rights(&self.keks, &self.cwd)?,
-            )?)
+            let kek_rights = load_edge_kek_rights(&self.keks, &self.cwd)?;
+            Some(
+                SecretDelivery::prepare(
+                    poll,
+                    &mut command,
+                    &mut slots,
+                    FIRST_INHERITED_FD,
+                    &kek_rights,
+                )
+                .map_err(|error| {
+                    wrap_error(
+                        format!("prepare ingress secret rights pipe (slot {FIRST_INHERITED_FD})"),
+                        error,
+                    )
+                })?,
+            )
         };
         let lease = telemetry::inherit(
             self.sinks.as_ref(),
@@ -163,23 +338,50 @@ impl Ingress {
             "",
             &mut command,
             &mut slots,
-        )?;
-        let process = spawn::start(&command, &self.cwd, slots, None, false)?;
+        )
+        .map_err(|error| wrap_error("attach ingress telemetry sink", error))?;
+        let process = spawn::start(&command, &self.cwd, slots, None, false).map_err(|error| {
+            wrap_error(
+                format!(
+                    "spawn ingress binary {} in {}",
+                    self.program.display(),
+                    self.cwd.display()
+                ),
+                error,
+            )
+        })?;
         drop((rights, theirs));
         let kill = |process: &spawn::Spawned| {
             let _ = process.signal(libc::SIGKILL);
             let _ = wait_pid(process.pid());
         };
         let prepared = (|| {
-            start.challenge(process.pid() as u32)?;
+            start.challenge(process.pid() as u32).map_err(|error| {
+                wrap_error(
+                    format!("send ingress challenge to pid {}", process.pid()),
+                    error,
+                )
+            })?;
             if let Some(delivery) = &mut secret_delivery {
-                delivery.watch.set(WRITE)?;
+                delivery.watch.set(WRITE).map_err(|error| {
+                    wrap_error("watch ingress secret rights pipe for write", error)
+                })?;
             }
-            let exit = poll.watch_exit(&process)?;
+            let exit = poll.watch_exit(&process).map_err(|error| {
+                wrap_error(
+                    format!("watch ingress process exit (pid {})", process.pid()),
+                    error,
+                )
+            })?;
             let mut rights = poll.watch(start.as_raw_fd());
-            rights.set(READ)?;
-            let mut control = Conn::new(poll, ours)?;
-            control.watch()?;
+            rights
+                .set(READ)
+                .map_err(|error| wrap_error("watch ingress rights socket for read", error))?;
+            let mut control = Conn::new(poll, ours)
+                .map_err(|error| wrap_error("initialize ingress control connection", error))?;
+            control
+                .watch()
+                .map_err(|error| wrap_error("watch ingress control connection", error))?;
             Ok::<_, io::Error>((exit, rights, control))
         })();
         match prepared {
@@ -379,5 +581,180 @@ impl Drop for Ingress {
             let _ = running.process.signal(libc::SIGKILL);
             let _ = wait_pid(running.process.pid());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn ingress_start_wraps_missing_edge_kek_with_path_and_remediation() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        let poll = Readiness::new().unwrap();
+        let mut ingress = Ingress::new(
+            PathBuf::from("/bin/true"),
+            state.to_path_buf(),
+            None,
+            vec![1],
+            None,
+        );
+        let error = ingress.start(&poll).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let message = error.to_string();
+        let expected_path = edge_kek_path(state, 1);
+        assert!(
+            message.contains(&expected_path.display().to_string()),
+            "expected missing KEK path {} in error: {message}",
+            expected_path.display()
+        );
+        assert!(
+            message.contains("edge KEK generation 1"),
+            "expected generation context in error: {message}"
+        );
+        assert!(
+            message.contains("hirsel secret set edge.1 --encrypted"),
+            "expected provisioning guidance in error: {message}"
+        );
+        assert!(
+            message.contains("host.edge.kek"),
+            "expected host.edge.kek guidance in error: {message}"
+        );
+    }
+
+    #[test]
+    fn ingress_start_wraps_missing_host_seal_with_concrete_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        let kek_path = edge_kek_path(state, 1);
+        fs::create_dir_all(kek_path.parent().unwrap()).unwrap();
+        fs::write(&kek_path, b"{}").unwrap();
+
+        let poll = Readiness::new().unwrap();
+        let mut ingress = Ingress::new(
+            PathBuf::from("/bin/true"),
+            state.to_path_buf(),
+            None,
+            vec![1],
+            None,
+        );
+        let error = ingress.start(&poll).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let message = error.to_string();
+        let expected_host = sealed_host_path(state);
+        assert!(
+            message.contains(&expected_host.display().to_string()),
+            "expected sealed host path {} in error: {message}",
+            expected_host.display()
+        );
+        assert!(
+            message.contains("host sealing store"),
+            "expected host sealing store step in error: {message}"
+        );
+    }
+
+    #[test]
+    fn ingress_start_wraps_missing_binary_and_missing_cwd_with_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let poll = Readiness::new().unwrap();
+
+        let missing_bin = dir.path().join("no-such-ingress-binary");
+        let mut ingress = Ingress::new(
+            missing_bin.clone(),
+            dir.path().to_path_buf(),
+            None,
+            Vec::new(),
+            None,
+        );
+        let error = ingress.start(&poll).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let message = error.to_string();
+        assert!(
+            message.contains("spawn ingress binary")
+                && message.contains(&missing_bin.display().to_string())
+                && message.contains(&dir.path().display().to_string()),
+            "expected binary and cwd path context in error: {message}"
+        );
+
+        let missing_cwd = dir.path().join("no-such-cwd");
+        let mut ingress = Ingress::new(
+            PathBuf::from("/bin/true"),
+            missing_cwd.clone(),
+            None,
+            Vec::new(),
+            None,
+        );
+        let error = ingress.start(&poll).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let message = error.to_string();
+        assert!(
+            message.contains("spawn ingress binary")
+                && message.contains(&missing_cwd.display().to_string()),
+            "expected missing cwd path context in error: {message}"
+        );
+    }
+
+    #[test]
+    fn validate_edge_keks_accepts_empty_and_valid_and_rejects_missing_or_corrupt() {
+        const TEST: &str = "launcher::ingress::tests::validate_edge_keks_accepts_empty_and_valid_and_rejects_missing_or_corrupt";
+        if std::env::var_os("HIRSEL_TEST_INGRESS_KEK_VALIDATE").is_none() {
+            let config = tempfile::tempdir().unwrap();
+            let mut child = hirsel_test_platform::process::command();
+            child
+                .env("HIRSEL_TEST_INGRESS_KEK_VALIDATE", "1")
+                .env("XDG_CONFIG_HOME", config.path());
+            hirsel_test_platform::process::run_exactly(child, TEST);
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+
+        // Empty `edge.kek: []` must succeed even when no sealed store exists.
+        validate_edge_keks(&[], state).unwrap();
+
+        // Missing KEK generation fails fast naming the exact missing KEK path.
+        let missing = validate_edge_keks(&[1], state).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        assert!(
+            missing
+                .to_string()
+                .contains(&edge_kek_path(state, 1).display().to_string()),
+            "missing path absent: {missing}"
+        );
+
+        // Provision a real sealed vault with generation 1.
+        let vault = crate::sealed_store::Vault::at(state);
+        vault
+            .init(hirsel_core_net::host_envelope::public(&[41; 32]).unwrap())
+            .unwrap();
+        let recipient = vault.recipient().unwrap();
+        let ciphertext = crate::sealed_store::encrypt("edge.1", 1, &recipient, &[7; 32]).unwrap();
+        vault.install("edge.1", &ciphertext, false).unwrap();
+
+        // Valid single KEK succeeds.
+        validate_edge_keks(&[1], state).unwrap();
+
+        // Second missing generation names generation 2 specifically.
+        let missing_second = validate_edge_keks(&[1, 2], state).unwrap_err();
+        assert_eq!(missing_second.kind(), io::ErrorKind::NotFound);
+        let msg = missing_second.to_string();
+        assert!(
+            msg.contains(&edge_kek_path(state, 2).display().to_string()),
+            "expected edge.2 path in error: {msg}"
+        );
+
+        // Corrupt KEK payload fails with unseal step and exact KEK path.
+        fs::write(edge_kek_path(state, 1), b"not-valid-json").unwrap();
+        let corrupt = validate_edge_keks(&[1], state).unwrap_err();
+        assert_eq!(corrupt.kind(), io::ErrorKind::PermissionDenied);
+        let msg = corrupt.to_string();
+        assert!(
+            msg.contains("unseal edge KEK generation 1")
+                && msg.contains(&edge_kek_path(state, 1).display().to_string()),
+            "expected unseal step and edge.1 path in error: {msg}"
+        );
     }
 }

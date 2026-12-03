@@ -184,6 +184,9 @@ pub(crate) fn run(
     let keks = edge_settings
         .as_ref()
         .map_or_else(Vec::new, |edge| edge.kek.clone());
+    if bootstrap_spec.is_some() {
+        super::ingress::validate_edge_keks(&keks, &state)?;
+    }
     let mut certs = match edge_settings {
         Some(settings) if policy.edge_keks != 0 && bootstrap_spec.is_some() => {
             let program = crate::operator_cli::installed("certs_host")?;
@@ -285,7 +288,7 @@ pub(crate) fn run(
             hirsel_host_tools::compiler_executable()?,
             state.clone(),
         )?;
-        launcher.supervise_ingress(program.clone(), state.clone(), edge, keks);
+        launcher.supervise_ingress(program.clone(), state.clone(), edge, keks)?;
         match crate::operator_cli::installed("pack_host") {
             Ok(pack_host) => launcher.supervise_pack_host(pack_host, state.clone()),
             Err(_) if development => {}
@@ -422,4 +425,71 @@ fn preflight_child(state: &Path, root: &Path) -> io::Result<()> {
         return Err(io::Error::other("managed clone3 probe child failed"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launcher_cli_fails_fast_on_missing_edge_kek_without_binding_sockets() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let control = state.join("control.sock");
+        let operator = state.join("operator.sock");
+        let settings_file = dir.path().join("host.hcfg");
+        std::fs::write(
+            &settings_file,
+            "host_v1.Host(edge: Some(EdgeSettings(kek: [1])))",
+        )
+        .unwrap();
+
+        let action = hirsel_cli_args::parse([
+            "dev".to_owned(),
+            "launcher".to_owned(),
+            "--state".to_owned(),
+            state.display().to_string(),
+            "--control".to_owned(),
+            control.display().to_string(),
+            "--operator-listen".to_owned(),
+            operator.display().to_string(),
+            "--settings".to_owned(),
+            settings_file.display().to_string(),
+        ])
+        .unwrap();
+        let hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Launcher(request)) =
+            action
+        else {
+            panic!("expected launcher invocation");
+        };
+
+        let error = run(hirsel_compiler_id::IDENTITY, request).unwrap_err();
+        let message = error.to_string();
+        let expected_kek = state.join("sealed").join("values").join("edge.1");
+        assert!(
+            message.contains(&expected_kek.display().to_string()),
+            "expected missing KEK path {} in startup error: {message}",
+            expected_kek.display()
+        );
+        assert!(
+            message.contains("edge KEK generation 1"),
+            "expected generation context in startup error: {message}"
+        );
+        assert!(
+            message.contains("hirsel secret set edge.1 --encrypted"),
+            "expected provisioning guidance in startup error: {message}"
+        );
+        assert!(
+            !control.exists(),
+            "control socket must not be bound when edge KEK startup validation fails"
+        );
+        assert!(
+            !operator.exists(),
+            "operator socket must not be bound when edge KEK startup validation fails"
+        );
+        assert!(
+            !state.join("certs").exists(),
+            "certs dir must not be created before edge KEK startup validation passes"
+        );
+    }
 }

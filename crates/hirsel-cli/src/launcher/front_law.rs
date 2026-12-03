@@ -51,7 +51,8 @@ fn selected_accepted_child_is_served_through_the_ingress() {
     fs::write(&ingress, INGRESS).unwrap();
     fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
     rig.launcher
-        .supervise_ingress(ingress, work.clone(), None, Vec::new());
+        .supervise_ingress(ingress, work.clone(), None, Vec::new())
+        .unwrap();
 
     let child = serving(3);
     rig.ask(launch(0, &work, Mode::Serving(3, serve(0, None))));
@@ -273,7 +274,8 @@ fn a_group_with_no_listener_is_attached_by_its_key_alone() {
     fs::write(&ingress, ROUTED_INGRESS).unwrap();
     fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
     rig.launcher
-        .supervise_ingress(ingress, work.clone(), None, Vec::new());
+        .supervise_ingress(ingress, work.clone(), None, Vec::new())
+        .unwrap();
 
     let child = serving(5);
     rig.ask(launch(0, &work, Mode::Serving(5, serve(0, None))));
@@ -543,7 +545,8 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
     let (vault, recipient) = test_edge_store(&work);
     install_test_generation(&vault, &recipient, 42, 1);
     rig.launcher
-        .supervise_ingress(ingress, work.clone(), None, vec![42]);
+        .supervise_ingress(ingress, work.clone(), None, vec![42])
+        .unwrap();
 
     let read_orders = |work: &Path| {
         fs::read_to_string(work.join("orders.log"))
@@ -615,6 +618,32 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
         all[3].starts_with("run=2 kind=1 "),
         "expected Attach after Routes on restart, got {:?}",
         all
+    );
+}
+
+#[test]
+fn supervise_ingress_rejects_missing_edge_kek_failfast() {
+    let mut rig = rig(&[]);
+    let work = rig.work();
+    let ingress = work.join("ingress");
+    fs::write(&ingress, INGRESS).unwrap();
+    fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let error = rig
+        .launcher
+        .supervise_ingress(ingress, work.clone(), None, vec![9])
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    let expected = work.join("sealed").join("values").join("edge.9");
+    let message = error.to_string();
+    assert!(
+        message.contains(&expected.display().to_string()),
+        "expected missing KEK path {} in error: {message}",
+        expected.display()
+    );
+    assert!(
+        rig.launcher.supervisor.ingress_timeout().is_none(),
+        "failed supervise_ingress must not arm a spinning ingress restart timer"
     );
 }
 
@@ -690,7 +719,8 @@ fn edge_udp_reaches_ingress_under_same_rights_rule_as_tcp() {
     fs::write(&ingress, EDGE_INGRESS).unwrap();
     fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
     rig.launcher
-        .supervise_ingress(ingress, work.clone(), Some(edge), Vec::new());
+        .supervise_ingress(ingress, work.clone(), Some(edge), Vec::new())
+        .unwrap();
 
     let child = serving(7);
     rig.ask(launch(0, &work, Mode::Serving(7, serve(0, None))));

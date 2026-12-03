@@ -85,7 +85,8 @@ if os.path.getsize("visits") >= 84:
     .unwrap();
     fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
     rig.launcher
-        .supervise_ingress(ingress, work.clone(), None, Vec::new());
+        .supervise_ingress(ingress, work.clone(), None, Vec::new())
+        .unwrap();
     let Request::Start(mut start) = launch(0, &work, Mode::Serving(5, serve(0, None))) else {
         unreachable!()
     };
