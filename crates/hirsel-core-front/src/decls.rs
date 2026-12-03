@@ -171,9 +171,8 @@ mod holds;
 mod roles;
 mod type_queries;
 mod validation;
-use encoding::{EncodingWalk, derive_encoding};
 pub use holds::ParamSet;
-pub(crate) use holds::{Params, bounded, holds_components, holds_nothing, holds_of};
+pub(crate) use holds::{Params, bounded, close_facts, holds_components, holds_nothing, holds_of};
 pub use roles::Role;
 pub(crate) use roles::{is_core_prelude, is_grant_type, nominal_bounds};
 pub(crate) use type_queries::LayoutKinds;
@@ -1751,46 +1750,6 @@ impl Program<'_> {
         )
     }
 
-    /// Compute encoding summaries from each declaration graph, assuming a recursive
-    /// group's own encoding while visiting every field. No iterative approximation.
-    fn encodings(&mut self) {
-        for d in self.decls.base_len()..self.decls.len() {
-            let args: Vec<_> = (0..self.decls[d].generics.len())
-                .map(|i| self.types.intern(TyKind::Param(i as u32)))
-                .collect();
-            let ty = self.types.intern(TyKind::Adt(DeclId(d as u32), args));
-            let mut params = vec![PLAIN | ENCODED | FIXED_ENCODING; self.decls[d].generics.len()];
-            let encoding = derive_encoding(
-                &self.decls,
-                &mut self.types,
-                ty,
-                &params,
-                &mut EncodingWalk::default(),
-                false,
-            );
-            let mut conditions: [Vec<u32>; 3] = Default::default();
-            for i in 0..params.len() {
-                params[i] = 0;
-                let without = derive_encoding(
-                    &self.decls,
-                    &mut self.types,
-                    ty,
-                    &params,
-                    &mut EncodingWalk::default(),
-                    false,
-                );
-                for (k, bit) in [PACKED, STREAMABLE, FIXED_ENCODING].into_iter().enumerate() {
-                    if encoding & bit != 0 && without & bit == 0 {
-                        conditions[k].push(i as u32);
-                    }
-                }
-                params[i] = PLAIN | ENCODED | FIXED_ENCODING;
-            }
-            self.decls[d].summary.encoding = encoding;
-            self.decls[d].summary.encoding_params = conditions;
-        }
-    }
-
     /// Parameter dependency reachability, from declarations alone. Each edge follows a
     /// field's type-argument position; a phantom position has no path to a field.
     fn bound_conditions(&mut self) {
@@ -1824,74 +1783,6 @@ impl Program<'_> {
                     .collect();
                 self.decls[d].codec_mut().params = params;
             }
-        }
-    }
-
-    /// Holds sets: types that name each other through any field form a group, and each
-    /// member holds the group's union (OWN-2). One Tarjan pass, no iteration.
-    fn holds(&mut self) {
-        let base = self.decls.base_len();
-        let n = self.decls.len() - base;
-        let mut direct = vec![0u8; n];
-        let mut admits = vec![0u8; n];
-        let mut refs: Vec<Vec<usize>> = vec![vec![]; n];
-        for d in base..self.decls.len() {
-            let decl = &self.decls[d];
-            let mut params = ParamSet::default();
-            let mut admits_below = false;
-            let mut h = match decl.role {
-                Some(role) => role.holds(),
-                None => match decl.repr {
-                    Repr::Resource => H_RESOURCE,
-                    Repr::Scoped => H_SCOPED,
-                    Repr::Region => H_REGION,
-                    Repr::Own => 0,
-                },
-            };
-            if decl.role.is_some() {
-                // A built-in holds what its arguments hold: `List[T]` holds a resource
-                // when `T` does (MEM-17 never clones it, LANG-14 never captures it).
-                if decl.role != Some(Role::FlowEndpoint) {
-                    params = ParamSet::first(decl.generics.len());
-                }
-            } else {
-                let mut fields = holds::Fields {
-                    params: &mut params,
-                    refs: &mut refs[d - base],
-                };
-                for f in decl.all_fields() {
-                    h |= holds_of(&self.decls, &self.types, f.ty, &mut fields);
-                }
-            }
-            refs[d - base].retain_mut(|other| {
-                if *other < base {
-                    // A base row's raw-handle bit reaches this program's rows
-                    // only through `mark_raw_handle_summaries`, which stops at
-                    // owning resources (FFI-6). Folding it here would mark an
-                    // owning resource of a published `foreign.Ptr` as raw.
-                    h |= self.decls[*other].summary.holds & !H_RAW_HANDLE;
-                    admits_below |= self.decls[*other].summary.drop_admits;
-                    false
-                } else {
-                    *other -= base;
-                    true
-                }
-            });
-            direct[d - base] = h;
-            admits[d - base] = u8::from(
-                admits_below
-                    || decl
-                        .finalizer
-                        .is_some_and(|f| !self.fns[f as usize].noalloc),
-            );
-            self.decls[d].summary.holds_params = params;
-        }
-        // OWN-4 `noalloc_drop` closes the same graph over each row's finalizer.
-        let holds = Tarjan::close(&refs, &direct);
-        let admits = Tarjan::close(&refs, &admits);
-        for d in base..self.decls.len() {
-            self.decls[d].summary.holds = holds[d - base];
-            self.decls[d].summary.drop_admits = admits[d - base] != 0;
         }
     }
 
@@ -2074,8 +1965,6 @@ impl Program<'_> {
         }
     }
 }
-
-use crate::columns_check::Tarjan;
 
 fn mentions(
     decls: &crate::Rows<TypeDecl>,

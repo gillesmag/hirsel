@@ -144,9 +144,9 @@ pub(crate) fn holds_nothing(
 /// A field's direct holds while the summaries are computed: each declaration it names
 /// is an edge of the group graph, closed afterwards, and a named declaration's
 /// arguments add their holds where they condition its bounds.
-pub(super) struct Fields<'a> {
-    pub params: &'a mut ParamSet,
-    pub refs: &'a mut Vec<usize>,
+struct Fields<'a> {
+    params: &'a mut ParamSet,
+    refs: &'a mut Vec<usize>,
 }
 impl HoldsRead for Fields<'_> {
     fn param(&mut self, i: u32) -> u8 {
@@ -159,5 +159,150 @@ impl HoldsRead for Fields<'_> {
     }
     fn argument(&self, decl: &TypeDecl, i: usize) -> bool {
         decl.summary.bound_params.contains(&(i as u32))
+    }
+}
+
+impl Program<'_> {
+    /// Holds sets: types that name each other through any field form a group, and each
+    /// member holds the group's union (OWN-2). The same graph propagates drop admission.
+    pub(super) fn holds(&mut self) {
+        let base = self.decls.base_len();
+        let n = self.decls.len() - base;
+        let mut facts = vec![[0, 0]; n];
+        let mut refs: Vec<Vec<usize>> = vec![vec![]; n];
+        for d in base..self.decls.len() {
+            let decl = &self.decls[d];
+            let mut params = ParamSet::default();
+            let mut admits_below = false;
+            let mut h = match decl.role {
+                Some(role) => role.holds(),
+                None => match decl.repr {
+                    Repr::Resource => H_RESOURCE,
+                    Repr::Scoped => H_SCOPED,
+                    Repr::Region => H_REGION,
+                    Repr::Own => 0,
+                },
+            };
+            if decl.role.is_some() {
+                // A built-in holds what its arguments hold: `List[T]` holds a resource
+                // when `T` does (MEM-17 never clones it, LANG-14 never captures it).
+                if decl.role != Some(Role::FlowEndpoint) {
+                    params = ParamSet::first(decl.generics.len());
+                }
+            } else {
+                let mut fields = Fields {
+                    params: &mut params,
+                    refs: &mut refs[d - base],
+                };
+                for f in decl.all_fields() {
+                    h |= holds_of(&self.decls, &self.types, f.ty, &mut fields);
+                }
+            }
+            refs[d - base].retain_mut(|other| {
+                if *other < base {
+                    // A base row's raw-handle bit reaches this program's rows
+                    // only through `mark_raw_handle_summaries`, which stops at
+                    // owning resources (FFI-6). Folding it here would mark an
+                    // owning resource of a published `foreign.Ptr` as raw.
+                    h |= self.decls[*other].summary.holds & !H_RAW_HANDLE;
+                    admits_below |= self.decls[*other].summary.drop_admits;
+                    false
+                } else {
+                    *other -= base;
+                    true
+                }
+            });
+            let admits = u8::from(
+                admits_below
+                    || decl
+                        .finalizer
+                        .is_some_and(|f| !self.fns[f as usize].noalloc),
+            );
+            facts[d - base] = [h, admits];
+            self.decls[d].summary.holds_params = params;
+        }
+        // OWN-4 `noalloc_drop` closes the same graph over each row's finalizer.
+        for (i, [holds, admits]) in close_facts(&refs, facts).into_iter().enumerate() {
+            let summary = &mut self.decls[base + i].summary;
+            summary.holds = holds;
+            summary.drop_admits = admits != 0;
+        }
+    }
+}
+
+/// Each row's facts with those of every row it reaches. A cycle shares their union.
+pub(crate) fn close_facts<const N: usize>(
+    refs: &[Vec<usize>],
+    facts: Vec<[u8; N]>,
+) -> Vec<[u8; N]> {
+    let n = refs.len();
+    let mut walk = Tarjan {
+        index: vec![usize::MAX; n],
+        low: vec![0; n],
+        stack_slot: vec![0; n],
+        stack: Vec::new(),
+        next: 0,
+        refs,
+        facts,
+    };
+    for row in 0..n {
+        if walk.index[row] == usize::MAX {
+            walk.visit(row);
+        }
+    }
+    walk.facts
+}
+
+struct Tarjan<'a, const N: usize> {
+    index: Vec<usize>,
+    low: Vec<usize>,
+    /// One-based position on the stack, or zero once the row is closed.
+    stack_slot: Vec<usize>,
+    stack: Vec<usize>,
+    next: usize,
+    refs: &'a [Vec<usize>],
+    facts: Vec<[u8; N]>,
+}
+
+impl<const N: usize> Tarjan<'_, N> {
+    fn visit(&mut self, v: usize) {
+        self.index[v] = self.next;
+        self.low[v] = self.next;
+        self.next += 1;
+        self.stack.push(v);
+        self.stack_slot[v] = self.stack.len();
+        for &w in &self.refs[v] {
+            if self.index[w] == usize::MAX {
+                self.visit(w);
+                self.low[v] = self.low[v].min(self.low[w]);
+            } else if self.stack_slot[w] != 0 {
+                self.low[v] = self.low[v].min(self.index[w]);
+            }
+        }
+        if self.low[v] != self.index[v] {
+            return;
+        }
+
+        let start = self.stack_slot[v] - 1;
+        let mut union = [0; N];
+        for &member in &self.stack[start..] {
+            merge(&mut union, self.facts[member]);
+            for &w in &self.refs[member] {
+                // Outgoing edges reach either this component or a closed one.
+                if self.stack_slot[w] == 0 {
+                    merge(&mut union, self.facts[w]);
+                }
+            }
+        }
+        for member in self.stack.drain(start..) {
+            self.stack_slot[member] = 0;
+            self.facts[member] = union;
+        }
+    }
+}
+
+fn merge<const N: usize>(into: &mut [u8; N], facts: [u8; N]) {
+    for (out, fact) in into.iter_mut().zip(facts) {
+        *out |= fact;
     }
 }

@@ -2,17 +2,59 @@
 
 use super::*;
 
+impl Program<'_> {
+    /// Compute encoding summaries from each declaration graph, assuming a recursive
+    /// group's own encoding while visiting every field. No iterative approximation.
+    pub(super) fn encodings(&mut self) {
+        for d in self.decls.base_len()..self.decls.len() {
+            let args: Vec<_> = (0..self.decls[d].generics.len())
+                .map(|i| self.types.intern(TyKind::Param(i as u32)))
+                .collect();
+            let ty = self.types.intern(TyKind::Adt(DeclId(d as u32), args));
+            let mut params = vec![PLAIN | ENCODED | FIXED_ENCODING; self.decls[d].generics.len()];
+            let encoding = derive_encoding(
+                &self.decls,
+                &mut self.types,
+                ty,
+                &params,
+                &mut EncodingWalk::default(),
+                false,
+            );
+            let mut conditions: [Vec<u32>; 3] = Default::default();
+            for i in 0..params.len() {
+                params[i] = 0;
+                let without = derive_encoding(
+                    &self.decls,
+                    &mut self.types,
+                    ty,
+                    &params,
+                    &mut EncodingWalk::default(),
+                    false,
+                );
+                for (k, bit) in [PACKED, STREAMABLE, FIXED_ENCODING].into_iter().enumerate() {
+                    if encoding & bit != 0 && without & bit == 0 {
+                        conditions[k].push(i as u32);
+                    }
+                }
+                params[i] = PLAIN | ENCODED | FIXED_ENCODING;
+            }
+            self.decls[d].summary.encoding = encoding;
+            self.decls[d].summary.encoding_params = conditions;
+        }
+    }
+}
+
 /// One declaration's encoding walk: the declarations open on it, and the bits of each
 /// type it has finished whose walk re-entered no open declaration, which are the same
 /// wherever the type occurs again, so a type held at many places is walked once.
 #[derive(Default)]
-pub(super) struct EncodingWalk {
+struct EncodingWalk {
     stack: Vec<(DeclId, Vec<TyId>)>,
     done: rustc_hash::FxHashMap<(TyId, bool), u16>,
     reentries: usize,
 }
 
-pub(super) fn derive_encoding(
+fn derive_encoding(
     decls: &crate::Rows<TypeDecl>,
     t: &mut Types,
     ty: TyId,
