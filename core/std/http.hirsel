@@ -3251,7 +3251,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                 }
             },
             PromoteUpgrade(take request) => {
-                if stopping {
+                if stopping || http_diagnostics.refuse_upgrade(settings.upgrades_max, reports) {
                     let UpgradeRequest(index: _, source_slot: _, transfer: take transfer,
                         reserve: _, run: _, reply: take reply) = take request
                     let _ = channel.try_send(reply, Some(take transfer))

@@ -4,6 +4,7 @@ pub type HandlerBudget: send =
     | OutputBytes(u64)
     | StreamBytes(u64, u64)
     | UpgradeBytes(u64, u64)
+    | UpgradeSlots
     | StateBytes(u64, u64)
     | ProducerBytes(u64, u64)
 
@@ -16,6 +17,15 @@ pub type FailureNote: send =
 
 pub type Note: send = Selected(u64, FailureNote) | Promoted(u64, Causes) | Admission(HandlerBudget)
 
+/// Report a promotion refused because upgrades are disabled.
+pub fn refuse_upgrade(limit: u64, reports: Sender[Note]) -> bool noalloc {
+    if limit != 0 {
+        return false
+    }
+    let _ = channel.try_send(reports, Admission(UpgradeSlots))
+    true
+}
+
 fn report_budget(err: Stderr, cfg: http.Config, reason: HandlerBudget) waits {
     let (name, limit, requested, available): (String, u64, Option[u64], Option[u64]) =
         match reason {
@@ -25,6 +35,7 @@ fn report_budget(err: Stderr, cfg: http.Config, reason: HandlerBudget) waits {
         OutputBytes(n) => ("out_cap", cfg.out_cap, Some(n), None),
         StreamBytes(l, n) => ("stream_bytes", l, Some(n), None),
         UpgradeBytes(l, n) => ("upgrade_bytes", l, Some(n), None),
+        UpgradeSlots => ("upgrades_max", cfg.upgrades_max, None, None),
         StateBytes(l, n) => ("state_max", l, Some(n), None),
         ProducerBytes(l, n) => ("producer_bytes", l, Some(n), None),
     }

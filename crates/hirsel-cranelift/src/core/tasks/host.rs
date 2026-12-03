@@ -35,6 +35,7 @@ impl Function<'_, '_, '_> {
     pub(super) fn host_adapter(
         &mut self,
         op: HostOp,
+        symbol: native_import::Symbol,
         args: &[Value],
         site: Value,
     ) -> Result<calls::NativeValues> {
@@ -61,7 +62,7 @@ impl Function<'_, '_, '_> {
         } else if op == HostOp::ExecSpawn {
             results.extend([U; 3]);
         }
-        self.c_call(op.adapter_symbol(), &params, &results, &operands)
+        self.c_call(symbol, &params, &results, &operands)
     }
 
     pub(super) fn host_outputs(

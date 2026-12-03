@@ -18,8 +18,9 @@ impl HostOp {
             _ => self as u8,
         }
     }
-    pub const fn adapter_symbol(self) -> native_import::Symbol {
-        match self {
+    /// Native entry for rows lowered through the typed host adapter.
+    pub const fn adapter_symbol(self) -> Option<native_import::Symbol> {
+        Some(match self {
             Self::Connect => native_import::hirsel_core_host_connect,
             Self::Resolve => native_import::hirsel_core_host_resolve,
             Self::CheckLibrary => native_import::hirsel_core_check_library,
@@ -197,8 +198,42 @@ impl HostOp {
                 native_import::hirsel_core_stream_is_terminal
             }
             Self::StdoutSize | Self::StderrSize => native_import::hirsel_core_stream_size,
-            _ => unreachable!(),
-        }
+            Self::ZeroAt
+            | Self::ReadAt
+            | Self::WriteAt
+            | Self::Rename
+            | Self::RenameDir
+            | Self::SleepUntil
+            | Self::WaitUntil
+            | Self::SleepUntilWall
+            | Self::Open
+            | Self::Read
+            | Self::Write
+            | Self::Close
+            | Self::TryLock
+            | Self::TryLockShared
+            | Self::Unlock
+            | Self::Mkdir
+            | Self::Mkdtemp
+            | Self::Mkstemp
+            | Self::Remove
+            | Self::RemoveTree
+            | Self::WallMs
+            | Self::MonoNs
+            | Self::BootNs
+            | Self::Stdout
+            | Self::Stderr
+            | Self::Sync
+            | Self::SyncDir
+            | Self::ZeroExtension
+            | Self::Random
+            | Self::Stopped
+            | Self::OpenDir
+            | Self::Entries
+            | Self::NextEntries
+            | Self::Stat
+            | Self::StatFile => return None,
+        })
     }
 
     /// The adapter for an owned wait that can return its native stack.

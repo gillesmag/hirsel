@@ -66,310 +66,112 @@ impl FunctionEmitter<'_> {
             results[3] = Ty::Scalar(Scalar::I64);
             results.extend([K, U]);
         }
-        let mut values = match op {
-            HostOp::Connect
-            | HostOp::Listen
-            | HostOp::Accept
-            | HostOp::LocalAddr
-            | HostOp::PeerAddr
-            | HostOp::RecvBounded
-            | HostOp::RecvReady
-            | HostOp::SendPair
-            | HostOp::NetNarrow
-            | HostOp::NetClass
-            | HostOp::NetDenials
-            | HostOp::NetNarrowBegin
-            | HostOp::NetNarrowEnd
-            | HostOp::ExecNarrow
-            | HostOp::NetNarrowTls
-            | HostOp::NetNarrowResolve
-            | HostOp::UnixConnect
-            | HostOp::UnixListen
-            | HostOp::UnixAccept
-            | HostOp::DatagramOpen
-            | HostOp::DatagramBind
-            | HostOp::DatagramConnect
-            | HostOp::DatagramSend
-            | HostOp::DatagramSendTo
-            | HostOp::DatagramRecv
-            | HostOp::UdpOpen
-            | HostOp::UdpBind
-            | HostOp::UdpBindGroup
-            | HostOp::UdpRecv
-            | HostOp::UdpTryRecv
-            | HostOp::UdpSend
-            | HostOp::UdpLocalAddr
-            | HostOp::NetNarrowUnix
-            | HostOp::Resolve
-            | HostOp::AdmitModule
-            | HostOp::CompileModule
-            | HostOp::CompilerEvaluate
-            | HostOp::CheckLibrary
-            | HostOp::PlacesCall
-            | HostOp::PlacesNarrow
-            | HostOp::SeedRead
-            | HostOp::CompilerReadSource
-            | HostOp::CredFetch
-            | HostOp::TlsConnect
-            | HostOp::TlsHello
-            | HostOp::TlsAccept
-            | HostOp::TlsServerName
-            | HostOp::TlsAlpnOffers
-            | HostOp::TlsAcceptVerified
-            | HostOp::TlsConnectPresenting
-            | HostOp::TlsVerifiedName
-            | HostOp::SendSecret
-            | HostOp::ScramSha256
-            | HostOp::ScramFinalLen
-            | HostOp::ScramVerify
-            | HostOp::SecretSeal
-            | HostOp::SecretNarrow
-            | HostOp::SecretHmac
-            | HostOp::SecretHmacSha1
-            | HostOp::SecretVerifyHmacSha1
-            | HostOp::SecretDeriveHmac
-            | HostOp::SecretDeriveDigest
-            | HostOp::SecretDeriveBase64
-            | HostOp::SecretDeriveHkdf
-            | HostOp::TlsDerive
-            | HostOp::SecretDeriveArgon2id
-            | HostOp::SecretVerifyHmac
-            | HostOp::SecretHmacSha384
-            | HostOp::SecretHmacSha512
-            | HostOp::SecretVerifyHmacSha384
-            | HostOp::SecretVerifyHmacSha512
-            | HostOp::SecretJwsHmacSign
-            | HostOp::SecretJwsHmacVerify
-            | HostOp::SecretWrap
-            | HostOp::SecretTicketKey
-            | HostOp::SecretTicketSeal
-            | HostOp::SecretTicketOpen
-            | HostOp::TlsAcceptWithTickets
-            | HostOp::SecretUnwrap
-            | HostOp::SecretSign
-            | HostOp::SecretSignTlsServerVerify
-            | HostOp::SecretSignKey
-            | HostOp::SecretPublicKey
-            | HostOp::SecretSignKeyFromSeed
-            | HostOp::SecretKeyShare
-            | HostOp::SecretAgree
-            | HostOp::ScheduleQuicInitial
-            | HostOp::ScheduleImportTraffic
-            | HostOp::ScheduleTls13
-            | HostOp::TlsHandshakePsk
-            | HostOp::TlsResumptionMaster
-            | HostOp::ScheduleApplication
-            | HostOp::ScheduleKeyUpdate
-            | HostOp::ScheduleRetire
-            | HostOp::ScheduleFinished
-            | HostOp::ScheduleVerifyFinished
-            | HostOp::ScheduleDtls12
-            | HostOp::ScheduleImportSrtp
-            | HostOp::ScheduleSrtp
-            | HostOp::ScheduleSpaceInfo
-            | HostOp::ScheduleSealerPair
-            | HostOp::ScheduleImportSframe
-            | HostOp::ScheduleSframeSealer
-            | HostOp::ScheduleSframeOpener
-            | HostOp::ScheduleSframeSendOverlaps
-            | HostOp::ScheduleSframeRatchet
-            | HostOp::ScheduleSealer
-            | HostOp::ScheduleOpener
-            | HostOp::ScheduleNextOpener
-            | HostOp::ScheduleHeaderMask
-            | HostOp::PacketSeal
-            | HostOp::PacketSealInto
-            | HostOp::PacketOpen
-            | HostOp::PacketOpenInto
-            | HostOp::PacketMask
-            | HostOp::SecretAeadSeal
-            | HostOp::SecretAeadOpen
-            | HostOp::SecretRedactor
-            | HostOp::SecretRedactorAdd
-            | HostOp::SecretRedact
-            | HostOp::SecretRedactFinish
-            | HostOp::StdinRead
-            | HostOp::StdinSecret
-            | HostOp::StdinTerminal
-            | HostOp::StdoutTerminal
-            | HostOp::StderrTerminal
-            | HostOp::StdoutSize
-            | HostOp::StderrSize
-            | HostOp::EnvGet
-            | HostOp::EnvLen
-            | HostOp::EnvName
-            | HostOp::EnvNarrow
-            | HostOp::ProvideClock
-            | HostOp::ProvideRandom
-            | HostOp::ProvideRandomTape
-            | HostOp::ProvideProcess
-            | HostOp::ClockAdvance
-            | HostOp::ClockAdvanceBoot
-            | HostOp::ClockSetWall
-            | HostOp::ClockIdle
-            | HostOp::ProcessTrigger
-            | HostOp::ProvideStdout
-            | HostOp::ProvideStderr
-            | HostOp::PortNext
-            | HostOp::CallWord
-            | HostOp::CallSecret
-            | HostOp::CallPayload
-            | HostOp::CallPayloadPrefix
-            | HostOp::PortReply
-            | HostOp::ProvideDir
-            | HostOp::ProvideNet
-            | HostOp::ProvideExec
-            | HostOp::PortFill
-            | HostOp::UdpFillPackets
-            | HostOp::ExecSpawn
-            | HostOp::ExecWait
-            | HostOp::ExecSignal
-            | HostOp::ExecResize
-            | HostOp::NetSplit
-            | HostOp::SharedReceive
-            | HostOp::SharedAdd
-            | HostOp::SharedRemove
-            | HostOp::SharedTake
-            | HostOp::SharedAddWriter
-            | HostOp::SharedRemoveWriter
-            | HostOp::SharedSend
-            | HostOp::SharedCommit
-            | HostOp::SharedWritable
-            | HostOp::SharedWatch
-            | HostOp::SharedReserve
-            | HostOp::SharedAddCredit
-            | HostOp::SharedCredit
-            | HostOp::SharedForget
-            | HostOp::NetJoin => {
-                let symbol = if rec.is_some() {
-                    op.returnable_symbol()
-                        .expect("only owned waits have a returnable form")
-                } else {
-                    op.adapter_symbol()
+        let mut values = if let Some(symbol) = op.adapter_symbol() {
+            let symbol = if rec.is_some() {
+                op.returnable_symbol()
+                    .expect("only owned waits have a returnable form")
+            } else {
+                symbol
+            };
+            let mut operands = vec![ptr(CONTEXT)];
+            operands.extend(rec.clone().map(ptr));
+            for (p, value) in RtOp::Host(op).signature().params.iter().zip(args) {
+                let hirsel_core_ir::Param::Value(t) = p else {
+                    unreachable!()
                 };
-                let mut operands = vec![ptr(CONTEXT)];
-                operands.extend(rec.clone().map(ptr));
-                for (p, value) in RtOp::Host(op).signature().params.iter().zip(args) {
-                    let hirsel_core_ir::Param::Value(t) = p else {
-                        unreachable!()
-                    };
-                    operands.push(match *t {
-                        Ty::Ptr => ptr(value.clone()),
-                        Ty::Scalar(Scalar::Bool) => {
-                            let flag = self.cast(Cast::Trunc, &Type::I8, value, &Type::I1);
-                            zeroext(Type::I1, flag)
-                        }
-                        Ty::Scalar(Scalar::U8) => zeroext(Type::I8, value.clone()),
-                        Ty::Scalar(Scalar::U16) => zeroext(Type::Int(16), value.clone()),
-                        _ => arg(ty(*t), value.clone()),
-                    });
-                }
-                if let Some(stream) = op.terminal_stream() {
-                    operands.push(zeroext(Type::I8, int(stream)));
-                }
-                operands.push(word(at));
-                self.native_call(symbol, &results, &operands)
+                operands.push(match *t {
+                    Ty::Ptr => ptr(value.clone()),
+                    Ty::Scalar(Scalar::Bool) => {
+                        let flag = self.cast(Cast::Trunc, &Type::I8, value, &Type::I1);
+                        zeroext(Type::I1, flag)
+                    }
+                    Ty::Scalar(Scalar::U8) => zeroext(Type::I8, value.clone()),
+                    Ty::Scalar(Scalar::U16) => zeroext(Type::Int(16), value.clone()),
+                    _ => arg(ty(*t), value.clone()),
+                });
             }
-            HostOp::ZeroAt => self.native_call(
-                hirsel_core_host_zero_at,
-                &results,
-                &[
-                    ptr(CONTEXT),
-                    word(args[0].clone()),
-                    word(args[1].clone()),
-                    word(args[2].clone()),
-                    word(at),
-                ],
-            ),
-            HostOp::ReadAt | HostOp::WriteAt => self.native_call(
-                hirsel_core_host_at,
-                &results,
-                &[
-                    ptr(CONTEXT),
-                    zeroext(Type::I8, int(op.code())),
-                    word(args[0].clone()),
-                    word(args[1].clone()),
-                    ptr(args[2].clone()),
-                    word(at),
-                ],
-            ),
-            HostOp::Rename | HostOp::RenameDir => self.native_call(
-                if op == HostOp::RenameDir {
-                    hirsel_core_host_rename_dir
-                } else {
-                    hirsel_core_host_rename
-                },
-                &results,
-                &[
-                    ptr(CONTEXT),
-                    word(args[0].clone()),
-                    ptr(args[1].clone()),
-                    ptr(args[2].clone()),
-                    word(at),
-                ],
-            ),
-            HostOp::SleepUntil | HostOp::WaitUntil => self.native_call(
-                if op == HostOp::WaitUntil {
-                    hirsel_core_host_wait_until
-                } else {
-                    hirsel_core_host_sleep_until
-                },
-                &results,
-                &[
-                    ptr(CONTEXT),
-                    word(args[0].clone()),
-                    word(args[1].clone()),
-                    word(at),
-                ],
-            ),
-            HostOp::SleepUntilWall => self.native_call(
-                hirsel_core_host_sleep_until_wall,
-                &results,
-                &[
-                    ptr(CONTEXT),
-                    word(args[0].clone()),
-                    word(args[1].clone()),
-                    word(at),
-                ],
-            ),
-            HostOp::Open
-            | HostOp::Read
-            | HostOp::Write
-            | HostOp::Close
-            | HostOp::TryLock
-            | HostOp::TryLockShared
-            | HostOp::Unlock
-            | HostOp::Mkdir
-            | HostOp::Mkdtemp
-            | HostOp::Mkstemp
-            | HostOp::Remove
-            | HostOp::RemoveTree
-            | HostOp::WallMs
-            | HostOp::MonoNs
-            | HostOp::BootNs
-            | HostOp::Stdout
-            | HostOp::Stderr
-            | HostOp::Sync
-            | HostOp::SyncDir
-            | HostOp::ZeroExtension
-            | HostOp::Random
-            | HostOp::Stopped
-            | HostOp::OpenDir
-            | HostOp::Entries
-            | HostOp::NextEntries
-            | HostOp::Stat
-            | HostOp::StatFile => self.native_call(
-                op.io_symbol(),
-                &results,
-                &[
-                    ptr(CONTEXT),
-                    zeroext(Type::I8, int(op.code())),
-                    word(args[0].clone()),
-                    ptr(operand),
-                    zeroext(Type::I8, mode),
-                    word(at),
-                ],
-            ),
+            if let Some(stream) = op.terminal_stream() {
+                operands.push(zeroext(Type::I8, int(stream)));
+            }
+            operands.push(word(at));
+            self.native_call(symbol, &results, &operands)
+        } else {
+            match op {
+                HostOp::ZeroAt => self.native_call(
+                    hirsel_core_host_zero_at,
+                    &results,
+                    &[
+                        ptr(CONTEXT),
+                        word(args[0].clone()),
+                        word(args[1].clone()),
+                        word(args[2].clone()),
+                        word(at),
+                    ],
+                ),
+                HostOp::ReadAt | HostOp::WriteAt => self.native_call(
+                    hirsel_core_host_at,
+                    &results,
+                    &[
+                        ptr(CONTEXT),
+                        zeroext(Type::I8, int(op.code())),
+                        word(args[0].clone()),
+                        word(args[1].clone()),
+                        ptr(args[2].clone()),
+                        word(at),
+                    ],
+                ),
+                HostOp::Rename | HostOp::RenameDir => self.native_call(
+                    if op == HostOp::RenameDir {
+                        hirsel_core_host_rename_dir
+                    } else {
+                        hirsel_core_host_rename
+                    },
+                    &results,
+                    &[
+                        ptr(CONTEXT),
+                        word(args[0].clone()),
+                        ptr(args[1].clone()),
+                        ptr(args[2].clone()),
+                        word(at),
+                    ],
+                ),
+                HostOp::SleepUntil | HostOp::WaitUntil => self.native_call(
+                    if op == HostOp::WaitUntil {
+                        hirsel_core_host_wait_until
+                    } else {
+                        hirsel_core_host_sleep_until
+                    },
+                    &results,
+                    &[
+                        ptr(CONTEXT),
+                        word(args[0].clone()),
+                        word(args[1].clone()),
+                        word(at),
+                    ],
+                ),
+                HostOp::SleepUntilWall => self.native_call(
+                    hirsel_core_host_sleep_until_wall,
+                    &results,
+                    &[
+                        ptr(CONTEXT),
+                        word(args[0].clone()),
+                        word(args[1].clone()),
+                        word(at),
+                    ],
+                ),
+                _ => self.native_call(
+                    op.io_symbol(),
+                    &results,
+                    &[
+                        ptr(CONTEXT),
+                        zeroext(Type::I8, int(op.code())),
+                        word(args[0].clone()),
+                        ptr(operand),
+                        zeroext(Type::I8, mode),
+                        word(at),
+                    ],
+                ),
+            }
         };
         // Every provider row returns its status last (`runtime_call` branches on it):
         // a tape refuses any of them before issue (CAP-9).

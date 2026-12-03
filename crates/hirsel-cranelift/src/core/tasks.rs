@@ -190,247 +190,53 @@ impl Function<'_, '_, '_> {
                 1
             }
             RtOp::Host(op) => {
-                let code = self.b.ins().iconst(types::I8, i64::from(op.code()));
-                let (operand, mode) = self.host_io_operands(op, &args);
                 // C outcome fields: value at 0, error at 8, written at 16, status at 24.
-                let values = match op {
-                    HostOp::Connect
-                    | HostOp::Listen
-                    | HostOp::Accept
-                    | HostOp::LocalAddr
-                    | HostOp::PeerAddr
-                    | HostOp::RecvBounded
-                    | HostOp::RecvReady
-                    | HostOp::SendPair
-                    | HostOp::NetNarrow
-                    | HostOp::NetClass
-                    | HostOp::NetDenials
-                    | HostOp::NetNarrowBegin
-                    | HostOp::NetNarrowEnd
-                    | HostOp::ExecNarrow
-                    | HostOp::NetNarrowTls
-                    | HostOp::NetNarrowResolve
-                    | HostOp::UnixConnect
-                    | HostOp::UnixListen
-                    | HostOp::UnixAccept
-                    | HostOp::DatagramOpen
-                    | HostOp::DatagramBind
-                    | HostOp::DatagramConnect
-                    | HostOp::DatagramSend
-                    | HostOp::DatagramSendTo
-                    | HostOp::DatagramRecv
-                    | HostOp::UdpOpen
-                    | HostOp::UdpBind
-                    | HostOp::UdpBindGroup
-                    | HostOp::UdpRecv
-                    | HostOp::UdpTryRecv
-                    | HostOp::UdpSend
-                    | HostOp::UdpLocalAddr
-                    | HostOp::NetNarrowUnix
-                    | HostOp::Resolve
-                    | HostOp::AdmitModule
-                    | HostOp::CompileModule
-                    | HostOp::CompilerEvaluate
-                    | HostOp::CheckLibrary
-                    | HostOp::PlacesCall
-                    | HostOp::PlacesNarrow
-                    | HostOp::SeedRead
-                    | HostOp::CompilerReadSource
-                    | HostOp::CredFetch
-                    | HostOp::TlsConnect
-                    | HostOp::TlsHello
-                    | HostOp::TlsAccept
-                    | HostOp::TlsServerName
-                    | HostOp::TlsAlpnOffers
-                    | HostOp::TlsAcceptVerified
-                    | HostOp::TlsConnectPresenting
-                    | HostOp::TlsVerifiedName
-                    | HostOp::SendSecret
-                    | HostOp::ScramSha256
-                    | HostOp::ScramFinalLen
-                    | HostOp::ScramVerify
-                    | HostOp::SecretSeal
-                    | HostOp::SecretNarrow
-                    | HostOp::SecretHmac
-                    | HostOp::SecretHmacSha1
-                    | HostOp::SecretVerifyHmacSha1
-                    | HostOp::SecretDeriveHmac
-                    | HostOp::SecretDeriveDigest
-                    | HostOp::SecretDeriveBase64
-                    | HostOp::SecretDeriveHkdf
-                    | HostOp::TlsDerive
-                    | HostOp::SecretDeriveArgon2id
-                    | HostOp::SecretVerifyHmac
-                    | HostOp::SecretHmacSha384
-                    | HostOp::SecretHmacSha512
-                    | HostOp::SecretVerifyHmacSha384
-                    | HostOp::SecretVerifyHmacSha512
-                    | HostOp::SecretJwsHmacSign
-                    | HostOp::SecretJwsHmacVerify
-                    | HostOp::SecretWrap
-                    | HostOp::SecretTicketKey
-                    | HostOp::SecretTicketSeal
-                    | HostOp::SecretTicketOpen
-                    | HostOp::TlsAcceptWithTickets
-                    | HostOp::SecretUnwrap
-                    | HostOp::SecretSign
-                    | HostOp::SecretSignTlsServerVerify
-                    | HostOp::SecretSignKey
-                    | HostOp::SecretPublicKey
-                    | HostOp::SecretSignKeyFromSeed
-                    | HostOp::SecretKeyShare
-                    | HostOp::SecretAgree
-                    | HostOp::ScheduleQuicInitial
-                    | HostOp::ScheduleImportTraffic
-                    | HostOp::ScheduleTls13
-                    | HostOp::TlsHandshakePsk
-                    | HostOp::TlsResumptionMaster
-                    | HostOp::ScheduleApplication
-                    | HostOp::ScheduleKeyUpdate
-                    | HostOp::ScheduleRetire
-                    | HostOp::ScheduleFinished
-                    | HostOp::ScheduleVerifyFinished
-                    | HostOp::ScheduleDtls12
-                    | HostOp::ScheduleImportSrtp
-                    | HostOp::ScheduleSrtp
-                    | HostOp::ScheduleSpaceInfo
-                    | HostOp::ScheduleSealerPair
-                    | HostOp::ScheduleImportSframe
-                    | HostOp::ScheduleSframeSealer
-                    | HostOp::ScheduleSframeOpener
-                    | HostOp::ScheduleSframeSendOverlaps
-                    | HostOp::ScheduleSframeRatchet
-                    | HostOp::ScheduleSealer
-                    | HostOp::ScheduleOpener
-                    | HostOp::ScheduleNextOpener
-                    | HostOp::ScheduleHeaderMask
-                    | HostOp::PacketSeal
-                    | HostOp::PacketSealInto
-                    | HostOp::PacketOpen
-                    | HostOp::PacketOpenInto
-                    | HostOp::PacketMask
-                    | HostOp::SecretAeadSeal
-                    | HostOp::SecretAeadOpen
-                    | HostOp::SecretRedactor
-                    | HostOp::SecretRedactorAdd
-                    | HostOp::SecretRedact
-                    | HostOp::SecretRedactFinish
-                    | HostOp::StdinRead
-                    | HostOp::StdinSecret
-                    | HostOp::StdinTerminal
-                    | HostOp::StdoutTerminal
-                    | HostOp::StderrTerminal
-                    | HostOp::StdoutSize
-                    | HostOp::StderrSize
-                    | HostOp::EnvGet
-                    | HostOp::EnvLen
-                    | HostOp::EnvName
-                    | HostOp::EnvNarrow
-                    | HostOp::ProvideClock
-                    | HostOp::ProvideRandom
-                    | HostOp::ProvideRandomTape
-                    | HostOp::ProvideProcess
-                    | HostOp::ClockAdvance
-                    | HostOp::ClockAdvanceBoot
-                    | HostOp::ClockSetWall
-                    | HostOp::ClockIdle
-                    | HostOp::ProcessTrigger
-                    | HostOp::ProvideStdout
-                    | HostOp::ProvideStderr
-                    | HostOp::PortNext
-                    | HostOp::CallWord
-                    | HostOp::CallSecret
-                    | HostOp::CallPayload
-                    | HostOp::CallPayloadPrefix
-                    | HostOp::PortReply
-                    | HostOp::ProvideDir
-                    | HostOp::ProvideNet
-                    | HostOp::ProvideExec
-                    | HostOp::PortFill
-                    | HostOp::UdpFillPackets
-                    | HostOp::NetJoin
-                    | HostOp::SharedReceive
-                    | HostOp::SharedAdd
-                    | HostOp::SharedRemove
-                    | HostOp::SharedTake
-                    | HostOp::SharedAddWriter
-                    | HostOp::SharedRemoveWriter
-                    | HostOp::SharedSend
-                    | HostOp::SharedCommit
-                    | HostOp::SharedWritable
-                    | HostOp::SharedWatch
-                    | HostOp::SharedReserve
-                    | HostOp::SharedAddCredit
-                    | HostOp::SharedCredit
-                    | HostOp::SharedForget
-                    | HostOp::ExecSpawn
-                    | HostOp::ExecWait
-                    | HostOp::ExecSignal
-                    | HostOp::ExecResize
-                    | HostOp::NetSplit => self.host_adapter(op, &args, site)?,
-                    HostOp::ZeroAt => self.host_zero_at(&args, site)?,
-                    HostOp::ReadAt | HostOp::WriteAt => self.c_call(
-                        hirsel_core_host_at,
-                        &[P, K, U, U, P, U],
-                        &[U, K, Ty::Scalar(Scalar::U32), U, K],
-                        &[self.context, code, args[0], args[1], args[2], site],
-                    )?,
-                    HostOp::Rename | HostOp::RenameDir => self.host_rename(op, &args, site)?,
-                    HostOp::SleepUntil | HostOp::SleepUntilWall | HostOp::WaitUntil => self
-                        .c_call(
-                            match op {
-                                HostOp::SleepUntil => hirsel_core_host_sleep_until,
-                                HostOp::SleepUntilWall => hirsel_core_host_sleep_until_wall,
-                                _ => hirsel_core_host_wait_until,
-                            },
-                            &[P, U, U, U],
+                let values = if let Some(symbol) = op.adapter_symbol() {
+                    self.host_adapter(op, symbol, &args, site)?
+                } else {
+                    let code = self.b.ins().iconst(types::I8, i64::from(op.code()));
+                    let (operand, mode) = self.host_io_operands(op, &args);
+                    match op {
+                        HostOp::ZeroAt => self.host_zero_at(&args, site)?,
+                        HostOp::ReadAt | HostOp::WriteAt => self.c_call(
+                            hirsel_core_host_at,
+                            &[P, K, U, U, P, U],
                             &[U, K, Ty::Scalar(Scalar::U32), U, K],
-                            &[self.context, args[0], args[1], site],
+                            &[self.context, code, args[0], args[1], args[2], site],
                         )?,
-                    HostOp::Stat | HostOp::StatFile => self.c_call(
-                        op.io_symbol(),
-                        &[P, K, U, P, K, U],
-                        &[
-                            U,
-                            K,
-                            Ty::Scalar(Scalar::U32),
-                            Ty::Scalar(Scalar::I64),
-                            K,
-                            K,
-                            U,
-                        ],
-                        &[self.context, code, args[0], operand, mode, site],
-                    )?,
-                    HostOp::Open
-                    | HostOp::Read
-                    | HostOp::Write
-                    | HostOp::Close
-                    | HostOp::TryLock
-                    | HostOp::TryLockShared
-                    | HostOp::Unlock
-                    | HostOp::Mkdir
-                    | HostOp::Mkdtemp
-                    | HostOp::Mkstemp
-                    | HostOp::Remove
-                    | HostOp::RemoveTree
-                    | HostOp::WallMs
-                    | HostOp::MonoNs
-                    | HostOp::BootNs
-                    | HostOp::Stdout
-                    | HostOp::Stderr
-                    | HostOp::Sync
-                    | HostOp::SyncDir
-                    | HostOp::ZeroExtension
-                    | HostOp::Random
-                    | HostOp::Stopped
-                    | HostOp::OpenDir
-                    | HostOp::Entries
-                    | HostOp::NextEntries => self.c_call(
-                        op.io_symbol(),
-                        &[P, K, U, P, K, U],
-                        &[U, K, Ty::Scalar(Scalar::U32), U, K],
-                        &[self.context, code, args[0], operand, mode, site],
-                    )?,
+                        HostOp::Rename | HostOp::RenameDir => self.host_rename(op, &args, site)?,
+                        HostOp::SleepUntil | HostOp::SleepUntilWall | HostOp::WaitUntil => self
+                            .c_call(
+                                match op {
+                                    HostOp::SleepUntil => hirsel_core_host_sleep_until,
+                                    HostOp::SleepUntilWall => hirsel_core_host_sleep_until_wall,
+                                    _ => hirsel_core_host_wait_until,
+                                },
+                                &[P, U, U, U],
+                                &[U, K, Ty::Scalar(Scalar::U32), U, K],
+                                &[self.context, args[0], args[1], site],
+                            )?,
+                        HostOp::Stat | HostOp::StatFile => self.c_call(
+                            op.io_symbol(),
+                            &[P, K, U, P, K, U],
+                            &[
+                                U,
+                                K,
+                                Ty::Scalar(Scalar::U32),
+                                Ty::Scalar(Scalar::I64),
+                                K,
+                                K,
+                                U,
+                            ],
+                            &[self.context, code, args[0], operand, mode, site],
+                        )?,
+                        _ => self.c_call(
+                            op.io_symbol(),
+                            &[P, K, U, P, K, U],
+                            &[U, K, Ty::Scalar(Scalar::U32), U, K],
+                            &[self.context, code, args[0], operand, mode, site],
+                        )?,
+                    }
                 };
                 // Provider rows return a status byte for failures (e.g. Cancelled, Bounds).
                 self.call_failure(values[4], call.fail)?;

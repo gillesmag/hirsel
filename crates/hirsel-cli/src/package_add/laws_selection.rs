@@ -326,6 +326,62 @@ fn l46_a_displaced_child_rechecks_its_consumers_and_nothing_else() {
 }
 
 #[test]
+fn cookbook_workspace_member_replaces_a_published_floor() {
+    let law = PackageLaw::new();
+    let tested = floor_fixture("json", [1, 0, 0], "", super::PACKAGE_X_SOURCE, None);
+    let wrap = floor_fixture(
+        "wrap",
+        [1, 0, 0],
+        "",
+        "pub fn value() -> u64 { json.version() }\n",
+        Some(("json", [1, 0, 0], &fixture_root(&tested))),
+    );
+    law.write("app/wrap.hpkg", package_bundle(&[&wrap, &tested]));
+    law.write(
+        "hirsel.hcfg",
+        "pkg_v1.Workspace(members: [\"app\", \"json\"])\n",
+    );
+    law.library(
+        "json",
+        "fixture.test/json",
+        "1.0.1",
+        "pub fn version() -> u64 { 71u64 }\n",
+        "dependencies: [],",
+    );
+    law.app(
+        "app",
+        &format!(
+            "dependencies: [{}, (\"json\", Path(package: \"fixture.test/json\", major: 1, path: \"../json\", authority: []))],",
+            exact_row("wrap", 1, &fixture_root(&wrap)),
+        ),
+    );
+    law.write(
+        "app/main.hirsel",
+        "pub fn main() -> Result[(), Exit] { Ok(()) }\n@test fn local_override() -> Result[(), ()] { assert(wrap.value() == 71u64 && json.version() == 71u64); Ok(()) }\n",
+    );
+    PackageLaw::pass(law.run(&["check", "app"]));
+    PackageLaw::pass(law.run(&["check", "app", "--locked"]));
+    let report = PackageLaw::pass(law.run(&[
+        "test",
+        "app",
+        "--locked",
+        "--backend",
+        "eval",
+        "--set",
+        "tests.root_limit=1048576",
+        "--exact",
+        "local/app@1/main/local_override",
+        "--json",
+    ]));
+    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(
+        report["tests"][0]["definition"],
+        "local/app@1/main/local_override"
+    );
+    assert_eq!(report["tests"][0]["passed"], true);
+}
+
+#[test]
 fn l18_changed_archive_names_the_bound_alias() {
     let law = PackageLaw::new();
     law.fixture_json();

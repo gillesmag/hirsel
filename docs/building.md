@@ -215,6 +215,36 @@ standard output. `--check` exits 1 when the input differs from its formatted for
 differing paths for a file or directory, and writing no formatted bytes for stdin). Use
 `--signatures` for core declarations that omit function bodies.
 
+## Try a local checkout of a published dependency
+
+Suppose `app` depends on a published `fixture.test/wrap@1`, and `wrap` has a
+floor edge to `fixture.test/json@1` tested at `1.0.0`. Put the `json` checkout
+inside the workspace next to `app` and list both directories in the root
+`hirsel.hcfg`.
+
+```hcfg
+pkg_v1.Workspace(members: ["app", "json"])
+```
+
+Keep `name: "fixture.test/json"` in `json/hirsel.hcfg` and give the edited
+checkout a distinct release version, such as `1.0.1`. It must satisfy every
+incoming floor. A major-zero floor also requires the same minor version.
+An incoming exact edge must match the checkout's content root. [Workspace
+resolution](spec/packages.md#5-resolution)
+
+Keep the published `wrap` binding in `app/hirsel.hcfg`. If `app` also imports
+`json` directly, replace that alias's `Published` dependency with the following
+entry. The path is relative to `app/hirsel.hcfg`.
+
+```hcfg
+("json", Path(package: "fixture.test/json", major: 1, path: "../json", authority: []))
+```
+
+Run `hirsel check app` from the workspace root to check `wrap` against the
+checkout and regenerate `hirsel.lock`. Run `hirsel check app --locked` to
+verify that the lock records that resolution. Restore the original manifests
+and lock when finished with the local checkout.
+
 ## Build and run
 
 `hirsel build DIR -o OUT` builds a native executable from the definitions `main`

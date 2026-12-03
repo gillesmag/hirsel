@@ -725,6 +725,38 @@ fn collect_lines(take job: (Served[StreamOp], u64)) -> String waits {
     result.unwrap(string.from_utf8(take text))
 }
 
+fn disabled_websocket(take _socket: upgrade.Taken) {
+    fail("WebSocket ran with no upgrade slots")
+}
+
+fn websocket_route(req: http.Request, scratch: Region, mut out: http.Responder, state: ()) ->
+    Result[http.Outcome, http.HandlerError] {
+    http.websocket_upgrade(req, http_origin.native_origin(), None, 4096,
+        Encoded(list.new(), disabled_websocket))
+}
+
+// expect: run default_websocket_refusal_names_upgrades_max(tasks) = true
+fn default_websocket_refusal_names_upgrades_max(tasks: Tasks) -> bool waits {
+    coalesced_wire(tasks, fn(n: Net, c: Clock, group: Tasks) -> bool waits {
+        let (err, capture) = sim.io.capture_stderr(bytes 4096, None)
+        let mut routes: router.Builder[()] = router.builder()
+        let mut entry = router.raw(websocket_route)
+        entry.upgrade_bytes = Some(4096)
+        result.unwrap(router.add(mut routes, "GET", "/hirsel", take entry))
+        let mut cfg = request_config()
+        cfg.out_cap = 512
+        let (_server, addr) = listen_requests(n, c, group, err, take cfg, take routes, ())
+        let wire = exchange(n, c, addr,
+            b"GET /hirsel HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+            b"")
+        let mut log: Bytes = list.new()
+        sim.io.collect(take capture, mut log)
+        assert(log == b"HTTP admission upgrades_max limit=0\n")
+        assert(wire == string.as_bytes(EMPTY_503))
+        true
+    })
+}
+
 // expect: run http_handler_budget_refusals(tasks) = true
 fn http_handler_budget_refusals(tasks: Tasks) -> bool waits {
     coalesced_wire(tasks, fn(n: Net, c: Clock, group: Tasks) -> bool waits {
