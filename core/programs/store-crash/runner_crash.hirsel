@@ -823,6 +823,7 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
         channel.new(1u64)
     let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
+    wire.socket.max_frame = runner.wire_socket_frame_floor()
     let placing = if phase == "init" {
         code.describe(prior_place)
     } else {
