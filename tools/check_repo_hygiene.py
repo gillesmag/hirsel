@@ -70,7 +70,6 @@ FORBIDDEN_ALLOWLIST = {
     'crates/hirsel-core-rt/measure-wake.py',  # Existing wake benchmark runner host default.
     'tools/native-toolchain/README.md',  # Existing native toolchain README awaiting C6 URL move.
     'tools/native-toolchain/llvm-23.lock',  # Pinned LLVM lock URL awaiting C6 release move.
-    'tools/native-toolchain/native.lock.json',  # Pinned native lock URL awaiting C6 release move.
     'tools/perf_canary_runner.py',  # Existing perf canary host identifier.
     'tools/perf_schedule.py',  # Existing perf schedule host class configuration.
     'tools/perf_sr.py',  # Existing S&R perf runner host class configuration.

@@ -1,10 +1,10 @@
 spec:
   inputs:
     hirsel-version:
-      default: v0.4.4-pre
+      default: __HIRSEL_VERSION__
       regex: '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
     environment:
-      default: release
+      default: __ENVIRONMENT__
 ---
 hirsel-publish:
   image: buildpack-deps:noble-scm@sha256:340c09446966c07cc44318a4f8666e7724a20df69dc3957ae43fa14ac5aef9f0
@@ -14,23 +14,9 @@ hirsel-publish:
   timeout: 15m
   id_tokens:
     HIRSEL_ID_TOKEN:
-      aud: https://pkg.hirsel.ai
+      aud: __ORIGIN__
   variables:
     HIRSEL_VERSION: $[[ inputs.hirsel-version ]]
   script:
     - |
-      set -eu
-      installer_dir=$(mktemp -d)
-      trap 'rm -rf "$installer_dir"' EXIT
-      release="https://github.com/hirsel-lang/hirsel/releases/download/$HIRSEL_VERSION"
-      for file in install.sh SHA256SUMS; do
-        curl -q --proto '=https' --proto-redir '=https' --max-redirs 5 -fsSL \
-          -o "$installer_dir/$file" "$release/$file"
-      done
-      (
-        cd "$installer_dir"
-        grep -E '^[0-9a-f]{64}  install\.sh$' SHA256SUMS | sha256sum --check --strict
-      )
-      HIRSEL_INSTALL_DIR="$installer_dir/hirsel" sh "$installer_dir/install.sh" --no-modify-path
-      export PATH="$installer_dir/hirsel/bin:$PATH"
-      hirsel publish --json
+__SHELL_PUBLISH__

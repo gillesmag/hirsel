@@ -18,10 +18,60 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-// Network templates from hirsel-lang/setup-hirsel c13e7023.
+// Network templates aligned with hirsel-lang/setup-hirsel 802b468f.
+const CHECKOUT_REV: &str = "de0fac2e4500dabe0009e67214ff5f5447ce83dd";
+const SETUP_HIRSEL_REV: &str = "802b468f8889bed97e8bfe5f6ef16ccf0145aa1c";
+const DEFAULT_HIRSEL_VERSION: &str = "v0.4.4-pre";
 const GITHUB: &str = include_str!("github-publish.yml");
 const GITLAB: &str = include_str!("gitlab-publish.yml");
 const FORGEJO: &str = include_str!("forgejo-publish.yml");
+
+fn yaml_env(environment: &str) -> String {
+    if environment == "release" {
+        "release".into()
+    } else {
+        format!("{environment:?}")
+    }
+}
+
+fn verified_shell_publish(version: &str, indent: &str) -> String {
+    let lines = [
+        "set -eu".to_owned(),
+        "installer_dir=$(mktemp -d)".to_owned(),
+        "trap 'rm -rf \"$installer_dir\"' EXIT".to_owned(),
+        format!("release=\"https://github.com/hirsel-lang/hirsel/releases/download/{version}\""),
+        "for file in install.sh SHA256SUMS; do".to_owned(),
+        "  curl -q --proto '=https' --proto-redir '=https' --max-redirs 5 -fsSL \\".to_owned(),
+        "    -o \"$installer_dir/$file\" \"$release/$file\"".to_owned(),
+        "done".to_owned(),
+        "(".to_owned(),
+        "  cd \"$installer_dir\"".to_owned(),
+        "  grep -E '^[0-9a-f]{64}  install\\.sh$' SHA256SUMS | sha256sum --check --strict"
+            .to_owned(),
+        ")".to_owned(),
+        "HIRSEL_INSTALL_DIR=\"$installer_dir/hirsel\" sh \"$installer_dir/install.sh\" --no-modify-path"
+            .to_owned(),
+        "export PATH=\"$installer_dir/hirsel/bin:$PATH\"".to_owned(),
+        "hirsel publish --json".to_owned(),
+    ];
+    lines
+        .iter()
+        .map(|line| format!("{indent}{line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_workflow(raw: &str, environment: &str, origin: &str) -> String {
+    raw.replace("__CHECKOUT_REV__", CHECKOUT_REV)
+        .replace("__SETUP_HIRSEL_REV__", SETUP_HIRSEL_REV)
+        .replace("__HIRSEL_VERSION__", DEFAULT_HIRSEL_VERSION)
+        .replace("__ENVIRONMENT__", &yaml_env(environment))
+        .replace("__ORIGIN__", origin)
+        .replace(
+            "__SHELL_PUBLISH__",
+            &verified_shell_publish("$HIRSEL_VERSION", "      "),
+        )
+}
 
 #[derive(Clone, Copy)]
 enum Forge {
@@ -161,27 +211,16 @@ impl Repository {
     }
 
     fn template(&self, environment: &str, origin: &str) -> String {
-        if environment == "release" && origin == "https://pkg.hirsel.ai" {
-            match self.forge {
-                Forge::GitHub => return GITHUB.into(),
-                Forge::GitLab => return GITLAB.into(),
-                _ => {}
-            }
-        }
         match self.forge {
-            Forge::GitHub => GITHUB.replace(
-                "environment: release",
-                &format!("environment: {environment:?}"),
-            ),
-            Forge::GitLab => GITLAB
-                .replace("default: release", &format!("default: {environment:?}"))
-                .replace("aud: https://pkg.hirsel.ai", &format!("aud: {origin}")),
-            Forge::Forgejo => FORGEJO.into(),
+            Forge::GitHub => render_workflow(GITHUB, environment, origin),
+            Forge::GitLab => render_workflow(GITLAB, environment, origin),
+            Forge::Forgejo => render_workflow(FORGEJO, environment, origin),
             Forge::SourceHut => format!(
-                "image: ubuntu/24.04\nsources:\n  - https://{}/{}\ntasks:\n  - publish: |\n      cd {}\n      git describe --tags --exact-match --match 'v*' HEAD || exit 0\n      curl -fsSL https://hirsel.ai/install.sh | sh\n      export PATH=\"$HOME/.hirsel/bin:$PATH\"\n      hirsel publish --json\n",
+                "image: ubuntu/24.04\nsources:\n  - https://{}/{}\ntasks:\n  - publish: |\n      cd {}\n      git describe --tags --exact-match --match 'v*' HEAD || exit 0\n{}\n",
                 self.host,
                 self.path,
-                self.path.rsplit('/').next().expect("repository name")
+                self.path.rsplit('/').next().expect("repository name"),
+                verified_shell_publish(DEFAULT_HIRSEL_VERSION, "      "),
             ),
         }
     }
@@ -443,4 +482,65 @@ fn parse_remote(origin: &str) -> Option<(String, String)> {
         return None;
     }
     Some((host, path.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo(forge: Forge, host: &str, path: &str) -> Repository {
+        Repository {
+            directory: PathBuf::from("."),
+            forge,
+            host: host.into(),
+            path: path.into(),
+        }
+    }
+
+    #[test]
+    fn forge_templates_pin_immutable_bootstrap_and_share_verified_shell_install() {
+        let github = repo(Forge::GitHub, "github.com", "hirsel-lang/example")
+            .template("release", "https://pkg.hirsel.ai");
+        assert!(github.contains(&format!("uses: actions/checkout@{CHECKOUT_REV} # v6.0.2")));
+        assert!(github.contains(&format!(
+            "uses: hirsel-lang/setup-hirsel/publish@{SETUP_HIRSEL_REV}"
+        )));
+        assert!(github.contains("environment: release"));
+        assert!(!github.contains("@v1"));
+        assert!(!github.contains("__"));
+
+        let github_custom = repo(Forge::GitHub, "github.com", "hirsel-lang/example")
+            .template("prod-publish", "https://pkg.hirsel.ai");
+        assert!(github_custom.contains("environment: \"prod-publish\""));
+
+        let forgejo = repo(Forge::Forgejo, "codeberg.org", "hirsel-lang/example")
+            .template("release", "https://pkg.hirsel.ai");
+        assert!(forgejo.contains(&format!(
+            "uses: https://github.com/actions/checkout@{CHECKOUT_REV} # v6.0.2"
+        )));
+        assert!(forgejo.contains(&format!(
+            "uses: https://github.com/hirsel-lang/setup-hirsel@{SETUP_HIRSEL_REV}"
+        )));
+        assert!(forgejo.contains("HIRSEL_SIGNING_KEY"));
+        assert!(!forgejo.contains("@v1"));
+        assert!(!forgejo.contains("__"));
+
+        let gitlab = repo(Forge::GitLab, "gitlab.com", "hirsel-lang/example")
+            .template("staging", "https://registry.example");
+        assert!(gitlab.contains(&format!("default: {DEFAULT_HIRSEL_VERSION}")));
+        assert!(gitlab.contains("default: \"staging\""));
+        assert!(gitlab.contains("aud: https://registry.example"));
+        assert!(gitlab.contains("sha256sum --check --strict"));
+        assert!(gitlab.contains("--proto '=https' --proto-redir '=https'"));
+        assert!(!gitlab.contains("__"));
+
+        let sourcehut = repo(Forge::SourceHut, "git.sr.ht", "~hirsel/example")
+            .template("release", "https://pkg.hirsel.ai");
+        assert!(sourcehut.contains(&format!(
+            "https://github.com/hirsel-lang/hirsel/releases/download/{DEFAULT_HIRSEL_VERSION}"
+        )));
+        assert!(sourcehut.contains("sha256sum --check --strict"));
+        assert!(sourcehut.contains("--proto '=https' --proto-redir '=https'"));
+        assert!(!sourcehut.contains("curl -fsSL https://hirsel.ai/install.sh | sh"));
+    }
 }
