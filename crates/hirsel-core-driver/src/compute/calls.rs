@@ -1,22 +1,41 @@
-//! Provenance of callable SSA values across control-flow edges and direct calls.
+//! Callable provenance over SSA values, typed places and executable call edges.
 use super::*;
-use crate::callable_variants::origins::{self, Origins};
-use hirsel_core_ir::{Arg, Callee, FuncId, Inst, Module, Terminator, ValueId};
-use hirsel_core_ir::{Loan, Param, PlaceTy, ReadMode, Signature};
+use crate::callable_variants::origins::{self, Origins, ValueOrigin};
+use hirsel_core_ir::{CallId, Callee, FuncId, Inst, Loan, Module, Param, PlaceTy};
+use hirsel_core_ir::{ReadMode, Signature, SlotId, Terminator, Ty, ValueId};
 use hirsel_core_layout::{PhysicalLayout, TypeRef};
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum Origin {
     Code(ContentHash),
     Null,
+    Absent,
     Value(ContentHash, ValueId),
-    Parameter(ContentHash, usize),
-    PlaceWord(ContentHash, usize, u64),
-    ReturnValue(ContentHash, usize),
-    DestWord(ContentHash, u64),
-    /// A typed entry word. Its constructors are all in the checked image.
+    Entry(ContentHash, Input),
+    Return(ContentHash, Output),
+    CallResult(ContentHash, CallId, Output),
     Carrier(Carrier),
+    Contents(Slot),
+    Place(Slot, u64),
+    Cell(Slot, u64),
+    Load(ContentHash, ValueId, u64),
     Unknown,
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+struct Slot(ContentHash, SlotId);
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Input {
+    Value(usize),
+    Address(usize),
+    Word(usize, u64),
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Output {
+    Value(usize),
+    Word(u64),
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -25,29 +44,76 @@ enum Carrier {
     Closure,
 }
 
-struct Use {
+struct Indirect {
     instruction: usize,
     value: Origin,
     signature: ContentHash,
     refusal: String,
+    environment: Option<usize>,
+}
+
+enum Target {
+    Direct(ContentHash),
+    Indirect(Indirect),
+}
+
+struct Call {
+    id: CallId,
+    target: Target,
+    args: Vec<(Input, Origin)>,
+    outputs: Vec<Output>,
+}
+
+type Edges = BTreeMap<Origin, BTreeSet<Origin>>;
+
+impl Call {
+    fn connect(
+        &self,
+        inputs: &mut Edges,
+        caller: ContentHash,
+        callee: ContentHash,
+        environments: &BTreeMap<ContentHash, BTreeSet<Origin>>,
+    ) {
+        for &(arg, origin) in &self.args {
+            let at = inputs.entry(Origin::Entry(callee, arg)).or_default();
+            if let Target::Indirect(site) = &self.target
+                && let Input::Value(n) = arg
+                && site.environment == Some(n)
+                && let Some(sources) = environments.get(&callee)
+                && !sources.contains(&Origin::Unknown)
+            {
+                at.extend(sources);
+            } else {
+                at.insert(origin);
+            }
+        }
+        for &output in &self.outputs {
+            inputs
+                .entry(Origin::CallResult(caller, self.id, output))
+                .or_default()
+                .insert(Origin::Return(callee, output));
+        }
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Calls {
-    inputs: BTreeMap<Origin, BTreeSet<Origin>>,
+    inputs: Edges,
+    /// Export entries and layout hooks can execute without a checked call site.
     entries: BTreeSet<ContentHash>,
-    /// A function entered through an address has additional calling edges.
-    addressed: BTreeSet<ContentHash>,
     constructors: BTreeMap<(Carrier, ContentHash), BTreeSet<ContentHash>>,
+    carriers: BTreeMap<Origin, Carrier>,
+    guarded_reads: BTreeSet<Origin>,
+    environments: BTreeMap<ContentHash, BTreeSet<Origin>>,
     map_users: BTreeSet<ContentHash>,
-    direct: BTreeMap<ContentHash, BTreeSet<ContentHash>>,
-    indirect: BTreeMap<ContentHash, Vec<Use>>,
+    calls: BTreeMap<ContentHash, Vec<Call>>,
+    effects: BTreeMap<ContentHash, BTreeSet<Origin>>,
+    contents: BTreeMap<Slot, BTreeSet<Origin>>,
 }
 
 impl Calls {
     pub fn entry(&mut self, code: ContentHash) {
         self.entries.insert(code);
-        self.addressed.insert(code);
     }
 
     fn edge(&mut self, destination: Origin, source: Origin) {
@@ -69,6 +135,9 @@ impl Calls {
                 self.entry(module.code_identity(FuncId(hook.0)));
             }
         }
+        let words = |t: hirsel_core_ir::TypeId| {
+            origins::call_words(physical, &module.types, &recipes, TypeRef(t.0))
+        };
         for (index, fun) in module.functions.iter().enumerate() {
             let Some(body) = &fun.body else { continue };
             let own = module.code_identity(FuncId(index as u32));
@@ -76,29 +145,33 @@ impl Calls {
                 self.map_users.insert(own);
             }
             let signature = &module.signatures[fun.signature.index()];
-            let mut origins = Origins::for_layout(module, &recipes, signature, body, physical);
-            let map_origin = |o: origins::ValueOrigin| match o {
-                origins::ValueOrigin::Function(f) => Origin::Code(module.code_identity(f)),
-                origins::ValueOrigin::Null => Origin::Null,
-                origins::ValueOrigin::Parameter(p, off)
+            let origins = Origins::for_compute(module, &recipes, signature, body, physical);
+            let value = |v| Origin::Value(own, v);
+            let map_origin = |o: ValueOrigin| match o {
+                ValueOrigin::Function(f) => Origin::Code(module.code_identity(f)),
+                ValueOrigin::Null => Origin::Null,
+                ValueOrigin::Absent => Origin::Absent,
+                ValueOrigin::Parameter(p, off)
                     if matches!(
                         parameter(signature, p as usize),
                         Some(Param::Address { .. })
                     ) =>
                 {
-                    Origin::PlaceWord(own, p as usize, off)
+                    Origin::Entry(own, Input::Word(p as usize, off))
                 }
-                origins::ValueOrigin::Parameter(p, 0) => Origin::Parameter(own, p as usize),
-                origins::ValueOrigin::CallResult(f, k) => {
-                    Origin::ReturnValue(module.code_identity(f), k)
+                ValueOrigin::Parameter(p, 0) => Origin::Entry(own, Input::Value(p as usize)),
+                ValueOrigin::CallResult(call, k) => Origin::CallResult(own, call, Output::Value(k)),
+                ValueOrigin::DestWord(call, off) => {
+                    Origin::CallResult(own, call, Output::Word(off))
                 }
-                origins::ValueOrigin::DestWord(f, off) => {
-                    Origin::DestWord(module.code_identity(f), off)
-                }
-                origins::ValueOrigin::Local(v) => Origin::Value(own, v),
+                ValueOrigin::Local(v) => value(v),
+                ValueOrigin::Place(slot, off) => Origin::Place(Slot(own, slot), off),
+                ValueOrigin::Cell(slot, off) => Origin::Cell(Slot(own, slot), off),
+                ValueOrigin::Load(v, off) => Origin::Load(own, v, off),
+                ValueOrigin::Contents(slot) => Origin::Contents(Slot(own, slot)),
+                ValueOrigin::AddressParameter(p) => Origin::Entry(own, Input::Address(p as usize)),
                 _ => Origin::Unknown,
             };
-            let value = |v| Origin::Value(own, v);
             for (i, &param) in body.blocks[0]
                 .params
                 .get(&body.pools.values)
@@ -106,7 +179,18 @@ impl Calls {
                 .iter()
                 .enumerate()
             {
-                self.edge(value(param), Origin::Parameter(own, i));
+                match parameter(signature, i) {
+                    Some(Param::Value(Ty::Ptr)) => {
+                        self.edge(value(param), Origin::Entry(own, Input::Value(i)));
+                    }
+                    Some(Param::Address {
+                        loan: Loan::View | Loan::Take,
+                        ..
+                    }) => {
+                        self.edge(value(param), Origin::Entry(own, Input::Address(i)));
+                    }
+                    _ => {}
+                }
             }
             for edge in &body.edges {
                 let destination = body.blocks[edge.target.index()]
@@ -115,30 +199,57 @@ impl Calls {
                     .unwrap();
                 let args = edge.args.get(&body.pools.values).unwrap();
                 for (&param, &arg) in destination.iter().zip(args) {
-                    self.edge(value(param), value(arg));
-                }
-            }
-            if let Some(dest_ty) = signature.dest {
-                for off in origins::code_words(&module.types, &recipes, TypeRef(dest_ty.0)) {
-                    match origins.dest_origins(off) {
-                        Some(set) => {
-                            for o in set {
-                                self.edge(Origin::DestWord(own, off), map_origin(o));
-                            }
-                        }
-                        None => self.edge(Origin::DestWord(own, off), Origin::Unknown),
+                    if body.values[param.index()] == Ty::Ptr {
+                        self.edge(value(param), value(arg));
                     }
                 }
             }
-            let mut carriers = BTreeMap::new();
+            if let Some(dest_ty) = signature.dest {
+                for off in words(dest_ty) {
+                    let output = Origin::Return(own, Output::Word(off));
+                    if let Some(set) = origins.dest_origins(off) {
+                        for origin in set {
+                            self.edge(output, map_origin(origin));
+                        }
+                    } else {
+                        self.edge(output, Origin::Unknown);
+                    }
+                }
+            }
+            for &(function, environment) in origins.environments() {
+                self.environments
+                    .entry(module.code_identity(function))
+                    .or_default()
+                    .insert(environment.map(map_origin).unwrap_or(Origin::Unknown));
+            }
+            let (effects, contents) = origins.aliases();
+            self.effects
+                .entry(own)
+                .or_default()
+                .extend(effects.iter().copied().map(map_origin));
+            for &(slot, origin) in contents {
+                self.contents
+                    .entry(Slot(own, slot))
+                    .or_default()
+                    .insert(map_origin(origin));
+            }
+            for (slot, off, set) in origins.slot_origins() {
+                let cell = Origin::Cell(Slot(own, slot), off);
+                if let Some(set) = set {
+                    for origin in set {
+                        self.edge(cell, map_origin(origin));
+                    }
+                } else {
+                    self.edge(cell, Origin::Unknown);
+                }
+            }
             for (i, inst) in body.insts.iter().enumerate() {
                 match *inst {
-                    Inst::Const { result, bits: 0 } => {
+                    Inst::Const { result, bits: 0 } if body.values[result.index()] == Ty::Ptr => {
                         self.edge(value(result), Origin::Null);
                     }
                     Inst::FunctionRef { result, function } => {
                         let code = module.code_identity(function);
-                        self.addressed.insert(code);
                         let sig = hirsel_core_ir::normal::signature(module, function);
                         self.constructors
                             .entry((Carrier::Closure, sig))
@@ -149,94 +260,52 @@ impl Calls {
                     Inst::DescriptorRef { function, .. } => {
                         let code = module.code_identity(function);
                         let sig = hirsel_core_ir::normal::signature(module, function);
-                        self.addressed.insert(code);
                         self.constructors
                             .entry((Carrier::Descriptor, sig))
                             .or_default()
                             .insert(code);
+                        self.environments
+                            .entry(code)
+                            .or_default()
+                            .insert(Origin::Unknown);
                         // A plain callable extracted from a descriptor may be lifted into a closure.
                         self.constructors
                             .entry((Carrier::Closure, sig))
                             .or_default()
                             .insert(code);
                     }
-                    Inst::Read {
-                        result,
-                        mode: mode @ (ReadMode::DescriptorCode | ReadMode::ClosureCode),
-                        ..
-                    } => {
-                        let carrier = if mode == ReadMode::DescriptorCode {
-                            Carrier::Descriptor
-                        } else {
-                            Carrier::Closure
+                    Inst::Pointer { result, .. } | Inst::Read { result, .. }
+                        if body.values[result.index()] == Ty::Ptr =>
+                    {
+                        let result_origin = value(result);
+                        if origins.case_read(result) {
+                            self.guarded_reads.insert(result_origin);
+                        }
+                        // Descriptor loads and typed closure loads may read
+                        // storage whose constructor isn't a local stack word.
+                        let carrier = match *inst {
+                            Inst::Read {
+                                mode: ReadMode::DescriptorCode,
+                                ..
+                            } => Some(Carrier::Descriptor),
+                            Inst::Read {
+                                mode: ReadMode::ClosureCode,
+                                ..
+                            } => Some(Carrier::Closure),
+                            _ => None,
                         };
-                        carriers.insert(result, carrier);
-                        self.edge(value(result), Origin::Carrier(carrier));
-                    }
-                    Inst::Read { result, .. } => {
-                        if let Some(set) = origins.value_origins(result) {
-                            for o in set {
-                                let mapped = map_origin(o);
-                                if mapped != value(result) {
-                                    self.edge(value(result), mapped);
-                                }
-                            }
+                        if let Some(carrier) = carrier {
+                            self.carriers.insert(result_origin, carrier);
+                        }
+                        if let Some(origin) = origins.value_origins(result) {
+                            self.edge(result_origin, map_origin(origin));
                         }
                     }
-                    Inst::Call { call } => {
-                        let call = &body.calls[call.index()];
-                        match call.callee {
-                            Callee::Direct(target) => {
-                                let target = module.code_identity(target);
-                                self.direct.entry(own).or_default().insert(target);
-                                for (k, &res) in call
-                                    .results
-                                    .get(&body.pools.values)
-                                    .unwrap()
-                                    .iter()
-                                    .enumerate()
-                                {
-                                    self.edge(value(res), Origin::ReturnValue(target, k));
-                                }
-                                for (n, arg) in
-                                    call.args.get(&body.pools.args).unwrap().iter().enumerate()
-                                {
-                                    // Resolve a code word only when the callee receives a
-                                    // frozen typed place. Unknown or overlapping writes and
-                                    // mutable escapes leave the caller's word unbound.
-                                    if let Some(Param::Address {
-                                        place: PlaceTy::Declared(t),
-                                        loan: Loan::View,
-                                    }) = parameter(&module.signatures[call.signature.index()], n)
-                                    {
-                                        for off in origins::code_words(
-                                            &module.types,
-                                            &recipes,
-                                            TypeRef(t.0),
-                                        ) {
-                                            match origins.word_origins(*arg, off) {
-                                                Some(set) => {
-                                                    for o in set {
-                                                        self.edge(
-                                                            Origin::PlaceWord(target, n, off),
-                                                            map_origin(o),
-                                                        );
-                                                    }
-                                                }
-                                                None => self.edge(
-                                                    Origin::PlaceWord(target, n, off),
-                                                    Origin::Unknown,
-                                                ),
-                                            }
-                                        }
-                                    }
-                                    let input = match *arg {
-                                        Arg::Value(v) => value(v),
-                                        Arg::Address(_) => Origin::Unknown,
-                                    };
-                                    self.edge(Origin::Parameter(target, n), input);
-                                }
-                            }
+                    Inst::Call { call: id } => {
+                        let call = &body.calls[id.index()];
+                        let sig = &module.signatures[call.signature.index()];
+                        let target = match call.callee {
+                            Callee::Direct(f) => Target::Direct(module.code_identity(f)),
                             Callee::Indirect(v) => {
                                 let path = &module.instances[fun.instance.index()].definition;
                                 let chain = chain
@@ -249,23 +318,88 @@ impl Calls {
                                     || format!("instruction {i}"),
                                     |a| format!("byte {}", a.start),
                                 );
-                                let input = if let Some(&carrier) = carriers.get(&v) {
-                                    Origin::Carrier(carrier)
-                                } else {
-                                    value(v)
-                                };
-                                self.indirect.entry(own).or_default().push(Use {
+                                let env = usize::from(sig.dest.is_some());
+                                // A checked closure load and its adjacent environment
+                                // word are one carrier. Preserve that pairing even
+                                // when several constructors reach this call.
+                                let environment = (self.carriers.get(&value(v))
+                                    == Some(&Carrier::Closure)
+                                    && call
+                                        .args
+                                        .get(&body.pools.args)
+                                        .unwrap()
+                                        .get(env)
+                                        .is_some_and(|&arg| origins.paired_closure_words(v, arg)))
+                                .then_some(env);
+                                Target::Indirect(Indirect {
                                     instruction: i,
-                                    value: input,
-                                    signature: hirsel_core_ir::normal::abi_signature(
-                                        module,
-                                        &module.signatures[call.signature.index()],
-                                    ),
+                                    environment,
+                                    value: value(v),
+                                    signature: hirsel_core_ir::normal::abi_signature(module, sig),
                                     refusal: format!("{chain} at {at}: unresolved indirect call"),
-                                });
+                                })
                             }
-                            Callee::PackExport(_) | Callee::Runtime(_) => {}
+                            Callee::PackExport(_) | Callee::Runtime(_) => continue,
+                        };
+                        let mut args = Vec::new();
+                        for (n, &arg) in call.args.get(&body.pools.args).unwrap().iter().enumerate()
+                        {
+                            match parameter(sig, n) {
+                                Some(Param::Value(Ty::Ptr)) => {
+                                    let origin = origins
+                                        .address_origin(arg)
+                                        .map(map_origin)
+                                        .unwrap_or(Origin::Unknown);
+                                    args.push((Input::Value(n), origin));
+                                }
+                                Some(Param::Address {
+                                    place,
+                                    loan: Loan::View | Loan::Take,
+                                }) => {
+                                    let address = origins
+                                        .address_origin(arg)
+                                        .map(map_origin)
+                                        .unwrap_or(Origin::Unknown);
+                                    args.push((Input::Address(n), address));
+                                    let offsets = match *place {
+                                        PlaceTy::Declared(t) => words(t),
+                                        PlaceTy::Value(Ty::Ptr) => vec![0],
+                                        _ => vec![],
+                                    };
+                                    for off in offsets {
+                                        let origin = origins
+                                            .place_origins(arg, off)
+                                            .map(map_origin)
+                                            .unwrap_or(Origin::Unknown);
+                                        args.push((Input::Word(n, off), origin));
+                                    }
+                                }
+                                _ => {}
+                            }
                         }
+                        let mut outputs = Vec::new();
+                        for (k, &res) in call
+                            .results
+                            .get(&body.pools.values)
+                            .unwrap()
+                            .iter()
+                            .enumerate()
+                        {
+                            if body.values[res.index()] == Ty::Ptr {
+                                let output = Output::Value(k);
+                                outputs.push(output);
+                                self.edge(value(res), Origin::CallResult(own, id, output));
+                            }
+                        }
+                        if let Some(t) = sig.dest {
+                            outputs.extend(words(t).into_iter().map(Output::Word));
+                        }
+                        self.calls.entry(own).or_default().push(Call {
+                            id,
+                            target,
+                            args,
+                            outputs,
+                        });
                     }
                     _ => {}
                 }
@@ -273,7 +407,9 @@ impl Calls {
             for term in &body.terminators {
                 if let Terminator::Return(values) = *term {
                     for (k, &v) in values.get(&body.pools.values).unwrap().iter().enumerate() {
-                        self.edge(Origin::ReturnValue(own, k), value(v));
+                        if body.values[v.index()] == Ty::Ptr {
+                            self.edge(Origin::Return(own, Output::Value(k)), value(v));
+                        }
                     }
                 }
             }
@@ -281,69 +417,245 @@ impl Calls {
         Ok(())
     }
 
-    /// Follow executable edges. A codec descriptor retains both directions
-    /// for identity, even in a frame that invokes only the decoder.
-    pub fn finish(&self) -> io::Result<(Vec<ComputeIndirect>, bool)> {
+    /// An indirect edge can supply the input or result for another indirect
+    /// edge. Grow the executable graph to a fixed point before requiring every
+    /// provenance path to close. Merely retaining a function value supplies no
+    /// call arguments.
+    pub fn finish(&mut self) -> io::Result<(Vec<ComputeIndirect>, bool)> {
         let mut pending: Vec<_> = self.entries.iter().copied().collect();
         let mut entered = BTreeSet::new();
-        let mut table = Vec::new();
-        while let Some(caller) = pending.pop() {
-            if !entered.insert(caller) {
-                continue;
+        let mut indirect = BTreeMap::<_, BTreeSet<_>>::new();
+        loop {
+            while let Some(caller) = pending.pop() {
+                if !entered.insert(caller) {
+                    continue;
+                }
+                for call in self.calls.get(&caller).into_iter().flatten() {
+                    match &call.target {
+                        Target::Direct(callee) => {
+                            call.connect(&mut self.inputs, caller, *callee, &self.environments);
+                            pending.push(*callee);
+                        }
+                        Target::Indirect(_) => {
+                            indirect.entry((caller, call.id)).or_default();
+                        }
+                    }
+                }
             }
-            pending.extend(self.direct.get(&caller).into_iter().flatten());
-            for site in self.indirect.get(&caller).into_iter().flatten() {
-                let targets = self.resolve(site)?;
-                pending.extend(&targets);
-                table.push(ComputeIndirect {
-                    caller,
-                    instruction: site.instruction,
-                    targets,
-                });
+            let mut allow_fallback = false;
+            loop {
+                let escaped = if allow_fallback {
+                    self.escaped_slots(&entered)
+                } else {
+                    BTreeSet::new()
+                };
+                for (&(caller, id), known) in &mut indirect {
+                    let call = self.calls[&caller]
+                        .iter()
+                        .find(|call| call.id == id)
+                        .unwrap();
+                    let Target::Indirect(site) = &call.target else {
+                        unreachable!()
+                    };
+                    let (mut targets, closed) = self.resolve(site, &escaped, false);
+                    if allow_fallback && !closed {
+                        targets.extend(self.resolve(site, &escaped, true).0);
+                    }
+                    for callee in targets {
+                        if known.insert(callee) {
+                            call.connect(&mut self.inputs, caller, callee, &self.environments);
+                            pending.push(callee);
+                        }
+                    }
+                }
+                if !pending.is_empty() || allow_fallback {
+                    break;
+                }
+                allow_fallback = true;
             }
+            if pending.is_empty() {
+                break;
+            }
+        }
+
+        let escaped = self.escaped_slots(&entered);
+        let mut table = Vec::with_capacity(indirect.len());
+        for ((caller, id), targets) in indirect {
+            let call = self.calls[&caller]
+                .iter()
+                .find(|call| call.id == id)
+                .unwrap();
+            let Target::Indirect(site) = &call.target else {
+                unreachable!()
+            };
+            let (exact, closed) = self.resolve(site, &escaped, false);
+            let targets = if closed {
+                exact
+            } else {
+                let (fallback, closed) = self.resolve(site, &escaped, true);
+                if !closed || !fallback.is_subset(&targets) {
+                    return Err(io::Error::other(site.refusal.clone()));
+                }
+                fallback
+            };
+            table.push(ComputeIndirect {
+                caller,
+                instruction: site.instruction,
+                targets,
+            });
         }
         table.sort();
         table.dedup();
         Ok((table, !entered.is_disjoint(&self.map_users)))
     }
 
-    /// Every entering SSA edge must close. A loop can carry a known value.
-    fn resolve(&self, site: &Use) -> io::Result<BTreeSet<ContentHash>> {
-        let refusal = || io::Error::other(site.refusal.clone());
-        let mut pending = vec![site.value];
+    fn escaped_slots(&self, entered: &BTreeSet<ContentHash>) -> BTreeSet<Slot> {
+        let mut pending = entered
+            .iter()
+            .flat_map(|owner| {
+                self.effects
+                    .get(owner)
+                    .into_iter()
+                    .flatten()
+                    .map(|&at| (at, false))
+            })
+            .collect::<Vec<_>>();
         let mut seen = BTreeSet::new();
-        let mut targets = BTreeSet::new();
-        let mut closed_leaf = false;
-        while let Some(at) = pending.pop() {
-            if !seen.insert(at) {
+        let mut escaped = BTreeSet::new();
+        while let Some((at, read)) = pending.pop() {
+            if !seen.insert((at, read)) {
                 continue;
             }
             match at {
-                Origin::Code(target) => {
-                    closed_leaf = true;
-                    targets.insert(target);
+                Origin::Place(slot, _) => {
+                    if !read {
+                        escaped.insert(slot);
+                    }
+                    pending.push((Origin::Contents(slot), false));
                 }
-                Origin::Null => {
-                    closed_leaf = true;
+                Origin::Cell(slot, _) | Origin::Contents(slot) => {
+                    pending.extend(
+                        self.contents
+                            .get(&slot)
+                            .into_iter()
+                            .flatten()
+                            .map(|&at| (at, false)),
+                    );
+                }
+                // Follow all contents of the base even when a write overwrote
+                // part of the word or the projected offset is unknown.
+                Origin::Load(owner, base, _) => pending.push((Origin::Value(owner, base), true)),
+                Origin::Entry(owner, Input::Word(n, _))
+                    if self
+                        .inputs
+                        .get(&at)
+                        .is_none_or(|sources| sources.contains(&Origin::Unknown)) =>
+                {
+                    pending.push((Origin::Entry(owner, Input::Address(n)), true));
+                }
+                _ => {}
+            }
+            pending.extend(
+                self.inputs
+                    .get(&at)
+                    .into_iter()
+                    .flatten()
+                    .map(|&source| (source, read)),
+            );
+        }
+        escaped
+    }
+
+    fn resolve(
+        &self,
+        site: &Indirect,
+        escaped: &BTreeSet<Slot>,
+        typed_fallback: bool,
+    ) -> (BTreeSet<ContentHash>, bool) {
+        let (leaves, closed) =
+            self.leaves(site.value, escaped, &mut BTreeSet::new(), typed_fallback);
+        let mut targets = BTreeSet::new();
+        let mut valid = closed;
+        for leaf in leaves {
+            match leaf {
+                Origin::Code(code) => {
+                    targets.insert(code);
                 }
                 Origin::Carrier(carrier) => {
-                    closed_leaf = true;
-                    if let Some(group) = self.constructors.get(&(carrier, site.signature)) {
-                        targets.extend(group);
-                    }
+                    targets.extend(
+                        self.constructors
+                            .get(&(carrier, site.signature))
+                            .into_iter()
+                            .flatten(),
+                    );
                 }
-                Origin::Parameter(owner, _) | Origin::PlaceWord(owner, _, _)
-                    if self.addressed.contains(&owner) =>
-                {
-                    return Err(refusal());
-                }
-                other => pending.extend(self.inputs.get(&other).ok_or_else(refusal)?),
+                Origin::Null => {}
+                _ => valid = false,
             }
         }
-        if !closed_leaf {
-            return Err(refusal());
+        (targets, valid)
+    }
+
+    /// The origin of a raw load is the word at that offset of every proven
+    /// local place its pointer can address. Escapes invalidate the entire slot.
+    fn leaves(
+        &self,
+        value: Origin,
+        escaped: &BTreeSet<Slot>,
+        loading: &mut BTreeSet<Origin>,
+        typed_fallback: bool,
+    ) -> (BTreeSet<Origin>, bool) {
+        let mut pending = vec![(value, false)];
+        let mut seen = BTreeSet::new();
+        let mut leaves = BTreeSet::new();
+        let mut unknown = false;
+        while let Some((at, guarded)) = pending.pop() {
+            let guarded = guarded || self.guarded_reads.contains(&at);
+            if !seen.insert((at, guarded)) {
+                continue;
+            }
+            if typed_fallback && let Some(&carrier) = self.carriers.get(&at) {
+                leaves.insert(Origin::Carrier(carrier));
+                continue;
+            }
+            match at {
+                Origin::Absent if guarded => {
+                    leaves.insert(Origin::Null);
+                }
+                Origin::Code(_) | Origin::Null | Origin::Place(..) => {
+                    leaves.insert(at);
+                }
+                Origin::Load(owner, ptr, offset) => {
+                    if !loading.insert(at) {
+                        unknown = true;
+                        continue;
+                    }
+                    let (places, closed) =
+                        self.leaves(Origin::Value(owner, ptr), escaped, loading, false);
+                    loading.remove(&at);
+                    unknown |= !closed;
+                    for place in places {
+                        if let Origin::Place(slot, off) = place
+                            && let Some(off) = off.checked_add(offset)
+                        {
+                            pending.push((Origin::Cell(slot, off), guarded));
+                        } else {
+                            unknown = true;
+                        }
+                    }
+                }
+                Origin::Cell(slot, _) if escaped.contains(&slot) => unknown = true,
+                Origin::Entry(owner, _) if self.entries.contains(&owner) => unknown = true,
+                other => match self.inputs.get(&other) {
+                    Some(sources) => {
+                        pending.extend(sources.iter().map(|&source| (source, guarded)))
+                    }
+                    None => unknown = true,
+                },
+            }
         }
-        Ok(targets)
+        let closed = !unknown && !leaves.is_empty();
+        (leaves, closed)
     }
 }
 

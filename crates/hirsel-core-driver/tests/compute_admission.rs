@@ -47,6 +47,24 @@ pub fn carries(clock: Clock) -> u64 { 0 }
 fn invoke(f: fn() -> u64) -> u64 { f() }
 fn one() -> u64 { 1 }
 pub fn known_callback() -> u64 { invoke(one) }
+fn two() -> u64 { 2 }
+pub fn indirect_relay() -> u64 {
+    let callbacks = [one, two]
+    let relay = fn(f: fn() -> u64) -> fn() -> u64 { f }
+    let chosen = relay(callbacks[1]);
+    chosen()
+}
+pub fn captured_callback() -> u64 {
+    let callbacks = [one, two]
+    let run = scoped fn() -> u64 { callbacks[1]() }
+    run()
+}
+pub fn changed_capture() -> u64 {
+    let mut chosen: fn() -> u64 = one
+    let change = scoped fn() { chosen = two }
+    change()
+    chosen()
+}
 pub fn indirect() -> u64 {
     let mut fs: List[fn() -> u64] = list.with_capacity(1)
     list.push(mut fs, one)
@@ -201,6 +219,22 @@ fn only_selected_closed_compute_roots_are_admitted() {
         .find(|site| site.caller == invoke)
         .unwrap();
     assert_eq!(indirect.targets, [adapter].into());
+    let two = Identity::plain(path("two$callable[fn() -> u64]")).digest();
+    for export in ["indirect_relay", "captured_callback"] {
+        let descriptor = check(&request, &[export], None).unwrap();
+        let callback_targets = descriptor
+            .indirect
+            .iter()
+            .filter(|site| site.targets.contains(&adapter) || site.targets.contains(&two))
+            .map(|site| &site.targets)
+            .collect::<Vec<_>>();
+        assert_eq!(callback_targets, [&std::collections::BTreeSet::from([two])]);
+    }
+    let changed = check(&request, &["changed_capture"], None).unwrap_err();
+    assert!(
+        changed.to_string().contains("unresolved indirect call"),
+        "{changed}"
+    );
     assert!(
         good.bodies
             .iter()
