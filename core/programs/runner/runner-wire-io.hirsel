@@ -39,6 +39,79 @@ pub fn wire_defaults(n_service: u64, take origin: std.http_origin.OriginPolicy) 
         local_members: 0u64)
 }
 
+/// Exact minimum `WireConfig.n_pool` that funds the serving frame and `window` credit floors for
+/// `max_sessions` sessions under `c`, or an error when the settings or window cannot fit within
+/// `WIRE_POOL_BYTES`.
+pub fn wire_pool_floor(c: WireConfig, max_sessions: u64, window: operator.Window) -> Result[u64,
+    StartError] {
+    if max_sessions == 0u64 {
+        return Error(Missing("max_sessions"))
+    }
+    if max_sessions > WIRE_OWNER_LIMIT {
+        return Error(
+            Exceeds(Bound(name: "max_sessions", value: max_sessions, limit: WIRE_OWNER_LIMIT)))
+    }
+    let mut probe: WireConfig = clone(c)
+    probe.n_pool = WIRE_POOL_BYTES
+    if let Some(take problem) = wire_problem(probe, launch_target_bytes().size) {
+        return Error(take problem)
+    }
+    let mut floor = 1u64
+    while let Some(shortage) = wire_credit_budget(probe, floor, max_sessions, window) {
+        let next = window_budget_capacity(shortage).requested
+        if next > WIRE_POOL_BYTES {
+            let final_shortage = match wire_credit_budget(probe, WIRE_POOL_BYTES, max_sessions,
+                window) {
+                Some(s) => s,
+                None => shortage,
+            }
+            return Error(Open(Operator(UnderfundedWindow(final_shortage, None))))
+        }
+        floor = next
+    }
+    Ok(floor)
+}
+
+// Adjusts a candidate pool in `[pool_floor, max_pool]` past any return-channel step boundary.
+fn wire_settle_pool(c: WireConfig, max_sessions: u64, window: operator.Window, pool_floor: u64,
+    max_pool: u64, target: u64) -> u64 {
+    let mut candidate = order.min(max_pool, order.max(pool_floor, target))
+    while let Some(shortage) = wire_credit_budget(c, candidate, max_sessions, window) {
+        let next = window_budget_capacity(shortage).requested
+        if next <= candidate || next > max_pool {
+            return pool_floor
+        }
+        candidate = next
+    }
+    candidate
+}
+
+/// Builds a `WireConfig` whose `n_pool` is sized coherently with `root_limit` for `max_sessions`
+/// sessions while leaving room for the Place head and Store. At `root_limit >= 4 * WIRE_POOL_BYTES`
+/// (1536 MiB) with sufficient spare headroom it preserves the full `WIRE_POOL_BYTES` pool; when
+/// `root_limit` cannot fund the wire base plus `wire_pool_floor`, it returns an `ExecutableRoot`
+/// shortage naming the exact minimum required bytes.
+pub fn wire_for_root(root_limit: u64, max_sessions: u64, n_service: u64,
+    take origin: std.http_origin.OriginPolicy) -> Result[WireConfig, StartError] {
+    let mut c = wire_defaults(n_service, take origin)
+    let window = operator.call_window(operator.defaults())
+    let pool_floor = wire_pool_floor(c, max_sessions, window)?
+    c.n_pool = 0u64
+    let serving_base = serving_bytes(c, max_sessions) ?=> hosting_shortage
+    let front_base = front_grant_bytes(max_sessions, 0u64, c.socket.max_frame)?
+    let wire_base = add_place_bytes(serving_base, front_base) ?=> hosting_shortage
+    let minimum = add_place_bytes(wire_base, pool_floor) ?=> hosting_shortage
+    if root_limit < minimum {
+        return Error(Full(StartCapacity(grant: ExecutableRoot, requested: minimum,
+            available: root_limit, minimum: minimum)))
+    }
+    let spare = root_limit - wire_base
+    let max_pool = order.min(WIRE_POOL_BYTES, spare)
+    let ideal = order.min(max_pool, order.min(root_limit / 4u64, spare / 2u64))
+    c.n_pool = wire_settle_pool(c, max_sessions, window, pool_floor, max_pool, ideal)
+    Ok(take c)
+}
+
 fn wire_round(n: u64) -> u64 noalloc {
     option.unwrap(charge.round(n))
 }

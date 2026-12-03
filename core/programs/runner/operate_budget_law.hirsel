@@ -717,3 +717,190 @@ fn live_byte_grant(tasks: Tasks) -> Result[(), ()] waits {
         Error(())
     }
 }
+
+fn serve_sized_in_child(take config: PlaceConfig[(), (), (), ()]) -> Result[(), String] waits {
+    open_sized_place(take config, 0u64)
+}
+
+/// bug: wire_defaults hardcoded a 384 MiB pool that exceeded small executable root limits (such
+/// as 128 MiB) without a coherent root-sizing constructor, forcing manual n_pool guesses.
+/// oracle: RUNNER-SPEC §12.1 "Root-coherent wire pool sizing": wire_pool_floor finds the exact
+/// credit-window floor; wire_for_root and place_wire_for_root fit a 128 MiB root cleanly with
+/// headroom, preserve full 384 MiB (WIRE_POOL_BYTES) at 1536 MiB, and refuse 1 byte below the
+/// exact minimum with ExecutableRoot before starting any task.
+@test
+fn wire_for_root_small_host_and_full_throughput(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    let small_root = 134217728u64
+    let full_root = 1610612736u64
+    let default_window = operator.call_window(operator.defaults())
+    let base_wire = wire_defaults(65536u64, std.http_origin.native_origin())
+    let floor = wire_pool_floor(base_wire, 4u64, default_window) ?=> |e| start_text(e)
+    if !none(wire_credit_budget(base_wire, floor, 4u64, default_window)) {
+        return Error("wire_pool_floor did not fund the default call window")
+    }
+    if none(wire_credit_budget(base_wire, floor - 1u64, 4u64, default_window)) {
+        return Error("wire_pool_floor was not the exact minimum for the call window")
+    }
+    // 1. Small host (128 MiB) via pure wire_for_root: no manual n_pool override needed.
+    let small_wire = wire_for_root(small_root, 4u64, 65536u64,
+        std.http_origin.native_origin()) ?=> |e| start_text(e)
+    if small_wire.n_pool < floor || small_wire.n_pool >= WIRE_POOL_BYTES {
+        return Error("wire_for_root at 128 MiB chose unexpected pool \(small_wire.n_pool)")
+    }
+    let mut mem_cfg = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
+    mem_cfg.max_sessions = 4u64
+    mem_cfg.session = small_wire
+    let mem_need = operate_task_bytes(mem_cfg) ?=> |e| start_text(e)
+    if mem_need > small_root {
+        return Error("wire_for_root 128 MiB Memory place exceeded root: \(mem_need)")
+    }
+    let mem_child = task.spawn(tasks, bytes small_root, take mem_cfg, serve_sized_in_child)
+    result.unwrap(task.join(take mem_child))?
+    // 2. Small host (128 MiB) via place_wire_for_root on a Disk Place starting from wire_defaults.
+    let mut small_leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let small_dir = result.unwrap(host.mkdtemp(d, mut small_leaf))
+    let mut small_disk = budget_config(disk_backing(small_dir), c, r, tasks, n, trace_sink)
+    small_disk.max_sessions = 4u64
+    small_disk.session = wire_defaults(65536u64, std.http_origin.native_origin())
+    let sized_small = place_wire_for_root(small_disk, small_root) ?=> |e| start_text(e)
+    if sized_small.n_pool < floor || sized_small.n_pool >= WIRE_POOL_BYTES {
+        result.unwrap(host.remove_tree(d, small_leaf))
+        return Error("place_wire_for_root at 128 MiB chose unexpected pool \(sized_small.n_pool)")
+    }
+    small_disk.session = sized_small
+    let small_disk_need = operate_task_bytes(small_disk) ?=> |e| start_text(e)
+    if small_disk_need > small_root {
+        result.unwrap(host.remove_tree(d, small_leaf))
+        return Error("place_wire_for_root 128 MiB Disk place exceeded root: \(small_disk_need)")
+    }
+    let small_disk_child = task.spawn(tasks, bytes small_root, take small_disk,
+        serve_sized_in_child)
+    let small_disk_res = result.unwrap(task.join(take small_disk_child))
+    result.unwrap(host.remove_tree(d, small_leaf))
+    small_disk_res?
+    // 3. Full throughput host (1536 MiB): preserves exact WIRE_POOL_BYTES (384 MiB).
+    let full_wire = wire_for_root(full_root, 16u64, 65536u64,
+        std.http_origin.native_origin()) ?=> |e| start_text(e)
+    if full_wire.n_pool != WIRE_POOL_BYTES {
+        return Error("wire_for_root at 1536 MiB dropped pool to \(full_wire.n_pool)")
+    }
+    let mut full_leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let full_dir = result.unwrap(host.mkdtemp(d, mut full_leaf))
+    let mut full_disk = budget_config(disk_backing(full_dir), c, r, tasks, n, trace_sink)
+    full_disk.max_sessions = 16u64
+    full_disk.session = wire_defaults(65536u64, std.http_origin.native_origin())
+    let sized_full = place_wire_for_root(full_disk, full_root) ?=> |e| start_text(e)
+    if sized_full.n_pool != WIRE_POOL_BYTES {
+        result.unwrap(host.remove_tree(d, full_leaf))
+        return Error("place_wire_for_root at 1536 MiB dropped pool to \(sized_full.n_pool)")
+    }
+    full_disk.session = sized_full
+    let full_need = operate_task_bytes(full_disk) ?=> |e| start_text(e)
+    if full_need > full_root {
+        result.unwrap(host.remove_tree(d, full_leaf))
+        return Error("1536 MiB place exceeded root: \(full_need)")
+    }
+    let full_child = task.spawn(tasks, bytes full_need, take full_disk, serve_sized_in_child)
+    let full_res = result.unwrap(task.join(take full_child))
+    result.unwrap(host.remove_tree(d, full_leaf))
+    full_res?
+    // 4. Itemized shortage refusal before starting any task: 1 byte below exact minimum fails.
+    let mut probe = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
+    probe.max_sessions = 4u64
+    probe.session = wire_defaults(65536u64, std.http_origin.native_origin())
+    probe.session.n_pool = floor
+    let exact_min = operate_task_bytes(probe) ?=> |e| start_text(e)
+    let exact_ok = place_wire_for_root(probe, exact_min) ?=> |e| start_text(e)
+    if exact_ok.n_pool != floor {
+        return Error("place_wire_for_root at exact minimum did not pick pool floor")
+    }
+    match place_wire_for_root(probe, exact_min - 1u64) {
+        Error(Full(StartCapacity(grant: ExecutableRoot, requested, available,
+            minimum))) if requested == exact_min && available == exact_min - 1u64 && minimum ==
+            exact_min => (),
+        Error(other) => return Error("place_wire_for_root wrong error: \(start_text(other))"),
+        Ok(_) => return Error("place_wire_for_root admitted an infeasible root"),
+    }
+    let mut wire_zero = wire_defaults(65536u64, std.http_origin.native_origin())
+    wire_zero.n_pool = 0u64
+    let wire_min = result.unwrap(serving_bytes(wire_zero, 4u64)) + result.unwrap(
+        front_grant_bytes(4u64, 0u64, wire_zero.socket.max_frame)) + floor
+    match wire_for_root(wire_min - 1u64, 4u64, 65536u64, std.http_origin.native_origin()) {
+        Error(Full(StartCapacity(grant: ExecutableRoot, requested, available,
+            minimum))) if requested == wire_min && available == wire_min - 1u64 && minimum ==
+            wire_min => (),
+        Error(other) => return Error("wire_for_root wrong error: \(start_text(other))"),
+        Ok(_) => return Error("wire_for_root admitted an infeasible root"),
+    }
+    Ok(())
+}
+
+fn check_n_relay_error(result_err: StartError) -> Result[u64, String] {
+    let Exceeds(Bound(name, value, limit)) = view result_err else {
+        return Error("expected Exceeds(n_relay), got: \(start_text(result_err))")
+    }
+    if name != "n_relay" || limit != 0u64 || value == 0u64 {
+        return Error("unexpected n_relay bound: name=\(name) value=\(value) limit=\(limit)")
+    }
+    let text = start_text(result_err)
+    if none(string.find(text, 0u64, "session.n_relay")) || none(
+        string.find(text, 0u64, "room_relay_bytes")) {
+        return Error("n_relay diagnostic lacked guidance: \(text)")
+    }
+    Ok(value)
+}
+
+/// bug: a Place declaring rooms with wire_defaults (n_relay == 0) reported a misleading
+/// ExecutableRoot capacity shortage from operate_bytes, operate_task_bytes and fixture.start
+/// instead of naming session.n_relay.
+/// oracle: RUNNER-SPEC §4 "The relay" and §12.1: all sizing and start entry points report
+/// Exceeds(Bound(name: "n_relay", value: relay_min, limit: 0)) with actionable start_text, and
+/// setting session.n_relay via room_relay_bytes + place_wire_for_root starts cleanly in 128 MiB.
+@test
+fn room_zero_relay_reports_n_relay(c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    let mut cfg = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
+    cfg.place = code.describe(via_law_entries)
+    cfg.max_sessions = 4u64
+    cfg.session = wire_defaults(65536u64, std.http_origin.native_origin())
+    let need_bytes = match operate_bytes(cfg) {
+        Error(problem) => check_n_relay_error(problem)?,
+        Ok(_) => return Error("operate_bytes accepted room_via with n_relay == 0"),
+    }
+    let need_task = match operate_task_bytes(cfg) {
+        Error(problem) => check_n_relay_error(problem)?,
+        Ok(_) => return Error("operate_task_bytes accepted room_via with n_relay == 0"),
+    }
+    let need_wire = match place_wire_for_root(cfg, 134217728u64) {
+        Error(problem) => check_n_relay_error(problem)?,
+        Ok(_) => return Error("place_wire_for_root accepted room_via with n_relay == 0"),
+    }
+    if need_bytes != need_task || need_bytes != need_wire {
+        return Error("inconsistent n_relay minimum: \(need_bytes), \(need_task), \(need_wire)")
+    }
+    let mut fix_cfg = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
+    fix_cfg.place = code.describe(via_law_entries)
+    fix_cfg.max_sessions = 4u64
+    fix_cfg.session = wire_defaults(65536u64, std.http_origin.native_origin())
+    let need_fixture = match fixture.start(take fix_cfg, 5000u64) {
+        Error(Start(problem)) => check_n_relay_error(problem)?,
+        Error(_) => return Error("fixture.start returned non-Start error for n_relay == 0"),
+        Ok(_) => return Error("fixture.start started room_via with n_relay == 0"),
+    }
+    let op_err = insufficient_operate(take cfg)
+    let need_operate = check_n_relay_error(op_err)?
+    if need_fixture != need_bytes || need_operate != need_bytes {
+        return Error("fixture/operate n_relay minimum differed from operate_bytes")
+    }
+    // Positive check: funding n_relay via room_relay_bytes and sizing n_pool via
+    // place_wire_for_root starts the same room_via Place cleanly inside 128 MiB.
+    let mut ready_cfg = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
+    ready_cfg.place = code.describe(via_law_entries)
+    ready_cfg.max_sessions = 4u64
+    ready_cfg.session = wire_defaults(65536u64, std.http_origin.native_origin())
+    ready_cfg.session.n_relay = option.unwrap(
+        room_relay_bytes(ready_cfg, 1u64, 4u32, 0u32, 1024u64))
+    ready_cfg.session = place_wire_for_root(ready_cfg, 134217728u64) ?=> |e| start_text(e)
+    open_sized_place(take ready_cfg, 0u64)
+}

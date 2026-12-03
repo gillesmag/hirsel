@@ -305,6 +305,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         None => None
     }
     let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    check_room_shortage(rooms, wire_config, limit)?
     let wire_total = place_wire_serving_bytes(wire_config, limit, rooms, supplied_wire,
         has_listener(listen)) ?=> hosting_shortage
     let serving_total = add_place_bytes(wire_total, app_bytes) ?=> hosting_shortage

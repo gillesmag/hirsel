@@ -296,13 +296,31 @@ pub fn activation_bytes[G: send, H: shareable + inert + send, S: send, A: send](
     shaped_bytes(activation_shape(made), operator.defaults(), p)
 }
 
+fn check_room_shortage(rooms: RoomPlan, wire_config: WireConfig, max_sessions: u64) -> Result[(),
+    StartError] {
+    if let Some(make) = rooms.hooks {
+        let hooks = make()
+        if let Some(short) = (hooks.shortage)(rooms, wire_config, max_sessions) {
+            return Error(Exceeds(short))
+        }
+    }
+    Ok(())
+}
+
 fn shaped_bytes[G: send, H: shareable + inert + send, S: send, A: send](made: Shape[G],
     settings: operator.BoundPlace, p: PlaceConfig[G, H, S, A]) -> Result[u64, StartError] {
+    shaped_wire_bytes(made, settings, p, p.session)
+}
+
+fn shaped_wire_bytes[G: send, H: shareable + inert + send, S: send, A: send](made: Shape[G],
+    settings: operator.BoundPlace, p: PlaceConfig[G, H, S, A], session: WireConfig) -> Result[u64,
+    StartError] {
     let n_place = launch_n_place(p.n_place)
     let n_publisher = place_publisher_allowance(settings, p.publisher_bytes, p.http)?
-    let mut wire_config: WireConfig = clone(p.session)
+    let mut wire_config: WireConfig = clone(session)
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
     let (claims, rooms) = place_reservations(made, n_place, wire_config) ?=> hosting_shortage
+    check_room_shortage(rooms, wire_config, p.max_sessions)?
     Ok(operate_reservation(p.grants, p.wire, p.http, p.max_sessions, listen_sockets(p.listen),
         !none(p.startup), n_place, claims, rooms, wire_config, n_publisher) ?=> hosting_shortage)
 }
@@ -399,17 +417,52 @@ fn minimum_host_grant(backing: Backing, clock: Clock, sizes: store.Settings, kin
     Ok(order.max(nominal, add_place_bytes(used, head) ?=> hosting_shortage))
 }
 
-/// The hosting task's grant for operate, including its registration, the Front's grant and
-/// the Store's minimum writer share. The spawner pays the task record separately under MEM-19.
-pub fn operate_task_bytes[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceConfig[G,
-    H, S, A]) -> Result[u64, StartError] waits {
-    let keep = add_place_bytes(PLACE_KEEP, launch_n_place(p.n_place)) ?=> hosting_shortage
-    let operating = add_place_bytes(operate_bytes(p)?, front_bytes(p)?) ?=> hosting_shortage
+fn operate_task_bytes_with_wire[G: send, H: shareable + inert + send, S: send, A: send](
+    p: PlaceConfig[G, H, S, A], session: WireConfig) -> Result[u64, StartError] waits {
+    let n_place = launch_n_place(p.n_place)
+    let keep = add_place_bytes(PLACE_KEEP, n_place) ?=> hosting_shortage
+    let shaped = shaped_wire_bytes(shape_of(placed(p.place, n_place)), operator.defaults(), p,
+        session)?
+    let front = front_config_bytes(p.max_sessions, session, p.http)?
+    let operating = add_place_bytes(shaped, front) ?=> hosting_shortage
     let reserved = add_place_bytes(operating, keep) ?=> hosting_shortage
     let (kind, weak) = backing_reservation(p.backing)
     let base = add_place_bytes(reserved, weak) ?=> hosting_shortage
     Ok(add_place_bytes(base, minimum_store_share(p.backing, p.clock, kind,
         p.sizes)?) ?=> hosting_shortage)
+}
+
+/// The hosting task's grant for operate, including its registration, the Front's grant and
+/// the Store's minimum writer share. The spawner pays the task record separately under MEM-19.
+pub fn operate_task_bytes[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceConfig[G,
+    H, S, A]) -> Result[u64, StartError] waits {
+    operate_task_bytes_with_wire(p, p.session)
+}
+
+/// Sizes `p.session.n_pool` so `p` fits cleanly inside `root_limit` while leaving headroom for
+/// the Store. Preserves the full `WIRE_POOL_BYTES` pool when `root_limit` funds it with spare
+/// headroom, refuses rooms with insufficient `session.n_relay` as `Exceeds(Bound(name: "n_relay",
+/// ...))`, and refuses an infeasible `root_limit` before starting any task with `ExecutableRoot`
+/// naming the exact minimum required bytes.
+pub fn place_wire_for_root[G: send, H: shareable + inert + send, S: send, A: send](p: PlaceConfig[G,
+    H, S, A], root_limit: u64) -> Result[WireConfig, StartError] waits {
+    let window = operator.call_window(operator.defaults())
+    let pool_floor = wire_pool_floor(p.session, p.max_sessions, window)?
+    let mut floor_wire: WireConfig = clone(p.session)
+    floor_wire.n_pool = pool_floor
+    let min_total = operate_task_bytes_with_wire(p, floor_wire)?
+    if root_limit < min_total {
+        return Error(Full(StartCapacity(grant: ExecutableRoot, requested: min_total,
+            available: root_limit, minimum: min_total)))
+    }
+    let headroom = root_limit - min_total
+    let max_pool = order.min(WIRE_POOL_BYTES, int.saturating_add(pool_floor, headroom))
+    let extra = order.min(headroom / 2u64, int.saturating_sub(root_limit / 4u64, pool_floor))
+    let target = int.saturating_add(pool_floor, extra)
+    let mut sized: WireConfig = clone(p.session)
+    sized.n_pool = wire_settle_pool(floor_wire, p.max_sessions, window, pool_floor, max_pool,
+        target)
+    Ok(take sized)
 }
 
 // `held` is what the calling task holds of the Place's activation: n_place when it made
@@ -435,12 +488,7 @@ fn reserve_store[G: send, H: shareable + inert + send, S: send, A: send](made: S
     let mut wire_config: WireConfig = clone(session)
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
     let (claims, rooms) = place_reservations(made, n_place, wire_config) ?=> hosting_shortage
-    if let Some(make) = rooms.hooks {
-        let hooks = make()
-        if let Some(short) = (hooks.shortage)(rooms, wire_config, max_sessions) {
-            return Error(Exceeds(short))
-        }
-    }
+    check_room_shortage(rooms, wire_config, max_sessions)?
     let operating = operate_reservation(grants, supplied, http, max_sessions, sockets, hosted,
         n_place, claims, rooms, wire_config, n_publisher) ?=> hosting_shortage
     let front = front_config_bytes(max_sessions, session, http)?

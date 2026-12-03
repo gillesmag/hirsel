@@ -245,8 +245,13 @@ pub fn start_text(problem: StartError) -> String {
             string.push(mut line, name)
         },
         Exceeds(over) => {
-            string.push(mut line,
-                "\(over.name) is \(over.value), above the most this place accepts, \(over.limit)")
+            if over.name == "n_relay" {
+                string.push(mut line,
+                    "session.n_relay is \(over.limit) bytes, below the \(over.value) bytes declared rooms need; set session.n_relay to at least \(over.value) (e.g. via runner.room_relay_bytes)")
+            } else {
+                string.push(mut line,
+                    "\(over.name) is \(over.value), above the most this place accepts, \(over.limit)")
+            }
         },
         ServerReserve(short) => {
             string.push(mut line,

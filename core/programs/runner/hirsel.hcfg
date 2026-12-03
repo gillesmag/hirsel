@@ -431,6 +431,10 @@ pkg_v1.Package(
             ("runner@1/runner/test_subject_length_ingress", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/test_j2_binding", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/default_disk_open", TestRun(root_limit: Some(1610612736))),
+            ("runner@1/runner/wire_for_root_small_host_and_full_throughput", TestRun(
+                root_limit: Some(1610612736))),
+            ("runner@1/runner/room_zero_relay_reports_n_relay", TestRun(
+                root_limit: Some(134217728))),
             ("runner@1/runner/default_disk_share_funds_executor", TestRun(root_limit: Some(
                 134217728))),
             ("runner@1/runner/operate_derived_budgets", TestRun(
