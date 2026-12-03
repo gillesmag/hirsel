@@ -7,6 +7,7 @@ fn submit_and_decide_commands() {
         |args: &[&str]| hirsel_cli_args::parse(args.iter().map(|word| word.to_string())).is_ok();
     for args in [
         vec!["deploy", "--recipe", &recipe, "--plan"],
+        vec!["deploy", "deploy/stack.hcfg", "--plan", "--offline"],
         vec!["deploy", "member", "--source", "root", "--wait=5s"],
         vec!["op", "decide", &operation, "--decision", "-"],
         vec!["op", "get", &operation, "--wait"],
@@ -140,4 +141,150 @@ fn terminal_and_document_choose_identical_wire_bytes() {
             "{entries}"
         );
     }
+}
+
+#[test]
+fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
+    use super::{config, finite::Envelope, submit};
+    use hirsel_cli_args::{Action, Invocation, parse};
+    use std::fs;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let stack_dir = root.join("stack");
+    fs::create_dir_all(&stack_dir).unwrap();
+    let recipe = "a".repeat(64);
+    let manifest = format!(
+        r#"pkg_v1.Stack(
+    members: [("web", StackMember(
+        role: Root,
+        recipe: "{recipe}",
+        package: Package(
+            name: "local/web",
+            version: "1.0.0",
+            min_hirsel: "0.4.4",
+            charge: ChargeV1,
+            sources: [("main.hirsel", "main")],
+            dependencies: [],
+            program: Some(Program(grants: Some([Clock]))),
+            deploy: Some(Deploy(
+                serve: Some([Http(["app.example.org"])]),
+                memory_bytes: Some(268435456),
+                places: [],
+                keep: Some(Keep(pitr_days: Some(30), recordings_days: None)),
+                spread: Some(Regions(["fr-par"])),
+            )),
+        ),
+    ))],
+)"#
+    );
+    let dir_manifest = stack_dir.join("hirsel.hcfg");
+    let direct_manifest = root.join("stack.hcfg");
+    fs::write(&dir_manifest, &manifest).unwrap();
+    fs::write(&direct_manifest, &manifest).unwrap();
+
+    // 1. Both hirsel_config_schema (data check) and Declaration::read + group accept pitr_days + single-region spread.
+    let decl = config::Declaration::read(&direct_manifest, &[]).unwrap();
+    assert!(decl.is_stack());
+    let plan = decl
+        .group("web", std::path::Path::new("/srv/host"))
+        .unwrap();
+    assert_eq!(plan.pitr_days, Some(30));
+    assert_eq!(plan.spread.as_deref(), Some(&["fr-par".to_owned()][..]));
+    assert!(plan.registration.record.is_none());
+
+    // 2. Multi-region spread on a single host is still explicitly refused.
+    let multi_manifest = root.join("multi.hcfg");
+    fs::write(
+        &multi_manifest,
+        manifest.replace(r#"["fr-par"]"#, r#"["fr-par", "nl-ams"]"#),
+    )
+    .unwrap();
+    let multi_decl = config::Declaration::read(&multi_manifest, &[]).unwrap();
+    let err = multi_decl
+        .group("web", std::path::Path::new("/srv/host"))
+        .err()
+        .expect("multi-region spread must be refused on single host");
+    assert!(err.to_string().contains("multi-region"), "{err}");
+
+    // 3. Offline --plan works with ZERO contexts for both directory and direct *.hcfg file.
+    let run_submit = |args: &[&str]| -> (Result<(), super::finite::Failure>, Envelope<'static>) {
+        let Action::Invoke(Invocation::Deploy(req)) =
+            parse(args.iter().map(|s| (*s).to_owned())).unwrap()
+        else {
+            panic!("expected deploy invocation for {args:?}");
+        };
+        let mut env = Envelope::read("deploy");
+        env.contract = "submit";
+        let res = submit::submit_for_test(req, &mut env);
+        (res, env)
+    };
+
+    for target in [
+        stack_dir.to_str().unwrap(),
+        direct_manifest.to_str().unwrap(),
+    ] {
+        let (res, env) = run_submit(&["deploy", target, "--plan", "--offline", "--json"]);
+        assert!(res.is_ok(), "{target}: {res:?}");
+        assert_eq!(env.contract, "plan");
+        assert_eq!(env.exit, 0);
+        assert_eq!(env.outcome["kind"], "Planned");
+        assert_eq!(env.outcome["effect"], "none");
+        assert_eq!(env.result["mode"], "offline");
+        assert_eq!(env.result["stack"], "web");
+        let roots = env.result["roots"].as_array().unwrap();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0]["group"], "web");
+        assert_eq!(roots[0]["recipe"], recipe);
+        assert_eq!(roots[0]["recipe_resolved"], false);
+        assert_eq!(roots[0]["create"]["pitr_days"], 30);
+        assert_eq!(roots[0]["create"]["spread"], serde_json::json!(["fr-par"]));
+    }
+
+    // 4. --offline refuses invalid flag combinations and missing recipes in --code-store.
+    let (res, _) = run_submit(&["deploy", direct_manifest.to_str().unwrap(), "--offline"]);
+    assert_eq!(res.unwrap_err().field, Some("offline"));
+    let (res, _) = run_submit(&[
+        "deploy",
+        direct_manifest.to_str().unwrap(),
+        "--plan",
+        "--offline",
+        "--wait=5s",
+    ]);
+    assert_eq!(res.unwrap_err().field, Some("wait"));
+    let (res, _) = run_submit(&[
+        "deploy",
+        direct_manifest.to_str().unwrap(),
+        "--plan",
+        "--offline",
+        "--context",
+        "prod",
+    ]);
+    assert_eq!(res.unwrap_err().field, Some("context"));
+
+    let empty_store = root.join("empty-code-store");
+    fs::create_dir_all(&empty_store).unwrap();
+    let (res, _) = run_submit(&[
+        "deploy",
+        direct_manifest.to_str().unwrap(),
+        "--plan",
+        "--offline",
+        "--code-store",
+        empty_store.to_str().unwrap(),
+    ]);
+    assert!(
+        res.is_err(),
+        "missing recipe in --code-store must fail offline plan"
+    );
+
+    let missing_file = root.join("missing.hcfg");
+    let (res, _) = run_submit(&[
+        "deploy",
+        missing_file.to_str().unwrap(),
+        "--plan",
+        "--offline",
+    ]);
+    let err = res.unwrap_err();
+    assert_eq!(err.field, Some("manifest"));
+    assert!(err.to_string().contains("missing.hcfg"), "{err}");
 }

@@ -10,10 +10,14 @@ use super::{
 };
 use crate::{
     launcher::session::Wire,
-    operator::{Answer, Ask, Input, Registration},
+    operator::{
+        Answer, Ask, ClassTemplate, Disposal, Forward, FrontChallenge, Input, Registration,
+        StackCondition,
+    },
 };
 use hirsel_cli_args::{DeployOption as O, Request};
 use hirsel_core_ids::hex;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub(super) struct Prepared {
@@ -163,6 +167,11 @@ pub(crate) fn deploy(req: Request<O>) -> i32 {
     }
     env.render(json)
 }
+#[cfg(test)]
+pub(super) fn submit_for_test(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
+    submit(req, env)
+}
+
 fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     let (mut context, mut name, mut request, mut wait) = (None, None, None, None);
     let rollback = if req.command.name == "rollback" {
@@ -192,11 +201,13 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         code: None,
     };
     let mut plan = false;
+    let mut offline = false;
     for o in req.options {
         let abs = |v: String| std::path::absolute(v).map_err(Failure::io);
         match o {
             O::Json => (),
             O::Plan => plan = true,
+            O::Offline => offline = true,
             O::Wait(w) => wait = Some(Wait::start(w)?),
             O::Context(v) => context = Some(v),
             O::GroupName(v) => name = Some(v),
@@ -207,6 +218,26 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             O::SourceDir(v) => inputs.source = Some(abs(v)?),
         }
     }
+    if offline {
+        if !plan {
+            return Err(Failure::input(
+                "offline",
+                "--offline requires --plan (live admission requires a host)",
+            ));
+        }
+        if wait.is_some() {
+            return Err(Failure::input(
+                "wait",
+                "--offline makes no host connection and takes no --wait",
+            ));
+        }
+        if context.is_some() {
+            return Err(Failure::input(
+                "context",
+                "--offline makes no host connection and takes no --context",
+            ));
+        }
+    }
     if inputs.source.is_some() && (inputs.recipe.is_some() || inputs.code.is_some()) {
         return Err(Failure::input(
             "input",
@@ -214,7 +245,8 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         ));
     }
     let package_dir = Path::new(inputs.package.as_deref().unwrap_or("."));
-    let directory = if let Some(root) = &inputs.source {
+    let direct_file;
+    if let Some(root) = &inputs.source {
         if package_dir != Path::new(".")
             && !package_dir
                 .components()
@@ -225,12 +257,37 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
                 "package must be relative to the source root",
             ));
         }
-        root.join(package_dir)
+        let candidate = root.join(package_dir);
+        direct_file = !candidate.is_dir()
+            && (candidate.is_file() || package_dir.extension().is_some_and(|e| e == "hcfg"));
+        if direct_file {
+            inputs.manifest = candidate;
+            let parent = package_dir
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| ".".to_owned());
+            inputs.package = Some(parent);
+        } else {
+            inputs.manifest = candidate.join("hirsel.hcfg");
+        }
     } else {
-        std::path::absolute(package_dir).map_err(Failure::io)?
-    };
-    inputs.manifest = directory.join("hirsel.hcfg");
+        let selected = std::path::absolute(package_dir).map_err(Failure::io)?;
+        direct_file = !selected.is_dir()
+            && (selected.is_file() || selected.extension().is_some_and(|e| e == "hcfg"));
+        inputs.manifest = if direct_file {
+            selected
+        } else {
+            selected.join("hirsel.hcfg")
+        };
+    }
     if !inputs.manifest.try_exists().map_err(Failure::io)? {
+        if direct_file {
+            return Err(Failure::input(
+                "manifest",
+                format!("deploy manifest not found: {}", inputs.manifest.display()),
+            ));
+        }
         return Err(Failure::input(
             "manifest",
             "deploy requires hirsel.hcfg in the selected directory. See https://github.com/hirsel-lang/hirsel/blob/main/docs/FIRST-DAY.md#deploy-a-place",
@@ -243,8 +300,11 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     } else {
         "submit"
     };
-    let d = super::request_id(request).map_err(|e| Failure::input("request-id", e))?;
     let declaration = config::Declaration::read(&inputs.manifest, &inputs.settings)?;
+    if offline {
+        return offline_plan(inputs, declaration, name.as_deref(), env);
+    }
+    let d = super::request_id(request).map_err(|e| Failure::input("request-id", e))?;
     if context.as_deref() == Some("dev") {
         return Err(Failure::input(
             "context",
@@ -438,4 +498,222 @@ pub(super) fn save_intent(
         inputs,
     })?;
     Ok(ask)
+}
+
+fn registration_json(g: &Registration, pitr_days: Option<u32>, spread: Option<&[String]>) -> Value {
+    json!({
+        "name": g.name,
+        "tenant": g.tenant,
+        "listen": g.listen,
+        "workdir": g.workdir,
+        "store": g.store,
+        "trusted": g.trusted,
+        "memory_bytes": g.memory.map(|v| v.to_string()),
+        "args": g.args,
+        "package_roots": g.packages.iter().map(|v| hex::encode(v)).collect::<Vec<_>>(),
+        "recording": g.record.as_ref().map(|r| json!({
+            "dir": r.dir,
+            "retention_seconds": r.retention_s.to_string(),
+        })),
+        "pitr_days": pitr_days,
+        "spread": spread,
+        "places": g.classes.iter().map(|c| json!({
+            "param": c.param,
+            "template": match &c.template {
+                ClassTemplate::Fixed(r) => Some(hex::encode(r)),
+                ClassTemplate::Open(_) => None,
+            },
+            "open": match &c.template {
+                ClassTemplate::Fixed(_) => None,
+                ClassTemplate::Open(o) => Some(json!({
+                    "package_roots": o.package_roots.iter().map(|v| hex::encode(v)).collect::<Vec<_>>(),
+                    "templates": o.templates,
+                })),
+            },
+            "grants": c.grants,
+            "children": c.children.to_string(),
+            "memory_bytes": c.memory.map(|v| v.to_string()),
+            "retire": match c.retire {
+                Disposal::Keep => "keep",
+                Disposal::Delete => "delete",
+            },
+        })).collect::<Vec<_>>(),
+        "fronts": g.fronts.iter().map(|front| {
+            let names: Vec<_> = front.names.iter().map(|name| {
+                let challenge = match name.challenge.as_ref() {
+                    Some(FrontChallenge::Http01) => "http-01",
+                    Some(FrontChallenge::TlsAlpn01) => "tls-alpn-01",
+                    None if name.name.starts_with("*.") => "dns-01",
+                    None => "tls-alpn-01",
+                    Some(FrontChallenge::Dns01) => "dns-01",
+                };
+                json!({"name": name.name, "challenge": challenge})
+            }).collect();
+            let forward = match &front.forward {
+                Forward::Http(_) => "http",
+                Forward::Stream => "stream",
+                Forward::Turn(_) => "turn",
+            };
+            json!({"names": names, "forward": forward})
+        }).collect::<Vec<_>>(),
+    })
+}
+
+fn offline_resolve_member(
+    inputs: &Inputs,
+    bounds: &crate::operator::Bounds,
+    group: config::GroupPlan,
+) -> Result<(Registration, Option<String>, bool), Failure> {
+    if let (Some(root), Some(recipe)) = (group.recipe.as_deref(), inputs.recipe.as_deref())
+        && root != recipe
+        && inputs.rollback.is_none()
+    {
+        return Err(Failure::input(
+            "recipe",
+            "recipe differs from the declared member",
+        ));
+    }
+    let recipe = inputs
+        .recipe
+        .as_deref()
+        .or(group.recipe.as_deref())
+        .map(str::to_owned);
+    if recipe.is_some() && inputs.source.is_some() {
+        return Err(Failure::input(
+            "source",
+            "a Stack member declares its attested recipe",
+        ));
+    }
+    if recipe.is_none() && inputs.code.is_some() {
+        return Err(Failure::input(
+            "code-store",
+            "a code store requires an attested recipe",
+        ));
+    }
+    let resolve_locally = if recipe.is_some() {
+        inputs.code.is_some()
+    } else {
+        inputs.source.is_some()
+            || inputs
+                .manifest
+                .file_name()
+                .is_some_and(|name| name == "hirsel.hcfg")
+    };
+    if resolve_locally {
+        let prepared = inputs.prepare(bounds, None, group)?;
+        let resolved = prepared.upload.is_some();
+        Ok((prepared.registration, recipe, resolved))
+    } else {
+        Ok((group.registration, recipe, false))
+    }
+}
+
+fn offline_plan(
+    mut inputs: Inputs,
+    declaration: config::Declaration,
+    selected: Option<&str>,
+    env: &mut Envelope<'_>,
+) -> Result<(), Failure> {
+    let offline_state = Path::new(crate::launcher::up::STATE);
+    let policy = crate::launch_settings::HostPolicy::resolve(
+        &mut hirsel_config_schema::launch::Assignments::default(),
+        None,
+    )
+    .map_err(Failure::damaged)?;
+    let bounds = super::bounds::to_wire(
+        &hirsel_core_driver::code_admission::limits::control_limits(),
+        policy,
+        offline_state,
+    )
+    .map_err(Failure::io)?;
+    env.target = json!({
+        "mode": "offline",
+        "state": offline_state,
+        "target": bounds.target,
+    });
+    env.outcome = json!({"kind": "Planned", "effect": "none"});
+    if declaration.is_stack() {
+        if selected.is_some() {
+            return Err(Failure::input(
+                "group",
+                "a stack deployment requires a whole-host context and includes every root",
+            ));
+        }
+        let mut roots = Vec::new();
+        let mut desired = None;
+        let mut first_root = None;
+        for member in declaration.members() {
+            let group = declaration
+                .group(member, offline_state)
+                .map_err(|why| Failure::input("manifest", why))?;
+            let job = group.job;
+            if !job && first_root.is_none() {
+                first_root = Some(member.to_owned());
+            }
+            desired = Some(hex::encode(&group.desired_digest));
+            let pitr_days = group.pitr_days;
+            let spread = group.spread.clone();
+            let dependencies = group
+                .dependencies
+                .iter()
+                .map(|dep| {
+                    let condition = match dep.condition {
+                        StackCondition::StackStarted => "started",
+                        StackCondition::StackHealthy => "healthy",
+                        StackCondition::StackCompletedJob => "completed_job",
+                    };
+                    json!({
+                        "group": dep.group,
+                        "condition": condition,
+                        "optional": dep.optional,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let mut member_inputs = inputs.clone();
+            member_inputs.member = Some(member.to_owned());
+            let (registration, recipe, recipe_resolved) =
+                offline_resolve_member(&member_inputs, &bounds, group)?;
+            roots.push(json!({
+                "group": member,
+                "role": if job { "Job" } else { "Root" },
+                "recipe": recipe,
+                "recipe_resolved": recipe_resolved,
+                "dependencies": dependencies,
+                "create": registration_json(&registration, pitr_days, spread.as_deref()),
+            }));
+        }
+        let stack_name = declaration
+            .stack_name
+            .or(first_root)
+            .ok_or_else(|| Failure::input("manifest", "missing stack root"))?;
+        env.result = json!({
+            "mode": "offline",
+            "stack": stack_name,
+            "desired_digest": desired,
+            "roots": roots,
+        });
+        return Ok(());
+    }
+    inputs.member = super::observe::selection(selected)?.map(|(name, _)| name.to_owned());
+    let names = declaration.members();
+    let single = match (inputs.member.as_deref(), names.as_slice()) {
+        (Some(name), _) => name,
+        (None, [only]) => only,
+        _ => return Err(Failure::input("group", "select a root")),
+    };
+    let group = declaration
+        .group(single, offline_state)
+        .map_err(|why| Failure::input("manifest", why))?;
+    let desired = hex::encode(&group.desired_digest);
+    let pitr_days = group.pitr_days;
+    let spread = group.spread.clone();
+    let (registration, recipe, recipe_resolved) = offline_resolve_member(&inputs, &bounds, group)?;
+    env.result = json!({
+        "mode": "offline",
+        "desired_digest": desired,
+        "recipe": recipe,
+        "recipe_resolved": recipe_resolved,
+        "create": registration_json(&registration, pitr_days, spread.as_deref()),
+    });
+    Ok(())
 }

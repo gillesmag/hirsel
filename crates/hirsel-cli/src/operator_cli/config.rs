@@ -136,6 +136,8 @@ pub(crate) struct GroupPlan {
     pub job: bool,
     pub recipe: Option<String>,
     pub manifest_digest: [u8; 32],
+    pub pitr_days: Option<u32>,
+    pub spread: Option<Vec<String>>,
 }
 
 fn pins(package: &h::Package) -> Result<Vec<[u8; 32]>, Error> {
@@ -456,11 +458,19 @@ impl Declaration {
                 },
             });
         }
-        if deploy.keep.as_ref().and_then(|k| k.pitr_days).is_some() || deploy.spread.is_some() {
-            return Err(
-                "the host cannot apply the declared PITR retention or region spread".into(),
-            );
-        }
+        let spread = match deploy.spread {
+            Some(h::Spread::Regions(regions)) => {
+                if regions.len() > 1 {
+                    return Err(
+                        "the host cannot apply multi-region spread; declare one region or deploy through a multi-region Fleet"
+                            .into(),
+                    );
+                }
+                Some(regions)
+            }
+            None => None,
+        };
+        let pitr_days = deploy.keep.as_ref().and_then(|k| k.pitr_days);
         let group_dir = state.join("groups").join(name);
         let workdir = settings
             .take("deploy.workdir")
@@ -596,6 +606,8 @@ impl Declaration {
             sealed,
             recipe,
             manifest_digest: self.manifest_digest,
+            pitr_days,
+            spread,
         })
     }
 }
