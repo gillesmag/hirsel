@@ -1569,6 +1569,11 @@ only when declared optional. An invalid plan leaves child requests, routes and S
 untouched. The accepted revision digest binds the catalog identity,
 the previous revision, the ordered root intents, the dependencies and the parallel limit.
 The catalog commits this revision and all child identities before admitting any child.
+It may answer `AlreadyAt` when the current revision has the same ordered roots,
+dependency graph and parallel limit, and each root still selects the release
+recorded by that revision at the submitted input and policy. The answer carries
+the digest of the whole desired state. A revision with a release job goes through
+ordinary submission so each new job request can record its own completion.
 
 The client submits each child on its own ordinary deploy exchange with the original
 request bytes. The host checks the active stack revision before opening an operation or

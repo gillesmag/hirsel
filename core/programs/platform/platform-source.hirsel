@@ -383,7 +383,7 @@ fn sweep_group_blobs(mut tx: store.Tx, t: Tables, name: String, incarnation: u64
 
 // Extract the canonical desired bytes for group `name` from a `hirsel.deploy.desired.v1`
 // declaration so sibling changes in a multi-member Stack do not invalidate unchanged members.
-// Falls back to `desired` verbatim when the declaration has a single row or is opaque bytes.
+// Falls back to `desired` verbatim when it has no matching row or is opaque bytes.
 fn member_desired(name: String, desired: Bytes) -> Bytes {
     let Ok(text) = string.from_utf8(clone(desired)) else {
         return clone(desired)
@@ -401,25 +401,19 @@ fn member_desired(name: String, desired: Bytes) -> Bytes {
         }
         let rows_text = view parts[1u64]
         let row = std.json.decode(rows_text, scoped fn(rs: String, mut rc: std.json.Cursor) ->
-            Result[(u64, Option[String]), std.json.Error] {
-            std.json.record_of(rs, mut rc, (0u64, None), scoped fn(key: String, os: String,
-                mut oc: std.json.Cursor, mut acc: (u64, Option[String])) -> Result[(),
-                std.json.Error] {
-                acc.0 += 1u64
+            Result[Option[String], std.json.Error] {
+            std.json.record_of(rs, mut rc, None, scoped fn(key: String, os: String,
+                mut oc: std.json.Cursor, mut acc: Option[String]) -> Result[(), std.json.Error] {
                 if key == name {
                     let raw = std.json.read_raw(os, mut oc)?
-                    acc.1 = Some(string.from(raw))
+                    acc = Some(string.from(raw))
                 } else {
                     std.json.skip_value(os, mut oc)?
                 }
                 Ok(())
             })
         })?
-        let (count, found) = take row
-        if count > 1u64 {
-            return Ok(take found)
-        }
-        Ok(None)
+        Ok(take row)
     })
     match parsed {
         Ok(Some(take row_json)) => string.into_bytes(take row_json),

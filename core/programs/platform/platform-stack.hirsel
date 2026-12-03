@@ -375,56 +375,7 @@ fn stack_save(mut h: Host, plan: operator.StackPlan) -> Result[operator.Answer, 
     if previous == Some(clone(digest)) {
         return Ok(StackSavedAnswer(take digest))
     }
-    if previous != plan.previous {
-        if option.is_none(plan.previous) {
-            if let Some(prior) = previous {
-                let mut open_prior = false
-                let prior_revision = stack_current(h, prior)?
-                for id in prior_revision.requests {
-                    if let Some(r) = stack_request(h, id)? {
-                        if !operator.terminal(phase_of(h, id, r)) {
-                            open_prior = true
-                        }
-                    }
-                }
-                if !open_prior {
-                    let mut all_matched = true
-                    let mut single_recipe: Bytes = list.new()
-                    let mut single_desired: Bytes = list.new()
-                    let mut whole_desired: Bytes = list.new()
-                    let mut seen_names: Map[String, ()] = map.new()
-                    for i in 0u64 .. count {
-                        let root = view plan.roots[i]
-                        let (_, subject, spec, _) = stack_intent(root)?
-                        if let Some(_) = map.get(seen_names, subject.name) {
-                            return Error(StackInvalid("duplicate root name"))
-                        }
-                        map.insert(mut seen_names, string.from(subject.name), ())
-                        if i == 0u64 {
-                            whole_desired = digest_of(spec.desired)
-                        }
-                        match stack_root_already_at(h, root)? {
-                            Some((recipe, desired_digest)) => {
-                                if count == 1u64 {
-                                    single_recipe = take recipe
-                                    single_desired = take desired_digest
-                                }
-                            },
-                            None => {
-                                all_matched = false
-                                break
-                            },
-                        }
-                    }
-                    if all_matched {
-                        if count == 1u64 {
-                            return Ok(AlreadyAtAnswer(take single_recipe, take single_desired))
-                        }
-                        return Ok(AlreadyAtAnswer(list.new(), take whole_desired))
-                    }
-                }
-            }
-        }
+    if previous != plan.previous && option.is_some(plan.previous) {
         return Error(StackConflict("the desired stack revision changed"))
     }
     if let Some(prior) = previous {
@@ -432,10 +383,68 @@ fn stack_save(mut h: Host, plan: operator.StackPlan) -> Result[operator.Answer, 
         for id in prior_revision.requests {
             if let Some(r) = stack_request(h, id)? {
                 if !operator.terminal(phase_of(h, id, r)) {
+                    if previous != plan.previous {
+                        return Error(StackConflict("the desired stack revision changed"))
+                    }
                     return Error(StackWait("a child operation of the previous revision is open"))
                 }
             }
         }
+        if count == list.len(prior_revision.requests) && plan.parallel == prior_revision.parallel {
+            let mut all_matched = true
+            let mut recipe: Bytes = list.new()
+            // Each root contributes its recipe, desired policy and dependencies in order.
+            let mut desired: Bytes = b"hirsel.host.stack.desired.v1"
+            list.append(mut desired, digest_of(string.into_bytes(string.from(plan.name))))
+            list.append(mut desired, plan_bytes(plan.parallel))
+            let mut seen: List[Bytes] = list.new()
+            for i in 0u64 .. count {
+                let root = view plan.roots[i]
+                let (id, subject, _, _) = stack_intent(root)?
+                for other in seen {
+                    if other == id {
+                        return Error(StackInvalid("duplicate root request ID"))
+                    }
+                }
+                list.push(mut seen, take id)
+                let member = stack_member(h, prior_revision.requests[i])?
+                let deps = plan_bytes(root.dependencies)
+                if member.name != subject.name || root.job || member.job || deps != plan_bytes(
+                    member.dependencies) {
+                    all_matched = false
+                    break
+                }
+                let candidate = view member.candidate
+                let selected = stack_selected(h, member.name)?
+                match (view candidate, view selected) {
+                    (Some(a), Some(b)) if stack_same_release(a, b) => (),
+                    _ => {
+                        all_matched = false
+                        break
+                    },
+                }
+                match stack_root_already_at(h, root)? {
+                    Some((at, member_digest)) => {
+                        list.append(mut desired, at)
+                        list.append(mut desired, member_digest)
+                        list.append(mut desired, digest_of(deps))
+                        if count == 1u64 {
+                            recipe = take at
+                        }
+                    },
+                    None => {
+                        all_matched = false
+                        break
+                    },
+                }
+            }
+            if all_matched {
+                return Ok(AlreadyAtAnswer(take recipe, digest_of(desired)))
+            }
+        }
+    }
+    if previous != plan.previous {
+        return Error(StackConflict("the desired stack revision changed"))
     }
     let mut names: Map[String, ()] = map.new()
     let mut requests: List[Bytes] = list.new()

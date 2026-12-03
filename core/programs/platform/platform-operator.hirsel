@@ -897,8 +897,17 @@ fn begin(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask,
     }
     if let Some((recipe, desired_digest)) = group_already_at(h, g.name, row, input, foreign, exec,
         spec) {
-        say(mut h, conn, AlreadyAtAnswer(take recipe, take desired_digest), true)
-        return
+        match stack_get(h, h.t.stack_members, d) {
+            Ok(Some(member)) if !member.already_at => (),
+            Ok(_) => {
+                say(mut h, conn, AlreadyAtAnswer(take recipe, take desired_digest), true)
+                return
+            },
+            Error(e) => {
+                stack_refuse(mut h, conn, e)
+                return
+            },
+        }
     }
     let Some(deadline) = admission_deadline(h, now) else {
         refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")

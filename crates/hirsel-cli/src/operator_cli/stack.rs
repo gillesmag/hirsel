@@ -136,9 +136,8 @@ pub(super) fn submit(
                     }
                     _ => recipe_hex.clone(),
                 };
-                env.text.push(format!(
-                    "{name}: already at recipe {member_recipe} (desired_digest {desired_hex})"
-                ));
+                env.text
+                    .push(format!("{name}: already at recipe {member_recipe}"));
                 results.push(json!({
                     "group": name,
                     "operation": loc.id,
@@ -146,7 +145,6 @@ pub(super) fn submit(
                     "result": {
                         "already_at": true,
                         "recipe": member_recipe,
-                        "desired_digest": desired_hex,
                     },
                 }));
             }
@@ -227,17 +225,8 @@ pub(super) fn submit(
         env.next.extend(child.next);
         results.push(json!({"group":row.name,"operation":loc.id,"outcome":child.outcome,"result":child.result}));
     }
-    let all_already_at = !results.is_empty()
-        && results
-            .iter()
-            .all(|row| row["outcome"]["kind"] == "AlreadyAt");
     env.result = json!({"desired_digest":desired,"revision":hex::encode(&digest),"roots":results});
-    if all_already_at {
-        env.result["already_at"] = json!(true);
-        env.outcome = json!({"kind":"AlreadyAt","effect":"none"});
-    } else {
-        env.outcome = json!({"kind":"StackSaved","effect":"catalog"});
-    }
+    env.outcome = json!({"kind":"StackSaved","effect":"catalog"});
     Ok(())
 }
 
