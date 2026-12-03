@@ -166,13 +166,14 @@ async function exchange() {
   assert.match(renewalPort, /^[1-9]\d*$/);
   const options = () => ({url: `ws://127.0.0.1:${renewalPort}/hirsel`, frame: Frame,
     wants: want, kinds: kind, identity, storage: new MemoryStorage()});
+  const token = raw => text.encode(Buffer.from(raw).toString('hex'));
   // Exercise the generated browser entry point with the gate's loopback
   // transport and session-memory storage. Leave its credential option intact.
   const open = Client.open;
   let transport;
   let readyAgain = Promise.withResolvers();
   let deviceAsks = 0;
-  const device = async () => { deviceAsks++; return text.encode('device'); };
+  const device = async () => { deviceAsks++; return token(text.encode('device')); };
   globalThis.location = new URL('https://device.test');
   // openPlace returns the bound entries, so the session's state is read from the client it opens.
   let session;
@@ -208,7 +209,7 @@ async function exchange() {
     asks++;
     const raw = new Uint8Array(8);
     new DataView(raw.buffer).setBigUint64(0, BigInt(Date.now() + 1000), true);
-    return raw;
+    return token(raw);
   }, socket(url, protocol) {
     const socket = new WebSocket(url, protocol);
     socket.addEventListener('message', event => {
@@ -237,10 +238,10 @@ async function exchange() {
   assert.deepEqual(await pendingBarrier, {tag: 'Returned', value: 37});
   await recovering.close();
   for (const fresh of [() => { throw Error('source failed'); }, () => undefined,
-    () => new Uint8Array(), () => text.encode('x'), () => text.encode('y')]) {
+    () => new Uint8Array(), () => token(text.encode('x')), () => token(text.encode('y'))]) {
     let requests = 0;
     const refused = await Client.open({...options(), credential() {
-      return ++requests === 1 ? text.encode('x') : fresh();
+      return ++requests === 1 ? token(text.encode('x')) : fresh();
     }});
     try {
       await assert.rejects(refused.whenReady(), {code: 'Unbound'});
