@@ -582,7 +582,6 @@ fn old_readiness_batch_cannot_fire_a_replacement_watch() {
     assert!(successor.fired(&events[..count]));
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn pending_kill_cannot_confirm_an_image_that_never_executed() {
     use super::session::{End, Status};
@@ -612,14 +611,17 @@ fn pending_kill_cannot_confirm_an_image_that_never_executed() {
         report: None,
         readable: false,
     };
-    assert_eq!(
-        launcher.wait_start_reply(&child),
-        Event::Ended(child.clone(), end.clone())
-    );
+    let reply = launcher.wait_start_reply(&child);
     assert!(launcher.take_events().is_empty());
     let inventory = launcher.ask_request(Request::Hello);
-    assert!(matches!(&inventory[..], [Event::Inventory(children, _, _)]
-        if matches!(&children[..], [state] if state.child == child && state.phase == Phase::Exited(end))));
+    if crate::host::spawn::PENDING_EXEC {
+        assert_eq!(reply, Event::Ended(child.clone(), end.clone()));
+        assert!(matches!(&inventory[..], [Event::Inventory(children, _, _)]
+            if matches!(&children[..], [state] if state.child == child && state.phase == Phase::Exited(end))));
+    } else {
+        assert!(matches!(reply, Event::Refused(c, Refusal::Spawn(_)) if c == child));
+        assert_eq!(inventory, [Event::Inventory(vec![], vec![], vec![])]);
+    }
     let next = serving_child(group.clone(), 2);
     assert_eq!(
         launcher.ask_request(start_req(group, 1, work, Mode::Serving(2, serve(2, None)))),
