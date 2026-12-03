@@ -752,12 +752,7 @@ fn place_remove_turn(mut h: Host, class: ClassId, key: Bytes) -> Result[List[lau
             if let None = place_store(store.fetch(tx, env.2.class_children, at))? {
                 return Error(Already(take place))
             }
-            let (g, gone) = place_refusal(retire_rows(mut tx, env.2, place, c.retire))?
-            let _ = place_store(store.delete(mut tx, env.2.class_children, at))?
-            c.count -= 1u32
-            if !gone {
-                c.draining += 1u32
-            }
+            let (g, gone) = place_refusal(retire_class_child(mut tx, env.2, env.0, place, mut c))?
             place_store(store.put(mut tx, env.2.classes, env.0, c))?
             Ok((take place, g, gone))
         })
@@ -767,6 +762,18 @@ fn place_remove_turn(mut h: Host, class: ClassId, key: Bytes) -> Result[List[lau
         Error(Already(_)) => Ok(list.new()),
         Error(Declined(take why)) => Error(take why),
     }
+}
+
+// Shared by individual removal and class drain, inside the caller's catalog transaction.
+fn retire_class_child(mut tx: store.Tx, t: Tables, class: ClassId, place: String,
+    mut approved: ClassRow) -> Result[(GroupRow, bool), Refused] {
+    let (g, gone) = retire_rows(mut tx, t, place, approved.retire)?
+    let _ = st(store.delete(mut tx, t.class_children, child_at(class, place)))?
+    approved.count -= 1u32
+    if !gone {
+        approved.draining += 1u32
+    }
+    Ok((g, gone))
 }
 
 // The registered child `place` of `class`, read from one committed catalog state.
@@ -934,12 +941,7 @@ fn class_retire_batch(mut tx: store.Tx, t: Tables, class: ClassId) -> Result[(Li
         }
     }
     for place in places {
-        let (g, gone) = retire_rows(mut tx, t, place, c.retire)?
-        let _ = st(store.delete(mut tx, t.class_children, child_at(class, place)))?
-        c.count -= 1u32
-        if !gone {
-            c.draining += 1u32
-        }
+        let (g, gone) = retire_class_child(mut tx, t, class, place, mut c)?
         list.push(mut removed, (string.from(place), g, gone))
     }
     if list.len(places) == CLASS_RETIRE_BATCH {
