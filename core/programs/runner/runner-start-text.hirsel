@@ -244,6 +244,7 @@ pub fn start_text(problem: StartError) -> String {
         Seated => string.push(mut line, "Seated"),
         NoSeat => string.push(mut line, "NoSeat"),
         StopLost => string.push(mut line, "stop channel closed without a stop"),
+        MissingArchiveGrant(role) => string.push(mut line, "missing archive grant \(role)"),
         Missing(name) => {
             string.push(mut line, "missing or invalid ");
             string.push(mut line, name)
@@ -416,6 +417,7 @@ pub type StartError: send =
     Open(OpenError)
     | Listen(NetError)
     | Missing(String)
+    | MissingArchiveGrant(String)
     | DuplicateSetting(String)
     | InapplicableSetting(String)
     | Exceeds(Bound)

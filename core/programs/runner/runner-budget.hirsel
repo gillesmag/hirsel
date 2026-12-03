@@ -534,7 +534,14 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
     let operating = operate_reservation(grants, supplied, app_bytes, max_sessions, sockets, hosted,
         n_place, transfer_bytes, claims, rooms, wire_config, n_publisher) ?=> hosting_shortage
     let front = front_config_bytes(max_sessions, session, http)?
-    let overhead = add_place_bytes(operating, front) ?=> hosting_shortage
+    let archive_transport = if option.is_some(backing.archive) {
+        let lanes = option.unwrap(s3.lane_reservation(managed_seat_defaults().lanes))
+        add_place_bytes(lanes, lanes) ?=> hosting_shortage
+    } else {
+        0u64
+    }
+    let overhead = add_place_bytes(add_place_bytes(operating, front) ?=> hosting_shortage,
+        archive_transport) ?=> hosting_shortage
     let reserved = add_place_bytes(overhead, add_place_bytes(PLACE_KEEP,
         held) ?=> hosting_shortage) ?=> hosting_shortage
     let (_, limit) = current_byte_grant()
@@ -560,7 +567,8 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
     let budget = StoreReservation(kind, weak_room, limit, required, overhead, free)
     let (take options, share, total, take follower) = reserve_store(backing, clock, sizes, budget,
         selected, option.is_some(backing.share), opening, report)?
-    Ok((take options, share, total, take follower, (claims, rooms)))
+    let funded_store = add_place_bytes(total, archive_transport) ?=> hosting_shortage
+    Ok((take options, share, funded_store, take follower, (claims, rooms)))
 }
 
 type StoreReservation {

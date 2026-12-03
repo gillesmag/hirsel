@@ -88,6 +88,10 @@ fn place_open_refusal(problem: StartError) -> HostReply {
         },
         Open(NotCurrent(Empty)) => PlaceRefused("Empty"),
         Seated => PlaceRefused("Seated"),
+        MissingArchiveGrant(role) => PlaceRefused("MissingArchiveGrant(\(role))"),
+        Open(Store(UnsupportedArchiveBacking)) => PlaceRefused("UnsupportedArchiveBacking"),
+        Open(Store(Foreign)) => PlaceRefused("Foreign"),
+        Open(Store(Lost)) => PlaceRefused("Lost"),
         NoSeat => PlaceRefused("NoSeat"),
         Full(_) => PlaceRefused("Full"),
         Open(Store(Full(_))) => PlaceRefused("Full"),
@@ -206,6 +210,7 @@ type StartImage: shareable + cross =
     Open(OpenImage)
     | Listen(NetError)
     | Missing(String)
+    | MissingArchiveGrant(String)
     | DuplicateSetting(String)
     | InapplicableSetting(String)
     | Exceeds(Bound)
@@ -300,6 +305,7 @@ pub fn end_image(take ended: Result[Ended, StartError]) -> Shared[EndImage] {
         Error(Open(take e)) => Error(Open(open_image(take e))),
         Error(Listen(e)) => Error(Listen(e)),
         Error(Missing(take what)) => Error(Missing(take what)),
+        Error(MissingArchiveGrant(take role)) => Error(MissingArchiveGrant(take role)),
         Error(DuplicateSetting(take what)) => Error(DuplicateSetting(take what)),
         Error(InapplicableSetting(take what)) => Error(InapplicableSetting(take what)),
         Error(Exceeds(take b)) => Error(Exceeds(take b)),
@@ -319,6 +325,7 @@ pub fn end_of_image(image: Shared[EndImage]) -> Result[Ended, StartError] {
         Error(Open(e)) => Error(Open(open_of_image(e))),
         Error(Listen(e)) => Error(Listen(e)),
         Error(Missing(what)) => Error(Missing(string.from(what))),
+        Error(MissingArchiveGrant(role)) => Error(MissingArchiveGrant(string.from(role))),
         Error(DuplicateSetting(what)) => Error(DuplicateSetting(string.from(what))),
         Error(InapplicableSetting(what)) => Error(InapplicableSetting(string.from(what))),
         Error(Exceeds(b)) => Error(Exceeds(clone(b))),

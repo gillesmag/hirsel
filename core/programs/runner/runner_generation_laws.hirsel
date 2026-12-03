@@ -219,7 +219,7 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     }
     result.unwrap(channel.send(head_to, HeadContinue))
     // A hosted head reports its release's Describe with the tables its schema declares.
-    let Ok(Activated(_, _, _, _, reported_open)) = channel.receive(events) else {
+    let Ok(Activated(_, _, _, _, reported_open, _)) = channel.receive(events) else {
         fail("resident head did not activate")
     }
     let table_codec: std.codec.Codec[List[store.DeclaredCollection]] = std.codec.of()
@@ -427,7 +427,7 @@ fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks
         fail("resident head did not recover")
     }
     result.unwrap(channel.send(head_to, HeadContinue))
-    if let Ok(Activated(_, _, _, _, _)) = channel.receive(events) {} else {
+    if let Ok(Activated(_, _, _, _, _, _)) = channel.receive(events) {} else {
         fail("resident head did not activate")
     }
     result.unwrap(channel.send(head_to, HeadContinue))
@@ -797,6 +797,42 @@ fn host_writer_expect_reply(mut host_in: ReadHalf, expected: HostReply) -> Resul
     if got_bytes != want_bytes {
         return Error(
             "streamed HostReply bytes differ from std.codec.encode (\(list.len(got_bytes)) vs \(list.len(want_bytes)))")
+    }
+    Ok(())
+}
+
+@test
+fn test_host_opened_archive_receipt(n: Net) -> Result[(), String] waits {
+    let mut current = copy_status(latest.read(result.unwrap(status_root())))
+    current.activation = 3u64
+    current.store_id = (11u64, 22u64)
+    current.release = large_describe_bytes(32u64, 3u8)
+    current.read = large_describe_bytes(64u64, 4u8)
+    let request = law_archive_open_request()
+    let receipt = store.ArchiveActivationReceipt(binding: clone(request.binding),
+        store_id: store.StoreId(hi: 11u64, lo: 22u64), base_ordinal: 17u64, base_digest: 91u64)
+    let opened = host_place_opened(current, 99u64, 7u64, [2u8, 3u8], Some(clone(receipt)))
+    let (take accepting, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 1u16))
+    let mut listener = take accepting
+    let serving = result.unwrap(host.connect(n, addr, Never))
+    let (take controller, _) = result.unwrap(host.accept(mut listener, Never))
+    let (_, take output) = net.split(take serving)
+    let (take input, _) = net.split(take controller)
+    let mut sender = take output
+    if !send_control(mut sender, opened) {
+        return Error("the serving Execution lost its control connection")
+    }
+    let mut receiver = take input
+    let Some(raw) = read_frame(mut receiver, 65536u64, Never) else {
+        return Error("the host received no open receipt")
+    }
+    let co: std.codec.Codec[HostReply] = std.codec.of()
+    let Ok(PlaceOpened(ready)) = std.codec.decode(co, raw) else {
+        return Error("the host refused the opened reply")
+    }
+    if ready.archive != Some(receipt) || ready.store_hi != 11u64 || ready.store_lo != 22u64 ||
+        ready.version != 3u64 || ready.describe != [2u8, 3u8] {
+        return Error("the host lost the independently verified Store, base or release")
     }
     Ok(())
 }

@@ -81,14 +81,8 @@ pub fn verify_serving_archive(mut db: Db, mut source_client: s3.Client, requeste
     let Some(record) = view head.protection else {
         return Error(Foreign)
     }
-    let mut expected: ArchiveBinding = clone(requested.binding)
-    if let Existing(wanted) = expected.target {
-        if wanted != parent {
-            return Error(Foreign)
-        }
-    }
-    expected.target = Existing(parent)
-    if policy_binding(head, record, source_client)? != expected {
+    let enrolled = policy_binding(head, record, source_client)?
+    if !same_archive_lineage(requested.binding, enrolled, parent) {
         return Error(Foreign)
     }
     let Some(floor) = view head.floor_base else {
@@ -106,7 +100,11 @@ pub fn verify_serving_archive(mut db: Db, mut source_client: s3.Client, requeste
         requested.op_ms)))? else {
         return Error(Lost)
     }
-    if latest_head.incarnation != head.incarnation || latest_head.binding_id != head.binding_id {
+    let Some(latest_record) = view latest_head.protection else {
+        return Error(Foreign)
+    }
+    if latest_head.incarnation != head.incarnation || latest_head.source_kind != head.source_kind ||
+        policy_binding(latest_head, latest_record, source_client)? != enrolled {
         return Error(Foreign)
     }
     let Some(retained) = view latest_head.floor_base else {

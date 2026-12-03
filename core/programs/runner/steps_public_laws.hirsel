@@ -137,8 +137,9 @@ fn arm(dir: Dir, c: Clock, r: Random, tasks: Tasks, take arg: RunArg) -> trigger
     let target: triggers.Entry[RunArg] = result.unwrap(triggers.granted(code.describe(run)))
     let mut entries = triggers.empty_entries()
     result.unwrap(triggers.allow(mut entries, target))
-    let made = store.run(mut db, None, (store.copy_env(h), store.copy_env(entries), store.copy_env(
-        target), store.copy_env(arg)), fn(mut tx, call_env) -> Result[triggers.Id, triggers.Error] {
+    let made = store.run(mut db, None,
+        (store.copy_env(h), store.copy_env(entries), store.copy_env(target), store.copy_env(arg)),
+        fn(mut tx, call_env) -> Result[triggers.Id, triggers.Error] {
         steps.schedule(mut tx, law_step_tables(call_env.0), call_env.1, call_env.2, call_env.3,
             4u64, AfterCommit)
     })
@@ -170,8 +171,8 @@ fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take seed: 
     let target: triggers.Entry[RunArg] = result.unwrap(triggers.granted(code.describe(run)))
     let mut entries = triggers.empty_entries()
     result.unwrap(triggers.allow(mut entries, target))
-    let trigger_config = runner.TriggerConfig(entries: take entries, author: store.Caller(
-        issuer: 0u8, subject: list.new()))
+    let trigger_config = runner.TriggerConfig(entries: take entries,
+        author: store.Caller(issuer: 0u8, subject: list.new()))
     let trigger_config_grants: runner.Grants[Grants, LawHandles, Control] = runner.Grants(
         attempt: Some(runner.Mint(seed: take seed, mint: make_grants, mint_bytes: 65536u64,
         mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None, bind: None)
@@ -180,12 +181,13 @@ fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take seed: 
     let options = triggers.law_options()
     runner.PlaceConfig(startup: None, backing: runner.disk_backing(dir), sizes: {
         clone(options.settings)
-    }, selection: Reopen, place: code.describe(place), n_place: 1048576u64, schema: code.describe(
-        law_schema), session: wire, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(
-        1048576u64), listen: Network(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
-        random: r, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 100u64),
-        wire: None, grants: Some(take trigger_config_grants), triggers: Some(take trigger_config),
-        idle: None, http: None, members: None)
+    }, selection: Reopen, place: code.describe(place), n_place: 1048576u64,
+        schema: code.describe(law_schema), session: wire, max_sessions: 1u64, proxies: list.new(),
+        publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(0u16)), net: n,
+        tasks: tasks, clock: c, random: r, telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 100u64), wire: None,
+        grants: Some(take trigger_config_grants), triggers: Some(take trigger_config), idle: None,
+        http: None, members: None)
 }
 
 fn start_place(tasks: Tasks, take settings: runner.PlaceConfig[Grants, LawHandles, Control, ()]) ->
@@ -207,6 +209,7 @@ fn start_place(tasks: Tasks, take settings: runner.PlaceConfig[Grants, LawHandle
                 match task.join(take running) {
                     Ok(Error(Open(_))) => fail("steps public law: place open failed"),
                     Ok(Error(Seated)) => fail("steps public law: unexpected Fleet seat"),
+                    Ok(Error(MissingArchiveGrant(take role))) => fail(take role),
                     Ok(Error(NoSeat)) => fail("steps public law: Fleet seat missing"),
                     Ok(Error(Listen(_))) => fail("steps public law: place listen failed"),
                     Ok(Error(Missing(_))) => fail("steps public law: place config missing"),
@@ -275,8 +278,8 @@ fn public_api_law(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, recove
     let (lookups, lookup_in): (Sender[LookupCall], Receiver[LookupCall]) = channel.new(4u64)
     let arg = RunArg(recovery: recovery, value: 7u64)
     let run_id = arm(dir, c, r, tasks, arg)
-    let first_settings = settings_for(dir, c, r, tasks, n, Control(effects: channel.sender(effects),
-        lookups: channel.sender(lookups)), trace_sink)
+    let first_settings = settings_for(dir, c, r, tasks, n,
+        Control(effects: channel.sender(effects), lookups: channel.sender(lookups)), trace_sink)
     let first_place = start_place(tasks, take first_settings)
     let Some(first_call) = receive_within(effect_in, c, 5000u64) else {
         fail("steps public law: first step did not call")
@@ -288,8 +291,8 @@ fn public_api_law(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, recove
     // the place leaves exactly the in-doubt cut of the runner spec.
     stop_place(take first_place)
     let _ = take first_call
-    let second_settings = settings_for(dir, c, r, tasks, n, Control(effects: channel.sender(
-        effects), lookups: channel.sender(lookups)), trace_sink)
+    let second_settings = settings_for(dir, c, r, tasks, n,
+        Control(effects: channel.sender(effects), lookups: channel.sender(lookups)), trace_sink)
     let second_place = start_place(tasks, take second_settings)
     let expected = match recovery {
         Park => {

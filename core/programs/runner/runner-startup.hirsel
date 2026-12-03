@@ -342,6 +342,7 @@ fn serve_registration[G: send, H: shareable + inert + send, S: send, A: send](
     let supplied: ServingFields = clone(startup.fields)
     let mut config = take cfg
     config.startup = InstalledStartup(take startup)
+    select_serving_archive(mut config)?
     let (take options, _, store_bytes, take follower_plan, (claims, rooms)) = reserve_place_store(
         made, settings, config, n_place, 0u64, true, scoped fn(short: store.Shortage,
         cap: Capacity) -> () waits {

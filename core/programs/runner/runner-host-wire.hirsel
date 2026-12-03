@@ -798,10 +798,11 @@ pub type PlaceReady: codec + send {
 }
 
 fn host_place_opened(current: Status, ready_ns: u64, ingress_sockets: u64,
-    take opening_describe: Bytes) -> HostReply {
+    take opening_describe: Bytes, take archive: Option[store.ArchiveActivationReceipt]) ->
+    HostReply {
     PlaceOpened(PlaceReady(version: current.activation, store_hi: current.store_id.0,
         store_lo: current.store_id.1, release: clone(current.release), ready_ns, ingress_sockets,
-        read: clone(current.read), describe: take opening_describe, archive: None))
+        read: clone(current.read), describe: take opening_describe, archive: take archive))
 }
 
 pub type HostReply: codec + send =

@@ -899,7 +899,7 @@ fn hosted_exit(take ended: Result[Ended, MainError], errors: Option[Stderr]) -> 
 type LifeEvent: send =
     StopRequested(bool)
     | Recovered
-    | Activated(Bytes, u64, (u64, u64), Bytes, Bytes)
+    | Activated(Bytes, u64, (u64, u64), Bytes, Bytes, Option[store.ArchiveActivationReceipt])
     | StoreAttention(store.Attention, UpkeepCounts)
     | Published(PublisherPost)
     | ServePrepared

@@ -859,6 +859,7 @@ fn start_refused(e: runner.StartError) -> Refused {
         Seated => Failed(runner.start_text(e)),
         NoSeat => Failed(runner.start_text(e)),
         Missing(what) => Failed(string.from(what)),
+        MissingArchiveGrant(_) => Failed(runner.start_text(e)),
         Exceeds(b) => Failed(string.from(b.name)),
         ServerReserve(_) => Failed(runner.start_text(e)),
         Full(_) => Full,

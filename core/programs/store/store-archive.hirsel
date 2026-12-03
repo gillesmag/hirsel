@@ -11,6 +11,18 @@ pub fn archived(take a: Authority, take sink: s3.Client, granted_id: u64) -> Res
     attach_archive(take a, take sink, granted_id, None)
 }
 
+pub fn managed_archived(take a: Authority, take sink: s3.Client, grant: ServingArchiveGrant) ->
+    Result[Authority, Error] {
+    let selected = serving_archive_open(grant)
+    if !valid_archive_open(selected, selected.binding.group_incarnation, None) {
+        return Error(Foreign)
+    }
+    if let SimAuthority(_) = a {
+        return Error(UnsupportedArchiveBacking)
+    }
+    attach_archive(take a, take sink, selected.binding.id, Some(clone(selected.binding)))
+}
+
 fn attach_archive(take a: Authority, take sink: s3.Client, granted_id: u64, take managed: Option[
     ArchiveBinding]) -> Result[Authority, Error] {
     if granted_id == 0 {

@@ -341,7 +341,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                 publish_phase(status, watch, observer, mut current, Starting(Activating))?
                 let _ = channel.try_send(head_to, HeadContinue)
             },
-            Activated(take release, version, identity, take read, take reported) => {
+            Activated(take release, version, identity, take read, take reported, take archive) => {
                 current.read = take read
                 current.release = take release
                 current.activation = version
@@ -354,7 +354,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                     if let Some(control) = hosting {
                         awaiting_store = true
                         let opened = host_place_opened(current, host.mono_ns(clock), sockets_max,
-                            take reported)
+                            take reported, take archive)
                         if let Error(_) = channel.send(control.answer, take opened) {
                             return Error(Missing("host control"))
                         }

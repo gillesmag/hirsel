@@ -549,6 +549,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: se
     if let LocalStartup(None) = p.startup {
         p.startup = LocalStartup(execution_lifecycle()?)
     }
+    select_serving_archive(mut p)?
     let (take options, _, store_bytes, take follower_plan, (claims, rooms)) = reserve_place_store(
         shape, settings, p, n_place, kept, true, scoped fn(short: store.Shortage, cap: Capacity) ->
         () waits {
