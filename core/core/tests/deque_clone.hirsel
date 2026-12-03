@@ -127,10 +127,3 @@ fn refusal[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
         _ => None,
     }
 }
-
-fn refused_request[R](r: Result[Result[R, Causes], Capacity]) -> u64 {
-    match refusal(r) {
-        Some(c) => c.requested,
-        None => 99,
-    }
-}

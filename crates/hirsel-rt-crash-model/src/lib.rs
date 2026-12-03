@@ -358,8 +358,6 @@ pub mod crash {
         }
     }
 
-    pub type CrashProvider = FileSystem;
-
     pub fn run_until_restart(ops: &[Op<'_>], cut: usize) -> FileSystem {
         assert!(cut <= ops.len());
         let mut fs = FileSystem::default();

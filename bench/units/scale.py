@@ -20,9 +20,57 @@ import time
 
 from blocks import BOARD, REGIMES, board_window_ok, cpuset
 from timing_shield import hold
-from part3u import (
-    PARTITIONS, RUN, SYNCS, TOOL_DELAY_US, complete_in_time, search_steps,
-)
+
+
+LIMIT_NS = 5_000_000
+PARTITIONS = 8
+SYNCS = 8
+TOOL_DELAY_US = 1000
+RUN = dict(dur=8, warm=1, burst_at=4, burst_len=1, burst_x=1.5)
+STEP = 1.25
+
+
+def complete_in_time(load):
+    return bool(
+        load and load["failures"] == load["timeouts"] == 0
+        and load["completed"] == load["issued"] > 0
+        and load["e2e_p99_ns"] <= LIMIT_NS
+    )
+
+
+def search_steps(guess):
+    """Search generator: yields a rate, is sent its pass, returns the highest
+    passing rate (to within STEP**0.25)."""
+    lo, hi = None, None
+    rate = guess
+    if (yield rate):
+        lo = rate
+        while hi is None:
+            rate *= STEP
+            if rate > 400000:
+                break
+            if (yield rate):
+                lo = rate
+            else:
+                hi = rate
+    else:
+        hi = rate
+        while lo is None:
+            rate /= STEP
+            if rate < 20:
+                break
+            if (yield rate):
+                lo = rate
+            else:
+                hi = rate
+    if lo is not None and hi is not None:
+        for _ in range(2):
+            mid = (lo * hi) ** 0.5
+            if (yield mid):
+                lo = mid
+            else:
+                hi = mid
+    return lo
 
 
 PORT = 28200

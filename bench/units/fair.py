@@ -9,6 +9,7 @@ from itertools import count, cycle
 import json
 import os
 from pathlib import Path
+import random
 import signal
 from statistics import mean, median
 import subprocess
@@ -16,7 +17,6 @@ import sys
 import time
 
 import scale
-from light import pick_ports
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -43,6 +43,19 @@ SCOPE = count()
 
 def now():
     return datetime.now(timezone.utc)
+
+
+def pick_ports():
+    """Two free listening ports drawn at random for this run, below the
+    ephemeral range (the load generator's 8K source ports come from there) and
+    apart from the other pool lanes' fixed 28190, 28200-28206 and 29690-29708.
+    A stray client cannot aim at a port it cannot predict."""
+    rows = subprocess.run(["ss", "-H", "-ltn"], capture_output=True, text=True, check=True).stdout
+    taken = {int(row.split()[3].rsplit(":", 1)[1]) for row in rows.splitlines()}
+    taken |= {28190, *range(28200, 28207), *range(29690, 29709)}
+    rng = random.SystemRandom()
+    free = [p for p in range(20000, 32000) if p not in taken]
+    return tuple(rng.sample(free, 2))
 
 
 def run_config(*, full, suites, cases, repeats, reverse, cpu_sets, weekly=False):

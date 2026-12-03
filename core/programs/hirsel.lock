@@ -281,7 +281,7 @@ edges = ["hirsel.ai/analytics@1", "hirsel.ai/s3@1", "runner@1", "std@1", "store@
 id = "replay@1"
 version = "1.0.0"
 source = "member:replay"
-edges = ["std@1"]
+edges = []
 
 [[package]]
 id = "reservation@1"

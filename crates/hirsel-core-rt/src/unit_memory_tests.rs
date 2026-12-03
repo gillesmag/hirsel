@@ -192,21 +192,6 @@ fn ready_scratch_uses_byte_bounds() {
     });
 }
 
-fn check_retention_accounting(memory: &Memory) -> usize {
-    let shared_bytes = memory.retention.lock().unwrap().used;
-    let total = memory.retained_used.load(Ordering::Acquire);
-    assert_eq!(
-        total, shared_bytes,
-        "every stocked stack byte must be accounted in retained_used"
-    );
-    assert!(
-        total <= memory.plan.retained_bytes,
-        "stocked bytes {total} exceeded cap {}",
-        memory.plan.retained_bytes
-    );
-    total
-}
-
 /// PACK-18: a Unit whose turn ended `Parked` holds no stack, however many
 /// wait, and a wake starts each one's next turn on its own job and state.
 #[test]

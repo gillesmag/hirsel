@@ -2,7 +2,7 @@
 # Build the session server on units and the Rust tools in a private measurement directory.
 # Usage: taskset -c 8-11 build_scale.sh SCRATCH DRIVER RUNTIME [SIDE [hardware|software|hirsel]]
 # session_u lands in SCRATCH/bin (scale.py's untied sides) and in SCRATCH/SIDE
-# (light.py's side directory, default `lang`).
+# (default `lang`).
 set -euo pipefail
 
 stage=${5:-all}

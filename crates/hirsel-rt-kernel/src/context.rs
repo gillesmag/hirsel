@@ -329,13 +329,6 @@ impl Context {
         std::mem::replace(&mut self.current, next)
     }
 
-    #[cfg(feature = "testing")]
-    pub fn reset_test_limit(&mut self, bytes: u64) {
-        let next = self.current.new_root(bytes);
-        self.swap_funding(next);
-        self.root_limit = bytes;
-        self.current.bind();
-    }
     /// Harness-only transfer of an owned descriptor into this run's socket records.
     /// # Safety
     /// The fixture runs inside hirsel_core_run, which pins the descriptor registry.

@@ -3,5 +3,5 @@ pkg_v1.Package(
     version: "1.0.0",
     charge: ChargeV1,
     sources: [("replay.hirsel", "replay")],
-    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    dependencies: [],
 )

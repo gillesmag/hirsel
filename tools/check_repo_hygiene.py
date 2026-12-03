@@ -69,7 +69,6 @@ FORBIDDEN_ALLOWLIST = {
     'core/twins/M1-MATCHED-ENVIRONMENT.json',  # Recorded M1 matched twin environment metadata.
     'crates/hirsel-core-rt/measure-wake.py',  # Existing wake benchmark runner host default.
     'docs/ops/schema-evolution-cost.md',  # Existing ops doc awaiting Phase 1 D4 cleanup.
-    'tools/hirsel_canary.slice',  # Existing disabled canary slice awaiting Phase 1 T5 cleanup.
     'tools/native-toolchain/README.md',  # Existing native toolchain README awaiting C6 URL move.
     'tools/native-toolchain/llvm-23.lock',  # Pinned LLVM lock URL awaiting C6 release move.
     'tools/native-toolchain/native.lock.json',  # Pinned native lock URL awaiting C6 release move.

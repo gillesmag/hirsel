@@ -323,7 +323,7 @@ fn write_keeps_committed_prefix(d: Dir) -> bool waits {
 // Uniform path rule: NUL and dot components are Denied, with no created file.
 // expect: run invalid_path_denied(dir) = true
 fn invalid_path_denied(d: Dir) -> bool waits {
-    for name in["bad\0name", "./bad", "x/../bad", ".."] {
+    for name in ["bad\0name", "./bad", "x/../bad", ".."] {
         match file.open(d, name, Write) {
             Error(Denied) => {},
             _ => return false
@@ -352,10 +352,10 @@ fn handoff_echo(take job: HandoffEcho) -> () waits {
 }
 
 fn handoff_start(clock: Clock, tasks: Tasks) -> (Task[()], Client[u64], Inbox[(u64, u64)]) waits {
-    let (reply, replies): (Client[(u64, u64)], Inbox[(u64, u64)]) = result.unwrap(conn.new(2,
-        bytes 32))
-    let (request, requests): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(conn.new(1,
-        bytes 0))
+    let (reply, replies): (Client[(u64, u64)], Inbox[(u64, u64)]) = result.unwrap(
+        conn.new(2, bytes 32))
+    let (request, requests): (Client[Client[u64]], Inbox[Client[u64]]) = result.unwrap(
+        conn.new(1, bytes 0))
     let job = HandoffEcho(clock: clock, request: take request, reply: take reply)
     let peer = result.unwrap(task.spawn_unit(tasks, bytes 8192, take job, handoff_echo))
     (take peer, result.unwrap(conn.receive(requests)), take replies)
@@ -367,8 +367,7 @@ fn handoff_replies(replies: Inbox[(u64, u64)]) -> (bool, u64) waits {
     (first == 14 && second == 22 && a <= b, b)
 }
 
-// The sleep preserves the peer's reply order. The native FIFO fixture
-// below compares the two units' reply times against a real deadline.
+// The sleep preserves the peer's reply order.
 // expect: run peer_replies_during_sleep(clock, tasks) = true
 fn peer_replies_during_sleep(clock: Clock, tasks: Tasks) -> bool waits {
     let (take peer, requests, replies) = handoff_start(clock, tasks)
@@ -381,28 +380,13 @@ fn peer_replies_during_sleep(clock: Clock, tasks: Tasks) -> bool waits {
     ok
 }
 
-// The native FIFO fixture writes one byte 50 ms after it reads "ready".
-fn peer_replies_during_fifo(d: Dir, clock: Clock, tasks: Tasks, out: Stdout) -> bool waits {
-    let mut f = result.unwrap(host.open(d, "handoff.fifo", Read))
-    let mut b: Bytes = list.with_capacity(1)
-    let (take peer, requests, replies) = handoff_start(clock, tasks)
-    result.unwrap(stdout.write(out, "ready\n"))
-    let start = host.mono_ns(clock)
-    result.unwrap(conn.send(requests, 7))
-    result.unwrap(conn.send(requests, 11))
-    let n = result.unwrap(host.read(mut f, mut b))
-    let (ok, last_reply) = handoff_replies(replies)
-    result.unwrap(task.join(take peer))
-    n == 1 && ok && last_reply < start + 40000000
-}
-
 // Each scripted failure leaves the old file, except directory sync after rename.
 // The write fault commits a prefix, and one rename fault is paired with a failed remove.
 // host: replace_faults
 // expect: run replace_faults_preserve_complete_target(dir) = true
 fn replace_faults_preserve_complete_target(d: Dir) -> bool waits {
-    if let Error(NotReplaced(Denied)) = file.replace(d, "sub/target", string.as_bytes(
-        "new payload")) {} else {
+    if let Error(NotReplaced(Denied)) = file.replace(d, "sub/target",
+        string.as_bytes("new payload")) {} else {
         return false
     }
     for attempt in 0u64 .. 8 {
@@ -450,7 +434,7 @@ fn replace_faults_preserve_complete_target(d: Dir) -> bool waits {
     }
     let raw_collision = ".hirsel-tmp-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     let tagged_collision = ".hirsel-tmp-0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    for target in[raw_collision, string.from(tagged_collision)] {
+    for target in [raw_collision, string.from(tagged_collision)] {
         // The host also observes absence after create and after its partial write.
         match file.replace(d, target, string.as_bytes("new payload")) {
             Error(NotReplaced(Other(5))) => {},

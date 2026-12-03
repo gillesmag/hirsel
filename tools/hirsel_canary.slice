@@ -1,5 +1,5 @@
 [Unit]
-Description=Reserved physical cores for Hirsel canary probes on bazelbox-05
+Description=Reserved physical cores for Hirsel canary probes
 
 [Slice]
 AllowedCPUs=12-15

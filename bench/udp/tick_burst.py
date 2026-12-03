@@ -38,7 +38,6 @@ def main():
     start = time.monotonic_ns() + 300_000_000
     stop = start + args.ticks * TICK_NS + 100_000_000
     env = os.environ | {"HIRSEL_UDP_MEASURE_CLOCK": "1"}
-    env.pop("HIRSEL_UNTIED", None)
     pipes = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True}
     processes = []
     try:

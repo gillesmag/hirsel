@@ -86,11 +86,6 @@ impl<T> WorkQueues<T> {
         queue.lock().unwrap().push_back(unit);
         self.queued.fetch_add(1, Ordering::SeqCst);
     }
-    pub fn push_batch(&self, batch: Vec<UnitPointer<T>>) {
-        let len = batch.len();
-        self.injector.lock().unwrap().extend(batch);
-        self.queued.fetch_add(len, Ordering::SeqCst);
-    }
     /// The longest-queued unit that is not worker `ix`'s own: the injector's
     /// front, else the front of the next other worker's queue that holds one.
     fn waiting_elsewhere(&self, ix: usize) -> Option<(UnitPointer<T>, Queue)> {
