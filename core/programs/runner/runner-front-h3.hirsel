@@ -1117,12 +1117,12 @@ fn h3_handle_quic_events(mut m: H3FrontMachine, raw: List[quic.Event], peer_hint
     let mut touched: List[u32] = list.new()
     for ev in raw {
         let handle_opt: Option[quic.ConnectionHandle] = match ev {
-            Opened(c, _) => Some(c),
-            Readable(c, _) => Some(c),
+            Opened(c: c, early_data: false, ..) => Some(c),
+            Readable(c: c, early_data: false, ..) => Some(c),
             Writable(c, _) => Some(c),
             Acked(c, _) => Some(c),
-            Reset(c: c, ..) => Some(c),
-            Stopped(c, _, _) => Some(c),
+            Reset(c: c, early_data: false, ..) => Some(c),
+            Stopped(c: c, early_data: false, ..) => Some(c),
             Closed(c, _) => Some(c),
             _ => None,
         }
@@ -1159,7 +1159,7 @@ fn h3_handle_quic_events(mut m: H3FrontMachine, raw: List[quic.Event], peer_hint
             match ev {
                 Writable(c, id) if c == conn.handle => h3_pump_stream(mut conn, mut m.ep,
                     h3_stream_key(id)),
-                Readable(c, id) if c == conn.handle => {
+                Readable(c: c, s: id, early_data: false) if c == conn.handle => {
                     let sid = h3_stream_key(id)
                     if let Some(take s_held) = map.remove(mut conn.streams, sid) {
                         let mut s = take s_held

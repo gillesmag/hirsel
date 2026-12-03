@@ -235,7 +235,7 @@ fn h3_law_response(mut c: H3LawClient, clock: Clock, id: quic.StreamId, deadline
                         string.push(mut why, ")=")
                         string.push_u64(mut why, rcode)
                     },
-                    Opened(_, osid) => {
+                    Opened(s: osid, early_data: false, ..) => {
                         string.push(mut why, " opened=")
                         string.push_u64(mut why, h3_stream_key(osid))
                     },

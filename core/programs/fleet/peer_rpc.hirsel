@@ -331,7 +331,7 @@ pub fn drive(mut h: HostLinks, mut socket: UdpSocket, clock: Clock, until: u64, 
                     close_compute(mut h, node)
                 }
             },
-            Datagram(c, packet) => {
+            Datagram(c: c, data: packet, early_data: false) => {
                 if map.contains(h.joining, c) {
                     list.push(mut out, JoinDatagram(c, clone(quic.payload_bytes(packet))))
                 } else {

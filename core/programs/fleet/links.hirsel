@@ -534,14 +534,14 @@ pub fn exchange_join(clock: Clock, random: Random, mut socket: UdpSocket,
                         return None
                     }
                 },
-                Readable(id, stream) if id == conn => {
+                Readable(c: id, s: stream, early_data: false) if id == conn => {
                     match quic.read(mut ep, conn, stream, mut reply) {
                         Ok(true) => return Some(take reply),
                         Ok(false) if list.len(reply) < JOIN_REPLY_MAX => (),
                         _ => return None,
                     }
                 },
-                Datagram(id, payload) if id == conn => return Some(
+                Datagram(c: id, data: payload, early_data: false) if id == conn => return Some(
                     clone(quic.payload_bytes(payload))),
                 Closed(id, _) if id == conn => return None,
                 _ => (),
