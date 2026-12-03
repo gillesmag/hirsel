@@ -502,3 +502,77 @@ b0(v0: ptr):
     );
     assert_ne!(rows[9].4, 0, "the finalizer status still propagates");
 }
+
+#[test]
+fn batch_emitter_matches_single_instance_emission_bytes() {
+    #[derive(Default)]
+    struct CleanupLog(std::collections::BTreeMap<hirsel_core_ids::ContentHash, Vec<u8>>);
+    impl CleanupObjects for CleanupLog {
+        fn require(
+            &mut self,
+            identity: hirsel_core_ids::ContentHash,
+            build: &mut dyn FnMut() -> std::result::Result<Vec<u8>, String>,
+        ) -> std::result::Result<(), String> {
+            if !self.0.contains_key(&identity) {
+                self.0.insert(identity, build()?);
+            }
+            Ok(())
+        }
+    }
+
+    let modules = [
+        text::parse(
+            "core v1\ntype t0 = own \"List\" { items: seq u64 }\n\
+             sig g0 = (&take t0, u64) -> (u64)\ninst n0 = test@0/batch/drop_a [] []\n\
+             fn f0 = n0 g0 {\naddr a0 = v0 : t0\nb0(v0: ptr, v1: u64):\n\
+             address a0\ndrop a0 t0\nreturn v1\n}\n",
+        )
+        .unwrap(),
+        text::parse(
+            "core v1\ntype t0 = own \"List\" { items: seq u64 }\n\
+             sig g0 = (&take t0, u64) -> (u64)\ninst n0 = test@0/batch/drop_b [] []\n\
+             fn f0 = n0 g0 {\naddr a0 = v0 : t0\nb0(v0: ptr, v1: u64):\n\
+             address a0\ndrop a0 t0\nv2: u64 = const 1\nv3: u64 = wrapping_add v1, v2\nreturn v3\n}\n",
+        )
+        .unwrap(),
+    ];
+    let target = "x86_64-unknown-linux-gnu";
+    let mut single_cleanup = CleanupLog::default();
+    let mut batch_cleanup = CleanupLog::default();
+    let mut emitter = BatchEmitter::new(target, false).unwrap();
+    for (index, module) in modules.iter().enumerate() {
+        let symbols = module.link_symbols();
+        let layouts = hirsel_core_layout::compute(&module.types).unwrap();
+        let key = hirsel_core_ids::ContentHash([index as u8 + 1; 32]);
+        let single = emit_instance(
+            module,
+            &symbols,
+            &layouts,
+            &Options {
+                target,
+                optimize: false,
+                debug_lines: true,
+            },
+            key,
+            false,
+            TestHooks::None,
+            &mut single_cleanup,
+        )
+        .unwrap();
+        let batched = emitter
+            .emit_instance(
+                std::borrow::Cow::Owned(module.clone()),
+                &symbols,
+                &layouts,
+                true,
+                key,
+                false,
+                TestHooks::None,
+                &mut batch_cleanup,
+            )
+            .unwrap();
+        assert_eq!(batched.bytes, single.bytes, "instance {index} object bytes");
+        assert_eq!(batched.debug, single.debug, "instance {index} debug rows");
+    }
+    assert_eq!(batch_cleanup.0, single_cleanup.0);
+}

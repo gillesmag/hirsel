@@ -159,6 +159,7 @@ impl Graph {
         object: &mut ObjectModule,
         isa: &cranelift_codegen::isa::OwnedTargetIsa,
         fallback: Option<&dyn cranelift_codegen::isa::TargetIsa>,
+        cie: &gimli::write::CommonInformationEntry,
         target: Target,
         cache: Option<&mut dyn CleanupObjects>,
         observer: &impl profile::Observer,
@@ -218,7 +219,7 @@ impl Graph {
                 .require(key, &mut || {
                     (|| {
                         let mut module = object_module(isa.clone(), "hirsel-cleanup")?;
-                        let mut cfi = crate::unwind::Unwind::new(module.isa())?;
+                        let mut cfi = crate::unwind::Unwind::from_cie(cie.clone());
                         let own = names[id].declare(&mut module, Linkage::Export)?;
                         let edges = node
                             .edges

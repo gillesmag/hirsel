@@ -279,9 +279,9 @@ impl CheckProduct {
             let expanded: Vec<Option<u32>> = (0..instances.len())
                 .map(|k| expansions.next().flatten().or(hit.then_some(k as u32)))
                 .collect();
-            // The instances with neither a prior nor a stored record compile
-            // on the jobs pool; their products join below in instance order.
-            let misses = instances
+            // The instances with neither a prior nor a stored record compile in
+            // worker batches on the jobs pool; their products join in order.
+            let misses: Vec<&Identity> = instances
                 .iter()
                 .zip(&expanded)
                 .filter(|(instance, expanded)| {
@@ -289,10 +289,8 @@ impl CheckProduct {
                 })
                 .map(|(instance, _)| instance)
                 .collect();
-            let mut emitted = hirsel_guard::in_order(misses, |instance| {
-                self.emit_record(instance, materialized, records, &names, options)
-            })?
-            .into_iter();
+            let mut emitted =
+                self.emit_record_misses(&misses, materialized, records, &names, options)?;
             for (k, instance) in instances.iter().enumerate() {
                 if let Some(i) = expanded[k] {
                     let prior = prior.expect("an expanded instance has its record");

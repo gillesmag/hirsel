@@ -6,10 +6,29 @@ use hirsel_core_ir::source::CleanupObjects;
 
 pub(crate) type Definitions = Vec<(ContentHash, Bare)>;
 
+/// Per-worker batch cache of cleanup object keys already ensured in the
+/// request or library store, avoiding repeated store lock/checksum lookups
+/// for common cleanup glues across instances in the same worker batch.
+#[derive(Default)]
+pub(super) struct BatchCache([rustc_hash::FxHashMap<ContentHash, Bare>; 2]);
+
+impl BatchCache {
+    pub fn slot(
+        &mut self,
+        location: crate::instances::Location,
+    ) -> &mut rustc_hash::FxHashMap<ContentHash, Bare> {
+        match location {
+            crate::instances::Location::Request => &mut self.0[0],
+            crate::instances::Location::Library => &mut self.0[1],
+        }
+    }
+}
+
 pub(super) struct Stored<'a> {
     pub store: &'a Store,
     pub environment: ContentHash,
     pub definitions: Definitions,
+    batch: Option<&'a mut rustc_hash::FxHashMap<ContentHash, Bare>>,
 }
 impl<'a> Stored<'a> {
     pub fn new(store: &'a Store, environment: ContentHash, optimized: bool) -> Self {
@@ -17,6 +36,21 @@ impl<'a> Stored<'a> {
             store,
             environment: cleanup_environment(environment, optimized),
             definitions: vec![],
+            batch: None,
+        }
+    }
+
+    pub fn with_batch(
+        store: &'a Store,
+        environment: ContentHash,
+        optimized: bool,
+        batch: &'a mut rustc_hash::FxHashMap<ContentHash, Bare>,
+    ) -> Self {
+        Self {
+            store,
+            environment: cleanup_environment(environment, optimized),
+            definitions: vec![],
+            batch: Some(batch),
         }
     }
 }
@@ -51,11 +85,22 @@ impl CleanupObjects for Stored<'_> {
         build: &mut dyn FnMut() -> Result<Vec<u8>, String>,
     ) -> Result<(), String> {
         let key = object_key(self.environment, identity);
+        if let Some(bare) = self
+            .batch
+            .as_deref()
+            .and_then(|cache| cache.get(&key).copied())
+        {
+            self.definitions.push((identity, bare));
+            return Ok(());
+        }
         let io = |e: io::Error| e.to_string();
         let bare = match self.store.get_keyed_blob(key).map_err(io)? {
             Some((bare, _)) => bare,
             None => self.store.put_keyed_blob(key, &build()?).map_err(io)?,
         };
+        if let Some(cache) = self.batch.as_deref_mut() {
+            cache.insert(key, bare);
+        }
         self.definitions.push((identity, bare));
         Ok(())
     }

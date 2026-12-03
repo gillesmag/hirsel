@@ -292,47 +292,100 @@ impl BuildProduct {
     }
 }
 
-pub(super) fn optimized(options: &NativeOptions, instance: &Identity) -> bool {
+pub(super) fn optimized(options: &NativeOptions, _instance: &Identity) -> bool {
     options.optimize
-        || matches!(options.backend, Backend::Cranelift)
-            && (instance.definition.package_is("core", "1")
-                || instance.definition.package_is("std", "1"))
 }
 
-pub(super) fn emit_cranelift(
+fn cranelift_hooks(options: &NativeOptions) -> hirsel_cranelift::core::TestHooks {
+    let admission = options.test_sweep == Some(hirsel_core_ids::launch::TestSweep::Admission)
+        || admission_hooks();
+    if admission {
+        hirsel_cranelift::core::TestHooks::Admission
+    } else {
+        hirsel_cranelift::core::TestHooks::None
+    }
+}
+
+fn emit_cranelift_with_layouts(
     module: &Module,
-    symbols: impl FnOnce() -> Vec<String>,
+    symbols: &[String],
+    layouts: &[hirsel_core_layout::RecipeRow],
     options: &NativeOptions,
     object_key: ContentHash,
     instance: &Identity,
     cache: &mut dyn hirsel_cranelift::core::CleanupObjects,
 ) -> Result<hirsel_core_ir::source::NativeObject, String> {
-    let symbols = symbols();
-    let layouts = hirsel_core_layout::compute(&module.types).expect("producer layouts");
     let emission = hirsel_cranelift::core::Options {
         target: &options.target,
-        // Library bodies share the image's per-instance object cache.
-        // Optimise them once while retaining cheap user-code emission.
         optimize: optimized(options, instance),
         debug_lines: true,
     };
-    let admission = options.test_sweep == Some(hirsel_core_ids::launch::TestSweep::Admission)
-        || admission_hooks();
     hirsel_cranelift::core::emit_instance(
         module,
-        &symbols,
-        &layouts,
+        symbols,
+        layouts,
         &emission,
         object_key,
         options.logical_charge_report.is_some(),
-        if admission {
-            hirsel_cranelift::core::TestHooks::Admission
-        } else {
-            hirsel_cranelift::core::TestHooks::None
-        },
+        cranelift_hooks(options),
         cache,
     )
     .map_err(|error| error.to_string())
+}
+
+pub(super) fn emit_cranelift_batch(
+    emitter: &mut hirsel_cranelift::core::BatchEmitter,
+    module: Module,
+    (mut symbols, imported): (Vec<String>, &hirsel_core_ir::extent::ViewImports),
+    options: &NativeOptions,
+    object_key: ContentHash,
+    cache: &mut dyn hirsel_cranelift::core::CleanupObjects,
+    reach: Option<&std::sync::Arc<hirsel_core_ir::law::Tripwires>>,
+) -> Result<hirsel_core_ir::source::NativeObject, String> {
+    let _timing = crate::meter::law_report::span("codegen");
+    let (shared, recipes) = prepare_bound(module, &mut symbols, imported, options, reach)?;
+    emitter
+        .emit_instance(
+            std::borrow::Cow::Owned(shared),
+            &symbols,
+            &recipes,
+            true,
+            object_key,
+            options.logical_charge_report.is_some(),
+            cranelift_hooks(options),
+            cache,
+        )
+        .map_err(|error| error.to_string())
+}
+
+fn prepare_bound(
+    mut shared: Module,
+    symbols: &mut Vec<String>,
+    imported: &hirsel_core_ir::extent::ViewImports,
+    options: &NativeOptions,
+    reach: Option<&std::sync::Arc<hirsel_core_ir::law::Tripwires>>,
+) -> Result<(Module, Vec<hirsel_core_layout::RecipeRow>), String> {
+    // The compiler identity in the cache key covers slot sharing and verification.
+    shared.law_observation = options.recording;
+    shared.law_reach = reach.cloned();
+    shared.store_teardown = options.store_teardown;
+    shared.track_pack_owners = options.output_kind != OutputKind::Executable;
+    shared.pack_module = options.output_kind == OutputKind::Module;
+    shared.coverage = options.coverage.clone();
+    shared.external_call_sites = !options.foreign_grants.is_empty();
+    let recipes = hirsel_core_layout::compute(&shared.types).map_err(|e| format!("{e:?}"))?;
+    hirsel_core_ir::extent::specialize_view_unit(&mut shared, &recipes, imported, Some(symbols));
+    let Module {
+        functions,
+        signatures,
+        ..
+    } = &mut shared;
+    for body in functions.iter_mut().filter_map(|f| f.body.as_mut()) {
+        hirsel_core_ir::extent::share_slots(body, signatures);
+    }
+    hirsel_core_ir::residue::specialize_unit(&mut shared, imported);
+    hirsel_core_ir::residue::version_unit(&mut shared, imported);
+    Ok((shared, recipes))
 }
 
 fn admission_hooks() -> bool {
@@ -411,37 +464,12 @@ pub(super) fn emit_bound(
     reach: Option<&std::sync::Arc<hirsel_core_ir::law::Tripwires>>,
 ) -> Result<hirsel_core_ir::source::NativeObject, String> {
     let _timing = crate::meter::law_report::span("codegen");
-    // The compiler identity in the cache key covers slot sharing and verification.
-    let mut shared = module.clone();
-    shared.law_observation = options.recording;
-    shared.law_reach = reach.cloned();
-    shared.store_teardown = options.store_teardown;
-    shared.track_pack_owners = options.output_kind != OutputKind::Executable;
-    shared.pack_module = options.output_kind == OutputKind::Module;
-    shared.coverage = options.coverage.clone();
-    shared.external_call_sites = !options.foreign_grants.is_empty();
-    let recipes = hirsel_core_layout::compute(&shared.types).map_err(|e| format!("{e:?}"))?;
-    hirsel_core_ir::extent::specialize_view_unit(
-        &mut shared,
-        &recipes,
-        imported,
-        Some(&mut symbols),
-    );
-    let Module {
-        functions,
-        signatures,
-        ..
-    } = &mut shared;
-    for body in functions.iter_mut().filter_map(|f| f.body.as_mut()) {
-        hirsel_core_ir::extent::share_slots(body, signatures);
-    }
-    hirsel_core_ir::residue::specialize_unit(&mut shared, imported);
-    hirsel_core_ir::residue::version_unit(&mut shared, imported);
+    let (shared, recipes) = prepare_bound(module.clone(), &mut symbols, imported, options, reach)?;
     let module = &shared;
     match options.backend {
-        Backend::Cranelift => {
-            emit_cranelift(module, || symbols, options, object_key, instance, cache)
-        }
+        Backend::Cranelift => emit_cranelift_with_layouts(
+            module, &symbols, &recipes, options, object_key, instance, cache,
+        ),
         Backend::Llvm => {
             let target = hirsel_core_layout::Target::from_triple(&options.target)
                 .ok_or_else(|| format!("unsupported LLVM target {}", options.target))?;

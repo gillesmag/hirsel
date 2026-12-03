@@ -1,11 +1,11 @@
-//! A development instance with neither a prior nor a stored record: compiled
-//! from its materialized body and published as its record, on whichever
-//! thread of the jobs pool takes it.
+//! Development instances with neither a prior nor a stored record: batched per
+//! worker over one Cranelift emitter and cleanup-glue cache, compiled from
+//! their materialized bodies and published as their per-instance records.
 use super::*;
 
-/// What [`CheckProduct::emit_record`] made of an instance: its object, the
-/// bare and debug blobs it was published as, its cleanup definitions and its
-/// module's items.
+/// What [`CheckProduct::emit_record_batch`] made of an instance: its object,
+/// the bare and debug blobs it was published as, its cleanup definitions and
+/// its module's items.
 pub(super) type Emitted = (
     hirsel_core_ir::source::NativeObject,
     Bare,
@@ -14,60 +14,110 @@ pub(super) type Emitted = (
     Vec<DefPath>,
 );
 
+/// Partition missed development instances into worker batches so each worker
+/// amortizes Cranelift ISA/CIE/scratch setup and cleanup-glue store lookups
+/// while preserving exact instance order and parallel load balance.
+fn batches<'a>(misses: &'a [&'a Identity]) -> Vec<&'a [&'a Identity]> {
+    if misses.is_empty() {
+        return Vec::new();
+    }
+    let workers = hirsel_guard::jobs().max(1);
+    if workers <= 1 {
+        return vec![misses];
+    }
+    let chunk = misses.len().div_ceil(workers * 4).clamp(1, 32);
+    misses.chunks(chunk).collect()
+}
+
 impl CheckProduct {
-    /// Compile `instance` of `materialized` and publish its record in the
-    /// store `records` keeps it in.
-    pub(super) fn emit_record(
+    /// Compile all missed development instances in worker batches and join
+    /// their products in instance order.
+    pub(super) fn emit_record_misses(
         &self,
-        instance: &Identity,
+        misses: &[&Identity],
         materialized: &crate::instances::InstanceSet,
         records: &crate::instances::Records,
         names: &[std::sync::OnceLock<String>],
         options: &NativeOptions,
-    ) -> Result<Emitted, NativeStop> {
-        let (object_key, location) = materialized.keys[instance];
-        let store = records.store(location);
-        let materialized_body = materialized.get(instance);
-        let module = materialized_body.transient_ir()?;
-        let symbols = materialized.link_symbols(instance, &module, names);
-        let mut glue =
-            glue::Stored::new(store, records.digest, options::optimized(options, instance));
-        let empty = Default::default();
-        let imports = materialized.view_imports.get(instance).unwrap_or(&empty);
-        let object = emit_bound(
-            &module,
-            (symbols, imports),
-            options,
-            object_key,
-            instance,
-            &mut glue,
-            self.reach(options)?,
-        )
-        .map_err(|message| NativeStop::Emit {
-            definition: instance.definition.clone(),
-            message,
+    ) -> Result<std::vec::IntoIter<Emitted>, NativeStop> {
+        let reach = self.reach(options)?;
+        let batches = hirsel_guard::in_order(batches(misses), |batch| {
+            self.emit_record_batch(batch, materialized, records, names, options, reach)
         })?;
-        let fields = &materialized.fields[instance];
-        let record = crate::native_object::Instance {
-            schema: crate::native_object::INSTANCE_SCHEMA,
-            identity: instance.clone(),
-            own: fields.own,
-            body: materialized_body.body,
-            pass: Arc::clone(&materialized_body.pass),
-            env: records.digest,
-            object: Default::default(),
-            debug: None,
-            definitions: glue.definitions.clone(),
-            children: fields.children.clone(),
-            slots: materialized_body.slots.clone(),
-            signatures: materialized_body.signatures.clone(),
-            adapters: materialized_body.adapters.clone(),
-            described: materialized_body.described.clone(),
-            items: module.items.clone(),
-            closures: fields.closures.clone(),
-        };
-        let (bare, debug) = records.offer(store, object_key, &object, record)?;
-        self.shared.recorded(instance);
-        Ok((object, bare, debug, glue.definitions, module.items.clone()))
+        let mut emitted = Vec::with_capacity(misses.len());
+        for chunk in batches {
+            emitted.extend(chunk);
+        }
+        Ok(emitted.into_iter())
+    }
+
+    /// Compile a worker batch of missed instances of `materialized` and
+    /// publish each instance's record in the store `records` keeps it in.
+    fn emit_record_batch(
+        &self,
+        batch: &[&Identity],
+        materialized: &crate::instances::InstanceSet,
+        records: &crate::instances::Records,
+        names: &[std::sync::OnceLock<String>],
+        options: &NativeOptions,
+        reach: Option<&std::sync::Arc<hirsel_core_ir::law::Tripwires>>,
+    ) -> Result<Vec<Emitted>, NativeStop> {
+        let mut emitter =
+            hirsel_cranelift::core::BatchEmitter::new(&options.target, options.optimize)
+                .map_err(|error| NativeStop::Entry(error.to_string()))?;
+        let mut glue_cache = glue::BatchCache::default();
+        let empty = Default::default();
+        let mut out = Vec::with_capacity(batch.len());
+        for &instance in batch {
+            let (object_key, location) = materialized.keys[instance];
+            let store = records.store(location);
+            let materialized_body = materialized.get(instance);
+            let module = materialized_body.transient_ir()?;
+            let symbols = materialized.link_symbols(instance, &module, names);
+            let items = module.items.clone();
+            let mut glue = glue::Stored::with_batch(
+                store,
+                records.digest,
+                options::optimized(options, instance),
+                glue_cache.slot(location),
+            );
+            let imports = materialized.view_imports.get(instance).unwrap_or(&empty);
+            let object = options::emit_cranelift_batch(
+                &mut emitter,
+                module.into_owned(),
+                (symbols, imports),
+                options,
+                object_key,
+                &mut glue,
+                reach,
+            )
+            .map_err(|message| NativeStop::Emit {
+                definition: instance.definition.clone(),
+                message,
+            })?;
+            let fields = &materialized.fields[instance];
+            let record = crate::native_object::Instance {
+                schema: crate::native_object::INSTANCE_SCHEMA,
+                identity: instance.clone(),
+                own: fields.own,
+                body: materialized_body.body,
+                pass: Arc::clone(&materialized_body.pass),
+                env: records.digest,
+                object: Default::default(),
+                debug: None,
+                definitions: glue.definitions.clone(),
+                children: fields.children.clone(),
+                slots: materialized_body.slots.clone(),
+                signatures: materialized_body.signatures.clone(),
+                adapters: materialized_body.adapters.clone(),
+                described: materialized_body.described.clone(),
+                items: items.clone(),
+                closures: fields.closures.clone(),
+            };
+            let (bare, debug) = records.offer(store, object_key, &object, record)?;
+            self.shared.recorded(instance);
+            out.push((object, bare, debug, glue.definitions, items));
+        }
+        Ok(out)
     }
 }

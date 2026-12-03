@@ -170,3 +170,64 @@ fn executable_tool_runtime_records_cranelift() {
 fn executable_tool_runtime_records_llvm() {
     record_inputs(Backend::Llvm);
 }
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn dev_cranelift_uses_single_pass_for_core_and_batched_matches_serial() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let dev = standalone_options(Backend::Cranelift, dir.path());
+    let core_fn = Identity::plain(DefPath::from_full("core@1/core/noop").unwrap());
+    let std_fn = Identity::plain(DefPath::from_full("std@1/string/len").unwrap());
+    assert!(!options::optimized(&dev, &core_fn));
+    assert!(!options::optimized(&dev, &std_fn));
+    let mut opt = dev.clone();
+    opt.optimize = true;
+    assert!(options::optimized(&opt, &core_fn));
+    assert!(options::optimized(&opt, &std_fn));
+
+    // Build a multi-function program reaching core bodies and shared cleanup
+    // glues under both pooled worker batching and single-job serial batching:
+    // dev Cranelift must use single-pass and produce identical executable bytes.
+    let mut source = String::new();
+    for i in 0..16u8 {
+        source.push_str(&format!(
+            "fn helper_{i}(n: u8) -> u8 {{\n    let mut xs: List[u8] = list.with_capacity(4)\n    let _ = list.push_within(mut xs, n)\n    xs[0]\n}}\n"
+        ));
+    }
+    source.push_str("pub fn main() -> Result[(), Exit] {\n    let mut sum = 0u8\n");
+    for i in 0..16u8 {
+        source.push_str(&format!("    sum = sum + helper_{i}(1u8)\n"));
+    }
+    source.push_str("    Error(Exit(status: sum))\n}\n");
+
+    let product = record_check(&source, &core_sources(), dir.path(), "store");
+
+    let before = crate::cranelift_allocator_counts()[0];
+    let parallel_opts = NativeOptions {
+        cas: dir.path().join("cas-parallel"),
+        output: dir.path().join("bin-parallel"),
+        ..standalone_options(Backend::Cranelift, dir.path())
+    };
+    let parallel = product.build(&entry, &parallel_opts).unwrap();
+    let after = crate::cranelift_allocator_counts()[0];
+    assert!(
+        after > before,
+        "dev Cranelift must emit functions through single-pass allocator"
+    );
+    assert!(parallel.compiled >= 17);
+    run_clean(&parallel.executable, 16);
+
+    let serial_opts = NativeOptions {
+        cas: dir.path().join("cas-serial"),
+        output: dir.path().join("bin-serial"),
+        ..standalone_options(Backend::Cranelift, dir.path())
+    };
+    let serial = hirsel_guard::with_one_job(|| product.build(&entry, &serial_opts).unwrap());
+    assert_eq!(serial.compiled, parallel.compiled);
+    assert_eq!(
+        std::fs::read(&parallel.executable).unwrap(),
+        std::fs::read(&serial.executable).unwrap(),
+        "batched worker emission must match single-job emission bit-for-bit"
+    );
+}

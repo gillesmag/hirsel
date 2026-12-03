@@ -7,8 +7,8 @@ use gimli::{
     LittleEndian,
     constants::{DW_EH_PE_pcrel, DW_EH_PE_sdata4, DwEhPe},
     write::{
-        Address, CieId, EhFrame, EndianVec, FrameTable, RelocateWriter, Relocation,
-        RelocationTarget,
+        Address, CieId, CommonInformationEntry, EhFrame, EndianVec, FrameTable, RelocateWriter,
+        Relocation, RelocationTarget,
     },
 };
 
@@ -25,20 +25,28 @@ fn backend(error: impl std::fmt::Display) -> Error {
     Error::Backend(error.to_string())
 }
 
+pub(crate) fn systemv_cie(isa: &dyn TargetIsa) -> Result<CommonInformationEntry, Error> {
+    let mut cie = isa
+        .create_systemv_cie()
+        .ok_or_else(|| backend("target has no System V CIE"))?;
+    // A read-only frame section must link into a PIE without dynamic relocations.
+    cie.fde_address_encoding = POINTER_ENCODING;
+    Ok(cie)
+}
+
 impl Unwind {
     pub fn new(isa: &dyn TargetIsa) -> Result<Self, Error> {
-        let mut cie = isa
-            .create_systemv_cie()
-            .ok_or_else(|| backend("target has no System V CIE"))?;
-        // A read-only frame section must link into a PIE without dynamic relocations.
-        cie.fde_address_encoding = POINTER_ENCODING;
+        Ok(Self::from_cie(systemv_cie(isa)?))
+    }
+
+    pub(crate) fn from_cie(cie: CommonInformationEntry) -> Self {
         let mut frames = FrameTable::default();
         let cie = frames.add_cie(cie);
-        Ok(Self {
+        Self {
             frames,
             cie,
             functions: Vec::new(),
-        })
+        }
     }
 
     pub fn define(

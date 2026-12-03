@@ -17,6 +17,9 @@ use hirsel_core_layout::abi_layout as memory_layout;
 
 mod abi;
 pub use abi::{Signature as NativeSignature, c_param};
+mod batch;
+pub use batch::BatchEmitter;
+use batch::{Isas, REUSED, reused_isas};
 mod calls;
 mod cleanup_plan;
 
@@ -141,7 +144,7 @@ pub(super) struct Tables<'a> {
     c_abi: CAbi,
     /// The backtracking ISA used to compact a large single-pass frame.
     fallback: Option<&'a dyn cranelift_codegen::isa::TargetIsa>,
-    unwind: std::cell::RefCell<crate::unwind::Unwind>,
+    unwind: &'a std::cell::RefCell<crate::unwind::Unwind>,
     site_symbols: std::cell::RefCell<std::collections::HashMap<ItemId, cranelift_module::DataId>>,
     site_constants: std::cell::RefCell<sites::Constants>,
     runtimes: std::cell::RefCell<calls::Imports>,
@@ -309,53 +312,6 @@ fn isa(
     }
     isa.finish(settings::Flags::new(flags))
         .map_err(|e| refuse(e.to_string()))
-}
-
-/// The ISAs one object compiles with: its module's, and for dev code the
-/// backtracking fallback of [`define`]. Optimized code uses backtracking
-/// alone.
-#[derive(Clone)]
-struct Isas {
-    module: cranelift_codegen::isa::OwnedTargetIsa,
-    fallback: Option<cranelift_codegen::isa::OwnedTargetIsa>,
-}
-
-thread_local! {
-    /// This thread's ISAs and function scratch, kept across the objects it
-    /// emits. An ISA is a function of its target and optimization alone, and
-    /// every use of the scratch clears it first, so an object is the same
-    /// bytes whichever thread, and after whichever objects, emits it.
-    static REUSED: std::cell::RefCell<Reused> = Default::default();
-}
-
-#[derive(Default)]
-struct Reused {
-    isas: Vec<((Target, bool), Isas)>,
-    scratch: Option<Compilation>,
-}
-
-fn reused_isas(target: Target, optimize: bool) -> Result<Isas> {
-    let key = (target, optimize);
-    let held = REUSED.with_borrow(|reused| {
-        reused
-            .isas
-            .iter()
-            .find(|(held, _)| *held == key)
-            .map(|(_, isas)| isas.clone())
-    });
-    if let Some(isas) = held {
-        return Ok(isas);
-    }
-    let isas = Isas {
-        module: isa(target, optimize, !optimize)?,
-        fallback: if optimize {
-            None
-        } else {
-            Some(isa(target, false, false)?)
-        },
-    };
-    REUSED.with_borrow_mut(|reused| reused.isas.push((key, isas.clone())));
-    Ok(isas)
 }
 
 /// Emit scalar-only CoreIR directly to a Linux x86-64 or AArch64 C-ABI object. Modules with
@@ -693,20 +649,56 @@ fn emit(
     cache: Option<&mut dyn CleanupObjects>,
     observer: &impl profile::Observer,
 ) -> Result<Object> {
+    let target = Target::from_triple(options.target)
+        .ok_or_else(|| Error::Target(format!("{}: not a Hirsel target", options.target)))?;
+    let isas = {
+        let _span = observer.enter("isa_setup");
+        reused_isas(target, options.optimize)?
+    };
+    let mut scratch = REUSED.with_borrow_mut(|reused| reused.scratch.take());
+    let result = emit_with(
+        std::borrow::Cow::Borrowed(input),
+        symbols,
+        layouts,
+        target,
+        &isas,
+        options.debug_lines,
+        object_key,
+        test_hooks,
+        observe_charge,
+        cache,
+        observer,
+        &mut scratch,
+    );
+    if let Some(scratch) = scratch {
+        REUSED.with_borrow_mut(|reused| reused.scratch = Some(scratch));
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_with(
+    input: std::borrow::Cow<'_, c::Module>,
+    symbols: &[String],
+    layouts: &[hirsel_core_layout::RecipeRow],
+    target: Target,
+    isas: &Isas,
+    debug_lines: bool,
+    object_key: hirsel_core_ids::ContentHash,
+    test_hooks: TestHooks,
+    observe_charge: bool,
+    cache: Option<&mut dyn CleanupObjects>,
+    observer: &impl profile::Observer,
+    scratch_slot: &mut Option<Compilation>,
+) -> Result<Object> {
     let setup = observer.enter("module_setup");
-    let native = c::native_layout::resolve(std::borrow::Cow::Borrowed(input), layouts);
+    let native = c::native_layout::resolve(input, layouts);
     let native = c::extent::forward_inputs(native, layouts);
     let native = c::extent::forward_moves(native, layouts);
     let native = c::specialize_stack_leaves(native, layouts);
     let input = native.as_ref();
     let failures = c::failure::Failures::with_recipes(input, layouts, |_| false);
-    let target = Target::from_triple(options.target)
-        .ok_or_else(|| Error::Target(format!("{}: not a Hirsel target", options.target)))?;
     let c_abi = target.c_abi();
-    let isas = {
-        let _span = observer.enter("isa_setup");
-        reused_isas(target, options.optimize)?
-    };
     let isa = isas.module.clone();
     let fallback = isas.fallback.as_deref();
     let object_setup = observer.enter("object_setup");
@@ -837,15 +829,13 @@ fn emit(
     };
     let glues = drop::Glues::declare(&mut object, input, layouts, c_abi, glue_linkage)?;
     let mut task_entries = task_entry::Glues::declare(&mut object, input, c_abi)?;
-    let mut scratch = REUSED
-        .with_borrow_mut(|reused| reused.scratch.take())
-        .unwrap_or_else(|| Compilation {
-            codegen: object.make_context(),
-            frontend: FunctionBuilderContext::new(),
-        });
-    let mut unwind = crate::unwind::Unwind::new(object.isa())?;
+    let scratch = scratch_slot.get_or_insert_with(|| Compilation {
+        codegen: object.make_context(),
+        frontend: FunctionBuilderContext::new(),
+    });
+    let unwind = std::cell::RefCell::new(crate::unwind::Unwind::from_cie(isas.cie.clone()));
     macro_rules! tables {
-        ($funcs:expr, $unwind:expr) => {
+        ($funcs:expr) => {
             Tables {
                 input,
                 failures: &failures,
@@ -864,8 +854,8 @@ fn emit(
                 observe_charge,
                 c_abi,
                 fallback,
-                debug: options.debug_lines,
-                unwind: std::cell::RefCell::new($unwind),
+                debug: debug_lines,
+                unwind: &unwind,
                 site_symbols: Default::default(),
                 site_constants: Default::default(),
                 runtimes: Default::default(),
@@ -873,21 +863,22 @@ fn emit(
         };
     }
     {
-        let planning = tables!(&functions, crate::unwind::Unwind::new(object.isa())?);
-        glues.emit(&mut object, &planning, observer, &mut scratch)?;
+        let planning = tables!(&functions);
+        glues.emit(&mut object, &planning, observer, scratch)?;
     }
     let glue_names = glues.plan.take().place(
         &mut object,
         &isa,
         fallback,
+        &isas.cie,
         target,
         cache,
         observer,
-        &mut scratch,
-        &mut unwind,
+        scratch,
+        &mut unwind.borrow_mut(),
     )?;
     task_entries.define_units(&mut object, input, layouts, &functions, &glues)?;
-    let tables = tables!(&functions, unwind);
+    let tables = tables!(&functions);
     drop(setup);
     let mut debug_functions = Vec::new();
     let format = target.object_format();
@@ -925,7 +916,7 @@ fn emit(
         }
         drop(build);
         tables.define(observer, &mut object, body, context)?;
-        if options.debug_lines {
+        if debug_lines {
             debug_functions.push(debug::function(
                 input,
                 f,
@@ -940,8 +931,7 @@ fn emit(
         abi::emit_public_entry(builder, &mut object, body, c_abi, public, sig);
         tables.define(observer, &mut object, functions[index], context)?;
     }
-    task_entries.emit(&mut object, &tables, observer, &mut scratch)?;
-    REUSED.with_borrow_mut(|reused| reused.scratch = Some(scratch));
+    task_entries.emit(&mut object, &tables, observer, scratch)?;
     let _write = observer.enter("object_write");
     let origin = tables.site_constants.borrow().define(&mut object, format)?;
     let mut product = object.finish();
@@ -953,9 +943,9 @@ fn emit(
             .measure(&mut product, origin)?;
     }
     write_descriptors(&mut product, &descriptor_images, format)?;
-    tables.unwind.into_inner().write(&mut product, format)?;
-    let debug = options
-        .debug_lines
+    drop(tables);
+    unwind.into_inner().write(&mut product, format)?;
+    let debug = debug_lines
         .then(|| debug::finish(input, &mut product, debug_functions, object_key, format));
     Ok(Object {
         bytes: crate::object::finish(product).map_err(error)?,
