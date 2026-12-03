@@ -231,6 +231,23 @@ class Schedule:
         return {row["target"]: json.loads(row["artifact"]) for row in self.db.execute(
             "SELECT target, artifact FROM dispatch_artifact WHERE address = ?", (address,))}
 
+    def supersede_removed(self, suites):
+        """Retire queued measurements whose suite or shard has left the catalog."""
+        with self.transaction():
+            removed = []
+            for row in self.db.execute("""
+                SELECT number, suite, shard FROM dispatch_selection
+                WHERE state = 'queued' AND phase = 'measure'
+            """):
+                suite, shard = row["suite"], row["shard"]
+                if suite not in suites or shard not in suites[suite]["shards"]:
+                    evidence = {"phase": "select", "reason": f"{suite}/{shard} removed from the active catalog"}
+                    removed.append((json.dumps(evidence), row["number"]))
+            self.db.executemany("""
+                UPDATE dispatch_selection SET state = 'terminal', outcome = 'superseded', evidence = ?
+                WHERE number = ?
+            """, removed)
+
     def plan_builds(self, head, now, canonical, canary_target, canary_sha):
         observed = self.db.execute("SELECT observed FROM dispatch_tip WHERE sha = ?", (head,)).fetchone()[0]
         wanted = {}
@@ -440,9 +457,10 @@ class Schedule:
                     raise ValueError("build receipt does not match the leased targets")
                 self.db.executemany("INSERT INTO dispatch_artifact VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
                                     [(payload["address"], label, json.dumps(output)) for label, output in artifacts.items()])
-            if outcome == "deferred-capacity" and result.get("starts_exhausted") and payload.get("fallback"):
-                # The pool has no start left today. This class tries again at its next slot;
-                # the selection itself is measured now on the fallback class.
+            if payload.get("fallback") and (
+                outcome == "deferred-capacity" and result.get("starts_exhausted")
+                or outcome == "unavailable" and result.get("cpu_class_mismatch")
+            ):
                 self.place_fallback(row, payload, now)
             elif outcome == "deferred-capacity" or (outcome == "infrastructure" and not row["retries"]):
                 self.db.execute("""
@@ -451,7 +469,7 @@ class Schedule:
             return True
 
     def place_fallback(self, row, payload, now):
-        """Queue a starved selection on its fallback class, under that class's own identity.
+        """Queue a selection on its fallback class, under that class's own identity.
 
         One selection waits per fallback class: a newer SHA takes the earliest waiting place."""
         standby = payload | payload["fallback"] | {"fallback": {}}

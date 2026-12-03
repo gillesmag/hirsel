@@ -165,7 +165,7 @@ def copy_input(source, destination):
 
 
 LAW_SOURCE = ("core/core", "core/std", "core/programs", "core/tools",
-              "tools/perf_board", "tools/perf-check-worker", "tools/toolchain-dist/hcfg.py")
+              "tools/lib", "tools/perf_board", "tools/perf-check-worker", "tools/toolchain-dist/hcfg.py")
 
 
 def stage_law_source(request, repository, work, kit, deadline):
@@ -324,6 +324,14 @@ def measure_boat(request, repository, work, deadline, receiver):
         # EX_CANTCREAT is the dispatcher out of day starts: the scheduler places the fallback class.
         return "deferred-capacity", data | {"reason": refusal(work), "phase": "admit",
                                             "starts_exhausted": status == os.EX_CANTCREAT}
+    calibration = returned / evidence / "calibration.json"
+    # Boat SSH can report a nonzero guest exit as status 1. The guest's returned
+    # calibration receipt identifies a CPU-class refusal independently of that status.
+    if not law and status in (1, os.EX_UNAVAILABLE) and calibration.is_file():
+        refused = json.loads(calibration.read_text())
+        if refused.get("status") == "unavailable":
+            return "unavailable", data | {"phase": "admit", "reason": refused["reason"],
+                                          "cpu_class_mismatch": refused.get("cpu_class_mismatch", False)}
     return MEASURE_OUTCOMES.get(status, "infrastructure"), data
 
 

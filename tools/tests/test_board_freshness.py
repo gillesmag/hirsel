@@ -2,6 +2,7 @@
 """Exercise scheduling, restart, freshness and publication against a temporary store."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -16,6 +17,133 @@ TOOLS = Path(__file__).resolve().parents[1]
 
 
 class PerfScheduleLaw(unittest.TestCase):
+    def test_isolated_boat_kits_ship_the_shared_python_helpers(self):
+        sys.path.insert(0, str(TOOLS))
+        import shutil
+        import time
+        from perf_board.deployment import LANGUAGE_SOURCE
+        from perf_canary_runner import Deadline
+        from perf_schedule_worker import LAW_SOURCE, prepare_kit
+
+        if git := os.environ.get("HIRSEL_PERF_TEST_GIT"):
+            path = os.pathsep.join((str(Path(git).resolve() / "bin"), os.environ.get("PATH", os.defpath)))
+            self.enterContext(patch.dict(os.environ, {"PATH": path}))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repository = root / "repository"
+            repository.mkdir()
+            # Keep the archive fixture small. Its Python imports are the real kit sources.
+            modules = ("perf_board/wire.py", "lib/__init__.py", "lib/atomic.py", "lib/hcfg.py")
+            for entry in dict.fromkeys((*LANGUAGE_SOURCE, *LAW_SOURCE)):
+                path = repository / entry
+                file = path if path.suffix or path.name in ("capped", "perf-check-worker") else path / "fixture"
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch()
+            for module in modules:
+                file = repository / "tools" / module
+                file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(TOOLS / module, file)
+            subprocess.run(["git", "init", "--quiet", "--template="], cwd=repository, check=True)
+            subprocess.run(["git", "add", "."], cwd=repository, check=True)
+            tree = subprocess.check_output(["git", "write-tree"], cwd=repository, text=True).strip()
+            toolchain = root / "toolchain"
+            toolchain.mkdir()
+            (toolchain / "hirsel").touch()
+            artifacts = {"//:hirsel-toolchain": {"path": str(toolchain), "sha256": "fixture", "checkout": ""}}
+            for pool, source in (("boat-law", "law-source"), ("boat", "source")):
+                with self.subTest(pool=pool):
+                    work = root / pool
+                    work.mkdir()
+                    request = {"pool": pool, "sha": tree, "id": pool, "artifacts": artifacts,
+                               "kit": [{"tree": LANGUAGE_SOURCE, "destination": "source"}]}
+                    kit = prepare_kit(request, repository, work, Deadline(time.monotonic, time.monotonic() + 10))
+                    subprocess.run(
+                        ["python3", "-I", "-c",
+                         "import sys; sys.path.insert(0, sys.argv[1]); "
+                         "from perf_board import wire; from lib import hcfg; "
+                         "assert wire.canonical({'z': 1, 'a': 2}) == b'{\"a\":2,\"z\":1}'",
+                         str(kit / source / "tools")], cwd=kit, check=True)
+
+    def test_tick_retires_removed_suites_and_shards_before_claiming_the_pool(self):
+        sys.path.insert(0, str(TOOLS))
+        from perf_schedule import Job, Schedule
+
+        runtime = runpy.run_path(str(TOOLS / "perf-schedule"))
+        sha = "1" * 40
+        jobs = [Job(suite, shard, "controller", 3600, 0, 60, owner="fixture", arguments={"external": True})
+                for suite, shard in (("laws-lock", "old"), ("laws", "old"), ("laws", "current"))]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            schedule = Schedule(root)
+            self.addCleanup(schedule.close)
+            schedule.select(sha, jobs, 3600, {sha: 0}, canonical=())
+            catalog = root / "catalog.json"
+            catalog.write_text(json.dumps({"hosts": {"controller": {}}, "suites": {"laws": {
+                "owner": "fixture", "shards": {"current": {"kind": "check", "hosts": ["controller"],
+                                                          "subjects": ["package/current"]}}}}}))
+            receiver = runtime["Receiver"](root, catalog)
+            controller = runtime["Controller"](schedule, root, receiver, clock=lambda: 3601)
+            controller.tick(None, None, jobs[-1:], {sha: 0}, canary=False)
+            active, = schedule.active()
+            self.assertEqual((active["suite"], active["shard"], active["started"]), ("laws", "current", 3601))
+            retired = list(schedule.db.execute("""
+                SELECT suite, shard, state, outcome, evidence FROM dispatch_selection WHERE shard = 'old'
+                ORDER BY number
+            """))
+            self.assertEqual([(row["state"], row["outcome"], json.loads(row["evidence"])["reason"])
+                              for row in retired],
+                             [("terminal", "superseded", f"{job.suite}/{job.shard} removed from the active catalog")
+                              for job in jobs[:2]])
+            self.assertEqual([row[0] for row in schedule.db.execute("SELECT selection FROM dispatch_attempt")],
+                             [active["selection"]])
+
+    def test_boat_cpu_class_refusal_measures_the_selection_on_its_fallback(self):
+        sys.path.insert(0, str(TOOLS))
+        from perf_schedule import Job, Schedule
+        from perf_schedule_worker import work_attempt
+
+        fallback = {"host": "i9-13900-p-core", "resource": "bazelbox-04", "reservation": {"host_id": "bazelbox-04"}}
+        job = Job("awfy", "main", "boat-zen5-4300", 3600, 0, 600, resource="boat", fallback=fallback,
+                  reservation={"cpus": {"measure": [2]}, "cpu": {"family": 26, "model": 68}})
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sys.path.insert(0, str(TOOLS.parent / "core/tools"))
+            from perf_board_guest import run
+
+            schedule = Schedule(root)
+            self.addCleanup(schedule.close)
+            sha = "1" * 40
+            schedule.select(sha, [job], 3600, {sha: 0}, canonical=())
+            boat, = schedule.claim(3600)
+            self.assertTrue(schedule.start(boat["id"], 3600))
+            kit = root / "kit"
+            kit.mkdir()
+
+            def boat_ssh(_argv, work, _deadline, **_kwargs):
+                guest = work / "perf-request.json"
+                guest.write_text(json.dumps(boat | {"evidence_output": str(work / "returned/perf-evidence")}))
+                cpu = {"model_name": "AMD EPYC", "family": 25, "model": 160}
+                with patch.dict(os.environ, {"HIRSEL_BOAT_VM_ID": "fixture"}), (
+                    patch("perf_board_guest.os.sched_getaffinity", return_value={2})
+                ), patch("perf_board_guest.sibling_cpus", return_value=[]), (
+                    patch("perf_board_guest.subprocess.run")
+                ), patch("perf_board_guest.cpu_identity", return_value=cpu):
+                    self.assertEqual(run(guest), 69)
+                return 1
+
+            with patch("perf_schedule_worker.prepare_kit", return_value=kit), (
+                patch("perf_schedule_worker.run_logged", side_effect=boat_ssh)
+            ):
+                outcome, detail = work_attempt(boat, root, root, None, [])
+            self.assertEqual(outcome, "unavailable")
+            self.assertIn("differs from the booked class", detail["reason"])
+            self.assertTrue(schedule.finish(boat["id"], outcome, 3601, detail))
+            kiln, = schedule.claim(3601)
+            self.assertEqual((kiln["host"], kiln["pool"], kiln["reservation"]),
+                             (fallback["host"], fallback["resource"], fallback["reservation"]))
+            self.assertEqual((kiln["sha"], kiln["slot"], kiln["selected"]), (sha, boat["slot"], boat["selected"]))
+            self.assertEqual(schedule.attempt(boat["id"])["state"], "terminal")
+
     def test_controller_refuses_toolchain_recipes(self):
         sys.path.insert(0, str(TOOLS))
         from perf_schedule_worker import work_attempt

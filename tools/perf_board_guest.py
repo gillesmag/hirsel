@@ -16,6 +16,10 @@ EVENTS = ("instructions:u", "cycles:u")
 SYSFS_CPU = Path("/sys/devices/system/cpu")
 
 
+class CpuClassMismatch(ValueError):
+    pass
+
+
 def cpu_identity(cpuinfo, cpu, sysfs=SYSFS_CPU):
     """Identify the silicon behind one logical CPU, including under a masked VM model name.
 
@@ -82,7 +86,7 @@ def calibrate(reservation):
         raise ValueError("the booked Kiln host is running in a VM")
     identity = cpu_identity(cpuinfo, measures[0])
     if any(cpu_identity(cpuinfo, cpu) != reservation["cpu"] for cpu in measures):
-        raise ValueError(f"guest CPU {identity} differs from the booked class")
+        raise CpuClassMismatch(f"guest CPU {identity} differs from the booked class")
     if "hostname" in reservation and reservation["hostname"] != socket.gethostname():
         raise ValueError("measurement is running on the wrong reserved host")
     governors = {}
@@ -121,7 +125,10 @@ def run(path):
     except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
         evidence = Path(request["evidence_output"])
         evidence.mkdir(parents=True, exist_ok=True)
-        (evidence / "calibration.json").write_text(json.dumps({"status": "unavailable", "reason": str(error)}))
+        refused = {"status": "unavailable", "reason": str(error)}
+        if isinstance(error, CpuClassMismatch):
+            refused["cpu_class_mismatch"] = True
+        (evidence / "calibration.json").write_text(json.dumps(refused))
         print(f"perf reservation unavailable: {error}", file=sys.stderr)
         return 75 if "slice" in request["reservation"] else 69
     vm = os.environ.get("HIRSEL_BOAT_VM_ID", socket.gethostname())

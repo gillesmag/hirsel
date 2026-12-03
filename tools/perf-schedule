@@ -175,6 +175,7 @@ class Controller:
     def tick(self, green, canary_green, jobs, distances, *, canary=True):
         now = int(self.clock())
         self.reconcile(now)
+        self.schedule.supersede_removed(self.receiver.catalog.suites)
         self.schedule.select(green, [job for job in jobs if job.suite != "row-bisect"], now, distances,
                              canary_target=CANARY_TARGET if canary else None, canary_sha=canary_green)
         for job in jobs:
