@@ -1,4 +1,59 @@
 #[test]
+fn packed_elf_units_keep_each_defined_function_in_its_own_section() {
+    use object::{Object as _, ObjectSymbol as _};
+
+    let module = text::parse(
+        "core v1\n\
+         sig g0 = (u64) -> (u64)\n\
+         inst n0 = samples@0/pack/first [] []\n\
+         inst n1 = samples@0/pack/second [] []\n\
+         fn f0 = n0 g0 {\n\
+         b0(v0: u64):\n\
+           v1: u64 = call f1 g0 (v0)\n\
+           return v1\n\
+         }\n\
+         fn f1 = n1 g0 {\n\
+         b0(v0: u64):\n\
+           return v0\n\
+         }\n",
+    )
+    .unwrap();
+    struct NoCleanup;
+    impl hirsel_core_ir::source::CleanupObjects for NoCleanup {
+        fn require(
+            &mut self,
+            _: hirsel_core_ids::ContentHash,
+            _: &mut dyn FnMut() -> std::result::Result<Vec<u8>, String>,
+        ) -> std::result::Result<(), String> {
+            panic!("word-only PACK units need no cleanup objects")
+        }
+    }
+    let bytes = hirsel_llvm_lazy::core::emit_instance(
+        &module,
+        &module.link_symbols(),
+        Target::X86_64Linux,
+        false,
+        false,
+        true,
+        false,
+        &mut NoCleanup,
+    )
+    .unwrap();
+    let file = object::File::parse(bytes.as_slice()).unwrap();
+    let mut occupied = std::collections::BTreeSet::new();
+    for symbol in file.symbols().filter(|symbol| {
+        symbol.kind() == object::SymbolKind::Text && symbol.is_definition() && symbol.size() != 0
+    }) {
+        assert!(
+            occupied.insert(symbol.section_index().unwrap().0),
+            "{} shares its text section",
+            symbol.name().unwrap()
+        );
+    }
+    assert!(occupied.len() >= 2);
+}
+
+#[test]
 fn lazy_component_preserves_exact_core_objects() {
     use object::{Object as _, ObjectSection as _, ObjectSymbol as _};
 

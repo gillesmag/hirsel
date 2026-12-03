@@ -1415,6 +1415,8 @@ extern "C" LLVMBool hirsel_llvm_emit_object(LLVMTargetMachineRef machine, LLVMMo
     hirsel_llvm::PassCost cost("object-emission", *unwrap(module));
     auto &tm = *reinterpret_cast<TargetMachine *>(machine);
     auto &m = *unwrap(module);
+    // PACK reaches sections. A live unit body must not retain its unused weak adapters.
+    if (m.getNamedMetadata("hirsel.function_sections")) tm.Options.FunctionSections = true;
     m.setDataLayout(tm.createDataLayout());
     hirsel_llvm_spill_caller_registers(module);
     SmallVector<char, 0> bytes;

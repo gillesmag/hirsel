@@ -48,9 +48,37 @@ pub(super) fn native_module(
     source: SourceEmission,
     provided: EmissionFacts<'_>,
 ) -> Result<crate::construction::NativeModule> {
+    lower_native_module(
+        module,
+        target,
+        context,
+        observe_charge,
+        source,
+        provided,
+        false,
+    )
+}
+
+#[cfg(hirsel_lazy_core)]
+fn lower_native_module(
+    module: &Module,
+    target: Target,
+    context: std::rc::Rc<crate::construction::Context>,
+    observe_charge: bool,
+    source: SourceEmission,
+    provided: EmissionFacts<'_>,
+    function_sections: bool,
+) -> Result<crate::construction::NativeModule> {
     let facts = facts_enabled();
+    let function_sections = match target.object_format() {
+        hirsel_core_layout::ObjectFormat::Elf => function_sections,
+        hirsel_core_layout::ObjectFormat::MachO => false,
+    };
     let mut native = sink::native::NativeSink::new(context);
     native.no_jump_tables = provided.no_jump_tables;
+    if function_sections {
+        native.named_metadata("hirsel.function_sections", &[]);
+    }
     emit_module(
         Cow::Borrowed(module),
         target,
@@ -63,6 +91,9 @@ pub(super) fn native_module(
     if let Some(dir) = std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE") {
         let mut text = sink::TextSink::default();
         text.no_jump_tables = provided.no_jump_tables;
+        if function_sections {
+            text.named_metadata("hirsel.function_sections", &[]);
+        }
         printed_oracle(
             std::path::Path::new(&dir),
             module,
@@ -99,7 +130,7 @@ pub fn emit_instance(
     cache: &mut dyn source::CleanupObjects,
 ) -> Result<Vec<u8>> {
     let context = std::rc::Rc::new(crate::construction::Context::new().map_err(Error::Llvm)?);
-    let mut native = native_module(
+    let mut native = lower_native_module(
         module,
         target,
         context,
@@ -116,6 +147,7 @@ pub fn emit_instance(
             no_jump_tables: pack,
             ..EmissionFacts::default()
         },
+        pack,
     )?;
     native
         .extract_cleanup(target, speed, cache)
