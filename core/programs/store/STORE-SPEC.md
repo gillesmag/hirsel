@@ -3836,6 +3836,41 @@ No claimant, janitor or reader removes another's row.
 
 **Pins come from durable state.** INDEX rows and XINDEX lists record which Places have frames in which batches. A Place attached with no frame yet pins nothing. After an election the new incarnation rebuilds the pins of `[low, the terminal fence)` before its first `low` move, reading `x-<k>`, then the INDEX of every old-incarnation batch past `covers_through` up to the fence. For a Place whose state is not in memory (sealed-pending, or held by the old incarnation), the service GETs its head on its own read lane every `idle_poll_ms` until the release rule holds. Like a follower's GET, it never decides an advance; it does apply rules (c) and (f). It is a different trigger from §12.11.6's orphan-row poll, which runs while a row stands even when the release rule already holds; one GET serves both when both are due.
 
+**Clearing a Fleet removal.** The Fleet host passes the verified FLT-10 removal
+request to the service on its private control connection, even when the Place has
+no slot or register row. It supplies the assigned prefix, StoreId, stream identity
+and exact detached removal pair and ORIGIN. The service fences further work for
+that Place, drains or fences outstanding batch creates, and reads the head after
+those writes. It checks all those bindings and the absence of ATTACH. A missing
+head (including a 404), wrong Store, failed read or different claim supplies no
+release evidence. The ordinary orphan and pin polls keep their fail-closed rule.
+
+The service applies `ClearEpoch(store, detached_epoch)` to its register and
+requires all rows for that Store to be gone. A successful row clear alone cannot
+release a batch pin. Use the existing index checkpoint to publish the complete set
+of pins still in force through the last batch that could contain this Place.
+Apply the release rule to the verified detached head. Preserve every other
+Place's obligations, including pins on the same batch. The register CAS must
+advance the revision even for a stream with no row or pin for this Place.
+It publishes the checkpoint and validates that no row for the Place remains.
+After election, rebuild covered pins from the published XINDEX pin set and
+uncovered pins from the subsequent batch INDEX rows. Frame locations in covered
+batches remain available to readers. They cannot recreate a released pin.
+
+A claimant writing a hold on a Fleet stream must verify that the Place head
+still authorizes it *after* obtaining the register validator for that write.
+Repeat this check before every merged hold retry on a new validator (§12.11.3).
+Thus the clearance CAS fences any hold authorized by the old head, even a CAS
+still in flight from another host. A stale local slot, restart or janitor close
+cannot admit this Place past its catalog's removal floor.
+
+Only the current stream holder can report the applied checkpoint to its launcher
+for attestation. The result identifies the requested removal, stream incarnation
+and committed register revision. After a lost reply or election, the current
+holder can verify the request and perform the clearance again. The catalog
+persists its signed receipt before delivery. This uses the stream's register and
+index and the Fleet catalogs. Removal writes no Bucket tombstone.
+
 **Index checkpoint**, every `index_every` batches: create `x-<k+1>`; CAS `reg` with the new `index`, `low` at the highest seq the release rule allows, and the rows rules (c) and (f) drop; then delete the objects below the new `low`. 2 Class A.
 
 **A 404 is never an end of stream by itself.** On a 404 for batch (inc, s), the reader GETs `reg` and then X's head, both issued after the 404:
@@ -3850,9 +3885,17 @@ No claimant, janitor or reader removes another's row.
 
 **Forced settle of a straggler (M9).** A pin older than `pin_ttl_s`, or any pin once the count reaches `max_pins`, is cleared by the host's janitor **only when X's head names the janitor's own stream as `live`**: it opens X streamed through the reserved slot (a claim with the open-time cut forced, bound to the observed StoreId and pair as §12.11.6's janitor binding says) and closes it, which settles. When another stream is `live`, that host's forced open-time cut owns the pin, and `Full(Pins(c))` is the backpressure. The janitor also opens and closes X, through the same reserved slot, for §12.11.6's Held row with no head task, after `hold_ms` rather than `pin_ttl_s`. **Headroom (A5):** one slot and its pin are reserved for the janitor, so `journal_slot` never gives them out and `max_pins` never refuses the janitor's own open. **Its charge:** only that slot and pin are part of the service's budget. The janitor's open of X is an ordinary Place open on its host, with the Place plan §12.9 and §12.11.12 give any streamed open, charged to the host's Place budget like any start and refusable there (`Full(Allocation(c))`, after which the janitor retries at its next trigger).
 
-**Dead and collecting streams (M9).** A host's janitor may elect on another stream S′ under the deployment's root, as a **Collecting** incarnation (`kind` 1) that serves no Place, writes no batch and acks nothing, only when:
+**Dead and collecting streams (M9).** A host's janitor may elect on another stream S′ under the deployment's root, as a **Collecting** incarnation (`kind` 1) that serves no Place, writes no batch and acks nothing, under the ordinary janitor trigger when both conditions hold:
 - it holds, or has just cut, a Place whose head names S′ in `live` or `sealed`, so S′ holds a pin it needs cleared; and
 - S′ is Serving and a row on it has carried the same token for at least `4 × hold_ms`, as seen by GETs of `S′/reg` every `idle_poll_ms` while the janitor's host holds such a Place, measured from the janitor's first observation of that token on its own monotonic clock (a live service removes an Abandoned row at once and a Held one within `idle_poll_ms + hold_ms` plus one claim, §12.11.6), or S′ is Collecting and its `rev` has been unchanged for at least `4 × hold_ms` from first observation.
+
+FLT-10 permanent stream retirement also permits a designated recovery host's
+janitor to elect Collecting on an authenticated Fleet retirement order. The order
+binds the stream root and ID, the revoked owner and the designated recovery host.
+Fleet must already have excluded future serving elections for that identity and
+confirmed the owner's external Bucket credential revocation. This election uses
+the same terminal fence and release rule, including for Places sharing batches.
+The janitor reports retirement only after the drain specified by FLT-10.
 
 The Collecting incarnation fences, rebuilds pins, then raises `low` and deletes as the release rule allows. Once every batch is gone only `probe` and `reg` remain. Rule (d) makes the election safe. Its residual is availability only, and is stated: a Serving S′ that is alive but paused for `4 × hold_ms` with an unremoved row latches `Superseded` when it resumes; its outstanding tickets end `Undecided` and no acked commit is lost (§12.11.10). A Collecting incarnation that dies is replaced by the next janitor that needs its pins.
 

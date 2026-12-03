@@ -1382,6 +1382,25 @@ the Fleet signed for that purpose.
   refuses settlement, even when its recipient table is empty. The owner can submit
   `RemovePlace(P)` on the controller's administrative `fleet.sock`. A repeated request
   reads the durable removal generation, phase and outstanding recipient count.
+  Only a catalog with complete genesis and stream histories may settle removal.
+- **Who could hold a pin.** The controller owns a ledger in `fleet@1`, outside the
+  Place and its stream roots. Before the catalog can give a seated writer or janitor
+  access to a stream for P, it needs a controller-signed grant for P, the assigned
+  node and incarnation, assignment generation, and exact stream root and
+  `HostStreamId`. The controller commits the grant before releasing it. One
+  inventory entry per (P, node, incarnation, root, stream ID) covers its grants.
+  The controller authenticates the catalog's request and checks the current
+  assignment. The host checks the grant against its actual plan before admission.
+  This covers genesis, move attempts that never bind, restarts and replacement
+  stream IDs. A claim that
+  can write a hold on the predecessor's stream requires that stream to be in P's
+  ledger as well. A retry may reuse a matching grant. A different stream requires
+  a new grant. No head, callback or successful launch is needed to record exposure.
+  The controller retains the union through moves and checkpoints. The transaction
+  that records `Removing` closes admission and freezes that union. A grant racing
+  this commit is either in the frozen set or refused. Completeness starts with
+  the first catalog declaration, before any grant. Missing provenance keeps final
+  erase closed, even for an empty table or a Place that never moved.
 - **The genesis fence.** Before authorizing any erase, the controller sends each
   outstanding recipient a signed fence for P. The catalog durably rejects assignments
   below the removal generation for that Place, including after restart or group
@@ -1426,28 +1445,58 @@ the Fleet signed for that purpose.
   the launcher. The launcher starts the installed `libexec/hirsel/store_erase` helper
   with the seat's endpoint and Bucket rights, a clock, randomness and tasks.
   A directory retirement uses the existing `DeleteStore(name, store)` request.
-  1. The eraser reads the head. A definite absence permits a standalone removal to
-     proceed to prefix cleanup after the controller authorizes the final erase. A
-     missing head cannot prove that a stream has cleared its pin.
+  1. The eraser reads the head. For unbound genesis, a definite absence can lead
+     to final prefix cleanup only after the genesis fence and proof for every
+     stream grant. Each entry requires retirement as below or a catalog attestation
+     that none of its grants was used. The catalog durably records first use
+     before admitting a stream operation and serializes that record with its
+     removal floor. It signs non-use only once the floor bars all those grants
+     permanently. The signature has its own domain and binds the grants and removal
+     generation. A missing head cannot establish non-use or clear a pin.
   2. It writes the claim's `ORIGIN` frame on the head by conditional PUT, as a
      destination's open does. A head that refuses the claim `Superseded` ends the eraser
      with that answer and nothing is erased. A head at the pair this claim installed is
      the eraser's own (a rerun). The new head is detached and has the predecessor's
-     epoch plus one. The controller durably retains the implicated stream inventory
-     across this write and restart. The detached head stays readable during cleanup. Each implicated stream
-     must acknowledge that it durably cleared its `Held` row and pin, or its host must
-     be evicted. A returning stream can observe that head and apply `ClearEpoch`
-     (STORE-SPEC §12.11). A 404, a disconnected host, or an incomplete inventory of
-     implicated streams keeps final erase closed.
-     A Fleet kernel that has never allocated a move attempt has issued writer
-     authority only to its recorded genesis recipients. If its bound incumbent is
-     among them and each recipient either proved it never launched or was evicted
-     with confirmed Bucket revocation, every possible stream host is accounted for.
-     The controller rereads the pinned Store and checks the removal permit's attempt
-     and successor epoch before recording the final order. A kernel with move
-     history needs separate evidence for its stream hosts.
-  3. Once all implicated streams have cleared or been evicted, the controller authorizes
-     the single eraser to finish. It verifies its installed removal head again. It
+     epoch plus one. The eraser leaves this head readable. The controller verifies
+     the pinned StoreId, successor pair, absence of ATTACH and `ORIGIN` matching
+     its removal permit's class and attempt. It records that observation with the
+     removal generation and sends a signed clearance request to every frozen entry.
+     It resends outstanding requests after restart, including to a host that has
+     since dropped the group. The request names the enrolled prefix and StoreId.
+  3. For each entry the controller requires one of these durable proofs.
+     - For clearance, the host catalog floors stream admission for P at the removal
+       generation, including after restart. Its launcher obtains the Store helper's
+       durable clearance for the requested stream (STORE-SPEC §12.11.8). Only then
+       may the catalog attest `StreamClearReceipt` under its enrolled key, in a
+       signature domain distinct from fence and erase. Signed fields are the Fleet
+       identity, P, StoreId, node and catalog incarnation from the grant, stream
+       root and ID, removal generation, detached pair and ORIGIN attempt, and the
+       stream incarnation and register revision that committed clearance. A rebooted
+       catalog may answer for its own earlier grant incarnation under the same
+       enrolled key after its current helper clears that stream. The link relays
+       the receipt. The controller verifies the signer and every binding
+       against the pending request and records the receipt once under that entry.
+     - For retirement, the controller records the node's roster `Revoked` revision
+       and the owner's matching local `ConfirmBucketRevoked` as for the genesis
+       fence. It also permanently withdraws the stream identity from admission and
+       requires an enrolled recovery host's catalog attestation for that exact
+       entry and removal. Its Store helper must fence the old writer by a Collecting
+       election, verify the terminal batch fence and empty register rows, and observe
+       `low` past the last data batch of every fenced incarnation. Other Places'
+       pins still govern that advance. The controller records the recovery signer's
+       identity and the register revision with the retirement proof. A revoked
+       node alone cannot retire a stream whose batches still need collection.
+
+     The controller rechecks the exact detached head, then records one signed
+     `FinishErase` order and its designated eraser durably before dispatch. The
+     same rule applies at every move count. A proven empty inventory satisfies
+     the stream barrier immediately.
+
+     With any entry outstanding, `remove --wait` and its JSON result report
+     `Removing`, the removal generation and the pending node, incarnation and
+     stream ID for each entry, including on wait timeout. An offline host can
+     return and clear against the same head. Time offline never closes its entry.
+  4. The designated eraser verifies its installed removal head again. It
      lists the prefix and erases every object but the head, repeating until a list
      names the head alone. It erases the head last, then lists once more and erases what
      that names.
@@ -1589,3 +1638,32 @@ Three points reach below Fleet, and each slice that depends on one names it.
    for a removed Place number is refused; a host-local retire with `Delete` leaves every
    object of the prefix. The kernel cases join `hirsel fleet sim` (T0). Depends on slices
    1 and 4 and on points 2 and 3.
+
+   The implementation must demonstrate each removal law red first.
+
+   - `fleet_stream_grant_precedes_use` races the first grant with removal and
+     crashes the controller on either side of commit. A host cannot create a
+     hold or pin with an unrecorded grant. Failed moves, changed stream IDs and
+     checkpoint/reopen preserve every granted identity. Missing provenance blocks
+     final erase even when the ledger reads empty.
+   - `fleet_remove_waits_for_historical_stream` moves P from its standalone
+     genesis host through stream hosts A, B and C. Satisfy the genesis fence and
+     checkpoint away A's sealed tail while A is offline with a pin. Restart
+     the controller after detach. Check that the detached head remains readable,
+     the operator's outstanding list names A, and the eraser
+     receives no final order. After A returns and clears, the same removal finishes
+     with an empty prefix. A moved standalone Place with a proven empty ledger
+     also finishes. Verify the last delete is the head and the final list is empty.
+   - `fleet_stream_clearance_survives_election` shares a batch with a second
+     Place and delays a pre-detach hold. Crash after row removal, after durable
+     pin release and before receipt delivery. Redelivery finishes once. After
+     head erase, a fresh stream election rebuilds only the second Place's pin
+     and its acknowledged data remain readable. A 404, wrong Store or unreadable
+     head before clearance produces neither a release nor a receipt.
+   - `fleet_finish_erase_requires_stream_proofs` delivers forged, stale,
+     wrong-stream and duplicate receipts while one entry is outstanding. None
+     releases that entry. Exercise roster eviction alone, credential revocation
+     alone and a still-pinned retired host's stream. Only the complete retirement
+     proof closes it. Change the head before final dispatch or erasure and observe
+     zero deletes. With all proofs and the matching head, crash and redeliver the
+     final order and observe one settlement.
