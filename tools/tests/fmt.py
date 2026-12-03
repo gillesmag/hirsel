@@ -29,6 +29,12 @@ BUCK_INPUTS = {
     'root//:hirsel-cli-bin-hirsel': ['crates/hirsel-core-rt/src/runtime.rs', 'crates/hirsel-cli/src/args.rs',
                                      'crates/hirsel-config-schema/src/launch.rs'],
     'root//:hirsel-config-schema': ['crates/hirsel-config-schema/src/launch.rs'],
+    'root//:hirsel-core-rt-archives-darwin-import-law': [
+        'crates/hirsel-core-rt/src/lib.rs', 'crates/hirsel-rt-host/src/lib.rs',
+        'crates/hirsel-core-layout/src/show/abort.c', 'tools/buck2/runtime_parts.py',
+        'tools/native-toolchain/darwin/libSystem.symbols',
+        'tools/buck2/native-toolchain/darwin_import_law.py',
+    ],
 }
 GATED = ('static-PIE openat2 suite', 'launch settings reference', 'API signatures')
 
@@ -78,7 +84,7 @@ if sys.argv[1:4] == ['uquery', '--json', 'inputs(deps(%s))']:
  print(json.dumps({target: INPUTS[target] for target in sys.argv[4:]}))
 elif sys.argv[1] == 'uquery':
  print(json.dumps({'root//:test': {'crate_root': 'src/lib.rs', 'edition': '2024'}}))
-elif sys.argv[1:] == ['test', '//:hirsel-core-rt-archives-darwin-import-law']:
+elif sys.argv[1:] == ['test', 'root//:hirsel-core-rt-archives-darwin-import-law']:
  print('Darwin archive import law')
  sys.exit(int(os.environ.get('FIXTURE_IMPORT_STATUS', '0')))
 else:
@@ -217,7 +223,7 @@ sys.exit(index.read_text() != 'current')
         with patch.dict(os.environ, {'FIXTURE_PARSER_STATUS': '0'}):
             status, output = self.run_fmt_result('--check', '--full-tree')
         self.assertEqual(status, 0)
-        for check in GATED + ('parser corpus',):
+        for check in GATED + ('Darwin archive import law', 'parser corpus'):
             self.assertIn(check, output)
 
     def test_change_to_what_a_gated_check_reads_runs_it_and_its_red_fails(self):
@@ -253,21 +259,52 @@ sys.exit(index.read_text() != 'current')
                     self.assertEqual((status != 0, check in output), (check in gated, check in gated), output)
 
     def test_archive_inputs_run_darwin_import_law_and_propagate_its_failure(self):
-        paths = ('src/lib.rs', 'crates/hirsel-core-rt/src/runtime.c',
-                 'tools/buck2/runtime_parts.py', 'Cargo.toml', 'tools/buck2/defs.bzl',
-                 'tools/native-toolchain/darwin/libSystem.symbols')
-        for index, path in enumerate(paths):
+        paths = (*BUCK_INPUTS['root//:hirsel-core-rt-archives-darwin-import-law'],
+                 'Cargo.lock', 'tools/buck2/runtime_archives.bzl', 'tools/buck2/distribution_gates.py',
+                 'tools/native-toolchain/apple-targets.json', 'tools/toolchain-dist/product.hcfg',
+                 'third-party/fixups/aws-lc-sys/fixups.toml')
+        for path in paths:
             with self.subTest(path=path):
-                self.write(path, 'changed\n')
-                args = ('--check',) if index % 2 == 0 else ('--darwin-import-law',)
-                with patch.dict(os.environ, {'FIXTURE_IMPORT_STATUS': '9'}):
-                    status, output = self.run_fmt_result(*args)
-                self.assertEqual((status, sorted(output.strip().splitlines())),
-                                 (9, ['Darwin archive import law', 'fmt: fail']))
-                if path == 'src/lib.rs':
-                    self.git('checkout', 'HEAD', '--', path)
-                else:
-                    (self.root / path).unlink()
+                changed = self.write(path, 'changed\n')
+                try:
+                    with patch.dict(os.environ, {'FIXTURE_IMPORT_STATUS': '9'}):
+                        status, output = self.run_fmt_result('--check')
+                    self.assertEqual(status, 9, output)
+                    self.assertIn('Darwin archive import law', output)
+                finally:
+                    changed.unlink()
+
+    def test_unrelated_sources_skip_darwin_import_law(self):
+        for path in ('crates/hirsel-cli/src/args.rs', 'bench/store-transfer/costs.c',
+                     'tools/buck2/native-toolchain/apple_sysroot.c', 'tools/native-toolchain/wasm32/crc.cpp'):
+            with self.subTest(path=path):
+                changed = self.write(path, 'changed\n')
+                try:
+                    with patch.dict(os.environ, {'FIXTURE_IMPORT_STATUS': '9'}):
+                        status, output = self.run_fmt_result('--check')
+                    self.assertEqual(status, 0, output)
+                    self.assertNotIn('Darwin archive import law', output)
+                    if path == 'crates/hirsel-cli/src/args.rs':
+                        self.assertIn('API signatures', output)
+                finally:
+                    changed.unlink()
+
+    def test_moving_a_file_out_of_the_runtime_src_glob_runs_darwin_import_law(self):
+        path = 'crates/hirsel-core-rt/src/old/module.rs'
+        self.write(path, 'fn f() {}\n')
+        self.git('add', path)
+        self.git('commit', '-qm', 'runtime module')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.git('mv', path, 'unrelated.rs')
+        with patch.dict(os.environ, {'FIXTURE_IMPORT_STATUS': '9'}):
+            status, output = self.run_fmt_result('--check')
+        self.assertEqual(status, 9, output)
+        self.assertIn('Darwin archive import law', output)
+
+    def test_direct_darwin_import_law_runs_without_changed_paths(self):
+        with patch.dict(os.environ, {'FIXTURE_IMPORT_STATUS': '9'}):
+            status, output = self.run_fmt_result('--darwin-import-law')
+        self.assertEqual((status, sorted(output.splitlines())), (9, ['Darwin archive import law', 'fmt: fail']))
 
     def test_noncanonical_changed_case_fails_with_and_without_check(self):
         case = self.write('core/front/cases/case.hirsel', 'fn f(){1}')

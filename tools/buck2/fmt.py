@@ -54,17 +54,14 @@ SOURCE_ROOTS = ('core/core', 'core/std', 'core/front/cases', 'core/programs/m1',
 PROGRAM_ROOT = 'core/programs'
 BYTE_SENSITIVE_FIXTURES = {'core/front/fixtures/slots-needs-drop.hirsel'}
 FIXTURE_EXPECTATION = re.compile(r'^\s*//\s*expect:\s*(?:refuse|gap|resource)\b', re.MULTILINE)
-DARWIN_IMPORT_INPUTS = (
-    '*.rs', '*.c', '*.cc', '*.cpp', '*.cxx', '*.h', '*.hh', '*.hpp', '*.S', '*.s', '*.inc',
-    '*.a', 'Cargo.toml', '**/Cargo.toml', 'Cargo.lock', '.cargo', 'rust-toolchain.toml',
-    'BUCK', '**/BUCK', '*.bzl', '.buckconfig', '.buckroot',
-    'tools/native-toolchain/darwin', 'tools/native-toolchain/apple-targets.json',
-    'tools/native-toolchain/llvm-23.lock', 'tools/buck2/native-toolchain', 'tools/buck2/toolchains',
-    'tools/buck2/runtime_parts.py', 'tools/buck2/build_script_inputs.py', 'tools/buck2/cargo_units.py',
-    'tools/buck2/sync.py', 'tools/buck2/distribution_gates.py', 'tools/buck2/production-features.json',
-    'tools/buck2/pins.json', 'tools/buck2/toolchain-lock.json', 'tools/buck2/llvm-cxx-headers-lock.json',
-    'tools/buck2/prelude_overlay.py', 'tools/toolchain-dist/product.hcfg',
-    ':(exclude)*.md',
+DARWIN_IMPORT_LAW = 'root//:hirsel-core-rt-archives-darwin-import-law'
+# Sources of the generated graph and toolchains that Buck cannot name as target inputs.
+DARWIN_GRAPH_ROOTS = (
+    '.cargo', 'rust-toolchain', 'third-party/fixups', 'third-party/reindeer.toml',
+    'tools/native-toolchain/apple-targets.json', 'tools/native-toolchain/darwin/zig-headers.lock.json',
+    'tools/native-toolchain/dist-sysroot.lock.json', 'tools/native-toolchain/llvm-23.lock',
+    'tools/native-toolchain/llvm_lock.py', 'tools/native-toolchain/native.lock.json',
+    'tools/toolchain-dist/product.hcfg',
 )
 # What defines every Buck target, beside the sources `buck2 uquery inputs()` names: build files,
 # Cargo manifests sync.py turns into BUCK, and the toolchains and prelude prepare.py materializes
@@ -112,6 +109,14 @@ class Change:
         self.paths = paths
         self.inputs = None
 
+    def target_inputs(self, targets):
+        if self.inputs is None:
+            query = subprocess.run([str(BUCK2), 'uquery', '--json', 'inputs(deps(%s))',
+                                    OPENAT2_SUITE, COMPILER, LAUNCH_SETTINGS, DARWIN_IMPORT_LAW],
+                                   cwd=ROOT, check=True, capture_output=True, text=True)
+            self.inputs = {target: set(paths) for target, paths in json.loads(query.stdout).items()}
+        return set().union(*(self.inputs[target] for target in targets))
+
     def reads(self, targets=(), roots=()):
         """Whether the change touches a path a check reads: the Buck inputs of `targets` with the build
         graph that defines them, or a path under `roots`."""
@@ -119,12 +124,7 @@ class Change:
             return True
         if not self.paths:
             return False
-        if targets and self.inputs is None:
-            query = subprocess.run([str(BUCK2), 'uquery', '--json', 'inputs(deps(%s))',
-                                    OPENAT2_SUITE, COMPILER, LAUNCH_SETTINGS],
-                                   cwd=ROOT, check=True, capture_output=True, text=True)
-            self.inputs = {target: set(paths) for target, paths in json.loads(query.stdout).items()}
-        sources = set().union(*(self.inputs[target] for target in targets)) if targets else set()
+        sources = self.target_inputs(targets) if targets else set()
         return any(path in sources or any(under(path, root) for root in roots)
                    or (targets and build_graph(path)) for path in self.paths)
 
@@ -152,14 +152,29 @@ def config_projection(path, schema='--auto'):
     return hcfg.projected(ROOT / path, schema, projections=hcfg.projection_path(ROOT))
 
 
+def darwin_import_changed(change):
+    if change.paths is None:
+        return True
+    if not change.paths:
+        return False
+    for path in map(Path, change.paths):
+        if (path.name in BUILD_GRAPH_NAMES or path.suffix == '.bzl'
+                or (path.parent == Path('tools/buck2') and path.suffix in {'.py', '.json'})
+                or any(under(path, root) for root in DARWIN_GRAPH_ROOTS)):
+            return True
+    inputs = change.target_inputs((DARWIN_IMPORT_LAW,))
+    if not inputs.isdisjoint(change.paths):
+        return True
+    # A deleted file drops out of Buck's current src glob. Retain the src roots
+    # of the crates in the graph for deletions and the old side of a rename.
+    missing = {Path(path).parts[:3] for path in change.paths if not (ROOT / path).is_file()}
+    return bool(missing) and any(parts[:1] == ('crates',) and parts[2:3] == ('src',) and parts[:3] in missing
+                                 for parts in (Path(path).parts for path in inputs))
+
+
 def check_darwin_import_law():
-    base = git_output('merge-base', 'HEAD', 'origin/main').strip()
-    changed = (git_output('diff', '--name-only', '--no-renames', '-z', base, '--', *DARWIN_IMPORT_INPUTS)
-               or git_output('ls-files', '--others', '--exclude-standard', '-z', '--', *DARWIN_IMPORT_INPUTS))
-    if not changed:
-        return 0
     return subprocess.run(
-        [str(BUCK2), 'test', '//:hirsel-core-rt-archives-darwin-import-law'], cwd=ROOT).returncode
+        [str(BUCK2), 'test', DARWIN_IMPORT_LAW], cwd=ROOT).returncode
 
 
 def manifest_paths():
@@ -352,10 +367,11 @@ def run(argv):
         status = apple_check.check() or status
     if status:
         return status
-    status = check_darwin_import_law()
-    if status:
-        return status
     change = Change(changed_paths() if changed_only else None)
+    if darwin_import_changed(change):
+        status = check_darwin_import_law()
+        if status:
+            return status
     if '--check' in flags and change.reads((OPENAT2_SUITE,)):
         status = subprocess.run([str(BUCK2), 'test', '-j4', OPENAT2_SUITE],
                                 cwd=ROOT).returncode
