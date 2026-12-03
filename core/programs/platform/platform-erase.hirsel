@@ -2,7 +2,7 @@
 // A launcher event for any other Place, generation or phase cannot complete this job.
 type SeatRemoval: codec + send {
     group: String,
-    group_incarnation: u64,
+    group_incarnation: Option[u64],
     node: u64,
     incarnation: u64,
     generation: u64,
@@ -44,9 +44,11 @@ fn dispatch_seat_erase(h: Host, a: Assignment, job: SeatRemoval, mut out: List[l
         }
         return node_view(h)
     }
-    if let Some(g) = group_row(h, a.group)? {
-        if g.incarnation == job.group_incarnation {
-            return node_view(h)
+    if let Some(incarnation) = job.group_incarnation {
+        if let Some(g) = group_row(h, a.group)? {
+            if g.incarnation == incarnation {
+                return node_view(h)
+            }
         }
     }
     let Some(coords) = fleet_bucket(h) else {
@@ -105,36 +107,50 @@ fn remove_assignment(mut h: Host, a: Assignment, raw: Bytes, signature: Bytes, m
     if claim.step == FinishErase && claim.store != None {
         return Error(Denied("awaiting detached head"))
     }
-    let Some(group) = group_row(h, a.group)? else {
-        return Error(Unknown)
-    }
-    if option.is_some(group.class) {
-        return Error(Denied("Place class owns child retirement"))
-    }
-    if let Some(floor) = st(store.get(reader, snap, h.t.genesis_floors, a.place))? {
-        if floor > a.generation {
-            return Error(Stale(floor))
+    let made = store.run(mut h.db, None,
+        (store.copy_env(h.t), store.copy_env(a), store.copy_env(raw)), fn(mut tx, e) -> Result[(
+        SeatRemoval, Option[(GroupRow, bool)]), Refused] {
+        let t = view e.0
+        let order = view e.1
+        let group = st(store.fetch(tx, t.groups, order.group))? ?=> |_| Unknown
+        if option.is_some(group.class) {
+            return Error(Denied("Place class owns child retirement"))
         }
-    }
-    if let Some(assignment) = st(store.get(reader, snap, h.t.assignments, a.group))? {
-        if assignment.place != a.place {
-            return Error(Place(assignment.place))
+        if let Some(floor) = st(store.fetch(tx, t.genesis_floors, order.place))? {
+            if floor > order.generation {
+                return Error(Stale(floor))
+            }
         }
-        if assignment.generation >= a.generation {
-            return Error(Stale(assignment.generation))
+        let mut retired: Option[(GroupRow, bool)] = None
+        let mut group_incarnation: Option[u64] = None
+        // An assignment survives group removal. Its Place and group incarnation
+        // must still match before this erase job can retire a local group.
+        if let Some(seated) = st(store.fetch(tx, t.assignments, order.group))? {
+            if seated.place != order.place {
+                return Error(Place(seated.place))
+            }
+            if seated.generation >= order.generation {
+                return Error(Stale(seated.generation))
+            }
+            if group.incarnation == seated.group_incarnation {
+                group_incarnation = Some(group.incarnation)
+                retired = Some(retire_rows(mut tx, t, order.group, Keep)?)
+            }
         }
-    }
-    let job = SeatRemoval(group: clone(a.group), group_incarnation: group.incarnation, node: a.node,
-        incarnation: a.incarnation, generation: a.generation, claim: clone(raw), done: false)
-    let env = (take table, store.copy_env(h.t.genesis_floors), a.place, store.copy_env(job))
-    let retired = remove_turn(mut h, a.group, Keep, take env, fn(mut tx, e) -> Result[(),
-        store.Error] {
-        store.put(mut tx, e.1, e.2, e.3.generation)?
-        store.put(mut tx, e.0, e.2, clone(e.3))
-    })?
+        let job = SeatRemoval(group: clone(order.group), group_incarnation, node: order.node,
+            incarnation: order.incarnation, generation: order.generation, claim: clone(e.2),
+            done: false)
+        st(store.put(mut tx, t.genesis_floors, order.place, order.generation))?
+        st(store.put(mut tx, t.seat_removals, order.place, clone(job)))?
+        Ok((take job, take retired))
+    })
+    let (job, retired) = decided(mut h, take made)?
     synced(mut h)?
-    for req in retired {
-        list.push(mut out, clone(req))
+    if let Some((g, gone)) = retired {
+        for req in removed_requests(mut h, a.group, g, gone) {
+            list.push(mut out, clone(req))
+        }
+        sync_edge_routes(mut h, false, mut out)
     }
     dispatch_seat_erase(h, a, job, mut out)
 }

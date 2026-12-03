@@ -799,6 +799,9 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
             dispatched = seat.prefix == "f/place/2/" && seat.bucket == "places" && payload ==
                 encoded
         }
+        if let Close(g) | Retire(g) = req {
+            expect(g.name != "a", "erasing a remote Place retired an unrelated same-name group")
+        }
     }
     expect(dispatched, "catalog never dispatched the signed seat deletion to the launcher")
     let _ = event(mut h, SeatStoreDeleted(2, 1, clone(encoded)), now)

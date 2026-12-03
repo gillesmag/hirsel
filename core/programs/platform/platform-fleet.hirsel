@@ -36,6 +36,7 @@ type AssignmentRow: codec + send {
     place: u64,
     incarnation: u64,
     generation: u64,
+    group_incarnation: u64,
     journal_store: Option[store.StoreId],
     restored: Option[operator.RestoredSeat],
 }
@@ -941,7 +942,7 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.Re
     let bucket_host = option.is_some(fleet_bucket(h))
     let credentials = h.policy.bucket_credential != None
     let row = AssignmentRow(place: a.place, incarnation: a.incarnation, generation: a.generation,
-        journal_store: None, restored: clone(restored))
+        group_incarnation: 0u64, journal_store: None, restored: clone(restored))
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(a.group), store.copy_env(row), store.copy_env(
@@ -1011,6 +1012,7 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.Re
                 return Error(Busy(w.gen))
             }
             let mut assignment: AssignmentRow = clone(call_env.1)
+            assignment.group_incarnation = found.incarnation
             if let Some(seat) = view assignment.restored {
                 assignment.journal_store = Some(store.StoreId(hi: seat.hi, lo: seat.lo))
             } else if let Some(prior) = recorded {

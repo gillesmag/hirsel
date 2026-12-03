@@ -829,6 +829,17 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
     let Error(Denied(_)) = remove(mut r.h, child, Keep) else {
         fail("the group retirement transaction bypassed the approved class policy")
     }
+    let removing = Assignment(group: clone(child), place: 41u64, node: 7u64, incarnation: 1u64,
+        generation: 2u64)
+    let claim = EraseClaim(designation: 1u64, step: FinishErase, store: None, auth: store.ClaimAuth(
+        expect: None, expect_progress: None, attempt: b"0123456789abcdef", class: Permit))
+    let codec: std.codec.Codec[EraseClaim] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut raw, claim))
+    let erase_sig = fleet_signed_by_key(rnd, remove_message(removing, raw))
+    link_send(mut r, 34u64,
+        RemoveAsk(clone(child), 41u64, 7u64, 1u64, 2u64, take raw, take erase_sig))
+    expect(errored(r, 34u64, DeniedClass), "a signed erase order bypassed the class retirement")
     expect(is_existing(ensure_of(mut r, "key", "seed"), child) && owed(r) == "",
         "refused retirement changed the child")
     expect(replied(place_served(mut r, remove_request("key", within("another", ""))), 4u8),
