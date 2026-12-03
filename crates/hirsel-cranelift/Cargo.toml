@@ -19,6 +19,5 @@ gimli = { version = "=0.33.0", default-features = false, features = ["write", "s
 [dev-dependencies]
 tempfile = "3"
 cranelift-codegen = { version = "=0.136.3", default-features = false, features = ["timing"] }
-hirsel-intern = { path = "../hirsel-intern" }
 hirsel-core-eval = { path = "../hirsel-core-eval" }
 hirsel-guard = { path = "../hirsel-guard" }

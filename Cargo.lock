@@ -1169,7 +1169,6 @@ dependencies = [
  "hirsel-guard",
  "hirsel-host-tools",
  "hirsel-http",
- "hirsel-intern",
  "hirsel-launch",
  "hirsel-llvm-lazy",
  "hirsel-mod",
@@ -1185,7 +1184,6 @@ dependencies = [
  "hirsel-test-runner",
  "httparse",
  "libc",
- "mimalloc",
  "miniz_oxide",
  "object 0.40.0",
  "quinn",
@@ -1545,7 +1543,6 @@ dependencies = [
  "hirsel-core-ir",
  "hirsel-core-layout",
  "hirsel-core-materialize",
- "hirsel-core-net",
  "hirsel-core-resolve",
  "hirsel-core-syntax",
  "hirsel-cranelift",
@@ -1628,7 +1625,6 @@ dependencies = [
  "hirsel-core-ir",
  "hirsel-core-layout",
  "hirsel-guard",
- "hirsel-intern",
  "tempfile",
 ]
 

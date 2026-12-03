@@ -12,7 +12,7 @@ harness = false
 
 [features]
 default = ["mimalloc"]
-mimalloc = ["dep:mimalloc", "hirsel-core-driver/default"]
+mimalloc = ["hirsel-core-driver/mimalloc"]
 
 [dependencies]
 hirsel-test-runner = { path = "../hirsel-test-runner" }
@@ -46,7 +46,6 @@ hirsel-code = { path = "../hirsel-code" }
 hirsel-core-rt = { path = "../hirsel-core-rt", features = ["record"] }
 hirsel-rt-host = { path = "../hirsel-rt-host", features = ["record"] }
 hirsel-pack = { path = "../hirsel-pack" }
-mimalloc = { version = "=0.1.52", default-features = false, features = ["override"], optional = true }
 rustc-hash = "2"
 rustix = { version = "1.1.6", features = ["fs"] }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
@@ -60,7 +59,6 @@ hirsel-core-eval = { path = "../hirsel-core-eval" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compute-run"] }
 hirsel-llvm-lazy = { path = "../hirsel-llvm-lazy" }
-hirsel-intern = { path = "../hirsel-intern" }
 hirsel-guard = { path = "../hirsel-guard" }
 libc = { version = "0.2", default-features = false }
 serde = { version = "1", features = ["derive", "rc"] }

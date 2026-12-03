@@ -41,8 +41,6 @@ hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-stack = { path = "../hirsel-stack" }
 libc = { version = "0.2", default-features = false }
-ring = "=0.17.14"
-zeroize = "=1.9.2"
 hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-observation-format = { path = "../hirsel-observation-format", optional = true }
 hirsel-tape-format = { path = "../hirsel-tape-format", optional = true }
@@ -55,6 +53,8 @@ hirsel-test-platform = { path = "../hirsel-test-platform" }
 hirsel-rt-kernel = { path = "../hirsel-rt-kernel", features = ["unit-check"] }
 hirsel-rt-host = { path = "../hirsel-rt-host", features = ["unit-check"] }
 tempfile = "3"
+ring = "=0.17.14"
+zeroize = "=1.9.2"
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 hirsel-guard = { path = "../hirsel-guard" }
 bumpalo = "=3.20.3"
