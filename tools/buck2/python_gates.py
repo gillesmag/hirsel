@@ -258,7 +258,8 @@ def python_gates(out, reads, root):
     python_units = [
         ("test-config-exporter-cache", "tools/tests/config_exporter_cache.py",
          ["//tools/buck2:bootstrap_config_exporter.py", "//tools/buck2:bootstrap_store.py", "//tools/buck2:rust_environment.py",
-          "//tools/buck2:build_script_inputs.py", "//tools/buck2:compiler_source.py", "//tools/toolchain-dist:hcfg.py"]),
+          "//tools/buck2:build_script_inputs.py", "//tools/buck2:compiler_source.py",
+          *(tools_lib_map[f"tools/lib/{name}"] for name in ("__init__.py", "hashutil.py", "hcfg.py"))]),
         ("test-merging", "tools/tests/merging.py", ["//tools/buck2:merging.py"]),
         ("test-native-toolchain", "tools/tests/native_toolchain.py",
          ["//tools/buck2/native-toolchain:unpack-source", "tools/native-toolchain/engine_llvm.py",

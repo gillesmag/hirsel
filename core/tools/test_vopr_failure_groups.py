@@ -420,7 +420,10 @@ print(json.dumps({"tests": rows}))
             source = (work / "runner_calls.hirsel").read_text()
         self.assertEqual(entries.keys(), laws.keys())
         self.assertIn("fn campaign_law_calls_session_mismatch(tasks: Tasks, seed_grant: Env, trace_sink: Telemetry)", source)
-        self.assertIn("let verdict = law_calls_session_mismatch(time, provide.random(seed), tasks, network, trace_sink)", source)
+        self.assertIn("let verdict = law_calls_session_mismatch(time, provide.random(seed), tasks, "
+                      "network, ProvidedSockets, trace_sink)", source)
+        self.assertIn("let verdict = law_calls_two_streams(time, provide.random(seed), tasks, "
+                      "network, ProvidedSockets, trace_sink)", source)
 
     def test_a_pinned_member_is_staged_at_its_pinned_commit(self):
         # The pinset binds the first commit; the branch tip renames the law, so

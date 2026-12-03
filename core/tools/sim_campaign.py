@@ -42,6 +42,7 @@ RUNNER_ARGUMENTS = {
     'Clock': 'time',
     'Tasks': 'tasks',
     'Random': 'provide.random(seed)',
+    'runner.WireSockets': 'ProvidedSockets',
     'Telemetry': 'trace_sink',
 }
 SEEDED_TEST = re.compile(r'^@test\s+fn (\w+)\(([^)]*)\)', re.M)

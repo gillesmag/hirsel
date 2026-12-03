@@ -16,7 +16,8 @@ SOURCE = Path('crates/leaf/value')
 BUILD_INPUT = Path('core/programs/platform/host-settings.hirsel')
 TOOLS = ('tools/buck2/bootstrap_config_exporter.py', 'tools/buck2/bootstrap_store.py',
          'tools/buck2/rust_environment.py', 'tools/buck2/build_script_inputs.py',
-         'tools/buck2/compiler_source.py', 'tools/toolchain-dist/hcfg.py')
+         'tools/buck2/compiler_source.py', 'tools/lib/__init__.py',
+         'tools/lib/hashutil.py', 'tools/lib/hcfg.py')
 
 CARGO = '''import json, os, pathlib, sys
 
