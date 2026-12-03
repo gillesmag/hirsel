@@ -3,6 +3,48 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 #[test]
+fn concurrent_pack_readers_share_one_decoded_chunk() {
+    let fixture = Fixture::leaf();
+    let pair = fixture.recipe.bodies[0];
+    let body = &fixture.objects[&ObjectKey {
+        kind: ObjectKind::Body,
+        hash: pair.body.hash,
+    }];
+    let annex = &fixture.objects[&ObjectKey {
+        kind: ObjectKind::Annex,
+        hash: pair.annex.hash,
+    }];
+    let mut builder = hirsel_core_ir::normal::PackedClosureBuilder::default();
+    builder.add_body(pair.body.hash, body, annex).unwrap();
+    let compressed = packed::compress_pack(&builder.encode()).unwrap();
+    let kind = ObjectKind::Body;
+    let hash = kind.hash(&compressed);
+    let len = compressed.len() as u64;
+    let source = BodySource::bundle(
+        [(ObjectKey { kind, hash }, Arc::from(compressed))].into(),
+        &[ObjectRef { hash, len }],
+    );
+    let ready = std::sync::Barrier::new(4);
+    let packs = std::thread::scope(|scope| {
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    ready.wait();
+                    source.load_pack(0).unwrap()
+                })
+            })
+            .collect();
+        readers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert!(packs.iter().all(|pack| Arc::ptr_eq(pack, &packs[0])));
+    source.clear_pack_cache();
+    assert!(!Arc::ptr_eq(&source.load_pack(0).unwrap(), &packs[0]));
+}
+
+#[test]
 fn retained_serve_entry_releases_its_wire_debit() {
     let mut fixture = Fixture::leaf();
     let pair = fixture.recipe.bodies[0];

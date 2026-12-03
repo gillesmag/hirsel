@@ -435,74 +435,87 @@ impl Members {
             source.clear_pack_cache();
             crate::working_sets::release_unused_pages();
         }
-        let emitted = hirsel_guard::in_order(
-            misses,
-            |(index, key, optimized, identity, pending, imports)| {
-                let _phase = crate::meter::trace::span("Place unit emit");
-                let mut required = place_objects::Required::new(&cleanups, optimized);
-                let (mut module, annex, code) = pending.into_parts()?;
-                let added = bind_module(&mut module, &annex, Some(&identity.symbol()));
-                let sites = binding::Bound::of(&annex, Some(added));
-                drop(annex);
-                let symbols = module.link_symbols();
-                let object = hirsel_guard::with_memory_context(
-                    format!("emitting Place member {}", identity.definition),
-                    || {
-                        crate::native::emit_bound(
-                            Cow::Owned(module),
-                            (symbols, &imports),
-                            options,
-                            code.body.hash,
-                            &identity,
-                            &mut required,
-                            None,
-                        )
-                    },
-                )
-                .map_err(|message| NativeStop::Emit {
-                    definition: identity.definition.clone(),
-                    message,
-                })?;
-                let written = place_objects::write(
-                    store,
-                    key,
-                    &object.bytes,
-                    &required.definitions,
-                    sites.anchored.clone(),
-                )?;
-                let large = !retain && object.bytes.len() >= 1 << 20;
-                let member = match (retain, written) {
-                    (false, Some(bare)) => {
-                        drop(object);
-                        PlaceMember::Blob(bare)
+        // A batch shares the cached pack until its final emitter returns.
+        let mut misses = misses.into_iter().peekable();
+        let mut emitted_count = 0;
+        while let Some(first) = misses.next() {
+            let pack = first.4.pack();
+            let mut batch = vec![first];
+            while let Some(next) =
+                misses.next_if(|next| published.is_none() || next.4.pack() == pack)
+            {
+                batch.push(next);
+            }
+            let emitted = hirsel_guard::in_order(
+                batch,
+                |(index, key, optimized, identity, pending, imports)| {
+                    let _phase = crate::meter::trace::span("Place unit emit");
+                    let mut required = place_objects::Required::new(&cleanups, optimized);
+                    let (mut module, annex, code) = pending.into_parts()?;
+                    let added = bind_module(&mut module, &annex, Some(&identity.symbol()));
+                    let sites = binding::Bound::of(&annex, Some(added));
+                    drop(annex);
+                    let symbols = module.link_symbols();
+                    let object = hirsel_guard::with_memory_context(
+                        format!("emitting Place member {}", identity.definition),
+                        || {
+                            crate::native::emit_bound(
+                                Cow::Owned(module),
+                                (symbols, &imports),
+                                options,
+                                code.body.hash,
+                                &identity,
+                                &mut required,
+                                None,
+                            )
+                        },
+                    )
+                    .map_err(|message| NativeStop::Emit {
+                        definition: identity.definition.clone(),
+                        message,
+                    })?;
+                    let written = place_objects::write(
+                        store,
+                        key,
+                        &object.bytes,
+                        &required.definitions,
+                        sites.anchored.clone(),
+                    )?;
+                    let large = !retain && object.bytes.len() >= 1 << 20;
+                    let member = match (retain, written) {
+                        (false, Some(bare)) => {
+                            drop(object);
+                            PlaceMember::Blob(bare)
+                        }
+                        _ => PlaceMember::Loaded(
+                            cleanups
+                                .reads
+                                .decode_shared(Arc::from(object.bytes))
+                                .map_err(NativeStop::Module)?,
+                        ),
+                    };
+                    if large {
+                        crate::working_sets::release_unused_pages();
                     }
-                    _ => PlaceMember::Loaded(
-                        cleanups
-                            .reads
-                            .decode_shared(Arc::from(object.bytes))
-                            .map_err(NativeStop::Module)?,
-                    ),
-                };
-                if large {
-                    crate::working_sets::release_unused_pages();
-                }
-                let product = UnitProduct {
-                    annex: code.annex.hash,
-                    member,
-                    sites: Arc::new(sites),
-                    definitions: held_place(required.definitions),
-                };
-                Ok::<_, NativeStop>((index, product))
-            },
-        )?;
+                    let product = UnitProduct {
+                        annex: code.annex.hash,
+                        member,
+                        sites: Arc::new(sites),
+                        definitions: held_place(required.definitions),
+                    };
+                    Ok::<_, NativeStop>((index, product))
+                },
+            )?;
+            emitted_count += emitted.len();
+            for (index, product) in emitted {
+                placed[index].3 = Some(product);
+            }
+        }
         drop(cleanups);
         if !self.retain {
             crate::working_sets::release_unused_pages();
         }
-        self.emitted += emitted.len();
-        for (index, product) in emitted {
-            placed[index].3 = Some(product);
-        }
+        self.emitted += emitted_count;
         let mut members = Vec::with_capacity(placed.len());
         for (identity, key, optimized, product) in placed {
             let product = product.expect("every miss was emitted");

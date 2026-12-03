@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Limit {
@@ -255,10 +255,40 @@ enum BodySourceBackend {
     None,
 }
 
+type PackSlot = Mutex<Option<Arc<PackedClosure>>>;
+
+#[derive(Default)]
+struct BodyPackCache {
+    recent: Option<(u32, Arc<PackSlot>)>,
+    slots: BTreeMap<u32, Weak<PackSlot>>,
+}
+
+impl BodyPackCache {
+    fn slot(&mut self, index: u32) -> Arc<PackSlot> {
+        if let Some((cached, slot)) = &self.recent
+            && *cached == index
+        {
+            return Arc::clone(slot);
+        }
+        let slot = if let Some(slot) = self.slots.get(&index).and_then(Weak::upgrade) {
+            slot
+        } else {
+            self.slots.retain(|_, slot| slot.strong_count() > 0);
+            let slot = Arc::default();
+            self.slots.insert(index, Arc::downgrade(&slot));
+            slot
+        };
+        // The cache keeps one pack. In-flight readers also keep their slots
+        // until they can take the shared result, even after an eviction.
+        self.recent = Some((index, Arc::clone(&slot)));
+        slot
+    }
+}
+
 pub(crate) struct BodySource {
     backend: BodySourceBackend,
     packs: Arc<[ObjectRef]>,
-    pack_cache: Mutex<Option<(u32, Arc<PackedClosure>)>>,
+    pack_cache: Mutex<BodyPackCache>,
 }
 
 impl BodySource {
@@ -364,26 +394,26 @@ impl BodySource {
     }
 
     pub(crate) fn clear_pack_cache(&self) {
-        *self.pack_cache.lock().unwrap() = None;
+        self.pack_cache.lock().unwrap().recent = None;
     }
 
-    fn load_pack(&self, pack_idx: u32) -> Result<Arc<PackedClosure>, AdmissionError> {
-        if let Some((cached_idx, cached)) = self.pack_cache.lock().unwrap().as_ref()
-            && *cached_idx == pack_idx
-        {
-            return Ok(Arc::clone(cached));
-        }
+    pub(super) fn load_pack(&self, pack_idx: u32) -> Result<Arc<PackedClosure>, AdmissionError> {
         let pack_ref = self
             .packs
             .get(pack_idx as usize)
             .ok_or(AdmissionError::Malformed("body pack index out of range"))?;
+        let slot = self.pack_cache.lock().unwrap().slot(pack_idx);
+        let mut loaded = slot.lock().unwrap();
+        if let Some(pack) = &*loaded {
+            return Ok(Arc::clone(pack));
+        }
         let compressed = self.read_verified(ObjectKind::Body, pack_ref)?;
         let decoded = Arc::new(packed::decode_pack(
             &compressed,
             pack_ref.hash,
             &Debit::unlimited(),
         )?);
-        *self.pack_cache.lock().unwrap() = Some((pack_idx, Arc::clone(&decoded)));
+        *loaded = Some(Arc::clone(&decoded));
         Ok(decoded)
     }
 
