@@ -2,6 +2,7 @@
 //! Describe launch metadata. The packed machine code contains only the
 //! registration and factory, so this launch evaluates the retained CoreIR.
 use super::*;
+use crate::code_admission::AdmittedModule;
 use crate::test_eval::Evaluated;
 use hirsel_core_eval::{EntryObservations, Nans, Outcome};
 use hirsel_core_ids::launch::Metadata;
@@ -40,7 +41,7 @@ impl VerifiedRelease {
             ));
         };
         let limit = self.recipe().launch.root_limit;
-        let export = self.project(export_index, std::convert::identity);
+        let export = self.project(export_index, AdmittedModule::retain_packed_bytes);
         drop(self);
         let revisions = export
             .addresses

@@ -54,6 +54,20 @@ impl AdmittedModule {
         self.source.is_none()
     }
 
+    /// Keep a packed body's encoded bytes when the projection is already visiting its pack.
+    /// A later consumer can decode it in identity order without reopening the pack.
+    pub(crate) fn retain_packed_bytes(mut self) -> Self {
+        if let Some(AdmittedBody::Stored(source, code)) = &self.source
+            && code.pack.is_some()
+        {
+            let bytes = source
+                .read_body(code)
+                .expect("verified body present in BodySource");
+            self.source = Some(AdmittedBody::Verified(bytes.into_boxed_slice()));
+        }
+        self
+    }
+
     pub(crate) fn transient(&self) -> std::borrow::Cow<'_, hirsel_core_ir::Module> {
         match self.decoded.get() {
             Some(module) => std::borrow::Cow::Borrowed(module),
