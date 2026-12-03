@@ -25,7 +25,7 @@ pub struct ResourceRefusal {
     pub message: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct SourceSite {
     /// The file: its path relative to the request's manifest, or without a
     /// manifest its module (`app@1/main`).
@@ -75,6 +75,24 @@ impl SourceSite {
     fn render_named(&self) -> String {
         format!("{} {}..{}", self.module, self.span.start, self.span.end)
     }
+}
+
+/// The source line a site names under its headline, then a caret at the column
+/// the site reports. Indent copies tabs so a terminal that expands a tab in the
+/// line expands the caret's indent the same way, and columns count scalars
+/// exactly as `line_column` does. Unavailable and blank lines have no frame.
+pub fn render_frame(site: &SourceSite) -> Option<String> {
+    let line = site.line_text.as_deref()?;
+    let line = line.trim_end_matches(['\r', '\n']);
+    if line.trim().is_empty() {
+        return None;
+    }
+    let column = site.column.unwrap_or(1).max(1);
+    let mut indent = String::new();
+    for ch in line.chars().take(column - 1) {
+        indent.push(if ch == '\t' { '\t' } else { ' ' });
+    }
+    Some(format!("\n    {line}\n    {indent}^"))
 }
 
 #[derive(Debug, Serialize)]
@@ -258,6 +276,9 @@ impl CheckProduct {
             &refusal.rule,
             &refusal.message,
         );
+        if let Some(frame) = render_frame(&self.source_site(&refusal.primary)?) {
+            text.push_str(&frame);
+        }
         for cause in &refusal.causal {
             write!(
                 text,
@@ -270,6 +291,9 @@ impl CheckProduct {
         let (fixes, members) = self.suggestions(refusal)?;
         for suggestion in render_suggestions(&fixes, &members) {
             write!(text, "\n  {suggestion}").unwrap();
+        }
+        if hirsel_core_diag::rule(&refusal.rule).is_some() {
+            write!(text, "\n  hint: hirsel explain {}", refusal.rule).unwrap();
         }
         Ok(text)
     }
@@ -818,5 +842,87 @@ mod tests {
         let lf = source.find('\n').unwrap();
         assert_eq!(super::line_column(source.as_bytes(), lf), (1, 5));
         assert_eq!(super::line_column(source.as_bytes(), lf + 1), (2, 1));
+    }
+
+    #[test]
+    fn frame_renders_the_source_line_and_a_caret_at_the_scalar_column() {
+        // Tabs pass through the indent so a terminal's tab stop keeps the caret
+        // under the column. Each scalar before the column is one indent cell.
+        let site = super::SourceSite {
+            module: "app@1/main".into(),
+            span: hirsel_core_syntax::Span { start: 0, end: 0 },
+            line: Some(1),
+            column: Some(3),
+            line_text: Some("\tlet x = 1".into()),
+            request_file: true,
+        };
+        assert_eq!(
+            super::render_frame(&site).as_deref(),
+            Some("\n    \tlet x = 1\n    \t ^")
+        );
+
+        let wide = super::SourceSite {
+            column: Some(2),
+            line_text: Some("\u{2192} = 1".into()),
+            ..site
+        };
+        assert_eq!(
+            super::render_frame(&wide).as_deref(),
+            Some("\n    \u{2192} = 1\n     ^")
+        );
+    }
+
+    #[test]
+    fn frame_skips_unavailable_and_blank_lines() {
+        let site = super::SourceSite {
+            module: "app@1/main".into(),
+            span: hirsel_core_syntax::Span { start: 0, end: 0 },
+            line: Some(1),
+            column: Some(1),
+            line_text: Some("  \t".into()),
+            request_file: true,
+        };
+        assert_eq!(super::render_frame(&site), None);
+        let none = super::SourceSite {
+            line_text: None,
+            ..site.clone()
+        };
+        assert_eq!(super::render_frame(&none), None);
+        let empty = super::SourceSite {
+            line_text: Some(String::new()),
+            ..site
+        };
+        assert_eq!(super::render_frame(&empty), None);
+    }
+
+    #[test]
+    fn refusal_renders_the_frame_then_the_explain_hint_only_for_catalogued_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "fn f() -> u64 { let n: u16 = 7; n }\n";
+        let mut req = request(source, dir.path());
+        req.capture_sources().unwrap();
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(req, &mut Meter::new(false))
+            .unwrap();
+        let refusal = product
+            .diagnostics
+            .iter()
+            .find(|r| r.rule == "LANG-11")
+            .unwrap();
+        let text = product.render_refusal(refusal).unwrap();
+        assert!(
+            text.contains("\n    fn f() -> u64 { let n: u16 = 7; n }\n"),
+            "got:\n{text}"
+        );
+        assert!(
+            text.contains("\n  hint: hirsel explain LANG-11"),
+            "got:\n{text}"
+        );
+
+        // Gap and resource rows are not refusals; a synthetic rule must stay silent.
+        let mut synthetic = refusal.clone();
+        synthetic.rule = "SYNTH-999".into();
+        let text = product.render_refusal(&synthetic).unwrap();
+        assert!(!text.contains("hint: hirsel explain"), "got:\n{text}");
     }
 }

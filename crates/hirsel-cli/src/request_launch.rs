@@ -231,6 +231,7 @@ pub(super) fn render_diagnostics(
 ) {
     for d in diagnostics {
         eprintln!("{}: {} {}", sources.render(&d.primary), d.rule, d.message);
+        print_frame(&d.primary);
         for cause in &d.causal {
             eprintln!("  {}: {}", cause.role.label(), sources.render(&cause.site));
         }
@@ -239,15 +240,26 @@ pub(super) fn render_diagnostics(
         {
             eprintln!("  {suggestion}");
         }
+        if hirsel_core_diag::rule(&d.rule).is_some() {
+            eprintln!("  hint: hirsel explain {}", d.rule);
+        }
     }
     for g in incomplete {
         eprintln!("{}: incomplete {}", sources.render(&g.primary), g.message);
+        print_frame(&g.primary);
         for cause in &g.causal {
             eprintln!("  {}: {}", cause.role.label(), sources.render(&cause.site));
         }
     }
     for r in resources {
         eprintln!("{}: resource {}", sources.render(&r.primary), r.message);
+        print_frame(&r.primary);
+    }
+}
+
+fn print_frame(site: &hirsel_core_driver::SourceSite) {
+    if let Some(frame) = hirsel_core_driver::diagnostics::render_frame(site) {
+        eprintln!("{frame}");
     }
 }
 
