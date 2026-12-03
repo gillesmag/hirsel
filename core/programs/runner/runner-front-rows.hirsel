@@ -270,8 +270,7 @@ fn front_row_decode(mut group: FrontGroup, session: u64, mut row: FrontRow, data
         }
         if refusal == 0u16 && row.uncovered > maximum + FRONT_ITEM_BYTES + row.credit *
             FRONT_ITEM_BYTES {
-            // The shared receive cannot pause one socket, so a peer that outruns the
-            // Place's credit with messages no grant covers is refused here.
+            // A peer that exceeds the Place's grant and the row's allowance is refused.
             return front_dismiss(mut group, session, mut row, Violation(1013u16), Some(1013u16),
                 false, out)
         }
@@ -540,7 +539,7 @@ fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bo
             },
             Ok((session, n)) => match out {
                 Some(place) if n == 0u64 => front_row_end(mut group, session, place),
-                Some(place) => front_row_bytes(mut group, session, piece, place),
+                Some(place) => front_shared_row_piece(mut group, session, piece, place),
                 None => false,
             },
             Error(_) => {
@@ -609,6 +608,25 @@ fn front_local_ready(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) 
     armed || front_row_end(mut group, session, out)
 }
 
+fn front_shared_row_piece(mut group: FrontGroup, session: u64, piece: Bytes, out: Sender[
+    FrontIn]) -> bool waits {
+    if !front_row_bytes(mut group, session, piece, out) {
+        return false
+    }
+    let Some(row) = map.get(group.rows, session) else {
+        return true
+    }
+    let transport_credit = if row.state != Live && row.told {
+        0u64
+    } else {
+        std.wsock.RECEIVE_LOAN_BYTES
+    }
+    if let Some(mut shared) = group.shared {
+        let _ = std.net.shared_credit(mut shared, session, transport_credit)
+    }
+    true
+}
+
 fn front_handed(mut group: FrontGroup, session: u64, take half: ReadHalf, take tail: Bytes,
     out: Sender[FrontIn]) -> bool waits {
     let Some(take held) = map.remove(mut group.rows, session) else {
@@ -616,7 +634,7 @@ fn front_handed(mut group: FrontGroup, session: u64, take half: ReadHalf, take t
     }
     let mut row = take held
     row.shared = match group.shared {
-        Some(mut shared) => match host.shared_add(mut shared, take half, session) {
+        Some(mut shared) => match std.net.shared_add_credit(mut shared, take half, session, 0u64) {
             Ok(()) => true,
             Error(_) => false,
         },
@@ -627,7 +645,7 @@ fn front_handed(mut group: FrontGroup, session: u64, take half: ReadHalf, take t
     if !added {
         return front_row_end(mut group, session, out)
     }
-    front_row_bytes(mut group, session, tail, out)
+    front_shared_row_piece(mut group, session, tail, out)
 }
 
 // Framed(session, frame maximum, close wait): the Place wrote the 101 and from

@@ -195,8 +195,8 @@ type ProvidedFrontStart: send {
 fn run_provided_front(take seed: ProvidedFrontStart) -> Result[(), NetError] waits {
     let ProvidedFrontStart(listener: take listener, link: take link, tasks, clock, config: take cfg,
         limits) = take seed
-    run_front_group(ProvidedListener(take listener), take link, tasks, clock, take cfg, limits,
-        None, None)
+    run_front_group(NetworkListener(take listener), take link, tasks, clock, take cfg, limits, None,
+        None)
 }
 
 // The Front is a helper Unit of the task that starts it (CONC-15). The Place's end of

@@ -246,13 +246,9 @@ type ClientWriteOrder: send =
     | LegDone
     | Drain
 
-// NetworkClient's flag is false for a socket of a provided Net, which no shared receive
-// takes (NET-20): its connection's reader feeds the framed session instead. An EdgeClient
-// is a connection the edge accepted on 443 and decrypted, or a plain one it routed on 80:
-// no shared receive takes its halves either, and its bytes are the ones the edge already
-// read from it. EdgeH2Client is an edge connection that negotiated h2.
+// Edge arrivals retain their negotiated transport, release lease and prior bytes.
 type FrontArrival: send =
-    NetworkClient(Socket, Addr, bool)
+    NetworkClient(Socket, Addr)
     | LocalClient(std.wsock.Dial, std.wsock.Config, FrontPeer, Option[PlaceCaller])
     | EdgeClient(ReadHalf, WriteHalf, Addr, Option[EdgeStop], Option[EdgeAltSvc], Option[EdgeLease],
         Bytes)
@@ -263,7 +259,6 @@ type FrontArrival: send =
 // arrive through the directory's Place route as relayed legs.
 type FrontIntake: send =
     NetworkListener(Listener)
-    | ProvidedListener(Listener)
     | LocalDials(Inbox[std.wsock.Dial], std.wsock.Config)
     | RoutedOnly
 
@@ -286,7 +281,6 @@ type FrontEvent: send =
     | ListenerReleased
     | Handed(u64, ReadHalf, Bytes)
     | HandedLocal(u64, Inbox[Bytes])
-    | RowBytes(u64, Bytes)
     | SharedReady
     | LocalWrite(FrontLocalWrite)
     | BeginRelay(u64, LegId, Sender[FrontEvent])
@@ -344,9 +338,6 @@ fn release_front_listener(take intake: FrontIntake, reply: Sender[Listener]) {
         NetworkListener(take listener) => {
             let _ = channel.try_send(reply, take listener)
         },
-        ProvidedListener(take listener) => {
-            let _ = channel.try_send(reply, take listener)
-        },
         LocalDials(..) => {},
         RoutedOnly => {},
     }
@@ -363,7 +354,6 @@ type FrontReadJob: send {
     mails: Receiver[ClientReadOrder],
     writes: Sender[ClientWriteOrder],
     events: Sender[FrontEvent],
-    shared: bool,
     routing: Option[FrontRouting],
     stop: Option[EdgeStop],
     prior: Bytes,
@@ -420,32 +410,6 @@ fn front_upgraded_reads(take source: std.wsock.In, take remainder: Bytes, mut_cr
     }
 }
 
-// A framed session whose socket no shared receive takes: this connection's reader feeds
-// its pieces in stream order, and the group's inbox bounds what the task holds. An
-// empty piece is the socket's end, which the row answers as a shared receive's.
-fn front_row_reads(take reader: ReadHalf, take tail: Bytes, session: u64, events: Sender[
-    FrontEvent]) waits {
-    let mut input = take reader
-    let mut part = take tail
-    loop {
-        if list.len(part) != 0u64 {
-            if let Error(_) = channel.send(events, RowBytes(session, take part)) {
-                return
-            }
-        }
-        part = list.new()
-        if let Error(_) = list.try_reserve(mut part, std.wsock.RECEIVE_LOAN_BYTES) {
-            return
-        }
-        match host.recv_bounded(mut input, mut part, std.wsock.RECEIVE_LOAN_BYTES, Never) {
-            Ok(0u64) => break,
-            Ok(_) => {},
-            Error(_) => break,
-        }
-    }
-    let _ = channel.send(events, RowBytes(session, list.new()))
-}
-
 // How one exchange left its connection: with the read half and the bytes read past the
 // message, ended, or with the read half handed to a group's shared receive. A handed
 // connection lives on.
@@ -458,7 +422,7 @@ type ExchangeEnd =
 // Serve one admitted exchange from its order queue. The owner of that queue is the
 // Front loop of the Place that received the exchange, and `events` is that loop's inbox.
 fn read_front_exchange(take owned: FrontClient, orders: Receiver[ClientReadOrder], events: Sender[
-    FrontEvent], shared: bool) -> ExchangeEnd waits {
+    FrontEvent]) -> ExchangeEnd waits {
     let mut client = take owned
     let body_until: Until = match client.policy {
         Some(p) if !client.body_done => p.body_until,
@@ -494,10 +458,6 @@ fn read_front_exchange(take owned: FrontClient, orders: Receiver[ClientReadOrder
             FrameClient => {
                 let Some((take original, take tail)) = take_front_upgrade(take client) else {
                     return ExchangeOver
-                }
-                if !shared {
-                    front_row_reads(take original, take tail, session, events)
-                    return ExchangeHanded
                 }
                 return match channel.send(events, Handed(session, take original, take tail)) {
                     Ok(()) => ExchangeHanded,
@@ -536,9 +496,8 @@ fn read_front_exchange(take owned: FrontClient, orders: Receiver[ClientReadOrder
 // False when the read half went to a group's shared receive: the connection lives on.
 fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
     let FrontReadJob(connection, source: take source, peer, first, index: take index, cfg: take cfg,
-        clock, mails: take orders, writes: take writes, events: take events, shared,
-        routing: take routing, stop: take stop, prior: take read_ahead, binding: take binding) =
-        take job
+        clock, mails: take orders, writes: take writes, events: take events, routing: take routing,
+        stop: take stop, prior: take read_ahead, binding: take binding) = take job
     let mut next = Some((take source, take read_ahead))
     let mut at = first
     let mut legs = 0u64
@@ -571,7 +530,7 @@ fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
                 if let Error(_) = channel.send(events, BeginExchange(connection, take opening)) {
                     return true
                 }
-                read_front_exchange(take owned, orders, events, shared)
+                read_front_exchange(take owned, orders, events)
             },
             PlaceTarget(take key, prefix) => {
                 legs += 1u64
@@ -580,7 +539,7 @@ fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
                 // A Place the host wakes for this exchange has the handler time to serve.
                 let until = At(clock, clamp_edge_deadline(stop,
                     std.clock.deadline_after_ms(host.mono_ns(clock), cfg.handler_ms)))
-                relay_front_exchange(take relay, routing, writes, events, shared, until)
+                relay_front_exchange(take relay, routing, writes, events, until)
             },
             take reserved => {
                 answer_reserved_target(routing, writes, take reserved)
@@ -893,8 +852,8 @@ fn serve_edge_http1_connection(id: u64, take reader: ReadHalf, take writer: Writ
     let write_stop = share_opt_edge_stop(stop)
     let read = FrontReadJob(connection: id, source: take reader, peer, first: accepted,
         index: arc.new(take index), cfg: take cfg, clock, mails: take inbox, writes: take writes,
-        events: channel.sender(to), shared: false, routing: take routing, stop: take stop,
-        prior: take prior, binding: take binding)
+        events: channel.sender(to), routing: take routing, stop: take stop, prior: take prior,
+        binding: take binding)
     let Ok(take reading) = task.try_spawn(tasks, bytes funding.reader_bytes, take read,
         front_read_until_close) else {
         return
@@ -1136,14 +1095,13 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
     let (take output, take reading, take write_stop, take write_alt_svc, take edge_lease): (
         FrontSink, Task[()], Option[EdgeStop], Option[EdgeAltSvc], Option[EdgeLease]) =
         match take arrival {
-        NetworkClient(take socket, peer, shared) => {
+        NetworkClient(take socket, peer) => {
             let (take reader, take writer) = net.split(take socket)
             let job = FrontReadJob(connection: id, source: take reader, peer, first: accepted,
                 index: arc.share(group.index), cfg: clone(group.cfg), clock: group.clock,
                 mails: take inbox, writes: channel.sender(writes),
-                events: channel.sender(group.events), shared,
-                routing: share_front_routing(group.routing), stop: None, prior: list.new(),
-                binding: None)
+                events: channel.sender(group.events), routing: share_front_routing(group.routing),
+                stop: None, prior: list.new(), binding: None)
             let Ok(take reader_task) = task.try_spawn(group.tasks, bytes group.limits.reader_bytes,
                 take job, front_read_until_close) else {
                 return true
@@ -1156,9 +1114,8 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
             let job = FrontReadJob(connection: id, source: take reader, peer, first: accepted,
                 index: arc.share(group.index), cfg: clone(group.cfg), clock: group.clock,
                 mails: take inbox, writes: channel.sender(writes),
-                events: channel.sender(group.events), shared: false,
-                routing: share_front_routing(group.routing), stop: take stop, prior: take prior,
-                binding: lease_binding(lease, true))
+                events: channel.sender(group.events), routing: share_front_routing(group.routing),
+                stop: take stop, prior: take prior, binding: lease_binding(lease, true))
             let Ok(take reader_task) = task.try_spawn(group.tasks, bytes group.limits.reader_bytes,
                 take job, front_read_until_close) else {
                 return true
@@ -1583,13 +1540,7 @@ fn front_accept(take job: FrontAcceptJob) waits {
         }
         let arrival_event: FrontEvent = match intake {
             NetworkListener(mut listener) => match host.accept(mut listener, until) {
-                Ok((take client, peer)) => AcceptedClient(NetworkClient(take client, peer, true),
-                    host.mono_ns(clock)),
-                Error(TimedOut) => AcceptInterrupted,
-                Error(_) => break,
-            },
-            ProvidedListener(mut listener) => match host.accept(mut listener, until) {
-                Ok((take client, peer)) => AcceptedClient(NetworkClient(take client, peer, false),
+                Ok((take client, peer)) => AcceptedClient(NetworkClient(take client, peer),
                     host.mono_ns(clock)),
                 Error(TimedOut) => AcceptInterrupted,
                 Error(_) => break,
@@ -1707,7 +1658,6 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
         maximum: limits.frame), write_place_stream)
     let network_intake = match intake {
         NetworkListener(_) => true,
-        ProvidedListener(_) => true,
         _ => false,
     }
     let mut refusals = if network_intake {
@@ -1798,11 +1748,6 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             Handed(s, take half, take tail) => front_handed(mut group, s, take half, take tail,
                 out),
             HandedLocal(s, take input) => front_local_handed(mut group, s, take input, out),
-            RowBytes(s, take data) => if list.len(data) == 0u64 {
-                front_row_end(mut group, s, out)
-            } else {
-                front_row_bytes(mut group, s, data, out)
-            },
             RefusalDone(position) => {
                 refusals[position].busy = false
                 refusing -= 1u64
@@ -1811,7 +1756,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             AcceptedClient(take arrival, accepted) => {
                 pending = false
                 match take arrival {
-                    NetworkClient(take socket, _, _) if (front_sockets_full(group) || map.len(
+                    NetworkClient(take socket, _) if (front_sockets_full(group) || map.len(
                         group.connections) >= group.cfg.sockets_max) && refusal_room => {
                         refusing += 1u64
                         front_refuse_socket(mut refusals, take socket, accepted)

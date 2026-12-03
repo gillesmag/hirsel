@@ -1,25 +1,20 @@
 // A Front group on a loopback listener whose Place end the law plays: frames up to
 // `frame` bytes on the link and `scratch` bytes of Front-wide message scratch.
 fn framed_law_sized(n: Net, c: Clock, tasks: Tasks, frame: u64, scratch: u64) -> FramedLaw waits {
-    framed_law_on(n, c, tasks, frame, scratch, false, None)
+    framed_law_on(n, c, tasks, frame, scratch, None)
 }
 
-fn framed_law_on(n: Net, c: Clock, tasks: Tasks, frame: u64, scratch: u64, provided: bool,
-    take routing: Option[FrontRouting]) -> FramedLaw waits {
+fn framed_law_on(n: Net, c: Clock, tasks: Tasks, frame: u64, scratch: u64, take routing: Option[
+    FrontRouting]) -> FramedLaw waits {
     let loopback = std.net.localhost(0u16)
     let (take listener, address) = result.unwrap(host.listen(n, loopback, 4u16))
     let (take host_link, take place_link) = local_front_link()
     let group = task.spawn(tasks, bytes 4194304u64, (take listener, take host_link, tasks, c,
-        provided, take routing, GroupLimits(generation: 1u64, frame, reader_bytes: 262144u64,
+        take routing, GroupLimits(generation: 1u64, frame, reader_bytes: 262144u64,
         writer_bytes: 131072u64, scratch)), fn(take job) waits {
-        let (take owner, take link, workers, clock, virtual_net, take routes, limits) = take job
-        let intake: FrontIntake = if virtual_net {
-            ProvidedListener(take owner)
-        } else {
-            NetworkListener(take owner)
-        }
-        let _ = run_front_group(take intake, take link, workers, clock, std.http.defaults(), limits,
-            None, take routes)
+        let (take owner, take link, workers, clock, take routes, limits) = take job
+        let _ = run_front_group(NetworkListener(take owner), take link, workers, clock,
+            std.http.defaults(), limits, None, take routes)
     })
     let (take source, take sink) = split_front_link(take place_link)
     let mut law = FramedLaw(input: take source, output: take sink, address, group: take group,
@@ -318,10 +313,10 @@ fn row_law_guard_case(watchdog: Clock, tasks: Tasks, revoke: bool, routed: bool)
         event_law_net)
     let (directory, serving_directory) = result.unwrap(front_directory(tasks, None))
     let serving = front_routing(directory, 1u64, Some(b"guard"), HolderRoute)
-    let mut law = framed_law_on(network, clock, tasks, 8192u64, 4096u64, true, take serving)
+    let mut law = framed_law_on(network, clock, tasks, 8192u64, 4096u64, take serving)
     let origin: Option[FramedLaw] = if routed {
         let routes = front_routing(directory, 2u64, None, HolderRoute)
-        Some(framed_law_on(network, clock, tasks, 8192u64, 4096u64, true, take routes))
+        Some(framed_law_on(network, clock, tasks, 8192u64, 4096u64, take routes))
     } else {
         None
     }
@@ -511,5 +506,96 @@ fn front_local_write_resumes_on_room(watchdog: Clock, tasks: Tasks) -> Result[()
     let _ = take reports
     let _ = take time
     let _ = task.cancel_join(take group)
+    Ok(())
+}
+
+fn framed_owner_law_open(mut law: FramedLaw, n: Net, until: Until) -> Result[(u64, ReadHalf,
+    WriteHalf), String] waits {
+    let client = host.connect(n, law.address, until) ?=> |_| "the client could not connect"
+    let (take from_front, take to_front) = net.split(take client)
+    let mut reader = take from_front
+    let mut writer = take to_front
+    let request =
+        b"GET /hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    if !edge_law_send_all(mut writer, request, until) {
+        return Error("the peer did not send the upgrade request")
+    }
+    let Some(Open(session, ..)) = row_law_receive_until(mut law, until) else {
+        return Error("the Front exhausted admission while framed peers were idle")
+    }
+    framed_law_send(mut law, Credit(session, list.len(request)))
+    let mut head: Bytes = list.with_capacity(list.len(request))
+    while list.len(head) < list.len(request) {
+        let Some(Chunk(_, take part)) = row_law_receive_until(mut law, until) else {
+            return Error("the Place lost request bytes")
+        }
+        list.append(mut head, part)
+    }
+    if head != request {
+        return Error("the Place got another request")
+    }
+    let accepted =
+        b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    let mut spans: List[(u64, u64)] = list.with_capacity(1u64)
+    list.push(mut spans, (session, list.len(accepted)))
+    framed_law_send(mut law, Frames(take spans, clone(accepted)))
+    let Some(Written(who, count)) = row_law_receive_until(mut law, until) else {
+        return Error("the Place did not receive the upgrade write receipt")
+    }
+    let mut answer: Bytes = list.with_capacity(list.len(accepted))
+    if who != session || count != list.len(accepted) || !read_exact(mut reader, mut answer,
+        list.len(accepted), until) || answer != accepted {
+        return Error("the peer did not receive the 101 response")
+    }
+    framed_law_send(mut law, Framed(session, 1024u64, 1000u64))
+    Ok((session, take reader, take writer))
+}
+
+fn framed_owner_law_message(mut law: FramedLaw, session: u64, mut writer: WriteHalf, payload: Bytes,
+    until: Until) -> bool waits {
+    framed_law_send(mut law, Credit(session, 1u64))
+    if !edge_law_send_all(mut writer, framed_law_frame(130u8, payload), until) {
+        return false
+    }
+    match row_law_receive_until(mut law, until) {
+        Some(Messages(spans, data)) => data == payload && list.len(spans) == 1u64 && spans[0u64] ==
+            (session, list.len(payload)),
+        _ => false,
+    }
+}
+
+@test
+fn front_framed_provided_net_releases_open_reader(c: Clock, tasks: Tasks) -> Result[(),
+    String] waits {
+    let (network, take port) = provide.net(bytes 65536u64)
+    let serving_net = task.spawn(tasks, bytes 4194304u64, (take port, c, tasks, network),
+        event_law_net)
+    let mut law = framed_law_on(network, c, tasks, 4096u64, 4096u64, None)
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
+    let (oldest, take first_read, take first_write) = framed_owner_law_open(mut law, network,
+        until)?
+    let mut first = take first_write
+    if !framed_owner_law_message(mut law, oldest, mut first, b"\x02\x00\x00\x00first", until) {
+        return Error("the first framed client did not reach the Place")
+    }
+    let mut peers: List[(ReadHalf, WriteHalf)] = list.with_capacity(11u64)
+    for i in 0u64 .. 11u64 {
+        let (session, take reader, take output) = framed_owner_law_open(mut law, network, until)?
+        let mut writer = take output
+        let mut message: Bytes = clone(b"\x02\x00\x00\x00peer")
+        list.push(mut message, int.truncate(i))
+        if !framed_owner_law_message(mut law, session, mut writer, message, until) {
+            return Error("a framed peer lost or reordered its message")
+        }
+        list.push(mut peers, (take reader, take writer))
+    }
+    if !framed_owner_law_message(mut law, oldest, mut first, b"\x02\x00\x00\x00last", until) {
+        return Error("later admitted peers displaced the first framed client")
+    }
+    let _ = take peers
+    let _ = take first_read
+    let _ = take first
+    let _ = take law
+    let _ = task.cancel_join(take serving_net)
     Ok(())
 }

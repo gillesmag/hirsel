@@ -964,8 +964,7 @@ fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn
 // Resolve the key once, when the head is complete, and relay this exchange to that
 // registrant. A later registration under the key serves only later exchanges.
 fn relay_front_exchange(take job: RelayJob, routing: Option[FrontRouting], writes: Sender[
-    ClientWriteOrder], events: Sender[FrontEvent], shared: bool, until: Until) ->
-    ExchangeEnd waits {
+    ClientWriteOrder], events: Sender[FrontEvent], until: Until) -> ExchangeEnd waits {
     let RelayJob(connection, serial, key: take key, prefix, opening: take opening,
         client: take owned) = take job
     let (origin, take resolved) = resolve_front_place(routing, take key, None, until)
@@ -1000,7 +999,7 @@ fn relay_front_exchange(take job: RelayJob, routing: Option[FrontRouting], write
     // and the writer then answers as for a stopped Place.
     let _ = channel.send(port, RelayOpen(
         RouteLeg(id, opening: take head, orders: take leg_orders, writes: take leg_writes)))
-    match read_front_exchange(take client, orders, port, shared) {
+    match read_front_exchange(take client, orders, port) {
         // The registrant's shared receive holds the read half and reports the peer's end.
         // The writer reports its own.
         ExchangeRefused(status) => {
