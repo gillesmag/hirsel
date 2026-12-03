@@ -21,11 +21,15 @@ fn ingress_edge(port: u64) -> Option[Listener] noalloc {
     None
 }
 
-// The host's shared UDP 443 socket for QUIC / HTTP/3, bound alongside the TCP edge
-// listeners in `HIRSEL_INGRESS` (docs/spec/launch.md "The Front terminates public TLS").
-// Startup-only and given once; returns None when no UDP edge is configured or already taken.
-fn ingress_edge_udp() -> Option[UdpSocket] {
+// Single-use UDP descriptors bound by the launcher. Slot zero is the ingress QUIC
+// socket. Slot one is the enrolled Fleet link's socket.
+fn launcher_udp(index: u64) -> Option[UdpSocket] {
     None
+}
+
+/// Take this helper's UDP socket, bound by the launcher at host.fleet.listen.
+pub fn fleet_link_socket() -> Option[UdpSocket] {
+    launcher_udp(1u64)
 }
 
 // One control record is a kind byte and little-endian words. The launcher orders
@@ -422,7 +426,7 @@ fn supervise_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random, take certs: 
     let mut pending_edge: Option[(Option[Listener], Listener)] = None
     let mut routes_serial = 0u64
     // Keep UDP 443 until the certificate rows and route table are ready.
-    let mut pending_quic: Option[UdpSocket] = ingress_edge_udp()
+    let mut pending_quic: Option[UdpSocket] = launcher_udp(0u64)
     let declarations = latest.new(arc.new(EdgeProjection(table: None)))
     let (names_changed, names_inbox): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut rows_ready = true

@@ -354,7 +354,7 @@ pub(crate) fn run(
             .map(|n| OsString::from(n.to_string())),
         );
         args.extend([OsString::from(bounds.state), OsString::from(bounds.target)]);
-        if fleet_listen.is_some() {
+        if let Some(listen) = fleet_listen {
             let link = crate::operator_cli::installed("fleet_link")?;
             if !link.is_file() {
                 return Err(format!(
@@ -364,7 +364,7 @@ pub(crate) fn run(
                 )
                 .into());
             }
-            launcher.supervise_link(link, state.clone());
+            launcher.supervise_link(link, state.clone(), listen.parse()?);
         }
         // The host's one Dir is STATE/catalog; it creates the catalog store inside it.
         std::fs::create_dir_all(state.join("catalog"))?;

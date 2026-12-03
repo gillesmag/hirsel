@@ -831,8 +831,13 @@ impl<I: Images> Launcher<I> {
     }
 
     /// Run the Fleet link helper at `program` when the host asks for it.
-    pub(super) fn supervise_link(&mut self, program: PathBuf, cwd: PathBuf) {
-        self.link = link::Link::new(Some(program), cwd);
+    pub(super) fn supervise_link(
+        &mut self,
+        program: PathBuf,
+        cwd: PathBuf,
+        listen: std::net::SocketAddr,
+    ) {
+        self.link = link::Link::new(Some((program, listen)), cwd);
     }
 
     /// Serve packed Places in a pack host process of the executable at `program`.

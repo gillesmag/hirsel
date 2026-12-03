@@ -37,6 +37,7 @@ case "${HIRSEL_TEST_DEDICATED_CASE:-}|${1:-}" in
   *\|*/fleet_deploy_delivery.py | *\|fleet_deploy_delivery.py | \
   *\|*/fleet_host_erase.py | *\|fleet_host_erase.py | \
   *\|*/fleet_journal_law.py | *\|fleet_journal_law.py | \
+  *\|*/fleet_link_grant.py | *\|fleet_link_grant.py | \
   *\|*/core_store_no_sync.py | *\|core_store_no_sync.py | \
   *\|*/runner_tests.py | *\|runner_tests.py)
     if [ -z "${HIRSEL_OPERATOR_TEST_ROOT:-}" ]; then

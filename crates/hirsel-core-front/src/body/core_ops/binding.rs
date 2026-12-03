@@ -650,7 +650,7 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "ingress_listener" => INGRESS_SESSION - 1,
             "ingress_place" => INGRESS_SESSION - 2,
             "ingress_edge" => INGRESS_SESSION - 3,
-            "ingress_edge_udp" => INGRESS_SESSION - 4,
+            "launcher_udp" => INGRESS_SESSION - 4,
             "secret_right" => SECRET_RIGHT,
             "secret_right_label" => SECRET_RIGHT - 1,
             "seat_net" => SEAT_RIGHT,

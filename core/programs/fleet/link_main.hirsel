@@ -111,9 +111,14 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
         return Error(refuse(err, "cannot open the Fleet links", 70u8))
     }
     let mut hub = take links
-    let Ok((take udp, _)) = host.udp_bind(n, listen,
-        UdpOptions(slots: 64, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)) else {
-        return Error(refuse(err, "cannot bind LISTEN", 71u8))
+    let Some(take udp) = runner.fleet_link_socket() else {
+        return Error(refuse(err, "missing launcher UDP socket", 71u8))
+    }
+    let Ok(local) = host.udp_local_addr(udp) else {
+        return Error(refuse(err, "cannot read launcher UDP address", 71u8))
+    }
+    if local.ip != listen.ip || (listen.port != 0u16 && local.port != listen.port) {
+        return Error(refuse(err, "launcher UDP socket differs from LISTEN", 71u8))
     }
     let mut socket = take udp
     let mut incoming: List[host_links.Incoming] = list.new()

@@ -4,8 +4,10 @@
 //! incarnation it was started for. A start for another incarnation ends the earlier
 //! helper first; its end is not reported, because the host that asked has no use for it.
 //! The host restarts an ended helper itself, under its own backoff.
+use hirsel_core_net::ingress::{FLEET_UDP_ENV, FLEET_UDP_FD};
 use std::fs::File;
 use std::io;
+use std::net::{SocketAddr, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::process::Command;
@@ -22,13 +24,13 @@ struct Running {
 
 pub(super) struct Link {
     /// The helper; None in a launcher that starts no platform host.
-    program: Option<PathBuf>,
+    program: Option<(PathBuf, SocketAddr)>,
     cwd: PathBuf,
     running: Option<Running>,
 }
 
 impl Link {
-    pub(super) fn new(program: Option<PathBuf>, cwd: PathBuf) -> Self {
+    pub(super) fn new(program: Option<(PathBuf, SocketAddr)>, cwd: PathBuf) -> Self {
         Self {
             program,
             cwd,
@@ -86,10 +88,17 @@ impl Link {
         incarnation: u64,
         roster: &[u8],
     ) -> io::Result<Running> {
-        let program = self
+        let (program, configured) = self
             .program
             .as_ref()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no installed fleet_link"))?;
+        if listen.parse::<SocketAddr>().ok().as_ref() != Some(configured) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "link address differs from host.fleet.listen",
+            ));
+        }
+        let udp = UdpSocket::bind(configured)?;
         let mut command = Command::new(program);
         command.args([
             listen.to_owned(),
@@ -99,9 +108,11 @@ impl Link {
         ]);
         command.env_remove(super::bootstrap::OPERATOR_ENV);
         spawn::clear_activation(&mut command);
+        command.env(FLEET_UDP_ENV, std::process::id().to_string());
         hirsel_launch::services(program)?.designate(&mut command)?;
         let null = File::options().read(true).open("/dev/null")?;
         let slots = vec![
+            (above_launch_slots(udp.as_raw_fd())?, FLEET_UDP_FD),
             (above_launch_slots(null.as_raw_fd())?, 0),
             (above_launch_slots(libc::STDOUT_FILENO)?, 1),
             (above_launch_slots(libc::STDERR_FILENO)?, 2),

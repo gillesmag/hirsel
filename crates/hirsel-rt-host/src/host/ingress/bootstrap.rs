@@ -22,6 +22,8 @@ pub struct Receiver {
     edge: [Option<OwnedFd>; 3],
 }
 
+static FLEET_UDP: Mutex<Option<OwnedFd>> = Mutex::new(None);
+
 static RECEIVER: Mutex<Option<Receiver>> = Mutex::new(None);
 
 impl Receiver {
@@ -126,16 +128,28 @@ impl Receiver {
 /// # Safety
 /// No other thread exists, and the launcher transferred the designated descriptors.
 pub unsafe fn bootstrap() -> io::Result<()> {
-    let designated = [INGRESS_ENV, TELEMETRY_ENV].map(std::env::var_os);
-    for name in [INGRESS_ENV, TELEMETRY_ENV] {
+    use hirsel_core_net::ingress::{FLEET_UDP_ENV, FLEET_UDP_FD};
+    let names = [INGRESS_ENV, TELEMETRY_ENV, FLEET_UDP_ENV];
+    let designated = names.map(std::env::var_os);
+    for name in names {
         // SAFETY: the environment is read before any other thread starts.
         unsafe { std::env::remove_var(name) };
     }
     let (value, unit) = match designated {
-        [None, None] => return Ok(()),
-        [Some(value), None] => (value, false),
-        [None, Some(value)] => (value, true),
-        [Some(_), Some(_)] => return Err(refusal()),
+        [None, None, None] => return Ok(()),
+        [None, None, Some(pid)] => {
+            // SAFETY: getppid has no preconditions.
+            if pid.to_str().and_then(|s| s.parse::<i32>().ok()) != Some(unsafe { libc::getppid() })
+            {
+                return Err(refusal());
+            }
+            *FLEET_UDP.lock().unwrap() =
+                Some(shared_udp(crate::entry::take_inherited(FLEET_UDP_FD)?)?);
+            return Ok(());
+        }
+        [Some(value), None, None] => (value, false),
+        [None, Some(value), None] => (value, true),
+        _ => return Err(refusal()),
     };
     // SAFETY: getppid has no failure.
     let parent = unsafe { libc::getppid() };
@@ -225,6 +239,9 @@ pub fn shared_udp(fd: OwnedFd) -> io::Result<OwnedFd> {
 }
 
 pub fn take_right(transfer: u64, role: u64) -> Option<OwnedFd> {
+    if role == 4 && transfer == 1 {
+        return FLEET_UDP.lock().unwrap().take();
+    }
     RECEIVER.lock().unwrap().as_mut()?.take(transfer, role)
 }
 

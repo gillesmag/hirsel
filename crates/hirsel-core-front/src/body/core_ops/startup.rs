@@ -137,7 +137,7 @@ impl Cx<'_, '_, '_> {
         if let Some(role @ 0..=4) = binding::INGRESS_SESSION.checked_sub(binding) {
             let u = Ty::Scalar(Scalar::U64);
             let transfer = match role {
-                0 | 4 => self.konst(u, 0, n)?,
+                0 => self.konst(u, 0, n)?,
                 _ => vals[0]?,
             };
             let role = self.konst(u, u64::from(role), n)?;

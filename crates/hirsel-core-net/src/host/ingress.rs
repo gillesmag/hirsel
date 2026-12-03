@@ -50,6 +50,9 @@ pub fn send_attachment(
 pub const INGRESS_ENV: &str = "HIRSEL_INGRESS";
 /// `PPID:RIGHTS_FD:CONTROL_FD`, set only for the Telemetry Unit the launcher spawned.
 pub const TELEMETRY_ENV: &str = "HIRSEL_TELEMETRY";
+/// The link helper inherits its already-bound UDP socket at this slot.
+pub const FLEET_UDP_ENV: &str = "HIRSEL_FLEET_UDP";
+pub const FLEET_UDP_FD: i32 = 3;
 pub const RIGHTS_FD: i32 = 3;
 pub const CONTROL_FD: i32 = 4;
 /// The shared 443 (TCP), 80 (TCP) and 443 (UDP) edge descriptors (launch.md "The Front terminates public TLS").

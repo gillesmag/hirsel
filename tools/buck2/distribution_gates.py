@@ -340,6 +340,12 @@ def distribution_gates(out, call, Raw, reads, slots):
                                   "tools/tests/fixtures/store-recovery-release/main.hirsel",
                                   "tools/tests/fixtures/store-recovery-release/hirsel.hcfg"],
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
+    out.append("\n" + call("hirsel_script_test", name="fleet-link-grant", script="tools/tests/fleet_link_grant.py", host=True,
+                            data=["core/tools/operator_fixture.py", "tools/tests/fleet_deploy_delivery.py",
+                                  "tools/tests/store_archive_server.py", "//tools/toolchain-dist:hcfg.py",
+                                  "//tools/toolchain-dist:product.hcfg"],
+                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain",
+                                       "HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"}))
     out.append("\n" + call("hirsel_script_test", name="fleet-journal", script="tools/tests/fleet_journal_law.py", host=True,
                             data=["core/tools/operator_fixture.py",
                                   "tools/tests/fleet_deploy_delivery.py", "tools/tests/store_archive_server.py",

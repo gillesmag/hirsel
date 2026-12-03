@@ -1500,7 +1500,8 @@ The catalog host starts the link endpoint through the launcher, as it starts `ce
   the helper ends, the host starts it again under its usual backoff. The launcher runs one
   helper at a time: a host that restarts asks for one under the new incarnation, and the
   launcher ends the earlier incarnation's helper before it starts it.
-- **Its grants.** A clock and randomness; UDP bind on `host.fleet.listen` and UDP send;
+- **Its grants.** A clock and randomness, the UDP socket the launcher bound on `host.fleet.listen`
+  with UDP send,
   connect to `fleet-link.sock`, the host's Fleet link listener (launch.md "The Fleet link
   listener"), and no grant on `operator.sock`; and a read-only view of `STATE/fleet`,
   which holds the link identity `key.der` and `cert.der`. It holds no Fleet key and no
