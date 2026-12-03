@@ -107,7 +107,7 @@ def build_place(args, out, *, directory_grant=None, linker=None, listen_ports="0
 
 def build_client(args, place, out):
     source = out / "client-source"
-    checked([args.compiler, "sdk", "ts", place, "--output", source],
+    checked([args.compiler, "sdk", "ts", place, "--output", source, "--package", "store-transfer-client"],
             stdout=(out / "sdk-build.log").open("w"))
     shutil.copyfile(ROOT / "bench/store-transfer/transfer-client.ts", source / "transfer-client.ts")
     node = args.node.resolve()
