@@ -5,6 +5,12 @@ use hirsel_core_net::ingress::rights::option;
 use hirsel_rt_kernel::host::sys;
 use std::io;
 use std::net::{TcpListener, UdpSocket};
+use std::os::unix::net::UnixListener;
+
+pub(super) struct Activated {
+    pub edge: Option<Edge>,
+    pub operator: Option<UnixListener>,
+}
 
 fn invalid(why: &str) -> io::Error {
     io::Error::new(
@@ -13,23 +19,46 @@ fn invalid(why: &str) -> io::Error {
     )
 }
 
-pub(super) fn take(public_ports: bool) -> io::Result<Edge> {
+pub(super) fn take(public_ports: bool, require_edge: bool) -> io::Result<Activated> {
     let get = |key| std::env::var(key).map_err(|_| invalid(key));
     if get("LISTEN_PID")? != std::process::id().to_string() {
         return Err(invalid("expected activation for this process"));
     }
     let names = get("LISTEN_FDNAMES")?;
+    let count: usize = get("LISTEN_FDS")?
+        .parse()
+        .map_err(|_| invalid("invalid LISTEN_FDS"))?;
+    let fd_names: Vec<&str> = names.split(':').collect();
+    if !(1..=4).contains(&count) || fd_names.len() != count {
+        return Err(invalid(
+            "expected operator, http, or http, https and quic descriptors",
+        ));
+    }
     let mut http = None;
     let mut https = None;
     let mut quic = None;
-    let count = get("LISTEN_FDS")?;
-    if !(count == "1" && names == "http" || count == "3" && names.split(':').count() == 3) {
-        return Err(invalid("expected http alone or http, https and quic"));
-    }
-    for (raw, name) in (3..6).zip(names.split(':')) {
+    let mut operator = None;
+    for (raw, name) in (3..3 + count as i32).zip(fd_names) {
         // CLI startup marked inherited descriptors close-on-exec. Borrow their
         // numbers only to duplicate them above all child ABI slots.
         let fd = above_launch_slots(raw)?;
+        if name == "operator" {
+            if operator.is_some() {
+                return Err(invalid("duplicate or unknown descriptor name"));
+            }
+            if sys::socket_domain(raw)? != libc::AF_UNIX
+                || option(&fd, libc::SOL_SOCKET, libc::SO_TYPE)? != libc::SOCK_STREAM
+                || !sys::listening(raw)?
+            {
+                return Err(invalid(
+                    "unexpected socket family, type, protocol or listening state",
+                ));
+            }
+            let listener = UnixListener::from(fd);
+            listener.set_nonblocking(true)?;
+            operator = Some(listener);
+            continue;
+        }
         let udp = name == "quic";
         let protocol = if udp {
             libc::IPPROTO_UDP
@@ -69,12 +98,26 @@ pub(super) fn take(public_ports: bool) -> io::Result<Edge> {
             return Err(invalid("public socket is bound to the wrong port"));
         }
     }
-    let http = http.ok_or_else(|| invalid("missing http"))?;
-    if let (Some(https), Some(quic)) = (&https, &quic)
-        && (https.local_addr()? != quic.local_addr()?
-            || http.local_addr()?.ip() != https.local_addr()?.ip())
-    {
-        return Err(invalid("edge addresses disagree"));
-    }
-    Ok(Edge { http, https, quic })
+    let edge = match (http, https, quic) {
+        (None, None, None) if !require_edge && operator.is_some() => None,
+        (Some(http), None, None) => Some(Edge {
+            http,
+            https: None,
+            quic: None,
+        }),
+        (Some(http), Some(https), Some(quic)) => {
+            if https.local_addr()? != quic.local_addr()?
+                || http.local_addr()?.ip() != https.local_addr()?.ip()
+            {
+                return Err(invalid("edge addresses disagree"));
+            }
+            Some(Edge {
+                http,
+                https: Some(https),
+                quic: Some(quic),
+            })
+        }
+        _ => return Err(invalid("expected http alone or http, https and quic")),
+    };
+    Ok(Activated { edge, operator })
 }

@@ -39,7 +39,19 @@ pub(crate) fn run(
     }
     let state_arg = state.ok_or("--state DIR is required")?;
     let control = control.ok_or("--control SOCKET is required")?;
-    let production = operator.is_some();
+    let activated = if service || std::env::var_os("LISTEN_FDS").is_some() {
+        Some(super::activation::take(!development, service)?)
+    } else {
+        None
+    };
+    let (edge, mut activated_operator) = match activated {
+        Some(activated) => (activated.edge, activated.operator),
+        None => (None, None),
+    };
+    if operator.is_none() && activated_operator.is_none() && edge.is_some() {
+        operator = Some(state_arg.join(hirsel_bundled::OPERATOR_SOCKET));
+    }
+    let production = operator.is_some() || activated_operator.is_some();
     let mut file = settings_file
         .as_deref()
         .map(hirsel_config_schema::read_file::<hirsel_config_schema::host_v1::Host>)
@@ -58,32 +70,24 @@ pub(crate) fn run(
     } else {
         settings::HostPolicy::resolve(&mut Default::default(), None)?
     };
-    let bootstrap_spec = match (operator, platform_host) {
-        (None, None) => None,
-        (Some(operator), program) => {
-            let max_places = settings::merge(
-                settings::MAX_PLACES.key,
-                settings.number(settings::MAX_PLACES)?,
-                file.as_ref().and_then(|s| s.max_places),
-            )?
-            .unwrap_or_else(|| settings::MAX_PLACES.default.expect("host default"));
-            settings::MAX_PLACES.check(max_places)?;
-            let idle_ms = settings::merge(
-                settings::IDLE.key,
-                settings.number(settings::IDLE)?,
-                file.as_ref().and_then(|s| s.idle_ms),
-            )?
-            .unwrap_or(hirsel_config_schema::host_v1::DEFAULT_IDLE_MS);
-            settings::duration(settings::IDLE, idle_ms)?;
-            Some((operator, program, max_places, idle_ms))
-        }
-        _ => return Err("--platform-host requires --operator-listen".into()),
-    };
-    let edge = if service || std::env::var_os("LISTEN_FDS").is_some() {
-        if bootstrap_spec.is_none() {
-            return Err("public sockets require a platform host".into());
-        }
-        Some(super::activation::take(!development)?)
+    let bootstrap_spec = if production {
+        let max_places = settings::merge(
+            settings::MAX_PLACES.key,
+            settings.number(settings::MAX_PLACES)?,
+            file.as_ref().and_then(|s| s.max_places),
+        )?
+        .unwrap_or_else(|| settings::MAX_PLACES.default.expect("host default"));
+        settings::MAX_PLACES.check(max_places)?;
+        let idle_ms = settings::merge(
+            settings::IDLE.key,
+            settings.number(settings::IDLE)?,
+            file.as_ref().and_then(|s| s.idle_ms),
+        )?
+        .unwrap_or(hirsel_config_schema::host_v1::DEFAULT_IDLE_MS);
+        settings::duration(settings::IDLE, idle_ms)?;
+        Some((operator, platform_host, max_places, idle_ms))
+    } else if platform_host.is_some() {
+        return Err("--platform-host requires --operator-listen or LISTEN_FDS".into());
     } else {
         None
     };
@@ -112,7 +116,11 @@ pub(crate) fn run(
     };
     if let Some(listen) = &fleet_listen {
         if bootstrap_spec.is_none() {
-            return Err(format!("{} requires --operator-listen", settings::FLEET_LISTEN).into());
+            return Err(format!(
+                "{} requires --operator-listen or LISTEN_FDS",
+                settings::FLEET_LISTEN
+            )
+            .into());
         }
         listen
             .parse::<std::net::SocketAddr>()
@@ -125,14 +133,25 @@ pub(crate) fn run(
             crate::sealed_store::FLEET_WORKER
         ))?;
     }
-    let bucket = super::seat::Credentials::resolve(
-        &mut settings,
-        file.as_mut().and_then(|host| host.bucket.take()),
-        &state_arg,
-    )?;
-    if bucket.is_some() && bootstrap_spec.is_none() {
-        return Err("host.bucket requires --operator-listen".into());
-    }
+    let bucket = if bootstrap_spec.is_none() {
+        let configured = settings::merge(
+            settings::BUCKET_CRED,
+            settings.take(settings::BUCKET_CRED),
+            file.as_mut()
+                .and_then(|host| host.bucket.take())
+                .map(|bucket| bucket.cred),
+        )?;
+        if configured.is_some() {
+            return Err("host.bucket requires --operator-listen or LISTEN_FDS".into());
+        }
+        None
+    } else {
+        super::seat::Credentials::resolve(
+            &mut settings,
+            file.as_mut().and_then(|host| host.bucket.take()),
+            &state_arg,
+        )?
+    };
     let controller_listen = if service {
         settings::merge(
             "host.control_listen",
@@ -151,7 +170,11 @@ pub(crate) fn run(
     .transpose()
     .map_err(|_| format!("{} expects IP:PORT", settings::OPERATOR_LISTEN))?;
     if remote_operator.is_some() && !production {
-        return Err(format!("{} requires --operator-listen", settings::OPERATOR_LISTEN).into());
+        return Err(format!(
+            "{} requires --operator-listen or LISTEN_FDS",
+            settings::OPERATOR_LISTEN
+        )
+        .into());
     }
     settings.finish()?;
     let state = private_dir(state_arg)?;
@@ -267,17 +290,37 @@ pub(crate) fn run(
             state.clone(),
         )?;
         launcher.supervise_ingress(program.clone(), state.clone(), edge, keks);
-        launcher.supervise_pack_host(crate::operator_cli::installed("pack_host")?, state.clone());
-        let operator = std::path::absolute(operator)?;
-        let operator_name = operator
-            .file_name()
-            .ok_or("--operator-listen must name a socket")?;
+        match crate::operator_cli::installed("pack_host") {
+            Ok(pack_host) => launcher.supervise_pack_host(pack_host, state.clone()),
+            Err(_) if development => {}
+            Err(error) => return Err(error),
+        }
+        let (operator_name, operator_listener) = match (operator, activated_operator.take()) {
+            (Some(path), Some(listener)) => {
+                let abs = std::path::absolute(path)?;
+                let name = abs
+                    .file_name()
+                    .ok_or("--operator-listen must name a socket")?
+                    .to_owned();
+                (name, listener)
+            }
+            (None, Some(listener)) => (OsString::from(hirsel_bundled::OPERATOR_SOCKET), listener),
+            (Some(path), None) => {
+                let abs = std::path::absolute(path)?;
+                let name = abs
+                    .file_name()
+                    .ok_or("--operator-listen must name a socket")?
+                    .to_owned();
+                (name, bind_control(&abs)?)
+            }
+            (None, None) => unreachable!("platform host has operator socket"),
+        };
         let mut args = vec![
             OsString::from("ctl"),
             name.to_owned(),
             OsString::from(max_places.to_string()),
             OsString::from(idle_ms.to_string()),
-            operator_name.to_owned(),
+            operator_name,
         ];
         args.extend(
             policy
@@ -329,7 +372,7 @@ pub(crate) fn run(
             program,
             args,
             state.clone(),
-            bind_control(&operator)?,
+            operator_listener,
             policy,
             launcher.sinks(),
         ));
