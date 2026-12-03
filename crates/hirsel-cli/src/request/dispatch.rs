@@ -387,27 +387,17 @@ pub(super) fn run(
             json,
         ))),
         Invocation::New(request) => {
-            let directory = request
+            let target = request
                 .positional
                 .as_deref()
-                .ok_or("new requires a package directory")?;
+                .ok_or("new requires a directory or scoped package name")?;
             let template = match request.options.as_slice() {
                 [] => crate::cli_tools::Scaffold::Application,
                 [NewOption::Lib] => crate::cli_tools::Scaffold::Library,
                 [NewOption::Place] => crate::cli_tools::Scaffold::Place,
                 _ => return Err("--lib and --place are mutually exclusive".into()),
             };
-            crate::cli_tools::scaffold(Path::new(directory), template)?;
-            let dependencies: &[_] = if template == crate::cli_tools::Scaffold::Place {
-                &["jwtbind", "runner", "std", "store"]
-            } else {
-                &["std"]
-            };
-            hirsel_pkg::fs::atomic_write(
-                &Path::new(directory).join("hirsel.lock"),
-                hirsel_pkg::package_lock::scaffold(dependencies).as_bytes(),
-            )?;
-            crate::cli_tools::print_scaffold_summary(directory, template);
+            crate::cli_tools::new_package(target, template)?;
             conclude(Outcome::Exit(0))
         }
         Invocation::Fmt(request) => {

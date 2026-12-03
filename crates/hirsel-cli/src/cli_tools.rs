@@ -5,7 +5,7 @@ use hirsel_core_syntax::{
     parse_bytes, source_inputs,
 };
 use hirsel_pkg::package_dir::MANIFEST;
-use hirsel_pkg::package_manifest::{Manifest, Package};
+use hirsel_pkg::package_manifest::{Manifest, Package, name};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -346,14 +346,47 @@ pub enum Scaffold {
 #[path = "place_starter/mod.rs"]
 pub(crate) mod place_starter;
 
+pub(crate) fn new_package(target: &str, template: Scaffold) -> io::Result<()> {
+    let (directory, package, version) = match target.split_once('/') {
+        Some((host, _)) if host.contains('.') && host != "." && host != ".." => {
+            if !name::scoped(target) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "invalid scoped package name `{target}`; expected HOST/NAME or HOST/TENANT/NAME"
+                    ),
+                ));
+            }
+            (target.rsplit_once('/').unwrap().1, target, "0.1.0")
+        }
+        _ => (target, "local/app", "1.0.0"),
+    };
+    let version = name::Version::parse(version).unwrap();
+    let destination = Path::new(directory);
+    scaffold(destination, template, package, &version)?;
+    let dependencies: &[_] = if template == Scaffold::Place {
+        &["jwtbind", "runner", "std", "store"]
+    } else {
+        &["std"]
+    };
+    hirsel_pkg::fs::atomic_write(
+        &destination.join(hirsel_pkg::package_lock::NAME),
+        hirsel_pkg::package_lock::scaffold(package, version, dependencies).as_bytes(),
+    )?;
+    print_scaffold_summary(directory, template);
+    Ok(())
+}
+
 fn scaffold_manifest(
+    name: &str,
+    version: &name::Version,
     sources: impl Iterator<Item = &'static str>,
     stdout: bool,
 ) -> io::Result<String> {
     use std::fmt::Write;
     let minimum = hirsel_pkg::installed::running_version()?.new_package_minimum();
     let mut manifest = format!(
-        "pkg_v1.Package(\n    name: \"local/app\", version: \"1.0.0\", min_hirsel: \"{minimum}\", charge: ChargeV1,\n    sources: [\n",
+        "pkg_v1.Package(\n    name: \"{name}\", version: \"{version}\", min_hirsel: \"{minimum}\", charge: ChargeV1,\n    sources: [\n",
     );
     for file in sources {
         let module = file.strip_suffix(".hirsel").unwrap();
@@ -368,7 +401,12 @@ fn scaffold_manifest(
 }
 
 /// Scaffold a Hirsel package into a new or existing directory without clobbering existing files.
-pub fn scaffold(directory: &Path, template: Scaffold) -> std::io::Result<()> {
+fn scaffold(
+    directory: &Path,
+    template: Scaffold,
+    name: &str,
+    version: &name::Version,
+) -> io::Result<()> {
     use std::io::Write;
     match std::fs::metadata(directory) {
         Ok(meta) if meta.is_dir() => {}
@@ -408,7 +446,7 @@ pub fn twice(n: u64) -> u64 {
     let sources = ["main.hirsel"]
         .into_iter()
         .chain(library.then_some("lib.hirsel"));
-    let manifest = scaffold_manifest(sources, template == Scaffold::Application)?;
+    let manifest = scaffold_manifest(name, version, sources, template == Scaffold::Application)?;
     let basic: Vec<(&str, &str)> = [
         (hirsel_pkg::package_dir::MANIFEST, manifest.as_str()),
         ("main.hirsel", main),
@@ -418,7 +456,7 @@ pub fn twice(n: u64) -> u64 {
     .chain(library.then_some(("lib.hirsel", lib)))
     .collect();
     let place = (template == Scaffold::Place)
-        .then(place_starter::Starter::new)
+        .then(|| place_starter::Starter::new(name, version))
         .transpose()?;
     let required = match &place {
         Some(starter) => starter.files(),
@@ -474,7 +512,7 @@ pub fn twice(n: u64) -> u64 {
     Ok(())
 }
 
-pub(crate) fn print_scaffold_summary(directory: &str, template: Scaffold) {
+fn print_scaffold_summary(directory: &str, template: Scaffold) {
     println!(
         "Created {} at {directory}",
         match template {

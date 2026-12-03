@@ -29,6 +29,8 @@ fn stderr(output: &Output) -> String {
 
 #[path = "cli_dx/acceptance.rs"]
 mod acceptance;
+#[path = "cli_dx/new_package.rs"]
+mod new_package;
 #[path = "cli_dx/toolchain.rs"]
 mod toolchain;
 

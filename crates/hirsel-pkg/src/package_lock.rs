@@ -398,10 +398,10 @@ pub fn encode(rows: &Rows) -> String {
     out
 }
 
-/// The lock of a fresh `local/app` binding `dependencies`, each a toolchain package: the rows
+/// The lock of a fresh package binding `dependencies`, each a toolchain package: the rows
 /// `make_rows` derives for it, with the published packages the toolchain pins read from the
 /// toolchain's vendored store.
-pub fn scaffold(dependencies: &[&str]) -> String {
+pub fn scaffold(name: &str, version: Version, dependencies: &[&str]) -> String {
     use crate::package_content::{toolchain_bindings, toolchain_supply};
     let edges: BTreeSet<_> = dependencies
         .iter()
@@ -414,12 +414,12 @@ pub fn scaffold(dependencies: &[&str]) -> String {
         .expect("the toolchain build checked its vendored store");
     let mut rows = BTreeMap::from([(
         Id {
-            name: "local/app".into(),
-            major: 1,
+            name: name.into(),
+            major: version.major,
         },
         Row {
             kind: RowKind::Member {
-                version: Version::parse("1.0.0").unwrap(),
+                version,
                 dir: ".".into(),
                 exact_root: None,
             },

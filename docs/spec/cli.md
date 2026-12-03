@@ -1134,7 +1134,15 @@ request at the same time; there is no process-wide offline switch.
 
 | Form | Does |
 |---|---|
-| `hirsel new DIR [--lib \| --place]` | Creates an application, a library with a runnable main (`--lib`), or a Runner Place with live notes, a local issuer, a browser client, tests, and a group descriptor (`--place`). The flags are mutually exclusive. |
+| `hirsel new DIR\|SCOPED_NAME [--lib \| --place]` | Creates an application, a library with a runnable main (`--lib`), or a Runner Place with live notes, a local issuer, a browser client, and tests (`--place`). The flags are mutually exclusive. |
+
+A directory argument such as `app` or `examples/app` creates `local/app` at
+version `1.0.0`. A relative argument with a dotted first component followed
+by `/` is read as a [scoped package name](packages.md#1-canonical-library-content).
+For example, `hirsel new github.com/sam/json` creates `json/` with package
+name `github.com/sam/json` at version `0.1.0`. An invalid scoped name is refused
+before any files are written. Prefix a relative directory with `./` to use it
+as a directory when its first component contains a dot.
 
 In a fresh Place directory, run `hirsel sdk ts . --output web/dist/sdk/main` and then
 `hirsel dev -- --origin {origin}`, and open the address dev prints.

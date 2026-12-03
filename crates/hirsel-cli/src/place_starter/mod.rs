@@ -1,5 +1,6 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hirsel_cli_args::{DevTokenOption, Request};
+use hirsel_pkg::package_manifest::name::Version;
 use ring::{
     rand::{SecureRandom, SystemRandom},
     signature::{Ed25519KeyPair, KeyPair},
@@ -32,7 +33,7 @@ struct IssuerKey {
 }
 
 impl Starter {
-    pub(super) fn new() -> io::Result<Self> {
+    pub(super) fn new(name: &str, version: &Version) -> io::Result<Self> {
         let mut seed = [0; 32];
         SystemRandom::new()
             .fill(&mut seed)
@@ -45,11 +46,18 @@ impl Starter {
         // the running toolchain's minimum (MIN-1).
         let minimum = hirsel_pkg::installed::running_version()?.new_package_minimum();
         let base = hirsel_core_ids::hirsel_version::Core::minimum_base();
-        let manifest = include_str!("hirsel.hcfg").replacen(
-            &format!("min_hirsel: \"{base}\""),
-            &format!("min_hirsel: \"{minimum}\""),
-            1,
-        );
+        let manifest = include_str!("hirsel.hcfg")
+            .replacen("name: \"local/app\",", &format!("name: \"{name}\","), 1)
+            .replacen(
+                "version: \"1.0.0\",",
+                &format!("version: \"{version}\","),
+                1,
+            )
+            .replacen(
+                &format!("min_hirsel: \"{base}\""),
+                &format!("min_hirsel: \"{minimum}\""),
+                1,
+            );
         let key = IssuerKey {
             kty: "OKP".into(),
             crv: "Ed25519".into(),

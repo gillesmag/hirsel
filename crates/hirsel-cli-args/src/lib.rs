@@ -102,7 +102,7 @@ macro_rules! commands {
 
 commands! {
     #[first_day]
-    "new", "new <package-dir> [--lib | --place]", "Create a runnable application, library, or Runner Place.";
+    "new", "new <directory | scoped-package-name> [--lib | --place]", "Create a runnable application, library, or Runner Place.";
         New(NewOption), One: HELP, Lib, Place;
     #[first_day]
     "check", "check [package-dir | --workspace [DIR]] [options]", "Check a package, workspace, or explicit input manifest.";

@@ -1428,7 +1428,7 @@ packages between a Git revision and the working tree (section 12).
 | `hirsel prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N` | verifies and copies the archive for guest compilation (section 7) |
 | `hirsel publish [DIR] [--workspace]` | see [registry publication](registry.md#5-client-selection-and-transport) |
 | `hirsel inspect DIR\|ARCHIVE.hpkg\|DEPENDENCY` | prints the selected package's public interface by default |
-| `hirsel new NAME` | writes `NAME/hirsel.hcfg`, its sources, its tests and its first lock |
+| `hirsel new DIR\|SCOPED_NAME` | writes the [new package](cli.md#creating-packages) manifest, sources, tests and first lock |
 | `hirsel add SOURCE` | binds one dependency in a manifest and updates the lock |
 | `hirsel update [ALIAS\|ID[@VERSION]]` | re-reads sources and selects one root per identity (below) |
 | `hirsel audit [DIR]` | prints each bound package's binding, tested root and card (section 11) |
