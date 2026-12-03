@@ -135,3 +135,25 @@ pub(super) fn assert_retained_reach(module: &Module, root: FuncId) {
         "FastReach finalizers mismatch"
     );
 }
+
+#[test]
+fn shared_callable_retains_codec_makers_required_by_its_slots() {
+    let root = FuncId(0);
+    let mut module = checked(NESTED_FINALIZERS);
+    // The finalizer is an executable slot. Its instance demands Pair's maker.
+    module.instances[1].arguments.push(TypeId(2));
+    module.instances[1].dictionaries.push("codec[Pair]".into());
+
+    let encoded = encode_shared_callable(&module, root);
+    assert_eq!(encoded.bytes, encode(&module, root).bytes);
+    let retained = round_trip(&encoded);
+    let pair = retained.types.iter().find(|ty| ty.name == "Pair").unwrap();
+    let maker = &retained.functions[pair.codec.unwrap().0 as usize];
+    assert_eq!(
+        retained.identity(maker.instance).definition.to_string(),
+        "app@1/main/maker"
+    );
+
+    module.instances[3].definition.0.name = "other_maker".into();
+    assert_ne!(encoded.hash(), encode_shared_callable(&module, root).hash());
+}

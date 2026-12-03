@@ -220,9 +220,9 @@ pub(super) fn materialise(
                             module.functions[built.function.index()].body = None;
                             module
                         });
-                        normal::encode(slotted, adapter)
+                        normal::encode_shared_callable(slotted, adapter)
                     } else {
-                        normal::encode(module, adapter)
+                        normal::encode_shared_callable(module, adapter)
                     };
                     Adapter {
                         identity: module.identity(function.instance),

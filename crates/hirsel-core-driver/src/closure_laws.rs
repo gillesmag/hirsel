@@ -620,3 +620,50 @@ fn release_publication_binds_the_same_borrowed_option_as_development() {
         dev.address(&entry).unwrap()
     );
 }
+
+#[test]
+fn shared_callable_body_is_independent_of_its_owners_codec_use() {
+    let source = r#"
+fn plain(a: Bytes, b: Bytes) -> Order {
+    let cmp: fn(Bytes, Bytes) -> Order noalloc = list.compare_bytes
+    cmp(a, b)
+}
+fn coded(a: Bytes, b: Bytes) -> Order {
+    let _: std.codec.Codec[List[Bytes]] = std.codec.of_list()
+    let cmp: fn(Bytes, Bytes) -> Order noalloc = list.compare_bytes
+    cmp(a, b)
+}
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let product = check(
+        source,
+        dir.path(),
+        &mut Driver::new(hirsel_compiler_id::IDENTITY),
+    );
+    let [plain, coded] = ["plain", "coded"].map(|name| {
+        let path = DefPath::from_full(&format!("local/app@1/main/{name}")).unwrap();
+        let module = product.definitions[&path].ir().unwrap();
+        let index = module
+            .functions
+            .iter()
+            .position(|f| {
+                f.body.is_some()
+                    && module.instances[f.instance.index()]
+                        .definition
+                        .0
+                        .name
+                        .starts_with("compare_bytes$callable[")
+            })
+            .expect("owner emits the comparison adapter");
+        let root = hirsel_core_ir::FuncId(index as u32);
+        let body = hirsel_core_ir::normal::encode_shared_callable(module, root);
+        let slots: Vec<_> = body
+            .slots
+            .iter()
+            .map(|slot| slot.identity(module).definition.to_string())
+            .collect();
+        assert_eq!(slots, ["core@1/list/compare_bytes"]);
+        body.bytes
+    });
+    assert_eq!(plain, coded);
+}

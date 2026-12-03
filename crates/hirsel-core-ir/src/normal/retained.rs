@@ -15,6 +15,55 @@ pub fn encode_with_root_annex(
     (body, annex.expect("the root is a definition"))
 }
 
+/// Encode a shared callable independently of the body that requested it. Lowering
+/// installs codec makers on demand in the enclosing module. The adapter carries
+/// the makers required by its own instance rows, including those of a retained
+/// maker. A call to a maker remains an ordinary executable slot.
+pub fn encode_shared_callable(module: &Module, root: FuncId) -> EncodedBody {
+    if !module
+        .types
+        .iter()
+        .any(|row| row.codec.is_some() || row.key_codec.is_some())
+    {
+        return encode(module, root);
+    }
+    let mut adapter = module.clone();
+    for row in &mut adapter.types {
+        if row.codec.is_some() || row.key_codec.is_some() {
+            let shape = std::sync::Arc::make_mut(row);
+            shape.codec = None;
+            shape.key_codec = None;
+        }
+    }
+    loop {
+        // Start with the executable and ABI rows (including clone and drop).
+        // Each added maker may introduce constrained instances of its own.
+        let functions = plan::plan_metered(&adapter, root, None, |_, _| {})
+            .functions
+            .order;
+        let mut changed = false;
+        for f in functions {
+            let key = &module.instances[module.functions[f].instance.index()];
+            for (i, &ty) in key.arguments.iter().enumerate() {
+                let kind = module.instance_arg_closure_kind(key, i);
+                let source = &module.types[ty.index()];
+                let row = &mut adapter.types[ty.index()];
+                if kind.wants_codec() && source.codec.is_some() && row.codec.is_none() {
+                    std::sync::Arc::make_mut(row).codec = source.codec;
+                    changed = true;
+                }
+                if kind.wants_key_codec() && source.key_codec.is_some() && row.key_codec.is_none() {
+                    std::sync::Arc::make_mut(row).key_codec = source.key_codec;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            return encode(&adapter, root);
+        }
+    }
+}
+
 /// Prepare assembly from the canonical rows `retain` already decoded.
 pub fn prepare_retained_assembly(
     retained: &Module,
