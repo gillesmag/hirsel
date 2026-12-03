@@ -488,13 +488,14 @@ fn sdk_event_entry_contract() {
     wire[domain] = b'x';
     assert!(Describe::read(&wire).is_err());
     wire[domain] = b'h';
-    wire.truncate(wire.len() - 4);
+    wire.truncate(wire.len() - 5);
     wire.extend_from_slice(&1u32.to_le_bytes());
     wire.extend_from_slice(&0u32.to_le_bytes());
     blob(&mut wire, b"\x02app@1/main/admit");
     blob(&mut wire, &[1; 32]);
     wire.extend_from_slice(&8192u64.to_le_bytes());
     wire.extend_from_slice(&50u64.to_le_bytes());
+    wire.push(0);
     let mut extended = Describe::read(&wire).unwrap();
     let files = generate(&extended).unwrap();
     let manifest: serde_json::Value = serde_json::from_str(&files["manifest.json"]).unwrap();

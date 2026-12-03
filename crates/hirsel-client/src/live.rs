@@ -1,6 +1,6 @@
 //! RFC 6455 framing over a TCP connection, with optional TLS supplied by the caller.
 use crate::protocol::SUBPROTOCOL;
-use std::io::{self, ErrorKind, Read as _, Write as _};
+use std::io::{self, ErrorKind, Read as _};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
