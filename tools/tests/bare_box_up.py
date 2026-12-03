@@ -10,6 +10,9 @@ import sys
 
 STATE = Path('/var/lib/hirsel')
 UNITS = Path('/etc/systemd/system')
+HTTP_SOCKET = 'hirsel-http.socket'
+PUBLIC_SOCKETS = (HTTP_SOCKET, 'hirsel-https.socket', 'hirsel-quic.socket')
+ACTIVATION_ENV = ('LISTEN_PID', 'LISTEN_PIDFDID', 'LISTEN_FDS', 'LISTEN_FDNAMES')
 
 
 def run(*args, **kwargs):
@@ -47,12 +50,32 @@ def public_sockets(host):
     return expected
 
 
+def detached_http(hirsel):
+    with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as probe:
+        probe.bind(('::', 0))
+        port = probe.getsockname()[1]
+    env = {key: value for key, value in os.environ.items() if key not in ACTIVATION_ENV}
+    unit = 'hirsel-bare-box-detached.service'
+    try:
+        run('systemd-run', f'--unit={unit}', '--uid=hirsel', '--property=Delegate=yes',
+            '--property=Type=exec', hirsel, 'host', 'run', '--ports', str(port), env=env)
+        pid = run('systemctl', 'show', '-p', 'MainPID', '--value', unit)
+        assert int(pid) > 1, run('journalctl', '-u', unit, '--no-pager')
+        run('runuser', '-u', 'hirsel', '--', 'env', f'MAINPID={pid}', hirsel, 'host', 'ready')
+        for address in ('127.0.0.1', '::1'):
+            with socket.create_connection((address, port), timeout=10) as client:
+                client.sendall(b'GET /probe HTTP/1.1\r\nHost: bare.test\r\nConnection: close\r\n\r\n')
+                with client.makefile('rb') as reply:
+                    status = reply.readline()
+                assert status.startswith(b'HTTP/1.1 '), status
+    finally:
+        run('systemctl', 'stop', unit)
+
+
 def exercise(hirsel):
     if STATE.exists() or any(UNITS.glob('hirsel*.socket')) or (UNITS / 'hirsel.service').exists():
         raise ValueError('this law needs a fresh systemd VM')
-    # host run validates manager provenance before creating state.
-    refused = subprocess.run([hirsel, 'host', 'run'], capture_output=True, text=True)
-    assert refused.returncode and 'systemd socket activation' in refused.stderr, refused
+    # host run rejects invalid activation metadata before creating state.
     activation = dict(os.environ, LISTEN_PID=str(os.getpid()), LISTEN_FDS='3', LISTEN_FDNAMES='quic:http:https')
     refused = subprocess.run([hirsel, 'host', 'run'], env=activation, capture_output=True, text=True)
     assert refused.returncode and 'for this process' in refused.stderr, refused
@@ -103,7 +126,13 @@ def exercise(hirsel):
     recovered, new_epoch = snapshot()
     assert recovered == keys and new_epoch == epoch + 1
     assert public_sockets(run('systemctl', 'show', '-p', 'MainPID', '--value', 'hirsel.service')) == listeners
-    print('passed occupied-port refusal, activation, one-node Directory startup, repeated install and recovery')
+    run('systemctl', 'stop', HTTP_SOCKET)
+    for name in ('hirsel.service', *PUBLIC_SOCKETS):
+        state = run('systemctl', 'show', '-p', 'ActiveState,Result', name)
+        assert set(state.splitlines()) == {'ActiveState=inactive', 'Result=success'}, (name, state)
+    detached_http(hirsel)
+    print('passed occupied-port refusal, activation, one-node Directory startup, repeated install, '
+          'recovery, default stop transaction, and detached HTTP')
 
 
 if __name__ == '__main__':

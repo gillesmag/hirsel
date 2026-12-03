@@ -316,7 +316,7 @@ commands! {
         Simple(NoOption), None: HELP;
     "host", "host <command>", "Manage a Hirsel host.";
         Simple(NoOption), Namespace: HELP;
-    "host run", "host run [--state DIR] [--ports HTTP[,HTTPS[,QUIC]]] [--joined] [--external-controller] [--settings FILE] [--set KEY=VALUE]", "Run the installed system service with its activated sockets.";
+    "host run", "host run [--state DIR] [--ports HTTP[,HTTPS[,QUIC]]] [--joined] [--external-controller] [--settings FILE] [--set KEY=VALUE]", "Run the host using systemd sockets or bind the public ports directly.";
         Host(HostOption), None: HostState as Once, UpPorts as Once, Joined as Once, ExternalController as Once, Setting as Repeatable, SettingsFile as Once, HELP;
     "host pair", "host pair [--context NAME]", "Mint a single-use pairing code on the local host.";
         HostPair(HostPairOption), None: HELP, Context as Once;

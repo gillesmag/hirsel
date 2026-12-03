@@ -50,15 +50,10 @@ pub(crate) fn run(
     let state_arg = state.ok_or("--state DIR is required")?;
     let control = control.ok_or("--control SOCKET is required")?;
     let expected_ports = (!development).then(|| ports.unwrap_or(super::up::Ports::DEFAULT));
-    let activated = if service || std::env::var_os("LISTEN_FDS").is_some() {
-        Some(super::activation::take(expected_ports, service)?)
-    } else {
-        None
-    };
-    let (edge, mut activated_operator) = match activated {
-        Some(activated) => (activated.edge, activated.operator),
-        None => (None, None),
-    };
+    let super::activation::Activated {
+        edge,
+        operator: mut activated_operator,
+    } = super::activation::open(expected_ports, service)?;
     if operator.is_none() && activated_operator.is_none() && edge.is_some() {
         operator = Some(state_arg.join(hirsel_bundled::OPERATOR_SOCKET));
     }

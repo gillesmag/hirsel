@@ -208,7 +208,7 @@ flags! {
     Joined ["--joined"] => "Start the installed host using its signed Fleet enrollment.";
     Join ["--join"] "TOKEN" => "Join the Fleet named by this single-use invitation.";
     UpUnits ["--units"] "DIR" => "Systemd unit directory (default /etc/systemd/system).";
-    UpPorts ["--ports"] "HTTP[,HTTPS[,QUIC]]" => "Public edge ports for socket activation (default 80,443,443; pass HTTP alone behind TLS-terminating ingress).";
+    UpPorts ["--ports"] "HTTP[,HTTPS[,QUIC]]" => "Public edge ports. Defaults to 80,443,443. Pass HTTP alone behind TLS-terminating ingress.";
     UpFleetListen ["--fleet-listen"] "IP:PORT" => "Install a managed founder Fleet controller unit listening on IP:PORT.";
     PrintPin ["--print-pin"] => "Wait for startup and print a single-use operator pairing code to standard output.";
     ExternalController ["--external-controller"] => "Do not start the embedded Fleet controller; a separate controller unit owns fleet.sock.";

@@ -11,7 +11,7 @@ import tempfile
 from threading import Event
 from urllib.parse import parse_qs, urlsplit
 
-from bare_box_up import STATE, UNITS, run
+from bare_box_up import HTTP_SOCKET, STATE, UNITS, run
 from fleet_deploy_delivery import SeatHandler, descendants, link_identity, process, staging_catalog, until
 from store_archive_server import ArchiveServer, KEYS
 
@@ -150,7 +150,7 @@ def exercise(hirsel):
                 late = DelayedWrite()
                 objects.delays['active'] = late
                 assert late.started.wait(10)
-                run('systemctl', 'stop', 'hirsel.service', 'hirsel-http.socket', 'hirsel-https.socket', 'hirsel-quic.socket')
+                run('systemctl', 'stop', HTTP_SOCKET)
                 until('standby never became controller', lambda: (replica / 'fleet.sock').exists())
                 after = status(replica, env=env)
                 assert after['controller_incarnation'] > before['controller_incarnation']

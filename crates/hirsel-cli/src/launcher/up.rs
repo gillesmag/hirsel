@@ -13,6 +13,7 @@ pub(crate) const STATE: &str = "/var/lib/hirsel";
 pub(crate) const KEY_CONFIG: &str = "/var/lib/hirsel-credentials";
 pub(crate) const DEFAULT_UNITS: &str = "/etc/systemd/system";
 pub(crate) const FLEET_CONTROL_UNIT: &str = "hirsel-fleet-control.service";
+const HTTP_SOCKET: &str = "hirsel-http.socket";
 const MANAGED_HEADER: &str = "# Managed by hirsel up\n";
 const PIN_WAIT: Duration = Duration::from_secs(5);
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -338,14 +339,22 @@ fn units(
     let working_dir = unit_working_dir(state)?;
     let state_dirs = state_dir_lines(state)?;
     let mut result = Vec::new();
-    let mut required_sockets = Vec::new();
-    for (name, kind, port) in ports.sockets() {
-        let unit = format!("hirsel-{name}.socket");
+    let specs = ports.sockets();
+    let required_sockets: Vec<String> = specs
+        .iter()
+        .map(|(name, _, _)| format!("hirsel-{name}.socket"))
+        .collect();
+    let peers = required_sockets[1..].join(" ");
+    for ((name, kind, port), unit) in specs.into_iter().zip(&required_sockets) {
+        let propagation = if unit == HTTP_SOCKET && !peers.is_empty() {
+            format!("PropagatesStopTo={peers}\n")
+        } else {
+            String::new()
+        };
         let body = format!(
-            "{MANAGED_HEADER}[Unit]\nDescription=Hirsel {name} socket\n\n[Socket]\nListen{kind}=[::]:{port}\nBindIPv6Only=both\nFileDescriptorName={name}\nService=hirsel.service\n"
+            "{MANAGED_HEADER}[Unit]\nDescription=Hirsel {name} socket\n{propagation}\n[Socket]\nListen{kind}=[::]:{port}\nBindIPv6Only=both\nFileDescriptorName={name}\nService=hirsel.service\n"
         );
-        required_sockets.push(unit.clone());
-        result.push((unit, body));
+        result.push((unit.clone(), body));
     }
     let sockets = required_sockets.join(" ");
     let mut requires = required_sockets;

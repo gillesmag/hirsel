@@ -1698,15 +1698,18 @@ installs a managed founder controller unit (`hirsel-fleet-control.service`) runn
 `hirsel fleet control --state DIR --listen IP:PORT --founder` alongside
 `hirsel host run --external-controller`. Passing `--print-pin` prints a single-use
 operator pairing code once the service is ready. The service runs
-`hirsel host run` with an empty capability bounding set. It checks the activation PID,
-socket names, protocol, listening state and bound addresses before passing the sockets to
-ingress. Startup exercises managed child creation in the delegated cgroup under the
+`hirsel host run` with an empty capability bounding set. With activation metadata, the
+launcher checks the PID, socket names, protocol, listening state and bound addresses.
+Without that metadata, it binds the configured public ports on the same dual-stack
+wildcard address. Both modes pass the listeners to ingress. Startup exercises managed
+child creation in the delegated cgroup under the
 service account's security profile. A failed probe identifies the operation that failed.
 Systemd completes startup after `hirsel host ready` observes answers from both the catalog
 and the local Fleet controller (failing immediately if `$MAINPID` exits early).
 Run [`bare_box_up.py`](../../tools/tests/bare_box_up.py) as root on a fresh Linux systemd VM
 with an installed `hirsel` binary as its argument to verify occupied-port refusal, socket
-activation, single-node startup, repeated install, and service restart recovery.
+activation, single-node startup, repeated install, service restart recovery, the stop
+transaction and HTTP service without activation.
 
 On a dedicated Linux test machine, `sudo hirsel up --role runner` starts the
 target-native test supervisor from a root-owned toolchain. It refuses installed

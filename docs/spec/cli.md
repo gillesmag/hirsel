@@ -21,6 +21,16 @@ path change, and refuses to overwrite foreign unit files. `hirsel host ready [--
 runs as `ExecStartPost` and fails immediately if `$MAINPID` exits before readiness.
 The host reads `/etc/hirsel/host.hcfg` if present.
 The service account owns the local operator socket in the state directory.
+
+`hirsel host run [--state DIR] [--ports HTTP[,HTTPS[,QUIC]]]` adopts the
+named systemd sockets when activation metadata is present. Otherwise it binds
+the public ports directly on IPv4 and IPv6. It requires a delegated cgroup v2
+subtree in either mode.
+
+To stop an installed host and all its public sockets, run
+`sudo systemctl stop hirsel-http.socket`. To start them again, run
+`sudo systemctl start hirsel.service`.
+
 To join an existing Fleet, run `sudo hirsel up --join <hj1_…>` on a fresh host.
 Use the single-use token printed by `hirsel fleet invite` on the controller. The
 host generates its link key locally, pins the controller from the token, and

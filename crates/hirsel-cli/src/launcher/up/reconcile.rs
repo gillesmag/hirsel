@@ -1,4 +1,4 @@
-use super::{Error, FLEET_CONTROL_UNIT, fs, install_file, is_hirsel_managed_unit};
+use super::{Error, FLEET_CONTROL_UNIT, HTTP_SOCKET, fs, install_file, is_hirsel_managed_unit};
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -114,16 +114,9 @@ pub(super) fn reconcile_units(
     apply_units(dir, desired, &changes)?;
     systemctl(&["daemon-reload"])?;
 
-    let mut stop_args = vec!["stop", HOST_UNIT];
-    stop_args.extend(
-        restarts
-            .iter()
-            .copied()
-            .filter(|unit| unit.ends_with(".socket")),
-    );
-    let sockets_changed = stop_args.len() > 2;
+    let sockets_changed = restarts.iter().any(|unit| unit.ends_with(".socket"));
     if sockets_changed {
-        systemctl(&stop_args)?;
+        systemctl(&["stop", HTTP_SOCKET])?;
     }
     if restarts.contains(&FLEET_CONTROL_UNIT) {
         systemctl(&["restart", FLEET_CONTROL_UNIT])?;

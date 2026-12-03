@@ -154,6 +154,10 @@ fn units_preserve_defaults_and_support_custom_state_and_ports() {
     assert!(svc.contains("ExecStart=\"/opt/hirsel/bin/hirsel\" host run\n"));
     assert!(svc.contains("ExecStartPost=\"/opt/hirsel/bin/hirsel\" host ready\n"));
     assert!(default["hirsel-http.socket"].contains("ListenStream=[::]:80\n"));
+    assert!(
+        default["hirsel-http.socket"]
+            .contains("PropagatesStopTo=hirsel-https.socket hirsel-quic.socket\n")
+    );
     assert!(default["hirsel-https.socket"].contains("ListenStream=[::]:443\n"));
     assert!(default["hirsel-quic.socket"].contains("ListenDatagram=[::]:443\n"));
 
@@ -587,7 +591,7 @@ fn interrupted_upgrade_restarts_changed_units_and_then_becomes_idempotent() {
         if args == ["daemon-reload"] {
             return Ok(());
         }
-        assert_eq!(args, ["stop", "hirsel.service", "hirsel-http.socket"]);
+        assert_eq!(args, ["stop", HTTP_SOCKET]);
         Err("interrupted after daemon-reload".into())
     })
     .unwrap_err();
@@ -603,7 +607,7 @@ fn interrupted_upgrade_restarts_changed_units_and_then_becomes_idempotent() {
         commands,
         [
             vec!["daemon-reload"],
-            vec!["stop", "hirsel.service", "hirsel-http.socket"],
+            vec!["stop", HTTP_SOCKET],
             vec!["restart", FLEET_CONTROL_UNIT],
             vec!["start", "hirsel.service"],
             vec!["enable", FLEET_CONTROL_UNIT],
@@ -782,7 +786,7 @@ fn inactive_host_replaces_surviving_sockets_and_disables_removed_units() {
             vec!["stop", FLEET_CONTROL_UNIT],
             vec!["disable", FLEET_CONTROL_UNIT],
             vec!["daemon-reload"],
-            vec!["stop", "hirsel.service", "hirsel-http.socket"],
+            vec!["stop", HTTP_SOCKET],
             vec!["start", "hirsel.service"],
             vec!["enable", "hirsel.service"],
         ]
