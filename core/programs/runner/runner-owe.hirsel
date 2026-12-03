@@ -420,3 +420,24 @@ fn join_progressed(signals: JoinSignals) -> bool noalloc {
         ObserveEveryPass => true,
     }
 }
+
+// ---- §3: publisher delivery to the wire owner.
+// One publisher update carries the owner's forwarded positions and subscription content.
+type Update: send {
+    version: u64,
+    content: Option[Owe],
+    outcomes: List[DeliveryRow],
+    exact: bool,
+    reader_age: Option[u64],
+    slot: Option[Arc[()]]
+}
+
+fn update(at: u64, take content: Option[Owe], take outcomes: List[DeliveryRow]) -> Notice {
+    update_delivery(at, take content, take outcomes, false, None)
+}
+
+fn update_delivery(at: u64, take content: Option[Owe], take outcomes: List[DeliveryRow],
+    exact: bool, reader_age: Option[u64]) -> Notice {
+    Notice(e: Updated(Update(version: at, content: take content, outcomes: take outcomes, exact,
+        reader_age, slot: None)))
+}

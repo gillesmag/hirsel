@@ -207,5 +207,5 @@ fn event_index_capacity(clock: Clock, random: Random) -> Result[(), String] wait
 fn settle_selected(mut subs: Subscriptions, mut joined: List[Joiner], mut waiting: List[Replies],
     take owes: List[Owe], at: u64, audience: Map[u64, ()]) {
     settle_retiring(mut subs, mut joined, mut waiting, take owes, at, audience, event_recipient,
-        scoped fn(_all: Subscriptions, _who: u64) {})
+        scoped fn(_all: Subscriptions, _who: u64) {}, None)
 }

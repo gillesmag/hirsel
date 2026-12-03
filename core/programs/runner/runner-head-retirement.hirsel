@@ -119,9 +119,12 @@ pub opaque type WireRetirement: send {
     caller: Arc[Caller]
 }
 
-fn wire_retirement(head: WireHead, caller: Arc[Caller]) -> WireRetirement {
-    let LifecycleHead(to) = view head
-    WireRetirement(head: channel.sender(to), caller: arc.share(caller))
+fn wire_retirement(head: WireHead, caller: Arc[Caller]) -> Option[WireRetirement] {
+    match head {
+        LifecycleHead(to) => Some(
+            WireRetirement(head: channel.sender(to), caller: arc.share(caller))),
+        ReaderHead(_) => None,
+    }
 }
 
 fn wire_retire(take pending: Option[WireRetirement]) waits {

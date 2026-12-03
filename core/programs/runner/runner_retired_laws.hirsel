@@ -1048,8 +1048,8 @@ fn test_subs_main(c: Clock, r: Random) -> Result[(), ()] waits {
 }
 
 fn queued_update(version: u64) -> WireEvent {
-    wire_event(FromRunner(Notice(e: Updated(
-        Update(version: version, content: None, outcomes: list.new(), exact: false, slot: None)))))
+    wire_event(FromRunner(Notice(e: Updated(Update(version: version, content: None,
+        outcomes: list.new(), exact: false, reader_age: None, slot: None)))))
 }
 
 // Whether `updates` holds Updates 1 to n, in order.

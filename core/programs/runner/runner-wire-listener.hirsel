@@ -491,7 +491,7 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](take seed: Ser
         head: channel.sender(head_to), replace_front, window: take drain, status: take status,
         idle: idle, first_write: take first_write, report: report, measure_charge)), make,
         wire_allocator(take registered, n_place), take sessions, take announce, wire_park_service,
-        resume)
+        resume, false)
     if let Some(take driver) = take limiter {
         let _ = task.join(take driver)
     }
@@ -532,7 +532,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
     take ServiceAllocation) -> Result[ServicePlan, u16], take sessions: Option[SessionOwners],
     take announce: Option[Sender[SessionPool[C]]]) -> Result[u64, std.wsock.Error] waits {
     serve_rows(take seed, take lifecycle, make, take allocate, take sessions, take announce, fn(
-        mut _row: WireRow[C]) -> () {}, fn(mut _row: WireRow[C], take _stored: ()) {})
+        mut _row: WireRow[C]) -> () {}, fn(mut _row: WireRow[C], take _stored: ()) {}, false)
 }
 
 type ServeRowOp =
@@ -662,7 +662,7 @@ fn step_ready_row[C: send, S: send](mut owners: SeatTable[u64, SessionTask[C, S]
 
 fn seat_wire_row[C: send, S: send](mut owners: SeatTable[u64, SessionTask[C, S]],
     mut shared: WireShared[C], id: u64, front_fence: FrontFence, closing_now: bool, hooked: bool,
-    lifecycle: Option[ServeDrain], pub_to: PublisherPost, config: WireConfig,
+    one_read: bool, lifecycle: Option[ServeDrain], pub_to: PublisherPost, config: WireConfig,
     window: operator.Window, time: Clock, tasks: Tasks, to: Sender[ServeInput],
     park_service: scoped[view] fn(mut WireRow[C]) -> S, mut due: ServeDeadlines, mut effects: Deque[
     ServeInput], mut ready: Deque[u64]) waits {
@@ -685,7 +685,7 @@ fn seat_wire_row[C: send, S: send](mut owners: SeatTable[u64, SessionTask[C, S]]
     }
     let _ = take stream
     let managed = owner_control(lifecycle, id, to)
-    let read_window = if hooked {
+    let read_window = if hooked || one_read {
         1u64
     } else {
         SESSION_OUTPUT_C
@@ -1435,7 +1435,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
     make: scoped[view] fn(bool) -> Service[C], take allocate: own[send] fn(mut C,
     take ServiceAllocation) -> Result[ServicePlan, u16], take sessions: Option[SessionOwners],
     take announce: Option[Sender[SessionPool[C]]], park_service: scoped[view] fn(mut WireRow[C]) ->
-    S, resume_service: scoped[view] fn(mut WireRow[C], take S)) -> Result[u64,
+    S, resume_service: scoped[view] fn(mut WireRow[C], take S), one_read: bool) -> Result[u64,
     std.wsock.Error] waits {
     let hooked = !none(sessions)
     let config: WireConfig = clone(seed.config)
@@ -1537,8 +1537,8 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
             },
             SeatRow(id, closing_now) => {
                 seat_wire_row(mut owners, mut shared, id, front_fence, closing_now, hooked,
-                    lifecycle, pub_to, config, window, time, tasks, to, park_service, mut due,
-                    mut effects, mut ready)
+                    one_read, lifecycle, pub_to, config, window, time, tasks, to, park_service,
+                    mut due, mut effects, mut ready)
                 Ok(RowDone)
             },
             DeliverEvent(id, take arrived) => {

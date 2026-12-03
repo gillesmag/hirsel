@@ -932,13 +932,14 @@ type WireHello[G: send]: send {
     anonymous: Caller,
     tasks: Tasks,
     to: WirePort,
-    head: WireHead,
-    bookmark: Option[store.Position]
+    head: Option[Sender[HeadInput]],
+    bookmark: Option[store.Position],
+    reader: Option[Box[ReaderHello]]
 }
 
 fn wire_bind_hello[G: send](take job: WireHello[G]) -> () waits {
     let WireHello(binding: take binding, anonymous: take anonymous, tasks: tasks, to: take to,
-        head: take head, bookmark) = take job
+        head: take head, bookmark, reader: take reader) = take job
     let identity = match take binding {
         // A failed bind mint closes 1013, never 1008 (RUNNER-SPEC v2.70 F5). The
         // binding's task owns the G, so it is dropped before HelloBound is sent.
@@ -948,11 +949,13 @@ fn wire_bind_hello[G: send](take job: WireHello[G]) -> () waits {
         },
         None => Ok(anonymous_binding(take anonymous)),
     }
-    let sample = match identity {
-        Ok(_) => match head {
-            LifecycleHead(sender) => stream_time(sender, bookmark)
-        },
-        Error(_) => None,
+    if let Some(take opening) = take reader {
+        reader_wire_hello(box.unbox(take opening), take identity, to, tasks)
+        return
+    }
+    let sample = match (view identity, view head) {
+        (Ok(_), Some(sender)) => stream_time(sender, bookmark),
+        _ => None,
     }
     let _ = port_send(to, wire_event(HelloBound(take identity, sample)))
 }

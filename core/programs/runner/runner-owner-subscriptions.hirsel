@@ -93,6 +93,19 @@ fn wire_subscribed[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
     list.push(mut s.seat.subs, (sub, generation))
 }
 
+fn entry_reads[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes) -> Reads {
+    let Some(at) = registered_ordinal(r, key) else {
+        return Primary
+    }
+    let Some(exported) = r.t.rows[at].exported else {
+        return Primary
+    }
+    match r.t.exported[exported].described.reads {
+        Some(reads) => reads,
+        None => Primary,
+    }
+}
+
 fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G,
     H], sub: u32, wire_slot: u32, take arg: Bytes, take resume: Option[Bytes], freshness: Option[
     Freshness]) -> Result[ServicePlan, u16] {
@@ -155,6 +168,42 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
     }
     if let Some(take why) = take refused {
         return Ok(SubscriptionRefusal(sub, Refused(take why)))
+    }
+    if let ReaderHead(_) = s.head {
+        let reads = entry_reads(r, key)
+        let is_room = match room_entry {
+            Some(_) => true,
+            None => false,
+        }
+        let is_primary = match reads {
+            Primary => true,
+            Follower(_) => false,
+        }
+        let wants_primary = match freshness {
+            Some(Primary) => true,
+            _ => false,
+        }
+        if is_room || is_primary || wants_primary {
+            return Ok(PlannedLegSubscribe(sub, wire_slot, take arg, freshness))
+        }
+        let caller = arc.share(subject)
+        let config = WireServiceConfig(frame_max: s.origin.frame_max, max_subs: s.origin.max_subs,
+            budget: s.budget, quota_fixed: s.origin.quota_fixed)
+        let previous = replace(mut s.seat.subscription_room, NoQuota)
+        let (take room_after, take held) = hold_in_owner_quota(take previous, config,
+            s.seat.session_reply_max, take caller, take key, clone(arg))
+        s.seat.subscription_room = take room_after
+        return match take held {
+            Ok(take held_input) => {
+                let mut input = take held_input
+                input.required = match freshness {
+                    Some(AtLeast(position)) => Some(box.new(position)),
+                    _ => None,
+                }
+                Ok(PlannedReaderSubscribe(sub, wire_slot, reads, freshness, take arg, take input))
+            },
+            Error(_) => Ok(SubscriptionRefusal(sub, Refused(Overloaded))),
+        }
     }
     let caller = arc.share(subject)
     let room_req = match room_entry {

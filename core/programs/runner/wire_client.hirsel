@@ -532,9 +532,15 @@ fn handshake(d: Destination, keys: List[Bytes], take token: Option[credential.To
 pub fn open(n: Net, address: Addr, authority: Bytes, c: Clock, random: Random, keys: List[Bytes],
     take token: Option[Bytes], config: std.wsock.Config, within_ms: u64) -> Result[Opened,
     ConnectError] waits {
+    open_bookmarked(n, address, authority, c, random, keys, take token, None, config, within_ms)
+}
+
+pub fn open_bookmarked(n: Net, address: Addr, authority: Bytes, c: Clock, random: Random,
+    keys: List[Bytes], take token: Option[Bytes], bookmark: Option[store.Position],
+    config: std.wsock.Config, within_ms: u64) -> Result[Opened, ConnectError] waits {
     let dest = Destination(route: Tcp(n, address, clone(authority), string.from("/hirsel")),
         clock: c, random, socket: clone(config), within_ms, idle_ms: config.idle_ms)
-    let mut greeting = Greeting(welcomed: false, close_code: None, bookmark: None)
+    let mut greeting = Greeting(welcomed: false, close_code: None, bookmark)
     handshake(dest, keys, clear(take token), within_ms, mut greeting)
 }
 
@@ -557,12 +563,18 @@ pub fn open_write_leg(front: runner.FrontFence, c: Clock, random: Random, keys: 
         Some(value) => bearer_value(value),
         None => list.new(),
     }
-    let socket = runner.reader_write_leg(front, bearer, until) ?=> |e| Transport(Network(e))
-    let (take input, take output) = net.split(take socket)
-    let connected = std.wsock.admitted_client(Stream(take input), Stream(take output), config, c,
-        random) ?=> Transport
+    let connected = write_leg_transport(front, c, random, bearer, config, until)?
     let mut greeting = Greeting(welcomed: false, close_code: None, bookmark: None)
     greet(take connected, c, random, keys, until, mut greeting)
+}
+
+/// The reader relays the original Authorization value and Wire Hello.
+pub fn write_leg_transport(front: runner.FrontFence, c: Clock, random: Random, authorization: Bytes,
+    config: std.wsock.Config, until: Until) -> Result[std.wsock.Connected, ConnectError] waits {
+    let socket = runner.reader_write_leg(front, authorization, until) ?=> |e| Transport(Network(e))
+    let (take input, take output) = net.split(take socket)
+    Ok(std.wsock.admitted_client(Stream(take input), Stream(take output), config, c,
+        random) ?=> Transport)
 }
 
 pub fn open_dial(dialer: std.wsock.Dialer, c: Clock, random: Random, keys: List[Bytes],

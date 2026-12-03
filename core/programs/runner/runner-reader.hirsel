@@ -40,15 +40,27 @@ pub type ReadAsk: send {
 }
 
 // `Observe` is the hint of §16.5: it carries no authority and costs one `fresh`.
-pub type TailInput: send = Ask(ReadAsk) | Observe | TailClose | HoldFront(Sender[Bytes])
+pub type TailInput: send =
+    Ask(ReadAsk)
+    | AskWire(u32, Reads, Option[Freshness], Option[store.Position], u64, WirePort)
+    | AwaitVersion(u64, u64, WirePort)
+    | Observe
+    | TailClose
+    | HoldFront(Sender[Bytes])
+    | AdmitWire(Option[store.Position], u64, Sender[ReadAnswer])
 
 pub type ReaderError: send = Follow(store.Error) | Registered(RegisterError) | Publisher
+
+type TailReply: send =
+    ChannelRead(Sender[ReadAnswer])
+    | WireRead(u32, WirePort)
+    | WireVersion(u64, WirePort)
 
 type ParkedRead {
     version: u64,
     bound_ms: u64,
     deadline_ns: u64,
-    to: Sender[ReadAnswer]
+    reply: TailReply
 }
 
 type Tail {
@@ -169,11 +181,38 @@ fn same_line(here: store.Position, p: store.Position) -> bool {
     here.store.hi == p.store.hi && here.store.lo == p.store.lo && here.branch == p.branch
 }
 
+fn tail_deliver(take reply: TailReply, take answer: ReadAnswer, applied: store.Position,
+    age_ms: u64) waits {
+    match take reply {
+        ChannelRead(to) => {
+            let _ = channel.try_send(to, take answer)
+        },
+        WireRead(sub, to) => {
+            let _ = port_send(to, reader_wire_event(ReaderReadDecided(sub, take answer)))
+        },
+        WireVersion(wanted, to) => match answer {
+            Serve(_) => {
+                let _ = port_send(to,
+                    reader_wire_event(ReaderVersionReached(applied.version, age_ms)))
+            },
+            _ => {
+                let _ = port_send(to,
+                    reader_wire_event(ReaderVersionMissed(wanted, applied.version, age_ms)))
+            },
+        },
+    }
+}
+
 fn tail_ask(mut t: Tail, take ask: ReadAsk) waits {
     let ReadAsk(reads: reads, freshness: take freshness, bookmark: take bookmark,
         deadline_ns: deadline_ns, to: take to) = take ask
+    tail_ask_reply(mut t, reads, take freshness, take bookmark, deadline_ns, ChannelRead(take to))
+}
+
+fn tail_ask_reply(mut t: Tail, reads: Reads, take freshness: Option[Freshness],
+    take bookmark: Option[store.Position], deadline_ns: u64, take reply: TailReply) waits {
     let Follower(max_stale_ms) = reads else {
-        let _ = channel.try_send(to, Forward)
+        tail_deliver(take reply, Forward, tail_applied(t), tail_age_ms(t))
         return
     }
     let here = tail_applied(t)
@@ -181,19 +220,19 @@ fn tail_ask(mut t: Tail, take ask: ReadAsk) waits {
     let mut wanted = 0u64
     if let Some(mark) = bookmark {
         if !same_line(here, mark) {
-            let _ = channel.try_send(to, Reset)
+            tail_deliver(take reply, Reset, here, tail_age_ms(t))
             return
         }
         wanted = mark.version
     }
     match freshness {
         Some(Primary) => {
-            let _ = channel.try_send(to, Forward)
+            tail_deliver(take reply, Forward, here, tail_age_ms(t))
             return
         },
         Some(AtLeast(p)) => {
             if !same_line(here, p) {
-                let _ = channel.try_send(to, Reset)
+                tail_deliver(take reply, Reset, here, tail_age_ms(t))
                 return
             }
             wanted = order.max(wanted, p.version)
@@ -207,16 +246,57 @@ fn tail_ask(mut t: Tail, take ask: ReadAsk) waits {
         tail_observe(mut t, deadline_ns)
         if tail_applied(t).version < wanted {
             if host.mono_ns(t.clock) >= deadline_ns || !none(t.stopped) {
-                let _ = channel.try_send(to, Behind(tail_applied(t)))
+                let applied = tail_applied(t)
+                tail_deliver(take reply, Behind(applied), applied, tail_age_ms(t))
             } else {
                 list.push(mut t.waiting,
-                    ParkedRead(version: wanted, bound_ms, deadline_ns, to: take to))
+                    ParkedRead(version: wanted, bound_ms, deadline_ns, reply: take reply))
             }
             return
         }
     }
     let answer = tail_serve(mut t, bound_ms, deadline_ns)
-    let _ = channel.try_send(to, take answer)
+    tail_deliver(take reply, take answer, tail_applied(t), tail_age_ms(t))
+}
+
+fn tail_await_version(mut t: Tail, wanted: u64, deadline_ns: u64, take to: WirePort) waits {
+    if tail_applied(t).version >= wanted {
+        let applied = tail_applied(t)
+        let _ = port_send(to,
+            reader_wire_event(ReaderVersionReached(applied.version, tail_age_ms(t))))
+        return
+    }
+    tail_observe(mut t, deadline_ns)
+    let applied = tail_applied(t)
+    if applied.version >= wanted {
+        let _ = port_send(to,
+            reader_wire_event(ReaderVersionReached(applied.version, tail_age_ms(t))))
+        return
+    }
+    if host.mono_ns(t.clock) >= deadline_ns || !none(t.stopped) {
+        let _ = port_send(to,
+            reader_wire_event(ReaderVersionMissed(wanted, applied.version, tail_age_ms(t))))
+        return
+    }
+    list.push(mut t.waiting, ParkedRead(version: wanted, bound_ms: 18446744073709551615u64,
+        deadline_ns, reply: WireVersion(wanted, take to)))
+}
+
+// A Hello takes at most one observation before it chooses its home.
+fn tail_admit_wire(mut t: Tail, bookmark: Option[store.Position], due: u64) -> ReadAnswer waits {
+    if let Some(position) = bookmark {
+        let applied = tail_applied(t)
+        if !same_line(applied, position) {
+            return Reset
+        }
+        if applied.version < position.version {
+            tail_observe(mut t, due)
+            if tail_applied(t).version < position.version {
+                return Behind(tail_applied(t))
+            }
+        }
+    }
+    Serve(ReadServed(at: tail_applied(t), by: Reader, age_ms: tail_age_ms(t)))
 }
 
 // Every parked wait the applied position reached is served, and every one past its deadline
@@ -230,14 +310,14 @@ fn tail_settle(mut t: Tail) waits {
             i += 1u64
             continue
         }
-        let ParkedRead(bound_ms: bound_ms, deadline_ns: deadline_ns, to: take to, ..) = list.remove(
-            mut t.waiting, i)
+        let ParkedRead(bound_ms: bound_ms, deadline_ns: deadline_ns, reply: take reply, ..) =
+            list.remove(mut t.waiting, i)
         let answer = if reached {
             tail_serve(mut t, bound_ms, deadline_ns)
         } else {
             Behind(tail_applied(t))
         }
-        let _ = channel.try_send(to, take answer)
+        tail_deliver(take reply, take answer, tail_applied(t), tail_age_ms(t))
     }
 }
 
@@ -251,10 +331,27 @@ fn tail_run(mut t: Tail, inbox: Receiver[TailInput]) waits {
         let mut wake = poll
         if list.len(t.waiting) != 0u64 {
             wake = order.min(wake, clock.deadline_after_ms(host.mono_ns(t.clock), t.config.wait_ms))
+            for i in 0u64 .. list.len(t.waiting) {
+                wake = order.min(wake, t.waiting[i].deadline_ns)
+            }
         }
         let observe = match channel.receive_until(inbox, At(t.clock, wake)) {
             Ok(Ask(take ask)) => {
                 tail_ask(mut t, take ask)
+                false
+            },
+            Ok(AskWire(sub, reads, take freshness, take bookmark, deadline_ns, take to)) => {
+                tail_ask_reply(mut t, reads, take freshness, take bookmark, deadline_ns,
+                    WireRead(sub, take to))
+                false
+            },
+            Ok(AwaitVersion(wanted, deadline_ns, take to)) => {
+                tail_await_version(mut t, wanted, deadline_ns, take to)
+                false
+            },
+            Ok(AdmitWire(bookmark, due, take to)) => {
+                let answer = tail_admit_wire(mut t, bookmark, due)
+                let _ = channel.try_send(to, take answer)
                 false
             },
             Ok(Observe) => true,

@@ -511,10 +511,48 @@ fn wire_sent[G: send](mut s: WireSession[G], mut work: WireWork) {
 fn wire_update[G: send](mut s: WireSession[G], mut work: WireWork, take upd: Update) -> Result[(),
     u16] {
     let mut completed: List[u64] = list.new()
+    let mut extra_groups: List[Group] = list.new()
+    let mut held_done: List[Done] = list.new()
+    let mut held_local: List[LocalDone] = list.new()
+    let mut held_marks: List[WireMark] = list.new()
+    let mut adjusted = take upd
+    if !none(work.state.writes.reader_named) {
+        let is_reader_reset = match view adjusted.content {
+            Some(Owe(body: Reset(reason), ..)) => !none(reason.reader_age_ms),
+            _ => false,
+        }
+        let drain_up_to: Option[u64] = if is_reader_reset {
+            None
+        } else {
+            Some(adjusted.version)
+        }
+        let max_v = reader_drain_held(mut s, mut work, drain_up_to, mut extra_groups, mut held_done,
+            mut held_local, mut held_marks, mut completed)?
+        if max_v > adjusted.version {
+            adjusted.version = max_v
+        }
+        if let Some(mut named) = work.state.writes.reader_named {
+            if is_reader_reset {
+                named.leg = None
+                named.leg_opening = false
+                named.leg_retry_at = None
+                named.leg_subs = list.new()
+                named.pending_reads = list.new()
+                named.pending_frames = list.new()
+                named.pending_sync = None
+            } else {
+                named.pub_version = order.max(named.pub_version, adjusted.version)
+                if let Some(age) = adjusted.reader_age {
+                    named.reader_age_ms = age
+                }
+            }
+        }
+    }
     // The output leaves the boxed state for the call, which reads the drain beside it.
     let mut output = replace(mut work.state.writes.output, list.new())
-    let result = wire_stage_update(mut s, mut output, mut completed, work.state.retained.drain,
-        take upd)
+    let result = wire_stage_update_with_held(mut s, mut output, mut completed,
+        work.state.retained.drain, take adjusted, take extra_groups, take held_done,
+        take held_local, take held_marks)
     work.state.writes.output = take output
     for id in completed {
         wire_clear_deadline(mut work, id)
@@ -525,13 +563,23 @@ fn wire_update[G: send](mut s: WireSession[G], mut work: WireWork, take upd: Upd
 fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput],
     mut completed: List[u64], drain: Option[Latest[Option[DrainWindow]]], take upd: Update) ->
     Result[(), u16] {
-    let Update(version: at, content: take content, outcomes: take answers, exact, ..) = take upd
-    let mut done: List[Done] = list.new()
-    let mut local: List[LocalDone] = list.new()
-    let mut marks: List[WireMark] = list.new()
+    wire_stage_update_with_held(mut s, mut output, mut completed, drain, take upd, list.new(),
+        list.new(), list.new(), list.new())
+}
+
+fn wire_stage_update_with_held[G: send](mut s: WireSession[G], mut output: List[WireOutput],
+    mut completed: List[u64], drain: Option[Latest[Option[DrainWindow]]], take upd: Update,
+    take extra_groups: List[Group], take held_done: List[Done], take held_local: List[LocalDone],
+    take held_marks: List[WireMark]) -> Result[(), u16] {
+    let Update(version: at, content: take content, outcomes: take answers, exact, reader_age, ..) =
+        take upd
+    let mut done: List[Done] = take held_done
+    let mut local: List[LocalDone] = take held_local
+    let mut marks: List[WireMark] = take held_marks
     let mut local_marks: List[WireMark] = list.new()
     let mut packed_rows: List[EncodedDone] = list.new()
-    let pack = none(content) && all_encoded(answers)
+    let pack = none(content) && list.len(done) == 0u64 && list.len(extra_groups) == 0u64 &&
+        all_encoded(answers)
     for take answer in answers {
         match take answer {
             LocalDelivery(id, take outcome, _) => {
@@ -559,7 +607,7 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
         None => false,
     }
     if !current && list.len(done) == 0u64 && list.len(packed_rows) == 0u64 && list.len(local) ==
-        0u64 {
+        0u64 && list.len(extra_groups) == 0u64 {
         return Ok(())
     }
     s.seat.last = if at > s.seat.last {
@@ -645,8 +693,8 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
         }
         wire_supersede(mut output, replacing)
     }
-    if list.len(live_groups) != 0u64 || list.len(done) != 0u64 || list.len(packed_rows) != 0u64 ||
-        list.len(local) != 0u64 {
+    if list.len(live_groups) != 0u64 || list.len(extra_groups) != 0u64 || list.len(done) != 0u64 ||
+        list.len(packed_rows) != 0u64 || list.len(local) != 0u64 {
         let charge = BATCH_HEADER_BYTES + cached_charge(live_groups) + (if list.len(marks) != 0u64 {
             0u64
         } else {
@@ -668,7 +716,11 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
         } else {
             None
         }
-        let frame: Frame = Batch(version, Holder, 0u64, list.new(), take done, take local)
+        let (by, age_ms) = match reader_age {
+            Some(age) => (Reader, age),
+            None => (Holder, 0u64),
+        }
+        let frame: Frame = Batch(version, by, age_ms, take extra_groups, take done, take local)
         list.push(mut output, WireOutput(frame: take frame, encoded: take packed_rows,
             tapes: take live_groups, marks: take marks, generations: take generations,
             external: source, check: check))

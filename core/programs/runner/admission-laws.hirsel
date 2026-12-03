@@ -102,8 +102,8 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         list.push(mut answers, DeliveryRow(stream: take named, p: p,
             outcome: Immediate(Returned(take reply_bytes)), credit: None))
     }
-    result.unwrap(wire_update(mut s, mut work,
-        Update(version: 7u64, content: None, outcomes: take answers, exact: false, slot: None)))
+    result.unwrap(wire_update(mut s, mut work, Update(version: 7u64, content: None,
+        outcomes: take answers, exact: false, reader_age: None, slot: None)))
     if wire_units(s) != 5u64 || list.len(work.state.writes.output) != 1u64 {
         return false
     }
@@ -207,8 +207,8 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     let mut unfit: List[DeliveryRow] = list.new()
     list.push(mut unfit, DeliveryRow(stream: list.new(), p: 0u64,
         outcome: Immediate(Returned(take legacy)), credit: None))
-    let refused_legacy = match wire_update(mut s, mut work,
-        Update(version: 9u64, content: None, outcomes: take unfit, exact: false, slot: None)) {
+    let refused_legacy = match wire_update(mut s, mut work, Update(version: 9u64, content: None,
+        outcomes: take unfit, exact: false, reader_age: None, slot: None)) {
         Error(1009u16) => true,
         _ => false
     }

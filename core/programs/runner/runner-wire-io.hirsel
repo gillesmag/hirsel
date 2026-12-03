@@ -175,6 +175,12 @@ pub type ServiceInput: send =
     | WClose(u64)
     | WForce
     | WRenew(u64)
+    | WReaderReadDecided(u32, ReadAnswer)
+    | WReaderVersionReached(u64, u64)
+    | WReaderLegFrame(Frame)
+    | WReaderLegLost(u16)
+    | WReaderLegFailed(ReaderLegError)
+    | WReaderResetNow
 
 pub type Service[C: send]: send {
     context: C,
@@ -323,6 +329,25 @@ fn port_send(port: WirePort, take sent: WireEvent) -> Result[(), Closed[WireEven
     }
 }
 
+type ReaderWireEvent: send =
+    ReaderRelayOpened(ReaderRelay)
+    | ReaderNamedOpened(Result[LiveBinding, BindRefusal], StreamTime, Box[NamedReaderWire])
+    | ReaderOpenRefused(Frame)
+    | ReaderLegFrame(Frame)
+    | ReaderLegPosted
+    | ReaderLegLost(u16)
+    | ReaderReadDecided(u32, ReadAnswer)
+    | ReaderVersionReached(u64, u64)
+    | ReaderVersionMissed(u64, u64, u64)
+    | ReaderNamedLegOpened(Box[ReaderWriteLeg])
+    | ReaderNamedLegFailed(ReaderLegError)
+    | ReaderNamedLegFrame(Frame)
+    | ReaderNamedLegLost(u16)
+
+fn reader_wire_event(take ev: ReaderWireEvent) -> WireEvent {
+    wire_event(ReaderEvent(box.new(take ev)))
+}
+
 type WireInput: send =
     CreditWake
     | CreditExpired(u64)
@@ -332,6 +357,7 @@ type WireInput: send =
     | Input(Frame, u64, Deque[CreditParts], Option[WireScratch])
     | FromRunner(Notice)
     | HelloBound(Result[LiveBinding, BindRefusal], Option[StreamTime])
+    | ReaderEvent(Box[ReaderWireEvent])
     | GrantedDone(Tick, Outcome)
     | LatestRead(Option[Frame])
     | JoinReady

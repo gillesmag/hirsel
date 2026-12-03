@@ -46,7 +46,8 @@ pub fn law_repair_coalesced(tasks: Tasks, c: Clock, r: Random) -> bool {
             generations: take generations, rows: take rows, groups: take groups, ended: list.new(),
             group_bytes: 0u64, frame_limit: 18446744073709551615u64)))
         if let Error(_) = wire_update(mut owner, mut work, Update(version: version,
-            content: Some(take owed), outcomes: list.new(), exact: false, slot: None)) {
+            content: Some(take owed), outcomes: list.new(), exact: false, reader_age: None,
+            slot: None)) {
             delivered = false
         }
     }

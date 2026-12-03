@@ -7,8 +7,8 @@ pub fn law_owner_takes_queued() -> bool {
     deque.push_back(mut mail, wire_event(Dropped))
     deque.push_back(mut mail, queued_update(4u64))
     let mut updates: List[Update] = list.new()
-    list.push(mut updates,
-        Update(version: 1u64, content: None, outcomes: list.new(), exact: false, slot: None))
+    list.push(mut updates, Update(version: 1u64, content: None, outcomes: list.new(), exact: false,
+        reader_age: None, slot: None))
     let mut held: Option[Box[WireEvent]] = None
     let mut run = 3u64
     let wakes = wire_take_queued(mut mail, mut run, 5u64, mut updates, mut held)
@@ -29,8 +29,8 @@ pub fn law_owner_takes_queued() -> bool {
         deque.push_back(mut mail, queued_update(v))
     }
     let mut full: List[Update] = list.new()
-    list.push(mut full,
-        Update(version: 1u64, content: None, outcomes: list.new(), exact: false, slot: None))
+    list.push(mut full, Update(version: 1u64, content: None, outcomes: list.new(), exact: false,
+        reader_age: None, slot: None))
     let mut kept: Option[Box[WireEvent]] = None
     let mut at = 0u64
     let _ = wire_take_queued(mut mail, mut at, 5u64, mut full, mut kept)
@@ -260,7 +260,7 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
         frame_limit: 18446744073709551615u64)))
     let _ = result.unwrap(wire_step(mut ctx, mut work, WRunner(Notice(e: Updated(Update(
         version: 2u64, content: Some(take owed), outcomes: list.new(), exact: false,
-        slot: None))))))
+        reader_age: None, slot: None))))))
     // The owner flushes at the end of every step (wire_step_flush), as for a client Unsubscribe.
     wire_flush_send(mut ctx, mut work)
     while let Ok(take ev) = channel.try_receive(relay_in) {

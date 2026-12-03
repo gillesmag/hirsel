@@ -404,14 +404,14 @@ fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[Owe
     if list.len(tapes) == 0u64 {
         return wire_encode(out, frame)
     }
-    let Batch(version, by, age_ms, _, done, local) = view frame else {
+    let Batch(version, by, age_ms, extra_groups, done, local) = view frame else {
         fail("runner: group tapes outside Batch")
     }
     let size = wire_output_size(frame) + cached_groups_size(tapes)
     let mut b: Bytes = list.new()
     std.wsock.encode_parts(out, mut b, size, scoped fn(mut bytes_out: Bytes) -> Result[(), u16] {
         put_batch_prefix(mut bytes_out, version, by, age_ms)
-        std.codec.put_u32(mut bytes_out, int.truncate(list.len(tapes)))
+        std.codec.put_u32(mut bytes_out, int.truncate(list.len(tapes) + list.len(extra_groups)))
         for group in tapes {
             std.codec.put_u32(mut bytes_out, if group.complete {
                 0u32
@@ -420,6 +420,12 @@ fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[Owe
             })
             std.codec.put_u32(mut bytes_out, group.sub)
             list.append(mut bytes_out, group.payload)
+        }
+        if list.len(extra_groups) != 0u64 {
+            let group_codec: std.codec.Codec[Group] = std.codec.of()
+            for group in extra_groups {
+                std.codec.encode(group_codec, mut bytes_out, group) ?=> |_| 1011u16
+            }
         }
         let outcomes: std.codec.Codec[List[Done]] = std.codec.of_list()
         std.codec.encode(outcomes, mut bytes_out, done) ?=> |_| 1011u16

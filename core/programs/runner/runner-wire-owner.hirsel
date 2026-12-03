@@ -75,6 +75,7 @@ fn wire_row_open[C: send](take x: WireOwner[C], id: u64, hooked: bool, mut share
         work.state.retained.drain = Some(latest.handle(life.drain))
     }
     let hello_at = std.wsock.hello_deadline(timers)
+    work.state.opening.hello_deadline = hello_at
     let heard_by = std.clock.deadline_after_ms(host.mono_ns(clock), c.socket.idle_ms)
     let attach = WAttach(source, copy_port(to), share_post(pub_to), take offered)
     let transport = WireTransport(id, hooked, end_reported: false, session_work: None, ready: true,
@@ -107,6 +108,28 @@ fn wire_row_message[C: send](mut st: ParkedWireRow[C], mut shared: WireShared[C]
         return
     }
     wire_row_heard(mut st, shared.clock, shared.limits.idle_ms)
+    let relay_to: Option[Sender[ReaderLegCommand]] = match st.work.activity {
+        Some(active) => match active.writes {
+            Some(writes) => match writes.reader_relay {
+                Some(relay) => Some(channel.sender(relay.to)),
+                None => None,
+            },
+            None => None,
+        },
+        None => None,
+    }
+    if let Some(to_leg) = take relay_to {
+        st.transport.read_have = int.saturating_sub(st.transport.read_have, 1u64)
+        let coding: std.codec.Codec[Frame] = std.codec.of()
+        let Ok(take next) = std.codec.decode(coding, payload) else {
+            wire_row_read_over(mut st, Protocol, 1007u16)
+            return
+        }
+        if let Error(_) = channel.try_send(to_leg, LegSend(take next)) {
+            wire_row_read_over(mut st, PeerLost, 1012u16)
+        }
+        return
+    }
     let epoch = match st.work.retained.window {
         Some(state) => latest.read(state).epoch,
         None => 0u64
@@ -182,6 +205,7 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
             }
         }
         wire_owner_post(mut row)
+        reader_named_pump(mut row)
         if row.transport.hooked && row.transport.closing && !row.transport.end_reported {
             let why: CloseCause = match row.turn.binding.auth_close {
                 Some(cause) => cause,
@@ -273,7 +297,9 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
                 }
                 wire_owner_runner(mut row, shared, take e)
             },
+            ReaderEvent(take ev) => wire_owner_reader_event(mut row, box.unbox(take ev)),
             HelloBound(take given, sample) => {
+                row.work.state.opening.hello_deadline = None
                 row.work.state.opening.stream_time = match sample {
                     Some(value) => Some(box.new(value)),
                     None => None,
@@ -480,6 +506,9 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
                         if let Some(take sent) = replace(mut row.turn.output.credit_write, None) {
                             wire_credit_sent(mut row, mut shared, take sent)
                         }
+                        if let Some(relay) = row.work.state.writes.reader_relay {
+                            let _ = channel.try_send(relay.sent, ())
+                        }
                         if row.work.state.writes.sending_reader_reset {
                             row.work.state.writes.sending_reader_reset = false
                             wire_owner_refuse(mut row, 1000u16)
@@ -628,6 +657,7 @@ fn wire_post(mut work: WireWork, take me: WirePort) -> HeadPost {
             },
             Error(_) => PostLost,
         },
+        ReaderHead(_) => PostLost,
     }
 }
 
@@ -1121,6 +1151,8 @@ type WireDue =
     | DueClose
     | DuePost
     | DueIdle
+    | DueReaderHeld
+    | DueReaderRetry
 
 fn wire_sooner(first: Option[(u64, WireDue)], at: u64, what: WireDue) -> Option[(u64,
     WireDue)] noalloc {
@@ -1163,6 +1195,14 @@ fn wire_owner_due[C: send](mut st: WireRow[C]) -> Option[(u64, WireDue)] {
     if !none(st.transport.auth_end) {
         first = wire_sooner(first, std.stream.release_deadline(st.turn.turn_route.clock,
             st.transport.auth_end, 18446744073709551615u64), DueAuth)
+    }
+    if let Some(named) = st.work.state.writes.reader_named {
+        if let Some(at) = reader_named_earliest_held_due(named) {
+            first = wire_sooner(first, at, DueReaderHeld)
+        }
+        if let Some(at) = named.leg_retry_at {
+            first = wire_sooner(first, at, DueReaderRetry)
+        }
     }
     if !st.transport.read_over && st.transport.read_have != 0u64 {
         first = wire_sooner(first, st.transport.heard_by, DueIdle)
@@ -1221,6 +1261,20 @@ fn wire_owner_fire[C: send](mut st: WireRow[C], what: WireDue) {
             st.transport.read_have -= 1u64
             st.turn.output.done = Some(
                 box.new(wire_event(Control(9u8, wire_control_payload(list.new())))))
+        },
+        DueReaderHeld => {
+            let age = match st.work.state.writes.reader_named {
+                Some(named) => named.reader_age_ms,
+                None => 0u64,
+            }
+            st.turn.output.done = Some(
+                box.new(reader_wire_event(ReaderVersionMissed(0u64, 0u64, age))))
+        },
+        DueReaderRetry => {
+            if let Some(mut named) = st.work.state.writes.reader_named {
+                named.leg_retry_at = None
+            }
+            st.turn.output.done = Some(box.new(wire_event(HeadRetry)))
         },
     }
 }
@@ -1402,7 +1456,10 @@ fn wire_owner_handled[C: send](mut st: WireRow[C], take handled: Result[Option[F
 // The service's answer to a publisher notice.
 fn wire_owner_runner[C: send](mut st: WireRow[C], shared: WireShared[C], take e: Notice) -> Option[
     Frame] {
-    let applied = if let Notice(e: Updated(take published)) = e {
+    let applied = if !none(st.work.state.writes.reader_named) {
+        let _ = wire_owner_step(mut st, WPoll(false))
+        wire_owner_step(mut st, WRunner(take e))
+    } else if let Notice(e: Updated(take published)) = e {
         // Content of a fresh join can come before the owner has seen its Admit.
         let _ = wire_owner_step(mut st, WPoll(false))
         let drain: Option[Latest[Option[DrainWindow]]] = match st.work.state.retained.drain {
@@ -1735,6 +1792,19 @@ fn wire_owner_send[C: send](mut st: WireRow[C], mut shared: WireShared[C], take 
             },
         }
         if let Some(take f) = take next {
+            if !none(st.work.state.writes.reader_relay) {
+                let relayed = match f {
+                    Welcome(_, _, grant, ..) => Some(grant),
+                    Credit(_, grant) => Some(grant),
+                    _ => None,
+                }
+                if let Some(grant) = relayed {
+                    if !queue_front_output(st.transport.front.output,
+                        Bound(st.transport.front.session, grant.calls, grant.byte_count)) {
+                        return Stop(Ok(()))
+                    }
+                }
+            }
             let welcome = match f {
                 Welcome(..) => true,
                 _ => false

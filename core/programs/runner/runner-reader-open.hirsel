@@ -1,0 +1,291 @@
+type ReaderLegError: send = LegUnavailable | LegIdentityChanged | LegWrongDomain
+
+type ReaderWireHead: send {
+    front: FrontFence,
+    tail: Sender[TailInput],
+    sample: StreamTime,
+    config: std.wsock.Config,
+    clock: Clock,
+    random: Random,
+}
+
+/// Serves Wire on the connected Front of a running reader.
+pub fn serve_reader_wire[G: send, H: shareable + inert + send](take listener: PlaceFront,
+    tail: Sender[TailInput], publisher_to: PublisherPost, take binding: Option[BindGrant[G]],
+    take entries: Registry[G, H], n_place: u64, sample: StreamTime, take configuration: WireConfig,
+    window: operator.Window, sessions: u64, time: Clock, random: Random, tasks: Tasks,
+    take target: String) -> Result[u64, std.wsock.Error] waits {
+    let mut config = take configuration
+    let head = {
+        let fence = view listener.fence
+        ReaderWireHead(front: FrontFence(row_bytes: fence.row_bytes, network: fence.network,
+            generation: fence.generation, responses: channel.sender(fence.responses),
+            frame_limit: fence.frame_limit), tail: channel.sender(tail), sample: clone(sample),
+            config: clone(config.socket), clock: time, random)
+    }
+    if let Some(Serve(_)) = reader_wire_admit(head, None,
+        std.clock.deadline_after_ms(host.mono_ns(time), config.socket.upgrade_ms)) {} else {
+        return Error(Network(Reset))
+    }
+    config.n_service += reader_relay_funding(config.socket.max_frame)
+    let digest: Arc[Bytes] = arc.new(result.unwrap(launch_digest()))
+    let origin = wire_service_generation(config, time, tasks, take target, take digest)
+    let make: scoped[view] fn(bool) -> Service[WireSession[G]] = fn(ingress: bool) -> Service[
+        WireSession[G]] {
+        let mut service = wire_service_in_generation(random, copy_bind_grant(binding), None,
+            ReaderHead(box.new(copy_reader_wire_head(head))), config.budget, arc.share(origin))
+        service.context.seat.ingress = ingress
+        take service
+    }
+    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
+        serve_inbox_capacity(sessions))
+    let transport = ServeTransport(listener: take listener, config: clone(config), window, tasks,
+        clock: time, limit: sessions, room_owner_bytes: 0u64,
+        bind_owner_bytes: bind_owner_bytes(binding), proxies: list.new(),
+        publisher: share_post(publisher_to), inbox: take inbox, to: take to, only: None)
+    serve_rows(take transport, None, make, wire_allocator(take entries, n_place), None, None, fn(
+        mut _row: WireRow[WireSession[G]]) -> () {}, fn(mut _row: WireRow[WireSession[G]],
+        take _stored: ()) {}, true)
+}
+
+fn reader_relay_funding(frame: u64) -> u64 noalloc {
+    65536u64 + 8u64 * frame
+}
+
+fn copy_front_fence(fence: FrontFence) -> FrontFence {
+    FrontFence(row_bytes: fence.row_bytes, network: fence.network, generation: fence.generation,
+        responses: channel.sender(fence.responses), frame_limit: fence.frame_limit)
+}
+
+fn copy_reader_wire_head(head: ReaderWireHead) -> ReaderWireHead {
+    ReaderWireHead(front: copy_front_fence(head.front), tail: channel.sender(head.tail),
+        sample: clone(head.sample), config: clone(head.config), clock: head.clock,
+        random: head.random)
+}
+
+fn reader_wire_admit(head: ReaderWireHead, bookmark: Option[store.Position], due: u64) -> Option[
+    ReadAnswer] waits {
+    let (to, from): (Sender[ReadAnswer], Receiver[ReadAnswer]) = channel.new(1u64)
+    if let Error(_) = channel.try_send(head.tail, AdmitWire(bookmark, due, take to)) {
+        return None
+    }
+    match channel.receive_until(from, At(head.clock, due)) {
+        Ok(take answer) => Some(take answer),
+        Error(_) => None,
+    }
+}
+
+type ReaderHello: send {
+    head: ReaderWireHead,
+    original: Frame,
+    authorization: Bytes,
+    deadline: u64,
+}
+
+type ReaderLegCall: send {
+    stream: StreamId,
+    p: u64,
+    slot: u32,
+    arg: Bytes,
+    deadline_ns: u64,
+    recovered: bool,
+    dispatched: bool,
+    generation: u64,
+}
+
+type ReaderLegLocal: send {
+    id: u64,
+    slot: u32,
+    arg: Bytes,
+    deadline_ns: u64,
+    dispatched: bool,
+}
+
+type ReaderLegSub: send {
+    sub: u32,
+    slot: u32,
+    arg: Bytes,
+    freshness: Option[Freshness],
+    behind: Option[store.Position],
+    dispatched: bool,
+}
+
+type ReaderPendingRead: send {
+    sub: u32,
+    slot: u32,
+    arg: Bytes,
+    freshness: Option[Freshness],
+    input: SubscriptionInput,
+}
+
+type ReaderHeldItem: send {
+    version: u64,
+    groups: List[Group],
+    done: List[Done],
+    local: List[LocalDone],
+    deadline_ns: u64,
+}
+
+type NamedReaderWire: send {
+    head: ReaderWireHead,
+    authorization: Bytes,
+    wants: List[Want],
+    expected: ReaderLegIdentity,
+    leg: Option[ReaderWriteLeg],
+    leg_opening: bool,
+    leg_retry_at: Option[u64],
+    inflight_calls: List[ReaderLegCall],
+    inflight_locals: List[ReaderLegLocal],
+    leg_subs: List[ReaderLegSub],
+    pending_reads: List[ReaderPendingRead],
+    pending_frames: List[Frame],
+    pending_latest: Option[StreamId],
+    held: List[ReaderHeldItem],
+    sync_requested: u64,
+    pending_sync: Option[u64],
+    pub_version: u64,
+    reader_age_ms: u64,
+}
+
+fn named_reader_wire(take head: ReaderWireHead, take authorization: Bytes, take wants: List[Want],
+    take expected: ReaderLegIdentity, version: u64, age_ms: u64) -> NamedReaderWire {
+    NamedReaderWire(head: take head, authorization: take authorization, wants: take wants,
+        expected: take expected, leg: None, leg_opening: false, leg_retry_at: None,
+        inflight_calls: list.new(), inflight_locals: list.new(), leg_subs: list.new(),
+        pending_reads: list.new(), pending_frames: list.new(), pending_latest: None,
+        held: list.new(), sync_requested: version, pending_sync: None, pub_version: version,
+        reader_age_ms: age_ms)
+}
+
+fn reader_wire_hello(take opening: ReaderHello, take binding_result: Result[LiveBinding,
+    BindRefusal], to: WirePort, tasks: Tasks) waits {
+    let ReaderHello(head: take head, original: take original, authorization: take auth, deadline) =
+        take opening
+    let identity = unexpired(head.clock, take binding_result)
+    let refused = match view identity {
+        Error(_) => true,
+        Ok(_) => false,
+    }
+    if refused {
+        let _ = port_send(to, wire_event(HelloBound(take identity, None)))
+        return
+    }
+    let named = match view identity {
+        Ok(binding) => binding.binding.caller.issuer != 1u8,
+        Error(_) => false,
+    }
+    let bookmark = match view original {
+        Hello(_, _, at) => at,
+        _ => fail("reader admission received a frame other than Hello"),
+    }
+    let mut behind: Option[store.Position] = None
+    if named {
+        match reader_wire_admit(head, bookmark, deadline) {
+            Some(Serve(served)) => {
+                let mut sample: StreamTime = clone(head.sample)
+                sample.position = served.at
+                let expected = match view identity {
+                    Ok(binding) => ReaderLegIdentity(caller: clone(binding.binding.caller),
+                        store: served.at.store, branch: served.at.branch),
+                    _ => fail("reader admission lost its binding"),
+                }
+                let Hello(take wants, _, _) = take original else {
+                    fail("reader admission received a frame other than Hello")
+                }
+                let local = named_reader_wire(take head, take auth, take wants, take expected,
+                    served.at.version, served.age_ms)
+                let _ = port_send(to, reader_wire_event(
+                    ReaderNamedOpened(take identity, sample, box.new(take local))))
+                return
+            },
+            Some(Behind(applied)) => {
+                behind = Some(applied)
+            },
+            Some(Reset) => {
+                let refusal = Reset(head.sample.position.version, Reader, 0u64, list.new(),
+                    list.new())
+                let _ = port_send(to, reader_wire_event(ReaderOpenRefused(refusal)))
+                return
+            },
+            _ => {
+                let _ = port_send(to, reader_wire_event(ReaderLegLost(1013u16)))
+                return
+            },
+        }
+    }
+    let ReaderWireHead(front: take front, config: take config, clock, random, ..) = take head
+    let frame_bytes = config.max_frame
+    let job = ReaderLegOpen(front: take front, hello: take original, authorization: take auth,
+        expected: None, config: take config, time: clock, random, until: At(clock, deadline))
+    match reader_leg_open(take job) {
+        Ok((take socket, _)) => {
+            reader_leg_start(take socket, to, clock, tasks, frame_bytes)
+        },
+        Error(_) => {
+            let e = match behind {
+                Some(applied) => ReaderOpenRefused(RefusedOpen(Behind(applied))),
+                None => ReaderLegLost(1013u16),
+            }
+            let _ = port_send(to, reader_wire_event(take e))
+        },
+    }
+}
+
+type ReaderLegIdentity: send {
+    caller: Caller,
+    store: store.StoreId,
+    branch: u32,
+}
+
+type ReaderLegOpen: send {
+    front: FrontFence,
+    hello: Frame,
+    authorization: Bytes,
+    expected: Option[ReaderLegIdentity],
+    config: std.wsock.Config,
+    time: Clock,
+    random: Random,
+    until: Until,
+}
+
+// The home decision supplies the original Hello for a whole-session relay. A
+// named leg supplies an idle window and an expected Caller and store line.
+fn reader_leg_open(take job: ReaderLegOpen) -> Result[(std.wsock.Connected, Option[
+    wire_client.ClientWindow]), ReaderLegError] waits {
+    let ReaderLegOpen(front: take front, hello: take hello, authorization: take auth,
+        expected: take expected, config: take config, time, random, until) = take job
+    let mut connected = wire_client.write_leg_transport(front, time, random, auth, config,
+        until) ?=> |_| LegUnavailable
+    let Hello(wanted, _, _) = view hello else {
+        return Error(LegUnavailable)
+    }
+    let slot_count = list.len(wanted)
+    let mut payload: Bytes = list.new()
+    let coding: std.codec.Codec[Frame] = std.codec.of()
+    std.codec.encode(coding, mut payload, hello) ?=> |_| LegUnavailable
+    wire_client.send(mut connected.writer, mut connected.outgoing, 2u8, payload,
+        time) ?=> |_| LegUnavailable
+    let Some(take identity) = take expected else {
+        return Ok((take connected, None))
+    }
+    let Welcome(caller, epoch, credit, frame_max, _, _, _, _, _, _, store_id, branch) =
+        wire_client.receive(mut connected.reader, mut connected.writer, mut connected.outgoing,
+        time, until) ?=> |_| LegUnavailable else {
+        return Error(LegUnavailable)
+    }
+    if caller != identity.caller {
+        return Error(LegIdentityChanged)
+    }
+    if store_id != identity.store || branch != identity.branch {
+        return Error(LegWrongDomain)
+    }
+    for _ in 0u64 .. slot_count {
+        let Placed(_) = wire_client.receive(mut connected.reader, mut connected.writer,
+            mut connected.outgoing, time, until) ?=> |_| LegUnavailable else {
+            return Error(LegUnavailable)
+        }
+    }
+    let window = wire_client.ClientWindow(epoch, grant: credit, frame_max, spent_calls: 0u64,
+        spent_bytes: 0u64)
+    Ok((take connected, Some(window)))
+}

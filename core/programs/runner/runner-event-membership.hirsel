@@ -24,10 +24,12 @@ fn sweep(mut subs: Subscriptions, mut joined: List[Joiner]) {
 }
 
 fn plain_settle[G: send, H: shareable + inert + send](mut _mode: (), mut b: Board[G, H],
-    mut joined: List[Joiner], mut waiting: List[Replies], take owes: List[Owe], at: u64) {
+    mut joined: List[Joiner], mut waiting: List[Replies], take owes: List[Owe], at: u64,
+    reader_age: Option[u64]) {
     let mut projected = take owes
     http_project_owes(mut b, mut projected)
-    settle(mut b.subs, mut joined, mut waiting, take projected, at)
+    settle_retiring(mut b.subs, mut joined, mut waiting, take projected, at, (), ordinary_recipient,
+        scoped fn(_all: Subscriptions, _who: u64) {}, reader_age)
 }
 
 fn no_event_release[G: send, H: shareable + inert + send](mut _mode: (), mut _board: Board[G, H],
@@ -53,13 +55,14 @@ fn event_left(mut topics: EventTopics, mut all: Subscriptions, mut joined: List[
 }
 
 fn event_settle[G: send, H: shareable + inert + send](mut topics: EventTopics, mut b: Board[G, H],
-    mut joined: List[Joiner], mut waiting: List[Replies], take owes: List[Owe], at: u64) {
+    mut joined: List[Joiner], mut waiting: List[Replies], take owes: List[Owe], at: u64,
+    reader_age: Option[u64]) {
     let mut projected = take owes
     http_project_owes(mut b, mut projected)
     settle_retiring(mut b.subs, mut joined, mut waiting, take projected, at, (), ordinary_recipient,
         scoped fn(all: Subscriptions, who: u64) {
         event_forget(mut topics, all, who)
-    })
+    }, reader_age)
 }
 
 fn event_forget(mut topics: EventTopics, all: Subscriptions, who: u64) {

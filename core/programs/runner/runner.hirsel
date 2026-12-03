@@ -745,6 +745,7 @@ pub opaque type PubIn: send =
     | Regenerate
     | MeasurePublisher(Sender[(u64, u64, u64)])
     | ReaderReleased(Box[ReaderRelease])
+    | ReaderSync(u64, u64)
 
 // v2.19 (§3 "The release check"): `latest` is the newest commit that hit a read set of the
 // session, and `prior` the value `latest` had before it.
@@ -1531,26 +1532,6 @@ fn forget(mut subs: Subscriptions, mut joined: List[Joiner], who: u64) {
     }
 }
 
-// ---- §3: publisher delivery to the wire owner.
-// One publisher update carries the owner's forwarded positions and subscription content.
-type Update: send {
-    version: u64,
-    content: Option[Owe],
-    outcomes: List[DeliveryRow],
-    exact: bool,
-    slot: Option[Arc[()]]
-}
-
-fn update(at: u64, take content: Option[Owe], take outcomes: List[DeliveryRow]) -> Notice {
-    update_delivery(at, take content, take outcomes, false)
-}
-
-fn update_delivery(at: u64, take content: Option[Owe], take outcomes: List[DeliveryRow],
-    exact: bool) -> Notice {
-    Notice(e: Updated(
-        Update(version: at, content: take content, outcomes: take outcomes, exact, slot: None)))
-}
-
 pub fn head_request(take author: Caller, stream_id: StreamId, p: u64, take key: Bytes,
     take arg: Bytes, take reply_to: WirePort) -> Requests {
     let stream = wire_stream(author, stream_id)
@@ -1635,6 +1616,7 @@ resource type HeadLease: send {
             LifecycleHead(to) => {
                 let _ = channel.try_send(to, OwnerLeft(latest.read(lease.identity).number))
             },
+            ReaderHead(_) => (),
         }
     }
 }
