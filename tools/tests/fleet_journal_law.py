@@ -76,6 +76,28 @@ def kill_child(host, pid):
     os.kill(pid, signal.SIGKILL)
 
 
+def build_cell_place(hirsel, work, env):
+    code, package = work / "code", work / "release"
+    shutil.copytree("tools/tests/fixtures/fleet-journal", package)
+    build = [hirsel, "build", package, "--entry", "hirsel.ai/fleet_journal_law@1/main/main",
+             "--emit", "recipe", "--backend", "cranelift", "--code-store", code, "--dir", "live",
+             "--set", "build.root_limit=2147483648", "--set", "place.n_place=1048576"]
+    for grant in ["Net=Listen 127.0.0.0/8 0-65535", "Clock", "Random", "Telemetry", "Tasks", "Process", "Stderr"]:
+        build.extend(["--grant", grant])
+    recipe = subprocess.check_output(build, env=env, cwd=work, text=True).strip()
+    return recipe, code
+
+
+def swap(hirsel, env, state, addr, value):
+    with urlopen(f"http://{addr}/hirsel/status", timeout=5) as response:
+        image = state / "objects/images" / json.load(response)["digest"]
+    reply = json.loads(subprocess.check_output(
+        [hirsel, "call", image, "--url", f"ws://{addr}/hirsel", "--set", "place.n_place=1048576",
+         "--", "main/swap", "--arg", str(value)], env=env))
+    assert reply["tag"] == "Returned" and reply["value"]["tag"] == "Ok", reply
+    return int(reply["value"]["value"])
+
+
 def run_case(hirsel, work, interrupt_close):
     state, control = work / "host", work / "controlling"
     state.mkdir(mode=0o700)
@@ -138,14 +160,7 @@ def run_case(hirsel, work, interrupt_close):
             return next(iter(pids), None)
 
         first = until("catalog did not start fleet_janitor", helper)
-        code, package = work / "code", work / "release"
-        shutil.copytree("tools/tests/fixtures/fleet-journal", package)
-        build = [hirsel, "build", package, "--entry", "hirsel.ai/fleet_journal_law@1/main/main",
-                 "--emit", "recipe", "--backend", "cranelift", "--code-store", code, "--dir", "live",
-                 "--set", "build.root_limit=2147483648", "--set", "place.n_place=1048576"]
-        for grant in ["Net=Listen 127.0.0.0/8 0-65535", "Clock", "Random", "Telemetry", "Tasks", "Process", "Stderr"]:
-            build.extend(["--grant", grant])
-        recipe = subprocess.check_output(build, env=env, cwd=work, text=True).strip()
+        recipe, code = build_cell_place(hirsel, work, env)
         addrs = {name: address() for name in ("web", "other")}
         for name, addr in addrs.items():
             cache = work / name / "live"
@@ -161,20 +176,11 @@ def run_case(hirsel, work, interrupt_close):
         def status(name):
             return run("status", "--group", name, "--context", pin, "--json")["result"]
 
-        def swap(name, value):
-            addr = addrs[name]
-            with urlopen(f"http://{addr}/hirsel/status", timeout=5) as response:
-                image = state / "objects/images" / json.load(response)["digest"]
-            reply = run("call", image, "--url", f"ws://{addr}/hirsel", "--set", "place.n_place=1048576",
-                        "--", "main/swap", "--arg", str(value))
-            assert reply["tag"] == "Returned" and reply["value"]["tag"] == "Ok", reply
-            return int(reply["value"]["value"])
-
         deploy("web", 1)
         opened = until("PlaceOpened missing", lambda: (s := status("web"))["health"] == "Serving" and s)
         assert opened["store_id"]
         before = set(bucket.objects)
-        assert swap("web", 9141) == 0
+        assert swap(hirsel, env, state, addrs["web"], 9141) == 0
         batches = {key for key in set(bucket.objects) - before if "/b-" in key}
         assert batches and not any("/x-" in k for k in bucket.objects)
         epoch = int.from_bytes(bucket.objects[HEAD][48:56], "little")
@@ -207,7 +213,7 @@ def run_case(hirsel, work, interrupt_close):
         until("ordinary pin admission did not recover", lambda: status("other")["health"] == "Serving")
         # A fresh call wakes the first Place after both groups have idled.
         until("groups did not idle", lambda: not serving(host), 180)
-        assert swap("web", 9142) == 9141
+        assert swap(hirsel, env, state, addrs["web"], 9142) == 9141
         assert not bucket.denied
 
 
