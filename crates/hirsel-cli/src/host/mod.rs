@@ -35,6 +35,7 @@ pub(crate) fn with_socket_path<T: Send>(
     operation(&path)
 }
 
+pub(crate) mod fleet_clock;
 pub(crate) mod secret_prompt;
 
 #[cfg(target_os = "linux")]

@@ -371,6 +371,7 @@ fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, 
     if beat_ms == None || setting(vars, "HIRSEL_CONTROL_FOUNDER") == Some("1") {
         deliveries.local_catalog_net = Some(n)
     }
+    deliveries.launcher_clock = Some((input, sealer_out))
     if let Some(text) = setting(vars, "HIRSEL_FLEET_WORKER_RECOVERY") {
         let mut recovery: Bytes = list.new()
         if !std.hex.decode(mut recovery, string.as_bytes(text)) || list.len(recovery) != 32 {
@@ -504,6 +505,14 @@ fn placement_verdict(answer: live.OperatorAnswer) -> platform.operator.Placement
         DeployRefused(PlacementConflict) => PlacementDenied(ConflictClass, "PlacementConflict"),
         DeployRefused(MoveSetting(name)) => PlacementDenied(InvalidClass, clone(name)),
         _ => PlacementDenied(StoreClass, "Storage"),
+    }
+}
+
+/// Fetch a transferable proof from the Fleet controller. Store verifies the pinned key.
+pub fn read_fleet_time(n: Net, c: Clock) -> Option[store.FleetTimeProof] waits {
+    match exchange(n, c, ReadFleetTime) {
+        Some(FleetTime(take proof)) => Some(take proof),
+        _ => None,
     }
 }
 

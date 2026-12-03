@@ -165,3 +165,23 @@ fn redeem_request(mut cl: MoveCluster, mut peer: TestHost, clock: Clock, random:
         check_time(clock, start, "the pinned join endpoint did not reply")
     }
 }
+
+// An independently encoded Ed25519 vector pins the domain, codec and field order.
+// Replays attest the same lower bound, including after an unrelated binding changes.
+@test
+fn archive_time_signs_only_the_fleet_lower_bound() -> Result[(), ()] {
+    let pin = unhex("03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8")
+    let mut proof = store.format.FleetTimeProof(
+        sample: store.format.FleetTimeBound(fleet: clone(pin), lower_ms: 1700000000123),
+        signature: unhex(
+        "1acd9f480aead9bc19cec74c56b0fb824500bfe57693f4f75e8604cee7e38521ac5db2fa9c0e3613ecabba88647ae22d68f9904b2a5ce5e6e11171590293c403"))
+    if store.format.verified_fleet_time_ms(proof, pin) != Some(1700000000123u64) ||
+        store.format.verified_fleet_time_ms(proof, b"00000000000000000000000000000000") != None {
+        fail("Fleet clock proof differs from its independent signed wire")
+    }
+    proof.sample.lower_ms += 1
+    if store.format.verified_fleet_time_ms(proof, pin) != None {
+        fail("a caller advanced signed Fleet time")
+    }
+    Ok(())
+}

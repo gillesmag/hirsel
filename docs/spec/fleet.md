@@ -1753,3 +1753,18 @@ Three points reach below Fleet, and each slice that depends on one names it.
      proof closes it. Change the head before final dispatch or erasure and observe
      zero deletes. With all proofs and the matching head, crash and redeliver the
      final order and observe one settlement.
+
+## Fleet time used for managed archive expiry
+
+A maintenance owner can issue `ReadFleetTime` on the controller socket. The
+request has no arguments. A successful response contains the Fleet assignment
+public key and a UTC millisecond lower bound signed in the NUL-terminated
+"hirsel fleet archive time lower bound v1" domain. The signature covers the
+codec record. The archive verifies it against the Fleet key pinned at enrollment
+and may retain the greatest verified lower bound across controller tenures.
+
+The launcher reads the synchronized kernel NTP clock and subtracts its maximum
+error, rounding the lower endpoint down. An unsynchronized sample, unknown
+error, or disagreement with elapsed monotonic time produces `TimeUnavailable`.
+The controller cannot issue a proof on that observation. A replay of an older
+proof can only attest its original lower bound.

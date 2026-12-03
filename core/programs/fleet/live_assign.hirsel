@@ -58,6 +58,7 @@ pub type WorkerSeal {
 
 pub type Deliveries {
     worker_seal: Option[WorkerSeal],
+    launcher_clock: Option[(Stdin, Stdout)],
     local_catalog_net: Option[Net],
     signer: Signer,
     tables: DeliveryTables,
@@ -148,8 +149,9 @@ pub fn delivery_open(db: store.Db, removals: store.Table[u64, Removal], take tab
         }
         map.insert(mut rows, place, clone(row))
     }
-    Ok(Deliveries(worker_seal: None, local_catalog_net: None, signer: take signs,
-        tables: take tables, rows: take rows, sent_at: map.new(), moved_at: map.new()))
+    Ok(Deliveries(worker_seal: None, launcher_clock: None, local_catalog_net: None,
+        signer: take signs, tables: take tables, rows: take rows, sent_at: map.new(),
+        moved_at: map.new()))
 }
 
 /// The delivery of `place`, if it was ever deployed.

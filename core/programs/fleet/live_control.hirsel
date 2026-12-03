@@ -599,6 +599,7 @@ pub type OperatorAsk: codec + send =
     | BucketRecipients
     | EnrollFounder
     | PlaceRestored(RestorePlacement)
+    | ReadFleetTime
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
@@ -626,6 +627,8 @@ pub type OperatorAnswer: codec + send =
     | RecipientList(List[(u64, Bytes)])
     | MissingRecipient(u64)
     | FounderEnrolled(u64, u64)
+    | FleetTime(store.FleetTimeProof)
+    | TimeUnavailable
 
 /// Answer one operator request. `DrainNode` commits the roster's drain intent before it
 /// answers, and the same request again returns the same receipt. `DrainRecord` answers
@@ -638,6 +641,15 @@ pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: ho
     let me = host_links.local_node(hub)
     let incarnation = host_links.local_incarnation(hub)
     match ask {
+        ReadFleetTime => {
+            if !host_links.can_configure(hub) {
+                return NotController
+            }
+            match fleet_time(d, host_links.wall_clock(hub)) {
+                Some(take proof) => FleetTime(take proof),
+                None => TimeUnavailable,
+            }
+        },
         BucketRecipients => {
             if !host_links.can_configure(hub) {
                 return NotController

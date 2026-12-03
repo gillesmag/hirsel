@@ -128,3 +128,7 @@ pub fn archive_install_matches(decision: ArchivePolicyDecision,
         Existing(id) => activation.store_id == id,
     }
 }
+
+pub type FleetTimeBound = format.FleetTimeBound
+
+pub type FleetTimeProof = format.FleetTimeProof

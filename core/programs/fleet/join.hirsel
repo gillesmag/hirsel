@@ -286,14 +286,30 @@ pub fn redeem(mut db: store.Db, mut hub: host_links.HostLinks, cell: store.Cell[
 // Only the trusted controller owns this pipe. The launcher accepts one public
 // recipient and returns the worker credential as a BB-6 ciphertext envelope.
 fn worker_envelope(sealer: WorkerSeal, recipient: Bytes, clock: Clock) -> Option[Bytes] waits {
+    launcher_reply(sealer.input, sealer.output, recipient, clock)
+}
+
+fn fleet_time(d: Deliveries, clock: Clock) -> Option[store.FleetTimeProof] waits {
+    let (input, output) = d.launcher_clock?
+    let answer = launcher_reply(input, output, b"clock lower bound", clock)?
+    if list.len(answer) != 12 || list.slice(answer, 0, 4) != b"UTC1" {
+        return None
+    }
+    let sample = store.format.FleetTimeBound(fleet: fleet_key(d), lower_ms: list.word_le(answer, 4))
+    let signature = sign_bytes(d.signer, store.format.fleet_time_message(sample))?
+    Some(store.format.FleetTimeProof(sample: take sample, signature: take signature))
+}
+
+fn launcher_reply(input: Stdin, output: Stdout, body: Bytes, clock: Clock) -> Option[Bytes] waits {
     let mut request: Bytes = list.new()
-    std.codec.put_u32(mut request, 32u32)
-    list.append(mut request, recipient)
-    if let Error(_) = stdout.write_bytes(sealer.output, request) {
+    let size: u32 = int.narrow(list.len(body))
+    std.codec.put_u32(mut request, size)
+    list.append(mut request, body)
+    if let Error(_) = stdout.write_bytes(output, request) {
         return None
     }
     let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000))
-    let header = seal_read(sealer.input, 4, until)?
+    let header = seal_read(input, 4, until)?
     let mut at = 0u64
     let Ok(length) = std.codec.take_u32(header, mut at) else {
         return None
@@ -302,7 +318,7 @@ fn worker_envelope(sealer: WorkerSeal, recipient: Bytes, clock: Clock) -> Option
     if n == 0 || n > host_links.JOIN_REPLY_MAX {
         return None
     }
-    seal_read(sealer.input, n, until)
+    seal_read(input, n, until)
 }
 
 fn seal_read(input: Stdin, size: u64, until: Until) -> Option[Bytes] waits {
