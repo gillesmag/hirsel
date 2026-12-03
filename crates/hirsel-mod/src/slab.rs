@@ -103,6 +103,68 @@ impl Image {
     }
 
     pub fn encode(&self) -> Vec<u8> {
+        self.encode_prefixed(&[])
+    }
+
+    /// Encode this slab image directly behind `prefix`, avoiding a second full
+    /// copy of the image bytes when delivering a slab script.
+    pub fn encode_with_prefix(self, prefix: &[u8]) -> Vec<u8> {
+        let names: Vec<u8> = self
+            .imports
+            .into_iter()
+            .flat_map(|name| name.into_bytes().into_iter().chain([0]))
+            .collect();
+        let mut words = Vec::with_capacity(WORD * self.words.len());
+        for word in self.words {
+            words.extend_from_slice(&word.site.to_le_bytes());
+            words.extend_from_slice(&word.import.to_le_bytes());
+            words.extend_from_slice(&word.addend.to_le_bytes());
+        }
+        let text_fixups = crate::write::fixups(&self.text_fixups);
+        drop(self.text_fixups);
+        let data_fixups = crate::write::fixups(&self.data_fixups);
+        drop(self.data_fixups);
+        let lens = [
+            self.text.len(),
+            self.data.len(),
+            names.len(),
+            words.len(),
+            text_fixups.len(),
+            data_fixups.len(),
+            self.launch.len(),
+        ];
+        let mut out =
+            Vec::with_capacity(prefix.len() + HEADER + lens.iter().copied().sum::<usize>());
+        out.extend_from_slice(prefix);
+        out.extend_from_slice(&MAGIC);
+        for word in [
+            self.target.index() as u32,
+            self.text_align,
+            self.data_align,
+            self.entry,
+        ] {
+            out.extend_from_slice(&word.to_le_bytes());
+        }
+        for len in lens {
+            out.extend_from_slice(&(len as u32).to_le_bytes());
+        }
+        out.extend_from_slice(&self.text);
+        drop(self.text);
+        out.extend_from_slice(&self.data);
+        drop(self.data);
+        out.extend_from_slice(&names);
+        drop(names);
+        out.extend_from_slice(&words);
+        drop(words);
+        out.extend_from_slice(&text_fixups);
+        drop(text_fixups);
+        out.extend_from_slice(&data_fixups);
+        drop(data_fixups);
+        out.extend_from_slice(&self.launch);
+        out
+    }
+
+    fn encode_prefixed(&self, prefix: &[u8]) -> Vec<u8> {
         let names: Vec<u8> = self
             .imports
             .iter()
@@ -125,7 +187,10 @@ impl Image {
             &data_fixups,
             &self.launch,
         ];
-        let mut out = Vec::with_capacity(HEADER + sections.iter().map(|s| s.len()).sum::<usize>());
+        let mut out = Vec::with_capacity(
+            prefix.len() + HEADER + sections.iter().map(|s| s.len()).sum::<usize>(),
+        );
+        out.extend_from_slice(prefix);
         out.extend_from_slice(&MAGIC);
         for word in [
             self.target.index() as u32,

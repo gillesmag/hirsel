@@ -33,6 +33,8 @@ pub(crate) use crate::native_sources::{files_digest, sources_digest};
 use crate::store::Bare;
 use hirsel_core_ir::{Closure, Identity};
 use hirsel_core_layout::Target;
+mod stage;
+pub(crate) use stage::{Staged, stage_record};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -816,205 +818,10 @@ pub(crate) fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Reach,
     Ok(Reach::read(bytes).map(|r| (r, len)))
 }
 
-/// A vector section being written: each element's end offset, then the
-/// elements' bytes.
-#[derive(Default)]
-struct Vector {
-    ends: Vec<u32>,
-    blob: Vec<u8>,
-}
-/// A record whose payload does not fit u32 offsets: none is written.
-struct Overflow;
-impl Vector {
-    fn push(&mut self, bytes: &[u8]) -> Result<(), Overflow> {
-        self.blob.extend_from_slice(bytes);
-        self.ends
-            .push(u32::try_from(self.blob.len()).map_err(|_| Overflow)?);
-        Ok(())
-    }
-    fn encode<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Overflow> {
-        self.push(&encode_element(value))
-    }
-    fn finish(self) -> Result<Vec<u8>, Overflow> {
-        let n = u32::try_from(self.ends.len()).map_err(|_| Overflow)?;
-        let mut out = Vec::with_capacity(4 + 4 * (self.ends.len() + 1) + self.blob.len());
-        out.extend_from_slice(&n.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        for end in self.ends {
-            out.extend_from_slice(&end.to_le_bytes());
-        }
-        out.extend_from_slice(&self.blob);
-        Ok(out)
-    }
-}
-
-/// The record's bytes and their section lengths, written in canonical order
-/// from the current request: rows in path order, then every other path in
-/// first use, instances in identity order. Equal content gives equal bytes,
-/// so a patched record is the fresh one; a patch copies the prior record's
-/// unchanged row and path bytes and its graph, which equal the fresh ones.
-#[allow(clippy::too_many_arguments)]
-fn encode_record<'a>(
-    prior: Option<&'a Reach>,
-    head: &Head,
-    constants: &'a [DefPath],
-    draft: &'a Draft,
-    instances: &'a [Fresh],
-    closures: &[Arc<Closure>],
-    entry: &EntryLink,
-    places: &[crate::native_sources::SourceRow<'a>],
-    foreign: &'a BTreeSet<Identity>,
-) -> Result<Vec<u8>, Overflow> {
-    let mut path_bytes = Vector::default();
-    let mut row_bytes = Vector::default();
-    let mut paths: Vec<&'a DefPath> = vec![];
-    let graph: Vec<u8> = match draft {
-        Draft::Walked { rows, graph } => {
-            for (path, row) in rows {
-                path_bytes.encode(path)?;
-                row_bytes.encode(row)?;
-                paths.push(path);
-            }
-            let mut out = vec![];
-            let edges: usize = graph.iter().map(|n| n.edges.len()).sum();
-            let n = u32::try_from(graph.len()).map_err(|_| Overflow)?;
-            out.extend_from_slice(&n.to_le_bytes());
-            let mut first = 0u32;
-            for node in graph {
-                let flags = node.body as u32 | (node.unavailable as u32) << 1;
-                for word in [node.row, flags, first] {
-                    out.extend_from_slice(&word.to_le_bytes());
-                }
-                first += node.edges.len() as u32;
-            }
-            let m = u32::try_from(edges).map_err(|_| Overflow)?;
-            out.extend_from_slice(&m.to_le_bytes());
-            for node in graph {
-                for &(row, body) in &node.edges {
-                    out.extend_from_slice(&(row << 1 | body as u32).to_le_bytes());
-                }
-            }
-            out
-        }
-        Draft::Patched { rows: patch } => {
-            let prior = prior.expect("a patched vector has its record");
-            let mut patch = patch.iter().peekable();
-            for i in 0..prior.rows() {
-                path_bytes.push(prior.element(Section::Paths, i))?;
-                paths.push(prior.path(i));
-                match patch.next_if(|(at, _)| *at == i) {
-                    Some((_, row)) => row_bytes.encode(row)?,
-                    None => row_bytes.push(prior.element(Section::Rows, i))?,
-                }
-            }
-            prior.section(Section::Graph).to_vec()
-        }
-    };
-    // Every other path is numbered as it is first named.
-    let mut numbers: rustc_hash::FxHashMap<&'a DefPath, u32> = Default::default();
-    numbers.reserve(paths.len() + instances.len());
-    numbers.extend(paths.iter().enumerate().map(|(i, p)| (*p, i as u32)));
-    let mut index = |path: &'a DefPath| -> Result<u32, Overflow> {
-        let next = u32::try_from(paths.len()).map_err(|_| Overflow)?;
-        Ok(*numbers.entry(path).or_insert_with(|| {
-            paths.push(path);
-            next
-        }))
-    };
-    let mut constant_bytes = vec![];
-    for path in constants {
-        constant_bytes.extend_from_slice(&index(path)?.to_le_bytes());
-    }
-    let mut instance_bytes = Vector::default();
-    for e in instances {
-        let definition = index(&e.identity.definition)?;
-        let items = e
-            .items
-            .iter()
-            .map(&mut index)
-            .collect::<Result<Vec<_>, _>>()?;
-        instance_bytes.encode(&StoredEntry {
-            definition,
-            dictionaries: &e.identity.dictionaries,
-            closure_hashes: &e.identity.closures,
-            own: e.own,
-            body: e.body,
-            pass: Arc::clone(&e.pass),
-            location: e.location,
-            object: e.object,
-            debug: e.debug,
-            definitions: e.definitions.clone(),
-            children: &e.children,
-            slots: &e.slots,
-            signatures: &e.signatures,
-            adapters: &e.adapters,
-            described: &e.described,
-            items: &items,
-            closures: &e.closures,
-        })?;
-    }
-    let mut placed = vec![];
-    for row in places {
-        placed.push((index(row.path)?, row));
-    }
-    let mut foreign_bytes = u32::try_from(foreign.len())
-        .map_err(|_| Overflow)?
-        .to_le_bytes()
-        .to_vec();
-    for identity in foreign {
-        foreign_bytes.extend_from_slice(&index(&identity.definition)?.to_le_bytes());
-    }
-    for path in &paths[path_bytes.ends.len()..] {
-        path_bytes.encode(*path)?;
-    }
-    let mut place_bytes = vec![0u8; paths.len() * PLACE];
-    for (i, row) in placed {
-        write_place(&mut place_bytes, i as usize, row);
-    }
-    let mut closure_bytes = Vector::default();
-    for closure in closures {
-        closure_bytes.encode(closure)?;
-    }
-    let link = encode_element(entry);
-    let sections: [Vec<u8>; SECTIONS] = [
-        path_bytes.finish()?,
-        row_bytes.finish()?,
-        constant_bytes,
-        graph,
-        instance_bytes.finish()?,
-        closure_bytes.finish()?,
-        link,
-        place_bytes,
-        foreign_bytes,
-    ];
-    let total = HEAD + sections.iter().map(Vec::len).sum::<usize>();
-    u32::try_from(total).map_err(|_| Overflow)?;
-    let mut out = Vec::with_capacity(total);
-    head.encode(&mut out);
-    let mut offset = HEAD;
-    for section in &sections {
-        out.extend_from_slice(&(offset as u32).to_le_bytes());
-        out.extend_from_slice(&(section.len() as u32).to_le_bytes());
-        offset += section.len();
-    }
-    for section in &sections {
-        out.extend_from_slice(section);
-    }
-    Ok(out)
-}
-
 /// What a build publishes under its selection once its executable is stored.
 pub(crate) enum Content<'a> {
-    /// A walk's record: `draft` with its table, entry link and source places.
-    Drafted {
-        constants: &'a [DefPath],
-        draft: &'a Draft,
-        instances: &'a [Fresh],
-        closures: &'a [Arc<Closure>],
-        entry: &'a EntryLink,
-        places: &'a [crate::native_sources::SourceRow<'a>],
-        foreign: &'a BTreeSet<Identity>,
-    },
+    /// A walk's record pre-encoded by [`stage_record`]; publish stamps the final head.
+    Staged(Staged),
     /// A hit: the prior record's sections, under a new head if it changed.
     /// When the request files changed, `places` are the hit's source places,
     /// which replace the prior link's.
@@ -1035,20 +842,19 @@ pub(crate) fn publish(
     content: Content<'_>,
 ) -> io::Result<usize> {
     let bytes = match content {
-        Content::Drafted {
-            constants,
-            draft,
-            instances,
-            closures,
-            entry,
-            places,
-            foreign,
-        } => match encode_record(
-            prior, head, constants, draft, instances, closures, entry, places, foreign,
-        ) {
-            Ok(bytes) => bytes,
-            Err(Overflow) => return Ok(0),
-        },
+        Content::Staged(staged) => {
+            use std::io::{Seek, SeekFrom, Write};
+            let mut encoded = Vec::with_capacity(HEAD_SECTIONS);
+            head.encode(&mut encoded);
+            let mut file = std::fs::OpenOptions::new().write(true).open(&staged.path)?;
+            file.seek(SeekFrom::Start(0))?;
+            file.write_all(&encoded)?;
+            file.flush()?;
+            let len = usize::try_from(file.metadata()?.len()).unwrap_or(0);
+            drop(file);
+            store.put_keyed_file(key, &staged.path)?;
+            return Ok(len);
+        }
         Content::Held { places } => {
             let prior = prior.expect("a hit holds its record");
             if prior.head == *head {

@@ -674,6 +674,21 @@ impl Store {
         }
         Ok(())
     }
+    /// Put an immutable file's bytes as a keyed record without copying it onto the heap.
+    pub(crate) fn put_keyed_file(&self, key: ContentHash, path: &Path) -> io::Result<()> {
+        let _timing = crate::meter::law_report::store_write();
+        if let Some(records) = &self.records {
+            return records.write((kind::RECORD, key.0), Arc::from(fs::read(path)?));
+        }
+        #[cfg(test)]
+        if crashed(&self.root) {
+            return Err(io::Error::other("the test writer crashed"));
+        }
+        let own = self.own.as_ref().expect("a store with packs");
+        own.with(|packs| packs.put_file((kind::RECORD, key.0), self.origin, path))?;
+        wrote("record");
+        Ok(())
+    }
     /// The keys of every record this store holds of its origin.
     pub(crate) fn record_keys(&self) -> io::Result<Vec<ContentHash>> {
         let Some(own) = &self.own else {

@@ -952,8 +952,14 @@ fn emit_with(
     unwind.into_inner().write(&mut product, format)?;
     let debug = debug_lines
         .then(|| debug::finish(input, &mut product, debug_functions, object_key, format));
+    let bytes = crate::object::finish(product).map_err(error)?;
+    // Release high-water Cranelift context buffers after large functions so a
+    // single outlier does not pin tens of MiB across the rest of a worker batch.
+    if bytes.len() >= 1 << 18 {
+        *scratch_slot = None;
+    }
     Ok(Object {
-        bytes: crate::object::finish(product).map_err(error)?,
+        bytes,
         debug,
         coverage: input.coverage.is_some().then_some(fragment),
     })

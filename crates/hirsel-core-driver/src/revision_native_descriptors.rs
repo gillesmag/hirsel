@@ -271,7 +271,7 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {
         instance_limit: 2048,
         ..native_options(Backend::Cranelift, dir.path())
     };
-    let reached = product.reachable_objects(&entry, &options).unwrap();
+    let mut reached = product.reachable_objects(&entry, &options).unwrap();
     let revisions = reached.revisions().unwrap();
     let [to, from] = ["app@1/main/dwire", "app@1/main/dcheck"]
         .map(|path| revisions[&Identity::plain(DefPath::from_full(path).unwrap())].0);
@@ -294,7 +294,9 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {
     member[0] = 1;
     member[1..33].copy_from_slice(&group);
     let expected = digest(b"hirsel.codec-storage.v1", &member);
-    let built = product.build_objects(&entry, &reached, &options).unwrap();
+    let built = product
+        .build_objects(&entry, &mut reached, &options)
+        .unwrap();
     let output = Command::new(&built.executable).output().unwrap();
     assert!(
         output.status.success(),

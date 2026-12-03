@@ -13,6 +13,68 @@ struct Finished {
     reach: Option<(String, serde_json::Value)>,
 }
 
+/// Publish every selected LLVM release unit's recipe up front so `TestSession`
+/// can drop `CheckProduct` before assembling any launch (`release-memory.md`,
+/// slice 3). Returns true when every unit was staged or cached.
+pub(super) fn stage_release_handoff(units: &mut [Unit], prepare: &Prepare) -> bool {
+    let can_handoff = !prepare.explain
+        && !prepare.replay
+        && prepare.replay_tape.is_none()
+        && prepare.corpus.is_none()
+        && prepare.coverage.is_none()
+        && !units.is_empty()
+        && (!prepare.fail_fast || units.len() == 1)
+        && units.iter().all(|unit| {
+            unit.engine != Engine::Eval
+                && match &unit.phase {
+                    Phase::Start(Err(_)) => true,
+                    Phase::Start(Ok(options)) => options.llvm_release(),
+                    _ => false,
+                }
+        });
+    if !can_handoff {
+        return false;
+    }
+    let recorded = (prepare.laws || prepare.debug).then_some(prepare.plain_runtime.as_deref());
+    let mut all_staged = true;
+    for unit in units {
+        let options = match std::mem::replace(&mut unit.phase, Phase::Done) {
+            Phase::Start(Ok(options)) => options,
+            other => {
+                unit.phase = other;
+                continue;
+            }
+        };
+        match crate::test_run::TestProduct(&prepare.product).prepare_test_launch(
+            &unit.test,
+            &options,
+            &prepare.runner,
+            prepare.cache.as_ref(),
+            prepare.rerun,
+            unit.seed,
+            recorded,
+            prepare.laws,
+            prepare.timeout,
+            true,
+        ) {
+            Ok(crate::test_run::PreparedTestLaunch::Cached(outcome)) => {
+                unit.phase = Phase::Cached(outcome);
+            }
+            Ok(crate::test_run::PreparedTestLaunch::Release(staged)) => {
+                unit.phase = Phase::StagedRelease(staged);
+            }
+            Ok(crate::test_run::PreparedTestLaunch::Ready(_)) => {
+                all_staged = false;
+                unit.phase = Phase::Start(Ok(options));
+            }
+            Err(stop) => {
+                unit.phase = Phase::Start(Err(stop));
+            }
+        }
+    }
+    all_staged
+}
+
 impl TestSession {
     /// Drive every unit here, then finish.
     pub fn conclude(self) -> Result<i32, Box<dyn std::error::Error>> {
@@ -83,7 +145,11 @@ impl TestSession {
             .unwrap_or_else(PoisonError::into_inner);
         let coverage = coverage.and_then(|(session, flags)| {
             let scope = units.options.coverage.as_ref().unwrap();
-            session.finish(&units.product, scope, &mut rows, &flags)
+            let product = units
+                .product
+                .as_deref()
+                .expect("coverage test session holds checked product");
+            session.finish(product, scope, &mut rows, &flags)
         });
         let reach = reach
             .filter(|_| !units.narrowed)

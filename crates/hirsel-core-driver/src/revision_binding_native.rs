@@ -266,7 +266,7 @@ fn revision_warm_slot_order_is_current() {
     let old = first.units([p.clone()], 4096).unwrap().address(&p).unwrap();
     for (entry, is_expansion) in [(&alt, false), (&main, true)] {
         let current = check(&b, entry);
-        let reached = current.reachable_objects(entry, &options).unwrap();
+        let mut reached = current.reachable_objects(entry, &options).unwrap();
         let prior = reached.reach.as_ref().and_then(|r| r.prior.as_ref());
         let (body, slots) = if is_expansion {
             let row = reached.materialized.table[&p];
@@ -307,7 +307,9 @@ fn revision_warm_slot_order_is_current() {
         );
         let cold = current.units([p.clone()], 4096).unwrap();
         assert_eq!(cold.address(&p), Some(expected));
-        let built = current.build_objects(entry, &reached, &options).unwrap();
+        let built = current
+            .build_objects(entry, &mut reached, &options)
+            .unwrap();
         assert_eq!(
             Command::new(&built.executable).status().unwrap().code(),
             Some(i32::from(is_expansion))

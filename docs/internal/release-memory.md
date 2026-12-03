@@ -86,9 +86,10 @@ decoded and joined (`join_modules`) before the first partition is lowered.
    specialization and joins them before `emit_release_unit` cuts partitions. The remaining work
    is to plan those partitions from the recipe and carry the program-wide decisions into each
    partition's decoding, lowering and emission.
-3. **Hand off in test sessions.** `TestSession` keeps its checked product for later tests. Give
-   each release unit a published recipe at preparation and assemble from it, so the session drops
-   the product once every launch is published.
+3. **Hand off in test sessions** (landed). `TestSession` stages every selected LLVM release
+   launch at preparation, drops its `CheckProduct` and releases unused allocator pages once
+   preparation finishes, and assembles each staged launch from its published recipe without
+   keeping the checked product alive.
 4. **Bound the publication.** Account *R* per request, and for many-test requests assemble from
    the stored recipe root (`Publication::open`) instead of holding every publication. Today
    `open` decodes all bodies eagerly and gives no memo hits, so it needs slice 2 first.

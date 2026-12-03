@@ -278,11 +278,12 @@ impl CheckProduct {
                 .or_else(|| placement.map(crate::PackExportDecl::adapter_hash));
             let memo_key = (own != Some(ContentHash::default()))
                 .then(|| (key.clone(), own, target, instances.compact_recipe));
-            // A walk over instance records shares its compact recipes with the
-            // request's other walks until the instance's record is written.
-            let share = memo_key
-                .as_ref()
-                .filter(|_| instances.compact_recipe && records.is_some());
+            // Concurrent walks over instance records share compact recipes until
+            // the first writer records them; single-worker runs record each test
+            // before the next walks, so holding a second copy only doubles peak RAM.
+            let share = memo_key.as_ref().filter(|_| {
+                instances.compact_recipe && records.is_some() && hirsel_guard::jobs() > 1
+            });
             let make = || -> Result<Materialised, InstanceStop> {
                 let arguments = resolver.arguments(key).map_err(|hash| {
                     input(format!(
@@ -379,7 +380,24 @@ impl CheckProduct {
                         return Err(InstanceStop::Unsupported(Box::new(stop)));
                     }
                     let target_inputs = selected_target || values.is_some();
-                    let closures = children.iter().flat_map(|c| &c.closures).cloned().collect();
+                    let fields = records.is_some();
+                    let closures = {
+                        let mut seen = rustc_hash::FxHashSet::default();
+                        let mut out = Vec::new();
+                        for closure in children.iter().flat_map(|c| &c.closures) {
+                            if !seen.insert(closure.hash) {
+                                continue;
+                            }
+                            if let Some(existing) = resolver.get(closure.hash) {
+                                if fields {
+                                    out.push(Arc::clone(existing));
+                                }
+                            } else {
+                                out.push(self.shared.intern_closure(Arc::clone(closure)));
+                            }
+                        }
+                        out
+                    };
                     let mut externals: Vec<_> = children
                         .into_iter()
                         .map(
@@ -412,7 +430,7 @@ impl CheckProduct {
                         own,
                         imports: views.imports,
                         target_inputs,
-                        fields: records.is_some(),
+                        fields,
                         closures,
                         children: pending.into_iter().collect(),
                         body,

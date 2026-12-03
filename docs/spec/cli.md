@@ -600,8 +600,9 @@ is invalid or the compiler could not finish the check.
 With `--json` it writes the v1 document described under
 [Operator reads](#operator-reads), with contract `read`. A refused
 package sets `error.code` to `CheckRefused`. A request that cannot be made, or
-a check the compiler could not finish, sets `error.code` to `InvalidInput`.
-`result` is null when the request could not be made. Otherwise it has these
+a check the compiler could not finish for another reason, sets `error.code` to
+`InvalidInput`. A compiler resource refusal sets it to `CompilerResourceRefused`,
+with exit 2. `result` is null when the request could not be made. Otherwise it has these
 fields:
 
 | Field | Value |
@@ -702,7 +703,8 @@ With `--json` it writes the v1 document described under
 `Built`, with effect `committed` when the build delivered its output and `none`
 otherwise. A refused package sets `error.code` to `BuildRefused`. A request
 that cannot be made, a check the compiler could not finish, or a build that
-stopped sets `error.code` to `InvalidInput`. `result` is null when the request
+stopped for another reason sets `error.code` to `InvalidInput`. A compiler resource
+refusal sets it to `CompilerResourceRefused`, with exit 2. `result` is null when the request
 could not be made. Otherwise it has the fields of the `check` result, with
 these differences:
 

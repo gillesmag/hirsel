@@ -90,6 +90,8 @@ pub(super) struct Unit {
 
 enum Phase {
     Start(Result<NativeOptions, NativeStop>),
+    Cached(TestOutcome),
+    StagedRelease(Box<super::StagedRelease>),
     Run(Option<Result<Pending, Tape>>, Option<Execution>),
     Record(Recording),
     Replay(Recording, TestOutcome),
@@ -132,7 +134,7 @@ impl Unit {
     /// The launch this unit needs after `ran` (None to start it), or its result.
     fn step(
         &mut self,
-        product: &CheckProduct,
+        product: Option<&CheckProduct>,
         cx: &Context<'_>,
         ran: Option<Result<Ran, String>>,
     ) -> Result<LaunchSpec, TestResult> {
@@ -156,7 +158,7 @@ impl Unit {
     pub(super) fn run_here(mut self, product: &CheckProduct, cx: &Context<'_>) -> TestResult {
         let mut ran = None;
         loop {
-            match self.step(product, cx, ran.take()) {
+            match self.step(Some(product), cx, ran.take()) {
                 Ok(spec) => ran = Some(spec.run().map_err(|error| error.to_string())),
                 Err(result) => return result,
             }
@@ -165,7 +167,7 @@ impl Unit {
 
     fn advance(
         &mut self,
-        product: &CheckProduct,
+        product: Option<&CheckProduct>,
         cx: &Context<'_>,
         ran: Option<Result<Ran, String>>,
     ) -> Result<Next, NativeStop> {
@@ -176,9 +178,23 @@ impl Unit {
             .transpose()
             .map_err(|error| NativeStop::Input(io::Error::other(error)))?;
         let done = |outcome| Ok(Err((outcome, Source::Executed)));
-        match (std::mem::replace(&mut self.phase, Phase::Done), ran) {
+        let seed = self.seed;
+        let cached = |outcome| {
+            if cx.debug {
+                tapes::forget(cx.cache, test, seed);
+            }
+            Ok(Err((outcome, Source::Cached)))
+        };
+        let phase = std::mem::replace(&mut self.phase, Phase::Done);
+        match (phase, ran) {
+            (Phase::Cached(outcome), None) => cached(outcome),
+            (Phase::StagedRelease(staged), None) => {
+                let launch = staged.assemble(cx.runner)?;
+                self.start_launch(cx, launch)
+            }
             (Phase::Start(options), None) => {
                 let options = options?;
+                let product = product.expect("unstaged test unit holds checked product");
                 if self.engine == Engine::Eval {
                     return done(evaluate(product, test, &options)?);
                 }
@@ -226,14 +242,7 @@ impl Unit {
                         }
                     };
                 }
-                let seed = self.seed;
-                let cached = |outcome| {
-                    if cx.debug {
-                        tapes::forget(cx.cache, test, seed);
-                    }
-                    Ok(Err((outcome, Source::Cached)))
-                };
-                match super::TestProduct(product).test_launch(
+                let launch = super::TestProduct(product).test_launch(
                     test,
                     &options,
                     cx.runner,
@@ -244,19 +253,8 @@ impl Unit {
                     cx.laws,
                     cx.timeout,
                     true,
-                )? {
-                    TestLaunch::Cached(outcome) => cached(outcome),
-                    TestLaunch::Run(mut spec, _, plan, execution) => {
-                        let tape = cx
-                            .debug
-                            .then(|| tapes::start(cx.cache, test, seed, plan.as_ref()));
-                        if let Some(Ok(pending)) = &tape {
-                            pending.record(&mut spec)?;
-                        }
-                        self.phase = Phase::Run(tape, execution);
-                        Ok(Ok(spec))
-                    }
-                }
+                )?;
+                self.start_launch(cx, launch)
             }
             (Phase::Run(tape, execution), Some(mut outcome)) => {
                 if let Some(execution) = execution {
@@ -271,6 +269,7 @@ impl Unit {
                 done(outcome)
             }
             (Phase::Record(recording), Some(record)) => {
+                let product = product.expect("replay test unit holds checked product");
                 match super::TestProduct(product)
                     .replay_after_record(test, &recording, record, cx.runner, cx.timeout)?
                 {
@@ -292,6 +291,7 @@ impl Unit {
                 },
                 Some(mut outcome),
             ) => {
+                let product = product.expect("corpus test unit holds checked product");
                 let corpus = cx.corpus.expect("a corpus unit has its corpus");
                 match property_corpus::report(&outcome.output, outcome.timed_out, &executable) {
                     Some(property_corpus::Report::Stale) => {
@@ -342,6 +342,27 @@ impl Unit {
             _ => Err(NativeStop::Entry(format!(
                 "{test}: the test session stepped a unit out of order"
             ))),
+        }
+    }
+
+    fn start_launch(&mut self, cx: &Context<'_>, launch: TestLaunch) -> Result<Next, NativeStop> {
+        match launch {
+            TestLaunch::Cached(outcome) => {
+                if cx.debug {
+                    tapes::forget(cx.cache, &self.test, self.seed);
+                }
+                Ok(Err((outcome, Source::Cached)))
+            }
+            TestLaunch::Run(mut spec, _, plan, execution) => {
+                let tape = cx
+                    .debug
+                    .then(|| tapes::start(cx.cache, &self.test, self.seed, plan.as_ref()));
+                if let Some(Ok(pending)) = &tape {
+                    pending.record(&mut spec)?;
+                }
+                self.phase = Phase::Run(tape, execution);
+                Ok(Ok(spec))
+            }
         }
     }
 
@@ -489,7 +510,7 @@ pub struct TestSession {
 /// a time; rows still report in unit order.
 pub struct Units {
     reporter: &'static dyn Reporter,
-    product: Arc<CheckProduct>,
+    product: Option<Arc<CheckProduct>>,
     options: NativeOptions,
     runner: Runner,
     timeout: Option<Duration>,
@@ -635,14 +656,25 @@ impl TestSession {
             || options.logical_charge_report.is_some()
             || !matches!(prepare.runner, Runner::Native);
         let jobs = if serial { 1 } else { prepare.jobs.get() };
-        let coverage = prepare
-            .coverage
-            .map(|flags| (super::Session::new(&prepare.options, flags.runs), flags));
         let no_tests = prepare.tests.is_empty() && prepare.refusals.is_empty();
         let reach = (prepare.laws && !prepare.explain)
             .then(|| prepare.owner.clone())
             .and_then(|owner| owner.or_else(|| Some(prepare.tests.first()?.0.package.clone())))
             .map(|package| super::tripwires::Suite::new(&prepare.product, package));
+        // Release test sessions publish their recipes before assembly so the
+        // checked product is dropped ahead of LLVM lowering (release-memory.md,
+        // slice 3).
+        let handoff = finish::stage_release_handoff(&mut units, &prepare);
+        let coverage = prepare
+            .coverage
+            .map(|flags| (super::Session::new(&prepare.options, flags.runs), flags));
+        let product = if handoff {
+            drop(prepare.product);
+            hirsel_core_driver::working_sets::release_unused_pages();
+            None
+        } else {
+            Some(prepare.product)
+        };
         prepare.meter.finish("test planning");
         let building = prepare
             .tests
@@ -651,7 +683,7 @@ impl TestSession {
             .collect();
         Self {
             units: Units {
-                product: prepare.product,
+                product,
                 cache: prepare.cache,
                 options: prepare.options,
                 runner: prepare.runner,
@@ -753,7 +785,7 @@ impl Units {
             None
         } else {
             let finishing = matches!(state.phase, Phase::Run(..)) && ran.is_some();
-            let step = || state.step(&self.product, &cx, ran);
+            let step = || state.step(self.product.as_deref(), &cx, ran);
             let result = if finishing {
                 step()
             } else {

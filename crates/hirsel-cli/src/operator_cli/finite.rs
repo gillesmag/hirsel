@@ -78,6 +78,15 @@ impl Failure {
             retry: "none",
         }
     }
+    pub(crate) fn compiler_resource(detail: &str) -> Self {
+        Self {
+            exit: Exit::Invalid,
+            code: "CompilerResourceRefused",
+            detail: detail.into(),
+            field: None,
+            retry: "none",
+        }
+    }
     pub(crate) fn without_detail(mut self) -> Self {
         self.detail = String::from("lifecycle observation did not complete");
         self

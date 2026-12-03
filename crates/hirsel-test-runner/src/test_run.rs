@@ -320,6 +320,12 @@ impl ReleaseLaunch {
     /// the test's other engines, so an omitted one stays omitted and the
     /// program's `PlaceConfig.n_place` serves (launch.md "linked allowance").
     fn assemble(self) -> Result<hirsel_core_driver::BuildProduct, NativeStop> {
+        self.assemble_with_options().map(|(built, _)| built)
+    }
+
+    fn assemble_with_options(
+        self,
+    ) -> Result<(hirsel_core_driver::BuildProduct, NativeOptions), NativeStop> {
         let built = self.publication.assemble_image(
             &self.options,
             self.counters,
@@ -328,12 +334,124 @@ impl ReleaseLaunch {
         for line in self.grant_lines {
             eprintln!("{line}");
         }
-        Ok(built)
+        Ok((built, self.options))
     }
 
     fn target(&self) -> &str {
         &self.options.target
     }
+}
+
+/// A published release test launch staged before the checked product is dropped
+/// (`docs/internal/release-memory.md`, slice 3).
+struct StagedRelease {
+    test: DefPath,
+    release: ReleaseLaunch,
+    slots: InheritedSlots,
+    plan: Option<identity::InstancePlan>,
+    execution: Option<cache::Execution>,
+    isa: Option<u8>,
+    key: Option<hirsel_core_ids::ContentHash>,
+    sites: Option<laws::Sites>,
+    foreign: bool,
+    seed: Option<u64>,
+    schedule: bool,
+    collection: Option<candidate::Collection>,
+    timeout: Option<Duration>,
+}
+
+impl StagedRelease {
+    fn assemble(self, runner: &Runner) -> Result<TestLaunch, NativeStop> {
+        let (built, options) = self.release.assemble_with_options()?;
+        finish_test_launch(
+            &self.test,
+            &options,
+            runner,
+            built,
+            self.slots,
+            self.plan,
+            self.execution,
+            self.isa,
+            self.key,
+            self.sites,
+            self.foreign,
+            self.seed,
+            self.schedule,
+            self.collection,
+            self.timeout,
+        )
+    }
+}
+
+enum PreparedTestLaunch {
+    Cached(TestOutcome),
+    Release(Box<StagedRelease>),
+    Ready(TestLaunch),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_test_launch(
+    test: &DefPath,
+    options: &NativeOptions,
+    runner: &Runner,
+    built: hirsel_core_driver::BuildProduct,
+    slots: InheritedSlots,
+    plan: Option<identity::InstancePlan>,
+    execution: Option<cache::Execution>,
+    isa: Option<u8>,
+    key: Option<hirsel_core_ids::ContentHash>,
+    sites: Option<laws::Sites>,
+    foreign: bool,
+    seed: Option<u64>,
+    schedule: bool,
+    collection: Option<candidate::Collection>,
+    timeout: Option<Duration>,
+) -> Result<TestLaunch, NativeStop> {
+    let executable = std::fs::canonicalize(&built.executable)?;
+    let mut command = runner.test_command(&executable);
+    if key.is_some()
+        && matches!(runner, Runner::Native)
+        && let Some(level) = isa
+    {
+        command.env("HIRSEL_ISA_CAP", level.to_string());
+    }
+    for grant in options.exec_grants() {
+        grant.approve(&mut command);
+    }
+    if let Some(seed) = seed {
+        command.env(SEED_ENV, seed.to_string());
+        if schedule && key.is_some() {
+            command.env(hirsel_core_ids::launch::TEST_SCHEDULE_ENV, seed.to_string());
+        }
+    }
+    let observe = Observe {
+        laws: sites,
+        coverage: options
+            .coverage
+            .is_some()
+            .then(|| built.coverage().cloned()),
+        foreign,
+    };
+    if options.test_sweep.is_some() {
+        command.env(
+            hirsel_core_ids::launch::TEST_SCHEDULE_ENV,
+            seed.unwrap_or(0).to_string(),
+        );
+    }
+    let mut spec =
+        LaunchSpec::new(&command, slots, observe, timeout).with_image(executable.clone());
+    spec.collection = collection;
+    spec.test_sweep = options.test_sweep;
+    let execution = execution.map(|mut execution| {
+        execution.collect_candidate(test, seed);
+        execution.basis = options
+            .remote
+            .as_ref()
+            .map(|r| r.basis())
+            .unwrap_or_default();
+        execution
+    });
+    Ok(TestLaunch::Run(spec, executable, plan, execution))
 }
 
 enum TestLaunch {
@@ -446,6 +564,31 @@ impl<'product> TestProduct<'product> {
         timeout: Option<Duration>,
         schedule: bool,
     ) -> Result<TestLaunch, NativeStop> {
+        match self.prepare_test_launch(
+            test, options, runner, cache, rerun, seed, recorded, laws, timeout, schedule,
+        )? {
+            PreparedTestLaunch::Cached(outcome) => Ok(TestLaunch::Cached(outcome)),
+            PreparedTestLaunch::Ready(launch) => Ok(launch),
+            PreparedTestLaunch::Release(staged) => staged.assemble(runner),
+        }
+    }
+
+    /// Prepare a test launch up to recipe publication so release sessions can
+    /// drop the checked product before assembling the native image.
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_test_launch(
+        &self,
+        test: &DefPath,
+        options: &NativeOptions,
+        runner: &Runner,
+        cache: Option<&TestCache>,
+        rerun: bool,
+        seed: Option<u64>,
+        recorded: Option<Option<&Path>>,
+        laws: bool,
+        timeout: Option<Duration>,
+        schedule: bool,
+    ) -> Result<PreparedTestLaunch, NativeStop> {
         let mut checked = self.checked_test_launch(test, options, recorded, false)?;
         // An attempt reserves its entire executable volume before the compiler
         // starts. Seeds share its bounded native link slots until retirement.
@@ -474,7 +617,7 @@ impl<'product> TestProduct<'product> {
         let recipe = checked.recipe();
         let CheckedLaunch {
             mut options,
-            reached,
+            mut reached,
             isa,
             foreign_laws: foreign,
             ..
@@ -486,7 +629,7 @@ impl<'product> TestProduct<'product> {
             && let Some((cache, key)) = cache.as_ref().zip(key)
             && let Some((output, laws, coverage)) = cache.get(key, laws, options.coverage.is_some())
         {
-            return Ok(TestLaunch::Cached(TestOutcome {
+            return Ok(PreparedTestLaunch::Cached(TestOutcome {
                 definition: test.clone(),
                 output,
                 timed_out: false,
@@ -499,63 +642,41 @@ impl<'product> TestProduct<'product> {
                 sweep_failure: None,
             }));
         }
+        let sites = (laws && !foreign)
+            .then(|| laws::Sites::for_test(self.0, test, options.instance_limit))
+            .transpose()?;
+        let collection = cache.as_ref().and_then(|cache| cache.collection.clone());
+        if recipe && options.coverage.is_none() {
+            let release = self.publish_reached(test, reached, options)?;
+            return Ok(PreparedTestLaunch::Release(Box::new(StagedRelease {
+                test: test.clone(),
+                release,
+                slots,
+                plan,
+                execution,
+                isa,
+                key,
+                sites,
+                foreign,
+                seed,
+                schedule,
+                collection,
+                timeout,
+            })));
+        }
         let built = if recipe {
             self.publish_reached(test, reached, options)?.assemble()?
         } else {
-            self.0.build_objects(test, &reached, options)?
+            self.0.build_objects(test, &mut reached, options)?
         };
         if let Some(map) = built.coverage() {
             coverage::write_map(self.0, test, options, map);
         }
-        let executable = std::fs::canonicalize(&built.executable)?;
-        let mut command = runner.test_command(&executable);
-        if key.is_some()
-            && matches!(runner, Runner::Native)
-            && let Some(level) = isa
-        {
-            command.env("HIRSEL_ISA_CAP", level.to_string());
-        }
-        for grant in options.exec_grants() {
-            grant.approve(&mut command);
-        }
-        if let Some(seed) = seed {
-            command.env(SEED_ENV, seed.to_string());
-            if schedule && key.is_some() {
-                command.env(hirsel_core_ids::launch::TEST_SCHEDULE_ENV, seed.to_string());
-            }
-        }
-        let sites = (laws && !foreign)
-            .then(|| laws::Sites::for_test(self.0, test, options.instance_limit))
-            .transpose()?;
-        let observe = Observe {
-            laws: sites,
-            coverage: options
-                .coverage
-                .is_some()
-                .then(|| built.coverage().cloned()),
-
-            foreign,
-        };
-        if options.test_sweep.is_some() {
-            command.env(
-                hirsel_core_ids::launch::TEST_SCHEDULE_ENV,
-                seed.unwrap_or(0).to_string(),
-            );
-        }
-        let mut spec =
-            LaunchSpec::new(&command, slots, observe, timeout).with_image(executable.clone());
-        spec.collection = cache.as_ref().and_then(|cache| cache.collection.clone());
-        spec.test_sweep = options.test_sweep;
-        let execution = execution.map(|mut execution| {
-            execution.collect_candidate(test, seed);
-            execution.basis = options
-                .remote
-                .as_ref()
-                .map(|r| r.basis())
-                .unwrap_or_default();
-            execution
-        });
-        Ok(TestLaunch::Run(spec, executable, plan, execution))
+        finish_test_launch(
+            test, options, runner, built, slots, plan, execution, isa, key, sites, foreign, seed,
+            schedule, collection, timeout,
+        )
+        .map(PreparedTestLaunch::Ready)
     }
 
     /// `recorded` holds the plain runtime a foreign test of a recording

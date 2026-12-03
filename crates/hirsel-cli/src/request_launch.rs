@@ -395,7 +395,9 @@ pub(super) fn finish(
             };
             env.outcome = serde_json::json!({"kind":"Built","effect":effect});
         }
-        if !output.incomplete.is_empty() || !output.resources.is_empty() {
+        if let Some(resource) = output.resources.first() {
+            env.fail(Failure::compiler_resource(resource.message));
+        } else if !output.incomplete.is_empty() {
             env.fail(Failure::input(
                 "package",
                 "the compiler could not finish checking the package",

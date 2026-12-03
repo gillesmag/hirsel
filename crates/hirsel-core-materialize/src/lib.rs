@@ -71,6 +71,10 @@ impl Resolver {
             .entry(closure.hash)
             .or_insert_with(|| Arc::clone(closure))
     }
+    /// The walk's shared copy of a closure already in this resolver, if any.
+    pub fn get(&self, hash: ContentHash) -> Option<&Arc<Closure>> {
+        self.closures.get(&hash)
+    }
     /// The closures of `identity`'s arguments, or the first hash no closure has.
     pub fn arguments(&self, identity: &Identity) -> Result<Vec<&Closure>, ContentHash> {
         identity

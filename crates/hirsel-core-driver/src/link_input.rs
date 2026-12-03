@@ -75,6 +75,9 @@ impl Members {
         }
         Ok(self.bundle.get().expect("set above"))
     }
+    pub(crate) fn into_vec(self) -> Vec<Arc<[u8]>> {
+        self.members
+    }
 }
 
 impl std::ops::Deref for Members {
@@ -176,7 +179,9 @@ pub(crate) fn object_members(
             members.push(Arc::clone(held));
             continue;
         }
-        counters.objects_verified += 1;
+        if !object.compiled {
+            counters.objects_verified += 1;
+        }
         match object
             .store
             .as_ref()

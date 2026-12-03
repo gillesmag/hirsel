@@ -205,6 +205,12 @@ pub(crate) struct Bytes {
     start: usize,
     len: usize,
 }
+impl Bytes {
+    pub(crate) fn map_file(file: &File, len: usize) -> io::Result<Self> {
+        let map = Arc::new(Held::Mapped(Map::of(file, len)?));
+        Ok(Self { map, start: 0, len })
+    }
+}
 
 impl Bytes {
     pub(crate) fn len(&self) -> usize {

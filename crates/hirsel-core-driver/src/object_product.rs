@@ -43,6 +43,27 @@ impl ObjectProduct {
         object: Bare,
         debug: Option<Bare>,
     ) -> Self {
+        Self::stored_with(instance, key, store, object, debug, false)
+    }
+    /// A stored object this request compiled and wrote to `store`, releasing
+    /// the in-memory object and debug buffers before the remaining misses emit.
+    pub(super) fn stored_compiled(
+        instance: Identity,
+        key: ContentHash,
+        store: &Store,
+        object: Bare,
+        debug: Option<Bare>,
+    ) -> Self {
+        Self::stored_with(instance, key, store, object, debug, true)
+    }
+    fn stored_with(
+        instance: Identity,
+        key: ContentHash,
+        store: &Store,
+        object: Bare,
+        debug: Option<Bare>,
+        compiled: bool,
+    ) -> Self {
         Self {
             definitions: vec![],
             private_variants: 0,
@@ -54,7 +75,7 @@ impl ObjectProduct {
             bytes: None,
             debug: None,
             debug_record: debug.map(|d| (store.clone(), d)),
-            compiled: false,
+            compiled,
         }
     }
     /// An object this request read and checked, or emitted and wrote.

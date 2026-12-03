@@ -709,6 +709,8 @@ impl CheckProduct {
         } else {
             crate::instance_walk::walk(roots, limit, jobs, &mut walk, prepare, merge)?
         };
+        drop(walk);
+        self.shared.prune_closures();
         if !instances.foreign.is_empty() {
             reached.retain(|identity| !instances.foreign.contains(identity));
         }

@@ -3,16 +3,10 @@
 //! their materialized bodies and published as their per-instance records.
 use super::*;
 
-/// What [`CheckProduct::emit_record_batch`] made of an instance: its object,
-/// the bare and debug blobs it was published as, its cleanup definitions and
-/// its module's items.
-pub(super) type Emitted = (
-    hirsel_core_ir::source::NativeObject,
-    Bare,
-    Option<Bare>,
-    glue::Definitions,
-    Vec<DefPath>,
-);
+/// What [`CheckProduct::emit_record_batch`] published for an instance: the
+/// bare and debug blobs it wrote to the store, its cleanup definitions and its
+/// module's items.
+pub(super) type Emitted = (Bare, Option<Bare>, glue::Definitions, Vec<DefPath>);
 
 /// Partition missed development instances into worker batches so each worker
 /// amortizes Cranelift ISA/CIE/scratch setup and cleanup-glue store lookups
@@ -115,8 +109,13 @@ impl CheckProduct {
                 closures: fields.closures.clone(),
             };
             let (bare, debug) = records.offer(store, object_key, &object, record)?;
+            let large = object.bytes.len() >= 1 << 18;
+            drop(object);
             self.shared.recorded(instance);
-            out.push((object, bare, debug, glue.definitions, items));
+            out.push((bare, debug, glue.definitions, items));
+            if large || out.len().is_multiple_of(256) {
+                crate::working_sets::release_unused_pages();
+            }
         }
         Ok(out)
     }

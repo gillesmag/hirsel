@@ -30,7 +30,8 @@ def directory_route(compiler, runtime, directory):
     command = [ROOT / 'tools/capped', '--stats', stats,
                compiler, 'test', '--inputs', manifest, '--runtime', runtime,
                '--set', 'tests.root_limit=134217728', '--dir', grant, '--grant', 'Clock',
-               '--grant', 'Random', '--grant', 'Tasks', '--grant', 'Env=HIRSEL_TEST_SIM_SEED',
+               '--grant', 'Random', '--grant', 'Tasks', '--grant', 'Telemetry',
+               '--grant', 'Env=HIRSEL_TEST_SIM_SEED',
                '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535',
                '--exact', law, '--test-timeout', '300', '--rerun', '--json']
     # The checked products and native objects share the launcher's cache disk.
@@ -112,9 +113,20 @@ def main():
             status, stdout, stderr = run('function', '''fn f[T](take x: T) { let y = (take x, ()); f(take y) }
 pub fn main() -> Result[(), Exit] { f(1u64); Ok(()) }
 ''', build=True)
-            if status != 71 or 'memory limit 256M reached' not in stderr or 'while instantiating function f' not in stderr:
-                raise AssertionError(f'function must stop with a named resource refusal, not a rule, kill or hang: {status} {stdout} {stderr}')
-            print('pass growing function: named resource refusal at unchanged 256M limit', flush=True)
+            if status != 2:
+                raise AssertionError(f'function must stop with a named resource refusal: {status} {stdout} {stderr}')
+            report = json.loads(stdout)
+            result = report['result']
+            if (report['exit'] != status or report['error']['code'] != 'CompilerResourceRefused'
+                    or report['outcome']['effect'] != 'none' or result['accepted']
+                    or result['diagnostics'] or result['incomplete'] or result['native'] is not None):
+                raise AssertionError(report)
+            [resource] = result['resources']
+            message = resource['message']
+            if ('instance collection resource refusal: recursive instantiation of `growth@1/types/f`' not in message
+                    or report['error']['detail'] != message or (directory / 'unused-program').exists()):
+                raise AssertionError(report)
+            print('pass growing function: named resource refusal within the unchanged 256M cap', flush=True)
         if args.only in (None, 'route'):
             directory_route(args.compiler.resolve(), args.runtime.resolve(), directory)
 

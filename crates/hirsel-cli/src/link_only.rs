@@ -65,6 +65,7 @@ pub(crate) fn link_only(
         .map(|test| stage(&product, options, runs, test))
         .collect::<Vec<_>>();
     drop(product);
+    hirsel_core_driver::working_sets::release_unused_pages();
     let mut rows = Vec::new();
     let mut failed = tests.is_empty();
     for (test, staged) in tests.iter().zip(staged) {

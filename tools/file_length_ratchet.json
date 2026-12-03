@@ -62,9 +62,6 @@
     "raise_revision": 16,
     "reason": "atom-linker-slab-6370"
   },
-  "crates/hirsel-core-driver/src/reach.rs": {
-    "lines": 1103
-  },
   "crates/hirsel-core-driver/src/recording_build_native.rs": {
     "lines": 2184,
     "raise_revision": 5,

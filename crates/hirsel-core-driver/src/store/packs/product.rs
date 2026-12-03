@@ -69,4 +69,36 @@ impl Packs {
             .map_err(|error| error.error)?;
         Ok(())
     }
+
+    /// Publish an immutable file as a single entry without copying it onto the heap.
+    pub(crate) fn put_file(&mut self, name: Name, origin: [u8; 32], path: &Path) -> io::Result<()> {
+        let file = File::open(path)?;
+        let len = usize::try_from(file.metadata()?.len()).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidInput, "a pack entry is at most usize")
+        })?;
+        if len > 0
+            && let Some(capacity) = self.capacity
+        {
+            let limit = max_pack_bytes()?;
+            let size = hpack::Size::single(len, &origin);
+            if size <= limit {
+                let keyed = (name, origin);
+                if self.pending.contains_key(&keyed) {
+                    self.commit()?;
+                }
+                let bytes = hpack::Bytes::map_file(&file, len)?;
+                self.uncached.remove(&keyed);
+                self.forward.remove(&keyed);
+                self.listed = false;
+                let active = self.publish_pack(vec![put(keyed, Entry::Packed(bytes), None)])?;
+                if self.allocated(active)? >= capacity / 2 {
+                    self.flip(active)?;
+                } else {
+                    self.merge(active, limit, capacity)?;
+                }
+                return Ok(());
+            }
+        }
+        self.put(name, origin, Arc::from(fs::read(path)?))
+    }
 }

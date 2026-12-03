@@ -15,7 +15,11 @@ mod archive;
 #[path = "entry_cleanup.rs"]
 mod cleanup;
 mod entry_binding;
-pub(crate) use entry_binding::{bind_entry, cleanup_identity};
+pub use entry_binding::EntryDecl;
+use entry_binding::{ENTRY_SCHEMA, EntryRecord, entry_abi, entry_record};
+pub(crate) use entry_binding::{
+    EntryAbi, EntryBinding, bind_entry, bound_entry_abi, cleanup_identity,
+};
 #[path = "native_link.rs"]
 mod link;
 #[path = "link_input.rs"]
@@ -368,7 +372,7 @@ impl CheckProduct {
                     }
                     continue;
                 }
-                let (object, bare, debug, definitions, items) =
+                let (bare, debug, definitions, items) =
                     emitted.next().expect("every miss was emitted");
                 let materialized_body = materialized.get(instance);
                 let fields = &materialized.fields[instance];
@@ -394,13 +398,12 @@ impl CheckProduct {
                     );
                 }
                 objects.push(
-                    ObjectProduct::held(
-                        (instance.clone(), object_key),
+                    ObjectProduct::stored_compiled(
+                        instance.clone(),
+                        object_key,
                         store,
                         bare,
-                        object,
                         debug,
-                        true,
                     )
                     .with_definitions(definitions),
                 );
@@ -515,8 +518,8 @@ impl CheckProduct {
             let library = self.image.as_ref().map(|image| image.store_root());
             publication.assemble_with(&options, counters, library.as_deref())
         } else {
-            let reached = self.reachable_objects(entry, options)?;
-            self.build_objects(entry, &reached, options)
+            let mut reached = self.reachable_objects(entry, options)?;
+            self.build_objects(entry, &mut reached, options)
         }
     }
     /// Link the development objects, rebuilding any whose stored bytes fail
@@ -524,7 +527,7 @@ impl CheckProduct {
     pub fn build_objects(
         &self,
         entry: &DefPath,
-        reached: &Reachable<'_>,
+        reached: &mut Reachable<'_>,
         options: &NativeOptions,
     ) -> Result<BuildProduct, NativeStop> {
         self.walk_program_exports(entry, reached, options, |_, _, _| Ok(()))?;
@@ -560,8 +563,8 @@ impl CheckProduct {
                         }
                     }
                     rebuild = instances;
-                    let again = self.reachable_rebuilding(entry, options, &rebuild, false)?;
-                    linked = self.build_once(entry, &again, options, &rebuild)?;
+                    let mut again = self.reachable_rebuilding(entry, options, &rebuild, false)?;
+                    linked = self.build_once(entry, &mut again, options, &rebuild)?;
                 }
             }
         }
@@ -569,104 +572,191 @@ impl CheckProduct {
     fn build_once(
         &self,
         entry: &DefPath,
-        reached: &Reachable<'_>,
+        reached: &mut Reachable<'_>,
         options: &NativeOptions,
         damaged: &BTreeSet<Identity>,
     ) -> Result<Linked, NativeStop> {
+        let (link_archives, foreign_modules, address, files, recorded_items, item_paths) = {
+            let inputs = reached
+                .native
+                .as_ref()
+                .expect("an object build's reachable set");
+            let (link_archives, foreign_modules) =
+                self.preflight_foreign_link(reached, entry, options, inputs)?;
+            let instances = reached.require_native(self, entry, options)?;
+            let address = reached.address(entry)?;
+            let reach = reached.reach.as_ref();
+            let prior = reach.and_then(|r| r.prior.as_ref());
+            // The items of instances expanded from the record, by its path
+            // indices, and those of the rest.
+            let mut recorded_items: Vec<u32> = Vec::new();
+            let mut seen_items = rustc_hash::FxHashSet::default();
+            let mut item_paths: Vec<DefPath> = Vec::new();
+            let hit = reach.is_some_and(|r| r.hit);
+            let mut expansions = reached.materialized.expansions(instances);
+            for (k, instance) in instances.iter().enumerate() {
+                let expanded = expansions.next().flatten().or(hit.then_some(k as u32));
+                match expanded {
+                    Some(i) => recorded_items.extend(&prior.unwrap().entry(i as usize).items),
+                    None => {
+                        for path in reached.materialized.items(instance)? {
+                            if seen_items.insert(path) {
+                                item_paths.push(path.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            let files = reach
+                .map(|_| crate::reach::files_digest(self))
+                .transpose()?;
+            (
+                link_archives,
+                foreign_modules,
+                address,
+                files,
+                recorded_items,
+                item_paths,
+            )
+        };
+        let (mut objects, table) = self.emit_reached(entry, reached, options)?;
+        let store = Store::cas(&options.cas)?;
+        let (link, cleanup) = {
+            let inputs = reached
+                .native
+                .as_ref()
+                .expect("an object build's reachable set");
+            let reach = reached.reach.as_ref();
+            let prior = reach.and_then(|r| r.prior.as_ref());
+            match (reach, prior) {
+                (Some(reach), Some(prior))
+                    if reach.entry_live
+                        && prior
+                            .link()
+                            .cleanup
+                            .as_ref()
+                            .is_none_or(|c| !damaged.contains(&c.identity)) =>
+                {
+                    let cleanup = prior.link().cleanup.as_ref().map(|c| {
+                        ObjectProduct::stored(c.identity.clone(), c.key, &store, c.object, c.debug)
+                            .with_definitions(c.definitions.clone())
+                    });
+                    (prior.link().clone(), cleanup)
+                }
+                _ => {
+                    let (abi, cleanup) = self.bind_entry_native(entry, options, inputs, damaged)?;
+                    let link = crate::reach::EntryLink {
+                        abi,
+                        cleanup: cleanup.as_ref().map(|o| crate::reach::Cleanup {
+                            identity: o.instance.clone(),
+                            key: o.key,
+                            object: o.bare(),
+                            debug: o.debug_record.as_ref().map(|(_, d)| *d),
+                            definitions: o.definitions.clone(),
+                        }),
+                    };
+                    (link, cleanup)
+                }
+            }
+        };
+        objects.extend(cleanup);
+        let place = {
+            let instances = reached.require_native(self, entry, options)?;
+            self.place(instances, reached, options)?
+        };
+        let revisions = reached.revisions();
+        let foreign = std::mem::take(&mut reached.materialized.foreign);
+        // Release materialized instance bodies, drafted reach tables and pending
+        // pack buffers before linking loads object bytes into memory.
+        let counters = reached.finish();
+        let _ = crate::store::commit_all();
+        crate::working_sets::release_unused_pages();
+        let draft = reached.reach.as_mut().and_then(|reach| reach.draft.take());
+        let item_refs: Vec<&DefPath> = item_paths.iter().collect();
+        let (same_files, source_rows, sources, staged_reach) = {
+            let inputs = reached
+                .native
+                .as_ref()
+                .expect("an object build's reachable set");
+            let reach = reached.reach.as_ref();
+            let prior = reach.and_then(|r| r.prior.as_ref());
+            let hit = reach.is_some_and(|r| r.hit);
+            // A hit's items are its record's: with the same request files they
+            // have the record's sources, and the rows are built only for a link.
+            let same_files = prior.is_some_and(|p| Some(p.head.files) == files);
+            let recorded = prior.filter(|_| hit && same_files).map(|p| p.head.sources);
+            let source_rows = match recorded {
+                Some(_) => None,
+                None => Some(self.link_rows(prior, &recorded_items, &item_refs, same_files)?),
+            };
+            let sources = match (&source_rows, recorded) {
+                (Some(rows), _) => crate::reach::sources_digest(self, rows)?,
+                (None, Some(sources)) => sources,
+                (None, None) => unreachable!("rows are built without a recorded digest"),
+            };
+            let staged_reach = match (reach, &draft, &table) {
+                (Some(reach), Some(draft), Some(table)) => {
+                    let records = inputs
+                        .records
+                        .as_ref()
+                        .expect("a reach record has its records");
+                    let head = crate::reach::Head {
+                        sources,
+                        files: files.expect("a record is drafted with its reach"),
+                        verified: self.root,
+                        executable: ContentHash::default(),
+                        environment: records.digest,
+                        toolchain: inputs.toolchain.image,
+                        recipe: inputs.recipe.identity,
+                        tools: inputs.toolchain.environment,
+                        policy: key(
+                            "hirsel.core-entry-policy.v1",
+                            &crate::native_entry::policy(options),
+                        )?,
+                        address,
+                        instance_limit: options.instance_limit as u64,
+                    };
+                    crate::reach::stage_record(
+                        &store,
+                        prior,
+                        &head,
+                        &reach.constants,
+                        draft,
+                        &table.entries,
+                        &table.closures,
+                        &link,
+                        source_rows.as_deref().unwrap_or_default(),
+                        &foreign,
+                    )?
+                }
+                _ => None,
+            };
+            (same_files, source_rows, sources, staged_reach)
+        };
+        drop(draft);
+        drop(table);
+        drop(foreign);
+        crate::working_sets::release_unused_pages();
         let inputs = reached
             .native
             .as_ref()
             .expect("an object build's reachable set");
-        let (link_archives, foreign_modules) =
-            self.preflight_foreign_link(reached, entry, options, inputs)?;
         let instances = reached.require_native(self, entry, options)?;
-        let address = reached.address(entry)?;
         let reach = reached.reach.as_ref();
         let prior = reach.and_then(|r| r.prior.as_ref());
-        // The items of instances expanded from the record, by its path
-        // indices, and those of the rest.
-        let mut recorded_items: Vec<u32> = Vec::new();
-        let mut items: Vec<&DefPath> = Vec::new();
-        let hit = reach.is_some_and(|r| r.hit);
-        let mut expansions = reached.materialized.expansions(instances);
-        for (k, instance) in instances.iter().enumerate() {
-            let expanded = expansions.next().flatten().or(hit.then_some(k as u32));
-            match expanded {
-                Some(i) => recorded_items.extend(&prior.unwrap().entry(i as usize).items),
-                None => items.extend(reached.materialized.items(instance)?),
-            }
-        }
-        // A hit's items are its record's: with the same request files they
-        // have the record's sources, and the rows are built only for a link.
-        let files = reach
-            .map(|_| crate::reach::files_digest(self))
-            .transpose()?;
-        let same_files = prior.is_some_and(|p| Some(p.head.files) == files);
-        let recorded = prior.filter(|_| hit && same_files).map(|p| p.head.sources);
-        let rows = || self.link_rows(prior, &recorded_items, &items, same_files);
-        let source_rows = match recorded {
-            Some(_) => None,
-            None => Some(rows()?),
-        };
-        let sources = match (&source_rows, recorded) {
-            (Some(rows), _) => crate::reach::sources_digest(self, rows)?,
-            (None, Some(sources)) => sources,
-            (None, None) => unreachable!("rows are built without a recorded digest"),
-        };
-        let (mut objects, table) = self.emit_reached(entry, reached, options)?;
-        let store = Store::cas(&options.cas)?;
-        let (link, cleanup) = match (reach, prior) {
-            (Some(reach), Some(prior))
-                if reach.entry_live
-                    && prior
-                        .link()
-                        .cleanup
-                        .as_ref()
-                        .is_none_or(|c| !damaged.contains(&c.identity)) =>
-            {
-                let cleanup = prior.link().cleanup.as_ref().map(|c| {
-                    ObjectProduct::stored(c.identity.clone(), c.key, &store, c.object, c.debug)
-                        .with_definitions(c.definitions.clone())
-                });
-                (prior.link().clone(), cleanup)
-            }
-            _ => {
-                let (abi, cleanup) = self.bind_entry_native(entry, options, inputs, damaged)?;
-                let link = crate::reach::EntryLink {
-                    abi,
-                    cleanup: cleanup.as_ref().map(|o| crate::reach::Cleanup {
-                        identity: o.instance.clone(),
-                        key: o.key,
-                        object: o.bare(),
-                        debug: o.debug_record.as_ref().map(|(_, d)| *d),
-                        definitions: o.definitions.clone(),
-                    }),
-                };
-                (link, cleanup)
-            }
-        };
-        objects.extend(cleanup);
-        let counters = reached.counters;
+        let rows = || self.link_rows(prior, &recorded_items, &item_refs, same_files);
         // The record is published once the executable is stored: a walk's
-        // draft with its table, or a hit's sections under its current head.
+        // pre-encoded draft, or a hit's sections under its current head.
         let record = |executable: ContentHash| -> io::Result<u64> {
             let Some(reach) = reach else {
                 return Ok(0);
             };
-            let content = match (&reach.draft, &table) {
-                (Some(draft), Some(table)) => crate::reach::Content::Drafted {
-                    constants: &reach.constants,
-                    draft,
-                    instances: &table.entries,
-                    closures: &table.closures,
-                    entry: &link,
-                    places: source_rows.as_deref().unwrap_or_default(),
-                    foreign: &reached.materialized.foreign,
-                },
-                _ if reach.hit => crate::reach::Content::Held {
+            let content = match staged_reach {
+                Some(bytes) => crate::reach::Content::Staged(bytes),
+                None if reach.hit => crate::reach::Content::Held {
                     places: source_rows.as_deref(),
                 },
-                _ => return Ok(0),
+                None => return Ok(0),
             };
             let records = inputs
                 .records
@@ -701,7 +791,7 @@ impl CheckProduct {
             &launch,
             options,
         )?
-        .with_place(self.place(instances, reached, options)?, options)?
+        .with_place(place, options)?
         .with_store_teardown(options.store_teardown, instances.iter())
         .with_reach(self.reach(options)?.map(|sites| &**sites))
         .with_foreign(foreign_modules.values(), Some(&link_archives));
@@ -741,7 +831,7 @@ impl CheckProduct {
             counters,
             record,
             address,
-            || reached.revisions(),
+            || revisions,
             None,
         )
     }
@@ -979,113 +1069,6 @@ impl CheckProduct {
             ),
         ))
     }
-}
-/// The entry's ABI: its result's recipe, where an `Exit` status sits in it,
-/// and its provider parameters. Read from the entry body's module, in the
-/// build; the declaration part comes from check.
-#[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct EntryAbi {
-    pub(super) recipe: Recipe,
-    pub(super) exit_offset: Option<u64>,
-    /// PROG-3: the text of an `Error(e)` whose `E` is not `Exit`.
-    pub(super) error_text: Option<hirsel_core_layout::show::Show>,
-    pub(super) parameters: Vec<EntryParameter>,
-}
-/// The part of an entry's binding that check reads from the declaration
-/// table, while it is live: the error is `Exit`, and the provider parameters.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct EntryDecl {
-    pub(super) exit: bool,
-    /// `E` described from its declarations, unless it is `Exit`.
-    pub(super) error: Option<crate::entry_show::ErrorShown>,
-    pub parameters: Vec<EntryParameter>,
-}
-pub(crate) type EntryBinding = (DefPath, Result<EntryDecl, String>);
-/// A Cranelift development entry record (`hirsel.core-entry.v1`): the ABI
-/// read from the entry body's module, and the identity of its result cleanup.
-#[derive(Serialize, Deserialize)]
-struct EntryRecord {
-    schema: u32,
-    abi: Result<EntryAbi, String>,
-    cleanup: Option<Identity>,
-}
-const ENTRY_SCHEMA: u32 = 2;
-fn entry_record(store: &Store, key: ContentHash) -> io::Result<Option<EntryRecord>> {
-    let record: Option<EntryRecord> = store.get(key)?.as_deref().and_then(crate::decode);
-    Ok(record.filter(|r| r.schema == ENTRY_SCHEMA))
-}
-/// The build's part of an entry binding, from the entry body's module.
-fn entry_abi(
-    decl: &EntryDecl,
-    entry: &DefPath,
-    product: &DefinitionProduct,
-    module: &Module,
-) -> Result<(EntryAbi, Option<Module>), String> {
-    let function = product
-        .check
-        .function
-        .ok_or("entry body is not fully lowered")?;
-    bound_entry_abi(decl, entry, module, function)
-}
-
-pub(crate) fn bound_entry_abi(
-    decl: &EntryDecl,
-    entry: &DefPath,
-    module: &Module,
-    function: hirsel_core_ir::FuncId,
-) -> Result<(EntryAbi, Option<Module>), String> {
-    let binding = (|| {
-        let signature = &module.signatures[module.functions[function.index()].signature.index()];
-        let dest = signature
-            .dest
-            .ok_or("entry result has no emitted destination")?;
-        let recipes =
-            hirsel_core_layout::compute(&module.types).map_err(|_| "invalid entry layout")?;
-        let recipe = hirsel_core_layout::Recipe::clone(&recipes[dest.index()]);
-        let exit_offset = if decl.exit {
-            let hirsel_core_layout::Body::Variant(cases) = &module.types[dest.index()].body else {
-                return Err("entry Result needs a variant");
-            };
-            let Some(hirsel_core_layout::FieldTy::Inline(exit)) = cases
-                .get(1)
-                .and_then(|case| case.fields.first())
-                .map(|field| &field.ty)
-            else {
-                return Err("entry Exit needs an inline result payload");
-            };
-            let Layout::Fixed(result) = &recipe.layout else {
-                return Err("entry Result is not fixed");
-            };
-            let Layout::Fixed(exit) = &recipes[exit.index()].layout else {
-                return Err("entry Exit is not fixed");
-            };
-            let offset = result
-                .offsets
-                .get(1)
-                .and_then(|fields| fields.first())
-                .zip(exit.offsets.first().and_then(|fields| fields.first()))
-                .ok_or("entry Exit has no status field")?;
-            Some(offset.0 + offset.1)
-        } else {
-            None
-        };
-        let error_text = decl
-            .error
-            .as_ref()
-            .map(|e| crate::entry_show::place(e, &module.types, &recipes, dest.index()))
-            .transpose()?;
-        let cleanup = (!recipe.plain).then(|| result_cleanup(module, dest, entry));
-        Ok((
-            EntryAbi {
-                recipe,
-                exit_offset,
-                error_text,
-                parameters: decl.parameters.clone(),
-            },
-            cleanup,
-        ))
-    })();
-    binding.map_err(|e: &str| e.to_owned())
 }
 
 #[cfg(test)]

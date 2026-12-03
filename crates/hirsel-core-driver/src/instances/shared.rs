@@ -2,7 +2,7 @@
 //! shared by its walks.
 use super::*;
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError, Weak};
 
 /// An instance by identity, definition record, target and representation:
 /// everything its materialisation and its view imports read.
@@ -23,6 +23,7 @@ pub(super) type ShareKey = (
 pub(crate) struct Shared {
     instances: Once<Materialised>,
     views: Once<Views>,
+    closures: Mutex<HashMap<ContentHash, Weak<hirsel_core_ir::Closure>>>,
 }
 
 impl Shared {
@@ -33,9 +34,53 @@ impl Shared {
     ) -> Result<Materialised, InstanceStop> {
         match key {
             // Each walk decodes into its own cache, which goes with its walk.
-            Some(key) => self.instances.get_or(key, make).map(|made| made.unshared()),
+            Some(key) => self
+                .instances
+                .get_or(key, || {
+                    let mut made = make()?;
+                    self.share_closures(&mut made.children);
+                    Ok(made)
+                })
+                .map(|made| made.unshared()),
             None => make(),
         }
+    }
+
+    /// Share one `Arc<Closure>` per content hash across memoized recipes and
+    /// concurrent walk frontiers so identical type closures are never held twice.
+    pub(super) fn intern_closure(
+        &self,
+        closure: Arc<hirsel_core_ir::Closure>,
+    ) -> Arc<hirsel_core_ir::Closure> {
+        let mut closures = self.closures.lock().unwrap_or_else(PoisonError::into_inner);
+        let slot = closures.entry(closure.hash).or_default();
+        if let Some(shared) = slot.upgrade() {
+            shared
+        } else {
+            *slot = Arc::downgrade(&closure);
+            closure
+        }
+    }
+
+    /// Memoized recipes hold their children until emission. Intern the
+    /// closures before storing a recipe, since the walk only interns the
+    /// copies it merges into its own instance table.
+    fn share_closures(&self, children: &mut [Child]) {
+        let mut closures = self.closures.lock().unwrap_or_else(PoisonError::into_inner);
+        for closure in children.iter_mut().flat_map(|child| &mut child.closures) {
+            let slot = closures.entry(closure.hash).or_default();
+            if let Some(shared) = slot.upgrade() {
+                *closure = shared;
+            } else {
+                *slot = Arc::downgrade(closure);
+            }
+        }
+    }
+
+    /// Drop dead weak closure entries once a walk completes.
+    pub(super) fn prune_closures(&self) {
+        let mut closures = self.closures.lock().unwrap_or_else(PoisonError::into_inner);
+        closures.retain(|_, weak| weak.strong_count() > 0);
     }
 
     pub(super) fn views(
@@ -90,5 +135,31 @@ impl<V: Clone> Once<V> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(identity);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Shared;
+    use hirsel_core_ir::Closure;
+    use std::sync::Arc;
+
+    #[test]
+    fn intern_closure_shares_equal_closures_and_prunes_dead_entries() {
+        let shared = Shared::default();
+        let first = Arc::new(Closure::new(Vec::new()));
+        let second = Arc::new(Closure::new(Vec::new()));
+        assert!(!Arc::ptr_eq(&first, &second));
+
+        let a = shared.intern_closure(Arc::clone(&first));
+        let b = shared.intern_closure(second);
+        assert!(Arc::ptr_eq(&a, &first));
+        assert!(Arc::ptr_eq(&a, &b));
+
+        drop(first);
+        drop(a);
+        drop(b);
+        shared.prune_closures();
+        assert!(shared.closures.lock().unwrap().is_empty());
     }
 }

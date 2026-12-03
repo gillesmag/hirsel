@@ -190,7 +190,7 @@ fn script(
     prefix: &[u8],
     target: &str,
     entry: &[u8],
-    members: &link_input::Members,
+    members: Vec<Arc<[u8]>>,
 ) -> Result<Vec<u8>, NativeStop> {
     let _phase = crate::meter::trace::span("slab link");
     let target = Target::from_triple(target)
@@ -213,14 +213,15 @@ fn script(
     };
     let mut objects = Vec::with_capacity(members.len() + 1);
     objects.push(read(entry)?);
-    for member in members.iter() {
-        objects.push(read(member)?);
+    for member in members {
+        objects.push(read(&member)?);
+        drop(member);
     }
     let image = hirsel_native_link::module_link::link_slab(target, &objects, launch)
         .map_err(|e| NativeStop::Link(format!("slab link: {e}")))?;
-    let mut script = prefix.to_vec();
-    script.extend_from_slice(&image.encode());
-    Ok(script)
+    drop(objects);
+    crate::working_sets::release_unused_pages();
+    Ok(image.encode_with_prefix(prefix))
 }
 
 /// The script of the development program `entry_plan` starts, from `objects`, run
@@ -268,5 +269,5 @@ pub(super) fn link(
             )
             .map_err(|error| NativeStop::Link(format!("entry object: {error}")))?
     };
-    script(prefix, &options.target, &entry, &members).map(Ok)
+    script(prefix, &options.target, &entry, members.into_vec()).map(Ok)
 }
