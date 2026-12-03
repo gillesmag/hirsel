@@ -337,8 +337,7 @@ impl Journal {
             start.challenge(process.pid() as u32)?;
             secret_delivery.watch.set(WRITE)?;
             let exit = poll.watch_exit(&process)?;
-            let mut rights_watch = poll.watch(start.as_raw_fd());
-            rights_watch.set(READ)?;
+            let rights_watch = poll.watch(start.as_raw_fd(), READ)?;
             Ok::<_, io::Error>((exit, rights_watch))
         })();
         match prepared {
