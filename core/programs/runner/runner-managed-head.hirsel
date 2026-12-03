@@ -665,8 +665,9 @@ fn publish_head[G: send, H: shareable + inert + send](take db: store.Db, take r:
         let continuing = if let Ok(()) = channel.send(control.events, Published(share_post(
             hd.out))) {
             match channel.receive(inbox) {
-                Ok(HintFront(take front)) => {
-                    hd.ports.front = Some(take front)
+                Ok(HintFront(take front, generation, send_hints)) => {
+                    send_front_watermark(front, generation, store.main_commit_version(hd.db))
+                    hd.ports.front = Some((take front, generation, send_hints))
                     true
                 },
                 Ok(HeadContinue) => true,

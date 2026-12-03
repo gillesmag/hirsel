@@ -15,8 +15,8 @@ fn has_event_entries[G: send, H: shareable + inert + send](reg: Registry[G, H]) 
 }
 
 fn enable_event_wire[G: send](mut service: Service[WireSession[G]]) {
-    service.context.seat.subscription_room = EventQuota(box.new(EventSessionBudget(room: None,
-        held: 0u64)))
+    service.context.seat.subscription_room = EventQuota(
+        box.new(EventSessionBudget(room: None, held: 0u64)))
     service.step = wire_event_step
 }
 
@@ -125,6 +125,7 @@ fn allocate_event_wire[G: send, H: shareable + inert + send](take installed: Reg
 // frame to finish.
 fn finish_event_prefix[C: send](mut st: WireRow[C], shared: WireShared[C], take held: Box[
     EventFrame], take report: Option[Sender[u64]]) -> Result[(), std.wsock.Error] waits {
+    let dep = held.check.version
     let (take original, take input) = event_prefix_input(box.unbox(take held))
     // A failed step leaves the original frame: its first octet is already written.
     let selected = wire_owner_step(mut st, take input) ?=> Protocol
@@ -142,7 +143,7 @@ fn finish_event_prefix[C: send](mut st: WireRow[C], shared: WireShared[C], take 
     let mut suffix: Bytes = list.with_capacity(list.len(packet) - 1u64)
     list.append(mut suffix, list.slice(packet, 1u64, list.len(packet)))
     st.turn.output.unit = Some(Whole(take report))
-    wire_hand_unit(mut st, take suffix, false)
+    wire_hand_unit(mut st, take suffix, false, dep)
     Ok(())
 }
 

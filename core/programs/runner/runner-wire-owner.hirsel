@@ -22,6 +22,7 @@ type WireOwner[C: send]: send {
 type FrontPort: send {
     session: u64,
     output: Sender[Bytes],
+    generation: u64,
 }
 
 // One more inbound message may reach the row; the Front learns of it when the row next
@@ -1875,6 +1876,10 @@ fn wire_owner_write[C: send](mut st: WireRow[C], take u: WireUnit) waits {
     } else {
         None
     }
+    let dep = match check {
+        Some(c) => c.version,
+        None => 0u64,
+    }
     match event_write_instances(mut st.work.state.writes.sending) {
         Some(take stamps) => {
             if list.len(frame) < 2u64 || frame[0u64] != 130u8 {
@@ -1882,11 +1887,11 @@ fn wire_owner_write[C: send](mut st: WireRow[C], take u: WireUnit) waits {
             }
             st.turn.output.unit = Some(EventOctet(box.new(EventFrame(packet: take frame,
                 instances: take stamps, check: option.unwrap(take check))), take report))
-            wire_hand_unit(mut st, b"\x82", true)
+            wire_hand_unit(mut st, b"\x82", true, dep)
         },
         None => {
             st.turn.output.unit = Some(Whole(take report))
-            wire_hand_unit(mut st, take frame, true)
+            wire_hand_unit(mut st, take frame, true, dep)
         },
     }
 }

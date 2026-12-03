@@ -405,6 +405,8 @@ const FRONT_ITEM_BYTES: u64 = 32u64
 
 const FRONT_TAKE_ROUND: u64 = 64u64
 
+type StagedFrontOut: send = StagedUnit(u64, u64, FrontRelease, Bytes) | StagedClose(u64, u16)
+
 type FrontGroup {
     connections: Map[u64, FrontConnection],
     h1_readers: Map[u64, FrontH1Conn],
@@ -438,6 +440,9 @@ type FrontGroup {
     draining_work: Map[u64, DrainingWork],
     refusals: List[FrontRefusalSlot],
     refusing: u64,
+    watermark: u64,
+    staged: Deque[StagedFrontOut],
+    staged_sessions: Map[u64, u64],
 }
 
 fn h2_conn_count(group: FrontGroup) -> u64 noalloc {
@@ -867,10 +872,31 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
             hint_front_reader(group.routing, at)
             true
         },
+        Watermark(generation, at) => {
+            if generation != group.limits.generation {
+                return true
+            }
+            if at > group.watermark {
+                group.watermark = at
+            }
+            front_release_staged(mut group, out)
+        },
+        GatedUnit(generation, session, dep, release, take data) => front_gate_unit(mut group,
+            generation, session, dep, release, take data, out),
         Credit(session, grant) => front_grant(mut group, session, grant, out),
         Frames(take spans, take data) => front_write_frames(mut group, spans, data, out),
-        Unit(session, release, take data) => front_write_unit(mut group, session, release,
-            take data, out),
+        Unit(session, release, take data) => {
+            if map.contains(group.staged_sessions, session) {
+                if session == 0u64 || session > group.last_session || list.len(data) == 0u64 {
+                    return false
+                }
+                deque.push_back(mut group.staged, StagedUnit(session, 0u64, release, take data))
+                front_stage_note(mut group, session)
+                true
+            } else {
+                front_write_unit(mut group, session, release, take data, out)
+            }
+        },
         Upgraded(session) => {
             let direct_h1 = match front_connection_of(group, session) {
                 Some(id) if map.contains(group.h1_readers, id) => Some(id),
@@ -920,7 +946,18 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
             }
             true
         },
-        Close(session, code) => front_finish_exchange(mut group, session, code, out),
+        Close(session, code) => {
+            if code != 0u16 && map.contains(group.staged_sessions, session) {
+                if session == 0u64 || session > group.last_session {
+                    return false
+                }
+                deque.push_back(mut group.staged, StagedClose(session, code))
+                front_stage_note(mut group, session)
+                true
+            } else {
+                front_finish_exchange(mut group, session, code, out)
+            }
+        },
         ReleaseExchange(session) => {
             // Framed was queued before the Place dropped its virtual writer. The
             // actual Wire session now ends only on its own Close or a transport end.
@@ -1324,6 +1361,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             break
         }
     }
+    front_clear_staged(mut group)
     if let Some(take relay) = take relaying {
         let _ = task.cancel_join(take relay)
     }

@@ -140,6 +140,8 @@ type FrontOut: codec + send =
     | ParkAccept(u64)
     | ResumeAccept(u64)
     | Unit(u64, FrontRelease, Bytes)
+    | Watermark(u64, u64)
+    | GatedUnit(u64, u64, u64, FrontRelease, Bytes)
     | Advanced(store.Position)
     | ReleaseExchange(u64)
     | GuardReply(u64, Option[bool])

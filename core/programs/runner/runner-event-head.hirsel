@@ -8,8 +8,8 @@ type EventBoundary: send {
 // H3: the rows leave in decision order, one span per run of a session's rows.
 fn group_answers(mut busy: Map[Bytes, Worker], ports: HeadPorts, take group: List[GroupReply]) ->
     Owed {
-    let mut answers = Owed(spans: list.new(), outcomes: list.with_capacity(group_recipients(busy,
-        group)), relay: list.new())
+    let mut answers = Owed(spans: list.new(),
+        outcomes: list.with_capacity(group_recipients(busy, group)), relay: list.new())
     for take answer in group {
         let stream = match take answer {
             StreamReply(take stream) => take stream,
@@ -27,8 +27,8 @@ fn group_answers(mut busy: Map[Bytes, Worker], ports: HeadPorts, take group: Lis
         let mut last = take first
         for take next in waiters {
             let recipient = replace(mut last, take next)
-            owe_answer(mut answers, ports, call_answer(take recipient, stream, p, clone(outcome),
-                false))
+            owe_answer(mut answers, ports,
+                call_answer(take recipient, stream, p, clone(outcome), false))
         }
         owe_answer(mut answers, ports, call_answer(take last, stream, p, take outcome, false))
     }
@@ -51,8 +51,8 @@ fn after_release[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Re
 fn seal_before_events[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     take before: store.Snapshot) {
     if let Some(ticket) = replace(mut hd.last, None) {
-        list.push(mut hd.held, Sealed(ticket, RowsAt(take before), replace(mut hd.group,
-            list.new())))
+        list.push(mut hd.held,
+            Sealed(ticket, RowsAt(take before), replace(mut hd.group, list.new())))
     }
 }
 
@@ -67,16 +67,17 @@ const EVENT_WINDOW: u64 = 8
 
 fn event_answer_bytes(maximum: u64) -> u64 {
     let stream = option.unwrap(charge.seq(1u64, SUBJECT_MAX + 18u64))
-    return option.unwrap(charge.seq(bytes[CallAnswer], 1u64)) + stream + option.unwrap(charge.seq(
-        1u64, maximum)) + option.unwrap(charge.seq(bytes[CallWaiter], 4u64))
+    return option.unwrap(charge.seq(bytes[CallAnswer], 1u64)) + stream + option.unwrap(
+        charge.seq(1u64, maximum)) + option.unwrap(charge.seq(bytes[CallWaiter], 4u64))
 }
 
 fn event_reservation(max_emission: u64, maximum: u64) -> u64 {
     let snapshot = store.snapshot_backing_bytes()
     let transfer = option.unwrap(charge.boxed(bytes[EventBoundary]))
     let retained = option.unwrap(charge.boxed(bytes[PendingEvent]))
-    let ledger = option.unwrap(charge.seq(bytes[GroupReply], 4u64)) + option.unwrap(charge.seq(
-        bytes[Held], 4u64)) + option.unwrap(charge.map(bytes[Bytes], bytes[Worker], 4u64))
+    let ledger = option.unwrap(charge.seq(bytes[GroupReply], 4u64)) + option.unwrap(
+        charge.seq(bytes[Held], 4u64)) + option.unwrap(
+        charge.map(bytes[Bytes], bytes[Worker], 4u64))
     return 2u64 * snapshot + bytes[store.Snapshot] + transfer + retained + ledger + 2u64 *
         event_answer_bytes(maximum) + max_emission
 }
@@ -265,8 +266,9 @@ fn handoff_first[G: send, H: shareable + inert + send](mut hd: Head[G, H]) waits
             let PendingEvent(image: take image, tail: take tail, group: take group, ..) = box.unbox(
                 take retained)
             let version = store.version(image)
-            let boundary = EventBoundary(image: take image, tail: take tail, owed: group_answers(
-                mut hd.busy, hd.ports, take group))
+            front_watermark_released(hd, version)
+            let boundary = EventBoundary(image: take image, tail: take tail,
+                owed: group_answers(mut hd.busy, hd.ports, take group))
             if let Error(_) = send_boundary(hd.out, box.new(take boundary)) {
                 hd.cut = true
             } else {

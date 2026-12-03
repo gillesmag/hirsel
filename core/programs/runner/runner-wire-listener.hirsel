@@ -690,12 +690,16 @@ fn seat_wire_row[C: send, S: send](mut owners: SeatTable[u64, SessionTask[C, S]]
     } else {
         SESSION_OUTPUT_C
     }
+    let front_gen = match lifecycle {
+        Some(_) => front_fence.generation,
+        None => 0u64,
+    }
     let opened = wire_row_open(WireOwner(source, credential: take offered,
         timers: std.wsock.timers(config.socket, host.mono_ns(time)), pending: take pending,
         service: take held, publisher: share_post(pub_to), config: clone(config),
         reclaim_ns: window.reclaim_ns, clock: time, tasks: tasks, managed: take managed,
-        front: FrontPort(session: front, output: channel.sender(output)), to: row_port(id, to),
-        read_window), id, hooked, mut shared)
+        front: FrontPort(session: front, output: channel.sender(output), generation: front_gen),
+        to: row_port(id, to), read_window), id, hooked, mut shared)
     match take opened {
         Ok(take opened_row) => {
             let mut row = take opened_row
@@ -1004,8 +1008,8 @@ fn serve_rows_loop(take seed: ServeTransport, lifecycle: Option[ServeDrain], tak
                 if let Ok(()) = channel.send(next_routes, clone(retained_routes)) {
                     front_fence = take fence
                     if let Some(control) = lifecycle {
-                        let _ = channel.send(control.head,
-                            HintFront(channel.sender(front_fence.responses)))
+                        let _ = channel.send(control.head, HintFront(
+                            channel.sender(front_fence.responses), front_fence.generation, true))
                     }
                     let (next_taken, next_wait): (Sender[()], Receiver[()]) = channel.new(1u64)
                     front_taken = take next_taken
@@ -1549,7 +1553,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 if let Some(i) = seat_position(owners, id) {
                     if let Some(mut pending) = owners.rows[i].1.opening {
                         let port = FrontPort(session: front,
-                            output: channel.sender(front_fence.responses))
+                            output: channel.sender(front_fence.responses), generation: 0u64)
                         if let OpenFailed = opening_chunk(mut pending.handshake, part, port,
                             front_fence.row_bytes, config.socket, proxies, lifecycle, time) {
                             deque.push_back(mut effects, RowEnded(id, 0u64))
@@ -1562,7 +1566,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 if let Some(i) = seat_position(owners, id) {
                     if let Some(mut pending) = owners.rows[i].1.opening {
                         let port = FrontPort(session: front,
-                            output: channel.sender(front_fence.responses))
+                            output: channel.sender(front_fence.responses), generation: 0u64)
                         match opening_written(mut pending.handshake, count, port,
                             front_fence.row_bytes, time) {
                             Opened => deque.push_back(mut effects, Seat(id)),

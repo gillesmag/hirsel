@@ -1945,7 +1945,8 @@ fn test_reader_hint(real: Clock, rnd: Random, tasks: Tasks, trace_sink: Telemetr
     let (take holder, take holder_tasks) = result.unwrap(
         start_front_sessions(take holder_link, tasks, 1u64, 8u64, cfg))
     hint_law_ready(holder, s.time)
-    result.unwrap(channel.send(head, HintFront(channel.sender(holder.fence.responses))))
+    result.unwrap(channel.send(head,
+        HintFront(channel.sender(holder.fence.responses), holder.fence.generation, true)))
     let _ = option.unwrap(stream_time(head, None))
     let read = reader_law_start(s, rnd, tasks, 60000u64)
     let (take reader_link, take reader_group) = route_law_link(s.time, tasks, directory,

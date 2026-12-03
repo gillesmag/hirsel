@@ -42,7 +42,8 @@ type HeadPorts: send {
     // The size at which the ports of ended leases are swept.
     mark: u64,
     known: Map[u64, Port],
-    front: Option[Sender[Bytes]]
+    // The active Front output channel, its Place generation and whether reader hints are enabled.
+    front: Option[(Sender[Bytes], u64, bool)]
 }
 
 fn head_ports() -> HeadPorts {

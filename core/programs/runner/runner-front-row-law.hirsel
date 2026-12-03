@@ -894,3 +894,75 @@ fn front_h1_shared_credit_pauses_and_resumes_in_order(n: Net, c: Clock, tasks: T
     let _ = task.cancel_join(take running)
     Ok(())
 }
+
+// RUNNER-SPEC §2 (H3 S4 throughput) and RunnerGate.tla: the Front holds gated outbound
+// units until the generation's cumulative durable watermark covers their dependency,
+// releases them in order, ignores retired-route notices and rows, and discards any
+// staged units above the acknowledged prefix when the Place disconnects.
+@test
+fn front_watermark_gate_orders_and_discards(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    String] waits {
+    let mut law = framed_law(n, c, tasks)
+    let (s1, take r1_in, _w1) = framed_law_client(mut law, n)
+    let (s2, take r2_in, _w2) = framed_law_client(mut law, n)
+    let mut r1 = take r1_in
+    let mut r2 = take r2_in
+    let rel = FrontRelease(auth_end: None, guarded: false, starts_frame: true)
+    let msg1 = b"\x82\x02m1"
+    let msg2 = b"\x82\x02m2"
+    let msg3 = b"\x82\x02m3"
+    // Stage three units at dependencies 2, 3 and 5 before any watermark reaches 2.
+    framed_law_send(mut law, GatedUnit(1u64, s1, 2u64, rel, clone(msg1)))
+    framed_law_send(mut law, GatedUnit(1u64, s2, 3u64, rel, clone(msg2)))
+    framed_law_send(mut law, GatedUnit(1u64, s1, 5u64, rel, clone(msg3)))
+    // Retired-route watermark and row (wrong generation 99) must be ignored.
+    framed_law_send(mut law, Watermark(99u64, 100u64))
+    framed_law_send(mut law, GatedUnit(99u64, s2, 0u64, rel, b"\x82\x02no"))
+    // Watermark 1 covers nothing yet.
+    framed_law_send(mut law, Watermark(1u64, 1u64))
+    let short_wait = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 40u64))
+    let mut probe: Bytes = list.with_capacity(4u64)
+    match host.recv_bounded(mut r1, mut probe, 4u64, short_wait) {
+        Error(TimedOut) => (),
+        _ => return Error("gated unit left before watermark covered its dependency"),
+    }
+    // Watermark 3 releases dep 2 (s1) and dep 3 (s2) in order while holding dep 5 (s1).
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
+    framed_law_send(mut law, Watermark(1u64, 3u64))
+    let Some(Sent(first_sent)) = row_law_receive_until(mut law, until) else {
+        return Error("missing Sent for dep 2")
+    }
+    let Some(Sent(second_sent)) = row_law_receive_until(mut law, until) else {
+        return Error("missing Sent for dep 3")
+    }
+    if first_sent != s1 || second_sent != s2 {
+        return Error("gated units released out of order")
+    }
+    let mut got1: Bytes = list.with_capacity(4u64)
+    let mut got2: Bytes = list.with_capacity(4u64)
+    if !read_exact(mut r1, mut got1, 4u64, until) || got1 != msg1 {
+        return Error("s1 did not receive dep 2 unit")
+    }
+    if !read_exact(mut r2, mut got2, 4u64, until) || got2 != msg2 {
+        return Error("s2 did not receive dep 3 unit")
+    }
+    // Dep 5 must still be held.
+    let hold_wait = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 40u64))
+    list.clear(mut probe)
+    match host.recv_bounded(mut r1, mut probe, 4u64, hold_wait) {
+        Error(TimedOut) => (),
+        _ => return Error("dep 5 unit left before watermark 5"),
+    }
+    // Disconnect the Place (failed write): dep 5 must be discarded without reaching r1.
+    let FramedLaw(input: take link_in, output: take link_out, group: take running, ..) = take law
+    drop(take link_out)
+    drop(take link_in)
+    let _ = task.join(take running)
+    list.clear(mut probe)
+    match host.recv_bounded(mut r1, mut probe, 4u64, until) {
+        Ok(0u64) => (),
+        Error(Reset) => (),
+        _ => return Error("uncovered staged unit leaked to client on Place disconnect"),
+    }
+    Ok(())
+}

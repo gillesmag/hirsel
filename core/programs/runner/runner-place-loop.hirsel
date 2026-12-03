@@ -150,7 +150,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
     let mut ready: Option[(PlaceFront, PublisherPost)] = None
     let mut charge_probe = take probe
     let mut front_control: Option[FrontControl] = None
-    let mut hint_front: Option[Sender[Bytes]] = None
+    let mut hint_front: Option[(Sender[Bytes], u64, bool)] = None
     let mut _front_owner: Option[LocalHttpFront] = None
     let mut _attached_sessions: Option[FrontTasks] = None
     let mut pending_app_front: Option[std.http_front.Front] = None
@@ -253,9 +253,8 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                             serve: channel.sender(serve_to), publisher: share_post(pub_to),
                             front: replace(mut front_control, None)))
                     }
-                    if routes_to_readers {
-                        hint_front = Some(channel.sender(listener.fence.responses))
-                    }
+                    hint_front = Some((channel.sender(listener.fence.responses),
+                        listener.fence.generation, routes_to_readers))
                     serving = Some(start_serving(take listener, take pub_to,
                         replace(mut pending_app_front, None), string.from(current.target),
                         clone(current.digest), replace_front, measure_charge))
@@ -358,7 +357,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
             },
             ServePrepared if !place_stopping(phase) => {
                 let start_message = match replace(mut hint_front, None) {
-                    Some(take front) => HintFront(take front),
+                    Some((take front, gen, send_hints)) => HintFront(take front, gen, send_hints),
                     None => HeadContinue,
                 }
                 let _ = channel.send(head_to, take start_message)

@@ -713,6 +713,6 @@ fn wire_room_offer[C: send](mut st: WireRow[C]) -> bool waits {
     let mut data: Bytes = list.with_capacity(list.len(framed.data))
     list.append(mut data, framed.data)
     st.turn.output.unit = Some(RoomUnit(take framed))
-    wire_hand_unit(mut st, take data, true)
+    wire_hand_unit(mut st, take data, true, 0u64)
     !none(st.turn.output.done)
 }

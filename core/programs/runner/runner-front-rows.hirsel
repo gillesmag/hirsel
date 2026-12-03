@@ -782,6 +782,79 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
     Some(earliest)
 }
 
+fn front_stage_note(mut group: FrontGroup, session: u64) {
+    let next = match map.get(group.staged_sessions, session) {
+        Some(n) => n + 1u64,
+        None => 1u64,
+    }
+    map.insert(mut group.staged_sessions, session, next)
+}
+
+fn front_stage_unnote(mut group: FrontGroup, session: u64) {
+    let count: u64 = match map.get(group.staged_sessions, session) {
+        Some(n) => n + 0u64,
+        None => 0u64,
+    }
+    if count <= 1u64 {
+        let _ = map.remove(mut group.staged_sessions, session)
+    } else {
+        map.insert(mut group.staged_sessions, session, count - 1u64)
+    }
+}
+
+fn front_clear_staged(mut group: FrontGroup) {
+    group.staged = deque.new()
+    group.staged_sessions = map.new()
+}
+
+fn front_release_staged(mut group: FrontGroup, out: Sender[FrontIn]) -> bool waits {
+    loop {
+        let ready = match deque.front(group.staged) {
+            Some(StagedUnit(_, dep, _, _)) => dep <= group.watermark,
+            Some(StagedClose(_, _)) => true,
+            None => false,
+        }
+        if !ready {
+            break
+        }
+        match deque.pop_front(mut group.staged) {
+            Some(StagedUnit(session, _, release, take data)) => {
+                front_stage_unnote(mut group, session)
+                if !front_write_unit(mut group, session, release, take data, out) {
+                    return false
+                }
+            },
+            Some(StagedClose(session, code)) => {
+                front_stage_unnote(mut group, session)
+                if !front_finish_exchange(mut group, session, code, out) {
+                    return false
+                }
+            },
+            None => break,
+        }
+    }
+    if deque.len(group.staged) == 0u64 {
+        group.staged = deque.new()
+    }
+    true
+}
+
+fn front_gate_unit(mut group: FrontGroup, generation: u64, session: u64, dep: u64,
+    release: FrontRelease, take data: Bytes, out: Sender[FrontIn]) -> bool waits {
+    if generation != group.limits.generation {
+        return true
+    }
+    if session == 0u64 || session > group.last_session || list.len(data) == 0u64 {
+        return false
+    }
+    if deque.len(group.staged) == 0u64 && dep <= group.watermark {
+        return front_write_unit(mut group, session, release, take data, out)
+    }
+    deque.push_back(mut group.staged, StagedUnit(session, dep, release, take data))
+    front_stage_note(mut group, session)
+    true
+}
+
 fn new_front_group(tasks: Tasks, clock: Clock, take cfg: std.http.Config, limits: GroupLimits,
     take index: std.router.RouteIndex, take routing: Option[FrontRouting], take shared: Option[
     SharedReceive], take events: Sender[FrontEvent]) -> Result[FrontGroup, NetError] {
@@ -793,7 +866,8 @@ fn new_front_group(tasks: Tasks, clock: Clock, take cfg: std.http.Config, limits
         spans: list.new(), batch: list.new(), closing: deque.new(), slow: deque.new(),
         last_connection: 0u64, last_session: 0u64, cfg: take cfg, limits, index: arc.new(
         take index), clock, tasks, events: take events, legs: map.new(), routing: take routing,
-        h2: None, draining_work: map.new(), refusals: list.new(), refusing: 0u64))
+        h2: None, draining_work: map.new(), refusals: list.new(), refusing: 0u64, watermark: 0u64,
+        staged: deque.new(), staged_sessions: map.new()))
 }
 
 fn relay_front_readiness(take job: (Receiver[u64], Sender[FrontEvent])) waits {

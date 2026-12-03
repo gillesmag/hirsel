@@ -3,7 +3,7 @@ pub type HeadInput: send =
     | OwnerLeft(u64)
     | RetireCaller(Caller)
     | HeadContinue
-    | HintFront(Sender[Bytes])
+    | HintFront(Sender[Bytes], u64, bool)
     | HoldReaderCapture(Box[ReaderHoldAdmission])
     | HeadClose
     | HeadFinish
@@ -497,8 +497,9 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 retire_head_caller(mut head, caller);
                 continue
             },
-            Some(HintFront(take front)) => {
-                head.ports.front = Some(take front)
+            Some(HintFront(take front, generation, send_hints)) => {
+                send_front_watermark(front, generation, store.main_commit_version(head.db))
+                head.ports.front = Some((take front, generation, send_hints))
                 continue
             },
             Some(HeadClose) => {
