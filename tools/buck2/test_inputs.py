@@ -70,15 +70,13 @@ TEST_FILES_ENV = {
         "HIRSEL_PLACE_TEST_HOST": "//:toolchain-helpers[platform_main]",
     },
     "hirsel-pack-test-pack_export_abi": {
-        "HIRSEL_RECIPE_TEST_KIT": "//:hirsel-toolchain-base",
+        "HIRSEL_PACK_TEST_TOOLCHAIN": "//:hirsel-toolchain-base",
         "HIRSEL_PREPARED_INSTALL": "//:prepared-install-fixture",
         **{f"HIRSEL_MIXED_{engine.upper()}_{kind.upper()}": f"//:mixed-place-{engine}-{kind}"
            for engine in ("cranelift", "llvm")
            for kind in ("place", "callers", "starter", "exe")},
         "HIRSEL_COMPILER_WORKER": "//:hirsel-cli-bin-hirsel",
         "HIRSEL_PLACE_TEST_PACKAGES": "//:place-starter-packages",
-        "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
-        "HIRSEL_LINK_KIT": "//tools/buck2/native-toolchain:kit",
     },
     "hirsel-compiler-unittest": {
         "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",

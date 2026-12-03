@@ -40,18 +40,7 @@ fn run(sources: bool) {
     let _alone = alone();
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path();
-    let prefix = work.join("toolchain");
-    std::fs::create_dir(&prefix).unwrap();
-    assert!(
-        Command::new("tar")
-            .arg("-C")
-            .arg(&prefix)
-            .arg("-xf")
-            .arg(input("HIRSEL_RECIPE_TEST_KIT"))
-            .status()
-            .unwrap()
-            .success()
-    );
+    let prefix = install_toolchain(work);
     let fixture = package_fixture(work, &prefix);
     let driver = prefix.join("hirsel");
     let core = Path::new(env!("CARGO_MANIFEST_DIR"))

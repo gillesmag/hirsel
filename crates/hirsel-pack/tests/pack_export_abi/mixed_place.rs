@@ -25,14 +25,12 @@ fn input(name: &str) -> PathBuf {
 
 pub(super) fn install_toolchain(dir: &Path) -> PathBuf {
     let prefix = dir.join("toolchain");
-    let install = Command::new(input("HIRSEL_COMPILER_WORKER"))
-        .args(["std-product", "--install"])
+    std::fs::create_dir(&prefix).unwrap();
+    let install = Command::new("tar")
+        .arg("-C")
         .arg(&prefix)
-        .arg("--runtime")
-        .arg(input("HIRSEL_CORE_RT_ARCHIVE"))
-        .arg("--link-kit")
-        .arg(input("HIRSEL_LINK_KIT"))
-        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .arg("-xf")
+        .arg(input("HIRSEL_PACK_TEST_TOOLCHAIN"))
         .output()
         .unwrap();
     assert!(
