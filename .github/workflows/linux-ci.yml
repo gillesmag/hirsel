@@ -5,6 +5,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      deploy_golden_path:
+        description: Run the deploy golden path
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       release_cut:
@@ -155,6 +160,55 @@ jobs:
         run: tools/toolchain-dist/full-tests
       - name: Check formatting and source metadata
         run: python3 tools/buck2/fmt.py --check --full-tree
+
+  deploy-golden-path:
+    name: Deploy golden path
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_golden_path
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap lld python3-venv strace zstd
+      - name: Cache Cargo downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: linux-ci-cargo-v1-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-ci-cargo-v1-${{ runner.arch }}-
+      - name: Prepare pinned build tools
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          python3 tools/buck2/prepare.py --local
+      - name: Run the stock deploy golden path
+        run: |
+          events="$RUNNER_TEMP/deploy-golden-path.pb.zst"
+          .buck2/bin/buck2 test -j4 --ignore-tests-attribute --event-log "$events" \
+            -c "hirsel.qualification_run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" //:core-deploy-e2e-golden-path
+          PYTHONPATH=tools/buck2 python3 -B - "$events" <<'PY'
+          import sys
+          from event_logs import NoTestHistory, PASS, test_results
+
+          results = test_results(sys.argv[1], history=NoTestHistory(), all_results=True)
+          selected = [result for name, result in results if name == 'core-deploy-e2e-golden-path']
+          if len(selected) != 1 or selected[0]['status'] != PASS:
+              sys.exit('Expected one passing deploy golden path verdict')
+          provenance = selected[0]['provenance']
+          if provenance['execution'] != 'fresh' or not provenance.get('command_succeeded'):
+              sys.exit('Expected a fresh successful deploy golden path execution')
+          print(f"Deploy golden path completed in {selected[0]['seconds']:.3f}s")
+          PY
 
   cargo:
     name: Cargo release build and laws
