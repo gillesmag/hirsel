@@ -741,6 +741,8 @@ impl PackedPlace {
                     routes,
                     checkout,
                 } = self;
+                let factory_slot =
+                    BindingSlot::serving(&routes.image).map_err(PackedError::Slot)?;
                 let generation = ServedGeneration(Arc::new(Mutex::new(Some(instance))));
                 let root = generation.clone();
                 let exec_key = std::ptr::from_ref(&*execution) as usize;
@@ -766,7 +768,7 @@ impl PackedPlace {
                                 status.map_err(|end| PackedError::Worker(RunError::Ended(end)))
                             });
                             drop(root);
-                            drop((routes, checkout));
+                            drop((routes, checkout, factory_slot));
                             drop(grants);
                             ended(status);
                         },

@@ -153,6 +153,14 @@ fn switch(install: &Path, work: &Path) {
     .unwrap();
     let next = release(work, &compiler, "next");
     assert_ne!(first.revision, next.revision);
+    fs::write(
+        &source,
+        text.replace("owner: \"local\"", "owner: \"later\""),
+    )
+    .unwrap();
+    let later = release(work, &compiler, "later");
+    assert_ne!(later.revision, first.revision);
+    assert_ne!(later.revision, next.revision);
     let scratch = tempfile::tempdir().unwrap();
     let (control, mut head) = UnixStream::pair().unwrap();
     let (front, mut ingress) = UnixStream::pair().unwrap();
@@ -254,7 +262,7 @@ fn switch(install: &Path, work: &Path) {
 
             // Handle 1 is the starter. The abandoned stage takes handle 2, so the
             // first published replacement has handle 3.
-            for (switch, (release, draining)) in [(&next, 1), (&first, 3)].into_iter().enumerate() {
+            for (switch, (release, draining)) in [(&next, 1), (&later, 3)].into_iter().enumerate() {
                 let activation = ready.version + switch as u64;
                 let request = |predecessor| HostCommand::Stage {
                     revision: release.revision.to_vec(),
@@ -290,6 +298,13 @@ fn switch(install: &Path, work: &Path) {
                 assert_eq!(describe.revision, release.revision);
                 order(&mut host, runtime, Order::Publish(child.clone()), &[]);
                 assert_eq!(notice(&mut launcher), Notice::Published(child.clone()));
+                if switch == 0 {
+                    assert_eq!(
+                        installer.loader().retired(),
+                        0,
+                        "the running factory's image must remain installed"
+                    );
+                }
 
                 // Until Published reaches Runner it still owns the old generation.
                 order(&mut host, runtime, stage(release), &[]);

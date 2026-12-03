@@ -327,6 +327,15 @@ impl BindingSlot {
         }
     }
 
+    /// Keep a running factory's bindings installed independently of its dispatch slot.
+    pub fn serving(bindings: &super::Bindings) -> Result<Self, Stop> {
+        let slot = Self {
+            lease: Lease::new(bindings.image().0.shared.clone()),
+        };
+        slot.publish(0, bindings)?;
+        Ok(slot)
+    }
+
     pub fn owns(&self, checkout: &Checkout) -> bool {
         Arc::ptr_eq(&self.lease.0, &checkout.lease.0)
     }

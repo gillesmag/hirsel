@@ -1351,6 +1351,9 @@ draining generation and marks its lease retired, and the host drops that lease a
 frees the predecessor's table and image at its next order. Until then the head holds
 two generations, and a further stage is refused `Draining(handle)`. So a resident
 Place switches any number of times and holds at most two generations.
+The running factory holds its image in its own installed slot until its last Unit
+ends. Its registration table can retire during a switch while its code stays
+installed.
 
 A Program that starts a Place in its own Execution adopts that Place's registered
 table. `adopt_bindings` reads the rows through the table's own fact adapter and
