@@ -267,7 +267,10 @@ impl Image {
         Ok(Self {
             remarks,
             source_digests,
-            build_id: file.build_id()?.map(hirsel_core_ids::hex::encode),
+            build_id: file.build_id()?.map(hirsel_core_ids::hex::encode).or(file
+                .mach_uuid()?
+                .as_ref()
+                .map(|uuid| hirsel_core_ids::hex::encode(uuid))),
             digest: hirsel_core_ids::hex::encode(&Sha256::digest(bytes)),
             unwind,
             main,
@@ -503,6 +506,48 @@ pub(crate) fn fiber_boundary(name: &str) -> bool {
 #[cfg(all(test, target_arch = "x86_64"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn symbol_packaging_resolves_host_and_guest_source_only_for_the_matched_image() {
+        use hirsel_native_link::native_debug::{Identity, resolve_symbols};
+
+        let executable = include_bytes!("../testdata/host-guest.elf");
+        let detached = include_bytes!("../testdata/host-guest.debug");
+        let dir = tempfile::tempdir().unwrap();
+        let image_path = dir.path().join("hirsel-fixture");
+        let file = object::File::parse(executable.as_slice()).unwrap();
+        let sidecar = Identity::of(&file, executable).unwrap().path(&image_path);
+        std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+        std::fs::write(&sidecar, detached).unwrap();
+        let symbols = resolve_symbols(&image_path, executable, None).unwrap();
+        let image = Image::parse(executable, symbols, true).unwrap();
+        let expected = [
+            (0x401000, "fixture_host", "fixture-host.c", 7),
+            (0x401010, "fixture_guest", "fixture-guest.hirsel", 13),
+        ];
+        for (pc, name, file, line) in expected {
+            let frames = image.frames(pc).unwrap();
+            let frame = &frames[0];
+            assert_eq!(frame.function.as_ref().unwrap().name, name);
+            assert!(frame.file.as_ref().unwrap().ends_with(file), "{frame:?}");
+            assert_eq!(frame.line, Some(line));
+        }
+        // Keep the correct sidecar installed so an explicit mismatched sidecar
+        // also tests that resolution does not silently search the default path.
+        let wrong = dir.path().join("wrong.debug");
+        std::fs::write(&wrong, include_bytes!("../testdata/llvm-inline.debug")).unwrap();
+        let symbols = resolve_symbols(&image_path, executable, Some(&wrong)).unwrap();
+        let image = Image::parse(executable, symbols, true).unwrap();
+        for (pc, _, _, _) in expected {
+            assert!(
+                image
+                    .frames(pc)
+                    .unwrap()
+                    .iter()
+                    .all(|frame| frame.line.is_none())
+            );
+        }
+    }
 
     #[test]
     fn llvm_inline_names_and_instances_come_from_the_abstract_origin() {

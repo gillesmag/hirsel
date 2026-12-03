@@ -257,6 +257,7 @@ pub(crate) struct Provenance {
     pub(crate) main: Rc<Image>,
     pub(crate) identity: Identity,
     tier: &'static str,
+    sidecar_sha256: Option<String>,
 }
 
 impl Provenance {
@@ -270,11 +271,19 @@ impl Provenance {
         let identity = Identity::read(file)?;
         let symbols = resolve(path, &bytes)?;
         let tier = symbols.tier();
+        let sidecar_sha256 = match &symbols {
+            SymbolSource::DetachedDwarf(bytes) => {
+                use sha2::{Digest, Sha256};
+                Some(hirsel_core_ids::hex::encode(&Sha256::digest(bytes)))
+            }
+            _ => None,
+        };
         let main = Rc::new(Image::parse(&bytes, symbols, true)?);
         Ok(Self {
             main,
             identity,
             tier,
+            sidecar_sha256,
         })
     }
 }
@@ -297,6 +306,12 @@ pub(crate) fn finish(profile: ProfileWriter, capture: Capture) -> Result<()> {
         profile.connection().execute(
             "INSERT INTO run_meta VALUES ('kernel_capture', ?1)",
             [scope],
+        )?;
+    }
+    if let Some(digest) = &capture.provenance.sidecar_sha256 {
+        profile.connection().execute(
+            "INSERT INTO run_meta VALUES ('sidecar_sha256', ?1)",
+            [digest],
         )?;
     }
     profile.finish(&RunMeta {

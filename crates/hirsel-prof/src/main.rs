@@ -70,6 +70,7 @@ fn run(job: Job) -> Result<()> {
                 source_roots(sources),
                 |path, image| resolve_symbols(path, image, debug.as_deref().map(Path::new)),
             )?;
+            report_capture(&out)?;
             eprintln!("hirsel: wrote {}", out.display());
             Ok(())
         }
@@ -128,9 +129,25 @@ fn capture(
         Some(out) => hirsel_prof::replay(&launch, Path::new(out), resolve),
         None => {
             let out = PathBuf::from(&sampling.out);
-            hirsel_prof::run(&launch, &options(sampling, &out), resolve)
+            let status = hirsel_prof::run(&launch, &options(sampling, &out), resolve)?;
+            report_capture(&out)?;
+            Ok(status)
         }
     }
+}
+
+fn report_capture(out: &Path) -> Result<()> {
+    let quality = hirsel_prof::capture_quality(out)?;
+    eprintln!(
+        "hirsel: profile build_id={} image_digest={} symbol_tier={} sidecar_sha256={} lost_fraction={} unresolved_fraction={}",
+        quality["build_id"],
+        quality["image_digest"],
+        quality["symbol_tier"],
+        quality["sidecar_sha256"],
+        quality["lost_fraction"],
+        quality["unresolved_fraction"],
+    );
+    Ok(())
 }
 
 fn options<'a>(sampling: &'a prof_job::Sampling, out: &'a Path) -> CaptureOptions<'a> {

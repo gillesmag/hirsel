@@ -122,7 +122,7 @@ pub fn query(path: &Path, query: Query<'_>, limit: usize) -> Result<QueryResult>
     Ok(QueryResult { quality, result })
 }
 
-fn quality(db: &Connection) -> Result<Value> {
+pub(crate) fn quality(db: &Connection) -> Result<Value> {
     let mut rows = db.prepare("SELECT key,value FROM run_meta ORDER BY key")?;
     let mut rows = rows.query([])?;
     let mut header = Map::new();
@@ -139,6 +139,7 @@ fn quality(db: &Connection) -> Result<Value> {
         }
     };
     let total = count("samples_total")?;
+    let lost = count("samples_lost")?;
     let unresolved = count("unresolved_samples")?;
     let host = count("host_root_samples")?;
     let mut warnings = Vec::new();
@@ -185,6 +186,14 @@ fn quality(db: &Connection) -> Result<Value> {
         }
         header.insert("mem_callsites_exact".into(), json!(exact));
     }
+    let received_and_lost = total as f64 + lost as f64;
+    let lost_fraction = (received_and_lost > 0.0).then(|| lost as f64 / received_and_lost);
+    header.entry("sidecar_sha256").or_insert(Value::Null);
+    header.insert("lost_fraction".into(), json!(lost_fraction));
+    header.insert(
+        "unresolved_fraction".into(),
+        fraction(unresolved, total, 1.0),
+    );
     header.insert("unresolved_pct".into(), fraction(unresolved, total, 100.0));
     header.insert("host_stack_share".into(), fraction(host, total, 1.0));
     header.insert(

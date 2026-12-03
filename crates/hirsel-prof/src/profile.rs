@@ -342,6 +342,8 @@ mod tests {
             .quality;
         assert_eq!(quality["samples_total"], 2);
         assert_eq!(quality["samples_lost"], 4);
+        assert_eq!(quality["lost_fraction"], serde_json::json!(4.0 / 6.0));
+        assert_eq!(quality["unresolved_fraction"], serde_json::json!(0.5));
         assert_eq!(quality["stacks_truncated"], 1);
         assert_eq!(quality["fiber_root_samples"], 1);
         assert_eq!(quality["unresolved_samples"], 1);

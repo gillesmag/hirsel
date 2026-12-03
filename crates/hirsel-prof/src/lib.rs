@@ -21,6 +21,11 @@ pub use query::{By, Group, Query, QueryResult, query};
 #[cfg(test)]
 hirsel_guard::install!();
 
+/// Capture identity and sample quality stored in a finished profile.
+pub fn capture_quality(path: &std::path::Path) -> profile::Result<serde_json::Value> {
+    query::quality(Profile::open(path)?.connection())
+}
+
 mod capture;
 pub use capture::{CaptureOptions, Launch, MemMode, ObservationOptions, replay};
 

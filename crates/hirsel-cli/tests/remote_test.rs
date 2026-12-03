@@ -176,10 +176,7 @@ fn full_runner_exits_75_after_authenticated_https() {
     thread.join().unwrap();
 }
 
-#[test]
-fn target_runs_the_dirty_snapshot_and_returns_its_original_tape() {
-    let law = PackageLaw::new();
-    law.write("ca.pem", CA);
+fn install_worker(law: &PackageLaw) -> PathBuf {
     let binary = tool("HIRSEL_DEV_TEST_DRIVER");
     let kit = tool("HIRSEL_LINK_KIT");
     let runtime = tool("HIRSEL_CORE_RT_ARCHIVE");
@@ -199,7 +196,153 @@ fn target_runs_the_dirty_snapshot_and_returns_its_original_tape() {
         .output()
         .unwrap();
     assert!(install.status.success(), "{install:?}");
-    let driver = prefix.join("hirsel");
+    prefix.join("hirsel")
+}
+
+#[test]
+fn remote_test_one_body_wire_budget() {
+    let law = PackageLaw::new();
+    law.write("ca.pem", CA);
+    law.app(
+        "work/app",
+        r#"dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+            tests: Some(Tests(sources: [("tests.hirsel", "main")],
+                root_limit: Some(67108864), grants: [], runs: [])),"#,
+    );
+    law.write(
+        "work/app/tests.hirsel",
+        "@test fn passes() -> Result[(), ()] { Ok(()) }\n",
+    );
+    let worker = install_worker(&law);
+    let locked = Command::new(&worker)
+        .args(["lock", "work/app"])
+        .current_dir(law.dir.path())
+        .env("XDG_CACHE_HOME", law.path("worker-cache"))
+        .output()
+        .unwrap();
+    assert!(locked.status.success(), "{locked:?}");
+    let inputs = ["hirsel.hcfg", "hirsel.lock", "main.hirsel", "tests.hirsel"].map(|name| {
+        (
+            format!("workspace/{name}"),
+            fs::read(law.path(&format!("work/app/{name}"))).unwrap(),
+        )
+    });
+    let server = Server::new();
+    let endpoint = server.url();
+    let root = law.dir.path().to_owned();
+    let runner = thread::spawn(move || {
+        let mut cold_page: Option<Value> = None;
+        for pending in [false, true] {
+            let start = std::time::Instant::now();
+            let (method, path, body, stream) = server.receive();
+            assert_eq!(method, "PUT");
+            assert!(path.starts_with(&format!("{ROUTE}/")));
+            let header_end = 4 + u32::from_be_bytes(body[..4].try_into().unwrap()) as usize;
+            let header: Value = serde_json::from_slice(&body[4..header_end]).unwrap();
+            let entries = header["files"].as_array().unwrap();
+            assert_eq!(entries.len(), inputs.len());
+            assert_eq!(
+                body.len(),
+                header_end + inputs.iter().map(|(_, file)| file.len()).sum::<usize>(),
+            );
+            let mut payload = &body[header_end..];
+            for (entry, (name, file)) in entries.iter().zip(&inputs) {
+                assert_eq!(entry["path"], *name);
+                assert_eq!(entry["bytes"], file.len());
+                let (actual, rest) = payload.split_at(file.len());
+                assert_eq!(actual, file);
+                payload = rest;
+            }
+            reply(stream, 201, b"");
+            let page = if let Some(mut page) = cold_page.take() {
+                // Script the warm verdict at the peer. The cold verdict below
+                // comes from the real worker and is the per-body denominator.
+                page["rows"][0]["result"]["source"] = Value::from("cached");
+                page
+            } else {
+                let spool = tempfile::tempdir_in(&root).unwrap();
+                let input = spool.path().join("input");
+                fs::write(&input, &body).unwrap();
+                let output = Command::new(&worker)
+                    .arg(WORKER)
+                    .arg(spool.path())
+                    .stdin(Stdio::from(fs::File::open(input).unwrap()))
+                    .env("XDG_CACHE_HOME", root.join("worker-cache"))
+                    .env_remove("LD_LIBRARY_PATH")
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{output:?}");
+                let read = |file| {
+                    serde_json::from_slice::<Value>(&fs::read(spool.path().join(file)).unwrap())
+                        .unwrap()
+                };
+                let terminal = read("terminal.json");
+                assert_eq!(
+                    terminal["status"],
+                    0,
+                    "{terminal}\n{}\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr),
+                );
+                assert_eq!(terminal["rows"], 1, "{terminal}");
+                serde_json::json!({"rows": [read("rows/0.json")], "terminal": terminal})
+            };
+            for status in if pending { &[204, 200][..] } else { &[200][..] } {
+                let (method, cursor, request, stream) = server.receive();
+                assert_eq!(
+                    (method.as_str(), cursor),
+                    ("GET", format!("{path}/results?after=0"))
+                );
+                assert!(request.is_empty());
+                let body = if *status == 200 {
+                    serde_json::to_vec(&page).unwrap()
+                } else {
+                    Vec::new()
+                };
+                reply(stream, *status, &body);
+            }
+            let (method, cancelled, request, stream) = server.receive();
+            assert_eq!((method.as_str(), cancelled), ("DELETE", path));
+            assert!(request.is_empty());
+            reply(stream, 204, b"");
+            let arm = if pending {
+                "warm verdict"
+            } else {
+                "cold executed body"
+            };
+            eprintln!(
+                "{arm}: PUT {} bytes, {} result GETs, 0 tape GETs, 1 DELETE, {:?}",
+                body.len(),
+                1 + usize::from(pending),
+                start.elapsed()
+            );
+            if !pending {
+                cold_page = Some(page);
+            }
+        }
+    });
+    for source in ["executed", "cached"] {
+        let (status, out, err) = client(
+            &law,
+            &endpoint,
+            &["--locked", "--backend", "cranelift", "-j", "1"],
+        );
+        assert_eq!(status, Some(0), "{out}\n{err}");
+        let report: Value = serde_json::from_str(&out).unwrap();
+        let rows = report["tests"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{report}");
+        assert_eq!(rows[0]["definition"], "local/app@1/main/passes");
+        assert_eq!(rows[0]["passed"], true, "{report}");
+        assert_eq!(rows[0]["source"], source, "{report}");
+    }
+    runner.join().unwrap();
+}
+
+#[test]
+fn target_runs_the_dirty_snapshot_and_returns_its_original_tape() {
+    let law = PackageLaw::new();
+    law.write("ca.pem", CA);
+    let driver = install_worker(&law);
 
     law.write(
         "work/hirsel.hcfg",
