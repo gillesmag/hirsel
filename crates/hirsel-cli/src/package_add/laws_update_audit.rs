@@ -315,7 +315,9 @@ fn audit_omits_runner_internal_packages_but_keeps_user_bindings() {
     let law = PackageLaw::new();
     let install = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap());
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap())
+        .canonicalize()
+        .unwrap();
     let run = |args: &[&str]| {
         let output = Command::new(install.join("hirsel"))
             .current_dir(law.dir.path())
@@ -323,7 +325,7 @@ fn audit_omits_runner_internal_packages_but_keeps_user_bindings() {
             .args(args)
             .args(["--package-store", law.path("packages").to_str().unwrap()])
             .output()
-            .unwrap();
+            .unwrap_or_else(|error| panic!("{} {args:?}: {error}", install.display()));
         assert!(
             output.status.success(),
             "{}\n{}",
@@ -417,6 +419,7 @@ pub fn value() -> u64 {{ json.version() * 100u64 + bjson.other() * 10u64 + p2.ge
     );
     PackageLaw::pass(law.run(&["check", "app", "--frozen"]));
     let [manifest, lock] = snapshot();
+    hirsel_core_eval::validate::install();
     let config = <hirsel_config_schema::pkg_v1::Package as hirsel_config_schema::Config>::read(
         &manifest,
         hirsel_config_schema::Limits::default(),
@@ -425,12 +428,12 @@ pub fn value() -> u64 {{ json.version() * 100u64 + bjson.other() * 10u64 + p2.ge
     assert!(config.dependencies.iter().all(|(_, edge)| matches!(edge,
         hirsel_config_schema::pkg_v1::Dependency::Published { authority, .. } if authority.is_empty()
     )));
-    assert_eq!(
-        String::from_utf8_lossy(&lock)
-            .matches("id = \"fixture.test/pt@1\"")
-            .count(),
-        1
-    );
+    let rows = hirsel_pkg::package_lock::parse_rows(&lock).unwrap();
+    let point = hirsel_pkg::package_content::Id {
+        name: "fixture.test/pt".into(),
+        major: 1,
+    };
+    assert!(rows.contains_key(&point), "{rows:?}");
 }
 
 fn update_refuses_widening_and_audit_reports_effects() {

@@ -360,14 +360,14 @@ mod tests {
             "good",
             "local/good",
             "1.0.0",
-            "pub fn good() -> u64 { 1u64 }\n",
+            "pub fn value() -> u64 { 1u64 }\n",
             "",
         );
         law.library(
             "bad",
             "local/bad",
             "1.0.0",
-            "pub fn bad() -> u64 { true }\n",
+            "pub fn value() -> u64 { true }\n",
             "",
         );
 
@@ -383,7 +383,7 @@ mod tests {
             assert!(err.contains("bad/bad.hirsel:1:"), "{err}");
             assert!(err.contains("members that failed: bad (exit 1)"), "{err}");
         }
-        law.write("bad/bad.hirsel", "pub fn bad() -> u64 { 2u64 }\n");
+        law.write("bad/bad.hirsel", "pub fn value() -> u64 { 2u64 }\n");
         let out = PackageLaw::pass(law.run(&["check"]));
         let rows: Vec<_> = out
             .lines()
