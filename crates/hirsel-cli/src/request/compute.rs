@@ -23,6 +23,7 @@ pub(super) fn sdk(
 ) -> Result<(), Error> {
     use hirsel_cli_args::SdkOption as S;
     let mut options = Vec::new();
+    let mut package_name = None;
     for opt in request.options {
         options.push(match opt {
             S::Output(v) => Opt::Output(v),
@@ -32,6 +33,10 @@ pub(super) fn sdk(
             S::Backend(v) => Opt::Backend(v),
             S::Libraries(v) => Opt::Libraries(v),
             S::Store(v) => Opt::Store(v),
+            S::Package(v) => {
+                package_name = Some(v);
+                continue;
+            }
             S::PackageStore(v) => Opt::PackageStore(v),
             S::Locked => Opt::Locked,
             S::Offline => Opt::Offline,
@@ -42,7 +47,14 @@ pub(super) fn sdk(
             other => return Err(format!("sdk ts: unsupported compute option {other:?}").into()),
         });
     }
-    build(compiler, request.positional, options, true)
+    build_selected(
+        compiler,
+        request.positional,
+        options,
+        ComputeOutput::Sdk {
+            package: package_name.as_deref(),
+        },
+    )
 }
 
 pub(super) fn build(
@@ -51,6 +63,26 @@ pub(super) fn build(
     options: Vec<Opt>,
     sdk: bool,
 ) -> Result<(), Error> {
+    let output = if sdk {
+        ComputeOutput::Sdk { package: None }
+    } else {
+        ComputeOutput::Wasm
+    };
+    build_selected(compiler, directory, options, output)
+}
+
+enum ComputeOutput<'a> {
+    Wasm,
+    Sdk { package: Option<&'a str> },
+}
+
+fn build_selected(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    directory: Option<String>,
+    options: Vec<Opt>,
+    output_kind: ComputeOutput<'_>,
+) -> Result<(), Error> {
+    let sdk = matches!(output_kind, ComputeOutput::Sdk { .. });
     let diagnostic_paths = DiagnosticPaths::from_env(false)?;
     let (mut roots, mut state) = (Vec::new(), None);
     let (mut output, mut libraries, mut store, mut packages) = (None, None, None, None);
@@ -122,8 +154,8 @@ pub(super) fn build(
         profile,
         &mut Meter::new(false),
     )?;
-    if sdk {
-        write_sdk(&output, &wasm)
+    if let ComputeOutput::Sdk { package } = output_kind {
+        write_sdk(&output, &wasm, package)
     } else {
         Ok(hirsel_pkg::fs::atomic_write(&output, &wasm)?)
     }
@@ -278,10 +310,10 @@ const WIRE_BYTES: u32 = 1024 * 1024;
 mod parity;
 pub(super) use parity::parity;
 
-fn write_sdk(out: &Path, wasm: &[u8]) -> Result<(), Error> {
+fn write_sdk(out: &Path, wasm: &[u8], package_name: Option<&str>) -> Result<(), Error> {
     let section = hirsel_core_contained::compile::compute_descriptor(wasm)?;
     let digest = hirsel_core_ids::hex::encode(&Sha256::digest(wasm));
-    let files = hirsel_sdk::compute::files(section, &digest)?;
+    let files = hirsel_sdk::compute::files(section, &digest, package_name)?;
     let parent = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -304,6 +336,7 @@ fn write_sdk(out: &Path, wasm: &[u8]) -> Result<(), Error> {
                 let name = entry.file_name();
                 if !entry.file_type()?.is_file()
                     || (name != "compute.wasm"
+                        && name != "package.json"
                         && !name.to_str().is_some_and(|n| files.contains_key(n)))
                 {
                     return Err(format!(

@@ -20,7 +20,7 @@ impl Output {
     pub(super) fn write(&self, description: &hirsel_sdk::Describe) -> Result<(), Error> {
         let frame = hirsel_bundled::FRAME_SCHEMA;
         match self.language {
-            DevSdk::Ts(_) => hirsel_sdk::write_with_frame(description, frame, &self.path),
+            DevSdk::Ts(_) => hirsel_sdk::write_with_frame(description, frame, &self.path, None),
             DevSdk::Swift(_) => hirsel_sdk::write_swift_remote(description, frame, &self.path),
         }
         .map_err(|error| format!("{}: {error}", self.path.display()).into())

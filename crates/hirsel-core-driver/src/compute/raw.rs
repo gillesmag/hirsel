@@ -215,6 +215,7 @@ pub(super) enum Boundary<'a> {
     Frame {
         input_bytes: u32,
         roles: &'a [u8],
+        map_key: bool,
     },
 }
 

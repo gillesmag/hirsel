@@ -50,6 +50,12 @@ pub fn expected() -> Bytes {
     result.unwrap(std.codec.encode(c, mut out, ledger))
     take out
 }
+pub fn map_revision() -> u64 {
+    match code.revision(code.describe(expected)) {
+        Some(revision) => list.len(revision),
+        None => 0,
+    }
+}
 pub fn unselected() -> u32 { 5 }
 pkg fn hidden() -> u32 { 7 }
 pub fn generic[T](take x: T) -> T { take x }
@@ -62,12 +68,34 @@ import {readFile, writeFile} from 'node:fs/promises';
 import {load} from './sdk/index.js';
 import {makeCodec} from './sdk/codec.js';
 import {load as renamed} from './renamed/index.js';
+import {load as mapFree} from './map-free/index.js';
 const bytes = await readFile(new URL('./sdk/compute.wasm', import.meta.url));
 const changed = await readFile(new URL('./renamed/compute.wasm', import.meta.url));
 const binding = await load(bytes, {crypto: webcrypto}), other = await renamed(changed, {crypto: webcrypto});
 const descriptor = bytes => JSON.parse(new TextDecoder().decode(
     WebAssembly.Module.customSections(new WebAssembly.Module(bytes), 'hirsel.compute.v2')[0])).descriptor;
 const limits = {bytes: 1_000_000n, steps: 10_000_000n};
+const withoutMap = await readFile(new URL('./map-free/compute.wasm', import.meta.url));
+assert.equal(descriptor(withoutMap).mapKey, false);
+assert.equal(descriptor(bytes).mapKey, true);
+let keyDraws = 0;
+const crypto = {
+    subtle: webcrypto.subtle,
+    getRandomValues(key) {
+        keyDraws += 1;
+        return webcrypto.getRandomValues(key);
+    },
+};
+const keyless = await mapFree(withoutMap, {crypto});
+const keyed = await load(bytes, {crypto});
+const revision = new Uint8Array(8);
+for (let i = 0; i < 2; i++) {
+    assert.equal(keyless.rawInto.ledger.map_revision(revision, new Uint8Array(0), limits), 8);
+    assert.equal(new DataView(revision.buffer).getBigUint64(0, true), 32n);
+}
+assert.equal(keyDraws, 0);
+assert.equal(keyed.call.ledger.expected(limits).tag, 'Returned');
+assert.equal(keyDraws, 1);
 // Copy an encoded call's result out of a reused destination for comparison.
 const dest = new Uint8Array(4096);
 const into = (f, frame) => {
@@ -173,6 +201,13 @@ def check_dx(compiler, scratch, node, tsc):
     assert wasm == (scratch / 'explicit.wasm').read_bytes() == (scratch / 'sdk/compute.wasm').read_bytes()
     for file in (scratch / 'sdk').iterdir():
         assert file.read_bytes() == (scratch / 'explicit' / file.name).read_bytes(), file.name
+    plain_files = {'compute.wasm', 'index.js', 'index.d.ts', 'codec.js', 'codec.d.ts', 'modules.json'}
+    assert {file.name for file in (scratch / 'sdk').iterdir()} == plain_files
+    result = run(sdk, 'map-free', [*explicit(['ledger.map_revision']), '--package', 'my-pkg'])
+    assert result.returncode == 0, result.stderr.decode()
+    assert {file.name for file in (scratch / 'map-free').iterdir()} == plain_files | {'package.json'}
+    package_json = json.loads((scratch / 'map-free/package.json').read_text())
+    assert package_json['name'] == 'my-pkg' and package_json['type'] == 'module'
     decl = (scratch / 'sdk/index.d.ts').read_text()
     assert re.search(r'\(shard: Arg\d+_0, debit: Arg\d+_1, credit: Arg\d+_2, '
                      r'\$limits: Arg\d+_3, \$class: Arg\d+_4, limits: Limits\)', decl), decl

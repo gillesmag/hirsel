@@ -97,7 +97,11 @@ fn parameter_label(source: &str, position: usize, used: &mut BTreeSet<String>) -
     format!("$arg{position}")
 }
 
-pub fn files(section: &[u8], artifact_hash: &str) -> Result<BTreeMap<&'static str, String>, Error> {
+pub fn files(
+    section: &[u8],
+    artifact_hash: &str,
+    package_name: Option<&str>,
+) -> Result<BTreeMap<&'static str, String>, Error> {
     let Section { sha256, descriptor } = serde_json::from_slice(section)?;
     let paths = descriptor
         .entries
@@ -173,9 +177,16 @@ pub fn files(section: &[u8], artifact_hash: &str) -> Result<BTreeMap<&'static st
         )?;
     }
     let mut files = BTreeMap::from([
-        ("package.json", "{\"type\":\"module\",\"exports\":{\"types\":\"./index.d.ts\",\"default\":\"./index.js\"}}\n".into()),
-        ("index.js", js), ("codec.js", RUNTIME.to_owned()), ("codec.d.ts", DECLARATIONS.to_owned()), ("index.d.ts", ts),
+        ("index.js", js),
+        ("codec.js", RUNTIME.to_owned()),
+        ("codec.d.ts", DECLARATIONS.to_owned()),
+        ("index.d.ts", ts),
     ]);
+    if let Some(name) = package_name {
+        let package = serde_json::json!({"name": name, "type": "module",
+            "exports": {"types": "./index.d.ts", "default": "./index.js"}});
+        files.insert("package.json", format!("{package}\n"));
+    }
     let names = files.keys().copied().chain(std::iter::once("compute.wasm"));
     let inventory = crate::browser::module_manifest(names)?;
     files.insert("modules.json", inventory);

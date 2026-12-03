@@ -39,6 +39,7 @@ pub(super) struct Calls {
     /// A function entered through an address has additional calling edges.
     addressed: BTreeSet<ContentHash>,
     constructors: BTreeMap<(Carrier, ContentHash), BTreeSet<ContentHash>>,
+    map_users: BTreeSet<ContentHash>,
     direct: BTreeMap<ContentHash, BTreeSet<ContentHash>>,
     indirect: BTreeMap<ContentHash, Vec<Use>>,
 }
@@ -71,6 +72,9 @@ impl Calls {
         for (index, fun) in module.functions.iter().enumerate() {
             let Some(body) = &fun.body else { continue };
             let own = module.code_identity(FuncId(index as u32));
+            if super::operations::body_uses_map_key(body) {
+                self.map_users.insert(own);
+            }
             let signature = &module.signatures[fun.signature.index()];
             let mut origins = Origins::for_layout(module, &recipes, signature, body, physical);
             let map_origin = |o: origins::ValueOrigin| match o {
@@ -279,7 +283,7 @@ impl Calls {
 
     /// Follow executable edges. A codec descriptor retains both directions
     /// for identity, even in a frame that invokes only the decoder.
-    pub fn finish(&self) -> io::Result<Vec<ComputeIndirect>> {
+    pub fn finish(&self) -> io::Result<(Vec<ComputeIndirect>, bool)> {
         let mut pending: Vec<_> = self.entries.iter().copied().collect();
         let mut entered = BTreeSet::new();
         let mut table = Vec::new();
@@ -300,7 +304,7 @@ impl Calls {
         }
         table.sort();
         table.dedup();
-        Ok(table)
+        Ok((table, !entered.is_disjoint(&self.map_users)))
     }
 
     /// Every entering SSA edge must close. A loop can carry a known value.

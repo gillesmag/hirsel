@@ -64,6 +64,8 @@ pub type Jwt: send {
 
 /// What a JWT must satisfy besides its signature. Times are seconds since
 /// the epoch; leeway widens exp, nbf and iat by that many seconds.
+/// With aud: None, a token carrying an aud claim fails with Mismatch(Aud).
+/// With aud: Some(expected), the token must name that audience.
 pub type Rules: send {
     allow: Allow,
     now_secs: u64,

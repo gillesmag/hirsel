@@ -453,6 +453,7 @@ pub enum SdkOption {
     Locked,
     Offline,
     Output(String),
+    Package(String),
     PackageStore(String),
     Release,
     Runtime(String),

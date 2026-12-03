@@ -75,7 +75,7 @@ impl ComputeDescriptor {
 pub(super) struct Selection<'a> {
     roots: &'a [DefPath],
     package: &'a PackageId,
-    descriptor: Option<ComputeDescriptor>,
+    descriptor: Option<(ComputeDescriptor, bool)>,
     target: BuildTarget,
     units: Option<&'a mut raw::Units>,
     adapters: Option<&'a BTreeMap<DefPath, Identity>>,
@@ -107,6 +107,7 @@ impl Driver {
             None,
             Some(&adapters),
         )
+        .map(|(descriptor, _)| descriptor)
     }
 
     fn compute_frames(
@@ -119,7 +120,7 @@ impl Driver {
         meter: &mut Meter,
     ) -> io::Result<BTreeMap<DefPath, Identity>> {
         request.capture_sources()?;
-        let source = self.compute_selection(
+        let (source, _) = self.compute_selection(
             request.clone(),
             package,
             roots,
@@ -201,7 +202,7 @@ impl Driver {
             BTreeMap::new()
         };
         let mut units = raw::Units::default();
-        let descriptor = self.compute_selection(
+        let (descriptor, map_key) = self.compute_selection(
             request,
             package,
             roots,
@@ -236,6 +237,7 @@ impl Driver {
             let boundary = raw::Boundary::Frame {
                 input_bytes,
                 roles: &roles,
+                map_key,
             };
             let identities: Vec<_> = exports.iter().map(frame::metadata).collect();
             let fingerprints = descriptor::fingerprints(&units, &identities, &revisions)?;
@@ -246,6 +248,7 @@ impl Driver {
                 profile,
                 input_bytes,
                 fingerprints,
+                map_key,
             )?;
             let key = crate::native::key(
                 "hirsel.compute.product.v2",
@@ -342,7 +345,7 @@ impl Driver {
         target: BuildTarget,
         units: Option<&mut raw::Units>,
         adapters: Option<&BTreeMap<DefPath, Identity>>,
-    ) -> io::Result<ComputeDescriptor> {
+    ) -> io::Result<(ComputeDescriptor, bool)> {
         let Some(first) = roots.first() else {
             return Err(io::Error::other("compute requires an explicit export"));
         };
@@ -384,7 +387,7 @@ impl Driver {
                 product.incomplete
             )));
         }
-        let descriptor = selection.descriptor.ok_or_else(|| {
+        let (descriptor, map_key) = selection.descriptor.ok_or_else(|| {
             io::Error::other(format!("{first}: compute declarations unavailable"))
         })?;
         if cached.is_some_and(|prior| prior != &descriptor) {
@@ -392,7 +395,7 @@ impl Driver {
                 "{first}: stale compute descriptor"
             )));
         }
-        Ok(descriptor)
+        Ok((descriptor, map_key))
     }
 }
 
@@ -501,7 +504,7 @@ impl Selection<'_> {
                 exports[a].definition, exports[b].definition
             )));
         }
-        let indirect = proof.calls.finish()?;
+        let (indirect, map_key) = proof.calls.finish()?;
         let bodies = proof.bodies.clone().into_iter().collect();
         // The host evaluates only these checked metadata functions. They never
         // become dispatch targets or link roots in the guest.
@@ -510,24 +513,27 @@ impl Selection<'_> {
                 proof.export(export, Some(&frame::metadata(entry)))?;
             }
         }
-        self.descriptor = Some(ComputeDescriptor {
-            abi: 2,
-            target: self.target.triple().into(),
-            layout: self.target.layout_id().into(),
-            features: if self.target == BuildTarget::Wasm32 {
-                raw::FEATURES
-                    .iter()
-                    .map(|feature| (*feature).into())
-                    .collect()
-            } else {
-                Vec::new()
+        self.descriptor = Some((
+            ComputeDescriptor {
+                abi: 2,
+                target: self.target.triple().into(),
+                layout: self.target.layout_id().into(),
+                features: if self.target == BuildTarget::Wasm32 {
+                    raw::FEATURES
+                        .iter()
+                        .map(|feature| (*feature).into())
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+                compiler: product.compiler.0,
+                state: state.map(|state| state.path().clone()),
+                exports,
+                indirect,
+                bodies,
             },
-            compiler: product.compiler.0,
-            state: state.map(|state| state.path().clone()),
-            exports,
-            indirect,
-            bodies,
-        });
+            map_key,
+        ));
         Ok(())
     }
 }

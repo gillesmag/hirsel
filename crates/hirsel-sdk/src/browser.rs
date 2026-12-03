@@ -92,12 +92,10 @@ pub(super) fn module_manifest<'a>(names: impl Iterator<Item = &'a str>) -> Resul
 
 pub(super) fn write_client(parent: &Path) -> Result<(), Error> {
     let client = parent.join("client");
-    let mut files = BTreeMap::from([("package.json".into(), "{\"type\":\"module\"}\n".into())]);
-    files.extend(
-        SOURCES
-            .iter()
-            .map(|&(name, source)| (name.into(), source.into())),
-    );
+    let mut files = SOURCES
+        .iter()
+        .map(|&(name, source)| (name.into(), source.into()))
+        .collect();
     manifest(&mut files)?;
     if !client.try_exists()? {
         fs::create_dir_all(parent)?;

@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {Client} from '../client/live.js';
 import {bind, want} from './entries.js';
 import {openPlace} from './place.js';
-
-assert.equal(JSON.parse(readFileSync('package.json', 'utf8')).type, 'module');
 
 const url = new URL('https://place.test/');
 globalThis.location = url;

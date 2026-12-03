@@ -11,8 +11,10 @@ the sibling `client/` directory. Outputs under the same parent import that
 client at the same URL. For example, generate into `web/dist/sdk/board` and
 `web/dist/sdk/chat` to use `web/dist/sdk/client` for both. If the existing client files
 differ from those in the toolchain, generate all of the page's SDKs under a fresh
-parent. The generated `package.json` records the client version and contract
-digest. The output also contains `manifest.json` from the same Describe response.
+parent. By default the generator writes native ES modules without a
+`package.json`. Pass `--package NAME` to write a `package.json` with that name,
+`"type": "module"`, the client version, and the contract digest. The output also
+contains `manifest.json` from the same Describe response.
 Each generated directory has a `modules.json` array of its public asset paths.
 Paths are relative to that directory. `std.wsock.Site` with `sdk: true` serves
 those paths from the `sdk/` directory under `Site.path`.
@@ -753,7 +755,8 @@ A type expression is an array starting with its codec schema opcode.
 
 Serve the output directory and import its ES modules directly. Applications
 that use a package manager can share one `@hirsel/client` instance across
-their Place bindings. Use the version recorded in the generated `package.json`.
+their Place bindings. Use `--package NAME` to record the client version in the
+generated `package.json`.
 
 ```ts
 import {Client} from './generated/client/live.js';
@@ -1414,7 +1417,8 @@ checked exports, including the package's `compute_exports` when no `--entry`
 options are given, state type, codecs, fixed memory profile and linker inputs. The generator
 publishes the directory after all files have been produced.
 The directory contains `compute.wasm`, `index.js`, `codec.js`,
-`index.d.ts`, `codec.d.ts`, `modules.json` and `package.json`. The compiler generates the entry-specific
+`index.d.ts`, `codec.d.ts` and `modules.json`. Pass `--package NAME` to also
+emit `package.json` with the package name and ES module exports. The compiler generates the entry-specific
 companion from the module descriptor and uses the shared SEM-10 JavaScript codec.
 TypeScript signatures label arguments with their source names in call order.
 Names reserved by TypeScript or the generated `limits` argument gain a `$`

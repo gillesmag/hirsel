@@ -18,7 +18,7 @@ struct Frame {
     word caller_site;
     unsigned pc;
 };
-#if USES_MAP_KEY
+#if HAS_MAP_OPS
 typedef struct { word lanes[4], bytes; } MapHash;
 #endif
 typedef struct { word w[4]; } GlueEntry;
@@ -32,7 +32,7 @@ typedef struct {
     GlueEntry *glue_items;
     size_t glue_len, glue_cap;
     GlueEntry glue_pop_buf;
-#if USES_MAP_KEY
+#if HAS_MAP_OPS
     MapHash map_hash;
     MapHash map_strong;
     word map_fast[2];

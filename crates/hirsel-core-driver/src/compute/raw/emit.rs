@@ -438,10 +438,16 @@ pub(super) fn program(
     )
     .unwrap();
     writeln!(out, "#define CLEANUP_BYTES {}u", profile.cleanup_bytes).unwrap();
+    let has_map_ops = crate::compute::operations::contains_map_ops(module);
+    let map_key = match boundary {
+        Boundary::Words => has_map_ops,
+        Boundary::Frame { map_key, .. } => map_key,
+    };
     writeln!(
         out,
-        "#define USES_MAP_KEY {}\n#define MAP_MIX {:#x}ull",
-        u8::from(crate::compute::operations::uses_map_key(module)),
+        "#define HAS_MAP_OPS {}\n#define USES_MAP_KEY {}\n#define MAP_MIX {:#x}ull",
+        u8::from(has_map_ops),
+        u8::from(map_key),
         hirsel_core_layout::map_index::MIX
     )
     .unwrap();
@@ -567,7 +573,10 @@ pub(super) fn program(
             Ok((i, &module.signatures[func.signature.index()]))
         })
         .collect::<Result<Vec<_>>>()?;
-    if let Boundary::Frame { input_bytes, roles } = boundary {
+    if let Boundary::Frame {
+        input_bytes, roles, ..
+    } = boundary
+    {
         boundary::emit(&mut out, &roots, roles, input_bytes)?;
         return Ok(out);
     }

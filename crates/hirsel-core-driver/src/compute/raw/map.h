@@ -1,5 +1,5 @@
 // The same SipHash-1-3 streams and placement fold as hirsel-core-layout.
-#if USES_MAP_KEY
+#if HAS_MAP_OPS
 static MapHash map_hash_init(word lo, word hi) {
     return (MapHash){{lo ^ 0x736f6d6570736575ull, hi ^ 0x646f72616e646f6dull,
                       lo ^ 0x6c7967656e657261ull, hi ^ 0x7465646279746573ull}, 0};

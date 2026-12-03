@@ -221,10 +221,7 @@ fn sdk_generation_preserves_identity_fingerprints_and_entry_kinds() {
     assert!(files["codec.d.ts"].contains("export type Value1 = undefined"));
     assert!(files["codec.d.ts"].contains("export type RowValue1_1 = number"));
     assert!(!files["codec.js"].contains("require("));
-    assert_eq!(
-        serde_json::from_str::<Value>(&files["package.json"]).unwrap()["type"],
-        "module"
-    );
+    assert!(!files.contains_key("package.json"));
 }
 
 #[test]
@@ -519,8 +516,14 @@ fn sdk_event_entry_contract() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
     let place = first.path().join("place");
-    write_with_frame(&extended, frame, &place).unwrap();
-    write_with_frame(&extended, frame, &second.path().join("place")).unwrap();
+    write_with_frame(&extended, frame, &place, Some("place")).unwrap();
+    write_with_frame(
+        &extended,
+        frame,
+        &second.path().join("place"),
+        Some("place"),
+    )
+    .unwrap();
     fn contents(dir: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
         let mut files = BTreeMap::new();
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -558,7 +561,7 @@ fn sdk_event_entry_contract() {
         steps: 1000,
         defaults: vec![],
     });
-    write_with_frame(&extended, frame, &first.path().join("place-http")).unwrap();
+    write_with_frame(&extended, frame, &first.path().join("place-http"), None).unwrap();
     extended.bindings.clear();
     let protocol = place.join("protocol");
     write_ts_protocol(frame, &protocol).unwrap();
@@ -619,7 +622,7 @@ fn sdk_event_entry_contract() {
             "parameterNames": [], "result": &word
         }]}
     });
-    let compute = crate::compute::files(&serde_json::to_vec(&compute).unwrap(), "fixture")
+    let compute = crate::compute::files(&serde_json::to_vec(&compute).unwrap(), "fixture", None)
         .unwrap()
         .into_iter()
         .map(|(path, contents)| (path.into(), contents))
@@ -656,7 +659,7 @@ fn sdk_event_entry_contract() {
         &scalar(0),
     ] {
         let absent = first.path().join("bad");
-        assert!(write_with_frame(&extended, bad, &absent).is_err());
+        assert!(write_with_frame(&extended, bad, &absent, None).is_err());
         assert!(!absent.exists());
     }
     assert_eq!(manifest["hooks"][0]["byte_limit"], "8192");
@@ -687,7 +690,8 @@ fn sdk_compute_loader_fits_release_ceiling() {
             "parameterNames": ["value"], "result": &word
         }]}
     });
-    let files = crate::compute::files(&serde_json::to_vec(&section).unwrap(), &digest).unwrap();
+    let files =
+        crate::compute::files(&serde_json::to_vec(&section).unwrap(), &digest, None).unwrap();
     let size = files["index.js"].len() + files["codec.js"].len();
     assert!(
         size < ceiling,

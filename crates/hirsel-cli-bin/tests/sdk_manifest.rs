@@ -70,6 +70,37 @@ fn sdk_ts_describes_a_library_place() {
     };
     let bindings = work.path().join("library");
     run(sdk("ts").arg("-o").arg(&bindings));
+    let files = |dir: &Path| {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let mut expected = [
+        "codec.d.ts",
+        "codec.js",
+        "entries.d.ts",
+        "entries.js",
+        "manifest.json",
+        "modules.json",
+        "place.d.ts",
+        "place.js",
+    ]
+    .map(String::from)
+    .into_iter()
+    .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(files(&bindings), expected);
+    assert!(!work.path().join("client/package.json").exists());
+    run(sdk("ts")
+        .arg("-o")
+        .arg(&bindings)
+        .args(["--package", "my-pkg"]));
+    expected.insert("package.json".into());
+    assert_eq!(files(&bindings), expected);
+    let package: Value =
+        serde_json::from_slice(&std::fs::read(bindings.join("package.json")).unwrap()).unwrap();
+    assert_eq!(package["name"], "my-pkg");
+    assert_eq!(package["type"], "module");
     let bytes = std::fs::read(bindings.join("manifest.json")).unwrap();
     assert_eq!(run(&mut sdk("json")), bytes);
     for (kind, directory, file) in [

@@ -155,6 +155,7 @@ flags! {
     UpgradeChannel ["--channel"] "<name>" => "Follow latest, canary or nightly instead of stable.";
     Json ["--json"] => "Print structured JSON.";
     DataSchema ["--schema"] "MODULE.FUNCTION" => "Read the document with this witness function of the owning package.";
+    Package ["--package"] "NAME" => "Emit a package.json with this name for the TypeScript SDK.";
     DataPackage ["--package"] "NAME" => "Select the owning package when several register the document root.";
     FixMaybe ["--maybe"] => "Also apply fixes that need review.";
     FixPlaceholder ["--placeholder"] => "Also apply fixes that insert code the author must complete.";

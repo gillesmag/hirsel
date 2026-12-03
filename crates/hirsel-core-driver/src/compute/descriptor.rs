@@ -65,6 +65,7 @@ pub(super) fn section(
     profile: ComputeProfile,
     wire_bytes: u32,
     pairs: Vec<[u8; 80]>,
+    map_key: bool,
 ) -> io::Result<Vec<u8>> {
     let entries: Vec<_> = admission.exports.iter().zip(pairs).enumerate().map(|(id,(export, pair))| {
         let revision = revisions[&Identity::plain(export.definition.clone())];
@@ -86,16 +87,13 @@ pub(super) fn section(
             (*definition, offset)
         })
         .collect();
-    let mut descriptor = json!({"abi":admission.abi, "target":admission.target, "layout":admission.layout,
+    let descriptor = json!({"abi":admission.abi, "target":admission.target, "layout":admission.layout,
         "features":admission.features, "state":admission.state.as_ref().map(ToString::to_string),
         "entries":entries, "definitions":definitions, "sites":sites,
         "memoryPages":profile.memory_pages, "stackBytes":profile.stack_bytes,
         "cleanupBytes":profile.cleanup_bytes, "wireBytes":wire_bytes,
-        "maxNodes":wire_bytes.max(1), "maxDepth":hirsel_core_front::TYPE_DEPTH,
+        "mapKey":map_key, "maxNodes":wire_bytes.max(1), "maxDepth":hirsel_core_front::TYPE_DEPTH,
         "maxBytes":u64::MAX.to_string(), "maxSteps":u64::MAX.to_string()});
-    if super::operations::uses_map_key(module) {
-        descriptor["mapKey"] = json!(true);
-    }
     let hash = hirsel_core_ids::hex::encode(&Sha256::digest(serde_json::to_vec(&descriptor)?));
     let data = serde_json::to_vec(&json!({"descriptor":descriptor,"sha256":hash}))?;
     const NAME: &[u8] = b"hirsel.compute.v2";

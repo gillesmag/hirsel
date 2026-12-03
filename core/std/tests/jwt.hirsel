@@ -188,8 +188,8 @@ fn hs2_roundtrip(alg: jwt.Alg, key: String, short_key: String, expected: String)
     if kept != "kept" {
         return false
     }
-    let Error(BadKey) = jwt.verify_jws_hmac(expected, jwt.allow(alg), jwt.hmac_key(seal(b64(
-        short_key), "verify"))) else {
+    let Error(BadKey) = jwt.verify_jws_hmac(expected, jwt.allow(alg),
+        jwt.hmac_key(seal(b64(short_key), "verify"))) else {
         return false
     }
     let mut jwk = string.from("{\"kty\":\"oct\",\"alg\":\"")
@@ -248,8 +248,8 @@ fn jwt_law() -> u64 {
         return 5
     }
     // 6. RFC 7515 A.3 (ES256, P1363 r || s) verifies; one flipped bit does not.
-    let es_key = result.unwrap(jwt.p256_key(b64("f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU"), b64(
-        "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0")))
+    let es_key = result.unwrap(jwt.p256_key(b64("f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU"),
+        b64("x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0")))
     let Ok(_) = jwt.verify_jws_public(A3, jwt.allow(Es256), es_key) else {
         return 6
     }
@@ -269,8 +269,8 @@ fn jwt_law() -> u64 {
     }
     let eds = jwt.signer(EdDsa, provide.random(0), seal(unhex(ED_PKCS8), "sign(ed25519)"))
     let mut ed_token = string.new()
-    let Ok(_) = jwt.sign_jws(eds, mut ed_token, "{\"alg\":\"EdDSA\"}", string.as_bytes(
-        "Example of Ed25519 signing")) else {
+    let Ok(_) = jwt.sign_jws(eds, mut ed_token, "{\"alg\":\"EdDSA\"}",
+        string.as_bytes("Example of Ed25519 signing")) else {
         return 8
     }
     if ed_token != ED {
@@ -293,8 +293,9 @@ fn jwt_law() -> u64 {
     let mut ed_rules = rules(0, 0, None, None)
     ed_rules.allow = jwt.allow(EdDsa)
     let mut enc_kid = string.new()
-    let Ok(_) = jwt.sign_jwt(jwt.signer_with_kid(jwt.signer(EdDsa, provide.random(0), seal(unhex(
-        ED_PKCS8), "sign(ed25519)")), "1"), mut enc_kid, "{}") else {
+    let Ok(_) = jwt.sign_jwt(jwt.signer_with_kid(
+        jwt.signer(EdDsa, provide.random(0), seal(unhex(ED_PKCS8), "sign(ed25519)")), "1"),
+        mut enc_kid, "{}") else {
         return 9
     }
     match jwt_error(jwt.verify_jwt_public(enc_kid, ed_rules, public)) {
@@ -302,8 +303,9 @@ fn jwt_law() -> u64 {
         _ => return 9,
     }
     let mut rsa_kid = string.new()
-    let Ok(_) = jwt.sign_jwt(jwt.signer_with_kid(jwt.signer(EdDsa, provide.random(0), seal(unhex(
-        ED_PKCS8), "sign(ed25519)")), "2011-04-29"), mut rsa_kid, "{}") else {
+    let Ok(_) = jwt.sign_jwt(jwt.signer_with_kid(
+        jwt.signer(EdDsa, provide.random(0), seal(unhex(ED_PKCS8), "sign(ed25519)")), "2011-04-29"),
+        mut rsa_kid, "{}") else {
         return 9
     }
     match jwt_error(jwt.verify_jwt_public(rsa_kid, ed_rules, public)) {
@@ -353,8 +355,8 @@ fn jwt_law() -> u64 {
     let hs_alg: jwt.Alg = Hs256
     let mut hs_too: List[jwt.Alg] = list.new()
     list.push(mut hs_too, hs_alg)
-    match jws_error(jwt.verify_jws_public(confused, jwt.Allow(first: Rs256, rest: take hs_too),
-        a2_key())) {
+    match jws_error(
+        jwt.verify_jws_public(confused, jwt.Allow(first: Rs256, rest: take hs_too), a2_key())) {
         Some(WrongKey) => {},
         _ => return 14,
     }
@@ -374,8 +376,8 @@ fn jwt_law() -> u64 {
         hs_keys()) else {
         return 16
     }
-    match jwt_error(jwt.verify_jwt_hmac(aud, rules(A1_EXP - 1, 0, None, Some(string.from("c"))),
-        hs_keys())) {
+    match jwt_error(
+        jwt.verify_jwt_hmac(aud, rules(A1_EXP - 1, 0, None, Some(string.from("c"))), hs_keys())) {
         Some(Mismatch(Aud)) => {},
         _ => return 16,
     }
@@ -447,7 +449,7 @@ fn jwt_ed25519_key_law() -> u64 {
     if !small_order_key(unhex("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")) {
         return 2
     }
-    for y in["0000000000000000000000000000000000000000000000000000000000000000",
+    for y in ["0000000000000000000000000000000000000000000000000000000000000000",
         "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
         "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"] {
         let mut x = unhex(y)
@@ -470,8 +472,13 @@ fn jwt_audience_presence_law() -> u64 {
         return 1
     }
     match jwt_error(jwt.verify_jwt_hmac(token, rules(A1_EXP - 1, 0, None, None), hs_keys())) {
-        Some(Mismatch(Aud)) => 0,
-        _ => 2,
+        Some(Mismatch(Aud)) => {},
+        _ => return 2,
+    }
+    let no_aud = forged("{\"alg\":\"HS256\"}", "{\"exp\":1300819380}", b64(A1_K))
+    match jwt.verify_jwt_hmac(no_aud, rules(A1_EXP - 1, 0, None, None), hs_keys()) {
+        Ok(_) => 0,
+        Error(_) => 3,
     }
 }
 
@@ -556,7 +563,7 @@ fn rsa_jwk(e: String) -> String {
 
 // expect: run jwt_rsa_exponent_law() = 0
 fn jwt_rsa_exponent_law() -> u64 {
-    for e in["AQ", "BA"] {
+    for e in ["AQ", "BA"] {
         match jwt.jwk_public(rsa_jwk(e)) {
             Error(BadKey) => {},
             _ => return 1,
@@ -609,8 +616,8 @@ fn jwt_public_keys_law() -> u64 {
     let Ok(ed_jwt) = jwt.verify_jwt_public(ED_JWT, r, seed.keys) else {
         return 1
     }
-    if ed_jwt.header.typ != Some(string.from("at+jwt")) || ed_jwt.claims.sub != Some(string.from(
-        "user-42")) || ed_jwt.claims.exp != Some(200u64) {
+    if ed_jwt.header.typ != Some(string.from("at+jwt")) || ed_jwt.claims.sub != Some(
+        string.from("user-42")) || ed_jwt.claims.exp != Some(200u64) {
         return 1
     }
     let one = result.unwrap(jwt.jwks_public(jwks_document(ed)))
@@ -667,8 +674,8 @@ fn jwt_public_keys_law() -> u64 {
     if ec_jwt.claims.exp != Some(1300819380u64) {
         return 10
     }
-    let unusable = result.unwrap(jwt.jwks_public(jwks_document(
-        "{\"kty\":\"EC\",\"crv\":\"P-384\"}")))
+    let unusable = result.unwrap(
+        jwt.jwks_public(jwks_document("{\"kty\":\"EC\",\"crv\":\"P-384\"}")))
     if jwt.public_len(unusable) != 0 {
         return 11
     }
@@ -680,7 +687,7 @@ fn jwt_public_keys_law() -> u64 {
         Error(PrivateKey) => {},
         _ => return 12,
     }
-    for oct in[
+    for oct in [
         "{\"kty\":\"oct\",\"alg\":\"A128KW\",\"use\":\"enc\",\"key_ops\":[\"wrapKey\"],\"k\":\"GawgguFyGrWKav7AX4VKUg\"}",
         "{\"kty\":\"oct\",\"alg\":\"HS256\",\"k\":\"AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow\"}"] {
         match jwt.jwks_public(jwks_document(jwk_pair(ec, oct))) {
@@ -693,7 +700,7 @@ fn jwt_public_keys_law() -> u64 {
 
 // expect: run jwt_jwk_key_ops_law() = 0
 fn jwt_jwk_key_ops_law() -> u64 {
-    for fields in["{\"key_ops\":[\"verify\",\"verify\"],",
+    for fields in ["{\"key_ops\":[\"verify\",\"verify\"],",
         "{\"use\":\"sig\",\"key_ops\":[\"verify\",\"decrypt\"],",
         "{\"use\":\"enc\",\"key_ops\":[\"verify\"],"] {
         match jwt.jwk_public(jwk_with_metadata(fields)) {
@@ -814,9 +821,9 @@ fn hmac_minimum(alg: jwt.Alg, minimum: u64) -> u64 {
     let Ok(_) = jwt.verify_jws_hmac(token, accept, key) else {
         return 2
     }
-    for n in[0u64, minimum - 1] {
-        let short_signer = jwt.signer(alg, provide.random(0), seal(clone(list.slice(raw, 0, n)),
-            "mac"))
+    for n in [0u64, minimum - 1] {
+        let short_signer = jwt.signer(alg, provide.random(0),
+            seal(clone(list.slice(raw, 0, n)), "mac"))
         let mut refused = string.new()
         match jwt.sign_jwt(short_signer, mut refused, "{}") {
             Error(BadKey) => {},

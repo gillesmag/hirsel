@@ -15,16 +15,19 @@ pub(super) fn may_return_failure(op: RtOp) -> bool {
     !matches!(runtime(op), Ok(Runtime::Plain | Runtime::Map))
 }
 
-pub(super) fn uses_map_key(module: &Module) -> bool {
+pub(super) fn contains_map_ops(module: &Module) -> bool {
     module
         .functions
         .iter()
         .filter_map(|f| f.body.as_ref())
-        .any(|body| {
-            body.calls.iter().any(|call| {
-            matches!(call.callee, Callee::Runtime(op) if matches!(runtime(op), Ok(Runtime::Map)))
-        })
-        })
+        .any(body_uses_map_key)
+}
+
+pub(super) fn body_uses_map_key(body: &Body) -> bool {
+    body.insts.iter().any(|inst| {
+        let Inst::Call { call } = inst else { return false };
+        matches!(body.calls[call.index()].callee, Callee::Runtime(op) if matches!(runtime(op), Ok(Runtime::Map)))
+    })
 }
 
 fn runtime(op: RtOp) -> Result<Runtime, String> {
