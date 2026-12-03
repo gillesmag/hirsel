@@ -28,17 +28,15 @@ fn granted_open_commit(take input: GrantedOpen) -> Result[(), Error] waits {
     {
         let state = disk_state(db)
         journal_barrier(state)
-        if let WriteFailed(e) = result.unwrap(channel.receive(journal_written(state))) {
+        if let WriteFailed(e) = result.unwrap(journal_receive_written(state)) {
             return Error(Io(e))
         }
     }
     let open_charge = before - writer_law_room()
-    // The ready channel is refunded. The creator keeps one aligned block.
+    // The ready connection is refunded. The Log Unit owns its creation block and registered pair.
     let group: u64 = option.unwrap(input.options.settings.group_bytes)
-    let worker = option.unwrap(charge.task(bytes[Result[(), types.Failure]],
-        journal.JOURNAL_WORKER_SLACK)) + journal.group_storage(group)
-    let creation = option.unwrap(charge.seq(bytes[u8], 4096))
-    let fixed = open_charge - worker - creation - (journal_channel_bytes() - journal_ready_bytes())
+    let worker = journal.group_storage(group)
+    let fixed = open_charge - worker - (journal_channel_bytes() - journal_ready_bytes())
     if fixed != GENESIS_WRITER_STATE || fixed != writer_state_bytes() {
         let mut msg = string.from("§1.1: measured genesis writer bytes ")
         string.push_u64(mut msg, fixed)
@@ -118,11 +116,11 @@ fn check_directory_sizing_boundary(o: Settings) {
 @test
 fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    if journal_channel_bytes() != 632 {
-        fail("§1.1: the six Directory channels cost 632 bytes")
+    if journal_channel_bytes() != 528 {
+        fail("§1.1: the five Directory connections cost 528 bytes")
     }
     let o = group_override(67108864)
-    let need = 102053988u64
+    let need = 136132692u64
     match (bound bytes 0u64 {
         directory_writer_need(o)
     }) {
@@ -179,12 +177,12 @@ fn small_directory_place_need(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     o.pack_bytes = Some(65536)
     o.resident_limit = Some(history.MIB)
     o.limits = Some(small_place_limits())
-    let need = 1916480u64
+    let need = 2014768u64
     if directory_writer_need(o) != need || need > 2 * history.MIB {
         fail("§11.1 AP4a: the small Directory Place need")
     }
     o.limits = None
-    if directory_writer_need(o) != 35010660u64 {
+    if directory_writer_need(o) != 35108948u64 {
         fail("§1.1: the same sizes at the ceilings")
     }
     o.limits = Some(small_place_limits())
@@ -274,8 +272,8 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     let capture = option.unwrap(planned_capture(place))
     let writer = result.unwrap(writer_plan_funded(kind, opening_plan(place)))
     let selected_plan = opening_plan(place)
-    let directory = option.unwrap(directory_envelope(selected_plan.resident_limit,
-        selected_plan.head_directory_bytes))
+    let directory = option.unwrap(
+        directory_envelope(selected_plan.resident_limit, selected_plan.head_directory_bytes))
     if plan_bytes(capture) != writer_bytes(writer) - lanes.lane_bytes - directory {
         fail("§1.1: the capture envelope must use the sized writer grant")
     }
@@ -300,8 +298,8 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     }
     let archive = ArchiveSettings(probe_deadline_ns: None, binding: Some(7u64), op_ms: Some(1u64),
         tick_ms: None, hold_bytes: None, task_bytes: None)
-    let arch_plan = result.unwrap(writer_plan_funded(kind, archive_law_plan(opening_plan(place),
-        archive)))
+    let arch_plan = result.unwrap(
+        writer_plan_funded(kind, archive_law_plan(opening_plan(place), archive)))
     let before = writer_law_room()
     let reserved = reserve_archive_worker(tasks, result.unwrap(archive_policy(archive)), true)?
     let allocated = before - writer_law_room()
@@ -360,8 +358,8 @@ fn staged_row_layout_charge() -> Result[(), Error] {
         return Error(Missing("staged row logical size changed"))
     }
     let mut ops = pages.empty_ops()
-    pages.push_data_row(mut ops.rows, format.DataOp(key: list.new(), value: None, trim: None,
-        prior: None))
+    pages.push_data_row(mut ops.rows,
+        format.DataOp(key: list.new(), value: None, trim: None, prior: None))
     let staged = pages.Staged(ops: take ops, stream_ops: pages.empty_ops())
     let before = writer_law_room()
     let frozen = arc.new(take staged)
@@ -440,7 +438,7 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
     let budget = std.data.Limits(input_bytes: 8192, depth: 32, nodes: 256, collection: 64,
         decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4, validation_steps: 0,
         validation_bytes: 0)
-    for source in[b"store.Options()", b"store.Overrides()", b"store.Settings(lease_ms: Some(1))",
+    for source in [b"store.Options()", b"store.Overrides()", b"store.Settings(lease_ms: Some(1))",
         b"store.Settings(lease_ms: Some(1), snapshot: Some(SnapshotSettings(lease_ms: Some(1))))",
         b"store.Settings(tiered_scan_window: Some(8))",
         b"store.Settings(lease_generations: Some(1))",
@@ -459,7 +457,7 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
             _ => fail("removed Store setting accepted or refused for a resource limit"),
         }
     }
-    for source in[
+    for source in [
         b"store.StreamPlan(sid: HostStreamId(hi: 1, lo: 2), prefix: \"journal\", batching: Batching(), limits: StreamSettings())",
         b"store.StreamPlan(sid: HostStreamId(hi: 1, lo: 2), prefix: \"journal\", batching: Batching(), limits: StreamSettings(), stream: StreamSettings())"] {
         match read_stream_plan(source, budget) {
@@ -493,7 +491,7 @@ fn store_setting_refusals() -> Result[(), ()] {
     let directory_kind: Kind = Directory
     let memory_kind: Kind = Memory
     let bucket_kind: Kind = Bucket(lanes)
-    for (kind, field, source) in[
+    for (kind, field, source) in [
         (directory_kind, "store.tiered_pager_queue",
             b"store.Settings(tiered_pager_queue: Some(0))"),
         (memory_kind, "store.tiered_pager_queue", b"store.Settings(tiered_pager_queue: Some(1))"),
@@ -555,7 +553,7 @@ fn store_setting_refusals() -> Result[(), ()] {
             fail("Store validation lost the refused field")
         }
     }
-    for (source, key) in[
+    for (source, key) in [
         (b"store.Settings(archive: Some(ArchiveSettings(binding: Some(1))))",
             "store.archive.binding"),
         (b"store.Settings(archive: Some(ArchiveSettings(op_ms: Some(1))))", "store.archive.op_ms"),
@@ -583,10 +581,10 @@ fn store_setting_refusals() -> Result[(), ()] {
         Error(Missing(key)) if key == "store.archive.binding" => (),
         _ => fail("archive binding accepted another sink's grant"),
     }
-    let bad_maintenance = result.unwrap(read_settings(
-        b"store.Settings(resident_limit: Some(1048575))", budget))
-    let good_maintenance = result.unwrap(read_settings(
-        b"store.Settings(resident_limit: Some(4194304))", budget))
+    let bad_maintenance = result.unwrap(
+        read_settings(b"store.Settings(resident_limit: Some(1048575))", budget))
+    let good_maintenance = result.unwrap(
+        read_settings(b"store.Settings(resident_limit: Some(4194304))", budget))
     match overlay_settings(Memory, bad_maintenance, good_maintenance) {
         Error(InvalidSetting(key, source: Instance)) if key == "store.resident_limit" => (),
         _ => fail("an invalid Store instance value did not name its source"),
@@ -613,7 +611,7 @@ fn store_setting_refusals() -> Result[(), ()] {
     if journal_fields(overridden.journal).bulk_bytes != Some(65536u64) {
         fail("an overridden Store template value blocked a valid instance value")
     }
-    let cases: Inline[(Kind, Bytes), 24] =[
+    let cases: Inline[(Kind, Bytes), 24] = [
         (directory_kind,
             b"store.Settings(transfer: Some(TransferSettings(frame_batch: Some(536870913))))"),
         (directory_kind, b"store.Settings(tiered_pager_queue: Some(536870912))"),
@@ -646,7 +644,7 @@ fn store_setting_refusals() -> Result[(), ()] {
             fail("invalid Store setting produced an open plan")
         }
     }
-    for (key, target, floor, cap, slice) in[("store.scrub.target_ms", 0u64, 1u64, 1u64, 1u64), (
+    for (key, target, floor, cap, slice) in [("store.scrub.target_ms", 0u64, 1u64, 1u64, 1u64), (
         "store.scrub.min_rate_bps", 1u64, 0u64, 1u64, 1u64), ("store.scrub.max_rate_bps", 1u64,
         1u64, 0u64, 1u64), ("store.scrub.slice_bytes", 1u64, 1u64, 1u64, 0u64), (
         "store.scrub.min_rate_bps", 1u64, 2u64, 1u64, 1u64)] {
@@ -657,7 +655,7 @@ fn store_setting_refusals() -> Result[(), ()] {
             fail("invalid paced tour must refuse its qualified setting")
         }
     }
-    for (source, key) in[(b"store.Settings(free_budget: Some(0))", "store.free_budget"), (
+    for (source, key) in [(b"store.Settings(free_budget: Some(0))", "store.free_budget"), (
         b"store.Settings(probe_budget: Some(0))", "store.probe_budget"), (
         b"store.Settings(compact_permille: Some(1001))", "store.compact_permille"), (
         b"store.Settings(scrub: Some(ScrubSettings(target_ms: Some(1))))",
@@ -675,7 +673,7 @@ fn store_setting_refusals() -> Result[(), ()] {
             fail("invalid maintenance setting did not name the refused field")
         }
     }
-    for (source, key) in[(b"store.Settings(scrub: Some(ScrubSettings(round_history: Some(0))))",
+    for (source, key) in [(b"store.Settings(scrub: Some(ScrubSettings(round_history: Some(0))))",
         "store.scrub.round_history")] {
         let input = result.unwrap(read_settings(source, budget))
         if invalid_store_setting(memory_kind, input) != Some(clone(key)) || invalid_store_setting(
@@ -686,7 +684,7 @@ fn store_setting_refusals() -> Result[(), ()] {
     }
     // Stream policy accepts every u64 value, including zero. The decoder
     // refuses an unrepresentable value before any opener can use it.
-    for source in[b"store.Settings(free_budget: Some(-1))",
+    for source in [b"store.Settings(free_budget: Some(-1))",
         b"store.Settings(probe_budget: Some(-1))", b"store.Settings(compact_permille: Some(-1))",
         b"store.Settings(repair_cuts: Some(64))",
         b"store.Settings(stream_retention_ms: Some(18446744073709551616))",
@@ -699,7 +697,7 @@ fn store_setting_refusals() -> Result[(), ()] {
     }
     // AP4a: value and meta from 4096 through their format ceilings, frame from
     // value + 65,616 through 16,777,296.
-    for (key, frame, value, meta) in[("store.limits.value", 69711u64, 4095u64, 4096u64), (
+    for (key, frame, value, meta) in [("store.limits.value", 69711u64, 4095u64, 4096u64), (
         "store.limits.value", 16777296u64, 16711681u64, 4096u64), ("store.limits.frame",
         16777297u64, 16711680u64, 4096u64), ("store.limits.meta", 16777296u64, 16711680u64,
         4095u64), ("store.limits.meta", 16777296u64, 16711680u64, 16777217u64)] {
@@ -813,7 +811,7 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
         let root = option.unwrap(page_layout.collection_child(h.roots.collections.root,
             failure_result_from_rep(catalog.prefix(1))?))
         for k in 0u64 .. 96 {
-            for key in[k, k + 30000] {
+            for key in [k, k + 30000] {
                 let encoded = types.key_word(key)
                 let entry = head_directory.lookup(bank, root, 1, encoded)
                 let expected = if key >= 30000 && head == 0 {
@@ -841,9 +839,9 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
     let charged = pages.directory_allocated(inspected.holders)
     let before = writer_law_room()
     pages.retire_bank(mut inspected.holders, 1)
-    if pages.directory_allocated(inspected.holders) != head_directory.allocated(pages.holder_heads(
-        inspected.holders)[0].bank) + option.unwrap(pages.registry_increment(list.capacity(
-        pages.holder_heads(inspected.holders)))) {
+    if pages.directory_allocated(inspected.holders) != head_directory.allocated(
+        pages.holder_heads(inspected.holders)[0].bank) + option.unwrap(
+        pages.registry_increment(list.capacity(pages.holder_heads(inspected.holders)))) {
         return Error(Missing("directory storage after releasing the sibling"))
     }
     pages.retire_bank(mut inspected.holders, 0)
@@ -934,7 +932,7 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
     if result.unwrap(place_need(ram_kind, default_settings())) != 2 * mib + banks {
         fail("Memory host must fund its keep, resident and directory")
     }
-    for group in[65536u64, 65537u64, 131072u64] {
+    for group in [65536u64, 65537u64, 131072u64] {
         let mut o = group_override(group)
         o.pack_bytes = Some(65536)
         o.resident_limit = Some(mib)
@@ -947,7 +945,7 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
         }
         let dir_kind: Kind = Directory
         let remote_kind: Kind = Bucket(bucket_law_lanes(1))
-        for kind in[dir_kind, remote_kind] {
+        for kind in [dir_kind, remote_kind] {
             let mut with_worker: Settings = clone(o)
             with_worker.resident_limit = Some(512 * mib)
             with_worker.pager_task_bytes = Some(group)
@@ -965,8 +963,8 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
                 option.unwrap(charge.task(bytes[()], 4096))
             let source = if let Bucket(_) = kind {
                 option.unwrap(charge.channel(bytes[history.ArchiveFetchReq], 8)) + option.unwrap(
-                    charge.channel(bytes[ArchiveSourceBridgeInput], 1)) + option.unwrap(charge.task(
-                    bytes[()], 4096))
+                    charge.channel(bytes[ArchiveSourceBridgeInput], 1)) + option.unwrap(
+                    charge.task(bytes[()], 4096))
             } else {
                 0u64
             }

@@ -451,20 +451,20 @@ fn journal_test_info_commits_and_clock_monotonic(d: Dir, r: Random, tasks: Tasks
     close(take reopened)
 }
 
-fn cadence_frame(group: journal.GroupHead, send: Sender[journal.DirJournalMsg],
+fn cadence_frame(group: journal.GroupHead, send: core.Client[journal.DirJournalMsg],
     ctx: format.DiskContext, number: u64) waits {
     let raw = journal_empty_commit(ctx, 72 + (number - 1) * 42, number)
     result.unwrap(journal.append_frame(group, send, take raw, number))
 }
 
-fn cadence_ack(acks: Receiver[journal.DirAck], synced: Receiver[()], number: u64) waits {
-    result.unwrap(channel.receive(synced))
-    match channel.try_receive(acks) {
+fn cadence_ack(acks: Inbox[journal.DirAck], synced: Inbox[()], number: u64) waits {
+    result.unwrap(conn.receive(synced))
+    match conn.try_receive(acks) {
         Ok(DirJournaled(last_number, written)) if last_number == number && written == number * 42 =>
             (),
         _ => fail("L94: the notice did not follow the cumulative group ack"),
     }
-    if let Error(Empty) = channel.try_receive(acks) {
+    if let Error(Empty) = conn.try_receive(acks) {
         return
     }
     fail("L94: extra group ack")
@@ -490,35 +490,30 @@ fn journal_coalesce_and_end_cadence(tasks: Tasks) -> Result[(), Error] waits {
     let (d, mount) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1), 1048576)
     let id = StoreId(hi: 1, lo: 2)
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7)
-    let mut creation = failure_result_from_rep(journal.disk_creation_block())?
-    let (take segment, take end_file, take header) = failure_result_from_rep(
-        journal.disk_new_segment(d, c, store_key_to_rep(id), 7, 0, DEFAULT_LOCK_POLL_NS,
-        mut creation))?
-    let journal.DirJournalChannels(frames: take send, queued: take receive, acks: take acks,
-        received: take received, ready: take ready, waiting: take waiting,
-        written_send: take notices, written_receive: take written, synced_send: take synced_send,
-        synced_receive: take synced) = journal.dir_journal_channels()
-    let (returned, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
-    let group = journal.group_head(65536, header, take recycled)
+    let journal.DirJournalChannels(acks: take acks, received: take received, ready: take ready,
+        waiting: take waiting, written_send: take notices, written_receive: take written,
+        synced_send: take synced_send, synced_receive: take synced, returned_send: take returned,
+        returned_receive: take recycled) = result.unwrap(journal.dir_journal_channels())
+    let group = journal.group_head(65536, take recycled)
+    let cadence_spec = journal.JournalCadence(bulk_bytes: DEFAULT_BULK_BYTES,
+        small_groups: DEFAULT_SMALL_GROUPS, end_groups: 3, end_interval_ms: 10)
+    let input = journal.LogUnitStart(d: d, clock: c, store: store_key_to_rep(id), seq: 7,
+        prev_end: 0, poll_ns: DEFAULT_LOCK_POLL_NS, group_bytes: 65536, cadence: cadence_spec,
+        zero_extension: true, acks: take acks, ready: take ready, written: take notices,
+        synced: take synced_send, returned: take returned)
+    let worker = result.unwrap(task.spawn_unit(tasks, bytes journal.log_unit_grant(65536),
+        take input, journal.log_unit_worker))
+    let send = failure_result_from_rep(result.unwrap(conn.receive(waiting)))?
     cadence_frame(group, send, ctx, 1)
     cadence_frame(group, send, ctx, 2)
     result.unwrap(journal.seal_group(group, send, true))
-    let cadence_spec = journal.JournalCadence(bulk_bytes: DEFAULT_BULK_BYTES,
-        small_groups: DEFAULT_SMALL_GROUPS, end_groups: 3, end_interval_ms: 10)
-    let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment,
-        end_file: take end_file, returned: take returned, group_bytes: 65536, clock: c,
-        cadence: cadence_spec, zero_extension: true, receive: take receive, send: take acks,
-        ready: take ready, written: take notices, synced: take synced_send)
-    let worker = task.spawn(tasks, bytes journal.JOURNAL_WORKER_SLACK, take input,
-        journal.journal_worker)
-    failure_result_from_rep(types.capacity(result.unwrap(channel.receive(waiting))))?
     cadence_ack(received, synced, 2)
     cadence_wait(mut hand, Some(10000000u64))
     cadence_frame(group, send, ctx, 3)
     result.unwrap(journal.seal_group(group, send, true))
     cadence_ack(received, synced, 3)
     cadence_wait(mut hand, Some(10000000u64))
-    if let Ok(_) = channel.try_receive(written) {
+    if let Ok(_) = conn.try_receive(written) {
         fail("L94: a group answered a Barrier")
     }
     if failure_result_from_rep(journal.disk_end(d, store_key_to_rep(id), 7))? != Some(72u64) {
@@ -570,28 +565,23 @@ fn cadence_failed_write(tasks: Tasks, c: Clock, fault: CadenceFailure) -> Result
     std.sim.world.script(mut plan, fail_site, Eio)
     let (d, mount) = sim_disk_mount(tasks, c, std.sim.fs.new(), take plan, 1048576)
     let id = StoreId(hi: 1, lo: 2)
-    let mut creation = failure_result_from_rep(journal.disk_creation_block())?
-    let (take segment, take end_file, take header) = failure_result_from_rep(
-        journal.disk_new_segment(d, c, store_key_to_rep(id), 7, 0, DEFAULT_LOCK_POLL_NS,
-        mut creation))?
-    let journal.DirJournalChannels(frames: take send, queued: take receive, acks: take acks,
-        received: take received, ready: take ready, waiting: take waiting,
-        written_send: take notices, written_receive: take written, synced_send: take synced_send,
-        synced_receive: take synced) = journal.dir_journal_channels()
+    let journal.DirJournalChannels(acks: take acks, received: take received, ready: take ready,
+        waiting: take waiting, written_send: take notices, written_receive: take written,
+        synced_send: take synced_send, synced_receive: take synced, returned_send: take returned,
+        returned_receive: take recycled) = result.unwrap(journal.dir_journal_channels())
     let cadence_spec = journal.JournalCadence(bulk_bytes: DEFAULT_BULK_BYTES,
         small_groups: DEFAULT_SMALL_GROUPS, end_groups: 1, end_interval_ms: 10)
-    let (returned, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
-    let group = journal.group_head(65536, header, take recycled)
-    let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment,
-        end_file: take end_file, returned: take returned, group_bytes: 65536, clock: c,
-        cadence: cadence_spec, zero_extension: true, receive: take receive, send: take acks,
-        ready: take ready, written: take notices, synced: take synced_send)
+    let group = journal.group_head(65536, take recycled)
+    let input = journal.LogUnitStart(d: d, clock: c, store: store_key_to_rep(id), seq: 7,
+        prev_end: 0, poll_ns: DEFAULT_LOCK_POLL_NS, group_bytes: 65536, cadence: cadence_spec,
+        zero_extension: true, acks: take acks, ready: take ready, written: take notices,
+        synced: take synced_send, returned: take returned)
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7)
+    let worker = result.unwrap(task.spawn_unit(tasks, bytes journal.log_unit_grant(65536),
+        take input, journal.log_unit_worker))
+    let send = failure_result_from_rep(result.unwrap(conn.receive(waiting)))?
     cadence_frame(group, send, ctx, 1)
     result.unwrap(journal.seal_group(group, send, true))
-    let worker = task.spawn(tasks, bytes journal.JOURNAL_WORKER_SLACK, take input,
-        journal.journal_worker)
-    failure_result_from_rep(types.capacity(result.unwrap(channel.receive(waiting))))?
     if fault == TornSecondGroup {
         cadence_ack(received, synced, 1)
         for number in 2u64 .. 14 {
@@ -599,20 +589,20 @@ fn cadence_failed_write(tasks: Tasks, c: Clock, fault: CadenceFailure) -> Result
         }
         result.unwrap(journal.seal_group(group, send, true))
     } else if fault == FirstEndWrite {
-        match result.unwrap(channel.receive(received)) {
+        match result.unwrap(conn.receive(received)) {
             DirJournaled(1, 42) => (),
             _ => fail("L94: END failure lost the durable COMMIT ack"),
         }
     }
-    match result.unwrap(channel.receive(received)) {
+    match result.unwrap(conn.receive(received)) {
         DirBroken(Other(5)) => (),
         _ => fail("L94: the failed write did not report Broken"),
     }
-    match channel.try_receive(written) {
+    match conn.try_receive(written) {
         Ok(WriteFailed(Other(5))) => (),
         _ => fail("L94: Broken preceded the write failure notice"),
     }
-    result.unwrap(channel.receive(synced))
+    result.unwrap(conn.receive(synced))
     match result.unwrap(task.join(take worker)) {
         Error(Io(Other(5))) => (),
         _ => fail("L94: the worker did not return its write failure"),

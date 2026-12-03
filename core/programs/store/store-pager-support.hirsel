@@ -53,8 +53,8 @@ pub fn drain_cut_queue(cut: TieredPageSource, installed: Arc[page_layout.Page], 
         if map.contains(moving, seq) {
             continue
         }
-        drain_queue_row(cut, seq, int.truncate(list.len(row.value) + 1), manifest.queued_free(
-            row.value), mut queue, mut pages)?
+        drain_queue_row(cut, seq, int.truncate(list.len(row.value) + 1),
+            manifest.queued_free(row.value), mut queue, mut pages)?
     }
     let mut at = 0u64
     // Unbounded: spends a page budget that skipped entries do not charge.
@@ -72,7 +72,8 @@ pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, br
     version: u64, at: u64, base: Option[View[pages.PageTree]], prior_stamp: Option[u64],
     tiered: Option[View[List[Option[format.TieredDataDelta]]]], mut ops: pages.DataRows,
     order: format.DataOrder, tail: u64, streams: pages.DataRows, keyed: Option[format.KeyedDraft],
-    seq: u64, offset: u64, frame_limit: u64) -> Result[format.DraftFrame, Capacity] {
+    seq: u64, offset: u64, frame_limit: u64, seal_over: Option[u64]) -> Result[format.DraftFrame,
+    Capacity] {
     let keyed_size = match keyed {
         Some(draft) => format.keyed_frame_bytes(draft.edits),
         None => 0u64
@@ -112,13 +113,22 @@ pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, br
     if size + 16 > frame_limit {
         return Error(Capacity(requested: size + 16, available: frame_limit))
     }
-    if 16 + size + format.BINDING_BYTES <= available {
+    let seal = match seal_over {
+        Some(limit) => 16 + size > limit,
+        None => true,
+    }
+    let binding_room = if seal {
+        format.BINDING_BYTES
+    } else {
+        0u64
+    }
+    if 16 + size + binding_room <= available {
         write_frame(mut active, store, branch, version, at, base, prior_stamp, tiered, ops, order,
             streams, keyed, seq, offset, size, data, control, stream_count, sections +
-            keyed_sections)?
+            keyed_sections, seal)?
         return Ok(InGroup(16 + size))
     }
-    let room = 16 + size + format.BINDING_BYTES
+    let room = 16 + size + binding_room
     let mut out: Bytes = if tail == 0 {
         bytebuf.from_tail(mut ops.first[0].key, room)
     } else if tail == 1 {
@@ -129,7 +139,7 @@ pub fn encode_frame(mut active: Bytes, available: u64, store: types.StoreKey, br
         list.with_capacity(room)
     }
     write_frame(mut out, store, branch, version, at, base, prior_stamp, tiered, ops, order, streams,
-        keyed, seq, offset, size, data, control, stream_count, sections + keyed_sections)?
+        keyed, seq, offset, size, data, control, stream_count, sections + keyed_sections, seal)?
     Ok(Detached(take out))
 }
 
@@ -137,7 +147,8 @@ fn write_frame(mut out: Bytes, store: types.StoreKey, branch: u32, version: u64,
     base: Option[View[pages.PageTree]], prior_stamp: Option[u64], tiered: Option[View[List[Option[
     format.TieredDataDelta]]]], ops: pages.DataRows, order: format.DataOrder,
     streams: pages.DataRows, keyed: Option[format.KeyedDraft], seq: u64, offset: u64, size: u64,
-    data: bool, control: Option[u64], stream_count: u64, sections: u64) -> Result[(), Capacity] {
+    data: bool, control: Option[u64], stream_count: u64, sections: u64, seal: bool) -> Result[(),
+    Capacity] {
     let start = list.len(out)
     format.le(mut out, 0x0011, 2)?
     format.le(mut out, 1, 2)?
@@ -162,8 +173,10 @@ fn write_frame(mut out: Bytes, store: types.StoreKey, branch: u32, version: u64,
     if let Some(draft) = keyed {
         format.encode_keyed_edits(mut out, draft.edits)?
     }
-    format.seal_frame_at(mut out, start, format.DiskContext(store: store, role: 2, seq: seq),
-        offset)?
+    if seal {
+        format.seal_frame_at(mut out, start, format.DiskContext(store: store, role: 2, seq: seq),
+            offset)?
+    }
     Ok(())
 }
 
@@ -311,8 +324,8 @@ pub fn journal_replay(take state: pages.State, next_node: u64, limits: types.Lim
         }
         Ok((take names, total))
     })?
-    let tiered = ReplayTieredAccount(total: 0, exact: list.len(state.tips) == 1 && list.len(
-        state.pins) == 0)
+    let tiered = ReplayTieredAccount(total: 0,
+        exact: list.len(state.tips) == 1 && list.len(state.pins) == 0)
     Ok(JournalReplay(uncovered: 0, claim_packs: None, state: take state, immutable: false,
         names: take names, record_bytes: total, next_node: next_node, tiered: tiered,
         forked: list.new(), superseded: list.new(), deferred_frees: list.new(), streams_max: 0,

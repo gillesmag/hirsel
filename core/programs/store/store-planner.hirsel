@@ -613,18 +613,18 @@ fn make_sized_options(kind: Kind, o: Settings, commits: u32, group: u64, checkpo
         DEFAULT_STREAMS_PER_CALLER), streams_max: o.streams_max, limits: o.limits)
 }
 
-// The Directory journal worker's grant beyond its group buffer, holding its
-// END scratch and write state (§3.4).
-// The ready channel covers startup. Four channels stay live after open.
+// The Directory Log Unit's grant beyond its group buffer, holding its
+// registered Direct buffer pair, END scratch and write state (§3.4).
+// The ready connection covers startup. Four connections stay live after open.
 fn journal_ready_bytes() -> u64 {
-    option.unwrap(charge.channel(bytes[Result[(), Capacity]], 1))
+    option.unwrap(
+        charge.channel(bytes[Result[core.Client[journal.DirJournalMsg], types.Failure]], 1))
 }
 
 fn journal_channel_bytes() -> u64 {
-    option.unwrap(charge.channel(bytes[journal.DirJournalMsg], 1)) + option.unwrap(
-        charge.channel(bytes[journal.DirAck], 4)) + journal_ready_bytes() + option.unwrap(
+    option.unwrap(charge.channel(bytes[journal.DirAck], 4)) + journal_ready_bytes() + option.unwrap(
         charge.channel(bytes[journal.WriteNotice], 2)) + option.unwrap(charge.channel(bytes[()],
-        1)) + option.unwrap(charge.channel(bytes[Bytes], 1))
+        1)) + option.unwrap(charge.channel(bytes[()], 1))
 }
 
 fn journal_channel_charge(group_count: u64, message_bytes: u64, ack_bytes: u64, ready_bytes: u64) ->
@@ -749,9 +749,7 @@ fn disk_reservation(kind: Kind, share: u64, o: Settings) -> Result[(OpenPlan, Wr
         cut_parts = bucket_cut_parts(pack, l)
     } else {
         let buffers = journal.group_storage(order.min(group, 4294967295u64))
-        let worker = charge.task(bytes[Result[(), types.Failure]], journal.JOURNAL_WORKER_SLACK)
-        writer_add(mut parts, "journal_worker", history.size_or(worker, unbounded) + buffers)
-        writer_add(mut parts, "journal_creation", option.unwrap(charge.seq(bytes[u8], 4096)))
+        writer_add(mut parts, "journal_worker", buffers)
         // The output buffer is a byte sequence, charged rounded up to 8.
         writer_add(mut cut_parts, "cut_output",
             history.size_or(charge.seq(bytes[u8], cut_output_bytes(pack, l)), unbounded))

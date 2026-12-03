@@ -12,13 +12,13 @@ pub fn journal_law_apply() -> bool {
         } else {
             9
         }
-        list.push(mut data, format.JournalOp(key: result.unwrap(failure_result_from_rep(
-            types.copied(key))), value: Some(types.key_word(head * 10)), direct: None, prior: prior,
-            trim: None))
+        list.push(mut data, format.JournalOp(
+            key: result.unwrap(failure_result_from_rep(types.copied(key))),
+            value: Some(types.key_word(head * 10)), direct: None, prior: prior, trim: None))
         let mut streams: List[format.JournalOp] = list.new()
-        list.push(mut streams, format.JournalOp(key: result.unwrap(failure_result_from_rep(
-            types.copied(string.as_bytes("stream")))), value: Some(types.key_word(head)),
-            direct: None, prior: 0, trim: None))
+        list.push(mut streams, format.JournalOp(
+            key: result.unwrap(failure_result_from_rep(types.copied(string.as_bytes("stream")))),
+            value: Some(types.key_word(head)), direct: None, prior: 0, trim: None))
         let commit = format.JournalCommit(branch: 0, version: head, at: 100 + head, data: take data,
             streams: take streams, keyed: list.new(), payload: 0)
         result.unwrap(journal_apply("j-7", mut replay, Commit(take commit)))
@@ -59,8 +59,9 @@ pub fn journal_law_apply() -> bool {
     }
     let key = result.unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(7))))
     let mut deletes: List[format.JournalOp] = list.new()
-    list.push(mut deletes, format.JournalOp(key: result.unwrap(failure_result_from_rep(types.copied(
-        key))), value: None, direct: None, prior: 9, trim: None))
+    list.push(mut deletes, format.JournalOp(
+        key: result.unwrap(failure_result_from_rep(types.copied(key))), value: None, direct: None,
+        prior: 9, trim: None))
     let removed = format.JournalCommit(branch: 0, version: 4, at: 104, data: take deletes,
         streams: list.new(), keyed: list.new(), payload: 0)
     result.unwrap(journal_apply("j-7", mut replay, Commit(take removed)))
@@ -113,8 +114,8 @@ fn journal_fixture_segment(d: Dir, id: StoreId, seq: u64, prev_end: u64) -> Resu
     HostFile), Error] waits {
     let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
     let end_path = failure_result_from_rep(manifest.journal_path(seq, ".end"))?
-    let header = failure_result_from_rep(types.capacity(format.disk_header_bytes(format.DiskContext(
-        store: store_key_to_rep(id), role: 2, seq: seq), prev_end, 0)))?
+    let header = failure_result_from_rep(types.capacity(format.disk_header_bytes(
+        format.DiskContext(store: store_key_to_rep(id), role: 2, seq: seq), prev_end, 0)))?
     let mut file = failure_result_from_rep(manifest.disk_io(host.open(d, path, Write)))?
     match host.write(mut file, header) {
         Ok(()) => (),
@@ -133,8 +134,8 @@ pub fn journal_law_recovery(d: Dir, c: Clock) -> bool waits {
     let id = StoreId(hi: 1, lo: 2)
     let (take old, take old_end) = result.unwrap(journal_fixture_segment(d, id, 7, 0))
     let mut old_file = take old
-    let first = journal_empty_commit(format.DiskContext(store: store_key_to_rep(id), role: 2,
-        seq: 7), 72, 1)
+    let first = journal_empty_commit(
+        format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7), 72, 1)
     result.unwrap(host.write(mut old_file, first))
     let mut junk: Bytes = list.new()
     list.fill(mut junk, 16, 255u8)
@@ -142,18 +143,18 @@ pub fn journal_law_recovery(d: Dir, c: Clock) -> bool waits {
     result.unwrap(host.sync(mut old_file))
     result.unwrap(host.close(take old_file))
     result.unwrap(host.close(take old_end))
-    result.unwrap(failure_result_from_rep(manifest.disk_write_synced(d, "j-7.end",
-        journal_end_bytes(id, 7, 114))))
+    result.unwrap(failure_result_from_rep(
+        manifest.disk_write_synced(d, "j-7.end", journal_end_bytes(id, 7, 114))))
     let (take next_file, take next_end) = result.unwrap(journal_fixture_segment(d, id, 8, 114))
     let mut newest = take next_file
-    let second = journal_empty_commit(format.DiskContext(store: store_key_to_rep(id), role: 2,
-        seq: 8), 72, 2)
+    let second = journal_empty_commit(
+        format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 8), 72, 2)
     result.unwrap(host.write(mut newest, second))
     result.unwrap(host.sync(mut newest))
     result.unwrap(host.close(take newest))
     result.unwrap(host.close(take next_end))
-    result.unwrap(failure_result_from_rep(manifest.disk_write_synced(d, "j-8.end",
-        journal_end_bytes(id, 8, 114))))
+    result.unwrap(failure_result_from_rep(
+        manifest.disk_write_synced(d, "j-8.end", journal_end_bytes(id, 8, 114))))
     let all = result.unwrap(journal_recover(d, id, 7, c, journal_initial()))
     if all.seq != 8 || all.end != 114 || all.replay.state.tips[0].head != 2 ||
         all.replay.state.tips[0].at != 102 {
@@ -165,8 +166,8 @@ pub fn journal_law_recovery(d: Dir, c: Clock) -> bool waits {
     if incomplete.seq != 8 || incomplete.end != 114 || incomplete.replay.state.tips[0].head != 2 {
         return false
     }
-    result.unwrap(failure_result_from_rep(manifest.disk_write_synced(d, "j-9.end",
-        journal_end_bytes(id, 9, 72))))
+    result.unwrap(failure_result_from_rep(
+        manifest.disk_write_synced(d, "j-9.end", journal_end_bytes(id, 9, 72))))
     if !disk_corrupt(journal_recover(d, id, 7, c, journal_initial())) {
         return false
     }
@@ -207,8 +208,8 @@ pub fn journal_law_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
     result.unwrap(format.le(mut stored, 70, 8))
     let key = result.unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(7))))
     let mut written: pages.DataRows = pages.new_data_rows()
-    pages.push_data_row(mut written, format.DataOp(key: take key, value: Some(PageValue(
-        take stored)), trim: None, prior: None))
+    pages.push_data_row(mut written,
+        format.DataOp(key: take key, value: Some(PageValue(take stored)), trim: None, prior: None))
     let ci = CallInfo(id: CallId(store: id, branch: 0, version: 2), at: wall, seed: 0, trace: None)
     let raw = result.unwrap(encode_commit(ci, mut written, seq, 72))
     if list.len(raw) != 77 {
@@ -220,8 +221,8 @@ pub fn journal_law_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
     result.unwrap(host.sync(mut file))
     result.unwrap(host.close(take file))
     let end_path = result.unwrap(manifest.disk_path("j-", seq, ".end"))
-    result.unwrap(failure_result_from_rep(manifest.disk_write_synced(d, end_path, journal_end_bytes(
-        id, seq, 149))))
+    result.unwrap(failure_result_from_rep(
+        manifest.disk_write_synced(d, end_path, journal_end_bytes(id, seq, 149))))
     let reopened = result.unwrap(open_funded(tasks, d, c, r, options))
     if pages.holder_heads(reopened.holders)[0].head != 2 || pages.holder_heads(
         reopened.holders)[0].at != wall || reopened.accounting.resident != baseline + 94 ||
@@ -235,8 +236,8 @@ pub fn journal_law_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
     result.unwrap(close(take reopened))
     options.resident_limit = baseline + 93
     let mut low = result.unwrap(open_funded(tasks, d, c, r, options))
-    if low.accounting.resident != baseline + 94 || result.unwrap(get(result.unwrap(reader(low,
-        0u64)), snapshot(low), sh, 7)) != Some(70u64) {
+    if low.accounting.resident != baseline + 94 || result.unwrap(
+        get(result.unwrap(reader(low, 0u64)), snapshot(low), sh, 7)) != Some(70u64) {
         return false
     }
     let added = result.unwrap(run(mut low, None, copy_env(table_handle), fn(mut tx, rows) -> Result[
@@ -248,8 +249,8 @@ pub fn journal_law_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
             93 => (),
         _ => return false,
     }
-    if version(snapshot(low)) != 2 || result.unwrap(get(result.unwrap(reader(low, 0u64)), snapshot(
-        low), sh, 8)) != None {
+    if version(snapshot(low)) != 2 || result.unwrap(
+        get(result.unwrap(reader(low, 0u64)), snapshot(low), sh, 8)) != None {
         return false
     }
     result.unwrap(close(take low))
@@ -278,7 +279,7 @@ const JOURNAL_LAW_NAMED_END_CADENCE: journal.JournalCadence = journal.JournalCad
 fn journal_law_await_end(db: Db) -> Result[(), Error] waits {
     let state = disk_state(db)
     journal_barrier(state)
-    match result.unwrap(channel.receive(journal_written(state))) {
+    match result.unwrap(journal_receive_written(state)) {
         Written => Ok(()),
         WriteFailed(problem) => Error(Poisoned(problem)),
     }
@@ -291,50 +292,45 @@ fn journal_legacy_open(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenP
 
 fn journal_worker_case(d: Dir, c: Clock, tasks: Tasks, mode: u64) -> bool waits {
     let id = StoreId(hi: 1, lo: 2)
-    let mut creation = result.unwrap(failure_result_from_rep(journal.disk_creation_block()))
-    let (take segment, take end_file, take header) = result.unwrap(failure_result_from_rep(
-        journal.disk_new_segment(d, c, store_key_to_rep(id), 7, 0, DEFAULT_LOCK_POLL_NS,
-        mut creation)))
-    let (send, receive): (Sender[journal.DirJournalMsg], Receiver[journal.DirJournalMsg]) =
-        channel.new(128)
-    let (acks, received): (Sender[journal.DirAck], Receiver[journal.DirAck]) = channel.new(128)
-    let (ready, waiting): (Sender[Result[(), Capacity]], Receiver[Result[(), Capacity]]) =
-        channel.new(1)
-    let (written_send, written_receive): (Sender[journal.WriteNotice], Receiver[
-        journal.WriteNotice]) = channel.new(2)
-    let (synced_send, _synced): (Sender[()], Receiver[()]) = channel.new(1)
+    let (acks, received): (core.Client[journal.DirAck], Inbox[journal.DirAck]) = result.unwrap(
+        conn.new(128, bytes 0))
+    let (ready, waiting): (core.Client[Result[core.Client[journal.DirJournalMsg], types.Failure]],
+        Inbox[Result[core.Client[journal.DirJournalMsg], types.Failure]]) = result.unwrap(
+        conn.new(1, bytes 0))
+    let (written_send, written_receive): (core.Client[journal.WriteNotice], Inbox[
+        journal.WriteNotice]) = result.unwrap(conn.new(2, bytes 0))
+    let (synced_send, _synced): (core.Client[()], Inbox[()]) = result.unwrap(conn.new(1, bytes 0))
+    let (returned, recycled): (core.Client[()], Inbox[()]) = result.unwrap(conn.new(1, bytes 0))
     let max_bytes = if mode == 2 {
         41u32
     } else {
         100u32
     }
-    let (returned, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
-    let group = journal.group_head(max_bytes * 2, header, take recycled)
-    let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment,
-        end_file: take end_file, returned: take returned, group_bytes: max_bytes, clock: c,
-        cadence: JOURNAL_IMMEDIATE_CADENCE, zero_extension: true, receive: take receive,
-        send: take acks, ready: take ready, written: take written_send, synced: take synced_send)
-    let reserve = journal.journal_group_room(int.widen(max_bytes))
-    let worker = if mode == 0 || mode == 2 {
-        task.spawn(tasks, bytes reserve + 65536, take input, journal_worker_zero)
-    } else {
-        task.spawn(tasks, bytes reserve + 65536, take input, journal.journal_worker)
-    }
-    result.unwrap(result.unwrap(channel.receive(waiting)))
-    let first = journal_empty_commit(format.DiskContext(store: store_key_to_rep(id), role: 2,
-        seq: 7), 72, 1)
+    let group_bytes = max_bytes * 2
+    let group = journal.group_head(group_bytes, take recycled)
+    let input = journal.LogUnitStart(d: d, clock: c, store: store_key_to_rep(id), seq: 7,
+        prev_end: 0, poll_ns: DEFAULT_LOCK_POLL_NS, group_bytes: group_bytes,
+        cadence: JOURNAL_IMMEDIATE_CADENCE, zero_extension: true, acks: take acks,
+        ready: take ready, written: take written_send, synced: take synced_send,
+        returned: take returned)
+    let grant = journal.log_unit_grant(int.widen(group_bytes)) + 65536
+    let worker = result.unwrap(
+        task.spawn_unit(tasks, bytes grant, take input, journal.log_unit_worker))
+    let send = result.unwrap(result.unwrap(conn.receive(waiting)))
+    let first = journal_empty_commit(
+        format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7), 72, 1)
     result.unwrap(journal.append_frame(group, send, take first, 1))
     if mode == 1 {
         // A standalone call hands each frame over alone.
         result.unwrap(journal.seal_group(group, send, true))
     }
     if mode == 3 {
-        let (take rotated, take rotated_end, take rotated_header) = result.unwrap(
-            failure_result_from_rep(journal.disk_new_segment(d, c, store_key_to_rep(id), 8, 114,
-            DEFAULT_LOCK_POLL_NS, mut creation)))
         result.unwrap(journal.seal_group(group, send, true))
-        journal.reset_header(group, take rotated_header)
-        result.unwrap(channel.send(send, Rotate(take rotated, take rotated_end)))
+        result.unwrap(conn.send(send, Rotate(8, 114)))
+        match result.unwrap(conn.receive(written_receive)) {
+            Written => (),
+            _ => return false,
+        }
     }
     let startup_frames = if mode == 4 {
         2u64
@@ -352,8 +348,8 @@ fn journal_worker_case(d: Dir, c: Clock, tasks: Tasks, mode: u64) -> bool waits 
         } else {
             72 + (head - 1) * 42
         }
-        let raw = journal_empty_commit(format.DiskContext(store: store_key_to_rep(id), role: 2,
-            seq: seq), offset, head)
+        let raw = journal_empty_commit(
+            format.DiskContext(store: store_key_to_rep(id), role: 2, seq: seq), offset, head)
         result.unwrap(journal.append_frame(group, send, take raw, head))
         if mode == 1 {
             result.unwrap(journal.seal_group(group, send, true))
@@ -362,24 +358,26 @@ fn journal_worker_case(d: Dir, c: Clock, tasks: Tasks, mode: u64) -> bool waits 
     let mut previously_acked = 0u64
     if mode == 4 {
         result.unwrap(journal.seal_group(group, send, true))
-        match result.unwrap(channel.receive(received)) {
+        match result.unwrap(conn.receive(received)) {
             DirJournaled(2, 84) => {},
             _ => return false
         }
         for head in 3u64 .. 5 {
-            let raw = journal_empty_commit(format.DiskContext(store: store_key_to_rep(id), role: 2,
-                seq: 7), 72 + (head - 1) * 42, head)
+            let raw = journal_empty_commit(
+                format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7), 72 + (head - 1) *
+                42, head)
             result.unwrap(journal.append_frame(group, send, take raw, head))
         }
         result.unwrap(journal.seal_group(group, send, true))
-        match result.unwrap(channel.receive(received)) {
+        match result.unwrap(conn.receive(received)) {
             DirJournaled(4, 168) => {},
             _ => return false
         }
         // Another batch after the worker goes back to receive.
         for head in 5u64 .. 7 {
-            let raw = journal_empty_commit(format.DiskContext(store: store_key_to_rep(id), role: 2,
-                seq: 7), 72 + (head - 1) * 42, head)
+            let raw = journal_empty_commit(
+                format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 7), 72 + (head - 1) *
+                42, head)
             result.unwrap(journal.append_frame(group, send, take raw, head))
         }
         previously_acked = 4
@@ -391,7 +389,7 @@ fn journal_worker_case(d: Dir, c: Clock, tasks: Tasks, mode: u64) -> bool waits 
     let mut final_number = previously_acked
     let mut final_bytes = previously_acked * 42
     // Unbounded: drains the messages already queued, which senders may still add to.
-    while let Ok(ack) = channel.try_receive(received) forever {
+    while let Ok(ack) = conn.try_receive(received) forever {
         match ack {
             DirJournaled(n, bytes_out) => {
                 group_count += 1
@@ -501,8 +499,8 @@ pub fn journal_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
         return false
     }
     if result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, 7)) != Some(
-        70u64) || result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh,
-        8)) != Some(80u64) {
+        70u64) || result.unwrap(
+        get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, 8)) != Some(80u64) {
         return false
     }
     let path = result.unwrap(manifest.disk_path("j-", before, ""))
@@ -517,8 +515,8 @@ pub fn journal_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     result.unwrap(close(take reopened))
     let final_db = result.unwrap(open_funded(tasks, d, c, r, options))
     if result.unwrap(get(result.unwrap(reader(final_db, 0u64)), snapshot(final_db), sh, 7)) != Some(
-        70u64) || result.unwrap(get(result.unwrap(reader(final_db, 0u64)), snapshot(final_db), sh,
-        8)) != Some(80u64) {
+        70u64) || result.unwrap(
+        get(result.unwrap(reader(final_db, 0u64)), snapshot(final_db), sh, 8)) != Some(80u64) {
         return false
     }
     result.unwrap(close(take final_db))
@@ -537,9 +535,9 @@ fn journal_test_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] 
 pub fn journal_law_end_storage(d: Dir) -> bool waits {
     let id = StoreId(hi: 1, lo: 2)
     let mut scratch = result.unwrap(journal.journal_buffers())
-    for seq in[7u64, 257u64] {
-        let mut file = result.unwrap(host.open(d, result.unwrap(manifest.disk_path("j-", seq,
-            ".end")), Durable))
+    for seq in [7u64, 257u64] {
+        let mut file = result.unwrap(
+            host.open(d, result.unwrap(manifest.disk_path("j-", seq, ".end")), Durable))
         let attempt = bound bytes 0 {
             failure_result_from_rep(journal.journal_write_end(store_key_to_rep(id), seq, 198,
                 mut file, mut scratch.end_bytes, mut scratch.binding))
@@ -564,17 +562,6 @@ fn journal_test_end_storage(d: Dir) -> Result[(), ()] waits {
     } else {
         Error(())
     }
-}
-
-// The law alone gives the running loop zero new bytes after its startup.
-// Production reserves its root once and relies on the preallocated buffers.
-fn journal_worker_zero(take input: journal.JournalWorker) -> Result[(), types.Failure] waits {
-    let reserved = types.capacity(journal.journal_buffers())?
-    let _ = channel.send(input.ready, Ok(()))
-    let attempt = bound bytes 0 {
-        journal.journal_loop(take input, take reserved)
-    }
-    types.capacity(take attempt)?
 }
 
 // STORE-SPEC §1.8: issuer, length, subject, and two BE u64s.
@@ -608,8 +595,8 @@ fn journal_test_fork_exports(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let (beta, _) = deploy_result(fork(mut db, "beta", parent))?
     let mut attempt: Bytes = list.with_capacity(16)
     list.fill(mut attempt, 16, 1u8)
-    let fork_only = begin_export_copy(mut db, scratch, result.unwrap(failure_result_from_rep(
-        types.copied(attempt))), 0)?
+    let fork_only = begin_export_copy(mut db, scratch,
+        result.unwrap(failure_result_from_rep(types.copied(attempt))), 0)?
     let exported = export_copy(take fork_only)?
     let opened = open_export_funded(exported.dir, c, attempt, options)?
     if pages.holder_next_branch(opened.db.holders) != 2 || pages.holder_heads(
@@ -631,17 +618,17 @@ fn journal_test_fork_exports(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     if !fixture_reply_present(db, 0) || !fixture_reply_present(db, 1) {
         return Error(ExportMismatch)
     }
-    let calls = begin_export_copy(mut db, scratch, result.unwrap(failure_result_from_rep(
-        types.copied(attempt))), 0)?
+    let calls = begin_export_copy(mut db, scratch,
+        result.unwrap(failure_result_from_rep(types.copied(attempt))), 0)?
     let _ = deploy_result(checkpoint(mut db))?
     let saved_calls = export_copy(take calls)?
     // HEADER(72), put(77), FORK(46), then two reply frames of 137 bytes.
     // Each reply frame has a 26-byte stream key and a 60-byte AH3 stream value:
     // 16 + 21 + 5 + (1 + 4 + 26 + 4 + 60) = 137.
-    let name = deploy_result(failure_result_from_rep(types.capacity(manifest.disk_path("j-",
-        saved_calls.stamp.terminal, ""))))?
-    let wire = deploy_result(failure_result_from_rep(manifest.disk_read_file(saved_calls.dir, name,
-        469)))?
+    let name = deploy_result(failure_result_from_rep(
+        types.capacity(manifest.disk_path("j-", saved_calls.stamp.terminal, ""))))?
+    let wire = deploy_result(
+        failure_result_from_rep(manifest.disk_read_file(saved_calls.dir, name, 469)))?
     if list.len(wire) != 469 || format.read_le(wire, 149, 2) != 19 || format.read_le(wire, 195,
         2) != 17 || format.read_le(wire, 211, 4) != 0 || format.read_le(wire, 332, 2) != 17 ||
         format.read_le(wire, 348, 4) != 1 || format.read_le(wire, 215, 8) != 3 || format.read_le(
@@ -649,10 +636,10 @@ fn journal_test_fork_exports(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
         return Error(ExportMismatch)
     }
     release_export(mut db, attempt)
-    let cover_copy = begin_export_copy(mut db, scratch, result.unwrap(failure_result_from_rep(
-        types.copied(attempt))), 0)?
+    let cover_copy = begin_export_copy(mut db, scratch,
+        result.unwrap(failure_result_from_rep(types.copied(attempt))), 0)?
     let covered_export = export_copy(take cover_copy)?
-    for image in[saved_calls.dir, covered_export.dir] {
+    for image in [saved_calls.dir, covered_export.dir] {
         let recovered_image = open_export_funded(image, c, attempt, options)?
         if pages.holder_next_branch(recovered_image.db.holders) != 2 || pages.holder_heads(
             recovered_image.db.holders)[0].head != 3 || pages.holder_heads(
@@ -663,8 +650,9 @@ fn journal_test_fork_exports(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
             return Error(ExportMismatch)
         }
         let recovered_beta = deploy_result(snapshot_of(recovered_image.db, beta))?
-        if deploy_result(get(result.unwrap(reader(recovered_image.db, 0u64)), recovered_beta, rows,
-            1))? != Some(11u64) {
+        if deploy_result(
+            get(result.unwrap(reader(recovered_image.db, 0u64)), recovered_beta, rows, 1))? != Some(
+            11u64) {
             return Error(ExportMismatch)
         }
     }
@@ -688,8 +676,8 @@ fn journal_test_fork_cost(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     if !typed_put(mut db, rows, 0, 2) || !typed_put(mut db, rows, 0, 3) {
         return Error(Foreign)
     }
-    let preceding = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,
-        0))
+    let preceding = Ticket(store: db.store, open: open_number(db),
+        mark: Journal(db.frame_seq, 0, 0))
     durable(mut db, preceding)?
     let before = accounts(db)
     let old_generation = db.accounting.checkpointed
@@ -738,8 +726,8 @@ fn fork_test_append(d: Dir, store: StoreId, seq: u64, offset: u64, id: u64, name
     (), Error] waits {
     let path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", seq, "")))?
     let ctx = format.DiskContext(store: store_key_to_rep(store), role: 2, seq: seq)
-    let raw = failure_result_from_rep(types.capacity(format.disk_seal(ctx, offset, 19, 1,
-        fork_test_payload(id, name))))?
+    let raw = failure_result_from_rep(
+        types.capacity(format.disk_seal(ctx, offset, 19, 1, fork_test_payload(id, name))))?
     let mut file = failure_result_from_rep(manifest.disk_io(host.open(d, path, ReadWrite)))?
     if let Error(failure) = host.write_at(mut file, offset, raw) {
         return Error(Io(failure.error))
@@ -760,8 +748,8 @@ fn journal_test_fork_identity(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     close(take initial)?
     let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     page_record.next_branch = 4294967295
-    failure_result_from_rep(manifest.disk_publish_manifest(root, store_key_to_rep(store),
-        page_record))?
+    failure_result_from_rep(
+        manifest.disk_publish_manifest(root, store_key_to_rep(store), page_record))?
     let mut exhausted = open_funded(tasks, root, c, r, options)?
     let saved = snapshot(exhausted)
     match fork(mut exhausted, "exhausted", saved) {

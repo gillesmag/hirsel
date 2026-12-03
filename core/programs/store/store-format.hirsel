@@ -206,6 +206,21 @@ pub fn seal_frame_at(mut out: Bytes, start: u64, ctx: DiskContext, offset: u64) 
     Ok(())
 }
 
+// Seals frame bytes in out[start..end] using pre-allocated 33-byte schema_binding.
+pub fn seal_frame_with_binding(mut out: Bytes, start: u64, end: u64, ctx: DiskContext, offset: u64,
+    mut schema_binding: Bytes) noalloc {
+    list.set_word_le(mut schema_binding, 0, ctx.store.hi)
+    list.set_word_le(mut schema_binding, 8, ctx.store.lo)
+    schema_binding[16] = ctx.role
+    list.set_word_le(mut schema_binding, 17, ctx.seq)
+    list.set_word_le(mut schema_binding, 25, offset)
+    let mut state = std.check.start()
+    std.check.add(mut state, schema_binding, 0, BINDING_BYTES)
+    std.check.add(mut state, out, start, start + 8)
+    std.check.add(mut state, out, start + 16, end)
+    list.set_word_le(mut out, start + 8, std.check.finish(state))
+}
+
 pub fn disk_check(ctx: DiskContext, offset: u64, head: Bytes, payload: Bytes) -> Result[u64,
     Capacity] {
     let mut state = disk_check_start(ctx, offset, head)?
@@ -601,8 +616,8 @@ pub fn stream_xindex_encode(mut raw: Bytes, sid: types.HostStreamIdRep, inc: u64
         payload_len += 36 + string.byte_len(p.prefix)
     }
     if payload_len > STREAM_XINDEX_LIMIT {
-        return Error(Full(Allocation(Capacity(requested: payload_len,
-            available: STREAM_XINDEX_LIMIT))))
+        return Error(
+            Full(Allocation(Capacity(requested: payload_len, available: STREAM_XINDEX_LIMIT))))
     }
     let needed = 72 + 16 + payload_len + BINDING_BYTES
     types.capacity(list.try_reserve(mut raw, needed))?
@@ -745,8 +760,9 @@ pub fn refill_journal_chunk(mut input: JournalInput, path: String, offset: u64) 
                 return Error(disk_fault(path, base, Order))
             }
             let hi = base + order.min(list.capacity(input.chunk), size - base)
-            let req = s3.GetRange(key: string.from(path), lo: base, hi, buffer: replace(
-                mut input.chunk, list.new()), deadline: s3.opener_deadline_ms(reader, op_ms))
+            let req = s3.GetRange(key: string.from(path), lo: base, hi,
+                buffer: replace(mut input.chunk, list.new()),
+                deadline: s3.opener_deadline_ms(reader, op_ms))
             let (take got, take raw) = s3.read_range(reader, take req)
             input.chunk = take raw
             let meta = (take got) ?=> Remote

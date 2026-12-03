@@ -4,8 +4,8 @@ pub fn journal_law_call_vector() -> bool {
     list.fill(mut value, 32, 4u8)
     let key = result.unwrap(failure_result_from_rep(catalog.logical_key(1, types.key_word(7))))
     let mut data: pages.DataRows = pages.new_data_rows()
-    pages.push_data_row(mut data, format.DataOp(key: take key, value: Some(PageValue(take value)),
-        trim: None, prior: None))
+    pages.push_data_row(mut data,
+        format.DataOp(key: take key, value: Some(PageValue(take value)), trim: None, prior: None))
     let mut stream_value: Bytes = list.new()
     // AH3: position, request digest, reply_max 8, an empty entry key, then an 8-byte reply.
     result.unwrap(format.le(mut stream_value, 1, 8))
@@ -15,14 +15,15 @@ pub fn journal_law_call_vector() -> bool {
     list.fill(mut stream_value, 8, 3u8)
     let stream = law_stream_bytes(b"stream00", 0u64)
     let mut streams: pages.DataRows = pages.new_data_rows()
-    pages.push_data_row(mut streams, format.DataOp(key: result.unwrap(failure_result_from_rep(
-        types.copied(stream))), value: Some(PageValue(take stream_value)), trim: None, prior: None))
+    pages.push_data_row(mut streams, format.DataOp(
+        key: result.unwrap(failure_result_from_rep(types.copied(stream))),
+        value: Some(PageValue(take stream_value)), trim: None, prior: None))
     let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 257), at: 1234,
         seed: 0, trace: None)
     let raw = result.unwrap(encode_sections(ci, mut data, streams, 7, 72))
     // L29 (d): 101 bytes for data, then a 100-byte Streams section (AH3 value of 60).
     // Independently sealed with libxxhash XXH3.
-    let expected: Inline[u8, 201] =[17, 0, 1, 0, 185, 0, 0, 0, 84, 90, 255, 126, 1, 139, 127, 152,
+    let expected: Inline[u8, 201] = [17, 0, 1, 0, 185, 0, 0, 0, 84, 90, 255, 126, 1, 139, 127, 152,
         0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 210, 4, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 1, 12, 0, 0,
         0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 34, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4, 4, 4,
         4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 0, 0, 0, 1,
@@ -86,11 +87,12 @@ fn journal_fixture_reply(mut db: Db, i: u64) -> Result[Ticket, Error] waits {
     result.unwrap(format.le(mut value, 0, 4))
     list.fill(mut value, 8u64, 3u8)
     let mut streams: pages.DataRows = pages.new_data_rows()
-    pages.push_data_row(mut streams, format.DataOp(key: result.unwrap(failure_result_from_rep(
-        types.copied(stream))), value: Some(PageValue(take value)), trim: None, prior: None))
-    let ci = call_info(db.store, pages.holder_heads(db.holders)[i].id, pages.holder_heads(
-        db.holders)[i].head + 1, pages.holder_heads(db.holders)[i].at + 1, pages.holder_heads(
-        db.holders)[i].at)
+    pages.push_data_row(mut streams, format.DataOp(
+        key: result.unwrap(failure_result_from_rep(types.copied(stream))),
+        value: Some(PageValue(take value)), trim: None, prior: None))
+    let ci = call_info(db.store, pages.holder_heads(db.holders)[i].id,
+        pages.holder_heads(db.holders)[i].head + 1, pages.holder_heads(db.holders)[i].at + 1,
+        pages.holder_heads(db.holders)[i].at)
     let mut data: pages.DataRows = pages.new_data_rows()
     let raw = result.unwrap(encode_sections(ci, mut data, streams, file_seq(db), file_end(db)))
     let size = list.len(raw)
@@ -98,9 +100,9 @@ fn journal_fixture_reply(mut db: Db, i: u64) -> Result[Ticket, Error] waits {
         let payload = list.slice(raw, 16, size)
         result.unwrap(journal_decode_commit("fixture", payload))
     }
-    let mut replay = failure_result_from_rep(pager.journal_replay(failure_result_from_rep(
-        types.capacity(current_state(db)))?, pages.holder_next_node(db.holders), limits_to_rep(
-        db.limits)))?
+    let mut replay = failure_result_from_rep(pager.journal_replay(
+        failure_result_from_rep(types.capacity(current_state(db)))?,
+        pages.holder_next_node(db.holders), limits_to_rep(db.limits)))?
     result.unwrap(journal_apply("fixture", mut replay, Commit(take commit)))
     let roots = pages.share_roots(replay.state.tips[i].roots)
     let old_bytes = manifest.keyed_root_record_bytes(pages.holder_heads(db.holders)[i].roots.keyed)
@@ -111,8 +113,8 @@ fn journal_fixture_reply(mut db: Db, i: u64) -> Result[Ticket, Error] waits {
     db.accounting.changes += 1
     db.accounting.resident = result.unwrap(pages.state_account(replay.state))
     db.frame_seq += 1
-    let commit_ticket = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq,
-        0, 0))
+    let commit_ticket = Ticket(store: db.store, open: open_number(db),
+        mark: Journal(db.frame_seq, 0, 0))
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         advance_frame_offset(mut state, size)
     })
@@ -156,7 +158,7 @@ fn journal_mark(t: Ticket) -> u64 {
 // dropped on Aborted with a reply (abort_drops_call); a settle that
 // re-encodes the data section only, so the reply and CALL are gone at reopen.
 pub fn journal_law_streams(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    for different in[false, true] {
+    for different in [false, true] {
         if !journal_fold_case(disk_test_directory(d), c, r, tasks, different) {
             return false
         }
@@ -379,8 +381,8 @@ fn journal_ack_options() -> OpenPlan {
 }
 
 pub fn journal_law_ack_channel(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut db = result.unwrap(open_funded(tasks, disk_test_directory(d), c, r,
-        journal_ack_options()))
+    let mut db = result.unwrap(
+        open_funded(tasks, disk_test_directory(d), c, r, journal_ack_options()))
     result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     for k in 0u64 .. 8 {
@@ -432,15 +434,13 @@ fn journal_test_ack_channel(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
 fn journal_failure_notice(db: Db) -> Option[IoError] {
     let mut found: Option[IoError] = None
     if let Some(disk) = db.disk {
-        let receiver = journal_written(disk)
-        if let Ok(WriteFailed(e)) = channel.try_receive(receiver) {
+        if let Ok(WriteFailed(e)) = journal_try_receive_written(disk) {
             found = Some(e)
         }
     }
     if let Some(e) = found {
         if let Some(disk) = db.disk {
-            let sender = journal_written_send(disk)
-            let _ = channel.try_send(sender, WriteFailed(e))
+            journal_requeue_written(disk, WriteFailed(e))
         }
     }
     found
@@ -481,19 +481,17 @@ pub fn journal_law_rotation(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool w
     if queue_accounting(disk_state(db)).journaled != wanted {
         return false
     }
-    let header = option.unwrap(result.unwrap(failure_result_from_rep(manifest.journal_header(d,
-        store_key_to_rep(db.store), previous_seq + 1, None))))
+    let header = option.unwrap(result.unwrap(failure_result_from_rep(
+        manifest.journal_header(d, store_key_to_rep(db.store), previous_seq + 1, None))))
     if header.prev_end != pending_end {
         return false
     }
     result.unwrap(durable(mut db, cut))
     if let Some(disk) = db.disk {
-        let sender = journal.dir_sender(dir_state(disk))
-        result.unwrap(channel.send(sender, Barrier))
+        result.unwrap(journal_send_barrier(disk))
     }
     if let Some(disk) = db.disk {
-        let receiver = journal_written(disk)
-        match result.unwrap(channel.receive(receiver)) {
+        match result.unwrap(journal_receive_written(disk)) {
             Written => {},
             _ => return false
         }
@@ -553,7 +551,7 @@ pub fn journal_law_changes_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks)
     if list.len(found) != 3 {
         return false
     }
-    let keys: Inline[u64, 3] =[0, 1, 3]
+    let keys: Inline[u64, 3] = [0, 1, 3]
     for i in 0u64 .. 3 {
         let mut key: Bytes = list.with_capacity(12)
         list.fill(mut key, 3, 0u8)
@@ -660,8 +658,8 @@ fn journal_boundary_case(d: Dir, c: Clock, r: Random, tasks: Tasks, final_item: 
             result.unwrap(durable(mut db, x.ticket))
         },
         Aborted(Undone(value: Limit(Transaction), ticket: None)) => if accepted ||
-            pages.holder_heads(db.holders)[0].head != 1 || page_row_count(pages.holder_heads(
-            db.holders)[0].roots.collections) != 0 {
+            pages.holder_heads(db.holders)[0].head != 1 || page_row_count(
+            pages.holder_heads(db.holders)[0].roots.collections) != 0 {
             return false
         },
         _ => return false
@@ -704,8 +702,8 @@ fn journal_boundary_case(d: Dir, c: Clock, r: Random, tasks: Tasks, final_item: 
     }
     if accepted {
         for k in 0u64 .. 16 {
-            let found = option.unwrap(result.unwrap(get_raw(snapshot(reopened), 1, types.key_word(
-                k))))
+            let found = option.unwrap(
+                result.unwrap(get_raw(snapshot(reopened), 1, types.key_word(k))))
             let expected_size = if k == 15 {
                 final_item
             } else {

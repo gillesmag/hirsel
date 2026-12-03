@@ -499,9 +499,14 @@ fn ready_through_waiters_wakes_only_owner_at_scale() {
             delivers: 0,
         };
         homes.input().cast::<*mut Probe>().write(&raw mut probe);
-        let Turn::Done(result) =
-            run.turn::<false>(&spill, &mut context, &homes, &mut bindings, Some(first), owner)
-        else {
+        let Turn::Done(result) = run.turn::<false>(
+            &spill,
+            &mut context,
+            &homes,
+            &mut bindings,
+            Some(first),
+            owner,
+        ) else {
             panic!("non-vacating run parked");
         };
         assert_eq!(result.unwrap(), 0);
@@ -534,7 +539,10 @@ fn ready_through_waiters_wakes_only_owner_at_scale() {
         .iter()
         .filter(|s| s.waiter().tokens_pending())
         .count();
-    assert_eq!(extra_wakes, 0, "stale or unknown token woke sibling waiters");
+    assert_eq!(
+        extra_wakes, 0,
+        "stale or unknown token woke sibling waiters"
+    );
     // Unregister remaining waiters cleanly.
     probe.siblings.clear();
     drop(replacement);

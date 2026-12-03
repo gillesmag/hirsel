@@ -3,17 +3,17 @@ fn plan_paged_lists(mut known: manifest.PageLocations, installed: manifest.Paged
     first_pack: u64, cap: u64, issued: core.Cell[u64], relocated: Option[View[core.Log[bool]]],
     damaged: Map[u64, ()]) -> Result[manifest.ListLayout, Error] {
     let mut pack_root = arc.share(installed.packs)
-    let data_retired = failure_result_from_rep(manifest.edit_pack_list(mut pack_root, known,
-        queue.retiring, issued))?
+    let data_retired = failure_result_from_rep(
+        manifest.edit_pack_list(mut pack_root, known, queue.retiring, issued))?
     failure_result_from_rep(manifest.change_list_root(mut known, installed.packs, pack_root, 0))?
     let mut deferred_root = arc.share(installed.deferred)
-    let deferred_next = failure_result_from_rep(manifest.edit_deferred_list(mut deferred_root,
-        installed.deferred_next, queue, issued))?
-    failure_result_from_rep(manifest.change_list_root(mut known, installed.deferred, deferred_root,
-        2))?
+    let deferred_next = failure_result_from_rep(
+        manifest.edit_deferred_list(mut deferred_root, installed.deferred_next, queue, issued))?
+    failure_result_from_rep(
+        manifest.change_list_root(mut known, installed.deferred, deferred_root, 2))?
     let lineage_root = failure_result_from_rep(manifest.plan_lineage_root(installed, rows, issued))?
-    failure_result_from_rep(manifest.change_list_root(mut known, installed.lineage, lineage_root,
-        3))?
+    failure_result_from_rep(
+        manifest.change_list_root(mut known, installed.lineage, lineage_root, 3))?
     let moves = if let Some(observed) = relocated {
         let chosen = disk_allocation(scoped fn() -> Result[Map[u64, ()], Error] {
             Ok(manifest.relocation_ancestors(known, manifest.moved_frames(known, true, damaged)))
@@ -36,8 +36,8 @@ fn plan_paged_lists(mut known: manifest.PageLocations, installed: manifest.Paged
     manifest.plan_tree_frames(known, moves, deferred_root, mut emission)
     manifest.plan_tree_frames(known, moves, lineage_root, mut emission)
     let Some(carried_files) = carried else {
-        let pack_plan = failure_result_from_rep(manifest.layout_packs(manifest.page_frames(
-            emission), 2, first_pack, cap))?
+        let pack_plan = failure_result_from_rep(
+            manifest.layout_packs(manifest.page_frames(emission), 2, first_pack, cap))?
         failure_result_from_rep(manifest.apply_pack_layout(mut known, pack_plan))?
         let roots = manifest.PagedLists(packs: take pack_root, deferred: take deferred_root,
             deferred_next: deferred_next, lineage: take lineage_root, rows: clone(rows))
@@ -57,8 +57,8 @@ fn plan_paged_lists(mut known: manifest.PageLocations, installed: manifest.Paged
         list.push(mut removals, seq)
     }
     list.sort_ordered(mut removals)
-    let pack_plan = failure_result_from_rep(manifest.layout_packs(manifest.page_frames(emission), 2,
-        first_pack, cap))?
+    let pack_plan = failure_result_from_rep(
+        manifest.layout_packs(manifest.page_frames(emission), 2, first_pack, cap))?
     failure_result_from_rep(manifest.apply_pack_layout(mut known, pack_plan))?
     Ok(manifest.ListLayout(roots: manifest.PagedLists(packs: take pack_root,
         deferred: take deferred_root, deferred_next: deferred_next, lineage: take lineage_root,
@@ -79,10 +79,10 @@ fn plan_page_cut(base: manifest.PageRetryBase, holders: List[manifest.HeldPage],
         for held in holders {
             manifest.plan_tree_frames(base.locations, marks, held.root, mut emission)
         }
-        let blobs = failure_result_from_rep(manifest.layout_packs(manifest.blob_frames(emission), 1,
-            first_pack, cap))?
-        let data_pages = failure_result_from_rep(manifest.layout_packs(manifest.page_frames(
-            emission), 0, blobs.next_pack, cap))?
+        let blobs = failure_result_from_rep(
+            manifest.layout_packs(manifest.blob_frames(emission), 1, first_pack, cap))?
+        let data_pages = failure_result_from_rep(
+            manifest.layout_packs(manifest.page_frames(emission), 0, blobs.next_pack, cap))?
         let mut candidate = manifest.share_page_locations(base.locations)
         failure_result_from_rep(manifest.apply_pack_layout(mut candidate, blobs))?
         failure_result_from_rep(manifest.apply_pack_layout(mut candidate, data_pages))?
@@ -113,12 +113,11 @@ fn disk_wait_cut(db: Db, generation: u64) -> Result[(), Error] {
     Ok(())
 }
 
-fn disk_rotate(mut db: Db, id: StoreId, seq: u64, previous: u64) -> Result[(), Error] waits {
-    let c = db.clock
+fn disk_rotate(mut db: Db, _id: StoreId, seq: u64, previous: u64) -> Result[(), Error] waits {
     let closed = match db.disk {
         Some(mut storage) => match storage.backend {
-            DirBackend(mut directory) => failure_result_from_rep(journal.rotate(mut directory, c,
-                store_key_to_rep(id), seq, previous))?,
+            DirBackend(mut directory) => failure_result_from_rep(
+                journal.rotate(mut directory, seq, previous))?,
             ObjectBackend(_) => return Error(Unsupported(1)),
         },
         None => return Error(Foreign),
@@ -137,10 +136,11 @@ fn disk_rotate(mut db: Db, id: StoreId, seq: u64, previous: u64) -> Result[(), E
 fn cut_page_base(db: Db, holders: List[manifest.HeldPage], staged: pager.TieredCutStage) -> Result[
     manifest.PageRetryBase, Error] {
     let emitted_blobs = failure_result_from_rep(pager.emitted_blob_packs(staged))?
-    let mut base = failure_result_from_rep(manifest.direct_page_retry_base(disk_state(db).packs,
-        holders, staged.roots, emitted_blobs))?
-    failure_result_from_rep(manifest.adopt_direct_packs(mut base.locations, disk_state(db).packs,
-        staged.direct))?
+    let mut base = failure_result_from_rep(
+        manifest.direct_page_retry_base(disk_state(db).packs, holders, staged.roots,
+        emitted_blobs))?
+    failure_result_from_rep(
+        manifest.adopt_direct_packs(mut base.locations, disk_state(db).packs, staged.direct))?
     failure_result_from_rep(pager.list_tiered_cut(mut base.locations, staged))?
     Ok(take base)
 }

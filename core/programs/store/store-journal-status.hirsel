@@ -69,7 +69,7 @@ fn journal_barrier(state: DiskState) waits {
     match state.backend {
         DirBackend(directory) => {
             let _ = journal.submit_group(directory, true)
-            let _ = channel.send(journal.dir_sender(directory), Barrier)
+            let _ = conn.send(journal.dir_sender(directory), Barrier)
         },
         ObjectBackend(writer) => {
             let _ = channel.send(object_writer.sender(writer), Barrier)
@@ -77,17 +77,51 @@ fn journal_barrier(state: DiskState) waits {
     }
 }
 
-fn journal_written(state: DiskState) -> View[Receiver[journal.WriteNotice]] in state {
+fn journal_send_barrier(state: DiskState) -> Result[(), ()] waits {
     match state.backend {
-        DirBackend(directory) => journal.dir_written(directory),
-        ObjectBackend(queue) => object_writer.write_notices(queue),
+        DirBackend(directory) => match conn.send(journal.dir_sender(directory), Barrier) {
+            Ok(()) => Ok(()),
+            Error(_) => Error(()),
+        },
+        ObjectBackend(writer) => match channel.send(object_writer.sender(writer), Barrier) {
+            Ok(()) => Ok(()),
+            Error(_) => Error(()),
+        },
     }
 }
 
-fn journal_written_send(state: DiskState) -> View[Sender[journal.WriteNotice]] in state {
+fn journal_receive_written(state: DiskState) -> Result[journal.WriteNotice, ReceiveError] waits {
     match state.backend {
-        DirBackend(directory) => journal.dir_written_send(directory),
-        ObjectBackend(queue) => object_writer.write_notice_sender(queue),
+        DirBackend(directory) => match conn.receive(journal.dir_written(directory)) {
+            Ok(notice) => Ok(notice),
+            Error(_) => Error(Closed),
+        },
+        ObjectBackend(queue) => match channel.receive(object_writer.write_notices(queue)) {
+            Ok(notice) => Ok(notice),
+            Error(_) => Error(Closed),
+        },
+    }
+}
+
+fn journal_try_receive_written(state: DiskState) -> Result[journal.WriteNotice, ReceiveError] {
+    match state.backend {
+        DirBackend(directory) => match conn.try_receive(journal.dir_written(directory)) {
+            Ok(notice) => Ok(notice),
+            Error(Empty) => Error(Empty),
+            Error(_) => Error(Closed),
+        },
+        ObjectBackend(queue) => channel.try_receive(object_writer.write_notices(queue)),
+    }
+}
+
+fn journal_requeue_written(state: DiskState, notice: journal.WriteNotice) {
+    match state.backend {
+        DirBackend(directory) => {
+            let _ = conn.try_send(journal.dir_written_send(directory), notice)
+        },
+        ObjectBackend(queue) => {
+            let _ = channel.try_send(object_writer.write_notice_sender(queue), notice)
+        },
     }
 }
 
@@ -100,9 +134,10 @@ fn dir_ack(ack: journal.DirAck) -> JournalAck {
 
 fn try_journal_receive(state: DiskState) -> Result[JournalAck, ReceiveError] {
     match state.backend {
-        DirBackend(directory) => match channel.try_receive(journal.dir_acks(directory)) {
+        DirBackend(directory) => match conn.try_receive(journal.dir_acks(directory)) {
             Ok(ack) => Ok(dir_ack(ack)),
-            Error(e) => Error(e),
+            Error(Empty) => Error(Empty),
+            Error(_) => Error(Closed),
         },
         ObjectBackend(queue) => match channel.try_receive(object_writer.ack_receiver(queue)) {
             Ok(take ack) => Ok(ObjectAck(take ack)),
@@ -124,7 +159,7 @@ fn durable_latch_error(take e: Error) -> Error {
 // Broken) is a terminal failure: the place stops, unacked sequences unanswered.
 fn journal_receive(db: Db) -> JournalAck waits {
     match disk_state(db).backend {
-        DirBackend(directory) => match channel.receive(journal.dir_acks(directory)) {
+        DirBackend(directory) => match conn.receive(journal.dir_acks(directory)) {
             Ok(ack) => dir_ack(ack),
             Error(_) => Broken(Closed),
         },
@@ -349,8 +384,8 @@ fn drain_close_journal(mut db: Db) -> Result[(), Error] waits {
     if let Some(_) = journal_poison(db) {
         return Ok(())
     }
-    let last_frame = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,
-        0))
+    let last_frame = Ticket(store: db.store, open: open_number(db),
+        mark: Journal(db.frame_seq, 0, 0))
     durable(mut db, last_frame)
 }
 
@@ -404,10 +439,10 @@ pub fn close(take db: Db) -> Result[(), Error] waits {
         None => None,
     }
     match take backend {
-        ObjectBackend(take writer) => failure_result_from_rep(object_writer.close_worker(
-            take writer, take prior)),
-        DirBackend(take directory) => failure_result_from_rep(journal.close_directory(
-            take directory, take prior)),
+        ObjectBackend(take writer) => failure_result_from_rep(
+            object_writer.close_worker(take writer, take prior)),
+        DirBackend(take directory) => failure_result_from_rep(
+            journal.close_directory(take directory, take prior)),
     }
 }
 

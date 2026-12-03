@@ -30,11 +30,12 @@ fn journal_test_fork_preparation(c: Clock, d: Dir, r: Random, tasks: Tasks) -> R
     close(take mem)?
     let root = disk_test_directory(d)
     let mut db = open_funded(tasks, root, c, r, journal_crash_options())?
-    let (take sender, take receiver): (Sender[journal.DirJournalMsg], Receiver[
-        journal.DirJournalMsg]) = channel.new(1)
+    let (take sender, take receiver): (core.Client[journal.DirJournalMsg], Inbox[
+        journal.DirJournalMsg]) = result.unwrap(conn.new(1, bytes 65536))
     let _ = take receiver
     let original = write_disk(mut db.disk, take sender, scoped fn(mut state: DiskState,
-        take disconnected: Sender[journal.DirJournalMsg]) -> Sender[journal.DirJournalMsg] {
+        take disconnected: core.Client[journal.DirJournalMsg]) -> core.Client[
+        journal.DirJournalMsg] {
         match state.backend {
             DirBackend(mut directory) => journal.replace_sender(mut directory, take disconnected),
             ObjectBackend(_) => fail("expected Directory"),
@@ -521,12 +522,10 @@ fn journal_poison_write(mut db: Db, t: Table[u64, u64], out: Stdout, scenario: S
 fn journal_frameless_wakes(db: Db, wakes: u64) -> Result[(), Error] waits {
     for _ in 0u64 .. wakes {
         if let Some(disk) = db.disk {
-            let sender = journal.dir_sender(dir_state(disk))
-            result.unwrap(channel.send(sender, Barrier))
+            result.unwrap(journal_send_barrier(disk))
         }
         if let Some(disk) = db.disk {
-            let receiver = journal_written(disk)
-            match result.unwrap(channel.receive(receiver)) {
+            match result.unwrap(journal_receive_written(disk)) {
                 Written => {},
                 WriteFailed(e) => return Error(Poisoned(e))
             }

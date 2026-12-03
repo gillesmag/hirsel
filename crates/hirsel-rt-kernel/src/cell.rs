@@ -32,6 +32,11 @@ pub struct SchedulerHooks {
 // cell does not link their wait, quiescence or cleanup paths through startup.
 static SCHEDULER_HOOKS: OnceLock<SchedulerHooks> = OnceLock::new();
 
+/// Whether any virtual cell has installed quiescence hooks in this process.
+pub fn installed() -> bool {
+    SCHEDULER_HOOKS.get().is_some()
+}
+
 /// Whether `provider` is a cell's. Its waits are the program's to ready, so the
 /// scheduler does not count them as host work still to come (FAIL-15).
 pub fn owns(provider: &Provider) -> bool {

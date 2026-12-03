@@ -4,8 +4,8 @@ pub fn fixture_broken_handoff(mut db: Db) {
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         match state.backend {
             DirBackend(mut directory) => {
-                let (to, abandoned): (Sender[journal.DirJournalMsg], Receiver[
-                    journal.DirJournalMsg]) = channel.new(1)
+                let (to, abandoned): (core.Client[journal.DirJournalMsg], Inbox[
+                    journal.DirJournalMsg]) = result.unwrap(conn.new(1, bytes 65536))
                 drop(take abandoned)
                 let _ = journal.replace_sender(mut directory, take to)
             },
@@ -15,7 +15,7 @@ pub fn fixture_broken_handoff(mut db: Db) {
 }
 
 // Runner's durable publication law parks a submitted Directory group immediately
-// before the real journal worker can sync it. The ordinary worker produces its ack.
+// before the real Log Unit can sync it. The ordinary Log Unit produces its ack.
 pub type FixtureSyncLatch {
     submitted: Receiver[u32],
     release: Sender[()],
@@ -23,16 +23,16 @@ pub type FixtureSyncLatch {
 }
 
 type FixtureJournalForward: send {
-    to: Sender[journal.DirJournalMsg],
-    from: Receiver[journal.DirJournalMsg],
+    to: core.Client[journal.DirJournalMsg],
+    from: Inbox[journal.DirJournalMsg],
     submitted: Sender[u32],
     release: Receiver[()],
 }
 
 fn forward_latched_journal(take inputs: FixtureJournalForward) waits {
     let mut saw_group = false
-    // Unbounded: serves until its channel closes.
-    while let Ok(take message) = channel.receive(inputs.from) forever {
+    // Unbounded: serves until its connection closes.
+    while let Ok(take message) = conn.receive(inputs.from) forever {
         if !saw_group {
             if let Group(_, _, _, frames) = message {
                 result.unwrap(channel.send(inputs.submitted, frames))
@@ -40,28 +40,33 @@ fn forward_latched_journal(take inputs: FixtureJournalForward) waits {
                 saw_group = true
             }
         }
-        if let Error(_) = channel.send(inputs.to, take message) {
+        if let Error(_) = conn.send(inputs.to, take message) {
             return
         }
     }
 }
 
 pub fn fixture_hold_group(mut db: Db, tasks: Tasks) -> FixtureSyncLatch {
-    let (to, from): (Sender[journal.DirJournalMsg], Receiver[journal.DirJournalMsg]) = channel.new(
-        1u64)
+    let room = match db.disk {
+        Some(disk) => option.unwrap(
+            charge.seq(bytes[u8], journal.log_chunk_bytes(int.widen(disk.options.group_bytes)))),
+        None => journal.LOG_UNIT_CHUNK,
+    }
+    let (to, from): (core.Client[journal.DirJournalMsg], Inbox[journal.DirJournalMsg]) =
+        result.unwrap(conn.new(2u64, bytes room))
     let mut new_sender = Some(take to)
-    let mut old_sender: Option[Sender[journal.DirJournalMsg]] = None
+    let mut old_sender: Option[core.Client[journal.DirJournalMsg]] = None
     edit_disk(mut db.disk, scoped fn(mut disk: DiskState) {
         if let DirBackend(mut directory) = disk.backend {
-            old_sender = Some(journal.replace_sender(mut directory, option.unwrap(replace(
-                mut new_sender, None))))
+            old_sender = Some(
+                journal.replace_sender(mut directory, option.unwrap(replace(mut new_sender, None))))
         }
     })
     let (submitted, held): (Sender[u32], Receiver[u32]) = channel.new(1u64)
     let (release, gate): (Sender[()], Receiver[()]) = channel.new(1u64)
     let input = FixtureJournalForward(to: option.unwrap(take old_sender), from: take from,
         submitted: take submitted, release: take gate)
-    let forwarder = task.spawn(tasks, bytes 65536u64, take input, forward_latched_journal)
+    let forwarder = task.spawn(tasks, bytes room + 65536u64, take input, forward_latched_journal)
     FixtureSyncLatch(submitted: take held, release: take release, forwarder: take forwarder)
 }
 

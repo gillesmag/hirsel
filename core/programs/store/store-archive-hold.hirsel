@@ -197,10 +197,6 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
             check_open_journal_floor(options, limits.frame)?
             let id = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
             let page_record = manifest.page_manifest_empty(limits, genesis_stream_limit(options))
-            let mut creation = failure_result_from_rep(journal.disk_creation_block())?
-            let (take segment, take end_file, take header) = failure_result_from_rep(
-                journal.disk_new_segment(d, c, id, 1, 0, options.lock_poll_ns, mut creation))?
-            failure_result_from_rep(manifest.disk_publish_manifest(d, id, page_record))?
             let genesis = failure_result_from_rep(
                 types.capacity(pages.main_state(pages.empty_roots(), 0, 0)))?
             let page_disk = manifest.genesis_pack_disk()
@@ -208,9 +204,8 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
                 credit: format.no_keyed_credit(), pager_plan: None, store: id, fence: 0,
                 state: take genesis, live: 0, tiered: 0, resident_pages: 0, uncovered: 0,
                 next_node: 0, next_table: 1, generation: 1, cut_first: 1, archive_prev_first: 1,
-                binding_id: 0, held_receipts: list.new(), seq: 1, segment: take segment,
-                end_file: take end_file, header: take header, creation: take creation,
-                pages: take page_disk, limits))
+                binding_id: 0, held_receipts: list.new(), seq: 1, prev_end: 0,
+                genesis_manifest: Some(take page_record), pages: take page_disk, limits))
         },
         Error(take problem) => return Error(take problem),
     }
@@ -279,17 +274,14 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
     let orphan_end = failure_result_from_rep(manifest.journal_path(seq, ".end"))?
     let _ = failure_result_from_rep(manifest.disk_remove_optional(d, orphan_end))?
     failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
-    let mut creation = failure_result_from_rep(journal.disk_creation_block())?
-    let (take segment, take end_file, take header) = failure_result_from_rep(
-        journal.disk_new_segment(d, c, id, seq, last_end, options.lock_poll_ns, mut creation))?
     Ok(journal.DiskStartup(streams_max: page_record.streams_max, credit, pager_plan, store: id,
         fence: page_record.fence, state: take state, live: live_bytes, tiered: tiered.total,
         resident_pages: resident_pages, uncovered: uncovered, next_node: next_node,
         next_table: page_record.next_table, generation: page_record.generation,
         cut_first: page_record.first_live, archive_prev_first: page_record.prev_first,
         binding_id: page_record.binding_id, held_receipts: take kept_receipts, seq: seq,
-        segment: take segment, end_file: take end_file, header: take header,
-        creation: take creation, pages: take page_disk, limits: page_record.limits))
+        prev_end: last_end, genesis_manifest: None, pages: take page_disk,
+        limits: page_record.limits))
 }
 
 fn selected_directory_lock(d: Dir, clock: Clock, wait_ms: u64, poll_ns: u64,
@@ -592,13 +584,12 @@ fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
     cadence_spec: journal.JournalCadence, take session: journal.DiskSession, take preview: Option[
     pager.PreviewRead]) -> Result[Db, Error] waits {
     let journal.DiskSession(lock: take lock, startup: take startup) = take session
-    let zero_extension = failure_result_from_rep(manifest.disk_io(host.zero_extension(d)))?
     let journal.DiskStartup(streams_max, credit: credit, pager_plan, store: store, fence: fence,
         state: take recovered, live: live_bytes, tiered: tiered, resident_pages: resident_pages,
         uncovered: uncovered, next_node: next_node, next_table: next_table, generation: generation,
         cut_first: cut_first, archive_prev_first: archive_prev_first, binding_id: binding_id,
-        held_receipts: take held_receipts, seq: seq, segment: take segment, end_file: take end_file,
-        header: take header, creation: take creation, pages: take page_disk, limits: limits) =
+        held_receipts: take held_receipts, seq: seq, prev_end: prev_end,
+        genesis_manifest: take genesis_manifest, pages: take page_disk, limits: limits) =
         take startup
     let id = store_key_from_rep(store)
     let mut db = disk_allocation(scoped fn() -> Result[Db, Error] {
@@ -640,11 +631,31 @@ fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
     db.accounting.tiered = tiered
     db.accounting.page_resident = resident_pages
     db.accounting.checkpointed = generation
-    let start = journal.DirJournalStart(lock: take lock, seq: seq, uncovered: uncovered,
-        creation: take creation, segment: take segment, end_file: take end_file,
-        header: take header)
+    let start = journal.DirJournalStart(lock: take lock, seq: seq, prev_end: prev_end,
+        uncovered: uncovered)
     let directory = failure_result_from_rep(journal.start_directory(tasks, d, c, store,
-        options.group_bytes, cadence_spec, zero_extension, options.lock_poll_ns, take start))?
+        options.group_bytes, cadence_spec, false, options.lock_poll_ns, take start))?
+    if let Some(take page_record) = take genesis_manifest {
+        if let Error(take problem) = failure_result_from_rep(
+            manifest.disk_publish_manifest(d, store, page_record)) {
+            let _ = journal.close_directory(take directory, None)
+            return Error(take problem)
+        }
+    }
+    let zero_extension = match failure_result_from_rep(manifest.disk_io(host.zero_extension(d))) {
+        Ok(enabled) => enabled,
+        Error(take problem) => {
+            let _ = journal.close_directory(take directory, None)
+            return Error(take problem)
+        },
+    }
+    if zero_extension {
+        if let Error(take problem) = failure_result_from_rep(
+            journal.set_zero_extension(directory, true)) {
+            let _ = journal.close_directory(take directory, None)
+            return Error(take problem)
+        }
+    }
     let archive_hold = manifest.recovered_archive_hold(binding_id, None, archive_prev_first,
         take held_receipts)
     db.disk = Some(DiskState(leases: None, scrub_reader: None, preview: take preview, random: r,

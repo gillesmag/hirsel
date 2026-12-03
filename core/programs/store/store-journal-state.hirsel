@@ -1,12 +1,15 @@
 pub const JOURNAL_WORKER_SLACK: u64 = 32768
 
-pub type DirJournalMsg: send =
-    Group(Bytes, u64, u64, u32)
-    | Oversized(Bytes, Bytes, u64)
-    | Rotate(HostFile, HostFile)
+pub type DirJournalMsg: send + cross =
+    GroupPart(Bytes)
+    | Group(Bytes, u64, u64, u32)
+    | OversizedPart(Bytes)
+    | OversizedEnd(Bytes, u64, u64)
+    | Rotate(u64, u64)
+    | ZeroExtension(bool)
     | Barrier
 
-pub type DirAck: send = DirJournaled(u64, u64) | DirBroken(IoError)
+pub type DirAck: send + cross = DirJournaled(u64, u64) | DirBroken(IoError)
 
 pub type QueueAccounting {
     journaled: u64,
@@ -38,92 +41,98 @@ pub opaque type DirJournalState {
     poll_ns: u64,
     lock: HostFile,
     d: Dir,
-    creation: Bytes,
     file_seq: u64,
     file_end: u64,
     group: GroupHead,
     head_managed: bool,
-    journal: Sender[DirJournalMsg],
-    acks: Receiver[DirAck],
+    journal: core.Client[DirJournalMsg],
+    acks: Inbox[DirAck],
     accounting: QueueAccounting,
-    written: Receiver[WriteNotice],
-    written_send: Sender[WriteNotice],
-    synced: Option[Receiver[()]],
+    written: Inbox[WriteNotice],
+    written_send: core.Client[WriteNotice],
+    synced: Option[Inbox[()]],
     writer: Task[Result[(), types.Failure]]
 }
 
 pub type DirJournalChannels {
-    frames: Sender[DirJournalMsg],
-    queued: Receiver[DirJournalMsg],
-    acks: Sender[DirAck],
-    received: Receiver[DirAck],
-    ready: Sender[Result[(), Capacity]],
-    waiting: Receiver[Result[(), Capacity]],
-    written_send: Sender[WriteNotice],
-    written_receive: Receiver[WriteNotice],
-    synced_send: Sender[()],
-    synced_receive: Receiver[()]
+    acks: core.Client[DirAck],
+    received: Inbox[DirAck],
+    ready: core.Client[Result[core.Client[DirJournalMsg], types.Failure]],
+    waiting: Inbox[Result[core.Client[DirJournalMsg], types.Failure]],
+    written_send: core.Client[WriteNotice],
+    written_receive: Inbox[WriteNotice],
+    synced_send: core.Client[()],
+    synced_receive: Inbox[()],
+    returned_send: core.Client[()],
+    returned_receive: Inbox[()]
 }
 
-pub fn dir_journal_channels() -> DirJournalChannels {
-    let (frames, queued): (Sender[DirJournalMsg], Receiver[DirJournalMsg]) = channel.new(1)
-    // At most one group in the worker, one capped group and one oversized
+pub fn dir_journal_channels() -> Result[DirJournalChannels, Capacity] {
+    // At most one group in the Log Unit, one capped group and one oversized
     // frame from this call, followed by a failure. The head polls before admission.
-    let (acks, received): (Sender[DirAck], Receiver[DirAck]) = channel.new(4)
-    let (ready, waiting): (Sender[Result[(), Capacity]], Receiver[Result[(), Capacity]]) =
-        channel.new(1)
-    let (written_send, written_receive): (Sender[WriteNotice], Receiver[WriteNotice]) = channel.new(
-        2)
-    let (synced_send, synced_receive): (Sender[()], Receiver[()]) = channel.new(1)
-    DirJournalChannels(frames: take frames, queued: take queued, acks: take acks,
-        received: take received, ready: take ready, waiting: take waiting,
-        written_send: take written_send, written_receive: take written_receive,
-        synced_send: take synced_send, synced_receive: take synced_receive)
+    let (acks, received): (core.Client[DirAck], Inbox[DirAck]) = conn.new(4, bytes 0)?
+    let (ready, waiting): (core.Client[Result[core.Client[DirJournalMsg], types.Failure]], Inbox[
+        Result[core.Client[DirJournalMsg], types.Failure]]) = conn.new(1, bytes 0)?
+    let (written_send, written_receive): (core.Client[WriteNotice], Inbox[WriteNotice]) = conn.new(
+        2, bytes 0)?
+    let (synced_send, synced_receive): (core.Client[()], Inbox[()]) = conn.new(1, bytes 0)?
+    let (returned_send, returned_receive): (core.Client[()], Inbox[()]) = conn.new(1, bytes 0)?
+    Ok(DirJournalChannels(acks: take acks, received: take received, ready: take ready,
+        waiting: take waiting, written_send: take written_send,
+        written_receive: take written_receive, synced_send: take synced_send,
+        synced_receive: take synced_receive, returned_send: take returned_send,
+        returned_receive: take returned_receive))
 }
 
 pub type DirJournalStart {
     lock: HostFile,
     seq: u64,
-    uncovered: u64,
-    creation: Bytes,
-    segment: HostFile,
-    end_file: HostFile,
-    header: Bytes
+    prev_end: u64,
+    uncovered: u64
 }
 
 pub fn start_directory(tasks: Tasks, d: Dir, c: Clock, id: types.StoreKey, group_bytes: u32,
     cadence: JournalCadence, zero_extension: bool, poll_ns: u64, take start: DirJournalStart) ->
     Result[DirJournalState, types.Failure] waits {
-    let DirJournalStart(lock: take lock, seq, uncovered, creation: take creation,
-        segment: take segment, end_file: take end_file, header: take header) = take start
+    let DirJournalStart(lock: take lock, seq, prev_end, uncovered) = take start
     let channels = manifest.disk_allocation(scoped fn() -> Result[DirJournalChannels,
         types.Failure] {
-        Ok(dir_journal_channels())
+        types.capacity(dir_journal_channels())
     })?
-    let DirJournalChannels(frames: take frames, queued: take queued, acks: take journal_acks,
-        received: take journal_received, ready: take ready, waiting: take waiting,
-        written_send: take written_send, written_receive: take written_receive,
-        synced_send: take synced_send, synced_receive: take synced_receive) = take channels
-    let (returned, group) = manifest.disk_allocation(scoped fn() -> Result[(Sender[Bytes],
-        GroupHead), types.Failure] {
-        let (released, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
-        Ok((take released, group_head(group_bytes, header, take recycled)))
+    let DirJournalChannels(acks: take journal_acks, received: take journal_received,
+        ready: take ready, waiting: take waiting, written_send: take written_send,
+        written_receive: take written_receive, synced_send: take synced_send,
+        synced_receive: take synced_receive, returned_send: take returned_send,
+        returned_receive: take returned_receive) = take channels
+    let cells = manifest.disk_allocation(scoped fn() -> Result[(core.Cell[Bytes], core.Cell[bool],
+        core.Cell[GroupMark]), types.Failure] {
+        Ok(group_head_cells(group_bytes))
     })?
-    let input = JournalWorker(store: id, seq: seq, segment: take segment, end_file: take end_file,
-        returned: take returned, group_bytes: group_bytes, clock: c, cadence: cadence,
-        zero_extension: zero_extension, receive: take queued, send: take journal_acks,
-        ready: take ready, written: channel.sender(written_send), synced: take synced_send)
-    let writer = match task.try_spawn(tasks, bytes JOURNAL_WORKER_SLACK, take input,
-        journal_worker) {
+    let group = group_head_from_cells(group_bytes, take cells, take returned_receive)
+    let input = LogUnitStart(d: d, clock: c, store: id, seq: seq, prev_end: prev_end,
+        poll_ns: poll_ns, group_bytes: group_bytes, cadence: cadence,
+        zero_extension: zero_extension, acks: take journal_acks, ready: take ready,
+        written: conn.client(written_send), synced: take synced_send, returned: take returned_send)
+    let grant = log_unit_grant(int.widen(group_bytes))
+    let writer = match task.spawn_unit(tasks, bytes grant, take input, log_unit_worker) {
         Ok(take running) => take running,
         Error((problem, _)) => return Error(Full(Allocation(problem))),
     }
-    types.capacity(result.unwrap(channel.receive(waiting)))?
-    Ok(DirJournalState(poll_ns, lock: take lock, d: d, creation: take creation, file_seq: seq,
-        file_end: 72, group: take group, head_managed: false, journal: take frames,
-        acks: take journal_received, accounting: queue_accounting(uncovered),
-        written: take written_receive, written_send: take written_send, synced: Some(
-        take synced_receive), writer: take writer))
+    let frames = match conn.receive(waiting) {
+        Ok(Ok(take client)) => take client,
+        Ok(Error(take problem)) => {
+            let _ = task.join(take writer)
+            return Error(take problem)
+        },
+        Error(_) => {
+            let _ = task.join(take writer)
+            return Error(Poisoned(Closed))
+        },
+    }
+    Ok(DirJournalState(poll_ns, lock: take lock, d: d, file_seq: seq, file_end: 72,
+        group: take group, head_managed: false, journal: take frames, acks: take journal_received,
+        accounting: queue_accounting(uncovered), written: take written_receive,
+        written_send: take written_send, synced: Some(take synced_receive), writer: take writer))
 }
 
 pub fn directory(state: DirJournalState) -> Dir {
@@ -164,7 +173,7 @@ pub fn submit_group(state: DirJournalState, wait: bool) -> Result[(), types.Fail
     seal_group(state.group, state.journal, wait)
 }
 
-// Whether every published frame has been handed to the worker.
+// Whether every published frame has been handed to the Log Unit.
 pub fn group_sealed(state: DirJournalState) -> bool {
     !group_pending(state.group)
 }
@@ -189,41 +198,53 @@ pub fn queue_frame(state: DirJournalState, take frame: format.DraftFrame, number
     Ok(())
 }
 
-pub fn dir_sender(state: DirJournalState) -> View[Sender[DirJournalMsg]] in state {
+pub fn set_zero_extension(state: DirJournalState, enabled: bool) -> Result[(),
+    types.Failure] waits {
+    match conn.send(state.journal, ZeroExtension(enabled)) {
+        Ok(()) => Ok(()),
+        Error(_) => Error(Poisoned(Closed)),
+    }
+}
+
+pub fn dir_sender(state: DirJournalState) -> View[core.Client[DirJournalMsg]] in state {
     view state.journal
 }
 
-pub fn replace_sender(mut state: DirJournalState, take sender: Sender[DirJournalMsg]) -> Sender[
-    DirJournalMsg] {
+pub fn replace_sender(mut state: DirJournalState, take sender: core.Client[DirJournalMsg]) ->
+    core.Client[DirJournalMsg] {
     replace(mut state.journal, take sender)
 }
 
-pub fn dir_acks(state: DirJournalState) -> View[Receiver[DirAck]] in state {
+pub fn dir_acks(state: DirJournalState) -> View[Inbox[DirAck]] in state {
     view state.acks
 }
 
-pub fn dir_written(state: DirJournalState) -> View[Receiver[WriteNotice]] in state {
+pub fn dir_written(state: DirJournalState) -> View[Inbox[WriteNotice]] in state {
     view state.written
 }
 
-pub fn dir_written_send(state: DirJournalState) -> View[Sender[WriteNotice]] in state {
+pub fn dir_written_send(state: DirJournalState) -> View[core.Client[WriteNotice]] in state {
     view state.written_send
 }
 
-pub fn dir_sync_notices(mut state: DirJournalState) -> Option[Receiver[()]] {
+pub fn dir_sync_notices(mut state: DirJournalState) -> Option[Inbox[()]] {
     replace(mut state.synced, None)
 }
 
-pub fn rotate(mut state: DirJournalState, c: Clock, id: types.StoreKey, seq: u64, previous: u64) ->
-    Result[bool, types.Failure] waits {
-    let (take segment, take end_file, take header) = disk_new_segment(state.d, c, id, seq, previous,
-        state.poll_ns, mut state.creation)?
+pub fn rotate(mut state: DirJournalState, seq: u64, previous: u64) -> Result[bool,
+    types.Failure] waits {
     submit_group(state, true)?
-    reset_header(state.group, take header)
-    Ok(match channel.send(state.journal, Rotate(take segment, take end_file)) {
-        Ok(()) => false,
-        Error(_) => true,
-    })
+    if let Error(_) = conn.send(state.journal, Rotate(seq, previous)) {
+        return Ok(true)
+    }
+    match conn.receive(state.written) {
+        Ok(Written) => Ok(false),
+        Ok(WriteFailed(e)) => {
+            let _ = conn.try_send(state.written_send, WriteFailed(e))
+            Ok(true)
+        },
+        Error(_) => Ok(true),
+    }
 }
 
 pub fn close_directory(take state: DirJournalState, take prior: Option[types.Failure]) -> Result[(),
@@ -231,14 +252,21 @@ pub fn close_directory(take state: DirJournalState, take prior: Option[types.Fai
     let DirJournalState(lock: take lock, journal: take frames, acks: take acknowledgements,
         accounting: take accounting, writer: take writer, written: take notices,
         written_send: take notice_to, ..) = take state
-    let _ = take frames
+    drop(take frames)
     let mut failure = take prior
     let mut poison = accounting.poison
-    let remaining: Option[Receiver[DirAck]] = if let Some(_) = poison {
-        let _ = take acknowledgements
-        None
+    if let Some(_) = poison {
+        drop(take acknowledgements)
     } else {
-        Some(take acknowledgements)
+        // Drain every acknowledgement while the Log Unit finishes so its ack send
+        // can never block against task.join.
+        while let Ok(ack) = conn.receive(acknowledgements) forever {
+            if let DirBroken(e) = ack {
+                if let None = poison {
+                    poison = Some(e)
+                }
+            }
+        }
     }
     match task.join(take writer) {
         Ok(Error(Io(e))) => if let None = poison {
@@ -252,18 +280,8 @@ pub fn close_directory(take state: DirJournalState, take prior: Option[types.Fai
             poison = Some(Closed)
         },
     }
-    if let Some(receiver) = remaining {
-        // Unbounded: drains the messages already queued, which senders may still add to.
-        while let Ok(ack) = channel.try_receive(receiver) forever {
-            if let DirBroken(e) = ack {
-                if let None = poison {
-                    poison = Some(e)
-                }
-            }
-        }
-    }
-    let _ = take notices
-    let _ = take notice_to
+    drop(take notices)
+    drop(take notice_to)
     if let Error(e) = host.close(take lock) {
         if let None = poison {
             poison = Some(e)

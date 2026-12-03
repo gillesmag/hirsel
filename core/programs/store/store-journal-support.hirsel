@@ -152,10 +152,8 @@ pub type DiskStartup: send {
     binding_id: u64,
     held_receipts: List[manifest.HeldReceipt],
     seq: u64,
-    segment: HostFile,
-    end_file: HostFile,
-    header: Bytes,
-    creation: Bytes,
+    prev_end: u64,
+    genesis_manifest: Option[manifest.PageManifest],
     pages: manifest.PackDiskState,
     limits: types.LimitsRep
 }

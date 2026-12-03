@@ -111,6 +111,7 @@ pub unsafe fn park_unit_alone(
             || !run.parked.is_empty()
             || run.readies.outside()
             || run.readies.has_pending()
+            || crate::cell::installed()
             || crate::run_stop::is_ended()
         {
             return false;

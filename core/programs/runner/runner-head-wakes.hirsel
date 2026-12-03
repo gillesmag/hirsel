@@ -1,5 +1,5 @@
 type SyncRelay: send {
-    notices: Receiver[()],
+    notices: store.SyncNotices,
     to: Sender[HeadInput]
 }
 
@@ -8,9 +8,15 @@ type SyncRelay: send {
 // the writer's notices coalesce meanwhile. A closed inbox ends the relay.
 fn relay_syncs(take relay: SyncRelay) -> () waits {
     loop {
-        let more = match channel.receive(relay.notices) {
-            Ok(()) => true,
-            Error(_) => false
+        let more = match relay.notices {
+            ChannelSync(rx) => match channel.receive(rx) {
+                Ok(()) => true,
+                Error(_) => false,
+            },
+            UnitSync(inbox) => match conn.receive(inbox) {
+                Ok(()) => true,
+                Error(_) => false,
+            },
         }
         if let Error(_) = channel.send(relay.to, SyncWake) {
             return
@@ -95,8 +101,8 @@ fn head_wakes[G: send, H: shareable + inert + send](mut hd: Head[G, H], take inb
             (take to, take from)
         },
     }
-    let health_setup: Result[(), store.Error] = match store.on_unhealthy(mut hd.db, channel.sender(
-        to), StoreUnhealthy) {
+    let health_setup: Result[(), store.Error] = match store.on_unhealthy(mut hd.db,
+        channel.sender(to), StoreUnhealthy) {
         Error(Missing(_)) => Ok(()),
         other => take other,
     }
@@ -113,8 +119,8 @@ fn head_wakes[G: send, H: shareable + inert + send](mut hd: Head[G, H], take inb
             period_ns, first_tick)
         match task.try_spawn(tasks, bytes 4096, take timer, tick_claim_recovery) {
             Ok(take running) => list.push(mut helpers, take running),
-            Error((problem, _)) => return (take woken, take helpers, Error(Full(Allocation(
-                problem)))),
+            Error((problem, _)) => return (take woken, take helpers, Error(
+                Full(Allocation(problem)))),
         }
     }
     if let Some(take syncs) = take notices {

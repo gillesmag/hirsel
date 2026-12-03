@@ -903,14 +903,22 @@ pub fn durable(mut db: Db, t: Ticket) -> Result[(), Error] waits {
     Ok(())
 }
 
+pub type SyncNotices: send = ChannelSync(Receiver[()]) | UnitSync(Inbox[()])
+
 /// The journal's sync notices, taken once: one coalesced () after each group sync or
 /// failure, and the channel closes when the journal worker ends. A store without a
 /// journal returns None; its tickets are durable when committed.
-pub fn sync_notices(mut db: Db) -> Option[Receiver[()]] {
+pub fn sync_notices(mut db: Db) -> Option[SyncNotices] {
     match db.disk {
         Some(mut state) => match state.backend {
-            DirBackend(mut directory) => journal.dir_sync_notices(mut directory),
-            ObjectBackend(mut writer) => object_writer.sync_notices(mut writer),
+            DirBackend(mut directory) => match journal.dir_sync_notices(mut directory) {
+                Some(take inbox) => Some(UnitSync(take inbox)),
+                None => None,
+            },
+            ObjectBackend(mut writer) => match object_writer.sync_notices(mut writer) {
+                Some(take rx) => Some(ChannelSync(take rx)),
+                None => None,
+            },
         },
         None => None
     }
