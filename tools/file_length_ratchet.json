@@ -72,11 +72,6 @@
     "raise_revision": 4,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
-  "crates/hirsel-core-eval/src/lib.rs": {
-    "lines": 4824,
-    "raise_revision": 19,
-    "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
-  },
   "crates/hirsel-core-front/src/body/calls.rs": {
     "lines": 1702,
     "raise_revision": 9,

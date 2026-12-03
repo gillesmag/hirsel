@@ -1,0 +1,732 @@
+use super::*;
+
+impl<'m, H: Host<'m>> Machine<'m, H> {
+    pub(super) fn address(
+        &self,
+        b: &Body,
+        slots: &[u64],
+        vals: &[u64],
+        places: &[(u64, At)],
+        a: AddressId,
+    ) -> X<(u64, At)> {
+        let info = &b.addresses[a.index()];
+        let (mut p, mut at) = match info.base {
+            AddressBase::Slot(s) => match b.slots[s.index()] {
+                PlaceTy::Declared(t) => (slots[s.index()], self.at_of(TypeRef(t.0))),
+                PlaceTy::Value(_) => (slots[s.index()], At::Other),
+            },
+            // A pointer value names the storage it points at: a typed address with
+            // no steps is that value itself (a resource's block, a box payload).
+            AddressBase::Value(v) => match info.ty {
+                PlaceTy::Declared(t) if info.steps.len == 0 => {
+                    (vals[v.index()], At::Decl(TypeRef(t.0)))
+                }
+                _ => (vals[v.index()], At::Other),
+            },
+            AddressBase::Address(x) => places[x.index()],
+        };
+        for step in info.steps.get(&b.pools.steps).unwrap() {
+            let (case, field) = match *step {
+                Step::Deref => {
+                    (p, at) = match at {
+                        At::Ptr(t) => (self.load(p, 8), At::Decl(t)),
+                        At::Counted(t) => (self.load(p, 8) + 8, self.at_of(t)),
+                        _ => panic!("deref of an untyped place"),
+                    };
+                    continue;
+                }
+                Step::Field(f) => (None, f),
+                Step::CaseField { case, field } => (Some(case), field),
+                Step::Element(i) => {
+                    let At::Array(k) = at else {
+                        panic!("element of a place that is not an inline array")
+                    };
+                    let i = vals[i.index()];
+                    if i >= self.arrays[k].1 {
+                        return Err(Stop::Cause("Bounds"));
+                    }
+                    let (stride, element) = self.array_steps[k];
+                    p += i * stride;
+                    at = element;
+                    continue;
+                }
+                Step::Byte(n) => {
+                    p += vals[n.index()];
+                    // A byte offset is untyped for raw buffers, but the front can
+                    // also use it to address a declared inline value in a closure
+                    // environment. Preserve that declared row so a following field
+                    // step remains typed (LANG-14 by-value captures).
+                    at = match info.ty {
+                        PlaceTy::Declared(t) => self.at_of(TypeRef(t.0)),
+                        PlaceTy::Value(_) => At::Other,
+                    };
+                    continue;
+                }
+                Step::Seq(w) => {
+                    let At::Seq(size) = at else {
+                        panic!("seq word of a place that is not a seq field")
+                    };
+                    p += w.offset();
+                    at = At::Word(w, size);
+                    continue;
+                }
+                Step::Index(i) => {
+                    // Raw storage of elements of the address's type.
+                    p += vals[i.index()] * self.place_size(info.ty);
+                    at = match info.ty {
+                        PlaceTy::Declared(t) => self.at_of(TypeRef(t.0)),
+                        PlaceTy::Value(_) => At::Other,
+                    };
+                    continue;
+                }
+            };
+            let At::Decl(t) = at else {
+                panic!("field of an untyped place")
+            };
+            let off;
+            (off, at) = self.field_step(t, case, field);
+            p += off;
+        }
+        Ok((p, at))
+    }
+
+    pub(super) fn call_inst(
+        &mut self,
+        t: &mut Task,
+        b: &Body,
+        vals: &mut [u64],
+        vectors: &mut simd::Vectors,
+        places: &[(u64, At)],
+        site: &CallSite,
+    ) -> X<()> {
+        let args = site.args.get(&b.pools.args).unwrap();
+        let mut words = self.take_words();
+        for arg in args {
+            match *arg {
+                Arg::Value(v) => vectors.push(b, vals, v, &mut words),
+                Arg::Address(a) => words.push(places[a.index()].0),
+            }
+        }
+        let args = words;
+        let held = self.frozen.len();
+        if self.checks {
+            self.lend(&self.m.signatures[site.signature.index()], &args);
+        }
+        let r = match site.callee {
+            Callee::Direct(f) => self.call(t, f, &args),
+            Callee::Indirect(v) | Callee::PackExport(v) => {
+                self.call(t, FuncId((vals[v.index()] - FN_BASE) as u32), &args)
+            }
+            Callee::Runtime(op) => self.rt(t, op, &args).map(|r| {
+                self.results.clear();
+                self.results.extend_from_slice(&r);
+            }),
+        };
+        self.frozen.truncate(held);
+        self.words.push(args);
+        r?;
+        vectors.unpack(
+            b,
+            vals,
+            site.results.get(&b.pools.values).unwrap(),
+            &self.results,
+        );
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn inst(
+        &mut self,
+        t: &mut Task,
+        b: &Body,
+        slots: &[u64],
+        vals: &mut [u64],
+        vectors: &mut simd::Vectors,
+        places: &mut [(u64, At)],
+        frame_charges: &mut HashMap<AddressId, u64>,
+        inst: &Inst,
+    ) -> X<()> {
+        let ty = |v: ValueId| b.values[v.index()];
+        match *inst {
+            Inst::Const { result, bits } => vals[result.index()] = bits,
+            Inst::Simd { .. }
+            | Inst::SimdTernary { .. }
+            | Inst::SimdShuffle { .. }
+            | Inst::SimdExtract { .. }
+            | Inst::PutLanes { .. } => self.simd_inst(b, vals, vectors, places, inst)?,
+            Inst::LayoutConst { .. } => unreachable!("engine-private operands are resolved"),
+            Inst::FunctionRef { result, function } => {
+                vals[result.index()] = FN_BASE + u64::from(function.0)
+            }
+            Inst::DescriptorRef {
+                result, function, ..
+            } => vals[result.index()] = self.descriptors[function.index()],
+            // Statics are the first blocks, in module order.
+            Inst::ReadStatic { result, data } => vals[result.index()] = ptr(data.index(), 0),
+            Inst::CompactWidth { result, word, .. } => vals[result.index()] = vals[word.index()],
+            Inst::Unary {
+                result,
+                op,
+                operand,
+                ..
+            } => {
+                let (t, x) = (ty(operand), vals[operand.index()]);
+                vals[result.index()] = match op {
+                    UnaryOp::Not => x ^ 1,
+                    UnaryOp::BitNot => mask(t, !x),
+                    UnaryOp::Neg if t.is_float() => scalar::float_neg(t, x),
+                    UnaryOp::Neg => fit(t, -int(t, x)).ok_or(Stop::Cause("Overflow"))?,
+                };
+            }
+            Inst::Binary {
+                result,
+                op,
+                left,
+                right,
+                ..
+            } => {
+                let t = ty(left);
+                let (a, c) = (vals[left.index()], vals[right.index()]);
+                vals[result.index()] = if t.is_float() {
+                    float_binary(t, op, a, c)
+                } else {
+                    let division = matches!(op, BinaryOp::Div | BinaryOp::Rem);
+                    int_binary(t, op, a, c).ok_or(Stop::Cause(if division && c == 0 {
+                        "Division"
+                    } else {
+                        "Overflow"
+                    }))?
+                };
+            }
+            Inst::Compare {
+                result,
+                op,
+                left,
+                right,
+            } => {
+                let t = ty(left);
+                let (a, c) = (vals[left.index()], vals[right.index()]);
+                vals[result.index()] = u64::from(if t.is_float() {
+                    scalar::float_compare(t, op, a, c)
+                } else {
+                    scalar::compare(op, Some(int(t, a).cmp(&int(t, c))))
+                });
+            }
+            Inst::Convert {
+                result,
+                flag,
+                operand,
+                mode,
+            } => {
+                let (r, fl) = convert(mode, ty(operand), ty(result), vals[operand.index()]);
+                vals[result.index()] = r;
+                if let Some(f) = flag {
+                    vals[f.index()] = fl;
+                }
+            }
+            Inst::IntArith {
+                result,
+                flag,
+                op,
+                mode,
+                left,
+                right,
+            } => {
+                let t = ty(left);
+                let (a, c) = (int(t, vals[left.index()]), int(t, vals[right.index()]));
+                let exact = match op {
+                    ArithOp::Add => Some(a + c),
+                    ArithOp::Sub => Some(a - c),
+                    ArithOp::Mul => Some(a.saturating_mul(c)),
+                    ArithOp::Div => (c != 0).then(|| a / c),
+                };
+                let fits = exact.and_then(|e| fit(t, e));
+                vals[result.index()] = match mode {
+                    ArithMode::Checked if op == ArithOp::Div => fits.unwrap_or(0),
+                    ArithMode::Wrapping | ArithMode::Checked if op == ArithOp::Mul => {
+                        mask(t, vals[left.index()].wrapping_mul(vals[right.index()]))
+                    }
+                    ArithMode::Wrapping | ArithMode::Checked => mask(t, exact.unwrap() as u64),
+                    ArithMode::Saturating => {
+                        let (lo, hi) = range(t);
+                        fit(t, exact.unwrap().clamp(lo, hi)).unwrap()
+                    }
+                };
+                if let Some(f) = flag {
+                    vals[f.index()] = u64::from(fits.is_none());
+                }
+            }
+            Inst::MulAdd {
+                result,
+                left,
+                right,
+                addend,
+            } => {
+                let t = ty(result);
+                let [a, c, d] = [left, right, addend].map(|v| vals[v.index()]);
+                vals[result.index()] = scalar::float_mul_add(t, a, c, d);
+            }
+            Inst::ScalarUnary {
+                result,
+                op,
+                operand,
+            } => {
+                let (t, x) = (ty(operand), vals[operand.index()]);
+                let w = width(t);
+                let f = || float(t, x);
+                vals[result.index()] = match op {
+                    ScalarUnaryOp::Sqrt => scalar::float_sqrt(t, x),
+                    ScalarUnaryOp::Floor => bits(t, f().floor()),
+                    ScalarUnaryOp::Ceil => bits(t, f().ceil()),
+                    ScalarUnaryOp::Trunc => bits(t, f().trunc()),
+                    ScalarUnaryOp::Round => bits(t, f().round()),
+                    ScalarUnaryOp::RoundEven => bits(t, f().round_ties_even()),
+                    ScalarUnaryOp::Abs => scalar::float_abs(t, x),
+                    ScalarUnaryOp::LeadingZeros => u64::from(x.leading_zeros() - (64 - w)),
+                    ScalarUnaryOp::TrailingZeros => u64::from(x.trailing_zeros().min(w)),
+                    ScalarUnaryOp::CountOnes => u64::from(x.count_ones()),
+                    ScalarUnaryOp::SwapBytes => x.swap_bytes() >> (64 - w),
+                    ScalarUnaryOp::ReverseBits => x.reverse_bits() >> (64 - w),
+                };
+            }
+            Inst::Address { address, .. } => {
+                places[address.index()] = self.address(b, slots, vals, places, address)?;
+            }
+            Inst::Case { result, address } => {
+                let (p, At::Decl(ty)) = places[address.index()] else {
+                    panic!("case of an untyped place")
+                };
+                vals[result.index()] = u64::from(self.case_at(p, ty));
+            }
+            Inst::SetCase { address, case } => {
+                let (p, At::Decl(ty)) = places[address.index()] else {
+                    panic!("set_case of an untyped place")
+                };
+                let tag = self.fixed(ty).tag.expect("a variant");
+                // A niche variant's dataful case is made by its payload alone.
+                if let Some(word) = hirsel_core_layout::case_word(&tag, case) {
+                    self.store(p + tag.offset, tag.width as usize, word);
+                }
+            }
+            Inst::Read {
+                result,
+                address,
+                mode,
+            } => {
+                let n = bytes_of(ty(result));
+                self.touch(address, places[address.index()].0, n, false);
+                if matches!(ty(result), Ty::Vector(_)) {
+                    vectors.set(result, self.load_vector(places[address.index()].0, n));
+                } else {
+                    let p = places[address.index()].0;
+                    let word = self.read_scalar(p, n);
+                    // A descriptor's code word is the distance from it to the code.
+                    vals[result.index()] = if mode == ReadMode::DescriptorCode {
+                        p.wrapping_add(word)
+                    } else {
+                        word
+                    };
+                }
+                if let (p, At::Word(w, size)) = places[address.index()] {
+                    self.check_carrier(p - w.offset(), size, None);
+                }
+            }
+            Inst::Store { address, value } => {
+                let (t, x) = (ty(value), vals[value.index()]);
+                if let Ty::Vector(shape) = t {
+                    let ptr = places[address.index()].0;
+                    let n = shape.size() as usize;
+                    self.touch(address, ptr, n, true);
+                    self.store_vector(ptr, shape, &vectors.value(value), n);
+                    return Ok(());
+                }
+                let x = if t.is_float() {
+                    self.float_store_word(t, x)
+                } else {
+                    x
+                };
+                let n = bytes_of(t);
+                self.touch(address, places[address.index()].0, n, true);
+                self.store(places[address.index()].0, n, x);
+                if let (p, At::Word(w, size)) = places[address.index()] {
+                    self.check_carrier(p - w.offset(), size, Some(w));
+                }
+            }
+            // `StorageLive` begins the slot's storage unwritten, whether or not
+            // it was live; after `StorageDead` a use of an address into it is a
+            // stop until it begins again (crate docs, "Values, slots and
+            // addresses").
+            Inst::StorageLive { slot } => {
+                let size = self.place_size(b.slots[slot.index()]) as usize;
+                let blk = &mut self.mem[split(slots[slot.index()]).0];
+                blk.bytes.clear();
+                blk.bytes.resize(size, 0);
+                blk.marks.clear();
+                blk.live = true;
+            }
+            // The record stays in the table until the activation ends, so a
+            // later `StorageLive` revives the same identity; reads of it stop
+            // while it is not live.
+            Inst::StorageDead { slot } => {
+                let blk = &mut self.mem[split(slots[slot.index()]).0];
+                blk.live = false;
+                blk.bytes.clear();
+                blk.marks.clear();
+            }
+            Inst::UpdateMask {
+                result,
+                mask: mv,
+                field,
+                initialized,
+            } => {
+                let x = vals[mv.index()];
+                vals[result.index()] = if initialized {
+                    x | (1 << field)
+                } else {
+                    x & !(1 << field)
+                };
+            }
+            Inst::Call { .. } => unreachable!("calls dispatch from the block loop"),
+            Inst::Alloc {
+                result,
+                available,
+                region_entry,
+                ref kind,
+                place,
+                charge,
+                overflow,
+                size,
+                align,
+            } => {
+                let l = t.limits.last().unwrap().clone();
+                if let Some(token) = region_entry {
+                    vals[token.index()] = 0;
+                }
+                let n = vals[charge.index()];
+                match self.guest_admission(&l, n, overflow.is_some_and(|v| vals[v.index()] != 0))? {
+                    Err(room) => (vals[result.index()], vals[available.index()]) = (0, room),
+                    Ok(()) if let AllocPlace::LentFrame(at) = place => {
+                        let p = vals[at.index()];
+                        let slot = &mut self.mem[split(p).0];
+                        slot.limit = Some(l);
+                        slot.charge = n;
+                        slot.lent_size = Some(vals[size.index()]);
+                        slot.class = Some(kind.cleanup(&self.m.types, &self.recipes));
+                        (vals[result.index()], vals[available.index()]) = (p, 0);
+                    }
+                    Ok(())
+                        if matches!(
+                            kind,
+                            AllocKind::Own { edge } if **edge == FieldTy::FrozenBytes
+                        ) =>
+                    {
+                        let receipt = self.block(0, Some(l), n, None);
+                        (vals[result.index()], vals[available.index()]) = (receipt | 1, 0);
+                    }
+                    Ok(()) => {
+                        let res = match kind {
+                            AllocKind::Resource { grant } => Some(Res {
+                                grant: *grant,
+                                creator: self.host.current(),
+                                settled: false,
+                                cell_used: false,
+                            }),
+                            _ => None,
+                        };
+                        let p = self.block(vals[size.index()], Some(l.clone()), n, res);
+                        self.mem[split(p).0].align = align;
+                        if let AllocKind::Environment { ty } = kind {
+                            self.store(p, 8, ENV_BASE + u64::from(ty.0));
+                        }
+                        if let Some(count) = kind.counted() {
+                            self.mem[split(p).0].counted = Some(count);
+                            self.store(p, 8, 1);
+                            if count == Counted::Arc {
+                                self.event(ARC_NEW, 0, 1);
+                            }
+                        }
+                        self.mem[split(p).0].class =
+                            Some(kind.cleanup(&self.m.types, &self.recipes));
+                        if let AllocPlace::Region(r) = place {
+                            let region =
+                                &mut self.regions[(vals[r.index()] - REGION_BASE) as usize];
+                            if let Some(token) = region_entry {
+                                vals[token.index()] = region.len() as u64;
+                            }
+                            region.push(split(p).0);
+                        }
+                        (vals[result.index()], vals[available.index()]) = (p, 0);
+                    }
+                }
+            }
+            Inst::Free { block, charge } => {
+                let p = vals[block.index()];
+                assert!(self.mem[split(p).0].live, "free of a non-block");
+                assert_eq!(
+                    self.mem[split(p).0].charge,
+                    vals[charge.index()],
+                    "free refunds another charge"
+                );
+                self.free(p);
+            }
+            Inst::PromoteFrame { carrier } => {
+                let at = places[carrier.index()].0;
+                if let Some(FieldTy::Seq(elem)) =
+                    sequence_edge(&self.m.types, b.addresses[carrier.index()].ty)
+                {
+                    let old = self.load(at, 8);
+                    if old != 0 && self.mem[split(old).0].lent_size.is_some() {
+                        let bytes = (self.load(at + 8, 8) * self.stride(elem)) as usize;
+                        let slot = &mut self.mem[split(old).0];
+                        let size = slot.lent_size.take().unwrap();
+                        let charge = std::mem::take(&mut slot.charge);
+                        let payer = slot.limit.take();
+                        let class = slot.class.take();
+                        let marks = std::mem::take(&mut slot.marks);
+                        let src = slot.bytes[..bytes].to_vec();
+                        let data = self.block(size, payer, charge, None);
+                        let heap = &mut self.mem[split(data).0];
+                        heap.class = class;
+                        heap.marks = marks;
+                        self.put(data, &src);
+                        self.store(at, 8, data);
+                    }
+                }
+            }
+            Inst::FrameAdmit { .. } | Inst::FrameActive { .. } | Inst::FrameRefund { .. } => {
+                self.frame_budget(t, vals, frame_charges, inst)?;
+            }
+            Inst::Pointer { result, address } => vals[result.index()] = places[address.index()].0,
+            Inst::Trim {
+                block,
+                region,
+                entry: _,
+                previous,
+                charge,
+            } => {
+                let (blk, o) = split(vals[block.index()]);
+                let (n, old) = (vals[charge.index()], self.mem[blk].charge);
+                assert_eq!(old, vals[previous.index()], "writer retained charge");
+                assert!(self.regions[(vals[region.index()] - REGION_BASE) as usize].contains(&blk));
+                assert!(
+                    o == 0 && n <= old,
+                    "trim of a non-block or above its charge"
+                );
+                self.mem[blk].charge = n;
+                self.refund(
+                    self.mem[blk].limit.clone().expect("a region block"),
+                    old - n,
+                );
+            }
+            Inst::RegionOpen { result } => {
+                self.regions.push(Vec::new());
+                vals[result.index()] = REGION_BASE + self.regions.len() as u64 - 1;
+            }
+            Inst::RegionClose { region } => {
+                let blocks = std::mem::take(
+                    &mut self.regions[(vals[region.index()] - REGION_BASE) as usize],
+                );
+                for blk in blocks {
+                    self.free(ptr(blk, 0));
+                }
+            }
+            Inst::Step { .. } => self.take_steps(t, 1)?,
+            Inst::StackCheck { .. } => self.stack_check(t)?,
+            Inst::LimitEnter {
+                admitted,
+                available,
+                bytes,
+            } => {
+                let cur = t.limits.last().unwrap();
+                let n = vals[bytes.index()];
+                let (ok, room) = match self.guest_admission(cur, n, false)? {
+                    Ok(()) => (1, 0),
+                    Err(room) => (0, room),
+                };
+                if ok == 1 {
+                    let l = Limit::new(n, Some(cur.clone()), self.host.current());
+                    t.limits.push(l);
+                }
+                (vals[admitted.index()], vals[available.index()]) = (ok, room);
+            }
+            // A read hint has no observable effect (core.md, Prefetch).
+            Inst::BuiltinUse { .. } | Inst::LoopIteration | Inst::Prefetch { .. } => {}
+            Inst::LimitExit => {
+                let l = t.limits.pop().unwrap();
+                self.end_limit(l, None);
+            }
+            Inst::Drop { address, ty, .. } => {
+                let at = places[address.index()].0;
+                self.drop_marked(at, self.held(TypeRef(ty.0)) as usize);
+                if self.clean(t, cleanup::CleanupWork::value(at, TypeRef(ty.0)))? {
+                    return Err(Stop::Chained);
+                }
+            }
+            Inst::Copy { to, from, bytes } => {
+                let bytes = vals[bytes.index()];
+                self.copies += u64::from(self.copy_size == Some(bytes));
+                let n = bytes as usize;
+                if n == 0 {
+                    // Zero bytes touch no storage; a zero-sized `List`'s null data is
+                    // a valid operand (SEM-4).
+                    return Ok(());
+                }
+                self.touch(from, places[from.index()].0, n, false);
+                self.touch(to, places[to.index()].0, n, true);
+                work_tally::bytes(n as u64);
+                let (f, t) = (places[from.index()].0, places[to.index()].0);
+                assert!(
+                    f == t || split(f).0 != split(t).0 || f + n as u64 <= t || t + n as u64 <= f,
+                    "copy of {n} bytes between overlapping ranges"
+                );
+                self.read_marked(f, n);
+                let mut small = [0u8; 64];
+                if n <= small.len() {
+                    small[..n].copy_from_slice(self.get(f, n));
+                    self.put(t, &small[..n]);
+                } else {
+                    let src = self.get(f, n).to_vec();
+                    self.put(t, &src);
+                }
+            }
+            Inst::Move { to, from, bytes } => {
+                let n = vals[bytes.index()] as usize;
+                if n == 0 {
+                    return Ok(());
+                }
+                self.touch(from, places[from.index()].0, n, false);
+                self.touch(to, places[to.index()].0, n, true);
+                let f = places[from.index()].0;
+                work_tally::bytes(n as u64);
+                self.read_marked(f, n);
+                // Read the whole source first, so an overlapping target sees the old bytes.
+                let src = self.get(f, n).to_vec();
+                self.put(places[to.index()].0, &src);
+            }
+            Inst::Grow {
+                result,
+                available,
+                carrier,
+                charge,
+                overflow,
+                size,
+                capacity,
+                moved,
+                refund,
+                ..
+            } => {
+                let at = places[carrier.index()].0;
+                let edge = sequence_edge(&self.m.types, b.addresses[carrier.index()].ty)
+                    .expect("wf: grow of a sequence carrier")
+                    .clone();
+                let FieldTy::Seq(elem) = &edge else {
+                    unreachable!("a sequence edge")
+                };
+                self.touch(carrier, at, hirsel_core_layout::SEQ_CARRIER as usize, true);
+                let (old, len, cap) = (
+                    self.load(at, 8),
+                    self.load(at + 8, 8),
+                    self.load(at + 16, 8),
+                );
+                // Capacity 0 owns nothing (empty, or static bytes): its producer
+                // allocates in the current limit and copies instead.
+                assert!(
+                    cap != 0,
+                    "grow of a carrier with capacity 0, which owns no storage"
+                );
+                let ob = split(old).0;
+                assert!(
+                    split(old).1 == 0 && self.mem[ob].live && !self.mem[ob].fixed,
+                    "grow of storage its carrier does not own"
+                );
+                self.edge(old, &edge, "grow's old storage");
+                let l = t.limits.last().unwrap().clone();
+                let n = vals[charge.index()];
+                match self.guest_admission(&l, n, overflow.is_some_and(|v| vals[v.index()] != 0))? {
+                    // Refused: the carrier, its block and the block's elements stay.
+                    Err(room) => (vals[result.index()], vals[available.index()]) = (0, room),
+                    Ok(()) => {
+                        let (bytes, new_cap) = (vals[moved.index()], vals[capacity.index()]);
+                        assert_eq!(
+                            bytes,
+                            len * self.stride(elem),
+                            "grow moves another byte count than its carrier's length times the stride"
+                        );
+                        assert_eq!(
+                            vals[refund.index()],
+                            self.mem[ob].charge,
+                            "grow refunds another charge than its old block's"
+                        );
+                        assert!(
+                            len <= new_cap && bytes <= vals[size.index()],
+                            "grow to a block that does not hold the carrier's elements"
+                        );
+                        let p = self.block(vals[size.index()], Some(l.clone()), n, None);
+                        let nb = split(p).0;
+                        self.mem[nb].class =
+                            Some(cleanup_class(&self.m.types, &self.recipes, &edge));
+                        // The elements move with their liveness shadow (crate docs, "Slot
+                        // kernels"); what the old block marks past them is still its own.
+                        let src = self.get(old, bytes as usize).to_vec();
+                        self.put(p, &src);
+                        let shadow: Vec<_> = self.mem[ob]
+                            .marks
+                            .range(..bytes as usize)
+                            .map(|(&o, &m)| (o, m))
+                            .collect();
+                        for (o, m) in shadow {
+                            self.mem[ob].marks.remove(&o);
+                            self.mem[nb].marks.insert(o, m);
+                        }
+                        // The carrier takes the new block before the old one's refund.
+                        self.store(at, 8, p);
+                        self.store(at + 16, 8, new_cap);
+                        self.free(old);
+                        (vals[result.index()], vals[available.index()]) = (p, 0);
+                    }
+                }
+            }
+            Inst::Share { node, kind } => {
+                self.share_counted(vals[node.index()], kind);
+            }
+            Inst::Release { node, ty, kind } => {
+                self.kind(vals[node.index()], kind);
+                self.clean(
+                    t,
+                    cleanup::CleanupWork::release(vals[node.index()], TypeRef(ty.0), false),
+                )?;
+            }
+            Inst::Mark {
+                address,
+                count,
+                live,
+                ty,
+            } => {
+                let size = self.place_size(ty);
+                for k in 0..vals[count.index()] {
+                    self.mark(places[address.index()].0 + k * size, live, size as usize);
+                }
+            }
+            Inst::Unmark {
+                address,
+                count,
+                live,
+                ty,
+            } => {
+                let size = self.place_size(ty);
+                for k in 0..vals[count.index()] {
+                    self.unmark(places[address.index()].0 + k * size, live, size as usize);
+                }
+            }
+            Inst::TryUnwrap { result, node, kind } => {
+                self.kind(vals[node.index()], kind);
+                let unique = self.load(vals[node.index()], 8) == 1;
+                vals[result.index()] = u64::from(unique);
+                if kind == Counted::Arc {
+                    self.event(ARC_UNWRAP, 0, u64::from(unique));
+                }
+            }
+        }
+        Ok(())
+    }
+}
