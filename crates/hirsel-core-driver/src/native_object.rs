@@ -111,6 +111,14 @@ pub(crate) fn publish_with(
     native: &NativeObject,
     definitions: Definitions,
 ) -> io::Result<Bare> {
+    publish_parts(store, key, native, definitions).map(|(object, _)| object)
+}
+pub(crate) fn publish_parts(
+    store: &Store,
+    key: ContentHash,
+    native: &NativeObject,
+    definitions: Definitions,
+) -> io::Result<(Bare, Option<Bare>)> {
     let (object, debug) = put_parts(store, key, native)?;
     store.put_keyed(
         key,
@@ -121,7 +129,7 @@ pub(crate) fn publish_with(
             definitions,
         })?,
     )?;
-    Ok(object)
+    Ok((object, debug))
 }
 
 /// The object stored under `key` when every part checks; the link hands its
@@ -221,6 +229,34 @@ pub(crate) fn read_shared(store: &Store, key: ContentHash) -> io::Result<Option<
         Some(object) => available(store, object),
         None => Ok(None),
     }
+}
+
+/// Verify a stored object record and its blobs without retaining its object or
+/// debug bytes in memory, so streaming builds hold only `Bare` handles until link.
+pub(crate) fn read_stored(
+    store: &Store,
+    key: ContentHash,
+) -> io::Result<Option<(Bare, Option<Bare>, Definitions)>> {
+    let Some(bytes) = store.get(key)? else {
+        return Ok(None);
+    };
+    let Some(root) = decode::<Root>(&bytes).filter(|root| root.schema == SCHEMA) else {
+        return Ok(None);
+    };
+    if let Some(rows) = root.debug
+        && load_debug(store, rows)?.is_none()
+    {
+        return Ok(None);
+    }
+    if store.get_blob(root.object)?.is_none() {
+        return Ok(None);
+    }
+    for &(_, bare) in &root.definitions {
+        if store.get_blob(bare)?.is_none() {
+            return Ok(None);
+        }
+    }
+    Ok(Some((root.object, root.debug, root.definitions)))
 }
 
 /// [`load`] with its object read and checked: a resident compiler remembers

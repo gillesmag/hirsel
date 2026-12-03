@@ -1,18 +1,18 @@
 //! Build the selected test executables without launching them.
-use super::{ReleaseLaunch, Runner, TestLaunch, TestProduct, selection::configure};
-use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
+use super::{Runner, StagedBuild, TestLaunch, TestProduct, selection::configure};
+use hirsel_core_driver::{Backend, CheckProduct, NativeOptions, NativeStop};
 use hirsel_core_ids::DefPath;
 use hirsel_core_layout::Target;
 use hirsel_pkg::package_dir::TestRuns;
 use std::path::PathBuf;
 
-/// A test linked while the product was held, or its published release
-/// recipe still to assemble.
+/// A test linked while the product was held, or its staged LLVM build still to
+/// assemble after the checked product is dropped.
 pub struct Staged(Artifact);
 
 enum Artifact {
     Linked(PathBuf, String),
-    Release(ReleaseLaunch),
+    Llvm(Box<StagedBuild>),
 }
 
 pub fn stage(
@@ -22,10 +22,10 @@ pub fn stage(
     test: &DefPath,
 ) -> Result<Staged, NativeStop> {
     let options = configure(product, runs, options, test, false, false, false)?;
-    if options.llvm_release() {
+    if matches!(options.backend, Backend::Llvm) {
         return TestProduct(product)
-            .publish_link_only(test, &options)
-            .map(|release| Staged(Artifact::Release(release)));
+            .stage_link_only_llvm(test, &options)
+            .map(|build| Staged(Artifact::Llvm(Box::new(build))));
     }
     let TestLaunch::Run(_, executable, _, _) = TestProduct(product).test_launch(
         test,
@@ -49,10 +49,9 @@ impl Staged {
     pub fn link(self) -> Result<(), NativeStop> {
         let (executable, target) = match self.0 {
             Artifact::Linked(executable, target) => (executable, target),
-            Artifact::Release(release) => {
-                let target = release.target().to_owned();
-                let built = release.assemble()?;
-                (std::fs::canonicalize(&built.executable)?, target)
+            Artifact::Llvm(build) => {
+                let (built, options) = build.assemble_with_options()?;
+                (std::fs::canonicalize(&built.executable)?, options.target)
             }
         };
         match Target::from_triple(&target) {

@@ -91,7 +91,7 @@ pub(super) struct Unit {
 enum Phase {
     Start(Result<NativeOptions, NativeStop>),
     Cached(TestOutcome),
-    StagedRelease(Box<super::StagedRelease>),
+    Staged(Box<super::StagedLaunch>),
     Run(Option<Result<Pending, Tape>>, Option<Execution>),
     Record(Recording),
     Replay(Recording, TestOutcome),
@@ -188,7 +188,7 @@ impl Unit {
         let phase = std::mem::replace(&mut self.phase, Phase::Done);
         match (phase, ran) {
             (Phase::Cached(outcome), None) => cached(outcome),
-            (Phase::StagedRelease(staged), None) => {
+            (Phase::Staged(staged), None) => {
                 let launch = staged.assemble(cx.runner)?;
                 self.start_launch(cx, launch)
             }
@@ -661,10 +661,10 @@ impl TestSession {
             .then(|| prepare.owner.clone())
             .and_then(|owner| owner.or_else(|| Some(prepare.tests.first()?.0.package.clone())))
             .map(|package| super::tripwires::Suite::new(&prepare.product, package));
-        // Release test sessions publish their recipes before assembly so the
-        // checked product is dropped ahead of LLVM lowering (release-memory.md,
-        // slice 3).
-        let handoff = finish::stage_release_handoff(&mut units, &prepare);
+        // LLVM test sessions (both development and release) stage their builds
+        // before assembly so the checked product is dropped ahead of LLVM
+        // lowering (`release-memory.md`, slice 3).
+        let handoff = finish::stage_llvm_handoff(&mut units, &prepare);
         let coverage = prepare
             .coverage
             .map(|flags| (super::Session::new(&prepare.options, flags.runs), flags));
@@ -729,6 +729,11 @@ impl TestSession {
 
     pub fn plan(&self) -> &Plan {
         &self.plan
+    }
+
+    #[cfg(test)]
+    pub(crate) fn holds_product(&self) -> bool {
+        self.units.product.is_some()
     }
 
     /// What steps this session's units, from any number of threads.

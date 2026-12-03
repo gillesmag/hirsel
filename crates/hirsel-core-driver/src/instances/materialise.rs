@@ -29,6 +29,17 @@ pub(super) enum MaterializedModule {
 }
 
 impl MaterializedModule {
+    #[cfg(test)]
+    pub(super) fn is_compact_recipe(&self) -> bool {
+        matches!(self, Self::Recipe { .. })
+    }
+    #[cfg(test)]
+    pub(super) fn is_decoded(&self) -> bool {
+        match self {
+            Self::Decoded(_) => true,
+            Self::Recipe { decoded, .. } => decoded.get().is_some(),
+        }
+    }
     pub(super) fn ir(&self, code: &[u8], values: &Bindings) -> &Module {
         match self {
             Self::Decoded(module) => module,

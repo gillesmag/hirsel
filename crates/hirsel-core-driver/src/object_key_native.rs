@@ -518,3 +518,89 @@ pub fn main() -> Result[(), Exit] {
         );
     }
 }
+
+/// Regression (lane 6493): LLVM development builds must use compact reachability
+/// (retaining no eagerly-decoded `Module`s), stream emitted objects to the store
+/// without holding all ELF/debug buffers in RAM, and support staging + dropping
+/// `Arc<CheckProduct>` before LLVM lowering and linking.
+#[test]
+fn llvm_dev_uses_compact_reach_and_streams_staged_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(
+            object_request(SHAPE, dir.path(), "store"),
+            &mut Meter::new(false),
+        )
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+
+    // Class-wide: both development backends produce compact reaches with zero decoded modules.
+    for backend in [Backend::Cranelift, Backend::Llvm] {
+        let options = native_options(backend, dir.path());
+        let reached = product.reachable_objects(&entry, &options).unwrap();
+        assert!(reached.is_compact(), "{backend:?} dev must be compact");
+        assert!(
+            !reached.has_decoded_modules(),
+            "{backend:?} dev reach must not retain decoded modules"
+        );
+    }
+
+    // LLVM dev emission streams objects to store (`bytes`/`debug` released) and keeps reach compact.
+    let llvm_dev = standalone_options(Backend::Llvm, dir.path());
+    let reached = product.reachable_objects(&entry, &llvm_dev).unwrap();
+    let (objects, _) = product.emit_reached(&entry, &reached, &llvm_dev).unwrap();
+    assert!(!objects.is_empty());
+    for object in &objects {
+        assert!(
+            object.bytes.is_none(),
+            "LLVM dev object {} retained bytes in RAM",
+            object.instance.definition
+        );
+        assert!(
+            object.debug.is_none(),
+            "LLVM dev object {} retained debug rows in RAM",
+            object.instance.definition
+        );
+    }
+    assert!(
+        !reached.has_decoded_modules(),
+        "LLVM dev emission must decode transiently without populating OnceLock"
+    );
+
+    // Staged LLVM dev build must release CheckProduct completely before assembly/linking.
+    let staged = product.stage_objects(&entry, reached, &llvm_dev).unwrap();
+    let weak = std::sync::Arc::downgrade(&product);
+    drop(product);
+    assert!(
+        weak.upgrade().is_none(),
+        "StagedObjectBuild must not retain CheckProduct"
+    );
+    let built = staged.build().unwrap();
+    assert_eq!(
+        Command::new(&built.executable).status().unwrap().code(),
+        Some(7)
+    );
+
+    // Warm staged build hits the stored objects without recompiling and produces the same result.
+    let product2 = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(
+            object_request(SHAPE, dir.path(), "store"),
+            &mut Meter::new(false),
+        )
+        .unwrap();
+    let reached2 = product2.reachable_objects(&entry, &llvm_dev).unwrap();
+    let staged2 = product2.stage_objects(&entry, reached2, &llvm_dev).unwrap();
+    let weak2 = std::sync::Arc::downgrade(&product2);
+    drop(product2);
+    assert!(weak2.upgrade().is_none());
+    let built2 = staged2.build().unwrap();
+    assert_eq!(
+        built2.compiled, 0,
+        "warm LLVM dev staged build must hit cache"
+    );
+    assert_eq!(
+        Command::new(&built2.executable).status().unwrap().code(),
+        Some(7)
+    );
+}

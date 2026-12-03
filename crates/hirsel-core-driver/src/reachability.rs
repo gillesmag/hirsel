@@ -80,6 +80,18 @@ impl RecipeGraph {
     }
 }
 impl Reachable<'_> {
+    /// Whether this reach stores materialized instances as compact recipes.
+    #[cfg(test)]
+    pub fn is_compact(&self) -> bool {
+        self.materialized.is_compact()
+    }
+
+    /// Whether any materialized instance in this reach holds a decoded `Module`.
+    #[cfg(test)]
+    pub fn has_decoded_modules(&self) -> bool {
+        self.materialized.has_decoded_modules()
+    }
+
     /// The retained native IR for an identity in this reach.
     pub fn instance_ir(&self, identity: &Identity) -> io::Result<&Module> {
         self.materialized.get(identity).ir()
@@ -363,7 +375,7 @@ impl CheckProduct {
         self.reachable_recipe_record(
             entry,
             limit,
-            options.llvm_release() || matches!(options.backend, crate::native::Backend::Cranelift),
+            true,
             &mut record.lock().unwrap(),
             Some(target),
             td,
@@ -403,7 +415,8 @@ impl CheckProduct {
         self.reachable_rebuilding(entry, options, &BTreeSet::new(), false)
     }
     /// [`Self::reachable_objects`], rebuilding the instances in `damaged`.
-    /// Plans, modules and Cranelift object builds decode compact bodies per instance.
+    /// Plans, modules, and development object builds (Cranelift and LLVM)
+    /// decode compact bodies per instance.
     pub fn reachable_rebuilding(
         &self,
         entry: &DefPath,
@@ -415,6 +428,7 @@ impl CheckProduct {
         let inputs = crate::native::native_inputs(self, options)?;
         let compact = compact
             || inputs.records.is_some()
+            || matches!(options.backend, crate::native::Backend::Llvm)
             || options.output_kind == hirsel_core_layout::OutputKind::Module;
         let target = Some(build_target(options)?);
         let (lim, td) = (options.instance_limit, options.store_teardown);

@@ -13,10 +13,11 @@ struct Finished {
     reach: Option<(String, serde_json::Value)>,
 }
 
-/// Publish every selected LLVM release unit's recipe up front so `TestSession`
-/// can drop `CheckProduct` before assembling any launch (`release-memory.md`,
-/// slice 3). Returns true when every unit was staged or cached.
-pub(super) fn stage_release_handoff(units: &mut [Unit], prepare: &Prepare) -> bool {
+/// Stage every selected LLVM unit (both development and release) up front so
+/// `TestSession` can drop `CheckProduct` before assembling any launch
+/// (`release-memory.md`, slice 3). Returns true when every unit was staged or
+/// cached.
+pub(super) fn stage_llvm_handoff(units: &mut [Unit], prepare: &Prepare) -> bool {
     let can_handoff = !prepare.explain
         && !prepare.replay
         && prepare.replay_tape.is_none()
@@ -28,7 +29,9 @@ pub(super) fn stage_release_handoff(units: &mut [Unit], prepare: &Prepare) -> bo
             unit.engine != Engine::Eval
                 && match &unit.phase {
                     Phase::Start(Err(_)) => true,
-                    Phase::Start(Ok(options)) => options.llvm_release(),
+                    Phase::Start(Ok(options)) => {
+                        matches!(options.backend, hirsel_core_driver::Backend::Llvm)
+                    }
                     _ => false,
                 }
         });
@@ -60,8 +63,8 @@ pub(super) fn stage_release_handoff(units: &mut [Unit], prepare: &Prepare) -> bo
             Ok(crate::test_run::PreparedTestLaunch::Cached(outcome)) => {
                 unit.phase = Phase::Cached(outcome);
             }
-            Ok(crate::test_run::PreparedTestLaunch::Release(staged)) => {
-                unit.phase = Phase::StagedRelease(staged);
+            Ok(crate::test_run::PreparedTestLaunch::Staged(staged)) => {
+                unit.phase = Phase::Staged(staged);
             }
             Ok(crate::test_run::PreparedTestLaunch::Ready(_)) => {
                 all_staged = false;

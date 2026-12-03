@@ -387,6 +387,34 @@ impl InstanceSet {
             ..Self::default()
         }
     }
+    /// Release `DefinitionProduct` references once every body's key and view
+    /// imports have been captured for a staged build.
+    pub(crate) fn drop_products(&mut self) {
+        for body in &mut self.bodies {
+            debug_assert!(
+                body.module.is_some(),
+                "staged instances retain their own materialized module"
+            );
+            body.product = None;
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn is_compact(&self) -> bool {
+        self.compact_recipe
+            && self.bodies.iter().all(|body| {
+                body.module
+                    .as_deref()
+                    .is_some_and(MaterializedModule::is_compact_recipe)
+            })
+    }
+    #[cfg(test)]
+    pub(crate) fn has_decoded_modules(&self) -> bool {
+        self.bodies.iter().any(|body| {
+            body.module
+                .as_deref()
+                .is_some_and(MaterializedModule::is_decoded)
+        })
+    }
     /// Materialise a record hit as well as taking its object. A prebuild needs
     /// the instance's module for its recipe object.
     pub(crate) fn materialize_hits(mut self) -> Self {

@@ -336,17 +336,31 @@ impl ReleaseLaunch {
         }
         Ok((built, self.options))
     }
+}
 
-    fn target(&self) -> &str {
-        &self.options.target
+/// Either a published release recipe or a staged LLVM development object build
+/// ready to assemble after the checked product has been dropped.
+enum StagedBuild {
+    Release(ReleaseLaunch),
+    Objects(hirsel_core_driver::native::StagedObjectBuild),
+}
+
+impl StagedBuild {
+    fn assemble_with_options(
+        self,
+    ) -> Result<(hirsel_core_driver::BuildProduct, NativeOptions), NativeStop> {
+        match self {
+            Self::Release(release) => release.assemble_with_options(),
+            Self::Objects(objects) => objects.build_with_options(),
+        }
     }
 }
 
-/// A published release test launch staged before the checked product is dropped
-/// (`docs/internal/release-memory.md`, slice 3).
-struct StagedRelease {
+/// An LLVM test launch (development or release) staged before the checked
+/// product is dropped (`docs/internal/release-memory.md`, slice 3).
+struct StagedLaunch {
     test: DefPath,
-    release: ReleaseLaunch,
+    build: StagedBuild,
     slots: InheritedSlots,
     plan: Option<identity::InstancePlan>,
     execution: Option<cache::Execution>,
@@ -360,9 +374,9 @@ struct StagedRelease {
     timeout: Option<Duration>,
 }
 
-impl StagedRelease {
+impl StagedLaunch {
     fn assemble(self, runner: &Runner) -> Result<TestLaunch, NativeStop> {
-        let (built, options) = self.release.assemble_with_options()?;
+        let (built, options) = self.build.assemble_with_options()?;
         finish_test_launch(
             &self.test,
             &options,
@@ -385,7 +399,7 @@ impl StagedRelease {
 
 enum PreparedTestLaunch {
     Cached(TestOutcome),
-    Release(Box<StagedRelease>),
+    Staged(Box<StagedLaunch>),
     Ready(TestLaunch),
 }
 
@@ -569,12 +583,12 @@ impl<'product> TestProduct<'product> {
         )? {
             PreparedTestLaunch::Cached(outcome) => Ok(TestLaunch::Cached(outcome)),
             PreparedTestLaunch::Ready(launch) => Ok(launch),
-            PreparedTestLaunch::Release(staged) => staged.assemble(runner),
+            PreparedTestLaunch::Staged(staged) => staged.assemble(runner),
         }
     }
 
-    /// Prepare a test launch up to recipe publication so release sessions can
-    /// drop the checked product before assembling the native image.
+    /// Prepare a test launch up to recipe publication or object staging so LLVM
+    /// sessions can drop the checked product before assembling the native image.
     #[allow(clippy::too_many_arguments)]
     fn prepare_test_launch(
         &self,
@@ -646,23 +660,43 @@ impl<'product> TestProduct<'product> {
             .then(|| laws::Sites::for_test(self.0, test, options.instance_limit))
             .transpose()?;
         let collection = cache.as_ref().and_then(|cache| cache.collection.clone());
-        if recipe && options.coverage.is_none() {
-            let release = self.publish_reached(test, reached, options)?;
-            return Ok(PreparedTestLaunch::Release(Box::new(StagedRelease {
-                test: test.clone(),
-                release,
-                slots,
-                plan,
-                execution,
-                isa,
-                key,
-                sites,
-                foreign,
-                seed,
-                schedule,
-                collection,
-                timeout,
-            })));
+        if options.coverage.is_none() {
+            if recipe {
+                let release = self.publish_reached(test, reached, options)?;
+                return Ok(PreparedTestLaunch::Staged(Box::new(StagedLaunch {
+                    test: test.clone(),
+                    build: StagedBuild::Release(release),
+                    slots,
+                    plan,
+                    execution,
+                    isa,
+                    key,
+                    sites,
+                    foreign,
+                    seed,
+                    schedule,
+                    collection,
+                    timeout,
+                })));
+            }
+            if matches!(options.backend, hirsel_core_driver::Backend::Llvm) {
+                let objects = self.0.stage_objects(test, reached, options)?;
+                return Ok(PreparedTestLaunch::Staged(Box::new(StagedLaunch {
+                    test: test.clone(),
+                    build: StagedBuild::Objects(objects),
+                    slots,
+                    plan,
+                    execution,
+                    isa,
+                    key,
+                    sites,
+                    foreign,
+                    seed,
+                    schedule,
+                    collection,
+                    timeout,
+                })));
+            }
         }
         let built = if recipe {
             self.publish_reached(test, reached, options)?.assemble()?
@@ -781,23 +815,24 @@ impl<'product> TestProduct<'product> {
         })
     }
 
-    /// The release recipe `--link-only` assembles for `test` under its
-    /// configured `options`, as [`Self::test_launch`] would publish it.
-    fn publish_link_only(
+    /// The release recipe or staged LLVM development object build `--link-only`
+    /// assembles for `test` under its configured `options`.
+    fn stage_link_only_llvm(
         &self,
         test: &DefPath,
         options: &NativeOptions,
-    ) -> Result<ReleaseLaunch, NativeStop> {
-        if self.0.test_entry(test).is_none() {
-            return Err(NativeStop::Entry(format!(
-                "{test} is not a discovered @test"
-            )));
+    ) -> Result<StagedBuild, NativeStop> {
+        let mut checked = self.checked_test_launch(test, options, None, false)?;
+        let recipe = checked.recipe();
+        drop(InheritedSlots::take(&mut checked.options));
+        if recipe {
+            self.publish_reached(test, checked.reached, &checked.options)
+                .map(StagedBuild::Release)
+        } else {
+            self.0
+                .stage_objects(test, checked.reached, &checked.options)
+                .map(StagedBuild::Objects)
         }
-        let mut options = self.granted(test, options);
-        options.store_teardown = self.0.store_teardown_def().is_some();
-        drop(InheritedSlots::take(&mut options));
-        let reached = self.0.reachable_recipe(test, &options)?;
-        self.publish_reached(test, reached, &options)
     }
 
     /// `options` reduced to what `test`'s parameters take. A test's image is

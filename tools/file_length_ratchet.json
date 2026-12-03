@@ -48,7 +48,7 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-driver/src/native.rs": {
-    "lines": 1554,
+    "lines": 1453,
     "raise_revision": 16,
     "reason": "atom-linker-slab-6370"
   },
@@ -73,7 +73,7 @@
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-eval/src/lib.rs": {
-    "lines": 4832,
+    "lines": 4824,
     "raise_revision": 19,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
@@ -109,7 +109,7 @@
     "lines": 1325
   },
   "crates/hirsel-core-front/src/body/mod.rs": {
-    "lines": 2801,
+    "lines": 2800,
     "raise_revision": 15,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
@@ -134,7 +134,7 @@
     "reason": "law-signature-scope-2443"
   },
   "crates/hirsel-core-front/src/decls.rs": {
-    "lines": 2910,
+    "lines": 2883,
     "raise_revision": 8,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
@@ -189,7 +189,7 @@
     "reason": "coverage-c3-2578"
   },
   "crates/hirsel-core-resolve/src/resolve.rs": {
-    "lines": 1069,
+    "lines": 1034,
     "raise_revision": 1,
     "reason": "codec-fingerprint-build-3244: SEM-10 storage descriptor emission and reference checks"
   },

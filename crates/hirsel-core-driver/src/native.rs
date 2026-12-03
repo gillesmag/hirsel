@@ -51,8 +51,10 @@ pub use object_product::ObjectProduct;
 use table::Table;
 mod instance_emit;
 mod options;
+mod staged;
 pub use options::BuildProduct;
 pub use options::{Link, NativeOptions, ReplayPlan, placement};
+pub use staged::StagedObjectBuild;
 
 pub const TARGET: &str = "x86_64-unknown-linux-gnu";
 
@@ -268,7 +270,6 @@ impl CheckProduct {
                 "an optimised LLVM build is assembled from its recipe over the release std".into(),
             ));
         }
-        let library_store = inputs.library.as_ref();
         let mut objects = Vec::new();
         let names = materialized.symbol_names();
         if let Some(records) = &inputs.records {
@@ -413,86 +414,38 @@ impl CheckProduct {
         // LLVM development: the v4 key, the environment, the instance, its
         // body key and its module's hash.
         let env = environment(options, inputs.toolchain.runtime)?;
-        let mut scratch = Vec::new();
-        for instance in instances {
-            // An image's definitions keep their objects in its store; a glue
-            // instance has no definition and is the request's.
-            let store = if !self.definitions.contains_key(&instance.definition)
-                && !hirsel_core_front::is_glue(&instance.definition)
-            {
-                library_store.unwrap_or(&store)
-            } else {
-                &store
-            };
-            let instance_body = materialized.get(instance);
-            let (module, hash) = instance_body.hashed_ir(&mut scratch)?;
-            let views = self
-                .view_imports(
-                    &module,
-                    hirsel_core_layout::Target::from_triple(&options.target)
-                        .expect("supported target")
-                        .into(),
-                    options.instance_limit,
-                )
-                .map_err(NativeStop::Instances)?;
-            let body_key = instance_body.product.as_ref().map(|product| &product.key);
-            let object_key = environment_key(
-                "hirsel.core-object.v4",
-                &env,
-                &(instance, body_key, hash, &views.imports),
-            )?;
-            if let Some((bare, debug, bytes, definitions)) =
-                crate::native_object::read_shared(store, object_key)?
-            {
-                objects.push(
-                    ObjectProduct::shared(
-                        (instance.clone(), object_key),
-                        store,
-                        (bare, bytes),
-                        debug,
-                        false,
-                    )
-                    .with_definitions(definitions),
-                );
-            } else {
-                let mut glue = glue::Stored::new(
-                    store,
-                    ContentHash::of_bytes(&env),
-                    options::optimized(options, instance),
-                );
-                let symbols = materialized.link_symbols(instance, &module, &names);
-                let object = emit_bound(
-                    module,
-                    (symbols, &views.imports),
-                    options,
-                    object_key,
-                    instance,
-                    &mut glue,
-                    self.reach(options)?,
-                )
-                .map_err(|message| NativeStop::Emit {
-                    definition: instance.definition.clone(),
-                    message,
-                })?;
-                let bare = crate::native_object::publish_with(
-                    store,
-                    object_key,
-                    &object,
-                    glue.definitions.clone(),
-                )?;
-                objects.push(
-                    ObjectProduct::held(
-                        (instance.clone(), object_key),
-                        store,
-                        bare,
-                        object,
-                        None,
-                        true,
-                    )
-                    .with_definitions(glue.definitions),
-                );
-            }
-        }
+        let target = hirsel_core_layout::Target::from_triple(&options.target)
+            .expect("supported target")
+            .into();
+        let reach = self.reach(options)?;
+        let empty = hirsel_core_ir::extent::ViewImports::new();
+        let objects = staged::emit_v4_instances(
+            instances,
+            materialized,
+            inputs,
+            &store,
+            &env,
+            &names,
+            options,
+            reach,
+            |_, instance| {
+                !self.definitions.contains_key(&instance.definition)
+                    && !hirsel_core_front::is_glue(&instance.definition)
+            },
+            None,
+            |_, body, module| {
+                if body
+                    .product
+                    .as_ref()
+                    .is_some_and(|product| !product.imports_views)
+                {
+                    return Ok(Cow::Borrowed(&empty));
+                }
+                self.view_imports(module, target, options.instance_limit)
+                    .map(|views| Cow::Owned(views.imports))
+                    .map_err(NativeStop::Instances)
+            },
+        )?;
         Ok((objects, None))
     }
     /// Build through the real process runtime. Unsupported checker/entry products
@@ -898,44 +851,7 @@ impl CheckProduct {
                 return Ok((abi, None));
             };
             let env = environment(options, inputs.toolchain.runtime)?;
-            let object_key = environment_key(
-                "hirsel.core-entry-cleanup.v4",
-                &env,
-                &crate::body::ir_hash(&module, &mut Vec::new())?,
-            )?;
-            let identity = cleanup_identity(&module);
-            let object = if let Some((bare, debug, bytes, definitions)) =
-                crate::native_object::read_shared(&store, object_key)?
-            {
-                ObjectProduct::shared((identity, object_key), &store, (bare, bytes), debug, false)
-                    .with_definitions(definitions)
-            } else {
-                let mut glue = glue::Stored::new(
-                    &store,
-                    ContentHash::of_bytes(&env),
-                    options::optimized(options, &identity),
-                );
-                let object = emit_unit(
-                    &module,
-                    || module.link_symbols(),
-                    options,
-                    object_key,
-                    &identity,
-                    &mut glue,
-                )
-                .map_err(|message| NativeStop::Emit {
-                    definition: entry.clone(),
-                    message,
-                })?;
-                let bare = crate::native_object::publish_with(
-                    &store,
-                    object_key,
-                    &object,
-                    glue.definitions.clone(),
-                )?;
-                ObjectProduct::held((identity, object_key), &store, bare, object, None, true)
-                    .with_definitions(glue.definitions)
-            };
+            let object = staged::emit_v4_cleanup(entry, &module, &store, &env, options)?;
             return Ok((abi, Some(object)));
         };
         let Ok(product) = self.demand_body(entry) else {
