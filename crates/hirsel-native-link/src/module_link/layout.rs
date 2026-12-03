@@ -7,6 +7,8 @@ use std::ops::Range;
 pub struct Layout {
     members: Vec<Arc<LinkMember>>,
     ranges: FxHashMap<(usize, usize), (Band, Range<usize>)>,
+    /// Data buffer offsets shared by two or more deduplicated private constant sections.
+    shared_data_starts: FxHashSet<usize>,
     linked: Option<Linked>,
     text: Vec<u8>,
     data: Vec<u8>,
@@ -18,12 +20,14 @@ impl Layout {
     pub(super) fn new(
         members: &[Arc<LinkMember>],
         ranges: FxHashMap<(usize, usize), (Band, Range<usize>)>,
+        shared_data_starts: FxHashSet<usize>,
         text: &[u8],
         data: &[u8],
     ) -> Self {
         Self {
             members: members.to_vec(),
             ranges,
+            shared_data_starts,
             linked: None,
             text: text.to_owned(),
             data: data.to_owned(),
@@ -226,6 +230,9 @@ impl Layout {
                 };
                 if raw == original {
                     continue;
+                }
+                if *band == Band::Data && self.shared_data_starts.contains(&range.start) {
+                    return Err("a deduplicated constant section changed");
                 }
                 // A changed zero-filled section takes the full linker.
                 if raw.len() != range.len() {

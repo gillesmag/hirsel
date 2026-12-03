@@ -94,6 +94,9 @@ pub(super) struct Section {
     pub(super) relocations: Box<[Reloc]>,
     pub(super) functions: Box<[Function]>,
     pub(super) displacements: OnceLock<Box<[(u64, u8)]>>,
+    /// Content digest for deduplicable private, zero-relocation read-only constant
+    /// sections (excluding ELF `SHF_MERGE`), computed in Pass 1 without retaining bytes.
+    pub(super) dedup_digest: Option<ContentHash>,
 }
 
 const RELOC_TARGET_MASK: u8 = 0b11;
@@ -260,24 +263,27 @@ impl MemberHeader {
         let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
         let format =
             crate::native_debug::object_format(file.format()).map_err(|e| e.to_string())?;
-        let mut sections: Vec<(Section, Vec<Function>)> = Vec::new();
+        let mut sections: Vec<(Section, Vec<Function>, bool)> = Vec::new();
         for section in file.sections() {
             let name = section.name().map_err(|e| e.to_string())?;
-            let kind = match section.flags() {
+            let (kind, ro_const_eligible) = match section.flags() {
                 SectionFlags::Elf { sh_flags, .. } => {
                     if !sh_flags.contains(elf::SHF_ALLOC) || name.starts_with(".eh_frame") {
                         continue;
                     } else if sh_flags.contains(elf::SHF_TLS) {
-                        SectionKind::Tls
+                        (SectionKind::Tls, false)
                     } else if sh_flags.contains(elf::SHF_EXECINSTR) {
-                        SectionKind::Band(Band::Text)
+                        (SectionKind::Band(Band::Text), false)
                     } else if !sh_flags.contains(elf::SHF_WRITE)
                         || name.starts_with(".data.rel.ro")
                         || name.starts_with(".bss")
                     {
-                        SectionKind::Band(Band::Data)
+                        let eligible = !sh_flags.contains(elf::SHF_WRITE)
+                            && !sh_flags.contains(elf::SHF_MERGE)
+                            && !name.starts_with(".bss");
+                        (SectionKind::Band(Band::Data), eligible)
                     } else {
-                        SectionKind::Writable
+                        (SectionKind::Writable, false)
                     }
                 }
                 SectionFlags::MachO { flags, .. } => {
@@ -291,24 +297,24 @@ impl MemberHeader {
                         section.kind(),
                     ) {
                         (Some("__TEXT"), object::SectionKind::Text) => {
-                            SectionKind::Band(Band::Text)
+                            (SectionKind::Band(Band::Text), false)
                         }
                         (
                             Some("__TEXT" | "__DATA_CONST"),
                             object::SectionKind::ReadOnlyData | object::SectionKind::ReadOnlyString,
-                        ) => SectionKind::Band(Band::Data),
+                        ) => (SectionKind::Band(Band::Data), true),
                         (Some("__DATA" | "__DATA_CONST"), object::SectionKind::Data)
                             if name == "__const" =>
                         {
-                            SectionKind::Band(Band::Data)
+                            (SectionKind::Band(Band::Data), true)
                         }
                         (
                             _,
                             object::SectionKind::Tls
                             | object::SectionKind::UninitializedTls
                             | object::SectionKind::TlsVariables,
-                        ) => SectionKind::Tls,
-                        _ => SectionKind::Writable,
+                        ) => (SectionKind::Tls, false),
+                        _ => (SectionKind::Writable, false),
                     }
                 }
                 flags => return refuse(format_args!("unsupported section flags {flags:?}")),
@@ -393,6 +399,12 @@ impl MemberHeader {
                     macho_sub,
                 });
             }
+            let dedup_eligible = ro_const_eligible
+                && relocations.is_empty()
+                && section.size() > 0
+                && data_range
+                    .as_ref()
+                    .is_ok_and(|range| range.len() as u64 == section.size());
             let index =
                 u32::try_from(section.index().0).map_err(|_| "section index exceeds u32")?;
             sections.push((
@@ -407,19 +419,21 @@ impl MemberHeader {
                     relocations: relocations.into_boxed_slice(),
                     functions: Box::new([]),
                     displacements: OnceLock::new(),
+                    dedup_digest: None,
                 },
                 Vec::new(),
+                dedup_eligible,
             ));
         }
-        sections.sort_unstable_by_key(|(section, _)| section.index);
+        sections.sort_unstable_by_key(|(section, _, _)| section.index);
 
         let max_section_index = sections
             .last()
-            .map_or(0, |(section, _)| section.index as usize + 1);
+            .map_or(0, |(section, _, _)| section.index as usize + 1);
         let section_map_len =
             max_section_index.min(sections.len().saturating_mul(8).saturating_add(64));
         let mut section_map = vec![u32::MAX; section_map_len];
-        for (pos, (section, _)) in sections.iter().enumerate() {
+        for (pos, (section, _, _)) in sections.iter().enumerate() {
             if let Some(slot) = section_map.get_mut(section.index as usize) {
                 *slot = pos as u32;
             }
@@ -432,10 +446,18 @@ impl MemberHeader {
                 if let Some(&pos) = section_map.get(i.0) {
                     return (pos != u32::MAX).then_some(pos as usize);
                 }
-                u32::try_from(i.0)
-                    .ok()
-                    .and_then(|idx| sections.binary_search_by_key(&idx, |(s, _)| s.index).ok())
+                u32::try_from(i.0).ok().and_then(|idx| {
+                    sections
+                        .binary_search_by_key(&idx, |(s, _, _)| s.index)
+                        .ok()
+                })
             });
+            if symbol.is_global()
+                && !symbol.is_undefined()
+                && let Some(pos) = section_pos
+            {
+                sections[pos].2 = false;
+            }
             let address = symbol
                 .address()
                 .checked_sub(section_pos.map_or(0, |pos| sections[pos].0.address))
@@ -497,7 +519,10 @@ impl MemberHeader {
 
         let sections = sections
             .into_iter()
-            .map(|(mut section, mut functions)| {
+            .map(|(mut section, mut functions, dedup_eligible)| {
+                if dedup_eligible && let Ok(range) = &section.data {
+                    section.dedup_digest = Some(ContentHash::of_bytes(&bytes[range.clone()]));
+                }
                 match format {
                     ObjectFormat::Elf => (),
                     ObjectFormat::MachO => {

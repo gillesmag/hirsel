@@ -170,3 +170,153 @@ fn streaming_and_parallel_multi_member_link_is_deterministic_and_zero_copy() {
     let expected_err = LinkMember::read(b"not an elf").err().unwrap();
     assert_eq!(err, expected_err);
 }
+
+/// F2+F3: private zero-relocation read-only constant sections are deduplicated by
+/// `(align, len, digest)` across members while skipping ELF `SHF_MERGE` and global
+/// sections, and retained `Layout::edit` safely refuses an in-place edit when a
+/// shared constant's bytes change.
+#[test]
+fn private_rodata_constants_dedupe_skipping_shf_merge_and_keeping_layout_edit_sound() {
+    let payload = [0x5au8; 64];
+    let make_member = |fn_name: &str,
+                       callee: Option<&str>,
+                       ro_bytes: &[u8],
+                       global_const: bool,
+                       shf_merge: bool,
+                       body_nop: u8|
+     -> Arc<[u8]> {
+        let mut obj = x86();
+        let mut code = vec![
+            0x48, 0x8d, 0x05, 0, 0, 0, 0, // 0: lea rax, [rip + k]
+            body_nop,
+        ];
+        if callee.is_some() {
+            code.extend_from_slice(&[0xe8, 0, 0, 0, 0]); // 8: call callee
+        }
+        code.push(0xc3);
+        let text = section(&mut obj, ".text.fn", SectionKind::Text, &code, 16);
+        let ro = section(
+            &mut obj,
+            ".rodata.k",
+            SectionKind::ReadOnlyData,
+            ro_bytes,
+            8,
+        );
+        if shf_merge {
+            obj.section_mut(ro).flags = object::SectionFlags::Elf {
+                sh_type: elf::SHT_PROGBITS,
+                sh_flags: elf::SHF_ALLOC | elf::SHF_MERGE,
+            };
+        }
+        symbol(&mut obj, fn_name, Some((text, code.len() as u64)), true);
+        let k_sym = symbol(
+            &mut obj,
+            &format!("k_{fn_name}"),
+            Some((ro, ro_bytes.len() as u64)),
+            global_const,
+        );
+        relocate(&mut obj, text, 3, k_sym, elf::R_X86_64_PC32, -4);
+        if let Some(target) = callee {
+            let c = symbol(&mut obj, target, None, true);
+            relocate(&mut obj, text, 9, c, elf::R_X86_64_PLT32, -4);
+        }
+        Arc::from(obj.write().unwrap())
+    };
+
+    // 1. Two members with identical private zero-reloc `.rodata` collapse to one copy.
+    let m0 = make_member(ENTRY, Some("helper"), &payload, false, false, 0x90);
+    let m1 = make_member("helper", None, &payload, false, false, 0x90);
+    let members = LinkMember::read_all_shared(vec![Arc::clone(&m0), Arc::clone(&m1)]).unwrap();
+    let mut layout = Layout::default();
+    let retained =
+        link_members(header(), &members, &root(), vec![], None, Some(&mut layout)).unwrap();
+    let streamed = link_streaming(
+        header(),
+        2,
+        |i| Ok(Arc::clone(if i == 0 { &m0 } else { &m1 })),
+        &root(),
+        vec![],
+        None,
+    )
+    .unwrap();
+    assert_eq!(retained.clone().encode(), streamed.encode());
+    assert_eq!(
+        retained.data.len(),
+        payload.len(),
+        "identical private rodata sections must share one canonical data slot"
+    );
+    assert_eq!(retained.text_fixups.len(), 2);
+    assert_eq!(
+        retained.text_fixups[0].addend, retained.text_fixups[1].addend,
+        "both members' references must resolve to the same canonical data offset"
+    );
+
+    // 2. Editing an unrelated instruction byte keeps the retained layout in place.
+    let m1_nop = make_member("helper", None, &payload, false, false, 0xf8);
+    let m1_same = LinkMember::read_shared(m1_nop).unwrap();
+    let mut edited_same = members.clone();
+    edited_same[1] = Arc::new(m1_same);
+    let _ = link_members(
+        header(),
+        &edited_same,
+        &root(),
+        vec![],
+        None,
+        Some(&mut layout),
+    )
+    .unwrap();
+    assert!(layout.refusal().is_none());
+
+    // 3. Changing one member's shared constant refuses in-place edit and relinks cleanly
+    //    so both members keep their distinct constant bytes without corrupting the other.
+    let changed_payload = [0xa5u8; 64];
+    let m1_changed = Arc::new(
+        LinkMember::read_shared(make_member(
+            "helper",
+            None,
+            &changed_payload,
+            false,
+            false,
+            0x90,
+        ))
+        .unwrap(),
+    );
+    let mut edited_diff = members.clone();
+    edited_diff[1] = m1_changed;
+    let relinked = link_members(
+        header(),
+        &edited_diff,
+        &root(),
+        vec![],
+        None,
+        Some(&mut layout),
+    )
+    .unwrap();
+    assert_eq!(
+        layout.refusal(),
+        Some("a deduplicated constant section changed")
+    );
+    assert_eq!(relinked.data.len(), payload.len() * 2);
+    assert_eq!(&relinked.data[..64], &payload);
+    assert_eq!(&relinked.data[64..128], &changed_payload);
+
+    // 4. ELF SHF_MERGE sections are explicitly skipped (not deduplicated).
+    let merge0 = make_member(ENTRY, Some("helper"), &payload, false, true, 0x90);
+    let merge1 = make_member("helper", None, &payload, false, true, 0x90);
+    let merge_img = link(header(), &[&merge0, &merge1], &root(), vec![], None).unwrap();
+    assert_eq!(
+        merge_img.data.len(),
+        payload.len() * 2,
+        "ELF SHF_MERGE sections must not be deduplicated"
+    );
+
+    // 5. Global read-only constant sections are not deduplicated.
+    let glob0 = make_member(ENTRY, Some("helper"), &payload, true, false, 0x90);
+    let glob1 = make_member("helper", None, &payload, true, false, 0x90);
+    let glob_img = link(header(), &[&glob0, &glob1], &root(), vec![], None).unwrap();
+    assert_eq!(
+        glob_img.data.len(),
+        payload.len() * 2,
+        "global rodata sections must not be deduplicated"
+    );
+}

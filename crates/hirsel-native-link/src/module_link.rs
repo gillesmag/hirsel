@@ -546,6 +546,9 @@ where
     let mut data_cap = 8 * ordered_pointers.len();
     let (mut text_align, mut data_align) = (64u64, 64u64);
     let mut kept_sections: Vec<KeptSectionSpec> = Vec::new();
+    let mut dedup_rodata: FxHashMap<(u64, usize, ContentHash), (u64, usize)> = FxHashMap::default();
+    let mut deduped_sections: Vec<(Part, std::ops::Range<usize>)> = Vec::new();
+    let mut shared_data_starts: FxHashSet<usize> = FxHashSet::default();
     let mut spans: Vec<(u64, u64, &str)> = Vec::new();
     for object in 0..headers.len() {
         let file = headers.get(object);
@@ -578,10 +581,25 @@ where
                     }
                 }
                 Band::Data => {
+                    if let Some(digest) = section.dedup_digest
+                        && let Some(&(canonical_start, canonical_buf_start)) =
+                            dedup_rodata.get(&(align, len, digest))
+                    {
+                        at.set_start(part, canonical_start);
+                        if retain_layout {
+                            shared_data_starts.insert(canonical_buf_start);
+                            deduped_sections
+                                .push((part, canonical_buf_start..canonical_buf_start + len));
+                        }
+                        continue;
+                    }
                     data_align = data_align.max(align);
                     let start = (slots as usize + data_cap).next_multiple_of(align as usize);
                     let buf_start = start - slots as usize;
                     at.set_start(part, start as u64);
+                    if let Some(digest) = section.dedup_digest {
+                        dedup_rodata.insert((align, len, digest), (start as u64, buf_start));
+                    }
                     kept_sections.push(KeptSectionSpec {
                         part,
                         band,
@@ -693,7 +711,21 @@ where
                 }
             }
         }
-        Some(Layout::new(objects, ranges, &text, &data))
+        for (part, range) in deduped_sections {
+            let member = &objects[part.0];
+            let section = member.header.section_at(part.1);
+            ranges.insert(
+                (Arc::as_ptr(member) as usize, section.index as usize),
+                (Band::Data, range),
+            );
+        }
+        Some(Layout::new(
+            objects,
+            ranges,
+            shared_data_starts,
+            &text,
+            &data,
+        ))
     } else {
         None
     };
