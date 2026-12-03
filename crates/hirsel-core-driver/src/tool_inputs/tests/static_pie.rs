@@ -73,6 +73,28 @@ fn check_elf(path: &Path, machine: elf::Machine, stripped: bool) {
     }
 }
 
+fn check_no_aws_lc(image: &Path) {
+    let bytes = std::fs::read(image).unwrap();
+    let elf = object::File::parse(&*bytes).unwrap();
+    assert!(elf.symbol_by_name("main").is_some(), "unstripped program");
+    let retained: Vec<_> = elf
+        .symbols()
+        .chain(elf.dynamic_symbols())
+        .filter_map(|symbol| symbol.name().ok())
+        .filter(|name| {
+            name.starts_with("aws_lc_")
+                || name.starts_with("jent_")
+                || matches!(
+                    *name,
+                    "do_library_init"
+                        | "rand_thread_local_state_clear_all"
+                        | "tree_jitter_free_global_drbg"
+                )
+        })
+        .collect();
+    assert!(retained.is_empty(), "{}: {retained:?}", image.display());
+}
+
 fn check_place(image: &Path, revision: ContentHash) {
     crate::test_fixtures::assert_no_place_resolver(image);
     let file = std::fs::File::open(image).unwrap();
@@ -407,6 +429,9 @@ fn ordinary_linux_place_static_pie() {
             let built = product.build(&entry, &options).unwrap();
             check_elf(&built.executable, machine, optimize);
             check_place(&built.executable, built.revision);
+            if !optimize {
+                check_no_aws_lc(&built.executable);
+            }
             eprintln!(
                 "{} {backend:?} optimize={optimize} ordinary Place passed the ELF law",
                 target.triple()

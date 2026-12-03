@@ -8,6 +8,8 @@ runtime archive gives an executable. Both are deterministic.
 """
 import argparse
 from pathlib import Path
+import re
+import struct
 import subprocess
 import tempfile
 
@@ -26,6 +28,68 @@ def bundle(ar, output, archives, objects, environment):
     script.extend("ADDMOD " + quote_mri(path) for path in objects)
     script.extend(["SAVE", "END", ""])
     subprocess.run([ar, "-M"], input="\n".join(script), text=True, check=True, env=environment)
+
+
+def associate_elf_section(path, name, section_type, size, owner_suffixes):
+    """Tie an init or fini array to the section that needs it."""
+    data = bytearray(path.read_bytes())
+    header = struct.Struct("<16sHHIQQQIHHHHHH")
+    identity, kind, _, _, _, _, offset, _, _, _, _, stride, count, strings = header.unpack_from(data)
+    section = struct.Struct("<IIQQQQIIQQ")
+    if identity[:6] != b"\x7fELF\x02\x01" or kind != 1 or stride != section.size:
+        raise ValueError(f"{path.name}: expected a little-endian ELF64 object")
+    string_start = section.unpack_from(data, offset + strings * stride)[4]
+    names = {}
+    owners = []
+    for index in range(count):
+        fields = section.unpack_from(data, offset + index * stride)
+        start = string_start + fields[0]
+        candidate = bytes(data[start:data.index(0, start)])
+        names[candidate] = index
+        if fields[2] & 2 and candidate.endswith(owner_suffixes):  # SHF_ALLOC
+            owners.append(index)
+    if len(owners) != 1:
+        raise ValueError(f"{path.name}: expected one section ending in {owner_suffixes}")
+    entry = offset + names[name] * stride
+    fields = list(section.unpack_from(data, entry))
+    if fields[1] != section_type or fields[5] != size or fields[6] != 0:
+        raise ValueError(f"{path.name}: unexpected lifecycle section {name!r}")
+    fields[2] |= 0x80  # SHF_LINK_ORDER
+    fields[6] = owners[0]  # sh_link
+    section.pack_into(data, entry, *fields)
+    path.write_bytes(data)
+
+
+def gate_aws_lc_lifecycle(tool, archive, environment, scratch):
+    # The fat-LTO Rust object refers to AWS-LC even when none of those calls
+    # survive GC. LLD follows SHF_LINK_ORDER from live state to its init and
+    # fini arrays, so extracting the native members no longer roots them.
+    ar = tool("llvm-ar")
+    archive = Path(archive).resolve()
+    listing = subprocess.check_output([ar, "t", archive], text=True, env=environment)
+    members = re.findall(r"^([a-f0-9]{16}-(?:bcm|crypto|cpucap)\.o)$", listing, re.MULTILINE)
+    if not any(member.endswith("-bcm.o") for member in members):
+        return
+    by_name = {member.split("-", 1)[1]: member for member in members}
+    if len(members) != 3 or set(by_name) != {"bcm.o", "crypto.o", "cpucap.o"}:
+        raise ValueError(f"{archive}: ambiguous AWS-LC lifecycle members")
+    bcm, crypto, cpucap = (by_name[name] for name in ("bcm.o", "crypto.o", "cpucap.o"))
+    subprocess.run([ar, "x", archive, bcm, crypto, cpucap], check=True, env=environment, cwd=scratch)
+    if (scratch / bcm).read_bytes()[:4] != b"\x7fELF":
+        return
+
+    # crypto.c initializes the architecture's capability word in cpucap.c.
+    # An ELF link-order association stays within one object.
+    cpu = "aws-lc-cpu.o"
+    subprocess.run([tool("ld.lld"), "-r", "-o", cpu, crypto, cpucap],
+                   check=True, env=environment, cwd=scratch)
+    associate_elf_section(scratch / cpu, b".init_array", 14, 8,
+                          (b"_OPENSSL_ia32cap_P", b"_OPENSSL_armcap_P"))
+    # Every public or private RNG request enters rand_bytes_impl before it
+    # can establish the thread or global jitter state cleaned up at exit.
+    associate_elf_section(scratch / bcm, b".fini_array", 15, 16, (b".text.rand_bytes_impl",))
+    subprocess.run([ar, "d", archive, crypto, cpucap], check=True, env=environment)
+    subprocess.run([ar, "rcsD", archive, bcm, cpu], check=True, env=environment, cwd=scratch)
 
 
 def main():
@@ -56,6 +120,7 @@ def main():
                         "--remove-section=.data.rel.ro.*8wasmtime7runtime2vm8libcalls3raw*9I_AM_USED",
                         source, args.stripped],
                        check=True, env=environment)
+        gate_aws_lc_lifecycle(tool, args.stripped, environment, Path(scratch))
     if args.builtins:
         members = subprocess.check_output([tool("llvm-ar"), "t", args.stripped], text=True, env=environment).split()
         chosen = [m for m in members if m.startswith("compiler_builtins-")]
