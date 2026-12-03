@@ -15,8 +15,14 @@ use host_key::Credential;
 pub(crate) const FLEET_WORKER: &str = "fleet_bucket";
 pub(crate) const FLEET_CONTROL: &str = "fleet_control_write";
 
+fn archive_name(name: &str) -> bool {
+    hirsel_core_net::secret_rights::ArchiveRole::ALL
+        .iter()
+        .any(|role| role.name() == name)
+}
+
 pub(crate) fn is_host_reserved(name: &str) -> bool {
-    matches!(name, FLEET_WORKER | FLEET_CONTROL)
+    matches!(name, FLEET_WORKER | FLEET_CONTROL) || archive_name(name)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -247,6 +253,9 @@ impl Vault {
         Self::open_value(&self.host()?.open(self.config.as_deref())?, name, &value)
     }
     pub(crate) fn resolve(&self, name: &str) -> io::Result<PrivateBytes> {
+        if archive_name(name) {
+            return Err(refused());
+        }
         let path = self.path(name)?;
         Self::open_value(
             &self.host()?.open(self.config.as_deref())?,
@@ -254,6 +263,25 @@ impl Vault {
             &read(&path)?,
         )
     }
+    pub(crate) fn archive_grant(
+        &self,
+        role: hirsel_core_net::secret_rights::ArchiveRole,
+        handle: &crate::operator::ArchiveGrantHandle,
+    ) -> io::Result<PrivateBytes> {
+        let host = self.host()?;
+        let root = host.open(self.config.as_deref())?;
+        if host.recipient.as_slice() != handle.recipient || handle.generation == 0 {
+            return Err(refused());
+        }
+        let value: Value = read(&self.path(role.name())?)?;
+        if value.generation != handle.generation {
+            return Err(refused());
+        }
+        let material = Self::open_value(&root, role.name(), &value)?;
+        crate::operator_cli::bucket_access_key(&material)?;
+        Ok(material)
+    }
+
     pub(crate) fn edge_export(&self, generation: u32, recipient: &Key) -> io::Result<Vec<u8>> {
         let name = format!("edge.{generation}");
         let key = envelope::derive(

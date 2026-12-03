@@ -28,6 +28,7 @@ pub(crate) mod config;
 pub(crate) mod context;
 pub(crate) mod control_bucket;
 pub(crate) mod fleet_bucket;
+pub(crate) use fleet_bucket::bucket_access_key;
 
 pub(crate) fn secret_state(selected: Option<&str>) -> Result<PathBuf, finite::Failure> {
     Ok(context::Target::resolve(selected)?.state()?.to_owned())

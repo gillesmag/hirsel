@@ -661,7 +661,7 @@ impl Host<'_> {
                         .places
                         .then(|| rights.next().ok_or_else(absent))
                         .transpose()?;
-                    let seated = matches!(&start.launch.mode, Mode::Serving(_, serve) if serve.seat.is_some());
+                    let seated = matches!(&start.launch.mode, Mode::Serving(_, serve) if serve.seat.is_some() || serve.archive.is_some());
                     let seat = seated
                         .then(|| rights.next().ok_or_else(absent))
                         .transpose()?;

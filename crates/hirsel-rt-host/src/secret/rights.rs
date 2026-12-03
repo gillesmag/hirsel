@@ -30,11 +30,17 @@ pub(crate) type Receive =
 
 /// Runner-private launch rights pinned by one Execution's OS provider.
 pub struct SeatRights {
+    open: Vec<u8>,
+    seat: Option<BucketRights>,
+    archive: [Option<BucketRights>; 3],
     text: [String; 4],
-    net: crate::net::RulesStorage,
-    cred: crate::cred::Granted,
     journal_data: Mutex<Option<OwnedFd>>,
     journal_control: Mutex<Option<OwnedFd>>,
+}
+
+struct BucketRights {
+    net: crate::net::RulesStorage,
+    cred: crate::cred::Granted,
 }
 
 fn verify_journal_stream(fd: OwnedFd) -> io::Result<OwnedFd> {
@@ -97,73 +103,113 @@ fn parse_journal_fd(record: SecretRight, secret_fd: i32) -> io::Result<i32> {
 impl SeatRights {
     fn load(mut records: Vec<SecretRight>, allow_fd: Option<i32>) -> io::Result<Self> {
         use secret_rights::*;
-        let mut get = |number| {
-            let at = records
-                .iter()
-                .position(|r| r.label == label(FLEET_SEAT, number))?;
+        let present = |set| records.iter().any(|r| r.label >> 32 == u64::from(set));
+        let has_seat = present(FLEET_SEAT);
+        let has_archive = ArchiveRole::ALL.map(|role| present(role.set()));
+        let mut get = |set, number| {
+            let at = records.iter().position(|r| r.label == label(set, number))?;
             Some(records.swap_remove(at))
         };
+        let open = match (has_archive, get(FLEET_ARCHIVE_OPEN, 0)) {
+            ([true, true, false], Some(record)) if record.policy == "codec" => {
+                record.material.to_vec()
+            }
+            ([false, false, _], None) => Vec::new(),
+            _ => return Err(refusal()),
+        };
         let mut text = |number| {
-            let record = get(number)?;
+            let record = get(FLEET_SEAT, number)?;
             if record.policy != "text" {
                 return None;
             }
             String::from_utf8(record.material.to_vec()).ok()
         };
-        let endpoint = text(SEAT_ENDPOINT).ok_or_else(refusal)?;
-        let region = text(SEAT_REGION).ok_or_else(refusal)?;
-        let bucket = text(SEAT_BUCKET).ok_or_else(refusal)?;
-        let prefix = text(SEAT_PREFIX).ok_or_else(refusal)?;
-        let net = get(SEAT_NET).ok_or_else(refusal)?;
-        if net.policy != "net" {
-            return Err(refusal());
-        }
-        let rules = std::str::from_utf8(&net.material)
-            .map_err(|_| refusal())?
-            .split(';')
-            .map(GrantRule::parse)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| refusal())?;
-        let source = get(SEAT_CRED).ok_or_else(refusal)?;
-        let name = std::str::from_utf8(&source.material).map_err(|_| refusal())?;
-        if source.policy != "kdf"
-            || !matches!(
-                hirsel_core_net::CredSource::parse(name),
-                Ok(hirsel_core_net::CredSource::Sealed(_))
+        let text = if has_seat {
+            [
+                text(SEAT_ENDPOINT).ok_or_else(refusal)?,
+                text(SEAT_REGION).ok_or_else(refusal)?,
+                text(SEAT_BUCKET).ok_or_else(refusal)?,
+                text(SEAT_PREFIX).ok_or_else(refusal)?,
+            ]
+        } else {
+            Default::default()
+        };
+        let mut load = |set, role: Option<ArchiveRole>| -> io::Result<BucketRights> {
+            let net = get(set, SEAT_NET).ok_or_else(refusal)?;
+            if net.policy != "net" {
+                return Err(refusal());
+            }
+            let rules = std::str::from_utf8(&net.material)
+                .map_err(|_| refusal())?
+                .split(';')
+                .map(GrantRule::parse)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| refusal())?;
+            let source = get(set, SEAT_CRED).ok_or_else(refusal)?;
+            let name = std::str::from_utf8(&source.material).map_err(|_| refusal())?;
+            if source.policy != "kdf"
+                || !matches!(
+                    hirsel_core_net::CredSource::parse(name),
+                    Ok(hirsel_core_net::CredSource::Sealed(_))
+                )
+            {
+                return Err(refusal());
+            }
+            if let Some(role) = role
+                && name.strip_prefix("sealed:") != Some(role.name())
+            {
+                return Err(refusal());
+            }
+            let record = CredGrant::new(
+                role.map_or("fleet_seat", ArchiveRole::name),
+                name,
+                &source.policy,
             )
-        {
-            return Err(refusal());
+            .map_err(|_| refusal())?;
+            let mut cred = crate::cred::Granted::bound(record, 0, hirsel_core_net::imds_ttl_s()?)
+                .ok_or_else(refusal)?;
+            let material = get(set, SEAT_CRED_MATERIAL)
+                .filter(|r| r.policy == source.policy)
+                .ok_or_else(refusal)?;
+            cred.sealed = Some(Arc::new(SecretBytes::new(material.material)));
+            Ok(BucketRights {
+                net: crate::net::RulesStorage::new(rules),
+                cred,
+            })
+        };
+        let seat = has_seat.then(|| load(FLEET_SEAT, None)).transpose()?;
+        let mut archive = [None, None, None];
+        for (index, role) in ArchiveRole::ALL.into_iter().enumerate() {
+            if has_archive[index] {
+                archive[index] = Some(load(role.set(), Some(role))?);
+            }
         }
-        let record = CredGrant::new("fleet_seat", name, &source.policy).map_err(|_| refusal())?;
-        let mut cred = crate::cred::Granted::bound(record, 0, hirsel_core_net::imds_ttl_s()?)
-            .ok_or_else(refusal)?;
-        let material = get(SEAT_CRED_MATERIAL)
-            .filter(|r| r.policy == source.policy)
-            .ok_or_else(refusal)?;
-        cred.sealed = Some(Arc::new(SecretBytes::new(material.material)));
-        let (journal_data, journal_control) =
-            match (get(SEAT_JOURNAL_DATA), get(SEAT_JOURNAL_CONTROL)) {
-                (None, None) => (None, None),
-                (Some(data), Some(control)) => {
-                    let secret_fd = allow_fd.ok_or_else(refusal)?;
-                    let data_fd = parse_journal_fd(data, secret_fd)?;
-                    let control_fd = parse_journal_fd(control, secret_fd)?;
-                    if data_fd == control_fd {
-                        return Err(refusal());
-                    }
-                    let data = verify_journal_stream(crate::entry::take_inherited(data_fd)?)?;
-                    let control = verify_journal_stream(crate::entry::take_inherited(control_fd)?)?;
-                    (Some(data), Some(control))
+        let (journal_data, journal_control) = match (
+            get(FLEET_SEAT, SEAT_JOURNAL_DATA),
+            get(FLEET_SEAT, SEAT_JOURNAL_CONTROL),
+        ) {
+            (None, None) => (None, None),
+            (Some(data), Some(control)) => {
+                let secret_fd = allow_fd.ok_or_else(refusal)?;
+                let data_fd = parse_journal_fd(data, secret_fd)?;
+                let control_fd = parse_journal_fd(control, secret_fd)?;
+                if data_fd == control_fd {
+                    return Err(refusal());
                 }
-                _ => return Err(refusal()),
-            };
+                let data = verify_journal_stream(crate::entry::take_inherited(data_fd)?)?;
+                let control = verify_journal_stream(crate::entry::take_inherited(control_fd)?)?;
+                (Some(data), Some(control))
+            }
+            _ => return Err(refusal()),
+        };
         if !records.is_empty() {
             return Err(refusal());
         }
         Ok(Self {
-            text: [endpoint, region, bucket, prefix],
-            net: crate::net::RulesStorage::new(rules),
-            cred,
+            seat,
+            archive,
+            text,
+            open,
             journal_data: Mutex::new(journal_data),
             journal_control: Mutex::new(journal_control),
         })
@@ -235,6 +281,12 @@ fn secret(right: SecretRight, ordinal: u64) -> io::Result<Secret> {
 }
 
 fn public_rights(rights: Vec<SecretRight>) -> io::Result<Vec<(u64, Secret)>> {
+    if rights
+        .iter()
+        .any(|r| secret_rights::private_bucket_set((r.label >> 32) as u32))
+    {
+        return Err(refusal());
+    }
     rights
         .into_iter()
         .zip(FIRST_ORDINAL..)
@@ -270,7 +322,7 @@ pub(crate) unsafe fn bootstrap()
     }
     let (seat, public): (Vec<_>, Vec<_>) = read_descriptor(crate::entry::take_inherited(fd)?)?
         .into_iter()
-        .partition(|right| right.label >> 32 == u64::from(secret_rights::FLEET_SEAT));
+        .partition(|right| secret_rights::private_bucket_set((right.label >> 32) as u32));
     let seat = (!seat.is_empty())
         .then(|| SeatRights::load(seat, Some(fd)))
         .transpose()?;
@@ -331,19 +383,33 @@ pub unsafe fn seat(context: *mut Context, index: u64, role: u64) -> u64 {
     let Some(seat) = os.seat.as_ref().map(|seat| &***seat) else {
         return 0;
     };
+    let bucket = match role {
+        0 | 1 => seat.seat.as_ref(),
+        6..=11 => seat.archive[((role - 6) / 2) as usize].as_ref(),
+        _ => None,
+    };
     match role {
-        0 => unsafe {
+        0 | 6 | 8 | 10 => unsafe {
+            let Some(bucket) = bucket else { return 0 };
             (*crate::host_file::files(context))
                 .registry
-                .grant(*provider, seat.net.handle())
+                .grant(*provider, bucket.net.handle())
         },
-        1 => unsafe {
+        1 | 7 | 9 | 11 => unsafe {
+            let Some(bucket) = bucket else { return 0 };
             (*crate::host_file::files(context)).registry.host_grant(
                 *provider,
-                std::ptr::from_ref(&seat.cred) as u64,
+                std::ptr::from_ref(&bucket.cred) as u64,
                 crate::entry::CRED,
             )
         },
+        12 => seat.open.len() as u64,
+        13 => usize::try_from(index)
+            .ok()
+            .and_then(|at| seat.open.get(at))
+            .copied()
+            .unwrap_or(0)
+            .into(),
         3 => seat
             .text
             .get(index as usize)

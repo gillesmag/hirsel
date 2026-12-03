@@ -579,6 +579,16 @@ impl<I: super::Images> super::Launcher<I> {
 
     pub(super) fn start(&mut self, launch: Launch) {
         let child = launch.child();
+        // A development control socket also accepts peers other than the Catalog.
+        // Only a PID-pinned Catalog session can attest a managed serving open.
+        if self.bootstrap.is_none()
+            && matches!(&launch.mode, super::session::Mode::Serving(_, serve) if serve.archive.is_some())
+        {
+            return self.emit(Event::Refused(
+                child,
+                Refusal::Spawn("managed archive requires the authenticated Catalog session".into()),
+            ));
+        }
         if self.journal.is_pending(&child) {
             return;
         }

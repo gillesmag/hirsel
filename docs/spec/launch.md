@@ -3829,6 +3829,15 @@ group incarnation, attachment epoch, canonical sink and a genesis or existing
 Store target. The launch carries the requested policy revision, read and write
 grant handles, and a positive operation budget. Both supervisors require the
 matching activation receipt and verified base before acknowledging the open.
+The launcher accepts a managed open only on its PID-pinned Catalog session.
+For both dedicated and packed workers, the launcher resolves each handle against
+the receiving host's sealed vault and pins the recipient and generation. It
+delivers the read and write credentials, their endpoint network grants and the
+encoded open on the Execution's private rights descriptor. The installed Runner
+imports an opaque Store serving grant from that descriptor. Package entry grants
+cannot resolve the reserved archive roles. The serving worker receives no
+expiry credential.
+
 For genesis the receipt supplies the actual StoreId. The separate policy
 receipt identifies the irrevocable Catalog decision by request and commit
 time, and records the installed archive head revision and strong ETag.

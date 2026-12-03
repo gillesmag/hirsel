@@ -41,6 +41,16 @@ pub type ArchiveOpen: codec + send {
     op_ms: u64
 }
 
+// The installed Runner mints this capability only after decoding the archive
+// open from the launcher-owned rights descriptor on this Execution.
+pub opaque type ServingArchiveGrant: send {
+    open: ArchiveOpen
+}
+
+pub fn serving_archive_open(grant: ServingArchiveGrant) -> ArchiveOpen {
+    clone(grant.open)
+}
+
 // Runner emits this after verifying the writer's initial archive base.
 pub type ArchiveActivationReceipt: codec + key + send {
     binding: ArchiveBinding,

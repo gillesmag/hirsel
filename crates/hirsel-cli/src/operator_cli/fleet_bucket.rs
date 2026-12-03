@@ -125,6 +125,12 @@ impl<'a> Credential<'a> {
     }
 }
 
+pub(crate) fn bucket_access_key(material: &[u8]) -> io::Result<&str> {
+    Credential::parse(material)
+        .map(|credential| credential.access)
+        .map_err(|_| io::Error::other("invalid or expired sealed archive credential"))
+}
+
 fn provision(state: &Path, stage: &Path) -> Result<(), Error> {
     let vault = Vault::at(state);
     if !state.join("sealed/host").try_exists()? {

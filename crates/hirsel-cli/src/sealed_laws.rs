@@ -172,6 +172,16 @@ fn sealed_rotation_and_host_recovery() {
         std::fs::read_dir(active.parent().unwrap()).unwrap().count(),
         1
     );
+    for (role, access) in [
+        ("fleet_archive_read", "archive-reader"),
+        ("fleet_archive_write", "archive-writer"),
+        ("fleet_archive_expire", "archive-maintainer"),
+    ] {
+        let doc = format!(
+            r#"{{"AccessKeyId":"{access}","SecretAccessKey":"fixture","Token":"","Expiration":"never"}}"#
+        );
+        run(&a, &["set", role], doc.as_bytes());
+    }
     rights_on_host(&a, &state, "application");
     assert!(invoke(&b, &other, &["set", "api"], marker).status.success());
     for generation in ["4", "7"] {
@@ -312,6 +322,27 @@ fn check_rights(state: &Path, phase: &str) {
         b"9172 synthetic private fixture, version one"
     );
     if phase == "application" {
+        use hirsel_core_net::secret_rights::ArchiveRole;
+        let vault = crate::sealed_store::Vault::at(state);
+        let mut handle = crate::operator::ArchiveGrantHandle {
+            recipient: vault.recipient().unwrap().to_vec(),
+            generation: 1,
+        };
+        for (role, access) in [
+            (ArchiveRole::Read, "archive-reader"),
+            (ArchiveRole::Write, "archive-writer"),
+            (ArchiveRole::Expire, "archive-maintainer"),
+        ] {
+            assert!(vault.resolve(role.name()).is_err());
+            let value = vault.archive_grant(role, &handle).unwrap();
+            let doc: serde_json::Value = serde_json::from_slice(&value).unwrap();
+            assert_eq!(doc["AccessKeyId"], access);
+        }
+        handle.recipient[0] ^= 1;
+        assert!(vault.archive_grant(ArchiveRole::Read, &handle).is_err());
+        handle.recipient[0] ^= 1;
+        handle.generation += 1;
+        assert!(vault.archive_grant(ArchiveRole::Write, &handle).is_err());
         return;
     }
 
