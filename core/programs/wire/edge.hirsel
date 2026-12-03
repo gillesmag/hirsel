@@ -72,7 +72,7 @@ fn echo(take s: Socket) -> String waits {
 // Every accept is logged, so a test can prove a name never reached this listener.
 pub fn listener(n: Net, clock: Clock, out: Stdout) -> Result[(), ()] waits {
     let mut trusted: List[std.net.Prefix] = list.new()
-    list.push(mut trusted, option.unwrap(std.ingress_policy.parse_prefix("127.0.0.1/32")))
+    list.push(mut trusted, option.unwrap(std.net.parse_unmapped_prefix("127.0.0.1/32")))
     let config = std.proxy.config(trusted, std.proxy.DEFAULT_HEADER_MAX,
         std.proxy.DEFAULT_HEADER_MS)?
     let (take l, address) = match host.listen(n, std.net.localhost(0), 16) {

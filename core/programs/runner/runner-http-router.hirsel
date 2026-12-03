@@ -904,7 +904,7 @@ fn http_connection_plan[G: send, H: shareable + inert + send, A: send](take stat
 }
 
 pub fn http_serve_connections[G: send, H: shareable + inert + send, A: send](
-    take front: std.http_front.Front, clock: Clock, tasks: Tasks, err: Stderr,
+    take front: http_front.Front, clock: Clock, tasks: Tasks, err: Stderr,
     take cfg: std.http.Config, take routes: std.router.Router[HttpConnection[G, H, A]],
     state_bytes: u64, make_state: scoped[view] fn() -> HttpConnection[G, H, A], take stop: Option[
     Receiver[u64]]) -> Result[(), std.http.ServeError] waits {
@@ -914,7 +914,7 @@ pub fn http_serve_connections[G: send, H: shareable + inert + send, A: send](
         http_connection_plan(make_state(), false)
     }
     let request_done: fn(HttpConnection[G, H, A], std.http.RequestEnd) waits = http_request_finished
-    std.http.serve_connection_ingress(Sessions(take front), clock, tasks, err, take cfg,
+    std.http.serve_connection_ingress(http_front.ingress(take front), clock, tasks, err, take cfg,
         take routes, state_bytes, plan, request_done, http_needs_retirement, http_retire_connection,
         std.upgrade.no_session, take stop)
 }

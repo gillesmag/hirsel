@@ -18,8 +18,8 @@ fn serve_site(take job: SiteRequest) -> Result[(), std.wsock.Error] waits {
     let SiteRequest(socket: take socket, peer: peer, site: take site, clock: clock, config: config,
         pending: take pending) = take job
     let accepted = host.mono_ns(clock)
-    let served = std.wsock.server_with_site(take socket, take pending, peer, list.new(), config,
-        clock, accepted, Some(take site), scoped fn(path: Bytes) -> Result[Option[(bool, String)],
+    let served = std.wsock.server_with_site(take socket, take pending, peer, config, clock,
+        accepted, Some(take site), scoped fn(path: Bytes) -> Result[Option[(bool, String)],
         Capacity] {
         if path == string.as_bytes("/raw") {
             Ok(Some((false, string.from("busy"))))

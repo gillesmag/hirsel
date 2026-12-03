@@ -121,7 +121,7 @@ fn compile_edge_policy(p: EdgePolicy) -> Option[CompiledEdgePolicy] {
         }
         let mut prefixes: List[std.net.Prefix] = list.with_capacity(list.len(trust.cidrs))
         for cidr in trust.cidrs {
-            let Some(net) = std.ingress_policy.parse_prefix(cidr) else {
+            let Some(net) = std.net.parse_unmapped_prefix(cidr) else {
                 return None
             }
             list.push(mut prefixes, net)

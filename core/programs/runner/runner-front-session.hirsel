@@ -177,10 +177,15 @@ fn decode_front_output(data: Bytes) -> Option[FrontOut] {
     }
 }
 
-fn acknowledge_front_decision(id: u64, decision: std.http_front.FrontDecision) -> Option[Bytes] {
+fn acknowledge_front_decision(id: u64, output: Sender[Bytes],
+    decision: std.http.ExchangeDecision) -> bool waits {
+    queue_front_output(output, front_decision(id, decision))
+}
+
+fn front_decision(id: u64, decision: std.http.ExchangeDecision) -> FrontOut noalloc {
     match decision {
-        Reuse => encode_front_output(Reusable(id)),
-        Switched => encode_front_output(Upgraded(id)),
+        Reuse => Reusable(id),
+        Switched => Upgraded(id),
     }
 }
 
@@ -225,7 +230,7 @@ fn front_virtual_socket(network: Net) -> Result[Socket, NetError] waits {
 
 pub type FrontLocalExchange: send {
     stream: Socket,
-    target: std.http_front.ExchangeTarget,
+    target: std.http.ExchangeTarget,
     accepted_ns: u64,
     caller: Option[PlaceCaller],
     ingress: bool,
@@ -241,7 +246,7 @@ fn deliver_front_frame(mut input: WriteHalf, data: Bytes) -> bool waits {
 }
 
 pub type FrontAdmission: send =
-    HttpOpen(std.http_front.Exchange)
+    HttpOpen(std.http.Exchange)
     | LocalOpen(FrontLocalExchange)
     | Parked(u64, u64, u64)
     | Traffic(FrontIn)
@@ -257,10 +262,10 @@ pub opaque type FrontFence: send {
 // A Place with app routes publishes its Wire routes first. A key below their count is
 // a Wire route. Every other exchange, matched or not, belongs to the app router.
 type FrontRecipient: send =
-    Router(Sender[std.http_front.Exchange])
+    Router(Sender[std.http.Exchange])
     | Place(Sender[FrontAdmission])
     | ReaderPlace(Sender[FrontAdmission], Sender[TailInput])
-    | Shared(u64, Sender[std.http_front.Exchange], Sender[FrontAdmission])
+    | Shared(u64, Sender[std.http.Exchange], Sender[FrontAdmission])
 
 fn owns_front_route(count: u64, key: Option[u64]) -> bool noalloc {
     match key {
@@ -309,13 +314,13 @@ fn receive_front(take job: FrontReceiver) waits {
                 let Ok(take stream) = front_virtual_socket(network) else {
                     continue
                 }
-                let notice = std.http_front.FrontNotice(session: id,
+                let notice = std.http.ExchangeNotice(session: id,
                     responses: channel.sender(responses), acknowledge: acknowledge_front_decision)
                 match front_address(remote) {
                     Some(peer) => {
-                        let route = std.http_front.ExchangeTarget(method: take method,
-                            target: take uri, route_key, notice: take notice)
-                        let exchange = std.http_front.Exchange(peer, target: take route,
+                        let route = std.http.ExchangeTarget(method: take method, target: take uri,
+                            notice: take notice)
+                        let exchange = std.http.Exchange(peer, target: take route,
                             stream: take stream, accepted_ns: at)
                         match incoming {
                             Router(to) => if let Error(_) = channel.send(to, take exchange) {
@@ -348,8 +353,8 @@ fn receive_front(take job: FrontReceiver) waits {
                             return
                         }
                         if let Error(_) = channel.send(to, LocalOpen(FrontLocalExchange(
-                            stream: take stream, target: std.http_front.ExchangeTarget(
-                            method: take method, target: take uri, route_key, notice: take notice),
+                            stream: take stream, target: std.http.ExchangeTarget(
+                            method: take method, target: take uri, notice: take notice),
                             accepted_ns: at, caller: take caller, ingress: match remote {
                             Ingress => true,
                             _ => false,
@@ -974,18 +979,18 @@ fn start_front_sessions(take stream: FrontLink, tasks: Tasks, generation: u64, l
 // returned for the app router shares this Place's one stream and one route table.
 fn start_place_front(take stream: FrontLink, tasks: Tasks, generation: u64, limit: u64,
     funding: FrontFunding, app: Option[(u64, u64)]) -> Result[(PlaceFront, FrontTasks, Option[
-    std.http_front.Front]), StartError] {
+    http_front.Front]), StartError] {
     let pipe = front_opening_window(limit)
     let (incoming, opens): (Sender[FrontAdmission], Receiver[FrontAdmission]) = channel.new(pipe)
-    let mut app_front: Option[std.http_front.Front] = None
+    let mut app_front: Option[http_front.Front] = None
     let mut app_routes: Option[Receiver[List[(String, String)]]] = None
     let recipient: FrontRecipient = match app {
         Some((wire_routes, queue)) => {
-            let (to, exchanges): (Sender[std.http_front.Exchange], Receiver[
-                std.http_front.Exchange]) = channel.new(queue)
+            let (to, exchanges): (Sender[std.http.Exchange], Receiver[std.http.Exchange]) =
+                channel.new(queue)
             let (listed, listing): (Sender[List[(String, String)]], Receiver[List[(String,
                 String)]]) = channel.new(1u64)
-            app_front = Some(std.http_front.Front(routes: take listed, exchanges: take exchanges))
+            app_front = Some(http_front.Front(routes: take listed, exchanges: take exchanges))
             app_routes = Some(take listing)
             Shared(wire_routes, take to, take incoming)
         },

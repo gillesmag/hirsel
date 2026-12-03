@@ -45,7 +45,10 @@ pub fn config(trusted: List[net.Prefix], header_max: u64, header_ms: u64) -> Res
 /// Waits under one deadline from accepted_ns. Allocates the header buffer.
 pub fn accept(take s: Socket, peer: Addr, c: Config, time: Clock, accepted_ns: u64) -> Result[(
     Socket, Header), Refusal] waits {
-    if !ingress_policy.trusted(peer.ip, c.trusted) {
+    let unmapped = net.unmap_v4(peer.ip)
+    if !list.any(c.trusted, scoped fn(prefix: net.Prefix) -> bool {
+        net.contains(prefix, peer.ip) || net.contains(prefix, unmapped)
+    }) {
         return Error(Untrusted)
     }
     let deadline = clock.deadline_after_ms(accepted_ns, c.header_ms)

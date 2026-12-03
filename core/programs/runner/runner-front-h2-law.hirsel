@@ -1044,7 +1044,7 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
     // (`http_router` + `serve_http_place_front`) or even simpler: use `local_http_front`
     // routes + real `std.router.Router`! Wait: let's mount an actual asset route (`GET /`),
     // an authenticated call route (`POST /call`), and a 401/404 error route on the SAME
-    // `std.router.Router` served by `std.http.serve_ingress(Sessions(app_front), ...)`!
+    // `std.router.Router` served by `std.http.serve_ingress(http_front.ingress(app_front), ...)`!
     let mut router_builder: std.router.Builder[()] = std.router.builder()
     result.unwrap(std.router.add(mut router_builder, "GET", "/", std.router.raw(fn(
         req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder, _s: ()) -> Result[
@@ -1102,8 +1102,8 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
             _c: Option[()]) -> Option[std.upgrade.Session[()]] {
             None
         }
-        std.http.serve_connection_ingress(Sessions(take front), clk, t, http_law_log(), take cfg,
-            take rts, 1024u64, plan, done, needs, retire, sess, Some(take stop))
+        std.http.serve_connection_ingress(http_front.ingress(take front), clk, t, http_law_log(),
+            take cfg, take rts, 1024u64, plan, done, needs, retire, sess, Some(take stop))
     })
     let _ = take place_cfg
     // Start the real TLS 1.3 edge offering ALPN ["h2", "http/1.1"].

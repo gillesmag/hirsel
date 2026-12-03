@@ -74,7 +74,7 @@ pub fn main(n: Net, c: Clock, tasks: Tasks, out: Stdout) -> Result[(), Exit] wai
     let mut builder: std.router.Builder[()] = std.router.builder()
     result.unwrap(std.router.add(mut builder, "GET", "/{tail...}", std.router.raw(reply)))
     let routes = result.unwrap(std.router.build(take builder))
-    let cfg = std.http.Config(ingress: list.new(), sockets_max: 2, http_max: 2, upgrades_max: 0,
+    let cfg = std.http.Config(sockets_max: 2, http_max: 2, upgrades_max: 0,
         conns_max: 2, ip_sockets_max: 2, refuse_max: 1, refuse_ms: 500, inbox_cap: 4,
         head_max: 1024, fields_max: 8, pipeline_max: 1024, body_inline: 1024, body_max: 1024,
         out_cap: 256, handler_bytes: 4096, first_head_ms: 1500, idle_ms: 1500, head_ms: 1500,
@@ -90,7 +90,7 @@ pub fn main(n: Net, c: Clock, tasks: Tasks, out: Stdout) -> Result[(), Exit] wai
     string.push_u64(mut line, int.widen(stop_addr.port))
     string.push_char(mut line, '\n')
     result.unwrap(stdout.write(out, line))
-    result.unwrap(std.http.serve_with_stop(Listeners(take listeners), c, tasks, budget_log,
+    result.unwrap(std.http.serve_with_stop(Listeners(take listeners, None), c, tasks, budget_log,
         take cfg, take routes, (), take receive))
     let _ = task.join(take stopper)
     Ok(())

@@ -203,7 +203,7 @@ fn github_law_rule() -> KeyedRule[WebhookLawGrant] {
 }
 
 type WebhookLawServer: send {
-    front: std.http_front.Front,
+    front: http_front.Front,
     relay: Relay,
     clock: Clock,
     random: Random,

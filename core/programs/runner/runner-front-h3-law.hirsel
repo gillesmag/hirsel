@@ -530,9 +530,8 @@ fn h3_law_start_place(tasks: Tasks, clock: Clock, directory: FrontDirectory, ori
     let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let app_f = option.unwrap(take app_front)
     let place_task = task.spawn(tasks, bytes 16777216u64, (take app_f, clock, tasks, take http_cfg,
-        take routes, take stop_rx), fn(take job: (std.http_front.Front, Clock, Tasks,
-        std.http.Config, std.router.Router[()], Receiver[u64])) -> Result[(),
-        std.http.ServeError] waits {
+        take routes, take stop_rx), fn(take job: (http_front.Front, Clock, Tasks, std.http.Config,
+        std.router.Router[()], Receiver[u64])) -> Result[(), std.http.ServeError] waits {
         let (take front, clk, t, take cfg, take rts, take stop) = take job
         let plan: scoped[view] fn() -> std.http.ConnectionPlan[(), ()] = fn() ->
             std.http.ConnectionPlan[(), ()] {
@@ -547,8 +546,8 @@ fn h3_law_start_place(tasks: Tasks, clock: Clock, directory: FrontDirectory, ori
             _c: Option[()]) -> Option[std.upgrade.Session[()]] {
             None
         }
-        std.http.serve_connection_ingress(Sessions(take front), clk, t, http_law_log(), take cfg,
-            take rts, 1024u64, plan, done, needs, retire, sess, Some(take stop))
+        std.http.serve_connection_ingress(http_front.ingress(take front), clk, t, http_law_log(),
+            take cfg, take rts, 1024u64, plan, done, needs, retire, sess, Some(take stop))
     })
     H3LawPlace(stop_tx: take stop_tx, group_task: take group_task, place_task: take place_task,
         place_front: take place_front, front_tasks: take front_tasks)
@@ -813,7 +812,7 @@ fn front_h3_alt_svc_iff_active(clock: Clock, r: Random, tasks: Tasks, tcp_net: N
     let (place_stop_tx, place_stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let app_f = option.unwrap(take app_front)
     let place_task = task.spawn(tasks, bytes 16777216u64, (take app_f, clock, tasks, take http_cfg,
-        take routes, take place_stop_rx), fn(take job: (std.http_front.Front, Clock, Tasks,
+        take routes, take place_stop_rx), fn(take job: (http_front.Front, Clock, Tasks,
         std.http.Config, std.router.Router[()], Receiver[u64])) -> Result[(),
         std.http.ServeError] waits {
         let (take front, clk, t, take cf, take rts, take stop) = take job
@@ -830,8 +829,8 @@ fn front_h3_alt_svc_iff_active(clock: Clock, r: Random, tasks: Tasks, tcp_net: N
             _c: Option[()]) -> Option[std.upgrade.Session[()]] {
             None
         }
-        std.http.serve_connection_ingress(Sessions(take front), clk, t, http_law_log(), take cf,
-            take rts, 1024u64, plan, done, needs, retire, sess, Some(take stop))
+        std.http.serve_connection_ingress(http_front.ingress(take front), clk, t, http_law_log(),
+            take cf, take rts, 1024u64, plan, done, needs, retire, sess, Some(take stop))
     })
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(16u64)
     let dispatch_task = task.spawn(tasks, bytes 131072u64,

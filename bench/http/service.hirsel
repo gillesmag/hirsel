@@ -261,7 +261,7 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, out: Stdout, err: Stderr, dir:
     let mut place = task.spawn(tasks, bytes 805306368u64, take job, place_writer)
     result.unwrap(channel.receive(opened))
     let state = PlaceEndpoint(net: net, clock: clock, address: place_address)
-    let cfg = std.http.Config(ingress: list.new(), sockets_max: 128, http_max: 128, upgrades_max: 0,
+    let cfg = std.http.Config(sockets_max: 128, http_max: 128, upgrades_max: 0,
         conns_max: 128, ip_sockets_max: 128, refuse_max: 4, refuse_ms: 1000, inbox_cap: 256,
         head_max: 8192, fields_max: 64, pipeline_max: 8192, body_inline: 16384, body_max: 1048576,
         out_cap: 8192, handler_bytes: 262144, first_head_ms: 5000, idle_ms: 60000, head_ms: 10000,
@@ -280,7 +280,7 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, out: Stdout, err: Stderr, dir:
     result.unwrap(std.router.add(mut routes, "GET", "/json", std.router.raw(json)))
     result.unwrap(std.router.add(mut routes, "GET", "/store", std.router.raw(stored_counter)))
     let routing = result.unwrap(std.router.build(take routes))
-    let served = std.http.serve(Listeners(take listeners), clock, tasks, err, take cfg,
+    let served = std.http.serve(Listeners(take listeners, None), clock, tasks, err, take cfg,
         take routing, state)
     task.cancel(mut place)
     let _ = task.join(take place)

@@ -49,7 +49,7 @@ bounds or policies.
 
 | Setting or bound | Runner or owning profile | std default | Meaning |
 |---|---:|---:|---|
-| `ingress` | configured prefixes | empty | Trusted proxy prefixes for source classification |
+| `SourcePolicy` | optional resolver | transport peer | Selects the source IP to charge for each request head |
 | `sockets_max` | 4096 | 512 | Admitted sockets across all phases |
 | `http_max` | 1024 | 512 | Connection tasks, including keep-alive |
 | `upgrades_max` | 3072 | 0 | Upgraded protocols |
@@ -104,8 +104,10 @@ bounds or policies.
 
 `http.serve[S: shareable + send](take ingress: Ingress, c: Clock, tasks: Tasks,
 err: Stderr, take cfg: Config, take routes: router.Router[S], take state: S) -> Result[(), ServeError] waits`
-owns the ingress and shares S with handlers. `Ingress` is `Listeners(List[Listener])`,
-`TlsListeners(List[Listener], https.Terminator)` or `Sessions(http_front.Front)`. The runner makes one call per process.
+owns the ingress and shares S with handlers. `Ingress` accepts plain listeners,
+TLS listeners with an `https.Terminator`, or a channel of single-request exchanges.
+Each variant takes an optional per-head source policy. Runner converts its
+[Front](../../core/programs/runner/http_front.md) into the exchange ingress.
 Independent calls have independent caps. `serve_with_stop` also takes a stop receiver
 carrying the deadline. `serve_with_factory[S: send]` gives each admitted connection an owned S. The factory runs under `state_bytes` in the supervisor.
 
@@ -144,7 +146,7 @@ therefore tunnels over TLS through `serve_connection_ingress`. There is no separ
 entry point. A `TlsListeners` ingress uses TLS 1.3 and offers `http/1.1`. Each accepted
 socket completes the handshake in its own connection task before its first request.
 The handshake runs through the share that `https.terminator` binds. A server over
-`Listeners` or `Sessions` never reaches a TLS key or `Secret`. The handshake
+`Listeners` or `Exchanges` never reaches a TLS key or `Secret`. The handshake
 selects the identity matching the
 client's SNI, ignoring ASCII case, or the first identity for an unmatched name, absent name
 or IP literal. The handshake shares the first-head deadline. Failure closes without a
@@ -158,14 +160,12 @@ verify dNSName and iPAddress SANs exclusively, including when the common name ma
 One acceptor per listener stops accepting while the supervisor inbox is full. The kernel
 backlog holds later connections. The accept queue order applies among accepted sockets. It
 refuses a socket if admission would exceed any socket, HTTP, first-phase or per-source cap,
-or if spawning its connection returns `Capacity`. Initially the source is the TCP peer. Every
-request from a trusted peer must carry one valid `X-Forwarded-For` field. When its normalized
-address differs from the currently charged source, check the per-IP cap and move the count
-before starting the handler. Absent, repeated or malformed fields receive 400. A move above
-the cap receives 503. Untrusted peers' forwarding fields are ignored. A configured IPv4-mapped
-IPv6 prefix (RFC 4291 §2.5.5.2) of length 96 through 128 becomes an IPv4 prefix with 96
-subtracted from the length. Shorter mapped prefixes are invalid.
-[Ingress policy](../../core/std/api/ingress_policy.md)
+or if spawning its connection returns `Capacity`. Initially the source is the transport peer.
+When the source policy returns an address with a different normalized key, the server checks
+the per-IP cap and moves the count before starting the handler. A move above the cap
+receives 503. The policy can refuse the head with an HTTP status. Runner's trusted-proxy
+policy requires one canonical `X-Forwarded-For` literal from a configured peer.
+[Ingress policy](../../core/programs/runner/ingress_policy.md)
 
 A refusal slot buys a static 503 with `Connection: close` and the transport refusal retry delay,
 followed by `net.finish`, all by accept + `refuse_ms`. With no free slot the supervisor

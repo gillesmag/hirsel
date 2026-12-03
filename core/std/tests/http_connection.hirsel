@@ -3,12 +3,12 @@ fn after_ms(at: u64, ms: u64) -> u64 {
 }
 
 fn test_config() -> http.Config {
-    http.Config(ingress: list.new(), sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2,
-        ip_sockets_max: 2, refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192,
-        fields_max: 64, pipeline_max: 8192, body_inline: 16384, body_max: 16384, out_cap: 128,
-        handler_bytes: 4096, first_head_ms: 16, idle_ms: 100, head_ms: 20, body_ms: 100,
-        handler_ms: 100, write_ms: 30, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 0,
-        state_max: 0, reads_max: 0, heartbeat_ms: 0, lease: stream.DEFAULT_LEASE)
+    http.Config(sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2, ip_sockets_max: 2,
+        refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192, fields_max: 64,
+        pipeline_max: 8192, body_inline: 16384, body_max: 16384, out_cap: 128, handler_bytes: 4096,
+        first_head_ms: 16, idle_ms: 100, head_ms: 20, body_ms: 100, handler_ms: 100, write_ms: 30,
+        drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 0, state_max: 0, reads_max: 0,
+        heartbeat_ms: 0, lease: stream.DEFAULT_LEASE)
 }
 
 type TestServer: send {
@@ -17,7 +17,8 @@ type TestServer: send {
     tasks: Tasks,
     err: Stderr,
     cfg: http.Config,
-    routes: router.Router[EchoState]
+    routes: router.Router[EchoState],
+    source: Option[Arc[http.SourcePolicy]]
 }
 
 type EchoState: shareable + send {
@@ -74,25 +75,25 @@ fn echo(req: http.Request, scratch: Region, mut b: http.Body, state: EchoState) 
 }
 
 fn test_server(take server: TestServer) waits {
-    let TestServer(listener: take l, c, tasks, err, cfg: take cfg, routes: take routes) =
-        take server
+    let TestServer(listener: take listener, c, tasks, err, cfg: take cfg, routes: take routes,
+        source: take source) = take server
     let mut listeners: List[Listener] = list.with_capacity(1)
-    list.push(mut listeners, take l)
-    result.unwrap(http.serve(Listeners(take listeners), c, tasks, err, take cfg, take routes,
-        EchoState(clock: c)))
+    list.push(mut listeners, take listener)
+    result.unwrap(http.serve(Listeners(take listeners, take source), c, tasks, err, take cfg,
+        take routes, EchoState(clock: c)))
 }
 
 fn listen_for_law(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config) -> (Task[()], Addr) waits {
-    listen_with_budget(n, c, tasks, take cfg, 262144)
+    listen_with_budget(n, c, tasks, take cfg, 262144, None)
 }
 
 fn listen_with_routes(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config,
-    take routes: router.Router[EchoState]) -> (Task[()], Addr) waits {
-    let addr = net.localhost(0)
-    let (listener, where_to) = result.unwrap(host.listen(n, addr, 8))
+    take routes: router.Router[EchoState], budget: u64, take source: Option[Arc[
+    http.SourcePolicy]]) -> (Task[()], Addr) waits {
+    let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let job = TestServer(listener: take listener, c, tasks, err: discard_diagnostics(),
-        cfg: take cfg, routes: take routes)
-    (task.spawn(tasks, bytes 262144, take job, test_server), where_to)
+        cfg: take cfg, routes: take routes, source: take source)
+    (task.spawn(tasks, bytes budget, take job, test_server), addr)
 }
 
 // The client resumes independently of the writer under test.
@@ -386,7 +387,7 @@ fn http_router_dispatch(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut cfg = test_config()
     cfg.out_cap = 256
     let (server, addr) = listen_with_routes(n, c, tasks, take cfg,
-        result.unwrap(router.build(take routes)))
+        result.unwrap(router.build(take routes)), 262144, None)
     route_wire(n, c, addr,
         string.as_bytes("GET /item/static HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"), 201,
         "5", "", string.as_bytes("fixed")) && route_wire(n, c, addr,
@@ -476,7 +477,7 @@ fn http_upgrade_handoff(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         body_max: None, upgrade_bytes: Some(4096), stream_bytes: None, steps: None)))
     result.unwrap(router.add(mut routes, "GET", "/plain", router.raw(static_reply)))
     let (server, addr) = listen_with_routes(n, c, tasks, take cfg,
-        result.unwrap(router.build(take routes)))
+        result.unwrap(router.build(take routes)), 262144, None)
     if !route_wire(n, c, addr, string.as_bytes(
         "GET /echo HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: echo\r\nContent-Length: 1\r\n\r\nx"),
         400, "0", "", string.as_bytes("")) {
@@ -598,7 +599,7 @@ fn http_connect_tunnel(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         body_max: None, upgrade_bytes: Some(4096), stream_bytes: None, steps: None)))
     result.unwrap(router.add(mut routes, "GET", "/plain", router.raw(static_reply)))
     let (server, addr) = listen_with_routes(n, c, tasks, take cfg,
-        result.unwrap(router.build(take routes)))
+        result.unwrap(router.build(take routes)), 262144, None)
     // Response EOF arrives before the single connection slot retires.
     for (wire, status) in [
         (b"CONNECT /path HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic eA==\r\n\r\n",
@@ -667,7 +668,7 @@ fn http_connect_unrouted(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut routes: router.Builder[EchoState] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/plain", router.raw(static_reply)))
     let (server, addr) = listen_with_routes(n, c, tasks, test_config(),
-        result.unwrap(router.build(take routes)))
+        result.unwrap(router.build(take routes)), 262144, None)
     route_wire(n, c, addr,
         string.as_bytes("CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\r\n"), 501,
         "0", "", string.as_bytes(""))
@@ -715,9 +716,9 @@ fn leased_server(take job: LeasedServer) waits {
     cfg.first_head_ms = 5000
     cfg.handler_ms = 5000
     cfg.write_ms = 5000
-    result.unwrap(http.serve_connection_ingress(TlsListeners(take listeners, take served), c, tasks,
-        discard_diagnostics(), take cfg, result.unwrap(router.build(take routes)), 256, plan, fn(
-        _state: Lease, _end: http.RequestEnd) {}, fn(_held: ()) -> bool {
+    result.unwrap(http.serve_connection_ingress(TlsListeners(take listeners, take served, None), c,
+        tasks, discard_diagnostics(), take cfg, result.unwrap(router.build(take routes)), 256, plan,
+        fn(_state: Lease, _end: http.RequestEnd) {}, fn(_held: ()) -> bool {
         false
     }, fn(take _held: ()) {}, upgrade.no_session, None))
 }
@@ -762,8 +763,8 @@ fn http_connect_tls_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (closed, _) = result.unwrap(host.listen(n, net.localhost(0), 1))
     let mut unserved: List[Listener] = list.with_capacity(1)
     list.push(mut unserved, take closed)
-    match http.serve(TlsListeners(take unserved, https.terminator(take refused_tls)), c, tasks,
-        discard_diagnostics(), take over_cap, result.unwrap(router.build(take empty)), ()) {
+    match http.serve(TlsListeners(take unserved, https.terminator(take refused_tls), None), c,
+        tasks, discard_diagnostics(), take over_cap, result.unwrap(router.build(take empty)), ()) {
         Error(Configuration) => {},
         _ => return false,
     }
@@ -844,7 +845,7 @@ fn http_raw_stream(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     result.unwrap(router.add(mut routes, "GET", "/items", router.Route(handler: stream_route,
         body_max: None, upgrade_bytes: None, stream_bytes: Some(32768), steps: None)))
     let (server, addr) = listen_with_routes(n, c, tasks, take cfg,
-        result.unwrap(router.build(take routes)))
+        result.unwrap(router.build(take routes)), 262144, None)
     if !route_wire(n, c, addr, string.as_bytes("GET /items HTTP/1.1\r\nHost: a\r\n\r\n"), 200, "",
         "", string.as_bytes("3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n")) {
         return false
@@ -894,7 +895,7 @@ fn http_stream_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     result.unwrap(router.add(mut routes, "GET", "/live", router.Route(handler: heartbeat_route,
         body_max: None, upgrade_bytes: None, stream_bytes: Some(32768), steps: None)))
     let (server, addr) = listen_with_routes(n, c, tasks, take cfg,
-        result.unwrap(router.build(take routes)))
+        result.unwrap(router.build(take routes)), 262144, None)
     route_wire(n, c, addr, string.as_bytes("GET /live HTTP/1.1\r\nHost: a\r\n\r\n"), 200, "", "",
         string.as_bytes("3\r\n:\n\n\r\n3\r\n:\n\n\r\n0\r\n\r\n"))
 }
@@ -932,7 +933,7 @@ fn http_handler_steps(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     result.unwrap(router.add(mut routes, "GET", "/large", router.Route(handler: step_work,
         body_max: None, upgrade_bytes: None, stream_bytes: None, steps: Some(4096))))
     let (server, addr) = listen_with_routes(n, c, tasks, test_config(),
-        result.unwrap(router.build(take routes)))
+        result.unwrap(router.build(take routes)), 262144, None)
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut input = take r
     let mut output = take w
@@ -975,8 +976,8 @@ fn stop_server(take job: StopServer) waits {
     cfg.state_max = 64
     cfg.heartbeat_ms = 80
     cfg.lease = result.unwrap(stream.lease(200))
-    result.unwrap(http.serve_with_stop(Listeners(take listeners), c, tasks, discard_diagnostics(),
-        take cfg, take routing, EchoState(clock: c), take stop))
+    result.unwrap(http.serve_with_stop(Listeners(take listeners, None), c, tasks,
+        discard_diagnostics(), take cfg, take routing, EchoState(clock: c), take stop))
 }
 
 fn stop_fixture(n: Net, c: Clock, tasks: Tasks) -> (Task[()], Addr, Sender[u64]) waits {
@@ -1314,21 +1315,22 @@ fn http_first_phase_refund(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     empty_get(mut right_out, mut right_in, raw, c, until) == 200
 }
 
-// HTTP-1. The TCP peer gets the first slot. Its validated forwarding field
-// moves that count away, letting the next TCP socket reach the same check.
-// That connection still cannot borrow the first source's reservation.
+// HTTP-1. A second socket can take the freed peer slot, but cannot take the charged source.
 // expect: run http_trusted_source_caps(network) = true
 fn http_trusted_source_caps(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut cfg = test_config()
     cfg.ip_sockets_max = 1
-    list.push(mut cfg.ingress, option.unwrap(net.prefix(net.LOCALHOST_V4, 32)))
-    let (server, addr) = listen_for_law(n, c, tasks, take cfg)
+    let source = arc.new(http.SourcePolicy(prefixes: list.new(), resolve: fn(_input: Bytes,
+        _head: http1.Head, _peer: Ip, _prefixes: List[net.Prefix]) -> Result[Ip, u16] noalloc {
+        Ok(V4(192, 0, 2, 1))
+    }))
+    let (server, addr) = listen_with_budget(n, c, tasks, take cfg, 262144, Some(take source))
     let left = result.unwrap(host.connect(n, addr, Never))
     let (r, w) = net.split(take left)
     let mut left_in = take r
     let mut left_out = take w
     let until = after_ms(host.mono_ns(c), 80)
-    let raw = string.as_bytes("GET / HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.1\r\n\r\n")
+    let raw = b"GET / HTTP/1.1\r\nHost: a\r\n\r\n"
     if empty_get(mut left_out, mut left_in, raw, c, until) != 200 {
         return false
     }
@@ -1747,16 +1749,13 @@ fn http_client_https_round_trip(n: Net, c: Clock, address: Addr, token: Secret, 
     list.len(entries) == 1 && denied
 }
 
-fn listen_with_budget(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config, budget: u64) -> (Task[
-    ()], Addr) waits {
+fn listen_with_budget(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config, budget: u64,
+    take source: Option[Arc[http.SourcePolicy]]) -> (Task[()], Addr) waits {
     let mut routes: router.Builder[EchoState] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/{tail...}", router.raw(echo)))
     result.unwrap(router.add(mut routes, "POST", "/{tail...}", router.raw(echo)))
-    let addr = net.localhost(0)
-    let (listener, where_to) = result.unwrap(host.listen(n, addr, 8))
-    let job = TestServer(listener: take listener, c, tasks, err: discard_diagnostics(),
-        cfg: take cfg, routes: result.unwrap(router.build(take routes)))
-    (task.spawn(tasks, bytes budget, take job, test_server), where_to)
+    listen_with_routes(n, c, tasks, take cfg, result.unwrap(router.build(take routes)), budget,
+        take source)
 }
 
 fn client_response(mut r: ReadHalf, mut received: Bytes, c: Clock, deadline: u64) -> (u16, u64,
@@ -1889,7 +1888,7 @@ fn http_bodyless_connection_admission_budget(n: Net, c: Clock, tasks: Tasks) -> 
     let room = echo_supervisor_bytes(test_config())
     let until = after_ms(host.mono_ns(c), 90)
     let req = string.as_bytes("GET / HTTP/1.1\r\nHost: a\r\n\r\n")
-    let (tight_server, tight_addr) = listen_with_budget(n, c, tasks, test_config(), tight)
+    let (tight_server, tight_addr) = listen_with_budget(n, c, tasks, test_config(), tight, None)
     let (r1, w1) = net.split(result.unwrap(host.connect(n, tight_addr, Never)))
     let mut in1 = take r1
     let mut out1 = take w1
@@ -1906,7 +1905,7 @@ fn http_bodyless_connection_admission_budget(n: Net, c: Clock, tasks: Tasks) -> 
     if http1.response(received, mut h) != Complete || h.status != 503 {
         return false
     }
-    let (room_server, room_addr) = listen_with_budget(n, c, tasks, test_config(), room)
+    let (room_server, room_addr) = listen_with_budget(n, c, tasks, test_config(), room, None)
     let (r3, w3) = net.split(result.unwrap(host.connect(n, room_addr, Never)))
     let mut in3 = take r3
     let mut out3 = take w3
@@ -1929,7 +1928,7 @@ fn http_body_scratch_release_and_linger(n: Net, c: Clock, tasks: Tasks) -> bool 
     cfg.conns_max = 1
     cfg.ip_sockets_max = 1
     cfg.linger_ms = 10
-    let (server, addr) = listen_with_budget(n, c, tasks, take cfg, 59054)
+    let (server, addr) = listen_with_budget(n, c, tasks, take cfg, 59054, None)
     let until = after_ms(host.mono_ns(c), 90)
     let (r1, w1) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut in1 = take r1
@@ -2182,7 +2181,7 @@ fn http_single_listener_websocket_mcp(n: Net, c: Clock, tasks: Tasks) -> bool wa
     result.unwrap(router.add(mut routes, "POST", "/mcp", router.Route(handler: single_listener_mcp,
         body_max: Some(4096), upgrade_bytes: None, stream_bytes: None, steps: None)))
     let (_server, addr) = listen_with_routes(n, c, tasks, take cfg,
-        result.unwrap(router.build(take routes)))
+        result.unwrap(router.build(take routes)), 262144, None)
     let get = b"GET /index.html HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
     assert(route_wire(n, c, addr, get, 201, "5", "", b"fixed"))
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))

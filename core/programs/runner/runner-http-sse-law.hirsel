@@ -68,7 +68,7 @@ fn sse_law_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterError]
 }
 
 type SseLawServer: send {
-    front: std.http_front.Front,
+    front: http_front.Front,
     place: StaticFn[fn(mut Registry[(), SseLawTables]) -> Result[(), RegisterError]],
     publisher: PublisherPost,
     clock: Clock,

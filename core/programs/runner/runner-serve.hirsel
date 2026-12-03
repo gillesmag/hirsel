@@ -209,7 +209,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         app_stop: take app_stop, shared_routes, cut: take cut, heading: take heading,
         probe: take probe)
     let start_serving = scoped fn(take listener: PlaceFront, take pub_to: PublisherPost,
-        take app_front: Option[std.http_front.Front], take target: String, take digest: Bytes,
+        take app_front: Option[http_front.Front], take target: String, take digest: Bytes,
         replace_front: bool, measure_charge: bool) -> Task[()] {
         if let Some(mut pending) = serve_http {
             pending.front = take app_front

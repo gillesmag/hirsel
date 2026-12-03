@@ -1,6 +1,6 @@
 // Every session reaches its owner through a Front exchange. Local dials have
 // already selected the Wire route and need no HTTP handshake.
-type Arrival: send = Web(std.http_front.Exchange) | FrontDial(FrontLocalExchange)
+type Arrival: send = Web(std.http.Exchange) | FrontDial(FrontLocalExchange)
 
 // What the Place's session task takes. RowDue never crosses a channel: the task makes it
 // from its deadline heap. WallDue is its wall alarm reaching a binding's expiry.
@@ -561,7 +561,7 @@ type ServeRowOp =
     | PrepareService(bool)
     | DropPreparedService
     | StoreOpeningSite(u64, u64, bool)
-    | StoreOpeningWeb(u64, u64, bool, Box[std.http_front.Exchange], std.wsock.Pending, u64)
+    | StoreOpeningWeb(u64, u64, bool, Box[std.http.Exchange], std.wsock.Pending, u64)
     | StoreOpeningDial(u64, u64, bool, Box[FrontLocalExchange], std.wsock.Pending, u64)
 
 type ServeRowReply =
@@ -1712,7 +1712,7 @@ fn start_socket_refusal(tasks: Tasks, take arrival: Arrival, clock: Clock, at: u
     // A dial is answered at once: its answer connection holds one item, so the send
     // never waits. A socket's 503 is written by a refusal task, at most 16 at a time.
     let socket = match take arrival {
-        Web(std.http_front.Exchange(stream: take stream, ..)) => take stream,
+        Web(std.http.Exchange(stream: take stream, ..)) => take stream,
         FrontDial(_) => return,
     }
     if map.len(refusing) >= 16u64 {

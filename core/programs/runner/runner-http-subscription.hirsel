@@ -558,7 +558,7 @@ fn drive_promotion[A: send](take work: std.stream.Work, take context: HttpPromot
 }
 
 /// Serves the generated routes and promotes subscriptions into the configured stream slots.
-pub fn http_serve[G: send, H: shareable + inert + send, A: send](take front: std.http_front.Front,
+pub fn http_serve[G: send, H: shareable + inert + send, A: send](take front: http_front.Front,
     clock: Clock, tasks: Tasks, err: Stderr, take cfg: std.http.Config,
     take routes: std.router.Router[HttpConnection[G, H, A]], plans: Arc[HttpRoutes],
     reads: HttpReadAccess, state_bytes: u64, make_state: scoped[view] fn() -> HttpConnection[G, H,
@@ -573,13 +573,12 @@ fn http_outcome_plan() -> Arc[std.json.JsonPlan] {
     arc.new(result.unwrap(std.json.prepare_schema(take shape, Strict)))
 }
 
-fn serve_http_planned[G: send, H: shareable + inert + send, A: send](
-    take front: std.http_front.Front, clock: Clock, tasks: Tasks, err: Stderr,
-    take cfg: std.http.Config, take routes: std.router.Router[HttpConnection[G, H, A]], plans: Arc[
-    HttpRoutes], reads: HttpReadAccess, state_bytes: u64, make_state: scoped[view] fn() ->
-    HttpConnection[G, H, A], q: u64, take stop: Option[Receiver[u64]], outcome: Arc[
-    std.json.JsonPlan], raw: Option[fn(take std.stream.Work, take A) waits]) -> Result[(),
-    HttpServeError] waits {
+fn serve_http_planned[G: send, H: shareable + inert + send, A: send](take front: http_front.Front,
+    clock: Clock, tasks: Tasks, err: Stderr, take cfg: std.http.Config,
+    take routes: std.router.Router[HttpConnection[G, H, A]], plans: Arc[HttpRoutes],
+    reads: HttpReadAccess, state_bytes: u64, make_state: scoped[view] fn() -> HttpConnection[G, H,
+    A], q: u64, take stop: Option[Receiver[u64]], outcome: Arc[std.json.JsonPlan], raw: Option[fn(
+    take std.stream.Work, take A) waits]) -> Result[(), HttpServeError] waits {
     let mut has_subscriptions = false
     for operation in plans.operations {
         if operation.binding.mode == Subscribe {
@@ -637,8 +636,8 @@ fn serve_http_planned[G: send, H: shareable + inert + send, A: send](
         HttpConnectionRetirement[A], ()] = std.http.PromotionConfig(lifecycle,
         make_state: make_connection, make_stream: make, drive: drive_promotion,
         retired: Some(retire), make_session: None)
-    Ok(std.http.serve_ingress(Sessions(take front), clock, tasks, err, take cfg, take routes,
-        promotion, take stop) ?=> Transport)
+    Ok(std.http.serve_ingress(http_front.ingress(take front), clock, tasks, err, take cfg,
+        take routes, promotion, take stop) ?=> Transport)
 }
 
 fn http_stream_notice(take message: std.stream.Delivery) -> WireEvent {

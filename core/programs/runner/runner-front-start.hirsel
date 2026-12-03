@@ -135,21 +135,21 @@ fn local_front_dials(take dials: Inbox[std.wsock.Dial], socket: LocalSocket) -> 
 /// Start the local host's ingress on its bound listener. Only the exchange
 /// receiver and the route publication sender enter the HTTP Place.
 pub fn local_http_front(take listener: Listener, tasks: Tasks, clock: Clock,
-    config: std.http.Config, funding: FrontFunding) -> Result[(std.http_front.Front,
-    LocalHttpFront), StartError] waits {
+    config: std.http.Config, funding: FrontFunding) -> Result[(http_front.Front, LocalHttpFront),
+    StartError] waits {
     local_http_front_from(BoundListener(take listener), tasks, clock, config, funding)
 }
 
 fn local_http_front_from(take source: FrontSource, tasks: Tasks, clock: Clock,
-    config: std.http.Config, funding: FrontFunding) -> Result[(std.http_front.Front,
-    LocalHttpFront), StartError] waits {
+    config: std.http.Config, funding: FrontFunding) -> Result[(http_front.Front, LocalHttpFront),
+    StartError] waits {
     let (take place_link, take group) = local_front_group(take source, tasks, clock, config,
         funding)?
-    let (to, exchanges): (Sender[std.http_front.Exchange], Receiver[std.http_front.Exchange]) =
-        channel.new(config.sockets_max)
+    let (to, exchanges): (Sender[std.http.Exchange], Receiver[std.http.Exchange]) = channel.new(
+        config.sockets_max)
     let (take routes, _, take sessions) = start_front_transport(take place_link, tasks, 1u64,
         config.sockets_max, funding, Router(take to))?
-    let http = std.http_front.Front(routes: take routes, exchanges: take exchanges)
+    let http = http_front.Front(routes: take routes, exchanges: take exchanges)
     Ok((take http, LocalHttpFront(group: take group, sessions: take sessions)))
 }
 
@@ -174,7 +174,7 @@ fn run_edge_front(take seed: EdgeFrontStart) -> Result[(), NetError] waits {
 /// `FrontDirectory` via `routing` so `serve_edge_h3` can resolve routes to it directly.
 pub fn local_edge_front_routed(tasks: Tasks, clock: Clock, config: std.http.Config,
     funding: FrontFunding, take routing: Option[FrontRouting]) -> Result[(FrontControl,
-    std.http_front.Front, LocalHttpFront), StartError] {
+    http_front.Front, LocalHttpFront), StartError] {
     let (take control, take commands) = front_group_control(config.sockets_max)
     let (take to_place, take from_front) = front_link_inbox(
         funding.frame_limit) ?=> hosting_shortage
@@ -187,12 +187,12 @@ pub fn local_edge_front_routed(tasks: Tasks, clock: Clock, config: std.http.Conf
         commands: take commands, tasks, clock, config: clone(config), limits, routing: take routing)
     let group = task.try_spawn(tasks, bytes funding.group_bytes, take job, run_edge_front) ?=> |(
         cap, _)| hosting_shortage(cap)
-    let (to, exchanges): (Sender[std.http_front.Exchange], Receiver[std.http_front.Exchange]) =
-        channel.new(config.sockets_max)
+    let (to, exchanges): (Sender[std.http.Exchange], Receiver[std.http.Exchange]) = channel.new(
+        config.sockets_max)
     let (take routes, _, take sessions) = start_front_transport(
         LocalLink(take from_front, take to_front), tasks, 1u64, config.sockets_max, funding,
         Router(take to))?
-    let http = std.http_front.Front(routes: take routes, exchanges: take exchanges)
+    let http = http_front.Front(routes: take routes, exchanges: take exchanges)
     Ok((take control, take http, LocalHttpFront(group: take group, sessions: take sessions)))
 }
 
@@ -200,8 +200,7 @@ pub fn local_edge_front_routed(tasks: Tasks, clock: Clock, config: std.http.Conf
 /// an edge hands it through `hand_front_edge_client`. Only the exchange receiver and
 /// route publication sender enter the HTTP Place.
 pub fn local_edge_front(tasks: Tasks, clock: Clock, config: std.http.Config,
-    funding: FrontFunding) -> Result[(FrontControl, std.http_front.Front, LocalHttpFront),
-    StartError] {
+    funding: FrontFunding) -> Result[(FrontControl, http_front.Front, LocalHttpFront), StartError] {
     local_edge_front_routed(tasks, clock, config, funding, None)
 }
 
@@ -417,7 +416,7 @@ fn place_front_bytes(owners: u64, app_sockets: u64, max_frame: u64) -> Result[u6
     Ok(charged_task(f.group_bytes) + charged_task(f.reader_bytes + 2u64 * f.frame_limit) +
         charged_task(f.writer_bytes + 2u64 * f.frame_limit) + charged_task(f.service_bytes) +
         f.service_bytes + 65536u64 + pipe * (bytes[FrontAdmission] + bytes[Bytes]) + app_sockets *
-        bytes[std.http_front.Exchange] + front_link_bytes(f.frame_limit) + 256u64)
+        bytes[std.http.Exchange] + front_link_bytes(f.frame_limit) + 256u64)
 }
 
 fn start_wire_front(take source: FrontSource, owners: u64, settings: WireConfig, tasks: Tasks,
@@ -431,7 +430,7 @@ fn start_wire_front(take source: FrontSource, owners: u64, settings: WireConfig,
 // then serves both tables, and the returned Front is the app router's intake.
 fn start_shared_front(take source: FrontSource, owners: u64, settings: WireConfig, tasks: Tasks,
     clock: Clock, app: Option[(u64, u64)]) -> Result[(PlaceFront, LocalHttpFront, Option[
-    std.http_front.Front]), StartError] waits {
+    http_front.Front]), StartError] waits {
     let app_sockets = match app {
         Some((_, sockets)) => sockets,
         None => 0u64,
@@ -450,7 +449,7 @@ fn start_shared_front(take source: FrontSource, owners: u64, settings: WireConfi
 
 fn start_probed_shared_front(take source: FrontSource, owners: u64, settings: WireConfig,
     tasks: Tasks, clock: Clock, app: Option[(u64, u64)]) -> Result[(PlaceFront, LocalHttpFront,
-    Option[std.http_front.Front], FrontControl), StartError] {
+    Option[http_front.Front], FrontControl), StartError] {
     let app_sockets = match app {
         Some((_, sockets)) => sockets,
         None => 0u64,

@@ -1,6 +1,6 @@
 # WebSocket socket driver
 
-Source admission (`Prefix`, `source`, `trusted`) is [ingress_policy](ingress_policy.md).
+The socket server admits the transport peer. Runner applies its [forwarded-source policy](../../programs/runner/ingress_policy.md) when it owns ingress.
 
 `defaults(take origin)` requires a [WebSocket origin policy](../../../docs/spec/http.md#websocket-origin-policy).
 It supplies max_frame 262144, pending_max 1024 and upgrade/Hello/
@@ -126,10 +126,8 @@ Prior art: ADAPTED Goose coroutines.md:975-1012's parser/I/O separation, replaci
 its hypothetical fixed pool with reader-funded buffers. ADAPTED tungstenite
 0.29 protocol/mod.rs:668-673's additional Pong, keeping it behind committed
 prefixes and ahead of new data. Its unbounded close lifetime becomes one absolute
-deadline. Go reverseproxy.go:63-91's replace/append distinction and Rust typed IP
-comparison supply ingress policy; canonical spelling and mapped-address keys
-prevent separate admission keys for one source. Tests use RFC 6455 hand bytes,
-the shared law walker and independent Autobahn verdicts.
+deadline. Tests use RFC 6455 hand bytes, the shared law walker and independent
+Autobahn verdicts.
 
 `read` can return Need when one or more non-final frames completed without a
 complete message. The reader records this as activity and continues assembly;

@@ -107,10 +107,11 @@ fn edge_from_der(r: Random, clock: Clock, hq: Dir, count: u64) -> Option[runner.
     Some(take e)
 }
 
-fn run_place(take job: (std.http_front.Front, Clock, Tasks, Stderr, std.http.Config,
+fn run_place(take job: (runner.http_front.Front, Clock, Tasks, Stderr, std.http.Config,
     std.router.Router[Dir], Dir)) -> Result[(), std.http.ServeError] waits {
     let (take front, clock, tasks, err, take cfg, take routes, www) = take job
-    std.http.serve(Sessions(take front), clock, tasks, err, take cfg, take routes, www)
+    std.http.serve(runner.http_front.ingress(take front), clock, tasks, err, take cfg, take routes,
+        www)
 }
 
 fn run_h3(take job: (UdpSocket, runner.Edge, runner.FrontDirectory, runner.EdgeH3Limits, Random,

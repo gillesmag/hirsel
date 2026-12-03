@@ -695,7 +695,7 @@ fn cut_peer(take job: CutPeer) waits {
         let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
         let (take socket, remote) = result.unwrap(host.accept(mut server.listener, Never))
         let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
-            result.unwrap(std.wsock.server(take socket, take pending, remote.ip, list.new(), config,
+            result.unwrap(std.wsock.server(take socket, take pending, remote.ip, config,
             server.clock, host.mono_ns(server.clock)))
         let mut r = take input
         let mut w = take writer
@@ -946,7 +946,7 @@ fn start_peer(take job: StartPeer) waits {
         let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
         let (take socket, remote) = result.unwrap(host.accept(mut server.listener, Never))
         let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
-            result.unwrap(std.wsock.server(take socket, take pending, remote.ip, list.new(), config,
+            result.unwrap(std.wsock.server(take socket, take pending, remote.ip, config,
             server.clock, host.mono_ns(server.clock)))
         let mut r = take input
         let mut w = take writer
@@ -1431,7 +1431,7 @@ fn refusing_peer(take job: RefusingPeer) waits {
         accepted += 1u64
         let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
         let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
-            result.unwrap(std.wsock.server(take socket, take pending, remote.ip, list.new(), config,
+            result.unwrap(std.wsock.server(take socket, take pending, remote.ip, config,
             server.clock, host.mono_ns(server.clock)))
         let mut r = take input
         let mut w = take writer

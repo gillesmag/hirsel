@@ -135,6 +135,15 @@ fn pack_v6(a: u16, b: u16, c: u16, d: u16) -> u64 noalloc {
         int.widen(d)
 }
 
+/// Returns the IPv4 address represented by an IPv4-mapped IPv6 address.
+pub fn unmap_v4(ip: Ip) -> Ip noalloc {
+    match ip {
+        V6(0, 0, 0, 0, 0, 0xffff, hi, lo) => V4(int.truncate(hi >> 8), int.truncate(hi),
+            int.truncate(lo >> 8), int.truncate(lo)),
+        _ => ip,
+    }
+}
+
 /// The IPv4 address as a network-order number. None for IPv6.
 pub fn v4_bits(ip: Ip) -> Option[u32] noalloc {
     match ip {
@@ -402,6 +411,25 @@ pub fn parse_prefix(text: String) -> Option[Prefix] noalloc {
     }
     let Ok(ip) = parse_ip(address) else {
         return None
+    }
+    prefix(ip, bits)
+}
+
+/// Parses a prefix with a canonical address. IPv4-mapped IPv6 prefixes use the
+/// equivalent IPv4 prefix; mapped lengths shorter than 96 are invalid.
+pub fn parse_unmapped_prefix(text: String) -> Option[Prefix] noalloc {
+    let Some((address, _)) = string.split_once(text, "/") else {
+        return None
+    }
+    let raw = parse_canonical_ip(string.as_bytes(address))?
+    let ip = unmap_v4(raw)
+    let p = parse_prefix(text)?
+    let bits = prefix_length(p)
+    if ip != raw {
+        if bits < 96 {
+            return None
+        }
+        return prefix(ip, bits - 96)
     }
     prefix(ip, bits)
 }

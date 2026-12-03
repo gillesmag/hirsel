@@ -94,7 +94,7 @@ const HTTP_OP_FAULT_STAGE: u8 = 4u8
 
 type HttpOpListener: send {
     relay: Relay,
-    front: std.http_front.Front,
+    front: http_front.Front,
     publisher: PublisherPost,
     clock: Clock,
     random: Random,

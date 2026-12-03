@@ -131,7 +131,7 @@ fn settings(a: Args) -> Result[Settings, Exit] {
             let Some((address, port_text)) = std.string.split_once(value, ":") else {
                 return Error(invalid)
             }
-            let Some(ip) = std.ingress_policy.parse_ip(address) else {
+            let Some(ip) = runner.ingress_policy.parse_ip(address) else {
                 return Error(invalid)
             }
             let Ok(port) = (int.parse(port_text) : Result[u16, ParseError]) else {

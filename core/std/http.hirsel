@@ -269,7 +269,6 @@ pub fn valid_authority(b: Bytes) -> bool noalloc {
 }
 
 pub type Config: cross + shareable + send {
-    ingress: List[net.Prefix],
     sockets_max: u64,
     http_max: u64,
     upgrades_max: u64,
@@ -303,13 +302,13 @@ pub type Config: cross + shareable + send {
 
 /// Standalone server ceilings. A connection reserves its bytes at spawn.
 pub fn defaults() -> Config noalloc {
-    Config(ingress: list.new(), sockets_max: 512, http_max: 512, upgrades_max: 0, conns_max: 512,
-        ip_sockets_max: 512, refuse_max: 16, refuse_ms: 1000, inbox_cap: 64,
-        head_max: http1.HEAD_MAX, fields_max: 64, pipeline_max: 8192, body_inline: 16384,
-        body_max: 1048576, out_cap: 8192, handler_bytes: 262144, first_head_ms: 5000,
-        idle_ms: 60000, head_ms: 10000, body_ms: 30000, handler_ms: 30000, write_ms: 30000,
-        drain_ms: 2000, linger_ms: 2000, drain_max: 65536, streams_max: 0, state_max: 0,
-        reads_max: 0, heartbeat_ms: 15000, lease: stream.DEFAULT_LEASE)
+    Config(sockets_max: 512, http_max: 512, upgrades_max: 0, conns_max: 512, ip_sockets_max: 512,
+        refuse_max: 16, refuse_ms: 1000, inbox_cap: 64, head_max: http1.HEAD_MAX, fields_max: 64,
+        pipeline_max: 8192, body_inline: 16384, body_max: 1048576, out_cap: 8192,
+        handler_bytes: 262144, first_head_ms: 5000, idle_ms: 60000, head_ms: 10000, body_ms: 30000,
+        handler_ms: 30000, write_ms: 30000, drain_ms: 2000, linger_ms: 2000, drain_max: 65536,
+        streams_max: 0, state_max: 0, reads_max: 0, heartbeat_ms: 15000,
+        lease: stream.DEFAULT_LEASE)
 }
 
 pub opaque scoped type Request {
@@ -1661,7 +1660,7 @@ type ConnectionSignal: send =
     | Source(u64, Ip, Sender[bool])
     | EndNotice
     | Refused(u64)
-    | Accepted(Socket, Ip, u64, Option[http_front.ExchangeTarget])
+    | Accepted(Socket, Ip, u64, Option[ExchangeTarget])
     | ListenerFailed(NetError)
     | PromoteUpgrade(UpgradeRequest)
     | PromoteStream(StreamRequest)
@@ -1905,9 +1904,10 @@ type ConnectionStart[S: send]: send {
     tls: Option[https.Terminator],
     c: Clock,
     cfg: Arc[Config],
+    source: Option[Arc[SourcePolicy]],
     peer: Ip,
     at: u64,
-    target: Option[http_front.ExchangeTarget],
+    target: Option[ExchangeTarget],
     routes: Arc[router.Router[S]],
     inbox: Sender[ConnectionSignal],
     slot: u64,
@@ -1968,9 +1968,9 @@ fn plain_connection[S: send, E: send](take opening: ConnectionStart[S], take sta
     take Invocation[S], E) -> Result[Answer, HandlerError] waits, notify: fn(fn(S,
     RequestEnd) waits, E, RequestEnd) waits, finish_route: fn(fn(S), E)) waits {
     let ConnectionStart(tasks, reports: take reports, socket: take socket, tls: take tls, c,
-        cfg: take cfg, peer, at: accepted, target: take exchange_target, routes: take routes,
-        inbox: take inbox, slot, stop: take signal, completion: take notice, request_done) =
-        take opening
+        cfg: take cfg, source: take source, peer, at: accepted, target: take exchange_target,
+        routes: take routes, inbox: take inbox, slot, stop: take signal, completion: take notice,
+        request_done) = take opening
     let mut completion = take notice
     completion.armed = true
     let (take r, take w) = match take tls {
@@ -1981,8 +1981,9 @@ fn plain_connection[S: send, E: send](take opening: ConnectionStart[S], take sta
         },
         None => net.split(take socket),
     }
-    let _ = run_connection(take r, take w, c, cfg, peer, accepted, routes, take state, inbox, slot,
-        signal, request_done, take exchange_target, tasks, reports, run, notify, finish_route)
+    let _ = run_connection(take r, take w, c, cfg, source, peer, accepted, routes, take state,
+        inbox, slot, signal, request_done, take exchange_target, tasks, reports, run, notify,
+        finish_route)
 }
 
 fn reply_head_error(mut writer: WriteHalf, status: u16, c: Clock, write_ms: u64, signal: Option[
@@ -1994,12 +1995,12 @@ fn reply_head_error(mut writer: WriteHalf, status: u16, c: Clock, write_ms: u64,
 }
 
 fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: Arc[Config],
-    peer: Ip, accepted: u64, routes: Arc[router.Router[S]], take initial_state: E, inbox: Sender[
-    ConnectionSignal], slot: u64, signal: Option[DrainSignal], request_done: Option[fn(S,
-    RequestEnd) waits], take exchange_target: Option[http_front.ExchangeTarget], tasks: Tasks,
-    reports: Sender[http_diagnostics.Note], invoke: fn(take Invocation[S], E) -> Result[Answer,
-    HandlerError] waits, notify: fn(fn(S, RequestEnd) waits, E, RequestEnd) waits, finish_route: fn(
-    fn(S), E)) -> u64 waits {
+    source: Option[Arc[SourcePolicy]], peer: Ip, accepted: u64, routes: Arc[router.Router[S]],
+    take initial_state: E, inbox: Sender[ConnectionSignal], slot: u64, signal: Option[DrainSignal],
+    request_done: Option[fn(S, RequestEnd) waits], take exchange_target: Option[ExchangeTarget],
+    tasks: Tasks, reports: Sender[http_diagnostics.Note], invoke: fn(take Invocation[S], E) ->
+    Result[Answer, HandlerError] waits, notify: fn(fn(S, RequestEnd) waits, E, RequestEnd) waits,
+    finish_route: fn(fn(S), E)) -> u64 waits {
     let mut state = Some(take initial_state)
     let mut note: Option[http_diagnostics.Note] = None
     let mut reader = take r
@@ -2008,7 +2009,7 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
     let mut out: Bytes = list.with_capacity(cfg.out_cap)
     let mut scratch: Bytes = list.new()
     let mut first = true
-    let mut current_source = source_key(peer)
+    let mut current_source = net.unmap_v4(peer)
     let mut start = accepted
     let mut batch: u64 = 0
     let mut completed_replies: u64 = 0
@@ -2036,8 +2037,8 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
             }
         }
         let completed = host.mono_ns(c)
-        if list.len(cfg.ingress) != 0 {
-            let source = match ingress_policy.source_for_head(input, head, peer, cfg.ingress) {
+        if let Some(policy) = source {
+            let attributed = match (policy.resolve)(input, head, peer, policy.prefixes) {
                 Ok(ip) => ip,
                 Error(status) => {
                     reply_head_error(mut writer, status, c, cfg.write_ms, signal, inbox, slot,
@@ -2045,9 +2046,9 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
                     break
                 },
             }
-            let next_source = source_key(source)
+            let next_source = net.unmap_v4(attributed)
             if next_source != current_source {
-                if !change_source(inbox, slot, source) {
+                if !change_source(inbox, slot, attributed) {
                     reply_head_error(mut writer, 503, c, cfg.write_ms, signal, inbox, slot, first)
                     break
                 }
@@ -2166,15 +2167,14 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
                     let upgrade.Offer(head: take reply, argument: take argument,
                         bytes_reserved: reserve, run, pre_head: deadline) = take offered
                     discard(take scratch)
-                    let front_notice = match take exchange_target {
-                        Some(http_front.ExchangeTarget(notice: take notice, ..)) => Some(
-                            take notice),
+                    let exchange_notice = match take exchange_target {
+                        Some(ExchangeTarget(notice: take notice, ..)) => Some(take notice),
                         None => None,
                     }
-                    let transfer = upgrade.Transfer(notify: take front_notice, reader: take reader,
-                        writer: take writer, input: take input, tail_at: head.end, head: take reply,
-                        argument: take argument, clock: c, pre_head: deadline,
-                        write_ms: cfg.write_ms, linger_ms: cfg.linger_ms)
+                    let transfer = upgrade.Transfer(notify: take exchange_notice,
+                        reader: take reader, writer: take writer, input: take input,
+                        tail_at: head.end, head: take reply, argument: take argument, clock: c,
+                        pre_head: deadline, write_ms: cfg.write_ms, linger_ms: cfg.linger_ms)
                     send_upgrade_promotion(inbox, slot, index, take transfer, reserve, run, cfg,
                         signal)
                 },
@@ -2196,7 +2196,7 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
         }
         if let Some(reusable_exchange) = exchange_target {
             // Both the response and the drained request have reached their HTTP boundary.
-            let _ = http_front.front_decided(reusable_exchange.notice, Reuse)
+            let _ = exchange_decided(reusable_exchange.notice, Reuse)
             return completed_replies
         }
         if let Some(_) = signal {
@@ -2224,57 +2224,56 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
 
 pub type ServeError: send = Configuration | Capacity(Capacity) | Network(NetError)
 
-/// The Front uses the same head validation, path normalization and body boundaries as
-/// the Place. A route key is the ordinal in the table the Place published.
-pub type FrontRequest {
+/// Resolves the source to charge for each parsed head. An error is an HTTP status.
+pub type SourcePolicy: shareable + send {
+    prefixes: List[net.Prefix],
+    resolve: fn(Bytes, http1.Head, Ip, List[net.Prefix]) -> Result[Ip, u16] noalloc,
+}
+
+/// Completion reported to the producer of a single-exchange stream.
+pub type ExchangeDecision: send = Reuse | Switched
+
+pub type ExchangeNotice: send {
+    session: u64,
+    responses: Sender[Bytes],
+    acknowledge: fn(u64, Sender[Bytes], ExchangeDecision) -> bool waits,
+}
+
+pub fn exchange_decided(notice: ExchangeNotice, decision: ExchangeDecision) -> bool waits {
+    (notice.acknowledge)(notice.session, notice.responses, decision)
+}
+
+pub type ExchangeTarget: send {
     method: Bytes,
     target: Bytes,
-    route_key: Option[u64],
-    body: Decoder,
-    can_upgrade: bool,
-    close: bool,
+    notice: ExchangeNotice,
 }
 
-pub fn front_request(data: Bytes, head: http1.Head, index: router.RouteIndex, body_max: u64,
-    head_max: u64) -> Result[FrontRequest, u16] {
-    let (meta, fields) = http_connection_fields.request_policy(data, view head)?
-    if meta.connect {
-        return Error(501)
-    }
-    let wire = http_connection_fields.frame_fields(data, view head, fields,
-        body_max) ?=> |problem| problem.status
-    let mut decoded_path: List[String] = list.new()
-    router.request_segments(mut decoded_path, part(data, meta.path)) ?=> |problem| match problem {
-        BadTarget => 400u16,
-        TargetCapacity(_, _) => 503u16,
-    }
-    let key: Option[u64] = if part(data, meta.path) == b"*" {
-        None
-    } else {
-        router.route_key(index, part(data, head.method), decoded_path)
-    }
-    Ok(FrontRequest(method: clone(part(data, head.method)), target: clone(part(data, head.target)),
-        route_key: key, body: decoder(wire, head, body_max, head_max),
-        can_upgrade: meta.upgrade_requested, close: meta.close))
+/// A stream for a single request, with the method and target bound by its producer.
+pub type Exchange: send {
+    peer: Addr,
+    target: ExchangeTarget,
+    stream: Socket,
+    accepted_ns: u64,
 }
 
-/// Where a server's connections come from. TlsListeners completes a TLS 1.3
-/// handshake (TLS-9) on each accepted socket through its https.Terminator.
+/// Where a server's connections come from. Exchanges publishes the route table
+/// before accepting streams. Each intake can supply a per-head source policy.
 pub type Ingress: send =
-    Listeners(List[Listener])
-    | TlsListeners(List[Listener], https.Terminator)
-    | Sessions(http_front.Front)
+    Listeners(List[Listener], Option[Arc[SourcePolicy]])
+    | TlsListeners(List[Listener], https.Terminator, Option[Arc[SourcePolicy]])
+    | Exchanges(Sender[List[(String, String)]], Receiver[Exchange], Option[Arc[SourcePolicy]])
 
-type SessionsJob: send {
-    exchanges: Receiver[http_front.Exchange],
+type ExchangesJob: send {
+    exchanges: Receiver[Exchange],
     inbox: Sender[ConnectionSignal],
 }
 
-fn receive_exchanges(take job: SessionsJob) waits noalloc {
-    let SessionsJob(exchanges: take exchanges, inbox: take inbox) = take job
+fn receive_exchanges(take job: ExchangesJob) waits noalloc {
+    let ExchangesJob(exchanges: take exchanges, inbox: take inbox) = take job
     while let Ok(take exchange) = channel.receive(exchanges) {
-        let http_front.Exchange(peer, target: take exchange_target, stream: take stream,
-            accepted_ns) = take exchange
+        let Exchange(peer, target: take exchange_target, stream: take stream, accepted_ns) =
+            take exchange
         if let Error(_) = channel.send(inbox,
             Accepted(take stream, peer.ip, accepted_ns, Some(take exchange_target))) {
             return
@@ -2349,13 +2348,13 @@ type HttpSlot {
     promoted: bool,
     reading: bool,
     active: bool,
-    ip: (u64, u64, u64)
+    ip: Ip
 }
 
 type PromotedSlot {
     child: Task[()],
     first: bool,
-    ip: (u64, u64, u64),
+    ip: Ip,
     generation: u64,
     stop: Option[stream.StopHandle],
     managed: bool
@@ -2478,18 +2477,6 @@ fn valid_config(cfg: Config) -> bool noalloc {
     let total = int.saturating_add(with_output, cfg.handler_bytes)
     valid_head && valid_stream && total <= 18446744073709551615 - 32768 && cfg.state_max <=
         18446744073709551608
-}
-
-fn source_key(ip: Ip) -> (u64, u64, u64) noalloc {
-    if let Some(bits) = net.v4_bits(ip) {
-        return (4u64, 0u64, int.widen(bits))
-    }
-    let (hi, lo) = option.unwrap(net.v6_bits(ip))
-    if hi == 0 && lo >> 32 == 65535 {
-        (4u64, 0u64, lo & 0xffffffff)
-    } else {
-        (6u64, hi, lo)
-    }
 }
 
 fn promotion_slot(slots: List[Option[PromotedSlot]], start: u64, end: u64) -> u64 noalloc {
@@ -2766,8 +2753,8 @@ pub fn serve_with_factory[S: send](take listeners: List[Listener], c: Clock, tas
         }
     }
     let run: fn(take ConnectionStart[S], take Box[S]) waits = owned_connection
-    serve_without_managed(Listeners(take listeners), c, tasks, err, take cfg, take routes, make,
-        run, take incoming)
+    serve_without_managed(Listeners(take listeners, None), c, tasks, err, take cfg, take routes,
+        make, run, take incoming)
 }
 
 fn unused_managed[Q: send](take job: stream.Work, take _context: Q) {
@@ -2805,7 +2792,7 @@ pub fn serve_with_connection_plan[S: send, R: send, U: send](take listeners: Lis
     RequestEnd) waits, needs_retirement: fn(R) -> bool, retire: fn(take R) waits,
     make_session: scoped[view] fn(u64, Option[R]) -> Option[upgrade.Session[U]],
     take incoming: Option[Receiver[u64]]) -> Result[(), ServeError] waits {
-    serve_connection_ingress(Listeners(take listeners), c, tasks, err, take cfg, take routes,
+    serve_connection_ingress(Listeners(take listeners, None), c, tasks, err, take cfg, take routes,
         state_bytes, plan, request_done, needs_retirement, retire, make_session, take incoming)
 }
 
@@ -2886,7 +2873,7 @@ pub fn serve_with_promotion_context[S: send, Q: send, R: send, U: send](take lis
     Listener], c: Clock, tasks: Tasks, err: Stderr, take cfg: Config, take routes: router.Router[S],
     promotion: PromotionConfig[S, Q, R, U], take incoming: Option[Receiver[u64]]) -> Result[(),
     ServeError] waits {
-    serve_ingress(Listeners(take listeners), c, tasks, err, take cfg, take routes, promotion,
+    serve_ingress(Listeners(take listeners, None), c, tasks, err, take cfg, take routes, promotion,
         take incoming)
 }
 
@@ -2942,15 +2929,15 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
         return Error(Configuration)
     }
     let sources = match ingress {
-        Listeners(held) => list.len(held),
-        TlsListeners(held, _) => {
+        Listeners(held, _) => list.len(held),
+        TlsListeners(held, _, _) => {
             // A socket over a cap is closed with no response under TLS.
             if cfg.refuse_max != 0 {
                 return Error(Configuration)
             }
             list.len(held)
         },
-        Sessions(_) => 1u64,
+        Exchanges(_, _, _) => 1u64,
     }
     if sources == 0u64 {
         return Ok(())
@@ -3020,20 +3007,24 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
         list.push(mut group.refusals, RefusalSlot(child: take child, tx: take job_tx, busy: false))
     }
     let mut tls: Option[https.Terminator] = None
-    match take ingress {
-        Listeners(take listeners) => accept_on(mut group.acceptors, take listeners, c, tasks, tx),
-        TlsListeners(take listeners, take terminator) => {
+    let source = match take ingress {
+        Listeners(take listeners, take policy) => {
+            accept_on(mut group.acceptors, take listeners, c, tasks, tx)
+            take policy
+        },
+        TlsListeners(take listeners, take terminator, take policy) => {
             accept_on(mut group.acceptors, take listeners, c, tasks, tx)
             tls = Some(take terminator)
+            take policy
         },
-        Sessions(take front) => {
-            let http_front.Front(routes: take publication, exchanges: take exchanges) = take front
+        Exchanges(take publication, take exchanges, take policy) => {
             if let Error(_) = channel.send(publication, router.published_routes(routing)) {
                 return Error(Configuration)
             }
-            let job = SessionsJob(exchanges: take exchanges, inbox: channel.sender(tx))
+            let job = ExchangesJob(exchanges: take exchanges, inbox: channel.sender(tx))
             let child = task.spawn(tasks, bytes 64, take job, receive_exchanges)
             list.push(mut group.acceptors, take child)
+            take policy
         },
     }
     let child_bytes = bytes_for_connection(settings)
@@ -3043,7 +3034,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
     while let Ok(take event) = channel.receive(rx) {
         match take event {
             Accepted(take socket, peer, at, take exchange_target) => {
-                let ip = source_key(peer)
+                let ip = net.unmap_v4(peer)
                 let mut from_ip: u64 = 0
                 let mut admitted: u64 = 0
                 let mut vacant = http_slots
@@ -3099,11 +3090,15 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                         Some(t) => Some(https.another(t)),
                         None => None,
                     }
+                    let connection_source = match source {
+                        Some(policy) => Some(arc.share(policy)),
+                        None => None,
+                    }
                     let opening = ConnectionStart(tasks, reports: channel.sender(reports),
-                        socket: take socket, tls: take secure, c, cfg: arc.share(settings), peer,
-                        at, target: take exchange_target, routes: arc.share(routing),
-                        inbox: channel.sender(tx), slot: vacant, stop: share_signal(signal),
-                        completion: take completion, request_done)
+                        socket: take socket, tls: take secure, c, cfg: arc.share(settings),
+                        source: take connection_source, peer, at, target: take exchange_target,
+                        routes: arc.share(routing), inbox: channel.sender(tx), slot: vacant,
+                        stop: share_signal(signal), completion: take completion, request_done)
                     let job = ConnectionJob(opening: take opening, state: take connection_state,
                         run)
                     let run_child: fn(take ConnectionJob[S, E]) waits = connection
@@ -3209,7 +3204,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                 }
             },
             Source(slot, next_ip, take reply) => {
-                let ip = source_key(next_ip)
+                let ip = net.unmap_v4(next_ip)
                 let mut from_ip: u64 = 0
                 for i in 0u64 .. http_slots {
                     if let Some(s) = group.connections[i] {

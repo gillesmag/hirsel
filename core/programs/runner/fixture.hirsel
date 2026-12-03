@@ -853,8 +853,8 @@ fn relay_run(take job: RelayJob) waits {
     let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
     let (take near, addr) = result.unwrap(host.accept(mut j.listener, Never))
     let std.wsock.Upgraded(reader: take near_in, writer: take near_out, pending: take lease,
-        credential: take offered, ..) = result.unwrap(std.wsock.server(take near, take pending,
-        addr.ip, list.new(), config, j.clock, host.mono_ns(j.clock)))
+        credential: take offered, ..) = result.unwrap(
+        std.wsock.server(take near, take pending, addr.ip, config, j.clock, host.mono_ns(j.clock)))
     // The relay ends the client's upgrade, so it carries that upgrade's token to the place.
     let carried: Option[Bytes] = match take offered {
         Some(value) if list.len(value) >= 7u64 && list.slice(value, 0u64, 7u64) == b"Bearer " =>

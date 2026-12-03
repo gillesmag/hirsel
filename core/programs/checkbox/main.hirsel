@@ -133,7 +133,7 @@ fn settings(a: Args) -> Result[Settings, Exit] {
             let Some((address, port_text)) = std.string.split_once(value, ":") else {
                 return Error(invalid)
             }
-            let Some(ip) = std.ingress_policy.parse_ip(address) else {
+            let Some(ip) = runner.ingress_policy.parse_ip(address) else {
                 return Error(invalid)
             }
             let Ok(port) = (int.parse(port_text) : Result[u16, ParseError]) else {
@@ -141,7 +141,7 @@ fn settings(a: Args) -> Result[Settings, Exit] {
             }
             listen = Addr(ip: ip, port: port)
         } else if name == "--ingress" {
-            let Some(prefix) = std.ingress_policy.parse_prefix(value) else {
+            let Some(prefix) = std.net.parse_unmapped_prefix(value) else {
                 return Error(invalid)
             }
             list.push(mut proxies, prefix)

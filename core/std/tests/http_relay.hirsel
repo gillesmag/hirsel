@@ -8,12 +8,12 @@ fn after_ms(at: u64, ms: u64) -> u64 {
 }
 
 fn relay_config() -> http.Config {
-    http.Config(ingress: list.new(), sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2,
-        ip_sockets_max: 2, refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192,
-        fields_max: 64, pipeline_max: 8192, body_inline: 1024, body_max: 1024, out_cap: 512,
-        handler_bytes: 65536, first_head_ms: 200, idle_ms: 200, head_ms: 200, body_ms: 200,
-        handler_ms: 100, write_ms: 1000, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 1,
-        state_max: 0, reads_max: 0, heartbeat_ms: 10, lease: result.unwrap(stream.lease(5000)))
+    http.Config(sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2, ip_sockets_max: 2,
+        refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192, fields_max: 64,
+        pipeline_max: 8192, body_inline: 1024, body_max: 1024, out_cap: 512, handler_bytes: 65536,
+        first_head_ms: 200, idle_ms: 200, head_ms: 200, body_ms: 200, handler_ms: 100,
+        write_ms: 1000, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 1, state_max: 0,
+        reads_max: 0, heartbeat_ms: 10, lease: result.unwrap(stream.lease(5000)))
 }
 
 type Relay: shareable + send {
@@ -65,8 +65,8 @@ fn serve_proxy(take job: ProxyJob) waits {
     result.unwrap(router.add(mut routes, "GET", "/relay", router.Route(handler: relay_route,
         body_max: None, upgrade_bytes: None, stream_bytes: Some(65536), steps: None)))
     let (err, _sink) = sim.io.capture_stderr(bytes 1024, None)
-    result.unwrap(http.serve(Listeners(take listeners), c, tasks, err, take cfg, result.unwrap(
-        router.build(take routes)), take s))
+    result.unwrap(http.serve(Listeners(take listeners, None), c, tasks, err, take cfg,
+        result.unwrap(router.build(take routes)), take s))
 }
 
 // One scripted upstream exchange: read the request head, then run the steps.
@@ -93,8 +93,8 @@ fn upstream(take job: UpstreamJob) waits {
         if n >= 4 && list.slice(request, n - 4, n) == b"\r\n\r\n" {
             break
         }
-        match host.recv_bounded(mut input, mut request, 1024 - n, At(c, after_ms(host.mono_ns(c),
-            1000))) {
+        match host.recv_bounded(mut input, mut request, 1024 - n,
+            At(c, after_ms(host.mono_ns(c), 1000))) {
             Ok(0) => return,
             Ok(_) => {},
             Error(_) => return,
@@ -450,8 +450,8 @@ fn http_relay_backpressure(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (r, w) = net.split(result.unwrap(host.connect(n, h.proxy, Never)))
     let mut input = take r
     let mut output = take w
-    send_all(mut output, b"GET /relay HTTP/1.1\r\nHost: a\r\n\r\n", At(c, after_ms(host.mono_ns(c),
-        100)))
+    send_all(mut output, b"GET /relay HTTP/1.1\r\nHost: a\r\n\r\n",
+        At(c, after_ms(host.mono_ns(c), 100)))
     let accepted = match channel.receive(h.report) {
         Ok(value) => value,
         Error(_) => 18446744073709551615,

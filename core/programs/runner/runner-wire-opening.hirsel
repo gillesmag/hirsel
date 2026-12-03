@@ -21,7 +21,7 @@ type WireOpening {
 
 // Plain site requests can wait on a file and on their client. Their task holds no Wire row.
 type SiteExchange: send {
-    exchange: std.http_front.Exchange,
+    exchange: std.http.Exchange,
     pending: std.wsock.Pending,
     config: std.wsock.Config,
     site: std.wsock.Site,
@@ -38,10 +38,10 @@ fn opening_status_target(target: Bytes) -> bool noalloc {
 fn serve_site_exchange(take job: SiteExchange) waits {
     let SiteExchange(exchange: take exchange, pending: take pending, config, site: take site, clock,
         control: take control, report, completion: take completion) = take job
-    let std.http_front.Exchange(stream: take stream, accepted_ns, peer, ..) = take exchange
-    let _ = std.wsock.server_with_site_report(take stream, take pending, peer.ip, list.new(),
-        config, clock, accepted_ns, Some(take site), scoped fn(path: Bytes) -> Result[Option[(bool,
-        String)], Capacity] {
+    let std.http.Exchange(stream: take stream, accepted_ns, peer, ..) = take exchange
+    let _ = std.wsock.server_with_site_report(take stream, take pending, peer.ip, config, clock,
+        accepted_ns, Some(take site), scoped fn(path: Bytes) -> Result[Option[(bool, String)],
+        Capacity] {
         if opening_status_target(path) {
             if let Some(life) = control {
                 return Ok(Some(status_response(latest.read(life.status))?))
@@ -136,9 +136,13 @@ fn opening_reply(input: Bytes, head: std.http1.Head, peer: Ip, config: std.wsock
             return (None, take reply)
         }
     }
-    match std.wsock.upgrade_head(input, clone(head), peer, proxies, config.origin) {
+    match std.wsock.upgrade_head(input, clone(head), config.origin) {
         Error(code) => (None, clone(string.as_bytes(std.wsock.refusal_head(code)))),
-        Ok((current, ip, take response)) => {
+        Ok((current, take response)) => {
+            let ip = match ingress_policy.source_for_head(input, head, peer, proxies) {
+                Ok(ip) => ip,
+                Error(code) => return (None, clone(string.as_bytes(std.wsock.refusal_head(code)))),
+            }
             if serve_closing(lifecycle, clock) {
                 return (None, clone(string.as_bytes(std.wsock.refusal_head(503u16))))
             }
@@ -180,10 +184,10 @@ fn opening_written(mut opening: WireOpening, count: u64, port: FrontPort, maximu
     }
 }
 
-fn begin_wire_opening[C: send](take exchange: std.http_front.Exchange,
-    take pending: std.wsock.Pending, take service: Box[Service[C]], front: FrontFence, until: u64,
-    clock: Clock) -> Result[Option[Box[OpeningSeat[C]]], std.wsock.Error] waits {
-    let std.http_front.Exchange(stream: take socket, peer, target: take target, ..) = take exchange
+fn begin_wire_opening[C: send](take exchange: std.http.Exchange, take pending: std.wsock.Pending,
+    take service: Box[Service[C]], front: FrontFence, until: u64, clock: Clock) -> Result[Option[
+    Box[OpeningSeat[C]]], std.wsock.Error] waits {
+    let std.http.Exchange(stream: take socket, peer, target: take target, ..) = take exchange
     if host.mono_ns(clock) >= until {
         return Ok(None)
     }

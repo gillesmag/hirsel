@@ -40,9 +40,9 @@ fn serve_place_publish(take pub_to: PublisherPost, mut connected: Option[Socket]
     shared_routes: Option[(u64, u64)], head_to: Sender[HeadInput], status: Latest[Status],
     watch: Option[Sender[Phase]], observer: Option[StatusObserver], mut current: Status,
     mut attached_sessions: Option[FrontTasks], mut front_owner: Option[LocalHttpFront],
-    mut pending_app_front: Option[std.http_front.Front], mut ready: Option[(PlaceFront,
-    PublisherPost)], mut start_failure: Option[StartError], probed: bool, mut front_control: Option[
-    FrontControl]) -> Result[(), StartError] waits {
+    mut pending_app_front: Option[http_front.Front], mut ready: Option[(PlaceFront, PublisherPost)],
+    mut start_failure: Option[StartError], probed: bool, mut front_control: Option[FrontControl]) ->
+    Result[(), StartError] waits {
     if let Some(take attached) = replace(mut connected, None) {
         let funding = place_front_funding(limit, app_sockets,
             wire_config.socket.max_frame) ?=> hosting_shortage
@@ -83,7 +83,7 @@ fn serve_place_publish(take pub_to: PublisherPost, mut connected: Option[Socket]
             return Ok(())
         },
     }
-    let started_front: Result[(PlaceFront, LocalHttpFront, Option[std.http_front.Front], Option[
+    let started_front: Result[(PlaceFront, LocalHttpFront, Option[http_front.Front], Option[
         FrontControl]), StartError] = if probed {
         match start_probed_shared_front(take source, limit, wire_config, tasks, clock,
             shared_routes) {
@@ -138,7 +138,7 @@ fn serve_place_publish(take pub_to: PublisherPost, mut connected: Option[Socket]
 }
 
 fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_serving: scoped fn(
-    take PlaceFront, take PublisherPost, take Option[std.http_front.Front], take String, take Bytes,
+    take PlaceFront, take PublisherPost, take Option[http_front.Front], take String, take Bytes,
     bool, bool) -> Task[()], start_staging: scoped fn(take Box[StageRequest]) -> Option[Task[
     ()]]) -> Result[Ended, StartError] waits {
     let PlaceLoopSeed(report_wake, front_generation, wire_config: take wire_config, limit,
@@ -161,7 +161,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
     let mut local_intake: Option[Sender[Bytes]] = None
     let mut _front_owner: Option[LocalHttpFront] = None
     let mut _attached_sessions: Option[FrontTasks] = None
-    let mut pending_app_front: Option[std.http_front.Front] = None
+    let mut pending_app_front: Option[http_front.Front] = None
     let mut listening = Some(take listen)
     let mut staging: Option[Task[()]] = None
     let mut phase: PlacePhase = OpeningPlace

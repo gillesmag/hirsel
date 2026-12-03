@@ -116,7 +116,7 @@ pub fn prepare(mut out: Bytes, req: http.Request, take selected: Spec, max_bytes
 }
 
 pub type Transfer: send {
-    notify: Option[http_front.FrontNotice],
+    notify: Option[http.ExchangeNotice],
     reader: ReadHalf,
     writer: WriteHalf,
     input: Bytes,
@@ -216,10 +216,10 @@ pub fn drive[E: send](tasks: Tasks, take transfer: Transfer, take notice: http.E
         } else {
             500
         }
-        let _ = http_writer.reply_error_until(mut writer, status, c, clock.deadline_after_ms(now,
-            ms), signal)
-        let _ = net.finish(take writer, take reader, c, http.clamp_deadline(signal,
-            clock.deadline_after_ms(now, linger)))
+        let _ = http_writer.reply_error_until(mut writer, status, c,
+            clock.deadline_after_ms(now, ms), signal)
+        let _ = net.finish(take writer, take reader, c,
+            http.clamp_deadline(signal, clock.deadline_after_ms(now, linger)))
         return take outcome
     }
     let now = host.mono_ns(c)
@@ -232,7 +232,7 @@ pub fn drive[E: send](tasks: Tasks, take transfer: Transfer, take notice: http.E
     discard(take head)
     let sent: Result[(), NetError] = match written {
         Ok(()) => if let Some(n) = notify {
-            if http_front.front_decided(n, Switched) {
+            if http.exchange_decided(n, Switched) {
                 Ok(())
             } else {
                 Error(Reset)
@@ -255,8 +255,8 @@ pub fn drive[E: send](tasks: Tasks, take transfer: Transfer, take notice: http.E
             let _ = channel.send(deliver, Ok(take socket))
         },
         Error(e) => {
-            let _ = net.finish(take writer, take reader, c, http.clamp_deadline(signal,
-                clock.deadline_after_ms(now, linger)))
+            let _ = net.finish(take writer, take reader, c,
+                http.clamp_deadline(signal, clock.deadline_after_ms(now, linger)))
             let _ = channel.send(deliver, Error(e))
         },
     }

@@ -1,0 +1,72 @@
+// Only a trusted peer can name a request's source.
+pub fn policy(take prefixes: List[std.net.Prefix]) -> Option[Arc[std.http.SourcePolicy]] {
+    if list.len(prefixes) == 0 {
+        return None
+    }
+    Some(arc.new(std.http.SourcePolicy(prefixes: take prefixes, resolve: source_for_head)))
+}
+
+pub fn parse_ip(s: String) -> Option[Ip] noalloc {
+    literal(string.as_bytes(s))
+}
+
+fn literal(b: Bytes) -> Option[Ip] noalloc {
+    let ip = std.net.parse_canonical_ip(b)?
+    Some(std.net.unmap_v4(ip))
+}
+
+/// Tests the ingress prefixes against the peer and its IPv4-mapped equivalent.
+pub fn trusted(peer: Ip, ingress: List[std.net.Prefix]) -> bool noalloc {
+    for p in ingress {
+        if std.net.contains(p, peer) || std.net.contains(p, std.net.unmap_v4(peer)) {
+            return true
+        }
+    }
+    false
+}
+
+fn forwarded_source(b: Bytes, h: std.http1.Head) -> Result[Ip, u16] noalloc {
+    let mut value: Option[std.http1.Span] = None
+    for i in 0u64 .. h.count {
+        let f = h.fields[i]
+        if std.http1.equal_ascii(list.slice(b, f.name.start, f.name.end),
+            string.as_bytes("x-forwarded-for")) {
+            if value != None {
+                return Error(400)
+            }
+            value = Some(f.value)
+        }
+    }
+    let span = match value {
+        Some(s) => s,
+        None => return Error(400)
+    }
+    match literal(list.slice(b, span.start, span.end)) {
+        Some(ip) => Ok(ip),
+        None => Error(400)
+    }
+}
+
+/// Source key from a head the caller has already parsed. Error is HTTP 400.
+pub fn source_for_head(b: Bytes, h: std.http1.Head, peer: Ip, ingress: List[std.net.Prefix]) ->
+    Result[Ip, u16] noalloc {
+    if trusted(peer, ingress) {
+        forwarded_source(b, h)
+    } else {
+        Ok(std.net.unmap_v4(peer))
+    }
+}
+
+/// Source key for a complete HTTP request. Trusted ingress must supply one
+/// canonical XFF literal; other peers' XFF is ignored. Error is HTTP 400.
+/// O(head + ingress prefixes), no allocation. Ex: `ingress_policy.source(b, peer, ingress)`.
+pub fn source(b: Bytes, peer: Ip, ingress: List[std.net.Prefix]) -> Result[Ip, u16] noalloc {
+    if !trusted(peer, ingress) {
+        return Ok(std.net.unmap_v4(peer))
+    }
+    let mut h = std.http1.head()
+    if std.http1.request(b, mut h) != Complete {
+        return Error(400)
+    }
+    forwarded_source(b, h)
+}

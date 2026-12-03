@@ -90,7 +90,10 @@ the address family and clear host bits. `net.network` and
 `net.prefix_length` give the first address and prefix length.
 `net.contains` and `net.overlaps` compare addresses only within one
 family. `net.push_prefix` appends the canonical network address and
-decimal length. Ingress's mapped-peer trust policy uses these operations.
+decimal length. `unmap_v4(ip)` returns the IPv4 form of an IPv4-mapped IPv6
+address and returns other addresses as supplied. `parse_unmapped_prefix`
+requires a canonical address and subtracts 96 from a mapped prefix's length to
+produce the IPv4 prefix. A mapped length below 96 is invalid.
 
 ## Address refusals
 

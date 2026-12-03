@@ -9,7 +9,7 @@ that requires PROXY v2. Supply the front's trusted `net.Prefix` values.
 Call `proxy.accept(take socket, peer, config, clock, accepted_ns)` in the
 connection task with the peer returned by `host.accept` and the monotonic time
 of that accept. It checks the peer against the trusted prefixes before reading
-and handles IPv4-mapped IPv6 peers as `wsock` does. It returns the same socket
+and tests the IPv4 form of an IPv4-mapped IPv6 peer against the same prefixes. It returns the same socket
 at the first application byte, along with the decoded `Header`.
 
 Every refusal closes the socket. `Untrusted` means the transport peer is

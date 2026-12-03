@@ -627,7 +627,7 @@ fn http_assets_module_graph_agrees_with_from_dir() {
                  \x20   let mut listeners: List[Listener] = list.with_capacity(1)\n\
                  \x20   list.push(mut listeners, take listener)\n\
                  \x20   let cfg = std.http.defaults()\n\
-                 \x20   let _ = std.http.serve(Listeners(take listeners), c, tasks, err, take cfg, take routes, take files)\n\
+                 \x20   let _ = std.http.serve(Listeners(take listeners, None), c, tasks, err, take cfg, take routes, take files)\n\
                  \x20   Ok(())\n\
                  }}\n"
             ),

@@ -13,8 +13,7 @@ fn budget_peer(take job: (BudgetEndpoint, Clock, bool, bool)) waits {
         Listen(take listener) => {
             let mut l = take listener
             let (take socket, remote) = result.unwrap(host.accept(mut l, Never))
-            std.wsock.server(take socket, take pending, remote.ip, list.new(), cfg, c,
-                host.mono_ns(c))
+            std.wsock.server(take socket, take pending, remote.ip, cfg, c, host.mono_ns(c))
         },
     }
     let std.wsock.Upgraded(credential: token, reader: take input, writer: take writer,

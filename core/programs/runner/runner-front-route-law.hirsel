@@ -1315,7 +1315,7 @@ fn front_upgrade_keeps_the_client_and_read_ahead(n: Net, c: Clock, tasks: Tasks)
         let _ = task.cancel_join(take group)
         return Error(4u64)
     }
-    let ack = acknowledge_front_decision(session, Switched)
+    let ack = encode_front_output(front_decision(session, Switched))
     let Some(Upgraded(ack_id)) = decode_front_output(option.unwrap(take ack)) else {
         let _ = task.cancel_join(take group)
         return Error(5u64)

@@ -164,7 +164,7 @@ fn edge_request_policy(binding: EdgeBinding, raw: Bytes, head: std.http1.Head, p
     }
     let mut source = peer
     let trusted = match p.trusted_peer {
-        Some(t) => std.ingress_policy.trusted(peer.ip, t.prefixes),
+        Some(t) => ingress_policy.trusted(peer.ip, t.prefixes),
         None => false,
     }
     let mut authenticated = false
@@ -193,7 +193,7 @@ fn edge_request_policy(binding: EdgeBinding, raw: Bytes, head: std.http1.Head, p
                     let Ok(literal) = string.from_utf8(clone(val)) else {
                         return Error(400u16)
                     }
-                    let Some(ip) = std.ingress_policy.parse_ip(literal) else {
+                    let Some(ip) = ingress_policy.parse_ip(literal) else {
                         return Error(400u16)
                     }
                     source = Addr(ip, port: 0u16)

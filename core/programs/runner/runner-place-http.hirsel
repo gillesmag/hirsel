@@ -108,7 +108,7 @@ type HttpPrepared[G: send, H: shareable + inert + send, A: send]: send {
 // The serving task's share. `front` is set once the Place's Front is attached.
 type ServeHttp[G: send, H: shareable + inert + send, A: send]: send {
     prepared: Receiver[Box[HttpPrepared[G, H, A]]],
-    front: Option[std.http_front.Front],
+    front: Option[http_front.Front],
     app: HttpApp[A],
     http: std.http.Config,
     err: Stderr,
@@ -488,7 +488,7 @@ fn publisher_frame_slots(reads: u64, streams: u64, queue: u64) -> Option[u64] {
 }
 
 type HttpPlaceFront[G: send, H: shareable + inert + send, A: send]: send {
-    front: std.http_front.Front,
+    front: http_front.Front,
     app: HttpApp[A],
     http: std.http.Config,
     err: Stderr,

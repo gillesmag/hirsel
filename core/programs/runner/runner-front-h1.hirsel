@@ -306,12 +306,12 @@ fn h1_step_head(mut group: FrontGroup, id: u64, take owned: FrontH1Conn, out: Op
         Ok(None) => {},
         Error(status) => return h1_refuse(mut group, id, take conn, status, true, out),
     }
-    let req = match std.http.front_request(conn.buffered, head, group.index, maximum,
+    let req = match http_front.request(conn.buffered, head, group.index, maximum,
         group.cfg.head_max) {
         Ok(take r) => take r,
         Error(status) => return h1_refuse(mut group, id, take conn, status, true, out),
     }
-    let std.http.FrontRequest(method: take method, target: take uri, route_key, body: take body,
+    let http_front.FrontRequest(method: take method, target: take uri, route_key, body: take body,
         can_upgrade, close: close_after) = take req
     let mut decoder = take body
     let body_done = match std.http.decode(mut decoder, b"") {

@@ -1,4 +1,3 @@
-// Socket driver for websocket. Ingress policy is in `ingress_policy`.
 pub type Config: send {
     /// Maximum WebSocket message size. For Hirsel framing the Place sends this value to the Front and funds a link frame limit at least 128 bytes larger.
     max_frame: u64,
@@ -628,23 +627,22 @@ pub fn refuse_socket(take socket: Socket, code: u16, deadline: Until) -> Result[
     refuse(mut output, code, deadline)
 }
 
-/// Accept-to-head absolute deadline, sanitized ingress and preserved read-ahead.
+/// Accept-to-head absolute deadline with preserved read-ahead.
 /// The lease is consumed on every error path and returned with success until
 /// Hello acceptance. The accept loop acquires it before spawning session state.
-pub fn server(take socket: Socket, take slot: Pending, peer: Ip, ingress: List[net.Prefix],
-    config: Config, clock: Clock, accepted_ns: u64) -> Result[Upgraded, Error] waits {
-    server_with(take socket, take slot, peer, ingress, config, clock, accepted_ns, scoped fn(
-        ip: Ip) -> bool {
+pub fn server(take socket: Socket, take slot: Pending, peer: Ip, config: Config, clock: Clock,
+    accepted_ns: u64) -> Result[Upgraded, Error] waits {
+    server_with(take socket, take slot, peer, config, clock, accepted_ns, scoped fn(ip: Ip) ->
+        bool {
         true
     })
 }
 
-/// Runs the source admission policy after sanitization and before writing 101.
-pub fn server_with(take socket: Socket, take slot: Pending, peer: Ip, ingress: List[net.Prefix],
-    config: Config, clock: Clock, accepted_ns: u64, admit: scoped fn(Ip) -> bool waits) -> Result[
-    Upgraded, Error] waits {
+/// Checks admission for the transport peer before writing 101.
+pub fn server_with(take socket: Socket, take slot: Pending, peer: Ip, config: Config, clock: Clock,
+    accepted_ns: u64, admit: scoped fn(Ip) -> bool waits) -> Result[Upgraded, Error] waits {
     let request = receive_request(take socket, config, clock, accepted_ns)?
-    upgrade_request(take request, take slot, peer, ingress, config, clock, admit)
+    upgrade_request(take request, take slot, peer, config, clock, admit)
 }
 
 pub type Asset {
@@ -719,21 +717,21 @@ fn receive_request(take socket: Socket, config: Config, clock: Clock, accepted_n
     }
 }
 
-/// Serve one request. The raw GET and HEAD handler runs before the upgrade's source policy.
+/// Serve one request. The raw GET and HEAD handler runs before the upgrade's admission check.
 /// Raw and static responses close the connection.
-pub fn server_with_site(take socket: Socket, take slot: Pending, peer: Ip, ingress: List[
-    net.Prefix], config: Config, clock: Clock, accepted_ns: u64, site: Option[Site], raw: scoped fn(
-    Bytes) -> Result[Option[(bool, String)], Capacity], admit: scoped fn(Ip) -> bool waits) ->
-    Result[Option[Upgraded], Error] waits {
-    server_with_site_report(take socket, take slot, peer, ingress, config, clock, accepted_ns, site,
-        raw, admit, None)
+pub fn server_with_site(take socket: Socket, take slot: Pending, peer: Ip, config: Config,
+    clock: Clock, accepted_ns: u64, site: Option[Site], raw: scoped fn(Bytes) -> Result[Option[(
+    bool, String)], Capacity], admit: scoped fn(Ip) -> bool waits) -> Result[Option[Upgraded],
+    Error] waits {
+    server_with_site_report(take socket, take slot, peer, config, clock, accepted_ns, site, raw,
+        admit, None)
 }
 
 /// As server_with_site, with optional stderr authority for static response failures.
-pub fn server_with_site_report(take socket: Socket, take slot: Pending, peer: Ip, ingress: List[
-    net.Prefix], config: Config, clock: Clock, accepted_ns: u64, site: Option[Site], raw: scoped fn(
-    Bytes) -> Result[Option[(bool, String)], Capacity], admit: scoped fn(Ip) -> bool waits,
-    report: Option[Stderr]) -> Result[Option[Upgraded], Error] waits {
+pub fn server_with_site_report(take socket: Socket, take slot: Pending, peer: Ip, config: Config,
+    clock: Clock, accepted_ns: u64, site: Option[Site], raw: scoped fn(Bytes) -> Result[Option[(
+    bool, String)], Capacity], admit: scoped fn(Ip) -> bool waits, report: Option[Stderr]) ->
+    Result[Option[Upgraded], Error] waits {
     let request = receive_request(take socket, config, clock, accepted_ns)?
     let (head_only, fetch) = {
         let method = list.slice(request.input, request.head.method.start, request.head.method.end)
@@ -771,14 +769,14 @@ pub fn server_with_site_report(take socket: Socket, take slot: Pending, peer: Ip
             return Ok(None)
         }
     }
-    let upgraded = upgrade_request(take request, take slot, peer, ingress, config, clock, admit)?
+    let upgraded = upgrade_request(take request, take slot, peer, config, clock, admit)?
     Ok(Some(take upgraded))
 }
 
 /// Checks a complete request head before its owner commits a response. A revision-neutral
 /// offer receives the revision close after the 101.
-pub fn upgrade_head(input: Bytes, take parsed: http1.Head, peer: Ip, ingress: List[net.Prefix],
-    origin: http_origin.OriginPolicy) -> Result[(bool, Ip, Bytes), u16] {
+pub fn upgrade_head(input: Bytes, take parsed: http1.Head, origin: http_origin.OriginPolicy) ->
+    Result[(bool, Bytes), u16] {
     let mut head = take parsed
     head.target.end = route_end(input, head.target)
     let (current, response) = match websocket.server_head(input, head) {
@@ -790,25 +788,23 @@ pub fn upgrade_head(input: Bytes, take parsed: http1.Head, peer: Ip, ingress: Li
     if !http_origin.upgrade_origin_allowed(origin, input, view head) {
         return Error(403u16)
     }
-    let ip = ingress_policy.source_for_head(input, head, peer, ingress)?
-    Ok((current, ip, take response))
+    Ok((current, take response))
 }
 
-fn upgrade_request(take request: Request, take slot: Pending, peer: Ip, ingress: List[net.Prefix],
-    config: Config, clock: Clock, admit: scoped fn(Ip) -> bool waits) -> Result[Upgraded,
-    Error] waits {
+fn upgrade_request(take request: Request, take slot: Pending, peer: Ip, config: Config,
+    clock: Clock, admit: scoped fn(Ip) -> bool waits) -> Result[Upgraded, Error] waits {
     let Request(reader: take reader, writer: take output, input: take input, head: take parsed,
         deadline, ..) = take request
     let mut writer = take output
     let end = parsed.end
-    let (current, ip, take response) = match upgrade_head(input, clone(parsed), peer, ingress,
-        config.origin) {
+    let (current, take response) = match upgrade_head(input, clone(parsed), config.origin) {
         Ok(take reply) => take reply,
         Error(code) => {
             let _ = refuse(mut writer, code, deadline)
             return Error(Http(code))
         },
     }
+    let ip = net.unmap_v4(peer)
     if !admit(ip) {
         let _ = refuse(mut writer, 503, deadline)
         return Error(Http(503))

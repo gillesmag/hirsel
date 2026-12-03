@@ -25,12 +25,12 @@ fn app_http_law_mint(_seed: (), _h: SseLawTables, _request: ()) -> Result[(), Ca
 }
 
 fn http_law_front(take listener: Listener, tasks: Tasks, clock: Clock, cfg: std.http.Config) -> (
-    std.http_front.Front, LocalHttpFront) waits {
+    http_front.Front, LocalHttpFront) waits {
     http_law_front_from(BoundListener(take listener), tasks, clock, cfg)
 }
 
 fn http_law_front_from(take source: FrontSource, tasks: Tasks, clock: Clock,
-    cfg: std.http.Config) -> (std.http_front.Front, LocalHttpFront) waits {
+    cfg: std.http.Config) -> (http_front.Front, LocalHttpFront) waits {
     result.unwrap(local_http_front_from(take source, tasks, clock, cfg, FrontFunding(
         frame_limit: 16384u64, row_bytes: 16356u64, group_bytes: 4194304u64,
         reader_bytes: 262144u64, writer_bytes: 131072u64, service_bytes: 262144u64)))

@@ -31,7 +31,7 @@ fn proxy_v2_header(tasks: Tasks) -> u64 waits {
     let mut stream: Bytes = list.with_capacity(31)
     list.append(mut stream, tcp4)
     list.append(mut stream, b"\x16\x03\x01")
-    for (frame, source, destination, length) in[
+    for (frame, source, destination, length) in [
     // TCP4 without TLVs, then TCP6 with CRC32C and an unknown empty TLV.
     (tcp4, Addr(ip: V4(192, 0, 2, 1), port: 50000), Addr(ip: V4(203, 0, 113, 2), port: 5353),
         28u64), (tcp6, Addr(ip: V6(0x2001, 0xdb8, 0x1234, 0x5678, 0x9abc, 0xdef0, 0, 1), port: 443),
@@ -71,7 +71,7 @@ fn proxy_v2_header(tasks: Tasks) -> u64 waits {
         b"\r\n\r\n\x01\r\nQUIT\n\x10\xff\xff\xff", cap, Missing) {
         return 7
     }
-    let fixed_cases: Inline[(u8, u8, u16, proxy.Refusal), 19] =[
+    let fixed_cases: Inline[(u8, u8, u16, proxy.Refusal), 19] = [
     // Version, command, family and length errors win before policy refusals.
     (0x10, 0x11, 12, Malformed), (0x22, 0x11, 12, Malformed), (0x20, 0x10, 0, Malformed), (0x21,
         0x13, 12, Malformed), (0x21, 0x41, 12, Malformed), (0x21, 0x11, 11, Malformed), (0x21, 0x21,
@@ -122,12 +122,12 @@ fn proxy_peer(take peer: ProxyPeer) -> bool waits {
         let mut c = take call
         match provide.net_op(c) {
             Listen(addr: addr, ..) => {
-                result.unwrap(provide.reply(mut port, take c, provide.net_reply(Listener(1, Addr(
-                    ip: addr.ip, port: 8080)))))
+                result.unwrap(provide.reply(mut port, take c,
+                    provide.net_reply(Listener(1, Addr(ip: addr.ip, port: 8080)))))
             },
             Accept(listener: 1) => {
-                result.unwrap(provide.reply(mut port, take c, provide.net_reply(Socket(2, Addr(
-                    ip: ip, port: 12345)))))
+                result.unwrap(provide.reply(mut port, take c,
+                    provide.net_reply(Socket(2, Addr(ip: ip, port: 12345)))))
             },
             Recv(socket: 2, max: maximum, ..) => {
                 let (expected, size) = if received < read_count {
@@ -178,7 +178,7 @@ fn proxy_clock(take input: sim.world.World) waits {
 fn proxy_accept_cases(tasks: Tasks, take stream: Bytes) -> u64 waits {
     let trusted_ip = net.LOCALHOST_V4
     let mut trusted: List[net.Prefix] = list.with_capacity(1)
-    list.push(mut trusted, option.unwrap(ingress_policy.parse_prefix("127.0.0.1/32")))
+    list.push(mut trusted, option.unwrap(net.parse_prefix("127.0.0.1/32")))
     let cap = proxy.DEFAULT_HEADER_MAX
     if proxy.DEFAULT_HEADER_MS != 3000 {
         return 10
@@ -187,7 +187,7 @@ fn proxy_accept_cases(tasks: Tasks, take stream: Bytes) -> u64 waits {
     if let Ok(_) = proxy.config(empty, cap, 3) {
         return 11
     }
-    for limit in[27u64, 65552u64] {
+    for limit in [27u64, 65552u64] {
         if let Ok(_) = proxy.config(trusted, limit, 3) {
             return 11
         }
@@ -196,22 +196,22 @@ fn proxy_accept_cases(tasks: Tasks, take stream: Bytes) -> u64 waits {
     let (world, time) = sim.world.new(0, 0, 0)
     let driver = task.spawn(tasks, bytes 65536, take world, proxy_clock)
     let mut cases: List[(Ip, Bytes, Inline[(u64, u64), 4], u64)] = list.with_capacity(5)
-    list.push(mut cases, (V4(127, 0, 0, 2), b"",[(0u64, 0u64); 4], 0u64))
-    list.push(mut cases, (trusted_ip, b"PROXY TCP4 192.0.2.1",[(16u64, 12u64), (0u64, 0u64), (0u64,
+    list.push(mut cases, (V4(127, 0, 0, 2), b"", [(0u64, 0u64); 4], 0u64))
+    list.push(mut cases, (trusted_ip, b"PROXY TCP4 192.0.2.1", [(16u64, 12u64), (0u64, 0u64), (0u64,
         0u64), (0u64, 0u64)], 1u64))
-    list.push(mut cases, (V6(0, 0, 0, 0, 0, 0xffff, 0x7f00, 1), take stream,[(16u64, 1u64), (15u64,
+    list.push(mut cases, (V6(0, 0, 0, 0, 0, 0xffff, 0x7f00, 1), take stream, [(16u64, 1u64), (15u64,
         15u64), (12u64, 12u64), (8u64, 3u64)], 4u64))
-    list.push(mut cases, (trusted_ip, b"",[(16u64, 0u64), (0u64, 0u64), (0u64, 0u64), (0u64, 0u64)],
-        1u64))
-    list.push(mut cases, (trusted_ip, b"\r\n\r\n",[(16u64, 4u64), (12u64, 0u64), (0u64, 0u64), (
+    list.push(mut cases, (trusted_ip, b"", [(16u64, 0u64), (0u64, 0u64), (0u64, 0u64), (0u64,
+        0u64)], 1u64))
+    list.push(mut cases, (trusted_ip, b"\r\n\r\n", [(16u64, 4u64), (12u64, 0u64), (0u64, 0u64), (
         0u64, 0u64)], 2u64))
     for i in 0u64 .. list.len(cases) {
         let (ip, take wire, reads, read_count) = list.remove(mut cases, 0)
         let (network, take port) = provide.net(bytes 4096)
         let fixture = ProxyPeer(port: take port, ip, wire: take wire, reads, read_count)
         let peer_task = task.spawn(tasks, bytes 65536, take fixture, proxy_peer)
-        let (take incoming, _) = result.unwrap(host.listen(network, Addr(ip: trusted_ip, port: 0),
-            1))
+        let (take incoming, _) = result.unwrap(
+            host.listen(network, Addr(ip: trusted_ip, port: 0), 1))
         let mut listener = take incoming
         let (take socket, peer) = result.unwrap(host.accept(mut listener, Never))
         let accepted_ns = host.mono_ns(time)
@@ -234,9 +234,9 @@ fn proxy_accept_cases(tasks: Tasks, take stream: Bytes) -> u64 waits {
                     Error(Denied) => true,
                     _ => false
                 }
-                i == 2 && count == 3 && data == b"\x16\x03\x01" && header.source == Addr(ip: V4(192,
-                    0, 2, 1), port: 50000) && header.destination == Addr(ip: V4(203, 0, 113, 2),
-                    port: 5353) && denied
+                i == 2 && count == 3 && data == b"\x16\x03\x01" && header.source == Addr(
+                    ip: V4(192, 0, 2, 1), port: 50000) && header.destination == Addr(
+                    ip: V4(203, 0, 113, 2), port: 5353) && denied
             },
             Error(Silent) => i == 3 && at == accepted_ns + 3000000,
             Error(Ended) => i == 4 && at == accepted_ns,

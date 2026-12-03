@@ -27,7 +27,7 @@ fn b1_accept(mut listener: Listener, err: Stderr) -> (Socket, Addr) waits {
 }
 
 pub fn b1_main(n: Net, c: Clock, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
-    let cfg = Config(ingress: list.new(), sockets_max: 1, http_max: 1, upgrades_max: 0,
+    let cfg = Config(sockets_max: 1, http_max: 1, upgrades_max: 0,
         conns_max: 1, ip_sockets_max: 1, refuse_max: 0, refuse_ms: 1000, inbox_cap: 1,
         head_max: 8192, fields_max: 64, pipeline_max: 8192, body_inline: 16384, body_max: 1048576,
         out_cap: 8192, handler_bytes: 262144, first_head_ms: 5000, idle_ms: 60000, head_ms: 10000,

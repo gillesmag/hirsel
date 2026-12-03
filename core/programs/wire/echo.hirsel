@@ -297,8 +297,7 @@ fn serve(n: Net, clock: Clock, tasks: Tasks, out: Stdout, config: std.wsock.Conf
                 continue
             }
         }
-        let ingress: List[std.net.Prefix] = list.new()
-        match std.wsock.server(take socket, take slot, peer.ip, ingress, config, clock, now) {
+        match std.wsock.server(take socket, take slot, peer.ip, config, clock, now) {
             Ok(take upgraded) => {
                 let _ = echo(take upgraded, clock, tasks, config)
             },

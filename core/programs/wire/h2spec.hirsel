@@ -112,10 +112,11 @@ fn run_https(take job: (Listener, runner.Edge, runner.FrontDirectory, Sender[run
         tasks)
 }
 
-fn run_place(take job: (std.http_front.Front, Clock, Tasks, Stderr, std.http.Config,
+fn run_place(take job: (runner.http_front.Front, Clock, Tasks, Stderr, std.http.Config,
     std.router.Router[()])) -> Result[(), std.http.ServeError] waits {
     let (take front, clock, tasks, err, take cfg, take routes) = take job
-    std.http.serve(Sessions(take front), clock, tasks, err, take cfg, take routes, ())
+    std.http.serve(runner.http_front.ingress(take front), clock, tasks, err, take cfg, take routes,
+        ())
 }
 
 // Serves until killed; writes `listening <port>` once the edge listens.

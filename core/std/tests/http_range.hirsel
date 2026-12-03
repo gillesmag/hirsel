@@ -55,12 +55,12 @@ fn http_range_spans() -> bool {
 }
 
 fn blob_config() -> http.Config {
-    http.Config(ingress: list.new(), sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2,
-        ip_sockets_max: 2, refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192,
-        fields_max: 64, pipeline_max: 8192, body_inline: 1024, body_max: 1024, out_cap: 512,
-        handler_bytes: 262144, first_head_ms: 1000, idle_ms: 1000, head_ms: 1000, body_ms: 1000,
-        handler_ms: 2000, write_ms: 4000, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 1,
-        state_max: 0, reads_max: 0, heartbeat_ms: 10, lease: result.unwrap(stream.lease(8000)))
+    http.Config(sockets_max: 2, http_max: 2, upgrades_max: 0, conns_max: 2, ip_sockets_max: 2,
+        refuse_max: 1, refuse_ms: 5, inbox_cap: 2, head_max: 8192, fields_max: 64,
+        pipeline_max: 8192, body_inline: 1024, body_max: 1024, out_cap: 512, handler_bytes: 262144,
+        first_head_ms: 1000, idle_ms: 1000, head_ms: 1000, body_ms: 1000, handler_ms: 2000,
+        write_ms: 4000, drain_ms: 10, linger_ms: 5, drain_max: 16, streams_max: 1, state_max: 0,
+        reads_max: 0, heartbeat_ms: 10, lease: result.unwrap(stream.lease(8000)))
 }
 
 // The sim network moves a few bytes per send; send until all are taken.
@@ -202,7 +202,7 @@ fn serve_asset_slices(take job: (Listener, Clock, Tasks, assets.Manifest)) waits
     list.push(mut listeners, take listener)
     let mut routes: router.Builder[assets.Manifest] = router.builder()
     result.unwrap(router.add(mut routes, "GET", "/{asset}", router.raw(asset_slice_route)))
-    result.unwrap(http.serve(Listeners(take listeners), c, tasks, discard_diagnostics(),
+    result.unwrap(http.serve(Listeners(take listeners, None), c, tasks, discard_diagnostics(),
         blob_config(), result.unwrap(router.build(take routes)), take files))
 }
 
@@ -223,8 +223,9 @@ fn http_embedded_asset_range(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (listener, address) = result.unwrap(host.listen(n, net.localhost(0), 4))
     let server = task.spawn(tasks, bytes 4194304, (take listener, c, tasks, take files),
         serve_asset_slices)
-    expect_shared_slice(exchange(n, c, address, request("/asset", "Range: bytes=139-32906\r\n"),
-        SLICE_LENGTH + 512), 206, b"32768", SLICE_START, SLICE_LENGTH)
+    expect_shared_slice(
+        exchange(n, c, address, request("/asset", "Range: bytes=139-32906\r\n"), SLICE_LENGTH +
+        512), 206, b"32768", SLICE_START, SLICE_LENGTH)
     expect_shared_slice(exchange(n, c, address, request("/asset", ""), SLICE_BACKING_SIZE + 512),
         200, b"65536", 0, SLICE_BACKING_SIZE)
     let _ = task.cancel_join(take server)
@@ -253,8 +254,8 @@ fn shared_slice_route(req: http.Request, _scratch: Region, mut _out: http.Respon
     }
     let mut reply = result.unwrap(take made)?
     if status == 206 {
-        http.header(mut reply, http.copy_bytes(b"Content-Range"), http.copy_bytes(
-            b"bytes 139-32906/65536"))?
+        http.header(mut reply, http.copy_bytes(b"Content-Range"),
+            http.copy_bytes(b"bytes 139-32906/65536"))?
     }
     Ok(Reply(take reply))
 }
@@ -272,8 +273,8 @@ fn serve_shared_slices(take job: (Listener, Clock, Tasks, Shared[Bytes])) waits 
     cfg.body_inline = 0
     cfg.handler_bytes = 4096
     let (err, _sink) = sim.io.capture_stderr(bytes 1024, None)
-    result.unwrap(http.serve(Listeners(take listeners), c, tasks, err, take cfg, result.unwrap(
-        router.build(take routes)), take backing))
+    result.unwrap(http.serve(Listeners(take listeners, None), c, tasks, err, take cfg,
+        result.unwrap(router.build(take routes)), take backing))
 }
 
 fn slice_byte(at: u64) -> u8 {
@@ -304,12 +305,14 @@ fn http_shared_slice_wire_and_budget(n: Net, c: Clock, tasks: Tasks) -> bool wai
     for i in 0u64 .. SLICE_BACKING_SIZE {
         list.push(mut backing, slice_byte(i))
     }
-    let server = task.spawn(tasks, bytes 4194304, (take listener, c, tasks, shared.new(
-        take backing)), serve_shared_slices)
-    expect_shared_slice(exchange(n, c, address, b"GET /range HTTP/1.1\r\nHost: a\r\n\r\n",
-        SLICE_LENGTH + 512), 206, b"32768", SLICE_START, SLICE_LENGTH)
-    expect_shared_slice(exchange(n, c, address, b"GET /full HTTP/1.1\r\nHost: a\r\n\r\n",
-        SLICE_BACKING_SIZE + 512), 200, b"65536", 0, SLICE_BACKING_SIZE)
+    let server = task.spawn(tasks, bytes 4194304,
+        (take listener, c, tasks, shared.new(take backing)), serve_shared_slices)
+    expect_shared_slice(
+        exchange(n, c, address, b"GET /range HTTP/1.1\r\nHost: a\r\n\r\n", SLICE_LENGTH + 512), 206,
+        b"32768", SLICE_START, SLICE_LENGTH)
+    expect_shared_slice(
+        exchange(n, c, address, b"GET /full HTTP/1.1\r\nHost: a\r\n\r\n", SLICE_BACKING_SIZE + 512),
+        200, b"65536", 0, SLICE_BACKING_SIZE)
     expect_shared_slice(exchange(n, c, address, b"HEAD /range HTTP/1.1\r\nHost: a\r\n\r\n", 512),
         206, b"32768", SLICE_START, 0)
     expect_shared_slice(exchange(n, c, address, b"GET /empty HTTP/1.1\r\nHost: a\r\n\r\n", 512),
@@ -442,8 +445,8 @@ fn http_range_source_range_amplification(n: Net, c: Clock, tasks: Tasks) -> bool
     let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1)
     let server = task.spawn(tasks, bytes 4194304, (take listener, c, tasks, SIZE, None,
         take report_tx, take stop_rx), serve_metered_source)
-    let (wire, total_wire) = exchange_capped(n, c, address, request("/blob", repeat_range("0-",
-        1000)), 32768)
+    let (wire, total_wire) = exchange_capped(n, c, address,
+        request("/blob", repeat_range("0-", 1000)), 32768)
     let _ = channel.send(stop_tx, 0)
     let _ = task.join(take server)
     let metrics = result.unwrap(channel.receive(report_rx))
@@ -463,8 +466,8 @@ fn http_range_source_range_amplification(n: Net, c: Clock, tasks: Tasks) -> bool
     let (stop_tx2, stop_rx2): (Sender[u64], Receiver[u64]) = channel.new(1)
     let server2 = task.spawn(tasks, bytes 4194304, (take listener2, c, tasks, SIZE, None,
         take report_tx2, take stop_rx2), serve_metered_source)
-    let (wire2, total_wire2) = exchange_capped(n, c, address2, request("/blob", repeat_range("0-0",
-        1000)), 32768)
+    let (wire2, total_wire2) = exchange_capped(n, c, address2,
+        request("/blob", repeat_range("0-0", 1000)), 32768)
     let _ = channel.send(stop_tx2, 0)
     let _ = task.join(take server2)
     let metrics2 = result.unwrap(channel.receive(report_rx2))
@@ -480,8 +483,8 @@ fn http_range_source_range_amplification(n: Net, c: Clock, tasks: Tasks) -> bool
     let (stop_tx3, stop_rx3): (Sender[u64], Receiver[u64]) = channel.new(1)
     let server3 = task.spawn(tasks, bytes 4194304, (take listener3, c, tasks, SIZE, None,
         take report_tx3, take stop_rx3), serve_metered_source)
-    let (wire3, total_wire3) = exchange_capped(n, c, address3, request("/blob", repeat_range("0-",
-        10)), 32768)
+    let (wire3, total_wire3) = exchange_capped(n, c, address3,
+        request("/blob", repeat_range("0-", 10)), 32768)
     let _ = channel.send(stop_tx3, 0)
     let _ = task.join(take server3)
     let metrics3 = result.unwrap(channel.receive(report_rx3))
@@ -498,10 +501,10 @@ fn http_range_source_range_amplification(n: Net, c: Clock, tasks: Tasks) -> bool
     let (stop_tx4, stop_rx4): (Sender[u64], Receiver[u64]) = channel.new(1)
     let server4 = task.spawn(tasks, bytes 4194304, (take listener4, c, tasks, 200u64, Some(2u64),
         take report_tx4, take stop_rx4), serve_metered_source)
-    let (wire4, total_wire4) = exchange_capped(n, c, address4, request("/blob",
-        "Range: bytes=0-0,10-10\r\n"), 4096)
-    let (wire5, total_wire5) = exchange_capped(n, c, address4, request("/blob",
-        "Range: bytes=0-0,10-10,20-20\r\n"), 4096)
+    let (wire4, total_wire4) = exchange_capped(n, c, address4,
+        request("/blob", "Range: bytes=0-0,10-10\r\n"), 4096)
+    let (wire5, total_wire5) = exchange_capped(n, c, address4,
+        request("/blob", "Range: bytes=0-0,10-10,20-20\r\n"), 4096)
     let _ = channel.send(stop_tx4, 0)
     let _ = task.join(take server4)
     let _ = result.unwrap(channel.receive(report_rx4))

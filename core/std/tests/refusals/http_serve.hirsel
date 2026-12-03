@@ -1,4 +1,4 @@
 fn missing(take listeners: List[Listener], c: Clock, tasks: Tasks, take cfg: http.Config,
     take routes: router.Router[()]) -> Result[(), http.ServeError] waits {
-    http.serve(Listeners(take listeners), c, tasks, take cfg, take routes, ())
+    http.serve(Listeners(take listeners, None), c, tasks, take cfg, take routes, ())
 }

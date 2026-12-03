@@ -110,11 +110,12 @@ fn run_h3(take job: (UdpSocket, runner.Edge, runner.FrontDirectory, runner.EdgeH
     runner.serve_edge_h3(take sock, e, directory, limits, None, r, clock, tasks)
 }
 
-fn run_place(take job: (std.http_front.Front, Clock, Tasks, Stderr, std.http.Config,
+fn run_place(take job: (runner.http_front.Front, Clock, Tasks, Stderr, std.http.Config,
     std.router.Router[std.assets.Manifest], std.assets.Manifest)) -> Result[(),
     std.http.ServeError] waits {
     let (take front, clock, tasks, err, take cfg, take routes, take manifest) = take job
-    std.http.serve(Sessions(take front), clock, tasks, err, take cfg, take routes, take manifest)
+    std.http.serve(runner.http_front.ingress(take front), clock, tasks, err, take cfg, take routes,
+        take manifest)
 }
 
 fn bind_ip(a: Args) -> Option[Ip] {
