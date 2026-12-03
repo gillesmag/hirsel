@@ -56,6 +56,7 @@ mod secret_key;
 mod secret_redact;
 mod sha1;
 mod sha256;
+mod shared;
 use chan::{Chan, End};
 use crc::{crc_combine, crc_zero_byte};
 use sha256::sha256_blocks;
@@ -289,6 +290,7 @@ struct World {
     /// A datagram retains the rule list of the grant that created it.
     datagrams: BTreeMap<u64, DatagramState>,
     udp: udp::UdpPorts,
+    shared: shared::Sets,
     next_port_key: u64,
 }
 const CELL_BASE: u64 = 0x80_0000;
@@ -321,6 +323,7 @@ struct PortCall {
     secret: Option<Vec<EvalSecret>>,
     udp: Option<udp::Call>,
     requeued_at: Option<u64>,
+    detached: Option<shared::DetachedOwner>,
 }
 
 impl PortCall {
@@ -340,6 +343,7 @@ impl PortCall {
             secret: None,
             udp: None,
             requeued_at: None,
+            detached: None,
         }
     }
 }
@@ -1521,8 +1525,9 @@ fn drive(mach: Machine<'_>, process_entry: bool) -> (Box<Machine<'_>>, Outcome, 
             }
         };
         loop {
+            baton.host.sched.take_wakes(baton.host.world.clock);
+            baton.publish_shared_notes();
             let s = &mut baton.host.sched;
-            s.take_wakes(baton.host.world.clock);
             if s.ready.is_empty() {
                 std::mem::swap(&mut s.ready, &mut s.deferred);
             }
@@ -2111,52 +2116,6 @@ impl Machine<'_> {
         }
     }
 
-    /// A `Call` dropped without a reply, or the `Served` end cleaned (sealing
-    /// the port): settle as sealed.
-    fn port_drop(&mut self, h: u64) {
-        let mut callers = Vec::new();
-        if h >= CALL_BASE {
-            let (c, id) = Self::call_of(h);
-            let cell = &mut self.host.world.cells[c];
-            if let Some(call) = cell.port().0.get_mut(&id) {
-                call.held = false;
-            }
-            let op = cell.port().0.get(&id).map_or(0, |call| call.words[0]);
-            let vocab = cell.port().4;
-            callers.extend(cell.settle(id, port_outcome(vocab, op, port_closed(vocab, op))));
-            cell.prune(id);
-        } else {
-            let Some(&c) = self
-                .host
-                .world
-                .port_grants
-                .get(&(h - SERVED_BASE + PORT_GRANT))
-            else {
-                return;
-            };
-            let cell = &mut self.host.world.cells[c];
-            let VirtualCell::Port {
-                sealed,
-                calls,
-                vocab,
-                ..
-            } = cell
-            else {
-                unreachable!()
-            };
-            *sealed = true;
-            let vocab = *vocab;
-            let ids: Vec<(u64, u64)> = calls.iter().map(|(&id, c)| (id, c.words[0])).collect();
-            for (id, op) in ids {
-                callers.extend(cell.settle(id, port_outcome(vocab, op, port_closed(vocab, op))));
-            }
-            self.finish_udp_retirements(c);
-        }
-        for k in callers {
-            self.ready_provider(k);
-        }
-    }
-
     /// The caller's outcome for a reply that answers its call, and the kind
     /// of the object it issues; None when the reply breaks the port's rules
     /// (native `provide::answer`).
@@ -2409,8 +2368,11 @@ impl Machine<'_> {
             };
         }
         let live = !call.finished && call.answer.is_none();
-        let task = &self.host.sched.tasks[caller];
-        let pending = task.state == State::Provider && task.cancel && task.cancellable;
+        let detached = call.detached;
+        let pending = detached.is_none() && {
+            let task = &self.host.sched.tasks[caller];
+            task.state == State::Provider && task.cancel && task.cancellable
+        };
         if !live || pending {
             cell.free_staged(id);
             cell.prune(id);
@@ -2420,9 +2382,19 @@ impl Machine<'_> {
             return self.udp_reply(c, id, a[2], &a[3..9]);
         }
         let Some((answer, kind)) = self.port_answer(c, id, a[2], &a[3..9]) else {
+            let row = port_outcome(vocab, op, port_closed(vocab, op));
             let cell = &mut self.host.world.cells[c];
-            let k = cell.settle(id, port_outcome(vocab, op, port_closed(vocab, op)));
-            k.into_iter().for_each(|k| self.ready_provider(k));
+            let k = cell.settle(id, row.clone());
+            if let Some(owner) = detached {
+                if let Some(call) = cell.port().0.get_mut(&id) {
+                    call.finished = true;
+                    call.detached = None;
+                }
+                cell.prune(id);
+                self.shared_complete_detached(owner, row, Vec::new());
+            } else {
+                k.into_iter().for_each(|k| self.ready_provider(k));
+            }
             return Err(Stop::Cause("Fail"));
         };
         let mut answer = answer;
@@ -2563,8 +2535,28 @@ impl Machine<'_> {
             // The peer digest's words.
             row[4..8].copy_from_slice(&a[5..9]);
         }
-        let k = self.host.world.cells[c].settle(id, row);
-        k.into_iter().for_each(|k| self.ready_provider(k));
+        let staged = if detached.is_some() {
+            self.host.world.cells[c]
+                .port()
+                .0
+                .get(&id)
+                .map(|c| c.staged.clone())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let k = self.host.world.cells[c].settle(id, row.clone());
+        if let Some(owner) = detached {
+            let cell = &mut self.host.world.cells[c];
+            if let Some(call) = cell.port().0.get_mut(&id) {
+                call.finished = true;
+                call.detached = None;
+            }
+            cell.prune(id);
+            self.shared_complete_detached(owner, row, staged);
+        } else {
+            k.into_iter().for_each(|k| self.ready_provider(k));
+        }
         Ok(ok(0))
     }
 

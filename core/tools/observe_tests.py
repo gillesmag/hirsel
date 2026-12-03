@@ -175,8 +175,8 @@ def traced_calls(files, work):
     let arm_key = key_of(code.identity(code.describe(arm_probe)), std.codec.of_u64(), reply(), Some(Recovered))
     let probe_codec: std.codec.Codec[ProbeReply] = std.codec.of()
     let probe_key = key_of(code.identity(code.describe(probed)), std.codec.of_u64(), probe_codec, None)''')
-    text = replace(text, '''let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(b"\\x02"), 5000u64))
-    let welcome = fixture.bound_caller(c)''', '''let wire = result.unwrap(fixture.connect(wired, client.worker_cost(SocketWorkers), Some(b"\\x02"), 5000u64))
+    text = replace(text, '''let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(fixture.token(b"\\x02")), 5000u64))
+    let welcome = fixture.bound_caller(c)''', '''let wire = result.unwrap(fixture.connect(wired, client.worker_cost(SocketWorkers), Some(fixture.token(b"\\x02")), 5000u64))
     let welcome: runner.Caller = clone(wire.caller)
     let mut c = trace_fixture(out, err, clock, take wire)''')
     text = replace(text, '''let pure = match result.unwrap(fixture.call(mut c, put_entry, 5u64, 2000u32)).answer {
@@ -207,8 +207,8 @@ def traced_calls(files, work):
     let address''', 'let address')
     text = replace(text, 'fixture.close(take c)\n    let stopped = match fixture.end(take wired',
                    'want(finish(take c, 1000u64), "bind granted: wired session closes")\n    let stopped = match fixture.end(take wired')
-    text = replace(text, 'let mut d = result.unwrap(fixture.client(bare, client.worker_cost(SocketWorkers), Some(b"\\x02"), 5000u64))',
-                   'let mut d = trace_fixture(out, err, clock, result.unwrap(fixture.connect(bare, client.worker_cost(SocketWorkers), Some(b"\\x02"), 5000u64)))')
+    text = replace(text, 'let mut d = result.unwrap(fixture.client(bare, client.worker_cost(SocketWorkers), Some(fixture.token(b"\\x02")), 5000u64))',
+                   'let mut d = trace_fixture(out, err, clock, result.unwrap(fixture.connect(bare, client.worker_cost(SocketWorkers), Some(fixture.token(b"\\x02")), 5000u64)))')
     text = replace(text, '''let refused = match result.unwrap(fixture.call(mut d, probe_entry, 0u64, 2000u32)).answer {
         Refused(NotAllowed) => quiet(reports),
         _ => false

@@ -732,6 +732,10 @@ impl Machine<'_> {
     }
 
     pub(super) fn socket_drop(&mut self, key: u64) {
+        if shared::is_shared(key) {
+            self.shared_drop(key);
+            return;
+        }
         if let Some(payer) = self.host.world.exec_handles.remove(&key) {
             self.refund(payer, charge::EXEC_HANDLE);
         }

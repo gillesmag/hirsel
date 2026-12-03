@@ -27,6 +27,19 @@ pub(super) struct Conn {
     limit: Option<Limit>,
 }
 
+impl Conn {
+    pub(super) fn inbox_ready(&self) -> bool {
+        self.taken > 0 || !self.queue.is_empty() || self.closed || self.clients == 0
+    }
+
+    pub(super) fn client_ready(&self, room: u64) -> bool {
+        !self.inbox
+            || ((self.queue.len() as u64) < self.cap
+                && room <= self.room.saturating_sub(self.used)
+                && self.waiting.is_empty())
+    }
+}
+
 pub(super) enum UnitNotice {
     Item(usize),
     Close(usize),

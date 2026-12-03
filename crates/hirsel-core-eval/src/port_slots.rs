@@ -438,4 +438,81 @@ impl Machine<'_> {
             }
         }
     }
+
+    /// A `Call` dropped without a reply, or the `Served` end cleaned (sealing
+    /// the port): settle as sealed.
+    pub(super) fn port_drop(&mut self, h: u64) {
+        let mut callers = Vec::new();
+        let mut detached_settled = Vec::new();
+        if h >= CALL_BASE {
+            let (c, id) = Self::call_of(h);
+            let cell = &mut self.host.world.cells[c];
+            if let Some(call) = cell.port().0.get_mut(&id) {
+                call.held = false;
+            }
+            let op = cell.port().0.get(&id).map_or(0, |call| call.words[0]);
+            let owner = cell.port().0.get(&id).and_then(|call| call.detached);
+            let vocab = cell.port().4;
+            let row = port_outcome(vocab, op, port_closed(vocab, op));
+            if let Some(k) = cell.settle(id, row.clone()) {
+                if let Some(owner) = owner {
+                    if let Some(call) = cell.port().0.get_mut(&id) {
+                        call.finished = true;
+                        call.detached = None;
+                    }
+                    detached_settled.push((owner, row));
+                } else {
+                    callers.push(k);
+                }
+            }
+            cell.prune(id);
+        } else {
+            let Some(&c) = self
+                .host
+                .world
+                .port_grants
+                .get(&(h - SERVED_BASE + PORT_GRANT))
+            else {
+                return;
+            };
+            let cell = &mut self.host.world.cells[c];
+            let VirtualCell::Port {
+                sealed,
+                calls,
+                vocab,
+                ..
+            } = cell
+            else {
+                unreachable!()
+            };
+            *sealed = true;
+            let vocab = *vocab;
+            let ids: Vec<(u64, u64, Option<shared::DetachedOwner>)> = calls
+                .iter()
+                .map(|(&id, c)| (id, c.words[0], c.detached))
+                .collect();
+            for (id, op, owner) in ids {
+                let row = port_outcome(vocab, op, port_closed(vocab, op));
+                if let Some(k) = cell.settle(id, row.clone()) {
+                    if let Some(owner) = owner {
+                        if let Some(call) = cell.port().0.get_mut(&id) {
+                            call.finished = true;
+                            call.detached = None;
+                        }
+                        cell.prune(id);
+                        detached_settled.push((owner, row));
+                    } else {
+                        callers.push(k);
+                    }
+                }
+            }
+            self.finish_udp_retirements(c);
+        }
+        for k in callers {
+            self.ready_provider(k);
+        }
+        for (owner, row) in detached_settled {
+            self.shared_complete_detached(owner, row, Vec::new());
+        }
+    }
 }

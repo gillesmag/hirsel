@@ -172,6 +172,20 @@ impl Machine<'_> {
                 | HostOp::NetNarrowUnix
                 | HostOp::NetSplit
                 | HostOp::NetJoin
+                | HostOp::SharedReceive
+                | HostOp::SharedAdd
+                | HostOp::SharedAddCredit
+                | HostOp::SharedCredit
+                | HostOp::SharedRemove
+                | HostOp::SharedTake
+                | HostOp::SharedAddWriter
+                | HostOp::SharedRemoveWriter
+                | HostOp::SharedSend
+                | HostOp::SharedCommit
+                | HostOp::SharedWritable
+                | HostOp::SharedWatch
+                | HostOp::SharedReserve
+                | HostOp::SharedForget
         ) {
             self.check_cancel(t)?;
         }
@@ -419,7 +433,7 @@ impl Machine<'_> {
             HostOp::UdpRecv | HostOp::UdpTryRecv | HostOp::UdpSend | HostOp::UdpLocalAddr => {
                 return self.udp_existing(t, op, a);
             }
-            // The evaluator's world has no poller to share a receive on.
+            // NET-20: shared receive over served Net sockets and local connections.
             HostOp::SharedReceive
             | HostOp::SharedAdd
             | HostOp::SharedRemove
@@ -433,7 +447,7 @@ impl Machine<'_> {
             | HostOp::SharedForget
             | HostOp::SharedSend
             | HostOp::SharedCommit
-            | HostOp::SharedWritable => error(1),
+            | HostOp::SharedWritable => self.shared_host(op, a),
             HostOp::NetClass => unreachable!("net.class runs on the pure core"),
             HostOp::NetDenials => {
                 let provider = self.host.world.port_grants.get(&a[0]).copied();

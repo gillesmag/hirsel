@@ -376,9 +376,13 @@ impl Machine<'_> {
                     ready.append(waiters);
                 }
                 port @ VirtualCell::Port { .. } => {
-                    ready = withdraw_port(port);
+                    let (woken, detached) = withdraw_port(port);
+                    ready = woken;
                     self.finish_udp_retirements(cell);
                     self.host.world.retire_port(cell);
+                    for owner in detached {
+                        self.shared_complete_detached(owner, vec![0, 5, 0, 0], Vec::new());
+                    }
                 }
             }
             for k in receivers {
@@ -926,14 +930,25 @@ pub(super) const WITHDRAWN_ANSWER: Vec<u64> = Vec::new();
 /// Seal a port whose limit ended (native `Port::withdraw`): every unsettled
 /// call settles as withdrawn and the room is freed. A `Call` the server holds
 /// stays until it is dropped or replied to. Answers the tasks to ready.
-fn withdraw_port(port: &mut VirtualCell) -> Vec<usize> {
+fn withdraw_port(port: &mut VirtualCell) -> (Vec<usize>, Vec<shared::DetachedOwner>) {
     let ids: Vec<u64> = port.port().0.keys().copied().collect();
-    let mut ready: Vec<usize> = ids
-        .iter()
-        .filter_map(|&id| port.settle(id, WITHDRAWN_ANSWER))
-        .collect();
+    let mut ready = Vec::new();
+    let mut detached = Vec::new();
+    for &id in &ids {
+        let owner = port.port().0.get(&id).and_then(|c| c.detached);
+        if let Some(k) = port.settle(id, WITHDRAWN_ANSWER) {
+            if let Some(owner) = owner {
+                detached.push(owner);
+            } else {
+                ready.push(k);
+            }
+        }
+    }
     for id in ids {
         let call = port.port().0.get_mut(&id).unwrap();
+        if call.detached.take().is_some() {
+            call.finished = true;
+        }
         call.fields = Vec::new();
         call.out = None;
         port.free_staged(id);
@@ -953,7 +968,7 @@ fn withdraw_port(port: &mut VirtualCell) -> Vec<usize> {
     ready.extend(std::mem::take(servers).into_iter().map(|(k, _)| k));
     handles.clear();
     *used = 0;
-    ready
+    (ready, detached)
 }
 
 pub(super) fn zero_at_error(mode: u8, at: u64, len: u64) -> Option<(u64, u64)> {
