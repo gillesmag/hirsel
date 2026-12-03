@@ -145,7 +145,10 @@ def run(library):
     # Keep the shared object loaded for the life of the parser and queries.
     _grammar, parser, comments = load_parser(library)
     source_count = source_negative = 0
-    issues = []
+    _, issues = check(
+        parser, comments, "contextual removed field",
+        b"type Deletion: codec { removed: bool, removed note: String }",
+    )
     for path in sorted((ROOT / "core").rglob("*.hirsel")):
         negative, errors = check(parser, comments, path.relative_to(ROOT).as_posix(), path.read_bytes())
         issues.extend(errors)

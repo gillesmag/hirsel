@@ -156,7 +156,8 @@ module.exports = (name, entry, data = false) => grammar({
     grant: $ => seq('grant', 'bytes', $.integer_literal),
     fields: $ => seq('{', separated($.field_definition, choice(',', $._entry_newline)), '}'),
     field_definition: $ => seq(
-      optional('removed'), field('name', $.identifier), ':', field('type', $.type),
+      optional('removed'), field('name', choice($.identifier, alias('removed', $.identifier))),
+      ':', field('type', $.type),
       repeat($.earlier_name), optional(seq('=', field('default', $._scalar))),
     ),
     variants: $ => choice(
