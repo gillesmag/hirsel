@@ -80,6 +80,7 @@ impl Context<'_> {
 /// One test of one round on one engine, from its configured options to its outcome.
 pub(super) struct Unit {
     place_seed: Option<hirsel_pkg::package_dir::PlaceSeed>,
+    open_places: Vec<String>,
     test: DefPath,
     seed: Option<u64>,
     engine: Engine,
@@ -112,6 +113,7 @@ impl Unit {
     pub(super) fn new(
         test: DefPath,
         place_seed: Option<hirsel_pkg::package_dir::PlaceSeed>,
+        open_places: Vec<String>,
         seed: Option<u64>,
         engine: Engine,
         options: Result<NativeOptions, NativeStop>,
@@ -119,6 +121,7 @@ impl Unit {
         Self {
             test,
             place_seed,
+            open_places,
             seed,
             engine,
             sweep_jobs: 1,
@@ -136,6 +139,7 @@ impl Unit {
         match self.advance(product, cx, ran) {
             Ok(Ok(mut spec)) => {
                 spec.place_seed.clone_from(&self.place_seed);
+                spec.open_places.clone_from(&self.open_places);
                 spec.sweep_jobs = self.sweep_jobs;
                 Ok(spec)
             }
@@ -588,6 +592,7 @@ impl TestSession {
                 let mut unit = Unit::new(
                     test.clone(),
                     runs.place_seed(test).cloned(),
+                    runs.open_places(test).to_vec(),
                     *seed,
                     engine,
                     configured,

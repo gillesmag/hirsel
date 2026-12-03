@@ -9,9 +9,11 @@
 // started: there is no Front, so `Reach.base` is the child's Front route alone. A run that
 // holds a `places.Seed` is itself the child of the Hub's class `seed` under the key and
 // seed supplied at startup, and its seed request answers from that child's row
-// (`platform.harness_seed`). Every class it approves is fixed, so `publish` answers
+// (`platform.harness_seed`). Classes default to fixed, so `publish` answers
 // `Denied("the class is not open")`, and `upgrade` and every call through `places.on`
 // answer `Denied`, as a host answers them for a fixed class (launch.md "Open classes").
+// Parameter positions listed in the startup input are approved as open classes instead,
+// allowing `publish`, `places.on`, and `upgrade` against the harness catalog.
 //
 // It listens on `places.sock` in its working directory, writes `ready` to stdout once it
 // does, and then serves every connection, each one Hub run, until its caller ends it.
@@ -115,10 +117,21 @@ fn image() -> Bytes {
     b
 }
 
-// Every class the harness approves: fixed, of the empty image, and unbounded.
+// A fixed class the harness approves: fixed, of the empty image, and unbounded.
 fn harness_line() -> platform.ClassLine {
     platform.ClassLine(template: FixedTemplate(image()), grants: list.new(),
         children: 4294967295u32, memory: None, retire: Keep, prefix: "places")
+}
+
+// An open class the harness approves: the open-class grant ceiling and up to 2000 templates.
+fn harness_open_line() -> platform.ClassLine {
+    let mut grants: List[String] = list.new()
+    list.push(mut grants, "Clock")
+    list.push(mut grants, "Random")
+    list.push(mut grants, "Tasks")
+    platform.ClassLine(
+        template: OpenTemplate(operator.OpenLine(package_roots: list.new(), templates: 2000u32)),
+        grants: take grants, children: 4294967295u32, memory: None, retire: Keep, prefix: "places")
 }
 
 // The class whose child a run with a `places.Seed` is. No `Places` parameter's position is
@@ -128,15 +141,26 @@ fn seed_class() -> platform.ClassId {
 }
 
 // The class of the Hub's `Places` parameter at `param`, approved at its first request.
-fn class_at(mut h: platform.Host, mut approved: List[u64], param: u64) -> Option[
-    platform.ClassId] waits {
+fn class_at(mut h: platform.Host, mut approved: List[u64], open_params: List[u64], param: u64) ->
+    Option[platform.ClassId] waits {
     let class = platform.ClassId(hub: HUB, param: "\(param)")
     for p in approved {
         if p == param {
             return Some(class)
         }
     }
-    if let Error(_) = platform.class_approve(mut h, class, harness_line()) {
+    let mut open = false
+    for p in open_params {
+        if p == param {
+            open = true
+        }
+    }
+    let line = if open {
+        harness_open_line()
+    } else {
+        harness_line()
+    }
+    if let Error(_) = platform.class_approve(mut h, class, line) {
         return None
     }
     list.push(mut approved, param)
@@ -145,19 +169,19 @@ fn class_at(mut h: platform.Host, mut approved: List[u64], param: u64) -> Option
 
 // The answer to one request frame. The harness registers children and starts none, so it
 // carries out no launcher request the catalog decides.
-fn answer(mut h: platform.Host, mut approved: List[u64], seed: (Bytes, Bytes), take frame: Bytes) ->
-    Bytes waits {
+fn answer(mut h: platform.Host, mut approved: List[u64], open_params: List[u64], seed: (Bytes,
+    Bytes), take frame: Bytes) -> Bytes waits {
     let Some(take f) = platform.place_frame(take frame) else {
         return platform.place_unavailable()
     }
     if platform.place_frame_is_seed(f) {
         return platform.harness_seed(mut h, seed_class(), seed.0, seed.1)
     }
-    let Some(class) = class_at(mut h, mut approved, platform.place_frame_param(f)) else {
+    let Some(class) = class_at(mut h, mut approved, open_params, platform.place_frame_param(
+        f)) else {
         return platform.place_unavailable()
     }
-    let mut decided: List[launcher.Request] = list.new()
-    platform.place_serve(mut h, class, "", f, mut decided)
+    platform.harness_serve(mut h, class, f)
 }
 
 pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, input: Stdin, out: Stdout) -> Result[(),
@@ -166,11 +190,13 @@ pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, input: Stdin, out: Stdo
     if let Error(_) = std.io.read_all(input, mut bytes_in) {
         return Error(Exit(status: 74u8))
     }
-    let codec: std.codec.Codec[(Bytes, Bytes)] = std.codec.of()
-    let seed = match std.codec.decode(codec, bytes_in) {
-        Ok(take pair) => take pair,
+    let codec: std.codec.Codec[(Bytes, Bytes, List[u64])] = std.codec.of()
+    let (take seed_key, take seed_body, take open_params) = match std.codec.decode(codec,
+        bytes_in) {
+        Ok(take config) => take config,
         Error(_) => return Error(Exit(status: 65u8)),
     }
+    let seed: (Bytes, Bytes) = (take seed_key, take seed_body)
     let db = match store.memory(c, rnd,
         store.writer_opening(Memory, 1074790400u64, store.default_settings())) {
         Ok(take db) => take db,
@@ -213,7 +239,8 @@ pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, input: Stdin, out: Stdo
                 }
             },
             Asked(take frame, take reply) => {
-                let _ = channel.send(reply, answer(mut h, mut approved, seed, take frame))
+                let _ = channel.send(reply,
+                    answer(mut h, mut approved, open_params, seed, take frame))
             },
         }
     }

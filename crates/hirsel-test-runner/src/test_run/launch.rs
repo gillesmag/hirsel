@@ -23,6 +23,8 @@ pub struct LaunchSpec {
     #[serde(skip)]
     pub(super) collection: Option<super::candidate::Collection>,
     pub(super) place_seed: Option<hirsel_pkg::package_dir::PlaceSeed>,
+    #[serde(default)]
+    pub(super) open_places: Vec<String>,
     pub(super) test_sweep: Option<TestSweep>,
     pub(super) sweep_jobs: usize,
     program: OsString,
@@ -94,6 +96,7 @@ impl LaunchSpec {
         Self {
             collection: None,
             place_seed: None,
+            open_places: Vec::new(),
             test_sweep: None,
             sweep_jobs: 1,
             image: None,
@@ -167,15 +170,37 @@ impl LaunchSpec {
             let services = hirsel_launch::services(path)?;
             services.direct(&mut command)?;
             if services.needs_places() {
+                let mut open_params = Vec::with_capacity(self.open_places.len());
+                let declared = services.places.as_deref().unwrap_or(&[]);
+                for name in &self.open_places {
+                    let Some((position, _)) = declared.iter().find(|(_, param)| param == name)
+                    else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!(
+                                "open_places names {name:?}, which is not a Places parameter of this test"
+                            ),
+                        ));
+                    };
+                    open_params.push(*position);
+                }
                 let fallback = hirsel_pkg::package_dir::PlaceSeed::default();
                 let seed = self.place_seed.as_ref().unwrap_or(&fallback);
                 let harness = hirsel_launch::places::Harness::start(
                     &places_harness()?,
                     &seed.key,
                     &seed.body,
+                    &open_params,
                 )?;
                 harness.connect(&mut command, self.slots.above())?;
                 _places = Some(harness);
+            } else if let Some(name) = self.open_places.first() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "open_places names {name:?}, which is not a Places parameter of this test"
+                    ),
+                ));
             }
         } else {
             command.env_remove(hirsel_core_net::resolver::INSTANCE_ENV);

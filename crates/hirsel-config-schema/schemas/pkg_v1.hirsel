@@ -187,6 +187,7 @@ pub type TestRun: codec {
     root_limit: Option[u64],
     grant_change: Option[GrantChange],
     place_seed: Option[PlaceSeed],
+    open_places: Option[List[String]],
 }
 
 pub type PlaceSeed: codec {

@@ -3805,7 +3805,12 @@ choose its application key and seed bytes in its named `TestRun` in `hirsel.hcfg
 example `place_seed: Some(PlaceSeed(key: b"repo", body: b"seed"))`. Both byte strings
 are empty when the field is omitted and in dev sessions. At the first seed request the
 harness registers the child with the catalog's `ensure`. Every start reads that row.
-`hirsel run` and `hirsel launcher run` supply no `places` service, so a program with a
+Classes default to fixed in the harness (`publish` answers `Denied("the class is not open")`,
+and `upgrade` and `places.on` answer `Denied`). A test can approve specific `Places`
+parameters as open classes in its named `TestRun` with `open_places: Some(["apps"])`,
+allowing `publish`, `places.on`, and `upgrade` against the harness catalog with the
+open-class grant allow list (`Clock`, `Random`, `Tasks`) while undeclared parameters stay
+fixed. `hirsel run` and `hirsel launcher run` supply no `places` service, so a program with a
 `Places` or `Seed` parameter does not start there.
 For this service the line ends `; run it under a platform host, hirsel dev or hirsel test`.
 

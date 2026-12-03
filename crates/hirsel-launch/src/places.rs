@@ -18,7 +18,7 @@ pub struct Harness {
 
 impl Harness {
     /// Start `helper` in a fresh directory and wait until it listens.
-    pub fn start(helper: &Path, key: &[u8], body: &[u8]) -> io::Result<Self> {
+    pub fn start(helper: &Path, key: &[u8], body: &[u8], open_params: &[u64]) -> io::Result<Self> {
         let dir = std::env::temp_dir().join(format!(
             "hirsel-places-{}-{}",
             std::process::id(),
@@ -41,7 +41,7 @@ impl Harness {
             }
         };
         let mut harness = Self { helper: child, dir };
-        // std.codec's (Bytes, Bytes). Closing stdin ends the helper's startup input.
+        // std.codec's (Bytes, Bytes, List[u64]). Closing stdin ends the helper's startup input.
         {
             let mut input = harness.helper.stdin.take().expect("piped stdin");
             for field in [key, body] {
@@ -50,6 +50,13 @@ impl Harness {
                 })?;
                 input.write_all(&len.to_le_bytes())?;
                 input.write_all(field)?;
+            }
+            let count = u32::try_from(open_params.len()).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidInput, "open places list exceeds u32")
+            })?;
+            input.write_all(&count.to_le_bytes())?;
+            for &param in open_params {
+                input.write_all(&param.to_le_bytes())?;
             }
         }
         let mut line = String::new();

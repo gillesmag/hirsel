@@ -584,6 +584,104 @@ fn harness_run_reads_default_seed(seed: places.Seed) -> Result[(), ()] {
     Ok(())
 }
 
+fn harness_tree(name: String, take grants: List[String], source: String) -> places.Tree {
+    let mut files: List[places.TreeFile] = list.new()
+    list.push(mut files, places.TreeFile(path: "hirsel.hcfg", content: clone(string.as_bytes(
+        "pkg_v1.Package(name: \"\(name)\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])"))))
+    list.push(mut files,
+        places.TreeFile(path: "main.hirsel", content: clone(string.as_bytes(source))))
+    places.Tree(package: ".", grants: take grants, files: take files)
+}
+
+// Open classes declared in TestRun.open_places support publish, on, ensure, list and upgrade
+// through the `hirsel test` places harness, while undeclared classes keep fixed-class refusal.
+@test
+fn harness_open_class_publish_and_upgrade(open_apps: places.Places, closed_apps: places.Places) ->
+    Result[(), ()] waits {
+    let mut allowed_grants: List[String] = list.new()
+    list.push(mut allowed_grants, "Clock")
+    let tree1 = harness_tree("local/app_v1", clone(allowed_grants), "pub fn main() -> () { () }")
+    match places.publish(closed_apps, clone(tree1)) {
+        Error(Denied(why)) if why == "the class is not open" => (),
+        _ => fail("closed class did not refuse publish as not open"),
+    }
+    let Ok(Created(fixed_reach)) = places.ensure(closed_apps, b"fixed-1", b"seed-f") else {
+        fail("closed class did not create a fixed child")
+    }
+    let Ok(Exists(fixed_again)) = places.ensure(closed_apps, b"fixed-1", b"seed-f") else {
+        fail("closed class did not return Exists on repeat ensure")
+    }
+    expect(fixed_again.place == fixed_reach.place, "closed class changed child PlaceKey")
+    let mut bad_grants: List[String] = list.new()
+    list.push(mut bad_grants, "Net")
+    let bad_tree = harness_tree("local/app_bad", take bad_grants, "pub fn main() -> () { () }")
+    match places.publish(open_apps, take bad_tree) {
+        Error(Denied(why)) if why == "Net" => (),
+        _ => fail("open class did not refuse grant outside allow list"),
+    }
+    let Ok(pub1) = places.publish(open_apps, clone(tree1)) else {
+        fail("open class did not publish tree1")
+    }
+    let Ok(_) = runner.decode_description(pub1.describe) else {
+        fail("published describe is not valid")
+    }
+    let Ok(pub1_again) = places.publish(open_apps, take tree1) else {
+        fail("open class did not return cached publication")
+    }
+    expect(pub1_again.template == pub1.template && pub1_again.describe == pub1.describe,
+        "republishing identical tree did not hit cache")
+    match places.ensure(open_apps, b"k1", b"s1") {
+        Error(Denied) => (),
+        _ => fail("open class ensure without places.on was not Denied"),
+    }
+    let on1 = places.on(open_apps, clone(pub1.template))
+    let Ok(Created(reach1)) = places.ensure(on1, b"k1", b"s1") else {
+        fail("open class ensure on template 1 failed")
+    }
+    let Ok(list_t1) = places.list(on1, None, 10u32) else {
+        fail("open class list on template 1 failed")
+    }
+    expect(list.len(list_t1) == 1u64 && list_t1[0u64].key == b"k1" && list_t1[0u64].reach.place ==
+        reach1.place, "open class list on template 1 missed child")
+    let tree2 = harness_tree("local/app_v2", take allowed_grants,
+        "pub fn main() -> () { let _ = 2u64 }")
+    let Ok(pub2) = places.publish(open_apps, take tree2) else {
+        fail("open class did not publish tree2")
+    }
+    expect(pub2.template != pub1.template, "distinct trees produced the same template hash")
+    let on2 = places.on(open_apps, clone(pub2.template))
+    match places.upgrade(open_apps, b"k1", runner.fate.none()) {
+        Error(Denied) => (),
+        _ => fail("upgrade without places.on was not Denied"),
+    }
+    match places.upgrade(places.on(closed_apps, clone(pub2.template)), b"fixed-1",
+        runner.fate.none()) {
+        Error(Denied) => (),
+        _ => fail("upgrade on fixed class was not Denied"),
+    }
+    match places.upgrade(on2, b"missing", runner.fate.none()) {
+        Error(Gone) => (),
+        _ => fail("upgrade of missing key was not Gone"),
+    }
+    match places.upgrade(on2, b"k1", runner.fate.none()) {
+        Ok(Moved) => (),
+        _ => fail("upgrade from template 1 to 2 did not return Moved"),
+    }
+    match places.upgrade(on2, b"k1", runner.fate.none()) {
+        Ok(Current) => (),
+        _ => fail("repeat upgrade to template 2 did not return Current"),
+    }
+    let Ok(after_t1) = places.list(on1, None, 10u32) else {
+        fail("list on template 1 after upgrade failed")
+    }
+    let Ok(after_t2) = places.list(on2, None, 10u32) else {
+        fail("list on template 2 after upgrade failed")
+    }
+    expect(list.len(after_t1) == 0u64 && list.len(after_t2) == 1u64 && after_t2[0u64].key == b"k1",
+        "list did not reflect upgraded template")
+    Ok(())
+}
+
 fn delete_class_line() -> operator.ClassLine {
     let mut line = repos_class()
     line.retire = DeleteDisposal

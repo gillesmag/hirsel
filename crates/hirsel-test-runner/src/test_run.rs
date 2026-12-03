@@ -419,6 +419,7 @@ impl<'product> TestProduct<'product> {
         session::Unit::new(
             test.clone(),
             None,
+            Vec::new(),
             None,
             Engine::Native(options.backend),
             Ok(options.clone()),

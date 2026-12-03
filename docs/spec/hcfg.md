@@ -555,7 +555,10 @@ Use `ReplaceAll(List[Grant])` to replace every grant,
 `ReplaceNonDir(List[NonDirGrant])` to replace only the other grants.
 A test with a `places.Seed` parameter may choose its child's application key and seed body
 with `TestRun.place_seed: Option[PlaceSeed]`. Both fields are `Bytes` and default to empty
-when the test omits `place_seed`. See [the places service](launch.md#launcher-services).
+when the test omits `place_seed`. A test with one or more `places.Places` parameters may
+approve named parameters as open classes in the test harness with
+`TestRun.open_places: Option[List[String]]`; omitted parameters remain fixed classes, and
+naming an unknown parameter is refused. See [the places service](launch.md#launcher-services).
 
 A dependency's test configuration does not contribute to canonical library content.
 

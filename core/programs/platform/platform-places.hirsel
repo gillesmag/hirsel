@@ -420,6 +420,167 @@ pub fn harness_seed(mut h: Host, take class: ClassId, key: Bytes, seed: Bytes) -
     child_seed(h, place, Some(take class))
 }
 
+fn harness_describe(digest: Bytes) -> Bytes {
+    let desc = runner.Describe(digest: clone(digest), target: "harness", n_place: 1u64,
+        revision: clone(digest), exported: list.new(), tables: list.new(), bindings: list.new(),
+        hooks: list.new(), bucket_cutover: false)
+    result.unwrap(runner.encode_describe(desc))
+}
+
+// Admits a published source tree directly into an open class's catalog for `places_harness`.
+// Validates the tree shape and grant ceiling with the host's own `publish_tree` and commits
+// through `publish_record` without starting a build child.
+fn harness_publish(mut h: Host, class: ClassId, raw: Bytes) -> Bytes waits {
+    let Ok(Some(row)) = class_catalog_row(h, class) else {
+        return place_unavailable()
+    }
+    let OpenTemplate(line) = view row.template else {
+        return place_denied("the class is not open")
+    }
+    let Ok(Some(hub)) = group_row(h, class.hub) else {
+        return place_unavailable()
+    }
+    if !is_none(row.ending) || !is_none(hub.retiring) {
+        return place_denied("the class is ending")
+    }
+    let tree = match publish_tree(raw, h.policy, row.grants) {
+        Ok(tree) => tree,
+        Error(take why) => return take why,
+    }
+    let hash = digest_of(raw)
+    match cached_publication(mut h, class, row, hash) {
+        Ok(Some(take reply)) => {
+            if let Error(_) = synced(mut h) {
+                return place_unavailable()
+            }
+            return take reply
+        },
+        Error(why) => return publish_stop(why),
+        Ok(None) => (),
+    }
+    if line.templates == 0u32 {
+        return publish_full(4u8, 0u64)
+    }
+    let held = HeldTemplate(recipe: clone(hash), assembly: clone(hash), source: clone(hash),
+        grants: clone(tree.grants), roots: list.new(),
+        gate: launcher.Green(tree: clone(hash), root: clone(hash), toolchain: clone(h.toolchain)),
+        image_bytes: 0u64, recipe_bytes: 0u64, root_limit: 0u64, describe: harness_describe(hash),
+        used: 0u64)
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(class), store.copy_env(
+            hub.tenant), store.copy_env(row), store.copy_env(held)), fn(mut tx, env) -> Result[
+            Bytes, Refused] {
+            publish_record(mut tx, env.0, env.1, env.2, clone(env.3), clone(env.4))
+        })
+    }
+    let reply = match decided(mut h, take made) {
+        Ok(take body) => take body,
+        Error(why) => return publish_stop(why),
+    }
+    if let Error(_) = synced(mut h) {
+        return place_unavailable()
+    }
+    take reply
+}
+
+// Moves a registered child of an open class to a published template directly in the catalog
+// for `places_harness`, preserving scope, fate validation, unpublished/gone/denied checks,
+// and idempotent `Current` replies.
+fn harness_upgrade(mut h: Host, class: ClassId, key: Bytes, raw_fates: Bytes, f: PlaceFrame) ->
+    Bytes waits {
+    let Some(template) = f.template else {
+        return place_tag(PLACE_DENIED)
+    }
+    if !in_scope(key, f) {
+        return place_tag(PLACE_DENIED)
+    }
+    let Some(_) = upgrade_fates(raw_fates) else {
+        return publish_text(12u8, "invalid trigger fates")
+    }
+    let recipe = field_bytes(f.raw, template)
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(class), store.copy_env(key),
+            store.copy_env(recipe)), fn(mut tx, env) -> Result[u8, UpgradeStop] {
+            let mut row = (st(store.fetch(tx, env.0.classes,
+                env.1)) ?=> |_| MoveStore) ?=> |_| MoveDenied
+            if !is_open(row.template) {
+                return Error(MoveDenied)
+            }
+            let name = place_key(row.secret, env.2)
+            let at = child_at(env.1, name)
+            let mut child = (st(store.fetch(tx, env.0.class_children,
+                at)) ?=> |_| MoveStore) ?=> |_| MoveGone
+            let mut g = (st(store.fetch(tx, env.0.groups, name)) ?=> |_| MoveStore) ?=> |_| MoveGone
+            let valid_owner = match view g.class {
+                Some(owner) => same_class(owner, env.1),
+                None => false,
+            }
+            let already_current = match view child.template {
+                Some(previous) => previous == env.3,
+                None => return Error(MoveGone),
+            }
+            if !valid_owner || !is_none(g.retiring) || !is_none(row.ending) || child.key != env.2 {
+                return Error(MoveGone)
+            }
+            let Some(i) = held_template(row, env.3) else {
+                return Error(MoveUnpublished)
+            }
+            if already_current {
+                return Ok(1u8)
+            }
+            template_touch(mut row, i)
+            child.template = Some(clone(env.3))
+            g.class_template = Some(clone(env.3))
+            g.assembly = clone(row.published[i].assembly)
+            g.activation += 1u64
+            st(store.put(mut tx, env.0.classes, env.1, take row)) ?=> |_| MoveStore
+            st(store.put(mut tx, env.0.groups, name, take g)) ?=> |_| MoveStore
+            st(store.put(mut tx, env.0.class_children, at, take child)) ?=> |_| MoveStore
+            Ok(0u8)
+        })
+    }
+    let moved = match take made {
+        Ok(Committed(store.Done(value: m, ticket: ticket, ..))) => {
+            h.unsynced = Some(ticket)
+            m
+        },
+        Ok(Aborted(store.Undone(value: why, ..))) => return match why {
+            MoveGone => place_tag(PLACE_GONE),
+            MoveUnpublished => place_tag(6u8),
+            MoveBusy => place_tag(10u8),
+            MoveDenied => place_tag(PLACE_DENIED),
+            MoveStore => place_unavailable(),
+        },
+        _ => return place_unavailable(),
+    }
+    if let Error(_) = synced(mut h) {
+        return place_unavailable()
+    }
+    bytes_with_move(moved)
+}
+
+// Serves one `places` request frame for `places_harness`: handles `publish` and `upgrade`
+// for open classes directly in the harness catalog and routes all other asks through
+// `place_serve`, keeping fixed-class denials identical to a platform host.
+pub fn harness_serve(mut h: Host, class: ClassId, f: PlaceFrame) -> Bytes waits {
+    match f.ask {
+        AskPublish(tree) => {
+            if !is_none(f.template) || f.scope_count > 0u64 {
+                return place_denied("the grant is narrowed")
+            }
+            harness_publish(mut h, class, field_bytes(f.raw, tree))
+        },
+        AskKeyed(key, KeyUpgrade(fates)) => harness_upgrade(mut h, class, field_bytes(f.raw, key),
+            field_bytes(f.raw, fates), f),
+        _ => {
+            let mut out: List[launcher.Request] = list.new()
+            place_serve(mut h, class, "", f, mut out)
+        },
+    }
+}
+
 // A held template is catalog authority for a child. The launcher reserves the
 // assembly until the transaction that charges and records this row is durable.
 type HeldTemplate: codec + send {

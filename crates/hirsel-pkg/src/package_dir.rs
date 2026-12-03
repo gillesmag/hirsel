@@ -164,6 +164,7 @@ pub struct PlaceSeed {
 #[derive(Clone, serde::Serialize)]
 struct Run {
     place_seed: Option<PlaceSeed>,
+    open_places: Vec<String>,
     limit: u64,
     grants: Grants,
 }
@@ -185,6 +186,7 @@ impl TestRuns {
                 limit,
                 grants,
                 place_seed: None,
+                open_places: Vec::new(),
             },
             named: BTreeMap::new(),
         }
@@ -208,6 +210,12 @@ impl TestRuns {
 
     pub fn place_seed(&self, test: &DefPath) -> Option<&PlaceSeed> {
         self.named.get(test)?.place_seed.as_ref()
+    }
+
+    pub fn open_places(&self, test: &DefPath) -> &[String] {
+        self.named
+            .get(test)
+            .map_or(&[], |run| run.open_places.as_slice())
     }
 
     /// A configuration naming a test the package does not have is refused.
@@ -296,6 +304,7 @@ impl TestRuns {
         resolve_test_secret_files(&mut package_grants, path)?;
         let package = Run {
             place_seed: None,
+            open_places: Vec::new(),
             limit: config
                 .root_limit
                 .map(|value| hirsel_config_schema::launch::TEST_ROOT.check(value))
@@ -331,6 +340,22 @@ impl TestRuns {
                 }
             };
             resolve_test_secret_files(&mut grants, path)?;
+            let mut open_places = Vec::new();
+            if let Some(names) = &run.open_places {
+                for param in names {
+                    if param.is_empty() {
+                        return Err(refuse(format!(
+                            "open_places for {name} contains an empty parameter name"
+                        )));
+                    }
+                    if open_places.contains(param) {
+                        return Err(refuse(format!(
+                            "open_places for {name} names parameter {param:?} more than once"
+                        )));
+                    }
+                    open_places.push(param.clone());
+                }
+            }
             named.insert(
                 test,
                 Run {
@@ -338,6 +363,7 @@ impl TestRuns {
                         key: seed.key.clone(),
                         body: seed.body.clone(),
                     }),
+                    open_places,
                     limit: run
                         .root_limit
                         .map(|value| hirsel_config_schema::launch::TEST_RUN_ROOT.check(value))
@@ -838,6 +864,7 @@ mod tests {
                 cfg::TestRun {
                     root_limit: None,
                     place_seed: None,
+                    open_places: None,
                     grant_change: Some(cfg::GrantChange::ReplaceAll(vec![
                         secret("rel_run", cfg::Binding::File("fixtures/run.key".to_owned())),
                         secret("env_run", cfg::Binding::Environment("RUN_KEY".to_owned())),
@@ -862,5 +889,44 @@ mod tests {
             "file:/tmp/certs-pkg/fixtures/run.key"
         );
         assert_eq!(run.grants.secrets[1].source, "env:RUN_KEY");
+    }
+
+    #[test]
+    fn test_runs_open_places_parses_and_refuses_bad_entries() {
+        let manifest = PathBuf::from("/tmp/open-places-pkg/hirsel.hcfg");
+        let make = |open_places: Option<Vec<String>>| cfg::Tests {
+            sources: Vec::new(),
+            root_limit: None,
+            grants: Vec::new(),
+            runs: vec![(
+                "local/pkg@1/laws/open_class".to_owned(),
+                cfg::TestRun {
+                    root_limit: None,
+                    place_seed: None,
+                    open_places,
+                    grant_change: None,
+                },
+            )],
+            refusals: None,
+        };
+        let test = DefPath::from_full("local/pkg@1/laws/open_class").unwrap();
+        let parsed = TestRuns::from_config(
+            &make(Some(vec!["apps".to_owned(), "workers".to_owned()])),
+            &manifest,
+        )
+        .expect("valid open_places");
+        assert_eq!(parsed.open_places(&test), &["apps", "workers"]);
+        assert!(
+            TestRuns::from_config(&make(Some(vec!["".to_owned()])), &manifest).is_err(),
+            "empty parameter name must be refused"
+        );
+        assert!(
+            TestRuns::from_config(
+                &make(Some(vec!["apps".to_owned(), "apps".to_owned()])),
+                &manifest,
+            )
+            .is_err(),
+            "duplicate parameter name must be refused"
+        );
     }
 }
