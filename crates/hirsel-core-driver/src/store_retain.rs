@@ -306,7 +306,7 @@ impl Heap {
                 });
         }
         let mut index = 0;
-        admitted.visit(|key, bytes| {
+        admitted.visit(|key, bytes| -> Result<(), ()> {
             let digest = self.bytes(&key.digest)?;
             let canonical = self.bytes(bytes)?;
             // SAFETY: the checked inventory has exactly len entries. Each

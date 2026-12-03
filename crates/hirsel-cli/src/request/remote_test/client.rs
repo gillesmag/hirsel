@@ -222,6 +222,7 @@ struct Runner {
     base: String,
     authorization: String,
     agent: ureq::Agent,
+    cancel_agent: ureq::Agent,
 }
 
 impl Runner {
@@ -235,10 +236,12 @@ impl Runner {
         {
             return Err("--remote requires an HTTPS origin without a path or credentials".into());
         }
+        let profile = hirsel_tls::OwnedKex::provisioned()?;
         Ok(Self {
             base: format!("{}{ROUTE}", base.trim_end_matches('/')),
             authorization: format!("Bearer {token}"),
-            agent: agent(REQUEST_TIMEOUT),
+            agent: agent(REQUEST_TIMEOUT, profile)?,
+            cancel_agent: agent(CANCEL_TIMEOUT, profile)?,
         })
     }
 
@@ -453,16 +456,15 @@ impl Runner {
     }
 }
 
-fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .tls_config(hirsel_http::native_tls())
+fn agent(timeout: Duration, profile: hirsel_tls::OwnedKex) -> io::Result<ureq::Agent> {
+    let config = ureq::Agent::config_builder()
         .https_only(true)
         .max_redirects(0)
         .proxy(None)
         .http_status_as_error(false)
         .timeout_global(Some(timeout))
-        .build()
-        .into()
+        .build();
+    hirsel_http::owned::agent(config, profile)
 }
 
 struct Attempt<'a> {
@@ -472,7 +474,9 @@ struct Attempt<'a> {
 impl Drop for Attempt<'_> {
     fn drop(&mut self) {
         // The authenticated runner reaps the attempt even when the response is lost.
-        let _ = agent(CANCEL_TIMEOUT)
+        let _ = self
+            .runner
+            .cancel_agent
             .delete(&self.url)
             .header("Authorization", &self.runner.authorization)
             .call();

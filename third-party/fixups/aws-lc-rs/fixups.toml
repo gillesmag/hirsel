@@ -1,0 +1,2 @@
+# The wrapper build script exports include paths to downstream C consumers.
+buildscript.run = false

@@ -166,13 +166,15 @@ impl Remote {
                         .enable_all()
                         .build()?;
                     runtime.block_on(async {
-                        let quic = quinn::Endpoint::server(tls::server(&host)?, addr)?;
+                        let profile = hirsel_tls::OwnedKex::provisioned()?;
+                        let quic = quinn::Endpoint::server(tls::server(&host, profile)?, addr)?;
                         let tcp = TcpListener::from_std(tcp)?;
                         let handoff = tokio::net::UnixListener::from_std(handoff)?;
                         let local = tokio::net::UnixListener::from_std(local)?;
                         if ready.send(Ok(())).is_ok() {
                             Server {
                                 quic,
+                                profile,
                                 tcp,
                                 local,
                                 handoff,
@@ -245,6 +247,7 @@ impl Drop for Remote {
 
 struct Server {
     quic: quinn::Endpoint,
+    profile: hirsel_tls::OwnedKex,
     tcp: TcpListener,
     local: tokio::net::UnixListener,
     handoff: tokio::net::UnixListener,
@@ -263,9 +266,10 @@ impl Server {
             tokio::select! {
                 _ = &mut stopped => break,
                 Some(incoming) = self.quic.accept() => {
+                    let profile = self.profile;
                     let Ok(permit) = quic.clone().try_acquire_owned() else { incoming.refuse(); continue; };
                     let broker = self.broker.clone();
-                    tokio::spawn(async move { let _permit = permit; let _ = exchange(incoming, &broker).await; });
+                    tokio::spawn(async move { let _permit = permit; let _ = exchange(incoming, &broker, profile).await; });
                 }
                 Ok((socket, _)) = self.tcp.accept() => {
                     let Ok(permit) = pairing.clone().try_acquire_owned() else { continue; };
@@ -298,12 +302,19 @@ impl Server {
     }
 }
 
-async fn exchange(incoming: quinn::Incoming, broker: &Broker) -> io::Result<()> {
+async fn exchange(
+    incoming: quinn::Incoming,
+    broker: &Broker,
+    profile: hirsel_tls::OwnedKex,
+) -> io::Result<()> {
     let conn = tokio::time::timeout(CONNECT_TIMEOUT, incoming.into_future())
         .await
         .map_err(|_| io::ErrorKind::TimedOut)?
         .map_err(io::Error::other)?;
-    let key = tls::peer(&conn)?;
+    let evidence = tls::peer(&conn, profile)?;
+    let hirsel_tls::PeerAuth::PresentedEd25519(key) = evidence.auth else {
+        return Err(io::Error::other("operator client key required"));
+    };
     let (send, recv) = tokio::time::timeout(CONNECT_TIMEOUT, conn.accept_bi())
         .await
         .map_err(|_| io::ErrorKind::TimedOut)?

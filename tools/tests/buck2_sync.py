@@ -418,10 +418,10 @@ class CargoUnits(unittest.TestCase):
         keys = r.add(graph)
         source = (sync.call('third_party_rust_library', name='ext-1', features=['testing'], deps=[],
                             env={'CARGO_PKG_NAME': 'ext', 'CARGO_PKG_VERSION': '1.0.0',
-                                 'OUT_DIR': '$(location :ext-1-build-script-run[out_dir])'})
-                  + sync.call('third_party_rust_binary', name='ext-1-build-script-build', features=['testing'], deps=[])
-                  + sync.call('third_party_buildscript_run', name='ext-1-build-script-run', features=['testing'],
-                              buildscript_rule=':ext-1-build-script-build'))
+                                 'OUT_DIR': '$(location :ext-1-build-script-main-run[out_dir])'})
+                  + sync.call('third_party_rust_binary', name='ext-1-build-script-main', features=['testing'], deps=[])
+                  + sync.call('third_party_buildscript_run', name='ext-1-build-script-main-run', package_name='ext', version='1.0.0', features=['testing'],
+                              buildscript_rule=':ext-1-build-script-main'))
         projected = {literal(call, 'name'): {name: ast.literal_eval(value) for name, value in attrs.items()}
                      for _, call, attrs in calls(r.third_party(source))}
         self.assertEqual(projected[r.names[keys[0]]]['features'], [])

@@ -75,17 +75,16 @@ struct Server(TcpListener, Arc<rustls::ServerConfig>);
 
 impl Server {
     fn new() -> Self {
-        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![CertificateDer::from_pem_slice(LEAF).unwrap()],
-            PrivateKeyDer::from_pem_slice(KEY).unwrap(),
-        )
-        .unwrap();
+        let config =
+            rustls::ServerConfig::builder_with_provider(hirsel_tls::OwnedKex::Hybrid.provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![CertificateDer::from_pem_slice(LEAF).unwrap()],
+                    PrivateKeyDer::from_pem_slice(KEY).unwrap(),
+                )
+                .unwrap();
         Self(TcpListener::bind("127.0.0.1:0").unwrap(), Arc::new(config))
     }
 

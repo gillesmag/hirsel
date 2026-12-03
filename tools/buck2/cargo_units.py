@@ -550,24 +550,32 @@ class Resolution:
     def third_party(self, source):
         templates = {}
         bases = {}
+        scripts = {}
         statements = list(calls(source))
         for statement, call, attrs in statements:
             if call.func.id == 'third_party_rust_library':
                 env = ast.literal_eval(attrs['env'])
                 package = env['CARGO_PKG_NAME'], env['CARGO_PKG_VERSION']
                 bases[package] = literal(call, 'name')
+            elif call.func.id == 'third_party_buildscript_run':
+                package = literal(call, 'package_name'), literal(call, 'version')
+                scripts[package] = (literal(call, 'buildscript_rule').removeprefix(':'), literal(call, 'name'))
+
+        def base_for(unit):
+            package = self.packages[unit['pkg_id']]
+            identity = package['name'], package['version']
+            if unit['target']['kind'] == ['custom-build']:
+                pair = scripts.get(identity)
+                return pair[unit['mode'] == 'run-custom-build'] if pair else None
+            return bases.get(identity)
+
         for statement, call, attrs in statements:
             if call.func.id in EXTERNAL:
                 templates[literal(call, 'name')] = call
         for key, unit in self.units.items():
             if unit['pkg_id'] in self.members:
                 continue
-            package = self.packages[unit['pkg_id']]
-            base = bases.get((package['name'], package['version']))
-            if not base:
-                continue  # dependency of a build script disabled by a Reindeer fixup
-            if unit['target']['kind'] == ['custom-build']:
-                base += '-build-script-run' if unit['mode'] == 'run-custom-build' else '-build-script-build'
+            base = base_for(unit)
             if base in templates:
                 self.names[key] = base + '-features-' + key[:12]
         rust_names = set(templates)
@@ -580,9 +588,7 @@ class Resolution:
             if unit['pkg_id'] in self.members:
                 continue
             package = self.packages[unit['pkg_id']]
-            base = bases[(package['name'], package['version'])]
-            if unit['target']['kind'] == ['custom-build']:
-                base += '-build-script-run' if unit['mode'] == 'run-custom-build' else '-build-script-build'
+            base = base_for(unit)
             template = templates[base]
             attrs = {k.arg: k.value for k in template.keywords}
             def mapping(node):
@@ -608,8 +614,7 @@ class Resolution:
                 references = {}
                 for _, dep in variant['edges']:
                     if dep in self.names and self.units[dep]['target']['kind'] == ['custom-build']:
-                        suffix = '-build-script-run' if self.units[dep]['mode'] == 'run-custom-build' else '-build-script-build'
-                        references[':' + bases[(package['name'], package['version'])] + suffix] = ':' + self.names[dep]
+                        references[':' + base_for(self.units[dep])] = ':' + self.names[dep]
                 class Rewrite(ast.NodeTransformer):
                     def visit_Constant(self, node):
                         if isinstance(node.value, str):

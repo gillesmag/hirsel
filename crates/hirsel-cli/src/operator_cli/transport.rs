@@ -38,14 +38,14 @@ pub(super) fn connect(
             };
             runtime.block_on(async {
                 let result = open(&host, pin, &identity).await;
-                let (endpoint, conn, send, recv) = match result {
+                let (endpoint, conn, send, recv, evidence) = match result {
                     Ok(exchange) => exchange,
                     Err(e) => {
                         let _ = ready.send(Err(e));
                         return;
                     }
                 };
-                if ready.send(Ok(())).is_ok() {
+                if ready.send(Ok(evidence)).is_ok() {
                     if let Ok(local) = tokio::net::UnixStream::from_std(remote) {
                         relay(local, send, recv).await;
                     }
@@ -55,23 +55,19 @@ pub(super) fn connect(
                 drop(endpoint);
             });
         })?;
-    loop {
+    let evidence = loop {
         if let Some(observer) = observer {
             observer.check()?;
         }
         match connected.recv_timeout(Duration::from_millis(100)) {
-            Ok(result) => {
-                result?;
-                break;
-            }
+            Ok(result) => break result?,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
             Err(_) => return Err(io::ErrorKind::BrokenPipe.into()),
         }
-    }
-    Ok(operator::Connection::stream(
-        client,
-        operator::MAX_FRAME as u64,
-    ))
+    };
+    let mut operator = operator::Connection::stream(client, operator::MAX_FRAME as u64);
+    operator.peer_evidence = Some(evidence);
+    Ok(operator)
 }
 
 async fn open(
@@ -83,9 +79,11 @@ async fn open(
     quinn::Connection,
     quinn::SendStream,
     quinn::RecvStream,
+    hirsel_tls::PeerEvidence,
 )> {
     let addresses = tokio::net::lookup_host(host).await?;
-    let config = tls::client(pin, identity)?;
+    let profile = hirsel_tls::OwnedKex::provisioned()?;
+    let config = tls::client(pin, identity, profile)?;
     let mut last = io::ErrorKind::AddrNotAvailable.into();
     for addr in addresses {
         let bind = if addr.is_ipv4() {
@@ -100,12 +98,15 @@ async fn open(
                 .map_err(io::Error::other)?
                 .await
                 .map_err(io::Error::other)?;
+            let evidence = tls::peer(&conn, profile)?;
             let (send, recv) = conn.open_bi().await.map_err(io::Error::other)?;
-            Ok::<_, io::Error>((conn, send, recv))
+            Ok::<_, io::Error>((conn, send, recv, evidence))
         })
         .await
         {
-            Ok(Ok((conn, send, recv))) => return Ok((endpoint, conn, send, recv)),
+            Ok(Ok((conn, send, recv, evidence))) => {
+                return Ok((endpoint, conn, send, recv, evidence));
+            }
             Ok(Err(err)) => last = err,
             Err(_) => last = io::ErrorKind::TimedOut.into(),
         }

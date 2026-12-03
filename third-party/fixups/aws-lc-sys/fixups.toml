@@ -1,0 +1,7 @@
+# Use the pinned native build and bundle its archive into the Rust library.
+[buildscript.run]
+rustc_link_lib = true
+rustc_link_search = true
+# Match the optimized native crypto compilation used by the other TLS provider.
+[buildscript.run.env]
+OPT_LEVEL = "3"

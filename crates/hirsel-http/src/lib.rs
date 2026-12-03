@@ -10,22 +10,16 @@ pub fn native_tls() -> TlsConfig {
     );
     TlsConfig::builder()
         .root_certs(roots)
-        .unversioned_rustls_crypto_provider(rustls::crypto::ring::default_provider().into())
+        .unversioned_rustls_crypto_provider(hirsel_tls::public_provider())
         .build()
 }
 
-/// Client configuration for protocols that upgrade directly on a TLS stream.
-pub fn native_client_config() -> Result<rustls::ClientConfig, rustls::Error> {
+pub mod owned;
+
+pub fn native_roots() -> rustls::RootCertStore {
     let mut roots = rustls::RootCertStore::empty();
     roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-    Ok(
-        rustls::ClientConfig::builder_with_provider(
-            rustls::crypto::ring::default_provider().into(),
-        )
-        .with_safe_default_protocol_versions()?
-        .with_root_certificates(roots)
-        .with_no_client_auth(),
-    )
+    roots
 }
 
 #[cfg(test)]

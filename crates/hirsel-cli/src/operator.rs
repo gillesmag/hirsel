@@ -253,6 +253,7 @@ impl Wire for Vec<Needed> {
 
 /// One operator connection.
 pub(crate) struct Connection {
+    pub(crate) peer_evidence: Option<hirsel_tls::PeerEvidence>,
     reply_bytes: u64,
     stream: UnixStream,
     observer: Option<crate::operator_cli::Observer>,
@@ -407,6 +408,7 @@ impl Connection {
             stream,
             reply_bytes,
             observer: None,
+            peer_evidence: None,
         }
     }
 
@@ -419,6 +421,7 @@ impl Connection {
             reply_bytes: self.reply_bytes,
             stream: self.stream.try_clone()?,
             observer: self.observer,
+            peer_evidence: self.peer_evidence.clone(),
         })
     }
 

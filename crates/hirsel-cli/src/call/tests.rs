@@ -218,8 +218,7 @@ fn serve_stream_place(
             }
             head.push(byte[0]);
         }
-        let head = String::from_utf8(head).unwrap();
-        if head.starts_with("GET /place/manifest.json HTTP/1.1\r\n") {
+        if head.starts_with(b"GET /place/manifest.json HTTP/1.1\r\n") {
             let body = json!({
                 "version": 2,
                 "launch": {"digest": [], "target": "", "n_place": "0"},
@@ -235,12 +234,16 @@ fn serve_stream_place(
             stream.flush().unwrap();
             return;
         }
-        if head.starts_with("GET /place") {
-            assert!(head.starts_with("GET /place?from=test HTTP/1.1\r\n"));
+        if head.starts_with(b"GET /place") {
+            assert!(head.starts_with(b"GET /place?from=test HTTP/1.1\r\n"));
         }
         let key = head
-            .split("\r\n")
-            .find_map(|line| line.strip_prefix("Sec-WebSocket-Key: "))
+            .split(|byte| *byte == b'\n')
+            .find_map(|line| {
+                line.strip_prefix(b"Sec-WebSocket-Key: ")?
+                    .strip_suffix(b"\r")
+            })
+            .and_then(|value| std::str::from_utf8(value).ok())
             .unwrap();
         let accept = BASE64.encode(hirsel_client::live::sha1(
             format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
@@ -436,14 +439,12 @@ fn call_each_rerun_applies_nothing() {
         "../../../hirsel-core-rt/testdata/tls/sts.key.pem"
     ))
     .unwrap();
-    let tls = rustls::ServerConfig::builder_with_provider(
-        rustls::crypto::ring::default_provider().into(),
-    )
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(vec![cert], key)
-    .unwrap();
+    let tls = rustls::ServerConfig::builder_with_provider(hirsel_tls::OwnedKex::Hybrid.provider())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key)
+        .unwrap();
     let place = Arc::default();
     let (url, _peer) = serve_stream_place(Arc::clone(&place), Some(Arc::new(tls)));
     let file = dir.path().join("calls.jsonl");

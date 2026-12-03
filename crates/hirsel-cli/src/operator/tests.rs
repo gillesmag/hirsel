@@ -145,6 +145,7 @@ fn protocol_constants_agree_with_hirsel() {
         Connection {
             stream,
             reply_bytes: cap,
+            peer_evidence: None,
             observer: None,
         }
         .recv()

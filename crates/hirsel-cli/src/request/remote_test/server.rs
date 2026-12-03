@@ -19,6 +19,7 @@ use custody::Custody;
 
 struct Server {
     tls: Arc<rustls::ServerConfig>,
+    profile: hirsel_tls::OwnedKex,
     principals: HashSet<[u8; 32]>,
     custody: Mutex<Custody>,
 }
@@ -44,12 +45,8 @@ pub(in crate::request) fn serve(compiler: hirsel_core_ids::CompilerIdentity) -> 
     let certificates = CertificateDer::pem_file_iter(credentials.join("tls.pem"))?
         .collect::<Result<Vec<_>, _>>()?;
     let key = PrivateKeyDer::from_pem_file(credentials.join("tls.key"))?;
-    let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_no_client_auth()
-    .with_single_cert(certificates, key)?;
+    let profile = hirsel_tls::OwnedKex::provisioned()?;
+    let tls = hirsel_tls::owned_server(profile, certificates, key)?;
     let tokens = fs::read_to_string(credentials.join("tokens"))?;
     let principals = tokens
         .lines()
@@ -62,6 +59,7 @@ pub(in crate::request) fn serve(compiler: hirsel_core_ids::CompilerIdentity) -> 
     }
     let server = Arc::new(Server {
         tls: Arc::new(tls),
+        profile,
         principals,
         custody: Mutex::new(Custody::recover(signing::Signer::open(
             compiler,
@@ -118,8 +116,16 @@ impl Write for Deadline {
 
 impl Server {
     fn connection(&self, socket: TcpStream) -> Result<(), Error> {
-        let socket = Deadline(socket, Instant::now() + Duration::from_secs(15));
-        let tls = rustls::ServerConnection::new(self.tls.clone())?;
+        let mut socket = Deadline(socket, Instant::now() + Duration::from_secs(15));
+        let mut tls = rustls::ServerConnection::new(self.tls.clone())?;
+        tls.complete_io(&mut socket)?;
+        let peer = hirsel_tls::PeerEvidence::from_tls(
+            &tls,
+            self.profile,
+            hirsel_tls::PeerAuth::NoClientCertificate,
+            None,
+        )?;
+        peer.trace();
         let mut reader = BufReader::new(rustls::StreamOwned::new(tls, socket));
         let (status, body) = self
             .request(&mut reader)
