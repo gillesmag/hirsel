@@ -601,6 +601,7 @@ fn exercise_guest_park_refusal(mut plan: UntiedPlan, pollers: Arc<hirsel_core_ne
     plan.stackful_units = 1;
     let owner = Execution::for_units(&|| {
         assert_guest_stack_stop(body);
+        pool().memory.release_stackful();
         0
     });
     hirsel_rt_kernel::units::launch::launch_executions(plan, pollers, &[&owner], 0).unwrap();
@@ -609,7 +610,6 @@ fn exercise_guest_park_refusal(mut plan: UntiedPlan, pollers: Arc<hirsel_core_ne
         1,
         "guest must reach its direct park"
     );
-    pool().memory.release_stackful();
     assert_eq!(
         RESUMED.load(Ordering::Acquire),
         0,
