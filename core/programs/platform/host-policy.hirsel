@@ -3,6 +3,8 @@ pub opaque type Policy: cross {
     idle_ms: u64,
     admission_ms: u64,
     cutover_pause_ms: u64,
+    evolve_pause_rows: u64,
+    evolve_rounds: u64,
     backoff_first_ns: u64,
     backoff_max_ns: u64,
     healthy_reset_ns: u64,
@@ -28,8 +30,8 @@ pub opaque type Policy: cross {
 }
 
 pub fn settings(max_places: Option[u64], idle_ms: Option[u64]) -> Settings {
-    Settings(max_places: max_places, idle_ms: idle_ms, operator: None, restart: None, gc: None,
-        places: None, edge_keks: None, fleet: None)
+    Settings(max_places: max_places, idle_ms: idle_ms, operator: None, evolve: None, restart: None,
+        gc: None, places: None, edge_keks: None, fleet: None)
 }
 
 fn policy_number(field: Option[u64], default_value: u64, maximum: u64, take name: String) -> Result[
@@ -58,6 +60,15 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         "host.operator.admission_ms")?
     let cutover_pause_ms = policy_number(operator.cutover_pause_ms, DEFAULT_CUTOVER_PAUSE_MS, all /
         1000000, "host.operator.cutover_pause_ms")?
+    let evolve = match input.evolve {
+        Some(value) => value,
+        None => EvolveSettings(pause_rows: None, rounds: None),
+    }
+    let evolve_pause_rows = match evolve.pause_rows {
+        Some(limit) => limit,
+        None => DEFAULT_EVOLVE_PAUSE_ROWS,
+    }
+    let evolve_rounds = policy_number(evolve.rounds, DEFAULT_EVOLVE_ROUNDS, all, "evolve.rounds")?
     let source_bytes = policy_number(operator.source_bytes, DEFAULT_SOURCE_BYTES,
         launcher.MAX_FRAME, "host.operator.source_bytes")?
     let manifest_bytes = policy_number(operator.manifest_bytes, DEFAULT_MANIFEST_BYTES,
@@ -121,7 +132,8 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
             "host.operator.source_bytes plus host.operator.manifest_bytes exceeds launcher frame")
     }
     Ok(Policy(max_places: max_places, idle_ms: idle_ms, admission_ms: admission_ms,
-        cutover_pause_ms: cutover_pause_ms, backoff_first_ns: backoff_first * 1000000000,
+        cutover_pause_ms: cutover_pause_ms, evolve_pause_rows: evolve_pause_rows,
+        evolve_rounds: evolve_rounds, backoff_first_ns: backoff_first * 1000000000,
         backoff_max_ns: max * 1000000000, healthy_reset_ns: healthy_reset * 1000000000,
         source_bytes: source_bytes, manifest_bytes: manifest_bytes, reply_bytes: reply_bytes,
         operator_bounds: None, workload_page, event_retention, event_page, interval_ns: interval *

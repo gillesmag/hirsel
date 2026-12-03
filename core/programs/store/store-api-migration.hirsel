@@ -37,7 +37,33 @@ fn listed_collections(tree: pages.PageTree) -> Result[List[CollectionInfo], Erro
     Ok(take collections)
 }
 
+type RowConverter = own[send] fn(mut RowPass, Bytes, Bytes) -> Result[Option[(Bytes, Bytes)],
+    types.Failure]
+
+type SeedFold = own[send] fn(mut Seed, mut RowPass, Bytes, Bytes) -> Result[(), Error]
+
+type SeedProgram: send {
+    fold: SeedFold,
+    names: List[String],
+    slots: List[u64],
+    writes: RowLinks
+}
+
+type RowProgram: send = HopRows(RowConverter) | FoldRows(SeedProgram)
+
+type PreparedRows: send {
+    name: String,
+    source: u32,
+    target: u32,
+    program: RowProgram,
+    // Source key to lookups and lookup key to source keys.
+    reads: RowLinks
+}
+
 type SchemaPlan: send {
+    first_table: u32,
+    row_builds: Option[List[PreparedRows]],
+    read_indexes: Map[u32, ()],
     minimum_at: u64,
     schema: catalog.SchemaPlan,
     store: StoreId,
@@ -60,7 +86,8 @@ type SchemaPlan: send {
 }
 
 fn schema_plan(db: Db) -> SchemaPlan {
-    SchemaPlan(minimum_at: 0, schema: catalog.schema_plan(
+    SchemaPlan(first_table: catalog.next_table_id(db.schema), row_builds: None,
+        read_indexes: map.new(), minimum_at: 0, schema: catalog.schema_plan(
         pages.share_roots(pages.holder_heads(db.holders)[0].roots),
         pages.holder_next_node(db.holders), catalog.next_table_id(db.schema),
         db.accounting.resident, txn.available_resident(db.accounting, db.call_streams.keyed_credit),
@@ -769,8 +796,8 @@ type RowValidator: send {
 }
 
 fn record_row_validator[V](mut evolution: Evolution, value: std.codec.Codec[V], resolved: Arc[
-    Readers[V]], name: String, id: u32, rows: u64) -> Result[(), Error] {
-    if evolution.validate && rows != 0u64 && (std.codec.needs_validation(value) ?=> |_| Schema(0)) {
+    Readers[V]], name: String, id: u32) -> Result[(), Error] {
+    if evolution.validate && (std.codec.needs_validation(value) ?=> |_| Schema(0)) {
         let captured = arc.share(resolved)
         let decode: own[send] fn(Bytes) -> Result[(), Error] = fn(raw: Bytes) -> Result[(), Error] {
             let _ = row_value(captured, id, raw)?

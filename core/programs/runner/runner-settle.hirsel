@@ -18,17 +18,15 @@ pub type Settlement: codec + send {
 }
 
 fn host_import(head: Sender[HeadInput], exported: store.Exported, description: Bytes,
-    release: Bytes, digest: Bytes, fates: Bytes) -> Result[(Bytes, ImportedMigration),
-    store.DeployError] waits {
+    release: Bytes, digest: Bytes, fates: Bytes) -> Result[(Bytes, ImportedMigration, (Bytes,
+    Settlement)), store.DeployError] waits {
     let (take checked, take image, take approved, take migration) = checked_host_import(exported,
         description, release, digest, fates)?
     let mut awaiting = Some(take checked)
-    let mut chosen = Some(take approved)
     let reserved = host_head(head, scoped fn(take answer: Sender[Result[store.ImportWork,
         store.DeployError]]) -> Result[HeadInput, Capacity] {
         let payload = ReserveImport(checked: option.unwrap(replace(mut awaiting, None)),
-            image: clone(image), fates: option.unwrap(replace(mut chosen, None)),
-            answer: take answer)
+            image: clone(image), fates: clone(approved), answer: take answer)
         let command = box.new(take payload)
         Ok(ReserveImport(take command))
     })
@@ -47,7 +45,7 @@ fn host_import(head: Sender[HeadInput], exported: store.Exported, description: B
         Some(take answer) => answer?,
         None => return Error(AttemptBusy),
     }
-    Ok((import_hash(hash), take migration))
+    Ok((import_hash(hash), take migration, (take image, take approved)))
 }
 
 fn checked_host_import(exported: store.Exported, description: Bytes, release: Bytes, digest: Bytes,
@@ -113,6 +111,11 @@ fn import_image(description: Bytes) -> Result[Bytes, store.DeployError] {
 fn settlement_check(db: store.Db, imported: store.ValidatedImport, image: Bytes,
     approval: Settlement) -> Result[(), store.DeployError] waits {
     let applied = store.import_settlement(db, imported, "store.triggers.pending")?
+    verify_settlement(db, applied, image, approval)
+}
+
+fn verify_settlement(db: store.Db, applied: store.ImportSettlement, image: Bytes,
+    approval: Settlement) -> Result[(), store.DeployError] {
     let mut shown: Map[(bool, Bytes, Bytes, fate.HeldBy), (places.HeldFate, u64, u64)] = map.new()
     for row in approval.rows {
         if let Held = row.class {

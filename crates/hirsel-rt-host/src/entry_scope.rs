@@ -32,8 +32,10 @@ pub(crate) struct Scope<'a> {
     pub(crate) resolver: crate::host::resolver::Resolver,
     pub(crate) seat:
         Option<hirsel_rt_kernel::installed::Installed<Box<crate::secret::rights::SeatRights>>>,
-    /// The lifecycle and Front streams of a serving launch.
-    pub(crate) control: Option<(OwnedFd, OwnedFd)>,
+    /// The lifecycle stream of a serving or prepare launch.
+    pub(crate) control: Option<OwnedFd>,
+    /// The Front stream of a serving launch.
+    pub(crate) front: Option<OwnedFd>,
     /// The serving launch's scratch directory, an absolute path.
     pub(crate) scratch: Option<PathBuf>,
     pub(crate) exec: Option<crate::exec::Launch>,
@@ -99,7 +101,8 @@ impl OsProcess {
                 Some(ops) => (ops.words)(&options, &args, input.directories_len)?,
                 None => launch_options::PlaceWords::default(),
             };
-            options.check(place.preparing(), input.directories_len)?;
+            let preparing = place.preparing();
+            options.check(preparing, input.directories_len)?;
             let isolated_store = place.isolated_store().map(Path::to_owned);
             let dry_run = place.store_op();
             let installing = options.installing();
@@ -217,8 +220,9 @@ impl OsProcess {
             let LaunchChannels {
                 resolver: broker,
                 control: host_control,
-            } = receive_launch()?;
-            if host_control.is_some() && (describe_mode || isolated_store.is_some() || installing) {
+                front: host_front,
+            } = receive_launch(preparing)?;
+            if host_control.is_some() && (describe_mode || dry_run || installing) {
                 return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
             }
             let rows = if input.net_rules_len == 0 {
@@ -289,6 +293,7 @@ impl OsProcess {
                     resolver: broker,
                     seat,
                     control: host_control,
+                    front: host_front,
                     scratch,
                     exec,
                     terminal,

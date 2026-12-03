@@ -33,16 +33,33 @@ pub opaque type ReadList: shareable + send {
 type LookupScope: shareable + send {
     store: StoreId,
     handles: List[ReadHandle],
-    staged: pages.Roots,
-    base: pages.Roots,
+    catalog: pages.PageTree,
     per_row: u64,
     observe: bool
+}
+
+// A pass uses the replayed base for old ids and the built rows for a handle
+// already carried to its declared type. Only a prepare child retains points.
+type RowPass: send {
+    base: pages.PageTree,
+    staged: pages.PageTree,
+    first_table: u32,
+    record: bool,
+    points: List[Bytes],
+    observed: LookupReads
+}
+
+fn row_pass(base: pages.PageTree, staged: pages.PageTree, first_table: u32, record: bool) ->
+    RowPass {
+    RowPass(base: pages.share_page_tree(base), staged: pages.share_page_tree(staged),
+        first_table: first_table, record: record, points: list.new(), observed: map.new())
 }
 
 /// The point reads of one run of a hop or seed fold, on the handles its
 /// statement lists.
 pub opaque type Lookup {
     scope: Arc[LookupScope],
+    pass: RowPass,
     used: u64,
     over: bool,
     observed: Map[(String, Bytes), ()]
@@ -128,7 +145,8 @@ pub fn look_former[K, V](mut l: Lookup, f: FormerTable[K, V], key: K) -> Result[
 pub fn look_cell[V](mut l: Lookup, c: Cell[V]) -> Result[Option[V], Error] {
     charge_read(mut l, c.binding.store, c.binding.id, CellRead)?
     observe_evolution_lookup(mut l, c.binding.id, CellRead, list.new())?
-    match txn.cell_page_row(l.scope.staged.collections, c.key) {
+    note_read(mut l, c.key)?
+    match txn.cell_page_row(lookup_tree(l, c.binding.id), c.key) {
         Some(raw) => Ok(Some(row_value(c.binding.readers, c.binding.id, raw)?)),
         None => Ok(None),
     }
@@ -141,16 +159,36 @@ pub fn look_unique[J, K, V, P](mut l: Lookup, ix: Index[J, K, V, P], j: J) -> Re
     let entry = failure_result_from_rep(
         catalog.logical_key(ix.id, failure_result_from_rep(catalog.encode_key(ix.key, j))?))?
     observe_evolution_lookup(mut l, ix.id, UniqueRead, list.slice(entry, 4, list.len(entry)))?
-    let Some(raw) = pages.get_page_row(l.scope.staged.collections, entry) else {
-        return Ok(None)
+    note_read(mut l, entry)?
+    let owner = {
+        let Some(raw) = pages.get_page_row(lookup_tree(l, ix.id), entry) else {
+            return Ok(None)
+        }
+        failure_result_from_rep(types.copied(
+            list.slice(raw, 4, failure_result_from_rep(indexes.unique_owner_end(raw))?)))?
     }
-    let owner = list.slice(raw, 4, failure_result_from_rep(indexes.unique_owner_end(raw))?)
     let primary = failure_result_from_rep(catalog.logical_key(ix.table, owner))?
-    let Some(row) = pages.get_page_row(l.scope.staged.collections, primary) else {
+    note_read(mut l, primary)?
+    let Some(row) = pages.get_page_row(lookup_tree(l, ix.table), primary) else {
         return Error(Stale(ix.table))
     }
     let k = failure_result_from_rep(catalog.decoded(std.codec.decode_key(ix.primary, owner)))?
     Ok(Some((take k, row_value(ix.readers, ix.table, row)?)))
+}
+
+fn note_read(mut l: Lookup, key: Bytes) -> Result[(), Error] {
+    if l.pass.record {
+        list.push(mut l.pass.points, failure_result_from_rep(types.copied(key))?)
+    }
+    Ok(())
+}
+
+fn lookup_tree(l: Lookup, id: u32) -> View[pages.PageTree] in l {
+    if id >= l.pass.first_table {
+        view l.pass.staged
+    } else {
+        view l.pass.base
+    }
 }
 
 // One read on a listed handle, within the row's cap. A handle the statement
@@ -178,13 +216,15 @@ fn charge_read(mut l: Lookup, store: StoreId, id: u32, kind: ReadKind) -> Result
 // collection declared above it, and the base for former tables.
 fn lookup_scope(d: Declare, reads: ReadList) -> Arc[LookupScope] {
     arc.new(LookupScope(store: d.plan.store, handles: clone(reads.handles),
-        staged: pages.share_roots(d.plan.schema.roots), base: pages.share_roots(d.base),
-        per_row: reads.per_row, observe: d.plan.evolution.planning && d.plan.evolution.validate))
+        catalog: pages.share_page_tree(d.plan.schema.roots.catalog), per_row: reads.per_row,
+        observe: d.plan.evolution.planning && d.plan.evolution.validate))
 }
 
 // A fresh run's lookup on `scope`.
-fn run_lookup(scope: Arc[LookupScope]) -> Lookup {
-    Lookup(scope: arc.share(scope), used: 0, over: false, observed: map.new())
+fn run_lookup(scope: Arc[LookupScope], pass: RowPass) -> Lookup {
+    Lookup(scope: arc.share(scope),
+        pass: row_pass(pass.base, pass.staged, pass.first_table, pass.record), used: 0, over: false,
+        observed: map.new())
 }
 
 fn lookup_over(l: Lookup) -> bool {
@@ -203,6 +243,11 @@ fn check_reads(mut d: Declare, name: String, reads: ReadList) -> Result[(), Erro
             d.failed = true
             refuse_statement(mut d.plan, ReadRefused(clone(why)), shown, None)
             return Error(Foreign)
+        }
+        if held.kind == UniqueRead {
+            if let Some(_) = view d.plan.row_builds {
+                map.insert(mut d.plan.read_indexes, held.id, ())
+            }
         }
     }
     Ok(())
@@ -245,6 +290,11 @@ fn refused_read(d: Declare, held: ReadHandle) -> Result[Option[String], Error] {
         if target.name == shown {
             return Ok(Some(string.from("a seed target")))
         }
+    }
+    // Describe has no previous release. The declaration above establishes the
+    // handle's kind and name; planning against OLD checks its stored identity.
+    if d.describing {
+        return Ok(None)
     }
     let Some(stored) = pages.get_page_row(d.base.catalog, held.catalog_key) else {
         return Ok(Some(string.from("a collection this plan creates")))
@@ -304,7 +354,7 @@ fn observe_evolution_lookup(mut l: Lookup, id: u32, kind: ReadKind, key: Bytes) 
             let shown = if handle.id == handle.table {
                 take name
             } else {
-                let parent = index_parent_name(l.scope.staged.catalog, handle.table)?
+                let parent = index_parent_name(l.scope.catalog, handle.table)?
                 string.from("\(parent).\(name)")
             }
             map.insert(mut l.observed, (take shown, clone(key)), ())

@@ -310,6 +310,8 @@ pkg_v1.Package(
         ("store-export.hirsel", "store"),
         ("capture-export.hirsel", "capture"),
         ("store-catchup.hirsel", "store"),
+        ("store-row-links.hirsel", "store"),
+        ("store-row-pages.hirsel", "store"),
         ("store-rounds.hirsel", "store"),
         ("store-prepared-transfer.hirsel", "store"),
         ("store-tiered-transfer.hirsel", "store"),

@@ -22,12 +22,12 @@ fn install_old(db: Db) -> Result[StagedMigration, Error] {
 
 // The next install from an export: rows and other rewritten (+1000),
 // crash_schema, and other with the index `empty`.
-fn stage_next(source: Preparation) -> Result[StagedMigration, Error] {
+fn stage_next(source: Preparation) -> Result[StagedMigration, Error] waits {
     let mut d = declare_export(source)?
     crash_rewrite(mut d, "rows")?
     crash_rewrite(mut d, "other")?
     installed_schema(mut d)?
-    finish_export_declaration(source, take d)
+    finish_export_declaration(source, take d, install_fixture_bytes(32, 4))
 }
 
 fn installed_schema(mut d: Declare) -> Result[(), Error] {

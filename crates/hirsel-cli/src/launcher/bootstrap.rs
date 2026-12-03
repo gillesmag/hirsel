@@ -31,6 +31,45 @@ const LINK_SOCKET: &str = "fleet-link.sock";
 
 use crate::launch_settings::HostPolicy;
 
+/// Append the platform host's policy and deployment coordinates, in its entry's argument order.
+pub(super) fn configure_host(
+    args: &mut Vec<OsString>,
+    policy: HostPolicy,
+    compiler: hirsel_core_ids::CompilerIdentity,
+    bounds: crate::operator::Bounds,
+    fleet_listen: Option<&str>,
+    bucket: Option<String>,
+) {
+    args.extend(
+        policy
+            .bootstrap_arguments()
+            .map(|n| OsString::from(n.to_string())),
+    );
+    args.push(OsString::from(fleet_listen.unwrap_or("-")));
+    args.extend([
+        OsString::from(policy.place_publish_slots.to_string()),
+        OsString::from(policy.place_image_bytes.to_string()),
+        OsString::from(compiler.0.to_string()),
+        OsString::from(crate::operator::operator_uid().to_string()),
+        OsString::from(bucket.as_deref().unwrap_or("-")),
+    ]);
+    args.extend(
+        [
+            bounds.recipe_bytes,
+            bounds.closure_objects,
+            bounds.object_bytes,
+            bounds.decoded_bytes,
+            bounds.members,
+            bounds.edges,
+        ]
+        .map(|n| OsString::from(n.to_string())),
+    );
+    args.extend([OsString::from(bounds.state), OsString::from(bounds.target)]);
+    args.extend(
+        [policy.evolve_pause_rows, policy.evolve_rounds].map(|n| OsString::from(n.to_string())),
+    );
+}
+
 /// What the launcher does once the host has ended.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Next {
@@ -296,6 +335,24 @@ mod tests {
             HostPolicy::resolve(&mut repeated, Some(&host))
                 .unwrap_err()
                 .contains("host.operator.reply_bytes")
+        );
+        std::fs::write(
+            file.path(),
+            "host_v1.Host(evolve: Some(EvolveSettings(pause_rows: Some(0), rounds: Some(3))))",
+        )
+        .unwrap();
+        let host =
+            hirsel_config_schema::read_file::<hirsel_config_schema::host_v1::Host>(file.path())
+                .unwrap();
+        let from_file = HostPolicy::resolve(&mut Assignments::default(), Some(&host)).unwrap();
+        let from_cli = resolve(&["evolve.pause_rows=0", "evolve.rounds=3"]).unwrap();
+        for policy in [from_file, from_cli] {
+            assert_eq!((policy.evolve_pause_rows, policy.evolve_rounds), (0, 3));
+        }
+        assert!(
+            resolve(&["evolve.rounds=0"])
+                .unwrap_err()
+                .contains("evolve.rounds")
         );
         let custom = resolve(&[
             "host.restart.backoff_first=2",

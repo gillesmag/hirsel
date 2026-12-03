@@ -1180,7 +1180,7 @@ fn stage_named_table[K, V](mut plan: SchemaPlan, name: String, take key: std.cod
     let (number, found, rows, fp) = stage_named_table_match(mut plan, name, c, key_schema, schema)?
     // Resolve before publishing a schema addition: Schema is always without effect.
     let resolved = readers(value, c, number, schema, mut plan.evolution, name, rows)?
-    record_row_validator(mut plan.evolution, value, resolved, name, c.id, rows)?
+    record_row_validator(mut plan.evolution, value, resolved, name, c.id)?
     let id = c.id
     let (take key_handle, take seen) = stage_named_table_commit(mut plan, take k, mut c, number,
         found, fp, take schema)?
@@ -1230,9 +1230,8 @@ fn catalog_index_handle[J, K, V, P](catalog_tree: pages.PageTree, t: Table[K, V]
 // encoded key and tagged value, or None to drop it.
 fn rewrite_build(source: pages.PageTree, take base: pages.Roots, mut ids: u64, start: u64,
     ceiling: u64, retained: bool, from_id: u32, from_key: Arc[Bytes], olds: List[indexes.Catalog],
-    take to_name: String, convert: own[send] fn(mut LookupReads, Bytes, Bytes) -> Result[Option[(
-    Bytes, Bytes)], types.Failure], mut lookup_counts: LookupCounts, id: u32, target: Bytes,
-    table_raw: Bytes) -> Result[catalog.Built, Error] {
+    take to_name: String, convert: RowConverter, mut pass: RowPass, mut lookup_counts: LookupCounts,
+    id: u32, target: Bytes, table_raw: Bytes) -> Result[catalog.Built, Error] {
     let mut roots = take base
     let mut live_bytes = int.saturating_add(start, 126 + txn.entry(target, table_raw))
     let mut workspace = live_bytes
@@ -1243,38 +1242,47 @@ fn rewrite_build(source: pages.PageTree, take base: pages.Roots, mut ids: u64, s
     }
     let (source_rows, _) = page_layout.totals(source_root)
     let mut original = page_layout.cursor_open(source_root, None, true, false)
-    let mut new_rows: List[page_layout.Row] = list.new()
+    let mut batch: List[page_layout.BatchEdit] = list.new()
+    let mut built = page_layout.empty(0, 0, Collection)
+    let first = failure_result_from_rep(catalog.stamp_after(ids))?
+    let mut stamps = first
+    let mut written = 0u64
     loop forever {
         // Unbounded: converts each source row in place until rows run out.
-        let read = page_layout.cursor_read(mut original, scoped fn(key: Bytes, raw: Bytes) ->
-            Result[(Option[(Bytes, Bytes)], LookupReads), types.Failure] {
-            let mut observed: LookupReads = map.new()
-            let encoded = convert(mut observed, key, raw)?
-            Ok((take encoded, take observed))
-        })
-        let Some(take found) = take read else {
+        if pass.record {
             break
         }
-        let (take encoded_row, reads) = failure_result_from_rep(take found)?
-        count_lookup_row(mut lookup_counts, reads)
-        if let Some((take encoded, take raw)) = take encoded_row {
+        let step = page_layout.cursor_read(mut original, scoped fn(key: Bytes, raw: Bytes) ->
+            Result[(Bytes, Bytes), types.Failure] {
+            Ok((types.copied(key)?, types.copied(raw)?))
+        })
+        let Some(take found) = take step else {
+            break
+        }
+        let (take key, take stored) = failure_result_from_rep(take found)?
+        let converted = failure_result_from_rep(convert(mut pass, key, stored))?
+        count_lookup_row(mut lookup_counts, replace(mut pass.observed, map.new()))
+        if let Some((take encoded, take raw)) = take converted {
             let charge = 62 + format.round8(4 + list.len(encoded)) + format.round8(list.len(raw))
-            workspace = int.saturating_add(workspace, charge + 8)
+            workspace = int.saturating_add(workspace, charge)
             failure_result_from_rep(catalog.over_ceiling(workspace, ceiling))?
             live_bytes = int.saturating_add(live_bytes, charge)
-            list.push(mut new_rows,
-                page_layout.Row(key: take encoded, value: take raw, charge: charge))
+            list.push(mut batch, page_layout.BatchEdit(key: take encoded,
+                value: Some(BatchBytes(take raw)), prior: None))
+            written += 1
+            if list.len(batch) == 1024 {
+                failure_result_from_rep(pages.page_result(page_layout.apply_sorted_batch(mut built,
+                    batch, roots.collections.inline, mut stamps)))?
+                list.clear(mut batch)
+            }
         }
     }
-    failure_result_from_rep(maintenance.sort_bulk_rows(mut new_rows))?
-    for slot in 1u64 .. list.len(new_rows) {
-        if new_rows[slot - 1].key == new_rows[slot].key {
-            return Error(Exists(take to_name))
-        }
-    }
-    let written = list.len(new_rows)
-    failure_result_from_rep(
-        catalog.bulk_store_collection(mut roots.collections, id, 1, new_rows, mut ids))?
+    failure_result_from_rep(pages.page_result(
+        page_layout.apply_sorted_batch(mut built, batch, roots.collections.inline, mut stamps)))?
+    failure_result_from_rep(pages.put_collection(mut roots.collections,
+        failure_result_from_rep(catalog.prefix(id))?, Some(take built), 1, first, mut stamps))?
+    failure_result_from_rep(pages.canonical_tree(mut roots.collections))?
+    ids = stamps - 1
     let earlier = failure_result_from_rep(
         catalog.remove_store_collection(mut roots.collections, from_id, mut ids))?
     if !retained {

@@ -838,7 +838,7 @@ fn runner_host_writer_streams_large_describe(d: Dir, c: Clock, r: Random, tasks:
     let (life_to, _life_in): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(4u64)
     let Some(take control) = result.unwrap(start_host_control(Some(LifecycleStartup(
         stream: take place_sock, scratch: dir, read_control: code.describe(read_control))), tasks,
-        c, n_place, head_to, life_to, false)) else {
+        c, n_place, n_place, head_to, life_to, false)) else {
         return Error("start_host_control returned None")
     }
     let big = large_describe_bytes(24576u64, 7u8)

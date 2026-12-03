@@ -16,6 +16,7 @@ pub type Host {
     max_places: Option[u64],
     idle_ms: Option[u64],
     operator: Option[OperatorSettings],
+    evolve: Option[EvolveSettings],
     restart: Option[RestartSettings],
     gc: Option[GcSettings],
     places: Option[PlacesSettings],

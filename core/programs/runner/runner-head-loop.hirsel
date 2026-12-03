@@ -16,6 +16,10 @@ pub type HeadInput: send =
     | ExportCommand(Box[ExportCommand])
     | ReserveImport(Box[ReserveImport])
     | KeepImport(Box[KeepImport])
+    | AdvanceRowExport(Dir, Bytes, Option[u64], Sender[Result[store.ExportRound,
+        store.DeployError]])
+    | ApplyRowRound(Box[RowApplication])
+    | ResumeRowWrites(Bytes, Sender[bool])
     | CheckHeadIdle
     | SyncWake
     | ParkWake
@@ -426,6 +430,55 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 let _ = channel.try_send(done, ())
                 continue
             },
+            Some(AdvanceRowExport(scratch, attempt, limit_ms, done)) => {
+                let Some(control) = view drain else {
+                    let _ = channel.try_send(done, Error(AttemptBusy))
+                    continue
+                }
+                if state.closed || !none(staged) || !none(state.pause) || !none(
+                    drain_window(latest.read(control.window))) {
+                    let _ = channel.try_send(done, Error(AttemptBusy))
+                    continue
+                }
+                if let Some(ms) = limit_ms {
+                    let until = std.clock.deadline_after_ms(host.mono_ns(control.clock), ms)
+                    let timer = std.clock.alarm(control.tasks, control.clock, until,
+                        control.head_to, PauseDeadline(until))
+                    state.pause = Some(WritePause(rows: true, deadline: until,
+                        attempt: clone(attempt), deadline_task: take timer, work: None))
+                    state.held_write = list.len(head.waiting) != 0
+                    for i in 0u64 .. list.len(head.waiting) {
+                        head.waiting[i].held_by_pause = true
+                    }
+                    let _ = channel.send(control.events, WritesPaused)
+                }
+                let advanced = store.advance_export(mut head.db, scratch, attempt)
+                let release = match advanced {
+                    Ok(Tail(_)) => false,
+                    _ => true
+                }
+                if release && !none(state.pause) {
+                    let _ = resume_row_writes(mut head, mut state, control, attempt)
+                }
+                let _ = channel.try_send(done, take advanced)
+                continue
+            },
+            Some(ResumeRowWrites(attempt, done)) => {
+                let resumed = match view drain {
+                    Some(control) => resume_row_writes(mut head, mut state, control, attempt),
+                    None => false,
+                }
+                let _ = channel.try_send(done, resumed)
+                continue
+            },
+            Some(ApplyRowRound(take boxed)) => {
+                let RowApplication(attempt: take attempt, checked: take checked,
+                    settlement: take approved, image: take image, done: take done) = box.unbox(
+                    take boxed)
+                let applied = apply_row_round(mut head.db, attempt, take checked, image, approved)
+                let _ = channel.try_send(done, take applied)
+                continue
+            },
             Some(ReserveImport(take command)) => {
                 let ReserveImport(checked: take checked, image: take image, fates: take fates,
                     answer: take host_result) = box.unbox(take command)
@@ -682,4 +735,60 @@ pub type UpkeepCounts: shareable + send {
 
 fn drain_window(window: Option[DrainWindow]) -> Option[DrainWindow] {
     window
+}
+
+// Keep the export lease and import when a counted round exceeds the pause budget.
+fn resume_row_writes[G: send, H: shareable + inert + send](mut head: Head[G, H],
+    mut state: HeadLoop, control: HeadDrain, attempt: Bytes) -> bool waits {
+    match view state.pause {
+        Some(held) if held.rows && held.attempt == attempt && none(held.work) => (),
+        _ => return false,
+    }
+    let Some(WritePause(deadline_task: take timer, ..)) = replace(mut state.pause, None) else {
+        return false
+    }
+    let _ = task.cancel_join(take timer)
+    let _ = channel.send(control.events, WritesResumed)
+    refresh_waiting(mut head, true)
+    state.resuming = true
+    true
+}
+
+fn pause_expires(pause: Option[WritePause], now: u64) -> bool {
+    match pause {
+        Some(active) => now >= active.deadline,
+        None => false
+    }
+}
+
+fn retry_export(mut pause: Option[WritePause], attempt: Bytes) -> Result[(), store.DeployError] {
+    let Some(take previous) = replace(mut pause, None) else {
+        return Error(Expired)
+    }
+    let mut active = take previous
+    let outcome: Result[(), store.DeployError] = if !active.rows && none(active.work) {
+        active.attempt = clone(attempt)
+        Ok(())
+    } else {
+        Error(AttemptBusy)
+    }
+    pause = Some(take active)
+    outcome
+}
+
+fn pause_has_work(pause: Option[WritePause]) -> bool {
+    match pause {
+        Some(active) => !none(active.work),
+        None => false
+    }
+}
+
+fn abort_matches(held: Bytes, attempt: Bytes, retry_of: Option[Bytes]) -> bool {
+    if held == attempt {
+        return true
+    }
+    match retry_of {
+        Some(previous) => held == previous,
+        None => false,
+    }
 }

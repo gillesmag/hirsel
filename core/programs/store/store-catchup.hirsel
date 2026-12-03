@@ -1,13 +1,30 @@
-// Replays the tail copied into `d`, brings `staged` to the new head, and writes
-// ROUND: the entries the shipped ranges changed, for OLD's kept import
-// (`apply_round`). Returns the number of rows the tail changed. Drift means this round cannot
-// catch up and the deploy needs a fresh full preparation: OLD moved an index
-// record the preparation changed but does not ship, the preparation carries
-// activation rewrites computed at its base, or it ships a populated table
-// (a new incarnation, whose hop or seed would have to run on every
-// caught-up row).
+// Follow a copied tail and write the delta that OLD applies to its kept ranges.
 pub fn catch_up_export(d: Dir, mut source: Preparation, mut staged: StagedMigration) -> Result[u64,
     DeployError] waits {
+    let round = catch_up_rows(d, mut source, mut staged, None)?
+    Ok(round.changed)
+}
+
+pub fn builds_rows(staged: StagedMigration) -> bool {
+    if let Some(builds) = view staged.plan.row_builds {
+        return list.len(builds) != 0
+    }
+    false
+}
+
+pub type RowRound: codec + send {
+    changed: u64,
+    dirty: u64,
+    hot_key: Bytes,
+    fan_in: u64,
+    readers: List[(Bytes, u64)],
+    applied: bool
+}
+
+// A capped round computes the complete dirty set before it evaluates a row.
+// A declined round leaves the child's base at the previous successful round.
+pub fn catch_up_rows(d: Dir, mut source: Preparation, mut staged: StagedMigration, budget: Option[
+    u64]) -> Result[RowRound, DeployError] waits {
     let stamp = read_export_stamp(d)?
     let base: ExportStamp = clone(source.stamp)
     if stamp.attempt != base.attempt || stamp.store_hi != base.store_hi || stamp.store_lo !=
@@ -18,9 +35,139 @@ pub fn catch_up_export(d: Dir, mut source: Preparation, mut staged: StagedMigrat
         base.end) || stamp.head < base.head {
         return Error(ExportMismatch)
     }
-    if stamp.next_table != base.next_table || map.len(staged.rewrites) != 0 || list.len(
-        staged.queued_rewrites) != 0 {
+    if stamp.next_table != base.next_table {
         return Error(Drift)
+    }
+    let id = StoreId(hi: stamp.store_hi, lo: stamp.store_lo)
+    let before = pages.share_roots(pages.holder_heads(source.db.holders)[0].roots)
+    let state = deploy_result(failure_result_from_rep(types.capacity(current_state(source.db))))?
+    let mut initial = deploy_result(failure_result_from_rep(pager.journal_replay(take state,
+        pages.holder_next_node(source.db.holders), limits_to_rep(source.db.limits))))?
+    initial.tiered.total = source.db.accounting.tiered
+    let steps = transfer_result(
+        transfer.read_steps(d, store_key_to_rep(id), stamp.head, stamp.terminal, stamp.end))?
+    let mut writes: Map[Bytes, u64] = map.new()
+    let replayed = deploy_result(replay_export_with_rows(d, id, base.terminal, base.end,
+        stamp.terminal, stamp.end, steps, take initial, scoped fn(tree: pages.PageTree, ops: List[
+        format.JournalOp]) {
+        if let Some(registered) = view staged.plan.row_builds {
+            for op in ops {
+                if reads_point(registered, op.key) {
+                    let same = match (pages.get_page_row(tree, op.key), view op.value) {
+                        (Some(prior), Some(value)) => prior == value,
+                        (None, None) => if let Some(_) = view op.direct {
+                            false
+                        } else {
+                            true
+                        },
+                        _ => false,
+                    }
+                    if !same {
+                        count_point_write(mut writes, op.key)
+                    }
+                }
+            }
+        }
+    }))?
+    if let Some(registered) = view staged.plan.row_builds {
+        for step in steps {
+            for op in step.rows {
+                if reads_point(registered, op.key) {
+                    count_point_write(mut writes, op.key)
+                }
+            }
+        }
+    }
+    if replayed.state.tips[0].head != stamp.head {
+        return Error(ExportMismatch)
+    }
+    // A demoted lookup index no longer supplies the Public Unique reads the
+    // declaration checked, including reads a new source row could make.
+    for index_id in replayed.superseded {
+        if map.contains(staged.plan.read_indexes, index_id) {
+            return Error(Drift)
+        }
+    }
+    let (take tail, take deferred) = deploy_result(catch_up_compare_collections(before.collections,
+        replayed.state.tips[0].roots.collections, replayed.superseded))?
+    let mut row_changes: List[transfer.CatchUpChange] = list.with_capacity(list.len(tail.rows))
+    for row in tail.rows {
+        let after_val: Option[Arc[Bytes]] = match view row.value {
+            Some(v) => Some(arc.share(v)),
+            None => None,
+        }
+        list.push(mut row_changes, transfer.CatchUpChange(
+            tree_key: deploy_result(failure_result_from_rep(types.copied(row.tree_key)))?,
+            before: None, after: take after_val))
+    }
+    if list.len(deferred) != 0 {
+        let before_snap = Snapshot(domain: 0, clock: None, lease: None, store: id,
+            open: stamp.opened, branch: 0u32, head: base.head, roots: pages.share_roots(before),
+            watermark: pages.holder_next_node(source.db.holders) + 1, bases: pages.no_tail_bases())
+        let after_snap = Snapshot(domain: 0, clock: None, lease: None, store: id,
+            open: stamp.opened, branch: 0u32, head: stamp.head,
+            roots: pages.share_roots(replayed.state.tips[0].roots), watermark: replayed.next_node +
+            1, bases: pages.no_tail_bases())
+        let mut visited = 0u64
+        let tiered_rows = catch_up_tiered_diffs(source.dir, id, pager.pin_partition(
+            source.db.pager), before_snap, after_snap, deferred, mut visited)?
+        for take item in take tiered_rows {
+            list.push(mut row_changes, take item)
+        }
+    }
+    // A prepared settlement owns particular input rows. A write elsewhere
+    // leaves its retained rewrite valid at the new head.
+    for row in row_changes {
+        let collection_id: u32 = list.word_be(row.tree_key, 0)
+        let primary = list.slice(row.tree_key, 4, list.len(row.tree_key))
+        if map.contains(staged.rewrites, (collection_id, clone(primary))) {
+            return Error(Drift)
+        }
+        for queued in staged.queued_rewrites {
+            if !queued.staged_range && queued.logical == row.tree_key {
+                return Error(Drift)
+            }
+        }
+    }
+    let mut dirty_sets: List[List[Bytes]] = list.new()
+    let mut measured = RowRound(changed: list.len(row_changes), dirty: 0, hot_key: list.new(),
+        fan_in: 0, readers: list.new(), applied: false)
+    let mut changed_points: List[Bytes] = list.with_capacity(list.len(row_changes))
+    for row in row_changes {
+        list.push(mut changed_points, clone(row.tree_key))
+    }
+    if let Some(registered) = view staged.plan.row_builds {
+        for build in registered {
+            let keys = deploy_result(collect_dirty(build, changed_points, writes, mut measured))?
+            measured.dirty += list.len(keys)
+            if let HopRows(_) = view build.program {
+                for key in keys {
+                    list.push(mut changed_points, deploy_result(
+                        failure_result_from_rep(catalog.logical_key(build.target, key)))?)
+                }
+            }
+            list.push(mut dirty_sets, take keys)
+        }
+    }
+    if let Some(cap) = budget {
+        if measured.dirty > cap {
+            return Ok(take measured)
+        }
+    }
+    for item in staged.plan.evolution.validators {
+        let mut report = ValidationScan(table: clone(item.name), scanned: 0, refused: 0,
+            first: None)
+        for row in row_changes {
+            let table_id: u32 = list.word_be(row.tree_key, 0)
+            if table_id == item.id {
+                if let Some(raw) = view row.after {
+                    deploy_result(validate_evolution_row(mut report, item, row.tree_key, raw))?
+                }
+            }
+        }
+        if let Some(take refusal) = evolution_validation_refusal(report) {
+            return Error(Store(ValidationFailed(take refusal)))
+        }
     }
     // Rounds follow the PREPARED file OLD keeps.
     let Some(take kept) = replace(mut source.shipped, None) else {
@@ -33,54 +180,33 @@ pub fn catch_up_export(d: Dir, mut source: Preparation, mut staged: StagedMigrat
         staged.plan.schema.next_node = order.max(staged.plan.schema.next_node, built_next_node)
         staged.plan.pending_indexes = list.new()
     }
-    let id = StoreId(hi: stamp.store_hi, lo: stamp.store_lo)
-    let before = pages.share_roots(pages.holder_heads(source.db.holders)[0].roots)
-    let state = deploy_result(failure_result_from_rep(types.capacity(current_state(source.db))))?
-    let mut initial = deploy_result(failure_result_from_rep(pager.journal_replay(take state,
-        pages.holder_next_node(source.db.holders), limits_to_rep(source.db.limits))))?
-    initial.tiered.total = source.db.accounting.tiered
-    let steps = transfer_result(transfer.read_steps(d, store_key_to_rep(id), stamp.head,
-        stamp.terminal, stamp.end))?
-    let replayed = deploy_result(replay_export(d, id, base.terminal, base.end, stamp.terminal,
-        stamp.end, steps, take initial))?
-    if replayed.state.tips[0].head != stamp.head {
-        return Error(ExportMismatch)
-    }
-    let moved = deploy_result(failure_result_from_rep(transfer.catalog_changes(before,
-        replayed.state.tips[0].roots)))?
+    let moved = deploy_result(
+        failure_result_from_rep(transfer.catalog_changes(before, replayed.state.tips[0].roots)))?
     transfer_result(transfer.follow_moves(mut staged.plan.schema, moved, round_ranges))?
-    let shipped = transfer_result(transfer.catch_up_indexes(staged.plan.schema,
-        staged.plan.bindings, round_ranges))?
-    let (take tail, take deferred) = deploy_result(catch_up_compare_collections(before.collections,
-        replayed.state.tips[0].roots.collections, replayed.superseded))?
-    let mut row_changes: List[transfer.CatchUpChange] = list.with_capacity(list.len(tail.rows))
-    for row in tail.rows {
-        let after_val: Option[Arc[Bytes]] = match view row.value {
-            Some(v) => Some(arc.share(v)),
-            None => None,
-        }
-        list.push(mut row_changes, transfer.CatchUpChange(tree_key: deploy_result(
-            failure_result_from_rep(types.copied(row.tree_key)))?, before: None,
-            after: take after_val))
-    }
-    if list.len(deferred) != 0 {
-        let before_snap = Snapshot(domain: 0, clock: None, lease: None, store: id,
-            open: stamp.opened, branch: 0u32, head: base.head, roots: pages.share_roots(before),
-            watermark: pages.holder_next_node(source.db.holders) + 1, bases: pages.no_tail_bases())
-        let after_snap = Snapshot(domain: 0, clock: None, lease: None, store: id,
-            open: stamp.opened, branch: 0u32, head: stamp.head, roots: pages.share_roots(
-            replayed.state.tips[0].roots), watermark: replayed.next_node + 1,
-            bases: pages.no_tail_bases())
-        let mut visited = 0u64
-        let tiered_rows = catch_up_tiered_diffs(source.dir, id, pager.pin_partition(
-            source.db.pager), before_snap, after_snap, deferred, mut visited)?
-        for take item in take tiered_rows {
-            list.push(mut row_changes, take item)
+    let mut builds: Map[u32, ()] = map.new()
+    if let Some(registered) = view staged.plan.row_builds {
+        for build in registered {
+            let n_targets = match build.program {
+                HopRows(_) => 1u64,
+                FoldRows(f) => list.len(f.slots),
+            }
+            for i in 0u64 .. n_targets {
+                map.insert(mut builds, build.target + int.truncate(i), ())
+            }
         }
     }
+    let shipped = transfer_result(
+        transfer.catch_up_indexes(staged.plan.schema, staged.plan.bindings, round_ranges, builds))?
     let next_node = order.max(staged.plan.schema.next_node, replayed.next_node)
     staged.plan.schema.next_node = next_node
     let mut touched: List[transfer.Touch] = list.new()
+    if let Some(mut registered) = staged.plan.row_builds {
+        for slot in 0u64 .. list.len(registered) {
+            deploy_result(replay_built_rows(mut registered[slot], mut staged.plan.schema,
+                staged.plan.first_table, replayed.state.tips[0].roots.collections, dirty_sets[slot],
+                mut row_changes, mut touched))?
+        }
+    }
     let mut cut_ctx = child_cut_context(source)
     deploy_result(failure_result_from_rep(transfer.patch_index_ranges(mut cut_ctx, stamp.opened,
         mut staged.plan.schema, staged.plan.bindings, before.collections, shipped, row_changes,
@@ -89,8 +215,8 @@ pub fn catch_up_export(d: Dir, mut source: Preparation, mut staged: StagedMigrat
     let ops = deploy_result(failure_result_from_rep(transfer.round_ops_direct(source.dir,
         store_key_to_rep(id), pager.pin_partition(source.db.pager), stamp.opened,
         staged.plan.schema.roots.collections, mut touched)))?
-    let round_totals = deploy_result(failure_result_from_rep(transfer.range_totals(
-        staged.plan.schema.roots.collections, round_ranges)))?
+    let round_totals = deploy_result(failure_result_from_rep(
+        transfer.range_totals(staged.plan.schema.roots.collections, round_ranges)))?
     let round = last_round + 1
     transfer_result(transfer.write_round(d, source.frame_batch, store_key_to_rep(id),
         transfer.RoundMeta(round: round, from: export_stamp_to_rep(clone(source.stamp)),
@@ -107,10 +233,212 @@ pub fn catch_up_export(d: Dir, mut source: Preparation, mut staged: StagedMigrat
     }
     pages.set_next_node(mut source.db.holders, staged.plan.schema.next_node)
     source.stamp = take stamp
-    source.shipped = Some(transfer.ShippedImport(ranges: take round_ranges, round: round,
-        staged_roots: None))
+    source.shipped = Some(
+        transfer.ShippedImport(ranges: take round_ranges, round: round, staged_roots: None))
     staged.inner = catalog.declaration_state(declaration_base(source.db))
-    staged.base_rows = pages.share_page_tree(pages.holder_heads(
-        source.db.holders)[0].roots.collections)
-    Ok(list.len(row_changes))
+    staged.base_rows = pages.share_page_tree(
+        pages.holder_heads(source.db.holders)[0].roots.collections)
+    measured.applied = true
+    Ok(take measured)
+}
+
+fn reads_point(builds: List[PreparedRows], key: Bytes) -> bool {
+    for build in builds {
+        if map.contains(build.reads.sources, key) {
+            return true
+        }
+    }
+    false
+}
+
+fn count_point_write(mut writes: Map[Bytes, u64], key: Bytes) {
+    let n = history.size_or(option.copied(map.get(writes, key)), 0u64)
+    map.insert(mut writes, clone(key), int.saturating_add(n, 1u64))
+}
+
+fn collect_dirty(build: PreparedRows, changed_points: List[Bytes], writes: Map[Bytes, u64],
+    mut measured: RowRound) -> Result[List[Bytes], Error] {
+    let mut dirty: Map[Bytes, ()] = map.new()
+    for key in changed_points {
+        let id: u32 = list.word_be(key, 0)
+        if id == build.source {
+            map.insert(mut dirty,
+                failure_result_from_rep(types.copied(list.slice(key, 4, list.len(key))))?, ())
+        }
+        if let Some(users) = map.get(build.reads.sources, key) {
+            let (fan_in, _) = page_layout.totals(users.root)
+            let n = history.size_or(option.copied(map.get(writes, key)), 1u64)
+            list.push(mut measured.readers, (clone(key), int.saturating_mul(fan_in, n)))
+            if fan_in > measured.fan_in || (fan_in == measured.fan_in && key < measured.hot_key) {
+                measured.hot_key = clone(key)
+                measured.fan_in = fan_in
+            }
+            let mut cursor = page_layout.cursor_open(users.root, None, true, false)
+            while let Some(take row) = page_layout.cursor_next(mut cursor) forever {
+                let page_layout.CursorRow(key: take source_key, ..) = take row
+                map.insert(mut dirty, take source_key, ())
+            }
+        }
+    }
+    let mut keys: List[Bytes] = list.with_capacity(map.len(dirty))
+    for take (take key, _) in take dirty {
+        list.push(mut keys, take key)
+    }
+    list.sort(mut keys, list.compare_bytes)
+    Ok(take keys)
+}
+
+fn replay_built_rows(mut build: PreparedRows, mut plan: catalog.SchemaPlan, first_table: u32,
+    base: pages.PageTree, keys: List[Bytes], mut changes_in: List[transfer.CatchUpChange],
+    mut touched: List[transfer.Touch]) -> Result[(), Error] {
+    let mut pass = row_pass(base, plan.roots.collections, first_table, true)
+    let first = failure_result_from_rep(catalog.stamp_after(plan.next_node))?
+    let mut issued = first
+    plan.ceiling += build.reads.charged
+    for key in keys {
+        let _ = forget_links(mut build.reads, key)?
+    }
+    if let FoldRows(mut seed) = build.program {
+        return replay_seed(mut seed, build.name, build.source, build.target, mut build.reads,
+            mut pass, mut plan, keys, mut changes_in, mut touched)
+    }
+    let source_tree = if build.source < first_table {
+        pages.share_page_tree(base)
+    } else {
+        pages.share_page_tree(pass.staged)
+    }
+    let total = maintenance.collection_rows(source_tree, build.source)
+    let HopRows(convert) = view build.program else {
+        fail("missing hop")
+    }
+    for key in keys {
+        let source_key = failure_result_from_rep(catalog.logical_key(build.source, key))?
+        let target_key = failure_result_from_rep(catalog.logical_key(build.target, key))?
+        let stored_after: Option[Bytes] = match pages.get_page_row(source_tree, source_key) {
+            Some(raw) => {
+                let Some((_, take value)) = failure_result_from_rep(convert(mut pass, key,
+                    raw)) ?=> |take why| prepared_read_error(build.name, total, take why) else {
+                    return Error(MigrationFault)
+                }
+                remember_points(mut build.reads, key, replace(mut pass.points, list.new()),
+                    int.saturating_sub(plan.ceiling, plan.live))?
+                Some(take value)
+            },
+            None => None,
+        }
+        plan.ceiling -= build.reads.charged
+        apply_built_row(mut plan, target_key, take stored_after, first, mut issued, mut changes_in,
+            mut touched)?
+        plan.ceiling += build.reads.charged
+    }
+    plan.ceiling -= build.reads.charged
+    failure_result_from_rep(pages.canonical_tree(mut plan.roots.collections))?
+    plan.next_node = issued - 1
+    Ok(())
+}
+
+fn apply_built_row(mut plan: catalog.SchemaPlan, target_key: Bytes, take stored_after: Option[
+    Bytes], first: u64, mut issued: u64, mut changes_in: List[transfer.CatchUpChange],
+    mut touched: List[transfer.Touch]) -> Result[(), Error] {
+    let stored_before = match pages.get_page_row(plan.roots.collections, target_key) {
+        Some(raw) => Some(failure_result_from_rep(types.copied(raw))?),
+        None => None,
+    }
+    if stored_before == stored_after {
+        return Ok(())
+    }
+    let seq = list.len(touched)
+    list.push(mut touched,
+        transfer.Touch(key: clone(target_key), seq: seq, prior: clone(stored_before)))
+    let old_value: Option[Arc[Bytes]] = match take stored_before {
+        Some(take raw) => {
+            if !plan.retained {
+                plan.live = int.saturating_sub(plan.live, txn.entry(target_key, raw))
+            }
+            Some(arc.new(take raw))
+        },
+        None => None,
+    }
+    let new_value: Option[Arc[Bytes]] = match take stored_after {
+        Some(take raw) => {
+            plan.live = int.saturating_add(plan.live, txn.entry(target_key, raw))
+            failure_result_from_rep(catalog.over_ceiling(plan.live, plan.ceiling))?
+            failure_result_from_rep(
+                pages.put_page_row(mut plan.roots.collections, target_key, raw, first, mut issued))?
+            Some(arc.new(take raw))
+        },
+        None => {
+            let _ = failure_result_from_rep(
+                pages.remove_page_row(mut plan.roots.collections, target_key, first, mut issued))?
+            None
+        },
+    }
+    list.push(mut changes_in, transfer.CatchUpChange(tree_key: clone(target_key),
+        before: take old_value, after: take new_value))
+    Ok(())
+}
+
+fn replay_seed(mut seed: SeedProgram, name: String, source: u32, target: u32, mut reads: RowLinks,
+    mut pass: RowPass, mut plan: catalog.SchemaPlan, keys: List[Bytes], mut changes_in: List[
+    transfer.CatchUpChange], mut touched: List[transfer.Touch]) -> Result[(), Error] {
+    let source_tree = if source < pass.first_table {
+        pages.share_page_tree(pass.base)
+    } else {
+        pages.share_page_tree(pass.staged)
+    }
+    let total = maintenance.collection_rows(source_tree, source)
+    plan.ceiling += seed.writes.charged
+    let mut pending: Map[Bytes, Option[Bytes]] = map.new()
+    for key in keys {
+        for take retired in forget_links(mut seed.writes, key)? {
+            map.insert(mut pending, take retired, None)
+        }
+    }
+    for key in keys {
+        let logical = failure_result_from_rep(catalog.logical_key(source, key))?
+        let Some(stored) = pages.get_page_row(source_tree, logical) else {
+            continue
+        }
+        let outputs = seed_values(seed, target, mut pass, plan, key, stored, reads.charged +
+            seed.writes.charged, total) ?=> |take why| prepared_read_error(name, total, take why)
+        let mut effects: List[Bytes] = list.new()
+        for (target_key, value) in outputs {
+            let destination: u32 = list.word_be(target_key, 0)
+            let slot: u64 = int.widen(destination - target)
+            let agrees = match map.get(pending, target_key) {
+                Some(Some(prior)) => prior == value,
+                Some(None) => true,
+                None => match pages.get_page_row(plan.roots.collections, target_key) {
+                    Some(prior) => prior == value,
+                    None => true,
+                },
+            }
+            if !agrees {
+                return Error(writer_conflict(seed, slot, total, target_key, key))
+            }
+            map.insert(mut pending, clone(target_key), Some(clone(value)))
+            list.push(mut effects, clone(target_key))
+        }
+        let room = int.saturating_sub(plan.ceiling, plan.live)
+        remember_points(mut reads, key, replace(mut pass.points, list.new()),
+            int.saturating_sub(room, seed.writes.charged))?
+        remember_points(mut seed.writes, key, take effects, int.saturating_sub(room,
+            reads.charged))?
+    }
+    let first = failure_result_from_rep(catalog.stamp_after(plan.next_node))?
+    let mut issued = first
+    plan.ceiling -= reads.charged + seed.writes.charged
+    let mut sorted: List[Bytes] = list.with_capacity(map.len(pending))
+    for (key, _) in pending {
+        list.push(mut sorted, clone(key))
+    }
+    list.sort(mut sorted, list.compare_bytes)
+    for target_key in sorted {
+        let value = option.unwrap(map.remove(mut pending, target_key))
+        apply_built_row(mut plan, target_key, take value, first, mut issued, mut changes_in,
+            mut touched)?
+    }
+    failure_result_from_rep(pages.canonical_tree(mut plan.roots.collections))?
+    plan.next_node = issued - 1
+    Ok(())
 }

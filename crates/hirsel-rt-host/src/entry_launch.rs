@@ -26,7 +26,7 @@ impl ServingStartup {
             stream.set_nonblocking(true)?;
         }
         Ok(Self::from_slots(
-            (control.into(), front.into()),
+            (control.into(), Some(front.into())),
             scratch.get(),
             metadata,
         ))
@@ -34,16 +34,21 @@ impl ServingStartup {
 
     /// Reached from a launch only through the directory operations table.
     pub(crate) fn from_slots(
-        (control, front): (OwnedFd, OwnedFd),
+        (control, front): (OwnedFd, Option<OwnedFd>),
         scratch: u64,
         metadata: &Metadata,
     ) -> Self {
+        let serving_fields = if front.is_some() {
+            metadata.serving_fields().into_boxed_slice()
+        } else {
+            Box::default()
+        };
         Self {
             control: Some(control).into(),
-            front: Some(front).into(),
+            front: front.into(),
             front_rights: FrontRights::from_launcher(),
             scratch: scratch.into(),
-            serving_fields: metadata.serving_fields().into_boxed_slice(),
+            serving_fields,
             fields_taken: false.into(),
         }
     }
@@ -505,46 +510,65 @@ pub fn prepare_hex<const N: usize>(text: &[u8]) -> io::Result<[u8; N]> {
 
 use crate::host::resolver::Resolver;
 
-type HostStreams = (OwnedFd, OwnedFd);
+pub(super) type HostStreams = (OwnedFd, Option<OwnedFd>);
 
 pub(crate) struct LaunchChannels {
     pub(super) resolver: Resolver,
-    pub(super) control: Option<HostStreams>,
+    pub(super) control: Option<OwnedFd>,
+    pub(super) front: Option<OwnedFd>,
 }
 
-pub(crate) fn receive_resolver_launch() -> Result<LaunchChannels, StartupError> {
+pub(crate) fn receive_resolver_launch(preparing: bool) -> Result<LaunchChannels, StartupError> {
     let resolver = Resolver::receive(super::startup::take_inherited)
         .map_err(|detail| StartupError::Malformed(LauncherService::Resolver, detail))?;
-    let control = receive_host_control(|| match resolver.lifecycle() {
+    let (control, front) = receive_host_control(preparing, || match resolver.lifecycle() {
         Some(stream) => Ok(stream?.into()),
         None => connected_stream(4),
     })?;
-    Ok(LaunchChannels { resolver, control })
+    Ok(LaunchChannels {
+        resolver,
+        control,
+        front,
+    })
 }
 
 #[cfg_attr(hirsel_runtime_size, optimize(size))]
-pub(super) fn receive_plain_launch() -> Result<LaunchChannels, StartupError> {
+pub(super) fn receive_plain_launch(preparing: bool) -> Result<LaunchChannels, StartupError> {
+    let (control, front) = receive_host_control(preparing, || connected_stream(4))?;
     Ok(LaunchChannels {
         resolver: Resolver::without_channel()
             .map_err(|detail| StartupError::Malformed(LauncherService::Resolver, detail))?,
-        control: receive_host_control(|| connected_stream(4))?,
+        control,
+        front,
     })
 }
 
 #[cfg_attr(hirsel_runtime_size, optimize(size))]
 fn receive_host_control(
+    preparing: bool,
     receive_control: impl FnOnce() -> io::Result<OwnedFd>,
-) -> io::Result<Option<HostStreams>> {
-    let Some(control) = std::env::var_os("HIRSEL_CONTROL_FD") else {
-        return Ok(None);
+) -> io::Result<(Option<OwnedFd>, Option<OwnedFd>)> {
+    // SAFETY: process startup is single-threaded before any worker spawns.
+    let control = unsafe { libc::getenv(c"HIRSEL_CONTROL_FD".as_ptr()) };
+    if control.is_null() {
+        return Ok((None, None));
+    }
+    // SAFETY: `getenv` returned a valid NUL-terminated string during single-threaded startup.
+    let valid = unsafe {
+        *control == b'4' as libc::c_char
+            && *control.add(1) == 0
+            && !libc::getenv(c"HIRSEL_HOST_PID".as_ptr()).is_null()
     };
-    if control != "4" || std::env::var_os("HIRSEL_HOST_PID").is_none() {
+    if !valid {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
-    Ok(Some((
-        receive_control()?,
-        connected_stream(hirsel_core_ids::launch::FRONT_SESSION_FD)?,
-    )))
+    let control = receive_control()?;
+    let front = if preparing {
+        None
+    } else {
+        Some(connected_stream(hirsel_core_ids::launch::FRONT_SESSION_FD)?)
+    };
+    Ok((Some(control), front))
 }
 
 #[cfg_attr(hirsel_runtime_size, optimize(size))]
@@ -554,25 +578,23 @@ fn connected_stream(slot: i32) -> io::Result<OwnedFd> {
     unsafe {
         let mut peer: libc::sockaddr_storage = std::mem::zeroed();
         let mut len = std::mem::size_of_val(&peer) as libc::socklen_t;
-        if libc::getpeername(slot, (&raw mut peer).cast(), &mut len) < 0 {
-            return Err(io::Error::last_os_error());
-        }
         let mut kind = 0i32;
-        let mut len = std::mem::size_of_val(&kind) as libc::socklen_t;
-        if libc::getsockopt(
-            slot,
-            libc::SOL_SOCKET,
-            libc::SO_TYPE,
-            (&raw mut kind).cast(),
-            &mut len,
-        ) < 0
+        let mut kind_len = std::mem::size_of_val(&kind) as libc::socklen_t;
+        let flags = if libc::getpeername(slot, (&raw mut peer).cast(), &mut len) < 0
+            || libc::getsockopt(
+                slot,
+                libc::SOL_SOCKET,
+                libc::SO_TYPE,
+                (&raw mut kind).cast(),
+                &mut kind_len,
+            ) < 0
         {
-            return Err(io::Error::last_os_error());
-        }
-        if i32::from(peer.ss_family) != libc::AF_UNIX || kind != libc::SOCK_STREAM {
+            -1
+        } else if i32::from(peer.ss_family) != libc::AF_UNIX || kind != libc::SOCK_STREAM {
             return Err(io::Error::from_raw_os_error(libc::EINVAL));
-        }
-        let flags = libc::fcntl(slot, libc::F_GETFL);
+        } else {
+            libc::fcntl(slot, libc::F_GETFL)
+        };
         if flags < 0 || libc::fcntl(slot, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
             return Err(io::Error::last_os_error());
         }

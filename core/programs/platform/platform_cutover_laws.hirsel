@@ -58,9 +58,9 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
         version: 2u64, store_hi: 1u64, store_lo: 2u64, release: release_two(), ready_ns: 0u64,
         ingress_sockets: 0u64, read: cutover_read(2u64), describe: list.new())))
     let notice: launcher.Event = Placed(clone(old3), PlaceWriteAck(0u64))
-    let stale: launcher.Event = CutoverResult(clone(old3), launcher.Attempt(hi: attempt.hi ^ 1u64,
-        lo: attempt.lo), PlaceInstalled(2u64, true))
-    for ev in[cached_open, notice, stale] {
+    let stale: launcher.Event = CutoverResult(clone(old3),
+        launcher.Attempt(hi: attempt.hi ^ 1u64, lo: attempt.lo), PlaceInstalled(2u64, true))
+    for ev in [cached_open, notice, stale] {
         let more = apply(mut e, Got(clone(ev)))
         for take req in more {
             list.push(mut resume, take req)
@@ -282,5 +282,160 @@ fn aborted_candidate_never_receives_a_serving_route(c: Clock, rnd: Random) -> Re
     expect(accepted_candidate, "candidate did not receive Store acceptance")
     expect(is_dirty(host_case, "g", 1u64), "abort changed the catalog's serving generation")
     expect(selected_old, "Ready did not select OLD for ingress")
+    Ok(())
+}
+
+// A real Begin, admission and assembly through the first row import. The
+// preparer stays alive on its private control socket while OLD serves.
+fn row_deploy(c: Clock, rnd: Random, rounds: u64) -> (Rig, launcher.Child, launcher.Child) waits {
+    let mut config = settings(Some(4u64), Some(1000u64))
+    config.operator = Some(OperatorSettings(admission_ms: None, cutover_pause_ms: Some(87),
+        source_bytes: None, manifest_bytes: None, diagnostics_bytes: None, reply_bytes: None,
+        workload_page: None, event_retention: None, event_page: None))
+    config.evolve = Some(EvolveSettings(pause_rows: Some(2), rounds: Some(rounds)))
+    let mut r = rig_on(result.unwrap(
+        store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings()))), rnd, launcher.fake(), config,
+        Now(wall_ms: T0, mono_ns: SECOND_NS))
+    add(mut r, "g", "t")
+    op_wake(mut r, "g")
+    answer_opened(mut r, "g", 1)
+    let old = last(r, "g")
+    to_export(mut r, old, preview_answer(image_two(), release_two()))
+    old_says(mut r, old, PlaceExported(1, "export-1"))
+    let child = helper_child(old, PrepareMode(r.a, "export-1", list.new()))
+    row_says(mut r, child, RowsReady(operator.no_triggers()))
+    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(
+        digest: digest_of(list.new()), changes: list.new(), plan_digest: image_two())))
+    (take r, old, child)
+}
+
+fn row_says(mut r: Rig, c: launcher.Child, take reply: runner.RowReply) waits {
+    old_says(mut r, c, PlaceRows(plan_bytes(reply)))
+}
+
+fn expect_row_order(r: Rig, c: launcher.Child, take expected: runner.RowCommand) {
+    match r.asked[list.len(r.asked) - 1] {
+        Command(who, HostRows(raw)) => expect(
+            launcher.same_child(who, c) && raw == plan_bytes(expected),
+            "wrong row command or recipient"),
+        _ => fail("missing row command"),
+    }
+}
+
+fn evaluated(mut r: Rig, child: launcher.Child, count: u64, take key: Bytes, applied: bool) waits {
+    let mut heat: List[(Bytes, u64)] = list.new()
+    list.push(mut heat, (clone(key), count))
+    row_says(mut r, child, RowsEvaluated(store.RowRound(changed: 1, dirty: count, hot_key: take key,
+        fan_in: count, readers: take heat, applied: applied)))
+}
+
+@test
+fn row_pause_hot_releases_old(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let (take base, old, child) = row_deploy(c, rnd, 4)
+    let mut r = take base
+    expect_row_order(r, old, AdvanceRows(None))
+    row_says(mut r, old, TailReady(2))
+    expect_row_order(r, child, EvaluateRows(None))
+    evaluated(mut r, child, 2, bytes_of(1, 10), true)
+    expect_row_order(r, old, ApplyRows)
+    row_says(mut r, old, RowsApplied)
+    expect_row_order(r, old, AdvanceRows(Some(87)))
+    row_says(mut r, old, TailReady(3))
+    expect_row_order(r, child, EvaluateRows(Some(2)))
+    evaluated(mut r, child, 5, bytes_of(1, 11), false)
+    expect_row_order(r, old, ResumeRows)
+    row_says(mut r, old, RowsResumed)
+    expect_row_order(r, child, EvaluateRows(None))
+    evaluated(mut r, child, 5, bytes_of(1, 11), true)
+    expect_row_order(r, old, ApplyRows)
+    row_says(mut r, old, RowsApplied)
+    expect_row_order(r, old, AdvanceRows(None))
+    row_says(mut r, old, TailReady(4))
+    evaluated(mut r, child, 4, bytes_of(1, 10), true)
+    row_says(mut r, old, RowsApplied)
+    expect(asked_of(r, 2) == 0 && asked_of(r, 3) == 1, "Hot reached cutover or omitted abort")
+    finish(mut r, child, Code(0i32), None)
+    old_says(mut r, old, PlaceAborted)
+    expect(failed_with(r, "Hot(0x0a)") && is_dirty(r, "g", 1) && rooted_at(r, image(), 1),
+        "Hot lost the hottest lookup or changed OLD")
+    Ok(())
+}
+
+@test
+fn row_drift_reprepares_without_pause(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let (take base, old, child) = row_deploy(c, rnd, 6)
+    let mut r = take base
+    row_says(mut r, old, TailReady(2))
+    evaluated(mut r, child, 1, bytes_of(1, 8), true)
+    row_says(mut r, old, RowsApplied)
+    expect_row_order(r, old, AdvanceRows(Some(87)))
+    row_says(mut r, old, TailReady(3))
+    row_says(mut r, child, RoundDrift)
+    expect_row_order(r, old, ResetRows)
+    row_says(mut r, old, RowsReset)
+    expect_row_order(r, child, EndRows)
+    finish(mut r, child, Code(0i32), None)
+    let mut exports = 0u64
+    for q in r.asked {
+        if let Command(who, HostExport(_, paused)) = q {
+            expect(launcher.same_child(who, old) && !paused, "row Drift rebuilt under the pause")
+            exports += 1
+        }
+    }
+    expect(exports == 2 && asked_of(r, 2) == 0 && still_preparing(r),
+        "row Drift failed to return to preparing")
+    old_says(mut r, old, PlaceExported(3, "export-2"))
+    row_says(mut r, child, RowsReady(operator.no_triggers()))
+    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(
+        digest: digest_of(list.new()), changes: list.new(), plan_digest: image_two())))
+    row_says(mut r, old, TailReady(4))
+    evaluated(mut r, child, 1, bytes_of(1, 8), true)
+    row_says(mut r, old, RowsApplied)
+    row_says(mut r, old, TailReady(5))
+    expect_row_order(r, child, EvaluateRows(Some(2)))
+    evaluated(mut r, child, 2, bytes_of(1, 8), true)
+    row_says(mut r, old, RowsApplied)
+    expect_row_order(r, child, EndRows)
+    finish(mut r, child, Code(0i32), None)
+    expect(asked_of(r, 2) == 1 && launcher.forwards(r.f) == 1,
+        "bounded paused round failed to reach cutover")
+    answer(mut r, old, PlaceDrift)
+    let mut unpaused = false
+    for q in r.asked {
+        if let Command(who, HostExport(attempt, held)) = q {
+            unpaused = launcher.same_child(who, old) && !held && attempt != attempt_bytes(r.a)
+        }
+    }
+    expect(unpaused && still_preparing(r) && rooted_at(r, image(), 1),
+        "a drift at the cut did not restart outside the pause")
+    Ok(())
+}
+
+@test
+fn row_renewal_and_interrupted_reset(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let (take base, old, child) = row_deploy(c, rnd, 1)
+    let mut r = take base
+    row_says(mut r, old, FullExport(2, "export-2"))
+    expect(asked_of(r, 1) == 1 && asked_of(r, 3) == 1 && asked_of(r, 2) == 0,
+        "an exhausted renewal started another prepare")
+    finish(mut r, child, Code(0i32), None)
+    old_says(mut r, old, PlaceAborted)
+    expect(failed_with(r, "Hot(source writes or renewals)") && rooted_at(r, image(), 1),
+        "a renewal did not spend the last round")
+    let (take another, serving, worker) = row_deploy(c, rnd, 4)
+    let mut lost_worker = take another
+    row_says(mut lost_worker, serving, TailReady(2))
+    evaluated(mut lost_worker, worker, 1, bytes_of(1, 8), true)
+    row_says(mut lost_worker, serving, RowsApplied)
+    row_says(mut lost_worker, serving, TailReady(3))
+    row_says(mut lost_worker, worker, RoundDrift)
+    expect_row_order(lost_worker, serving, ResetRows)
+    finish(mut lost_worker, worker, Code(0i32), None)
+    row_says(mut lost_worker, serving, RowsReset)
+    old_says(mut lost_worker, serving, PlaceAborted)
+    expect(asked_of(lost_worker, 1) == 1 && asked_of(lost_worker, 3) == 1 && failed_with(
+        lost_worker, "prepare child ended during catch-up") && rooted_at(lost_worker, image(), 1),
+        "worker exit raced the pause release")
     Ok(())
 }

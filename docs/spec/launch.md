@@ -856,8 +856,9 @@ the deploy before anything is touched. The preview, the prepare child and the cu
 the attempt's one assembly record: the preview runs that record's image with the recipe's
 `n_place` and grant bindings; the prepare child is given that image's digest; and before the
 host accepts the import it checks that the prepared target's `Describe` and release record are
-the ones the preview reported for that record. OLD's first drift is retried once and keeps the
-record: the deploy row returns to `Preparing` at a fresh attempt, OLD exports again under its
+the ones the preview reported for that record. For a prepared row build, OLD releases the write pause on drift. The host counts the
+restart against `evolve.rounds` and exports while OLD serves. For other plans OLD's first
+drift is retried once and keeps the record: the deploy row returns to `Preparing` at a fresh attempt, OLD exports again under its
 original [`host.operator.cutover_pause_ms`](../launch-settings.md#host-operator-cutover-pause-ms), the prepare child and import run again with the preview's `Describe` and
 release, and once the discarded candidate has ended the new one starts at a new generation; that cutover keeps the original pause
 deadline. A drift of the retried attempt fails the deploy (`drift`). The row records that the

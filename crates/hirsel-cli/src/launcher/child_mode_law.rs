@@ -1,7 +1,6 @@
 /// `child_mode_authority`, launcher half (launch.md "Child modes"): the serving child holds
-/// its endpoint on 4 and its Front on 7 and no listener; no other mode holds a
-/// descriptor past 2; no child holds the control socket; a prepare child is pointed at its
-/// export directory in the group's scratch; describe and preview answer on standard output.
+/// its endpoint on 4 and its Front on 7. A prepare child holds only the private
+/// round endpoint and its export directory. Describe and preview answer on standard output.
 #[test]
 fn child_mode_authority() {
     // Darwin can report inode zero for the first Unix socket it stats. Check each
@@ -20,13 +19,28 @@ front.sendall(b"place ready")
 print("connected Front stream")
 ' >> "$out" 2>&1
 "#;
+    let prepare_socket = r#"
+python3 -c '
+import socket, struct
+from pathlib import Path
+endpoint = socket.socket(fileno=4)
+assert endpoint.family == socket.AF_UNIX
+endpoint.getpeername()
+endpoint.sendall(Path("rows-ready").read_bytes())
+length = endpoint.recv(4, socket.MSG_WAITALL)
+command = length + endpoint.recv(struct.unpack("<I", length)[0], socket.MSG_WAITALL)
+assert command == Path("row-command").read_bytes()
+endpoint.sendall(Path("row-answer").read_bytes())
+print("connected prepare endpoint")
+' >> "$out" 2>&1
+"#;
     // Each stand-in writes its inherited descriptors 3-9 with what they are, then its
     // arguments, to fds-<name>. The serving child also reports its socket roles.
     let report = |name: &str| {
-        let sockets = if name == "serving" {
-            serving_sockets
-        } else {
-            ""
+        let sockets = match name {
+            "serving" => serving_sockets,
+            "prepare" => prepare_socket,
+            _ => "",
         };
         format!(
             "out=\"$PWD/fds-{name}\"; : > \"$out\"\nfor n in 3 4 5 6 7 8 9; do {}; done\n{sockets}\necho \"args $* worker=${{HIRSEL_LAUNCH_COMPILER-unset}}\" >> \"$out\"",
@@ -77,13 +91,31 @@ print("connected Front stream")
     let events = rig.until(|e| ended(e, &previewing));
     answer_before_end(&events, previewing, old);
     let preparing = role(Role::Prepare(attempt(3)));
+    let ready = HostReply::Rows(vec![1]);
+    let command = HostCommand::Rows(vec![2]);
+    let completed = HostReply::Rows(vec![3]);
+    for (name, value) in [("rows-ready", &ready), ("row-answer", &completed)] {
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, value).unwrap();
+        fs::write(work.join(name), bytes).unwrap();
+    }
+    let mut bytes = Vec::new();
+    write_frame(&mut bytes, &command).unwrap();
+    fs::write(work.join("row-command"), bytes).unwrap();
     rig.ask(launch(
         3,
         &work,
         Mode::Prepare(attempt(3), "export-1".into(), vec![0xf0]),
     ));
-    rig.until(|e| ended(e, &preparing));
-    for name in ["describe", "preview", "prepare"] {
+    rig.until(|events| events.contains(&Event::Placed(preparing.clone(), ready.clone())));
+    rig.ask(Request::Command(preparing.clone(), command));
+    let events = rig.until(|e| ended(e, &preparing));
+    assert!(events.contains(&Event::Placed(preparing.clone(), completed)));
+    let lines = held("prepare");
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines[0].starts_with("4 socket:["));
+    assert_eq!(lines[1], "connected prepare endpoint");
+    for name in ["describe", "preview"] {
         let lines = held(name);
         assert!(
             lines.len() == 1 && lines[0].starts_with("args "),
@@ -93,7 +125,7 @@ print("connected Front stream")
     let export = rig.launcher.scratch_of(&group()).join("export-1");
     let attempt_hex = "03".to_owned() + &"00".repeat(7) + "03" + &"00".repeat(7);
     let image_hex = "03".repeat(32);
-    assert!(held("prepare")[0].ends_with(&format!(
+    assert!(lines[2].ends_with(&format!(
         "--hirsel-prepare {} {attempt_hex} {image_hex} f0 worker=unset",
         export.display()
     )));

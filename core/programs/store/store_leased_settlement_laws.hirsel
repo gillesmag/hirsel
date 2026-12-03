@@ -41,11 +41,11 @@ fn leased_activate(mut db: Db) -> Result[(), Error] waits {
 }
 
 // The release redeclares `leased` unchanged and rewrites 1 to 11 and 3 to 33.
-fn leased_stage(source: Preparation) -> Result[StagedMigration, Error] {
+fn leased_stage(source: Preparation) -> Result[StagedMigration, Error] waits {
     let mut d = declare_export(source)?
     let declared = declare_table(mut d, "leased", std.codec.key_u64(), std.codec.of_u64())?
     let _ = finish(mut d, take declared)?
-    let mut staged = finish_export_declaration(source, take d)?
+    let mut staged = finish_export_declaration(source, take d, install_fixture_bytes(32, 4))?
     let rows = catalog_handle(source.db.store, staged.plan.schema.roots.catalog, "leased",
         std.codec.key_u64(), std.codec.of_u64())?
     stage_rewrite(mut staged, rows, 1, 11u64)?

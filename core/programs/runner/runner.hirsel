@@ -262,12 +262,12 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         None => wire_publisher_allowance(settings, p.publisher_bytes)?,
     }
     let app_bytes = place_http_server_bytes(p.http) ?=> hosting_shortage
-    let PlaceRun(startup: take startup, backing: take backing, check_seat: check_seat,
-        selection: selection, schema: schema, session: take supplied_config, max_sessions: limit,
-        proxies: take proxies, listen: take listen, net: net, tasks: tasks, clock: clock,
-        random: random, telemetry: telemetry, stop: stop_config, wire: take supplied_wire,
-        grants: take place_grants, triggers: take trigger_config, idle: configured_idle,
-        http: take app_http, members: take granted_members, ..) = take p
+    let PlaceRun(startup: take startup, backing: take backing, sizes: take store_sizes,
+        check_seat: check_seat, selection: selection, schema: schema, session: take supplied_config,
+        max_sessions: limit, proxies: take proxies, listen: take listen, net: net, tasks: tasks,
+        clock: clock, random: random, telemetry: telemetry, stop: stop_config,
+        wire: take supplied_wire, grants: take place_grants, triggers: take trigger_config,
+        idle: configured_idle, http: take app_http, members: take granted_members, ..) = take p
     let mut local_handles = take granted_members
     let mut wire_config = take supplied_config
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
@@ -298,8 +298,10 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         H]) = channel.new(1u64)
     let (pool_to, pool_from): (Sender[SessionPool[WireSession[G]]], Receiver[SessionPool[
         WireSession[G]]]) = channel.new(1u64)
-    let hosting = start_host_control(take lifecycle, tasks, clock, n_place, head_to, to, none(
-        stop))?
+    let reader_bytes = add_place_bytes(n_place,
+        host_transfer_bytes(backing, store_sizes) ?=> hosting_shortage) ?=> hosting_shortage
+    let hosting = start_host_control(take lifecycle, tasks, clock, n_place, reader_bytes, head_to,
+        to, none(stop))?
     let first_write = match hosting {
         Some(host) => Some(channel.sender(host.ack)),
         None => None
@@ -968,6 +970,7 @@ pub type CutoverWork: send {
 }
 
 type WritePause {
+    rows: bool,
     deadline: u64,
     attempt: Bytes,
     deadline_task: Task[()],
@@ -1090,49 +1093,10 @@ fn start_write_pause(mut pause: Option[WritePause], take work: CutoverWork, cont
     }
     let timer = std.clock.alarm(control.tasks, control.clock, deadline, control.head_to,
         PauseDeadline(deadline))
-    pause = Some(WritePause(deadline: deadline, attempt: take attempt, deadline_task: take timer,
-        work: Some(take work)))
+    pause = Some(WritePause(rows: false, deadline: deadline, attempt: take attempt,
+        deadline_task: take timer, work: Some(take work)))
     let _ = channel.send(control.events, WritesPaused)
     Ok(())
-}
-
-fn pause_expires(pause: Option[WritePause], now: u64) -> bool {
-    match pause {
-        Some(active) => now >= active.deadline,
-        None => false
-    }
-}
-
-fn retry_export(mut pause: Option[WritePause], attempt: Bytes) -> Result[(), store.DeployError] {
-    let Some(take previous) = replace(mut pause, None) else {
-        return Error(Expired)
-    }
-    let mut active = take previous
-    let outcome: Result[(), store.DeployError] = if none(active.work) {
-        active.attempt = clone(attempt)
-        Ok(())
-    } else {
-        Error(AttemptBusy)
-    }
-    pause = Some(take active)
-    outcome
-}
-
-fn pause_has_work(pause: Option[WritePause]) -> bool {
-    match pause {
-        Some(active) => !none(active.work),
-        None => false
-    }
-}
-
-fn abort_matches(held: Bytes, attempt: Bytes, retry_of: Option[Bytes]) -> bool {
-    if held == attempt {
-        return true
-    }
-    match retry_of {
-        Some(previous) => held == previous,
-        None => false,
-    }
 }
 
 fn end_write_pause(mut db: store.Db, mut pause: Option[WritePause], control: HeadDrain,
@@ -1140,7 +1104,7 @@ fn end_write_pause(mut db: store.Db, mut pause: Option[WritePause], control: Hea
     if let Some(take active) = replace(mut pause, None) {
         let WritePause(attempt: take id, deadline_task: take timer, work: take work, ..) =
             take active
-        let _ = take timer
+        let _ = task.cancel_join(take timer)
         store.release_export(mut db, id)
         if let Some(CutoverWork(result_to: host_result, ..)) = take work {
             let _ = channel.try_send(host_result, Error(take why))
@@ -1184,7 +1148,11 @@ fn pause_progress[G: send, H: shareable + inert + send](mut head: Head[G, H], mu
         },
         Error(Drift) => {
             latest.publish(control.cut.root, arc.share(control.cut.stopped))
+            let row_build = active.rows
             pause = Some(take active)
+            if row_build {
+                end_write_pause(mut head.db, mut pause, control, Drift)
+            }
             let _ = channel.try_send(host_result, Error(Drift))
             Ok(false)
         },

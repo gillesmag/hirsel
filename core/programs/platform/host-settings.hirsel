@@ -2,6 +2,7 @@ pub type Settings: cross {
     max_places: Option[u64],
     idle_ms: Option[u64],
     operator: Option[OperatorSettings],
+    evolve: Option[EvolveSettings],
     restart: Option[RestartSettings],
     gc: Option[GcSettings],
     places: Option[PlacesSettings],
@@ -21,6 +22,11 @@ pub type OperatorSettings: cross {
     workload_page: Option[u64],
     event_retention: Option[u64],
     event_page: Option[u64],
+}
+
+pub type EvolveSettings: cross {
+    pause_rows: Option[u64],
+    rounds: Option[u64],
 }
 
 pub type RestartSettings: cross {
@@ -63,6 +69,10 @@ pub const DEFAULT_IDLE_MS: u64 = 30000
 pub const DEFAULT_ADMISSION_MS: u64 = 600000
 
 pub const DEFAULT_CUTOVER_PAUSE_MS: u64 = 2000
+
+pub const DEFAULT_EVOLVE_PAUSE_ROWS: u64 = 4096
+
+pub const DEFAULT_EVOLVE_ROUNDS: u64 = 4
 
 pub const DEFAULT_SOURCE_BYTES: u64 = 4194304
 

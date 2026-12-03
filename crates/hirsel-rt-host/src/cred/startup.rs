@@ -9,7 +9,7 @@ pub struct GrantOperations {
     pub(crate) check_settings: fn() -> std::io::Result<()>,
     pub(crate) bind: crate::entry::BindRecord<Granted>,
     pub(crate) receive_launch:
-        fn() -> Result<crate::entry::LaunchChannels, crate::entry::StartupError>,
+        fn(bool) -> Result<crate::entry::LaunchChannels, crate::entry::StartupError>,
     /// Whether a grant's source names its STS endpoint by DNS, which only the
     /// launcher's resolver answers.
     pub(crate) needs_resolver: fn(&[u8]) -> bool,

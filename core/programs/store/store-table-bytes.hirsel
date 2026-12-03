@@ -413,10 +413,11 @@ fn look_table_prepare(mut l: Lookup, store_id: StoreId, id: u32, kind: ReadKind)
 fn look_table_finish(mut l: Lookup, id: u32, kind: ReadKind, logical: Bytes, staged: bool) ->
     Result[Option[Arc[Bytes]], Error] {
     observe_evolution_lookup(mut l, id, kind, list.slice(logical, 4, list.len(logical)))?
+    note_read(mut l, logical)?
     let tree = if staged {
-        view l.scope.staged.collections
+        lookup_tree(l, id)
     } else {
-        view l.scope.base.collections
+        view l.pass.base
     }
     match pages.get_page_row(tree, logical) {
         Some(raw) => Ok(Some(arc.new(failure_result_from_rep(types.copied(raw))?))),
@@ -505,8 +506,7 @@ fn declare_table_finalize(mut d: Declare, lookup_key: Bytes, id: u32, tag: catal
 type EvolvePlan =
     EvolveNone
     | EvolveCompact(indexes.Catalog, u16, u16)
-    | EvolveHops(indexes.Catalog, u16, own[send] fn(mut LookupReads, Bytes, Bytes) -> Result[Option[
-        (Bytes, Bytes)], types.Failure])
+    | EvolveHops(indexes.Catalog, u16, RowConverter)
 
 fn evolve_stored_plan(mut d: Declare, name: String, lookup_key: Bytes, declared: Bytes,
     take line: List[DeclaredHop], compacted: bool) -> Result[EvolvePlan, Error] {
@@ -526,8 +526,7 @@ fn evolve_stored_plan(mut d: Declare, name: String, lookup_key: Bytes, declared:
     let number = c.next
     let value_limit = d.plan.schema.value_limit
     if !at_declared {
-        let mut readable: List[(own[send] fn(mut LookupReads, Bytes) -> Result[Bytes,
-            types.Failure], u64)] = list.new()
+        let mut readable: List[(HopStep, u64)] = list.new()
         for slot in 0u64 .. list.len(line) {
             if let Some(take reads) = (line[slot].entry)(c) {
                 list.push(mut readable, (take reads, slot))
@@ -550,8 +549,7 @@ fn evolve_stored_plan(mut d: Declare, name: String, lookup_key: Bytes, declared:
                     }
                 }
             }
-            let mut steps: List[own[send] fn(mut LookupReads, Bytes) -> Result[Bytes,
-                types.Failure]] = list.new()
+            let mut steps: List[HopStep] = list.new()
             let mut held: List[Option[DeclaredHop]] = list.new()
             for take hop in take line {
                 list.push(mut held, Some(take hop))
@@ -562,12 +560,11 @@ fn evolve_stored_plan(mut d: Declare, name: String, lookup_key: Bytes, declared:
                 }
                 list.push(mut steps, take step)
             }
-            let convert: own[send] fn(mut LookupReads, Bytes, Bytes) -> Result[Option[(Bytes,
-                Bytes)], types.Failure] = fn(mut observed: LookupReads, key: Bytes,
-                stored: Bytes) -> Result[Option[(Bytes, Bytes)], types.Failure] {
-                let mut carried = keyed_run(key, first(mut observed, stored))?
+            let convert: RowConverter = fn(mut pass: RowPass, key: Bytes, stored: Bytes) -> Result[
+                Option[(Bytes, Bytes)], types.Failure] {
+                let mut carried = keyed_run(key, first(mut pass, stored))?
                 for step in steps {
-                    carried = keyed_run(key, step(mut observed, carried))?
+                    carried = keyed_run(key, step(mut pass, carried))?
                 }
                 Ok(Some((types.copied(key)?, tag_value(number, carried, value_limit)?)))
             }
@@ -587,8 +584,8 @@ fn evolve_stored_plan(mut d: Declare, name: String, lookup_key: Bytes, declared:
 }
 
 fn evolve_stored_commit(mut d: Declare, name: String, lookup_key: Bytes, c: indexes.Catalog,
-    number: u16, declared: Bytes, take cause: String, take rewrite: own[send] fn(mut LookupReads,
-    Bytes, Bytes) -> Result[Option[(Bytes, Bytes)], types.Failure]) -> Result[(), Error] {
+    number: u16, declared: Bytes, take cause: String, take rewrite: RowConverter) -> Result[(),
+    Error] {
     let staged = stage_incarnation(mut d.plan, Rewrite(from: c.id,
         from_key: failure_result_from_rep(
         catalog.catalog_key_handle(failure_result_from_rep(types.copied(lookup_key))?))?,

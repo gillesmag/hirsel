@@ -417,13 +417,13 @@ fn l102_owner3_names(db: Db) -> List[String] {
 }
 
 // The child's release for (c)'s second row: OLD's schema, redeclared.
-fn l102_lease_stage(source: Preparation, tasks: Tasks) -> Result[StagedMigration, Error] {
+fn l102_lease_stage(source: Preparation, tasks: Tasks) -> Result[StagedMigration, Error] waits {
     let mut decl = declare_export(source)?
     let rows_decl = declare_table(mut decl, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let _ = finish(mut decl, take rows_decl)?
     let other_decl = declare_table(mut decl, "other", std.codec.key_u64(), std.codec.of_u64())?
     let _ = finish(mut decl, take other_decl)?
-    finish_export_declaration(source, take decl)
+    finish_export_declaration(source, take decl, install_fixture_bytes(32, 4))
 }
 
 // OLD under an export lease with a kept import, then a hot build refused past

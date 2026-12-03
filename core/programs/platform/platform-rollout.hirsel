@@ -354,8 +354,9 @@ fn start_cold_class_install(mut h: Host, name: String, dirty: bool, mut out: Lis
                 old_binding: None, old_claim: claim_for_generation(selected, gen), cold_due: None,
                 binding: None, new_retained: retains(selected, env.2.assembly), digest: list.new(),
                 release: list.new(), activation: 0u64, old: gen, candidate: 0u64,
-                outcome: ColdInstalling(due), cutover_pause_ms: 0u64, describe: list.new(),
-                retry_of: None, fetch_ns: None, assemble_ns: None, preview: operator.no_preview())
+                outcome: ColdInstalling(due), cutover_pause_ms: 0u64, row_history: None,
+                describe: list.new(), retry_of: None, fetch_ns: None, assemble_ns: None,
+                preview: operator.no_preview())
             put_deploy(mut tx, env.0, env.1, d, StoreClass)?
             Ok(d)
         })

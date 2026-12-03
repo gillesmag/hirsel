@@ -162,6 +162,22 @@ Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 2000 
 
 Binds the pause in the durable deploy row. A retry uses the same pause.
 
+<a id="evolve-pause-rows"></a>
+
+## `evolve.pause_rows`
+
+Accepts a `u64` in source rows from 0 through 18446744073709551615. Defaults to 4096 source rows.
+
+Maximum dirty source rows a prepared deployment may evaluate while writes are paused.
+
+<a id="evolve-rounds"></a>
+
+## `evolve.rounds`
+
+Accepts a `u64` in rounds from 1 through 18446744073709551615. Defaults to 4 rounds.
+
+Maximum catch-up attempts for a prepared row build, counting renewals and drift.
+
 <a id="host-operator-source-bytes"></a>
 
 ## `host.operator.source_bytes`

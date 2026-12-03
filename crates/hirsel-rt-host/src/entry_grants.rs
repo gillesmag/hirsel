@@ -164,7 +164,7 @@ impl ExecutionGrants {
             .map(OwnedFd::try_clone)
             .transpose()
             .map_err(startup)?;
-        let (control, places, scratch) = match scope.serving {
+        let (control, front, places, scratch) = match scope.serving {
             Some(serving) => {
                 for stream in [&serving.front, &serving.control] {
                     stream.peer_addr().map_err(startup)?;
@@ -174,12 +174,13 @@ impl ExecutionGrants {
                     stream.peer_addr().map_err(startup)?;
                 }
                 (
-                    Some((serving.control.into(), serving.front.into())),
+                    Some(serving.control.into()),
+                    Some(serving.front.into()),
                     serving.places.map(OwnedFd::from),
                     Some(serving.scratch),
                 )
             }
-            None => (None, None, None),
+            None => (None, None, None, None),
         };
         let scope = Scope {
             args: scope.args,
@@ -195,6 +196,7 @@ impl ExecutionGrants {
             resolver,
             seat: seat.map(|seat| hirsel_rt_kernel::installed::Installed::new(Box::new(seat))),
             control,
+            front,
             scratch,
             exec: None,
             terminal: [false; 3],

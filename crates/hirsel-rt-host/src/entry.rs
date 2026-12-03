@@ -39,15 +39,11 @@ use hirsel_rt_kernel::{
     process::{Config, Entry, View},
     provider::{Buffer, IoError, Outcome, Provider, Request},
 };
-use std::{
-    ffi::OsStr,
-    io,
-    os::{
-        fd::{AsRawFd, OwnedFd},
-        unix::ffi::OsStrExt,
-    },
-    path::Path,
-};
+use std::ffi::OsStr;
+use std::io;
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 
 /// # Safety
 /// The context and handle meet `hirsel_core_capability_provider`'s contract.
@@ -235,7 +231,7 @@ pub unsafe extern "C" fn hirsel_core_launch_word(
 /// Installs a serving launch's startup on the Execution that runs it.
 pub(crate) type InstallServing =
     fn(&hirsel_rt_kernel::run_stop::Execution, std::sync::Arc<ServingStartup>) -> io::Result<()>;
-pub(crate) type ServingSlots = fn((OwnedFd, OwnedFd), u64, &Metadata) -> ServingStartup;
+pub(crate) type ServingSlots = fn(launch_options::HostStreams, u64, &Metadata) -> ServingStartup;
 
 pub use crate::runner_bindings::ServingExecution;
 
@@ -328,6 +324,7 @@ impl OsProcess {
                 resolver: broker,
                 seat,
                 control: host_control,
+                front: host_front,
                 scratch,
                 exec,
                 terminal,
@@ -567,18 +564,20 @@ impl OsProcess {
                 handle: 0,
                 terminal: false,
             });
-            let host = host_control
-                .zip(host_scratch)
-                .map(|(streams, (handle, ops))| {
+            let host = match (host_control, host_scratch) {
+                (Some(control), Some((handle, ops))) => {
                     metadata.push(Grant {
                         kind: DIR,
                         provider: provider_pointer,
                         handle,
                         terminal: false,
                     });
+                    let streams = (control, host_front);
                     let startup = (ops.serving_startup)(streams, metadata.len() as u64, &launch);
-                    (std::sync::Arc::new(startup), ops.install_serving)
-                });
+                    Some((std::sync::Arc::new(startup), ops.install_serving))
+                }
+                _ => None,
+            };
             let metadata = metadata.into_boxed_slice();
             let config = Config {
                 root_limit: input.root_limit,

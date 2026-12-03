@@ -192,11 +192,11 @@ pub fn prepare_deploy[G: send, H: shareable + inert + send](p: PrepareConfig[G, 
     if list.len(digest) != 32 || digest != p.image_digest || launch_env().revision.size == 0u64 {
         return Error(Identity)
     }
-    prepare_export(p, mut source)
+    prepare_export(p, mut source, lifecycle_session())
 }
 
 fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
-    mut source: store.Preparation) -> Result[(), PrepareError] waits {
+    mut source: store.Preparation, take control: Option[Socket]) -> Result[(), PrepareError] waits {
     // §3.4 Completion witness: remove any stale unwitnessed PREPARED before preparing.
     let _ = host.remove(p.scratch, "PREPARED")
     let old = prepare_old_entries(source)?
@@ -218,8 +218,8 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
         Error(take problem) => return Error(Open(migrate_refused(declaration, take problem))),
     }
     complete_migration(mut declaration) ?=> |take problem| Open(take problem)
-    let mut staged = store.finish_export_declaration(source, take declaration) ?=> |problem| Open(
-        Migrate(problem))
+    let mut staged = store.finish_export_declaration(source, take declaration,
+        p.image_digest) ?=> |problem| Open(Migrate(problem))
     store.validate_export_migration(source, staged) ?=> |problem| Open(Migrate(problem))
     let (take description, take record) = prepare_activation(registered, p.n_place,
         prepare_open_result(store.describe_declarations(p.clock, p.schema))?) ?=> |problem| Open(
@@ -255,7 +255,41 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
         return Ok(())
     }
     prepare_result(
-        store.write_prepared(mut source, staged, p.scratch, take target, take plan_digest))
+        store.write_prepared(mut source, staged, p.scratch, take target, take plan_digest))?
+    if store.builds_rows(staged) {
+        let Some(take stream) = take control else {
+            return Error(Deploy(ExportMismatch))
+        }
+        return prepare_row_rounds(take stream, p, mut source, mut staged, take report)
+    }
+    Ok(())
+}
+
+fn prepare_row_rounds[G: send, H: shareable + inert + send](take stream: Socket, p: PrepareConfig[G,
+    H], mut source: store.Preparation, mut staged: store.StagedMigration,
+    take report: TriggerReport) -> Result[(), PrepareError] waits {
+    let (take incoming, take outgoing) = net.split(take stream)
+    let mut input = take incoming
+    let mut output = take outgoing
+    if !send_control(mut output, row_reply(RowsReady(take report))) {
+        return Error(Deploy(ExportMismatch))
+    }
+    while let Some(HostFrame(HostRows(take body))) = read_control(mut input, p.n_place, false) {
+        let reply = match decode_row_command(body) {
+            Some(EndRows) => return Ok(()),
+            Some(EvaluateRows(take cap)) => match store.catch_up_rows(p.scratch, mut source,
+                mut staged, cap) {
+                Ok(take measured) => row_reply(RowsEvaluated(take measured)),
+                Error(Drift) => row_reply(RoundDrift),
+                Error(take why) => PlaceRefused(row_refusal(why)),
+            },
+            _ => PlaceRefused("Expected prepare round"),
+        }
+        if !send_control(mut output, reply) {
+            return Error(Deploy(ExportMismatch))
+        }
+    }
+    Error(Deploy(ExportMismatch))
 }
 
 // OLD's registered entries, from the activation the export carries.

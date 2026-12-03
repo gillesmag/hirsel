@@ -654,6 +654,19 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
     let Some(g) = current(h, c) else {
         return
     }
+    if let Prepare(_) = c.role {
+        if let Some(take p) = prep_of(h, c.group.name) {
+            if is_helper(p, c) {
+                match reply {
+                    PlaceRows(body) => handle_row_reply(mut h, c.group.name, take p, body, true,
+                        mut out),
+                    PlaceRefused(why) => prep_fail(mut h, c.group.name, take p, why, true, mut out),
+                    _ => (),
+                }
+            }
+        }
+        return
+    }
     if let StoreControl(gen) = c.role {
         control_placed(mut h, c, gen, g, reply, now, mut out)
         return
@@ -1100,7 +1113,8 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
             release: list.new(), helper: None, aborting: run_gen(h, name) == Some(d.old) ||
             vol_read(h, name).control == Some(d.old), discarded: None, old_exported: list.new(),
             preview: clone(d.preview), scanned: false, required_entries: list.new(),
-            old_binding: clone(d.old_binding), held: runner.fate.none(), holding: false)
+            old_binding: clone(d.old_binding), held: runner.fate.none(), holding: false,
+            rows: clone(d.row_history))
         if p.aborting {
             list.push(mut out, Command(
                 deploy_owner(name, g.incarnation, d.old, !is_none(d.cold_due)),
@@ -1115,7 +1129,8 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
         }
         if let Some(_) = cut_of(h, name) {
             list.push(mut out, cutover_command(name, g.incarnation, d.old, !is_none(d.cold_due),
-                d.attempt, d.digest, d.cutover_pause_ms, !is_none(d.retry_of)))
+                d.attempt, d.digest, d.cutover_pause_ms,
+                !is_none(d.retry_of) || !is_none(d.row_history)))
         } else if run_gen(h, name) == Some(d.old) || vol_read(h, name).control == Some(d.old) {
             let Ok(cfg) = host_config(h) else {
                 continue
@@ -1133,7 +1148,8 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
                     cfg.idle_ms, Some(d.old), Some(d.activation), take seat))
             }
             list.push(mut out, cutover_command(name, g.incarnation, d.old, !is_none(d.cold_due),
-                d.attempt, d.digest, d.cutover_pause_ms, !is_none(d.retry_of)))
+                d.attempt, d.digest, d.cutover_pause_ms,
+                !is_none(d.retry_of) || !is_none(d.row_history)))
         } else {
             let made = {
                 let t = view h.t

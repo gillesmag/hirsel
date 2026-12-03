@@ -108,6 +108,7 @@ pub(crate) enum HostCommand {
     Drain,
     /// Acknowledgement sent only on the private certs child stream.
     StoreAcceptedFront,
+    Rows(Vec<u8>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,6 +153,7 @@ pub(crate) enum HostReply {
     /// The staged candidate is durable and waits for the host's publication; its
     /// encoded Describe.
     Staged(u64, Vec<u8>),
+    Rows(Vec<u8>),
 }
 
 pub(crate) use super::places::InstallRefusal;

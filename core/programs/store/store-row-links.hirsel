@@ -1,0 +1,88 @@
+// Scratch owned by one prepared hop or seed. Both indexes use packed row pages.
+// A source stores its point keys together. A point owns the set of its source keys.
+type RowLinks: send {
+    points: pages.PageTree,
+    sources: Map[Bytes, pages.PageTree],
+    next_stamp: u64,
+    charged: u64,
+}
+
+fn empty_links() -> RowLinks {
+    RowLinks(points: pages.new_page_tree(Unprefixed, 1024), sources: map.new(), next_stamp: 1,
+        charged: 0)
+}
+
+// Reserve both directions before inserting any entry for this source. The charge
+// uses Store row prices, including one directory row per distinct point.
+fn remember_points(mut links: RowLinks, key: Bytes, take points: List[Bytes], room: u64) -> Result[
+    (), Error] {
+    if list.len(points) == 0 {
+        return Ok(())
+    }
+    let mut sorted = take points
+    list.sort(mut sorted, list.compare_bytes)
+    let mut distinct: List[Bytes] = list.with_capacity(list.len(sorted))
+    for take point in take sorted {
+        let n = list.len(distinct)
+        if n == 0 || distinct[n - 1] != point {
+            list.push(mut distinct, take point)
+        }
+    }
+    let codec: std.codec.Codec[List[Bytes]] = std.codec.of_list()
+    let mut encoded: Bytes = list.new()
+    std.codec.encode(codec, mut encoded, distinct) ?=> |_| Limit(Value)
+    let mut needed = int.saturating_add(links.charged, txn.entry(key, encoded))
+    let member_charge = capture.stored_row_charge(list.len(key), 0)
+    for point in distinct {
+        needed = int.saturating_add(needed, member_charge)
+        if !map.contains(links.sources, point) {
+            needed = int.saturating_add(needed, capture.stored_row_charge(list.len(point), 0))
+        }
+    }
+    failure_result_from_rep(catalog.over_ceiling(needed, room))?
+    failure_result_from_rep(
+        pages.put_page_row(mut links.points, key, encoded, 1, mut links.next_stamp))?
+    for take point in take distinct {
+        let mut members = match map.remove(mut links.sources, point) {
+            Some(take saved) => take saved,
+            None => pages.new_page_tree(Unprefixed, 0)
+        }
+        failure_result_from_rep(
+            pages.put_page_row(mut members, key, list.new(), 1, mut links.next_stamp))?
+        map.insert(mut links.sources, take point, take members)
+    }
+    links.charged = needed
+    Ok(())
+}
+
+// Return the points whose last source disappeared, so a seed can retract them.
+fn forget_links(mut links: RowLinks, key: Bytes) -> Result[List[Bytes], Error] {
+    let points = {
+        let Some(raw) = pages.get_page_row(links.points, key) else {
+            return Ok(list.new())
+        }
+        links.charged -= txn.entry(key, raw)
+        let codec: std.codec.Codec[List[Bytes]] = std.codec.of_list()
+        failure_result_from_rep(catalog.decoded(std.codec.decode(codec, raw)))?
+    }
+    let _ = failure_result_from_rep(
+        pages.remove_page_row(mut links.points, key, 1, mut links.next_stamp))?
+    let mut gone: List[Bytes] = list.new()
+    for take point in take points {
+        let Some(take tree) = map.remove(mut links.sources, point) else {
+            continue
+        }
+        let mut members = take tree
+        let _ = failure_result_from_rep(
+            pages.remove_page_row(mut members, key, 1, mut links.next_stamp))?
+        let (remaining, _) = page_layout.totals(members.root)
+        links.charged -= capture.stored_row_charge(list.len(key), 0)
+        if remaining == 0 {
+            links.charged -= capture.stored_row_charge(list.len(point), 0)
+            list.push(mut gone, take point)
+        } else {
+            map.insert(mut links.sources, take point, take members)
+        }
+    }
+    Ok(take gone)
+}

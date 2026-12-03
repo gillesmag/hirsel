@@ -130,6 +130,10 @@ impl Wire for HostCommand {
                 w.bytes(frame);
             }
             Self::Drain => w.u32(12),
+            Self::Rows(body) => {
+                w.u32(14);
+                w.bytes(body);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -179,6 +183,7 @@ impl Wire for HostCommand {
                 r.bytes()?,
             ),
             12 => Self::Drain,
+            14 => Self::Rows(r.bytes()?),
             _ => return Err(malformed("host command tag")),
         })
     }
@@ -266,6 +271,10 @@ impl Wire for HostReply {
                 w.u64(note.read_bytes);
                 w.bool(note.refused);
             }
+            Self::Rows(body) => {
+                w.u32(18);
+                w.bytes(body);
+            }
             Self::Staged(version, describe) => (w.u32(17), w.u64(*version), w.bytes(describe)).2,
         }
     }
@@ -320,6 +329,7 @@ impl Wire for HostReply {
                 },
             ),
             17 => Self::Staged(r.u64()?, r.bytes()?),
+            18 => Self::Rows(r.bytes()?),
             _ => return Err(malformed("host reply tag")),
         })
     }

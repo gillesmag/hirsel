@@ -325,9 +325,8 @@ type Rewrite {
 
 // Stage one rewrite as a new table id with a single stored number (§6.6),
 // built here, bottom up (AP13). A Tiered source is `Tiered(Memory)`.
-fn stage_incarnation(mut plan: SchemaPlan, take rewrite: Rewrite, take convert: own[send] fn(
-    mut LookupReads, Bytes, Bytes) -> Result[Option[(Bytes, Bytes)], types.Failure]) -> Result[(),
-    Error] {
+fn stage_incarnation(mut plan: SchemaPlan, take rewrite: Rewrite, take convert: RowConverter) ->
+    Result[(), Error] {
     let Rewrite(from: from_id, from_key: take from_key, number, to_name: take to_name,
         target: take target, key_schema: take key_schema, schema: take schema, cause: take cause) =
         take rewrite
@@ -363,13 +362,22 @@ fn stage_incarnation(mut plan: SchemaPlan, take rewrite: Rewrite, take convert: 
     let shown = failure_result_from_rep(catalog.named(to_name))?
     let base = pages.share_roots(plan.schema.roots)
     let mut ids = plan.schema.next_node
+    let mut pass = row_pass(plan.staged_map, plan.schema.roots.collections, plan.first_table,
+        match plan.row_builds {
+        Some(_) => true,
+        None => false
+    })
     let built = rewrite_build(plan.schema.roots.collections, take base, mut ids, plan.schema.live,
         plan.schema.ceiling, plan.schema.retained, from_id, from_key, olds, clone(shown), convert,
-        mut plan.evolution.lookup_counts, id, target, table_raw)
+        mut pass, mut plan.evolution.lookup_counts, id, target, table_raw)
     plan.schema.next_node = ids
     let catalog.Built(roots: take roots, live: live_bytes, read, written) = built?
     keep_schema(mut plan, take roots, live_bytes, id + 1)?
     record_migrate_source(mut plan, from_id, id)?
+    if let Some(mut builds) = plan.row_builds {
+        list.push(mut builds, PreparedRows(name: clone(shown), source: from_id, target: id,
+            program: HopRows(take convert), reads: empty_links()))
+    }
     if plan.evolution.planning {
         list.push(mut plan.evolution.builds, Build(table: shown, index: None, cause: take cause,
             read: read, written: written, deferred: None))

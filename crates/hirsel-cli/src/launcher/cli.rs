@@ -318,38 +318,18 @@ pub(crate) fn run(
             OsString::from(idle_ms.to_string()),
             operator_name,
         ];
-        args.extend(
-            policy
-                .bootstrap_arguments()
-                .map(|n| OsString::from(n.to_string())),
-        );
-        // The host asks for the link helper only when it has an address to run it on.
-        args.push(OsString::from(fleet_listen.as_deref().unwrap_or("-")));
-        args.extend([
-            OsString::from(policy.place_publish_slots.to_string()),
-            OsString::from(policy.place_image_bytes.to_string()),
-            OsString::from(compiler.0.to_string()),
-            OsString::from(crate::operator::operator_uid().to_string()),
-        ]);
-        args.push(OsString::from(
+        bootstrap::configure_host(
+            &mut args,
+            policy,
+            compiler,
+            bounds,
+            fleet_listen.as_deref(),
             launcher
                 .supervisor
                 .bucket
                 .as_ref()
-                .map_or_else(|| "-".into(), |bucket| bucket.preview()),
-        ));
-        args.extend(
-            [
-                bounds.recipe_bytes,
-                bounds.closure_objects,
-                bounds.object_bytes,
-                bounds.decoded_bytes,
-                bounds.members,
-                bounds.edges,
-            ]
-            .map(|n| OsString::from(n.to_string())),
+                .map(|bucket| bucket.preview()),
         );
-        args.extend([OsString::from(bounds.state), OsString::from(bounds.target)]);
         if let Some(listen) = fleet_listen {
             let link = crate::operator_cli::installed("fleet_link")?;
             if !link.is_file() {

@@ -1,0 +1,303 @@
+// The prepare child checkpoints one source page in a single rename. The last
+// source key is the cursor. Every lookup (including a miss) and emitted value
+// belongs to that same page. Only the target rows go into PREPARED and ROUND.
+type SourceWork: codec + send {
+    key: Bytes,
+    reads: List[Bytes],
+    outputs: List[(Bytes, Bytes)]
+}
+
+type SourcePage: codec + send {
+    rows: List[SourceWork],
+    done: bool
+}
+
+fn prepared_refusal(name: String, total: u64, take reason: RefusalReason) -> Error {
+    ValidationFailed(refusal_line(EvolutionRefusal(reason: take reason, collection: clone(name),
+        index: None, path: string.new(), schema: None, rows: total, stored: string.new(),
+        declared: string.new())))
+}
+
+fn prepared_read_error(name: String, total: u64, take why: Error) -> Error {
+    match take why {
+        Changed(take key) => prepared_refusal(name, total, ReadsOver(take key)),
+        other => take other,
+    }
+}
+
+fn writer_conflict(seed: SeedProgram, slot: u64, total: u64, logical: Bytes, second: Bytes) ->
+    Error {
+    let members = option.unwrap(map.get(seed.writes.sources, logical))
+    let mut cursor = page_layout.cursor_open(members.root, None, true, false)
+    let page_layout.CursorRow(key: take first, ..) = option.unwrap(
+        page_layout.cursor_next(mut cursor))
+    prepared_refusal(seed.names[slot], total, SeedConflict(SeedKeys(first: take first,
+        second: clone(second), target: clone(list.slice(logical, 4, list.len(logical))))))
+}
+
+fn seed_values(seed: SeedProgram, target: u32, mut pass: RowPass, plan: catalog.SchemaPlan,
+    key: Bytes, raw: Bytes, reserved: u64, total: u64) -> Result[List[(Bytes, Bytes)], Error] {
+    let mut output = seed_output(seed.names, seed.slots, plan)
+    output.ceiling = int.saturating_sub(output.ceiling, reserved)
+    let folded = (seed.fold)(mut output, mut pass, key, raw)
+    if let Some((name, pair)) = output.conflict {
+        return Error(prepared_refusal(name, total, SeedConflict(clone(pair))))
+    }
+    if let Error(take why) = take folded {
+        if let MigrationFault = why {
+            let mut shown = string.from("seed refused source key 0x")
+            std.hex.encode(mut shown, key)
+            return Error(ValidationFailed(take shown))
+        }
+        return Error(take why)
+    }
+    let Seed(written: take by_target, ..) = take output
+    let mut result_rows: List[(Bytes, Bytes)] = list.new()
+    for slot in 0u64 .. list.len(by_target) {
+        for row in by_target[slot] {
+            let logical = failure_result_from_rep(
+                catalog.logical_key(target + int.truncate(slot), row.key))?
+            list.push(mut result_rows, (take logical, clone(row.value)))
+        }
+    }
+    Ok(take result_rows)
+}
+
+fn row_link_charge(build: PreparedRows) -> u64 {
+    match build.program {
+        HopRows(_) => build.reads.charged,
+        FoldRows(seed) => int.saturating_add(build.reads.charged, seed.writes.charged),
+    }
+}
+
+fn evaluate_source(build: PreparedRows, mut pass: RowPass, plan: catalog.SchemaPlan,
+    take key: Bytes, raw: Bytes, reserved: u64, total: u64) -> Result[SourceWork, Error] {
+    let outputs = match build.program {
+        HopRows(convert) => {
+            let Some((take primary, take value)) = failure_result_from_rep(
+                convert(mut pass, key, raw))? else {
+                return Error(MigrationFault)
+            }
+            let mut rows: List[(Bytes, Bytes)] = list.new()
+            list.push(mut rows,
+                (failure_result_from_rep(catalog.logical_key(build.target, primary))?, take value))
+            take rows
+        },
+        FoldRows(seed) => seed_values(seed, build.target, mut pass, plan, key, raw, reserved,
+            total)?,
+    }
+    Ok(SourceWork(key: take key, reads: replace(mut pass.points, list.new()),
+        outputs: take outputs))
+}
+
+// Price the final target and BOTH dependency indexes before any target row is
+// written. Equal co-writers occupy one target row, with a link for every writer.
+fn admit_source(mut build: PreparedRows, row: SourceWork, room: u64, mut output_bytes: u64) ->
+    Result[(), Error] {
+    let mut target_keys: List[Bytes] = list.new()
+    for (logical, value) in row.outputs {
+        let unclaimed = match build.program {
+            HopRows(_) => true,
+            FoldRows(seed) => !map.contains(seed.writes.sources, logical),
+        }
+        if unclaimed {
+            output_bytes = int.saturating_add(output_bytes, txn.entry(logical, value))
+        }
+        if let FoldRows(_) = view build.program {
+            list.push(mut target_keys, clone(logical))
+        }
+    }
+    let remaining = int.saturating_sub(room, output_bytes)
+    let written = row_link_charge(build) - build.reads.charged
+    remember_points(mut build.reads, row.key, clone(row.reads),
+        int.saturating_sub(remaining, written))?
+    if let FoldRows(mut seed) = build.program {
+        remember_points(mut seed.writes, row.key, take target_keys,
+            int.saturating_sub(remaining, build.reads.charged))?
+    }
+    failure_result_from_rep(
+        catalog.over_ceiling(int.saturating_add(output_bytes, row_link_charge(build)), room))
+}
+
+fn read_source_page(d: Dir, path: String, ceiling: u64) -> Result[Option[SourcePage], Error] waits {
+    match host.stat(d, path) {
+        Error(NotFound) => return Ok(None),
+        Error(e) => return Error(Io(e)),
+        Ok(stat) => failure_result_from_rep(catalog.over_ceiling(stat.size, ceiling))?,
+    }
+    let raw = failure_result_from_rep(manifest.disk_read_file(d, path, ceiling))?
+    if list.len(raw) < 32 {
+        return Error(MigrationFault)
+    }
+    let n = list.len(raw) - 32
+    let data = list.slice(raw, 0, n)
+    if checkpoint_hash(path, data) != list.slice(raw, n, list.len(raw)) {
+        return Error(MigrationFault)
+    }
+    let codec: std.codec.Codec[SourcePage] = std.codec.of()
+    Ok(Some(std.codec.decode(codec, data) ?=> |_| MigrationFault))
+}
+
+fn checkpoint_hash(path: String, raw: Bytes) -> Bytes {
+    let mut hashed = std.sha256.start()
+    let name = string.as_bytes(path)
+    std.sha256.add(mut hashed, name, 0, list.len(name))
+    std.sha256.add(mut hashed, raw, 0, list.len(raw))
+    export_binding_bytes(std.sha256.finish(hashed))
+}
+
+fn save_source_page(d: Dir, path: String, page: SourcePage, ceiling: u64) -> Result[(),
+    Error] waits {
+    let codec: std.codec.Codec[SourcePage] = std.codec.of()
+    let encoded = std.codec.encoded_len(codec, page) ?=> |_| Limit(Value)
+    let size = int.saturating_add(encoded, 32)
+    failure_result_from_rep(catalog.over_ceiling(size, ceiling))?
+    let mut raw: Bytes = list.with_capacity(size)
+    std.codec.encode_bounded(codec, mut raw, page, encoded) ?=> |_| Limit(Value)
+    let digest = checkpoint_hash(path, raw)
+    list.append(mut raw, digest)
+    let temp = string.from("\(path).tmp")
+    failure_result_from_rep(manifest.disk_write_synced(d, temp, raw))?
+    failure_result_from_rep(manifest.disk_io(host.rename(d, temp, path)))?
+    failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))
+}
+
+fn prepare_row_pages(d: Dir, prefix: String, batch_bytes: u64, mut build: PreparedRows,
+    first_table: u32, base: pages.PageTree, mut plan: catalog.SchemaPlan) -> Result[(),
+    Error] waits {
+    let tree = if build.source < first_table {
+        pages.share_page_tree(base)
+    } else {
+        pages.share_page_tree(plan.roots.collections)
+    }
+    let Some(source_root) = page_layout.collection_child(tree.root,
+        failure_result_from_rep(catalog.prefix(build.source))?) else {
+        return Error(Stale(build.source))
+    }
+    let mut pass = row_pass(base, plan.roots.collections, first_table, true)
+    let mut page_number = 0u64
+    let mut after: Option[Bytes] = None
+    let (total, _) = page_layout.totals(source_root)
+    let room = int.saturating_sub(plan.ceiling, plan.live)
+    let mut prefix_complete = true
+    let mut consumed = 0u64
+    let mut output_bytes = 0u64
+    while consumed < total limit total {
+        let path = string.from("\(prefix)-\(build.source)-\(build.target)-\(page_number)")
+        let existing = if prefix_complete {
+            read_source_page(d, path, room)?
+        } else {
+            None
+        }
+        let (take page, cached) = match take existing {
+            Some(take previous) => (take previous, true),
+            None => {
+                let mut cursor = page_layout.cursor_open(source_root, after, false, false)
+                let mut rows: List[SourceWork] = list.new()
+                let codec: std.codec.Codec[SourceWork] = std.codec.of()
+                let mut working = 0u64
+                for _ in 0u64 .. 1024u64 {
+                    let Some(take row) = page_layout.cursor_next(mut cursor) else {
+                        break
+                    }
+                    let page_layout.CursorRow(key: take key, value: take value, ..) = take row
+                    let outcome = evaluate_source(build, mut pass, plan, take key, value,
+                        int.saturating_add(output_bytes, row_link_charge(build)),
+                        total) ?=> |take why| prepared_read_error(build.name, total, take why)
+                    let size = std.codec.encoded_len(codec, outcome) ?=> |_| Limit(Value)
+                    working = int.saturating_add(working, size)
+                    failure_result_from_rep(catalog.over_ceiling(working, room))?
+                    list.push(mut rows, take outcome)
+                    if working >= batch_bytes {
+                        break
+                    }
+                }
+                let done = consumed + list.len(rows) == total
+                let ready = SourcePage(rows: take rows, done: done)
+                (take ready, false)
+            },
+        }
+        let Some(final_row) = list.last(page.rows) else {
+            return Error(MigrationFault)
+        }
+        after = Some(clone(final_row.key))
+        for row in page.rows {
+            admit_source(mut build, row, room, mut output_bytes)?
+        }
+        if !cached {
+            prefix_complete = false
+            save_source_page(d, path, page, room)?
+        }
+        consumed += list.len(page.rows)
+        if consumed > total || page.done != (consumed == total) {
+            return Error(MigrationFault)
+        }
+        page_number += 1
+    }
+    plan.ceiling -= row_link_charge(build)
+    for n in 0u64 .. page_number {
+        let path = string.from("\(prefix)-\(build.source)-\(build.target)-\(n)")
+        let Some(take page) = read_source_page(d, path, room)? else {
+            return Error(MigrationFault)
+        }
+        let first = failure_result_from_rep(catalog.stamp_after(plan.next_node))?
+        let mut issued = first
+        for row in page.rows {
+            for (logical, value) in row.outputs {
+                let insert = match pages.get_page_row(plan.roots.collections, logical) {
+                    Some(prior) if prior != value => {
+                        let FoldRows(seed) = view build.program else {
+                            return Error(MigrationFault)
+                        }
+                        let id: u32 = list.word_be(logical, 0)
+                        return Error(writer_conflict(seed, int.widen(id - build.target), total,
+                            logical, row.key))
+                    },
+                    Some(_) => false,
+                    None => true,
+                }
+                if insert {
+                    failure_result_from_rep(pages.put_page_row(mut plan.roots.collections, logical,
+                        value, first, mut issued))?
+                }
+            }
+        }
+        failure_result_from_rep(pages.canonical_tree(mut plan.roots.collections))?
+        plan.next_node = issued - 1
+    }
+    plan.live = int.saturating_add(plan.live, output_bytes)
+    Ok(())
+}
+
+fn finish_row_indexes(mut plan: catalog.SchemaPlan, bindings: indexes.IndexBindings, builds: List[
+    PreparedRows]) -> Result[(), Error] {
+    for build in builds {
+        let targets = match build.program {
+            HopRows(_) => 1u64,
+            FoldRows(seed) => list.len(seed.slots)
+        }
+        for slot in 0u64 .. targets {
+            let id = build.target + int.truncate(slot)
+            let Some(take records) = failure_result_from_rep(
+                indexes.index_rows_in(plan.roots.catalog, id))? else {
+                continue
+            }
+            let mut cursor = take records
+            while let Some((take key, take raw)) = failure_result_from_rep(
+                catalog.next_page_range(mut cursor))? forever {
+                let item = decode_catalog(raw)?
+                let Some(bound_slot) = indexes.matching_binding_index(bindings, item) else {
+                    return Error(Stale(item.id))
+                }
+                let (take conflict, _, _) = failure_result_from_rep(
+                    maintenance.build_declared_index(mut plan, key, item,
+                    indexes.binding_at(bindings, bound_slot), false))?
+                if let Some(_) = conflict {
+                    return Error(
+                        Conflict(failure_result_from_rep(catalog.declaration_index_name(key))?))
+                }
+            }
+        }
+    }
+    Ok(())
+}

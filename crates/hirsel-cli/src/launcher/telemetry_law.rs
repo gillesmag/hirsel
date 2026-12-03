@@ -48,17 +48,15 @@ fn telemetry_exit_64_reaches_the_operator_socket() {
     let mut args = ["ctl", "launcher.sock", "16", "1000", "operator.sock"]
         .map(Into::into)
         .to_vec();
-    args.extend(
-        policy
-            .bootstrap_arguments()
-            .map(|value| value.to_string().into()),
+    let bounds = crate::operator_cli::bounds::to_wire(&super::limits(), policy, &state).unwrap();
+    super::bootstrap::configure_host(
+        &mut args,
+        policy,
+        hirsel_compiler_id::IDENTITY,
+        bounds,
+        None,
+        None,
     );
-    args.extend([
-        "-".into(),
-        policy.place_publish_slots.to_string().into(),
-        policy.place_image_bytes.to_string().into(),
-        hirsel_compiler_id::IDENTITY.0.to_string().into(),
-    ]);
     rig.launcher.bootstrap = Some(Bootstrap::new(
         program,
         args,

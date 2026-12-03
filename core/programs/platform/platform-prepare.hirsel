@@ -79,8 +79,8 @@ fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.A
                 old_claim: claim_for_generation(call_env.8, old_gen), cold_due: prior_due,
                 binding: None, new_retained: retains(call_env.8, call_env.1), digest: list.new(),
                 release: list.new(), activation: 0u64, old: old_gen, candidate: 0u64,
-                outcome: take outcome, cutover_pause_ms: call_env.11, describe: list.new(),
-                retry_of: None, fetch_ns: call_env.3, assemble_ns: call_env.0,
+                outcome: take outcome, cutover_pause_ms: call_env.11, row_history: None,
+                describe: list.new(), retry_of: None, fetch_ns: call_env.3, assemble_ns: call_env.0,
                 preview: clone(call_env.7))
             put_deploy(mut tx, call_env.10, call_env.5, row, StoreClass)?
             Ok((attempt, starts, old_gen))
@@ -114,7 +114,8 @@ fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.A
         target: string.from(target), n_place: n_place, stage: Describing, describe: list.new(),
         release: list.new(), helper: take helper, aborting: false, discarded: None,
         old_exported: list.new(), preview: take shown, scanned: false,
-        required_entries: take required, old_binding: None, held: take held, holding: false)
+        required_entries: take required, old_binding: None, held: take held, holding: false,
+        rows: None)
     set_prep(mut h, name, Some(take p))
     Ok(take out)
 }
@@ -307,56 +308,89 @@ fn helper_done(mut h: Host, c: launcher.Child, succeeded: bool, why: String, mut
         return
     }
     p.helper = None
-    match p.stage {
-        PrepareRunning(head) => if succeeded && !p.scanned {
-            prep_fail(mut h, name, take p, "prepare ended without its trigger report", true,
-                mut out)
-        } else if succeeded && needs_decision(h, name, p.preview.triggers) {
-            // RUNNER-SPEC §14.6 "No default": OLD's export is aborted once, nothing is
-            // imported, and the request holds for the operator's decision on the report.
-            if !is_none(active_upgrade(h, name)) {
-                prep_fail(mut h, name, take p, "the trigger report is unsettled", true, mut out)
-            } else {
-                p.holding = true
-                prep_fail(mut h, name, take p, "held for the operator's decision", true, mut out)
-            }
-        } else if succeeded {
-            let Ok(Some(reservation)) = store.get(result.unwrap(store.reader(h.db, 0u64)),
-                store.snapshot(h.db), h.t.deploys, name) else {
-                prep_fail(mut h, name, take p, "missing deployment", true, mut out)
-                return
-            }
-            let shown: List[runner.TriggerScanRow] = if let Some(request) = reservation.request {
-                let Ok(Some(approved)) = request_row(h, request) else {
-                    prep_fail(mut h, name, take p, "missing approval", true, mut out)
-                    return
-                }
-                let mut settled: List[runner.TriggerScanRow] = clone(approved.shown)
-                if let Hub(_, _) = approved.principal {
-                    for row in p.preview.triggers.rows {
-                        if let Held = row.class {
-                            list.push(mut settled, clone(row))
-                        }
-                    }
-                }
-                take settled
-            } else {
-                list.new()
-            }
-            p.stage = Importing(head)
+    let completed: Stage = clone(p.stage)
+    match completed {
+        PrepareRunning(head) => prepare_reported(mut h, name, take p, head, succeeded, why,
+            mut out),
+        RowFinished(head, digest) if succeeded => ready_to_cut(mut h, name, take p, head, digest,
+            mut out),
+        RowRenewed(head, export) if succeeded => {
+            p.stage = Exporting
+            prep_placed(mut h, name, take p, PlaceExported(head, clone(export)), mut out)
+        },
+        RowRestart if succeeded => {
+            p.stage = Exporting
             list.push(mut out, Command(deploy_owner(name, p.incarnation, p.old, p.control),
-                HostImport(clone(p.describe), clone(p.release), clone(p.image),
-                settlement_bytes(p.held, shown))))
+                HostExport(attempt_bytes(p.attempt), false)))
             set_prep(mut h, name, Some(take p))
-        } else {
-            prep_fail(mut h, name, take p, "prepare: \(why)", true, mut out)
         },
         Describing => prep_fail(mut h, name, take p, "describe ended without an answer: \(why)",
             true, mut out),
         Previewing(_) => prep_fail(mut h, name, take p, "preview ended without an answer: \(why)",
             true, mut out),
         Aborting(_, _) => prep_finish(mut h, name, take p),
-        _ => set_prep(mut h, name, Some(take p)),
+        _ => if is_none(p.rows) {
+            set_prep(mut h, name, Some(take p))
+        } else {
+            prep_fail(mut h, name, take p, "prepare child ended during catch-up", true, mut out)
+        },
+    }
+}
+
+fn prepare_reported(mut h: Host, name: String, take prep: Prep, head: u64, succeeded: bool,
+    why: String, mut out: List[launcher.Request]) waits {
+    let mut p = take prep
+    if succeeded && !p.scanned {
+        prep_fail(mut h, name, take p, "prepare ended without its trigger report", true, mut out)
+    } else if succeeded && needs_decision(h, name, p.preview.triggers) {
+        // RUNNER-SPEC §14.6 "No default": OLD's export is aborted once, nothing is
+        // imported, and the request holds for the operator's decision on the report.
+        if !is_none(active_upgrade(h, name)) {
+            prep_fail(mut h, name, take p, "the trigger report is unsettled", true, mut out)
+        } else {
+            p.holding = true
+            prep_fail(mut h, name, take p, "held for the operator's decision", true, mut out)
+        }
+    } else if succeeded {
+        let Ok(Some(reservation)) = store.get(result.unwrap(store.reader(h.db, 0u64)),
+            store.snapshot(h.db), h.t.deploys, name) else {
+            prep_fail(mut h, name, take p, "missing deployment", true, mut out)
+            return
+        }
+        let shown: List[runner.TriggerScanRow] = if let Some(request) = reservation.request {
+            let Ok(Some(approved)) = request_row(h, request) else {
+                prep_fail(mut h, name, take p, "missing approval", true, mut out)
+                return
+            }
+            let mut settled: List[runner.TriggerScanRow] = clone(approved.shown)
+            if let Hub(_, _) = approved.principal {
+                for row in p.preview.triggers.rows {
+                    if let Held = row.class {
+                        list.push(mut settled, clone(row))
+                    }
+                }
+            }
+            take settled
+        } else {
+            list.new()
+        }
+        p.stage = Importing(head)
+        list.push(mut out, Command(deploy_owner(name, p.incarnation, p.old, p.control), HostImport(
+            clone(p.describe), clone(p.release), clone(p.image), settlement_bytes(p.held, shown))))
+        set_prep(mut h, name, Some(take p))
+    } else {
+        prep_fail(mut h, name, take p, "prepare: \(why)", true, mut out)
+    }
+}
+
+fn ready_to_cut(mut h: Host, name: String, take prep: Prep, head: u64, digest: Bytes, mut out: List[
+    launcher.Request]) waits {
+    let mut p = take prep
+    if !is_none(p.discarded) {
+        p.stage = Imported(head, clone(digest))
+        set_prep(mut h, name, Some(take p))
+    } else {
+        prep_pending(mut h, name, take p, head, digest, mut out)
     }
 }
 
@@ -365,6 +399,16 @@ fn helper_done(mut h: Host, c: launcher.Child, succeeded: bool, why: String, mut
 fn prep_placed(mut h: Host, name: String, take p: Prep, reply: runner.HostReply, mut out: List[
     launcher.Request]) waits {
     let mut q = take p
+    if let PlaceRows(body) = reply {
+        handle_row_reply(mut h, name, take q, body, false, mut out)
+        return
+    }
+    if !is_none(q.rows) {
+        if let PlaceRefused(why) = reply {
+            prep_fail(mut h, name, take q, why, true, mut out)
+            return
+        }
+    }
     let snapshot_input: Option[Bytes] = match q.stage {
         Snapshotting(entries) => Some(clone(entries)),
         _ => None,
@@ -426,13 +470,13 @@ fn prep_placed(mut h: Host, name: String, take p: Prep, reply: runner.HostReply,
         Importing(head) => match reply {
             PlaceImported(digest, migration) => if list.len(digest) != 32u64 {
                 prep_fail(mut h, name, take q, "import: a malformed prepared digest", true, mut out)
-            } else if let Some(_) = q.discarded {
-                q.preview.migration = Some(migration_of(migration))
-                q.stage = Imported(head, clone(digest))
-                set_prep(mut h, name, Some(take q))
             } else {
                 q.preview.migration = Some(migration_of(migration))
-                prep_pending(mut h, name, take q, head, digest, mut out)
+                if !is_none(q.rows) {
+                    advance_rows(mut h, name, take q, digest, false, mut out)
+                } else {
+                    ready_to_cut(mut h, name, take q, head, digest, mut out)
+                }
             },
             PlaceRefused(why) => prep_fail(mut h, name, take q, "import: \(why)", true, mut out),
             _ => set_prep(mut h, name, Some(take q)),
@@ -446,6 +490,198 @@ fn prep_placed(mut h: Host, name: String, take p: Prep, reply: runner.HostReply,
         },
         _ => set_prep(mut h, name, Some(take q)),
     }
+}
+
+// Counts survive a fresh export and the transition through Pending.
+pub type RowHistory: codec + send {
+    used: u64,
+    pause_rows: u64,
+    rounds: u64,
+    heat: List[(Bytes, u64)]
+}
+
+fn hot_lookup(history: RowHistory) -> String {
+    let mut maximum = 0u64
+    let mut key: Bytes = list.new()
+    for (point, weight) in history.heat {
+        if weight > maximum || (weight == maximum && point < key) {
+            key = clone(point)
+            maximum = weight
+        }
+    }
+    if maximum == 0 {
+        return "Hot(source writes or renewals)"
+    }
+    let mut named = string.from("Hot(0x")
+    std.hex.encode(mut named, key)
+    string.push(mut named, ")")
+    take named
+}
+
+fn record_heat(mut history: RowHistory, entries: List[(Bytes, u64)]) {
+    let mut sums: Map[Bytes, u64] = map.new()
+    for take (take point, weight) in replace(mut history.heat, list.new()) {
+        map.insert(mut sums, take point, weight)
+    }
+    for (point, weight) in entries {
+        map.update_or_insert(mut sums, clone(point), 0u64, scoped fn(mut total: u64) {
+            total = int.saturating_add(total, weight)
+        })
+    }
+    for take (take point, weight) in take sums {
+        list.push(mut history.heat, (take point, weight))
+    }
+}
+
+fn row_pause_limit(p: Prep) -> u64 {
+    if let Some(history) = view p.rows {
+        return history.pause_rows
+    }
+    fail("missing row history")
+}
+
+fn exhausted(p: Prep) -> Option[String] {
+    if let Some(history) = view p.rows {
+        if history.used >= history.rounds {
+            return Some(hot_lookup(history))
+        }
+    }
+    None
+}
+
+fn spend_round(mut p: Prep) -> Result[(), String] {
+    if let Some(mut history) = p.rows {
+        if history.used >= history.rounds {
+            return Error(hot_lookup(history))
+        }
+        history.used += 1
+        return Ok(())
+    }
+    fail("missing row history")
+}
+
+fn advance_rows(mut h: Host, name: String, take prep: Prep, digest: Bytes, paused: bool,
+    mut out: List[launcher.Request]) waits {
+    let mut p = take prep
+    if let Error(why) = spend_round(mut p) {
+        prep_fail(mut h, name, take p, why, true, mut out)
+        return
+    }
+    let pause = if paused {
+        Some(h.policy.cutover_pause_ms)
+    } else {
+        None
+    }
+    p.stage = RowAdvancing(clone(digest), paused)
+    list.push(mut out, Command(deploy_owner(name, p.incarnation, p.old, p.control),
+        runner.row_command(AdvanceRows(pause))))
+    set_prep(mut h, name, Some(take p))
+}
+
+fn handle_row_reply(mut h: Host, name: String, take prep: Prep, body: Bytes, child: bool,
+    mut out: List[launcher.Request]) waits {
+    let mut p = take prep
+    if let Aborting(_, _) = p.stage {
+        return
+    }
+    let helper: Option[launcher.Child] = clone(p.helper)
+    let Some(take worker) = take helper else {
+        prep_fail(mut h, name, take p, "prepare child missing", true, mut out)
+        return
+    }
+    let owner = deploy_owner(name, p.incarnation, p.old, p.control)
+    let stage: Stage = clone(p.stage)
+    let was_drift_source = match stage {
+        RowAdvancing(_, _) => !child,
+        RowApplying(_, _, _, _) => !child,
+        RowEvaluating(_, _, _) => child,
+        _ => false,
+    }
+    match (take stage, runner.decode_row_reply(body), child) {
+        (PrepareRunning(head), Some(RowsReady(take report)), true) => {
+            p.preview.triggers = take report
+            p.scanned = true
+            if is_none(p.rows) {
+                p.rows = Some(RowHistory(used: 0, pause_rows: h.policy.evolve_pause_rows,
+                    rounds: h.policy.evolve_rounds, heat: list.new()))
+            }
+            prepare_reported(mut h, name, take p, head, true, "", mut out)
+            return
+        },
+        (RowAdvancing(digest, paused), Some(TailReady(head)), false) => {
+            let cap = if paused {
+                Some(row_pause_limit(p))
+            } else {
+                None
+            }
+            p.stage = RowEvaluating(head, clone(digest), paused)
+            list.push(mut out, Command(take worker, runner.row_command(EvaluateRows(cap))))
+        },
+        (RowAdvancing(_, _), Some(FullExport(head, export)), false) if export_name(export) => {
+            if let Some(why) = exhausted(p) {
+                prep_fail(mut h, name, take p, why, true, mut out)
+                return
+            }
+            p.stage = RowRenewed(head, clone(export))
+            list.push(mut out, Command(take worker, runner.row_command(EndRows)))
+        },
+        (RowEvaluating(head, digest, paused), Some(RowsEvaluated(measure)), true) => {
+            if !measure.applied && !paused || paused && measure.applied != (measure.dirty <=
+                row_pause_limit(p)) {
+                prep_fail(mut h, name, take p, "inconsistent round count", true, mut out)
+                return
+            }
+            // A declined tail will be evaluated again after OLD resumes. Count its
+            // writes just once, including when this is the last allowed round.
+            if let Some(mut counts) = p.rows {
+                if measure.applied || counts.used == counts.rounds {
+                    record_heat(mut counts, measure.readers)
+                }
+            }
+            if measure.applied {
+                p.stage = RowApplying(head, clone(digest), paused, measure.dirty)
+                list.push(mut out, Command(take owner, runner.row_command(ApplyRows)))
+            } else {
+                p.stage = RowResuming(head, clone(digest))
+                list.push(mut out, Command(take owner, runner.row_command(ResumeRows)))
+            }
+        },
+        (RowResuming(head, digest), Some(RowsResumed), false) => {
+            if let Error(why) = spend_round(mut p) {
+                prep_fail(mut h, name, take p, why, true, mut out)
+                return
+            }
+            p.stage = RowEvaluating(head, clone(digest), false)
+            list.push(mut out, Command(take worker, runner.row_command(EvaluateRows(None))))
+        },
+        (RowApplying(head, digest, true, _), Some(RowsApplied), false) => {
+            p.stage = RowFinished(head, clone(digest))
+            list.push(mut out, Command(take worker, runner.row_command(EndRows)))
+        },
+        (RowApplying(_, digest, false, dirty), Some(RowsApplied), false) => {
+            let paused = dirty <= row_pause_limit(p)
+            advance_rows(mut h, name, take p, digest, paused, mut out)
+            return
+        },
+        (RowResetting, Some(RowsReset), false) => {
+            if let Some(why) = exhausted(p) {
+                prep_fail(mut h, name, take p, why, true, mut out)
+                return
+            }
+            p.stage = RowRestart
+            list.push(mut out, Command(take worker, runner.row_command(EndRows)))
+        },
+        (_, Some(RoundDrift), _) if was_drift_source => {
+            // OLD releases the lease and any pause before another export.
+            p.stage = RowResetting
+            list.push(mut out, Command(take owner, runner.row_command(ResetRows)))
+        },
+        _ => {
+            prep_fail(mut h, name, take p, "unexpected catch-up reply", true, mut out)
+            return
+        },
+    }
+    set_prep(mut h, name, Some(take p))
 }
 
 // OLD kept the import (ADVICE step 5): Pending replaces Preparing in one transaction that
@@ -541,10 +777,11 @@ fn prep_pending(mut h: Host, name: String, take p: Prep, head: u64, digest: Byte
             d.binding = Some(take binding)
             d.activation = call_env.2
             d.candidate = c
+            d.row_history = clone(call_env.5.rows)
             d.outcome = Pending
             d.preview = clone(call_env.5.preview)
             pin_start(mut tx, call_env.4, g, c, d.assembly, call_env.3)?
-            let retried = !is_none(d.retry_of)
+            let retried = !is_none(d.retry_of) || !is_none(d.row_history)
             let pause_ms = d.cutover_pause_ms
             put_deploy(mut tx, call_env.4, call_env.1, d, StoreClass)?
             Ok((g, c, retried, pause_ms))
@@ -587,6 +824,14 @@ type Stage =
     | Exporting
     | PrepareRunning(u64)
     | Importing(u64)
+    | RowAdvancing(Bytes, bool)
+    | RowEvaluating(u64, Bytes, bool)
+    | RowApplying(u64, Bytes, bool, u64)
+    | RowResuming(u64, Bytes)
+    | RowFinished(u64, Bytes)
+    | RowRenewed(u64, String)
+    | RowResetting
+    | RowRestart
     | Imported(u64, Bytes)
     | Aborting(String, operator.Class)
 
@@ -624,5 +869,27 @@ type Prep {
     held: places.Fates,
     // The deploy ends in a hold for the operator's decision, not a failure: OLD's export is
     // aborted once and the request awaits a Decide on the report.
-    holding: bool
+    holding: bool,
+    rows: Option[RowHistory]
+}
+
+fn deploy_owner(name: String, incarnation: u64, gen: u64, control: bool) -> launcher.Child {
+    if control {
+        return launcher.Child(group: group_of(name, incarnation), role: StoreControl(gen))
+    }
+    child_of(name, incarnation, gen)
+}
+
+fn drift_failure(d: DeployRow, old_ended: bool) -> Option[String] {
+    if let Some(history) = view d.row_history {
+        if history.used >= history.rounds {
+            return Some(hot_lookup(history))
+        }
+    } else if !is_none(d.retry_of) {
+        return Some(string.from("drift"))
+    }
+    if old_ended {
+        return Some(string.from("drift"))
+    }
+    None
 }

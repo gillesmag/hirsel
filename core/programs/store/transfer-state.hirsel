@@ -63,6 +63,13 @@ pub fn has_import(state: TransferState) -> bool {
     }
 }
 
+pub fn kept_import(state: TransferState) -> Option[View[KeptImportRep]] in state {
+    match view state.import_slot {
+        Kept(kept) => Some(view kept),
+        _ => None,
+    }
+}
+
 pub fn take_import(mut state: TransferState) -> Option[KeptImportRep] {
     match replace(mut state.import_slot, Empty) {
         Kept(take kept) => Some(take kept),

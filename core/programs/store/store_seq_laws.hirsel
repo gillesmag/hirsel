@@ -200,7 +200,8 @@ fn test_seq_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     deploy_result(renamed(mut dec, "events", "renamed"))?
     let _ = deploy_result(law_bind_seq(mut dec, "renamed"))?
     let _ = deploy_result(law_bind_seq(mut dec, "new"))?
-    let staged = deploy_result(finish_export_declaration(source, take dec))?
+    let staged = deploy_result(
+        finish_export_declaration(source, take dec, install_fixture_bytes(32, 4)))?
     write_prepared(mut source, staged, scratch, rewrite_law_target(), install_fixture_bytes(32,
         24))?
     let work = reserve_import(mut db, validate_prepared(scratch)?)?

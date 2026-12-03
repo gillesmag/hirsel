@@ -59,8 +59,8 @@ pub fn follow_moves(mut plan: catalog.SchemaPlan, moved: List[CatalogChange], ra
         if untouched {
             let live_bytes = txn.catalog_recharge(plan.live, plan.roots, change.key, now,
                 plan.retained)
-            let roots = deploy_result(catalog.catalog_insert(mut plan.next_node, plan.roots,
-                change.key, now))?
+            let roots = deploy_result(
+                catalog.catalog_insert(mut plan.next_node, plan.roots, change.key, now))?
             let next_table = plan.next_table
             deploy_result(catalog.keep_schema(mut plan, take roots, live_bytes, next_table))?
             continue
@@ -83,10 +83,10 @@ pub fn follow_moves(mut plan: catalog.SchemaPlan, moved: List[CatalogChange], ra
 // declaration bound. A shipped table range with rows, or an index range
 // without a bound extractor, cannot be caught up from row changes.
 pub fn catch_up_indexes(plan: catalog.SchemaPlan, bindings: indexes.IndexBindings, ranges: List[
-    KeptRange]) -> Result[List[CatchUpIndex], DeployFailure] {
+    KeptRange], builders: Map[u32, ()]) -> Result[List[CatchUpIndex], DeployFailure] {
     let mut found: List[CatchUpIndex] = list.new()
-    let mut records = deploy_result(pages.open_page_range(plan.roots.catalog, None, true, false,
-        None))?
+    let mut records = deploy_result(
+        pages.open_page_range(plan.roots.catalog, None, true, false, None))?
     // Unbounded: walks a cursor until its rows run out.
     while let Some((take key, raw)) = deploy_result(catalog.next_page_range(mut records))? forever {
         let record = deploy_result(indexes.decode_catalog(raw))?
@@ -101,7 +101,8 @@ pub fn catch_up_indexes(plan: catalog.SchemaPlan, bindings: indexes.IndexBinding
         }
         let kind = {
             let CatalogIndex(index_meta) = view record.record else {
-                if deploy_result(range_rows(plan.roots.collections, record.id))? != 0 {
+                if !map.contains(builders, record.id) && deploy_result(
+                    range_rows(plan.roots.collections, record.id))? != 0 {
                     return Error(Drift)
                 }
                 continue
@@ -117,8 +118,8 @@ pub fn catch_up_indexes(plan: catalog.SchemaPlan, bindings: indexes.IndexBinding
         let Some(slot) = indexes.matching_binding_index(bindings, record) else {
             return Error(Drift)
         }
-        list.push(mut found, CatchUpIndex(name: take index_name, record: take record, kind: kind,
-            binding: slot))
+        list.push(mut found,
+            CatchUpIndex(name: take index_name, record: take record, kind: kind, binding: slot))
     }
     Ok(take found)
 }
@@ -217,8 +218,8 @@ fn patch_entries(mut ctx: ChildCutContext, opened: u64, plan: catalog.SchemaPlan
             if let Some(take value) = take current {
                 let indexes.IndexValue(keys: take keys, payload: take payload, ..) = take value
                 for take key in take keys {
-                    list.push(mut additions, (i, take key, types.copied(payload)?, types.copied(
-                        primary)?))
+                    list.push(mut additions,
+                        (i, take key, types.copied(payload)?, types.copied(primary)?))
                 }
             }
         }
@@ -244,8 +245,8 @@ fn patch_entries(mut ctx: ChildCutContext, opened: u64, plan: catalog.SchemaPlan
         note_touch_direct(mut touched, ctx, opened, roots.collections, key)?
         if target_tiered {
             child_apply_tiered_op(ctx.dir, ctx.store, ctx.writer_pin_bytes, opened,
-                mut roots.collections, types.copied(key)?, ReplayPut(arc.new(types.copied(
-                payload)?)), first, mut next_stamp)?
+                mut roots.collections, types.copied(key)?,
+                ReplayPut(arc.new(types.copied(payload)?)), first, mut next_stamp)?
             if tiered_tree_hot_bytes(roots.collections)? >= ctx.dirty_bytes {
                 pages.canonical_tree(mut roots.collections)?
                 child_cut_tiered(mut roots.collections, ctx.dir, ctx.store, mut ctx.next_pack,
@@ -319,13 +320,13 @@ pub fn round_ops_direct(d: Dir, id: types.StoreKey, writer_pin_bytes: u64, opene
                     },
                     None => false,
                 }
-                list.push(mut ops, RoundOp(key: types.copied(note.key)?, value: Some(take raw),
-                    prior: had))
+                list.push(mut ops,
+                    RoundOp(key: types.copied(note.key)?, value: Some(take raw), prior: had))
             },
             None => {
                 if let Some(_) = note.prior {
-                    list.push(mut ops, RoundOp(key: types.copied(note.key)?, value: None,
-                        prior: true))
+                    list.push(mut ops,
+                        RoundOp(key: types.copied(note.key)?, value: None, prior: true))
                 }
             },
         }

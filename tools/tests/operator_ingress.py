@@ -204,7 +204,7 @@ def session(host, state, operator, control, ingress):
             "60000", "1000", "64", "64", "64", "4096", "4096", "1", "10",
             "1048576", "60000", "-", "1", "1048576", "00" * 32, str(os.geteuid()), "-",
             "1048576", "65536", "268435456", "536870912", "262144", "1048576",
-            str(state), f"{os.uname().machine}-unknown-linux-gnu"]
+            str(state), f"{os.uname().machine}-unknown-linux-gnu", "4096", "4"]
     env = dict(os.environ, HIRSEL_OPERATOR_LISTEN=f"{os.getpid()}:3:{os.geteuid()}")
     with subprocess.Popen([host, *args], cwd=state, env=env, pass_fds=(3,)) as child:
         with control.accept()[0] as ctl:

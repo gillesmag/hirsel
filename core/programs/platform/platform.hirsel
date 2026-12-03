@@ -76,9 +76,8 @@ pub type DeployOutcome: codec + send =
 // the import, before the candidate's Start and the cutover command: it adds the activation
 // `activation` (the export's head + 1), the prepared digest `digest` the cutover names, the
 // release and Describe the preview reported, and the candidate's gen. A new session re-sends
-// exactly that command (§14.5). OLD's first verified drift returns the row to `Preparing`
-// at a fresh attempt with `retry_of` set, keeping the assembly, image, Describe and release
-// (launch.md "Hot deploy"); a drift of a retried attempt fails the deploy.
+// exactly that command (§14.5). A drift retry keeps the assembly, image, Describe
+// and release and records its previous attempt. Row builds also keep the round count.
 pub type DeployRow: codec + send {
     // A class rollout runs under its Hub's approval and has no separate operator request.
     request: Option[Bytes],
@@ -100,6 +99,7 @@ pub type DeployRow: codec + send {
     candidate: u64,
     outcome: DeployOutcome,
     cutover_pause_ms: u64,
+    row_history: Option[RowHistory],
     // NEW's exact Describe bytes from the preview, which a retry's import names again.
     describe: Bytes,
     // A drift retry keeps the ID that OLD initially paused under until OLD takes the
@@ -379,13 +379,6 @@ fn group_of(name: String, incarnation: u64) -> launcher.Group {
 }
 
 // The one place a Bind is built.
-fn deploy_owner(name: String, incarnation: u64, gen: u64, control: bool) -> launcher.Child {
-    if control {
-        return launcher.Child(group: group_of(name, incarnation), role: StoreControl(gen))
-    }
-    child_of(name, incarnation, gen)
-}
-
 fn child_of(name: String, incarnation: u64, gen: u64) -> launcher.Child {
     launcher.Child(group: group_of(name, incarnation), role: Serving(gen))
 }
@@ -920,10 +913,10 @@ fn ended(mut h: Host, c: launcher.Child, e: launcher.End, now: Now, mut out: Lis
                 Code(x) => x == 0i32,
                 Signal(_) => false
             }
+            list.push(mut out, Acknowledge(clone(c)))
             if ok || !template_described(mut h, c, None, status_text(e.status), now, mut out) {
                 helper_done(mut h, c, ok, status_text(e.status), mut out)
             }
-            list.push(mut out, Acknowledge(clone(c)));
             return
         },
     }
@@ -1125,14 +1118,10 @@ fn discard_cut(mut h: Host, name: String, g: GroupRow, take cut: Cut, now: Now, 
     }
 }
 
-// §14.3 "Abort", with the retry left (ADVICE step 5): OLD verified drift and keeps its
-// write pause. The deploy's first drift returns its row to `Preparing` at a fresh attempt
-// A' in one transaction, then OLD exports again under that pause (`HostExport(A', true)`)
-// with the same assembly, image, Describe and release, and the next import gets a new
-// candidate generation. The discarded candidate is stopped as in an abort. A drift of a
-// retried attempt aborts, and so does a drift OLD answered before it ended, since no export
-// can follow. OLD's answer re-delivered to a new session is the same answer
-// and spends nothing: only the row's `retry_of` decides.
+// A drift retry returns the deploy to Preparing at a fresh attempt and drops
+// its candidate. Row builds spend their round budget and OLD resumes serving.
+// Other plans keep the original deadline and may retry once. The durable
+// attempt makes redelivery of an old cutover answer harmless.
 fn drift(mut h: Host, name: String, g: GroupRow, take cut: Cut, now: Now, mut out: List[
     launcher.Request]) waits {
     let made = {
@@ -1150,8 +1139,8 @@ fn drift(mut h: Host, name: String, g: GroupRow, take cut: Cut, now: Now, mut ou
             if !ours {
                 return Error(Missing("deploy"))
             }
-            if !is_none(d.retry_of) || call_env.2.old_ended {
-                d.outcome = Failed("drift")
+            if let Some(take why) = drift_failure(d, call_env.2.old_ended) {
+                d.outcome = Failed(take why)
                 let mut class = abort_class("drift")
                 if let Some(request) = view d.request {
                     if let Some(RequestRow(principal: Hub(_, _), ..)) = st(
@@ -1186,7 +1175,7 @@ fn drift(mut h: Host, name: String, g: GroupRow, take cut: Cut, now: Now, mut ou
         list.push(mut out, Stop(child_of(name, g.incarnation, c)))
     }
     list.push(mut out, Command(deploy_owner(name, g.incarnation, cut.old, cut.control),
-        HostExport(attempt_bytes(retry.attempt), true)))
+        HostExport(attempt_bytes(retry.attempt), is_none(retry.row_history))))
     // A request row that cannot be read gives no fates, which can only hold the retry for
     // the operator, never settle a held run another way.
     let retry_held = match view retry.request {
@@ -1202,7 +1191,8 @@ fn drift(mut h: Host, name: String, g: GroupRow, take cut: Cut, now: Now, mut ou
         describe: clone(retry.describe), release: clone(retry.release), helper: None,
         aborting: false, discarded: discarded, old_exported: list.new(),
         preview: clone(retry.preview), scanned: false, required_entries: list.new(),
-        old_binding: clone(retry.old_binding), held: retry_held, holding: false)
+        old_binding: clone(retry.old_binding), held: retry_held, holding: false,
+        rows: clone(retry.row_history))
     let mut v = vol_read(h, name)
     v.cut = None
     v.prep = Some(p)

@@ -58,8 +58,8 @@ fn test_declaration_seal(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     if version(snapshot(db)) != 1 || !typed_put(mut db, rows, 7, 6) {
         return Error(Foreign)
     }
-    let mut found = find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Included(2), Included(
-        2))?
+    let mut found = find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Included(2),
+        Included(2))?
     if next(law_reader(found.capture), mut found)? != Some((7, 6)) || next(law_reader(
         found.capture), mut found)? != None {
         return Error(Foreign)
@@ -158,8 +158,8 @@ fn unique_backfill_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(
     let before = snapshot(db)
     let mut declaration = declare(db, Migrate)?
     let mut target_decl = declare_table(mut declaration, "rows", key, value)?
-    let added = index(mut declaration, mut target_decl, "unique", Unique, code.describe(
-        backfill_keys), key)
+    let added = index(mut declaration, mut target_decl, "unique", Unique,
+        code.describe(backfill_keys), key)
     if let Some(_) = duplicate {
         match take added {
             Error(Conflict(name)) if name == "unique" => (),
@@ -181,8 +181,9 @@ fn unique_backfill_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(
     let _ = finish(mut declaration, take target_decl)?
     let _ = seal(mut db, take declaration)?
     let after = snapshot(db)
-    let mut cursor = byte_cursor(after.roots.collections, Included(failure_result_from_rep(
-        catalog.prefix(ix.id))?), failure_result_from_rep(catalog.prefix(ix.id + 1))?)?
+    let mut cursor = byte_cursor(after.roots.collections,
+        Included(failure_result_from_rep(catalog.prefix(ix.id))?),
+        failure_result_from_rep(catalog.prefix(ix.id + 1))?)?
     for expected in 0u64 .. rows {
         let Some((index_key, raw)) = failure_result_from_rep(catalog.next_bytes(mut cursor))? else {
             return Error(MigrationFault)
@@ -203,8 +204,8 @@ fn unique_backfill_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(
 }
 
 fn law_unique_backfill(c: Clock) -> Result[(), Error] waits {
-    let sizes: Inline[u64, 6] =[0, 1, 4095, 4096, 4097, 12289]
-    let duplicates: Inline[u64, 10] =[1, 4095, 4096, 4097, 8191, 8192, 8193, 12287, 12288, 2]
+    let sizes: Inline[u64, 6] = [0, 1, 4095, 4096, 4097, 12289]
+    let duplicates: Inline[u64, 10] = [1, 4095, 4096, 4097, 8191, 8192, 8193, 12287, 12288, 2]
     for rows in sizes {
         unique_backfill_case(c, rows, None)?
         for duplicate in duplicates {
@@ -296,8 +297,8 @@ fn drift_codec(drift: Drift) -> std.codec.Codec[u64] {
             code.describe(drift_schema_eight), 16),
         DriftFrom => std.codec.make(code.describe(drift_put), code.describe(drift_take_shifted),
             code.describe(drift_schema), 16),
-        _ => std.codec.make(code.describe(drift_put), code.describe(drift_take), code.describe(
-            drift_schema), 16),
+        _ => std.codec.make(code.describe(drift_put), code.describe(drift_take),
+            code.describe(drift_schema), 16),
     }
 }
 
@@ -367,8 +368,8 @@ fn covering_revision_case(d: Dir, c: Clock, r: Random, tasks: Tasks, drift: Drif
         },
         DriftProjection => {
             if let CatalogIndex(mut index_meta) = record.record {
-                index_meta.projection = Some((failure_result_from_rep(types.copied(code.identity(
-                    code.describe(cover_sum))))?, take prior_revision))
+                index_meta.projection = Some((failure_result_from_rep(
+                    types.copied(code.identity(code.describe(cover_sum))))?, take prior_revision))
             } else {
                 return Error(failure_from_rep(pages.malformed(0)))
             }
@@ -389,7 +390,7 @@ fn covering_revision_case(d: Dir, c: Clock, r: Random, tasks: Tasks, drift: Drif
     prior.schema.changed = true
     let _ = publish_schema_plan(mut db, take prior)?
     let now = drift_codec(drift)
-    let read_modes: Inline[Mode, 2] =[Open, Follower]
+    let read_modes: Inline[Mode, 2] = [Open, Follower]
     for mode in read_modes {
         let mut opened = declare(db, Open)?
         opened.mode = mode
@@ -430,8 +431,8 @@ fn covering_revision_case(d: Dir, c: Clock, r: Random, tasks: Tasks, drift: Drif
     let mut migration = declare(db, Migrate)?
     migration.versioned = true
     let mut rebuilt_decl = declare_table(mut migration, "rows", key, now)?
-    let rebuilt = covering(mut migration, mut rebuilt_decl, "cover", Many, code.describe(
-        stable_cover_key), key, code.describe(cover_sum), payload)?
+    let rebuilt = covering(mut migration, mut rebuilt_decl, "cover", Many,
+        code.describe(stable_cover_key), key, code.describe(cover_sum), payload)?
     let _ = finish(mut migration, take rebuilt_decl)?
     let _ = seal(mut db, take migration)?
     if rebuilt.id == ix.id {
@@ -531,8 +532,9 @@ fn test_unique_conflict_atomic(c: Clock) -> Result[(), Error] waits {
     let reads: core.Log[Read] = log.new()
     let issued: core.Cell[u64] = cell.new(0)
     let keep: Option[fn(Error) -> bool] = None
-    let attempt = pager.call_attempt(pages.tiered_collections(pages.holder_heads(
-        db.holders)[0].roots.collections.root), pager.pin_partition(db.pager), 0)
+    let attempt = pager.call_attempt(
+        pages.tiered_collections(pages.holder_heads(db.holders)[0].roots.collections.root),
+        pager.pin_partition(db.pager), 0)
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     {
         let heads = pages.holder_heads(db.holders)
@@ -633,10 +635,10 @@ fn typed_cursor_case(c: Clock) -> Result[(), Error] waits {
     let value = std.codec.of_u64()
     let mut schema = declare(db, Migrate)?
     let mut item_decl = declare_table(mut schema, "items", key, value)?
-    let covering_index = covering(mut schema, mut item_decl, "cover", Many, code.describe(
-        typed_read_keys), key, code.describe(typed_read_payload), value)?
-    let unique_index = covering_row(mut schema, mut item_decl, "owner", Unique, code.describe(
-        typed_read_owner), std.codec.key_u64())?
+    let covering_index = covering(mut schema, mut item_decl, "cover", Many,
+        code.describe(typed_read_keys), key, code.describe(typed_read_payload), value)?
+    let unique_index = covering_row(mut schema, mut item_decl, "owner", Unique,
+        code.describe(typed_read_owner), std.codec.key_u64())?
     let items = finish(mut schema, take item_decl)?
     let _ = seal(mut db, take schema)?
     let inserted = run(mut db, None, items, fn(mut tx, target) -> Result[(), Error] {
@@ -803,9 +805,9 @@ fn test_index_drift_counted(c: Clock) -> Result[(), Error] waits {
         let mut found = 0u64
         let mut target: Bytes = list.new()
         {
-            let mut cursor = byte_cursor(txn.tx_roots(tx.inner).collections, Included(
-                failure_result_from_rep(catalog.prefix(index_id))?), failure_result_from_rep(
-                catalog.prefix(index_id + 1))?)?
+            let mut cursor = byte_cursor(txn.tx_roots(tx.inner).collections,
+                Included(failure_result_from_rep(catalog.prefix(index_id))?),
+                failure_result_from_rep(catalog.prefix(index_id + 1))?)?
             // Unbounded: walks a cursor until its rows run out.
             while let Some((row_key, _)) = failure_result_from_rep(catalog.next_bytes(
                 mut cursor))? forever {
@@ -816,9 +818,9 @@ fn test_index_drift_counted(c: Clock) -> Result[(), Error] waits {
         let Some(refund) = failure_result_from_rep(txn.delete_refund(tx.inner, target))? else {
             return Error(Missing("bucket entry"))
         }
-        let frame = edit_frame(txn.tx_ops(tx.inner), txn.tx_below(tx.inner), txn.tx_extra_bytes(
-            tx.inner), target, None, txn.tx_frame_bytes(tx.inner), types.transaction_limit(
-            txn.tx_limits(tx.inner)))?
+        let frame = edit_frame(txn.tx_ops(tx.inner), txn.tx_below(tx.inner),
+            txn.tx_extra_bytes(tx.inner), target, None, txn.tx_frame_bytes(tx.inner),
+            types.transaction_limit(txn.tx_limits(tx.inner)))?
         failure_result_from_rep(txn.apply_delete(mut tx.inner, take target, refund))?
         txn.set_tx_frame_bytes(mut tx.inner, frame)
         Ok(found)
@@ -858,8 +860,8 @@ fn test_index_drift_counted(c: Clock) -> Result[(), Error] waits {
     if !typed_put(mut db, rows, 7, 5) || typed_value(snapshot(db), rows, 7) != 5 {
         return Error(Foreign)
     }
-    let mut rebuilt = find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Included(1), Included(
-        1))?
+    let mut rebuilt = find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Included(1),
+        Included(1))?
     if next(law_reader(rebuilt.capture), mut rebuilt)? != Some((7u64, 5u64)) {
         return Error(Foreign)
     }
@@ -1254,8 +1256,8 @@ fn test_evolve_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     ev_put(mut wide, narrow, 1, EvTwo(a: 5, b: 3))?
     let widened = bind_declaration(mut wide, Migrate, ev_write_wide)?
     ev_put(mut wide, widened, 2, EvWide(a: 1, b: 1, c: 1))?
-    if ev_numbers(wide, widened)? != 2 || !ev_plans_nothing(plan_evolution(wide, code.describe(
-        ev_write_wide))?) {
+    if ev_numbers(wide, widened)? != 2 || !ev_plans_nothing(
+        plan_evolution(wide, code.describe(ev_write_wide))?) {
         fail("EV-4: the structural change was not two numbers with nothing to plan")
     }
     if !ev_one_build(plan_evolution(wide, code.describe(ev_compacted))?, "compact", 2) {
@@ -1283,7 +1285,7 @@ fn test_evolve_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
 // rewrite's cursor stops after 4,096 rows.
 @test
 fn test_evolve_build_boundaries(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let sizes: Inline[u64, 6] =[0, 1, 4095, 4096, 4097, 3 * 4096 + 1]
+    let sizes: Inline[u64, 6] = [0, 1, 4095, 4096, 4097, 3 * 4096 + 1]
     for n in sizes {
         let mut db = test_db(c, 1073741824)
         let written = bind_declaration(mut db, Migrate, ev_write_one)?
@@ -1551,7 +1553,7 @@ fn sd_source(mut d: Declare) -> Result[Table[u64, u64], Error] {
 // rows of the second target are bulk-stored under the first target's id.
 @test
 fn test_seed_build_boundaries(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let sizes: Inline[u64, 6] =[0, 1, 4095, 4096, 4097, 3 * 4096 + 1]
+    let sizes: Inline[u64, 6] = [0, 1, 4095, 4096, 4097, 3 * 4096 + 1]
     for n in sizes {
         let mut db = test_db(c, 1073741824)
         let source = bind_declaration(mut db, Migrate, sd_source)?
@@ -1655,14 +1657,14 @@ fn rd_by_cell(mut out: Seed, mut reading: Lookup, env: (Cell[u64], Target[u64, u
 }
 
 // The release: `rd_base`, then `tiers` seeded from `users` reading `listed`.
-fn rd_seeded[E: inert](mut d: Declare, b: RdBase, per_row: u64, listed: List[ReadHandle], env: E,
-    fold: StaticFn[fn(mut Seed, mut Lookup, (E, Target[u64, u64]), u64, take u64) -> Result[(),
-    Error]]) -> Result[Table[u64, u64], Error] {
+fn rd_seeded[E: inert + send](mut d: Declare, b: RdBase, per_row: u64, listed: List[ReadHandle],
+    env: E, fold: StaticFn[fn(mut Seed, mut Lookup, (E, Target[u64, u64]), u64, take u64) -> Result[
+    (), Error]]) -> Result[Table[u64, u64], Error] {
     let tiers = seed_target(mut d, "tiers", std.codec.key_u64(), std.codec.of_u64())?
     let mut filled: List[Owned] = list.new()
     list.push(mut filled, owns(tiers))
-    seed_from(mut d, "tiers-from-users", b.users, filled, read_list(per_row, listed), (copy_env(
-        env), tiers), fold)?
+    seed_from(mut d, "tiers-from-users", b.users, filled, read_list(per_row, listed),
+        (copy_env(env), tiers), fold)?
     ev4_named(mut d, "tiers")
 }
 
@@ -1701,8 +1703,8 @@ fn rd_created(mut d: Declare) -> Result[Table[u64, u64], Error] {
 // A second seed reads `tiers`, which the first one fills.
 fn rd_target(mut d: Declare) -> Result[Table[u64, u64], Error] {
     let b = rd_base(mut d)?
-    let tiers = rd_seeded(mut d, b, 1, rd_one(reads_table(b.orgs)), b.orgs, code.describe(
-        rd_by_org))?
+    let tiers = rd_seeded(mut d, b, 1, rd_one(reads_table(b.orgs)), b.orgs,
+        code.describe(rd_by_org))?
     let bands = seed_target(mut d, "bands", std.codec.key_u64(), std.codec.of_u64())?
     let mut filled: List[Owned] = list.new()
     list.push(mut filled, owns(bands))
@@ -1732,8 +1734,8 @@ fn rd_rows_before(mut d: Declare) -> Result[(Table[u64, u64], Table[u64, EvOne])
 
 fn rd_evolved_at(mut d: Declare, per_row: u64) -> Result[Table[u64, EvTwo], Error] {
     let orgs = ev4_named(mut d, "orgs")?
-    evolve(mut d, "rows", read_list(per_row, rd_one(reads_table(orgs))), orgs, code.describe(
-        rd_hop))?
+    evolve(mut d, "rows", read_list(per_row, rd_one(reads_table(orgs))), orgs,
+        code.describe(rd_hop))?
     ev_declared(mut d, "rows")
 }
 

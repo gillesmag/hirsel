@@ -479,6 +479,22 @@ impl<I: Images> Launcher<I> {
                 ChildNotice::Event(event) => self.session.emit(event),
                 ChildNotice::ClaimReleased(child) => self.objects.release_claim(&child),
                 ChildNotice::Reply(child, reply) => {
+                    // A round reply is framed twice. Its child identity must fit
+                    // beside the reply when relaying the result to the host.
+                    let reply = match reply {
+                        HostReply::Rows(body) => {
+                            let envelope =
+                                Event::Placed(child.clone(), HostReply::Rows(Vec::new()));
+                            if body.len()
+                                > session::MAX_FRAME.saturating_sub(envelope.encode().len())
+                            {
+                                HostReply::Refused("Full".into())
+                            } else {
+                                HostReply::Rows(body)
+                            }
+                        }
+                        other => other,
+                    };
                     if let Some(result) = self.cutovers.answer(&child, &reply) {
                         self.session.emit(result);
                     } else {

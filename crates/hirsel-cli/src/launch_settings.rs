@@ -40,6 +40,8 @@ pub(crate) fn forward_approved(
 pub(crate) struct HostPolicy {
     pub admission_ms: u64,
     pub cutover_pause_ms: u64,
+    pub evolve_pause_rows: u64,
+    pub evolve_rounds: u64,
     pub source_bytes: u64,
     pub manifest_bytes: u64,
     pub diagnostics_bytes: u64,
@@ -343,6 +345,7 @@ impl HostPolicy {
             field.check(value)
         };
         let operator = file.and_then(|f| f.operator.as_ref());
+        let evolve = file.and_then(|f| f.evolve.as_ref());
         let restart = file.and_then(|f| f.restart.as_ref());
         let gc = file.and_then(|f| f.gc.as_ref());
         let places = file.and_then(|f| f.places.as_ref());
@@ -357,6 +360,8 @@ impl HostPolicy {
         let policy = Self {
             admission_ms: number(ADMISSION_MS, operator.and_then(|s| s.admission_ms))?,
             cutover_pause_ms: number(CUTOVER_PAUSE_MS, operator.and_then(|s| s.cutover_pause_ms))?,
+            evolve_pause_rows: number(EVOLVE_PAUSE_ROWS, evolve.and_then(|s| s.pause_rows))?,
+            evolve_rounds: number(EVOLVE_ROUNDS, evolve.and_then(|s| s.rounds))?,
             source_bytes: number(SOURCE_BYTES, operator.and_then(|s| s.source_bytes))?,
             manifest_bytes: number(MANIFEST_BYTES, operator.and_then(|s| s.manifest_bytes))?,
             diagnostics_bytes: number(

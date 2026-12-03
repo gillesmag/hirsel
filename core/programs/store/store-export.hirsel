@@ -55,6 +55,7 @@ pub opaque type ExportCopy: send {
 
 pub type DeployError: send =
     UnsupportedResidency
+    | BucketCatchUpUnsupported
     | Store(Error)
     | Scratch(Error)
     | ExportMismatch
@@ -241,6 +242,10 @@ pub opaque type ExportTail: send {
     steps: List[transfer.ExportStep]
 }
 
+pub fn tail_head(tail: ExportTail) -> u64 {
+    tail.stamp.head
+}
+
 pub type ExportRound: send = Tail(ExportTail) | Full(ExportCopy)
 
 // One catch-up round on the leased attempt. The writer is held for one
@@ -266,7 +271,7 @@ pub fn advance_export(mut db: Db, scratch: Dir, attempt: Bytes) -> Result[Export
         if object_writer.export_drifted(object_state(db)) {
             return Error(Drift)
         }
-        return Error(ExportMismatch)
+        return Error(BucketCatchUpUnsupported)
     }
     let final_item = Ticket(store: db.store, open: open_number(db),
         mark: Journal(db.frame_seq, 0, 0))
@@ -489,6 +494,13 @@ fn read_export_stamp(d: Dir) -> Result[ExportStamp, DeployError] waits {
 fn replay_export(d: Dir, id: StoreId, first: u64, from: u64, terminal: u64, limit: u64, steps: List[
     transfer.ReplayStep], take initial: pager.JournalReplay) -> Result[pager.JournalReplay,
     Error] waits {
+    replay_export_with_rows(d, id, first, from, terminal, limit, steps, take initial, scoped fn(
+        _tree: pages.PageTree, _ops: List[format.JournalOp]) {})
+}
+
+fn replay_export_with_rows(d: Dir, id: StoreId, first: u64, from: u64, terminal: u64, limit: u64,
+    steps: List[transfer.ReplayStep], take initial: pager.JournalReplay, observe: scoped fn(
+    pages.PageTree, List[format.JournalOp])) -> Result[pager.JournalReplay, Error] waits {
     let mut replay = take initial
     let mut seq = first
     let mut start = from
@@ -527,8 +539,13 @@ fn replay_export(d: Dir, id: StoreId, first: u64, from: u64, terminal: u64, limi
             }
             failure_result_from_rep(
                 transfer.apply_steps(path, mut recovered_state, steps, mut stepped, through))?
-            journal_apply(path, mut recovered_state,
-                capture_directory_event(d, id, None, take event)?)
+            let captured = capture_directory_event(d, id, None, take event)?
+            if let Commit(main) = view captured {
+                if main.branch == 0u32 {
+                    observe(recovered_state.state.tips[0].roots.collections, main.data)
+                }
+            }
+            journal_apply(path, mut recovered_state, take captured)
         })?
         let file = format.take_journal_file(take source)
         failure_result_from_rep(manifest.disk_io(host.close(take file)))?

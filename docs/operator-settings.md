@@ -4,6 +4,8 @@
 
 Resolve a Place's `.hcfg` document with `runner.operator.read` before opening it. Supply the active Place name and all Place names the program declares. `UnknownPlace` identifies any undeclared Place named in the document. Settings for declared inactive Places are ignored. Pass the result to `runner.operate_settled`.
 
+For a prepared row build, the host reads the `evolve` record in its settings. [`evolve.pause_rows`](launch-settings.md#evolve-pause-rows) limits the dirty rows a paused round may evaluate. [`evolve.rounds`](launch-settings.md#evolve-rounds) bounds the number of catch-up rounds before the deploy reports `Hot`.
+
 <a id="place-keyed-recover-ms"></a>
 
 ## `place.keyed.recover_ms`

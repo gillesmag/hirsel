@@ -473,6 +473,13 @@ pub(super) fn spawn_child(
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "export name"));
             }
             let path = scratch.join(export);
+            let (ours, theirs) = UnixStream::pair()?;
+            slots.push((above_launch_slots(theirs.as_raw_fd())?, 4));
+            command
+                .env("HIRSEL_CONTROL_FD", "4")
+                .env("HIRSEL_SCRATCH", &path)
+                .env("HIRSEL_HOST_PID", host_pid.to_string());
+            endpoint = Some(Conn::new(poll, ours)?);
             command
                 .args(&image.prefix)
                 .arg(&n_place)
@@ -549,10 +556,9 @@ pub(super) fn spawn_child(
         &mut command,
         &mut slots,
     )?;
-    if !serving {
-        command
-            .env_remove("HIRSEL_CONTROL_FD")
-            .env_remove("HIRSEL_SCRATCH");
+    if !serving && !matches!(launch.mode, Mode::Prepare(..)) {
+        command.env_remove("HIRSEL_SCRATCH");
+        command.env_remove("HIRSEL_CONTROL_FD");
     }
     clear_activation(&mut command);
     if launch.recording.is_none() {

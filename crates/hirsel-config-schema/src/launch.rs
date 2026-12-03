@@ -165,6 +165,24 @@ pub const CUTOVER_PAUSE_MS: Number = Number {
     omitted: "",
     effect: "Binds the pause in the durable deploy row. A retry uses the same pause.",
 };
+pub const EVOLVE_PAUSE_ROWS: Number = Number {
+    key: "evolve.pause_rows",
+    unit: "source rows",
+    min: 0,
+    max: u64::MAX,
+    default: Some(crate::host_v1::DEFAULT_EVOLVE_PAUSE_ROWS),
+    omitted: "",
+    effect: "Maximum dirty source rows a prepared deployment may evaluate while writes are paused.",
+};
+pub const EVOLVE_ROUNDS: Number = Number {
+    key: "evolve.rounds",
+    unit: "rounds",
+    min: 1,
+    max: u64::MAX,
+    default: Some(crate::host_v1::DEFAULT_EVOLVE_ROUNDS),
+    omitted: "",
+    effect: "Maximum catch-up attempts for a prepared row build, counting renewals and drift.",
+};
 pub const SOURCE_BYTES: Number = Number {
     key: "host.operator.source_bytes",
     unit: "bytes",
@@ -670,6 +688,8 @@ pub const NUMERIC: &[Number] = &[
     IDLE,
     ADMISSION_MS,
     CUTOVER_PAUSE_MS,
+    EVOLVE_PAUSE_ROWS,
+    EVOLVE_ROUNDS,
     SOURCE_BYTES,
     MANIFEST_BYTES,
     DIAGNOSTICS_BYTES,

@@ -89,10 +89,10 @@ fn lcu_public(db: Db, id: u32) -> Result[bool, Error] {
 
 // The release the child prepares: rows with by_v (and by_id), and other.
 fn lcu_stage(source: Preparation, tasks: Tasks, unique: bool) -> Result[(StagedMigration, u32, u32),
-    Error] {
+    Error] waits {
     let mut d = declare_export(source)?
     let (by_v, by_id) = lcu_schema(mut d, unique)?
-    let staged = finish_export_declaration(source, take d)?
+    let staged = finish_export_declaration(source, take d, install_fixture_bytes(32, 4))?
     Ok((take staged, by_v, by_id))
 }
 
@@ -114,7 +114,8 @@ fn lcu_schema(mut d: Declare, unique: bool) -> Result[(u32, u32), Error] {
 
 // The untouched release: rows is only redeclared, while by_v stays an
 // unchanged index of the small `other` table. No range of by_v is shipped.
-fn lcu_stage_untouched(source: Preparation, tasks: Tasks) -> Result[(StagedMigration, u32), Error] {
+fn lcu_stage_untouched(source: Preparation, tasks: Tasks) -> Result[(StagedMigration, u32),
+    Error] waits {
     let key = std.codec.key_u64()
     let mut d = declare_export(source)?
     let rows = declare_table(mut d, "rows", key, std.codec.of_u64())?
@@ -122,12 +123,12 @@ fn lcu_stage_untouched(source: Preparation, tasks: Tasks) -> Result[(StagedMigra
     let mut other = declare_table(mut d, "other", key, std.codec.of_u64())?
     let by_v = index(mut d, mut other, "by_v", Many, code.describe(lix_keys), key)?
     let _ = finish(mut d, take other)?
-    let staged = finish_export_declaration(source, take d)?
+    let staged = finish_export_declaration(source, take d, install_fixture_bytes(32, 4))?
     Ok((take staged, by_v.id))
 }
 
 fn lcu_stage_case(source: Preparation, tasks: Tasks, unique: bool, untouched: bool) -> Result[(
-    StagedMigration, u32, u32), Error] {
+    StagedMigration, u32, u32), Error] waits {
     if untouched {
         let (take staged, by_v) = lcu_stage_untouched(source, tasks)?
         return Ok((take staged, by_v, 0u32))
@@ -913,4 +914,470 @@ fn lcu_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: bool)
     trust_store(mut reopened)?
     close(take reopened)?
     Ok(true)
+}
+
+// EV-6(a,b). The first source row read an existing org and the second read
+// a missing org. Neither source row changes between the export and the cut.
+@test
+fn test_prepared_hop_lookup_changes(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
+    let directory = disk_test_directory(d)
+    let scratch = disk_test_directory(d)
+    let options = disk_crash_options("install")
+    let mut db = deploy_result(open_funded(tasks, directory, c, r, options))?
+    let mut old = deploy_result(declare(db, Migrate))?
+    let (orgs, users) = deploy_result(rd_rows_before(mut old))?
+    let mut initial = deploy_result(finish_migration(db, take old))?
+    let description = install_fixture_bytes(32, 65)
+    deploy_result(
+        stage_activation(mut initial, 1, None, description, std.codec.of_bytes(), description))?
+    deploy_result(install_activation(mut db, take initial))?
+    deploy_result(ev_put(mut db, orgs, 1, 100))?
+    let Committed(_) = deploy_result(run(mut db, None, copy_env(users), fn(mut tx: Tx, t: Table[u64,
+        EvOne]) -> Result[(), Error] {
+        for k in 0u64 .. LCU_ROWS {
+            put(mut tx, t, k, EvOne(a: 1 + k % 2))?
+        }
+        Ok(())
+    }))? else {
+        fail("EV-6: source rows refused")
+    }
+    let attempt = install_fixture_bytes(16, 95)
+    let first = begin_export_copy(mut db, scratch, clone(attempt), 1)?
+    let exported = export_copy(take first)?
+    let mut source = open_export_funded(exported.dir, c, attempt, options)?
+    let mut limited = deploy_result(declare_export(source))?
+    let _ = deploy_result(rd_evolved_capped(mut limited))?
+    match finish_export_declaration(source, take limited, install_fixture_bytes(32, 99)) {
+        Error(ValidationFailed(line)) if string.starts_with(line, "SE304 rows:") && string.contains(
+            line, "source key 0000000000000000") => (),
+        _ => fail("EV-6: the hop's lookup limit did not name the failing source key"),
+    }
+    let mut declaration = deploy_result(declare_export(source))?
+    let _ = deploy_result(rd_evolved(mut declaration))?
+    let mut staged = deploy_result(
+        finish_export_declaration(source, take declaration, install_fixture_bytes(32, 4)))?
+    let digest = lcu_ship(mut db, mut source, staged, exported.dir)?
+    deploy_result(ev_put(mut db, orgs, 1, 22))?
+    deploy_result(ev_put(mut db, orgs, 1, 23))?
+    deploy_result(ev_put(mut db, orgs, 2, 41))?
+    let Tail(take tail) = advance_export(mut db, scratch, attempt)? else {
+        fail("EV-6: two point writes renewed the export")
+    }
+    let _ = copy_export_tail(take tail, exported.dir)?
+    let over = catch_up_rows(exported.dir, mut source, mut staged, Some(LCU_ROWS - 1))?
+    if over.applied || over.dirty != LCU_ROWS || over.fan_in != LCU_ROWS / 2 {
+        fail("EV-11: the budget must count readers of a hit and a miss before running the hop")
+    }
+    let weighted_key = deploy_result(failure_result_from_rep(catalog.logical_key(orgs.id,
+        deploy_result(failure_result_from_rep(catalog.encode_key(orgs.key, 1u64)))?)))?
+    if !list.any(over.readers, scoped fn(entry: (Bytes, u64)) -> bool {
+        entry.0 == weighted_key && entry.1 == LCU_ROWS
+    }) {
+        fail("EV-11: the hot key's weight must include both of its writes")
+    }
+    let followed = catch_up_rows(exported.dir, mut source, mut staged, Some(LCU_ROWS))?
+    if !followed.applied || followed.dirty != LCU_ROWS {
+        fail("EV-6: the declined round advanced the child")
+    }
+    let checked = validate_round(exported.dir)?
+    let _ = apply_round(mut db, take checked)?
+    let request = Cutover(attempt: take attempt, digest: digest, deadline: 18446744073709551615u64)
+    let _ = perform_cutover(mut db, request, 1, description, std.codec.of_bytes(),
+        install_target_value, scoped fn() -> bool {
+        true
+    })?
+    deploy_result(ev6_literal_rows(mut db))?
+    deploy_result(close(take db))?
+    let mut reopened = deploy_result(open_funded(tasks, directory, c, r, options))?
+    deploy_result(ev6_literal_rows(mut reopened))?
+    deploy_result(close(take reopened))
+}
+
+fn ev6_literal_rows(mut db: Db) -> Result[(), Error] waits {
+    let rows = bind_declaration(mut db, Open, rd_evolved)?
+    let at = snapshot(db)
+    let rd = reader(db, 0)?
+    for k in 0u64 .. LCU_ROWS {
+        let Some(row) = get(rd, at, rows, k)? else {
+            fail("EV-6: source row missing after install")
+        }
+        if row.a != 1 + k % 2 || row.b != (if k % 2 == 0 {
+            23u64
+        } else {
+            41u64
+        }) {
+            fail("EV-6: installed hop differs from the literal fold at the cut")
+        }
+    }
+    Ok(())
+}
+
+type Ev6Tables: shareable + send {
+    users: Table[u64, u64],
+    orgs: Table[u64, u64],
+    plans: Table[u64, u64]
+}
+
+fn ev6_tables(mut d: Declare) -> Result[Ev6Tables, Error] {
+    Ok(Ev6Tables(users: ev4_named(mut d, "users")?, orgs: ev4_named(mut d, "orgs")?,
+        plans: ev4_named(mut d, "plans")?))
+}
+
+fn ev6_seed_row(mut out: Seed, mut reading: Lookup, env: (Ev6Tables, Target[u64, u64]), _user: u64,
+    take org: u64) -> Result[(), Error] {
+    let Some(plan_id) = look_table(mut reading, env.0.orgs, org)? else {
+        return Ok(())
+    }
+    let Some(price) = look_table(mut reading, env.0.plans, plan_id)? else {
+        return Ok(())
+    }
+    emit(mut out, env.1, plan_id, org + price)
+}
+
+fn ev6_seed(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    let base = ev6_tables(mut d)?
+    let filled = seed_target(mut d, "prices", std.codec.key_u64(), std.codec.of_u64())?
+    let mut owned: List[Owned] = list.new()
+    list.push(mut owned, owns(filled))
+    let mut named = rd_one(reads_table(base.orgs))
+    list.push(mut named, reads_table(base.plans))
+    seed_from(mut d, "org-prices", base.users, owned, read_list(2, named), (clone(base), filled),
+        code.describe(ev6_seed_row))?
+    ev4_named(mut d, "prices")
+}
+
+// Fold OLD's acknowledged primary rows at the cut without consulting any build state.
+fn ev6_fold(db: Db, t: Ev6Tables) -> Result[Map[u64, u64], Error] waits {
+    let at = snapshot(db)
+    let rd = reader(db, 0)?
+    let mut expected: Map[u64, u64] = map.new()
+    for k in 0u64 .. LCU_ROWS {
+        let Some(org) = get(rd, at, t.users, k)? else {
+            continue
+        }
+        let Some(plan_id) = get(rd, at, t.orgs, org)? else {
+            continue
+        }
+        let Some(price) = get(rd, at, t.plans, plan_id)? else {
+            continue
+        }
+        if let Some(value) = map.get(expected, plan_id) {
+            if value != org + price {
+                fail("EV-6: the fixture has unequal writers at the cut")
+            }
+        }
+        map.insert(mut expected, plan_id, org + price)
+    }
+    Ok(take expected)
+}
+
+fn ev6_seed_expected(mut db: Db, expected: Map[u64, u64]) -> Result[(), Error] waits {
+    let prices = bind_declaration(mut db, Open, ev6_seed)?
+    let at = snapshot(db)
+    let rd = reader(db, 0)?
+    if count_at(rd, at, prices, Unbounded, Unbounded)? != map.len(expected) {
+        fail("EV-6: a retired seed key survived the cut")
+    }
+    for (key, value) in expected {
+        if get(rd, at, prices, key)? != Some(value) {
+            fail("EV-6: seeded plan ids or prices differ from the fold at the cut")
+        }
+    }
+    Ok(())
+}
+
+fn ev6_round(mut db: Db, scratch: Dir, d: Dir, attempt: Bytes, mut source: Preparation,
+    mut staged: StagedMigration, dirty: u64) -> Result[(), DeployError] waits {
+    let Tail(take tail) = advance_export(mut db, scratch, attempt)? else {
+        fail("EV-6: a point write reset the build")
+    }
+    let _ = copy_export_tail(take tail, d)?
+    let measured = catch_up_rows(d, mut source, mut staged, Some(dirty))?
+    if !measured.applied || measured.dirty != dirty {
+        fail("EV-6: expected \(dirty) distinct source rows, found \(measured.dirty)")
+    }
+    let _ = apply_round(mut db, validate_round(d)?)?
+    Ok(())
+}
+
+@test
+fn test_prepared_nested_seed_under_writes(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
+    let directory = disk_test_directory(d)
+    let scratch = disk_test_directory(d)
+    let options = disk_crash_options("install")
+    let mut db = deploy_result(open_funded(tasks, directory, c, r, options))?
+    let mut old = deploy_result(declare(db, Migrate))?
+    let t = deploy_result(ev6_tables(mut old))?
+    let mut initial = deploy_result(finish_migration(db, take old))?
+    let description = install_fixture_bytes(32, 65)
+    deploy_result(
+        stage_activation(mut initial, 1, None, description, std.codec.of_bytes(), description))?
+    deploy_result(install_activation(mut db, take initial))?
+    let Committed(_) = deploy_result(run(mut db, None, copy_env(t), fn(mut tx, e) -> Result[(),
+        Error] {
+        for k in 0u64 .. LCU_ROWS {
+            let org = match k {
+                0u64 => 1u64,
+                1u64 => 2u64,
+                2u64 => 3u64,
+                3u64 => 4u64,
+                4u64 => 1u64,
+                5u64 => 2u64,
+                _ => 9u64,
+            }
+            put(mut tx, e.users, k, org)?
+        }
+        for org in 1u64 .. 10 {
+            if org != 3 {
+                put(mut tx, e.orgs, org, org * 10)?
+            }
+            put(mut tx, e.plans, org * 10, org * 100)?
+        }
+        put(mut tx, e.plans, 21, 210)
+    }))? else {
+        fail("EV-6: seed fixture was refused")
+    }
+    let attempt = install_fixture_bytes(16, 95)
+    let first = begin_export_copy(mut db, scratch, clone(attempt), 1)?
+    // A write after the lease starts and before its first copy is in its tail.
+    deploy_result(ev_put(mut db, t.plans, 11, 110))?
+    let mut exported = export_copy(take first)?
+    let mut source = open_export_funded(exported.dir, c, attempt, options)?
+    // OLD fits this child's grant. Its first dependency page does not.
+    let mut tight: OpenPlan = clone(options)
+    tight.resident_limit = source.db.accounting.resident + 16000u64
+    let small = open_export_funded(exported.dir, c, attempt, tight)?
+    let mut restricted = deploy_result(declare_export(small))?
+    let _ = deploy_result(ev6_seed(mut restricted))?
+    match finish_export_declaration(small, take restricted, install_fixture_bytes(32, 4)) {
+        Error(Full(Resident(wanted))) if wanted.requested > wanted.available => (),
+        _ => fail("EV-6: the child admitted a seed whose dependencies exceed its grant"),
+    }
+    let mut refused_files: List[std.dir.Entry] = list.new()
+    std.dir.list(exported.dir, mut refused_files, None) ?=> |_| ImportMalformed
+    for entry in refused_files {
+        if entry.name == "PREPARED" || string.starts_with(entry.name, "ROWS-") {
+            fail("EV-6: the refused first page wrote rows or advanced the cursor")
+        }
+    }
+    let mut declared = deploy_result(declare_export(source))?
+    let _ = deploy_result(ev6_seed(mut declared))?
+    let mut staged = deploy_result(
+        finish_export_declaration(source, take declared, install_fixture_bytes(32, 4)))?
+    // Lose the unfinished suffix of the child's first pass. Opening the same
+    // head and image restores its completed prefix without replacing those pages.
+    let mut files: List[std.dir.Entry] = list.new()
+    std.dir.list(exported.dir, mut files, None) ?=> |_| ImportMalformed
+    let mut saved_pages: List[String] = list.new()
+    for entry in files {
+        if string.starts_with(entry.name, "ROWS-") {
+            list.push(mut saved_pages, clone(entry.name))
+        }
+    }
+    if list.len(saved_pages) < 3 {
+        fail("EV-6: the hot lookup must cover more than two source pages")
+    }
+    let saved = host.stat(exported.dir, saved_pages[0]) ?=> |e| Scratch(Io(e))
+    let discarded = option.unwrap(list.pop(mut saved_pages))
+    host.remove(exported.dir, discarded) ?=> |e| Scratch(Io(e))
+    source = open_export_funded(exported.dir, c, attempt, options)?
+    let mut restarted = deploy_result(declare_export(source))?
+    let _ = deploy_result(ev6_seed(mut restarted))?
+    staged = deploy_result(
+        finish_export_declaration(source, take restarted, install_fixture_bytes(32, 4)))?
+    let restored = host.stat(exported.dir, saved_pages[0]) ?=> |e| Scratch(Io(e))
+    if saved.inode != restored.inode || saved.modified_ns != restored.modified_ns {
+        fail("EV-6: restarting at the same head and image rewrote a completed source page")
+    }
+    let _ = host.stat(exported.dir, discarded) ?=> |e| Scratch(Io(e))
+    let _ = lcu_ship(mut db, mut source, staged, exported.dir)?
+    // Two orgs now emit unequal prices for plan 10. Either resuming from the
+    // old head or building from this head must identify both users and the key.
+    deploy_result(ev_put(mut db, t.orgs, 2, 10))?
+    let Tail(take conflicting) = advance_export(mut db, scratch, attempt)? else {
+        fail("EV-6: the conflicting lookup unexpectedly renewed the export")
+    }
+    let _ = copy_export_tail(take conflicting, exported.dir)?
+    let detail = "source keys 0000000000000000 and 0000000000000001, target key 000000000000000a"
+    match catch_up_rows(exported.dir, mut source, mut staged, None) {
+        Error(Store(ValidationFailed(line))) if string.starts_with(line, "SE303 prices:") &&
+            string.contains(line, detail) => (),
+        _ => fail("EV-6: a conflicting rerun did not identify the writers and target"),
+    }
+    let clashing = open_export_funded(exported.dir, c, attempt, options)?
+    let mut full_conflict = deploy_result(declare_export(clashing))?
+    let _ = deploy_result(ev6_seed(mut full_conflict))?
+    match finish_export_declaration(clashing, take full_conflict, install_fixture_bytes(32, 4)) {
+        Error(ValidationFailed(line)) if string.starts_with(line, "SE303 prices:") &&
+            string.contains(line, detail) => (),
+        _ => fail("EV-6: a conflicting first pass did not identify the writers and target"),
+    }
+    deploy_result(ev_put(mut db, t.orgs, 2, 20))?
+    // Exceed the journal share with distinct writes. A full export must bind the
+    // dependency sets to the renewed head, including the source's new org.
+    let Committed(_) = deploy_result(run(mut db, None, copy_env(t), fn(mut tx, e) -> Result[(),
+        Error] {
+        for k in 1000u64 .. 1500u64 {
+            put(mut tx, e.plans, k, k)?
+        }
+        put(mut tx, e.users, 3u64, 5u64)
+    }))? else {
+        fail("EV-6: renewal writes refused")
+    }
+    let Full(take renewed) = advance_export(mut db, scratch, attempt)? else {
+        fail("EV-6: the bulk tail should renew the export")
+    }
+    exported = export_copy(take renewed)?
+    source = open_export_funded(exported.dir, c, attempt, options)?
+    let mut after_renewal = deploy_result(declare_export(source))?
+    let _ = deploy_result(ev6_seed(mut after_renewal))?
+    staged = deploy_result(
+        finish_export_declaration(source, take after_renewal, install_fixture_bytes(32, 4)))?
+    let digest = lcu_ship(mut db, mut source, staged, exported.dir)?
+    // (a,b,c,f,g,h) A and B exchange targets, C's miss becomes a hit and
+    // D's new org vanishes. The 3,994 readers of plan 90 span multiple pages.
+    deploy_result(ev_put(mut db, t.orgs, 1, 20))?
+    deploy_result(ev_put(mut db, t.orgs, 2, 10))?
+    deploy_result(ev_put(mut db, t.orgs, 3, 30))?
+    deploy_result(lix_write(mut db, t.orgs, 5, None))?
+    deploy_result(ev_put(mut db, t.plans, 90, 901))?
+    ev6_round(mut db, scratch, exported.dir, attempt, mut source, mut staged, LCU_ROWS)?
+    // (d,i) Move a source A -> B and remove one equal writer of B's key.
+    deploy_result(ev_put(mut db, t.users, 0, 2))?
+    deploy_result(lix_write(mut db, t.users, 5, None))?
+    deploy_result(ev_put(mut db, t.plans, 90, 902))?
+    ev6_round(mut db, scratch, exported.dir, attempt, mut source, mut staged, LCU_ROWS - 4)?
+    // Only the remaining reader of A follows it through a checkpoint.
+    let _ = deploy_result(checkpoint(mut db))?
+    deploy_result(ev_put(mut db, t.orgs, 1, 21))?
+    deploy_result(ev_put(mut db, t.plans, 90, 903))?
+    ev6_round(mut db, scratch, exported.dir, attempt, mut source, mut staged, LCU_ROWS - 5)?
+    // (e) Repoint B from 10 to 11, then change just the nested key.
+    deploy_result(ev_put(mut db, t.orgs, 2, 11))?
+    deploy_result(ev_put(mut db, t.plans, 90, 904))?
+    ev6_round(mut db, scratch, exported.dir, attempt, mut source, mut staged, LCU_ROWS - 4)?
+    deploy_result(ev_put(mut db, t.plans, 11, 1100))?
+    deploy_result(ev_put(mut db, t.plans, 90, 905))?
+    ev6_round(mut db, scratch, exported.dir, attempt, mut source, mut staged, LCU_ROWS - 4)?
+    // The superseded plan has no readers. Rewriting 90 to the same bytes
+    // dirties none of its readers during the last round.
+    deploy_result(ev_put(mut db, t.plans, 10, 1000))?
+    deploy_result(ev_put(mut db, t.plans, 90, 905))?
+    ev6_round(mut db, scratch, exported.dir, attempt, mut source, mut staged, 0u64)?
+    let expected = deploy_result(ev6_fold(db, t))?
+    let request = Cutover(attempt: take attempt, digest: digest, deadline: 18446744073709551615u64)
+    let _ = perform_cutover(mut db, request, 1, description, std.codec.of_bytes(),
+        install_target_value, scoped fn() -> bool {
+        true
+    })?
+    deploy_result(ev6_seed_expected(mut db, expected))?
+    deploy_result(close(take db))?
+    let mut reopened = deploy_result(open_funded(tasks, directory, c, r, options))?
+    deploy_result(ev6_seed_expected(mut reopened, expected))?
+    deploy_result(close(take reopened))
+}
+
+@test
+fn test_prepared_retained_variant_inserted_after_export(d: Dir, c: Clock, r: Random,
+    tasks: Tasks) -> Result[(), DeployError] waits {
+    let directory = disk_test_directory(d)
+    let scratch = disk_test_directory(d)
+    let options = disk_crash_options("install")
+    let mut db = deploy_result(open_funded(tasks, directory, c, r, options))?
+    let mut old = deploy_result(declare(db, Migrate))?
+    deploy_result(ev_tag(mut old))?
+    let other_rows = deploy_result(ev4_named(mut old, "other"))?
+    let mut initial = deploy_result(finish_migration(db, take old))?
+    let description = install_fixture_bytes(32, 65)
+    deploy_result(
+        stage_activation(mut initial, 1, None, description, std.codec.of_bytes(), description))?
+    deploy_result(install_activation(mut db, take initial))?
+    // A one-row tail on an otherwise empty store renews the export. Keep the
+    // validated table empty and give OLD enough unrelated rows for a tail.
+    let Committed(_) = deploy_result(run(mut db, None, other_rows, fn(mut tx, t) -> Result[(),
+        Error] {
+        for k in 0u64 .. 1024u64 {
+            put(mut tx, t, k, k)?
+        }
+        Ok(())
+    }))? else {
+        fail("the unrelated rows were refused")
+    }
+    let old_rows = deploy_result(table(mut db, "accounts", std.codec.key_u64(), std.codec.make(
+        code.describe(tag_put), code.describe(tag_take), code.describe(tag_schema), 12)))?
+    let attempt = install_fixture_bytes(16, 95)
+    let first = begin_export_copy(mut db, scratch, clone(attempt), 1)?
+    let exported = export_copy(take first)?
+    let mut source = open_export_funded(exported.dir, c, attempt, options)?
+    let mut declaration = deploy_result(declare_export(source))?
+    enable_evolution_validation(mut declaration)
+    deploy_result(ev_cut(mut declaration))?
+    let _ = deploy_result(ev4_named(mut declaration, "other"))?
+    let mut staged = deploy_result(
+        finish_export_declaration(source, take declaration, install_fixture_bytes(32, 4)))?
+    deploy_result(validate_export_migration(source, staged))?
+    let _ = lcu_ship(mut db, mut source, staged, exported.dir)?
+    deploy_result(ev_put(mut db, old_rows, 2u64, Marked(5u64)))?
+    let Tail(take tail) = advance_export(mut db, scratch, attempt)? else {
+        fail("one account insert renewed the export")
+    }
+    let _ = copy_export_tail(take tail, exported.dir)?
+    match catch_up_rows(exported.dir, mut source, mut staged, None) {
+        Error(Store(ValidationFailed(line))) if line ==
+            "table accounts refused 1 of 1 rows, first key 0x0000000000000002" => (),
+        _ => fail("catch-up accepted the variant OLD inserted into the empty table"),
+    }
+    match deploy_result(get(deploy_result(reader(db, 0u64))?, snapshot(db), old_rows, 2u64))? {
+        Some(Marked(5u64)) => (),
+        _ => fail("the rejected cut changed OLD's account"),
+    }
+    deploy_result(close(take db))
+}
+
+@test
+fn test_prepared_unique_lookup_demoted(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
+    let dir = disk_test_directory(d)
+    let scratch = disk_test_directory(d)
+    let mut options = disk_crash_options("install")
+    options.resident_limit = 4194304u64
+    let mut db = deploy_result(open_funded(tasks, dir, c, r, options))?
+    let mut old = deploy_result(declare(db, Migrate))?
+    let base = deploy_result(rd_base(mut old))?
+    let mut initial = deploy_result(finish_migration(db, take old))?
+    let description = install_fixture_bytes(32, 65)
+    deploy_result(
+        stage_activation(mut initial, 1, None, description, std.codec.of_bytes(), description))?
+    deploy_result(install_activation(mut db, take initial))?
+    deploy_result(ev_put(mut db, base.orgs, 1, 100))?
+    let Committed(_) = deploy_result(run(mut db, None, copy_env(base.users), fn(mut tx, users) ->
+        Result[(), Error] {
+        for user in 0u64 .. LCU_ROWS {
+            put(mut tx, users, user, 1u64)?
+        }
+        Ok(())
+    }))? else {
+        fail("unique lookup fixture refused")
+    }
+    let attempt = install_fixture_bytes(16, 95)
+    let first = begin_export_copy(mut db, scratch, clone(attempt), 1)?
+    let exported = export_copy(take first)?
+    let mut source = open_export_funded(exported.dir, c, attempt, options)?
+    let mut decl = deploy_result(declare_export(source))?
+    let _ = deploy_result(rd_unique(mut decl))?
+    let mut staged = deploy_result(
+        finish_export_declaration(source, take decl, install_fixture_bytes(32, 4)))?
+    let _ = lcu_ship(mut db, mut source, staged, exported.dir)?
+    deploy_result(rebuild_index(mut db, base.by_tier))?
+    let Tail(take tail) = advance_export(mut db, scratch, attempt)? else {
+        fail("unique lookup demotion renewed the export")
+    }
+    let _ = copy_export_tail(take tail, exported.dir)?
+    match catch_up_rows(exported.dir, mut source, mut staged, Some(0)) {
+        Error(Drift) => (),
+        _ => fail("a prepared seed followed its lookup index after OLD demoted it"),
+    }
+    deploy_result(close(take db))
 }

@@ -321,8 +321,10 @@ fn shaped_wire_bytes[G: send, H: shareable + inert + send, S: send, A: send](mad
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
     let (claims, rooms) = place_reservations(made, n_place, wire_config) ?=> hosting_shortage
     check_room_shortage(rooms, wire_config, p.max_sessions)?
+    let transfer_bytes = host_transfer_bytes(p.backing, p.sizes) ?=> hosting_shortage
     Ok(operate_reservation(p.grants, p.wire, p.http, p.max_sessions, listen_sockets(p.listen),
-        !none(p.startup), n_place, claims, rooms, wire_config, n_publisher) ?=> hosting_shortage)
+        !none(p.startup), n_place, transfer_bytes, claims, rooms, wire_config,
+        n_publisher) ?=> hosting_shortage)
 }
 
 fn place_reservations[G: send](made: Shape[G], n_place: u64, c: WireConfig) -> Result[(u64,
@@ -359,27 +361,41 @@ fn wire_publisher_allowance(settings: operator.BoundPlace, supplied: Option[u64]
 
 fn operate_reservation[G: send, H: shareable + inert + send, S: send, A: send](grants: Option[
     Grants[G, H, S]], supplied: Option[Wire[G]], http: Option[PlaceHttp[G, H, A]], sessions: u64,
-    sockets: bool, host_control: bool, n_place: u64, claims: u64, rooms: RoomPlan,
-    wire_config: WireConfig, n_publisher: u64) -> Result[u64, Capacity] {
+    sockets: bool, host_control: bool, n_place: u64, transfer_bytes: u64, claims: u64,
+    rooms: RoomPlan, wire_config: WireConfig, n_publisher: u64) -> Result[u64, Capacity] {
     let head = head_bytes(n_publisher, grants, rooms, supplied)?
     let funded_head = add_place_bytes(head, claims)?
     let serving = place_wire_serving_bytes(wire_config, sessions, rooms, supplied, sockets)?
     let tasks = add_place_bytes(funded_head, serving)?
     let local = add_place_bytes(tasks, place_http_server_bytes(http)?)?
-    let hosted = add_place_bytes(local, host_control_bytes(n_place, host_control)?)?
+    let hosted = add_place_bytes(local, host_control_bytes(n_place, host_control, transfer_bytes)?)?
     add_place_bytes(hosted, OPERATE_OWN_BYTES)
+}
+
+fn host_transfer_bytes(backing: Backing, sizes: store.Settings) -> Result[u64, Capacity] {
+    if let Memory = backing_kind(backing) {
+        return Ok(0u64)
+    }
+    let batch = store.transfer_frame_batch(sizes)
+    match charge.seq(bytes[u8], batch) {
+        Some(n) => Ok(n),
+        None => Error(Capacity(requested: batch, available: 18446744073709551615u64)),
+    }
 }
 
 // A launch with a host control channel (`hirsel dev`) also runs its three tasks, and the
 // one stage task an Execution allows at a time (packing.md, "refuses a second stage"). The
 // stage task describes the candidate's registration under `bytes n_place`, as the reader
-// reads under it, so the Store share never takes the room a `HostStage` needs.
-fn host_control_bytes(n_place: u64, hosted: bool) -> Result[u64, Capacity] {
+// reads under it, so the Store share never takes the room a `HostStage` needs. When a disk
+// store is hosted, `host_reader` also copies round tails and writes `STEPS`, which allocates
+// `store.transfer.frame_batch` bytes in that task.
+fn host_control_bytes(n_place: u64, hosted: bool, transfer_bytes: u64) -> Result[u64, Capacity] {
     if !hosted {
         return Ok(0u64)
     }
     let pair = add_place_bytes(HOST_WRITER_BYTES, HOST_ACK_BYTES)?
-    add_place_bytes(add_place_bytes(pair, n_place)?, charged_task(n_place))
+    let reader = add_place_bytes(n_place, transfer_bytes)?
+    add_place_bytes(add_place_bytes(pair, reader)?, charged_task(n_place))
 }
 
 fn backing_reservation(backing: Backing) -> (store.Kind, u64) {
@@ -489,8 +505,9 @@ fn reserve_store[G: send, H: shareable + inert + send, S: send, A: send](made: S
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
     let (claims, rooms) = place_reservations(made, n_place, wire_config) ?=> hosting_shortage
     check_room_shortage(rooms, wire_config, max_sessions)?
+    let transfer_bytes = host_transfer_bytes(backing, sizes) ?=> hosting_shortage
     let operating = operate_reservation(grants, supplied, http, max_sessions, sockets, hosted,
-        n_place, claims, rooms, wire_config, n_publisher) ?=> hosting_shortage
+        n_place, transfer_bytes, claims, rooms, wire_config, n_publisher) ?=> hosting_shortage
     let front = front_config_bytes(max_sessions, session, http)?
     let overhead = add_place_bytes(operating, front) ?=> hosting_shortage
     let reserved = add_place_bytes(overhead, add_place_bytes(PLACE_KEEP,

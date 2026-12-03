@@ -363,29 +363,8 @@ fn leased_table_rows(db: Db, tree: pages.PageTree, id: u32) -> Result[List[(Byte
 
 pub fn import_settlement(db: Db, imported: ValidatedImport, name: String) -> Result[
     ImportSettlement, DeployError] waits {
-    let Some(lease) = transfer.active_lease(disk_state(db).transfer) else {
-        return Error(ExportMismatch)
-    }
     let key = deploy_result(failure_result_from_rep(catalog.table_key(name)))?
-    let mut old = 0u32
-    if let Some(raw) = pages.get_page_row(pages.holder_heads(db.holders)[0].roots.catalog, key) {
-        let record = deploy_result(decode_catalog(raw))?
-        if indexes.catalog_kind(record.record) == TableCollection {
-            old = record.id
-        }
-    }
-    let base = if old != 0 {
-        leased_table_rows(db, lease.collections, old)?
-    } else {
-        list.new()
-    }
-    let mut rewrites: List[(Bytes, Bytes)] = list.new()
-    for row in imported.rewrites {
-        if old == 0 || row.id != old {
-            return Error(Unsettled)
-        }
-        list.push(mut rewrites, (clone(row.key), clone(row.value)))
-    }
+    let (take base, take rewrites) = settlement_base(db, key, imported.rewrites)?
     let mut shipped: Option[List[(Bytes, Bytes)]] = None
     for change in imported.delta {
         if change.key != key {
@@ -404,6 +383,58 @@ pub fn import_settlement(db: Db, imported: ValidatedImport, name: String) -> Res
                 }
                 shipped = Some(take rows)
             }
+        }
+    }
+    Ok(ImportSettlement(base: take base, rewrites: take rewrites, shipped: take shipped))
+}
+
+fn settlement_base(db: Db, key: Bytes, edits: List[transfer.ActivationRewrite]) -> Result[(List[(
+    Bytes, Bytes)], List[(Bytes, Bytes)]), DeployError] waits {
+    let Some(lease) = transfer.active_lease(disk_state(db).transfer) else {
+        return Error(ExportMismatch)
+    }
+    let mut old = 0u32
+    if let Some(raw) = pages.get_page_row(pages.holder_heads(db.holders)[0].roots.catalog, key) {
+        let record = deploy_result(decode_catalog(raw))?
+        if indexes.catalog_kind(record.record) == TableCollection {
+            old = record.id
+        }
+    }
+    let base = if old != 0 {
+        leased_table_rows(db, lease.collections, old)?
+    } else {
+        list.new()
+    }
+    let mut rewrites: List[(Bytes, Bytes)] = list.new()
+    for row in edits {
+        if old == 0 || row.id != old {
+            return Error(Unsettled)
+        }
+        list.push(mut rewrites, (clone(row.key), clone(row.value)))
+    }
+    Ok((take base, take rewrites))
+}
+
+// OLD validates the actual kept pending range after applying the child's ROUND.
+// A report or digest supplied by the child cannot authorize another settlement.
+pub fn kept_settlement(db: Db, name: String) -> Result[ImportSettlement, DeployError] waits {
+    let Some(kept) = transfer.kept_import(disk_state(db).transfer) else {
+        return Error(ExportMismatch)
+    }
+    let key = deploy_result(failure_result_from_rep(catalog.table_key(name)))?
+    let (take base, take rewrites) = settlement_base(db, key, kept.rewrites)?
+    let mut shipped: Option[List[(Bytes, Bytes)]] = None
+    for change in kept.delta {
+        if change.key != key {
+            continue
+        }
+        let Some(after) = change.after else {
+            shipped = Some(list.new())
+            continue
+        }
+        let record = deploy_result(decode_catalog(after))?
+        if transfer.ships(kept.ranges, record.id) {
+            shipped = Some(leased_table_rows(db, kept.tree, record.id)?)
         }
     }
     Ok(ImportSettlement(base: take base, rewrites: take rewrites, shipped: take shipped))

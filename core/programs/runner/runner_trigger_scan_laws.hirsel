@@ -29,7 +29,7 @@ fn trigger_scan_fate(chosen: Option[places.HeldFate], take entry: Option[(Bytes,
 fn trigger_scan_fates[G: send, H: shareable + inert + send](mut setup: PrepareConfig[G, H],
     mut source: store.Preparation, same_image: bool) -> List[TriggerScanRow] waits {
     let d = setup.scratch
-    result.unwrap(prepare_export(setup, mut source))
+    result.unwrap(prepare_export(setup, mut source, None))
     let bare = trigger_scan_report(d)
     if list.len(bare.unmatched) != 0u64 || trigger_scan_prepared(d) != None {
         fail("L40 (d): a report with unfated held rows wrote PREPARED")
@@ -40,7 +40,7 @@ fn trigger_scan_fates[G: send, H: shareable + inert + send](mut setup: PrepareCo
             fail("L40 (d): the Request-parked run is not held Request(same_code: true)")
         }
         setup.fates = trigger_scan_fate(Some(Cancel), None)
-        result.unwrap(prepare_export(setup, mut source))
+        result.unwrap(prepare_export(setup, mut source, None))
         let cancelled = trigger_scan_report(d)
         if !trigger_scan_held(cancelled, "trigger_law_granted_body", Request(true), Some(Cancel)) ||
             list.len(cancelled.unmatched) != 0u64 || trigger_scan_prepared(d) != Some(1u64) {
@@ -55,7 +55,7 @@ fn trigger_scan_fates[G: send, H: shareable + inert + send](mut setup: PrepareCo
     }
     setup.fates = trigger_scan_fate(Some(Release), Some((clone(string.as_bytes("no.such")),
         Cancel)))
-    result.unwrap(prepare_export(setup, mut source))
+    result.unwrap(prepare_export(setup, mut source, None))
     let typo = trigger_scan_report(d)
     let mut typo_paths: List[Bytes] = list.new()
     list.push(mut typo_paths, clone(string.as_bytes("no.such")))
@@ -67,14 +67,14 @@ fn trigger_scan_fates[G: send, H: shareable + inert + send](mut setup: PrepareCo
     // (v2.66) A Cancel for an entry with only unheld rows is matched and changes no row.
     setup.fates = trigger_scan_fate(Some(Release),
         Some((trigger_scan_path("trigger_scan_law_unchanged"), Cancel)))
-    result.unwrap(prepare_export(setup, mut source))
+    result.unwrap(prepare_export(setup, mut source, None))
     let unheld = trigger_scan_report(d)
     if list.len(unheld.unmatched) != 0u64 || trigger_scan_prepared(d) != Some(2u64) {
         fail("L40 (d): a fate for unheld rows rewrote one or was unmatched")
     }
     setup.fates = trigger_scan_fate(Some(Release),
         Some((trigger_scan_path("trigger_scan_law_removed_run"), Cancel)))
-    result.unwrap(prepare_export(setup, mut source))
+    result.unwrap(prepare_export(setup, mut source, None))
     let settled = trigger_scan_report(d)
     if !trigger_scan_held(settled, "trigger_law_granted_body", Cut, Some(Release)) ||
         !trigger_scan_held(settled, "trigger_scan_law_removed_run", Cut, Some(Cancel)) || list.len(
@@ -144,7 +144,7 @@ fn trigger_scan_last_entry(d: Dir, c: Clock, r: Random, tasks: Tasks, options: s
         n_place: n_place, place: code.describe(trigger_scan_law_empty),
         schema: code.describe(trigger_law_schema), triggers: triggers.empty_entries(),
         fates: fate.none())
-    result.unwrap(prepare_export(setup, mut source))
+    result.unwrap(prepare_export(setup, mut source, None))
     let report = trigger_scan_report(exported_store.dir)
     let rows = view report.rows
     if list.len(rows) != 1u64 || rows[0u64].class != Gone || rows[0u64].count != 1u64 ||

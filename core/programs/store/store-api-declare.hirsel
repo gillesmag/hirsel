@@ -2,6 +2,7 @@ pub type Mode = Migrate | Open | Follower
 
 pub opaque type Declare {
     mode: Mode,
+    describing: bool,
     inner: catalog.DeclareState,
     plan: SchemaPlan,
     tables: Map[u32, bool],
@@ -33,13 +34,14 @@ pub opaque type Declare {
 // are the schemas of its value types. `step` runs it on a value encoded at
 // `input`. `entry` returns the hop's reader of a stored table when its input
 // type resolves every stored number of that table, and None otherwise.
+type HopStep = own[send] fn(mut RowPass, Bytes) -> Result[Bytes, types.Failure]
+
 type DeclaredHop {
     table: String,
     input: Bytes,
     output: Bytes,
-    step: own[send] fn(mut LookupReads, Bytes) -> Result[Bytes, types.Failure],
-    entry: own[send] fn(indexes.Catalog) -> Option[own[send] fn(mut LookupReads, Bytes) -> Result[
-        Bytes, types.Failure]]
+    step: HopStep,
+    entry: own[send] fn(indexes.Catalog) -> Option[HopStep]
 }
 
 pub opaque type TableDecl[K, V] {
@@ -67,10 +69,10 @@ fn declaration_base(db: Db) -> catalog.DeclarationBase {
 fn new_declaration(mode: Mode, base: catalog.DeclarationBase, take plan: SchemaPlan,
     versioned: bool) -> Declare {
     let start = pages.share_roots(plan.schema.roots)
-    Declare(mode: mode, inner: catalog.declaration_state(base), plan: take plan, tables: map.new(),
-        indexes: map.new(), failed: false, conflict: None, versioned: versioned, verifying: None,
-        projector_names: map.new(), projectors: list.new(), gone: list.new(), hops: list.new(),
-        compacts: list.new(), targets: list.new(), base: take start)
+    Declare(mode: mode, describing: false, inner: catalog.declaration_state(base), plan: take plan,
+        tables: map.new(), indexes: map.new(), failed: false, conflict: None, versioned: versioned,
+        verifying: None, projector_names: map.new(), projectors: list.new(), gone: list.new(),
+        hops: list.new(), compacts: list.new(), targets: list.new(), base: take start)
 }
 
 fn declare_projector_name(mut d: Declare, name: String) -> Result[(), Error] {
@@ -177,8 +179,9 @@ fn read_only_base(source: ReadOnly) -> catalog.DeclarationBase {
 pub fn declare_read_only(source: ReadOnly) -> Declare {
     let (store, _, stamp) = read.read_only_identity(source.inner)
     let roots = read.read_only_roots(source.inner)
-    let plan = SchemaPlan(minimum_at: 0, schema: catalog.schema_plan(pages.share_roots(roots),
-        stamp, 0u32, 0u64, 0u64, false, VALUE_LIMIT), store: store_key_from_rep(store),
+    let plan = SchemaPlan(first_table: 0u32, row_builds: None, read_indexes: map.new(),
+        minimum_at: 0, schema: catalog.schema_plan(pages.share_roots(roots), stamp, 0u32, 0u64,
+        0u64, false, VALUE_LIMIT), store: store_key_from_rep(store),
         bindings: indexes.empty_bindings(), chunk_freed: None, step_rows: list.new(),
         step_drift: false, migrate_sources: list.new(), pending_indexes: list.new(),
         evolution: no_evolution(), staged_map: pages.share_page_tree(roots.collections))
@@ -211,11 +214,12 @@ fn snapshot_base(snap: Snapshot) -> catalog.DeclarationBase {
 
 pub fn declare_snapshot(snap: Snapshot) -> Declare {
     let stamp = pages.tree_stamp(snap.roots.collections)
-    let plan = SchemaPlan(minimum_at: 0, schema: catalog.schema_plan(pages.share_roots(snap.roots),
-        stamp, 0u32, 0u64, 0u64, false, VALUE_LIMIT), store: snap.store,
-        bindings: indexes.empty_bindings(), chunk_freed: None, step_rows: list.new(),
-        step_drift: false, migrate_sources: list.new(), pending_indexes: list.new(),
-        evolution: no_evolution(), staged_map: pages.share_page_tree(snap.roots.collections))
+    let plan = SchemaPlan(first_table: 0u32, row_builds: None, read_indexes: map.new(),
+        minimum_at: 0, schema: catalog.schema_plan(pages.share_roots(snap.roots), stamp, 0u32, 0u64,
+        0u64, false, VALUE_LIMIT), store: snap.store, bindings: indexes.empty_bindings(),
+        chunk_freed: None, step_rows: list.new(), step_drift: false, migrate_sources: list.new(),
+        pending_indexes: list.new(), evolution: no_evolution(),
+        staged_map: pages.share_page_tree(snap.roots.collections))
     new_declaration(Follower, snapshot_base(snap), take plan, true)
 }
 
@@ -249,6 +253,7 @@ pub fn describe_declarations[H](clock: Clock, schema: StaticFn[fn(mut Declare) -
     let db = memory_at(clock, StoreId(hi: 0u64, lo: 0u64),
         result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())))
     let mut declared = declare(db, Migrate)?
+    declared.describing = true
     let _ = (code.callable(schema))(mut declared)?
     complete_declaration(declared)?
     catalog_descriptions(declared.plan.schema.roots.catalog)
@@ -256,9 +261,10 @@ pub fn describe_declarations[H](clock: Clock, schema: StaticFn[fn(mut Declare) -
 
 pub fn declare_follower(f: Follower) -> Declare {
     let capture = view f.capture
-    let plan = SchemaPlan(minimum_at: 0, schema: catalog.schema_plan(
-        pages.share_roots(capture.state.tips[0].roots), capture.watermark, capture.state.next_table,
-        capture.resident, f.slot.plan.options.resident_limit, false, VALUE_LIMIT),
+    let plan = SchemaPlan(first_table: 0u32, row_builds: None, read_indexes: map.new(),
+        minimum_at: 0, schema: catalog.schema_plan(pages.share_roots(capture.state.tips[0].roots),
+        capture.watermark, capture.state.next_table, capture.resident,
+        f.slot.plan.options.resident_limit, false, VALUE_LIMIT),
         store: store_key_from_rep(capture.store), bindings: indexes.empty_bindings(),
         chunk_freed: None, step_rows: list.new(), step_drift: false, migrate_sources: list.new(),
         pending_indexes: list.new(), evolution: no_evolution(),
@@ -289,14 +295,41 @@ pub fn finish_migration(db: Db, take d: Declare) -> Result[StagedMigration, Erro
 // not rebuilt.
 pub fn declare_export(source: Preparation) -> Result[Declare, Error] {
     let mut d = declare(source.db, Migrate)?
+    d.plan.row_builds = Some(list.new())
     d.plan.schema.defer_tiered = true
     d.versioned = true
     Ok(take d)
 }
 
-pub fn finish_export_declaration(source: Preparation, take d: Declare) -> Result[StagedMigration,
-    Error] {
-    finish_migration(source.db, take d)
+pub fn finish_export_declaration(source: Preparation, take d: Declare, image: Bytes) -> Result[
+    StagedMigration, Error] waits {
+    let mut staged = finish_migration(source.db, take d)?
+    if !builds_rows(staged) {
+        return Ok(take staged)
+    }
+    if let Some(mut builds) = staged.plan.row_builds {
+        // The child's base remains readable throughout the build, including
+        // old tables whose staged incarnation now has a different id.
+        let original = failure_result_from_rep(types.capacity(current_state(source.db)))?
+        let mut participating = failure_result_from_rep(types.capacity(pages.state_roots(
+            original)))?
+        list.push(mut participating, pages.share_roots(staged.plan.schema.roots))
+        staged.plan.schema.live = pages.page_row_account(participating)
+        failure_result_from_rep(
+            catalog.over_ceiling(staged.plan.schema.live, staged.plan.schema.ceiling))?
+        let stamped = export_bytes(source.stamp)?
+        let mut hashed = std.sha256.start()
+        std.sha256.add(mut hashed, stamped, 0, list.len(stamped))
+        std.sha256.add(mut hashed, image, 0, list.len(image))
+        let mut prefix = string.from("ROWS-")
+        std.hex.encode(mut prefix, export_binding_bytes(std.sha256.finish(hashed)))
+        for slot in 0u64 .. list.len(builds) {
+            prepare_row_pages(source.dir, prefix, source.frame_batch, mut builds[slot],
+                staged.plan.first_table, staged.plan.staged_map, mut staged.plan.schema)?
+        }
+        finish_row_indexes(mut staged.plan.schema, staged.plan.bindings, builds)?
+    }
+    Ok(take staged)
 }
 
 pub fn declare_table[K, V](mut d: Declare, name: String, take key: std.codec.Key[K],
@@ -927,17 +960,15 @@ pub fn evolve[O: codec, N: codec, E: inert + send, A](mut d: Declare, name: Stri
     let scope = lookup_scope(d, reads)
     let stepping = arc.share(scope)
     let carried: E = copy_env(env)
-    let step: own[send] fn(mut LookupReads, Bytes) -> Result[Bytes, types.Failure] = fn(
-        mut observed: LookupReads, raw: Bytes) -> Result[Bytes, types.Failure] {
+    let step: HopStep = fn(mut pass: RowPass, raw: Bytes) -> Result[Bytes, types.Failure] {
         let old = std.codec.decode(input_codec, raw) ?=> |_| MigrationFault
-        hop_value(hop, stepping, carried, output_codec, mut observed, take old)
+        hop_value(mut pass, hop, stepping, carried, output_codec, take old)
     }
     let schema: Bytes = clone(input)
     let owner: String = clone(name)
     let entering: E = copy_env(env)
-    let entry: own[send] fn(indexes.Catalog) -> Option[own[send] fn(mut LookupReads, Bytes) ->
-        Result[Bytes, types.Failure]] = fn(c: indexes.Catalog) -> Option[own[send] fn(
-        mut LookupReads, Bytes) -> Result[Bytes, types.Failure]] {
+    let entry: own[send] fn(indexes.Catalog) -> Option[HopStep] = fn(c: indexes.Catalog) -> Option[
+        HopStep] {
         let mut quiet = no_evolution()
         let Ok(take resolved) = readers(input_codec, c, c.next, schema, mut quiet, owner, 0) else {
             return None
@@ -945,9 +976,9 @@ pub fn evolve[O: codec, N: codec, E: inert + send, A](mut d: Declare, name: Stri
         let id = c.id
         let reading = arc.share(scope)
         let held: E = copy_env(entering)
-        Some(fn(mut observed: LookupReads, stored: Bytes) -> Result[Bytes, types.Failure] {
+        Some(fn(mut pass: RowPass, stored: Bytes) -> Result[Bytes, types.Failure] {
             let old = read_row_value(resolved, id, stored)?
-            hop_value(hop, reading, held, output_codec, mut observed, take old)
+            hop_value(mut pass, hop, reading, held, output_codec, take old)
         })
     }
     list.push(mut d.hops, DeclaredHop(table: clone(name), input: take input, output: take output,
@@ -991,10 +1022,10 @@ fn stated_early(mut d: Declare, name: String, take reason: RefusalReason) -> Res
 
 // One run of a hop on `old` with a fresh lookup. A run over its reads per
 // row is `Changed("")`, which the converter names with the row's key.
-fn hop_value[O, N, E, A](hop: StaticFn[fn(mut Lookup, E, take O) -> Result[N, A]], scope: Arc[
-    LookupScope], env: E, output: std.codec.Codec[N], mut observed: LookupReads, take old: O) ->
-    Result[Bytes, types.Failure] {
-    let mut l = run_lookup(scope)
+fn hop_value[O, N, E, A](mut pass: RowPass, hop: StaticFn[fn(mut Lookup, E, take O) -> Result[N,
+    A]], scope: Arc[LookupScope], env: E, output: std.codec.Codec[N], take old: O) -> Result[Bytes,
+    types.Failure] {
+    let mut l = run_lookup(scope, pass)
     let new = match (code.callable(hop))(mut l, env, take old) {
         Ok(take value) => take value,
         Error(_) => {
@@ -1005,9 +1036,16 @@ fn hop_value[O, N, E, A](hop: StaticFn[fn(mut Lookup, E, take O) -> Result[N, A]
         },
     }
     for ((name, key), _) in l.observed {
-        map.insert(mut observed, (clone(name), clone(key)), ())
+        map.insert(mut pass.observed, (clone(name), clone(key)), ())
     }
     let mut out: Bytes = list.new()
+    if lookup_over(l) {
+        return Error(Changed(string.new()))
+    }
+    let Lookup(pass: RowPass(points: take points, ..), ..) = take l
+    for take point in take points {
+        list.push(mut pass.points, take point)
+    }
     std.codec.encode(output, mut out, new) ?=> |_| Limit(Value)
     Ok(take out)
 }
@@ -1088,9 +1126,8 @@ fn evolve_stored[V](mut d: Declare, name: String, lookup_key: Bytes, value: std.
             let resolved = readers(value, c, current, declared, mut quiet, name, 0)?
             let id = c.id
             let value_limit = d.plan.schema.value_limit
-            let rewrite: own[send] fn(mut LookupReads, Bytes, Bytes) -> Result[Option[(Bytes,
-                Bytes)], types.Failure] = fn(mut _observed: LookupReads, key: Bytes,
-                stored: Bytes) -> Result[Option[(Bytes, Bytes)], types.Failure] {
+            let rewrite: RowConverter = fn(mut _pass: RowPass, key: Bytes, stored: Bytes) -> Result[
+                Option[(Bytes, Bytes)], types.Failure] {
                 let row = read_row_value(resolved, id, stored)?
                 let mut encoded: Bytes = list.new()
                 std.codec.encode(value, mut encoded, row) ?=> |_| Limit(Value)

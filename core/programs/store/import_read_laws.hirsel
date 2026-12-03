@@ -406,10 +406,10 @@ fn rewrite_law_stage(db: Db) -> Result[StagedMigration, Error] {
     finish_migration(db, take d)
 }
 
-fn rewrite_law_stage_export(source: Preparation) -> Result[StagedMigration, Error] {
+fn rewrite_law_stage_export(source: Preparation) -> Result[StagedMigration, Error] waits {
     let mut d = declare_export(source)?
     rewrite_law_declared(mut d)?
-    finish_export_declaration(source, take d)
+    finish_export_declaration(source, take d, install_fixture_bytes(32, 4))
 }
 
 fn rewrite_law_refusals(mut staged: StagedMigration, rows: Table[u64, RewriteLawRow]) -> () {
@@ -499,7 +499,7 @@ fn rewrite_law_import_refused(mut db: Db, scratch: Dir, base: u64, what: String)
 
 // rewrite replaced by a seed that copies its rows, with the due index
 // declared on the new table, staged from the export.
-fn rewrite_law_replace_indexed(source: Preparation) -> Result[StagedMigration, Error] {
+fn rewrite_law_replace_indexed(source: Preparation) -> Result[StagedMigration, Error] waits {
     let codec: std.codec.Codec[RewriteLawRow] = std.codec.of()
     let mut d = declare_export(source)?
     let stored = former_table(mut d, "rewrite", std.codec.key_u64(), codec)?
@@ -512,7 +512,7 @@ fn rewrite_law_replace_indexed(source: Preparation) -> Result[StagedMigration, E
     let _ = index(mut d, mut declared, "due", Many, code.describe(rewrite_law_due),
         std.codec.key_u64())?
     let _ = finish(mut d, take declared)?
-    finish_export_declaration(source, take d)
+    finish_export_declaration(source, take d, install_fixture_bytes(32, 4))
 }
 
 // L51 (e″), v2.103: a rewrite on a table the staging replaces edits the staged

@@ -960,6 +960,8 @@ type ControlHead {
     activation: u64,
     binding: Bytes,
     exported: Option[store.Exported],
+    approval: Option[(Bytes, Settlement)],
+    row_pause: bool,
     pause: Option[(Bytes, u64)]
 }
 
@@ -998,6 +1000,9 @@ fn control_ready(db: store.Db, selected: StoreControl, clock: Clock) -> Result[H
 fn control_export(mut head: ControlHead, scratch: Dir, attempt: Bytes, retry: bool, now: u64) ->
     Result[store.Exported, store.DeployError] waits {
     if retry {
+        if head.row_pause {
+            return Error(AttemptBusy)
+        }
         let deadline: u64 = match view head.pause {
             Some(active) => active.1,
             None => return Error(Expired),
@@ -1029,7 +1034,49 @@ fn control_import(mut head: ControlHead, description: Bytes, release: Bytes, dig
     let reserved = reserve_host_import(mut head.db, take checked, image, approved)?
     let built = store.import_trees(take reserved)?
     let hash = keep_host_import(mut head.db, take built)?
+    head.approval = Some((take image, take approved))
     Ok((import_hash(hash), take migration))
+}
+
+fn control_rows(mut head: ControlHead, scratch: Dir, clock: Clock, body: Bytes) -> Result[HostReply,
+    store.DeployError] waits {
+    if let Some(mut found) = head.exported {
+        match decode_row_command(body) {
+            Some(AdvanceRows(ms)) if none(head.pause) => {
+                let advanced = store.advance_export(mut head.db, scratch, found.stamp.attempt)?
+                if let Some(limit_ms) = ms {
+                    if let Tail(_) = advanced {
+                        head.row_pause = true
+                        head.pause = Some((clone(found.stamp.attempt), std.clock.deadline_after_ms(
+                            host.mono_ns(clock), limit_ms)))
+                    }
+                }
+                copy_row_advance(mut found, take advanced)
+            },
+            Some(ApplyRows) => {
+                let Some((image, approved)) = view head.approval else {
+                    return Error(ExportMismatch)
+                }
+                apply_row_round(mut head.db, found.stamp.attempt, store.validate_round(found.dir)?,
+                    image, approved)?
+                Ok(row_reply(RowsApplied))
+            },
+            Some(ResumeRows) if head.row_pause => {
+                head.pause = None
+                head.row_pause = false
+                Ok(row_reply(RowsResumed))
+            },
+            Some(ResetRows) => {
+                store.release_export(mut head.db, found.stamp.attempt)
+                head.pause = None
+                head.row_pause = false
+                Ok(row_reply(RowsReset))
+            },
+            _ => Error(ImportMalformed),
+        }
+    } else {
+        Error(ExportMismatch)
+    }
 }
 
 fn control_cut(mut head: ControlHead, attempt: Bytes, digest: Bytes, deadline: u64, retry: bool) ->
@@ -1044,9 +1091,17 @@ fn control_cut(mut head: ControlHead, attempt: Bytes, digest: Bytes, deadline: u
     }
     let _ = replace(mut head.exported, None)
     head.pause = Some((clone(attempt), until))
-    let installed = cutover_bound_store(mut head.db, request, head.binding, scoped fn() -> bool {
+    let committed = cutover_bound_store(mut head.db, request, head.binding, scoped fn() -> bool {
         true
-    })?
+    })
+    if let Error(Drift) = committed {
+        if head.row_pause {
+            head.row_pause = false
+            head.pause = None
+            store.release_export(mut head.db, attempt)
+        }
+    }
+    let installed = committed?
     Ok((installed, false))
 }
 
@@ -1080,11 +1135,13 @@ pub fn serve_store_control(tasks: Tasks, d: Dir, scratch: Dir, clock: Clock, ran
         return Ok(())
     }
     let mut head = ControlHead(db: take db, activation: selected.activation,
-        binding: clone(selected.binding), exported: None, pause: None)
+        binding: clone(selected.binding), exported: None, approval: None, row_pause: false,
+        pause: None)
     if send(opened) {
         while let Some(take command) = read() {
             let reply: HostReply = match take command {
                 HostSnapshot => snapshot_reply(head_snapshot(head.db)),
+                HostRows(body) => row_outcome(control_rows(mut head, scratch, clock, body)),
                 HostExport(attempt, retry) => match control_export(mut head, scratch, attempt,
                     retry, host.mono_ns(clock)) {
                     Ok(take found) => {

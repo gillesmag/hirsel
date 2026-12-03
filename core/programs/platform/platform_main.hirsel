@@ -313,17 +313,18 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         source_bytes: Some(number(argv, 7)?), manifest_bytes: Some(number(argv, 8)?),
         diagnostics_bytes: Some(number(argv, 9)?), reply_bytes: Some(number(argv, 10)?),
         workload_page: Some(number(argv, 16)?), event_retention: Some(number(argv, 17)?),
-        event_page: Some(number(argv, 18)?))), restart: Some(platform.RestartSettings(
-        backoff_first: Some(number(argv, 11)?), max: Some(number(argv, 12)?),
-        healthy_reset: Some(number(argv, 13)?))), gc: Some(platform.GcSettings(
-        interval: Some(number(argv, 14)?), publication_grace: Some(number(argv, 15)?))),
-        places: Some(platform.PlacesSettings(key_bytes: Some(number(argv, 19)?),
-        seed_bytes: Some(number(argv, 20)?), image_bytes: Some(number(argv, 27)?), publish: Some(
-        platform.PlacesPublishSettings(cpu_seconds: Some(number(argv, 22)?),
-        memory_bytes: Some(number(argv, 23)?), wall_ms: Some(number(argv, 24)?),
-        slots: Some(number(argv, 26)?))))), edge_keks: Some(number(argv, 21)?), fleet: Some(
-        platform.FleetSettings(listen: fleet_listen(argv, 25),
-        bucket_credential: fleet_listen(argv, 30))))
+        event_page: Some(number(argv, 18)?))), evolve: Some(platform.EvolveSettings(
+        pause_rows: Some(number(argv, 39)?), rounds: Some(number(argv, 40)?))), restart: Some(
+        platform.RestartSettings(backoff_first: Some(number(argv, 11)?),
+        max: Some(number(argv, 12)?), healthy_reset: Some(number(argv, 13)?))), gc: Some(
+        platform.GcSettings(interval: Some(number(argv, 14)?),
+        publication_grace: Some(number(argv, 15)?))), places: Some(platform.PlacesSettings(
+        key_bytes: Some(number(argv, 19)?), seed_bytes: Some(number(argv, 20)?),
+        image_bytes: Some(number(argv, 27)?), publish: Some(platform.PlacesPublishSettings(
+        cpu_seconds: Some(number(argv, 22)?), memory_bytes: Some(number(argv, 23)?),
+        wall_ms: Some(number(argv, 24)?), slots: Some(number(argv, 26)?))))),
+        edge_keks: Some(number(argv, 21)?), fleet: Some(platform.FleetSettings(
+        listen: fleet_listen(argv, 25), bucket_credential: fleet_listen(argv, 30))))
     let policy = platform.resolve(config) ?=> |_| Exit(status: 64u8)
     let db = match store.open(tasks, d, c, r,
         store.writer_opening(Directory, 2147483648u64, store.default_settings())) {

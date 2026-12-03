@@ -210,6 +210,14 @@ fn frame_batch_setting(o: Settings) -> Option[u64] {
     }
 }
 
+/// Work buffer bytes a transfer writer (`PREPARED`, `ROUND`, `STEPS`) allocates for `o`.
+pub fn transfer_frame_batch(o: Settings) -> u64 {
+    match frame_batch_setting(o) {
+        Some(n) => n,
+        None => DEFAULT_FRAME_BATCH,
+    }
+}
+
 fn lock_poll(input: Option[JournalSettings]) -> u64 {
     history.size_or(journal_fields(input).lock_poll_ns, DEFAULT_LOCK_POLL_NS)
 }
