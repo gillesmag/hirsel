@@ -199,8 +199,8 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     let drain = latest.new(arc.new(initial_window))
     let settings = operator.defaults()
     let job: ManagedHead[TriggerContext, TriggerLawTables, (), ()] = ManagedHead(recorder: None,
-        backing: disk_backing(dir), options: clone(options),
-        follower_plan: None, selection: Current(installed), tasks: tasks, clock: c, random: r,
+        backing: disk_backing(dir), options: clone(options), follower_plan: None,
+        selection: Current(installed), tasks: tasks, clock: c, random: r,
         telemetry: Some(trace_sink),
         head_registry: result.unwrap(placed(code.describe(generation_law_old), n_place)),
         publisher_registry: result.unwrap(placed(code.describe(generation_law_old), n_place)),
@@ -408,8 +408,8 @@ fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks
     let granting = Some(grant_start(option.unwrap(take grants)))
     let settings = operator.defaults()
     let job: ManagedHead[TriggerContext, TriggerLawTables, (), ()] = ManagedHead(recorder: None,
-        backing: disk_backing(dir), options: clone(options),
-        follower_plan: None, selection: Current(installed), tasks: tasks, clock: c, random: r,
+        backing: disk_backing(dir), options: clone(options), follower_plan: None,
+        selection: Current(installed), tasks: tasks, clock: c, random: r,
         telemetry: Some(trace_sink),
         head_registry: result.unwrap(placed(code.describe(fate_law_r1), n_place)),
         publisher_registry: result.unwrap(placed(code.describe(fate_law_r1), n_place)),
