@@ -1,0 +1,81 @@
+resource type Witness {
+    id: u64
+} drop(w) {
+    let _ = w.id
+}
+
+fn walk(a: Bytes, b: Bytes, n: u64, change: bool, stop: u64, mut w: Witness) -> u64 {
+    let mut second: View[Bytes] in b = view b
+    let mut written = 0u64
+    for i in 0u64 .. n {
+        if i == 1 && change {
+            second = list.slice(b, 0, 1)
+        }
+        let x: u64 = int.widen(a[i])
+        written += x
+        w.id = i * 100 + written
+        if i == stop || x != int.widen(second[i]) {
+            return written
+        }
+    }
+    written
+}
+
+fn cursor(a: Bytes, at: u64) -> u64 {
+    let len = list.len(a)
+    let mut i = at
+    if i < len {
+        i += 1
+        let delta = len - i
+        let rest = list.slice(a, i, len)
+        return list.len(rest) + delta
+    }
+    19
+}
+
+fn edges(n: u64, b: u64, change: bool, stop: u64) -> u64 {
+    let a: Bytes = [2u8, 3u8, 4u8]
+    let right: Bytes = if stop == 4 {
+        [2u8, 8u8, 4u8]
+    } else {
+        [2u8, 3u8, 4u8]
+    }
+    let mut w = result.unwrap(Witness(id: 0))
+    walk(a, list.slice(right, 0, b), n, change, stop, mut w)
+}
+
+fn tail(at: u64) -> u64 {
+    let a: Bytes = [2u8, 3u8, 4u8]
+    cursor(a, at)
+}
+
+fn metered(s: u64) -> u64 {
+    match (bound steps s {
+        edges(3, 3, false, 9)
+    }) {
+        Ok(value) => value,
+        Error(e) => 10000u64 + e.steps
+    }
+}
+
+fn recheck(a: Bytes, b: Bytes, at: u64, reset_cursor: bool, use_short: bool) -> u64 {
+    let len = list.len(a)
+    let mut i = at
+    if i < len {
+        i += 1
+        if reset_cursor {
+            i = len + 1
+        }
+        if use_short {
+            return list.len(list.slice(b, i, list.len(b)))
+        }
+        return list.len(list.slice(a, i, len))
+    }
+    19
+}
+
+fn invalidate(at: u64, reset_cursor: bool, use_short: bool) -> u64 {
+    let a: Bytes = [2u8, 3u8, 4u8]
+    let b: Bytes = [2u8]
+    recheck(a, b, at, reset_cursor, use_short)
+}

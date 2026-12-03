@@ -448,3 +448,101 @@ fn spawned_unit_round_trip_matches_evaluator() {
     let case = front_case(&module, &names, run);
     agree_cases(&module, &[case], false);
 }
+
+#[test]
+fn frozen_cursor_preserves_the_failure_index_and_written_prefix() {
+    let source = include_str!("../../../../core/front/cases/body/frozen-cursor.hirsel");
+    let (program, names) = hirsel_core_program_tests::SourceProgram::lower(source, None);
+    let checked: &Module = &program;
+    let mut planned = checked.clone();
+    residue::specialize(&mut planned, None);
+    let cursor = names["cursor"];
+    let checked_subtractions = |module: &Module| {
+        let body = module.functions[cursor.index()].body.as_ref().unwrap();
+        body.insts
+            .iter()
+            .filter(|inst| {
+                matches!(
+                    inst,
+                    Inst::Binary {
+                        op: BinaryOp::Sub,
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    assert_eq!(checked_subtractions(checked), 1);
+    assert_eq!(checked_subtractions(&planned), 0);
+    let mut cases = Vec::new();
+    let pass = |v| eval::Outcome::Returned(vec![v]);
+    let bounds = || eval::Outcome::Failed(vec!["Bounds".into()]);
+    for (name, args, expected, trace) in [
+        ("edges", vec![0, 0, 0, 9], pass(0), vec![0]),
+        ("edges", vec![3, 3, 0, 9], pass(9), vec![209]),
+        ("edges", vec![4, 3, 0, 9], bounds(), vec![209]),
+        ("edges", vec![3, 1, 0, 9], bounds(), vec![105]),
+        ("edges", vec![3, 3, 1, 9], bounds(), vec![105]),
+        ("edges", vec![3, 2, 0, 4], pass(5), vec![105]),
+        ("edges", vec![3, 0, 0, 0], pass(2), vec![2]),
+        ("tail", vec![0], pass(4), vec![]),
+        ("invalidate", vec![1, 0, 0], pass(1), vec![]),
+        ("invalidate", vec![1, 0, 1], bounds(), vec![]),
+        ("invalidate", vec![1, 1, 0], bounds(), vec![]),
+        ("tail", vec![2], pass(0), vec![]),
+        ("tail", vec![3], pass(19), vec![]),
+        ("tail", vec![u64::MAX], pass(19), vec![]),
+    ] {
+        let function = names[name];
+        let reference = eval::run(checked, function, &args, 1_000_000);
+        assert_eq!(reference.outcome, expected, "{name} {args:?}");
+        assert_eq!(reference.trace, trace, "{name} {args:?}");
+        for limit in [1_000_000, 0] {
+            cases.push(Case {
+                function,
+                args: args.clone(),
+                limit,
+                injection: None,
+            });
+        }
+    }
+    for budget in 0..=32 {
+        cases.push(Case {
+            function: names["metered"],
+            args: vec![budget],
+            limit: 1_000_000,
+            injection: None,
+        });
+    }
+    for case in &cases {
+        let want = eval::run(checked, case.function, &case.args, case.limit);
+        let got = eval::run(&planned, case.function, &case.args, case.limit);
+        same_report("planned cursor", &got, &want);
+        assert_eq!(got.steps, want.steps);
+        assert_eq!(got.step_floor, want.step_floor);
+        assert_eq!(got.step_refusal, want.step_refusal);
+    }
+    let layouts = hirsel_core_layout::compute(&planned.types).unwrap();
+    let target = native_target();
+    let sites = source::module_sites(checked);
+    let bindings = hirsel_core_program_tests::site_bindings(checked, &sites, target);
+    let cranelift = hirsel_cranelift::core::emit_object_for_test(
+        &planned,
+        &layouts,
+        &hirsel_cranelift::core::Options {
+            target: target.triple(),
+            optimize: true,
+            debug_lines: false,
+        },
+        hirsel_core_ids::ContentHash::of_bytes(b"frozen cursor"),
+    )
+    .unwrap()
+    .bytes;
+    for (mode, object, bindings) in [
+        (Optimization::None, Some(cranelift), bindings.as_str()),
+        (Optimization::Speed, None, ""),
+    ] {
+        let native = execute_object(&planned, &cases, bindings, "", mode, object);
+        check_native_reports(checked, &sites, &cases, native, true);
+    }
+}

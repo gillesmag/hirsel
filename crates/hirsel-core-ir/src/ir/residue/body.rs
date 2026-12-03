@@ -104,6 +104,20 @@ impl State {
         }
     }
 
+    /// A copy keeps its frozen upper bounds. After a unit increment only a
+    /// strict bound survives, and it becomes inclusive.
+    fn frozen_upper(&self, value: ValueId, increment: bool) -> Vec<(Name, bool)> {
+        let name = self.name(value);
+        let first = (name, Name::Frozen(0), false);
+        let last = (name, Name::Frozen(usize::MAX), true);
+        self.order
+            .range(first..=last)
+            .filter_map(|&(_, bound, strict)| {
+                (!increment || strict).then_some((bound, strict && !increment))
+            })
+            .collect()
+    }
+
     fn join(&mut self, f: &Facts, other: &Self, widen: bool) -> bool {
         let before = self.clone();
         self.reads.retain(|v, n| other.reads.get(v) == Some(n));
@@ -362,7 +376,14 @@ impl<'a> Facts<'a> {
             Inst::Store { address, value } => {
                 if let Some(p) = self.places[address.index()] {
                     let range = s.range(self, value);
+                    let upper = if matches!(p, Name::Local(_)) {
+                        s.frozen_upper(value, false)
+                    } else {
+                        Vec::new()
+                    };
                     s.forget(p);
+                    s.order
+                        .extend(upper.into_iter().map(|(bound, strict)| (p, bound, strict)));
                     if let Some(q) = range
                         && q != self.limit(p)
                     {
@@ -392,6 +413,17 @@ impl<'a> Facts<'a> {
                     }
                 });
                 s.assign(self, result, q);
+                if op == BinaryOp::Add
+                    && self.b.values[result.index()] == Ty::Scalar(hirsel_core_layout::Scalar::U64)
+                    && s.range(self, right) == Some(Interval { lo: 1, hi: 1 })
+                {
+                    let upper = s.frozen_upper(left, true);
+                    s.order.extend(
+                        upper
+                            .into_iter()
+                            .map(|(bound, strict)| (Name::Value(result), bound, strict)),
+                    );
+                }
                 if let Some((lo, hi)) = self.partition_index(s, result)
                     && s.implies(self, lo, CompareOp::Lt, hi)
                 {
