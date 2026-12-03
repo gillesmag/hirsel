@@ -37,8 +37,6 @@ pub const ANCHORS: &str = "hirsel_capture_anchors";
 /// The byte offset of a frame's site word: the instruction index of the site
 /// the activation last reached.
 pub const SITE_WORD: u64 = 0;
-/// The byte offset of a frame's parent link.
-pub const PARENT_LINK: u64 = 8;
 const HOMES: u64 = 16;
 
 const ENTER_PATH: &str = "capture.enter";

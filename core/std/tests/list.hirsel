@@ -1146,10 +1146,6 @@ fn extend_capacity() -> u64 {
     }
 }
 
-fn by_tens(a: u64, b: u64) -> Order {
-    order.compare(a / 10, b / 10)
-}
-
 // Four accumulators and all tail lengths. 0 + 1 + ... + 6 = 21.
 // expect: run sum_bytes_tails() = 21
 fn sum_bytes_tails() -> u64 {

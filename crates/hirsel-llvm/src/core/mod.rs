@@ -1126,32 +1126,6 @@ pub fn emit_object_for_target(
     )
 }
 
-/// Compile a cached native unit with item relocation symbols and optional synthetic DWARF.
-/// File identities and byte offsets are source-independent; the driver binds both
-/// cause words and debug rows against its current source table at the final link.
-pub fn emit_object_relocatable_for_target(
-    module: &Module,
-    target: Target,
-    opt: Optimization,
-    observe_charge: bool,
-    debug_lines: bool,
-) -> Result<Vec<u8>> {
-    emit_object_site_binding(
-        module,
-        target,
-        opt,
-        observe_charge,
-        SourceEmission {
-            batch_steps: true,
-            test_hooks: cfg!(test),
-            relocatable_sites: true,
-            debug_lines,
-            fixed_sites: &[],
-        },
-        EmissionFacts::default(),
-    )
-}
-
 /// Compile a PACK-2 `.hirsel-mod` unit with relocatable sites and `"no-jump-tables"="true"`
 /// so LLVM never emits `.rodata -> .text` PC32 jump-table relocations across separate bands.
 pub fn emit_object_module_for_target(

@@ -88,7 +88,6 @@ pub enum PathPolicy {
 #[serde(rename_all = "kebab-case")]
 pub enum PathStatus {
     Skipped,
-    Preexisting,
     Managed,
     Pending,
 }

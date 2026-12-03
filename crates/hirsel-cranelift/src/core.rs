@@ -454,27 +454,6 @@ pub fn emit_instance(
         &(),
     )
 }
-/// Emit the allocator probes without tracing cleanup fields.
-#[doc(hidden)]
-pub fn emit_object_for_admission_test(
-    input: &c::Module,
-    symbols: &[String],
-    layouts: &[hirsel_core_layout::RecipeRow],
-    options: &Options<'_>,
-    object_key: hirsel_core_ids::ContentHash,
-) -> Result<Object> {
-    emit(
-        input,
-        symbols,
-        layouts,
-        options,
-        object_key,
-        TestHooks::Admission,
-        false,
-        None,
-        &(),
-    )
-}
 
 /// A descriptor this unit defines: its symbol, the function and revision
 /// carrier it names, and its bytes with both distance words zero.

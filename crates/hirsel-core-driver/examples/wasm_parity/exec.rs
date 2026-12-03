@@ -22,7 +22,6 @@ use std::{
     process::Command,
 };
 
-pub const MAP_KEY_BYTES: [u8; 16] = [0x5a; 16];
 pub const MAP_KEY_LO: u64 = 0x5a5a_5a5a_5a5a_5a5a;
 pub const MAP_KEY_HI: u64 = 0x5a5a_5a5a_5a5a_5a5a;
 

@@ -6,7 +6,6 @@ use crate::{Body, Carried, FieldTy, Repr, Scalar, Shape, Ty};
 pub const MAX_CAPACITY: u64 = 1 << 59;
 pub const WIDE_CAPACITY: u64 = 1 << 32;
 pub const GROUP_WIDTH: usize = 16;
-pub const FAST_GROUP_LIMIT: u64 = 8;
 pub const EMPTY: u8 = 0xff;
 pub const DELETED: u8 = 0x80;
 pub const LIVE_BIT: u64 = 1 << 56;

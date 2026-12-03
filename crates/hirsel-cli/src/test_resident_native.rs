@@ -192,8 +192,7 @@ fn resident_server_answers_every_directory_and_contains_a_panic() {
         shared(&mut request);
         request
             .env("PWD", &directory)
-            .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
-            .env("HIRSEL_RESIDENT_LAW_SIDE", side);
+            .env("HIRSEL_TRACE_REQUEST_PHASES", "1");
         if panic {
             request.env("HIRSEL_RESIDENT_LAW_PANIC", "1");
         }

@@ -1260,37 +1260,6 @@ pub fn run_stdio(
     )
     .0
 }
-/// Evaluate a host launch with supplied input and environment snapshots. The
-/// granted standard descriptors are probed once, before the evaluator starts.
-pub fn run_host_stdio(
-    m: &Module,
-    f: FuncId,
-    args: &[u64],
-    limit: u64,
-    stdin: &[u8],
-    env: Option<hirsel_core_net::EnvSnapshot>,
-    granted: [bool; 3],
-) -> Report {
-    use std::io::IsTerminal;
-    let terminals = [
-        granted[0] && std::io::stdin().is_terminal(),
-        granted[1] && std::io::stdout().is_terminal(),
-        granted[2] && std::io::stderr().is_terminal(),
-    ];
-    run_world(
-        m,
-        f,
-        args,
-        limit,
-        WorldInput {
-            stdin,
-            env,
-            terminals,
-            ..WorldInput::default()
-        },
-    )
-    .0
-}
 
 #[derive(Default)]
 struct WorldInput<'a> {
