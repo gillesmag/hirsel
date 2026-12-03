@@ -237,8 +237,9 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
                                 Ok(()) => if reclaim_failed {
                                     reclaim_failed = false
                                     if let Some(shared) = input.reclaims {
-                                        latest.publish(shared, arc.new(ReclaimFailures(
-                                            count: failed_reclaims, pending: false)))
+                                        latest.publish(shared, arc.new(
+                                            ReclaimFailures(count: failed_reclaims,
+                                            pending: false)))
                                     }
                                 },
                                 Error(Fenced(e)) => return Error(Fenced(e)),
@@ -248,8 +249,8 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
                                     failed_reclaims = int.saturating_add(failed_reclaims, 1)
                                     reclaim_failed = true
                                     if let Some(shared) = input.reclaims {
-                                        latest.publish(shared, arc.new(ReclaimFailures(
-                                            count: failed_reclaims, pending: true)))
+                                        latest.publish(shared, arc.new(
+                                            ReclaimFailures(count: failed_reclaims, pending: true)))
                                     }
                                 },
                             }
@@ -295,8 +296,9 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
                     }
                 }
                 let ctx = host_stream.history_group_context(history.register_head(lane.register))?
-                history.history_packet_header(mut lane.buffers.packet, ctx, history.register_head(
-                    lane.register).pair.epoch, history.register_head(lane.register).authority_kind,
+                history.history_packet_header(mut lane.buffers.packet, ctx,
+                    history.register_head(lane.register).pair.epoch,
+                    history.register_head(lane.register).authority_kind,
                     history.register_head(lane.register).entry)?
                 object_journal_add(mut lane, ctx, raw)?
                 let mut group_size = list.len(raw)
@@ -321,8 +323,8 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
                     }
                 }
                 list.clear(mut lane.buffers.compare)
-                types.capacity(list.try_reserve(mut lane.buffers.compare, list.len(
-                    lane.buffers.packet)))?
+                types.capacity(
+                    list.try_reserve(mut lane.buffers.compare, list.len(lane.buffers.packet)))?
                 object_journal_advance(mut lane, last_sequence)?
                 written += group_size
                 if let Error(_) = channel.send(input.acks, ObjectJournaled(last_sequence, written,
@@ -382,9 +384,10 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
                                 stream_awaiting_fence = true
                                 if let Some(link) = lane.stream {
                                     host_stream.slot_report(link, ReportFenced(
-                                        host_stream.slot_number(link), history.register_head(
-                                        lane.register).store, history.register_head(
-                                        lane.register).pair.epoch, moved_epoch, cutoff))
+                                        host_stream.slot_number(link),
+                                        history.register_head(lane.register).store,
+                                        history.register_head(lane.register).pair.epoch,
+                                        moved_epoch, cutoff))
                                 }
                             }
                         }
@@ -410,13 +413,14 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
                                     }
                                     object_journal_stream_trim_batches(mut lane, fseq)
                                     if let Some(link) = lane.stream {
-                                        host_stream.slot_report_head(link, history.register_head(
-                                            lane.register).store, history.register_attach(
-                                            lane.register), through_seq)
+                                        host_stream.slot_report_head(link,
+                                            history.register_head(lane.register).store,
+                                            history.register_attach(lane.register), through_seq)
                                         host_stream.slot_report(link, ReportSettled(
-                                            host_stream.slot_number(link), history.register_head(
-                                            lane.register).store, history.register_head(
-                                            lane.register).pair.epoch, settle_id, true,
+                                            host_stream.slot_number(link),
+                                            history.register_head(lane.register).store,
+                                            history.register_head(lane.register).pair.epoch,
+                                            settle_id, true,
                                             history.register_head(lane.register).entry.seq, fseq,
                                             fframe))
                                     }
@@ -425,17 +429,19 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
                                     stream_awaiting_fence = true
                                     if let Some(link) = lane.stream {
                                         host_stream.slot_report(link, ReportFenced(
-                                            host_stream.slot_number(link), history.register_head(
-                                            lane.register).store, history.register_head(
-                                            lane.register).pair.epoch, moved_epoch, cutoff))
+                                            host_stream.slot_number(link),
+                                            history.register_head(lane.register).store,
+                                            history.register_head(lane.register).pair.epoch,
+                                            moved_epoch, cutoff))
                                     }
                                 },
                                 _ => {
                                     if let Some(link) = lane.stream {
                                         host_stream.slot_report(link, ReportSettled(
-                                            host_stream.slot_number(link), history.register_head(
-                                            lane.register).store, history.register_head(
-                                            lane.register).pair.epoch, settle_id, false, 0, 0, 0))
+                                            host_stream.slot_number(link),
+                                            history.register_head(lane.register).store,
+                                            history.register_head(lane.register).pair.epoch,
+                                            settle_id, false, 0, 0, 0))
                                     }
                                 },
                             }
@@ -478,12 +484,12 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
                         Ok(SettleApplied) => {
                             if let Some(link) = lane.stream {
                                 let no_attach: Option[format.Attach] = None
-                                host_stream.slot_report_head(link, history.register_head(
-                                    lane.register).store, no_attach, last_seq)
+                                host_stream.slot_report_head(link,
+                                    history.register_head(lane.register).store, no_attach, last_seq)
                                 host_stream.slot_report(link, ReportDetached(
-                                    host_stream.slot_number(link), history.register_head(
-                                    lane.register).store, history.register_head(
-                                    lane.register).pair.epoch))
+                                    host_stream.slot_number(link),
+                                    history.register_head(lane.register).store,
+                                    history.register_head(lane.register).pair.epoch))
                             }
                             let done_ok: Result[(), types.Failure] = Ok(())
                             let _ = channel.send(close_reply, take done_ok)
@@ -491,13 +497,14 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
                         },
                         Ok(SettleFenced(moved_epoch, cutoff)) => {
                             if let Some(link) = lane.stream {
-                                host_stream.slot_report(link, ReportFenced(host_stream.slot_number(
-                                    link), history.register_head(lane.register).store,
+                                host_stream.slot_report(link, ReportFenced(
+                                    host_stream.slot_number(link),
+                                    history.register_head(lane.register).store,
                                     history.register_head(lane.register).pair.epoch, moved_epoch,
                                     cutoff))
                             }
-                            let problem: types.Failure = Fenced(history.register_head(
-                                lane.register).pair.epoch)
+                            let problem: types.Failure = Fenced(
+                                history.register_head(lane.register).pair.epoch)
                             let _ = channel.send(close_reply, Error(clone(problem)))
                             return Error(take problem)
                         },
@@ -556,8 +563,8 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
             },
             ObjectSkipFence(take destination) => {
                 let observed: Result[(), types.Failure] = if stream_awaiting_fence {
-                    let fenced: types.Failure = Fenced(history.register_head(
-                        lane.register).pair.epoch)
+                    let fenced: types.Failure = Fenced(
+                        history.register_head(lane.register).pair.epoch)
                     history.fence_register(mut lane.register, clone(fenced))
                     Error(fenced)
                 } else {
@@ -665,12 +672,12 @@ pub fn object_journal_fresh_probe(mut lane: ObjectJournalSession, due: u64) -> R
     let epoch = head.pair.epoch
     if let Some(tail) = live_opt {
         if let Some(link) = lane.stream {
-            let dir = host_stream.stream_key(host_stream.slot_root(link), host_stream.stream_dir(
-                tail.sid))
+            let dir = host_stream.stream_key(host_stream.slot_root(link),
+                host_stream.stream_dir(tail.sid))
             let reg = host_stream.stream_at_root(mut lane.client, scoped fn(mut c: s3.Client) ->
                 Result[format.StreamRegister, types.Failure] waits {
-                host_stream.stream_reg_fetch_once(mut c, dir, tail.sid, host_stream.slot_max_rows(
-                    link), due)
+                host_stream.stream_reg_fetch_once(mut c, dir, tail.sid,
+                    host_stream.slot_max_rows(link), due)
             })?
             if reg.inc != tail.inc || reg.collecting {
                 return Error(Latched(Superseded))
@@ -680,7 +687,7 @@ pub fn object_journal_fresh_probe(mut lane: ObjectJournalSession, due: u64) -> R
             }
         }
     }
-    let _ = history.history_fetch(mut lane.client, "head", mut lane.buffers.witness, due)?
+    let _ = history.history_fetch_serving_head(mut lane.client, mut lane.buffers.witness, due)?
     let (take capture, _) = history.history_decode_head_attach(lane.buffers.witness)?
     manifest.check_expected_store(Some(store), capture.head.store)?
     if !history.history_pair_matches(capture.head.pair, head.pair) {

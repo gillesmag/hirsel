@@ -18,6 +18,7 @@ fn stream_sealed_publish(mut client: s3.Client, mut register: history.HistoryReg
     match take written {
         HistoryApplied(_) => Ok(SettleApplied),
         HistoryConflict(_) => {
+            history.history_require_serving_head(buffers.witness, client)?
             let (take moved, take moved_attach) = history.history_decode_head_attach(
                 buffers.witness)?
             if moved.head.pair.epoch > history.register_head(register).pair.epoch {
@@ -193,8 +194,8 @@ pub fn stream_settle_sealed_core(mut client: s3.Client, mut register: history.Hi
                             let width = frame.end - at
                             if entry_frames > 0 && (entry_frames >= group_commits || entry_bytes +
                                 width > group_bytes) {
-                                let next_pos = history.history_next_id(history.register_head(
-                                    register).entry.seq)?
+                                let next_pos = history.history_next_id(
+                                    history.register_head(register).entry.seq)?
                                 let step_attach = match history.register_attach(register) {
                                     Some(cur) => stream_sealed_step_attach(cur, cursor_seq,
                                         cursor_frame, next_pos, false)?,
@@ -210,8 +211,8 @@ pub fn stream_settle_sealed_core(mut client: s3.Client, mut register: history.Hi
                                 entry_bytes = 0
                             }
                             if entry_frames == 0 {
-                                let group_ctx = history_group_context(history.register_head(
-                                    register))?
+                                let group_ctx = history_group_context(
+                                    history.register_head(register))?
                                 history.history_packet_header(mut buffers.packet, group_ctx,
                                     history.register_head(register).pair.epoch,
                                     history.register_head(register).authority_kind,
@@ -220,8 +221,8 @@ pub fn stream_settle_sealed_core(mut client: s3.Client, mut register: history.Hi
                             let group_ctx = history_group_context(history.register_head(register))?
                             types.capacity(list.try_reserve(mut buffers.packet, width +
                                 format.BINDING_BYTES))?
-                            history_group_append(mut buffers.packet, group_ctx, list.slice(
-                                tail_bufs.slice, at, frame.end))?
+                            history_group_append(mut buffers.packet, group_ctx,
+                                list.slice(tail_bufs.slice, at, frame.end))?
                             entry_frames += 1
                             entry_bytes += width
                             if fidx + 1 < row.frames {
@@ -232,8 +233,8 @@ pub fn stream_settle_sealed_core(mut client: s3.Client, mut register: history.Hi
                                 cursor_frame = 0
                             }
                         } else {
-                            return Error(format.disk_fault(key, row.offset + at, Kind(int.widen(
-                                frame.kind))))
+                            return Error(format.disk_fault(key, row.offset + at,
+                                Kind(int.widen(frame.kind))))
                         }
                     }
                     fidx += 1
@@ -286,12 +287,12 @@ fn reclaim_batch_packs(mut client: s3.Client, mut buffers: TailBuffers, root: St
             let frame = manifest.disk_frame_bytes(key, ctx, buffers.slice, at)?
             if frame.kind == 0x0011 && i >= skip {
                 let mut refs: List[Arc[format.DirectBlob]] = list.new()
-                manifest.commit_direct_blobs(key, list.slice(buffers.slice, frame.payload,
-                    frame.end), mut refs)?
+                manifest.commit_direct_blobs(key,
+                    list.slice(buffers.slice, frame.payload, frame.end), mut refs)?
                 for place in refs {
                     types.capacity(map.try_reserve(mut keep, 1))?
-                    map.insert(mut keep, history.history_read_key("p-", manifest.direct_history_ref(
-                        place))?, ())
+                    map.insert(mut keep,
+                        history.history_read_key("p-", manifest.direct_history_ref(place))?, ())
                 }
             }
             at = frame.end

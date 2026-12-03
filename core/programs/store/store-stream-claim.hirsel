@@ -309,9 +309,8 @@ fn stream_open_attached[T](take input: history.ObjectPackRead, mut link: host_st
             Error(Changed(_)) if cell.get(read_source.direct_floor) > reserved => (),
             Error(take problem) => return (take read_source, Error(take problem)),
         }
-        if let Error(take problem) = failure_result_from_rep(
-            history.history_fetch(mut read_source.client, "head", mut workspace.witness,
-            deadline)) {
+        if let Error(take problem) = failure_result_from_rep(history.history_fetch_serving_head(
+            mut read_source.client, mut workspace.witness, deadline)) {
             return (take read_source, Error(take problem))
         }
     }
@@ -553,6 +552,8 @@ fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: ho
         let mut reg = match take written {
             RegisterClaimApplied(take opened) => take opened,
             RegisterClaimConflict => {
+                failure_result_from_rep(
+                    history.history_require_serving_head(workspace.witness, read_source.client))?
                 let (take moved, _) = failure_result_from_rep(
                     history.history_decode_head_attach(workspace.witness))?
                 if !history.history_pair_matches(moved.head.pair, head.pair) {
@@ -718,6 +719,7 @@ fn stream_claim_live_attempt[T](take input: history.ObjectPackRead,
 
 fn stream_claim_conflict[T](client: s3.Client, head: history.HistoryHead, witness: Bytes) -> Result[
     Option[T], Error] {
+    failure_result_from_rep(history.history_require_serving_head(witness, client))?
     let (take moved, _) = failure_result_from_rep(history.history_decode_head_attach(witness))?
     if !history.history_pair_matches(moved.head.pair, head.pair) {
         return Error(history_superseded_by(client, store_key_from_rep(head.store), witness))
@@ -738,6 +740,7 @@ fn stream_claim_final_head[T](mut client: s3.Client, deadline: u64, head: histor
         Ok(found) => found,
         Error(take problem) => return Error(Remote(take problem)),
     }
+    failure_result_from_rep(history.history_require_serving_head(workspace.compare, client))?
     if workspace.compare == workspace.witness {
         return Ok(Some((take admitted, tag)))
     }

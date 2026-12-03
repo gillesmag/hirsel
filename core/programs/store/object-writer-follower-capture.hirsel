@@ -19,7 +19,8 @@ pub fn object_follow_head(mut source: history.ObjectPackRead, previous: Option[A
         }
         return history.history_probe_head(mut source.client, old.tag, mut scratch, source.deadline)
     }
-    let outcome = history.history_fetch(mut source.client, "head", mut scratch, source.deadline)
+    let outcome = history.history_fetch_serving_head(mut source.client, mut scratch,
+        source.deadline)
     let tag = match take outcome {
         Ok(meta) => meta.etag,
         Error(Remote(NotFound)) => return Error(NotFound),

@@ -176,6 +176,7 @@ pub type Error: shareable + cross =
     | HistoryMissing(String, Option[u64])
     | Reclaimed(u64)               // a follower needed an object that reclaim removed; the value is the new floor (§12.5, §12.6)
     | Retired                      // follower worker or service endpoint closed (§12.5, )
+    | PlaceRemoved                 // the namespace's head is a validated terminal tombstone (§12.3)
     | Remote(s3.Error)     // an authority request failed before any byte of it could have applied; the holder stops until reopened (§12.3)
     | Missed                       // a latched Cold miss inside a body attempt (§13.3); seen only by the body, never returned from run, serve or look
     | Tiered(TieredRefusal)

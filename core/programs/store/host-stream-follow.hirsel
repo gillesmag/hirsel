@@ -13,7 +13,7 @@ pub type FollowSlice {
 pub fn stream_follow_fetch_head(mut client: s3.Client, authority_kind: u8, mut scratch: Bytes,
     deadline: u64, initial: bool) -> Result[(history.HistoryCapture, Option[format.Attach],
     s3.ETag), types.Failure] waits {
-    let outcome = history.history_fetch(mut client, "head", mut scratch, deadline)
+    let outcome = history.history_fetch_serving_head(mut client, mut scratch, deadline)
     let tag = match take outcome {
         Ok(meta) => meta.etag,
         Error(Remote(NotFound)) => return Error(NotFound),

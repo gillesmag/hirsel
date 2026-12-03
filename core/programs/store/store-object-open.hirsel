@@ -84,6 +84,10 @@ fn history_superseded_head(head: history.HistoryHead) -> Result[Error, Error] {
 // that deposed the caller. A head that does not decode or names another
 // Store is not a validated successor and stays `Lost`.
 fn history_superseded_by(client: s3.Client, store: StoreId, observed: Bytes) -> Error {
+    if let Error(take why) = failure_result_from_rep(
+        history.history_require_serving_head(observed, client)) {
+        return take why
+    }
     let Ok((take capture, _)) = failure_result_from_rep(
         history.history_decode_head_attach(observed)) else {
         return Lost
@@ -142,6 +146,7 @@ fn history_check_open(client: s3.Client, selected: history.HistoryCapture, reque
 // The failed Absent write already read the winning head into witness.
 fn refused_genesis[T](mut client: s3.Client, witness: Bytes, deadline: u64,
     options: BucketChoice) -> Result[T, Error] waits {
+    failure_result_from_rep(history.history_require_serving_head(witness, client))?
     if let (None, None) = (options.limits, options.streams_max) {
         return Error(Lost)
     }
@@ -409,8 +414,8 @@ fn history_open_select(mut read_source: history.ObjectPackRead, r: Random, optio
         options.claim_ms
     }
     read_source.deadline = s3.deadline_after_ms(read_source.client, claim_ms)
-    let observed = failure_result_from_rep(history.history_fetch(mut read_source.client, "head",
-        mut workspace.witness, read_source.deadline))
+    let observed = failure_result_from_rep(history.history_fetch_serving_head(
+        mut read_source.client, mut workspace.witness, read_source.deadline))
     let selected = match take observed {
         // Only a streamed opener reads an attached head (§12.11.2).
         Ok(_) => {

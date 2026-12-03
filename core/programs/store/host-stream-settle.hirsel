@@ -27,8 +27,8 @@ pub fn stream_settle_attach(base: format.Attach, sid: types.HostStreamIdRep, inc
         types.Failure] {
         Ok(clone(base.sealed))
     })?
-    Ok(format.Attach(settles: base.settles + 1, live: Some(format.StreamRef(sid: sid, inc, from_seq,
-        from_frame)), sealed: take sealed))
+    Ok(format.Attach(settles: base.settles + 1,
+        live: Some(format.StreamRef(sid: sid, inc, from_seq, from_frame)), sealed: take sealed))
 }
 
 // A worker's settlement state. Slot metadata is copied, and the batch
@@ -89,7 +89,7 @@ pub fn stream_poll_head(mut lane: SettleView) -> Result[Option[(u64, Option[u64]
         None => return Ok(None),
     }
     let due = s3.deadline_after_ms(lane.client, lane.op_ms)
-    let _ = history.history_fetch(mut lane.client, "head", mut lane.buffers.witness, due)?
+    let _ = history.history_fetch_serving_head(mut lane.client, mut lane.buffers.witness, due)?
     let (take capture, take attach) = history.history_decode_head_attach(lane.buffers.witness)?
     if capture.head.pair.epoch > history.register_head(lane.register).pair.epoch {
         return Ok(Some((capture.head.pair.epoch, stream_find_sealed_cutoff(attach, sid, inc))))
@@ -118,11 +118,12 @@ fn stream_settle_publish(mut lane: SettleView, sid: types.HostStreamIdRep, inc: 
     match take written {
         HistoryApplied(_) => Ok(SettleApplied),
         HistoryConflict(_) => {
+            history.history_require_serving_head(lane.buffers.witness, lane.client)?
             let (take moved, take moved_attach) = history.history_decode_head_attach(
                 lane.buffers.witness)?
             if moved.head.pair.epoch > history.register_head(lane.register).pair.epoch {
-                return Ok(SettleFenced(moved.head.pair.epoch, stream_find_sealed_cutoff(
-                    moved_attach, sid, inc)))
+                return Ok(SettleFenced(moved.head.pair.epoch,
+                    stream_find_sealed_cutoff(moved_attach, sid, inc)))
             }
             Ok(SettleNotApplied)
         },
@@ -256,8 +257,8 @@ pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop
                                 None => return Ok(SettleNotApplied),
                             }
                             let pub_due = s3.deadline_after_ms(lane.client, lane.op_ms)
-                            match stream_settle_publish(mut lane, sid, inc, true, Some(
-                                take step_attach), drop_attach, pub_due)? {
+                            match stream_settle_publish(mut lane, sid, inc, true,
+                                Some(take step_attach), drop_attach, pub_due)? {
                                 SettleApplied => (),
                                 other => return Ok(other),
                             }
@@ -265,8 +266,8 @@ pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop
                             entry_bytes = 0
                         }
                         if entry_frames == 0 {
-                            let group_ctx = history_group_context(history.register_head(
-                                lane.register))?
+                            let group_ctx = history_group_context(
+                                history.register_head(lane.register))?
                             history.history_packet_header(mut lane.buffers.packet, group_ctx,
                                 history.register_head(lane.register).pair.epoch,
                                 history.register_head(lane.register).authority_kind,
@@ -274,8 +275,8 @@ pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop
                         }
                         let group_ctx = history_group_context(history.register_head(lane.register))?
                         let frame_bytes = list.slice(buffers.slice, at, frame.end)
-                        types.capacity(list.try_reserve(mut lane.buffers.packet, list.len(
-                            frame_bytes) + format.BINDING_BYTES))?
+                        types.capacity(list.try_reserve(mut lane.buffers.packet,
+                            list.len(frame_bytes) + format.BINDING_BYTES))?
                         history_group_append(mut lane.buffers.packet, group_ctx, frame_bytes)?
                         entry_frames += 1
                         entry_bytes += width
@@ -287,8 +288,8 @@ pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop
                             lane.cursor_frame = 0
                         }
                     } else {
-                        return Error(format.disk_fault(key, row.offset + at, Kind(int.widen(
-                            frame.kind))))
+                        return Error(
+                            format.disk_fault(key, row.offset + at, Kind(int.widen(frame.kind))))
                     }
                 }
                 fidx += 1

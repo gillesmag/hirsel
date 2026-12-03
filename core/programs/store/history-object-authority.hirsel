@@ -50,6 +50,7 @@ pub fn history_probe_head(mut client: s3.Client, cached_tag: s3.ETag, mut scratc
             if meta.size != list.len(scratch) || meta.etag.len == 0 {
                 return Error(format.disk_fault("head", 0, Truncated))
             }
+            history_require_serving_head(scratch, client)?
             let received = history_decode_head(scratch)?
             history_check_namespace(received, client)?
             Ok(Some((take received, meta.etag)))
@@ -71,6 +72,7 @@ pub fn history_probe_head_attach(mut client: s3.Client, cached_tag: s3.ETag, mut
             if meta.size != list.len(scratch) || meta.etag.len == 0 {
                 return Error(format.disk_fault("head", 0, Truncated))
             }
+            history_require_serving_head(scratch, client)?
             let (take received, _) = history_decode_head_attach(scratch)?
             history_check_namespace(received, client)?
             Ok(Some((take received, meta.etag)))

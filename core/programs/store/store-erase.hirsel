@@ -1,10 +1,11 @@
 // Drain the Store prefix, leaving its head in place. Start from the beginning
 // again after deleting a page, so a late object behind the cursor is listed too.
-fn erase_store_objects(mut client: s3.Client, op_ms: u64) -> Result[bool, Error] waits {
+fn erase_store_objects(mut client: s3.Client, op_ms: u64) -> Result[(bool, bool), Error] waits {
     let mut objects: List[s3.Entry] = list.new()
     let mut name = string.new()
     let mut after = string.new()
     let mut head = false
+    let mut changed = false
     loop forever {
         list.clear(mut objects)
         let page = s3.list(mut client, mut objects, "", after, s3.LIST_PAGE_MAX,
@@ -21,12 +22,14 @@ fn erase_store_objects(mut client: s3.Client, op_ms: u64) -> Result[bool, Error]
             }
         }
         if erased {
+            changed = true
+            head = false
             string.clear(mut after)
         } else if page.truncated {
             string.clear(mut after)
             s3.push_key(mut after, page.after)
         } else {
-            return Ok(head)
+            return Ok((head, changed))
         }
     }
 }
@@ -35,10 +38,12 @@ fn erase_store_objects(mut client: s3.Client, op_ms: u64) -> Result[bool, Error]
 /// already have exclusive deletion authority. A Fleet caller must first win
 /// or recover its removal head claim. This step only lists and erases objects.
 pub fn store_erase(mut client: s3.Client, op_ms: u64) -> Result[(), Error] waits {
-    if erase_store_objects(mut client, op_ms)? {
+    let (observed_head, _) = erase_store_objects(mut client, op_ms)?
+    if observed_head {
         s3.erase(mut client, "head", s3.deadline_after_ms(client, op_ms)) ?=> Remote
         // A deposed writer may have put an orphan after the last pre-head list.
-        if erase_store_objects(mut client, op_ms)? {
+        let (remaining_head, _) = erase_store_objects(mut client, op_ms)?
+        if remaining_head {
             return Error(Remote(Precondition))
         }
     }
@@ -61,7 +66,8 @@ pub fn finish_erase(mut client: s3.Client, id: Option[StoreId], auth: ClaimAuth,
     if erase_head(mut client, None, id, auth, op_ms)? {
         return store_erase(mut client, op_ms)
     }
-    if erase_store_objects(mut client, op_ms)? {
+    let (observed_head, _) = erase_store_objects(mut client, op_ms)?
+    if observed_head {
         return Error(Remote(Precondition))
     }
     Ok(())
@@ -163,4 +169,200 @@ pub fn removal_head_view(mut client: s3.Client, id: StoreId, auth: ClaimAuth, op
         None => false,
     }
     removal_head(capture.head, attached, auth)
+}
+
+type TerminalRemoval {
+    id: Option[StoreId],
+    permit: ClaimAuth,
+    pinned: Option[Claim]
+}
+
+fn terminal_removal_epoch(removal: TerminalRemoval) -> Result[u64, Error] {
+    let permit = view removal.permit
+    if permit.expect_progress != None || permit.class != Permit || list.len(permit.attempt) != 16 ||
+        (permit.expect == None) != (removal.id == None) {
+        return Error(Missing("removal permit"))
+    }
+    let epoch = if let Some(pair) = view permit.expect {
+        if pair.epoch == 0 || list.len(pair.holder) != 16 {
+            return Error(Missing("removal predecessor"))
+        }
+        failure_result_from_rep(history.history_next_id(pair.epoch))?
+    } else {
+        1u64
+    }
+    if let Some(expected_pair) = view removal.pinned {
+        if expected_pair.epoch != epoch || list.len(expected_pair.holder) != 16 {
+            return Error(Missing("removal pair"))
+        }
+    }
+    Ok(epoch)
+}
+
+fn check_terminal_removal(removed: history.PlaceTombstone, removal: TerminalRemoval, epoch: u64,
+    authority_kind: u8) -> Result[Claim, Error] {
+    let expected_store = match removal.id {
+        Some(id) => store_key_to_rep(id),
+        None => types.StoreKey(hi: 0, lo: 0),
+    }
+    if removed.store != expected_store || removed.authority_kind != authority_kind {
+        return Error(Foreign)
+    }
+    if removed.pair.epoch != epoch {
+        return Error(Lost)
+    }
+    for i in 0u64 .. 16 {
+        if removed.attempt[i] != removal.permit.attempt[i] {
+            return Error(Lost)
+        }
+    }
+    if let Some(expected_pair) = view removal.pinned {
+        if !history_claim_matches_pair(expected_pair, removed.pair) {
+            return Error(Lost)
+        }
+    }
+    claim_from_pair(removed.pair)
+}
+
+// The caller supplies the authorized Bucket client and permit. A conflict with
+// a winning genesis reports the live pair so its owner can obtain a bound permit.
+fn prepare_place_tombstone(take client: s3.Client, random: Random, removal: TerminalRemoval,
+    authority_kind: u8, grant_levels: List[String], op_ms: u64) -> Result[Claim, Error] waits {
+    let epoch = terminal_removal_epoch(removal)?
+    if authority_kind != 1 && authority_kind != 2 {
+        return Error(Unsupported(int.widen(authority_kind)))
+    }
+    if authority_kind == 1 && list.len(grant_levels) != 1 {
+        return Error(Missing("removal authority"))
+    }
+    if authority_kind == 2 && !s3.simulated(client) {
+        return Error(Endpoint(NotSimulator))
+    }
+    let deadline = s3.deadline_after_ms(client, op_ms)
+    let mut source = history.history_reader(take client, deadline)
+    source.authority_kind = authority_kind
+    failure_result_from_rep(history.history_check_endpoint(mut source.client, deadline))?
+    let mut observed = failure_result_from_rep(
+        manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
+    let mut final_head = failure_result_from_rep(
+        manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
+    let mut body = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
+    let mut found = history.history_fetch_head(mut source.client, mut observed, deadline)
+    // Unbounded: every request and retry uses the same operation deadline.
+    loop forever {
+        if s3.deadline_after_ms(source.client, 0) >= deadline {
+            return Error(Undecided)
+        }
+        let (store, bound, take declaration) = match replace(mut found, Error(NotFound)) {
+            Error(NotFound) if removal.id == None && removal.pinned == None => {
+                let config = history.HistoryConfig(place: s3.bucket_config(source.client),
+                    levels: clone(grant_levels))
+                (types.StoreKey(hi: 0, lo: 0), false, failure_result_from_rep(
+                    history.history_config_bytes(config))?)
+            },
+            Error(NotFound) => return Error(NotFound),
+            Error(take why) => return Error(Remote(take why)),
+            Ok(_) => {
+                if let Some(removed) = failure_result_from_rep(
+                    history.history_decode_place_tombstone(observed, source.client))? {
+                    return check_terminal_removal(removed, removal, epoch, authority_kind)
+                }
+                let (take captured, take attachment) = failure_result_from_rep(
+                    history.history_decode_head_attach(observed))?
+                failure_result_from_rep(history.history_check_namespace(captured, source.client))?
+                let head = captured.head
+                failure_result_from_rep(manifest.check_expected_store(
+                    optional_store_key_to_rep(removal.id), head.store))?
+                if head.authority_kind != authority_kind {
+                    return Error(Unsupported(int.widen(head.authority_kind)))
+                }
+                let Some(predecessor) = view removal.permit.expect else {
+                    return Error(history_superseded_head(head)?)
+                }
+                if !history_claim_matches_pair(predecessor, head.pair) || removal.pinned != None {
+                    return Error(history_superseded_head(head)?)
+                }
+                if let Some(attached) = attachment {
+                    return Error(Attached(
+                        optional_host_stream_id_from_rep(format.stream_attached_sid(attached))))
+                }
+                if captured.config.levels != grant_levels {
+                    return Error(Declared(
+                        string.from(captured.config.levels[list.len(captured.config.levels) - 1])))
+                }
+                let _ = history_load_admitted(mut source, head, None)?
+                let authority_end = failure_result_from_rep(history.history_authority_end(
+                    observed))?
+                let payload = failure_result_from_rep(
+                    types.copied(list.slice(observed, 240, authority_end)))?
+                (head.store, true, take payload)
+            },
+        }
+        let mut attempt: Inline[u8, 16] = [0; 16]
+        for i in 0u64 .. 16 {
+            attempt[i] = removal.permit.attempt[i]
+        }
+        let holder = failure_result_from_rep(types.capacity(types.disk_identity(random)))?
+        let pair = history.HistoryPair(epoch, holder)
+        let terminal = history.PlaceTombstone(store, authority_kind, pair, attempt)
+        let claim = claim_from_pair(pair)?
+        failure_result_from_rep(
+            history.history_encode_place_tombstone(mut body, terminal, declaration))?
+        let precondition: s3.Precondition = if bound {
+            let tag = history.history_fetch_head(mut source.client, mut final_head,
+                deadline) ?=> Remote
+            if observed != final_head {
+                let previous = replace(mut observed, list.new())
+                observed = replace(mut final_head, take previous)
+                found = Ok(tag)
+                continue
+            }
+            Match(tag)
+        } else {
+            Absent
+        }
+        let (take written, take encoded) = s3.store_if_retry(mut source.client, "head",
+            precondition, replace(mut body, list.new()), deadline)
+        body = take encoded
+        match take written {
+            Ok(Applied(_)) => return Ok(take claim),
+            Ok(Mismatch) => {
+                let Ok(tag) = history.history_fetch_head(mut source.client, mut observed,
+                    deadline) else {
+                    return Error(Undecided)
+                }
+                if observed == body {
+                    return Ok(take claim)
+                }
+                found = Ok(tag)
+            },
+            Error(Uncertain(_)) | Error(Retriable(Status(409, _))) => return Error(Undecided),
+            Error(take why) => return Error(Remote(take why)),
+        }
+    }
+}
+
+fn sweep_place_tombstone(mut client: s3.Client, removal: TerminalRemoval, authority_kind: u8,
+    op_ms: u64) -> Result[bool, Error] waits {
+    let epoch = terminal_removal_epoch(removal)?
+    if removal.pinned == None {
+        return Error(Missing("removal pair"))
+    }
+    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
+    let deadline = s3.deadline_after_ms(client, op_ms)
+    match history.history_fetch_head(mut client, mut raw, deadline) {
+        Ok(_) => (),
+        Error(NotFound) => return Error(NotFound),
+        Error(take why) => return Error(Remote(take why)),
+    }
+    let Some(removed) = failure_result_from_rep(history.history_decode_place_tombstone(raw,
+        client))? else {
+        return Error(Lost)
+    }
+    let _ = check_terminal_removal(removed, removal, epoch, authority_kind)?
+    let (observed_head, erased) = erase_store_objects(mut client, op_ms)?
+    if !observed_head {
+        return Error(Undecided)
+    }
+    Ok(erased)
 }

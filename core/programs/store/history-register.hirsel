@@ -136,6 +136,20 @@ pub fn history_fetch(mut client: s3.Client, key: String, mut raw: Bytes, deadlin
     }
 }
 
+pub fn history_fetch_serving_head(mut client: s3.Client, mut raw: Bytes, deadline: u64) -> Result[
+    s3.Meta, types.Failure] waits {
+    let meta = history_fetch(mut client, "head", mut raw, deadline)?
+    history_require_serving_head(raw, client)?
+    Ok(meta)
+}
+
+pub fn history_require_serving_head(raw: Bytes, client: s3.Client) -> Result[(), types.Failure] {
+    if let Some(_) = history_decode_place_tombstone(raw, client)? {
+        return Error(PlaceRemoved)
+    }
+    Ok(())
+}
+
 pub fn history_create(mut client: s3.Client, key: String, mut raw: Bytes, mut compare: Bytes,
     deadline: u64) -> Result[(), types.Failure] waits {
     let (take outcome, take buffer) = s3.store_if_retry(mut client, key, Absent,
@@ -191,6 +205,10 @@ pub fn history_register_publish(mut client: s3.Client, mut register: HistoryRegi
             Ok(HistoryApplied(tag))
         },
         HistoryConflict(_) => {
+            if let Error(take why) = history_require_serving_head(buffers.witness, client) {
+                register.terminal = Some(HistoryFault(clone(why)))
+                return Error(take why)
+            }
             let fenced: types.Failure = Fenced(register.head.pair.epoch)
             register.terminal = Some(HistoryFault(clone(fenced)))
             Error(fenced)
@@ -311,7 +329,10 @@ pub fn history_publish_base(mut client: s3.Client, id: types.StoreKey, holder: t
     match history_write_head_finish(mut client, take issued_head, mut buffers.body,
         mut buffers.witness, deadline) {
         HistoryApplied(tag) => Ok(HistoryRegister(head, tag, terminal: None, attach: take attach)),
-        HistoryConflict(_) => Error(Exists("head")),
+        HistoryConflict(_) => {
+            history_require_serving_head(buffers.witness, client)?
+            Error(Exists("head"))
+        },
         HistoryRefused(take problem) => Error(Remote(take problem)),
         HistoryUndecided => Error(Undecided),
     }
@@ -515,7 +536,7 @@ pub fn replace_admitted_claim(mut client: s3.Client, admitted: HistoryHead, cand
     if let Some(o) = candidate.origin {
         history_origin_append(mut buffers.body, ctx, o)?
     }
-    let observed = history_fetch(mut client, "head", mut buffers.witness, deadline)?
+    let observed = history_fetch_serving_head(mut client, mut buffers.witness, deadline)?
     if !history_claim_same(list.slice(buffers.body, 0, standalone_end), saved, saved_origin,
         buffers.witness) {
         return history_claim_changed(admitted, buffers.witness, false, require_unchanged)
@@ -526,8 +547,10 @@ pub fn replace_admitted_claim(mut client: s3.Client, admitted: HistoryHead, cand
         mut buffers.witness, deadline) {
         HistoryApplied(tag) => Ok(HistoryClaimed(
             HistoryRegister(head: candidate, tag, terminal: None, attach: clone(attach)))),
-        HistoryConflict(_) => history_claim_changed(admitted, buffers.witness, true,
-            require_unchanged),
+        HistoryConflict(_) => {
+            history_require_serving_head(buffers.witness, client)?
+            history_claim_changed(admitted, buffers.witness, true, require_unchanged)
+        },
         HistoryRefused(take problem) => Error(Remote(take problem)),
         HistoryUndecided => Ok(HistoryClaimUncertain),
     }

@@ -127,6 +127,7 @@ fn read_restore_bucket_head(mut dst: s3.Client, op_ms: u64) -> Result[Option[his
         Error(NotFound) => return Ok(None),
         Error(take e) => return Error(Remote(take e)),
     }
+    failure_result_from_rep(history.history_require_serving_head(body, dst))?
     let (take capture, _) = failure_result_from_rep(history.history_decode_head_attach(body))?
     failure_result_from_rep(history.history_check_namespace(capture, dst))?
     Ok(Some(capture.head))
@@ -292,8 +293,12 @@ fn emit_bucket_foundation(mut dst: s3.Client, d: Dir, child: StoreId,
     let issuing = s3.deadline_after_ms(dst, op_ms)
     let sent = history.history_write_head_issue(mut dst, Absent, mut workspace.body, issuing)
     let finishing = s3.deadline_after_ms(dst, op_ms)
-    match history.history_write_head_finish(mut dst, take sent, mut workspace.body,
-        mut workspace.witness, finishing) {
+    let written = history.history_write_head_finish(mut dst, take sent, mut workspace.body,
+        mut workspace.witness, finishing)
+    if let HistoryConflict(_) = written {
+        failure_result_from_rep(history.history_require_serving_head(workspace.witness, dst))?
+    }
+    match take written {
         HistoryApplied(_) => Ok(()),
         HistoryRefused(take e) => Error(Remote(take e)),
         _ => match restore_bucket_published(mut dst, origin, false, op_ms)? {

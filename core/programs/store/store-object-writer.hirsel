@@ -478,6 +478,7 @@ fn bucket_capture_plan(mut client: s3.Client, op_ms: u64, input: Opening) -> Res
     let deadline = s3.deadline_after_ms(client, op_ms)
     let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
     let _ = history.history_fetch_head(mut client, mut raw, deadline) ?=> Remote
+    failure_result_from_rep(history.history_require_serving_head(raw, client))?
     let (take capture, _) = failure_result_from_rep(history.history_decode_head_attach(raw))?
     failure_result_from_rep(history.history_check_namespace(capture, client))?
     let head = capture.head

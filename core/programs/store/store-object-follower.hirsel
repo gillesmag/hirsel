@@ -117,7 +117,7 @@ pub fn head_view(mut client: s3.Client, expect: Option[StoreId], op_ms: u64) -> 
         Ok(list.with_capacity(history.HISTORY_HEAD_LIMIT))
     })?
     let outcome = failure_result_from_rep(
-        history.history_fetch(mut client, "head", mut scratch, deadline))
+        history.history_fetch_serving_head(mut client, mut scratch, deadline))
     match take outcome {
         Ok(_) => (),
         Error(Remote(NotFound)) => return Error(NotFound),

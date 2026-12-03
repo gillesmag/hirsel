@@ -45,8 +45,8 @@ fn mount_preview_bucket_selected(tasks: Tasks, archive: PreviewArchive, hold: Pr
     }
     let mut prefix = string.with_capacity(64)
     string.push(mut prefix, "preview-")
-    let work = scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdtemp(scratch,
-        mut prefix))))?
+    let work = scratch_result(
+        failure_result_from_rep(manifest.disk_io(host.mkdtemp(scratch, mut prefix))))?
     let answer_out = preview_bucket_stage(tasks, archive.reader, source, hold, point, mut dst,
         level_name, work, attempt, origin, c, r, options, op_ms)
     scratch_result(failure_result_from_rep(manifest.disk_io(host.remove_tree(scratch, prefix))))?
@@ -58,8 +58,8 @@ fn preview_bucket_stage(tasks: Tasks, archive: s3.Opener, source: pager.PreviewR
     attempt: Inline[u8, 16], origin: manifest.RestoreOrigin, c: Clock, r: Random,
     options: RestoreFunding, op_ms: u64) -> Result[Restored, DeployError] waits {
     scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdir(work, "child"))))?
-    let foundation = scratch_result(failure_result_from_rep(manifest.disk_io(host.open_dir(work,
-        "child"))))?
+    let foundation = scratch_result(
+        failure_result_from_rep(manifest.disk_io(host.open_dir(work, "child"))))?
     match preview_stage(tasks, archive, source, foundation, work, hold, point, origin, c, r,
         options, op_ms) {
         Ok(()) => (),
@@ -70,11 +70,11 @@ fn preview_bucket_stage(tasks: Tasks, archive: s3.Opener, source: pager.PreviewR
         Error(take e) => return Error(Store(take e)),
     }
     deploy_result(failure_result_from_rep(pager.preview_recheck(source)))?
-    let (child, _) = deploy_result(reserve_bucket_child(mut dst, origin, false, r, op_ms, Some(
-        hold.record.child)))?
-    deploy_result(emit_bucket_foundation(mut dst, foundation, child, origin, RestoreRelease(
-        activation: point.activation, binding: point.binding), level_name, r, op_ms, Some(
-        view source)))?
+    let (child, _) = deploy_result(
+        reserve_bucket_child(mut dst, origin, false, r, op_ms, Some(hold.record.child)))?
+    deploy_result(emit_bucket_foundation(mut dst, foundation, child, origin,
+        RestoreRelease(activation: point.activation, binding: point.binding), level_name, r, op_ms,
+        Some(view source)))?
     let due = s3.deadline_after_ms(dst, op_ms)
     let _ = s3.erase(mut dst, RESTORE_RESERVATION, due)
     Ok(Restored(child, point, attempt))
@@ -117,12 +117,13 @@ fn bucket_preview_source(mut dst: s3.Client, archive: s3.Opener, op_ms: u64) -> 
     let due = s3.deadline_after_ms(dst, op_ms)
     let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
     let _ = history.history_fetch_head(mut dst, mut raw, due) ?=> Remote
+    failure_result_from_rep(history.history_require_serving_head(raw, dst))?
     let (take capture, _) = failure_result_from_rep(history.history_decode_head_attach(raw))?
     failure_result_from_rep(history.history_check_namespace(capture, dst))?
     let head = capture.head
     let (take mark, _) = failure_result_from_rep(history.history_checkpoint(mut dst, head, due))?
-    let m = failure_result_from_rep(history.history_read_manifest(mut dst, head.store, mark,
-        head.checkpoint.seq, due))?
+    let m = failure_result_from_rep(
+        history.history_read_manifest(mut dst, head.store, mark, head.checkpoint.seq, due))?
     let Some(origin) = m.origin else {
         return Error(Foreign)
     }

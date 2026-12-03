@@ -20,7 +20,7 @@ pub fn history_witness(mut client: s3.Client, capture: HistoryHead, claim: Optio
     Result[HistoryWitness, types.Failure] waits {
     // Unbounded: retries until its deadline passes.
     while s3.deadline_after_ms(client, 0) < deadline forever {
-        let _ = history_fetch(mut client, "head", mut observed, deadline)?
+        let _ = history_fetch_serving_head(mut client, mut observed, deadline)?
         if let Some((pair, _)) = claim {
             let (_, field) = history_head_frame(observed)?
             if !history_pair_matches(pair, history_frame_pair(observed, field)) {
