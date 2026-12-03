@@ -53,10 +53,6 @@ pub(crate) fn seal(
     destination: &Path,
     pin: Option<ContentHash>,
 ) -> io::Result<()> {
-    let parent = destination
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
     let mut binding = vec![u8::from(pin.is_some())];
     if let Some(pin) = pin {
         binding.extend(pin.0);
@@ -65,25 +61,28 @@ pub(crate) fn seal(
         .map_err(|_| io::Error::other("tape salt unavailable"))?
         .expose();
     let key = key(&salt, &binding)?;
-    let mut output = tempfile::NamedTempFile::new_in(parent)?;
-    output.write_all(MAGIC)?;
-    output.write_all(&salt)?;
-    output.write_all(&binding)?;
-    let mut chunk = Vec::with_capacity(CHUNK + TAG);
-    for index in 0..=u64::MAX {
-        chunk.clear();
-        (&mut source).take(CHUNK as u64).read_to_end(&mut chunk)?;
-        let end = chunk.len() < CHUNK;
-        key.seal_in_place_append_tag(nonce(index), aead::Aad::from([u8::from(end)]), &mut chunk)
+    super::write_staged_noclobber(destination, |output| {
+        output.write_all(MAGIC)?;
+        output.write_all(&salt)?;
+        output.write_all(&binding)?;
+        let mut chunk = Vec::with_capacity(CHUNK + TAG);
+        for index in 0..=u64::MAX {
+            chunk.clear();
+            (&mut source).take(CHUNK as u64).read_to_end(&mut chunk)?;
+            let end = chunk.len() < CHUNK;
+            key.seal_in_place_append_tag(
+                nonce(index),
+                aead::Aad::from([u8::from(end)]),
+                &mut chunk,
+            )
             .map_err(|_| io::Error::other("tape encryption failed"))?;
-        output.write_all(&chunk)?;
-        if end {
-            output.as_file().sync_all()?;
-            output.persist_noclobber(destination)?;
-            return Ok(());
+            output.write_all(&chunk)?;
+            if end {
+                return Ok(());
+            }
         }
-    }
-    Err(io::Error::other("sealed tape nonce space exhausted"))
+        Err(io::Error::other("sealed tape nonce space exhausted"))
+    })
 }
 
 pub(crate) fn open(

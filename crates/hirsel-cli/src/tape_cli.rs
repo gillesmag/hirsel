@@ -79,17 +79,27 @@ pub(crate) mod portable;
 #[path = "tape_telemetry.rs"]
 pub(crate) mod telemetry;
 
-pub(crate) fn inspect_to(path: &Path, destination: &Path) -> io::Result<()> {
-    let parent = destination.parent().filter(|p| !p.as_os_str().is_empty());
-    let mut export = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
-    {
-        let mut writer = io::BufWriter::new(export.as_file_mut());
-        inspect(path, |record| write_text(&mut writer, record))?;
-        writer.flush()?;
-    }
-    export.as_file().sync_all()?;
-    export.persist_noclobber(destination)?;
+pub(super) fn write_staged_noclobber(
+    destination: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    let parent = destination
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    write(staged.as_file_mut())?;
+    staged.as_file().sync_all()?;
+    staged.persist_noclobber(destination)?;
     Ok(())
+}
+
+pub(crate) fn inspect_to(path: &Path, destination: &Path) -> io::Result<()> {
+    write_staged_noclobber(destination, |file| {
+        let mut writer = io::BufWriter::new(file);
+        inspect(path, |record| write_text(&mut writer, record))?;
+        writer.flush()
+    })
 }
 
 fn inspect(path: &Path, mut emit: impl FnMut(Record<'_>) -> io::Result<()>) -> io::Result<()> {
@@ -278,4 +288,178 @@ fn write_text(writer: &mut impl Write, record: Record) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hirsel_core_ids::ContentHash;
+    use std::sync::Mutex;
+
+    static TAPE_KEY_ENV: Mutex<()> = Mutex::new(());
+
+    struct KeyEnvGuard {
+        prev: Option<std::ffi::OsString>,
+    }
+
+    impl KeyEnvGuard {
+        fn set(path: &Path) -> Self {
+            let prev = std::env::var_os("HIRSEL_TAPE_KEY_FILE");
+            // SAFETY: serialized across tests in this module via TAPE_KEY_ENV.
+            unsafe {
+                std::env::set_var("HIRSEL_TAPE_KEY_FILE", path);
+            }
+            Self { prev }
+        }
+    }
+
+    impl Drop for KeyEnvGuard {
+        fn drop(&mut self) {
+            // SAFETY: serialized across tests in this module via TAPE_KEY_ENV.
+            unsafe {
+                match self.prev.as_ref() {
+                    Some(val) => std::env::set_var("HIRSEL_TAPE_KEY_FILE", val),
+                    None => std::env::remove_var("HIRSEL_TAPE_KEY_FILE"),
+                }
+            }
+        }
+    }
+
+    fn dir_entries(dir: &Path) -> Vec<std::ffi::OsString> {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn minimal_tape_bytes() -> Vec<u8> {
+        let tape_id = [0x11u8; 16];
+        let revision = [0x22u8; 32];
+        let header = Header {
+            kind: format::KIND_CALL,
+            tape_id,
+            identity: b"app@1/main/entry".to_vec(),
+            revision,
+            charge_policy: 1,
+            limit: 4096,
+            bound: 1024,
+            chooser: format::CHOOSER_FIFO,
+            arg: Vec::new(),
+            net_rules: Vec::new(),
+            secret_grants: Vec::new(),
+            cred_grants: Vec::new(),
+            env: None,
+        };
+        let encoded = header.encode(revision).unwrap();
+        let mut bytes = format::block(&tape_id, 0, 0, &encoded);
+        let mut enc = format::Encoder::default();
+        let (frame, _) = enc.frame(&Frame::End {
+            gap: 0,
+            ending: format::Ending::returned(&[]),
+        });
+        bytes.extend(format::block(&tape_id, format::END, 1, &frame));
+        bytes
+    }
+
+    #[test]
+    fn tape_inspect_to_stages_refuses_clobber_and_cleans_up_on_error() {
+        let root = tempfile::tempdir().unwrap();
+        let tape = root.path().join("valid.tape");
+        std::fs::write(&tape, minimal_tape_bytes()).unwrap();
+
+        let out_dir = root.path().join("ok");
+        std::fs::create_dir(&out_dir).unwrap();
+        let dest = out_dir.join("inspect.txt");
+        inspect_to(&tape, &dest).unwrap();
+        let text = std::fs::read_to_string(&dest).unwrap();
+        assert!(text.contains(&format!("format {}", format::FORMAT)));
+        assert!(text.contains("identity app@1/main/entry"));
+        assert_eq!(dir_entries(&out_dir), vec!["inspect.txt"]);
+
+        let clobber_dir = root.path().join("clobber");
+        std::fs::create_dir(&clobber_dir).unwrap();
+        let existing = clobber_dir.join("inspect.txt");
+        std::fs::write(&existing, b"original-inspect").unwrap();
+        let err = inspect_to(&tape, &existing).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&existing).unwrap(), b"original-inspect");
+        assert_eq!(dir_entries(&clobber_dir), vec!["inspect.txt"]);
+
+        let corrupt = root.path().join("corrupt.tape");
+        std::fs::write(&corrupt, b"not-a-valid-tape").unwrap();
+        let fail_dir = root.path().join("fail");
+        std::fs::create_dir(&fail_dir).unwrap();
+        let missing = fail_dir.join("inspect.txt");
+        let err = inspect_to(&corrupt, &missing).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(!missing.exists());
+        assert!(dir_entries(&fail_dir).is_empty());
+    }
+
+    struct FailingReader {
+        prefix: &'static [u8],
+        sent: bool,
+    }
+
+    impl Read for FailingReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if !self.sent {
+                self.sent = true;
+                let n = self.prefix.len().min(buf.len());
+                buf[..n].copy_from_slice(&self.prefix[..n]);
+                return Ok(n);
+            }
+            Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "injected read failure",
+            ))
+        }
+    }
+
+    #[test]
+    fn tape_portable_seal_stages_refuses_clobber_and_cleans_up_on_error() {
+        let _lock = TAPE_KEY_ENV.lock().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let key_path = root.path().join("tape.key");
+        std::fs::write(&key_path, [0x5au8; 32]).unwrap();
+        let _env = KeyEnvGuard::set(&key_path);
+
+        let payload = b"sealed tape payload across staging boundary";
+        let pin = ContentHash([0x3cu8; 32]);
+
+        let ok_dir = root.path().join("ok");
+        std::fs::create_dir(&ok_dir).unwrap();
+        let dest = ok_dir.join("export.htseal");
+        portable::seal(payload.as_slice(), &dest, Some(pin)).unwrap();
+        assert_eq!(dir_entries(&ok_dir), vec!["export.htseal"]);
+
+        let open_dir = root.path().join("open");
+        std::fs::create_dir(&open_dir).unwrap();
+        let (opened_path, opened_pin) = portable::open(&dest, &open_dir).unwrap();
+        assert_eq!(opened_pin, Some(pin));
+        assert_eq!(std::fs::read(opened_path).unwrap(), payload);
+
+        let clobber_dir = root.path().join("clobber");
+        std::fs::create_dir(&clobber_dir).unwrap();
+        let existing = clobber_dir.join("export.htseal");
+        std::fs::write(&existing, b"original-sealed").unwrap();
+        let err = portable::seal(payload.as_slice(), &existing, None).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&existing).unwrap(), b"original-sealed");
+        assert_eq!(dir_entries(&clobber_dir), vec!["export.htseal"]);
+
+        let fail_dir = root.path().join("fail");
+        std::fs::create_dir(&fail_dir).unwrap();
+        let missing = fail_dir.join("export.htseal");
+        let reader = FailingReader {
+            prefix: b"partial-before-failure",
+            sent: false,
+        };
+        let err = portable::seal(reader, &missing, None).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+        assert!(!missing.exists());
+        assert!(dir_entries(&fail_dir).is_empty());
+    }
 }
