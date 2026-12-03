@@ -14,7 +14,7 @@ import time
 from urllib.request import urlopen
 
 from bare_box_up import STATE, UNITS, run
-from fleet_deploy_delivery import ArchiveServer, KEYS, SeatHandler, address, deploy_fixture, pin_host, submit_fixture
+from fleet_deploy_delivery import ArchiveServer, KEYS, SeatHandler, address, deploy_fixture, pin_host, release_artifact, submit_fixture
 
 
 class CutoverBucket(SeatHandler):
@@ -111,7 +111,7 @@ def exercise(hirsel, prepared):
         def ready():
             with urlopen(f'http://{addr}/hirsel/status', timeout=2) as response:
                 doc = json.load(response)
-                return doc['phase'] == 'ready' and STATE / 'objects/images' / doc['digest']
+                return doc['phase'] == 'ready' and release_artifact(STATE, doc['digest'])
         image = until(f'{name} failed to become ready', ready)
         value = (key + 32 * (name == 'blue')) if expected is None else expected
         reply = json.loads(operator('call', image, '--url', f'ws://{addr}/hirsel', '--set', 'place.n_place=1048576',

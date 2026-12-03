@@ -5,6 +5,10 @@ use crate::native::module::{activation, baseline_fma};
 use hirsel_mod::EntryRole;
 use hirsel_native_link::module_link;
 
+#[path = "place_image/runtime.rs"]
+mod runtime;
+pub use runtime::read_serve_services;
+
 impl CheckProduct {
     pub fn has_placement(&self) -> bool {
         self.serving_selection.is_some()
@@ -32,13 +36,6 @@ impl Publication {
         };
         let published = retained.is_none().then_some(store);
         verified.assemble_place_from(options, counters, retained, published)
-    }
-}
-
-impl crate::code_admission::RuntimeRelease {
-    pub fn serves_place(&self) -> bool {
-        let main = self.recipe.serve().expect("verified main");
-        matches!(main.role, Role::Serve(wire::Serve::Place(_)))
     }
 }
 
@@ -118,27 +115,7 @@ impl VerifiedRelease {
             return Ok(None);
         };
         let (body, _) = self.serve_body();
-        let descriptors = crate::placement::from_root(
-            &body.module,
-            FuncId(0),
-            |p| self.recipe().toolchain.binary_search(p).is_ok(),
-            &Debit::unlimited(),
-        )?
-        .expect("verified Place");
-        let pin =
-            |descriptor: &crate::placement::Descriptor<'_>, address| hirsel_mod::PinnedDescriptor {
-                identity: descriptor.name.to_vec(),
-                revision: hirsel_core_ir::code_revision(address),
-            };
-        Ok(Some(hirsel_mod::ServingRecipe {
-            root: self.root(),
-            registration: pin(&descriptors[0], placement.registration.address),
-            schema: pin(&descriptors[1], placement.schema.address)
-                .descriptor()
-                .schema_fingerprint()
-                .expect("pinned revision"),
-            factory: pin(&descriptors[2], placement.factory.address),
-        }))
+        serving_recipe_from_root(self.root(), self.recipe(), placement, &body.module).map(Some)
     }
 
     /// The grants this release's Serve entry starts with, from the admitted
@@ -195,8 +172,8 @@ impl VerifiedRelease {
     fn assemble_place_with(
         mut self,
         options: &NativeOptions,
-        mut counters: crate::reach::ReachCounters,
-        mut retained: Option<&mut PlaceLink>,
+        counters: crate::reach::ReachCounters,
+        retained: Option<&mut PlaceLink>,
         published: Option<&CodeStore>,
         library: Option<&Path>,
     ) -> Result<BuildProduct, NativeStop> {
@@ -207,14 +184,14 @@ impl VerifiedRelease {
             ));
         };
         let placement = placement.clone();
-        let recipe = self.serving_recipe()?.expect("admitted Place");
+        let serving_recipe = self.serving_recipe()?.expect("admitted Place");
         let (_, annex) = self.serve_body();
-        let schema = Some(recipe.schema);
         let parameters = annex
             .1
             .as_deref()
-            .ok_or_else(|| NativeStop::Entry("Serve lacks startup parameters".into()))?;
-        let (mut options, decl) = launch_options(self.recipe(), parameters, None, options)?;
+            .ok_or_else(|| NativeStop::Entry("Serve lacks startup parameters".into()))?
+            .to_vec();
+        let (mut options, decl) = launch_options(self.recipe(), &parameters, None, options)?;
         options.output_kind = OutputKind::Module;
         if options.backend == Backend::Llvm {
             options.optimize = true;
@@ -225,430 +202,484 @@ impl VerifiedRelease {
             .expect("verified Place projection");
         drop(phase);
         let root = self.root();
-        let target = hirsel_core_layout::Target::from_triple(&options.target)
-            .ok_or_else(|| NativeStop::Entry("unknown module target".into()))?;
-        let environment =
-            ContentHash::of_bytes(&crate::native::environment(&options, hirsel_mod::abi())?);
-        let mut members =
-            place_members::Members::new(retained.is_some() && options.backend != Backend::Llvm);
-        let entry = &placement.factory.identity;
-        let factory_unit = &export.units[entry];
-        let declaration = factory_unit
-            .annex
-            .3
-            .as_ref()
-            .expect("admitted factory declaration");
-        let factory = factory_unit.module.module();
-        let (abi, cleanup) =
-            super::super::bound_entry_abi(&decl, &entry.definition, factory, FuncId(0))
-                .map_err(NativeStop::Entry)?;
-        if !decl.exit || cleanup.is_some() {
-            return Err(NativeStop::Entry(
-                "serving factory must return Result[(), Exit]".into(),
-            ));
-        }
-        let launch = crate::native_entry::launch_plan(
-            &entry.definition.to_string(),
-            &abi.parameters,
-            &options,
-        )?;
-        let plan = crate::native_entry::Plan::new(
-            entry.symbol(),
-            entry.definition.to_string(),
-            &abi,
-            None,
-            false,
-            &launch,
-            &options,
-        )?;
-        let error = |msg: String| NativeStop::Link(format!("Place module: {msg}"));
-        let wrapper = members.support(
-            retained.as_deref(),
-            key("hirsel.place-factory.v1", &(target.triple(), &plan))?,
-            || plan.emit_serving_factory(target).map_err(|e| e.to_string()),
-        )?;
-        let server_adapter_id = crate::program_exports::adapter_identity(entry);
-        let server_adapter = export.units[&server_adapter_id].module.module();
-        let server_descriptor =
-            server_adapter.descriptor_symbol(FuncId(0), &server_adapter.link_symbols()[0]);
-        let binder = export.units[&placement.activation.identity].module.module();
-        let registration = crate::placement::activation_registration(
-            binder,
-            |p| self.recipe().toolchain.binary_search(p).is_ok(),
-            &Debit::unlimited(),
-        )
-        .map_err(AdmissionError::from)?
-        .expect("verified activation");
-        let symbols = binder.link_symbols();
-        let descriptor = binder.descriptor_symbol(
-            registration.function,
-            &symbols[registration.function.index()],
-        );
-        let roots = [
-            module_link::Root {
-                role: EntryRole::Activation,
-                identity: Some(placement.registration.identity.digest()),
-                symbol: &symbols[0],
-                descriptor: Some(&descriptor),
-                signature: normal::signature(binder, registration.function),
-                waits: false,
-            },
-            module_link::Root {
-                role: EntryRole::ServingFactory,
-                identity: Some(entry.digest()),
-                symbol: hirsel_mod::SERVING_FACTORY,
-                descriptor: Some(&server_descriptor),
-                signature: declaration.adapter,
-                waits: declaration.waits,
-            },
-        ];
-        let header = hirsel_mod::Header {
-            target,
-            backend: match options.backend {
-                Backend::Cranelift => hirsel_mod::Backend::Cranelift,
-                Backend::Llvm => hirsel_mod::Backend::Llvm,
-            },
-            policy: u64::from(options.recording),
-            abi: hirsel_mod::abi(),
-            compiler: options.compiler.0,
-            coreir: root,
-            text_align: 64,
-            data_align: 64,
-        };
+        let toolchain = self.recipe().toolchain.clone();
         drop(self);
-        let mut table = module_link::Binding {
-            schema,
-            ..Default::default()
+        assemble_place_closure(
+            root,
+            &toolchain,
+            &placement,
+            &serving_recipe,
+            export,
+            &decl,
+            options,
+            counters,
+            retained,
+            published,
+            library,
+        )
+    }
+}
+
+fn serving_recipe_from_root(
+    root: ContentHash,
+    recipe: &Recipe,
+    placement: &wire::Placement,
+    module: &Module,
+) -> Result<hirsel_mod::ServingRecipe, AdmissionError> {
+    let descriptors = crate::placement::from_root(
+        module,
+        FuncId(0),
+        |p| recipe.toolchain.binary_search(p).is_ok(),
+        &Debit::unlimited(),
+    )?
+    .expect("verified Place");
+    let pin =
+        |descriptor: &crate::placement::Descriptor<'_>, address| hirsel_mod::PinnedDescriptor {
+            identity: descriptor.name.to_vec(),
+            revision: hirsel_core_ir::code_revision(address),
         };
-        let store = Store::cas(&options.cas)?;
-        let revisions = export
-            .addresses
-            .iter()
-            .map(|(id, address)| {
+    Ok(hirsel_mod::ServingRecipe {
+        root,
+        registration: pin(&descriptors[0], placement.registration.address),
+        schema: pin(&descriptors[1], placement.schema.address)
+            .descriptor()
+            .schema_fingerprint()
+            .expect("pinned revision"),
+        factory: pin(&descriptors[2], placement.factory.address),
+    })
+}
+
+#[expect(clippy::too_many_arguments, reason = "shared Place module assembler")]
+fn assemble_place_closure(
+    root: ContentHash,
+    toolchain: &[hirsel_core_ids::PackageId],
+    placement: &wire::Placement,
+    serving_recipe: &hirsel_mod::ServingRecipe,
+    export: crate::code_admission::ExportClosure<crate::code_admission::AdmittedModule>,
+    decl: &EntryDecl,
+    options: NativeOptions,
+    mut counters: crate::reach::ReachCounters,
+    mut retained: Option<&mut PlaceLink>,
+    published: Option<&CodeStore>,
+    library: Option<&Path>,
+) -> Result<BuildProduct, NativeStop> {
+    let schema = Some(serving_recipe.schema);
+    let target = hirsel_core_layout::Target::from_triple(&options.target)
+        .ok_or_else(|| NativeStop::Entry("unknown module target".into()))?;
+    let environment =
+        ContentHash::of_bytes(&crate::native::environment(&options, hirsel_mod::abi())?);
+    let mut members =
+        place_members::Members::new(retained.is_some() && options.backend != Backend::Llvm);
+    let entry = &placement.factory.identity;
+    let factory_unit = &export.units[entry];
+    let declaration = factory_unit
+        .annex
+        .3
+        .as_ref()
+        .expect("admitted factory declaration");
+    let factory = factory_unit.module.module();
+    let (abi, cleanup) = super::super::bound_entry_abi(decl, &entry.definition, factory, FuncId(0))
+        .map_err(NativeStop::Entry)?;
+    if !decl.exit || cleanup.is_some() {
+        return Err(NativeStop::Entry(
+            "serving factory must return Result[(), Exit]".into(),
+        ));
+    }
+    let launch =
+        crate::native_entry::launch_plan(&entry.definition.to_string(), &abi.parameters, &options)?;
+    let plan = crate::native_entry::Plan::new(
+        entry.symbol(),
+        entry.definition.to_string(),
+        &abi,
+        None,
+        false,
+        &launch,
+        &options,
+    )?;
+    let error = |msg: String| NativeStop::Link(format!("Place module: {msg}"));
+    let wrapper = members.support(
+        retained.as_deref(),
+        key("hirsel.place-factory.v1", &(target.triple(), &plan))?,
+        || plan.emit_serving_factory(target).map_err(|e| e.to_string()),
+    )?;
+    let server_adapter_id = crate::program_exports::adapter_identity(entry);
+    let server_adapter = export.units[&server_adapter_id].module.module();
+    let server_descriptor =
+        server_adapter.descriptor_symbol(FuncId(0), &server_adapter.link_symbols()[0]);
+    let binder = export.units[&placement.activation.identity].module.module();
+    let registration = crate::placement::activation_registration(
+        binder,
+        |p| toolchain.binary_search(p).is_ok(),
+        &Debit::unlimited(),
+    )
+    .map_err(AdmissionError::from)?
+    .expect("verified activation");
+    let symbols = binder.link_symbols();
+    let descriptor = binder.descriptor_symbol(
+        registration.function,
+        &symbols[registration.function.index()],
+    );
+    let roots = [
+        module_link::Root {
+            role: EntryRole::Activation,
+            identity: Some(placement.registration.identity.digest()),
+            symbol: &symbols[0],
+            descriptor: Some(&descriptor),
+            signature: normal::signature(binder, registration.function),
+            waits: false,
+        },
+        module_link::Root {
+            role: EntryRole::ServingFactory,
+            identity: Some(entry.digest()),
+            symbol: hirsel_mod::SERVING_FACTORY,
+            descriptor: Some(&server_descriptor),
+            signature: declaration.adapter,
+            waits: declaration.waits,
+        },
+    ];
+    let header = hirsel_mod::Header {
+        target,
+        backend: match options.backend {
+            Backend::Cranelift => hirsel_mod::Backend::Cranelift,
+            Backend::Llvm => hirsel_mod::Backend::Llvm,
+        },
+        policy: u64::from(options.recording),
+        abi: hirsel_mod::abi(),
+        compiler: options.compiler.0,
+        coreir: root,
+        text_align: 64,
+        data_align: 64,
+    };
+    let mut table = module_link::Binding {
+        schema,
+        ..Default::default()
+    };
+    let store = Store::cas(&options.cas)?;
+    let revisions = export
+        .addresses
+        .iter()
+        .map(|(id, address)| {
+            (
+                hirsel_core_ir::revision_symbol(id.digest()),
+                hirsel_core_ir::code_revision(*address).0,
+            )
+        })
+        .collect::<Vec<_>>();
+    drop(export.addresses);
+    let (objects, symbols, sites, compiled, use_retained) = if options.backend == Backend::Llvm {
+        let phase = crate::meter::trace::span("Place partitioned LLVM emission");
+        for unit in export.units.values() {
+            activation::collect_bindings(unit.module.module(), &mut table)?;
+        }
+        let mut units: BTreeMap<Identity, Unit> = export
+            .units
+            .into_iter()
+            .map(|(identity, unit)| {
+                let values: crate::instances::Bindings = (!unit.values.is_empty()).then(|| {
+                    unit.values
+                        .into_iter()
+                        .map(|(path, v)| (path, Arc::unwrap_or_clone(v)))
+                        .collect()
+                });
                 (
-                    hirsel_core_ir::revision_symbol(id.digest()),
-                    hirsel_core_ir::code_revision(*address).0,
+                    identity,
+                    Unit {
+                        code: unit.code,
+                        module: UnitModule::Decoded(Box::new(unit.module.into_module())),
+                        values,
+                        annex: unit.annex,
+                        builtins: unit.builtins,
+                        memo: None,
+                        coverage: None,
+                    },
                 )
             })
-            .collect::<Vec<_>>();
-        drop(export.addresses);
-        let (objects, symbols, sites, compiled, use_retained) = if options.backend == Backend::Llvm
-        {
-            let phase = crate::meter::trace::span("Place partitioned LLVM emission");
-            for unit in export.units.values() {
-                activation::collect_bindings(unit.module.module(), &mut table)?;
-            }
-            let mut units: BTreeMap<Identity, Unit> = export
-                .units
-                .into_iter()
-                .map(|(identity, unit)| {
-                    let values: crate::instances::Bindings = (!unit.values.is_empty()).then(|| {
-                        unit.values
-                            .into_iter()
-                            .map(|(path, v)| (path, Arc::unwrap_or_clone(v)))
-                            .collect()
-                    });
-                    (
-                        identity,
-                        Unit {
-                            code: unit.code,
-                            module: UnitModule::Decoded(Box::new(unit.module.into_module())),
-                            values,
-                            annex: unit.annex,
-                            builtins: unit.builtins,
-                            memo: None,
-                            coverage: None,
-                        },
-                    )
-                })
-                .collect();
-            let std = std_side(&units, entry, library, &options)?;
-            counters.std_lowered = std.lowered;
-            let mut entered = vec![placement.activation.identity.clone(), server_adapter_id];
-            for (identity, unit) in &units {
-                if identity != entry
-                    && unit
-                        .unbound()
-                        .functions
-                        .iter()
-                        .any(|f| f.pack_export && f.body.is_some())
-                {
-                    entered.push(identity.clone());
-                }
-            }
-            entered.sort();
-            entered.dedup();
-            units.retain(|identity, _| {
-                identity == entry || entered.contains(identity) || !std.roots.contains(identity)
-            });
-            let Bindings {
-                sources,
-                key: sources_key,
-                ..
-            } = bind_annexes(
-                &mut units,
-                &BTreeMap::new(),
-                &std.points,
-                true,
-                Some(Some(std.key)),
-            )?;
-            let codegen = key(
-                "hirsel.place-release-program.v1",
-                &(
-                    root,
-                    std.key,
-                    std.lent_key(),
-                    environment,
-                    options.instance_limit,
-                    &entered,
-                ),
-            )?;
-            let emitted = release::release_objects(
-                units,
-                entry,
-                std,
-                &options,
-                (hirsel_mod::abi(), Some(codegen), &entered),
-                &store,
-                false,
-            )?;
-            let mut raw_members = Vec::with_capacity(emitted.objects.len());
-            let mut keys = Vec::with_capacity(emitted.objects.len());
-            let mut compiled = 0usize;
-            let mut objects = Vec::with_capacity(emitted.objects.len());
-            for object in emitted.objects {
-                compiled += usize::from(object.compiled);
-                let bytes = object.bytes.expect("a held release object");
-                objects.push(members.reads.decode(&bytes).map_err(NativeStop::Module)?);
-                keys.push((object.identity, object.check));
-                raw_members.push(bytes);
-            }
-            let (sources, _) =
-                crate::native_entry::runtime_sources(&sources, sources_key, &raw_members, &keys)?;
-            drop(raw_members);
-            drop(phase);
-            let phase = crate::meter::trace::span("Place carriers and sites");
-            let sites = crate::native_entry::encode_module_sources(&sources)
-                .map_err(|e| NativeStop::Module(e.to_string()))?;
-            let symbols = crate::native_entry::emit_module_support_with_sites(
-                target,
-                &sources,
-                &emitted.release_sites,
-                &[],
-            )
-            .map_err(|e| NativeStop::Module(e.to_string()))?;
-            let symbols = members.reads.decode(&symbols).map_err(NativeStop::Module)?;
-            drop(phase);
-            (objects, symbols, sites, compiled, false)
-        } else {
-            let mut bound = BTreeMap::new();
-            let phase = crate::meter::trace::span("Place member emission");
-            let mut objects = Vec::with_capacity(export.units.len());
-            let facts = export
-                .units
-                .values()
-                .map(|unit| {
-                    members.facts(
-                        retained.as_deref(),
-                        unit.code.body.hash,
-                        unit.module.module(),
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let contracts = members.contracts(retained.as_deref(), &export.units, &facts)?;
-            for facts in &facts {
-                activation::merge_bindings(&mut table, &facts.bindings)?;
-            }
-            let units = export
-                .units
-                .into_iter()
-                .zip(&facts)
-                .map(|((identity, unit), facts)| (identity, unit, &**facts))
-                .collect();
-            let placed = members.units(
-                retained.as_deref(),
-                environment,
-                (&store, published),
-                units,
-                &options,
-                &contracts,
-            )?;
-            drop(facts);
-            drop(contracts);
-            for (identity, member, sites) in placed {
-                objects.push(member);
-                bound.insert(identity, sites);
-            }
-            drop(phase);
-            let phase = crate::meter::trace::span("Place carriers and sites");
-            let sources = place_members::ProjectionSources::for_members(
-                retained.as_deref_mut().and_then(|link| link.sources.take()),
-                target,
-                bound,
-                &members.reads,
-            )?;
-            let symbols = sources.table.clone();
-            let sites = if let Some(link) = retained.as_deref_mut() {
-                let bytes = sources.encoded.clone();
-                link.sources = Some(sources);
-                bytes
-            } else {
-                sources.encoded
-            };
-            drop(phase);
-            (objects, symbols, sites, members.emitted, true)
-        };
-        let carriers = members.revision_carriers(
-            if use_retained {
-                retained.as_deref_mut()
-            } else {
-                None
-            },
-            target,
-            &revisions,
-        )?;
-        drop(revisions);
-        let mut inputs = vec![carriers, symbols, wrapper];
-        if let Some(bytes) = baseline_fma(target) {
-            let key = key("hirsel.place-baseline.v1", &target.triple())?;
-            inputs.push(members.support(
-                if use_retained {
-                    retained.as_deref()
-                } else {
-                    None
-                },
-                key,
-                || Ok(bytes.to_vec()),
-            )?);
-        }
-        inputs.extend(objects);
-        if retained.is_some() {
-            inputs.extend(members.glue.values().cloned());
-        } else {
-            inputs.extend(std::mem::take(&mut members.glue).into_values());
-            crate::working_sets::release_unused_pages();
-        }
-        let phase = crate::meter::trace::span("Place link and encode");
-        let linked = module_link::link_members(
-            header,
-            &inputs,
-            &roots,
-            sites,
-            Some(table),
-            if use_retained {
-                retained.as_deref_mut().map(|r| &mut r.layout)
-            } else {
-                None
-            },
-        )
-        .map_err(|reason| {
-            if let Some(symbol_name) = reason.strip_prefix("the release reaches ")
-                && let Some(row) = hirsel_mod::row(symbol_name)
-                && !hirsel_mod::Mask::PROVIDER.admits_row(row, true)
+            .collect();
+        let std = std_side(&units, entry, library, &options)?;
+        counters.std_lowered = std.lowered;
+        let mut entered = vec![placement.activation.identity.clone(), server_adapter_id];
+        for (identity, unit) in &units {
+            if identity != entry
+                && unit
+                    .unbound()
+                    .functions
+                    .iter()
+                    .any(|f| f.pack_export && f.body.is_some())
             {
-                let (symbol, class) = hirsel_mod::ROWS[row as usize];
-                return NativeStop::Pack7 {
-                    row,
-                    symbol,
-                    class: crate::native::placement::class_name(class),
-                };
+                entered.push(identity.clone());
             }
-            NativeStop::Module(reason)
-        })?;
-        drop(inputs);
-        if retained.is_none() {
-            crate::working_sets::release_unused_pages();
         }
-        crate::native::placement::check_serving_pack7_imports(&linked.imports)?;
-        let opened = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&options.output);
-        let (file, identity, write_error) = match opened {
-            Ok(mut file) => match linked.write_and_digest(&mut file) {
-                Ok(identity) => (Some(file), identity, None),
-                Err(error) => {
-                    drop(file);
-                    let _ = std::fs::remove_file(&options.output);
-                    (None, ContentHash::default(), Some(error))
-                }
-            },
-            Err(error) => {
-                let identity = linked
-                    .write_and_digest(&mut std::io::sink())
-                    .unwrap_or_default();
-                (None, identity, Some(error))
-            }
-        };
-        if retained.is_none() {
-            crate::working_sets::release_unused_pages();
+        entered.sort();
+        entered.dedup();
+        units.retain(|identity, _| {
+            identity == entry || entered.contains(identity) || !std.roots.contains(identity)
+        });
+        let Bindings {
+            sources,
+            key: sources_key,
+            ..
+        } = bind_annexes(
+            &mut units,
+            &BTreeMap::new(),
+            &std.points,
+            true,
+            Some(Some(std.key)),
+        )?;
+        let codegen = key(
+            "hirsel.place-release-program.v1",
+            &(
+                root,
+                std.key,
+                std.lent_key(),
+                environment,
+                options.instance_limit,
+                &entered,
+            ),
+        )?;
+        let emitted = release::release_objects(
+            units,
+            entry,
+            std,
+            &options,
+            (hirsel_mod::abi(), Some(codegen), &entered),
+            &store,
+            false,
+        )?;
+        let mut raw_members = Vec::with_capacity(emitted.objects.len());
+        let mut keys = Vec::with_capacity(emitted.objects.len());
+        let mut compiled = 0usize;
+        let mut objects = Vec::with_capacity(emitted.objects.len());
+        for object in emitted.objects {
+            compiled += usize::from(object.compiled);
+            let bytes = object.bytes.expect("a held release object");
+            objects.push(members.reads.decode(&bytes).map_err(NativeStop::Module)?);
+            keys.push((object.identity, object.check));
+            raw_members.push(bytes);
+        }
+        let (sources, _) =
+            crate::native_entry::runtime_sources(&sources, sources_key, &raw_members, &keys)?;
+        drop(raw_members);
+        drop(phase);
+        let phase = crate::meter::trace::span("Place carriers and sites");
+        let sites = crate::native_entry::encode_module_sources(&sources)
+            .map_err(|e| NativeStop::Module(e.to_string()))?;
+        let symbols = crate::native_entry::emit_module_support_with_sites(
+            target,
+            &sources,
+            &emitted.release_sites,
+            &[],
+        )
+        .map_err(|e| NativeStop::Module(e.to_string()))?;
+        let symbols = members.reads.decode(&symbols).map_err(NativeStop::Module)?;
+        drop(phase);
+        (objects, symbols, sites, compiled, false)
+    } else {
+        let mut bound = BTreeMap::new();
+        let phase = crate::meter::trace::span("Place member emission");
+        let mut objects = Vec::with_capacity(export.units.len());
+        let facts = export
+            .units
+            .values()
+            .map(|unit| {
+                members.facts(
+                    retained.as_deref(),
+                    unit.code.body.hash,
+                    unit.module.module(),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let contracts = members.contracts(retained.as_deref(), &export.units, &facts)?;
+        for facts in &facts {
+            activation::merge_bindings(&mut table, &facts.bindings)?;
+        }
+        let units = export
+            .units
+            .into_iter()
+            .zip(&facts)
+            .map(|((identity, unit), facts)| (identity, unit, &**facts))
+            .collect();
+        let placed = members.units(
+            retained.as_deref(),
+            environment,
+            (&store, published),
+            units,
+            &options,
+            &contracts,
+        )?;
+        drop(facts);
+        drop(contracts);
+        for (identity, member, sites) in placed {
+            objects.push(member);
+            bound.insert(identity, sites);
         }
         drop(phase);
-        if use_retained
-            && let Some(reason) = retained.as_deref().and_then(|link| link.layout.refusal())
-        {
-            crate::meter::trace::mark("Place full link, because:");
-            crate::meter::trace::mark(reason);
-        }
-        let summary = if let Some(file) = file {
-            let phase = crate::meter::trace::span("Place parse and digest");
-            let mapped = ReadOnlyMap::open(&file).map_err(|e| {
-                let _ = std::fs::remove_file(&options.output);
-                error(e.to_string())
-            })?;
-            let parsed = hirsel_mod::Module::parse(mapped.bytes())
-                .map_err(|e| error(format!("{e:?}")))
-                .and_then(|module| {
-                    crate::native::placement::check_serving_pack7(&module)?;
-                    Ok(crate::native::placement::ModulePlacement::place(
-                        &module, &placement,
-                    ))
-                });
-            drop(mapped);
-            drop(file);
-            drop(phase);
-            match parsed {
-                Ok(summary) => Some(summary),
-                Err(stop) => {
-                    let _ = std::fs::remove_file(&options.output);
-                    return Err(stop);
-                }
-            }
+        let phase = crate::meter::trace::span("Place carriers and sites");
+        let sources = place_members::ProjectionSources::for_members(
+            retained.as_deref_mut().and_then(|link| link.sources.take()),
+            target,
+            bound,
+            &members.reads,
+        )?;
+        let symbols = sources.table.clone();
+        let sites = if let Some(link) = retained.as_deref_mut() {
+            let bytes = sources.encoded.clone();
+            link.sources = Some(sources);
+            bytes
+        } else {
+            sources.encoded
+        };
+        drop(phase);
+        (objects, symbols, sites, members.emitted, true)
+    };
+    let carriers = members.revision_carriers(
+        if use_retained {
+            retained.as_deref_mut()
         } else {
             None
-        };
-        counters.source_map_rebased = 0;
-        members.reads.report();
-        let product = BuildProduct {
-            private_variants: 0,
-            executable: options.output.clone(),
-            identity,
-            address: placement.activation.address,
-            recipe: Some(root),
-            assembly: None,
-            placement: summary,
-            revision: hirsel_core_ir::code_revision(placement.activation.address),
-            compiled,
-            linked: true,
-            observation_mode: false,
-            debug_lines: options.debug_lines,
-            reach: counters,
-            coverage: None,
-        };
-        match write_error {
-            None => {
-                if use_retained && let Some(retained) = retained {
-                    members.retain(retained, environment);
-                }
-                Ok(product)
-            }
-            Some(error) => Err(NativeStop::Output {
-                product: Box::new(product),
-                error,
-            }),
+        },
+        target,
+        &revisions,
+    )?;
+    drop(revisions);
+    let mut inputs = vec![carriers, symbols, wrapper];
+    if let Some(bytes) = baseline_fma(target) {
+        let key = key("hirsel.place-baseline.v1", &target.triple())?;
+        inputs.push(members.support(
+            if use_retained {
+                retained.as_deref()
+            } else {
+                None
+            },
+            key,
+            || Ok(bytes.to_vec()),
+        )?);
+    }
+    inputs.extend(objects);
+    if retained.is_some() {
+        inputs.extend(members.glue.values().cloned());
+    } else {
+        inputs.extend(std::mem::take(&mut members.glue).into_values());
+        crate::working_sets::release_unused_pages();
+    }
+    let phase = crate::meter::trace::span("Place link and encode");
+    let linked = module_link::link_members(
+        header,
+        &inputs,
+        &roots,
+        sites,
+        Some(table),
+        if use_retained {
+            retained.as_deref_mut().map(|r| &mut r.layout)
+        } else {
+            None
+        },
+    )
+    .map_err(|reason| {
+        if let Some(symbol_name) = reason.strip_prefix("the release reaches ")
+            && let Some(row) = hirsel_mod::row(symbol_name)
+            && !hirsel_mod::Mask::PROVIDER.admits_row(row, true)
+        {
+            let (symbol, class) = hirsel_mod::ROWS[row as usize];
+            return NativeStop::Pack7 {
+                row,
+                symbol,
+                class: crate::native::placement::class_name(class),
+            };
         }
+        NativeStop::Module(reason)
+    })?;
+    drop(inputs);
+    if retained.is_none() {
+        crate::working_sets::release_unused_pages();
+    }
+    crate::native::placement::check_serving_pack7_imports(&linked.imports)?;
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&options.output);
+    let (file, identity, write_error) = match opened {
+        Ok(mut file) => match linked.write_and_digest(&mut file) {
+            Ok(identity) => (Some(file), identity, None),
+            Err(error) => {
+                drop(file);
+                let _ = std::fs::remove_file(&options.output);
+                (None, ContentHash::default(), Some(error))
+            }
+        },
+        Err(error) => {
+            let identity = linked
+                .write_and_digest(&mut std::io::sink())
+                .unwrap_or_default();
+            (None, identity, Some(error))
+        }
+    };
+    if retained.is_none() {
+        crate::working_sets::release_unused_pages();
+    }
+    drop(phase);
+    if use_retained && let Some(reason) = retained.as_deref().and_then(|link| link.layout.refusal())
+    {
+        crate::meter::trace::mark("Place full link, because:");
+        crate::meter::trace::mark(reason);
+    }
+    let summary = if let Some(file) = file {
+        let phase = crate::meter::trace::span("Place parse and digest");
+        let mapped = ReadOnlyMap::open(&file).map_err(|e| {
+            let _ = std::fs::remove_file(&options.output);
+            error(e.to_string())
+        })?;
+        let parsed = hirsel_mod::Module::parse(mapped.bytes())
+            .map_err(|e| error(format!("{e:?}")))
+            .and_then(|module| {
+                crate::native::placement::check_serving_pack7(&module)?;
+                Ok(crate::native::placement::ModulePlacement::place(
+                    &module, placement,
+                ))
+            });
+        drop(mapped);
+        drop(file);
+        drop(phase);
+        match parsed {
+            Ok(summary) => Some(summary),
+            Err(stop) => {
+                let _ = std::fs::remove_file(&options.output);
+                return Err(stop);
+            }
+        }
+    } else {
+        None
+    };
+    counters.source_map_rebased = 0;
+    members.reads.report();
+    let product = BuildProduct {
+        private_variants: 0,
+        executable: options.output.clone(),
+        identity,
+        address: placement.activation.address,
+        recipe: Some(root),
+        assembly: None,
+        placement: summary,
+        revision: hirsel_core_ir::code_revision(placement.activation.address),
+        compiled,
+        linked: true,
+        observation_mode: false,
+        debug_lines: options.debug_lines,
+        reach: counters,
+        coverage: None,
+    };
+    match write_error {
+        None => {
+            if use_retained && let Some(retained) = retained {
+                members.retain(retained, environment);
+            }
+            Ok(product)
+        }
+        Some(error) => Err(NativeStop::Output {
+            product: Box::new(product),
+            error,
+        }),
     }
 }
 
@@ -659,23 +690,6 @@ fn installed_std_library(compiler: hirsel_core_ids::CompilerIdentity) -> Option<
         .product(compiler, "std")
         .ok()?
         .map(|image| image.store_root())
-}
-
-impl crate::code_admission::RuntimeRelease {
-    /// Executor selection from the runtime verifier's checked serving annex.
-    pub fn serving_plan(
-        &self,
-        options: &NativeOptions,
-    ) -> Result<(hirsel_core_net::LaunchPlan, ServingExecutor), NativeStop> {
-        let main = self.recipe().serve().expect("admitted Serve");
-        let annex = &self.closure.export.units[&main.identity].annex;
-        let plan = launch_plan(self.recipe(), annex, options)?;
-        let executor = serving_executor(
-            matches!(main.role, Role::Serve(wire::Serve::Place(_))),
-            &plan,
-        );
-        Ok((plan, executor))
-    }
 }
 
 fn launch_plan(

@@ -83,7 +83,12 @@ fn desk_replays_retained_http_release() {
     let assembly = built.assembly.unwrap();
     Records::open(&objects)
         .unwrap()
-        .put_assembly(&assembly, &std::fs::read(&built.executable).unwrap(), None)
+        .put_assembly(
+            &assembly,
+            crate::launcher::objects::AssembledArtifact::Executable(
+                &std::fs::read(&built.executable).unwrap(),
+            ),
+        )
         .unwrap();
     let tape = work.join("session.tape");
     let mut server = Command::new(built.executable)
@@ -213,7 +218,10 @@ fn desk_replays_retained_http_release() {
     );
     Records::open(&objects)
         .unwrap()
-        .put_assembly(&other, &bytes, None)
+        .put_assembly(
+            &other,
+            crate::launcher::objects::AssembledArtifact::Executable(&bytes),
+        )
         .unwrap();
     assert_eq!(
         invoke(&["tape", "replay", "incident"], 0)["result"]["verdict"]["kind"],

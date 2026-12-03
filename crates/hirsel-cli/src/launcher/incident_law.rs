@@ -63,7 +63,12 @@ fn incident_retain_refuses_wrong_build_and_defers_admission() {
         let record = build.assembly.unwrap();
         stores
             .records()
-            .put_assembly(&record, &fs::read(&build.executable).unwrap(), None)
+            .put_assembly(
+                &record,
+                super::objects::AssembledArtifact::Executable(
+                    &fs::read(&build.executable).unwrap(),
+                ),
+            )
             .unwrap();
         record
     };

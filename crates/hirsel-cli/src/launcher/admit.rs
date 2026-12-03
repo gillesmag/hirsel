@@ -70,7 +70,7 @@ pub(crate) struct Admission {
     diagnostics_bytes: u64,
     publish_limits: PublishLimits,
     store: AdmissionStore,
-    passes: Verdicts,
+    passes: Mutex<Arc<Verdicts>>,
     code: CodeStore,
     records: Arc<Records>,
     state: PathBuf,
@@ -121,7 +121,7 @@ impl Admission {
                 memory_bytes: policy.place_publish_memory_bytes,
                 wall_ms: policy.place_publish_wall_ms,
             },
-            passes: Default::default(),
+            passes: Mutex::new(Arc::new(Verdicts::default())),
             store: AdmissionStore::open(&code, staging)?,
             code: CodeStore::new(code),
             records,
@@ -145,6 +145,19 @@ impl Admission {
     pub(crate) fn toolchain(mut self, toolchain: ContentHash) -> Self {
         self.toolchain = Some(toolchain);
         self
+    }
+
+    /// Drop any cached verification closure and return freed allocator pages to the OS
+    /// after an admission attempt finishes, so a long-lived launcher does not retain
+    /// peak admission/assembly RSS while idle.
+    fn release_memory(&self) {
+        *self.passes.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(Verdicts::default());
+        hirsel_core_driver::working_sets::release_unused_pages();
+        #[cfg(target_env = "gnu")]
+        // SAFETY: glibc `malloc_trim(0)` returns free heap arenas to the OS and takes no pointers.
+        unsafe {
+            libc::malloc_trim(0);
+        }
     }
 
     /// Run `action` under the admission store's collection lock, with the code objects
@@ -462,6 +475,9 @@ pub(crate) use submitted::Tree;
 pub(super) use submitted::tree;
 pub(super) use submitted::{TreeLimits, lock_roots_allowed};
 
+#[path = "assemble.rs"]
+mod assemble;
+use assemble::assemble;
 #[path = "bounded.rs"]
 pub(super) mod bounded;
 #[path = "gate.rs"]
@@ -714,6 +730,7 @@ fn work(
             scope
                 .spawn(move || send_release_until(&mut local, &ad.code, root, &ad.limits, deadline))
         });
+        let passes = ad.passes.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut admitted = ad.store.admit_for_runtime(
             ad.identity,
             &mut connection,
@@ -725,7 +742,7 @@ fn work(
             Some((&exec, &workdir)),
             attested,
             recovered.as_ref().map(|prior| prior.record.link_closure),
-            &ad.passes,
+            &passes,
         );
         match &admitted {
             Err(AdmissionError::RecordingForeign(reason) | AdmissionError::Refused(reason)) => {
@@ -798,11 +815,16 @@ fn work(
     let build = Instant::now();
     if let Some(verified) = recovered {
         let _guard = ad.publish.lock().unwrap();
-        let proof =
-            match super::recovery::confirm(&verified, &ad.records, summary_allowance, deadline) {
-                Ok(p) => p,
-                Err(e) => return fail(Failure::Denied(e.to_string())),
-            };
+        let proof = match super::recovery::confirm(
+            &verified,
+            &ad.records,
+            &ad.state.join("code"),
+            summary_allowance,
+            deadline,
+        ) {
+            Ok(p) => p,
+            Err(e) => return fail(Failure::Denied(e.to_string())),
+        };
         tell(Note::Assembled {
             id,
             attempt,
@@ -834,9 +856,13 @@ fn work(
         Ok(note) => {
             tell(note.0);
             drop(note.1);
+            ad.release_memory();
             None
         }
-        Err(why) => fail(why),
+        Err(why) => {
+            ad.release_memory();
+            fail(why)
+        }
     }
 }
 
@@ -862,126 +888,6 @@ fn summary(ad: &Admission, recipe: &Recipe, old: Option<&[u8]>) -> Result<Summar
     }
     summary.grants = grant_diff(predecessor.as_ref(), recipe);
     Ok(summary)
-}
-
-fn native_assembly_failure(error: NativeStop) -> Failure {
-    match error {
-        NativeStop::Pack7 { row, symbol, class } => Failure::Pack7 {
-            row,
-            symbol: symbol.to_owned(),
-            class: class.to_owned(),
-        },
-        other => Failure::Unassembled(crate::toolchain::diagnostic(&other)),
-    }
-}
-
-/// Publish the verified objects and recipe, assemble the image, and write the assembly
-/// record ("Durable publication" steps 1-3). The note is built and the record written
-/// under the publish lock; the guard ends after the loop has been told.
-fn assemble<'a>(
-    ad: &'a Admission,
-    admitted: AdmittedRelease<'_, RuntimeRelease>,
-    recording: bool,
-    hub: Option<open_publish::Hub<'_>>,
-    note: impl FnOnce(&AssemblyRecord, Option<open_publish::Image>) -> Note,
-) -> Result<(Note, std::sync::MutexGuard<'a, ()>), Failure> {
-    let unassembled = |e: &dyn std::fmt::Display| Failure::Unassembled(e.to_string());
-    let (verified, lease) = admitted.into_parts();
-    let recipe_bytes = verified.recipe_bytes().len() as u64;
-    lease
-        .publish(&ad.code, verified.recipe_bytes())
-        .map_err(|e| unassembled(&e))?;
-    let audit = hirsel_core_driver::foreign_archive::late_load::selected(verified.recipe())
-        .map_err(|e| unassembled(&e))?;
-    let launch = &verified.recipe().launch;
-    let launch_allowance = launch.n_place;
-    let executable = hirsel_host_tools::compiler_executable().map_err(|e| unassembled(&e))?;
-    crate::toolchain::native_target(&launch.target).map_err(Failure::Unassembled)?;
-    let installed = crate::toolchain::require_installation(&executable, "launcher assembly", "")
-        .map_err(|e| unassembled(&e))?;
-    let flavour = hirsel_core_driver::installation::Flavour {
-        record: recording,
-        ..hirsel_core_driver::installation::Flavour::PLAIN
-    };
-    let runtime = crate::toolchain::installed_runtime(&installed, &launch.target, flavour)
-        .map_err(|e| unassembled(&e))?;
-    let link = crate::toolchain::installed_link(&installed, &launch.target)
-        .map_err(|e| unassembled(&e))?;
-    let staging = tempfile::tempdir_in(ad.state.join("assemble")).map_err(|e| unassembled(&e))?;
-    let mut native = NativeOptions::development(
-        ad.identity,
-        launch.target.clone(),
-        runtime,
-        link,
-        staging.path().join("image"),
-        hirsel_core_driver::store::collect::user().map_err(|e| unassembled(&e))?,
-    );
-    native.optimize = launch.backend == hirsel_core_ir::release_recipe::Backend::Llvm;
-    native.recording = recording;
-    let library = if native.optimize {
-        installed
-            .product(ad.identity, "std")
-            .map_err(|e| unassembled(&e))?
-            .map(|image| image.store_root())
-    } else {
-        None
-    };
-    // A recording serves in its own process, so only a plain Place gets a module.
-    // Check PACK-7 before assembling the standalone image so a violation refuses cleanly.
-    let packed = (!recording && verified.serves_place()).then(|| verified.root());
-    let module = packed
-        .map(|root| {
-            let mut native = native.clone();
-            native.output = staging.path().join("module");
-            hirsel_core_driver::native::recipe_build::packed_module(
-                &ad.code, root, &ad.limits, &native,
-            )
-            .map_err(native_assembly_failure)
-        })
-        .transpose()?
-        .flatten()
-        .map(|product| product.executable);
-    if hub.is_some() && module.is_none() {
-        return Err(Failure::Denied(
-            "the release has no packed serving image".into(),
-        ));
-    }
-    // The standalone bodies need only be resident after packed member emission.
-    let publication = Publication::from_runtime(verified, &lease).map_err(|e| unassembled(&e))?;
-    let product = publication
-        .assemble_image(&native, Default::default(), library.as_deref())
-        .map_err(native_assembly_failure)?;
-    let record = product
-        .assembly
-        .ok_or_else(|| Failure::Unassembled("assembly returned no record".into()))?;
-    if let Some(audit) = audit {
-        audit
-            .require_p3(ad.identity, record.link_closure)
-            .map_err(|e| unassembled(&e))?;
-    }
-    let hub_image = hub
-        .map(|hub| {
-            let (image_bytes, describe) = hub.describe(
-                &product.executable,
-                staging.path(),
-                launch_allowance,
-                module.as_deref(),
-                ad.diagnostics_bytes,
-            )?;
-            Ok::<_, Failure>((image_bytes, recipe_bytes, describe))
-        })
-        .transpose()?;
-    let module = module
-        .map(fs::read)
-        .transpose()
-        .map_err(|e| unassembled(&e))?;
-    let image = fs::read(product.executable).map_err(|e| unassembled(&e))?;
-    let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
-    ad.records
-        .put_assembly(&record, &image, module.as_deref())
-        .map_err(|e| unassembled(&e))?;
-    drop(lease);
-    Ok((note(&record, hub_image), guard))
 }
 
 /// The wake pipe's write end: a worker writes one byte after each note; a full pipe

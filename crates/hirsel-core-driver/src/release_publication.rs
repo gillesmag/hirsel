@@ -48,7 +48,7 @@ mod place_objects;
 mod place_revisions;
 #[cfg(unix)]
 pub use place_image::ServingInput;
-pub use place_image::{EvaluatorPlace, ServingExecutor, packed_module};
+pub use place_image::{EvaluatorPlace, ServingExecutor, packed_module, read_serve_services};
 pub use place_members::PlaceLink;
 #[path = "release_placement.rs"]
 mod placement;
@@ -60,6 +60,7 @@ pub struct AssemblyRecord {
     pub link_closure: ContentHash,
     pub digest: ContentHash,
     pub recording: bool,
+    pub packed: bool,
 }
 
 impl AssemblyRecord {
@@ -78,6 +79,22 @@ impl AssemblyRecord {
             link_closure,
             digest,
             recording,
+            packed: false,
+        };
+        record.identity = Self::key(&record.encode());
+        record
+    }
+
+    pub fn new_packed(recipe: ContentHash, toolchain: ContentHash, module_bytes: &[u8]) -> Self {
+        let digest = hirsel_mod::digest(module_bytes);
+        let mut record = Self {
+            identity: ContentHash([0; 32]),
+            recipe,
+            toolchain,
+            link_closure: ContentHash::default(),
+            digest,
+            recording: false,
+            packed: true,
         };
         record.identity = Self::key(&record.encode());
         record
@@ -89,14 +106,20 @@ impl AssemblyRecord {
         bytes[32..64].copy_from_slice(&self.toolchain.0);
         bytes[64..96].copy_from_slice(&self.digest.0);
         bytes[96..128].copy_from_slice(&self.link_closure.0);
-        bytes[128] = u8::from(self.recording);
+        bytes[128] = match (self.packed, self.recording) {
+            (false, false) => 0,
+            (false, true) => 1,
+            (true, false) => 2,
+            (true, true) => unreachable!("a packed assembly cannot be a recording build"),
+        };
         bytes
     }
 
     pub fn decode(identity: ContentHash, bytes: &[u8; 129]) -> Option<Self> {
-        let recording = match bytes[128] {
-            0 => false,
-            1 => true,
+        let (packed, recording) = match bytes[128] {
+            0 => (false, false),
+            1 => (false, true),
+            2 => (true, false),
             _ => return None,
         };
         (Self::key(bytes) == identity).then(|| Self {
@@ -106,11 +129,12 @@ impl AssemblyRecord {
             digest: ContentHash(bytes[64..96].try_into().unwrap()),
             link_closure: ContentHash(bytes[96..128].try_into().unwrap()),
             recording,
+            packed,
         })
     }
 
     fn key(bytes: &[u8; 129]) -> ContentHash {
-        ContentHash::of_parts("hirsel.assembly-record.v3", [bytes.as_slice()])
+        ContentHash::of_parts("hirsel.assembly-record.v4", [bytes.as_slice()])
     }
 }
 

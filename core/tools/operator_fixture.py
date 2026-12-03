@@ -16,6 +16,26 @@ def listening(operator):
             return False
 
 
+def release_artifact(state, digest):
+    """Locate the assembled Dedicated executable or Packed module matching `digest`."""
+    state = Path(state)
+    image = state / "objects/images" / digest
+    if image.is_file():
+        return image
+    target = bytes.fromhex(digest)
+    assemblies = state / "objects/assemblies"
+    if assemblies.is_dir():
+        for entry in sorted(assemblies.iterdir()):
+            if entry.name.startswith(".tmp") or not entry.is_file():
+                continue
+            raw = entry.read_bytes()
+            if len(raw) == 129 and raw[64:96] == target and raw[128] == 2:
+                module = state / "objects/modules" / entry.name
+                if module.is_file():
+                    return module
+    return image
+
+
 def pin_host(state, path):
     """The fixture started this host and owns its private state directory."""
     with socket.socket(socket.AF_UNIX) as peer:

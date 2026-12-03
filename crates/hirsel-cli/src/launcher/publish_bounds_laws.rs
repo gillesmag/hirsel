@@ -661,7 +661,7 @@ fn open_publish_assembly_refuses_pack7_violation() {
     }
 }
 
-/// The fleet-journal Place needs both its packed module and its standalone image.
+/// A packed fleet-journal Place builds ONLY its packed module (zero standalone ELF).
 /// Cold assembly starts from the published recipe, with the production 2 GiB guard.
 #[test]
 fn cold_fleet_place_assembles_under_two_gib() {
@@ -765,8 +765,12 @@ fn cold_fleet_place_assembles_under_two_gib() {
     let record = objects.assembly(key).unwrap();
     assert_eq!(record.recipe, root);
     assert_eq!(record.digest.0.as_slice(), digest);
-    objects.open_image(record.digest).unwrap();
-    let bytes = fs::read(objects.module(key).unwrap().expect("packed fleet Place")).unwrap();
+    assert!(record.packed, "fleet Place must assemble as Packed only");
+    assert!(
+        objects.open_image(record.digest).is_err(),
+        "packed fleet Place must not emit a standalone ELF"
+    );
+    let bytes = fs::read(objects.open_module(key, record.digest).unwrap()).unwrap();
     assert_eq!(
         hirsel_mod::Module::parse(&bytes).unwrap().header.coreir,
         root

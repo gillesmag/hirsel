@@ -106,6 +106,7 @@ impl ChildSupervisor {
                     &scratch,
                     &launch,
                     &image,
+                    self.pack.as_ref().map(|pack| pack.program()),
                     self.sinks.as_ref(),
                     self.bucket.as_ref(),
                     #[cfg(test)]

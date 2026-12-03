@@ -344,6 +344,9 @@ pub const LIBRARY_OBJECTS: &str = "native";
 #[path = "release_object_keys.rs"]
 mod object_keys;
 use object_keys::{emitter, unit_object_key};
+#[path = "release_dedicated_setup.rs"]
+mod dedicated_setup;
+use dedicated_setup::{DedicatedSetup, dedicated_setup};
 
 impl CheckProduct {
     /// Emit the recipe object of every plain instance in `instances` (each
@@ -450,6 +453,32 @@ impl Publication {
         self.assemble_over(options, counters, std, library)
     }
 
+    /// Check `cached(toolchain, link_closure)` after computing the exact Dedicated
+    /// assembly identity (including `std_side` for optimised LLVM builds). On a
+    /// hit, returns `Ok(Ok(hit))` without compiling or linking; on a miss, assembles
+    /// over that already-prepared `std_side` and returns `Ok(Err(product))`.
+    pub fn assemble_image_or_cached<T>(
+        self,
+        options: &NativeOptions,
+        counters: crate::reach::ReachCounters,
+        library: Option<&Path>,
+        cached: impl FnOnce(ContentHash, ContentHash) -> Result<Option<T>, NativeStop>,
+    ) -> Result<Result<T, BuildProduct>, NativeStop> {
+        let std = self.std_side(options, library)?;
+        let (launched, _) = self.launch(options)?;
+        let setup = dedicated_setup(
+            &self.recipe,
+            &self.link_archives,
+            self.reaches_place(),
+            launched,
+            std.as_ref(),
+        )?;
+        if let Some(hit) = cached(setup.fingerprint, setup.link_closure)? {
+            return Ok(Ok(hit));
+        }
+        self.assemble_over(options, counters, std, library).map(Err)
+    }
+
     /// The separately lowered release std an optimised LLVM build of this
     /// publication under `options` takes ([`std_side`]), prebuilt in
     /// `library` (a library image's store) or not; None for any other.
@@ -500,34 +529,25 @@ impl Publication {
             .identity
             .clone();
         let (options, decl) = self.launch(options)?;
-        let target = hirsel_core_layout::Target::from_triple(&options.target)
-            .filter(|_| options.backend.supports_target(&options.target))
-            .ok_or_else(|| {
-                NativeStop::Entry(format!("unsupported recipe target {}", options.target))
-            })?;
-        let (tools, link) = match &options.observed {
-            Some(observed) => observed.as_ref().clone(),
-            None => {
-                crate::tool_inputs::toolchain(&options.link, &options.target, &options.runtime)?
-            }
-        };
         let is_place = self.reaches_place();
-        let system = self.link_archives.system_libraries();
-        if is_place && options.output_kind == OutputKind::Executable {
-            crate::tool_inputs::system::require_place(&options.target, &system)?;
-            self.link_archives
-                .require_place_p3(options.compiler, &link, tools.runtime)?;
-        }
-        let link = self
-            .link_archives
-            .link_recipe(options.compiler, &link, tools.runtime, options.output_kind)
-            .with_system(&system)?;
-        let optimised = options.llvm_release();
-        if optimised != std.is_some() {
-            return Err(NativeStop::Entry(
-                "an optimised LLVM build, and only one, assembles over a release std".into(),
-            ));
-        }
+        let DedicatedSetup {
+            options,
+            target,
+            tools,
+            link,
+            optimised,
+            emitter,
+            image,
+            codegen,
+            fingerprint,
+            link_closure,
+        } = dedicated_setup(
+            &self.recipe,
+            &self.link_archives,
+            is_place,
+            options,
+            std.as_ref(),
+        )?;
         if let Some(std) = &std {
             self.units
                 .retain(|identity, _| identity == &entry_identity || !std.roots.contains(identity));
@@ -537,49 +557,6 @@ impl Publication {
             .serve()
             .expect("a checked recipe has main")
             .identity;
-        // Native bodies and lent std code can operate on the same live Map.
-        let emitter = emitter(&options, tools.runtime, &target)?;
-        use std::os::unix::ffi::OsStrExt;
-        let image = archive::toolchain_image(&options, tools.image)?;
-        let codegen = key(
-            "hirsel.release-codegen.v1",
-            &(
-                std.as_ref().map(|std| std.key),
-                // The bodies the program imports shape its code.
-                std.as_ref().and_then(StdSide::lent_key),
-                (emitter, optimised.then_some(options.instance_limit)),
-                tools.environment,
-                options.output_kind,
-            ),
-        )?;
-        let fingerprint = key(
-            "hirsel.assembly-environment.v4",
-            &(
-                codegen,
-                image,
-                tools.runtime,
-                link.identity,
-                options.debug_lines,
-                options.recording,
-                options.place_allowance,
-                options.stack_reserve,
-                options
-                    .exec_grants
-                    .iter()
-                    .map(|grant| {
-                        grant
-                            .workdir
-                            .as_ref()
-                            .map(|path| path.as_os_str().as_bytes())
-                    })
-                    .collect::<Vec<_>>(),
-                &options.replay,
-                options
-                    .logical_charge_report
-                    .as_ref()
-                    .map(|path| path.as_os_str().as_bytes()),
-            ),
-        )?;
         if is_place {
             if options.workers.is_some() {
                 return Err(NativeStop::Entry(
@@ -610,10 +587,7 @@ impl Publication {
             identity: link::AssemblyIdentity {
                 recipe: self.root,
                 toolchain: fingerprint,
-                link_closure: crate::foreign_archive::late_load::link_closure(
-                    link.identity,
-                    tools.runtime,
-                ),
+                link_closure,
             },
             early_miss: None,
         };

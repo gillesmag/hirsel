@@ -38,7 +38,6 @@ impl Images for Scripts {
             artifact: super::Artifact::Executable {
                 path,
                 file: super::ImageFile::Script,
-                place: None,
             },
             services: hirsel_launch::Services {
                 compiler: self.compiler == Some(assembly[0]),
@@ -362,7 +361,12 @@ int main(int argc, char **argv) {
     );
     let identity = record.identity;
     assert_eq!(record.digest, digest);
-    records.put_assembly(&record, &bytes, None).unwrap();
+    records
+        .put_assembly(
+            &record,
+            super::objects::AssembledArtifact::Executable(&bytes),
+        )
+        .unwrap();
     drop(records);
     let replacement = work.join("replacement");
     fs::write(&replacement, b"#!/bin/sh\ntouch incorrectly-executed\n").unwrap();

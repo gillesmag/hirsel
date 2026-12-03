@@ -39,6 +39,8 @@ mod seat;
 mod seat_erasure;
 mod secret_rights;
 
+#[cfg(test)]
+mod s1_assembly_laws;
 pub(crate) mod sealed;
 pub(crate) mod session;
 #[cfg(test)]
@@ -125,14 +127,11 @@ pub(crate) struct Image {
 
 /// The code an image runs.
 enum Artifact {
-    /// A linked executable at `path`, verified against the image digest. One with a
-    /// Place module may serve in a pack host instead of its own process.
-    Executable {
-        path: PathBuf,
-        file: ImageFile,
-        place: Option<PackedRelease>,
-    },
-    /// A Place release with no executable, which only a pack host serves.
+    /// A linked executable at `path`, verified against the image digest, served in a
+    /// dedicated OS process.
+    Executable { path: PathBuf, file: ImageFile },
+    /// A packed Place release (`hirsel_mod` with no standalone executable), which a pack
+    /// host serves.
     Packed(PackedRelease),
 }
 
@@ -170,7 +169,7 @@ impl Image {
     /// Where a pack host finds the release, for an image one can serve.
     fn place(&self) -> Option<&PackedRelease> {
         match &self.artifact {
-            Artifact::Executable { place, .. } => place.as_ref(),
+            Artifact::Executable { .. } => None,
             Artifact::Packed(place) => Some(place),
         }
     }

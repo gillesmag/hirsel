@@ -11,7 +11,7 @@ from urllib.request import urlopen
 
 from fleet_deploy_delivery import (
     SeatHandler, address, assignment_key, controlling_host, deploy_fixture, descendants, enroll_host,
-    link_identity, pin_host, place_host, process, redeem_host, seal_writer, serving,
+    link_identity, pin_host, place_host, process, redeem_host, release_artifact, seal_writer, serving,
     submit_fixture, until,
 )
 from fleet_journal_law import build_cell_place, head_frames, kill_child, swap
@@ -119,7 +119,7 @@ def move(hirsel, work):
         assert not serving(target.launcher) and status(target)["store_id"] is None
         assert swap(hirsel, env, source.state, source.listen, 173) == 0
         with urlopen(f"http://{source.listen}/hirsel/status", timeout=5) as response:
-            image = source.state / "objects/images" / json.load(response)["digest"]
+            image = release_artifact(source.state, json.load(response)["digest"])
         epoch = int.from_bytes(bucket.objects[HEAD][48:56], "little")
         bucket.stop_epoch = epoch + 1
         assert run("fleet", "drain", "2", "--state", control)["record"]["accepted"]

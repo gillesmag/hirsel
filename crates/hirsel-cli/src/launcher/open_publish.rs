@@ -105,36 +105,30 @@ impl Hub<'_> {
 
     pub(super) fn describe(
         &self,
-        executable: &Path,
+        pack_host: &Path,
+        code: &Path,
+        root: hirsel_core_ids::ContentHash,
+        module: &Path,
         scratch: &Path,
         n_place: u64,
-        module: Option<&Path>,
         diagnostics_bytes: u64,
     ) -> Result<(u64, Vec<u8>), Failure> {
-        let length = executable
+        let image_bytes = module
             .metadata()
             .map_err(|why| Failure::Unassembled(why.to_string()))?
             .len();
-        let image_bytes = length
-            .checked_add(
-                module
-                    .ok_or_else(|| {
-                        Failure::Denied("the template has no packed serving image".into())
-                    })?
-                    .metadata()
-                    .map_err(|why| Failure::Unassembled(why.to_string()))?
-                    .len(),
-            )
-            .ok_or(Failure::ImageFull(self.image_bytes))?;
         if image_bytes > self.image_bytes {
             return Err(Failure::ImageFull(self.image_bytes));
         }
-        let mut command = Command::new(executable);
+        let mut command = Command::new(pack_host);
         command
             .env_clear()
             .current_dir(scratch)
-            .arg(format!("--hirsel-n-place={n_place}"))
-            .arg("--hirsel-describe");
+            .arg("--describe")
+            .arg(code)
+            .arg(root.to_string())
+            .arg(module)
+            .arg(n_place.to_string());
         let answer_cap = usize::try_from(n_place.min(super::super::session::MAX_FRAME as u64 - 76))
             .expect("frame fits the host");
         let got = bounded::run(

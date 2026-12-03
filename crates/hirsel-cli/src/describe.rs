@@ -67,7 +67,58 @@ pub(crate) fn describe_child_at(
     timeout: Duration,
     workdir: Option<&Path>,
 ) -> Result<Vec<u8>, DescribeError> {
+    if let Some(recipe) = packed_module_recipe(executable) {
+        let abs = std::path::absolute(executable)?;
+        let code = abs
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            .map(|state| state.join("code"))
+            .filter(|path| path.is_dir())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "packed Place module has no sibling launcher code store",
+                )
+            })?;
+        return describe_packed_module(&code, recipe, &abs, n_place, timeout);
+    }
     child(executable, n_place, timeout, None, workdir, &[])
+}
+
+fn packed_module_recipe(path: &Path) -> Option<hirsel_core_ids::ContentHash> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0u8; 120];
+    file.read_exact(&mut header).ok()?;
+    if header[..hirsel_mod::MAGIC.len()] != hirsel_mod::MAGIC {
+        return None;
+    }
+    Some(hirsel_core_ids::ContentHash(
+        header[88..120].try_into().ok()?,
+    ))
+}
+
+pub(crate) fn describe_packed_module(
+    code: &Path,
+    recipe: hirsel_core_ids::ContentHash,
+    module: &Path,
+    n_place: u64,
+    timeout: Duration,
+) -> Result<Vec<u8>, DescribeError> {
+    let pack_host = crate::operator_cli::installed("pack_host")
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let mut command = Command::new(pack_host);
+    command
+        .env_clear()
+        .arg("--describe")
+        .arg(code)
+        .arg(recipe.to_string())
+        .arg(module)
+        .arg(n_place.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    run_bounded(command, n_place, timeout)
 }
 
 pub fn preview_child(
@@ -104,15 +155,6 @@ fn child(
     workdir: Option<&Path>,
     exec: &[String],
 ) -> Result<Vec<u8>, DescribeError> {
-    let deadline = Instant::now()
-        .checked_add(timeout)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "place timeout is too large"))?;
-    let limit = usize::try_from(n_place.max(PLACE_CAPACITY_ERR_LEN)).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "n_place does not fit this host",
-        )
-    })?;
     let (kind, stdin) = if let Some(old) = old {
         use std::io::{Seek, Write};
         let mut input = tempfile::tempfile()?;
@@ -154,6 +196,23 @@ fn child(
             });
         }
     }
+    run_bounded(command, n_place, timeout)
+}
+
+fn run_bounded(
+    mut command: Command,
+    n_place: u64,
+    timeout: Duration,
+) -> Result<Vec<u8>, DescribeError> {
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "place timeout is too large"))?;
+    let limit = usize::try_from(n_place.max(PLACE_CAPACITY_ERR_LEN)).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "n_place does not fit this host",
+        )
+    })?;
     let mut owner = Running {
         child: command.spawn()?,
         reaped: false,

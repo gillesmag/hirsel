@@ -1,8 +1,8 @@
-//! The launcher's retained objects (launch.md "Recording and replay"): each assembled image
-//! under `images/` by its SHA-256, and each assembly record under `assemblies/` by its
-//! identity. An assembly the launcher serves packed also has its Place module under
-//! `modules/`, by the same identity. A writer holds `LOCK`; a reader opened with `read_only` relies on its caller to
-//! exclude writers.
+//! The launcher's retained objects (launch.md "Recording and replay"): each assembled
+//! dedicated executable under `images/` by its SHA-256, each assembled packed Place module
+//! under `modules/` by its assembly identity, and each assembly record under `assemblies/`
+//! by its identity. A writer holds `LOCK`; a reader opened with `read_only` relies on its
+//! caller to exclude writers.
 use hirsel_core_driver::AssemblyRecord;
 use hirsel_core_ids::ContentHash;
 use hirsel_pkg::package_content::Sha256Writer;
@@ -11,6 +11,11 @@ use std::fs::{self, File, Permissions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+
+pub(crate) enum AssembledArtifact<'a> {
+    Executable(&'a [u8]),
+    Packed(&'a [u8]),
+}
 
 pub(crate) struct Records {
     root: PathBuf,
@@ -44,17 +49,22 @@ impl Records {
         })
     }
 
-    /// Write the image, then the Place module of a packed assembly, then the record:
-    /// a record that can be read has everything it names.
+    /// Write the assembled artifact (executable image OR packed Place module), then the
+    /// assembly record: a record that can be read always has the artifact it names.
     pub(crate) fn put_assembly(
         &self,
         record: &AssemblyRecord,
-        bytes: &[u8],
-        module: Option<&[u8]>,
+        artifact: AssembledArtifact<'_>,
     ) -> io::Result<()> {
-        write_record(&self.image_path(record.digest), bytes, 0o500, true)?;
-        if let Some(module) = module {
-            write_record(&self.module_path(record.identity), module, 0o400, true)?;
+        match artifact {
+            AssembledArtifact::Executable(bytes) => {
+                debug_assert!(!record.packed);
+                write_record(&self.image_path(record.digest), bytes, 0o500, true)?;
+            }
+            AssembledArtifact::Packed(module) => {
+                debug_assert!(record.packed);
+                write_record(&self.module_path(record.identity), module, 0o400, true)?;
+            }
         }
         let payload = record.encode();
         write_record(
@@ -63,6 +73,57 @@ impl Records {
             0o400,
             true,
         )
+    }
+
+    /// Find an existing retained assembly record matching `(recipe, toolchain, link_closure,
+    /// recording, packed)` whose on-disk artifact exists and passes digest verification.
+    pub(crate) fn find_cached(
+        &self,
+        recipe: ContentHash,
+        toolchain: ContentHash,
+        link_closure: ContentHash,
+        recording: bool,
+        packed: bool,
+    ) -> io::Result<Option<AssemblyRecord>> {
+        let dir = self.root.join("assemblies");
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name.as_encoded_bytes().starts_with(b".tmp") {
+                continue;
+            }
+            let Some(key) = name
+                .to_str()
+                .and_then(|s| hirsel_core_driver::native::recipe_build::parse_root(s).ok())
+            else {
+                continue;
+            };
+            let Ok(record) = self.assembly(key) else {
+                continue;
+            };
+            if record.recipe != recipe
+                || record.toolchain != toolchain
+                || record.link_closure != link_closure
+                || record.recording != recording
+                || record.packed != packed
+            {
+                continue;
+            }
+            let valid = if packed {
+                self.open_module(record.identity, record.digest).is_ok()
+            } else {
+                self.open_image(record.digest).is_ok()
+            };
+            if valid {
+                return Ok(Some(record));
+            }
+        }
+        Ok(None)
     }
 
     pub(crate) fn assembly(&self, identity: ContentHash) -> io::Result<AssemblyRecord> {
@@ -109,15 +170,22 @@ impl Records {
         self.key("images", digest)
     }
 
-    fn module_path(&self, assembly: ContentHash) -> PathBuf {
+    pub(crate) fn module_path(&self, assembly: ContentHash) -> PathBuf {
         self.key("modules", assembly)
     }
 
-    /// The Place module of an assembly served packed. An assembly without one runs in
-    /// a dedicated process.
-    pub(crate) fn module(&self, assembly: ContentHash) -> io::Result<Option<PathBuf>> {
+    /// Read and verify the Place module of a packed assembly against its recorded digest.
+    pub(crate) fn open_module(
+        &self,
+        assembly: ContentHash,
+        digest: ContentHash,
+    ) -> io::Result<PathBuf> {
         let path = self.module_path(assembly);
-        Ok(path.try_exists()?.then_some(path))
+        let bytes = fs::read(&path)?;
+        if hirsel_mod::digest(&bytes) != digest {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "module digest"));
+        }
+        Ok(path)
     }
 
     pub(crate) fn open_image(&self, digest: ContentHash) -> io::Result<File> {

@@ -26,7 +26,6 @@ impl Images for TestImages {
             artifact: Artifact::Executable {
                 path,
                 file: ImageFile::Script,
-                place: None,
             },
             services: Default::default(),
             digest: [assembly[0]; 32],

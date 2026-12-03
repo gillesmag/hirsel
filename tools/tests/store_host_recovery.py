@@ -15,7 +15,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from store_archive_server import ArchiveServer, KEYS
 
 sys.path.insert(0, str(Path("core/tools").resolve()))
-from operator_fixture import deploy_fixture, listening, pin_host, submit_fixture
+from operator_fixture import deploy_fixture, listening, pin_host, release_artifact, submit_fixture
 from tools.tests._support.harness import free_address as address, run_hirsel_json
 
 
@@ -149,7 +149,7 @@ def wait_ready(
             with opener.open(request, timeout=per_probe) as response:
                 status = json.load(response)
             if isinstance(status, dict) and status.get("phase") == "ready":
-                return state / "objects/images" / status["digest"]
+                return release_artifact(state, status["digest"])
             last = status
         except (OSError, http.client.HTTPException, json.JSONDecodeError) as error:
             last = f"{type(error).__name__}: {error}"
@@ -253,7 +253,10 @@ def drill(hirsel, work, recipe, code):
         receipt = decide(plan)
         saved = receipt["result"]
         assert saved["parent"] != saved["child"] and saved["activation"] != "0"
-        run("store", "verify", child, "--release", image)
+        if image.parent.name == "images":
+            run("store", "verify", child, "--release", image)
+        else:
+            run("store", "verify", child)
         external = work / "receipt.json"
         saved_receipt = json.dumps(receipt)
         external.write_text(saved_receipt)
@@ -337,15 +340,37 @@ def drill(hirsel, work, recipe, code):
         retire("bucket", bucket_inc)
 
         retire("restored", inc)
-        run("store", "verify", child, "--release", image)
+        if image.parent.name == "images":
+            run("store", "verify", child, "--release", image)
+        else:
+            run("store", "verify", child)
         reopened = run("store", "inspect", child)
         assert proof["child"] in reopened
         check = work / "check-place/live"
         check.parent.mkdir()
         final = decide(run("store", "restore", "--from", second, "--target", "latest", "--to", check, "--plan", "--json"))
         assert final["result"]["parent"] == proof["child"] and int(final["result"]["version"]) > int(proof["version"])
-        # Reopen the saved image with the same immutable service and compare both rows.
-        subprocess.run([image, "check-cut"], cwd=check.parent, check=True)
+        # Reopen the saved release with the same immutable service and compare both rows.
+        if image.parent.name == "images":
+            subprocess.run([image, "check-cut"], cwd=check.parent, check=True)
+        else:
+            check_addr = next_address()
+            check_spec = spec("check-place", check_addr, check)
+            external.write_text(json.dumps(final))
+            check_plan = run("host", "adopt", "@" + str(external), "--context", pin,
+                             "--as", Path(check_spec[0]) / "hirsel.hcfg", *check_spec[1:], "--plan", "--json")
+            check_admission = decide(check_plan, host=True, code=75)
+            check_accepted = decide(check_admission, host=True)
+            check_inc = check_accepted["target"]["incarnation"]
+            assert ready("check-place@" + check_inc, check_addr) == image
+            for expected_key, present in [(1, True), (2, True), (3, False), (9, False)]:
+                reply = json.loads(run("call", image, "--url", f"ws://{check_addr}/hirsel",
+                                       "--set", "place.n_place=1048576",
+                                       "--set", "cli.call_timeout_ms=10000", "--",
+                                       "main/row_matches", "--arg",
+                                       json.dumps([expected_key, ("%02x" % expected_key) * 100])))
+                assert reply["tag"] == "Cut" and reply["complete"] and reply["value"] is present, (expected_key, reply)
+            retire("check-place", check_inc)
         # A different retained selection or a receipt naming another child
         # must fail when the launcher opens the stopped Directory.
         for name, wrong_id in [("wrong-assembly", False), ("wrong-id", True)]:

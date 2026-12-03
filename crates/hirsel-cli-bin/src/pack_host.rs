@@ -16,7 +16,12 @@ fn generation_lease() -> Result<Option<std::os::fd::OwnedFd>, Box<dyn std::error
 }
 
 fn main() {
-    if std::env::args_os().nth(1).is_some() {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some((first, rest)) = args.split_first() {
+        if first == "--describe" {
+            let status = hirsel_cli::describe_packed_place(hirsel_compiler_id::IDENTITY, rest);
+            std::process::exit(status);
+        }
         eprintln!("hirsel pack host takes its orders on the launcher stream");
         std::process::exit(2);
     }

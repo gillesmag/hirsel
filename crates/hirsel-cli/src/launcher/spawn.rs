@@ -326,6 +326,7 @@ pub(super) fn spawn_store_control(
 
 /// Build the mode-specific command, fd slots, and optional cgroup, then start the child
 /// via `begin` (nonblocking exec-ack on Linux, synchronous `posix_spawn` on Darwin).
+#[expect(clippy::too_many_arguments, reason = "child launch context")]
 pub(super) fn spawn_child(
     poll: &Readiness,
     cgroup_root: Option<&Path>,
@@ -333,6 +334,7 @@ pub(super) fn spawn_child(
     scratch: &Path,
     launch: &Launch,
     image: &Image,
+    pack_host: Option<&Path>,
     sinks: Option<&super::telemetry::Sinks>,
     bucket: Option<&super::seat::Credentials>,
     #[cfg(test)] stderr: Option<&File>,
@@ -341,10 +343,25 @@ pub(super) fn spawn_child(
         Some(edge) => edge.state.clone(),
         None => state.join(&launch.workdir),
     };
-    let Artifact::Executable { path, file, .. } = &image.artifact else {
-        return Err(io::Error::other(
-            "the release has no executable: only a pack host serves it",
-        ));
+    let (path, file) = match &image.artifact {
+        Artifact::Executable { path, file } => (path, file),
+        Artifact::Packed(packed) if matches!(launch.mode, Mode::Describe(_)) => {
+            return spawn_packed_describe(
+                cgroup_root,
+                workdir,
+                launch,
+                image.n_place,
+                packed,
+                pack_host,
+                #[cfg(test)]
+                stderr,
+            );
+        }
+        Artifact::Packed(_) => {
+            return Err(io::Error::other(
+                "the release has no executable: only a pack host serves it",
+            ));
+        }
     };
     std::fs::create_dir_all(&workdir)?;
     let n_place = format!("--hirsel-n-place={}", image.n_place);
@@ -619,6 +636,77 @@ pub(super) fn spawn_child(
                 cgroup: group,
                 places,
                 telemetry,
+            },
+        )),
+        Err(error) => {
+            if let Some(group) = group {
+                cleanup_cgroup(group)?;
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Describe a packed Place release via `pack_host --describe`, with no standalone ELF.
+fn spawn_packed_describe(
+    cgroup_root: Option<&Path>,
+    workdir: &Path,
+    launch: &Launch,
+    n_place: u64,
+    packed: &super::PackedRelease,
+    pack_host: Option<&Path>,
+    #[cfg(test)] stderr: Option<&File>,
+) -> io::Result<(StartOutcome, PreparedChild)> {
+    let program = match pack_host {
+        Some(path) => path.to_path_buf(),
+        None => crate::operator_cli::installed("pack_host")
+            .map_err(|why| io::Error::other(format!("pack host helper: {why}")))?,
+    };
+    let mut command = Command::new(&program);
+    for (name, _) in std::env::vars_os() {
+        command.env_remove(name);
+    }
+    command
+        .arg("--describe")
+        .arg(&packed.code)
+        .arg(packed.root.to_string())
+        .arg(&packed.module)
+        .arg(n_place.to_string());
+    let out = tempfile::tempfile()?;
+    let null = File::options().read(true).write(true).open("/dev/null")?;
+    #[cfg(test)]
+    let stderr = stderr.unwrap_or(&null);
+    #[cfg(not(test))]
+    let stderr = &null;
+    let mut slots: Vec<(OwnedFd, RawFd)> = vec![
+        (above_launch_slots(null.as_raw_fd())?, 0),
+        (above_launch_slots(out.as_raw_fd())?, 1),
+        (above_launch_slots(stderr.as_raw_fd())?, 2),
+    ];
+    let (prepared, raw) = prepare(&command, &mut slots, None)?;
+    let group = cgroup_root
+        .map(|root| cgroup::Group::create(root, &launch.child()))
+        .transpose()?;
+    let outcome = (|| {
+        let directory = group.as_ref().map(cgroup::Group::directory).transpose()?;
+        platform::begin(&prepared, workdir, raw, directory.as_ref(), false)
+    })();
+    match outcome {
+        Ok(outcome) => Ok((
+            outcome,
+            PreparedChild {
+                secret_delivery: None,
+                reattach_front: false,
+                opening: None,
+                selection: None,
+                endpoint: None,
+                front: None,
+                answer: Some((out, n_place)),
+                install_target: None,
+                triggers: None,
+                cgroup: group,
+                places: None,
+                telemetry: None,
             },
         )),
         Err(error) => {

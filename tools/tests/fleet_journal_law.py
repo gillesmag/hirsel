@@ -13,7 +13,7 @@ from urllib.request import urlopen
 
 from fleet_deploy_delivery import (
     address, assignment_key, controlling_host, descendants, enroll_host, place_host, deploy_fixture, link_identity, pin_host,
-    process, redeem_host, seal_writer, serving, submit_fixture, until,
+    process, redeem_host, release_artifact, seal_writer, serving, submit_fixture, until,
 )
 from store_archive_server import ArchiveHandler, ArchiveServer, KEYS
 
@@ -90,7 +90,7 @@ def build_cell_place(hirsel, work, env):
 
 def swap(hirsel, env, state, addr, value):
     with urlopen(f"http://{addr}/hirsel/status", timeout=5) as response:
-        image = state / "objects/images" / json.load(response)["digest"]
+        image = release_artifact(state, json.load(response)["digest"])
     reply = json.loads(subprocess.check_output(
         [hirsel, "call", image, "--url", f"ws://{addr}/hirsel", "--set", "place.n_place=1048576",
          "--", "main/swap", "--arg", str(value)], env=env))

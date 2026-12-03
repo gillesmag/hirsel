@@ -73,7 +73,7 @@ struct Modules(Scripts);
 impl Images for Modules {
     fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
         let mut image = self.0.resolve(assembly)?;
-        let super::Artifact::Executable { path, place, .. } = &mut image.artifact else {
+        let super::Artifact::Executable { path, .. } = &mut image.artifact else {
             unreachable!("a script is a linked image")
         };
         let release = super::PackedRelease {
@@ -81,10 +81,8 @@ impl Images for Modules {
             root: hirsel_core_ids::ContentHash(assembly),
             module: path.clone(),
         };
-        match assembly[0] {
-            0 => *place = Some(release),
-            2 => image.artifact = super::Artifact::Packed(release),
-            _ => {}
+        if matches!(assembly[0], 0 | 2) {
+            image.artifact = super::Artifact::Packed(release);
         }
         Ok(image)
     }

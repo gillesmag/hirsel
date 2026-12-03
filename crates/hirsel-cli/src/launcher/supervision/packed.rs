@@ -84,6 +84,10 @@ impl PackHost {
         }
     }
 
+    pub(super) fn program(&self) -> &std::path::Path {
+        &self.program
+    }
+
     pub(super) fn starting(&self, child: &Child) -> bool {
         self.starting.contains_key(child)
     }

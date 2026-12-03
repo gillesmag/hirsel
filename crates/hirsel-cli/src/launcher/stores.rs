@@ -60,7 +60,6 @@ impl Stores {
             artifact: Artifact::Executable {
                 path: edge.program.clone(),
                 file: ImageFile::Verified(file),
-                place: None,
             },
             digest: hash.finish(),
             assembly: super::CERTS_ASSEMBLY,
@@ -90,19 +89,37 @@ impl Stores {
             record.link_closure,
         )
         .map_err(|error| error.to_string())?;
+        if record.packed {
+            let module = self
+                .records
+                .open_module(record.identity, record.digest)
+                .map_err(|e| format!("module: {e}"))?;
+            let services = hirsel_core_driver::native::recipe_build::read_serve_services(
+                &self.code,
+                &recipe,
+                self.compiler,
+            )
+            .map_err(|error| format!("packed launch config: {error}"))?;
+            return Ok(Image {
+                sealed: super::sealed::Entry::recipe(&recipe.launch.grants),
+                services,
+                artifact: Artifact::Packed(super::PackedRelease {
+                    code: self.code_root.clone(),
+                    root: record.recipe,
+                    module,
+                }),
+                digest: record.digest.0,
+                assembly: record.identity.0,
+                n_place: recipe.launch.n_place,
+                recording: false,
+                prefix: Vec::new(),
+                edge: None,
+            });
+        }
         let verified = self
             .records
             .open_image(record.digest)
             .map_err(|e| format!("image: {e}"))?;
-        let place = self
-            .records
-            .module(record.identity)
-            .map_err(|e| format!("module: {e}"))?
-            .map(|module| super::PackedRelease {
-                code: self.code_root.clone(),
-                root: record.recipe,
-                module,
-            });
         let declared = hirsel_launch::read_services(&verified)
             .map_err(|error| format!("image launch config: {error}"))?;
         Ok(Image {
@@ -114,7 +131,6 @@ impl Stores {
             artifact: Artifact::Executable {
                 path: self.records.image_path(record.digest),
                 file: ImageFile::Verified(verified),
-                place,
             },
             digest: record.digest.0,
             assembly: record.identity.0,
@@ -166,7 +182,9 @@ impl Images for Stores {
                 Err(e) => return Err(e),
             };
             assemblies.insert(record.identity);
-            images.insert(record.digest);
+            if !record.packed {
+                images.insert(record.digest);
+            }
             // A kept record whose recipe cannot be read stops the collection: what it
             // lists is unknown, so no code object may go.
             let recipe = hirsel_core_driver::code_admission::read_stored_recipe(

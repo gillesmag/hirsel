@@ -125,22 +125,35 @@ pub(super) fn inspect(plan: &Recovery, records: &Records) -> io::Result<Verified
 pub(super) fn confirm(
     proof: &Verified,
     records: &Records,
+    code: &std::path::Path,
     n_place: u64,
     deadline: Instant,
 ) -> io::Result<Vec<u8>> {
     let record = records.assembly(proof.record.identity)?;
-    records.open_image(record.digest)?;
-    let actual = crate::describe::describe_child(
-        &records.image_path(record.digest),
-        n_place,
-        deadline.saturating_duration_since(Instant::now()),
-    )
-    .map_err(|e| io::Error::other(e.to_string()))?;
+    let actual = if record.packed {
+        let module = records.open_module(record.identity, record.digest)?;
+        crate::describe::describe_packed_module(
+            code,
+            record.recipe,
+            &module,
+            n_place,
+            deadline.saturating_duration_since(Instant::now()),
+        )
+        .map_err(|e| io::Error::other(e.to_string()))?
+    } else {
+        records.open_image(record.digest)?;
+        crate::describe::describe_child(
+            &records.image_path(record.digest),
+            n_place,
+            deadline.saturating_duration_since(Instant::now()),
+        )
+        .map_err(|e| io::Error::other(e.to_string()))?
+    };
     // Genesis omits diagnostic tables from its saved Describe. The platform checks
     // the returned Describe against the Runner binding recorded at the proven cut.
     if image(&actual)? != record.digest {
         return Err(invalid(
-            "retained executable Describe differs from the restored release",
+            "retained assembly Describe differs from the restored release",
         ));
     }
     if let Some(claim) = &proof.bucket_claim {

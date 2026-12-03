@@ -6,10 +6,11 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-/// An admitted module decoded on demand from the verified `BodySource`.
+/// An admitted module decoded on demand from the verified `BodySource`, or constructed
+/// directly from an already-decoded module during single-decode runtime assembly.
 /// Stream-verified admissions retain no resident `Module`s until an emitter asks for one.
 pub(crate) struct AdmittedModule {
-    source: Arc<BodySource>,
+    source: Option<Arc<BodySource>>,
     body: ObjectRef,
     values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
     decoded: std::sync::OnceLock<hirsel_core_ir::Module>,
@@ -22,16 +23,30 @@ impl AdmittedModule {
         values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
     ) -> Self {
         Self {
-            source,
+            source: Some(source),
             body,
             values,
             decoded: std::sync::OnceLock::new(),
         }
     }
 
+    pub(crate) fn owned(module: hirsel_core_ir::Module) -> Self {
+        Self {
+            source: None,
+            body: ObjectRef {
+                hash: ContentHash::default(),
+                len: 0,
+            },
+            values: Vec::new(),
+            decoded: std::sync::OnceLock::from(module),
+        }
+    }
+
     fn decode_fresh(&self) -> hirsel_core_ir::Module {
         let bytes = self
             .source
+            .as_ref()
+            .expect("owned AdmittedModule already holds its decoded Module")
             .read_verified(ObjectKind::Body, &self.body)
             .expect("verified body present in BodySource");
         let mut decoded =
