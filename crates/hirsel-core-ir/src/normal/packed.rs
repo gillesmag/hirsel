@@ -306,12 +306,10 @@ impl PackedClosure {
                 return Err(wire::invalid("packed type pool row carries hooks"));
             }
             let mut oob = false;
-            let mut copy = shape.clone();
-            copy.map_refs(&mut |r| {
+            shape.for_each_ref(&mut |r| {
                 if (r.0 as usize) >= type_len {
                     oob = true;
                 }
-                r
             });
             if oob {
                 return Err(wire::invalid("packed type pool reference out of bounds"));
@@ -558,25 +556,32 @@ impl PackedClosure {
         Ok(module)
     }
 
-    /// Reconstruct the exact canonical `HIRBODY` bytes for entry `index` under `scratch`.
-    pub fn unpack_body(&self, index: usize, scratch: &Debit<'_>) -> DecodeResult<Vec<u8>> {
+    /// Reconstruct the canonical `HIRBODY` bytes, or return `None` if their length
+    /// differs from the recipe's `expected_len`. The caller funds the returned buffer.
+    pub fn unpack_body(
+        &self,
+        index: usize,
+        expected_len: u64,
+        scratch: &Debit<'_>,
+    ) -> DecodeResult<Option<Vec<u8>>> {
         let entry = &self.bodies[index];
-        let pool_to_local = self.build_pool_map(entry, scratch)?;
+        let expected_len = usize::try_from(expected_len)
+            .map_err(|_| DecodeError::Limit(scratch.bytes_overflow()))?;
+        let output = scratch.scratch();
+        let map_scratch = scratch.scratch();
+        let pool_to_local = self.build_pool_map(entry, &map_scratch)?;
         let empty = Module::default();
         let mut order = ModuleOrder::new(&empty);
         let mut out = Write::raw_writer(&mut order);
-        out.bytes.reserve(
-            BODY_MAGIC.len()
-                + entry.statics_bytes.len()
-                + entry.functions_bytes.len()
-                + entry.type_indices.len().saturating_mul(48)
-                + entry.sig_indices.len().saturating_mul(12)
-                + entry.inst_indices.len().saturating_mul(32),
-        );
+        output.reserve(&mut out.bytes, expected_len)?;
+        out.raw_limit = Some(expected_len);
         out.raw(BODY_MAGIC);
         out.count(entry.type_indices.len());
         let mut hook_cursor = 0usize;
         for (local, &pool_idx) in entry.type_indices.iter().enumerate() {
+            if out.raw_overflow {
+                return Ok(None);
+            }
             scratch.check()?;
             let hooks = if let Some(&(hook_local, hooks)) = entry.type_hooks.get(hook_cursor)
                 && hook_local as usize == local
@@ -597,6 +602,9 @@ impl PackedClosure {
         }
         out.count(entry.sig_indices.len());
         for &pool_idx in &entry.sig_indices {
+            if out.raw_overflow {
+                return Ok(None);
+            }
             scratch.check()?;
             let mut sig = self.signatures[pool_idx as usize].clone();
             if !remap_signature_checked(&mut sig, |pool| pool_to_local.get(pool)) {
@@ -609,6 +617,9 @@ impl PackedClosure {
         out.raw(&entry.statics_bytes);
         out.count(entry.inst_indices.len());
         for &pool_idx in &entry.inst_indices {
+            if out.raw_overflow {
+                return Ok(None);
+            }
             scratch.check()?;
             let (base_key, closures) = &self.instances[pool_idx as usize];
             if !wire::shape::write_raw_instance_remapped(
@@ -623,8 +634,11 @@ impl PackedClosure {
             }
         }
         out.raw(&entry.functions_bytes);
-        scratch.charge_bytes(out.bytes.len())?;
-        Ok(out.bytes)
+        if out.raw_overflow || out.bytes.len() != expected_len {
+            return Ok(None);
+        }
+        scratch.absorb(output);
+        Ok(Some(out.bytes))
     }
 }
 
@@ -736,6 +750,74 @@ mod tests {
     use std::fmt::Write as _;
 
     #[test]
+    fn unpack_refuses_repeated_pool_rows_before_allocating_output() {
+        const REPEATS: usize = 256;
+        const CAP: usize = 128;
+        // A signature has four one-byte tags/counts plus two tags per pointer parameter.
+        // An instance has five one-byte counts, an 11-byte path and a 64-byte dictionary.
+        for (sig_count, inst_count, row_bytes) in [(REPEATS, 0, 68), (0, REPEATS, 80)] {
+            let pack = PackedClosure {
+                types: vec![],
+                signatures: vec![Signature::new(
+                    vec![Param::Value(Ty::Ptr); 32],
+                    vec![],
+                    None,
+                )],
+                instances: vec![(
+                    InstanceKey {
+                        definition: DefPath::core("main"),
+                        arguments: vec![],
+                        dictionaries: vec!["x".repeat(64)],
+                    },
+                    vec![],
+                )],
+                bodies: vec![PackedBody {
+                    hash: ContentHash::default(),
+                    type_indices: vec![],
+                    type_hooks: vec![],
+                    sig_indices: vec![0; sig_count],
+                    inst_indices: vec![0; inst_count],
+                    statics_bytes: vec![0],
+                    functions_bytes: vec![0],
+                    annex_bytes: vec![],
+                }],
+            };
+            let expanded_len = BODY_MAGIC.len() + 6 + REPEATS * row_bytes;
+            let budget = DecodeBudget::new(DecodeLimits {
+                bytes: CAP,
+                members: usize::MAX,
+                slots: usize::MAX,
+                depth: usize::MAX,
+                deadline: None,
+            });
+            let debit = budget.debit();
+            hirsel_guard::section(true);
+            let refused = pack.unpack_body(0, expanded_len as u64, &debit);
+            hirsel_guard::section(false);
+            assert_eq!(
+                refused,
+                Err(DecodeError::Limit(DecodeLimit::Bytes {
+                    used: expanded_len as u64,
+                    limit: CAP as u64,
+                }))
+            );
+            assert_eq!(budget.used_bytes(), 0);
+
+            let generous = Debit::unlimited();
+            assert!(
+                pack.unpack_body(0, CAP as u64, &generous)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                pack.unpack_body(0, expanded_len as u64, &generous)
+                    .unwrap()
+                    .is_some()
+            );
+        }
+    }
+
+    #[test]
     fn packed_closure_round_trips_cyclic_hooks_and_dedups_shared_type_graph() {
         let mut type_defs = String::from(
             "type t0 = own \"app@1/main/Node\" { next: box t0, val: u64 }\n\
@@ -791,7 +873,10 @@ mod tests {
 
         for (hash, orig_body, orig_annex) in &originals {
             let idx = unpacked.find_body(*hash).expect("body hash indexed");
-            let rebuilt = unpacked.unpack_body(idx, &Debit::unlimited()).unwrap();
+            let rebuilt = unpacked
+                .unpack_body(idx, orig_body.len() as u64, &Debit::unlimited())
+                .unwrap()
+                .unwrap();
             assert_eq!(&rebuilt, orig_body, "HIRBODY must round-trip bit-for-bit");
             let direct = unpacked.unpack_module(idx).unwrap();
             let parsed = assembly_module(&rebuilt);

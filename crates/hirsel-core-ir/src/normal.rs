@@ -72,7 +72,15 @@ use annex::annex_in_order;
 pub use annex::{Annex, EntryParameter, ExportDeclaration, Site};
 use charge::{PlanMeter, reserve};
 pub(crate) use charge::{charge_identity, charge_shape};
-use wire::{BODY_MAGIC, Read, Tagged, Wire, Write};
+use wire::{Read, Tagged, Wire, Write};
+
+const BODY_MAGIC: &[u8] = &{
+    let mut header = *b"HIRBODY\0\0\0";
+    let [lo, hi] = VERSION.to_le_bytes();
+    header[8] = lo;
+    header[9] = hi;
+    header
+};
 
 /// An operation tag in the normal form consumed by both native engines.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]

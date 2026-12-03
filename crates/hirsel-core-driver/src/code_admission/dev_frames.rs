@@ -4,6 +4,7 @@
 use super::*;
 use hirsel_core_ir::release_recipe::BodyRef;
 use hirsel_core_ir::static_data::StaticValue;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -141,20 +142,20 @@ impl<'a> Frames<'a> {
 
         // Stream-verify this body under a per-body scratch debit. Everything except the
         // compact summary (and the single Serve entry) is dropped and refunded on exit.
-        let body_scratch = budget.scratch();
-        let bytes = load(ObjectKind::Body, &pair.body, &body_scratch).map_err(|e| {
+        let wire_scratch = budget.scratch();
+        let bytes = load(ObjectKind::Body, &pair.body, &wire_scratch).map_err(|e| {
             e.with_limit_context(Some(root), Some(ObjectKind::Body), Some(pair.body.hash))
         })?;
-        let annex_bytes = load(ObjectKind::Annex, &pair.annex, &body_scratch).map_err(|e| {
+        let annex_bytes = load(ObjectKind::Annex, &pair.annex, &wire_scratch).map_err(|e| {
             e.with_limit_context(Some(root), Some(ObjectKind::Annex), Some(pair.annex.hash))
         })?;
         self.verify_body_payload(
             root,
             idx,
             pair,
-            &bytes,
-            &annex_bytes,
-            body_scratch,
+            bytes,
+            Cow::Owned(annex_bytes),
+            wire_scratch,
             recipe,
             budget,
             semantics,
@@ -187,18 +188,9 @@ impl<'a> Frames<'a> {
         first_wf_err: &mut Option<AdmissionError>,
         entry_candidate: &mut Option<(usize, DecodedBody, Arc<Annex>)>,
     ) -> Result<BodySummary, AdmissionError> {
-        let body_scratch = budget.scratch();
-        let body_bytes = pack.unpack_body(pack_entry, &body_scratch).map_err(|e| {
-            AdmissionError::from(e).with_limit_context(
-                Some(root),
-                Some(ObjectKind::Body),
-                Some(pair.body.hash),
-            )
-        })?;
-        if body_bytes.len() as u64 != pair.body.len {
-            return Err(AdmissionError::Hash(pair.body.hash));
-        }
-        check_hash(ObjectKind::Body.hash(&body_bytes), pair.body.hash)?;
+        let wire_scratch = budget.scratch();
+        let body_bytes =
+            packed::unpack_verified_body(root, pack, pack_entry, &pair.body, &wire_scratch)?;
         let annex_bytes = pack.annex_bytes(pack_entry);
         if annex_bytes.len() as u64 != pair.annex.len {
             return Err(AdmissionError::Hash(pair.annex.hash));
@@ -208,9 +200,9 @@ impl<'a> Frames<'a> {
             root,
             idx,
             pair,
-            &body_bytes,
-            annex_bytes,
-            body_scratch,
+            body_bytes,
+            Cow::Borrowed(annex_bytes),
+            wire_scratch,
             recipe,
             budget,
             semantics,
@@ -230,9 +222,9 @@ impl<'a> Frames<'a> {
         root: ContentHash,
         idx: usize,
         pair: &BodyRef,
-        bytes: &[u8],
-        annex_bytes: &[u8],
-        body_scratch: Debit<'_>,
+        bytes: Vec<u8>,
+        annex_bytes: Cow<'_, [u8]>,
+        wire_scratch: Debit<'_>,
         recipe: &Recipe,
         budget: &Debit<'_>,
         semantics: &impl BackendSemantics,
@@ -267,7 +259,8 @@ impl<'a> Frames<'a> {
             Ok(())
         };
 
-        let mut decoded = normal::decode(bytes, &body_scratch).map_err(|e| {
+        let body_scratch = budget.scratch();
+        let mut decoded = normal::decode(&bytes, &body_scratch).map_err(|e| {
             AdmissionError::from(e).with_limit_context(
                 Some(root),
                 Some(ObjectKind::Body),
@@ -310,11 +303,10 @@ impl<'a> Frames<'a> {
         let constant_slots = decoded.constant_slots.clone();
         let pack_export = decoded.module.functions[0].pack_export;
         let function_count = decoded.module.functions.len();
-
         let annex = if trusted.is_some_and(|p| p.covers_pair(pair)) {
-            Annex::read_frame(annex_bytes, function_count, &body_scratch)
+            Annex::read_frame(&annex_bytes, function_count, &body_scratch)
         } else {
-            Annex::decode(annex_bytes, &decoded.module, &body_scratch)
+            Annex::decode(&annex_bytes, &decoded.module, &body_scratch)
         }
         .map_err(|e| {
             AdmissionError::from(e).with_limit_context(
@@ -323,6 +315,7 @@ impl<'a> Frames<'a> {
                 Some(pair.annex.hash),
             )
         })?;
+        drop((bytes, annex_bytes, wire_scratch));
 
         let has_entry_params = annex.1.is_some();
         let has_error_desc = annex.2.is_some();

@@ -322,6 +322,27 @@ pub(super) fn stream_verify_bodies(
 /// Single-chunk admission cache for on-demand body decoding during binding/constant checks.
 pub(super) type PackCache<'b> = Option<(u32, PackedClosure, Debit<'b>)>;
 
+pub(super) fn unpack_verified_body(
+    root: ContentHash,
+    pack: &PackedClosure,
+    entry: usize,
+    body: &ObjectRef,
+    wire: &Debit<'_>,
+) -> Result<Vec<u8>, AdmissionError> {
+    let bytes = pack
+        .unpack_body(entry, body.len, wire)
+        .map_err(|e| {
+            AdmissionError::from(e).with_limit_context(
+                Some(root),
+                Some(ObjectKind::Body),
+                Some(body.hash),
+            )
+        })?
+        .ok_or(AdmissionError::Hash(body.hash))?;
+    check_hash(ObjectKind::Body.hash(&bytes), body.hash)?;
+    Ok(bytes)
+}
+
 /// Decode one body on demand during binding/constant/placement checks, handling both
 /// loose and packed bodies while keeping at most one pack chunk cached under `budget`.
 pub(super) fn decode_body_for<'b>(
@@ -334,6 +355,7 @@ pub(super) fn decode_body_for<'b>(
     load: &mut impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
 ) -> Result<DecodedBody, AdmissionError> {
     let pair = &recipe.bodies[body_idx];
+    let wire_scratch = scratch.scratch();
     let raw = if let Some(pack_idx) = pair.pack {
         let hit = pack_cache
             .as_ref()
@@ -358,20 +380,9 @@ pub(super) fn decode_body_for<'b>(
         let entry = pack
             .find_body(pair.body.hash)
             .ok_or(AdmissionError::Missing(pair.body.hash))?;
-        let raw = pack.unpack_body(entry, scratch).map_err(|e| {
-            AdmissionError::from(e).with_limit_context(
-                Some(root),
-                Some(ObjectKind::Body),
-                Some(pair.body.hash),
-            )
-        })?;
-        if raw.len() as u64 != pair.body.len {
-            return Err(AdmissionError::Hash(pair.body.hash));
-        }
-        check_hash(ObjectKind::Body.hash(&raw), pair.body.hash)?;
-        raw
+        unpack_verified_body(root, pack, entry, &pair.body, &wire_scratch)?
     } else {
-        load(ObjectKind::Body, &pair.body, scratch).map_err(|e| {
+        load(ObjectKind::Body, &pair.body, &wire_scratch).map_err(|e| {
             e.with_limit_context(Some(root), Some(ObjectKind::Body), Some(pair.body.hash))
         })?
     };

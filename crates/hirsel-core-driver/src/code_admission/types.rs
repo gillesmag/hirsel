@@ -410,11 +410,8 @@ impl BodySource {
         let entry = pack
             .find_body(pair.body.hash)
             .ok_or(AdmissionError::Missing(pair.body.hash))?;
-        let bytes = pack.unpack_body(entry, &Debit::unlimited())?;
-        if bytes.len() as u64 != pair.body.len {
-            return Err(AdmissionError::Hash(pair.body.hash));
-        }
-        Ok(bytes)
+        pack.unpack_body(entry, pair.body.len, &Debit::unlimited())?
+            .ok_or(AdmissionError::Hash(pair.body.hash))
     }
 
     pub(crate) fn read_annex(&self, pair: &BodyRef) -> Result<Vec<u8>, AdmissionError> {

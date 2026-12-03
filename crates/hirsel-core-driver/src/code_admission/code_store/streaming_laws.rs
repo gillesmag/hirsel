@@ -1,5 +1,65 @@
 use super::*;
 use std::fmt::Write as _;
+use std::sync::Arc;
+
+#[test]
+fn retained_serve_entry_releases_its_wire_debit() {
+    let mut fixture = Fixture::leaf();
+    let pair = fixture.recipe.bodies[0];
+    let body = &fixture.objects[&ObjectKey {
+        kind: ObjectKind::Body,
+        hash: pair.body.hash,
+    }];
+    let annex = &fixture.objects[&ObjectKey {
+        kind: ObjectKind::Annex,
+        hash: pair.annex.hash,
+    }];
+    let mut builder = hirsel_core_ir::normal::PackedClosureBuilder::default();
+    builder.add_body(pair.body.hash, body, annex).unwrap();
+    let compressed = packed::compress_pack(&builder.encode()).unwrap();
+
+    let retained_bytes = |fixture: &Fixture| {
+        let limits = crate::code_admission::limits::control_limits();
+        let budget = budget(&limits, None);
+        let held = budget.debit();
+        let bytes = fixture.recipe.encode();
+        let root = Recipe::hash(&bytes);
+        let recipe = Recipe::decode(&bytes, &held).unwrap();
+        let listing = listed_objects(root, &recipe, &limits, &held).unwrap();
+        let before = held.used_bytes();
+        let release = verify_release::<false>(
+            root,
+            bytes,
+            recipe,
+            &listing,
+            &held,
+            &NativeSemantics,
+            VerifyCore::Admission,
+            None,
+            Arc::new(BodySource::none()),
+            |kind, object, wire| {
+                let bytes = &fixture.objects[&ObjectKey {
+                    kind,
+                    hash: object.hash,
+                }];
+                let mut copy = Vec::new();
+                wire.reserve(&mut copy, bytes.len())?;
+                copy.extend_from_slice(bytes);
+                Ok(copy)
+            },
+        )
+        .unwrap();
+        let (_, annex) = &release.serve_entry;
+        assert_eq!(annex.1.as_deref(), Some(&[][..]));
+        held.used_bytes() - before
+    };
+
+    let loose = retained_bytes(&fixture);
+    let pack = fixture.object(ObjectKind::Body, compressed);
+    fixture.recipe.packs.push(pack);
+    fixture.recipe.bodies[0].pack = Some(0);
+    assert_eq!(retained_bytes(&fixture), loose);
+}
 
 #[test]
 fn streaming_verify_bounds_live_decoded_bytes_and_formats_rich_limit_context() {

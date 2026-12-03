@@ -1,13 +1,5 @@
 use super::*;
 
-pub(super) const BODY_MAGIC: &[u8] = &{
-    let mut header = *b"HIRBODY\0\0\0";
-    let [lo, hi] = VERSION.to_le_bytes();
-    header[8] = lo;
-    header[9] = hi;
-    header
-};
-
 pub(crate) struct Write<'order, 'm, 'b> {
     pub(super) bytes: Vec<u8>,
     pub(super) module: &'order mut ModuleOrder<'m>,
@@ -15,6 +7,8 @@ pub(crate) struct Write<'order, 'm, 'b> {
     pub(super) closure: bool,
     pub(super) abi: bool,
     pub(super) raw_ids: bool,
+    pub(super) raw_limit: Option<usize>,
+    pub(super) raw_overflow: bool,
     pub(super) abi_closures: Option<&'m [Option<ContentHash>]>,
     pub(super) site_files: std::collections::BTreeMap<(std::sync::Arc<str>, ContentHash), usize>,
 }
@@ -28,6 +22,8 @@ impl<'order, 'm, 'b> Write<'order, 'm, 'b> {
             closure: false,
             abi: false,
             raw_ids: false,
+            raw_limit: None,
+            raw_overflow: false,
             abi_closures: None,
             site_files: Default::default(),
         }
@@ -53,6 +49,14 @@ impl<'order, 'm, 'b> Write<'order, 'm, 'b> {
     }
 
     pub(super) fn raw(&mut self, bytes: &[u8]) {
+        if self.raw_overflow
+            || self
+                .raw_limit
+                .is_some_and(|limit| bytes.len() > limit - self.bytes.len())
+        {
+            self.raw_overflow = true;
+            return;
+        }
         if !self.module.planning && reserve(self.module.meter, &mut self.bytes, bytes.len()) {
             self.bytes.extend_from_slice(bytes);
         }
