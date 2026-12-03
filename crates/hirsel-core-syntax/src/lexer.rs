@@ -123,13 +123,16 @@ const fn byte_classes() -> [u8; 256] {
 impl<'a> Scanner<'a, &'a mut Symbols, false> {
     fn new(text: &'a str, symbols: &'a mut Symbols, derived: usize) -> Self {
         let bytes = text.as_bytes();
+        // Long comments and runs of whitespace can leave a large file with few tokens.
+        // Grow the tables with actual tokens after the initial reservation.
+        let initial_tokens = (bytes.len() / 2 + 1).min(16 * 1024);
         Self {
             text,
             bytes,
             pos: 0,
             output: LexOutput {
-                tokens: Vec::with_capacity(bytes.len() / 2 + 1),
-                significant: Vec::with_capacity(bytes.len() / 2 + 1),
+                tokens: Vec::with_capacity(initial_tokens),
+                significant: Vec::with_capacity(initial_tokens),
                 diagnostics: vec![],
             },
             symbols,
@@ -902,4 +905,44 @@ fn punctuation(bytes: &[u8]) -> Option<(usize, TokenKind)> {
         b'^' => two(b'=', TokenKind::CaretEq, TokenKind::Caret),
         _ => return None,
     })
+}
+
+#[test]
+fn sparse_sources_keep_small_token_tables() {
+    let payload = " ".repeat(1 << 20);
+    for (prefix, suffix, kinds, significant) in [
+        ("", "", vec![TokenKind::Eof], vec![0]),
+        (
+            "//",
+            "",
+            vec![TokenKind::LineComment, TokenKind::Eof],
+            vec![1],
+        ),
+        (
+            "\"",
+            "\"",
+            vec![TokenKind::String, TokenKind::Eof],
+            vec![0, 1],
+        ),
+    ] {
+        let source = format!("{prefix}{payload}{suffix}");
+        let result = lex(&source, &mut Symbols::default());
+        assert!(result.diagnostics.is_empty());
+        assert_eq!(
+            result
+                .tokens
+                .iter()
+                .map(|token| token.kind)
+                .collect::<Vec<_>>(),
+            kinds
+        );
+        assert_eq!(result.significant, significant);
+        assert_eq!(result.tokens[0].span.end as usize, source.len());
+        let reserved = result.tokens.capacity() * std::mem::size_of::<Token>()
+            + result.significant.capacity() * std::mem::size_of::<usize>();
+        assert!(
+            reserved < source.len(),
+            "token tables reserved {reserved} bytes"
+        );
+    }
 }

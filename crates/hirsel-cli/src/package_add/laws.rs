@@ -908,12 +908,13 @@ fn s6_add_protocol() {
     archive_memory_limits();
 }
 
-/// The floor head `wfloor` of L1b (packages.md section 13), byte for byte from the spec: its
-/// root, `sha256:f01a7af1...`, is the spec's, not the code's.
+const WFLOOR_ROOT: &str = "sha256:b606e09ebe457d6e71d6ba2ea1e724aac78efc5b6deb6c085105a69cb248437f";
+
+/// The hand-encoded floor head from L1b in VERIFICATION.md.
 fn wfloor() -> Vec<u8> {
-    "04 00 04 04 11 666978747572652e746573742f77726170 01 00 00 00 09 6368617267652d7631
+    "05 00 04 04 11 666978747572652e746573742f77726170 01 00 00 00 09 6368617267652d7631
     01 04 6a736f6e 11 666978747572652e746573742f6a736f6e 01
-    02 7e901515569017a3661a4c9c126e7b544b15171f4ec63beb162a1f2c3d82be62 00 00
+    02 605e02d107f5db0e3eca2716032b9e8ce9e29f0ffb0043f3c889c1621af0f803 00 00
     01 0b 777261702e68697273656c 01 04 77726170
     1d 70756220666e206f6e652829202d3e20753634207b2031753634207d0a 00"
         .split_whitespace()
@@ -925,20 +926,16 @@ fn wfloor() -> Vec<u8> {
         .collect()
 }
 
-/// L1b's roots (packages.md section 13). The floor head is written byte for byte from the
-/// spec, `wrap` bound to `jx` by a floor at 1.0.0, since `pack` never writes a floor; and
-/// `jz` is `jy`'s files under version 1.0.0, a second content for one version.
+/// L1b's roots. The reference head binds `wrap` to `jx` by a floor at 1.0.0.
+/// `jz` puts `jy`'s files under version 1.0.0 to give one version two roots.
 #[test]
 fn package_l1b_floor_roots() {
     use hirsel_pkg::package_content::{Binding, Content, Root};
 
     let wfloor = wfloor();
     assert_eq!(wfloor.len(), 146);
-    assert_eq!(
-        Root::of(&wfloor).to_string(),
-        "sha256:f01a7af1083cadeb343560de64f161e73809590845c8b7cbfdad997290e9fbc6"
-    );
-    let content = Content::decode_as(&bytes::Bytes::copy_from_slice(&wfloor), false).unwrap();
+    assert_eq!(Root::of(&wfloor).to_string(), WFLOOR_ROOT);
+    let content = Content::decode_as(&bytes::Bytes::from(wfloor), false).unwrap();
     let (id, binding) = &content.bindings["json"];
     assert_eq!(id.to_string(), "fixture.test/json@1");
     assert_eq!(
@@ -954,7 +951,7 @@ fn package_l1b_floor_roots() {
     law.library("jz", "fixture.test/json", "1.0.0", PACKAGE_Y_SOURCE, "");
     assert_eq!(
         law.fixture("jz", "jz.hpkg"),
-        "fixture.test/json@1 1.0.0 sha256:84ae6b5bd5a51e929ddf09781d0213c0f8e1a2b7d6d678c75b2877770607f2db\n"
+        "fixture.test/json@1 1.0.0 sha256:46bce6ad46ced195b0ab1ba36e08f76e5554791266a790894865c169e031b1d6\n"
     );
 }
 

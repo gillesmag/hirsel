@@ -1,24 +1,23 @@
 // Toolchain pin laws L57-L62 (packages.md section 5): a vendored copy is checked against its
 // root, std binds no published package, a pinned package resolves offline, and the toolchain
 // workspace's bare-named members stand in for the toolchain packages. Included in
-// `package_add_laws` beside laws.rs, whose `wfloor` it shares.
+// `package_add_laws` beside laws.rs.
 
 /// L57: the toolchain build reads a pin's content only from core/vendor, so a copy that does
 /// not hash to the root it is filed under never enters a toolchain.
 /// bug: a corrupted or hand-edited vendored copy is trusted by its file name and built into
 /// the toolchain under the pinned root.
-/// oracle: L1b's `wfloor` bytes and root, hand-written in packages.md section 13.
+/// oracle: L1b's hand-encoded floor head and its root from VERIFICATION.md.
 #[test]
 fn package_l57_vendored_copy_hashes_to_its_pin() {
-    const ROOT: &str = "sha256:f01a7af1083cadeb343560de64f161e73809590845c8b7cbfdad997290e9fbc6";
-    let hex = ROOT.strip_prefix("sha256:").unwrap();
+    let hex = WFLOOR_ROOT.strip_prefix("sha256:").unwrap();
     let law = PackageLaw::new();
     let entry = format!("vendor/{}/{}", &hex[..2], &hex[2..]);
     let mut bytes = wfloor();
     law.write(&entry, &bytes);
     let read = hirsel_bundled::vendor::read(&law.path("vendor")).unwrap();
     let (root, content) = read.iter().next().unwrap();
-    assert_eq!(hirsel_bundled::vendor::spelling(root), ROOT);
+    assert_eq!(hirsel_bundled::vendor::spelling(root), WFLOOR_ROOT);
     assert_eq!(*content, bytes);
 
     *bytes.last_mut().unwrap() ^= 1;
@@ -26,7 +25,7 @@ fn package_l57_vendored_copy_hashes_to_its_pin() {
     let refused = hirsel_bundled::vendor::read(&law.path("vendor")).unwrap_err();
     assert!(
         refused.contains(&format!(
-            "the vendored copy of {ROOT} does not hash to its pin"
+            "the vendored copy of {WFLOOR_ROOT} does not hash to its pin"
         )),
         "{refused}"
     );
