@@ -309,7 +309,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         pipe_peer s = open_peer(rt);
         uint8_t req[64];
         size_t n = enc_bytes(req, (const uint8_t *)"persisted-v1", 12);
-        peer_call(&s, ENTRY_WRITE_DIRS, 0, (hirsel_bytes){ req, n }, 5000);
+        peer_call(&s, ENTRY_WRITE_DIRS, 1, (hirsel_bytes){ req, n }, 5000);
         print_hex("write_dirs", peer_outcome(&s));
         assert(hirsel_embed_v3_hangup(s.session) == HIRSEL_OK);
         assert(hirsel_embed_v3_stop(rt, &report) == HIRSEL_OK);
@@ -322,7 +322,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         hirsel_runtime rt = { 0 };
         assert(hirsel_embed_v3_start(&cfg, &rt, &report) == HIRSEL_OK);
         pipe_peer s = open_peer(rt);
-        peer_call(&s, ENTRY_READ_DATA, 0, (hirsel_bytes){ NULL, 0 }, 5000);
+        peer_call(&s, ENTRY_READ_DATA, 1, (hirsel_bytes){ NULL, 0 }, 5000);
         print_hex("read_data", peer_outcome(&s));
         assert(hirsel_embed_v3_hangup(s.session) == HIRSEL_OK);
         assert(hirsel_embed_v3_stop(rt, &report) == HIRSEL_OK);
