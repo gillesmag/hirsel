@@ -17,8 +17,9 @@ fn raised_event_attempt(mut tx: store.Tx, input: (store.Table[u64, u64], bool)) 
     let codec = std.codec.make(code.describe(event_fault_encode), code.describe(std.codec.take_u8),
         code.describe(event_fault_schema), 1u64)
     let definition = feed(code.describe(event_law_admit), codec)
-    event_attempt(mut tx, draft_law_directory(definition), EventLimits(count: 3u32,
-        byte_count: 4096u64), scoped fn(mut draft: EventTx) -> Result[(), ()] {
+    event_attempt(mut tx, draft_law_directory(definition),
+        EventLimits(count: 3u32, byte_count: 4096u64), scoped fn(mut draft: EventTx) -> Result[(),
+        ()] {
         with_rows(mut draft, scoped fn(mut rows: store.Tx) {
             result.unwrap(store.put(mut rows, input.0, 42u64, 7u64))
         })
@@ -35,8 +36,8 @@ fn raised_event_attempt(mut tx: store.Tx, input: (store.Table[u64, u64], bool)) 
 
 @test
 fn event_fault_rollback(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
+    let mut db = result.unwrap(store.memory(clock, random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let before = store.main_commit_version(db)
     for arm in 0u64 .. 2u64 {
@@ -48,8 +49,8 @@ fn event_fault_rollback(clock: Clock, random: Random) -> Result[(), String] wait
             _ => return Error("failed attempt exposed a tail or the wrong disposition"),
         }
         let reader = result.unwrap(store.reader(db, 0u64))
-        if store.main_commit_version(db) != before || !none(result.unwrap(store.get(reader,
-            store.snapshot(db), h.t, 42u64))) {
+        if store.main_commit_version(db) != before || option.is_some(
+            result.unwrap(store.get(reader, store.snapshot(db), h.t, 42u64))) {
             return Error("failed attempt published rows or advanced the version")
         }
     }

@@ -150,7 +150,7 @@ fn h3_udp_io_loop(take job: H3UdpIoJob) waits {
     let mut rx_buf: Option[(Bytes, List[UdpPacket])] = Some((list.with_capacity(rx_room),
         list.with_capacity(H3_DRIVE_BATCH)))
     loop {
-        let cmd = if none(rx_buf) {
+        let cmd = if option.is_none(rx_buf) {
             channel.receive_until(commands, Never)
         } else {
             channel.try_receive(commands)
@@ -555,7 +555,7 @@ fn h3_pump_stream(mut conn: H3Conn, mut ep: quic.Endpoint, sid: u64) waits {
         return
     }
     loop {
-        if none(s.pending_chunk) {
+        if option.is_none(s.pending_chunk) {
             if list.len(s.send_buf) > 0u64 {
                 let raw = replace(mut s.send_buf, list.new())
                 let slice = quic.payload_whole(shared.new(take raw))
@@ -602,7 +602,8 @@ fn h3_pump_stream(mut conn: H3Conn, mut ep: quic.Endpoint, sid: u64) waits {
             },
         }
     }
-    if s.place_done && s.sent_fin && none(s.pending_chunk) && list.len(s.send_buf) == 0u64 {
+    if s.place_done && s.sent_fin && option.is_none(s.pending_chunk) && list.len(s.send_buf) ==
+        0u64 {
         h3_drop_stream(mut conn, mut ep, take s)
         return
     }

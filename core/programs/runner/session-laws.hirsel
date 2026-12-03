@@ -258,7 +258,7 @@ fn call_window_funding_floor() -> Result[(), String] {
             shortage.item_buffers == 80u64 => (),
         _ => return Error("the activation must fund the call record and both item buffers"),
     }
-    if !none(wire_credit_budget(config, 2097152u64, sessions, window)) {
+    if option.is_some(wire_credit_budget(config, 2097152u64, sessions, window)) {
         return Error("a pool with backing for the progress unit must accept the window")
     }
     Ok(())
@@ -541,7 +541,8 @@ fn credit_head_demands() -> bool {
     let (bounded, refused) = bounded_window_want(want, 99u64)
     let (exact, accepted) = bounded_window_want(want, 100u64)
     !valid_window_want(size_mismatch) && !valid_window_want(no_calls) && bounded.calls == 0u32 &&
-        refused == Some((100u32, 99u32)) && exact.head_bytes == want.head_bytes && none(accepted)
+        refused == Some((100u32, 99u32)) && exact.head_bytes == want.head_bytes && option.is_none(
+        accepted)
 }
 
 fn fragmented_credit_with_bounded_scratch() -> bool {

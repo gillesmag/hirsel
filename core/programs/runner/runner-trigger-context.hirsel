@@ -73,7 +73,7 @@ fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, 
     G]]]) -> Result[Option[Box[TriggerDrive[G]]], store.Error] waits {
     let snapshot = store.snapshot(db)
     let tables = declared_triggers(reg, h, snapshot)?
-    if !none(tables) && none(reg.settle_alarm) && schedule.present(snapshot)? {
+    if option.is_some(tables) && option.is_none(reg.settle_alarm) && schedule.present(snapshot)? {
         return Error(Missing("schedule table selector"))
     }
     // Without an attempt mint only a configuration's transact entries run (the
@@ -82,10 +82,10 @@ fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, 
         Some(cfg) => !triggers.is_empty(cfg.entries),
         None => false,
     }
-    if none(grants) && !transact_only {
+    if option.is_none(grants) && !transact_only {
         return Ok(None)
     }
-    let explicit = !none(config)
+    let explicit = option.is_some(config)
     let configured = match take config {
         Some(take cfg) => take cfg,
         None => TriggerConfig(entries: triggers.empty_entries(),
@@ -100,7 +100,7 @@ fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, 
     if !explicit {
         let rdr = store.reader(db, store.READER_PIN_MIN)?
         let mut cursor = triggers.scan_pending(rdr, snapshot, opened)?
-        if none(triggers.next_scanned(rdr, mut cursor)?) {
+        if option.is_none(triggers.next_scanned(rdr, mut cursor)?) {
             return Ok(None)
         }
     }

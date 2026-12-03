@@ -118,8 +118,6 @@ pub const MAX_TOKEN: u64 = 65536
 /// Longest JWK or JWK Set document accepted, in bytes.
 pub const MAX_JWKS: u64 = 1048576
 
-const U64_MAX: u64 = 18446744073709551615u64
-
 /// The JWS "alg" spelling, a static literal: the call allocates nothing.
 pub fn alg_name(a: Alg) -> String noalloc {
     match a {
@@ -220,13 +218,13 @@ pub fn p256_key(x: Bytes, y: Bytes) -> Result[PublicKey, Error] {
 }
 
 // P-256 field elements are eight 32-bit limbs, least significant first.
-const P256_P: Inline[u64, 8] =[0xffffffff, 0xffffffff, 0xffffffff, 0, 0, 0, 1, 0xffffffff]
+const P256_P: Inline[u64, 8] = [0xffffffff, 0xffffffff, 0xffffffff, 0, 0, 0, 1, 0xffffffff]
 
-const P256_B: Inline[u64, 8] =[0x27d2604b, 0x3bce3c3e, 0xcc53b0f6, 0x651d06b0, 0x769886bc,
+const P256_B: Inline[u64, 8] = [0x27d2604b, 0x3bce3c3e, 0xcc53b0f6, 0x651d06b0, 0x769886bc,
     0xb3ebbd55, 0xaa3a93e7, 0x5ac635d8]
 
 fn p256_limbs(b: Bytes) -> Inline[u64, 8] {
-    let mut out: Inline[u64, 8] =[0; 8]
+    let mut out: Inline[u64, 8] = [0; 8]
     for i in 0u64 .. 8 {
         let mut limb = 0u64
         for j in 0u64 .. 4 {
@@ -249,7 +247,7 @@ fn p256_below_p(a: Inline[u64, 8]) -> bool {
 
 // a + b mod p, for a and b below p.
 fn p256_add(a: Inline[u64, 8], b: Inline[u64, 8]) -> Inline[u64, 8] {
-    let mut sum: Inline[u64, 8] =[0; 8]
+    let mut sum: Inline[u64, 8] = [0; 8]
     let mut carry = 0u64
     for i in 0u64 .. 8 {
         let limb = a[i] + b[i] + carry
@@ -270,7 +268,7 @@ fn p256_add(a: Inline[u64, 8], b: Inline[u64, 8]) -> Inline[u64, 8] {
 
 // a * b mod p by double-and-add over b's bits; a public key is not secret.
 fn p256_mul(a: Inline[u64, 8], b: Inline[u64, 8]) -> Inline[u64, 8] {
-    let mut out: Inline[u64, 8] =[0; 8]
+    let mut out: Inline[u64, 8] = [0; 8]
     for i in 0u64 .. 256 {
         let bit = 255 - i
         out = p256_add(out, out)
@@ -634,8 +632,8 @@ fn parse_claims(text: String) -> Result[ClaimsSeen, Error] {
 }
 
 fn later(now: u64, leeway: u64) -> u64 noalloc {
-    if now > U64_MAX - leeway {
-        U64_MAX
+    if now > int.U64_MAX - leeway {
+        int.U64_MAX
     } else {
         now + leeway
     }
@@ -793,8 +791,8 @@ pub fn sign_jws(s: Signer, mut out: String, header: String, payload: Bytes) -> R
         return Error(WrongKey)
     }
     let from = string.byte_len(out)
-    string.reserve(mut out, encoded_len(header_len) + encoded_len(payload_len) + encoded_len(
-        minimum) + 2)
+    string.reserve(mut out,
+        encoded_len(header_len) + encoded_len(payload_len) + encoded_len(minimum) + 2)
     if let Error(e) = push_token(s, mut out, from, header, payload) {
         string.truncate(mut out, from)
         return Error(e)

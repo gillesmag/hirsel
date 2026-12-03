@@ -127,7 +127,7 @@ fn watch_start[G: send, H: shareable + inert + send, S: send](take starting: Gra
     let Some(w) = view supplied else {
         return take started
     }
-    if none(started.bind) {
+    if option.is_none(started.bind) {
         return take started
     }
     if let Watched(_, live) = w.bind {
@@ -184,7 +184,7 @@ fn serve_bind_reader[G: send](take seed: (BindReader[G], Sender[BindReader[G]]))
     }
     let mut grant: Option[G] = None
     while let Ok(take probe) = channel.receive(job.inbox) {
-        if none(grant) {
+        if option.is_none(grant) {
             if let Ok(take made) = ask_mint(job.mint, ()) {
                 grant = Some(take made)
             }
@@ -315,7 +315,7 @@ fn start_grants[G: send, H: shareable + inert + send, S: send](tasks: Tasks, h: 
 fn watch_reading[G: send, H: shareable + inert + send, S: send](mut db: store.Db,
     starting: GrantStart[G, H, S]) -> Result[Option[(store.Reader, Latest[store.Snapshot])],
     store.Error] waits {
-    if none(starting.watch) {
+    if option.is_none(starting.watch) {
         return Ok(None)
     }
     let served = store.main_branch(db)

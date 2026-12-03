@@ -15,8 +15,8 @@ fn event_sequence_room[G: send, H: shareable + inert + send](reg: Registry[G, H]
     let arena = reg.emission_limits.byte_count
     let count: u64 = int.widen(reg.emission_limits.count)
     arena + option.unwrap(charge.seq(bytes[Arc[Emission]], order.max(4u64, count * 2u64))) +
-        option.unwrap(charge.seq(bytes[EmittedEvent], count)) + count * option.unwrap(charge.shared(
-        bytes[Bytes])) + event_bytes_charge(EVENT_TOPIC_MAX)
+        option.unwrap(charge.seq(bytes[EmittedEvent], count)) + count * option.unwrap(
+        charge.shared(bytes[Bytes])) + event_bytes_charge(EVENT_TOPIC_MAX)
 }
 
 fn publication_topics[G: send, H: shareable + inert + send](reg: Registry[G, H], allowance: u64) ->
@@ -46,8 +46,8 @@ fn feed_instance_bytes() -> u64 {
     let index = option.unwrap(charge.map(bytes[(u32, Bytes)], bytes[u64], 4u64)) + option.unwrap(
         charge.map(bytes[u64], bytes[FeedLink], 4u64))
     let audience = option.unwrap(charge.map(bytes[u64], bytes[EventAudience], 4u64)) +
-        option.unwrap(charge.map(bytes[u32], bytes[u64], 4u64)) + option.unwrap(charge.map(
-        bytes[u64], bytes[()], 4u64))
+        option.unwrap(charge.map(bytes[u32], bytes[u64], 4u64)) + option.unwrap(
+        charge.map(bytes[u64], bytes[()], 4u64))
     2u64 * (index + audience + event_bytes_charge(EVENT_TOPIC_MAX)) + bytes[OweReset]
 }
 
@@ -143,11 +143,12 @@ fn match_events(index: EventTopics, subs: Subscriptions, ordered: List[EmittedEv
             let link = option.unwrap(map.get(index.links, serial))
             serial = link.next
             let id = link.id
-            if none(live_instance(subs, id)) {
+            if option.is_none(live_instance(subs, id)) {
                 continue
             }
-            let _ = map.update_or_insert(mut audience, id.who, EventAudience(visible: 0u64,
-                groups: map.new()), scoped fn(mut session: EventAudience) {
+            let _ = map.update_or_insert(mut audience, id.who,
+                EventAudience(visible: 0u64, groups: map.new()), scoped fn(
+                mut session: EventAudience) {
                 session.visible = session.visible | bit
                 let _ = map.update_or_insert(mut session.groups, id.sub, 0u64, scoped fn(
                     mut matching: u64) {
@@ -167,8 +168,8 @@ fn selected_occurrences(ordered: List[EmittedEvent], mask: u64, visible: u64) ->
         let position: u64 = int.widen(int.trailing_zeros(remaining))
         let bit = 1u64 << position
         let ordinal = int.count_ones(visible & (bit - 1u64))
-        list.push(mut result, OrderedEvent(order: ordinal, payload: arc.share(
-            ordered[position].payload)))
+        list.push(mut result,
+            OrderedEvent(order: ordinal, payload: arc.share(ordered[position].payload)))
         remaining = remaining & (remaining - 1u64)
     }
     take result
@@ -213,8 +214,8 @@ fn add_event_group(mut owed: OweContent, sub: u32, generation: u64, limit: u64, 
         }
     }
     for occurrence in records {
-        list.push(mut events, OrderedEvent(order: occurrence.order, payload: arc.share(
-            occurrence.payload)))
+        list.push(mut events,
+            OrderedEvent(order: occurrence.order, payload: arc.share(occurrence.payload)))
     }
     let value_size = if changed {
         Some(list.len(value))
@@ -222,8 +223,8 @@ fn add_event_group(mut owed: OweContent, sub: u32, generation: u64, limit: u64, 
         None
     }
     let others = owed.group_bytes - replaced
-    let required = int.saturating_add(others, BATCH_HEADER_BYTES + 8u64 + delta_payload_size(
-        value_size, rows, events))
+    let required = int.saturating_add(others,
+        BATCH_HEADER_BYTES + 8u64 + delta_payload_size(value_size, rows, events))
     if limit < owed.frame_limit {
         owed.frame_limit = limit
     }

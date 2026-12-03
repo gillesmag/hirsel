@@ -65,7 +65,8 @@ fn upgrade_check(tx: store.Tx, t: Tables, row: RequestRow, control: bool) -> Res
     }
     if let Some(line) = st(store.fetch(tx, t.classes, class))? {
         if let OpenTemplate(allowed) = view line.template {
-            if is_none(line.ending) && (control || !is_none(held_template(line, previous))) {
+            if option.is_none(line.ending) && (control || option.is_some(
+                held_template(line, previous))) {
                 if let Some(i) = held_template(line, recipe) {
                     if template_allowed(line.published[i], line.grants, allowed.package_roots) {
                         return Ok(())
@@ -137,8 +138,8 @@ fn upgrade_begin(mut tx: store.Tx, t: Tables, class: ClassId, key: Bytes, recipe
     let Some(previous) = view child.template else {
         return Error(MoveGone)
     }
-    if !is_none(g.retiring) || !is_none(row.ending) || !same_class(owner, class) || child.key !=
-        key {
+    if option.is_some(g.retiring) || option.is_some(row.ending) || !same_class(owner, class) ||
+        child.key != key {
         return Error(MoveGone)
     }
     let Some(i) = held_template(row, recipe) else {
@@ -206,7 +207,7 @@ fn upgrade_asked(mut h: Host, class: ClassId, hub: GroupRow, c: launcher.Child, 
     let Some(template) = f.template else {
         return Some(place_tag(PLACE_DENIED))
     }
-    if !in_scope(key, f) || !is_none(hub.retiring) {
+    if !in_scope(key, f) || option.is_some(hub.retiring) {
         return Some(place_tag(PLACE_DENIED))
     }
     let recipe = field_bytes(f.raw, template)
@@ -337,17 +338,17 @@ fn start_upgrade(mut h: Host, name: String, d: Bytes, row: RequestRow, goal: Hel
             None
         },
         None => {
-            if !is_none(state.control) || !is_none(state.class_install) {
+            if option.is_some(state.control) || option.is_some(state.class_install) {
                 return Error(Busy(0u64))
             }
             let group = group_row(h, name)? ?=> |_| Unknown
-            if is_none(group.store_id) {
+            if option.is_none(group.store_id) {
                 if !open_child_runnable(h, group)? {
                     return Error(Denied("the child has no Store and its template was revoked"))
                 }
                 return Error(Busy(0u64))
             }
-            if !is_none(group_seat(h, name)?) || !is_none(group.store_claim) {
+            if option.is_some(group_seat(h, name)?) || option.is_some(group.store_claim) {
                 return Error(Denied("Store control requires a Directory Store"))
             }
             Some(control_selection(group, None)?)
@@ -378,7 +379,7 @@ fn control_target_held(h: Host, name: String, assembly: Bytes) -> bool waits {
     let Some(i) = held_template(line, recipe) else {
         return false
     }
-    is_none(line.ending) && line.published[i].assembly == assembly && template_allowed(
+    option.is_none(line.ending) && line.published[i].assembly == assembly && template_allowed(
         line.published[i], line.grants, allowed.package_roots)
 }
 
@@ -473,7 +474,7 @@ fn control_placed(mut h: Host, c: launcher.Child, gen: u64, g: GroupRow, reply: 
     }
     if let Ok(Some(d)) = class_deploy_row(h, name) {
         if let Undecided(_) = d.outcome {
-            if !is_none(d.cold_due) {
+            if option.is_some(d.cold_due) {
                 control_witness(mut h, name, g, gen, reply, d, mut out)
             }
             return
@@ -534,7 +535,7 @@ fn interrupt_unstarted_upgrades(mut h: Host) waits {
     let mut active = take scanned
     while let Ok(Some((name, d))) = store.next(reader, mut active) {
         if let Ok(Some(RequestRow(principal: Hub(_, _), status: Open, ..))) = request_row(h, d) {
-            if is_none(deploy_of(h, name, d)) {
+            if option.is_none(deploy_of(h, name, d)) {
                 list.push(mut interrupted_ids, clone(d))
             }
         }

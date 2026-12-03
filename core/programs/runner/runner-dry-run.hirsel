@@ -98,7 +98,7 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send, A: send](p: Pl
             text = dry_run_sizes(opening)
             let plan = store.rehearse_evolution(db, p.schema)
             if let Ok(shown) = plan {
-                if list.len(shown.refusals) == 0u64 && none(shown.failure) && !list.any(
+                if list.len(shown.refusals) == 0u64 && option.is_none(shown.failure) && !list.any(
                     shown.validation, fn(scan: store.ValidationScan) -> bool {
                     scan.refused != 0u64
                 }) {

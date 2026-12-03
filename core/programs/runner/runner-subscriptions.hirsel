@@ -395,7 +395,7 @@ fn sub_at(subs: Subscriptions, who: u64, sub: u32) -> Option[View[Sub]] in subs 
 }
 
 fn put_sub(mut subs: Subscriptions, id: SubId, take value: Sub) -> Result[(), Capacity] {
-    if none(seat_position(subs.by_session, id.who)) {
+    if option.is_none(seat_position(subs.by_session, id.who)) {
         seat_store(mut subs.by_session, id.who, seat_table())
     }
     let mut incoming = Some(take value)

@@ -63,7 +63,7 @@ fn certs_host_start(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let keyed = Settings(max_places: Some(2u64), idle_ms: Some(1000u64), operator: None,
         evolve: None, restart: None, gc: None, places: None, edge_keks: Some(1u64), fleet: None)
     let bare = rig(c, rnd, 2u64)
-    expect(launches(bare, "certs@1") == 0u64 && is_none(wake_row(bare.h, "certs@1")),
+    expect(launches(bare, "certs@1") == 0u64 && option.is_none(wake_row(bare.h, "certs@1")),
         "certs: a host with no edge KEK holds or starts certs@1")
     let r = rig_on(result.unwrap(
         store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
@@ -364,13 +364,6 @@ fn reserved(r: Result[(), Refused]) -> Option[Refused] {
     }
 }
 
-fn accepted(r: Option[Refused]) -> bool {
-    match r {
-        None => true,
-        _ => false,
-    }
-}
-
 fn woken(r: Result[List[launcher.Request], Refused]) -> Option[Refused] {
     match r {
         Ok(_) => None,
@@ -392,10 +385,10 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     must(enroll(mut r.h, 7u64, join_seed()), "enroll")
     let wide = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64,
         capacity: 2u64)
-    expect(accepted(reserved(reserve(mut r.h, reservation_slot(1u64, 2u64), reserve_m_1_2()))),
-        "reservation: m gen 1 refused")
-    expect(accepted(reserved(reserve(mut r.h, reservation_slot(2u64, 2u64), reserve_m_2_2()))),
-        "reservation: m gen 2 refused: its gen 1 slots were counted twice")
+    expect(option.is_none(reserved(reserve(mut r.h, reservation_slot(1u64, 2u64),
+        reserve_m_1_2()))), "reservation: m gen 1 refused")
+    expect(option.is_none(reserved(reserve(mut r.h, reservation_slot(2u64, 2u64),
+        reserve_m_2_2()))), "reservation: m gen 2 refused: its gen 1 slots were counted twice")
     let full = match reserved(reserve(mut r.h, wide, reserve_n_1_2())) {
         Some(Full(Count(k))) => k == 3u64,
         _ => false
@@ -416,7 +409,7 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     op_wake(mut r, "a")
     let n1 = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64,
         capacity: 1u64)
-    expect(accepted(reserved(reserve(mut r.h, n1, reserve_n_1_1()))),
+    expect(option.is_none(reserved(reserve(mut r.h, n1, reserve_n_1_1()))),
         "reservation: m's assignment did not release its reservation")
     // Two live places and n's slot fill the host: an ordinary wake is refused.
     add(mut r, "b", "t")
@@ -427,7 +420,7 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(held, "reservation: a wake took a slot n holds")
     // A restart ends incarnation 1 and every reservation it made.
     let mut r2 = restart(take r, 3u64)
-    expect(accepted(woken(wake(mut r2.h, "b", r2.now))),
+    expect(option.is_none(woken(wake(mut r2.h, "b", r2.now))),
         "reservation: a reservation outlived its incarnation")
     Ok(())
 }
@@ -472,8 +465,8 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
         _ => false
     }
     expect(other, "node: an enrolled host took a second NodeId")
-    expect(accepted(reserved(reserve(mut r.h, reservation_slot(1u64, 2u64), reserve_m_1_2()))),
-        "node: m gen 1 refused")
+    expect(option.is_none(reserved(reserve(mut r.h, reservation_slot(1u64, 2u64),
+        reserve_m_1_2()))), "node: m gen 1 refused")
     add(mut r, "m", "t")
     let reqs = must(assign(mut r.h,
         Assignment(group: "m", place: 3u64, node: 7u64, incarnation: 1u64, generation: 2u64),
@@ -481,7 +474,7 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
     pump(mut r, take reqs)
     let n1 = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64,
         capacity: 1u64)
-    expect(accepted(reserved(reserve(mut r.h, n1, reserve_n_1_1()))), "node: n gen 1 refused")
+    expect(option.is_none(reserved(reserve(mut r.h, n1, reserve_n_1_1()))), "node: n gen 1 refused")
     let NodeAnswer(ledger) = observe_answer(mut r, NodeAsk) else {
         fail("node: no ledger")
     }

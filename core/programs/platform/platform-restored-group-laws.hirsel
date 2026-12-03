@@ -323,7 +323,7 @@ fn fleet_bucket_requires_each_admitted_release(c: Clock, rnd: Random) -> Result[
     expect(why == "release cannot open a Fleet Bucket seat: disk", "preflight refusal")
     for name in ["app", "disk"] {
         let subject = must(subject_of(reopened.h, name), "preflight retained group")
-        expect(!is_none(subject.store_id) && !is_none(subject.predecessor),
+        expect(option.is_some(subject.store_id) && option.is_some(subject.predecessor),
             "preflight retired a Directory owner")
     }
     Ok(())

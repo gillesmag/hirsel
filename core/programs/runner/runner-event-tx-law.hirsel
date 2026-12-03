@@ -180,7 +180,7 @@ fn event_nested_rows(clock: Clock, random: Random) -> Result[(), String] waits {
         let row = result.unwrap(
             store.get(read_handle, store.snapshot(db), tables.t, int.widen(letter)))
         if letter == 66u8 || letter == 67u8 {
-            if !none(row) {
+            if option.is_some(row) {
                 return Error("discarded child left a row")
             }
         } else if row != Some(int.widen(letter)) {
@@ -315,8 +315,8 @@ fn event_capacity_limits(clock: Clock, random: Random) -> Result[(), String] wai
                 return Error("failed draft advanced head")
             }
             let read_handle = result.unwrap(store.reader(db, 0u64))
-            if !none(result.unwrap(store.get(read_handle, store.snapshot(db), handles.t, arm +
-                32u64))) {
+            if option.is_some(
+                result.unwrap(store.get(read_handle, store.snapshot(db), handles.t, arm + 32u64))) {
                 return Error("aborted or stopped root retained application row")
             }
         }

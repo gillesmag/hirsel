@@ -1015,7 +1015,7 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(real: Clock, rnd: Random, tasks: 
     }
     let mut v_img: Map[u64, u64] = map.new()
     let _ = relay_law_apply_groups(mut v_img, vg, 1u32)
-    if relay_law_row(v_img, 16u64) != Some(3u64) || !none(relay_law_row(v_img, 4u64)) {
+    if relay_law_row(v_img, 16u64) != Some(3u64) || option.is_some(relay_law_row(v_img, 4u64)) {
         fail("B-L4: mismatched write leg dispatched a call to the holder")
     }
     drop(take v_in)

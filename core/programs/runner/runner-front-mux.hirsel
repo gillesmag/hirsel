@@ -357,7 +357,7 @@ fn front_mux_req_finish(take acc: MuxReqAccum, take method: Bytes, take path: By
     if method == b"CONNECT" {
         return Error(501u16)
     }
-    if !acc.has_host && none(acc.authority) {
+    if !acc.has_host && option.is_none(acc.authority) {
         return Error(400u16)
     }
     let MuxReqAccum(authority: take authority, has_host, has_content_length, trace, seen_trace: _,
@@ -488,7 +488,7 @@ type MuxRespHead {
 type MuxRespOutcome: key = MuxRespOk | MuxRespUpgrade101 | MuxRespError
 
 fn front_mux_drop_gzip(mut gzip_slot: Option[Box[FrontGzip]], mut active_gzip: u32) {
-    if !none(replace(mut gzip_slot, None)) {
+    if option.is_some(replace(mut gzip_slot, None)) {
         active_gzip -= 1u32
     }
 }
@@ -578,13 +578,13 @@ fn front_mux_consume_response(mut resp_head_done: bool, mut resp_headers_sent: b
                 let wanted = front_encoding(resp_buf, resp_head, framing, gzip_wanted)
                 let mut mode = wanted
                 if wanted == GzipEncoding {
-                    if active_gzip == 0u32 && none(gzip_slot) {
+                    if active_gzip == 0u32 && option.is_none(gzip_slot) {
                         if let Some(take encoder) = front_gzip() {
                             gzip_slot = Some(box.new(take encoder))
                             active_gzip += 1u32
                         }
                     }
-                    if none(gzip_slot) {
+                    if option.is_none(gzip_slot) {
                         mode = VaryEncoding
                     }
                 }

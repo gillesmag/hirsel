@@ -22,8 +22,9 @@ fn local_law_admit(tx: store.Tx, unused: (), author: Caller, take argument: u32)
 
 fn local_law_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
     let state: std.codec.Codec[List[Bytes]] = std.codec.of()
-    room(mut reg, code.describe(local_law_admit), slots(), state, std.codec.of_bytes(), RoomBounds(
-        peers: 4u32, spokes: 0u32, state: 64u32, message: 64u32), 4096u64, 1024u64, DEFAULT_STEPS)
+    room(mut reg, code.describe(local_law_admit), slots(), state, std.codec.of_bytes(),
+        RoomBounds(peers: 4u32, spokes: 0u32, state: 64u32, message: 64u32), 4096u64, 1024u64,
+        DEFAULT_STEPS)
 }
 
 fn local_law_caller() -> Caller {
@@ -42,8 +43,8 @@ fn local_law_place(c: Clock, random: Random, tasks: Tasks, net: Net, take to: Se
         session: config, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(4194304u64),
         listen: Network(std.net.localhost(0u16)), net, tasks, clock: c, random,
         telemetry: trace_sink, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None,
-        grants: None, triggers: None, idle: None, http: None, members: Some(local_members(
-        local_law_caller(), take to)))
+        grants: None, triggers: None, idle: None, http: None,
+        members: Some(local_members(local_law_caller(), take to)))
 }
 
 fn local_law_arg(n: u32) -> Bytes {
@@ -148,8 +149,8 @@ fn local_member_publishes_without_session(c: Clock, random: Random, tasks: Tasks
     room_local.set(mut local, Some(clone(state))) ?=> |_| 9u64
     room_local.send(mut local, ToPeer(1u32, b"hello")) ?=> |_| 10u64
     for _ in 0u64 .. 12u64 {
-        if local_law_told(heard, local_law_caller(), state) && saw(heard, Message(2u32, true,
-            b"hello")) {
+        if local_law_told(heard, local_law_caller(), state) && saw(heard,
+            Message(2u32, true, b"hello")) {
             break
         }
         match room_client.next(mut remote, mut heard) {
@@ -157,8 +158,8 @@ fn local_member_publishes_without_session(c: Clock, random: Random, tasks: Tasks
             _ => return Error(11u64),
         }
     }
-    if !local_law_told(heard, local_law_caller(), state) || !saw(heard, Message(2u32, true,
-        b"hello")) || saw_lost(heard) {
+    if !local_law_told(heard, local_law_caller(), state) || !saw(heard,
+        Message(2u32, true, b"hello")) || saw_lost(heard) {
         return Error(12u64)
     }
     // The member took no session: the client still holds the only one.
@@ -173,7 +174,7 @@ fn local_member_publishes_without_session(c: Clock, random: Random, tasks: Tasks
         return Error(14u64)
     }
     let mut member = take raw_member
-    if none(local_law_admitted(mut member)) {
+    if option.is_none(local_law_admitted(mut member)) {
         return Error(15u64)
     }
     let mut wide: Bytes = list.new()
@@ -201,7 +202,7 @@ fn local_member_publishes_without_session(c: Clock, random: Random, tasks: Tasks
     let mut denied = take refused_member
     let mut parts: List[Part] = list.new()
     for _ in 0u64 .. 12u64 {
-        if !none(local_grant(denied)) {
+        if option.is_some(local_grant(denied)) {
             break
         }
         if !local_wait(mut denied) {
@@ -253,16 +254,18 @@ fn via_admit(tx: store.Tx, unused: (), proof: ViaProof, take argument: u32) -> R
 fn via_law_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
     let state: std.codec.Codec[List[Bytes]] = std.codec.of()
     let admit: ViaAdmit = code.describe(via_admit)
-    room_via(mut reg, admit, admit, via_bind, slots(), state, std.codec.of_bytes(), RoomBounds(
-        peers: 4u32, spokes: 0u32, state: 64u32, message: 64u32), 4096u64, 1024u64, DEFAULT_STEPS)
+    room_via(mut reg, admit, admit, via_bind, slots(), state, std.codec.of_bytes(),
+        RoomBounds(peers: 4u32, spokes: 0u32, state: 64u32, message: 64u32), 4096u64, 1024u64,
+        DEFAULT_STEPS)
 }
 
 @test
 fn room_via_admits_the_bound_principal(c: Clock, random: Random, tasks: Tasks, net: Net,
     trace_sink: Telemetry) -> Result[(), u64] waits {
     let (to, handles): (Sender[RoomHandle], Receiver[RoomHandle]) = channel.new(1u64)
-    let running = fixture.start(local_law_place(c, random, tasks, net, take to, trace_sink,
-        code.describe(via_law_entries)), 5000u64) ?=> |_| 1u64
+    let running = fixture.start(
+        local_law_place(c, random, tasks, net, take to, trace_sink, code.describe(via_law_entries)),
+        5000u64) ?=> |_| 1u64
     let handle = channel.receive(handles) ?=> |_| 2u64
     let keys = result.unwrap(fixture.entry_keys(code.describe(via_law_entries)))
     let address = option.unwrap(fixture.status(running).addr)
@@ -283,7 +286,7 @@ fn room_via_admits_the_bound_principal(c: Clock, random: Random, tasks: Tasks, n
     }
     let mut refused = take refused_member
     for _ in 0u64 .. 12u64 {
-        if !none(local_grant(refused)) {
+        if option.is_some(local_grant(refused)) {
             break
         }
         if !local_wait(mut refused) {

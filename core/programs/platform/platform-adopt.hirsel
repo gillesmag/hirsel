@@ -103,8 +103,8 @@ fn install_first(mut h: Host, name: String, d: Admitting, key: Bytes, fetch_ns: 
     assemble_ns: u64, restored: Option[AdoptedLaunch], now: Now, mut out: List[
     launcher.Request]) waits {
     let attempt = match restored {
-        Some(adopted) if !is_none(adopted.bucket) => {
-            if !is_none(fleet_bucket(h)) {
+        Some(adopted) if option.is_some(adopted.bucket) => {
+            if option.is_some(fleet_bucket(h)) {
                 list.push(mut out, Release(d.attempt))
                 fail_request(mut h, d.request, DeniedClass,
                     "use a signed Fleet seat for Bucket adoption on this host")

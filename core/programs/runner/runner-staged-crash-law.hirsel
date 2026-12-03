@@ -28,8 +28,8 @@ fn staged_crash_client(n: Net, argv: Args, staged: bool) waits {
         fail("L61: missing mode")
     }
     let port = result.unwrap(std.int.parse_uint(port_text, 10u32))
-    let (take incoming, _) = net.split(result.unwrap(host.connect(n, staged_crash_addr(int.truncate(
-        port)), Never)))
+    let (take incoming, _) = net.split(
+        result.unwrap(host.connect(n, staged_crash_addr(int.truncate(port)), Never)))
     let mut read = take incoming
     let mut decoder = std.websocket.decoder(Client, 65536)
     let mut packet: Bytes = list.with_capacity(4096)
@@ -129,8 +129,8 @@ pub fn staged_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
         return Ok(())
     }
     let data = result.unwrap(store.table(mut db, "data", std.codec.key_u64(), std.codec.of_u64()))
-    let base = result.unwrap(store.fresh_snapshot(mut db, clock.deadline_after_ms(host.mono_ns(c),
-        30000u64)))
+    let base = result.unwrap(
+        store.fresh_snapshot(mut db, clock.deadline_after_ms(host.mono_ns(c), 30000u64)))
     let at = store.version(base)
     if phase == "read" {
         let handle = result.unwrap(store.reader(db, 0))
@@ -144,14 +144,14 @@ pub fn staged_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
             fail("L61: fresh query did not recover the expected durable image")
         }
     }
-    let Mailbox(to: take to, from: take inbox, rounds: take rounds) = result.unwrap(mailbox(8u64,
-        RowsOnly))
+    let Mailbox(to: take to, from: take inbox, rounds: take rounds) = result.unwrap(
+        mailbox(8u64, RowsOnly))
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let job = Publish(registration: result.unwrap(placed(code.describe(subs_place), 1048576u64)),
-        staging: 1048576u64, h: arc.new(Qh(t: clone(data))), read_handle: result.unwrap(
-        store.reader(db, 0u64)), base: RowsAt(take base), from: take inbox, rounds: take rounds,
-        ready: take ready_to, generations: None, waker: None)
+        staging: 1048576u64, h: arc.new(Qh(t: clone(data))),
+        read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(take base),
+        from: take inbox, rounds: take rounds, ready: take ready_to, generations: None, waker: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {
         fail("L61: publisher did not start")
@@ -176,17 +176,18 @@ pub fn staged_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
     if staged {
         result.unwrap(stdout.write(out, "FREEZE WRITE"))
     }
-    let Committed(store.Done(ticket: ticket, ..)) = result.unwrap(store.run(mut db, None, data,
-        staged_law_write)) else {
+    let Committed(store.Done(ticket: ticket, ..)) = result.unwrap(
+        store.run(mut db, None, data, staged_law_write)) else {
         fail("L61: effect did not commit")
     }
     let Mailbox(to: take held_to, from: take held, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let mut hd: Head[(), ()] = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: registry(), h: arc.new(()),
-        out: take held_to, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
-        ticket), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
-        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, r, 1000000))
+        out: take held_to, busy: map.new(), waiting: list.new(), group: list.new(),
+        last: Some(ticket), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(),
+        cut: false, trigger_drive: None, parked: list.new(), recovery: None, session: None,
+        desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, r, 1000000))
     result.unwrap(close_group(mut hd))
     let Ok(Command(Staged(take next))) = channel.try_receive(plain_messages(held)) else {
         fail("L61: effect did not stage")
@@ -273,8 +274,8 @@ fn crash_session_place(mut reg: Registry[(), Qh]) -> Result[(), RegisterError] {
 
 fn crash_session_open(mut db: store.Db, h: Arc[Qh], hooks: Arc[SessionHooks[Qh]]) ->
     SessionId waits {
-    let body = OpenSessionBody(handles: arc.share(h), hooks: arc.share(hooks), debt: Some(
-        result.unwrap(session_table(db))), caller: law_caller(7u64))
+    let body = OpenSessionBody(handles: arc.share(h), hooks: arc.share(hooks),
+        debt: Some(result.unwrap(session_table(db))), caller: law_caller(7u64))
     let committed = result.unwrap(store.run(mut db, Some(DEFAULT_STEPS), take body, admit_session))
     let Committed(done) = committed else {
         fail("session admission failed")
@@ -303,8 +304,8 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
     let during_close = scenario == "session-during-disconnect"
     let after_close = scenario == "session-after-disconnect"
     let recovering = scenario == "session-during-orphan"
-    let mut db = result.unwrap(store.open(tasks, dir, time, random, store.writer_opening(Directory,
-        48u64 * 1048576u64, store.default_settings())))
+    let mut db = result.unwrap(store.open(tasks, dir, time, random,
+        store.writer_opening(Directory, 48u64 * 1048576u64, store.default_settings())))
     let reg = result.unwrap(placed(code.describe(crash_session_place), 1048576u64))
     if phase == "init" {
         let mut d = result.unwrap(store.declare(db, Migrate))
@@ -332,8 +333,8 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
         let table = result.unwrap(session_table(db))
         let first = {
             let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
-            let mut rows = result.unwrap(store.scan(read, store.snapshot(db), table, Unbounded,
-                Unbounded))
+            let mut rows = result.unwrap(
+                store.scan(read, store.snapshot(db), table, Unbounded, Unbounded))
             result.unwrap(store.next(read, mut rows))
         }
         if completed == 0u64 || clean {
@@ -358,8 +359,9 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
                 h) {} else {
                 fail("faulting orphan cleanup was accepted")
             }
-            if result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db),
-                data, 2u64)) != Some(1u64) {
+            if result.unwrap(
+                store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), data, 2u64)) !=
+                Some(1u64) {
                 fail("failed orphan cleanup committed an application write")
             }
             let removed = result.unwrap(store.run(mut db, None, data, fn(mut tx, t) -> Result[(),
@@ -375,8 +377,8 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
         for pass in 0u64 .. 2u64 {
             if pass == 1u64 {
                 result.unwrap(store.close(take db))
-                db = result.unwrap(store.open(tasks, dir, time, random, store.writer_opening(
-                    Directory, 48u64 * 1048576u64, store.default_settings())))
+                db = result.unwrap(store.open(tasks, dir, time, random,
+                    store.writer_opening(Directory, 48u64 * 1048576u64, store.default_settings())))
             }
             result.unwrap(recover_sessions(mut db, reg, h))
             let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
@@ -448,7 +450,7 @@ pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, a
     if recovering {
         result.unwrap(recover_sessions(mut db, reg, h))
     }
-    if !none(observer) || !none(forwarder) {
+    if option.is_some(observer) || option.is_some(forwarder) {
         fail("session passed held journal")
     }
     session_crash_cut(out)

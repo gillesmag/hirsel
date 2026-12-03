@@ -28,7 +28,7 @@ fn refuse_front_registrations(mut r: Rig, name: String) waits {
         expect(why == reason, "H1: the operator named the wrong SNI conflict")
         expect(is_failed(status_of(mut r, d), ConflictClass),
             "H1: the conflicting registration did not stay refused")
-        expect(is_none(must(group_row(r.h, "other"), "H1: read the catalog")),
+        expect(option.is_none(must(group_row(r.h, "other"), "H1: read the catalog")),
             "H1: the conflicting registration claimed a catalog row")
     }
 }
@@ -134,7 +134,7 @@ fn front_catalog_accepts_distinct_paths(c: Clock, rnd: Random) -> Result[(), ()]
     let Error(FrontConfig(InvalidPolicy)) = add_group(mut r.h, bad) else {
         fail("invalid timeout admitted")
     }
-    expect(!is_none(active_table) && active_table == edge_routes_bytes(r.h),
+    expect(option.is_some(active_table) && active_table == edge_routes_bytes(r.h),
         "rejected edit changed the published table")
     Ok(())
 }

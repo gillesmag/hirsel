@@ -7,15 +7,15 @@ type ScheduleLaw: shareable + send {
 
 fn schedule_law_schema(mut d: store.Declare) -> Result[ScheduleLaw, store.Error] {
     let triggers = triggers.declare_tables(mut d)?
-    let Error(Missing(name)) = schedule.declare_tables(mut d, clone(triggers), schedule.Settings(
-        history: Some(4294967296u64))) else {
+    let Error(Missing(name)) = schedule.declare_tables(mut d, clone(triggers),
+        schedule.Settings(history: Some(4294967296u64))) else {
         fail("unrepresentable schedule history was accepted")
     }
     if name != "entry.schedule.history exceeds the codec collection length" {
         fail("schedule history refusal lost its field")
     }
-    let schedules = schedule.declare_tables(mut d, clone(triggers), schedule.Settings(
-        history: None))?
+    let schedules = schedule.declare_tables(mut d, clone(triggers),
+        schedule.Settings(history: None))?
     Ok(ScheduleLaw(triggers: take triggers, schedules: take schedules))
 }
 
@@ -43,7 +43,7 @@ fn schedule_law_first(mut db: store.Db, h: ScheduleLaw, period: u64) -> store.Do
     let made = store.run(mut db, None, (store.copy_env(h), period), fn(mut tx, env) -> Result[
         triggers.Id, schedule.Error] {
         let (take wiring, take work) = schedule_law_wiring()
-        schedule.every(mut tx, env.0 .schedules, wiring, "job", env.1, work, Invocation)
+        schedule.every(mut tx, env.0.schedules, wiring, "job", env.1, work, Invocation)
     })
     let commit = schedule_law_commit(take made)
     result.unwrap(store.durable(mut db, commit.ticket))
@@ -61,8 +61,9 @@ fn schedule_law_status(mut db: store.Db, h: ScheduleLaw) -> schedule.Status wait
 }
 
 fn schedule_law_attempt(mut db: store.Db, h: ScheduleLaw, id: triggers.Id) -> TriggerDraft waits {
-    let pend = option.unwrap(result.unwrap(triggers.next_pending(result.unwrap(store.reader(db,
-        0u64)), store.snapshot(db), h.triggers, scoped fn(current: triggers.Id) -> bool {
+    let pend = option.unwrap(result.unwrap(triggers.next_pending(
+        result.unwrap(store.reader(db, 0u64)), store.snapshot(db), h.triggers, scoped fn(
+        current: triggers.Id) -> bool {
         current != id
     })))
     let (take entries, _) = schedule_law_wiring()
@@ -70,8 +71,8 @@ fn schedule_law_attempt(mut db: store.Db, h: ScheduleLaw, id: triggers.Id) -> Tr
     use_schedule_tables(mut reg, fn(handles: ScheduleLaw) -> schedule.Tables {
         clone(handles.schedules)
     })
-    result.unwrap(transact_recovered(mut reg, code.describe(schedule_law_run), 131072,
-        DEFAULT_STEPS))
+    result.unwrap(
+        transact_recovered(mut reg, code.describe(schedule_law_run), 131072, DEFAULT_STEPS))
     let config = trigger_law_config(take entries)
     let (take key, _) = option.unwrap(result.unwrap(trigger_key(reg, pend, config.entries)))
     result.unwrap(invoke_trigger_transaction(mut db, reg, h, h.triggers, config.entries,
@@ -115,7 +116,7 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
     }
     clock.set_wall(mut time, base + 2000u64)
     let unconsumed = schedule_law_status(mut reopened, h2)
-    if unconsumed.tick != prior.tick || unconsumed.next != prior.next || !none(
+    if unconsumed.tick != prior.tick || unconsumed.next != prior.next || option.is_some(
         unconsumed.tick_outcome) {
         fail("failed rearm consumed the schedule's only wake")
     }
@@ -183,8 +184,8 @@ fn every_no_double_no_gap(d: Dir, random: Random, tasks: Tasks) -> Result[(), ()
     let small = result.unwrap(store.bind_declaration(mut narrow, Open, fn(
         mut decl: store.Declare) -> Result[ScheduleLaw, store.Error] {
         let triggers = triggers.declare_tables(mut decl)?
-        let schedules = schedule.declare_tables(mut decl, clone(triggers), schedule.Settings(
-            history: Some(1)))?
+        let schedules = schedule.declare_tables(mut decl, clone(triggers),
+            schedule.Settings(history: Some(1)))?
         Ok(ScheduleLaw(triggers: take triggers, schedules: take schedules))
     }))
     clock.set_wall(mut time, cron.next)
@@ -225,8 +226,8 @@ type ExpiryLaw: shareable + send {
 // with a parity index beside the expiry.
 fn expiry_law_store(time: Clock, random: Random, times: Inline[u64, 7]) -> Result[(store.Db,
     ExpiryLaw), store.Error] waits {
-    let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
-        1073741824u64, store.default_settings())))
+    let mut db = result.unwrap(store.memory(time, random,
+        store.writer_opening(Memory, 1073741824u64, store.default_settings())))
     let mut d = store.declare(db, Migrate)?
     let mut decl = store.declare_table(mut d, "sessions", std.codec.key_u64(), std.codec.of_u64())?
     store.expire_rows(mut d, mut decl, code.describe(expiry_law_at))?
@@ -261,7 +262,7 @@ fn expiry_law_keys(db: store.Db, s: store.Snapshot, t: store.Table[u64, u64]) ->
 
 fn expiry_law_sweep(mut db: store.Db, rows: u64, cap: u64) -> Result[u64, store.Error] waits {
     let swept = store.sweep_expired(mut db, store.Limits(rows: rows, byte_limit: cap))?
-    if (swept.rows == 0u64) != none(swept.ticket) {
+    if (swept.rows == 0u64) != option.is_none(swept.ticket) {
         fail("expiry law: a sweep's commit and its count disagree")
     }
     Ok(swept.rows)
@@ -272,7 +273,7 @@ fn expiry_sweep_keeps_time_and_limits(random: Random) -> Result[(), store.Error]
     let (time, take control) = provide.clock(0u64, 1000u64)
     let mut wall_hand = take control
     // Rows 1..7 expire at 1500, 1200, never, 2000, 1200, 1800, 1500.
-    let (take made, h) = expiry_law_store(time, random,[1500u64, 1200u64, 0u64, 2000u64, 1200u64,
+    let (take made, h) = expiry_law_store(time, random, [1500u64, 1200u64, 0u64, 2000u64, 1200u64,
         1800u64, 1500u64])?
     let mut db = take made
     let big = 1073741824u64
@@ -327,7 +328,7 @@ fn expiry_sweep_keeps_time_and_limits(random: Random) -> Result[(), store.Error]
     // The sweep deletes through the ordinary path: the parity index holds
     // row 3 alone, and a full walk of both indexes finds nothing.
     let r = store.reader(db, 0u64)?
-    for (p, want) in[(0u64, 0u64), (1u64, 1u64)] {
+    for (p, want) in [(0u64, 0u64), (1u64, 1u64)] {
         let mut found = store.find(r, store.snapshot(db), h.parity, Included(p), Included(p))?
         let mut n = 0u64
         while let Some(_) = store.next(r, mut found)? {
@@ -355,7 +356,7 @@ fn expiry_sweep_keeps_time_and_limits(random: Random) -> Result[(), store.Error]
 fn expiry_law_drive(take job: (ClockHand, Sender[HeadInput])) waits {
     let (take handed, take to) = take job
     let mut ticks = take handed
-    for wall in[1199u64, 1200u64, 5000u64] {
+    for wall in [1199u64, 1200u64, 5000u64] {
         let _ = clock.idle(mut ticks)
         clock.set_wall(mut ticks, wall)
         let _ = channel.send(to, HeadContinue)
@@ -371,7 +372,7 @@ fn head_sweeps_expired_rows(random: Random, tasks: Tasks, trace_sink: Telemetry)
     // Rows 1..7 expire at 1100, 1200, never, 1200, 1300, never, never.
     // Nothing is due at 1000; at 1199 row 1 is; at 1200 rows 2 and 4 are; at
     // 5000 row 5.
-    let (take made, h) = expiry_law_store(time, random,[1100u64, 1200u64, 0u64, 1200u64, 1300u64,
+    let (take made, h) = expiry_law_store(time, random, [1100u64, 1200u64, 0u64, 1200u64, 1300u64,
         0u64, 0u64])?
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64, RowsOnly))
@@ -384,8 +385,8 @@ fn head_sweeps_expired_rows(random: Random, tasks: Tasks, trace_sink: Telemetry)
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
-        upkeep: upkeep(operator.upkeep_policy(policy)), tel: head_telemetry(trace_sink, random,
-        1000000))
+        upkeep: upkeep(operator.upkeep_policy(policy)),
+        tel: head_telemetry(trace_sink, random, 1000000))
     let driving = task.spawn(tasks, bytes 65536u64, (take control, take to_head), expiry_law_drive)
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None

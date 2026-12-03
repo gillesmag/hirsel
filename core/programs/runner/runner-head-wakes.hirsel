@@ -72,8 +72,8 @@ fn head_wakes[G: send, H: shareable + inert + send](mut hd: Head[G, H], take inb
         Some(state) => Some(state.timing),
         None => None,
     }
-    let recovering_claims = !none(recovery)
-    if none(notices) && !recovering_claims {
+    let recovering_claims = option.is_some(recovery)
+    if option.is_none(notices) && !recovering_claims {
         return (take inbox, take helpers, Ok(()))
     }
     let (to, woken): (Sender[HeadInput], Receiver[HeadInput]) = match drain {

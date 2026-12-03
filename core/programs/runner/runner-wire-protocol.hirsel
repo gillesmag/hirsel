@@ -485,7 +485,7 @@ fn filter_content[T](mut items: List[T], stamps: List[(u32, u64)], present: bool
 }
 
 fn wire_configuration(c: WireConfig) -> bool {
-    none(wire_problem(c, launch_target_bytes().size))
+    option.is_none(wire_problem(c, launch_target_bytes().size))
 }
 
 fn exceeds(name: String, value: u64, limit: u64) -> Option[StartError] {

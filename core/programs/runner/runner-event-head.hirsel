@@ -154,7 +154,7 @@ fn group_window_charge(busy: Map[Bytes, Worker], group: List[GroupReply], reserv
 
 fn window_charge[G: send, H: shareable + inert + send](hd: Head[G, H]) -> u64 {
     let reserved = hd.r.event_bytes
-    let mut used = if none(hd.last) {
+    let mut used = if option.is_none(hd.last) {
         0u64
     } else {
         group_window_charge(hd.busy, hd.group, reserved)

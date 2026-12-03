@@ -59,10 +59,7 @@ fn bytes_order(a: Bytes, b: Bytes) -> Order {
 }
 
 pub fn is_present(found: Option[View[Bytes]]) -> bool {
-    match found {
-        Some(_) => true,
-        None => false,
-    }
+    option.is_some(found)
 }
 
 pub fn ships(ranges: List[KeptRange], id: u32) -> bool {
@@ -92,10 +89,10 @@ pub fn shipped_ranges(collections: pages.PageTree, ranges: List[RangeChange]) ->
     for shipped_range in ranges {
         let (kind, residency) = match shipped_range.catalog {
             Some(raw) => {
-                let k = pages.descriptor_kind_byte(range_kind(shipped_range.id,
-                    indexes.decode_catalog(raw)?))
-                let res = match page_layout.lookup(collections.root, catalog.prefix(
-                    shipped_range.id)?) {
+                let k = pages.descriptor_kind_byte(
+                    range_kind(shipped_range.id, indexes.decode_catalog(raw)?))
+                let res = match page_layout.lookup(collections.root,
+                    catalog.prefix(shipped_range.id)?) {
                     Some(desc) => pages.collection_descriptor(desc).residency,
                     None => ResidentMemory,
                 }
@@ -157,13 +154,13 @@ fn round_ops(after: pages.PageTree, mut touched: List[Touch]) -> Result[List[Rou
                     },
                     None => false,
                 }
-                list.push(mut ops, RoundOp(key: types.copied(note.key)?, value: Some(types.copied(
-                    raw)?), prior: had))
+                list.push(mut ops, RoundOp(key: types.copied(note.key)?,
+                    value: Some(types.copied(raw)?), prior: had))
             },
             None => {
                 if let Some(_) = note.prior {
-                    list.push(mut ops, RoundOp(key: types.copied(note.key)?, value: None,
-                        prior: true))
+                    list.push(mut ops,
+                        RoundOp(key: types.copied(note.key)?, value: None, prior: true))
                 }
             },
         }
@@ -179,8 +176,8 @@ pub fn range_totals(tree: pages.PageTree, ranges: List[KeptRange]) -> Result[Lis
         if shipped_range.kind == 0 {
             continue
         }
-        list.push(mut out, RangeTotal(id: shipped_range.id, rows: range_rows(tree,
-            shipped_range.id)?))
+        list.push(mut out,
+            RangeTotal(id: shipped_range.id, rows: range_rows(tree, shipped_range.id)?))
     }
     Ok(take out)
 }

@@ -89,7 +89,7 @@ fn head_own_bytes(rooms: RoomPlan, attempting: bool) -> Result[u64, Capacity] {
 fn head_bytes[G: send, H: shareable + inert + send, S: send](n_publisher: u64, grants: Option[
     Grants[G, H, S]], rooms: RoomPlan, supplied: Option[Wire[G]]) -> Result[u64, Capacity] {
     let attempting = match grants {
-        Some(g) => !none(g.attempt),
+        Some(g) => option.is_some(g.attempt),
         None => false,
     }
     // The grant term: the mint tasks, and a watched wire's bind reader.
@@ -323,7 +323,7 @@ fn shaped_wire_bytes[G: send, H: shareable + inert + send, S: send, A: send](mad
     check_room_shortage(rooms, wire_config, p.max_sessions)?
     let transfer_bytes = host_transfer_bytes(p.backing, p.sizes) ?=> hosting_shortage
     Ok(operate_reservation(p.grants, p.wire, p.http, p.max_sessions, listen_sockets(p.listen),
-        !none(p.startup), n_place, transfer_bytes, claims, rooms, wire_config,
+        option.is_some(p.startup), n_place, transfer_bytes, claims, rooms, wire_config,
         n_publisher) ?=> hosting_shortage)
 }
 
@@ -490,7 +490,7 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send, A: send](m
     Option[store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
     let hosted = match p.startup {
         InstalledStartup(_) => true,
-        LocalStartup(control) => !none(control),
+        LocalStartup(control) => option.is_some(control),
     }
     reserve_store(made, settings, p.backing, p.clock, p.sizes, p.session, p.grants, p.wire, p.http,
         p.max_sessions, p.publisher_bytes, has_listener(p.listen), hosted, n_place, held, opening,
@@ -551,7 +551,7 @@ fn reserve_store[G: send, H: shareable + inert + send, S: send, A: send](made: S
                 return Error(Full(failure))
             },
         }
-        if persistent_backing(backing) && none(sizes.limits) {
+        if persistent_backing(backing) && option.is_none(sizes.limits) {
             return Ok((take request, store_share, total, None, (claims, rooms)))
         }
         share = store_share

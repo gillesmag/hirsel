@@ -170,42 +170,44 @@ fn park_wire_turn[C: send](take turn: WireTurn[C], closing: bool) -> WireParkedT
     let WireTurn(encoder: take encoder, turn_route: _, steps: _, opening: take opening_work,
         requests: take requests_work, output: take output_work, deferred: take deferred_work,
         binding: take binding_work) = take turn
-    let opening = if !none(opening_work.opening) || !none(opening_work.lease) || !none(
-        opening_work.hello_at) || !none(opening_work.hello_refusal) || opening_work.deciding {
+    let opening = if option.is_some(opening_work.opening) || option.is_some(opening_work.lease) ||
+        option.is_some(opening_work.hello_at) || option.is_some(opening_work.hello_refusal) ||
+        opening_work.deciding {
         Some(box.new(take opening_work))
     } else {
         None
     }
-    let requests = if !none(requests_work.running.asking) || !none(requests_work.running.reading) ||
-        map.len(requests_work.running.granted) != 0u64 || deque.len(requests_work.queued) != 0u64 ||
-        !none(requests_work.write_fault) || list.len(requests_work.flush_posts) != 0u64 ||
-        requests_work.flush_open {
+    let requests = if option.is_some(requests_work.running.asking) || option.is_some(
+        requests_work.running.reading) || map.len(requests_work.running.granted) != 0u64 ||
+        deque.len(requests_work.queued) != 0u64 || option.is_some(requests_work.write_fault) ||
+        list.len(requests_work.flush_posts) != 0u64 || requests_work.flush_open {
         Some(box.new(take requests_work))
     } else {
         None
     }
-    let output = if !none(output_work.first_write) || !none(output_work.done) || !none(
-        output_work.unit) || !none(output_work.control) || !none(output_work.room_pass) || !none(
-        output_work.credit_write) {
+    let output = if option.is_some(output_work.first_write) || option.is_some(output_work.done) ||
+        option.is_some(output_work.unit) || option.is_some(output_work.control) || option.is_some(
+        output_work.room_pass) || option.is_some(output_work.credit_write) {
         Some(box.new(take output_work))
     } else {
         None
     }
-    let deferred = if !none(deferred_work.held) || deferred_work.held_credit || list.len(
+    let deferred = if option.is_some(deferred_work.held) || deferred_work.held_credit || list.len(
         deferred_work.deferred) != 0u64 {
         Some(box.new(take deferred_work))
     } else {
         None
     }
-    let binding = if !none(binding_work.auth_guard) || !none(binding_work.auth_watch) || !none(
-        binding_work.auth_close) || !none(binding_work.front_probe) {
+    let binding = if option.is_some(binding_work.auth_guard) || option.is_some(
+        binding_work.auth_watch) || option.is_some(binding_work.auth_close) || option.is_some(
+        binding_work.front_probe) {
         Some(box.new(take binding_work))
     } else {
         None
     }
     // Wire emits whole frames. Only a Close changes the encoder state needed on the next turn.
-    let activity = if !closing && none(opening) && none(requests) && none(output) && none(
-        deferred) {
+    let activity = if !closing && option.is_none(opening) && option.is_none(requests) &&
+        option.is_none(output) && option.is_none(deferred) {
         None
     } else {
         let closing_encoder = if closing {

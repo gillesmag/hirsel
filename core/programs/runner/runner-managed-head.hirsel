@@ -1012,7 +1012,7 @@ fn control_export(mut head: ControlHead, scratch: Dir, attempt: Bytes, retry: bo
             return Error(Expired)
         }
         head.pause = Some((clone(attempt), deadline))
-    } else if !none(head.pause) {
+    } else if option.is_some(head.pause) {
         return Error(AttemptBusy)
     }
     let copying = store.begin_export_copy(mut head.db, scratch, clone(attempt), head.activation)?
@@ -1043,7 +1043,7 @@ fn control_rows(mut head: ControlHead, scratch: Dir, clock: Clock, body: Bytes) 
     store.DeployError] waits {
     if let Some(mut found) = head.exported {
         match decode_row_command(body) {
-            Some(AdvanceRows(ms)) if none(head.pause) => {
+            Some(AdvanceRows(ms)) if option.is_none(head.pause) => {
                 let advanced = store.advance_export(mut head.db, scratch, found.stamp.attempt)?
                 if let Some(limit_ms) = ms {
                     if let Tail(_) = advanced {

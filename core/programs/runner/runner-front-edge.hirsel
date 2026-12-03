@@ -1846,7 +1846,7 @@ fn http_edge_reply(buffer: Bytes, head: std.http1.Head, routing: Option[FrontRou
     for i in 0u64 .. head.count {
         let field = head.fields[i]
         if std.http1.equal_ascii(list.slice(buffer, field.name.start, field.name.end), b"host") {
-            if !none(host_name) {
+            if option.is_some(host_name) {
                 return clone(
                     b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
             }

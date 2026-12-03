@@ -198,7 +198,7 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "memory: OLD and NEW together exceed the group's memory")
     expect(asked_of(r, 4u64) == 0u64 && asked_of(r, 5u64) == 1u64,
         "memory: the refused admission is released, not assembled")
-    expect(is_none(deploy_outcome(r.h, "g")) && helpers_started(r) == 0u64,
+    expect(option.is_none(deploy_outcome(r.h, "g")) && helpers_started(r) == 0u64,
         "memory: a refused admission prepares nothing")
     let refused_id: Bytes = clone(r.req)
     let seen = is_failed(phase_on(r, r.conn), DeniedClass)
@@ -366,7 +366,7 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
             needs += 1u64
         }
     }
-    expect(needs == 2u64 && is_none(error_on(r5, up)),
+    expect(needs == 2u64 && option.is_none(error_on(r5, up)),
         "slow upload: the operator was not relayed both Need parts")
     let waiting = match deploy_admission(r5.h, "g") {
         Some(Uploading(keys, done)) => done && keys == 2u64,
@@ -391,7 +391,7 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // An untrusted author attests nothing.
     let mut r4 = admission_case(c, rnd, None, Untrusted)
     let denied = begin_new(mut r4)
-    expect(errored(r4, denied, DeniedClass) && admits(r4) == 0u64 && is_none(
+    expect(errored(r4, denied, DeniedClass) && admits(r4) == 0u64 && option.is_none(
         deploy_admission(r4.h, "g")), "untrusted: an attested recipe is refused")
     unplug(mut r)
     unplug(mut r2)
@@ -412,7 +412,7 @@ fn slice2_observed_absence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let Some(AwaitDecision(facts)) = phase_on(r, 36u64) else {
         return Error(())
     }
-    expect(is_none(must(group_row(r.h, name), "group")) && admits(r) == 0u64,
+    expect(option.is_none(must(group_row(r.h, name), "group")) && admits(r) == 0u64,
         "planning reserved a live group")
     let other_id = request_id(92u64)
     let _ = register_as(mut r, other_id, registration(name, "s"))
@@ -420,7 +420,7 @@ fn slice2_observed_absence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut failed, AdmissionFailed(r.a, Invalid("unusable")))
     feed(mut r, take failed)
     let again = must(subject_of(r.h, name), "new absence")
-    expect(is_none(again.predecessor) && again.generation != first.generation,
+    expect(option.is_none(again.predecessor) && again.generation != first.generation,
         "name reuse lost its generation")
     let _ = decide_with(mut r, id, take facts, Approve(runner.fate.none()))
     expect(is_failed(status_of(mut r, id), ConflictClass) && admits(r) == 1u64,
@@ -468,11 +468,11 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // Past deadline: ObserveGroupAsk expires d1 and frees name, quota, listener and store.
     b.now = Now(wall_ms: b.now.wall_ms + 600000u64, mono_ns: b.now.mono_ns)
     let after = observe_group(mut b, "abandoned")
-    expect(is_none(after.predecessor) && after.generation == inc1,
+    expect(option.is_none(after.predecessor) && after.generation == inc1,
         "expired creation did not return absence at retained generation")
     expect(is_failed(status_of(mut b, d1), InvalidClass),
         "expired creation request was not marked Failed(Invalid)")
-    expect(is_none(must(group_row(b.h, "abandoned"), "group")) && closed(b, "abandoned") &&
+    expect(option.is_none(must(group_row(b.h, "abandoned"), "group")) && closed(b, "abandoned") &&
         !store_owned(b.h, "s-shared"), "expired creation leaked group, listener or store")
     // Re-registering the same name, tenant (quota=1), listener and store under a new D succeeds.
     let d2 = request_id(102u64)
@@ -498,7 +498,7 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
         AttestedInput(image_two(), b"recipe"), list.new(), list.new(), take stale_absence, false))
     expect(errored(r2, stale_conn, ConflictClass),
         "register with pre-incarnation absence did not conflict")
-    expect(is_failed(status_of(mut r2, d3), InvalidClass) && is_none(
+    expect(is_failed(status_of(mut r2, d3), InvalidClass) && option.is_none(
         must(group_row(r2.h, "direct"), "group")) && closed(r2, "direct") && !store_owned(r2.h,
         "s-direct"), "register did not reclaim abandoned creation")
     let _ = register_as(mut r2, request_id(105u64), registration("direct", "s-direct"))
@@ -538,7 +538,7 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let candidate = fixture_policy(r4, "legacy")
     send(mut r4, legacy_conn, BeginAsk(request_id(107u64), take legacy_subject,
         AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), take candidate, false))
-    expect(is_none(error_on(r4, legacy_conn)) && admits(r4) == 1u64,
+    expect(option.is_none(error_on(r4, legacy_conn)) && admits(r4) == 1u64,
         "BeginAsk against carried-over group was refused")
     unplug(mut r4)
     Ok(())
@@ -611,7 +611,7 @@ fn slice3_observes_readiness_history_and_event_gaps(c: Clock, rnd: Random) -> Re
     let position = operator.EventPosition(stream: recent.stream, sequence: recent.through)
     let encoded = option.unwrap(operator.encode_answer(EventsAnswer(clone(recent)), 67108864))
     let page_bytes = list.len(encoded)
-    expect(is_none(operator.encode_answer(EventsAnswer(clone(recent)), page_bytes - 1)),
+    expect(option.is_none(operator.encode_answer(EventsAnswer(clone(recent)), page_bytes - 1)),
         "reply_bytes below the complete event page refused before framing")
     expect(operator.reply_wire_bytes(page_bytes) == page_bytes + 4 && operator.reply_wire_bytes(
         67108864) == 67109004, "a single frame and five Part frames charge all wire headers")
@@ -743,7 +743,7 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
     let desired_conn = b.conns
     send(mut b, desired_conn, BeginAsk(request_id(903u64), take target_desired,
         AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), take changed_spec, false))
-    expect(is_none(already_at_on(b, desired_conn)) && admits(b) == 1u64,
+    expect(option.is_none(already_at_on(b, desired_conn)) && admits(b) == 1u64,
         "B8: changed desired policy falsely returned AlreadyAt")
     hang_up(mut b, desired_conn)
     b.now = Now(wall_ms: b.now.wall_ms + DEFAULT_ADMISSION_MS + 1u64, mono_ns: b.now.mono_ns)
@@ -757,14 +757,14 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
     send(mut b, foreign_conn, BeginAsk(request_id(904u64), take target_foreign,
         AttestedBegin(image_two(), b"recipe"), take foreign_lines, list.new(), take foreign_spec,
         false))
-    expect(is_none(already_at_on(b, foreign_conn)) && admits(b) == 2u64,
+    expect(option.is_none(already_at_on(b, foreign_conn)) && admits(b) == 2u64,
         "B8: changed Foreign approval falsely returned AlreadyAt")
     hang_up(mut b, foreign_conn)
     b.now = Now(wall_ms: b.now.wall_ms + DEFAULT_ADMISSION_MS + 1u64, mono_ns: b.now.mono_ns)
     // 5. Changing recipe triggers a normal admission (not AlreadyAt).
     let changed_recipe_conn = begin_with(mut b, request_id(905u64),
         AttestedInput(image_three(), b"recipe"))
-    expect(is_none(already_at_on(b, changed_recipe_conn)) && admits(b) == 3u64,
+    expect(option.is_none(already_at_on(b, changed_recipe_conn)) && admits(b) == 3u64,
         "B8: changed recipe falsely returned AlreadyAt")
     unplug(mut b)
     Ok(())

@@ -2,7 +2,7 @@
 // listener is bound, but it has no wake row, so nothing wakes it (launch.md "Registering a
 // group").
 fn registering(h: Host, name: String) -> bool waits {
-    is_none(wake_row(h, name))
+    option.is_none(wake_row(h, name))
 }
 
 // A name retains its last allocated incarnation after removal. Both ordinary
@@ -160,8 +160,8 @@ fn expire_registering(mut h: Host, name: String, now: Now) waits {
         Open => (),
         _ => return,
     }
-    if !is_none(admission_of(h, name, other)) || !is_none(deploy_of(h, name, other)) || !is_none(
-        owner_of(h, other)) {
+    if option.is_some(admission_of(h, name, other)) || option.is_some(deploy_of(h, name, other)) ||
+        option.is_some(owner_of(h, other)) {
         return
     }
     if now.wall_ms < r.deadline_ms {
@@ -365,21 +365,21 @@ fn register(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.A
         return
     }
     expire_registering(mut h, spec.name, now)
-    if expected.name != spec.name || !is_none(expected.predecessor) || !matches_subject(h,
+    if expected.name != spec.name || option.is_some(expected.predecessor) || !matches_subject(h,
         expected) {
         refuse(mut h, conn, ConflictClass, "the expected absence changed")
         return
     }
     if let RecoveredInput(child) = requested {
         if let Some(location) = child.bucket {
-            if !string.starts_with(spec.store, "@/") || !is_none(spec.record) || list.len(
-                spec.classes) != 0u64 || child.activation == 0u64 || is_none(child.assembly) ||
-                location.prefix == "" {
+            if !string.starts_with(spec.store, "@/") || option.is_some(spec.record) || list.len(
+                spec.classes) != 0u64 || child.activation == 0u64 || option.is_none(
+                child.assembly) || location.prefix == "" {
                 refuse(mut h, conn, InvalidClass,
                     "Bucket adoption requires a host profile, an activated child and a pinned assembly")
                 return
             }
-            if !is_none(fleet_bucket(h)) {
+            if option.is_some(fleet_bucket(h)) {
                 refuse(mut h, conn, DeniedClass,
                     "use a signed Fleet seat for Bucket adoption on this host")
                 return
@@ -442,7 +442,7 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
         return
     }
     if let RecoveredInput(child) = requested {
-        if !is_none(child.bucket) && !is_none(fleet_bucket(h)) {
+        if option.is_some(child.bucket) && option.is_some(fleet_bucket(h)) {
             refuse(mut h, conn, DeniedClass,
                 "use a signed Fleet seat for Bucket adoption on this host")
             return
@@ -693,7 +693,7 @@ fn resume_class_drop(mut h: Host, hub: String, now: Now, mut out: List[launcher.
         })
     }
     if let Ok(()) = decided(mut h, take made) {
-        if !is_none(owner_of(h, d)) {
+        if option.is_some(owner_of(h, d)) {
             open_input(mut h, hub, g, d, row.attempt, input, gate, foreign, exec,
                 launcher.no_grants(), deadline, now, mut out)
         }

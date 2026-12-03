@@ -248,14 +248,14 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     expect(errored(r, early_health, BusyClass),
         "launched candidate satisfied healthy before opening")
     let early_start = stack_law_send(mut r, started)
-    expect(!is_none(phase_on(r, early_start)), "launched candidate did not satisfy started")
+    expect(option.is_some(phase_on(r, early_start)), "launched candidate did not satisfy started")
     let failed = r.a
     stack_law_admit(mut r, failed, "")
     let failed_old = stack_law_prepare(mut r, "started", failed)
     answer(mut r, failed_old, PlaceRefused("test cutover refusal"))
     answer_opened(mut r, "db", 2u64)
     let ready_health = stack_law_send(mut r, healthy_root)
-    expect(!is_none(phase_on(r, ready_health)), "accepted candidate did not satisfy healthy")
+    expect(option.is_some(phase_on(r, ready_health)), "accepted candidate did not satisfy healthy")
     let healthy_attempt = r.a
     stack_law_admit(mut r, healthy_attempt, "Random")
     expect(awaits(phase_on(r, ready_health), "Random", ""), "second widening root did not hold")
@@ -276,7 +276,7 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     hang_up(mut r, j)
     let job_conn = stack_law_send(mut r, job)
     let approved = r.a
-    expect(!same_attempt(second, approved) && !is_none(phase_on(r, job_conn)),
+    expect(!same_attempt(second, approved) && option.is_some(phase_on(r, job_conn)),
         "saved exact approval did not resume admission")
     stack_law_admit(mut r, approved, "Clock")
     let old_job = stack_law_prepare(mut r, "job", approved)
@@ -288,7 +288,7 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
     send(mut r, 123u64, StackJobResultAsk(clone(digest), clone(approval.request),
         take job_candidate, operator.StackJobResult(receipt: image(), succeeded: true)))
     let may_start = stack_law_send(mut r, completed)
-    expect(!is_none(phase_on(r, may_start)), "completed job did not unblock its dependent")
+    expect(option.is_some(phase_on(r, may_start)), "completed job did not unblock its dependent")
     let lost_attempt = r.a
     hang_up(mut r, may_start)
     let mut recovered = restart(take r, 8u64)
@@ -313,7 +313,7 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
         stayed.activation == 1u64 && stayed.assembly == image() && rejected.activation == 2u64 &&
         rejected.generation == Some(2u64) && rejected.assembly == image_two(),
         "failed root lost its exact request, failure, predecessor or rejected candidate")
-    expect(!is_none(resumed[1u64].job), "committed job result was lost on restart")
+    expect(option.is_some(resumed[1u64].job), "committed job result was lost on restart")
     let before = admits(recovered)
     let first_again = stack_law_send(mut recovered, db)
     let failure_again = stack_law_send(mut recovered, started)
@@ -321,8 +321,8 @@ fn stack_law_reconcile(c: Clock, rnd: Random) waits {
         option.unwrap(phase_on(recovered, failure_again))) == refusal && admits(recovered) ==
         before, "an idempotent retry replayed a completed operation")
     let attached = stack_law_send(mut recovered, completed)
-    expect(!same_attempt(lost_attempt, recovered.a) && !is_none(phase_on(recovered, attached)) &&
-        admits(recovered) == before + 1u64,
+    expect(!same_attempt(lost_attempt, recovered.a) && option.is_some(phase_on(recovered,
+        attached)) && admits(recovered) == before + 1u64,
         "an interrupted child did not resume under its recorded request ID")
     unplug(mut recovered)
 }
@@ -376,7 +376,7 @@ fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()]
         [stack_law_edge("hub", StackHealthy)])
     send(mut r, 201u64, StackSaveAsk(operator.StackPlan(name: "app", previous: None, parallel: 2u64,
         roots: [take hub_same, take api_same])))
-    expect(!is_none(already_at_on(r, 201u64)) && admits(r) == admits_after_v1,
+    expect(option.is_some(already_at_on(r, 201u64)) && admits(r) == admits_after_v1,
         "B8 stack: repeated identical StackSave did not return AlreadyAt")
     // 2. Mixed replacement (hub unchanged, api changed -> image_three + {"v":2}).
     let desired_v2 = b"[\"hirsel.deploy.desired.v1\",{\"api\":{\"v\":2},\"hub\":{\"v\":1}}]"
@@ -398,7 +398,7 @@ fn stack_already_at_mixed_and_identical(c: Clock, rnd: Random) -> Result[(), ()]
         "B8 stack: unchanged hub admitted or returned wrong recipe")
     // Changed api admits normally.
     let api_conn = stack_law_send(mut r, api_v2)
-    expect(is_none(already_at_on(r, api_conn)) && admits(r) == admits_after_v1 + 1u64,
+    expect(option.is_none(already_at_on(r, api_conn)) && admits(r) == admits_after_v1 + 1u64,
         "B8 stack: changed api did not open admission")
     unplug(mut r)
     Ok(())

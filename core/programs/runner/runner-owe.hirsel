@@ -386,7 +386,7 @@ type JoinChannels {
 
 fn join_signals(take mark: Option[Receiver[()]], take closed: Option[Receiver[()]],
     take progress: Option[JoinProgress]) -> JoinSignals {
-    if none(mark) && none(closed) {
+    if option.is_none(mark) && option.is_none(closed) {
         match take progress {
             None => return ObserveEveryPass,
             Some(DrainFlag(take root, take quiet)) => return JoinedDrain(take root, take quiet),

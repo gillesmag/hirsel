@@ -598,11 +598,11 @@ fn mark_clean(mut tx: store.Tx, t: Tables, name: String, g: u64, next_due: Optio
 fn launch_dirty(mut h: Host, name: String, probe: bool, mut out: List[launcher.Request]) -> Result[
     (), Refused] waits {
     if let Some(g) = group_row(h, name)? {
-        if !is_none(g.class_template) {
+        if option.is_some(g.class_template) {
             if let Some(d) = class_deploy_row(h, name)? {
                 if let Undecided(_) = d.outcome {
-                    if !is_none(d.cold_due) {
-                        if !is_none(vol_read(h, name).control) {
+                    if option.is_some(d.cold_due) {
+                        if option.is_some(vol_read(h, name).control) {
                             return Ok(())
                         }
                         return probe_control(mut h, name, g, d, mut out)
@@ -636,7 +636,7 @@ fn launch_dirty(mut h: Host, name: String, probe: bool, mut out: List[launcher.R
     v.run = Some(Run(gen: gen, phase: Requested,
         selected: launcher.Selection(activation: activation, assembly: clone(assembly))))
     v.retry_at = None
-    v.failing = v.failing && !is_none(g.recovery)
+    v.failing = v.failing && option.is_some(g.recovery)
     v.reprobe = false
     v.cause = None
     v.deposed = None
@@ -687,14 +687,16 @@ fn wake_cause(mut h: Host, name: String, cause: Cause, now: Now, mut out: List[l
     Result[(), Refused] waits {
     let g = group_row(h, name)? ?=> |_| Unknown
     let reader = st(store.reader(h.db, 0u64))?
-    if !is_none(st(store.get(reader, store.snapshot(h.db), h.t.bucket_places, g.incarnation))?) &&
-        is_none(group_place(h, name)?) {
+    if option.is_some(
+        st(store.get(reader, store.snapshot(h.db), h.t.bucket_places, g.incarnation))?) &&
+        option.is_none(group_place(h, name)?) {
         return Ok(())
     }
     if !open_child_runnable(h, g)? {
         return Error(Denied("the class no longer holds the child's template"))
     }
-    if !is_none(fleet_bucket(h)) && is_none(g.store_id) && is_none(group_place(h, name)?) {
+    if option.is_some(fleet_bucket(h)) && option.is_none(g.store_id) && option.is_none(
+        group_place(h, name)?) {
         return Ok(())
     }
     let operator = match cause {
@@ -716,15 +718,15 @@ fn wake_cause(mut h: Host, name: String, cause: Cause, now: Now, mut out: List[l
             Ok(())
         }
     }
-    if !is_none(v.control) || !is_none(v.run) || !is_none(v.class_install) {
+    if option.is_some(v.control) || option.is_some(v.run) || option.is_some(v.class_install) {
         return Ok(())
     }
     if let Some(class) = g.class {
         let c = class_record(h, class)? ?=> |_| Retiring
-        if !is_none(c.ending) {
+        if option.is_some(c.ending) {
             return Error(Retiring)
         }
-        if !is_none(c.pending) {
+        if option.is_some(c.pending) {
             if operator {
                 return Error(Busy(0u64))
             }
@@ -732,7 +734,7 @@ fn wake_cause(mut h: Host, name: String, cause: Cause, now: Now, mut out: List[l
             return Ok(())
         }
         if let Some(built) = c.image {
-            if !is_none(class_failure(h, name, built.selection.revision)?) {
+            if option.is_some(class_failure(h, name, built.selection.revision)?) {
                 return Error(Denied("the approved class template failed to install"))
             }
         }
@@ -832,12 +834,12 @@ fn apply_end(mut h: Host, name: String, g: GroupRow, gen: u64, e: launcher.End, 
         None => None
     }
     v.run = None
-    v.failed_before_ready = if is_none(ready_ns) {
+    v.failed_before_ready = if option.is_none(ready_ns) {
         Some(gen)
     } else {
         None
     }
-    let end_kind: operator.Lifecycle = if is_none(ready_ns) {
+    let end_kind: operator.Lifecycle = if option.is_none(ready_ns) {
         StartFailedLifecycle
     } else {
         StoppedLifecycle
@@ -1315,12 +1317,5 @@ fn fenced(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
     match catalog_roots(h, now.wall_ms / 1000u64) {
         Ok(roots) => list.push(mut out, Collect(clone(roots))),
         Error(_) => list.push(mut out, CollectAbort),
-    }
-}
-
-fn is_none[T](o: Option[T]) -> bool noalloc {
-    match o {
-        None => true,
-        Some(_) => false
     }
 }

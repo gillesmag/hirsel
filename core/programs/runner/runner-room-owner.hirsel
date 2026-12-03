@@ -179,7 +179,7 @@ fn room_owner_post(mut owner: RoomOwner, i: u64) {
     }
     let mut pen = take reserved
     room_post_pen(mut pen, owner.id, owner.link.relay)
-    if !pen.leaving || !pen.freed || none(pen.carrier) {
+    if !pen.leaving || !pen.freed || option.is_none(pen.carrier) {
         let _ = list.set(mut owner.pens, i, Some(take pen))
     }
 }
@@ -601,7 +601,7 @@ fn wire_room_message[G: send](s: WireSession[G], mut work: WireWork, sub: u32, t
     let mut rooms = take previous
     let mut named = Some(sub)
     let mut handled: Result[(), u16] = Ok(())
-    if none(sub_generation(s.seat.subs, sub)) {
+    if option.is_none(sub_generation(s.seat.subs, sub)) {
         named = None
         handled = wire_check_room_input(s, sub)
     }
@@ -714,5 +714,5 @@ fn wire_room_offer[C: send](mut st: WireRow[C]) -> bool waits {
     list.append(mut data, framed.data)
     st.turn.output.unit = Some(RoomUnit(take framed))
     wire_hand_unit(mut st, take data, true, 0u64)
-    !none(st.turn.output.done)
+    option.is_some(st.turn.output.done)
 }

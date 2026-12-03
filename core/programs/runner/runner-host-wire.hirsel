@@ -382,7 +382,7 @@ fn host_rows(head: Sender[HeadInput], scratch: Dir, mut exported: Option[store.E
                     Capacity] {
                     Ok(AbortCutover(clone(attempt), None, take done))
                 })
-                if none(stopped) {
+                if option.is_none(stopped) {
                     return Error(AttemptBusy)
                 }
                 Ok(row_reply(RowsReset))

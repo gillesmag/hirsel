@@ -34,8 +34,8 @@ fn claim_recovery_bytes(n: u64) -> Option[u64] {
 }
 
 fn recovery_inbox_slot() -> u64 {
-    option.unwrap(charge.channel(bytes[HeadInput], 1)) - option.unwrap(charge.channel(
-        bytes[HeadInput], 0))
+    option.unwrap(charge.channel(bytes[HeadInput], 1)) - option.unwrap(
+        charge.channel(bytes[HeadInput], 0))
 }
 
 fn set_claim_member(mut queue: ClaimQueue, key: Bytes, member: ClaimMember) {
@@ -60,8 +60,8 @@ fn enqueue_recovery(mut queue: ClaimQueue, key: Bytes) {
     let sequence = queue.next_sequence
     queue.next_sequence += 1
     let previous = replace(mut queue.fifo, std.omap.new())
-    let (take fifo, _) = std.omap.insert_owned(mut queue.stamps, take previous, sequence, clone(
-        key))
+    let (take fifo, _) = std.omap.insert_owned(mut queue.stamps, take previous, sequence,
+        clone(key))
     queue.fifo = take fifo
     set_claim_member(mut queue, key, ClaimMember(refusals: member.refusals, queued: Some(sequence)))
 }
@@ -175,8 +175,8 @@ fn startup_claims[G: send, H: shareable + inert + send](mut db: store.Db, reg: R
             return Error(KeyedOpDropped(take gone))
         }
         let name = claim_operation_name(gone.op) ?=> Store
-        return Error(KeyedOpDropped(store.DroppedClaimOp(op: take name,
-            last_expiry: gone.last_expiry)))
+        return Error(
+            KeyedOpDropped(store.DroppedClaimOp(op: take name, last_expiry: gone.last_expiry)))
     }
     let mut scan = store.open_claim_cursor(db)
     let mut queue = new_claim_queue(settings)
@@ -284,7 +284,7 @@ fn run_claim_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     let store.ClaimKey(caller: take caller, op: take op, ..) = take claim
     let initial = std.clock.deadline_after_ms(host.mono_ns(store.claim_clock(hd.db)),
         activation.deadline_ms)
-    let background = none(request)
+    let background = option.is_none(request)
     let mut waiters: List[Request] = list.new()
     let deadline = if let Some(take first) = take request {
         let at = first.deadline
@@ -301,27 +301,29 @@ fn run_claim_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H],
         _ => false,
     }
     if live {
-        let plan = store.Plan(n_e: activation.n_e, s_e: activation.s_e, reply_max: order.min(
-            admitted_max, entry_reply_max(hd.r, entry) - DONE_POSITION_BYTES), trace: None)
+        let plan = store.Plan(n_e: activation.n_e, s_e: activation.s_e,
+            reply_max: order.min(admitted_max, entry_reply_max(hd.r, entry) - DONE_POSITION_BYTES),
+            trace: None)
         reserve_event_turn(mut hd, entry)?
         let decision: Effect = match registered_entry(hd.r, entry) {
             Some(Checked(Transact(_, _, _, go))) => {
                 let handles = arc.share(hd.h)
-                OrdinaryDecision(store.serve_draft_scoped(mut hd.db, store.keyed_completion(
-                    take completion, plan.reply_max), plan, scoped fn(mut draft: store.BodyDraft,
-                    writes: store.WriteIndexes) -> Result[Bytes, Bytes] {
+                OrdinaryDecision(store.serve_draft_scoped(mut hd.db,
+                    store.keyed_completion(take completion, plan.reply_max), plan, scoped fn(
+                    mut draft: store.BodyDraft, writes: store.WriteIndexes) -> Result[Bytes,
+                    Bytes] {
                     (go.serve)(mut draft, writes, handles, run.caller, None, run.arguments)
                 }))
             },
             Some(WriterOwned(Emitting(_, _, go))) if go.recovery == Recovered => {
                 let before = store.snapshot(hd.db)
-                let ran = (go.serve)(mut hd.db, store.keyed_completion(take completion,
-                    plan.reply_max), plan, writer_directory(go), hd.h, run.caller, None,
-                    mut run.arguments)
+                let ran = (go.serve)(mut hd.db,
+                    store.keyed_completion(take completion, plan.reply_max), plan,
+                    writer_directory(go), hd.h, run.caller, None, mut run.arguments)
                 EventDecision(take before, take ran)
             },
-            _ => Unregistered(store.untried(store.keyed_completion(take completion,
-                plan.reply_max))),
+            _ => Unregistered(
+                store.untried(store.keyed_completion(take completion, plan.reply_max))),
         }
         return settle_claim_effect(mut hd, mut state, take run, take decision)
     }
@@ -341,7 +343,7 @@ fn recovery_turn[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     if !background {
         if let Some(take named) = dequeue_recovery(mut state.queue) {
             if let Some(take recovery) = store.recover_claim(hd.db, named)? {
-                if none(parked_claim_index(state, named)) {
+                if option.is_none(parked_claim_index(state, named)) {
                     run_claim_recovery(mut hd, mut state, take named, take recovery, None)?
                 }
             } else {
@@ -383,8 +385,8 @@ fn start_keyed_request[G: send, H: shareable + inert + send](mut hd: Head[G, H],
         let Some(raw_key) = view request.claim else {
             fail("runner: keyed request has no claim key")
         }
-        store.ClaimKey(op: claim_operation(claim_origin(hd.db), request.key), caller: clone(
-            request.caller), key: clone(raw_key))
+        store.ClaimKey(op: claim_operation(claim_origin(hd.db), request.key),
+            caller: clone(request.caller), key: clone(raw_key))
     }
     let answer = match store.admit_claim(mut hd.db, name, request.digest, request.arg,
         take offered) {
@@ -410,8 +412,8 @@ fn start_keyed_request[G: send, H: shareable + inert + send](mut hd: Head[G, H],
             let Some(take recovery) = store.recover_claim(hd.db, claim_address)? else {
                 fail("runner: newly admitted claim is open")
             }
-            run_claim_recovery(mut hd, mut state, take claim_address, take recovery, Some(
-                take request))
+            run_claim_recovery(mut hd, mut state, take claim_address, take recovery,
+                Some(take request))
         },
     }
 }

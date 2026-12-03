@@ -291,7 +291,7 @@ fn edge_plain_routes_by_host(r: Random, tasks: Tasks) -> Result[(), u64] waits {
     for extra in rejected {
         let mut invalid_rows: List[EdgeFeedRow] = clone(candidate_rows)
         list.push(mut invalid_rows, clone(extra))
-        if !none(accept_edge_candidate(mut serial, 3u64, option.unwrap(
+        if option.is_some(accept_edge_candidate(mut serial, 3u64, option.unwrap(
             encode_edge_routes(EdgeRoutesTable(catalog, position: 3u64,
             rows: take invalid_rows))))) || serial != 2u64 {
             return Error(5u64)
@@ -1680,7 +1680,7 @@ fn front_h2_status_101_resets_stream_only_and_keeps_siblings(tasks: Tasks) -> Re
     }
     let mut s_upgrade: Option[u64] = None
     let mut s_sibling: Option[u64] = None
-    while none(s_upgrade) || none(s_sibling) {
+    while option.is_none(s_upgrade) || option.is_none(s_sibling) {
         let Ok(A4FromFront(take msg)) = channel.receive_until(ev_rx, until) else {
             return Error("Place did not receive both concurrent Opens")
         }
@@ -1703,7 +1703,7 @@ fn front_h2_status_101_resets_stream_only_and_keeps_siblings(tasks: Tasks) -> Re
         option.unwrap(encode_front_output(Frames(take spans1, clone(resp_101)))), 16384u64))
     // Expect RST_STREAM(stream=1, code=HTTP_1_1_REQUIRED=0x0d) and NO GOAWAY.
     let mut got_reset_1: Option[u32] = None
-    while none(got_reset_1) {
+    while option.is_none(got_reset_1) {
         let Ok(f) = h2_law_read_frame(mut cli_r, until) else {
             return Error("client did not receive RST_STREAM for 101 stream")
         }
@@ -1767,7 +1767,7 @@ fn front_h2_status_101_resets_stream_only_and_keeps_siblings(tasks: Tasks) -> Re
         return Error("failed to send follow-up stream 5")
     }
     let mut s_after: Option[u64] = None
-    while none(s_after) {
+    while option.is_none(s_after) {
         let Ok(A4FromFront(take msg)) = channel.receive_until(ev_rx, until) else {
             return Error("Place did not receive follow-up stream 5 Open")
         }

@@ -333,7 +333,7 @@ fn front_conn_clear_away(mut client: FrontConnection) {
                 DirectWrite => true,
                 _ => false,
             }
-            direct_read && direct_write && none(rel.leg) && none(rel.lease)
+            direct_read && direct_write && option.is_none(rel.leg) && option.is_none(rel.lease)
         },
         None => false,
     }
@@ -462,7 +462,7 @@ fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writ
     if group.last_connection >= H2_SHARED_KEY_BIT - 1u64 {
         return false
     }
-    if none(group.h2) {
+    if option.is_none(group.h2) {
         let Ok(take made) = h2_front_pool_new(group.cfg.sockets_max) else {
             return true
         }
@@ -499,7 +499,8 @@ fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writ
     }
     let start_ns = host.mono_ns(group.clock)
     let binding = lease_binding(lease, attached)
-    let edge = if none(binding) && none(lease) && none(stop) && none(alt_svc) {
+    let edge = if option.is_none(binding) && option.is_none(lease) && option.is_none(stop) &&
+        option.is_none(alt_svc) {
         None
     } else {
         Some(box.new(H2ConnEdge(binding: take binding, lease: take lease, stop: take stop,
@@ -737,7 +738,7 @@ fn front_grant(mut group: FrontGroup, session: u64, grant: u64, out: Sender[Fron
     let Some(id) = front_connection_of(group, session) else {
         return true
     }
-    if !none(front_row_state(group, session)) {
+    if option.is_some(front_row_state(group, session)) {
         return front_row_credit(mut group, session, grant, out)
     }
     let Some(take held) = map.remove(mut group.connections, id) else {

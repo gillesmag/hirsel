@@ -337,7 +337,7 @@ fn invoke_trigger_transaction[G: send, H: shareable + inert + send](mut db: stor
     }
     let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None
     let ran: Result[store.Outcome[TriggerSettlement, TriggerBodyError], store.Error] =
-        if triggers.is_alarm(p) && !none(key) {
+        if triggers.is_alarm(p) && option.is_some(key) {
         let Some(run_alarm) = view r.settle_alarm else {
             return Error(Missing("schedule table selector"))
         }

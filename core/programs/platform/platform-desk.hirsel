@@ -29,7 +29,7 @@ fn desk_ask(mut h: Host, conn: u64, name: String, incarnation: Option[u64], pin:
         return
     }
     let v = vol_read(h, name)
-    if !is_none(v.backup) || !is_none(v.prep) || !is_none(v.cut) {
+    if option.is_some(v.backup) || option.is_some(v.prep) || option.is_some(v.cut) {
         refuse(mut h, conn, BusyClass, "a deploy or backup is in progress for this group")
         return
     }
@@ -37,10 +37,10 @@ fn desk_ask(mut h: Host, conn: u64, name: String, incarnation: Option[u64], pin:
         Some(Run(gen: gen, phase: Ready(_), ..)) => {
             let ask = h.next_desk
             h.next_desk += 1u64
-            map.insert(mut h.desks, ask, DeskWait(conn: conn, name: string.from(name),
-                incarnation: g.incarnation, gen: gen))
-            list.push(mut out, Command(child_of(name, g.incarnation, gen), HostDesk(ask,
-                DeskOperator, pin, clone(frame))))
+            map.insert(mut h.desks, ask,
+                DeskWait(conn: conn, name: string.from(name), incarnation: g.incarnation, gen: gen))
+            list.push(mut out, Command(child_of(name, g.incarnation, gen),
+                HostDesk(ask, DeskOperator, pin, clone(frame))))
         },
         Some(_) => refuse(mut h, conn, BusyClass, "the group's serving place is starting"),
         None => refuse(mut h, conn, ConflictClass,
@@ -87,8 +87,9 @@ fn desk_joined(newest: operator.LifecycleEvent, incarnation: u64, gen: u64, pin:
             }
             Some(DeskLifecycle(operator.DeskRead(collection: clone(read.collection),
                 plan: desk_plan(note.plan), pin: pin, frames: read.frames + 1u64,
-                rows: int.saturating_add(read.rows, note.rows), read_bytes: int.saturating_add(
-                read.read_bytes, note.read_bytes), refused: read.refused + failed)))
+                rows: int.saturating_add(read.rows, note.rows),
+                read_bytes: int.saturating_add(read.read_bytes, note.read_bytes),
+                refused: read.refused + failed)))
         },
         _ => None,
     }

@@ -212,14 +212,14 @@ fn stack_validate_routes(h: Host, roots: List[operator.StackRoot]) -> Result[(),
     let mut cursor = st(store.scan(rd, snap, h.t.groups, Unbounded, Unbounded)) ?=> |e| StackStore(
         take e)
     while let Some((name, g)) = st(store.next(rd, mut cursor)) ?=> |e| StackStore(take e) {
-        if is_none(g.class) {
+        if option.is_none(g.class) {
             stack_route(mut routes, name, g.incarnation, g.listen, g.fronts, h.policy.idle_ms)?
         }
     }
     let mut tenants: Map[String, u64] = map.new()
     for root in roots {
         let (_, subject, spec, create) = stack_intent(root)?
-        if !create || !is_none(group_row(h, subject.name) ?=> |e| StackStore(take e)) {
+        if !create || option.is_some(group_row(h, subject.name) ?=> |e| StackStore(take e)) {
             continue
         }
         if spec.store == "" || spec.tenant == "" || subject.name != spec.name {
@@ -274,7 +274,8 @@ fn stack_new_member(h: Host, name: String, root: operator.StackRoot, id: Bytes,
     let (predecessor, predecessor_recipe): (Option[operator.StackSelection], Bytes) =
         match group_row(h, subject.name) ?=> |e| StackStore(take e) {
         Some(g) => {
-            if create || !is_none(g.class) || !is_none(g.retiring) || registering(h, subject.name) {
+            if create || option.is_some(g.class) || option.is_some(g.retiring) || registering(h,
+                subject.name) {
                 return Error(StackConflict("\(subject.name) is not an available stack root"))
             }
             if !same_bindings(subject.name, g, spec) {
@@ -302,7 +303,8 @@ fn stack_new_member(h: Host, name: String, root: operator.StackRoot, id: Bytes,
     if !root.job {
         if let Some(BeginAsk(_, _, input, foreign, exec, _, _)) = operator.decode_ask(root.begin) {
             if let Ok(Some(g)) = group_row(h, subject.name) {
-                if !is_none(group_already_at(h, subject.name, g, input, foreign, exec, spec)) {
+                if option.is_some(group_already_at(h, subject.name, g, input, foreign, exec,
+                    spec)) {
                     already_at = true
                     candidate = clone(predecessor)
                 }
@@ -374,7 +376,7 @@ fn stack_save(mut h: Host, plan: operator.StackPlan) -> Result[operator.Answer, 
         return Ok(StackSavedAnswer(take digest))
     }
     if previous != plan.previous {
-        if is_none(plan.previous) {
+        if option.is_none(plan.previous) {
             if let Some(prior) = previous {
                 let mut open_prior = false
                 let prior_revision = stack_current(h, prior)?
@@ -504,7 +506,7 @@ fn stack_live(h: Host, name: String, selected: operator.StackSelection, public: 
 fn stack_selected(h: Host, name: String) -> Result[Option[operator.StackSelection],
     StackError] waits {
     match group_row(h, name) ?=> |e| StackStore(take e) {
-        Some(g) if list.len(g.assembly) != 0u64 && is_none(g.retiring) => Ok(
+        Some(g) if list.len(g.assembly) != 0u64 && option.is_none(g.retiring) => Ok(
             Some(stack_selection(h, name, g)?)),
         _ => Ok(None),
     }
@@ -579,8 +581,8 @@ fn stack_allow(h: Host, id: Bytes, canonical: Option[Bytes], approval: bool) -> 
         Some(r) => match r.status {
             Done(_) => return Ok(None),
             Open => {
-                if !is_none(admission_of(h, member.name, id)) || !is_none(
-                    deploy_of(h, member.name, id)) || !is_none(owner_of(h, id)) {
+                if option.is_some(admission_of(h, member.name, id)) || option.is_some(
+                    deploy_of(h, member.name, id)) || option.is_some(owner_of(h, id)) {
                     return Ok(None)
                 }
                 None
@@ -595,7 +597,7 @@ fn stack_allow(h: Host, id: Bytes, canonical: Option[Bytes], approval: bool) -> 
     if !stack_has(revision, id) {
         return Error(StackConflict("the child belongs to a superseded stack revision"))
     }
-    if approval || is_none(held_digest) {
+    if approval || option.is_none(held_digest) {
         stack_turn_limit(h, revision, member, id)?
         return Ok(None)
     }
@@ -746,7 +748,7 @@ fn stack_record_job(mut h: Host, digest: Bytes, id: Bytes, selection: operator.S
     }
     let row = stack_request(h, id)? ?=> |_| StackConflict("the job has no operator operation")
     if let Some(candidate) = member.candidate {
-        if is_none(candidate.generation) || plan_bytes(candidate) != plan_bytes(selection) {
+        if option.is_none(candidate.generation) || plan_bytes(candidate) != plan_bytes(selection) {
             return Error(StackConflict("job evidence names a different candidate"))
         }
     } else {
@@ -802,7 +804,7 @@ fn stack_installed_receipt(mut tx: store.Tx, t: Tables, name: String, id: Bytes,
         return Ok(())
     }
     let mut member = found
-    if is_none(member.candidate) {
+    if option.is_none(member.candidate) {
         if let Some(RegisterAsk(_, _, _, _, _, _, _)) = operator.decode_ask(row.begin) {
             st(store.put(mut tx, t.stack_genesis, row.group.incarnation, clone(id)))?
         }
@@ -920,7 +922,8 @@ fn stack_rollback(h: Host, digest: Bytes) -> Result[operator.Answer, StackError]
                     "root \(member.name) is no longer registered")),
             },
             Some(g) => {
-                if !is_none(g.class) || !is_none(g.retiring) || registering(h, member.name) {
+                if option.is_some(g.class) || option.is_some(g.retiring) || registering(h,
+                    member.name) {
                     return Error(StackConflict("\(member.name) is not an available stack root"))
                 }
                 match target {

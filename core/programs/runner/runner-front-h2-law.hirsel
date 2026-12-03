@@ -230,7 +230,7 @@ fn run_a4_mock_place(take job: A4PlaceJob) -> A4PlaceReport waits {
             },
             A4WorkFinished(session, honest) => {
                 live -= 1u64
-                let aborted = !none(map.remove(mut closed_by_front, session))
+                let aborted = option.is_some(map.remove(mut closed_by_front, session))
                 if aborted || !honest {
                     let _ = write_front_frame(mut output,
                         option.unwrap(encode_front_output(Close(session, 0u16))), 16384u64)
@@ -1375,7 +1375,7 @@ fn drain_place_wait(events: Receiver[A4PlaceEvent], mut p: DrainPlace, deadline:
 fn drain_await_open(events: Receiver[A4PlaceEvent], mut p: DrainPlace, id: u32, deadline: u64) ->
     bool waits {
     while !map.contains(p.sessions, id) {
-        if none(drain_place_wait(events, mut p, deadline)) {
+        if option.is_none(drain_place_wait(events, mut p, deadline)) {
             return false
         }
     }
@@ -1658,7 +1658,7 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
     let deadline = stop_at + budget_ns
     result.unwrap(channel.send(stop443_tx, deadline))
     result.unwrap(channel.send(stop80_tx, deadline))
-    while list.len(heard.goaways) < 1u64 || none(heard.ping) {
+    while list.len(heard.goaways) < 1u64 || option.is_none(heard.ping) {
         if !drain_read(mut cr, clock, mut heard, deadline) {
             return Error(
                 h2_law_why("first GOAWAY and its PING did not arrive before D", seed, 0u64))
@@ -1803,7 +1803,7 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
     // The connection closes: once drained, or at D with a handler still running.
     while drain_read(mut cr, clock, mut heard, deadline + 1000000000u64) {}
     let closed_at = host.mono_ns(clock)
-    let emptied = final_at < deadline && none(straggler)
+    let emptied = final_at < deadline && option.is_none(straggler)
     if closed_at > deadline || (emptied && closed_at >= deadline) {
         return Error(h2_law_why("connection did not close once drained, or by D", seed, closed_at -
             stop_at))
@@ -1815,7 +1815,7 @@ fn run_drain_seed(tasks: Tasks, r: Random, e: Edge, roots: Bytes, seed: u64) -> 
     }
     // Let anything still on its way to the Place arrive, then read the Place's record.
     let settle_by = int.saturating_add(host.mono_ns(clock), 5000000u64)
-    while !none(drain_place_wait(events, mut place, settle_by)) {}
+    while option.is_some(drain_place_wait(events, mut place, settle_by)) {}
     if place.stray != 0u64 {
         return Error(
             h2_law_why("Place was opened for a path no client asked for", seed, place.stray))

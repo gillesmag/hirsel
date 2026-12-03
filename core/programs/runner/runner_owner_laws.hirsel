@@ -295,8 +295,8 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
     let Some(ninth) = selected_room_grant(grants.current, 3u64, 9u32) else {
         return Error(9u64)
     }
-    if unsubscribed != 2u64 || !subscribed || list.len(group.rows) != 8u64 || !none(
-        seat_position(group, 0u32)) || !none(seat_position(group, 8u32)) || none(
+    if unsubscribed != 2u64 || !subscribed || list.len(group.rows) != 8u64 || option.is_some(
+        seat_position(group, 0u32)) || option.is_some(seat_position(group, 8u32)) || option.is_none(
         seat_position(group, 9u32)) || ninth.grant != Join || terminal_law_quota_used(
         mut ctx.seat.subscription_room) != 8u64 {
         return Error(10u64)
@@ -514,7 +514,7 @@ fn waiter_set_not_installed_after_promotion(c: Clock, random: Random, tasks: Tas
         5000u64) ?=> |_| 1u64
     let leaving = room_law_socket(tasks, net, c, random, running, false)
     let observer = room_law_socket(tasks, net, c, random, running, false)
-    if none(room_law_you(leaving)) || none(room_law_you(observer)) {
+    if option.is_none(room_law_you(leaving)) || option.is_none(room_law_you(observer)) {
         return Error(2u64)
     }
     let waiter = room_law_socket(tasks, net, c, random, running, false)
@@ -597,7 +597,7 @@ fn direct_destination_survives_full_block(c: Clock, random: Random, tasks: Tasks
     let Some(p3) = room_law_you(second) else {
         return Error(4u64)
     }
-    if none(room_law_you(other)) {
+    if option.is_none(room_law_you(other)) {
         return Error(5u64)
     }
     let msg = room_law_bytes(32764u64, 0x55u8)
@@ -919,7 +919,7 @@ fn roster_diffs_served_under_sustained_messages(trace_sink: Telemetry) -> Result
             trace_sink)
         list.push(mut senders, take sender)
     }
-    if none(room_law_flush_once(mut relay, rounds, id, mut receiver)) {
+    if option.is_none(room_law_flush_once(mut relay, rounds, id, mut receiver)) {
         return Error(1u64)
     }
     let state = room_law_bytes(8188u64, 0x31u8)
@@ -962,7 +962,7 @@ fn room_decode_capacity_reports_loss(c: Clock, random: Random, tasks: Tasks, net
     let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink),
         5000u64) ?=> |_| 1u64
     let sender = room_law_socket(tasks, net, c, random, running, true)
-    if none(room_law_you(sender)) {
+    if option.is_none(room_law_you(sender)) {
         return Error(2u64)
     }
     let mut raw_value: Bytes = list.with_capacity(8192u64)
@@ -1291,7 +1291,7 @@ fn front_group_routes_pipelined_http_and_upgrade(n: Net, c: Clock, tasks: Tasks)
                 _ => return Error(150u64 + i),
             },
         }
-        if id != i + 1u64 || key != keys[i] || none(front_address(peer)) || method !=
+        if id != i + 1u64 || key != keys[i] || option.is_none(front_address(peer)) || method !=
             string.as_bytes(declarations[key].0) || uri != string.as_bytes(declarations[key].1) {
             return Error(2u64)
         }

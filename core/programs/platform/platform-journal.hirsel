@@ -20,7 +20,8 @@ fn journal_bind(mut h: Host, child: launcher.Child, place: u64, observed: Option
             generated, store.copy_env(t)), fn(mut tx, env) -> Result[store.StoreId, Refused] {
             let g = st(store.fetch(tx, env.4.groups, env.0.name))? ?=> |_| Unknown
             let a = st(store.fetch(tx, env.4.assignments, env.0.name))? ?=> |_| Unknown
-            if g.incarnation != env.0.incarnation || a.place != env.1 || !is_none(g.retiring) {
+            if g.incarnation != env.0.incarnation || a.place != env.1 || option.is_some(
+                g.retiring) {
                 return Error(Denied("journal assignment changed"))
             }
             let observation: Option[journal_wire.Observation] = clone(env.2)
@@ -38,7 +39,7 @@ fn journal_bind(mut h: Host, child: launcher.Child, place: u64, observed: Option
                     verified.id
                 },
                 _ => {
-                    if !is_none(row_claim(g)) {
+                    if option.is_some(row_claim(g)) {
                         return Error(Denied("journal attachment needs its existing StoreId"))
                     }
                     env.3
@@ -54,7 +55,7 @@ fn journal_bind(mut h: Host, child: launcher.Child, place: u64, observed: Option
                     return Error(Denied("journal StoreId changed"))
                 }
             }
-            if is_none(a.journal_store) {
+            if option.is_none(a.journal_store) {
                 let mut row = a
                 row.journal_store = Some(id)
                 st(store.put(mut tx, env.4.assignments, env.0.name, row))?
@@ -68,7 +69,7 @@ fn journal_bind(mut h: Host, child: launcher.Child, place: u64, observed: Option
     // launcher still carries its old empty envelope. Refuse it and let the next
     // generation take the freshly recorded Continue.
     if let Some(head) = observed {
-        if is_none(head.origin) && journal_adopt_genesis(mut h, child.group, place, id, gen,
+        if option.is_none(head.origin) && journal_adopt_genesis(mut h, child.group, place, id, gen,
             head.pair)? {
             synced(mut h)?
             return Error(Busy(gen))
@@ -139,9 +140,9 @@ fn journal_adopt_genesis(mut h: Host, group: launcher.Group, place: u64, id: sto
                 return Ok(false)
             }
             if a.place != e.1 || a.journal_store != Some(e.2) || found.incarnation !=
-                e.0.incarnation || !is_none(found.retiring) || !is_none(found.store_claim) ||
-                list.len(found.moved) != 0 || (found.store_id != None && found.store_id != Some((
-                e.2.hi, e.2.lo))) {
+                e.0.incarnation || option.is_some(found.retiring) || option.is_some(
+                found.store_claim) || list.len(found.moved) != 0 || (found.store_id != None &&
+                found.store_id != Some((e.2.hi, e.2.lo))) {
                 return Ok(false)
             }
             let mut g = found
@@ -169,13 +170,13 @@ fn journal_close_claim(mut h: Host, store_id: store.StoreId, prefix: String, pai
         return Ok(None)
     }
     let live = vol_read(h, group.name)
-    if !is_none(live.run) || !is_none(live.cut) || !is_none(live.prep) {
+    if option.is_some(live.run) || option.is_some(live.cut) || option.is_some(live.prep) {
         return Ok(None)
     }
     let Some(row) = group_row(h, group.name)? else {
         return Ok(None)
     }
-    if !is_none(row.retiring) {
+    if option.is_some(row.retiring) {
         return Ok(None)
     }
     if let Some(take attempt) = janitor_attempt(h, group.name, pair)? {
@@ -272,7 +273,7 @@ fn journal_request(mut h: Host, session: u64, take request: journal_wire.Ask, ta
     }
     let response: journal_wire.Answer = match take request {
         Next => {
-            if !is_none(h.journal.active) || !is_none(h.journal.closing) || list.len(
+            if option.is_some(h.journal.active) || option.is_some(h.journal.closing) || list.len(
                 h.journal.offers) == 0 {
                 Idle
             } else {
@@ -317,7 +318,7 @@ fn journal_request(mut h: Host, session: u64, take request: journal_wire.Ask, ta
             }
         },
         Closing(id, prefix, pair, origin) => {
-            if !is_none(h.journal.closing) || !is_none(h.journal.active) {
+            if option.is_some(h.journal.closing) || option.is_some(h.journal.active) {
                 Claim(None)
             } else {
                 match journal_close_claim(mut h, id, prefix, pair, origin) {

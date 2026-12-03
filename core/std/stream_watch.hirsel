@@ -66,8 +66,8 @@ pub fn spawn_monitor[E: send](tasks: Tasks, take half: ReadHalf, remaining: u64,
 pub fn spawn_alarm[E: send](tasks: Tasks, c: Clock, start: u64, period: u64, pre_head: u64,
     take inbox: Sender[E], notify: fn(take stream.Delivery) -> E) -> Task[()] {
     let run: fn(take Alarm[E]) waits = alarm
-    task.spawn(tasks, bytes 4096u64, Alarm(clock: c, from: start, interval: period, pre_head,
-        inbox: take inbox, notify), run)
+    task.spawn(tasks, bytes 4096u64,
+        Alarm(clock: c, from: start, interval: period, pre_head, inbox: take inbox, notify), run)
 }
 
 /// A Place-owned authority reader answers against its latest committed state.
@@ -86,10 +86,7 @@ pub fn release_guard(service: Sender[Probe], take key: Bytes) -> Guard {
 }
 
 pub fn guarded(check: Option[Guard]) -> bool noalloc {
-    if let Some(_) = view check {
-        return true
-    }
-    false
+    option.is_some(check)
 }
 
 pub const PROBE_BYTES: u64 = 4096
@@ -125,8 +122,8 @@ pub type Verdict: send = Live | Revoked | Unanswered
 
 fn ask_reader(check: Guard, c: Clock) -> Verdict waits {
     let (reply, answer): (Sender[bool], Receiver[bool]) = channel.new(1u64)
-    if let Error(_) = channel.try_send(check.service, Probe(key: arc.share(check.key),
-        reply: take reply)) {
+    if let Error(_) = channel.try_send(check.service,
+        Probe(key: arc.share(check.key), reply: take reply)) {
         return Unanswered
     }
     match channel.receive_until(answer, At(c, clock.deadline_after_ms(host.mono_ns(c), 100u64))) {
@@ -175,8 +172,8 @@ pub fn poll(check: Option[Guard], mut watch: Polled) -> Verdict noalloc {
             Error(_) => return Unanswered,
         }
     }
-    if let Error(_) = channel.try_send(g.service, Probe(key: arc.share(g.key),
-        reply: channel.sender(watch.reply))) {
+    if let Error(_) = channel.try_send(g.service,
+        Probe(key: arc.share(g.key), reply: channel.sender(watch.reply))) {
         return Unanswered
     }
     watch.asked = true

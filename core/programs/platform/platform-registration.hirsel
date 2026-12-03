@@ -5,7 +5,7 @@ fn next_registration(h: Host, cursor: Option[operator.RegistrationKey]) -> Resul
     let reader = st(store.reader(h.db, 0u64))?
     let snap = store.snapshot(h.db)
     let version = store.version(snap)
-    if !is_none(enrolled(h)) {
+    if option.is_some(enrolled(h)) {
         let mut classes: store.Bound[ClassId] = Unbounded
         let mut groups: store.Bound[String] = Unbounded
         let mut with_groups = true
@@ -20,39 +20,40 @@ fn next_registration(h: Host, cursor: Option[operator.RegistrationKey]) -> Resul
             None => (),
         }
         if with_groups {
-            let mut rows = st(store.scan(reader, snap, h.t.name_generations, take groups,
-                Unbounded))?
+            let mut rows = st(
+                store.scan(reader, snap, h.t.name_generations, take groups, Unbounded))?
             if let Some((name, _)) = st(store.next(reader, mut rows))? {
                 let mut facts: Option[operator.RegistrationFacts] = None
                 if let Some(g) = st(store.get(reader, snap, h.t.groups, name))? {
-                    if is_none(g.retiring) {
+                    if option.is_none(g.retiring) {
                         let parent = match g.class {
-                            Some(class) => Some(operator.RegisteredParent(hub: string.from(
-                                class.hub), param: string.from(class.param))),
+                            Some(class) => Some(operator.RegisteredParent(
+                                hub: string.from(class.hub), param: string.from(class.param))),
                             None => None,
                         }
                         facts = Some(RegisteredGroup(g.incarnation, take parent))
                     }
                 }
-                return Ok(RegistrationAnswer(Some(operator.RegistrationRow(at: GroupRegistration(
-                    string.from(name)), version, facts: take facts))))
+                return Ok(RegistrationAnswer(Some(operator.RegistrationRow(
+                    at: GroupRegistration(string.from(name)), version, facts: take facts))))
             }
         }
         let mut rows = st(store.scan(reader, snap, h.t.class_names, take classes, Unbounded))?
         if let Some((id, _)) = st(store.next(reader, mut rows))? {
             let mut facts: Option[operator.RegistrationFacts] = None
             if let Some(c) = st(store.get(reader, snap, h.t.classes, id))? {
-                if is_none(c.ending) {
+                if option.is_none(c.ending) {
                     let template: Option[Bytes] = match c.template {
                         FixedTemplate(recipe) => Some(clone(recipe)),
                         OpenTemplate(_) => None,
                     }
-                    facts = Some(RegisteredClass(take template, inline_head(sha256.hash(plan_bytes(
-                        c.grants)), 32u64), c.children))
+                    facts = Some(RegisteredClass(take template,
+                        inline_head(sha256.hash(plan_bytes(c.grants)), 32u64), c.children))
                 }
             }
-            return Ok(RegistrationAnswer(Some(operator.RegistrationRow(at: ClassRegistration(
-                string.from(id.hub), string.from(id.param)), version, facts: take facts))))
+            return Ok(RegistrationAnswer(Some(operator.RegistrationRow(
+                at: ClassRegistration(string.from(id.hub), string.from(id.param)), version,
+                facts: take facts))))
         }
     }
     Ok(RegistrationAnswer(None))

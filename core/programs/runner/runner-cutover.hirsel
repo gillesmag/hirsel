@@ -111,7 +111,7 @@ fn start_write_pause(mut pause: Option[WritePause], take work: CutoverWork, cont
     let attempt: Bytes = clone(work.request.attempt)
     if let Some(take previous) = replace(mut pause, None) {
         let mut active = take previous
-        if !none(active.work) {
+        if option.is_some(active.work) {
             pause = Some(take active)
             return Error(AttemptBusy)
         }
@@ -172,7 +172,7 @@ fn pause_progress[G: send, H: shareable + inert + send](mut head: Head[G, H], mu
     let work = replace(mut active.work, None)
     let CutoverWork(request: take request, result_to: take host_result) = option.unwrap(take work)
     let activate_cut = scoped fn() -> bool {
-        if !none(drain_window(latest.read(control.window))) {
+        if option.is_some(drain_window(latest.read(control.window))) {
             return false
         }
         latest.publish(control.cut.root, arc.share(control.cut.started))

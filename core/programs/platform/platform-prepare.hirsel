@@ -28,7 +28,7 @@ fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.A
     }
     let serving = run_gen(h, name)
     let v = vol_read(h, name)
-    if !is_none(v.cut) || !is_none(v.prep) || !is_none(v.backup) {
+    if option.is_some(v.cut) || option.is_some(v.prep) || option.is_some(v.backup) {
         return Error(Busy(match serving {
             Some(gen) => gen,
             None => 0u64
@@ -39,12 +39,12 @@ fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.A
         store.run(mut h.db, None, (store.copy_env(assemble_ns), store.copy_env(assembly),
             store.copy_env(rollout), store.copy_env(fetch_ns), store.copy_env(image_digest),
             store.copy_env(name), store.copy_env(request), store.copy_env(shown), store.copy_env(g),
-            store.copy_env(serving), store.copy_env(t), h.policy.cutover_pause_ms, !is_none(
+            store.copy_env(serving), store.copy_env(t), h.policy.cutover_pause_ms, option.is_some(
             control)), fn(mut tx, call_env) -> Result[(launcher.Attempt, bool, u64), Refused] {
             let w = st(store.fetch(tx, call_env.10.wake, call_env.5))? ?=> |_| Unknown
             let (old_gen, prior_due): (u64, Option[Option[u64]]) = match w.wake {
                 Dirty(gen) if !call_env.12 && call_env.9 == Some(gen) => (gen, None),
-                Clean(due) if call_env.12 && is_none(call_env.9) => {
+                Clean(due) if call_env.12 && option.is_none(call_env.9) => {
                     let (_, gen) = mark_dirty(mut tx, call_env.10, call_env.5)?
                     (gen, Some(due))
                 },
@@ -94,7 +94,7 @@ fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.A
     let mode: launcher.Mode = DescribeMode(attempt)
     let describer = launcher.Child(group: group_of(name, g.incarnation),
         role: launcher.role_of(mode))
-    if !is_none(fetch_ns) {
+    if option.is_some(fetch_ns) {
         list.push(mut out, Release(attempt))
     }
     let helper = if let Some(selected) = view control {
@@ -109,7 +109,7 @@ fn prepare_release(mut h: Host, name: String, request: Option[(Bytes, launcher.A
         list.push(mut out, helper_launch(name, g, g.assembly, take mode))
         Some(take describer)
     }
-    let p = Prep(control: !is_none(control), attempt: attempt, retry_of: None,
+    let p = Prep(control: option.is_some(control), attempt: attempt, retry_of: None,
         incarnation: g.incarnation, old: old, assembly: clone(assembly), image: clone(image_digest),
         target: string.from(target), n_place: n_place, stage: Describing, describe: list.new(),
         release: list.new(), helper: take helper, aborting: false, discarded: None,
@@ -329,7 +329,7 @@ fn helper_done(mut h: Host, c: launcher.Child, succeeded: bool, why: String, mut
         Previewing(_) => prep_fail(mut h, name, take p, "preview ended without an answer: \(why)",
             true, mut out),
         Aborting(_, _) => prep_finish(mut h, name, take p),
-        _ => if is_none(p.rows) {
+        _ => if option.is_none(p.rows) {
             set_prep(mut h, name, Some(take p))
         } else {
             prep_fail(mut h, name, take p, "prepare child ended during catch-up", true, mut out)
@@ -345,7 +345,7 @@ fn prepare_reported(mut h: Host, name: String, take prep: Prep, head: u64, succe
     } else if succeeded && needs_decision(h, name, p.preview.triggers) {
         // RUNNER-SPEC §14.6 "No default": OLD's export is aborted once, nothing is
         // imported, and the request holds for the operator's decision on the report.
-        if !is_none(active_upgrade(h, name)) {
+        if option.is_some(active_upgrade(h, name)) {
             prep_fail(mut h, name, take p, "the trigger report is unsettled", true, mut out)
         } else {
             p.holding = true
@@ -386,7 +386,7 @@ fn prepare_reported(mut h: Host, name: String, take prep: Prep, head: u64, succe
 fn ready_to_cut(mut h: Host, name: String, take prep: Prep, head: u64, digest: Bytes, mut out: List[
     launcher.Request]) waits {
     let mut p = take prep
-    if !is_none(p.discarded) {
+    if option.is_some(p.discarded) {
         p.stage = Imported(head, clone(digest))
         set_prep(mut h, name, Some(take p))
     } else {
@@ -403,7 +403,7 @@ fn prep_placed(mut h: Host, name: String, take p: Prep, reply: runner.HostReply,
         handle_row_reply(mut h, name, take q, body, false, mut out)
         return
     }
-    if !is_none(q.rows) {
+    if option.is_some(q.rows) {
         if let PlaceRefused(why) = reply {
             prep_fail(mut h, name, take q, why, true, mut out)
             return
@@ -472,7 +472,7 @@ fn prep_placed(mut h: Host, name: String, take p: Prep, reply: runner.HostReply,
                 prep_fail(mut h, name, take q, "import: a malformed prepared digest", true, mut out)
             } else {
                 q.preview.migration = Some(migration_of(migration))
-                if !is_none(q.rows) {
+                if option.is_some(q.rows) {
                     advance_rows(mut h, name, take q, digest, false, mut out)
                 } else {
                     ready_to_cut(mut h, name, take q, head, digest, mut out)
@@ -601,7 +601,7 @@ fn handle_row_reply(mut h: Host, name: String, take prep: Prep, body: Bytes, chi
         (PrepareRunning(head), Some(RowsReady(take report)), true) => {
             p.preview.triggers = take report
             p.scanned = true
-            if is_none(p.rows) {
+            if option.is_none(p.rows) {
                 p.rows = Some(RowHistory(used: 0, pause_rows: h.policy.evolve_pause_rows,
                     rounds: h.policy.evolve_rounds, heat: list.new()))
             }
@@ -781,7 +781,7 @@ fn prep_pending(mut h: Host, name: String, take p: Prep, head: u64, digest: Byte
             d.outcome = Pending
             d.preview = clone(call_env.5.preview)
             pin_start(mut tx, call_env.4, g, c, d.assembly, call_env.3)?
-            let retried = !is_none(d.retry_of) || !is_none(d.row_history)
+            let retried = option.is_some(d.retry_of) || option.is_some(d.row_history)
             let pause_ms = d.cutover_pause_ms
             put_deploy(mut tx, call_env.4, call_env.1, d, StoreClass)?
             Ok((g, c, retried, pause_ms))
@@ -885,7 +885,7 @@ fn drift_failure(d: DeployRow, old_ended: bool) -> Option[String] {
         if history.used >= history.rounds {
             return Some(hot_lookup(history))
         }
-    } else if !is_none(d.retry_of) {
+    } else if option.is_some(d.retry_of) {
         return Some(string.from("drift"))
     }
     if old_ended {

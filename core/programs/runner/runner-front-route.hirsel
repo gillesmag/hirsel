@@ -185,13 +185,6 @@ fn serve_place_waiters(key: Bytes, entry: PlaceEntry, mut waiting: Map[Bytes, Pl
     }
 }
 
-fn has_place_host(seek: Option[Sender[Bytes]]) -> bool noalloc {
-    match seek {
-        Some(_) => true,
-        None => false,
-    }
-}
-
 fn ask_place_host(seek: Option[Sender[Bytes]], key: Bytes) -> bool {
     match seek {
         Some(host) => match channel.try_send(host, clone(key)) {
@@ -277,7 +270,7 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                     }
                 }
                 serve_place_waiters(key, entry, mut waiting)
-                let empty = none(entry.reader) && match entry.holder {
+                let empty = option.is_none(entry.reader) && match entry.holder {
                     NoHolder => true,
                     _ => false,
                 }
@@ -317,14 +310,14 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
             ResolvePlace(take key, reader, take reply) => {
                 let live = match map.get(places, key) {
                     Some(entry) => live_place(key, entry, reader),
-                    None if !none(reader) => Some(PlaceStopped),
+                    None if option.is_some(reader) => Some(PlaceStopped),
                     None => None,
                 }
                 if let Some(take answer) = live {
                     let _ = channel.try_send(reply, take answer)
                     continue
                 }
-                if !has_place_host(seek) {
+                if !option.is_some(seek) {
                     let _ = channel.try_send(reply, PlaceUnknown)
                     continue
                 }
@@ -693,7 +686,7 @@ fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn
     let Some(take routing) = share_front_routing(group.routing) else {
         return front_send(mut group, out, WriteLegOpened(request, None))
     }
-    if !role_reads(routing.role) || none(routing.key) || map.len(group.connections) >=
+    if !role_reads(routing.role) || option.is_none(routing.key) || map.len(group.connections) >=
         group.cfg.sockets_max || group.last_connection >= FRONT_H1_READ_BIT - 1u64 ||
         group.last_session >= FRONT_H1_READ_BIT - 1u64 {
         return front_send(mut group, out, WriteLegOpened(request, None))
@@ -721,7 +714,7 @@ fn begin_front_relay(mut group: FrontGroup, connection: u64, leg: LegId, take po
         return true
     }
     let mut client = take held
-    if !none(client.session) {
+    if option.is_some(client.session) {
         return false
     }
     match client.relay {
@@ -756,7 +749,7 @@ fn front_leg_connection(group: FrontGroup, leg: LegId) -> Option[u64] noalloc {
 // The accepting group owns the physical reply, including when a live destination is full.
 fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontIn]) -> bool waits {
     let RouteLeg(id, opening: take opening, orders: take orders, writes: take writes) = take leg
-    if !none(front_leg_connection(group, id)) {
+    if option.is_some(front_leg_connection(group, id)) {
         return false
     }
     let Some(route_key) = leg_route_key(group.index, opening.method, opening.uri) else {
@@ -793,8 +786,8 @@ fn admit_front_mux_leg(mut group: FrontGroup, take leg: MuxRouteLeg, out: Sender
     bool waits {
     let MuxRouteLeg(id, opening: take opening, peer: take mux_peer) = take leg
     if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection >=
-        FRONT_H1_READ_BIT - 1u64 || group.last_session >= FRONT_H1_READ_BIT - 1u64 || !none(
-        front_leg_connection(group, id)) {
+        FRONT_H1_READ_BIT - 1u64 || group.last_session >= FRONT_H1_READ_BIT - 1u64 ||
+        option.is_some(front_leg_connection(group, id)) {
         mux_peer_send_closed(take mux_peer)
         return true
     }
@@ -849,7 +842,7 @@ fn front_leg_session(group: FrontGroup, session: u64) -> bool noalloc {
     }
     match map.get(group.connections, id) {
         Some(client) => match view client.relay {
-            Some(rel) => !none(rel.leg),
+            Some(rel) => option.is_some(rel.leg),
             None => false,
         },
         None => false,
@@ -869,7 +862,7 @@ fn switch_front_leg(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -
         let Some(rel) = view client.relay else {
             return true
         }
-        if none(rel.leg) {
+        if option.is_none(rel.leg) {
             return true
         }
         if let Ok(()) = send_write_order(rel.writes, LegSwitched) {
@@ -889,7 +882,7 @@ fn retire_front_leg(mut group: FrontGroup, id: u64) -> bool {
         let Some(rel) = view client.relay else {
             return false
         }
-        if none(rel.leg) {
+        if option.is_none(rel.leg) {
             return false
         }
         let _ = send_write_order(rel.writes, LegDone)
@@ -921,7 +914,7 @@ fn release_front_legs(take away: List[(LegId, Sender[FrontEvent])]) waits {
 
 // RFC 6066 HostName uses DNS labels in ASCII without a trailing dot.
 pub fn edge_listener_valid(listen: String) -> bool {
-    !none(edge_listener_addr(listen))
+    option.is_some(edge_listener_addr(listen))
 }
 
 fn edge_listener_addr(listen: String) -> Option[Addr] {

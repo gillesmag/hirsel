@@ -321,7 +321,7 @@ fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secre
         row.draining = old.draining
         row.template_clock = old.template_clock
         class_keep_templates(mut tx, t, class, hub.tenant, old, mut row)?
-        if is_none(built) && same_class_template(old, line) {
+        if option.is_none(built) && same_class_template(old, line) {
             row.image = clone(old.image)
         }
     } else {
@@ -346,7 +346,7 @@ fn stage_class(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, sec
     request: Bytes) -> Result[(), Refused] {
     if let Some(found) = st(store.fetch(tx, t.classes, class))? {
         let mut c = found
-        if !is_none(c.ending) {
+        if option.is_some(c.ending) {
             return Error(Retiring)
         }
         if !is_open(line.template) && !same_class_template(c, line) {
@@ -394,7 +394,7 @@ fn live_classes(h: Host, hub: String) -> Result[List[(String, ClassRow)], Refuse
         if k.hub != hub {
             break
         }
-        if is_none(c.ending) {
+        if option.is_none(c.ending) {
             list.push(mut live, (string.from(k.param), clone(c)))
         }
     }
@@ -681,7 +681,7 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes, templ
             if let Some(_) = place_store(store.fetch(tx, env.3.name_generations, place))? {
                 return Error(Declined(PlaceGone))
             }
-            if !is_none(c.pending) {
+            if option.is_some(c.pending) {
                 return Error(Declined(PlaceUnavailable(Busy(0u64))))
             }
             if c.count >= c.children {
@@ -692,7 +692,7 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes, templ
             let mut dir = string.from(c.prefix)
             string.push(mut dir, "/")
             string.push(mut dir, place)
-            let author = if is_none(chosen) {
+            let author = if option.is_none(chosen) {
                 hub.author
             } else {
                 Untrusted
@@ -874,7 +874,7 @@ fn class_counts(h: Host, hub: String) -> Result[List[operator.ClassCount], Refus
 fn class_ending(h: Host, class: ClassId) -> bool waits {
     match store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.classes,
         class) {
-        Ok(Some(c)) => !is_none(c.ending),
+        Ok(Some(c)) => option.is_some(c.ending),
         _ => false
     }
 }

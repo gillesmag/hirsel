@@ -128,7 +128,7 @@ fn wire_reset_frame[G: send](mut s: WireSession[G], mut output: List[WireOutput]
     let mut local_marks: List[WireMark] = list.new()
     let all = replace(mut output, list.new())
     for take o in take all {
-        if o.external == External && none(reader_age) {
+        if o.external == External && option.is_none(reader_age) {
             list.push(mut output, take o)
             continue
         }
@@ -419,7 +419,7 @@ fn wire_take_output[G: send](s: WireSession[G], mut work: WireWork) -> Result[Op
         materialize_frame(materialize_outcomes(take pending_frame, take packed_done), tapes)
     }
     work.state.writes.sending = take marks
-    if source == EventRound && !none(check) {
+    if source == EventRound && option.is_some(check) {
         list.push(mut work.state.writes.sending,
             WireMark(kind: EventInstances(take instances), credit: None))
     }
@@ -516,9 +516,9 @@ fn wire_update[G: send](mut s: WireSession[G], mut work: WireWork, take upd: Upd
     let mut held_local: List[LocalDone] = list.new()
     let mut held_marks: List[WireMark] = list.new()
     let mut adjusted = take upd
-    if !none(work.state.writes.reader_named) {
+    if option.is_some(work.state.writes.reader_named) {
         let is_reader_reset = match view adjusted.content {
-            Some(Owe(body: Reset(reason), ..)) => !none(reason.reader_age_ms),
+            Some(Owe(body: Reset(reason), ..)) => option.is_some(reason.reader_age_ms),
             _ => false,
         }
         let drain_up_to: Option[u64] = if is_reader_reset {
@@ -578,8 +578,8 @@ fn wire_stage_update_with_held[G: send](mut s: WireSession[G], mut output: List[
     let mut marks: List[WireMark] = take held_marks
     let mut local_marks: List[WireMark] = list.new()
     let mut packed_rows: List[EncodedDone] = list.new()
-    let pack = none(content) && list.len(done) == 0u64 && list.len(extra_groups) == 0u64 &&
-        all_encoded(answers)
+    let pack = option.is_none(content) && list.len(done) == 0u64 && list.len(extra_groups) ==
+        0u64 && all_encoded(answers)
     for take answer in answers {
         match take answer {
             LocalDelivery(id, take outcome, _) => {
@@ -600,7 +600,7 @@ fn wire_stage_update_with_held[G: send](mut s: WireSession[G], mut output: List[
     }
     let current = match content {
         Some(o) => if let Reset(reason) = o.body {
-            !none(reason.reader_age_ms) || s.seat.joined == Some(o.session)
+            option.is_some(reason.reader_age_ms) || s.seat.joined == Some(o.session)
         } else {
             s.seat.joined == Some(o.session)
         },

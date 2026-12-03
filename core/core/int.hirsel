@@ -1,4 +1,36 @@
 // Module `int` (SEM-1).
+pub const I8_MIN: i8 = -128
+
+pub const I8_MAX: i8 = 127
+
+pub const I16_MIN: i16 = -32768
+
+pub const I16_MAX: i16 = 32767
+
+pub const I32_MIN: i32 = -2147483648
+
+pub const I32_MAX: i32 = 2147483647
+
+pub const I64_MIN: i64 = -9223372036854775808
+
+pub const I64_MAX: i64 = 9223372036854775807
+
+pub const U8_MIN: u8 = 0
+
+pub const U8_MAX: u8 = 255
+
+pub const U16_MIN: u16 = 0
+
+pub const U16_MAX: u16 = 65535
+
+pub const U32_MIN: u32 = 0
+
+pub const U32_MAX: u32 = 4294967295
+
+pub const U64_MIN: u64 = 0
+
+pub const U64_MAX: u64 = 18446744073709551615
+
 pub fn wrapping_add[T: integer](a: T, b: T) -> T noalloc
 
 pub fn wrapping_sub[T: integer](a: T, b: T) -> T noalloc
@@ -215,7 +247,7 @@ pub fn radix_digits(n: u64, radix: u32, mut digits: Inline[u8, 64]) -> u64 noall
 const DECIMAL_PAIRS: Inline[(u8, u8), 100] = decimal_pairs()
 
 fn decimal_pairs() -> Inline[(u8, u8), 100] noalloc {
-    let mut pairs: Inline[(u8, u8), 100] =[(b'0', b'0'); 100]
+    let mut pairs: Inline[(u8, u8), 100] = [(b'0', b'0'); 100]
     for i in 0u8 .. 100 {
         pairs[i] = (b'0' + i / 10, b'0' + i % 10)
     }

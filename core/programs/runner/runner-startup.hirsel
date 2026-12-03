@@ -109,7 +109,7 @@ fn serving_grant_refusal[G: send, H: shareable + inert + send, S: send, A: send]
     if let Some(take problem) = check_keyed_grants(made, cfg.grants) {
         return Some(take problem)
     }
-    check_grant_lists(made, cfg.grants, cfg.triggers, !none(cfg.wire))
+    check_grant_lists(made, cfg.grants, cfg.triggers, option.is_some(cfg.wire))
 }
 
 // One registration handed to its tasks: the Template and room sizes every sizing and grant
@@ -449,7 +449,7 @@ fn bound_handoff[G: send, H: shareable + inert + send](mut table: BoundTable[G, 
                 reader = Some(Query(n, s, take q))
             },
             Transact(n, s, take check, take drafts) => {
-                let local = !none(drafts.local)
+                let local = option.is_some(drafts.local)
                 writer = Some(Transact(n, s, take check, installed_writes(handle, ordinal, local)))
             },
             Fenced(n, s, _) => {

@@ -851,7 +851,7 @@ fn prepare_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admi
 
 fn validate_call[G: send, H: shareable + inert + send](r: Registry[G, H], a: Admitted, key: Bytes,
     arg: Bytes, relative: u64) -> Result[u64, Refusal] {
-    let known = !none(registered_ordinal(r, key))
+    let known = option.is_some(registered_ordinal(r, key))
     if !known && !map.contains(r.t.gone, key) {
         return Error(NoEntry)
     }
@@ -904,7 +904,7 @@ fn prepare_local_send(a: Admitted, reply_max: u64, take key: Bytes, take arg: By
 
 fn prepared_request(lease: HeadLease, take seed: Option[Arc[OwnerNumber]], take prepared: Send,
     take from: Origin) -> HeadIn {
-    let stream = if none(prepared.claim) {
+    let stream = if option.is_none(prepared.claim) {
         result.unwrap(store.stream_key_bytes(prepared.stream))
     } else {
         list.new()

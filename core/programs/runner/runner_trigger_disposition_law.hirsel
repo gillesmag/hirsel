@@ -102,12 +102,12 @@ fn disposition_admit(mut tx: store.Tx, env: (DispositionHandles, DispositionKind
             Invocation
         }
         let id = match env.1 {
-            Interval => schedule.every(mut tx, env.0 .calendar, choices, name, 60000u64, target,
+            Interval => schedule.every(mut tx, env.0.calendar, choices, name, 60000u64, target,
                 take work) ?=> |_| (),
-            Calendar => schedule.cron(mut tx, env.0 .calendar, choices, name, "* * * * *", 0,
-                target, take work) ?=> |_| (),
-            other => triggers.write_for(mut tx, env.0 .pending, choices, target, schedule.Tick(
-                name: clone(name), anchor: 120000u64), if other == Timed {
+            Calendar => schedule.cron(mut tx, env.0.calendar, choices, name, "* * * * *", 0, target,
+                take work) ?=> |_| (),
+            other => triggers.write_for(mut tx, env.0.pending, choices, target,
+                schedule.Tick(name: clone(name), anchor: 120000u64), if other == Timed {
                 At(120000u64)
             } else {
                 AfterCommit
@@ -120,8 +120,8 @@ fn disposition_admit(mut tx: store.Tx, env: (DispositionHandles, DispositionKind
 
 fn disposition_attempt(mut db: store.Db, h: DispositionHandles, id: triggers.Id, emitting: bool,
     steps: u64) -> TriggerDraft waits {
-    let p = option.unwrap(result.unwrap(triggers.pending_at(result.unwrap(store.reader(db, 0)),
-        store.snapshot(db), h.pending, id)))
+    let p = option.unwrap(result.unwrap(
+        triggers.pending_at(result.unwrap(store.reader(db, 0)), store.snapshot(db), h.pending, id)))
     let mut reg: Registry[(), DispositionHandles] = registry()
     use_schedule_tables(mut reg, fn(handles: DispositionHandles) -> schedule.Tables {
         clone(handles.calendar)
@@ -131,8 +131,8 @@ fn disposition_attempt(mut db: store.Db, h: DispositionHandles, id: triggers.Id,
             EventLimits(count: 1, byte_count: 1024), 1048576u64, steps))
         result.unwrap(prepare_event_writers(mut reg))
     } else {
-        result.unwrap(transact_recovered(mut reg, code.describe(disposition_plain), 1048576u64,
-            steps))
+        result.unwrap(
+            transact_recovered(mut reg, code.describe(disposition_plain), 1048576u64, steps))
     }
     let (take choices, _) = disposition_entries(emitting)
     let config = trigger_law_config(take choices)
@@ -170,7 +170,7 @@ fn disposition_verify(db: store.Db, h: DispositionHandles, ids: List[triggers.Id
             if let Ok(Error(120000u64)) = std.codec.decode(codec, raw) {} else {
                 fail("lost domain reply")
             }
-            if !none(value) {
+            if option.is_some(value) {
                 fail("domain error published writes")
             }
         } else if name == "commit" || repaired {
@@ -181,7 +181,7 @@ fn disposition_verify(db: store.Db, h: DispositionHandles, ids: List[triggers.Id
                 fail("replayed or lost a settled effect")
             }
         } else {
-            if !none(outcome) || !none(value) {
+            if option.is_some(outcome) || option.is_some(value) {
                 fail("open order published writes or a terminal outcome")
             }
             let p = option.unwrap(result.unwrap(triggers.pending_at(r, snap, h.pending, id)))
@@ -224,7 +224,7 @@ fn disposition_verify(db: store.Db, h: DispositionHandles, ids: List[triggers.Id
     }
     let mut all = result.unwrap(triggers.scan_pending(r, snap, h.pending))
     while let Some(p) = result.unwrap(triggers.next_scanned(r, mut all)) {
-        if none(map.remove(mut expected, triggers.pending_id(p))) {
+        if option.is_none(map.remove(mut expected, triggers.pending_id(p))) {
             fail("unexpected live wake")
         }
     }
@@ -243,8 +243,8 @@ fn disposition_matrix(kind: DispositionKind, emitting: bool, tasks: Tasks, rando
     opening.settings.limits = Some(limits)
     let mut db = result.unwrap(store.open(tasks, dir, time, random, opening))
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, disposition_schema))
-    let armed = schedule_law_commit(store.run(mut db, None, (store.copy_env(h), kind, emitting),
-        disposition_admit))
+    let armed = schedule_law_commit(
+        store.run(mut db, None, (store.copy_env(h), kind, emitting), disposition_admit))
     result.unwrap(store.durable(mut db, armed.ticket))
     clock.set_wall(mut wall_hand, 120000u64)
     let names = disposition_names()
@@ -335,8 +335,8 @@ fn disposition_matrix(kind: DispositionKind, emitting: bool, tasks: Tasks, rando
 
 @test
 fn transactional_dispositions(tasks: Tasks, random: Random) -> Result[(), ()] waits {
-    for kind in[OnCommit, Timed, Interval, Calendar] {
-        for emitting in[false, true] {
+    for kind in [OnCommit, Timed, Interval, Calendar] {
+        for emitting in [false, true] {
             disposition_matrix(kind, emitting, tasks, random)
         }
     }

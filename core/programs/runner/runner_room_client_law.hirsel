@@ -66,7 +66,7 @@ fn client_take(mut relay: RoomRelay, rounds: Latest[RoundAt], mut watcher: RoomO
         if !client_agrees(relay, m) {
             return Error(code + 2u64)
         }
-    } else if image && !none(m.roster.revision) || !image && m.roster.revision != before {
+    } else if image && option.is_some(m.roster.revision) || !image && m.roster.revision != before {
         return Error(code + 3u64)
     }
     Ok(part)
@@ -641,7 +641,7 @@ fn room_law_join(mut relay: RoomRelay, rounds: Latest[RoundAt], mut owner: RoomO
     let (peers, _, grant) = settings
     let (take arg, message) = take named
     let mut free = 0u64
-    while !none(owner.pens[free]) {
+    while option.is_some(owner.pens[free]) {
         free += 1u64
     }
     let sub: u32 = int.narrow(free)

@@ -382,13 +382,6 @@ fn both_are(got: (u64, u64), a: u64, b: u64) -> bool {
     got.0 == a && got.1 == b
 }
 
-fn arrived(go: Option[Sender[()]]) -> bool {
-    match go {
-        Some(_) => true,
-        None => false,
-    }
-}
-
 // mint_per_call (v2.69 F7), bind_mint_per_bind's wire half (v2.70 F4), mint_step_bound
 // (F3) and mint_allowance_apart's fault and capacity halves (F1): each bind and each
 // granted call has its own mint, held uses take serials 1 and 2 at once, and a mint's
@@ -419,7 +412,7 @@ pub fn law_mint_per_use(mut log: MintLog, clock: Clock, random: Random, tasks: T
     let call_b = next_arrival(clock, arrivals)
     // Both sessions reached their held call, so both Hellos were welcomed; which first was
     // not seen.
-    if arrived(call_a) && arrived(call_b) {
+    if option.is_some(call_a) && option.is_some(call_b) {
         list.push(mut log, MintAnswer(bind_first, SawG))
         list.push(mut log, MintAnswer(bind_second, SawG))
     }
@@ -601,7 +594,7 @@ pub fn law_stop_in_flight_attempt(clock: Clock, random: Random, tasks: Tasks, ne
     let started = next_report(clock, reports) == 1201u64
     // The run is held in its body, so the stop finds it in flight.
     let held = next_arrival(clock, arrivals)
-    let in_flight = arrived(held)
+    let in_flight = option.is_some(held)
     let stopped = mn_ended(take serving)
     let _ = take held
     let _ = take modes

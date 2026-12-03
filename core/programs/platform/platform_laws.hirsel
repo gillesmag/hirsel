@@ -1509,7 +1509,7 @@ fn offline_is(d: Dir, c: Clock, id: Bytes, now: u64, want: Option[Bytes]) -> boo
             Some(w) => a == w,
             None => false
         },
-        Ok(Gone) => is_none(want),
+        Ok(Gone) => option.is_none(want),
         Error(_) => false
     }
 }
@@ -1608,11 +1608,11 @@ fn bind_then_admit(r: Rig, name: String) -> bool {
     let mut admit: Option[(u64, bool)] = None
     for i in 0u64 .. list.len(r.asked) {
         match r.asked[i] {
-            Bind(g, _) if g.name == name && is_none(bind) => {
+            Bind(g, _) if g.name == name && option.is_none(bind) => {
                 bind = Some(i)
             },
-            Admit(g, _, _, ap, _) if g.name == name && is_none(admit) => {
-                admit = Some((i, is_none(ap.old)))
+            Admit(g, _, _, ap, _) if g.name == name && option.is_none(admit) => {
+                admit = Some((i, option.is_none(ap.old)))
             },
             _ => (),
         }
@@ -1729,7 +1729,7 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut no: List[launcher.Event] = list.new()
     list.push(mut no, AdmissionFailed(r.a, Invalid("bad recipe")))
     feed(mut r, take no)
-    expect(is_failed(phase_on(r, bad), InvalidClass) && closed(r, "h") && is_none(
+    expect(is_failed(phase_on(r, bad), InvalidClass) && closed(r, "h") && option.is_none(
         must(group_row(r.h, "h"), "row")), "L51: a failed registration kept its group or listener")
     let _ = register_as(mut r, request_id(4u64), registration("h", "s3"))
     expect(admits(r) == 3u64, "L51: the name of a failed registration did not register again")
@@ -1742,7 +1742,7 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut no_old = 0u64
     for q in r.asked {
         if let Admit(g, _, _, ap, _) = q {
-            if g.name == "p" && is_none(ap.old) {
+            if g.name == "p" && option.is_none(ap.old) {
                 no_old += 1u64
             }
         }
@@ -1771,7 +1771,7 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
         _ => fail("L51: the first registration request was not Bind"),
     }
     feed(mut r, take failures)
-    expect(is_failed(status_of(mut r, failed_id), InvalidClass) && closed(r, "m") && is_none(
+    expect(is_failed(status_of(mut r, failed_id), InvalidClass) && closed(r, "m") && option.is_none(
         must(group_row(r.h, "m"), "row")), "L51: an unbound registration kept its group")
     unplug(mut r)
     Ok(())

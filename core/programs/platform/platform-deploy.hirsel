@@ -5,7 +5,7 @@ fn finish_ended_cut(mut h: Host, name: String, take cut: Cut, now: Now, mut out:
         undecided(mut h, name, take cut, mut out)
     } else if !cut.held && cut.old_ended && cut.opened {
         commit_cut(mut h, name, take cut, now, mut out)
-    } else if !cut.held && cut.old_ended && !is_none(cut.candidate_end) {
+    } else if !cut.held && cut.old_ended && option.is_some(cut.candidate_end) {
         undecided(mut h, name, take cut, mut out)
     } else {
         set_cut(mut h, name, Some(take cut))
@@ -31,7 +31,7 @@ fn install_new(mut tx: store.Tx, t: Tables, name: String, take g: GroupRow, take
 fn commit_cut(mut h: Host, name: String, take cut: Cut, now: Now, mut out: List[
     launcher.Request]) waits {
     let candidate = cut.candidate
-    let hub_cut = !is_none(active_upgrade(h, name))
+    let hub_cut = option.is_some(active_upgrade(h, name))
     let made = {
         let t = view h.t
         store.run(mut h.db, None,
@@ -60,7 +60,7 @@ fn commit_cut(mut h: Host, name: String, take cut: Cut, now: Now, mut out: List[
         list.push(mut out, serving_launch(name, installed, candidate, installed.activation,
             installed.assembly, cfg.idle_ms, Some(cut.old), Some(cut.activation), (None, false)))
     }
-    let routable = due_template_held(h, name) && is_none(installed.retiring)
+    let routable = due_template_held(h, name) && option.is_none(installed.retiring)
     if routable {
         if hub_cut && cut.opened {
             list.push(mut out, Command(clone(installed_child), HostStoreAccepted))
@@ -120,7 +120,7 @@ fn discard_cut(mut h: Host, name: String, g: GroupRow, take cut: Cut, now: Now, 
     list.push(mut out, cutover_ack(name, cut))
     list.push(mut out, Command(deploy_owner(name, g.incarnation, cut.old, cut.control),
         abort_command(cut.attempt, None)))
-    if !cut.control && is_none(cut.candidate_end) {
+    if !cut.control && option.is_none(cut.candidate_end) {
         list.push(mut out, Stop(child_of(name, g.incarnation, cut.candidate)))
     }
     set_cut(mut h, name, None)
@@ -188,7 +188,7 @@ fn drift(mut h: Host, name: String, g: GroupRow, take cut: Cut, now: Now, mut ou
         list.push(mut out, Stop(child_of(name, g.incarnation, c)))
     }
     list.push(mut out, Command(deploy_owner(name, g.incarnation, cut.old, cut.control),
-        HostExport(attempt_bytes(retry.attempt), is_none(retry.row_history))))
+        HostExport(attempt_bytes(retry.attempt), option.is_none(retry.row_history))))
     // A request row that cannot be read gives no fates, which can only hold the retry for
     // the operator, never settle a held run another way.
     let retry_held = match view retry.request {
@@ -256,8 +256,8 @@ fn cutover_result(mut h: Host, c: launcher.Child, attempt: launcher.Attempt,
         cut.attempt.lo {
         return
     }
-    let ack_old = cut.held && !is_none(cut.old_end)
-    let ack_new = cut.held && !is_none(cut.candidate_end)
+    let ack_old = cut.held && option.is_some(cut.old_end)
+    let ack_new = cut.held && option.is_some(cut.candidate_end)
     let candidate = child_of(name, cut.incarnation, cut.candidate)
     cut.held = false
     match reply {
@@ -299,7 +299,7 @@ fn admission_refusal(h: Host, name: String, g: GroupRow, d: Bytes, input: operat
     if let Some(_) = g.retiring {
         return Some((UnknownGroupClass, "the group is retiring"))
     }
-    if !is_none(g.class_template) {
+    if option.is_some(g.class_template) {
         return Some((DeniedClass, "the Hub chooses the open class child's template"))
     }
     if !sorted_unique(foreign) || !sorted_unique(exec) {
@@ -341,11 +341,11 @@ fn admission_refusal(h: Host, name: String, g: GroupRow, d: Bytes, input: operat
         }
     }
     let v = vol_read(h, name)
-    if !is_none(v.cut) || !is_none(v.prep) {
+    if option.is_some(v.cut) || option.is_some(v.prep) {
         return Some((BusyClass, "another deploy of the group is running"))
     }
     if let Some(adm) = v.admit {
-        if adm.request != d && !is_none(running_admission(v)) {
+        if adm.request != d && option.is_some(running_admission(v)) {
             return Some((BusyClass, "another deploy of the group is admitting"))
         }
     }
@@ -463,8 +463,8 @@ fn active_holds(mut h: Host, name: String, d: Bytes, now: Now) -> bool waits {
         Open => (),
         DrainingClasses => return true,
     }
-    if !is_none(admission_of(h, name, other)) || !is_none(deploy_of(h, name, other)) || !is_none(
-        owner_of(h, other)) {
+    if option.is_some(admission_of(h, name, other)) || option.is_some(deploy_of(h, name, other)) ||
+        option.is_some(owner_of(h, other)) {
         return true
     }
     if now.wall_ms < r.deadline_ms {
@@ -481,7 +481,7 @@ fn admit_request(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.A
     deadline_ms: u64, now: Now, mut out: List[launcher.Request]) waits {
     // A registering group has no place to wake: its admission has no OLD.
     let genesis = registering(h, name)
-    if !genesis && is_none(run_gen(h, name)) {
+    if !genesis && option.is_none(run_gen(h, name)) {
         if let Error(e) = wake_cause(mut h, name, Operator, now, mut out) {
             fail_request(mut h, d, class_of(e), refused_text(e))
             return
@@ -516,7 +516,7 @@ fn reattach(mut h: Host, conn: u64, d: Bytes, r: RequestRow, now: Now, mut out: 
         DrainingClasses => return,
         _ => (),
     }
-    if !is_none(admission_of(h, name, d)) || !is_none(deploy_of(h, name, d)) {
+    if option.is_some(admission_of(h, name, d)) || option.is_some(deploy_of(h, name, d)) {
         return
     }
     if now.wall_ms >= r.deadline_ms {
@@ -703,7 +703,7 @@ fn running_admission(v: Vol) -> Option[launcher.Attempt] {
 // under a fresh attempt.
 fn interrupted(mut h: Host, name: String) {
     let mut v = vol_read(h, name)
-    if is_none(running_admission(v)) {
+    if option.is_none(running_admission(v)) {
         return
     }
     let Some(adm) = replace(mut v.admit, None) else {

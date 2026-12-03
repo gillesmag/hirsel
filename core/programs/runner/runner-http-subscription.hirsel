@@ -624,7 +624,7 @@ fn serve_http_planned[G: send, H: shareable + inert + send, A: send](
         HttpConnectionRetirement[A]] {
         let mut state = make_state()
         http_enable_reads(mut state, http_read_endpoint(reads))
-        http_connection_plan(take state, !none(raw))
+        http_connection_plan(take state, option.is_some(raw))
     }
     let retire: scoped[view] fn() = fn() {
         let _ = try_input(reads.publisher, Drained)
@@ -730,11 +730,11 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
         if let HttpStream(delivery) = message {
             expired = expired || std.stream.expiry_wake(delivery)
         }
-        if expired && http_stream_open(ending) {
+        if expired && option.is_none(ending) {
             cause = Some(AuthExpired)
             ending = Some((end_at, EndWithExpiry))
         }
-        if awaiting_admit && http_stream_open(ending) {
+        if awaiting_admit && option.is_none(ending) {
             match channel.try_receive(owner.admit) {
                 Ok(Admit(who: id, round: take register)) => {
                     awaiting_admit = false
@@ -786,7 +786,7 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             },
             HttpStream(UnitDropped) => {
                 busy = false
-                if http_stream_open(ending) || matches_normal(ending) {
+                if option.is_none(ending) || matches_normal(ending) {
                     if let Some(register) = view owner.round {
                         version = latest.read(register).at
                     }
@@ -800,7 +800,7 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             HttpStream(Tick) => {
                 heartbeat = true
             },
-            HttpStream(Staged(take packet, at)) if now < pre_head && http_stream_open(ending) => {
+            HttpStream(Staged(take packet, at)) if now < pre_head && option.is_none(ending) => {
                 let HttpStreamSeed(route, path: take route_path, binding: selected,
                     caller: take caller, key: take key, arg: take arg, budget: limit,
                     expires_at_ms: _, at_least: floor) = result.unwrap((std.stream.managed_state(
@@ -826,7 +826,7 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                     },
                 }
             },
-            FromRunner(take notice) if http_stream_open(ending) => {
+            FromRunner(take notice) if option.is_none(ending) => {
                 if let Some(take frame) = http_frame(take notice) {
                     match take frame {
                         // The holder cannot reach the bookmark: a Reset (RUNNER-SPEC §16.3 R5).
@@ -872,13 +872,13 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             if lease == None {
                 return stream_close_cause(cause, Draining)
             }
-            if http_stream_open(ending) {
+            if option.is_none(ending) {
                 cause = Some(Draining)
                 ending = Some((std.order.min(end_at, stop_at), EndNormally))
             }
         }
         if lease == None && now >= pre_head && !busy && !matches_expiry(ending) {
-            if none(cause) {
+            if option.is_none(cause) {
                 cause = Some(TimedOut)
             }
             ending = Some((end_at, EndNormally))
@@ -887,13 +887,13 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             continue
         }
         if let Some(at) = lease {
-            if now >= at && http_stream_open(ending) {
+            if now >= at && option.is_none(ending) {
                 cause = Some(TimedOut)
                 ending = Some((end_at, EndNormally))
             }
         }
         let renderer = http_route_renderer(site.routes, binding)
-        if !busy && http_stream_open(ending) && list.len(batches) != 0u64 {
+        if !busy && option.is_none(ending) && list.len(batches) != 0u64 {
             if let Some(_) = renderer {
                 let at = batches[0u64].version
                 if std.stream_watch.revoked(guard, clock) || std.stream.auth_lapsed(clock,
@@ -1045,14 +1045,6 @@ fn stream_close_cause(latched: Option[CloseCause], observed: CloseCause) -> Clos
 fn http_stream_progress(owner: HttpOwner) {
     let _ = channel.try_send(owner.progress, ())
     let _ = try_input(owner.publisher, Drained)
-}
-
-fn http_stream_open(ending: Option[(u64, HttpStreamEnd)]) -> bool {
-    if let None = ending {
-        true
-    } else {
-        false
-    }
 }
 
 fn matches_expiry(ending: Option[(u64, HttpStreamEnd)]) -> bool noalloc {

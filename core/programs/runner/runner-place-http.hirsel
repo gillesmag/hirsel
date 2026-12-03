@@ -37,7 +37,7 @@ pub fn no_http_app() -> HttpApp[()] {
 
 // The routes the Place's Wire publishes ahead of its app routes.
 fn wire_route_count(c: WireConfig) -> u64 {
-    if none(c.site) {
+    if option.is_none(c.site) {
         3u64
     } else {
         5u64
@@ -258,7 +258,7 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](db: store.D
     }
     let session_slots = order.min(WIRE_OWNER_LIMIT,
         int.saturating_add(http.conns_max, http.streams_max))
-    let sessions = if none(reg.lifecycle) {
+    let sessions = if option.is_none(reg.lifecycle) {
         0u64
     } else {
         http_session_bytes(session_slots)
@@ -415,7 +415,7 @@ type HttpFunding: send {
 // supplied the value (`PlaceConfig.publisher_bytes`, `PlaceHttp.<key>`), else the operator
 // setting `place.<key>`.
 fn allowance_field(direct: Option[u64], owner: String, key: String) -> String {
-    let mut field = if none(direct) {
+    let mut field = if option.is_none(direct) {
         string.from("place.")
     } else {
         string.from(owner)

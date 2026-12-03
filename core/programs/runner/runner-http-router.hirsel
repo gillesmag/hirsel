@@ -85,7 +85,7 @@ fn previous_http_keys[G: send, H: shareable + inert + send](registered: Registry
     for entry in previous.exported {
         let key = entry_key(view entry.described.identity, entry.args_fp, entry.result_fp,
             entry.described.recovery)
-        if none(registered_ordinal(registered, key)) {
+        if option.is_none(registered_ordinal(registered, key)) {
             list.push(mut keys, (take key, entry.described.reply_max))
         }
     }
@@ -217,7 +217,7 @@ pub fn http_retirements[G: send, H: shareable + inert + send](db: store.Db, regi
     check_keyed_registrations(db, registered)?
     let mut policies: Map[Bytes, store.KeyedPolicy] = map.new()
     for (name, keyed) in registered.t.keyed {
-        if none(keyed.policy) {
+        if option.is_none(keyed.policy) {
             if let Some(take saved) = store.keyed_policy(db,
                 claim_operation(claim_origin(db), name)) ?=> Store {
                 map.insert(mut policies, clone(name), take saved)
@@ -295,7 +295,8 @@ fn http_router_with_policy[G: send, H: shareable + inert + send, A: send](regist
             let key = view saved.binding.entry
             if saved.binding.mode != Stream || http_has_op(registered.t.bindings,
                 saved.binding.op) || map.contains(registered.t.keyed,
-                string.as_bytes(saved.binding.op)) || !none(registered_ordinal(registered, key)) {
+                string.as_bytes(saved.binding.op)) || option.is_some(
+                registered_ordinal(registered, key)) {
                 continue
             }
             let index = find_binding_entry(prior.exported, key) ?=> |_| BindError(
@@ -449,7 +450,7 @@ fn http_credential(req: std.http.Request) -> Option[Bytes] {
 pub fn http_named_binding[G: send, H: shareable + inert + send, A: send](req: std.http.Request,
     state: HttpConnection[G, H, A]) -> Result[LiveBinding, HttpBindError] waits {
     let take credential = http_credential(req)
-    if none(credential) || none(state.wire) {
+    if option.is_none(credential) || option.is_none(state.wire) {
         return Error(BindingRefused(Rejected))
     }
     let identity = bind_http(state.wire, take credential, list.new(), state.random, state.clock,

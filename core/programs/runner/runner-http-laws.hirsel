@@ -977,8 +977,8 @@ fn subject_law_http(d: HttpLawDrive, addr: Addr) waits {
                 b"{\"refused\":\"subject_too_long\",\"limit\":64,\"actual\":255}"
             }
             for reply in [take auth, take expected, take claim] {
-                if reply.status != 400u16 || reply.body != oracle || reply.committed || !none(
-                    reply.retry_after) {
+                if reply.status != 400u16 || reply.body != oracle || reply.committed ||
+                    option.is_some(reply.retry_after) {
                     fail("Caller subject length did not give the same terminal HTTP 400")
                 }
             }

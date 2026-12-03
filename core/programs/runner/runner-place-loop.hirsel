@@ -214,8 +214,8 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                 None => 0u64
             }))
         } else if !place_expired(phase) {
-            if none(heading) && none(serving) && (!place_retiring(finishing) || serve_done !=
-                None) {
+            if option.is_none(heading) && option.is_none(serving) && (!place_retiring(finishing) ||
+                serve_done != None) {
                 if let Some(take problem) = replace(mut start_failure, None) {
                     return Error(take problem)
                 }
@@ -255,7 +255,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
             Some(take received_event) => take received_event,
             None => {
                 if let Some((take listener, take pub_to)) = replace(mut ready, None) {
-                    let measure_charge = !none(charge_probe)
+                    let measure_charge = option.is_some(charge_probe)
                     if let Some(take announce_probe) = replace(mut charge_probe, None) {
                         let _ = channel.try_send(announce_probe, PlaceChargeProbe(
                             serve: channel.sender(serve_to), publisher: share_post(pub_to),
@@ -285,7 +285,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
         match take life_input {
             StopRequested(sent) => {
                 // A stop channel closed with no stop sent drains as a stop, then ends StopLost.
-                if !sent && none(start_failure) {
+                if !sent && option.is_none(start_failure) {
                     start_failure = Some(StopLost)
                 }
                 if place_stopping(phase) {
@@ -298,7 +298,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                 }
                 let started = host.mono_ns(clock)
                 phase = DrainingPlace(was_online)
-                let idle_stop = !none(hold_head)
+                let idle_stop = option.is_some(hold_head)
                 fenced_drain = note_idle_stop(telemetry, idle, idle_stop)
                 let bounds = if idle_stop {
                     Stop(lag_ms: 0u64, grace_ms: stop_config.grace_ms)
@@ -372,7 +372,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                     app_sockets, sockets_max, front_generation, wire_config, tasks, clock,
                     shared_routes, head_to, status, watch, observer, mut current,
                     mut _attached_sessions, mut _front_owner, mut pending_app_front, mut ready,
-                    mut start_failure, !none(charge_probe), mut front_control)?
+                    mut start_failure, option.is_some(charge_probe), mut front_control)?
             },
             ServePrepared if !place_stopping(phase) => {
                 let start_message = match replace(mut hint_front, None) {
@@ -407,7 +407,7 @@ fn serve_place_loop(take seed: PlaceLoopSeed, on_ready: scoped fn(u64), start_se
                 let _ = channel.send(serve_to, ReplaceFront(box.new(take front)))
             },
             StoreAccepted(take done, reattach) => if awaiting_store {
-                replace_front = reattach && routes_to_readers && none(shared_routes)
+                replace_front = reattach && routes_to_readers && option.is_none(shared_routes)
                 awaiting_store = false
                 accept_answer = Some(take done)
                 let _ = channel.try_send(head_to, HeadContinue)

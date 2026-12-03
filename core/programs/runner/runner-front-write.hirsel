@@ -146,8 +146,8 @@ fn front_writer_enqueue(mut group: FrontGroup, id: u64, mut w: FrontConnWriter) 
 
 fn front_writer_maybe_idle(mut group: FrontGroup, mut w: FrontConnWriter) {
     let can_free = match view w.active {
-        Some(act) => none(act.current) && deque.len(act.pending) == 0u64 && none(act.leg) &&
-            !act.draining && front_http1_is_pass(act.encoding),
+        Some(act) => option.is_none(act.current) && deque.len(act.pending) == 0u64 &&
+            option.is_none(act.leg) && !act.draining && front_http1_is_pass(act.encoding),
         None => false,
     }
     if can_free {
@@ -171,7 +171,7 @@ fn front_writer_add_stream(mut group: FrontGroup, id: u64, take writer: WriteHal
     if !added {
         return false
     }
-    let edge = if none(stop) && none(alt_svc) {
+    let edge = if option.is_none(stop) && option.is_none(alt_svc) {
         None
     } else {
         Some(box.new((take stop, take alt_svc)))
@@ -203,7 +203,7 @@ fn front_writer_order(mut group: FrontGroup, id: u64, take order_in: ClientWrite
         return false
     }
     let mut w = take held
-    let had_active = !none(w.active)
+    let had_active = option.is_some(w.active)
     let mut act = match replace(mut w.active, None) {
         Some(take existing) => take existing,
         None => front_writer_new_active(),
@@ -224,7 +224,7 @@ fn front_writer_start_leg(mut group: FrontGroup, id: u64, leg_id: LegId, serial:
         return false
     }
     let mut w = take held
-    let had_active = !none(w.active)
+    let had_active = option.is_some(w.active)
     let mut act = match replace(mut w.active, None) {
         Some(take existing) => take existing,
         None => front_writer_new_active(),
@@ -478,7 +478,7 @@ fn front_writer_begin_order(mut group: FrontGroup, id: u64, mut w: FrontConnWrit
     Result[bool, ()] waits {
     let now = host.mono_ns(group.clock)
     let edge_stop = front_writer_stop(w)
-    let is_leg = !none(act.leg)
+    let is_leg = option.is_some(act.leg)
     let deadline = if is_leg {
         std.clock.deadline_after_ms(now, group.cfg.write_ms)
     } else {
@@ -491,7 +491,8 @@ fn front_writer_begin_order(mut group: FrontGroup, id: u64, mut w: FrontConnWrit
                 return Ok(false)
             }
             let alt = front_writer_alt_svc(w)
-            act.encoding = if !none(gzip) || !none(policy) || !none(alt) {
+            act.encoding = if option.is_some(gzip) || option.is_some(policy) || option.is_some(
+                alt) {
                 front_http1_start(gzip, take policy, take alt)
             } else {
                 FrontHttp1Pass
@@ -821,7 +822,7 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
     let mut healthy = true
     let mut more_work = false
     // Pop non-blocking metadata orders until we have a byte-emitting task or drain pending.
-    while none(act.current) && keep_open && healthy {
+    while option.is_none(act.current) && keep_open && healthy {
         let Some(take next_order) = deque.pop_front(mut act.pending) else {
             break
         }
@@ -834,7 +835,7 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
             },
         }
     }
-    if keep_open && healthy && !none(act.current) {
+    if keep_open && healthy && option.is_some(act.current) {
         let now = host.mono_ns(group.clock)
         match replace(mut act.current, None) {
             Some(TaskRaw(take data, at, deadline, take report, close_after, track_frames)) => {
@@ -854,7 +855,7 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
                             match front_writer_advance(mut group, mut w, mut act, n, out) {
                                 Ok(ok) => {
                                     keep_open = ok
-                                    more_work = ok && (!none(act.current) || deque.len(
+                                    more_work = ok && (option.is_some(act.current) || deque.len(
                                         act.pending) > 0u64)
                                 },
                                 Error(()) => {
@@ -888,7 +889,7 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
                             match front_writer_advance(mut group, mut w, mut act, n, out) {
                                 Ok(ok) => {
                                     keep_open = ok
-                                    more_work = ok && (!none(act.current) || deque.len(
+                                    more_work = ok && (option.is_some(act.current) || deque.len(
                                         act.pending) > 0u64)
                                 },
                                 Error(()) => {
@@ -999,8 +1000,8 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
                                             out) {
                                             Ok(ok) => {
                                                 keep_open = ok
-                                                more_work = ok && (!none(act.current) || deque.len(
-                                                    act.pending) > 0u64)
+                                                more_work = ok && (option.is_some(act.current) ||
+                                                    deque.len(act.pending) > 0u64)
                                             },
                                             Error(()) => {
                                                 healthy = false
@@ -1033,8 +1034,8 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
                                             out) {
                                             Ok(ok) => {
                                                 keep_open = ok
-                                                more_work = ok && (!none(act.current) || deque.len(
-                                                    act.pending) > 0u64)
+                                                more_work = ok && (option.is_some(act.current) ||
+                                                    deque.len(act.pending) > 0u64)
                                             },
                                             Error(()) => {
                                                 healthy = false
@@ -1068,7 +1069,7 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
         return h1_finish(mut group, id, out)
     }
     front_writer_maybe_idle(mut group, mut w)
-    if more_work && !none(w.active) {
+    if more_work && option.is_some(w.active) {
         front_writer_enqueue(mut group, id, mut w)
     }
     map.insert(mut group.h1_writers, id, take w)
@@ -1135,7 +1136,7 @@ fn front_writer_stream_writable(mut group: FrontGroup, id: u64, committed: u64, 
         return h1_finish(mut group, id, out)
     }
     front_writer_maybe_idle(mut group, mut w)
-    if !none(w.active) {
+    if option.is_some(w.active) {
         front_writer_enqueue(mut group, id, mut w)
     }
     map.insert(mut group.h1_writers, id, take w)
@@ -1261,7 +1262,7 @@ fn front_writer_remove(mut group: FrontGroup, id: u64, notify_leg: bool) waits {
             group.blocked_writers -= 1u64
         }
     }
-    if !none(active) {
+    if option.is_some(active) {
         if group.active_writers > 0u64 {
             group.active_writers -= 1u64
         }
@@ -1608,13 +1609,13 @@ fn front_write_leg_ready(mut group: FrontGroup, id: u64, session: u64, received:
     let Some(take to) = take to_opt else {
         w.sink = SharedStreamWrite(false)
         // Not registered in SharedReceive; drop via map without calling shared_remove_writer.
-        if !none(w.active) && group.active_writers > 0u64 {
+        if option.is_some(w.active) && group.active_writers > 0u64 {
             group.active_writers -= 1u64
         }
         return finish_front_client(mut group, id, out)
     }
     w.sink = LocalClientWrite(take to)
-    if !none(w.active) {
+    if option.is_some(w.active) {
         front_writer_enqueue(mut group, id, mut w)
     }
     map.insert(mut group.h1_writers, id, take w)

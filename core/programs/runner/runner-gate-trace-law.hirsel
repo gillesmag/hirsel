@@ -375,7 +375,7 @@ fn gt_run(tasks: Tasks, clock: Clock, random: Random, seed: u64, trace_sink: Tel
                 gt_deliver(mut rig, lease, mut t, mut c, pick)
             }
         } else if roll < 70 {
-            if !flight && !none(rig.head.last) {
+            if !flight && option.is_some(rig.head.last) {
                 flight = gt_seal(mut rig, mut t, mut c)
             }
         } else if roll < 86 {

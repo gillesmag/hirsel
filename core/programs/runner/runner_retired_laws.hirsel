@@ -451,8 +451,8 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
     }
     l_keep = None
     let _ = (f_from, g_from, n_from, k_from)
-    stopped && l != 0u64 && m != 0u64 && f != 0u64 && g != 0u64 && n != 0u64 && k != 0u64 && none(
-        l_keep) && none(m_keep)
+    stopped && l != 0u64 && m != 0u64 && f != 0u64 && g != 0u64 && n != 0u64 && k != 0u64 &&
+        option.is_none(l_keep) && option.is_none(m_keep)
 }
 
 // The sweep's own state: session 2's mark is closed, session 1's is open. One sweep and the
@@ -511,9 +511,9 @@ fn retired_state(c: Clock, r: Random) -> bool waits {
     sweep(mut b.subs, mut joined)
     settle(mut b.subs, mut joined, mut waiting, list.new(), at)
     let _ = (l_send, l_from)
-    list.len(b.subs.by_session.rows) == 1u64 && !none(seat_position(b.subs.by_session, 1u64)) &&
-        list.len(joined) == 1u64 && joined[0].who == 1u64 && list.len(waiting) == 0u64 && none(
-        m_keep) && none(m_inbox)
+    list.len(b.subs.by_session.rows) == 1u64 && option.is_some(
+        seat_position(b.subs.by_session, 1u64)) && list.len(joined) == 1u64 && joined[0].who ==
+        1u64 && list.len(waiting) == 0u64 && option.is_none(m_keep) && option.is_none(m_inbox)
 }
 
 fn is_ended(take d: Down, sub: u32) -> bool {
@@ -836,7 +836,7 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
             i += 1u64
         }
     }
-    let marked = joined[0].due && none(joined[0].pending)
+    let marked = joined[0].due && option.is_none(joined[0].pending)
     let mut ended = 0u64
     for o in owes_c {
         if o.session == 2u64 && owe_is_reset(o) {

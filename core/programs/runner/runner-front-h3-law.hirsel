@@ -855,7 +855,7 @@ fn front_h3_alt_svc_iff_active(clock: Clock, r: Random, tasks: Tasks, tcp_net: N
         return Error(take msg)
     }
     let h2_before = h3_law_h2_get_alt_svc(tcp_net, addr443, roots, clock)?
-    if !none(h2_before) {
+    if option.is_some(h2_before) {
         return Error("HTTP/2 emitted alt-svc while H3 was inactive")
     }
     // Phase 2: start serve_edge_h3 on UDP 443 -> both HTTP/1.1 and HTTP/2 emit Alt-Svc: h3.
@@ -873,7 +873,7 @@ fn front_h3_alt_svc_iff_active(clock: Clock, r: Random, tasks: Tasks, tcp_net: N
         r: provide.random(301411u64), clock, tasks), run_h3_law_server)
     let alt_handle = Some(edge_alt_svc_handle(e))
     let wait_by = std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64)
-    while none(edge_alt_svc_value(alt_handle)) && host.mono_ns(clock) < wait_by {
+    while option.is_none(edge_alt_svc_value(alt_handle)) && host.mono_ns(clock) < wait_by {
         host.sleep_until(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5u64))
     }
     let h1_active = h3_law_h1_get(tcp_net, addr443, roots, clock)?
@@ -893,7 +893,7 @@ fn front_h3_alt_svc_iff_active(clock: Clock, r: Random, tasks: Tasks, tcp_net: N
         return Error("HTTP/1.1 still emitted Alt-Svc after H3 stopped")
     }
     let h2_after = h3_law_h2_get_alt_svc(tcp_net, addr443, roots, clock)?
-    if !none(h2_after) {
+    if option.is_some(h2_after) {
         return Error("HTTP/2 still emitted alt-svc after H3 stopped")
     }
     let _ = channel.try_send(place_stop_tx, 0u64)
@@ -1591,7 +1591,7 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     if goaways[0u64] != h3.wire.MAX_VARINT - 3u64 {
         return Error("Phase 1 H3 GOAWAY was not MAX_VARINT - 3")
     }
-    if !none(edge_alt_svc_value(alt_handle)) {
+    if option.is_some(edge_alt_svc_value(alt_handle)) {
         return Error("Alt-Svc was not cleared when Stop(D) began draining")
     }
     // Open stream 8 between Phase 1 and Phase 2 (in-flight grace window).
@@ -1745,7 +1745,7 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     }
     if !has_straggler {
         let mut close_code: Option[u64] = None
-        while none(close_code) && host.mono_ns(clock) < deadline {
+        while option.is_none(close_code) && host.mono_ns(clock) < deadline {
             h3_law_drive_step(mut client, clock, 5000000u64)?
             for rev in client.raw {
                 if let Closed(c, Application(code: code)) = rev {

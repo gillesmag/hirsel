@@ -209,7 +209,7 @@ fn h1_start_client(mut group: FrontGroup, id: u64, take reader: ReadHalf, peer: 
         return h1_finish(mut group, id, out)
     }
     let deadline = h1_head_deadline(group.cfg, stop, accepted)
-    let edge = if none(stop) && none(binding) {
+    let edge = if option.is_none(stop) && option.is_none(binding) {
         None
     } else {
         Some(box.new((take stop, take binding)))
@@ -226,7 +226,7 @@ fn h1_begin_direct(mut group: FrontGroup, id: u64, take opening: FrontHead, out:
         return None
     }
     let mut client = take held
-    if !none(client.session) || group.last_session >= FRONT_H1_READ_BIT - 1u64 {
+    if option.is_some(client.session) || group.last_session >= FRONT_H1_READ_BIT - 1u64 {
         map.insert(mut group.connections, id, take client)
         return None
     }
@@ -1086,7 +1086,7 @@ fn h1_on_shared_piece(mut group: FrontGroup, id: u64, piece: Bytes, is_eof: bool
                     true
                 },
                 None => {
-                    let is_remote = !none(remote)
+                    let is_remote = option.is_some(remote)
                     if let Some(take rem_box) = take remote {
                         let (_, leg_id, take port) = box.unbox(take rem_box)
                         let _ = channel.try_send(port, RelayGone(leg_id))

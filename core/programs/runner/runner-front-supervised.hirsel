@@ -495,7 +495,7 @@ fn supervise_ingress_loop(take session: Socket, take directory: FrontDirectory, 
     if let Some(take http) = take http_listener {
         let serving = front_edge(take certs)
         let https = take https_listener
-        if enable_feed && !none(https) {
+        if enable_feed && option.is_some(https) {
             rows_ready = false
             let (take rows, take relaying) = certificate_dialer(directory, false, config, tasks,
                 clock) ?=> hosting_shortage

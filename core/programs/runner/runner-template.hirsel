@@ -231,8 +231,9 @@ fn bound_fact[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u6
     if field == 9u64 {
         let keeps_registration = list.len(registered.writers) != 0u64 || list.len(
             registered.t.bindings) != 0u64 || map.len(registered.t.keyed) != 0u64 || map.len(
-            registered.t.gone) != 0u64 || !none(registered.trigger_tables) || !none(
-            registered.settle_alarm) || !none(registered.takeover) || !none(registered.lifecycle)
+            registered.t.gone) != 0u64 || option.is_some(registered.trigger_tables) ||
+            option.is_some(registered.settle_alarm) || option.is_some(registered.takeover) ||
+            option.is_some(registered.lifecycle)
         return if keeps_registration {
             1u64
         } else {
@@ -343,7 +344,7 @@ fn edit_template[G: send, H: shareable + inert + send](mut r: Registry[G, H], f:
 /// Restrict this entry to the supervised ingress's own Wire session.
 fn require_ingress[G: send, H: shareable + inert + send](mut r: Registry[G, H], key: Bytes) ->
     Result[(), RegisterError] {
-    if none(registered_ordinal(r, key)) {
+    if option.is_none(registered_ordinal(r, key)) {
         return Error(Bounds)
     }
     edit_template(mut r, scoped fn(mut t: Template[G]) {
@@ -380,7 +381,7 @@ fn template_reply_max[G: send](t: Template[G]) -> u64 {
         maximum = order.max(maximum, cap)
     }
     for (_, binding) in t.keyed {
-        if none(binding.policy) {
+        if option.is_none(binding.policy) {
             return REPLY_CEILING
         }
     }
@@ -498,7 +499,7 @@ fn register_index[G: send, H: shareable + inert + send](mut r: Registry[G, H], t
     if let Some(mut exported) = carried {
         exported.described.reply_max = maximum
     }
-    let exported: Option[u64] = if none(carried) {
+    let exported: Option[u64] = if option.is_none(carried) {
         None
     } else {
         Some(list.len(r.t.exported))
@@ -547,7 +548,7 @@ fn unfunded_view[G: send, H: shareable + inert + send](r: Registry[G, H], stagin
     let mut entry: Option[Bytes] = None
     for row in r.t.rows {
         if let Some(Query(allowance, _, _)) = registered_adapter(r, row.key) {
-            if allowance > largest || none(entry) {
+            if allowance > largest || option.is_none(entry) {
                 largest = allowance
                 entry = Some(clone(r.t.exported[option.unwrap(row.exported)].described.identity))
             }

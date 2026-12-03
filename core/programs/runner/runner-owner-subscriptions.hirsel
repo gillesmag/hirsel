@@ -133,7 +133,7 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
     if !wire_origin_allows(r, key, s.seat.ingress) {
         return Ok(SubscriptionRefusal(sub, Refused(NotAllowed)))
     }
-    if none(registered_ordinal(r, key)) {
+    if option.is_none(registered_ordinal(r, key)) {
         let outcome: Outcome = if map.contains(r.t.gone, key) {
             Failed(Gone)
         } else {

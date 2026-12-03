@@ -140,7 +140,7 @@ fn check_front_registration(tx: store.Tx, t: Tables, group: String, listen: Stri
         for other in g.fronts {
             let row = edge_feed_row(other_name, g.incarnation, g.listen, other, idle_ms)
             runner.claim_edge_route(mut claims, row) ?=> |e| FrontConfig(front_route_error(take e))
-            if is_none(g.retiring) && is_none(g.class) && other_name != group {
+            if option.is_none(g.retiring) && option.is_none(g.class) && other_name != group {
                 list.push(mut edge_rows, take row)
             }
         }
@@ -178,7 +178,7 @@ fn edge_routes_bytes(h: Host) -> Option[Bytes] waits {
 // Ends a host turn (see `synced`) and, when the turn committed, sends the edge routing
 // table if the commit changed it.
 fn turned(mut h: Host, take out: List[launcher.Request]) -> List[launcher.Request] waits {
-    let committed = !is_none(h.unsynced)
+    let committed = option.is_some(h.unsynced)
     match synced(mut h) {
         Ok(()) => {
             let mut reqs = take out
@@ -220,9 +220,11 @@ fn sync_edge_routes(mut h: Host, force: bool, mut out: List[launcher.Request]) w
 // registered. A Place the wake leaves without a child, such as a failing one, is unwakeable.
 fn sought(mut h: Host, key: String, now: Now, mut out: List[launcher.Request]) waits {
     let finding: launcher.Finding = match group_row(h, key) {
-        Ok(Some(g)) if is_none(g.retiring) => match wake_cause(mut h, key, Arrival, now, mut out) {
-            Ok(()) if !is_none(run_gen(h, key)) || !is_none(vol_read(h, key).class_install) ||
-                !is_none(vol_read(h, key).control) || !is_none(queued_at(h, key)) => Waking,
+        Ok(Some(g)) if option.is_none(g.retiring) => match wake_cause(mut h, key, Arrival, now,
+            mut out) {
+            Ok(()) if option.is_some(run_gen(h, key)) || option.is_some(
+                vol_read(h, key).class_install) || option.is_some(vol_read(h, key).control) ||
+                option.is_some(queued_at(h, key)) => Waking,
             Ok(()) => Unwakeable,
             Error(Unknown) => Unregistered,
             Error(Retiring) => Unregistered,

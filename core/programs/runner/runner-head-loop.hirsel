@@ -133,7 +133,7 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
         // A group closed outside the seal (a keyed claim closes the open group before it
         // admits) still holds unhanded records, so the seal runs while anything is unreleased.
         if state.clocked && !state.flight && unreleased(head) {
-            let open = !none(head.last)
+            let open = option.is_some(head.last)
             if seal_open(mut head)? {
                 state.closed_group = state.closed_group || open
             } else {
@@ -153,13 +153,14 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                     tables = Some(stop_triggers(take scheduled))
                 }
             } else if let Some(ms) = control.idle {
-                let eligible = none(state.pause) && head_is_idle(head, ms)?
+                let eligible = option.is_none(state.pause) && head_is_idle(head, ms)?
                 if eligible != state.idle {
                     state.idle = eligible
                     let _ = channel.send(control.events, HeadIdle(state.idle))
                 }
             }
-            if !none(state.pause) && pause_expires(state.pause, host.mono_ns(control.clock)) {
+            if option.is_some(state.pause) && pause_expires(state.pause,
+                host.mono_ns(control.clock)) {
                 end_write_pause(mut head.db, mut state.pause, control, Expired)
                 refresh_waiting(mut head, true)
                 state.resuming = true
@@ -174,7 +175,7 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 state.settled = true
             }
         }
-        if none(state.pause) && !state.closed {
+        if option.is_none(state.pause) && !state.closed {
             if !state.ended && interleave_projector(mut head)? {
                 continue
             }
@@ -230,12 +231,12 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
         if turn {
             let mut batch = option.unwrap(deque.pop_front(mut state.waiting))
             let item = option.unwrap(list.pop(mut batch.items))
-            head_arrival(mut head, take item, batch.to, state.closed, !none(state.pause) ||
+            head_arrival(mut head, take item, batch.to, state.closed, option.is_some(state.pause) ||
                 state.resuming)?
             if list.len(batch.items) != 0u64 {
                 deque.push_front(mut state.waiting, take batch)
             }
-            if none(state.pause) {
+            if option.is_none(state.pause) {
                 continue
             }
             state.held_write = state.held_write || list.len(head.waiting) != 0u64
@@ -251,7 +252,8 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 continue
             },
             Some(OpenSession(take request)) => {
-                if open_session(mut head, take request, state.closed || !none(state.pause))? {
+                if open_session(mut head, take request, state.closed || option.is_some(
+                    state.pause))? {
                     state.live_sessions += 1u64
                 }
                 continue
@@ -309,11 +311,11 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 continue
             },
             Some(StartCutover(take boxed)) => {
-                let starting = none(state.pause)
+                let starting = option.is_none(state.pause)
                 let work = box.unbox(take boxed)
                 let host_result = channel.sender(work.result_to)
                 if let Some(control) = drain {
-                    if state.closed || !none(staged) || !none(
+                    if state.closed || option.is_some(staged) || option.is_some(
                         drain_window(latest.read(control.window))) {
                         let _ = channel.try_send(host_result, Error(AttemptBusy))
                     } else if let Error(take why) = start_write_pause(mut state.pause, take work,
@@ -354,12 +356,12 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
             Some(ExportCommand(take command)) => {
                 let ExportCommand(scratch: scratch, attempt: take attempt, retry: retry,
                     answer: take host_result) = box.unbox(take command)
-                let allowed: Result[(), store.DeployError] = if none(drain) || state.closed ||
-                    !none(staged) {
+                let allowed: Result[(), store.DeployError] = if option.is_none(drain) ||
+                    state.closed || option.is_some(staged) {
                     Error(AttemptBusy)
                 } else if retry {
                     retry_export(mut state.pause, attempt)
-                } else if !none(state.pause) {
+                } else if option.is_some(state.pause) {
                     Error(AttemptBusy)
                 } else {
                     Ok(())
@@ -384,7 +386,7 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                     let mut batch = take queued
                     while let Some(take item) = list.pop(mut batch.items) {
                         head_arrival(mut head, take item, batch.to, state.closed,
-                            !none(state.pause) || state.resuming)?
+                            option.is_some(state.pause) || state.resuming)?
                     }
                 }
                 let _ = channel.try_send(host_result, head_snapshot(head.db))
@@ -406,15 +408,15 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 continue
             },
             Some(LiveWriterCommand(take op)) => {
-                handle_live_writer(mut head, box.unbox(take op), state.closed || !none(
-                    state.pause))?
+                handle_live_writer(mut head, box.unbox(take op),
+                    state.closed || option.is_some(state.pause))?
                 continue
             },
             Some(BackupCommand(take command)) => {
                 let BackupCommand(target: target, attempt: take attempt, answer: take host_result) =
                     box.unbox(take command)
-                let backed: Result[store.ExportCopy, store.DeployError] = if state.closed || !none(
-                    state.pause) {
+                let backed: Result[store.ExportCopy, store.DeployError] = if state.closed ||
+                    option.is_some(state.pause) {
                     Error(AttemptBusy)
                 } else {
                     store.begin_backup(mut head.db, target, take attempt)
@@ -435,8 +437,8 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                     let _ = channel.try_send(done, Error(AttemptBusy))
                     continue
                 }
-                if state.closed || !none(staged) || !none(state.pause) || !none(
-                    drain_window(latest.read(control.window))) {
+                if state.closed || option.is_some(staged) || option.is_some(state.pause) ||
+                    option.is_some(drain_window(latest.read(control.window))) {
                     let _ = channel.try_send(done, Error(AttemptBusy))
                     continue
                 }
@@ -457,7 +459,7 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                     Ok(Tail(_)) => false,
                     _ => true
                 }
-                if release && !none(state.pause) {
+                if release && option.is_some(state.pause) {
                     let _ = resume_row_writes(mut head, mut state, control, attempt)
                 }
                 let _ = channel.try_send(done, take advanced)
@@ -530,13 +532,13 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 continue
             },
             Some(ParkWake) => {
-                if !state.closed && none(state.pause) {
+                if !state.closed && option.is_none(state.pause) {
                     let _ = resume_recovery(mut head)?
                 }
                 continue
             },
             Some(RecoveryTick) => {
-                if !state.closed && none(state.pause) {
+                if !state.closed && option.is_none(state.pause) {
                     let _ = resume_recovery(mut head)?
                     advance_recovery(mut head)?
                 }
@@ -550,7 +552,8 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
             Some(CheckHeadIdle) => {
                 if let Some(control) = drain {
                     let eligible = match control.idle {
-                        Some(ms) => !state.closed && none(state.pause) && head_is_idle(head, ms)?,
+                        Some(ms) => !state.closed && option.is_none(state.pause) && head_is_idle(
+                            head, ms)?,
                         None => false,
                     }
                     idle_vote(control.events, true, eligible)
@@ -582,7 +585,7 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
             continue
         }
         if let Some(control) = drain {
-            if !none(staged) {
+            if option.is_some(staged) {
                 if let Some(ports) = generations {
                     switch_generation(mut head, mut state, control, ports, mut staged)?
                 }
@@ -595,14 +598,14 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                     let _ = channel.receive(control.finish)
                     return Ok(HeadDone(true))
                 }
-                if none(state.pause) {
+                if option.is_none(state.pause) {
                     refresh_waiting(mut head, true);
                     state.resuming = true
                 }
                 continue
             }
         }
-        if none(state.pause) && !state.closed && next_waiting(mut head, drain)? {
+        if option.is_none(state.pause) && !state.closed && next_waiting(mut head, drain)? {
             continue
         }
         if head.r.event_width != 0u64 && held_events(head.held) != 0u64 {
@@ -622,7 +625,7 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
         }
         if state.closed_group {
             state.closed_group = false
-            if !state.closed && none(state.pause) {
+            if !state.closed && option.is_none(state.pause) {
                 advance_recovery(mut head)?
             }
             continue
@@ -635,14 +638,15 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
             release_held(mut head, true)?
             continue
         }
-        if !none(head.last) {
+        if option.is_some(head.last) {
             // The open group seals at the completion of the write in flight.
             return Ok(AwaitHeld)
         }
-        if none(state.pause) && advance_stream_retirement(mut head)? {
+        if option.is_none(state.pause) && advance_stream_retirement(mut head)? {
             continue
         }
-        if none(state.pause) && !state.closed && !state.ended && advance_maintenance(mut head)? {
+        if option.is_none(state.pause) && !state.closed && !state.ended && advance_maintenance(
+            mut head)? {
             continue
         }
         if state.ended && list.len(head.parked) == 0u64 {
@@ -742,7 +746,7 @@ fn drain_window(window: Option[DrainWindow]) -> Option[DrainWindow] {
 fn resume_row_writes[G: send, H: shareable + inert + send](mut head: Head[G, H],
     mut state: HeadLoop, control: HeadDrain, attempt: Bytes) -> bool waits {
     match view state.pause {
-        Some(held) if held.rows && held.attempt == attempt && none(held.work) => (),
+        Some(held) if held.rows && held.attempt == attempt && option.is_none(held.work) => (),
         _ => return false,
     }
     let Some(WritePause(deadline_task: take timer, ..)) = replace(mut state.pause, None) else {
@@ -767,7 +771,7 @@ fn retry_export(mut pause: Option[WritePause], attempt: Bytes) -> Result[(), sto
         return Error(Expired)
     }
     let mut active = take previous
-    let outcome: Result[(), store.DeployError] = if !active.rows && none(active.work) {
+    let outcome: Result[(), store.DeployError] = if !active.rows && option.is_none(active.work) {
         active.attempt = clone(attempt)
         Ok(())
     } else {
@@ -779,7 +783,7 @@ fn retry_export(mut pause: Option[WritePause], attempt: Bytes) -> Result[(), sto
 
 fn pause_has_work(pause: Option[WritePause]) -> bool {
     match pause {
-        Some(active) => !none(active.work),
+        Some(active) => option.is_some(active.work),
         None => false
     }
 }

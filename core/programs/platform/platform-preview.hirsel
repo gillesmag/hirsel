@@ -352,7 +352,7 @@ fn phase_of(h: Host, d: Bytes, r: RequestRow) -> operator.Phase waits {
         Done(p) => clone(p),
         Held(decision) => AwaitDecision(clone(decision)),
         Open => if let Hub(_, _) = r.principal {
-            if is_none(deploy_of(h, r.group.name, d)) {
+            if option.is_none(deploy_of(h, r.group.name, d)) {
                 PreparingPhase(r.attempt)
             } else {
                 open_phase(h, r.group.name, d, r.attempt)

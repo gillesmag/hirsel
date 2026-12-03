@@ -482,17 +482,17 @@ fn workload_row(h: Host, snap: store.Snapshot, name: String, g: GroupRow) -> Res
     }
     let health: operator.Health = if !h.binds_sent {
         UnknownHealth
-    } else if !is_none(v.class_install) {
+    } else if option.is_some(v.class_install) {
         StartingHealth
     } else {
         match v.run {
             Some(run) => match run.phase {
                 Ready(_) if run.selected.activation == g.activation && run.selected.assembly ==
-                    g.assembly && is_none(g.retiring) => ServingHealth,
+                    g.assembly && option.is_none(g.retiring) => ServingHealth,
                 _ => StartingHealth,
             },
-            None if v.failing || (!is_none(generation) && v.failed_before_ready == generation) =>
-                FailedHealth,
+            None if v.failing || (option.is_some(generation) && v.failed_before_ready ==
+                generation) => FailedHealth,
             None => match observed_wake {
                 Some(w) => match w.wake {
                     Clean(_) => ColdHealth,
@@ -859,7 +859,7 @@ fn begin(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask,
             return
         },
     }
-    if !is_none(row.class) {
+    if option.is_some(row.class) {
         refuse(mut h, conn, DeniedClass, "deploy the Place class through its Hub")
         return
     }

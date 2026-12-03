@@ -1,4 +1,14 @@
 // test-vectors
+// expect: run fixed_width_extrema() = true
+fn fixed_width_extrema() -> bool {
+    int.I8_MIN == -128i8 && int.I8_MAX == 127i8 && int.I16_MIN == -32768i16 && int.I16_MAX ==
+        32767i16 && int.I32_MIN == -2147483648i32 && int.I32_MAX == 2147483647i32 && int.I64_MIN ==
+        -9223372036854775808i64 && int.I64_MAX == 9223372036854775807i64 && int.U8_MIN == 0u8 &&
+        int.U8_MAX == 255u8 && int.U16_MIN == 0u16 && int.U16_MAX == 65535u16 && int.U32_MIN ==
+        0u32 && int.U32_MAX == 4294967295u32 && int.U64_MIN == 0u64 && int.U64_MAX ==
+        18446744073709551615u64
+}
+
 // Laws of core.int's rotations and byte swap (semantics.md SEM-1), each result derived by hand.
 // u8 0x81 = 1000_0001: left by 1 is 0000_0011 = 3, and 9 is 1 modulo 8. i8 -128 = 1000_0000
 // left by 1 is 1: the count is not read as signed and the top bit wraps to bit 0. u64 2^63

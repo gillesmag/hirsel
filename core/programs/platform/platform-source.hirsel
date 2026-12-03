@@ -85,7 +85,8 @@ fn lacking(h: Host, incarnation: u64, m: launcher.Manifest) -> Result[List[launc
             continue
         }
         map.insert(mut seen, clone(f.digest), ())
-        if is_none(st(store.get(read_handle, s, h.t.blobs, blob_key(incarnation, f.digest)))?) {
+        if option.is_none(
+            st(store.get(read_handle, s, h.t.blobs, blob_key(incarnation, f.digest)))?) {
             list.push(mut out, clone(f))
         }
     }
@@ -198,7 +199,7 @@ fn admit_source(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.At
 // Whether group `name`'s admission is receiving a source's blobs.
 fn receiving(h: Host, name: String) -> bool {
     match vol_read(h, name).admit {
-        Some(adm) => !is_none(adm.receive),
+        Some(adm) => option.is_some(adm.receive),
         None => false,
     }
 }
@@ -500,8 +501,8 @@ fn group_already_at(h: Host, name: String, row: GroupRow, input: operator.BeginI
         row.desired_digest) != 32u64 || list.len(spec.desired) == 0u64 {
         return None
     }
-    if !is_none(row.retiring) || !is_none(row.class) || !is_none(row.recovery) || registering(h,
-        name) {
+    if option.is_some(row.retiring) || option.is_some(row.class) || option.is_some(row.recovery) ||
+        registering(h, name) {
         return None
     }
     if !same_bindings(name, row, spec) {
@@ -510,7 +511,7 @@ fn group_already_at(h: Host, name: String, row: GroupRow, input: operator.BeginI
     let Ok(live) = live_classes(h, name) else {
         return None
     }
-    if !is_none(class_reshaped(live, spec.classes)) {
+    if option.is_some(class_reshaped(live, spec.classes)) {
         return None
     }
     let Ok((grants, _)) = class_changes(h, name, live, row.tenant, row.store, spec.classes) else {
@@ -520,11 +521,11 @@ fn group_already_at(h: Host, name: String, row: GroupRow, input: operator.BeginI
         return None
     }
     for (_, c) in live {
-        if !is_none(c.ending) || !is_none(c.pending) {
+        if option.is_some(c.ending) || option.is_some(c.pending) {
             return None
         }
         if let FixedTemplate(_) = c.template {
-            if is_none(c.image) {
+            if option.is_none(c.image) {
                 return None
             }
         }

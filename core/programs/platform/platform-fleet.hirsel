@@ -530,7 +530,7 @@ pub fn janitor_attempt(h: Host, name: String, pair: store.Claim) -> Result[Optio
 // nothing to the bucket. False leaves the row as it was.
 fn adopt_own_claim(mut h: Host, name: String, incarnation: u64, gen: u64, epoch: u64, holder: Bytes,
     origin: Option[store.Origin]) -> bool waits {
-    if is_none(origin) {
+    if option.is_none(origin) {
         return false
     }
     let fresh = fresh_claim_attempt(h)
@@ -704,13 +704,13 @@ fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] w
     }
     let required = st(store.get(reader, snap, h.t.bucket_places, group.incarnation))?
     let Some(coords) = fleet_bucket(h) else {
-        if !is_none(required) {
+        if option.is_some(required) {
             return Error(Denied("restored Place is waiting for its Fleet seat"))
         }
         return Ok(None)
     }
     let Some(assignment) = st(store.get(reader, snap, h.t.assignments, name))? else {
-        if !is_none(required) {
+        if option.is_some(required) {
             return Error(Denied("restored Place is waiting for its Fleet assignment"))
         }
         return Ok(None)
@@ -747,14 +747,14 @@ fn serving_launch(name: String, g: GroupRow, gen: u64, activation: u64, assembly
     candidate: Option[u64], witness: Option[u64], take backing: (Option[launcher.Seat], bool)) ->
     launcher.Request {
     let (take seat, standalone) = take backing
-    let store_id = if standalone || is_none(seat) {
+    let store_id = if standalone || option.is_none(seat) {
         g.store_id
     } else {
         None
     }
     let mode: launcher.Mode = ServingMode(gen, launcher.Serve(activation: activation, idle: idle,
         candidate: candidate, store_id: store_id, witness: witness, move_envelope: start_claim(g),
-        packed_only: !is_none(g.class_template), seat: take seat))
+        packed_only: option.is_some(g.class_template), seat: take seat))
     let recording: Option[launcher.Recording] = match g.record {
         Some(r) => {
             let id = recording_id(g.incarnation, gen)
@@ -778,7 +778,7 @@ fn accept_restored(mut h: Host, order: operator.RestoredAssignment, signature: B
     if !fleet_signed(h, operator.restored_assignment_message(order), signature) {
         return Error(Denied("restored assignment signature"))
     }
-    if is_none(fleet_bucket(h)) {
+    if option.is_none(fleet_bucket(h)) {
         return Error(Denied("a restored assignment needs a pinned Bucket"))
     }
     let a = Assignment(group: clone(order.group), place: order.place, node: order.node,
@@ -799,7 +799,7 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.Re
     }
     let mut out: List[launcher.Request] = list.new()
     let now_s = h.clock_s
-    let bucket_host = !is_none(fleet_bucket(h))
+    let bucket_host = option.is_some(fleet_bucket(h))
     let credentials = h.policy.bucket_credential != None
     let row = AssignmentRow(place: a.place, incarnation: a.incarnation, generation: a.generation,
         journal_store: None, restored: clone(restored))
@@ -855,12 +855,12 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.Re
                 let expected = st(store.fetch(tx, call_env.3.bucket_places, found.incarnation))?
                 if expected != Some(call_env.1.place) || found.store_id != Some((seat.hi,
                     seat.lo)) || found.store_claim != Some(
-                    (w.gen, (seat.epoch, clone(seat.holder)))) || is_none(
+                    (w.gen, (seat.epoch, clone(seat.holder)))) || option.is_none(
                     st(store.fetch(tx, call_env.3.restored_groups, found.incarnation))?) {
                     return Error(
                         Denied("restored assignment does not match the verified Bucket child"))
                 }
-            } else if call_env.5 && is_none(recorded) && (w.gen != 0u64 || !is_none(
+            } else if call_env.5 && option.is_none(recorded) && (w.gen != 0u64 || option.is_some(
                 found.store_id)) {
                 return Error(Denied("a Fleet seat requires a group registered without a Store"))
             }
@@ -880,7 +880,7 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes, restored: Option[operator.Re
             // An unclaimed signed assignment authorizes a genesis seat. Record the
             // possibility of its conditional PUT in the same commit, before any Start
             // leaves the catalog. Keep it even if the group disappears or a head binds.
-            if call_env.5 && is_none(assignment.restored) && list.len(call_env.4) == 0u64 {
+            if call_env.5 && option.is_none(assignment.restored) && list.len(call_env.4) == 0u64 {
                 if let Some(starts) = call_env.3.genesis_starts {
                     st(store.put(mut tx, starts, assignment.place, 1u8))?
                 }

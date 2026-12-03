@@ -198,12 +198,12 @@ fn sweep_head_streams(mut db: store.Db, busy: Map[Bytes, Worker], waiting: List[
 // neither marks the stream.
 fn begin[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request) -> Result[(),
     store.Error] waits {
-    if !none(q.claim) {
+    if option.is_some(q.claim) {
         return begin_keyed_request(mut hd, take q)
     }
     let name = store.StreamKey(caller: clone(q.caller), id: q.stream_id)
     // A new position on a gone slot can only record Failed(Gone).
-    let maximum = if none(registered_ordinal(hd.r, q.key)) {
+    let maximum = if option.is_none(registered_ordinal(hd.r, q.key)) {
         REFUSAL_ROW_BYTES
     } else {
         entry_reply_max(hd.r, q.key)
@@ -416,7 +416,7 @@ fn hint_released[G: send, H: shareable + inert + send](hd: Head[G, H], version: 
 }
 
 fn unreleased[G: send, H: shareable + inert + send](hd: Head[G, H]) -> bool {
-    !none(hd.last) || list.len(hd.held) != 0u64
+    option.is_some(hd.last) || list.len(hd.held) != 0u64
 }
 
 // V3: a commitless answer decided while a commit is unreleased is a row of the open
@@ -439,10 +439,10 @@ fn publish_reply_with_expiry[G: send, H: shareable + inert + send](mut hd: Head[
     let Request(stream: take stream, p: p, origin: take from, ..) = take q
     let answer = call_answer_with_expiry(CallWaiter(owner: owner, origin: take from), stream, p,
         Immediate(take o), replayed, expires)
-    if hd.r.event_width != 0u64 && !none(hd.last) && held_events(hd.held) != 0u64 {
+    if hd.r.event_width != 0u64 && option.is_some(hd.last) && held_events(hd.held) != 0u64 {
         close_group(mut hd)?
     }
-    if !none(hd.last) {
+    if option.is_some(hd.last) {
         list.push(mut hd.group, LocalReply(take answer))
         return Ok(())
     }
@@ -494,7 +494,7 @@ fn joins_worker(busy: Map[Bytes, Worker], incoming: HeadIn) -> bool {
     let Requested(q) = view incoming else {
         return false
     }
-    if !none(q.claim) {
+    if option.is_some(q.claim) {
         return false
     }
     let Some(w) = map.get(busy, q.stream) else {
@@ -516,7 +516,7 @@ fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take m
     }
     match take message {
         Requested(take q) => {
-            if none(q.claim) {
+            if option.is_none(q.claim) {
                 see_anonymous(mut hd.anonymous, q.caller)
             }
             refresh_waiting(mut hd, true)

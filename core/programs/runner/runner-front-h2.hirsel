@@ -129,7 +129,7 @@ fn h2_response_fields(raw: Bytes, head: std.http1.Head, mode: FrontEncoding, alt
     } else {
         1u64
     }
-    let alt_extra = if head.status >= 200u16 && !none(alt_svc) {
+    let alt_extra = if head.status >= 200u16 && option.is_some(alt_svc) {
         1u64
     } else {
         0u64
@@ -233,7 +233,7 @@ fn h2_take_out(mut s: H2Stream) -> H2StreamOut {
 
 fn h2_put_out(mut s: H2Stream, take o: H2StreamOut) {
     if list.len(o.resp_buf) == 0u64 && list.len(o.send_buf) == 0u64 && deque.len(o.receipts) ==
-        0u64 && none(o.gzip) {
+        0u64 && option.is_none(o.gzip) {
         s.out = None
     } else {
         s.out = Some(box.new(take o))
@@ -253,7 +253,8 @@ fn h2_stream_gc_req(mut s: H2Stream) {
     }
     let r = box.unbox(take r_box)
     let can_drop = s.state == StreamActive && s.req_ended && list.len(r.req_head) == 0u64 &&
-        list.len(r.req_body) == 0u64 && none(r.opening) && (s.resp_headers_sent || none(r.policy))
+        list.len(r.req_body) == 0u64 && option.is_none(r.opening) && (s.resp_headers_sent ||
+        option.is_none(r.policy))
     if !can_drop {
         s.req = Some(box.new(take r))
     }
@@ -1056,7 +1057,7 @@ fn h2_conn_next_wake(conn: H2FrontConn, now: u64) -> u64 noalloc {
         w = conn.settings_at
     }
     let has_stop = match view conn.edge {
-        Some(edge) => !none(edge.stop),
+        Some(edge) => option.is_some(edge.stop),
         None => false,
     }
     if has_stop && conn.stop_phase == NotStopping {
@@ -1490,8 +1491,8 @@ fn h2_deadlines(mut group: FrontGroup) -> u64 {
                 }
             }
         }
-        let needs_work = !none(stop_deadline) || now >= conn.tick_at || now >= conn.settings_at ||
-            conn.stop_phase != NotStopping || map.len(conn.streams) > 0u64
+        let needs_work = option.is_some(stop_deadline) || now >= conn.tick_at || now >=
+            conn.settings_at || conn.stop_phase != NotStopping || map.len(conn.streams) > 0u64
         if needs_work {
             list.push(mut due, (id, stop_deadline))
         } else {
@@ -1530,7 +1531,7 @@ fn h2_deadlines(mut group: FrontGroup) -> u64 {
         }
         if now >= conn.settings_at {
             conn.settings_at = H2_NEVER_NS
-            if !none(h2.engine.settings_overdue(mut conn.c, mut conn.out)) {
+            if option.is_some(h2.engine.settings_overdue(mut conn.c, mut conn.out)) {
                 keep = false
             }
         }

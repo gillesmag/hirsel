@@ -39,11 +39,12 @@ fn directory_sources(db: store.Db, t: Tables) -> Result[List[operator.BucketSour
         if name == CERTS_GROUP {
             continue
         }
-        if !is_none(g.retiring) || !is_none(g.recovery) || !is_none(
+        if option.is_some(g.retiring) || option.is_some(g.recovery) || option.is_some(
             st(store.get(reader, snap, t.active, name))?) {
             return Error(Denied("group has an operation in progress: \(name)"))
         }
-        if !is_none(g.record) || !is_none(st(store.get(reader, snap, t.assignments, name))?) {
+        if option.is_some(g.record) || option.is_some(
+            st(store.get(reader, snap, t.assignments, name))?) {
             return Error(Denied("group already has a Fleet seat or recording: \(name)"))
         }
         let Some(binding) = view g.open_binding else {
@@ -210,7 +211,7 @@ fn remove_turn[E: inert](mut h: Host, name: String, disposition: Disposition, en
             store.copy_env(name), store.copy_env(t)), fn(mut tx, call_env) -> Result[(GroupRow,
             bool), Refused] {
             if let Some(g) = st(store.fetch(tx, call_env.3.groups, call_env.2))? {
-                if !is_none(g.class) {
+                if option.is_some(g.class) {
                     return Error(Denied(CLASS_RETIREMENT))
                 }
             }
@@ -434,7 +435,7 @@ fn drop_rows(mut tx: store.Tx, t: Tables, name: String, g: GroupRow, due: Option
     }
     let mut u = usage_of(tx, t, g.tenant)?
     // A retiring class child gave its charge back when it was marked.
-    if !dirty || is_none(g.class) {
+    if !dirty || option.is_none(g.class) {
         u.groups -= 1u64
     }
     if dirty {

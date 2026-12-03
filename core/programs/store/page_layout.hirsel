@@ -1202,34 +1202,28 @@ fn write_slot(mut image: Image, row: Entry, slot: u64, hit: bool, p: u64, old_si
     put32(mut image.raw, 16, end)
 }
 
-fn absent[T](value: Option[T]) -> bool noalloc {
-    match value {
-        None => true,
-        Some(_) => false
-    }
-}
-
 fn edge_matches(image: Image, row: Entry, kid: Option[Slot], blob: Option[BlobSlot]) -> bool {
     match row.cell {
         Child(branch) => match kid {
-            Some(HotPage(k)) => absent(blob) && stamp(k.image) == branch.child.stamp && level(
-                k.image) == level(image) - 1,
+            Some(HotPage(k)) => option.is_none(blob) && stamp(k.image) == branch.child.stamp &&
+                level(k.image) == level(image) - 1,
             _ => false,
         },
         InlineValue(value) => {
             if image.domain == CollectionMap {
                 match kid {
-                    Some(HotPage(k)) => absent(blob) && stamp(k.image) == ptr_at(value, 0).stamp,
+                    Some(HotPage(k)) => option.is_none(blob) && stamp(k.image) == ptr_at(value,
+                        0).stamp,
                     _ => false,
                 }
             } else {
-                absent(kid) && absent(blob)
+                option.is_none(kid) && option.is_none(blob)
             }
         },
         BlobValue(r) => match blob {
-            Some(HotBlob(b)) => absent(kid) && list.len(b) == r.len,
-            Some(ColdBlob(held)) => image.domain == Collection && absent(kid) && held == r &&
-                r.pack != 0 && r.offset >= 72,
+            Some(HotBlob(b)) => option.is_none(kid) && list.len(b) == r.len,
+            Some(ColdBlob(held)) => image.domain == Collection && option.is_none(kid) && held ==
+                r && r.pack != 0 && r.offset >= 72,
             _ => false,
         },
     }
@@ -1261,7 +1255,7 @@ fn private_put(mut page: Page, incoming: Entry, kid: Option[Slot], blob: Option[
     } else {
         None
     }
-    let body_index: Option[u16] = if absent(blob) {
+    let body_index: Option[u16] = if option.is_none(blob) {
         None
     } else {
         let index = if let Some(i) = old_body {
@@ -1318,10 +1312,10 @@ fn private_put(mut page: Page, incoming: Entry, kid: Option[Slot], blob: Option[
     } else {
         None
     }
-    if !absent(kid) && !hit {
+    if option.is_some(kid) && !hit {
         list.reserve(mut page.kids, 1)
     }
-    if !absent(blob) && absent(old_body) {
+    if option.is_some(blob) && option.is_none(old_body) {
         list.reserve(mut page.blobs, 1)
     }
     // A canonical page keeps its form when the entry is an inline value or a
@@ -1333,12 +1327,12 @@ fn private_put(mut page: Page, incoming: Entry, kid: Option[Slot], blob: Option[
         BlobValue(_) => false,
         Child(_) => true,
     }
-    let canonical_write = !page.loose && in_place && absent(old_body) && (hit || keyed != 0)
+    let canonical_write = !page.loose && in_place && option.is_none(old_body) && (hit || keyed != 0)
     match take replacement {
         Some(take rebuilt) => {
             page.image = take rebuilt
             // A rebuild keeps the body numbering, which need not follow slot order.
-            page.loose = page.loose || !absent(blob) || list.len(page.blobs) != 0
+            page.loose = page.loose || option.is_some(blob) || list.len(page.blobs) != 0
         },
         None => if canonical_write {
             let old_len = list.len(page.image.raw)

@@ -36,9 +36,9 @@ pub fn room_policy(settings: RoomRelaySettings) -> Result[RoomPolicy, String] {
     if ring_bytes < ROOM_RING_MIN || ring_bytes > ROOM_RING_MAX {
         return Error("place.room_ring_bytes")
     }
-    Ok(RoomPolicy(assigned: !none(settings.room_msg_blocks) || !none(settings.room_ring_bytes),
-        blocks, owner_tokens: 2u64 * ROOMS_PER_SESSION + blocks + 3u64, relay_tokens: 2u64 *
-        ROOMS_PER_SESSION + blocks + 5u64, ring_bytes))
+    Ok(RoomPolicy(assigned: option.is_some(settings.room_msg_blocks) || option.is_some(
+        settings.room_ring_bytes), blocks, owner_tokens: 2u64 * ROOMS_PER_SESSION + blocks + 3u64,
+        relay_tokens: 2u64 * ROOMS_PER_SESSION + blocks + 5u64, ring_bytes))
 }
 
 type RoomKey: key + send {
@@ -369,7 +369,7 @@ fn room_desk_seats(relay: RoomRelay, id: RoomSession) -> u64 {
     }
     let mut occupied = 0u64
     for i in 0u64 .. ROOMS_PER_SESSION {
-        if !none(desk.seats[i]) {
+        if option.is_some(desk.seats[i]) {
             occupied = occupied | (1u64 << i)
         }
     }
@@ -391,7 +391,7 @@ fn room_roster_bytes(args: u64, peers: u64, spokes: u64) -> u64 {
 fn draw_room_incarnation(random: Random) -> Inline[u8, 16] {
     let mut raw: Bytes = list.with_capacity(16u64)
     host.random(random, mut raw)
-    let mut incarnation: Inline[u8, 16] =[0u8; 16]
+    let mut incarnation: Inline[u8, 16] = [0u8; 16]
     for i in 0u64 .. 16u64 {
         incarnation[i] = raw[i]
     }
@@ -664,8 +664,8 @@ fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u8) -> bool {
                 relay.rooms[room_index].hub_changed[i] = ROOM_STATE_PENDING
             }
         }
-        let _ = list.set(mut relay.rooms[room_index].peers, peer_index, Some(RoomPeer(session: id,
-            seat: index)))
+        let _ = list.set(mut relay.rooms[room_index].peers, peer_index,
+            Some(RoomPeer(session: id, seat: index)))
         peer
     } else {
         relay.rooms[room_index].watching += 1u64
@@ -914,7 +914,7 @@ fn room_wait_reason(relay: RoomRelay, room_seat: RoomSeat, roster: Option[u64]) 
                 4294967295u64 {
                 return Some(PeerIds)
             }
-            if none(first_room_vacancy(occupied, room_seat.member.grant.grant)) {
+            if option.is_none(first_room_vacancy(occupied, room_seat.member.grant.grant)) {
                 return Some(RoomSeats)
             }
         }
@@ -936,8 +936,8 @@ fn room_free(mut relay: RoomRelay, index: u64) {
             at = index
         })
     }
-    relay.used_room_bytes -= room_roster_bytes(list.len(freed.key.arg), freed.public, room_spokes(
-        freed))
+    relay.used_room_bytes -= room_roster_bytes(list.len(freed.key.arg), freed.public,
+        room_spokes(freed))
 }
 
 // Frees the rosters with no member and no waiter. An empty roster kept for a waiter
@@ -1000,8 +1000,8 @@ fn room_select_waiters(mut relay: RoomRelay) {
         let (ready, after) = match room_desk_slot(relay, waiter.session, waiter.seat) {
             Some(room_seat) => {
                 let (roster, _) = find_room(relay, room_seat.key)
-                (!room_denied(room_seat.member.grant.grant) && none(room_wait_reason(relay,
-                    room_seat, roster)), room_seat.after)
+                (!room_denied(room_seat.member.grant.grant) && option.is_none(
+                    room_wait_reason(relay, room_seat, roster)), room_seat.after)
             },
             None => (false, None),
         }

@@ -912,7 +912,7 @@ fn delivery_carry_drive(take job: DeliveryCarryDrive) waits {
         // attempt marker, no committed marker and nothing recorded.
         let refused = http_law_post(net, clock, address, "/old", b"expired", stream, 0u64, b"{}",
             1000u32)
-        if refused.status != 401u16 || refused.committed || refused.replayed || !none(
+        if refused.status != 401u16 || refused.committed || refused.replayed || option.is_some(
             refused.refused) || list.len(refused.body) != 0u64 {
             fail("a binding 401 carried a marker or a body")
         }
@@ -1021,7 +1021,7 @@ fn invisible_post(take job: InvisiblePost) waits {
     let InvisiblePost(net, clock, address, stream) = take job
     let lost = http_law_post(net, clock, address, "/old", b"token", stream, 0u64, b"{}", 1000u32)
     if lost.status != 409u16 || lost.committed || lost.replayed || lost.retry_after != Some(1u64) ||
-        !none(lost.refused) {
+        option.is_some(lost.refused) {
         fail("an owed send past its deadline was not an unmarked 409")
     }
 }
@@ -1085,7 +1085,7 @@ fn invisible_retry_drive(take job: KeyedHorizonDrive) waits {
 
 fn invisible_expect(reply: HttpLawReply, replayed: bool, body: Bytes) {
     if reply.status != 201u16 || !reply.committed || reply.replayed != replayed || reply.body !=
-        body || !none(reply.refused) {
+        body || option.is_some(reply.refused) {
         let mut text = string.from("a stream send got another call's effect: ")
         string.push_u64(mut text, int.widen(reply.status))
         string.push(mut text, if reply.committed {

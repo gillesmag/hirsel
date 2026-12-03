@@ -444,18 +444,10 @@ fn flat_expr(s: std.codec.Schema, expr: Bytes, at: u64, raw: Option[Bytes], mut 
         let _ = list.pop(mut active)
         return Ok(())
     }
-    if is_some_bytes(raw) {
+    if option.is_some(raw) {
         return Error(Store("Decode"))
     }
     Ok(())
-}
-
-fn is_some_bytes(raw: Option[Bytes]) -> bool {
-    if let Some(_) = raw {
-        true
-    } else {
-        false
-    }
 }
 
 fn flat_display(s: std.codec.Schema, expr: Bytes, at: u64, nominal: Option[String]) -> String {
@@ -487,7 +479,7 @@ fn flat_definition(s: std.codec.Schema, def: Bytes, display: String, raw: Option
     } else {
         None
     }
-    if sum && !is_some_bytes(raw) {
+    if sum && !option.is_some(raw) {
         visit("\(path).$tag", display, "tag", Text, optional, None)?
     }
     let mut field = 5u64

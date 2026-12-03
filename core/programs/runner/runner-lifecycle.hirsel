@@ -43,7 +43,7 @@ fn hooked_session[G: send, H: shareable + inert + send](r: Registry[G, H], sent_
     let Some(hooks) = view r.lifecycle else {
         return None
     }
-    if none(hooks.disconnect) {
+    if option.is_none(hooks.disconnect) {
         return None
     }
     sent_by
@@ -425,7 +425,7 @@ fn start_session_open(mut state: SessionOwners, take opening: SessionOpening, su
     ServeInput], allowed: bool) {
     let SessionOpening(owner, caller: take caller, waiting: take waiting, work: take work, ..) =
         take opening
-    if !allowed || none(seat_position(state.admissions, owner)) {
+    if !allowed || option.is_none(seat_position(state.admissions, owner)) {
         let _ = channel.try_send(waiting, Unavailable)
         return
     }

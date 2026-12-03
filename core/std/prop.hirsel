@@ -224,11 +224,9 @@ pub fn u64_in(lo: u64, hi: u64) -> Gen[u64] {
 
 const SIGN_BIT: u64 = 0x8000000000000000
 
-const SIGNED_MIN: i64 = -9223372036854775808
-
 fn signed_rank(x: i64) -> u64 noalloc {
     if x < 0 {
-        int.narrow(x - SIGNED_MIN)
+        int.narrow(x - int.I64_MIN)
     } else {
         let n: u64 = int.narrow(x)
         SIGN_BIT + n
@@ -238,7 +236,7 @@ fn signed_rank(x: i64) -> u64 noalloc {
 fn signed_value(rank: u64) -> i64 noalloc {
     if rank < SIGN_BIT {
         let n: i64 = int.narrow(rank)
-        SIGNED_MIN + n
+        int.I64_MIN + n
     } else {
         int.narrow(rank - SIGN_BIT)
     }

@@ -1,6 +1,19 @@
 // Module `option` (FAIL-2).
 pub fn unwrap[T](take x: Option[T]) -> T noalloc
 
+/// Tests for a present payload without taking it.
+pub fn is_some[T](x: Option[T]) -> bool noalloc {
+    match x {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// Tests whether the option is empty.
+pub fn is_none[T](x: Option[T]) -> bool noalloc {
+    !is_some(x)
+}
+
 /// Copies a plain payload out of its view.
 pub fn copied[T: plain](x: Option[View[T]]) -> Option[T] noalloc {
     match x {

@@ -109,7 +109,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
             take front), Some(take control)),
         LocalStartup(take control) => (None, take control),
     }
-    let routes_to_readers = !none(stream)
+    let routes_to_readers = option.is_some(stream)
     let (stage_to, staged_from): (Sender[Box[StagedGeneration[G, H]]], Receiver[Box[
         StagedGeneration[G, H]]]) = channel.new(1u64)
     let (reads_to, reads_from): (Sender[Box[PublisherGeneration[G, H]]], PublisherGenerations[G,
@@ -119,7 +119,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let reader_bytes = add_place_bytes(n_place,
         host_transfer_bytes(backing, store_sizes) ?=> hosting_shortage) ?=> hosting_shortage
     let hosting = start_host_control(take lifecycle, tasks, clock, n_place, reader_bytes, head_to,
-        to, none(stop))?
+        to, option.is_none(stop))?
     let first_write = match hosting {
         Some(host) => Some(channel.sender(host.ack)),
         None => None
@@ -163,7 +163,8 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let (take head_http, take split_http, take app_stop) = match (take app_http, take app_funds) {
         (Some(take routes), Some(take selected)) => {
             let (take for_head, take for_serving, take stopping_app) = split_place_http(take routes,
-                take selected, copy_bind_grant(session_binds), settings, !none(wire_config.site))
+                take selected, copy_bind_grant(session_binds), settings,
+                option.is_some(wire_config.site))
             (Some(take for_head), Some(take for_serving), Some(take stopping_app))
         },
         _ => (None, None, None),
@@ -184,7 +185,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         n_place: n_place, n_publisher: n_publisher, inbox: take inbox_head,
         finish_from: take finish_from, to: channel.sender(to), drain: latest.handle(drain),
         head_to: channel.sender(head_to), cut: take activity, triggering: take trigger_config,
-        granting: take granting, idle: idle, fields: take fields, hosted: !none(hosting),
+        granting: take granting, idle: idle, fields: take fields, hosted: option.is_some(hosting),
         generations: Some(
         Generations(staged: take staged_from, publisher: take reads_to, serving: session_handle)),
         publishing: Some(take reads_from), http: take head_http)
@@ -223,7 +224,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
             handle: session_handle, digest: arc.new(take digest), n_place, rooms,
             head: channel.sender(head_to), replace_front, inbox: take from_serve,
             to: channel.sender(serve_to), events: channel.sender(to), drain: latest.handle(drain),
-            status: latest.handle(status), idle: if none(serve_http) {
+            status: latest.handle(status), idle: if option.is_none(serve_http) {
             idle
         } else {
             None

@@ -118,6 +118,38 @@ fn directory_round_trip(files: Dir) -> Result[(), ()] waits {
 
 Put `Dir(".")` in the `tests` `grants` list of `hirsel.hcfg`, then run `hirsel test`. Each test starts in an empty temporary folder so file writes stay isolated.
 
+### Release a lock on every exit
+
+A resource guard owns the handle it needs for cleanup. If `host.sync` returns an
+error, `?` exits and the guard's finalizer unlocks the file. The finalizer also
+runs on raised failure and cancellation. On success, `close(take guard)`
+consumes the guard and returns the close result. The whole destructure ends the
+guard without running its finalizer, and closing the handle releases the lock.
+
+```hirsel
+resource type LockedFile { handle: HostFile } drop(guard) {
+  let _ = host.unlock(mut guard.handle)
+}
+
+type SyncError = Io(IoError) | Busy | GuardCapacity(Capacity)
+
+fn close(take guard: LockedFile) -> Result[(), IoError] waits {
+  let LockedFile(handle: take handle) = take guard
+  host.close(take handle)
+}
+
+fn sync_exclusive(dir: Dir, path: String) -> Result[(), SyncError] waits {
+  let mut handle = std.file.open(dir, path, ReadWrite) ?=> Io
+  if !(host.try_lock(mut handle) ?=> Io) {
+    return Error(Busy)
+  }
+  let mut guard = LockedFile(handle: take handle) ?=> |(capacity, _)| GuardCapacity(capacity)
+  host.sync(mut guard.handle) ?=> Io
+  close(take guard) ?=> Io
+  Ok(())
+}
+```
+
 ### Decode a request inside `isolate`
 
 Keep transport reads and writes in the session owner. Lend the decoder immutable input
@@ -475,6 +507,26 @@ fn fan_out_and_unit(tasks: Tasks) -> Result[(), ()] waits {
 
 For the channel fan-out recipe, list `Tasks` in `tests`'s `grants` in `hirsel.hcfg`, then run `hirsel test`.
 
+### Pass a synchronous function to a waiting callback
+
+Declare `waits` on the callback type if implementations may wait. A synchronous
+function fits that type with its own declaration left unmarked. A call through the
+callback type still requires a waiting caller.
+
+```hirsel
+fn initial_count() -> u64 {
+  7
+}
+
+fn read_count(read: fn() -> u64 waits) -> u64 waits {
+  read()
+}
+
+fn starting_count() -> u64 waits {
+  read_count(initial_count)
+}
+```
+
 ## 6. Deterministic `sim` clock/network testing and property laws
 
 Hirsel's virtual providers (`provide.net`, `std.sim.world`, `std.sim.net`) simulate
@@ -595,6 +647,72 @@ hirsel test --laws
 ```
 
 ## 7. High-throughput loops: `Inline[T, N]`, `Simd[T, N]`, `bytes[T]`, and `bound steps`
+
+### Index bytes and iterate up to a typed endpoint
+
+`bs[0]` infers the index literal as `u64` and reads a `u8`. Check for an empty
+buffer before indexing. In `0 .. n`, the type of `n` fixes the type of `0`. The
+range excludes `n`.
+
+```hirsel
+fn count_first_byte(bs: Bytes) -> u64 {
+  let n = list.len(bs)
+  if n == 0 {
+    return 0
+  }
+  let first = bs[0]
+  let mut count: u64 = 0
+  for i in 0 .. n {
+    if bs[i] == first {
+      count += 1
+    }
+  }
+  count
+}
+```
+
+### Copy a map value and update it in place
+
+`map.get` returns a view into the map. `option.copied` copies a plain payload so
+the saved value can outlive that view. `map.update` looks up the key once and
+lends its value to the callback. A missing key returns `None` and skips the
+callback. To test either tag while keeping the option, use `option.is_some` or
+`option.is_none`.
+
+```hirsel
+fn bump(mut counts: Map[String, u64], key: String) -> (Option[u64], Option[u64]) {
+  let before = option.copied(map.get(counts, key))
+  let after = map.update(mut counts, key, scoped fn(mut count: u64) -> u64 {
+    count += 1
+    count
+  })
+  (before, after)
+}
+
+@test
+fn bump_existing_key() -> Result[(), ()] {
+  let mut counts: Map[String, u64] = map.new()
+  map.insert(mut counts, "apples", 2u64)
+  let (before, after) = bump(mut counts, "apples")
+  assert(option.is_some(before) && before == Some(2u64) && after == Some(3u64))
+  let (_, missing) = bump(mut counts, "pears")
+  assert(option.is_none(missing))
+  Ok(())
+}
+```
+
+Use `if let Some(mut v)` to lend the stored payload of a writable option. The
+loan ends with the arm, so later code can use the updated option.
+
+```hirsel
+fn bump_if_present(mut count: Option[u64]) {
+  if let Some(mut v) = count {
+    v += 1
+  }
+}
+```
+
+### Scan with SIMD inside a step budget
 
 Use `Inline[T, N]` for zero-allocation fixed tables, `Simd[u8, 16]` for portable 16-byte
 vector scans (`list.lanes`, `simd.eq`, `simd.bitmask`), `bytes[T]` + `charge.seq` to derive

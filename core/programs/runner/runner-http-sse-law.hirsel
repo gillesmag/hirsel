@@ -771,8 +771,9 @@ fn sse_law_retire_state(c: Clock, r: Random) waits {
         }
         sweep(mut board.subs, mut joined)
         if list.len(joined) != 1u64 || joined[0u64].who != 1u64 || list.len(
-            board.subs.by_session.rows) != 1u64 || none(seat_position(board.subs.by_session,
-            1u64)) || list.len(board.subs.indexed.rows) != baseline {
+            board.subs.by_session.rows) != 1u64 || option.is_none(
+            seat_position(board.subs.by_session, 1u64)) || list.len(board.subs.indexed.rows) !=
+            baseline {
             fail("L9p publisher retained a retired subscription or removed the live session")
         }
     }

@@ -787,10 +787,10 @@ fn credit_post(owner: CreditOwner, updated: CreditUpdate) {
 fn publish_credit(owner: CreditOwner, epoch: u64, grant: CallCredit, refusal: Option[(u32, u32)],
     observed: CreditAmount) {
     let mut previous: CreditUpdate = copy_credit_update(latest.read(owner.state))
-    if previous.epoch == epoch && previous.grant == grant && none(refusal) {
+    if previous.epoch == epoch && previous.grant == grant && option.is_none(refusal) {
         return
     }
-    if !none(refusal) {
+    if option.is_some(refusal) {
         previous.sequence += 1u64
         previous.refusal = refusal
     }

@@ -341,7 +341,7 @@ fn receive_front(take job: FrontReceiver) waits {
                         }
                     },
                     None => {
-                        if method != b"GET" || uri != b"/hirsel" || none(route_key) {
+                        if method != b"GET" || uri != b"/hirsel" || option.is_none(route_key) {
                             break
                         }
                         let Some(to) = front_admissions(incoming) else {
@@ -581,9 +581,9 @@ fn front_read(id: u64, maximum: u64, output: Sender[Bytes], mut port: Served[Net
 
 fn front_write(id: u64, prefix: u64, tail: u64, maximum: u64, output: Sender[Bytes],
     mut port: Served[NetOp], mut row: FrontExchange, take request: Call[NetOp]) -> bool waits {
-    if row.disconnected || row.write_closed || !none(row.writing) {
+    if row.disconnected || row.write_closed || option.is_some(row.writing) {
         let _ = front_net_reply(mut port, take request, Failed(Reset))
-        if !row.disconnected && !none(row.writing) {
+        if !row.disconnected && option.is_some(row.writing) {
             front_disconnected(mut port, mut row)
             return front_close(output, id)
         }
@@ -908,11 +908,12 @@ fn serve_front(take job: FrontService) waits {
                         }
                     },
                     Open(session: id, peer: remote, route_key: key, ..) => {
-                        if !none(opening) || id <= sessions.last || id == FRONT_CONTROL_HANDLE {
+                        if option.is_some(opening) || id <= sessions.last || id ==
+                            FRONT_CONTROL_HANDLE {
                             return
                         }
-                        let direct = !none(sessions.wire) && !none(front_address(remote)) &&
-                            (match wire_routes {
+                        let direct = option.is_some(sessions.wire) && option.is_some(
+                            front_address(remote)) && (match wire_routes {
                             Some(n) => owns_front_route(n, key),
                             None => true,
                         })

@@ -245,7 +245,8 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                 let Join(to: take to, told: take told, mark: take mark, closed: take closed,
                     identity: take id, fence: take fence, progress: take progress,
                     taken: take taken, first: take first, http_credit: take http_credit) = take j
-                let wake: Option[WirePort] = if !none(closed) || (none(mark) && !none(taken)) {
+                let wake: Option[WirePort] = if option.is_some(closed) || (option.is_none(mark) &&
+                    option.is_some(taken)) {
                     Some(copy_port(to))
                 } else {
                     None
@@ -300,7 +301,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                 _ => None,
             }
             let mut retired_now = false
-            if (!none(older) || list.len(owes.rows) != 0u64 || !none(sync_who)) &&
+            if (option.is_some(older) || list.len(owes.rows) != 0u64 || option.is_some(sync_who)) &&
                 !reader_capture_retained(tracked, older) {
                 owes = retire_reader_content(mut b.subs, mut joined, owes, at, tracked.clock,
                     tracked.observed_ns, sync_who)
@@ -638,8 +639,8 @@ fn retire_reader_content(mut subs: Subscriptions, mut joined: List[Joiner], owes
     let mut reset = owes_new()
     for i in 0u64 .. list.len(joined) {
         let who = joined[i].who
-        if !none(seat_position(subs.by_session, who)) || map.contains(owes.at, who) || sync_who ==
-            Some(who) {
+        if option.is_some(seat_position(subs.by_session, who)) || map.contains(owes.at, who) ||
+            sync_who == Some(who) {
             retire_read_failure(mut joined[i])
             end_session(mut subs, who)
             let mut reason = reset_reasons(false, true)
@@ -732,7 +733,7 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
                 list.len(content.ended) > 0u64, list.len(owe_completes(content))),
         }
         let terminal = match next.body {
-            Reset(reason) => !none(reason.reader_age_ms),
+            Reset(reason) => option.is_some(reason.reader_age_ms),
             _ => false,
         }
         if !has_content && list.len(rows) == 0u64 {
@@ -760,7 +761,7 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
                 // the initial frame. Its release fence remains live until
                 // the writer drops the mark.
                 let marked = match joined[i].signals {
-                    JoinedChannels(boxed) => !none(boxed.mark),
+                    JoinedChannels(boxed) => option.is_some(boxed.mark),
                     _ => false
                 }
                 if !marked {

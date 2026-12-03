@@ -145,7 +145,7 @@ fn front_hot_session_starves_neither_a_cold_one_nor_a_deadline(n: Net, c: Clock,
     let sent_at = hot_seen
     let mut cold_at: Option[u64] = None
     let mut closed_after: Option[Option[u64]] = None
-    while none(cold_at) || none(closed_after) {
+    while option.is_none(cold_at) || option.is_none(closed_after) {
         match channel.receive_until(seen, At(c, host.mono_ns(c) + 10000000u64)) {
             Ok(HotMessages(count)) => {
                 hot_seen += count
@@ -157,10 +157,10 @@ fn front_hot_session_starves_neither_a_cold_one_nor_a_deadline(n: Net, c: Clock,
             Error(Empty) => {},
             Error(_) => return Error(3u64),
         }
-        if none(cold_at) && hot_seen - sent_at > COLD_LAW_BOUND {
+        if option.is_none(cold_at) && hot_seen - sent_at > COLD_LAW_BOUND {
             break
         }
-        if none(closed_after) {
+        if option.is_none(closed_after) {
             if let Ok(ended) = channel.try_receive(done) {
                 closed_after = Some(ended)
             }
@@ -257,7 +257,8 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
         return Error("missing stream 1")
     }
     let mut s1 = box.unbox(take s1_box)
-    if !none(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s1, head_1024)) {
+    if option.is_some(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s1,
+        head_1024)) {
         return Error("stream 1 header consume failed")
     }
     map.insert(mut conn.streams, 1u32, box.new(take s1))
@@ -269,11 +270,12 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
         return Error("missing stream 3")
     }
     let mut s3 = box.unbox(take s3_box)
-    if !none(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s3, head_1024)) {
+    if option.is_some(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s3,
+        head_1024)) {
         return Error("stream 3 header consume failed")
     }
     let s3_has_gz = match view s3.out {
-        Some(o) => !none(o.gzip),
+        Some(o) => option.is_some(o.gzip),
         None => false,
     }
     map.insert(mut conn.streams, 3u32, box.new(take s3))
@@ -290,7 +292,8 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
         return Error("missing stream 5")
     }
     let mut s5 = box.unbox(take s5_box)
-    if !none(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s5, head_1024)) {
+    if option.is_some(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s5,
+        head_1024)) {
         return Error("stream 5 header consume failed")
     }
     if conn.active_gzip != 1u32 {
@@ -298,7 +301,8 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     }
     let mut body_1024: Bytes = list.with_capacity(1024u64)
     list.fill(mut body_1024, 1024u64, b'a')
-    if !none(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s5, body_1024)) {
+    if option.is_some(h2_consume_place_response(mut conn, mut pool, mut scratch, mut s5,
+        body_1024)) {
         return Error("stream 5 body consume failed")
     }
     map.insert(mut conn.streams, 5u32, box.new(take s5))
@@ -321,7 +325,7 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
         mode: FrontEncoding, empty: bool) -> bool {
         false
     })
-    if fail_res != MuxRespError || err_active != 0u32 || !none(err_gz) {
+    if fail_res != MuxRespError || err_active != 0u32 || option.is_some(err_gz) {
         return Error("active_gzip leaked on send_headers failure")
     }
     // 6. Truncated EOF with active gzip must decrement active_gzip back to 0.
@@ -344,7 +348,7 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
         return Error("expected active_gzip == 1 before truncated EOF")
     }
     let eof_ok = front_mux_finish_body_eof(mut eof_dec, mut eof_gz, mut eof_active, mut eof_send)
-    if eof_ok || eof_active != 0u32 || !none(eof_gz) {
+    if eof_ok || eof_active != 0u32 || option.is_some(eof_gz) {
         return Error("active_gzip leaked on truncated body EOF")
     }
     // 7. Interleaved swap-remove across middle, first, last, and remaining streams.

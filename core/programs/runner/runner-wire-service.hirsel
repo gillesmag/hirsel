@@ -204,31 +204,33 @@ fn park_wire_work(take work: WireWork) -> WireParkedWork {
     let WireWork(state: take state, reading, granted: take live, ..) = take work
     let WireProgress(opening: take opening_work, requests: take request_work,
         writes: take write_work, retained: take stable) = take state
-    let opening = if !none(opening_work.hello_want) || !none(opening_work.hello_bookmark) || !none(
-        opening_work.hello_deadline) || !none(opening_work.stream_time) {
+    let opening = if option.is_some(opening_work.hello_want) || option.is_some(
+        opening_work.hello_bookmark) || option.is_some(opening_work.hello_deadline) ||
+        option.is_some(opening_work.stream_time) {
         Some(box.new(take opening_work))
     } else {
         None
     }
-    let requests = if request_work.plan_call || !none(request_work.active_credit) || deque.len(
-        request_work.call_credits) != 0u64 || map.len(request_work.timers) != 0u64 || !none(
-        request_work.first_timer) || list.len(request_work.posts) != 0u64 || reading || map.len(
-        live) != 0u64 {
+    let requests = if request_work.plan_call || option.is_some(request_work.active_credit) ||
+        deque.len(request_work.call_credits) != 0u64 || map.len(request_work.timers) != 0u64 ||
+        option.is_some(request_work.first_timer) || list.len(request_work.posts) != 0u64 ||
+        reading || map.len(live) != 0u64 {
         Some(box.new(WireParkedRequest(input: take request_work, reading, granted: take live)))
     } else {
         None
     }
     let writes = if list.len(write_work.output) != 0u64 || list.len(write_work.sending) != 0u64 ||
-        !none(write_work.check) || !none(write_work.sending_rows) || !none(write_work.join) ||
-        write_work.sending_complete || write_work.sending_reader_reset || !none(
-        write_work.reader_relay) || !none(write_work.reader_named) || list.len(
-        write_work.encoded) != 0u64 || list.len(write_work.packing) != 0u64 || !none(
-        write_work.pong) {
+        option.is_some(write_work.check) || option.is_some(write_work.sending_rows) ||
+        option.is_some(write_work.join) || write_work.sending_complete ||
+        write_work.sending_reader_reset || option.is_some(write_work.reader_relay) ||
+        option.is_some(write_work.reader_named) || list.len(write_work.encoded) != 0u64 || list.len(
+        write_work.packing) != 0u64 || option.is_some(write_work.pong) {
         Some(box.new(take write_work))
     } else {
         None
     }
-    let activity = if none(opening) && none(requests) && none(writes) {
+    let activity = if option.is_none(opening) && option.is_none(requests) && option.is_none(
+        writes) {
         None
     } else {
         Some(box.new(
@@ -352,7 +354,7 @@ type WindowDeadline: send {
 fn wire_set_deadline(mut work: WireWork, at: u64, take tick: Tick) {
     let generation = tick.generation
     let previous = wire_first_deadline(mut work)
-    if none(previous) || (at, generation) < option.unwrap(previous) {
+    if option.is_none(previous) || (at, generation) < option.unwrap(previous) {
         work.state.requests.first_timer = Some((at, generation))
     }
     map.insert(mut work.state.requests.timers, generation, WindowDeadline(at, tick: take tick))
@@ -368,11 +370,11 @@ fn wire_clear_deadline(mut work: WireWork, generation: u64) {
 }
 
 fn wire_first_deadline(mut work: WireWork) -> Option[(u64, u64)] {
-    if none(work.state.requests.first_timer) {
+    if option.is_none(work.state.requests.first_timer) {
         let mut first: Option[(u64, u64)] = None
         for (_, deadline) in work.state.requests.timers {
             let candidate = (deadline.at, deadline.tick.generation)
-            if none(first) || candidate < option.unwrap(first) {
+            if option.is_none(first) || candidate < option.unwrap(first) {
                 first = Some(candidate)
             }
         }
@@ -535,7 +537,7 @@ fn wire_plan_local[G: send, H: shareable + inert + send](s: WireSession[G], r: R
         return Ok(LocalRefusal(id, Failed(Gone)))
     }
     let recovery = entry_recovery(r, key)
-    if none(recovery) || recovery == Some(Recovered) {
+    if option.is_none(recovery) || recovery == Some(Recovered) {
         return Ok(LocalRefusal(id, Refused(Malformed(Bad(kind: 6u32, at: 0u64)))))
     }
     let amount = list.len(arg)
@@ -714,7 +716,7 @@ fn wire_key(w: Want) -> Bytes {
 
 fn answer_want[G: send, H: shareable + inert + send](r: Registry[G, H], key: Bytes,
     wire_slot: u32) -> Entry {
-    if !none(registered_ordinal(r, key)) {
+    if option.is_some(registered_ordinal(r, key)) {
         Ready(wire_slot)
     } else {
         Gone
@@ -1025,7 +1027,7 @@ fn wire_apply_plan[G: send](mut s: WireSession[G], mut work: WireWork, take plan
         },
         None => sent.deadline
     }
-    if none(s.me) {
+    if option.is_none(s.me) {
         return Error(1008u16)
     }
     map.reserve(mut s.calls.held, 1u64)
@@ -1365,7 +1367,8 @@ fn wire_place_frame[G: send](mut s: WireSession[G], mut work: WireWork) -> Resul
                     Some(window) => latest.read(window),
                     None => return Error(1011u16),
                 }
-                work.state.retained.announced = if none(current.refusal) && none(current.restore) {
+                work.state.retained.announced = if option.is_none(current.refusal) &&
+                    option.is_none(current.restore) {
                     Some(arc.share(current))
                 } else {
                     Some(arc.new(CreditUpdate(sequence: 0u64, epoch: current.epoch,

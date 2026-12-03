@@ -442,7 +442,7 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
                     if installed {
                         index_release(mut tx, call_env.6, g, d.activation, d.assembly)?
                     }
-                    let picked = if !is_none(d.cold_due) {
+                    let picked = if option.is_some(d.cold_due) {
                         Some(installed)
                     } else if call_env.2 {
                         Some(call_env.3.assembly == d.assembly)
@@ -468,7 +468,7 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
                         d.outcome = Failed("not installed after recovery")
                         put_deploy(mut tx, call_env.6, call_env.1, d, NotInstalledClass)?
                     }
-                    Ok(!call_env.2 && !is_none(picked))
+                    Ok(!call_env.2 && option.is_some(picked))
                 },
                 _ => {
                     if call_env.2 {
@@ -626,13 +626,13 @@ fn verified_recovery_open(h: Host, g: GroupRow, name: String, ready: runner.Plac
         return false
     }
     let Some(deploy) = found else {
-        return is_none(g.recovery)
+        return option.is_none(g.recovery)
     }
     let probing = match deploy.outcome {
         Undecided(_) => true,
         _ => false,
     }
-    if !probing && is_none(g.recovery) {
+    if !probing && option.is_none(g.recovery) {
         return true
     }
     let Some(run) = vol_read(h, name).run else {
@@ -723,15 +723,15 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
             },
         }
         let claim = opened_claim(ready)
-        if accepting_restore || is_none(g.store_id) || (is_current && (g.activation == 0u64 ||
-            !is_none(g.recovery))) || has_new_claim(g, gen, claim) {
+        if accepting_restore || option.is_none(g.store_id) || (is_current && (g.activation ==
+            0u64 || option.is_some(g.recovery))) || has_new_claim(g, gen, claim) {
             if let Error(_) = record_store(mut h, name, g.incarnation, ready, is_current, gen,
                 claim, accepting_restore) {
                 list.push(mut out, Kill(clone(c)))
                 return
             }
         }
-        if is_current || is_none(active_upgrade(h, name)) {
+        if is_current || option.is_none(active_upgrade(h, name)) {
             list.push(mut out, Command(clone(c), HostStoreAccepted))
             if is_current {
                 list.push(mut out, SelectServing(clone(c), gen))
@@ -910,7 +910,7 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
                 },
                 _ => false,
             }
-            if is_none(d.cold_due) || !active {
+            if option.is_none(d.cold_due) || !active {
                 stop_or_ack(c, s.phase, mut out)
                 continue
             }
@@ -992,7 +992,8 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
             let Some(d) = pending else {
                 continue
             }
-            let old_child = deploy_owner(name, c.group.incarnation, d.old, !is_none(d.cold_due))
+            let old_child = deploy_owner(name, c.group.incarnation, d.old,
+                option.is_some(d.cold_due))
             let mut kept = false
             for k in held {
                 if launcher.same_child(k.old, old_child) && k.attempt.hi == d.attempt.hi &&
@@ -1000,7 +1001,7 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
                     kept = true
                 }
             }
-            let cut = Cut(control: !is_none(d.cold_due), attempt: d.attempt,
+            let cut = Cut(control: option.is_some(d.cold_due), attempt: d.attempt,
                 incarnation: c.group.incarnation, old: d.old, candidate: gen,
                 activation: d.activation, old_end: None, old_ended: false, opened: false,
                 candidate_end: None, held: kept, release: clone(d.release))
@@ -1020,7 +1021,7 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
         placed(mut h, c, reply, now, mut out)
     }
     for (c, e, authoritative) in ends {
-        let unclean = authoritative && is_none(clean_report(e))
+        let unclean = authoritative && option.is_none(clean_report(e))
         let name = string.from(c.group.name)
         let gen = match c.role {
             Serving(g) => g,
@@ -1049,8 +1050,8 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
             continue
         }
         let v = vol_read(h, name)
-        let idle = is_none(v.control) && is_none(v.run) && is_none(v.cut) && is_none(v.retry_at) &&
-            is_none(v.deposed)
+        let idle = option.is_none(v.control) && option.is_none(v.run) && option.is_none(v.cut) &&
+            option.is_none(v.retry_at) && option.is_none(v.deposed)
         if idle {
             let _ = launch_dirty(mut h, name, true, mut out)
         }
@@ -1106,7 +1107,7 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
         let Ok(Some(g)) = group_row(h, name) else {
             continue
         }
-        let p = Prep(control: !is_none(d.cold_due), attempt: d.attempt, retry_of: d.retry_of,
+        let p = Prep(control: option.is_some(d.cold_due), attempt: d.attempt, retry_of: d.retry_of,
             incarnation: g.incarnation, old: d.old, assembly: clone(d.assembly),
             image: clone(d.image), target: string.new(), n_place: 0u64,
             stage: Aborting("interrupted before the cutover", InvalidClass), describe: list.new(),
@@ -1117,7 +1118,7 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
             rows: clone(d.row_history))
         if p.aborting {
             list.push(mut out, Command(
-                deploy_owner(name, g.incarnation, d.old, !is_none(d.cold_due)),
+                deploy_owner(name, g.incarnation, d.old, option.is_some(d.cold_due)),
                 abort_command(d.attempt, d.retry_of)))
         }
         prep_finish(mut h, name, take p)
@@ -1128,9 +1129,9 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
             continue
         }
         if let Some(_) = cut_of(h, name) {
-            list.push(mut out, cutover_command(name, g.incarnation, d.old, !is_none(d.cold_due),
-                d.attempt, d.digest, d.cutover_pause_ms,
-                !is_none(d.retry_of) || !is_none(d.row_history)))
+            list.push(mut out, cutover_command(name, g.incarnation, d.old,
+                option.is_some(d.cold_due), d.attempt, d.digest, d.cutover_pause_ms,
+                option.is_some(d.retry_of) || option.is_some(d.row_history)))
         } else if run_gen(h, name) == Some(d.old) || vol_read(h, name).control == Some(d.old) {
             let Ok(cfg) = host_config(h) else {
                 continue
@@ -1138,18 +1139,18 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
             let Ok(take seat) = serving_seat(h, name, g.incarnation) else {
                 continue
             }
-            let cut = Cut(control: !is_none(d.cold_due), attempt: d.attempt,
+            let cut = Cut(control: option.is_some(d.cold_due), attempt: d.attempt,
                 incarnation: g.incarnation, old: d.old, candidate: d.candidate,
                 activation: d.activation, old_end: None, old_ended: false, opened: false,
                 candidate_end: None, held: false, release: clone(d.release))
             set_cut(mut h, name, Some(cut))
-            if is_none(d.cold_due) {
+            if option.is_none(d.cold_due) {
                 list.push(mut out, serving_launch(name, g, d.candidate, d.activation, d.assembly,
                     cfg.idle_ms, Some(d.old), Some(d.activation), take seat))
             }
-            list.push(mut out, cutover_command(name, g.incarnation, d.old, !is_none(d.cold_due),
-                d.attempt, d.digest, d.cutover_pause_ms,
-                !is_none(d.retry_of) || !is_none(d.row_history)))
+            list.push(mut out, cutover_command(name, g.incarnation, d.old,
+                option.is_some(d.cold_due), d.attempt, d.digest, d.cutover_pause_ms,
+                option.is_some(d.retry_of) || option.is_some(d.row_history)))
         } else {
             let made = {
                 let t = view h.t
@@ -1166,7 +1167,7 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
             continue
         }
         list.push(mut resumed, launcher.CutoverKey(
-            old: deploy_owner(name, g.incarnation, d.old, !is_none(d.cold_due)),
+            old: deploy_owner(name, g.incarnation, d.old, option.is_some(d.cold_due)),
             attempt: d.attempt))
     }
     for k in held {

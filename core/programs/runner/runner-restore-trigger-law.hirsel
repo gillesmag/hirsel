@@ -26,30 +26,30 @@ fn restored_child_leaves_parent_work_inert(d: Dir, c: Clock, r: Random, tasks: T
     let parent_key = store.ClaimKey(op: clone(string.as_bytes(op)), caller: clone(principal),
         key: b"delivery")
     let digest = store.request_digest(b"charge", b"args")
-    let Accepted(_) = admit_runner_claim(mut db, parent_key, digest, b"args", Some(
-        recovery_law_policy()))? else {
+    let Accepted(_) = admit_runner_claim(mut db, parent_key, digest, b"args",
+        Some(recovery_law_policy()))? else {
         fail("parent claim did not open")
     }
     let job = result.unwrap(store.begin_backup(mut db, backup, backup_law_attempt(1)))
     let _ = result.unwrap(store.export_copy(take job))
     store.release_export(mut db, backup_law_attempt(1))
     store.close(take db)?
-    let stamp = result.unwrap(store.restore(tasks, backup, child, c, r, options, Latest,
-        store.restore_attempt(r)))
+    let stamp = result.unwrap(
+        store.restore(tasks, backup, child, c, r, options, Latest, store.restore_attempt(r)))
     let mut restored = store.open(tasks, child, c, r, options)?
     let child_key = store.ClaimKey(op: clone(string.as_bytes(op)), caller: take principal,
         key: b"delivery")
-    let Accepted(_) = admit_runner_claim(mut restored, child_key, digest, b"args", Some(
-        recovery_law_policy()))? else {
+    let Accepted(_) = admit_runner_claim(mut restored, child_key, digest, b"args",
+        Some(recovery_law_policy()))? else {
         fail("child claim did not open")
     }
     let snap = store.snapshot(restored)
     let rdr = store.reader(restored, store.READER_PIN_MIN)?
     let tables = trigger_law_tables(mut restored)
-    let before = result.unwrap(triggers.row_value(option.unwrap(triggers.pending_at(rdr, snap,
-        tables, id)?)))
+    let before = result.unwrap(
+        triggers.row_value(option.unwrap(triggers.pending_at(rdr, snap, tables, id)?)))
     let mut scan = triggers.scan_pending(rdr, snap, tables)?
-    let skipped = none(triggers.next_scanned(rdr, mut scan)?)
+    let skipped = option.is_none(triggers.next_scanned(rdr, mut scan)?)
     let Ok(Some(take claims)) = startup_claims(mut restored, recovery_law_retired_op(op, 2),
         operator.defaults()) else {
         fail("child did not recover its local claim")
@@ -61,8 +61,8 @@ fn restored_child_leaves_parent_work_inert(d: Dir, c: Clock, r: Random, tasks: T
     let child_handles = store.bind_declaration(mut restored, Open, trigger_law_schema)?
     let reg = result.unwrap(placed(code.describe(trigger_law_places), 1048576u64))
     let (to, _): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
-    let dormant = none(open_trigger_drive(restored, child_handles, reg, c, tasks, channel.sender(
-        to), 1048576u64, launch_bytes(launch_env().revision), None, None)?)
+    let dormant = option.is_none(open_trigger_drive(restored, child_handles, reg, c, tasks,
+        channel.sender(to), 1048576u64, launch_bytes(launch_env().revision), None, None)?)
     let (take head, _, take mints) = trigger_law_head(take restored, c, tasks, take to,
         take entries, trace_sink)
     let mut hd = take head
@@ -78,7 +78,7 @@ fn restored_child_leaves_parent_work_inert(d: Dir, c: Clock, r: Random, tasks: T
     let Head(db: take kept, ..) = take hd
     store.close(take kept)?
     if stamp.child == stamp.point.token.parent || !skipped || !dormant || advanced || sent !=
-        None || !none(terminal) || !unchanged || !local_only {
+        None || option.is_some(terminal) || !unchanged || !local_only {
         fail("restored child dispatched or rewrote parent work, or recovered the wrong claims")
     }
     Ok(())

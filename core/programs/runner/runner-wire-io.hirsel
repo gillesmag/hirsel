@@ -830,7 +830,7 @@ fn wire_apply_window(mut ledger: PlaceCredit, owners: SeatTable[u64, CreditOwner
         return Error(Protocol(1008u16))
     }
     let owner = option.unwrap(seat_value(owners, epoch))
-    if !none(refusal) {
+    if option.is_some(refusal) {
         let grant = latest.read(owner.state).grant
         let peer = option.unwrap(seat_value(ledger.peers, epoch))
         publish_credit(owner, epoch, grant, refusal, peer.window.arrived)

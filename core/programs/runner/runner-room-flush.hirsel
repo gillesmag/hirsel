@@ -110,7 +110,7 @@ fn reserve_room_part(relay: RoomRelay, roster: RoomRoster, member: RoomMember, h
     for _ in 0u64 .. width {
         let pos = plan.next
         plan.next = (pos + 1u64) % width
-        if room_changed(roster, member, hub, pos) == 0u8 || !none(selected[pos]) {
+        if room_changed(roster, member, hub, pos) == 0u8 || option.is_some(selected[pos]) {
             continue
         }
         let diff = room_diff(relay, roster, member, hub, pos)
@@ -132,7 +132,7 @@ fn room_write_joins(relay: RoomRelay, roster: RoomRoster, member: RoomMember, hu
     std.codec.put_u32(mut out, 0u32)
     let mut count = 0u32
     for i in 0u64 .. list.len(peers) {
-        if none(selected[i]) {
+        if option.is_none(selected[i]) {
             continue
         }
         let Some(peer) = peers[i] else {
@@ -160,7 +160,7 @@ fn room_write_states(relay: RoomRelay, peers: List[Option[RoomPeer]], selected: 
     std.codec.put_u32(mut out, 0u32)
     let mut count = 0u32
     for i in 0u64 .. list.len(peers) {
-        if none(selected[i]) {
+        if option.is_none(selected[i]) {
             continue
         }
         let Some(peer) = peers[i] else {
@@ -268,7 +268,7 @@ fn room_flush_part(relay: RoomRelay, room_seat: RoomSeat, room_index: Option[u64
     let hub = room_hub(roster, room_seat.roster_slot)
     let mut gap = member.gap
     let head = room_head_message(relay, roster, member, hub, mut ring, mut gap)
-    if member.next_part == Delta && member.lost == 0u32 && gap == 0u32 && room_no_head(head) &&
+    if member.next_part == Delta && member.lost == 0u32 && gap == 0u32 && option.is_none(head) &&
         !room_any_changed(roster, member, hub) {
         return NoPart
     }
@@ -287,7 +287,7 @@ fn room_flush_part(relay: RoomRelay, room_seat: RoomSeat, room_index: Option[u64
     if member.state_turn && plan.blocked_state {
         let mut picked = false
         for peer in selected {
-            if !none(peer) {
+            if option.is_some(peer) {
                 picked = true;
                 break
             }
@@ -302,8 +302,8 @@ fn room_flush_part(relay: RoomRelay, room_seat: RoomSeat, room_index: Option[u64
     }
     room_live_append(mut live, identity, scoped fn(mut out: Bytes) {
         // Every roster change marks its slot. An unblocked plan includes every pending slot.
-        room_part_start(mut out, member.sub, member.next_part, roster.incarnation, room_revision(
-            roster, hub), !plan.blocked_state)
+        room_part_start(mut out, member.sub, member.next_part, roster.incarnation,
+            room_revision(roster, hub), !plan.blocked_state)
         room_write_joins(relay, roster, member, hub, selected, mut out)
         room_write_states(relay, roster.peers, selected, mut out)
         room_write_messages(relay, roster, member, hub, selected, mut ring, mut out,
@@ -372,13 +372,6 @@ fn apply_room_strip(mut roster: RoomRoster, hub: Option[u64], part: RoomFlushRes
             roster.hub_told[room_seat * spokes + i] = peer
             roster.hub_changed[room_seat * spokes + i] = 0u8
         }
-    }
-}
-
-fn room_no_head(head: Option[(u64, RingMessage)]) -> bool {
-    match head {
-        None => true,
-        _ => false
     }
 }
 

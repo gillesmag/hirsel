@@ -12,7 +12,7 @@ fn disposition_of(disposal: operator.Disposal) -> Disposition {
 // states what becomes of the store.
 fn propose_retirement(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask,
     d: Bytes, subject: operator.Precondition, disposal: operator.Disposal) waits {
-    if list.len(d) != 16 || is_none(subject.predecessor) {
+    if list.len(d) != 16 || option.is_none(subject.predecessor) {
         refuse(mut h, conn, InvalidClass,
             "retirement requires a request ID and an existing incarnation")
         return
@@ -39,7 +39,7 @@ fn propose_retirement(mut h: Host, conn: u64, principal: OperatorIdentity, ask: 
         return
     }
     match group_row(h, subject.name) {
-        Ok(Some(row)) if !is_none(row.class) => {
+        Ok(Some(row)) if option.is_some(row.class) => {
             refuse(mut h, conn, DeniedClass, CLASS_RETIREMENT)
             return
         },

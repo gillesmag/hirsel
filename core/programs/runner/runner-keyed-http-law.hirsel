@@ -37,15 +37,15 @@ fn keyed_http_bind_increment(mut r: Registry[(), HttpLawHandles], take claim: Cl
     transact_recovered(mut r, code.describe(http_op_increment), 65536u64, DEFAULT_STEPS)?
     let mut binding = http_op_binding(r, "increment", "/old", 201u16)
     binding.mode = Keyed
-    bind_keyed(mut r, take binding, KeyedRule(claim: take claim, retention_ms: 10000, keys_max: 4,
-        principal_keys_max: 4))
+    bind_keyed(mut r, take binding,
+        KeyedRule(claim: take claim, retention_ms: 10000, keys_max: 4, principal_keys_max: 4))
 }
 
 fn keyed_http_retired(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    bind_retired(mut r, "increment", Post, "/old", Retirement(claim: keyed_http_law_claim(),
-        keys_max: 4))?
-    bind_retired(mut r, "increment-text", Post, "/new", Retirement(claim: keyed_http_law_claim(),
-        keys_max: 4))
+    bind_retired(mut r, "increment", Post, "/old",
+        Retirement(claim: keyed_http_law_claim(), keys_max: 4))?
+    bind_retired(mut r, "increment-text", Post, "/new",
+        Retirement(claim: keyed_http_law_claim(), keys_max: 4))
 }
 
 // The entry's result type changes from u64 to String: a new entry key under a
@@ -71,8 +71,8 @@ fn keyed_http_changed_result(mut r: Registry[(), HttpLawHandles]) -> Result[(), 
     binding.mode = Keyed
     bind_keyed(mut r, take binding, KeyedRule(claim: keyed_http_law_claim(), retention_ms: 10000,
         keys_max: 4, principal_keys_max: 4))?
-    bind_retired(mut r, "increment", Post, "/old", Retirement(claim: keyed_http_law_claim(),
-        keys_max: 4))
+    bind_retired(mut r, "increment", Post, "/old",
+        Retirement(claim: keyed_http_law_claim(), keys_max: 4))
 }
 
 // L20: the principal is the Authorization value and the key the
@@ -163,7 +163,7 @@ const KEYED_HTTP_REBUILT_RETIRED: u8 = 5u8
 fn keyed_http_expect(reply: HttpLawReply, status: u16, replayed: bool, body: Bytes, until: Option[
     Bytes], why: String) {
     let reason = string.from(why)
-    let committed = !none(until)
+    let committed = option.is_some(until)
     if reply.status != status || reply.committed != committed || reply.replayed != replayed ||
         reply.body != body || reply.dedup_until != until {
         fail(take reason)
@@ -190,28 +190,28 @@ fn keyed_http_law_drive(take job: KeyedHttpLawDrive) waits {
         // L20 (K-5, K-6): principal_keys_max 1 and keys_max 2 on each of two ops.
         // A full scope of live rows is 503 with nothing committed, so the
         // counter the bodies increment counts only the admitted sends.
-        keyed_http_expect(http_law_post(net, clock, address, "/first", b"alice", http_law_stream(
-            birth, 0u32), 0u64, b"{}", 1000u32), 201u16, false, b"\"1\"", until,
+        keyed_http_expect(http_law_post(net, clock, address, "/first", b"alice",
+            http_law_stream(birth, 0u32), 0u64, b"{}", 1000u32), 201u16, false, b"\"1\"", until,
             "alice's first claim did not admit")
-        let saturated = http_law_post(net, clock, address, "/first", b"alice", http_law_stream(
-            birth, 1u32), 0u64, b"{}", 1000u32)
+        let saturated = http_law_post(net, clock, address, "/first", b"alice",
+            http_law_stream(birth, 1u32), 0u64, b"{}", 1000u32)
         keyed_http_expect(saturated, 503u16, false, saturated.body, None,
             "a saturated principal was not refused with 503")
         if saturated.retry_after != Some(1u64) {
             fail("the quota 503 carried no Retry-After")
         }
-        keyed_http_expect(http_law_post(net, clock, address, "/first", b"bob", http_law_stream(
-            birth, 1u32), 0u64, b"{}", 1000u32), 201u16, false, b"\"2\"", until,
+        keyed_http_expect(http_law_post(net, clock, address, "/first", b"bob",
+            http_law_stream(birth, 1u32), 0u64, b"{}", 1000u32), 201u16, false, b"\"2\"", until,
             "another principal did not admit beside a saturated one")
-        keyed_http_expect(http_law_post(net, clock, address, "/second", b"alice", http_law_stream(
-            birth, 1u32), 0u64, b"{}", 1000u32), 201u16, false, b"\"3\"", until,
+        keyed_http_expect(http_law_post(net, clock, address, "/second", b"alice",
+            http_law_stream(birth, 1u32), 0u64, b"{}", 1000u32), 201u16, false, b"\"3\"", until,
             "a saturated principal on one op blocked another op")
-        let op_full = http_law_post(net, clock, address, "/first", b"carol", http_law_stream(birth,
-            2u32), 0u64, b"{}", 1000u32)
+        let op_full = http_law_post(net, clock, address, "/first", b"carol",
+            http_law_stream(birth, 2u32), 0u64, b"{}", 1000u32)
         keyed_http_expect(op_full, 503u16, false, op_full.body, None,
             "a full op of live rows admitted a free principal")
-        keyed_http_expect(http_law_post(net, clock, address, "/first", b"alice", http_law_stream(
-            birth, 0u32), 0u64, b"{}", 1000u32), 201u16, true, b"\"1\"", until,
+        keyed_http_expect(http_law_post(net, clock, address, "/first", b"alice",
+            http_law_stream(birth, 0u32), 0u64, b"{}", 1000u32), 201u16, true, b"\"1\"", until,
             "the 503s disturbed alice's live claim")
     } else if stage == KEYED_HTTP_REBUILT || stage == KEYED_HTTP_REBUILT_RETIRED {
         let replay = http_law_post(net, clock, address, "/.hirsel/op/increment", b"token",
@@ -219,33 +219,33 @@ fn keyed_http_law_drive(take job: KeyedHttpLawDrive) waits {
         keyed_http_expect(replay, 201u16, true, b"\"1\"", until,
             "a rebuilt claim did not replay the original reply")
         if stage == KEYED_HTTP_REBUILT {
-            let direct = http_law_post(net, clock, address, "/old", b"new-direct", http_law_stream(
-                birth, 1u32), 0u64, b"{}", 1000u32)
+            let direct = http_law_post(net, clock, address, "/old", b"new-direct",
+                http_law_stream(birth, 1u32), 0u64, b"{}", 1000u32)
             keyed_http_expect(direct, 201u16, false, b"\"2\"", until,
                 "the edited claim body did not run")
-            let reached = http_law_post(net, clock, address, "/old", b"new-helper", http_law_stream(
-                birth, 2u32), 0u64, b"{}", 1000u32)
+            let reached = http_law_post(net, clock, address, "/old", b"new-helper",
+                http_law_stream(birth, 2u32), 0u64, b"{}", 1000u32)
             keyed_http_expect(reached, 201u16, false, b"\"3\"", until,
                 "the edited helper did not run")
         }
     } else if stage == 1u8 {
         // The first of two deploys: the result type changed under a new op,
         // and the old op answers through its Retired binding.
-        keyed_http_expect(http_law_post(net, clock, address, "/old", b"token", http_law_stream(
-            birth, 0u32), 0u64, b"{}", 1000u32), 201u16, true, b"\"1\"", until,
+        keyed_http_expect(http_law_post(net, clock, address, "/old", b"token",
+            http_law_stream(birth, 0u32), 0u64, b"{}", 1000u32), 201u16, true, b"\"1\"", until,
             "the retired route lost its reply across the result-type change")
-        keyed_http_expect(http_law_post(net, clock, address, "/new", b"token", http_law_stream(
-            birth, 0u32), 0u64, b"{}", 1000u32), 201u16, false, b"\"n=2\"", until,
+        keyed_http_expect(http_law_post(net, clock, address, "/new", b"token",
+            http_law_stream(birth, 0u32), 0u64, b"{}", 1000u32), 201u16, false, b"\"n=2\"", until,
             "the changed entry did not run as a new op")
     } else {
         let reopening = stage == 2u8
-        let rejected = http_law_post(net, clock, address, "/old", b"bad", http_law_stream(birth,
-            0u32), 0u64, b"{}", 1000u32)
-        if rejected.status != 401u16 || rejected.committed || !none(rejected.dedup_until) {
+        let rejected = http_law_post(net, clock, address, "/old", b"bad",
+            http_law_stream(birth, 0u32), 0u64, b"{}", 1000u32)
+        if rejected.status != 401u16 || rejected.committed || option.is_some(rejected.dedup_until) {
             fail("claim refusal was presented as a committed reply")
         }
-        let first = http_law_post(net, clock, address, "/old", b"token", http_law_stream(birth,
-            0u32), 0u64, b"{}", 1000u32)
+        let first = http_law_post(net, clock, address, "/old", b"token",
+            http_law_stream(birth, 0u32), 0u64, b"{}", 1000u32)
         if first.status != 201u16 || !first.committed || first.replayed != reopening ||
             first.body != b"\"1\"" || first.dedup_until != Some(b"10100") {
             fail("keyed route did not commit one effect")
@@ -256,30 +256,30 @@ fn keyed_http_law_drive(take job: KeyedHttpLawDrive) waits {
             duplicate.body != first.body || duplicate.dedup_until != first.dedup_until {
             fail("alias did not return the original claim's saved reply")
         }
-        let mismatch = http_law_post(net, clock, address, "/old", b"token", http_law_stream(birth,
-            2u32), 0u64, b"{\"name\":\"wrong\"}", 1000u32)
-        if mismatch.status != 422u16 || mismatch.committed || !none(mismatch.dedup_until) ||
-            mismatch.body != b"{\"refused\":\"request_mismatch\"}" {
+        let mismatch = http_law_post(net, clock, address, "/old", b"token",
+            http_law_stream(birth, 2u32), 0u64, b"{\"name\":\"wrong\"}", 1000u32)
+        if mismatch.status != 422u16 || mismatch.committed || option.is_some(
+            mismatch.dedup_until) || mismatch.body != b"{\"refused\":\"request_mismatch\"}" {
             fail("different arguments reached the body of a live claim")
         }
         if reopening {
             let absent = http_law_post(net, clock, address, "/.hirsel/op/increment", b"other",
                 http_law_stream(birth, 3u32), 0u64, b"{}", 1000u32)
-            if absent.status != 500u16 || absent.committed || !none(absent.dedup_until) ||
+            if absent.status != 500u16 || absent.committed || option.is_some(absent.dedup_until) ||
                 absent.body != b"{\"fault\":\"gone\"}" {
                 fail("absent retired claim was presented as a committed reply")
             }
             // The Admitted half of the pair on the same retired route: a changed
             // argument is 422, an equal one is recovered as gone (K-9) and
             // commits that reply, which a retry then replays.
-            let held_mismatch = http_law_post(net, clock, address, "/old", b"held", http_law_stream(
-                birth, 4u32), 0u64, b"{\"name\":\"wrong\"}", 1000u32)
+            let held_mismatch = http_law_post(net, clock, address, "/old", b"held",
+                http_law_stream(birth, 4u32), 0u64, b"{\"name\":\"wrong\"}", 1000u32)
             if held_mismatch.status != 422u16 || held_mismatch.committed || held_mismatch.body !=
                 b"{\"refused\":\"request_mismatch\"}" {
                 fail("an Admitted retired claim took changed arguments")
             }
-            let held = http_law_post(net, clock, address, "/old", b"held", http_law_stream(birth,
-                5u32), 0u64, b"{}", 1000u32)
+            let held = http_law_post(net, clock, address, "/old", b"held",
+                http_law_stream(birth, 5u32), 0u64, b"{}", 1000u32)
             if held.status != 500u16 || !held.committed || held.body != b"{\"fault\":\"gone\"}" ||
                 held.dedup_until != until {
                 fail("an Admitted retired claim was not recovered as gone")
@@ -311,9 +311,10 @@ fn keyed_http_law_cycle(dir: Dir, clock: Clock, random: Random, tasks: Tasks, ne
     let seed = KeyedHttpLawDrive(head: take head, publisher: post(mail), clock, random, tasks, net,
         place: definition, retired: take retired, stage)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, keyed_http_law_drive)
-    let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
-        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000))
+    let started = run_head(take db, take reg, take handles,
+        result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES)), operator.defaults(),
+        HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None, None,
+        head_telemetry(trace_sink, random, 1000000))
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -336,9 +337,10 @@ fn keyed_http_dropped_open(dir: Dir, clock: Clock, random: Random, tasks: Tasks,
         false, definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
-    match run_head(take db, take reg, take handles, result.unwrap(placed(definition,
-        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000)) {
+    match run_head(take db, take reg, take handles,
+        result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES)), operator.defaults(),
+        HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None, None,
+        head_telemetry(trace_sink, random, 1000000)) {
         Error(KeyedOpDropped(store.DroppedClaimOp(op: dropped, last_expiry: Finite(
             10100u64)))) if dropped == b"increment" => (),
         _ => fail(
@@ -363,8 +365,8 @@ fn keyed_http_seed_admitted(dir: Dir, clock: Clock, random: Random, tasks: Tasks
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let claim = store.ClaimKey(op: b"increment", caller: store.Caller(issuer: 7u8, subject: b"law"),
         key: b"held")
-    let Accepted(_) = result.unwrap(admit_runner_claim(mut db, claim, store.request_digest(entry,
-        raw), raw, Some(clone(policy)))) else {
+    let Accepted(_) = result.unwrap(admit_runner_claim(mut db, claim,
+        store.request_digest(entry, raw), raw, Some(clone(policy)))) else {
         fail("the held claim did not admit")
     }
     result.unwrap(store.close(take db))
@@ -497,9 +499,10 @@ fn keyed_http_horizon_at_deciding_admission(d: Dir, random: Random, tasks: Tasks
     let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock, hand: take wall,
         random, tasks, net)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, keyed_horizon_drive)
-    let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
-        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000))
+    let started = run_head(take db, take reg, take handles,
+        result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES)), operator.defaults(),
+        HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None, None,
+        head_telemetry(trace_sink, random, 1000000))
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -595,9 +598,10 @@ fn keyed_http_held_reply_across_expiry(d: Dir, random: Random, tasks: Tasks, net
     let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock, hand: take wall,
         random, tasks, net)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, keyed_held_drive)
-    let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
-        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000))
+    let started = run_head(take db, take reg, take handles,
+        result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES)), operator.defaults(),
+        HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None, None,
+        head_telemetry(trace_sink, random, 1000000))
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -736,8 +740,8 @@ fn keyed_http_join_on_cold_read(d: Dir, random: Random, tasks: Tasks, net: Net,
     let mut sizes = store.default_settings()
     sizes.resident_limit = Some(182375272u64)
     let mut options = store.writer_opening(Directory, 2147483648u64, sizes)
-    let mut seeding = result.unwrap(store.open(tasks, dir, clock, random, tiered_fixture_source(
-        options)))
+    let mut seeding = result.unwrap(
+        store.open(tasks, dir, clock, random, tiered_fixture_source(options)))
     let (_, take seeded, _) = result.unwrap(head_prepare(mut seeding, Install(fate.none()), false,
         definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let put = store.run(mut seeding, None, store.copy_env(seeded.counter), fn(mut tx: store.Tx,
@@ -760,9 +764,10 @@ fn keyed_http_join_on_cold_read(d: Dir, random: Random, tasks: Tasks, net: Net,
     let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock, hand: take wall,
         random, tasks, net)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, keyed_cold_join_drive)
-    let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
-        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000))
+    let started = run_head(take db, take reg, take handles,
+        result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES)), operator.defaults(),
+        HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None, None,
+        head_telemetry(trace_sink, random, 1000000))
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -781,16 +786,16 @@ fn keyed_http_settings(c: Clock, random: Random, tasks: Tasks, net: Net, trace_s
         selection: Current(0u64), place: code.describe(keyed_http_place),
         n_place: HTTP_LAW_PLACE_BYTES, schema: code.describe(http_law_schema),
         session: wire_defaults(262144u64, std.http_origin.native_origin()), max_sessions: 4u64,
-        proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Network(std.net.localhost(
-        0u16)), net, tasks, clock: c, random, telemetry: trace_sink, stop: Stop(lag_ms: 1u64,
-        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None,
-        members: None)
+        proxies: list.new(), publisher_bytes: Some(4194304u64),
+        listen: Network(std.net.localhost(0u16)), net, tasks, clock: c, random,
+        telemetry: trace_sink, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None,
+        grants: None, triggers: None, idle: None, http: None, members: None)
 }
 
 @test
 fn keyed_http_open_requires_claim_mint(c: Clock, random: Random, tasks: Tasks, net: Net,
     trace_sink: Telemetry) -> Result[(), ()] waits {
-    for supplied in[false, true] {
+    for supplied in [false, true] {
         let mut settings = keyed_http_settings(c, random, tasks, net, trace_sink)
         if supplied {
             settings.grants = Some(Grants(attempt: None, call: None, claim: None, bind: None))
@@ -835,14 +840,14 @@ fn keyed_http_keyed_new_headers(mut r: Registry[(), HttpLawHandles]) -> Result[(
 
 fn keyed_http_retired_new_function(mut r: Registry[(), HttpLawHandles]) -> Result[(),
     RegisterError] {
-    bind_retired(mut r, "increment", Post, "/old", Retirement(claim: keyed_http_changed_function(),
-        keys_max: 4))
+    bind_retired(mut r, "increment", Post, "/old",
+        Retirement(claim: keyed_http_changed_function(), keys_max: 4))
 }
 
 fn keyed_http_retired_new_headers(mut r: Registry[(), HttpLawHandles]) -> Result[(),
     RegisterError] {
-    bind_retired(mut r, "increment", Post, "/old", Retirement(claim: keyed_http_changed_headers(),
-        keys_max: 4))
+    bind_retired(mut r, "increment", Post, "/old",
+        Retirement(claim: keyed_http_changed_headers(), keys_max: 4))
 }
 
 fn keyed_http_refuse_changed_claim(dir: Dir, clock: Clock, random: Random, tasks: Tasks,
@@ -855,9 +860,10 @@ fn keyed_http_refuse_changed_claim(dir: Dir, clock: Clock, random: Random, tasks
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let _ = take head
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
-    let opened = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
-        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000))
+    let opened = run_head(take db, take reg, take handles,
+        result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES)), operator.defaults(),
+        HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None, None,
+        head_telemetry(trace_sink, random, 1000000))
     match take opened {
         Error(KeyedOpChanged(op, _)) if op == b"increment" => (),
         Error(take problem) => fail(start_text(Open(take problem))),
@@ -880,7 +886,7 @@ pub fn keyed_http_claim_deploy(dir: Dir, random: Random, tasks: Tasks, net: Net,
         keyed_http_law_cycle(dir, clock, random, tasks, net, code.describe(keyed_http_retired),
             KEYED_HTTP_REBUILT_RETIRED, trace_sink)
     } else if phase == "refuse" {
-        let changed: Inline[HttpOpPlace, 4] =[code.describe(keyed_http_keyed_new_function),
+        let changed: Inline[HttpOpPlace, 4] = [code.describe(keyed_http_keyed_new_function),
             code.describe(keyed_http_keyed_new_headers), code.describe(
             keyed_http_retired_new_function), code.describe(keyed_http_retired_new_headers)]
         for i in 0u64 .. 4u64 {

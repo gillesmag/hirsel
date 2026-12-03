@@ -170,8 +170,8 @@ pub fn status_of_image(s: Shared[StatusImage]) -> Status {
     let codec: std.codec.Codec[store.Attention] = std.codec.of()
     Status(phase: s.phase, digest: clone(s.digest), target: string.from(s.target),
         n_place: s.n_place, release: clone(s.release), activation: s.activation,
-        store_id: s.store_id, read: clone(s.read), addr: s.addr, store: result.unwrap(
-        std.codec.decode(codec, s.attention)), upkeep: s.upkeep)
+        store_id: s.store_id, read: clone(s.read), addr: s.addr,
+        store: result.unwrap(std.codec.decode(codec, s.attention)), upkeep: s.upkeep)
 }
 
 // Ends keep the full StartError that unload and watch return. The only open
@@ -328,13 +328,6 @@ pub fn end_of_image(image: Shared[EndImage]) -> Result[Ended, StartError] {
         Error(StopLost) => Error(StopLost),
         Error(Seated) => Error(Seated),
         Error(NoSeat) => Error(NoSeat),
-    }
-}
-
-fn none[T](x: Option[T]) -> bool noalloc {
-    match x {
-        Some(_) => false,
-        None => true,
     }
 }
 

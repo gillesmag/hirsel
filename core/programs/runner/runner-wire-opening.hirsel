@@ -108,7 +108,7 @@ fn opening_chunk(mut opening: WireOpening, part: Bytes, port: FrontPort, maximum
     if list.len(reply) == 0u64 || !send_opening_bytes(port, reply, 0u64, maximum) {
         return OpenFailed
     }
-    let accepted = !none(upgrade_peer)
+    let accepted = option.is_some(upgrade_peer)
     if let Some((ip, take credential)) = take upgrade_peer {
         opening.source = ip
         opening.credential = take credential

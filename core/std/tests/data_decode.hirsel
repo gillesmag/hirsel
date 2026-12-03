@@ -42,12 +42,13 @@ fn proposal_roots() -> bool {
         ChargeV1 => true,
         _ => false
     } && map.len(p.sources) == 1 && main == "main" && map.len(p.dependencies) == 1 && path_ok &&
-        absent(p.program) && absent(p.tests) && absent(p.foreign) && absent(p.selections)
+        option.is_none(p.program) && option.is_none(p.tests) && option.is_none(p.foreign) &&
+        option.is_none(p.selections)
     let workspace_ok = list.len(w.members) == 2 && w.members[0] == "app" && w.members[1] ==
-        "ffi_laws" && absent(w.charge) && absent(w.dependencies) && absent(w.root_package) &&
-        absent(w.selections)
-    let config_ok = list.len(c.routes) == 0 && absent(c.host) && absent(c.cache) && absent(
-        c.foreign)
+        "ffi_laws" && option.is_none(w.charge) && option.is_none(w.dependencies) && option.is_none(
+        w.root_package) && option.is_none(w.selections)
+    let config_ok = list.len(c.routes) == 0 && option.is_none(c.host) && option.is_none(c.cache) &&
+        option.is_none(c.foreign)
     let Some(member) = map.get(g.members, "orders") else {
         return false
     }
@@ -107,13 +108,6 @@ fn proposal_roots() -> bool {
     let site_ok = s.banner == "orders ready" && timeout && tier && list.len(s.grants) == 2 && dir &&
         site_clock && labels_ok && credential_ok && s.retries == 3
     package_ok && workspace_ok && config_ok && group_ok && site_ok
-}
-
-fn absent[T](value: Option[T]) -> bool {
-    match value {
-        None => true,
-        _ => false
-    }
 }
 
 type Keys {

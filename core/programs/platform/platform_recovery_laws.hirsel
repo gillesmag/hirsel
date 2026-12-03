@@ -35,7 +35,7 @@ pub fn hand_install_catalog(dir: Dir, c: Clock, rnd: Random, tasks: Tasks, argv:
                     let _ = mark_dirty(mut tx, call_env.2, call_env.1)?
                 }
                 let mut g = found
-                expect(!is_none(g.store_id), "T1: registration did not accept a store ID")
+                expect(option.is_some(g.store_id), "T1: registration did not accept a store ID")
                 g.assembly = clone(call_env.0.old)
                 g.retained = list.new()
                 let attempt = fresh_attempt(mut tx, call_env.2)?
@@ -64,7 +64,7 @@ pub fn hand_install_catalog(dir: Dir, c: Clock, rnd: Random, tasks: Tasks, argv:
     } else {
         expect(mode == "inspect", "T1: unknown catalog fixture command")
         let g = option.unwrap(must(group_row(h, name), "T1: read group"))
-        expect(g.activation == 12u64 && is_none(g.recovery),
+        expect(g.activation == 12u64 && option.is_none(g.recovery),
             "T1: the relaunch did not clear the mark at 12")
         let d = option.unwrap(result.unwrap(store.get(result.unwrap(store.reader(h.db, 0u64)),
             store.snapshot(h.db), h.t.deploys, name)))
@@ -76,7 +76,7 @@ pub fn hand_install_catalog(dir: Dir, c: Clock, rnd: Random, tasks: Tasks, argv:
         expect(selected == Some(clone(g.assembly)), "T1: activation 12 was not indexed to OLD")
         let pending = result.unwrap(store.get(result.unwrap(store.reader(h.db, 0u64)),
             store.snapshot(h.db), h.t.activations, (g.incarnation, 10u64)))
-        expect(is_none(pending), "T1: adoption changed the attempt's activation")
+        expect(option.is_none(pending), "T1: adoption changed the attempt's activation")
     }
     result.unwrap(store.close(close(take h)))
     Ok(())

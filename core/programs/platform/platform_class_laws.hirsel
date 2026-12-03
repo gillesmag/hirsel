@@ -447,7 +447,7 @@ fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits 
         fail("describe check: an assembled template started no describe child")
     }
     let pending = class_rows(r, "ended")
-    expect(list.len(pending) == 1u64 && is_none(pending[0u64].1.image),
+    expect(list.len(pending) == 1u64 && option.is_none(pending[0u64].1.image),
         "describe check: the class recorded its image before the describe answered")
     let before = admits(r)
     finish(mut r, ended_c, Code(2i32), None)
@@ -458,7 +458,7 @@ fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits 
     }
     expect(ended_refused && admits(r) == before && list.all(class_rows(r, "ended"), fn(row: (String,
         ClassRow)) -> bool {
-        is_none(row.1.image)
+        option.is_none(row.1.image)
     }), "describe check: a describe child that ended without an answer did not refuse the class")
     let bad_t = bytes_of(32u64, 53u8)
     let bad_d = request_id(53u64)
@@ -474,7 +474,7 @@ fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits 
         _ => false,
     }
     expect(bad_refused && list.all(class_rows(r, "garbled"), fn(row: (String, ClassRow)) -> bool {
-        is_none(row.1.image)
+        option.is_none(row.1.image)
     }), "describe check: an answer that is not a Describe did not refuse the class")
     let good_t = bytes_of(32u64, 55u8)
     let good_a = approve_hub(mut r, request_id(55u64), "good", clone(good_t))
@@ -793,7 +793,8 @@ fn fleet_class_registration(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     expect(owner == "hub" && param == "repos" && children == 4u32 && template == image(),
         "the class metadata differs from its approval")
-    expect(list.len(r.starts) == 0u64 && is_none(must(group_place(r.h, PLACE_R1), "group seat")),
+    expect(
+        list.len(r.starts) == 0u64 && option.is_none(must(group_place(r.h, PLACE_R1), "group seat")),
         "exporting registration woke or seated the child")
     let reqs = result.unwrap(place_remove(mut r.h, repos(), b"r-1"))
     pump(mut r, take reqs)

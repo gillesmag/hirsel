@@ -279,7 +279,7 @@ pub fn journal_law_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks,
     if let Ok(HeadContinue) = channel.try_receive(inbox) {} else {
         return false
     }
-    if !none(trigger_law_outcome(head, faulted)) {
+    if option.is_some(trigger_law_outcome(head, faulted)) {
         return false
     }
     if trigger_law_value(head) != Some(14u64) {
@@ -313,8 +313,9 @@ pub fn journal_law_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks,
         return false
     }
     if triggers.pending_id(still_armed) != faulted || triggers.pending_due(still_armed) != At(
-        latest) || !none(result.unwrap(triggers.outcome(result.unwrap(store.reader(recovered,
-        0u64)), store.snapshot(recovered), recovered_tables, faulted))) {
+        latest) || option.is_some(result.unwrap(triggers.outcome(
+        result.unwrap(store.reader(recovered, 0u64)), store.snapshot(recovered), recovered_tables,
+        faulted))) {
         return false
     }
     result.unwrap(store.close(take recovered))
@@ -360,7 +361,7 @@ pub fn journal_law_run_due_once(d: Dir, c: Clock, r: Random, tasks: Tasks, trace
     let (db1, reg1, ran1) = run_due_triggers(take db, take reg, h,
         trigger_law_config(clone(allowed)), revision, c, tasks, None,
         head_telemetry(trace_sink, r, 1000000))
-    let none_ran = result.unwrap(take ran1) == 0u64 && none(trigger_law_effect(db1, h))
+    let none_ran = result.unwrap(take ran1) == 0u64 && option.is_none(trigger_law_effect(db1, h))
     let mut db2 = take db1
     let armed = store.run(mut db2, None,
         (store.copy_env(h), store.copy_env(target), store.copy_env(allowed)), fn(mut tx,

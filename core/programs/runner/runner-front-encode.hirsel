@@ -324,7 +324,7 @@ fn front_http1_end_buf(mut state: FrontHttp1Encoding, mut out: Bytes) -> bool {
             list.append(mut out, part)
             true
         }),
-        FrontHttp1Start(h) if none(h.policy) => {
+        FrontHttp1Start(h) if option.is_none(h.policy) => {
             if let Error(_) = list.try_reserve(mut out, list.len(h.raw)) {
                 return false
             }
@@ -345,7 +345,7 @@ fn front_http1_transform(mut state: FrontHttp1Encoding, data: Bytes, write: scop
                 let mut h = take waiting
                 let n = order.min(std.http1.HEAD_MAX - list.len(h.raw), list.len(data) - at)
                 if let Error(_) = list.try_reserve(mut h.raw, n) {
-                    if !none(h.policy) {
+                    if option.is_some(h.policy) {
                         return None
                     }
                     state = FrontHttp1Pass
@@ -360,7 +360,7 @@ fn front_http1_transform(mut state: FrontHttp1Encoding, data: Bytes, write: scop
                 match std.http1.resume(h.raw, mut h.fields, mut h.cursor) {
                     Partial => {
                         if list.len(h.raw) == std.http1.HEAD_MAX {
-                            if !none(h.policy) {
+                            if option.is_some(h.policy) {
                                 return None
                             }
                             state = FrontHttp1Pass
@@ -375,7 +375,7 @@ fn front_http1_transform(mut state: FrontHttp1Encoding, data: Bytes, write: scop
                     },
                     Complete => {},
                     _ => {
-                        if !none(h.policy) {
+                        if option.is_some(h.policy) {
                             return None
                         }
                         state = FrontHttp1Pass

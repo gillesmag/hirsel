@@ -24,7 +24,7 @@ fn edge_authority(raw: Bytes, head: std.http1.Head) -> Result[String, u16] {
         let f = head.fields[i]
         if std.http1.equal_ascii(list.slice(raw, f.name.start, f.name.end), b"host") {
             let value = list.slice(raw, f.value.start, f.value.end)
-            if !none(found) || !std.http.valid_authority(value) {
+            if option.is_some(found) || !std.http.valid_authority(value) {
                 return Error(400u16)
             }
             let end = match std.http_connection_fields.authority_port(value) {
@@ -142,7 +142,7 @@ fn edge_request_policy(binding: EdgeBinding, raw: Bytes, head: std.http1.Head, p
     let uri = list.slice(raw, head.target.start, head.target.end)
     let end = uri_path_end(uri)
     let path = list.slice(uri, 0u64, end)
-    if !canonical_edge_path(path) || !none(list.find_byte(uri, end, list.len(uri), b'#')) {
+    if !canonical_edge_path(path) || option.is_some(list.find_byte(uri, end, list.len(uri), b'#')) {
         return Error(400u16)
     }
     let (row, policy_index) = edge_policy_route(binding.routes, name, path)?
@@ -205,7 +205,7 @@ fn edge_request_policy(binding: EdgeBinding, raw: Bytes, head: std.http1.Head, p
     let now = host.mono_ns(clock)
     let guard = edge_request_slot(routing, key, p, source.ip, now)?
     let attached = binding.attached && binding.owner == key
-    let target: EdgeTarget = if none(p.prefix) {
+    let target: EdgeTarget = if option.is_none(p.prefix) {
         let destination: Option[Bytes] = if attached {
             None
         } else {
@@ -268,14 +268,14 @@ const EDGE_COUNTERS_MAX: u64 = 4096u64
 
 fn edge_request_slot(routing: Option[FrontRouting], group: Bytes, p: CompiledEdgePolicy, ip: Ip,
     now: u64) -> Result[Option[Sender[()]], u16] waits {
-    if none(p.rate) && none(p.concurrent_max) {
+    if option.is_none(p.rate) && option.is_none(p.concurrent_max) {
         return Ok(None)
     }
     let Some(directory) = view routing else {
         return Error(503u16)
     }
     let (to, from): (Sender[Result[(), u16]], Receiver[Result[(), u16]]) = channel.new(1u64)
-    let (take guard, take watch): (Option[Sender[()]], Option[Receiver[()]]) = if none(
+    let (take guard, take watch): (Option[Sender[()]], Option[Receiver[()]]) = if option.is_none(
         p.concurrent_max) {
         (None, None)
     } else {

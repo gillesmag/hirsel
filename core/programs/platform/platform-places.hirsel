@@ -220,7 +220,7 @@ fn place_denied(why: String) -> Bytes {
 // admission and keeps its caller's identity until the final reply.
 pub fn place_serve(mut h: Host, class: ClassId, origin: String, f: PlaceFrame, mut out: List[
     launcher.Request]) -> Bytes waits {
-    if !is_none(f.template) {
+    if option.is_some(f.template) {
         let Ok(Some(row)) = class_catalog_row(h, class) else {
             return place_unavailable()
         }
@@ -303,7 +303,7 @@ fn place_listing(h: Host, class: ClassId, origin: String, take after: Option[Str
         let Ok(Some(row)) = class_catalog_row(h, class) else {
             return place_unavailable()
         }
-        if is_none(held_template(row, recipe)) {
+        if option.is_none(held_template(row, recipe)) {
             return place_tag(6u8)
         }
     }
@@ -440,7 +440,7 @@ fn harness_publish(mut h: Host, class: ClassId, raw: Bytes) -> Bytes waits {
     let Ok(Some(hub)) = group_row(h, class.hub) else {
         return place_unavailable()
     }
-    if !is_none(row.ending) || !is_none(hub.retiring) {
+    if option.is_some(row.ending) || option.is_some(hub.retiring) {
         return place_denied("the class is ending")
     }
     let tree = match publish_tree(raw, h.policy, row.grants) {
@@ -521,7 +521,8 @@ fn harness_upgrade(mut h: Host, class: ClassId, key: Bytes, raw_fates: Bytes, f:
                 Some(previous) => previous == env.3,
                 None => return Error(MoveGone),
             }
-            if !valid_owner || !is_none(g.retiring) || !is_none(row.ending) || child.key != env.2 {
+            if !valid_owner || option.is_some(g.retiring) || option.is_some(row.ending) ||
+                child.key != env.2 {
                 return Error(MoveGone)
             }
             let Some(i) = held_template(row, env.3) else {
@@ -567,7 +568,7 @@ fn harness_upgrade(mut h: Host, class: ClassId, key: Bytes, raw_fates: Bytes, f:
 pub fn harness_serve(mut h: Host, class: ClassId, f: PlaceFrame) -> Bytes waits {
     match f.ask {
         AskPublish(tree) => {
-            if !is_none(f.template) || f.scope_count > 0u64 {
+            if option.is_some(f.template) || f.scope_count > 0u64 {
                 return place_denied("the grant is narrowed")
             }
             harness_publish(mut h, class, field_bytes(f.raw, tree))
@@ -869,7 +870,7 @@ fn publish_ask(mut h: Host, class: ClassId, hub: GroupRow, child: launcher.Child
     let OpenTemplate(line) = view row.template else {
         return Some(place_denied("the class is not open"))
     }
-    if !is_none(row.ending) || !is_none(hub.retiring) {
+    if option.is_some(row.ending) || option.is_some(hub.retiring) {
         return Some(place_denied("the class is ending"))
     }
     let tree = match publish_tree(raw, h.policy, row.grants) {
@@ -932,8 +933,8 @@ fn checked_publish_row(h: Host, p: OpenPublish) -> Option[(GroupRow, ClassRow)] 
     let Ok(Some(row)) = class_catalog_row(h, p.class) else {
         return None
     }
-    if hub.incarnation != p.incarnation || !is_none(hub.retiring) || !is_none(row.ending) ||
-        row.secret != p.secret || p.line != open_line_bytes(p.class, row) {
+    if hub.incarnation != p.incarnation || option.is_some(hub.retiring) || option.is_some(
+        row.ending) || row.secret != p.secret || p.line != open_line_bytes(p.class, row) {
         return None
     }
     Some((hub, row))
@@ -1178,7 +1179,7 @@ fn open_child_runnable(h: Host, child: GroupRow) -> Result[bool, Refused] waits 
 
 fn class_holds(line: Option[ClassRow], recipe: Bytes) -> bool {
     if let Some(row) = line {
-        return is_none(row.ending) && !is_none(held_template(row, recipe))
+        return option.is_none(row.ending) && option.is_some(held_template(row, recipe))
     }
     false
 }
@@ -1194,7 +1195,7 @@ fn stop_revoked_open_children(h: Host, hub: Option[String], mut out: List[launch
         let Some(class) = view row.class else {
             continue
         }
-        if !is_none(hub) && hub != Some(string.from(class.hub)) {
+        if option.is_some(hub) && hub != Some(string.from(class.hub)) {
             continue
         }
         if let Ok(true) = open_child_runnable(h, row) {

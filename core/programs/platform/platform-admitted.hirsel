@@ -62,13 +62,13 @@ fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Sum
         None => false,
     }
     let needs_consent = !approved && (!launcher.grants_empty(summary.grants) || stops_at_plan(
-        row) || !is_none(row.admission_plan) || display != "")
+        row) || option.is_some(row.admission_plan) || display != "")
     let baseline: Option[operator.Decision] = if !approved && !needs_consent && why == "" {
         Some(clone(facts))
     } else {
         None
     }
-    if !is_none(baseline) || !is_none(summary.gate) {
+    if option.is_some(baseline) || option.is_some(summary.gate) {
         if let Error(e) = record_admission(mut h, request, summary.gate, baseline) {
             vol_put(mut h, name, take v)
             list.push(mut out, Release(a))
@@ -76,14 +76,14 @@ fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Sum
             return
         }
     }
-    if why == "" && (needs_consent || (display != "" && is_none(owner_of(h, request)))) {
+    if why == "" && (needs_consent || (display != "" && option.is_none(owner_of(h, request)))) {
         vol_put(mut h, name, take v)
         list.push(mut out, Release(a))
         hold(mut h, request, facts)
         return
     }
     let denied = why != ""
-    let confirming = !denied && display != "" && !is_none(owner_of(h, request))
+    let confirming = !denied && display != "" && option.is_some(owner_of(h, request))
     let owner = owner_of(h, request)
     if denied {
         d.stage = Rejected(string.from(why))
@@ -330,7 +330,7 @@ fn is_receiving(stage: AdmitStage) -> bool {
 fn receiving_template(h: Host, name: String) -> bool {
     match vol_read(h, name).admit {
         Some(adm) => match adm.stage {
-            Receiving => !is_none(adm.template_fetch),
+            Receiving => option.is_some(adm.template_fetch),
             _ => false,
         },
         None => false,
@@ -514,7 +514,7 @@ fn unassembled_class(h: Host, hub: String, request: Bytes) -> Result[Option[(Cla
         if k.hub != hub {
             break
         }
-        if !is_none(c.ending) {
+        if option.is_some(c.ending) {
             continue
         }
         if let Some((id, line)) = c.pending {
@@ -523,7 +523,7 @@ fn unassembled_class(h: Host, hub: String, request: Bytes) -> Result[Option[(Cla
                     return Ok(Some((clone(k), clone(recipe))))
                 }
             }
-        } else if is_none(c.image) {
+        } else if option.is_none(c.image) {
             if let FixedTemplate(recipe) = c.template {
                 return Ok(Some((clone(k), clone(recipe))))
             }
@@ -614,7 +614,8 @@ fn template_describing(h: Host, c: launcher.Child) -> Option[(Admitting, Bytes)]
     let Describing(key) = d.stage else {
         return None
     }
-    if is_none(d.template) || !same_attempt(d.attempt, a) || d.incarnation != c.group.incarnation {
+    if option.is_none(d.template) || !same_attempt(d.attempt, a) || d.incarnation !=
+        c.group.incarnation {
         return None
     }
     Some((clone(d), clone(key)))
@@ -694,7 +695,7 @@ fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, b
             RequestRow), Refused] {
             let found = st(store.fetch(tx, env.3.classes, env.0))? ?=> |_| Retiring
             let mut c: ClassRow = clone(found)
-            if !is_none(c.ending) {
+            if option.is_some(c.ending) {
                 return Error(Retiring)
             }
             if let Some((id, line)) = c.pending {

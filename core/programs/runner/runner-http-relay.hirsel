@@ -140,11 +140,11 @@ fn relay_child_bytes(c: RelayConfig, key_max: u64, reply_max: u64, with_claims: 
     let sends = charge.seq(bytes[RelaySend], c.sends_max)?
     let timers = int.checked_mul(c.sends_max, charge.task(bytes[()], 4096u64)?)?
     let records = charge.seq(bytes[RelayPosition], c.positions_max)?
-    let positions = int.checked_mul(c.positions_max, relay_position_bytes(c.arg_max, key_max,
-        reply_max, with_claims)?)?
+    let positions = int.checked_mul(c.positions_max,
+        relay_position_bytes(c.arg_max, key_max, reply_max, with_claims)?)?
     let delivered = int.checked_mul(int.checked_add(c.http_max, 1u64)?, charge.round(reply_max)?)?
     let mut total = head_lease_bytes()
-    for part in[inbox, credits, sends, timers, records, positions, delivered] {
+    for part in [inbox, credits, sends, timers, records, positions, delivered] {
         total = int.checked_add(total, part)?
     }
     Some(total)
@@ -175,8 +175,8 @@ pub fn start_relay[G: send, H: shareable + inert + send](r: Registry[G, H], head
 fn start_registered_relay[G: send](template: Template[G], registered: u64, head: Sender[HeadInput],
     pub_to: PublisherPost, clock: Clock, tasks: Tasks, c: RelayConfig, principal_max: u64) ->
     Result[(Relay, Task[()]), Refusal] waits {
-    start_http_relay(c, relay_key_max(template, registered), template_reply_max(template), map.len(
-        template.keyed) != 0, head, pub_to, clock, tasks, principal_max)
+    start_http_relay(c, relay_key_max(template, registered), template_reply_max(template),
+        map.len(template.keyed) != 0, head, pub_to, clock, tasks, principal_max)
 }
 
 fn sized_relay(c: RelayConfig, key_max: u64, reply_max: u64, with_claims: bool) -> Option[(u64, u64,
@@ -233,8 +233,8 @@ fn relay_call_with_work(r: Relay, take send: Send, clock: Clock, tasks: Tasks,
     let (to, from): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
     let deadline = std.clock.alarm(tasks, clock, handler_deadline, to, HandlerExpired)
     let ask = match work {
-        Some(tag) => SessionAsk(box.new((take send, take to, box.new(RelaySession(
-            work: copy_session_work(tag), next: None))))),
+        Some(tag) => SessionAsk(box.new(
+            (take send, take to, box.new(RelaySession(work: copy_session_work(tag), next: None))))),
         None => RelayAsk(take send, take to),
     }
     // The credit queue counts queued and about-to-be-queued Asks. Both sends are
@@ -327,8 +327,9 @@ fn relay_boot(take initial: RelayStart) -> Option[(RelayState, Receiver[RelayEve
     let state = RelayState(session_work: map.new(), sends: take sends, positions: take positions,
         generation: 0u64, owner: take owner, inbox: channel.sender(inbox), clock: clock,
         tasks: tasks, config: c, principal_max, key_max: key_max)
-    if let Error(_) = channel.try_send(started, Relay(inbox: take inbox, credit: take credit,
-        end_credit: take end_credit, head: take head)) {
+    if let Error(_) = channel.try_send(started,
+        Relay(inbox: take inbox, credit: take credit, end_credit: take end_credit,
+        head: take head)) {
         return None
     }
     Some((take state, take from, take credits, take end_credits))
@@ -434,7 +435,7 @@ fn relay_ask(mut s: RelayState, take send: Send, take reply: Sender[RelayResult]
     for p in s.positions {
         if p.stream.caller == send.stream.caller {
             principal_positions += 1u64
-            if none(send.claim) && p.stream_join && p.position == send.p && p.stream ==
+            if option.is_none(send.claim) && p.stream_join && p.position == send.p && p.stream ==
                 send.stream {
                 if p.digest != send.digest {
                     relay_refuse(reply, RequestMismatch);
@@ -487,7 +488,7 @@ fn relay_forward(mut s: RelayState, id: u64, sent: Send, session: Option[Session
     list.push(mut items, prepared_request(s.owner, take seed, take owned, Relayed(take receiver)))
     if let Posted = try_head(s.owner.head, Requests(to: None, items: take items)) {
         list.push(mut s.positions, RelayPosition(id: id, stream: clone(sent.stream),
-            position: sent.p, digest: sent.digest, stream_join: none(sent.claim)))
+            position: sent.p, digest: sent.digest, stream_join: option.is_none(sent.claim)))
         return true
     }
     false
@@ -552,11 +553,11 @@ fn relay_forward_local(mut s: RelayState, id: u64, sent: LocalSend, session: Opt
     let owned = LocalSend(caller: clone(sent.caller), key: std.http.copy_bytes(sent.key),
         arg: std.http.copy_bytes(sent.arg), deadline: sent.deadline, reply_max: sent.reply_max)
     let mut items: List[HeadIn] = list.with_capacity(1u64)
-    list.push(mut items, prepared_local_request(s.owner, s.clock, id, take seed, take owned,
-        Relayed(take receiver)))
+    list.push(mut items,
+        prepared_local_request(s.owner, s.clock, id, take seed, take owned, Relayed(take receiver)))
     if let Posted = try_head(s.owner.head, Requests(to: None, items: take items)) {
-        list.push(mut s.positions, RelayPosition(id: id, stream: store.StreamKey(caller: clone(
-            sent.caller), id: store.StreamId(t: 0u64, n: 0u64)), position: 0u64,
+        list.push(mut s.positions, RelayPosition(id: id, stream: store.StreamKey(
+            caller: clone(sent.caller), id: store.StreamId(t: 0u64, n: 0u64)), position: 0u64,
             digest: store.request_digest(b"", b""), stream_join: false))
         return true
     }
@@ -576,8 +577,8 @@ fn relay_fill(answer: Outcome, mut backing: Bytes) {
 
 fn relay_refuse(to: Sender[RelayResult], take why: Refusal) {
     let payload = relay_encode(Refused(take why))
-    let _ = channel.try_send(to, Delivered(RelayOutcome(payload: take payload, replayed: false,
-        expires: None, at: None)))
+    let _ = channel.try_send(to,
+        Delivered(RelayOutcome(payload: take payload, replayed: false, expires: None, at: None)))
 }
 
 fn relay_handover(mut s: RelayState, index: u64, take block: Bytes, replayed: bool, expires: Option[
@@ -592,8 +593,8 @@ fn relay_handover(mut s: RelayState, index: u64, take block: Bytes, replayed: bo
     let Active(_, _, take to, take timer) = take prior else {
         fail("relay: expected an active send")
     }
-    let _ = channel.try_send(to, Delivered(RelayOutcome(payload: take block, replayed: replayed,
-        expires: expires, at: at)))
+    let _ = channel.try_send(to,
+        Delivered(RelayOutcome(payload: take block, replayed: replayed, expires: expires, at: at)))
     match std.task.cancel_join(take timer) {
         Ok(()) if !expired => (),
         Ok(()) => {

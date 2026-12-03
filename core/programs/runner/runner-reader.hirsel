@@ -245,7 +245,7 @@ fn tail_ask_reply(mut t: Tail, reads: Reads, take freshness: Option[Freshness],
     if here.version < wanted {
         tail_observe(mut t, deadline_ns)
         if tail_applied(t).version < wanted {
-            if host.mono_ns(t.clock) >= deadline_ns || !none(t.stopped) {
+            if host.mono_ns(t.clock) >= deadline_ns || option.is_some(t.stopped) {
                 let applied = tail_applied(t)
                 tail_deliver(take reply, Behind(applied), applied, tail_age_ms(t))
             } else {
@@ -273,7 +273,7 @@ fn tail_await_version(mut t: Tail, wanted: u64, deadline_ns: u64, take to: WireP
             reader_wire_event(ReaderVersionReached(applied.version, tail_age_ms(t))))
         return
     }
-    if host.mono_ns(t.clock) >= deadline_ns || !none(t.stopped) {
+    if host.mono_ns(t.clock) >= deadline_ns || option.is_some(t.stopped) {
         let _ = port_send(to,
             reader_wire_event(ReaderVersionMissed(wanted, applied.version, tail_age_ms(t))))
         return
@@ -305,7 +305,7 @@ fn tail_settle(mut t: Tail) waits {
     let mut i = 0u64
     while i < list.len(t.waiting) {
         let reached = tail_applied(t).version >= t.waiting[i].version
-        let late = host.mono_ns(t.clock) >= t.waiting[i].deadline_ns || !none(t.stopped)
+        let late = host.mono_ns(t.clock) >= t.waiting[i].deadline_ns || option.is_some(t.stopped)
         if !reached && !late {
             i += 1u64
             continue
@@ -324,7 +324,7 @@ fn tail_settle(mut t: Tail) waits {
 fn tail_run(mut t: Tail, inbox: Receiver[TailInput]) waits {
     let mut poll = clock.deadline_after_ms(host.mono_ns(t.clock), t.config.poll_ms)
     loop {
-        if !none(t.stopped) {
+        if option.is_some(t.stopped) {
             tail_settle(mut t)
             return
         }

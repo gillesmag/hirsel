@@ -87,7 +87,7 @@ fn stage_generation[G: send, H: shareable + inert + send](mut head: Head[G, H], 
     let Ok(take boxed) = channel.try_receive(from.staged) else {
         return
     }
-    if state.closed || !none(state.pause) || !none(staged) || !none(
+    if state.closed || option.is_some(state.pause) || option.is_some(staged) || option.is_some(
         drain_window(latest.read(control.window))) {
         refuse_generation(take boxed, GenerationBusy)
         return
@@ -150,7 +150,7 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
     mut state: HeadLoop, control: HeadDrain, ports: Generations[G, H], mut staged: Option[Box[
     StagedGeneration[G, H]]]) -> Result[(), store.Error] waits {
     let now = host.mono_ns(control.clock)
-    if none(state.pause) {
+    if option.is_none(state.pause) {
         let ended = option.unwrap(replace(mut staged, None))
         let why = if now >= ended.deadline {
             GenerationExpired

@@ -70,7 +70,7 @@ fn backup_ask(mut h: Host, conn: u64, name: String, snapshot: bool, mut out: Lis
         return
     }
     let v = vol_read(h, name)
-    if !is_none(v.backup) || !is_none(v.prep) || !is_none(v.cut) {
+    if option.is_some(v.backup) || option.is_some(v.prep) || option.is_some(v.cut) {
         refuse(mut h, conn, BusyClass, "a deploy or backup is already in progress for this group")
         return
     }
@@ -112,8 +112,9 @@ fn backup_placed(mut h: Host, name: String, incarnation: u64, gen: u64, reply: r
         PlaceBackedUp(hi, lo, head, export) if !b.snapshot => {
             set_backup(mut h, name, None)
             if export_name(export) {
-                say(mut h, b.conn, BackupAnswer(group_of(name, incarnation), hi, lo, head,
-                    string.from(export)), true)
+                say(mut h, b.conn,
+                    BackupAnswer(group_of(name, incarnation), hi, lo, head, string.from(export)),
+                    true)
             } else {
                 refuse(mut h, b.conn, StoreClass, "backup: an invalid export name")
             }

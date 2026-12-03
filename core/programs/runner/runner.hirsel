@@ -706,7 +706,7 @@ type Head[G: send, H: shareable + inert + send] {
 // another position waits.
 fn route_admission[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
     closed: bool) -> Result[(), store.Error] waits {
-    if !none(q.claim) {
+    if option.is_some(q.claim) {
         if closed {
             return commitless(mut hd, take q, Refused(Overloaded))
         }

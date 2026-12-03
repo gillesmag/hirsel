@@ -97,7 +97,7 @@ fn argument_law_credit(raw: Bytes, local: bool) {
         let decoded = wire_decode(packet, CreditAmount(calls: 1, byte_count: maximum))
         if list.len(raw) <= ARG_LAW_LIMIT {
             if let Ok((_, Some(charged))) = decoded {
-                if charged.byte_count != amount || charged.calls != 1 || !none(refused) {
+                if charged.byte_count != amount || charged.calls != 1 || option.is_some(refused) {
                     fail("in-bound Call used the wrong credit")
                 }
             } else {

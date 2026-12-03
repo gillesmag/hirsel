@@ -260,7 +260,7 @@ fn room_law_msg(mut relay: RoomRelay, rounds: Latest[RoundAt], mut owner: RoomOw
 }
 
 fn room_law_quiet(mut relay: RoomRelay, rounds: Latest[RoundAt], mut owner: RoomOwner) -> bool {
-    none(room_law_part(mut relay, rounds, mut owner, None))
+    option.is_none(room_law_part(mut relay, rounds, mut owner, None))
 }
 
 fn room_law_only(peers: List[u32], peer: u32) -> bool {
@@ -278,7 +278,7 @@ fn room_law_regrant(mut relay: RoomRelay, rounds: Latest[RoundAt], owner: RoomOw
 
 fn room_law_states_absent(part: Part) -> bool {
     for (_, value) in part.states {
-        if !none(value) {
+        if option.is_some(value) {
             return false
         }
     }
@@ -372,17 +372,17 @@ fn spoke_reaches_join_only(trace_sink: Telemetry) -> Result[(), u64] {
         return Error(2u64)
     }
     {
-        if none(room_law_part(mut relay, rounds, mut w, None)) {
+        if option.is_none(room_law_part(mut relay, rounds, mut w, None)) {
             return Error(3u64)
         }
     }
     {
-        if none(room_law_part(mut relay, rounds, mut a, None)) {
+        if option.is_none(room_law_part(mut relay, rounds, mut a, None)) {
             return Error(3u64)
         }
     }
     {
-        if none(room_law_part(mut relay, rounds, mut b, None)) {
+        if option.is_none(room_law_part(mut relay, rounds, mut b, None)) {
             return Error(3u64)
         }
     }
@@ -457,8 +457,8 @@ fn join_seat_survives_full_spokes(trace_sink: Telemetry) -> Result[(), u64] {
     let Some(waiting) = room_law_part(mut relay, rounds, mut c, None) else {
         return Error(2u64)
     }
-    if first.kind != Complete(Some(2u32)) || waiting.kind != Waiting(RoomSeats) || none(
-        room_law_part(mut relay, rounds, mut h, None)) || none(
+    if first.kind != Complete(Some(2u32)) || waiting.kind != Waiting(RoomSeats) || option.is_none(
+        room_law_part(mut relay, rounds, mut h, None)) || option.is_none(
         room_law_part(mut relay, rounds, mut b, None)) {
         return Error(3u64)
     }
@@ -541,17 +541,17 @@ fn grant_change_reseats(trace_sink: Telemetry) -> Result[(), u64] {
     let mut s = room_law_seed_room(mut relay, rounds, RoomSession(low: 3u64, high: 0u64), to, inbox,
         wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke, trace_sink)
     {
-        if none(room_law_part(mut relay, rounds, mut h, None)) {
+        if option.is_none(room_law_part(mut relay, rounds, mut h, None)) {
             return Error(1u64)
         }
     }
     {
-        if none(room_law_part(mut relay, rounds, mut x, None)) {
+        if option.is_none(room_law_part(mut relay, rounds, mut x, None)) {
             return Error(1u64)
         }
     }
     {
-        if none(room_law_part(mut relay, rounds, mut s, None)) {
+        if option.is_none(room_law_part(mut relay, rounds, mut s, None)) {
             return Error(1u64)
         }
     }

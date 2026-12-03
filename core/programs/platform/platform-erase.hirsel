@@ -107,7 +107,7 @@ fn remove_assignment(mut h: Host, a: Assignment, raw: Bytes, signature: Bytes, m
     let Some(group) = group_row(h, a.group)? else {
         return Error(Unknown)
     }
-    if !is_none(group.class) {
+    if option.is_some(group.class) {
         return Error(Denied("Place class owns child retirement"))
     }
     if let Some(floor) = st(store.get(reader, snap, h.t.genesis_floors, a.place))? {

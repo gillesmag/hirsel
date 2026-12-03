@@ -14,7 +14,7 @@ fn class_targets(h: Host, name: String, rollout: Option[ClassSelection]) -> bool
         return false
     }
     match class_record(h, class) {
-        Ok(Some(c)) if is_none(c.ending) && is_none(c.pending) => match view c.image {
+        Ok(Some(c)) if option.is_none(c.ending) && option.is_none(c.pending) => match view c.image {
             Some(built) => class_revision_eq(built.selection.revision, target.revision),
             None => false,
         },
@@ -49,7 +49,7 @@ fn check_fixed_cutovers(tx: store.Tx, t: Tables, class: ClassId) -> Result[(), R
 fn class_first_start(mut tx: store.Tx, t: Tables, name: String, take prior: GroupRow) -> Result[
     GroupRow, Refused] {
     let mut g = take prior
-    if !is_none(g.class_template) {
+    if option.is_some(g.class_template) {
         return Ok(take g)
     }
     let class_id: Option[ClassId] = clone(g.class)
@@ -57,10 +57,10 @@ fn class_first_start(mut tx: store.Tx, t: Tables, name: String, take prior: Grou
         return Ok(take g)
     }
     let c = st(store.fetch(tx, t.classes, class))? ?=> |_| Retiring
-    if !is_none(c.ending) {
+    if option.is_some(c.ending) {
         return Error(Retiring)
     }
-    if !is_none(c.pending) {
+    if option.is_some(c.pending) {
         return Error(Busy(0u64))
     }
     let Some(built) = view c.image else {
@@ -111,7 +111,7 @@ fn class_wake_failed(h: Host, name: String) -> bool waits {
 fn roll_live_class(mut h: Host, only: Option[ClassId], mut out: List[launcher.Request]) waits {
     let mut names: List[String] = list.new()
     for (name, v) in h.vol {
-        if !is_none(v.run) {
+        if option.is_some(v.run) {
             list.push(mut names, string.from(name))
         }
     }
@@ -126,7 +126,7 @@ fn roll_class_child(mut h: Host, name: String, only: Option[ClassId], mut out: L
     let Some(run) = view v.run else {
         return
     }
-    if !is_none(v.prep) || !is_none(v.cut) || !is_none(v.backup) {
+    if option.is_some(v.prep) || option.is_some(v.cut) || option.is_some(v.backup) {
         return
     }
     let Ready(_) = run.phase else {
@@ -138,7 +138,7 @@ fn roll_class_child(mut h: Host, name: String, only: Option[ClassId], mut out: L
     let Some(class) = view g.class else {
         return
     }
-    if !is_none(g.retiring) {
+    if option.is_some(g.retiring) {
         return
     }
     if let Some(selected_class) = only {
@@ -149,7 +149,7 @@ fn roll_class_child(mut h: Host, name: String, only: Option[ClassId], mut out: L
     let Ok(Some(c)) = class_record(h, class) else {
         return
     }
-    if !is_none(c.ending) || !is_none(c.pending) || !is_none(g.recovery) {
+    if option.is_some(c.ending) || option.is_some(c.pending) || option.is_some(g.recovery) {
         return
     }
     let Some(built) = view c.image else {
@@ -177,7 +177,7 @@ fn template_failure(h: Host, snap: store.Snapshot, name: String, g: GroupRow) ->
     }
     let reader = st(store.reader(h.db, 0u64))?
     if let Some(c) = st(store.get(reader, snap, h.t.classes, class))? {
-        if !is_none(c.pending) {
+        if option.is_some(c.pending) {
             return Ok(None)
         }
         if let Some(built) = c.image {
@@ -197,7 +197,7 @@ fn class_rollouts(h: Host, snap: store.Snapshot, hub: String) -> Result[List[ope
         if class.hub != hub {
             break
         }
-        if !is_none(c.ending) {
+        if option.is_some(c.ending) {
             continue
         }
         let recipe: operator.ClassTemplate = match view c.pending {
@@ -207,7 +207,7 @@ fn class_rollouts(h: Host, snap: store.Snapshot, hub: String) -> Result[List[ope
         let FixedTemplate(root) = take recipe else {
             continue
         }
-        if !is_none(c.pending) || is_none(c.image) {
+        if option.is_some(c.pending) || option.is_none(c.image) {
             list.push(mut out, operator.ClassRollout(param: string.from(class.param),
                 recipe: clone(root), assembly: None, moved: 0u32, pending: c.count, failed: 0u32))
             continue
@@ -228,7 +228,8 @@ fn class_rollouts(h: Host, snap: store.Snapshot, hub: String) -> Result[List[ope
                 "Place class child")
             if g.assembly == built.assembly {
                 moved += 1u32
-            } else if !is_none(class_failure_at(h, snap, key.place, built.selection.revision)?) {
+            } else if option.is_some(
+                class_failure_at(h, snap, key.place, built.selection.revision)?) {
                 failed += 1u32
             } else {
                 pending += 1u32
@@ -243,7 +244,7 @@ fn class_rollouts(h: Host, snap: store.Snapshot, hub: String) -> Result[List[ope
 
 fn fleet_class_start(mut tx: store.Tx, t: Tables, name: String, take g: GroupRow, first: bool) ->
     Result[GroupRow, Refused] {
-    if !is_none(g.class_template) {
+    if option.is_some(g.class_template) {
         return Ok(take g)
     }
     if first {
@@ -252,10 +253,10 @@ fn fleet_class_start(mut tx: store.Tx, t: Tables, name: String, take g: GroupRow
     let class_id: Option[ClassId] = clone(g.class)
     if let Some(class) = take class_id {
         let c = st(store.fetch(tx, t.classes, class))? ?=> |_| Retiring
-        if !is_none(c.ending) {
+        if option.is_some(c.ending) {
             return Error(Retiring)
         }
-        if !is_none(c.pending) {
+        if option.is_some(c.pending) {
             return Error(Busy(0u64))
         }
         let Some(built) = view c.image else {
@@ -288,17 +289,17 @@ fn is_cold_class_install(h: Host, name: String, gen: u64) -> bool waits {
 fn start_cold_class_install(mut h: Host, name: String, dirty: bool, mut out: List[
     launcher.Request]) -> Result[bool, Refused] waits {
     let g = group_row(h, name)? ?=> |_| Unknown
-    if !is_none(g.class_template) {
+    if option.is_some(g.class_template) {
         return Ok(false)
     }
     let Some(class) = view g.class else {
         return Ok(false)
     }
-    if !is_none(g.retiring) {
+    if option.is_some(g.retiring) {
         return Error(Retiring)
     }
     let v = vol_read(h, name)
-    if !is_none(v.class_install) {
+    if option.is_some(v.class_install) {
         return Ok(true)
     }
     let previous = class_deploy_row(h, name)?
@@ -308,7 +309,7 @@ fn start_cold_class_install(mut h: Host, name: String, dirty: bool, mut out: Lis
         }
     }
     let c = class_record(h, class)? ?=> |_| Retiring
-    if !is_none(c.ending) {
+    if option.is_some(c.ending) {
         return Error(Retiring)
     }
     let Some(built) = view c.image else {
@@ -317,10 +318,10 @@ fn start_cold_class_install(mut h: Host, name: String, dirty: bool, mut out: Lis
     if built.assembly == g.assembly {
         return Ok(false)
     }
-    if !is_none(c.pending) {
+    if option.is_some(c.pending) {
         return Error(Busy(0u64))
     }
-    if !is_none(class_failure(h, name, built.selection.revision)?) {
+    if option.is_some(class_failure(h, name, built.selection.revision)?) {
         return Error(Denied("the approved class template failed to install"))
     }
     if let Some(d) = view previous {
@@ -331,7 +332,7 @@ fn start_cold_class_install(mut h: Host, name: String, dirty: bool, mut out: Lis
             _ => return Error(Busy(d.old)),
         }
     }
-    if is_none(g.store_id) || g.activation == 0u64 || list.len(g.class_binding) != 32u64 {
+    if option.is_none(g.store_id) || g.activation == 0u64 || list.len(g.class_binding) != 32u64 {
         return Error(Denied("the previous class template has no verified Store predecessor"))
     }
     let made = {
@@ -396,7 +397,7 @@ fn cold_class_reply(mut h: Host, g: launcher.Group, gen: u64, reply: runner.Host
             let Some(group) = st(store.fetch(tx, env.0.groups, name))? else {
                 return Ok(false)
             }
-            if group.incarnation != env.1.incarnation || !is_none(group.retiring) {
+            if group.incarnation != env.1.incarnation || option.is_some(group.retiring) {
                 return Ok(false)
             }
             let Some(found) = st(store.fetch(tx, env.0.deploys, name))? else {
@@ -433,7 +434,7 @@ fn cold_class_reply(mut h: Host, g: launcher.Group, gen: u64, reply: runner.Host
         v.failing = false
         v.count = 0u64
         vol_put(mut h, g.name, take v)
-        if !is_none(version) {
+        if option.is_some(version) {
             let _ = wake_cause(mut h, g.name, Arrival, now, mut out)
         }
         retry_queue(mut h, now, mut out)

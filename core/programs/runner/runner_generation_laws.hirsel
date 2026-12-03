@@ -245,7 +245,7 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         Some(1u64) {
         fail("the current generation did not answer its own entry")
     }
-    if !none(
+    if option.is_some(
         generation_law_returned(generation_law_call(head_to, birth, 2u64, clone(new_key), 12u64))) {
         fail("a generation that is not staged answered")
     }
@@ -258,7 +258,7 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         fail("a session of the current generation did not get its entries")
     }
     let (take kept, kept_refused) = generation_law_request(shared, take first)
-    if !none(kept_refused) {
+    if option.is_some(kept_refused) {
         fail("a refused candidate closed a session of the current generation")
     }
     if let PlaceInstallRefused(InstallPredecessor(found)) = stale {
@@ -268,7 +268,7 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     } else {
         fail("the head did not refuse a candidate staged on another predecessor")
     }
-    if !none(
+    if option.is_some(
         generation_law_returned(generation_law_call(head_to, birth, 3u64, clone(new_key), 13u64))) {
         fail("a refused candidate answered")
     }
@@ -287,7 +287,7 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         fail("the staged reply described another release than the candidate")
     }
     let (take waiting, early) = generation_law_request(shared, take kept)
-    if !none(early) {
+    if option.is_some(early) {
         fail("dispatch left the current generation before the host published the new one")
     }
     if host_lost {
@@ -317,14 +317,14 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     // and before the publication.
     let crossing = generation_law_send(head_to, birth, 7u64, clone(old_key), 17u64)
     result.unwrap(channel.send(publish_to, ()))
-    if !none(generation_law_returned(generation_law_outcome(take crossing))) {
+    if option.is_some(generation_law_returned(generation_law_outcome(take crossing))) {
         fail("the replaced generation ran a write that arrived during the cut")
     }
     if generation_law_returned(generation_law_call(head_to, birth, 5u64, clone(new_key), 15u64)) !=
         Some(2u64) {
         fail("the head did not dispatch to the activated generation")
     }
-    if !none(
+    if option.is_some(
         generation_law_returned(generation_law_call(head_to, birth, 6u64, clone(old_key), 16u64))) {
         fail("the replaced generation still answers")
     }
@@ -468,7 +468,7 @@ fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks
         store.snapshot(reopened), handles.triggers, rows.b))
     // The head may close while the attempt's task still runs; its row then names
     // the third attempt under the activated stamp.
-    let ran = if none(outcome) {
+    let ran = if option.is_none(outcome) {
         let row = fate_law_row(reopened, handles.triggers, rows.b)
         !triggers.waiting(row) && triggers.attempts(row) == 3u64 && triggers.stamped(row,
             new_binding)
@@ -566,7 +566,7 @@ fn publisher_serves_switched_generation(c: Clock, r: Random, tasks: Tasks) -> Re
     if resets != 1u64 {
         fail("a live subscription of the replaced generation was not reset")
     }
-    if !none(cached(seen, l, 1u32)) || !none(cached(seen, l, 3u32)) {
+    if option.is_some(cached(seen, l, 1u32)) || option.is_some(cached(seen, l, 3u32)) {
         fail("the replaced generation's query still holds a subscription")
     }
     if !holds(seen, keys, l, 2u32, None, Some(7u8)) {

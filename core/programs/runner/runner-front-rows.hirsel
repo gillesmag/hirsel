@@ -38,7 +38,7 @@ fn front_binding_ended(mut group: FrontGroup, session: u64, take cause: FrontCau
     let mut row = box.unbox(take held)
     let told = front_dismiss(mut group, session, mut row, take cause, None, false, out)
     map.insert(mut group.rows, session, box.new(take row))
-    !none(told)
+    option.is_some(told)
 }
 
 // The peer's Close: the Place learns it at once and undelivered input is dropped. The
@@ -564,7 +564,7 @@ fn front_bound(mut group: FrontGroup, session: u64, calls: u64, byte_count: u64,
         return false
     }
     let Some(take held) = map.remove(mut group.rows, session) else {
-        return none(front_connection_of(group, session))
+        return option.is_none(front_connection_of(group, session))
     }
     let mut row = box.unbox(take held)
     row.granted = CreditAmount(calls: order.max(row.granted.calls, calls),
@@ -672,7 +672,7 @@ fn front_place_close(mut group: FrontGroup, session: u64, code: u16, out: Sender
     if waiting {
         return true
     }
-    if none(front_row_state(group, session)) {
+    if option.is_none(front_row_state(group, session)) {
         if code == 0u16 {
             let finishing = if map.contains(group.h1_writers, id) {
                 front_writer_order(mut group, id, FinishHttp1)
@@ -712,7 +712,7 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
             Some(entry) => (entry.0, entry.1),
             None => break,
         }
-        if at > now && !none(front_row_state(group, session)) {
+        if at > now && option.is_some(front_row_state(group, session)) {
             break
         }
         let _ = deque.pop_front(mut group.closing)
@@ -720,7 +720,7 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
             if let Some(id) = front_connection_of(group, session) {
                 if let Some(take held) = map.remove(mut group.rows, session) {
                     let mut row = box.unbox(take held)
-                    if none(row.cause) {
+                    if option.is_none(row.cause) {
                         row.cause = Some(Slow)
                     }
                     map.insert(mut group.rows, session, box.new(take row))
@@ -758,7 +758,7 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
             let told = front_dismiss(mut group, session, mut row, Slow, None, false, out)
             map.insert(mut group.rows, session, box.new(take row))
             let _ = stop_front_client(mut group, id)
-            if none(told) {
+            if option.is_none(told) {
                 return None
             }
         }
