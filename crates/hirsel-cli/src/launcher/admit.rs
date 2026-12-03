@@ -78,8 +78,8 @@ pub(crate) struct Admission {
     compiler: Compiler,
     /// The compiler identity a green gate names; `None` reads this executable's.
     toolchain: Option<ContentHash>,
-    /// Held while a worker writes an assembly record and tells the loop, and while the
-    /// loop collects: a collection never removes a record whose `Assembled` it has not seen.
+    /// Held from cache lookup or record publication until the worker tells the loop.
+    /// Collection takes the same lock and drains the worker notes before removing records.
     pub(super) publish: Mutex<()>,
 }
 

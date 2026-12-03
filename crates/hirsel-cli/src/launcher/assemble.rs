@@ -1,6 +1,21 @@
 //! Single-executor launcher assembly with `STATE/objects/assemblies` cache lookup.
 use super::*;
 
+fn cached_assembly(
+    publish: &Mutex<()>,
+    lookup: impl FnOnce() -> io::Result<Option<AssemblyRecord>>,
+) -> io::Result<Option<(AssemblyRecord, std::sync::MutexGuard<'_, ()>)>> {
+    let guard = publish.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(record) = lookup()? else {
+        return Ok(None);
+    };
+    Ok(Some((record, guard)))
+}
+
+#[cfg(test)]
+#[path = "assembly_collection_law.rs"]
+mod collection_law;
+
 fn native_assembly_failure(error: NativeStop) -> Failure {
     match error {
         NativeStop::Pack7 { row, symbol, class } => Failure::Pack7 {
@@ -15,8 +30,8 @@ fn native_assembly_failure(error: NativeStop) -> Failure {
 /// Publish the verified objects and recipe, assemble the single executor artifact
 /// (packed `hirsel_mod` OR dedicated executable, hitting `STATE/objects/assemblies`
 /// when a valid matching record already exists), and write the assembly record
-/// ("Durable publication" steps 1-3). The note is built and the record written under
-/// the publish lock; the guard ends after the loop has been told.
+/// ("Durable publication" steps 1-3). The publish lock protects the selected cache hit
+/// or the newly written record until the worker sends the loop its reservation note.
 pub(super) fn assemble<'a>(
     ad: &'a Admission,
     admitted: AdmittedRelease<'_, RuntimeRelease>,
@@ -111,17 +126,17 @@ pub(super) fn assemble<'a>(
             )?;
             Ok::<_, Failure>((image_bytes, recipe_bytes, describe))
         };
-        if let Some(record) = ad
-            .records
-            .find_cached(root, packed_toolchain, ContentHash::default(), false, true)
-            .map_err(|e| unassembled(&e))?
+        if let Some((record, guard)) = cached_assembly(&ad.publish, || {
+            ad.records
+                .find_cached(root, packed_toolchain, ContentHash::default(), false, true)
+        })
+        .map_err(|e| unassembled(&e))?
         {
             let module_path = ad.records.module_path(record.identity);
             let hub_image = hub
                 .as_ref()
                 .map(|hub| describe_hub(hub, &module_path))
                 .transpose()?;
-            let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
             within_deadline()?;
             drop(lease);
             return Ok((note(&record, hub_image), guard));
@@ -165,17 +180,17 @@ pub(super) fn assemble<'a>(
     if let Some((toolchain, link_closure)) = verified
         .dedicated_assembly_key(&native)
         .map_err(native_assembly_failure)?
-        && let Some(record) = ad
-            .records
-            .find_cached(root, toolchain, link_closure, recording, false)
-            .map_err(|e| unassembled(&e))?
+        && let Some((record, guard)) = cached_assembly(&ad.publish, || {
+            ad.records
+                .find_cached(root, toolchain, link_closure, recording, false)
+        })
+        .map_err(|e| unassembled(&e))?
     {
         if let Some(audit) = audit {
             audit
                 .require_p3(ad.identity, record.link_closure)
                 .map_err(|e| unassembled(&e))?;
         }
-        let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
         within_deadline()?;
         drop(lease);
         return Ok((note(&record, None), guard));
@@ -195,20 +210,21 @@ pub(super) fn assemble<'a>(
         Default::default(),
         library.as_deref(),
         |toolchain, link_closure| {
-            ad.records
-                .find_cached(root, toolchain, link_closure, recording, false)
-                .map_err(NativeStop::from)
+            cached_assembly(&ad.publish, || {
+                ad.records
+                    .find_cached(root, toolchain, link_closure, recording, false)
+            })
+            .map_err(NativeStop::from)
         },
     );
     within_deadline()?;
     match outcome.map_err(native_assembly_failure)? {
-        Ok(record) => {
+        Ok((record, guard)) => {
             if let Some(audit) = audit {
                 audit
                     .require_p3(ad.identity, record.link_closure)
                     .map_err(|e| unassembled(&e))?;
             }
-            let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
             within_deadline()?;
             drop(lease);
             Ok((note(&record, None), guard))
