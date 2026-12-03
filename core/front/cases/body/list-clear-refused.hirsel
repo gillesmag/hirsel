@@ -1,0 +1,13 @@
+resource type Allocating grant bytes 64 { id: u64 } drop(m) {
+    let scratch = b"release"
+}
+
+// expect: refuse LANG-8 at 7:5
+fn clear_allocating(mut xs: List[Allocating]) noalloc {
+    list.clear(mut xs)
+}
+
+// expect: refuse LANG-8 at 12:5
+fn truncate_allocating(mut xs: List[Allocating]) noalloc {
+    list.truncate(mut xs, 0)
+}

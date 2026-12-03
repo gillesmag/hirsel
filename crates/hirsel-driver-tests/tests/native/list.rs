@@ -141,7 +141,7 @@ fn list_shrink(backend: Backend) {
         ),
         (
             include_str!("../../../../core/front/cases/body/list-clear.hirsel"),
-            "reuse()==904u64 && static_value()==3u64 && resources()==4u64",
+            "reuse()==904u64 && static_value()==3u64 && resources()==4u64 && shortening()",
             0,
         ),
         (

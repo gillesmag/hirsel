@@ -1033,8 +1033,8 @@ fn list_slicing() {
 
 #[test]
 fn list_shrink() {
-    for case in ["list-pop.hirsel", "list-clear.hirsel"] {
-        let failures = run_case(&root().join("cases/body").join(case));
+    for case in ["list-pop", "list-clear", "list-clear-refused"] {
+        let failures = run_case(&root().join(format!("cases/body/{case}.hirsel")));
         assert!(failures.is_empty(), "{case}: {failures:?}");
     }
 }
