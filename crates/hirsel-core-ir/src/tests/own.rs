@@ -566,10 +566,10 @@ fn f1 = n1 g1 extern
         bytes: 16,
         ..limits
     });
-    assert_eq!(
+    assert!(matches!(
         wf::module_with_budget(&module, &tiny.debit()),
-        Err(wf::Error::Limit(DecodeLimit::Bytes))
-    );
+        Err(wf::Error::Limit(DecodeLimit::Bytes { limit: 16, .. }))
+    ));
     let expired = DecodeBudget::new(DecodeLimits {
         deadline: Some(Instant::now()),
         ..limits

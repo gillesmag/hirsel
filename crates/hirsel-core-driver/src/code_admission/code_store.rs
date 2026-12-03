@@ -2,10 +2,9 @@ use super::*;
 use crate::code_store::CodeStore;
 use hirsel_compiler_id::IDENTITY as COMPILER;
 use hirsel_core_ids::DefPath;
-use hirsel_core_ir::address::{Binding, Member};
+use hirsel_core_ir::address::Binding;
 use hirsel_core_ir::normal::Site;
-use hirsel_core_ir::release_recipe::{BodyRef, Export, Launch};
-use std::collections::BTreeMap;
+use hirsel_core_ir::release_recipe::BodyRef;
 use std::fs;
 use std::io::Write;
 use std::net::Shutdown;
@@ -17,6 +16,7 @@ use tempfile::TempDir;
 mod built;
 mod fixture_body;
 mod foreign;
+mod streaming_laws;
 
 use crate::test_fixtures::admission::{
     Fixture, LARGE, TARGET, identity, limits, object_header, read_need, request, send_object,
@@ -180,7 +180,7 @@ fn m2_requires_exact_closure() {
 
     let good = harness.admit(&fixture).unwrap();
     assert_eq!(good.release().groups().len(), 1);
-    assert_eq!(good.release().bodies().len(), 1);
+    assert_eq!(good.release().body_count(), 1);
     assert_eq!(good.staged_objects().count(), 3);
     drop(good);
 
@@ -519,7 +519,7 @@ fn refused_before_need(
         assert!(read_need(peer).is_none(), "M8 bounds enforced before Need");
     }));
     assert!(
-        matches!(error, AdmissionError::Limit(limit) if limit == expected),
+        matches!(error, AdmissionError::Limit(limit, _) if limit == expected),
         "M8 named limit: {error:?}"
     );
 }
@@ -610,7 +610,7 @@ fn m8_bounds_and_releases_every_reservation() {
         },
     ));
     assert!(
-        matches!(error, AdmissionError::Limit(Limit::Deadline)),
+        matches!(error, AdmissionError::Limit(Limit::Deadline, _)),
         "M8 stalled peer refused: {error:?}"
     );
     harness.assert_released(pin);

@@ -25,14 +25,31 @@ pub struct RetainedIncident {
 }
 
 fn take_file(mut file: File, room: u64) -> Result<Vec<u8>, Error> {
-    let len = usize::try_from(file.metadata()?.len())
+    let raw_len = file.metadata()?.len();
+    let len = usize::try_from(raw_len)
         .ok()
         .filter(|&len| len as u64 <= room)
-        .ok_or(AdmissionError::Limit(Limit::ObjectBytes))?;
+        .ok_or_else(|| {
+            AdmissionError::limit_with(
+                Limit::ObjectBytes,
+                hirsel_core_driver::code_admission::LimitContext {
+                    used: Some(raw_len),
+                    limit: Some(room),
+                    ..Default::default()
+                },
+            )
+        })?;
     let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(len)
-        .map_err(|_| AdmissionError::Limit(Limit::ObjectBytes))?;
+    bytes.try_reserve_exact(len).map_err(|_| {
+        AdmissionError::limit_with(
+            Limit::ObjectBytes,
+            hirsel_core_driver::code_admission::LimitContext {
+                used: Some(raw_len),
+                limit: Some(room),
+                ..Default::default()
+            },
+        )
+    })?;
     bytes.resize(len, 0);
     file.read_exact(&mut bytes)?;
     if file.read(&mut [0])? != 0 {

@@ -6,19 +6,48 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-/// An admitted module can stay shared until an emitter needs to bind it.
-pub(crate) struct AdmittedModule(Arc<Core>);
+/// An admitted module decoded on demand from the verified `BodySource`.
+/// Stream-verified admissions retain no resident `Module`s until an emitter asks for one.
+pub(crate) struct AdmittedModule {
+    source: Arc<BodySource>,
+    body: ObjectRef,
+    values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
+    decoded: std::sync::OnceLock<hirsel_core_ir::Module>,
+}
 
 impl AdmittedModule {
-    pub(crate) fn module(&self) -> &hirsel_core_ir::Module {
-        &self.0.decoded.module
+    fn new(
+        source: Arc<BodySource>,
+        body: ObjectRef,
+        values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
+    ) -> Self {
+        Self {
+            source,
+            body,
+            values,
+            decoded: std::sync::OnceLock::new(),
+        }
     }
 
-    pub(crate) fn into_module(self) -> hirsel_core_ir::Module {
-        match Arc::try_unwrap(self.0) {
-            Ok(core) => core.decoded.module,
-            Err(shared) => shared.decoded.module.clone(),
+    fn decode_fresh(&self) -> hirsel_core_ir::Module {
+        let bytes = self
+            .source
+            .read_verified(ObjectKind::Body, &self.body)
+            .expect("verified body present in BodySource");
+        let mut decoded =
+            normal::decode(&bytes, &Debit::unlimited()).expect("verified body decodes");
+        if !self.values.is_empty() {
+            bind_module_constants(&mut decoded.module, &self.values);
         }
+        decoded.module
+    }
+
+    pub(crate) fn module(&self) -> &hirsel_core_ir::Module {
+        self.decoded.get_or_init(|| self.decode_fresh())
+    }
+
+    pub(crate) fn into_module(mut self) -> hirsel_core_ir::Module {
+        self.decoded.take().unwrap_or_else(|| self.decode_fresh())
     }
 }
 
@@ -68,13 +97,7 @@ impl VerifiedRelease {
     }
 
     pub(crate) fn serve_body(&self) -> (&DecodedBody, &Annex) {
-        let id = &self.recipe.serve().expect("admitted Serve").identity;
-        let body = self
-            .bodies
-            .iter()
-            .find(|b| &b.identity == id)
-            .expect("admitted Serve body");
-        (&body.decoded, &body.annex)
+        (&self.serve_entry.0, self.serve_entry.1.as_ref())
     }
 
     pub(crate) fn place_image<M>(
@@ -90,6 +113,7 @@ impl VerifiedRelease {
         groups: Vec<usize>,
         mut module: impl FnMut(AdmittedModule) -> M,
     ) -> ExportClosure<M> {
+        let serve_id = self.recipe.serve().map(|e| e.identity.clone());
         let mut bodies: BTreeMap<_, _> = self
             .recipe
             .bodies
@@ -104,17 +128,20 @@ impl VerifiedRelease {
             let group = &self.groups[index];
             for (i, member) in group.members.iter().enumerate() {
                 let (code, body) = bodies.remove(&member.body).expect("admitted member");
-                let Body {
-                    core,
-                    annex,
+                let BodySummary {
+                    identity,
+                    slots,
+                    constant_slots,
+                    function_count,
                     values,
+                    ..
                 } = body;
                 addresses.insert(
-                    core.identity.clone(),
+                    identity.clone(),
                     Group::member_address(self.recipe.groups[index].hash, i as u32),
                 );
                 let mut builtins = Vec::new();
-                for (slot, binding) in core.slots.iter().zip(&member.slots) {
+                for (slot, binding) in slots.iter().zip(&member.slots) {
                     if let Binding::Builtin(number) = binding {
                         let address = hirsel_core_ir::builtin_address(&slot.identity)
                             .expect("admitted builtin");
@@ -122,18 +149,26 @@ impl VerifiedRelease {
                         builtins.push(*number);
                     }
                 }
-                let values = core
-                    .decoded
-                    .constant_slots
-                    .iter()
-                    .cloned()
-                    .zip(values)
-                    .collect();
+                let values: Vec<_> = constant_slots.into_iter().zip(values).collect();
+                let annex = if serve_id.as_ref() == Some(&identity) {
+                    Arc::clone(&self.serve_entry.1)
+                } else {
+                    let raw = self
+                        .source
+                        .read_verified(ObjectKind::Annex, &code.annex)
+                        .expect("verified annex present in BodySource");
+                    Arc::new(
+                        Annex::read_frame(&raw, function_count, &Debit::unlimited())
+                            .expect("verified annex decodes"),
+                    )
+                };
+                let admitted =
+                    AdmittedModule::new(Arc::clone(&self.source), code.body, values.clone());
                 units.insert(
-                    core.identity.clone(),
+                    identity,
                     AssemblyUnit {
                         code,
-                        module: module(AdmittedModule(core)),
+                        module: module(admitted),
                         values,
                         annex,
                         builtins,
@@ -286,7 +321,7 @@ impl AdmissionStore {
                             return Err(AdmissionError::Unsupported("engine operation tag"));
                         }
                     }
-                    let link_archives = closure::verify_archives(&recipe, held, load)?;
+                    let link_archives = archives::verify_archives(root, &recipe, held, load)?;
                     RuntimeRelease {
                         closure: pass,
                         recipe_bytes,
@@ -295,6 +330,7 @@ impl AdmissionStore {
                     }
                 } else {
                     let observed = Observe(semantics, RefCell::default());
+                    let source = Arc::new(reservation.body_source());
                     let mut verified = verify_release::<true>(
                         root,
                         recipe_bytes,
@@ -304,6 +340,7 @@ impl AdmissionStore {
                         &observed,
                         VerifyCore::Admission,
                         reservation.prepared.as_ref(),
+                        source,
                         load,
                     )?;
                     let pass = Arc::new(ServingClosure {

@@ -126,14 +126,19 @@ pub(super) fn admit_local_with_verifier<const ASSEMBLY: bool>(
     let budget = budget(limits, None);
     let held = budget.debit();
     let bytes = read_recipe(store, root, limits.recipe_bytes, &held)?;
-    let recipe = Recipe::decode(&bytes, &held)?;
+    let recipe = Recipe::decode(&bytes, &held).map_err(|e| {
+        AdmissionError::from(e).with_limit_context(Some(root), Some(ObjectKind::Recipe), Some(root))
+    })?;
     if !ASSEMBLY && recipe.has_foreign() {
         return Err(AdmissionError::Unsupported(
             "foreign input in a serving pack",
         ));
     }
-    let prepared = host.resolve(&recipe, &held)?;
-    let listing = listed_objects(&recipe, limits, &held)?;
+    let prepared = host
+        .resolve(&recipe, &held)
+        .map_err(|e| e.with_limit_context(Some(root), None, None))?;
+    let listing = listed_objects(root, &recipe, limits, &held)?;
+    let source = std::sync::Arc::new(BodySource::Store(store.clone()));
     verify_release::<ASSEMBLY>(
         root,
         bytes,
@@ -143,6 +148,7 @@ pub(super) fn admit_local_with_verifier<const ASSEMBLY: bool>(
         semantics,
         verify_core,
         prepared.as_ref(),
+        source,
         |kind, object, budget| read_stored_object(store, kind, object, budget),
     )
 }
@@ -202,6 +208,7 @@ impl AdmissionStore {
             None,
             |_| Ok(()),
             |root, bytes, recipe, reservation, held| {
+                let source = std::sync::Arc::new(reservation.body_source());
                 verify_release::<true>(
                     root,
                     bytes,
@@ -211,6 +218,7 @@ impl AdmissionStore {
                     semantics,
                     VerifyCore::Admission,
                     reservation.prepared.as_ref(),
+                    source,
                     |kind, object, budget| reservation.read(kind, object, budget),
                 )
             },

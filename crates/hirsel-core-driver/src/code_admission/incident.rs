@@ -1,6 +1,6 @@
 //! A retained incident has the recipe's exact closure and the three pinned recording objects.
-use super::bundle::{bundle_key, frame_limit, read_members, verify_recipe_members};
-use super::{AdmissionError, AdmissionLimits, Limit, NativeSemantics, ObjectKind};
+use super::bundle::{bundle_key, read_members, verify_recipe_members};
+use super::{AdmissionError, AdmissionLimits, Limit, LimitContext, NativeSemantics, ObjectKind};
 use crate::{AssemblyRecord, ContentHash};
 use hirsel_core_ids::CompilerIdentity;
 use hirsel_pkg::publication_closure::Key;
@@ -31,12 +31,23 @@ pub fn recipe_limits(
     limits: &AdmissionLimits,
     bytes: impl IntoIterator<Item = usize>,
 ) -> Result<AdmissionLimits, AdmissionError> {
+    let mut used = 0u64;
     let object_bytes = bytes
         .into_iter()
         .try_fold(limits.object_bytes, |remaining, len| {
+            used = used.saturating_add(len as u64);
             remaining.checked_sub(len as u64)
         })
-        .ok_or(AdmissionError::Limit(Limit::ObjectBytes))?;
+        .ok_or_else(|| {
+            AdmissionError::limit_with(
+                Limit::ObjectBytes,
+                LimitContext {
+                    used: Some(used),
+                    limit: Some(limits.object_bytes),
+                    ..LimitContext::default()
+                },
+            )
+        })?;
     Ok(AdmissionLimits {
         object_bytes,
         ..*limits
@@ -168,6 +179,7 @@ pub fn verify<'a>(
         &limits,
         &NativeSemantics,
         &held,
+        false,
     )?;
     if verified.recipe().launch.target != crate::host::HOST_TARGET.triple() {
         return Err(AdmissionError::Unsupported("incident image target"));
@@ -195,6 +207,15 @@ pub fn recording_limits(limits: &AdmissionLimits) -> Result<AdmissionLimits, Adm
     initial.closure_objects = initial
         .closure_objects
         .checked_sub(INCIDENT_MEMBERS)
-        .ok_or(AdmissionError::Limit(Limit::ClosureObjects))?;
+        .ok_or_else(|| {
+            AdmissionError::limit_with(
+                Limit::ClosureObjects,
+                LimitContext {
+                    used: Some(INCIDENT_MEMBERS as u64),
+                    limit: Some(limits.closure_objects as u64),
+                    ..LimitContext::default()
+                },
+            )
+        })?;
     Ok(initial)
 }

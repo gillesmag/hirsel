@@ -13,11 +13,23 @@ pub struct DecodeLimits {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DecodeLimit {
-    Bytes,
-    Members,
-    Slots,
-    Depth,
+    Bytes { used: u64, limit: u64 },
+    Members { used: u64, limit: u64 },
+    Slots { used: u64, limit: u64 },
+    Depth { used: u64, limit: u64 },
     Deadline,
+}
+
+impl fmt::Display for DecodeLimit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Bytes { used, limit } => write!(f, "Bytes (used={used}, limit={limit})"),
+            Self::Members { used, limit } => write!(f, "Members (used={used}, limit={limit})"),
+            Self::Slots { used, limit } => write!(f, "Slots (used={used}, limit={limit})"),
+            Self::Depth { used, limit } => write!(f, "Depth (used={used}, limit={limit})"),
+            Self::Deadline => f.write_str("Deadline"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,7 +43,7 @@ impl fmt::Display for DecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Malformed(message) | Self::Unsupported(message) => f.write_str(message),
-            Self::Limit(limit) => write!(f, "code decode limit: {limit:?}"),
+            Self::Limit(limit) => write!(f, "code decode limit: {limit}"),
         }
     }
 }
@@ -60,9 +72,13 @@ pub struct DecodeBudget {
     bytes: Cell<usize>,
     members: Cell<usize>,
     slots: Cell<usize>,
+    limit_bytes: usize,
+    limit_members: usize,
+    limit_slots: usize,
     depth: usize,
     deadline: Option<Instant>,
     checks_left: Cell<u8>,
+    peak_bytes: Cell<usize>,
 }
 
 impl DecodeBudget {
@@ -71,9 +87,13 @@ impl DecodeBudget {
             bytes: Cell::new(limits.bytes),
             members: Cell::new(limits.members),
             slots: Cell::new(limits.slots),
+            limit_bytes: limits.bytes,
+            limit_members: limits.members,
+            limit_slots: limits.slots,
             depth: limits.depth,
             deadline: limits.deadline,
             checks_left: Cell::new(0),
+            peak_bytes: Cell::new(0),
         }
     }
 
@@ -82,6 +102,25 @@ impl DecodeBudget {
         Debit {
             budget: Some(self),
             bytes: Cell::new(0),
+        }
+    }
+
+    pub fn used_bytes(&self) -> usize {
+        self.limit_bytes.saturating_sub(self.bytes.get())
+    }
+
+    pub fn peak_bytes(&self) -> usize {
+        self.peak_bytes.get()
+    }
+
+    pub fn limit_bytes(&self) -> usize {
+        self.limit_bytes
+    }
+
+    fn record_peak(&self) {
+        let used = self.used_bytes();
+        if used > self.peak_bytes.get() {
+            self.peak_bytes.set(used);
         }
     }
 
@@ -146,6 +185,41 @@ impl<'b> Debit<'b> {
         self.bytes.set(self.bytes.get() + other.bytes.replace(0));
     }
 
+    /// Bytes currently held by this debit.
+    pub fn held_bytes(&self) -> usize {
+        self.bytes.get()
+    }
+
+    /// Live bytes currently held across the shared budget.
+    pub fn used_bytes(&self) -> usize {
+        self.budget.map_or(0, DecodeBudget::used_bytes)
+    }
+
+    /// Peak live bytes observed across the shared budget.
+    pub fn peak_bytes(&self) -> usize {
+        self.budget.map_or(0, DecodeBudget::peak_bytes)
+    }
+
+    /// Byte cap of the shared budget, or `usize::MAX` if unlimited.
+    pub fn limit_bytes(&self) -> usize {
+        self.budget.map_or(usize::MAX, DecodeBudget::limit_bytes)
+    }
+
+    /// Return up to `amount` live bytes funded by this debit to the shared budget
+    /// when their backing allocations have been freed or deduplicated.
+    pub fn refund(&self, amount: usize) {
+        let held = self.bytes.get();
+        self.release(amount.min(held));
+    }
+
+    /// Construct a `DecodeLimit::Bytes` error for an overflowing size calculation.
+    pub fn bytes_overflow(&self) -> DecodeLimit {
+        DecodeLimit::Bytes {
+            used: u64::MAX,
+            limit: self.limit_bytes() as u64,
+        }
+    }
+
     pub fn check(&self) -> DecodeResult<()> {
         self.budget.map_or(Ok(()), DecodeBudget::check)
     }
@@ -156,8 +230,13 @@ impl<'b> Debit<'b> {
 
     pub fn check_depth(&self, depth: usize) -> DecodeResult<()> {
         self.poll()?;
-        if self.budget.is_some_and(|budget| depth > budget.depth) {
-            return Err(DecodeError::Limit(DecodeLimit::Depth));
+        if let Some(budget) = self.budget
+            && depth > budget.depth
+        {
+            return Err(DecodeError::Limit(DecodeLimit::Depth {
+                used: depth as u64,
+                limit: budget.depth as u64,
+            }));
         }
         Ok(())
     }
@@ -165,8 +244,11 @@ impl<'b> Debit<'b> {
     pub fn charge_bytes(&self, amount: usize) -> DecodeResult<()> {
         if let Some(budget) = self.budget {
             budget.poll()?;
-            charge(&budget.bytes, amount, DecodeLimit::Bytes)?;
+            charge(&budget.bytes, budget.limit_bytes, amount, |used, limit| {
+                DecodeLimit::Bytes { used, limit }
+            })?;
             self.bytes.set(self.bytes.get() + amount);
+            budget.record_peak();
         }
         Ok(())
     }
@@ -176,7 +258,12 @@ impl<'b> Debit<'b> {
             return Ok(());
         };
         budget.poll()?;
-        charge(&budget.members, amount, DecodeLimit::Members)
+        charge(
+            &budget.members,
+            budget.limit_members,
+            amount,
+            |used, limit| DecodeLimit::Members { used, limit },
+        )
     }
 
     pub fn charge_slots(&self, amount: usize) -> DecodeResult<()> {
@@ -184,11 +271,13 @@ impl<'b> Debit<'b> {
             return Ok(());
         };
         budget.poll()?;
-        charge(&budget.slots, amount, DecodeLimit::Slots)
+        charge(&budget.slots, budget.limit_slots, amount, |used, limit| {
+            DecodeLimit::Slots { used, limit }
+        })
     }
 
     pub fn allocation<T>(&self, count: usize) -> DecodeResult<()> {
-        self.charge_bytes(bytes_of::<T>(count)?)
+        self.charge_bytes(bytes_of::<T>(count, self)?)
     }
 
     /// Replace a buffer this payer funds at `old` bytes by one of `new` bytes.
@@ -202,8 +291,10 @@ impl<'b> Debit<'b> {
     ) -> DecodeResult<()> {
         self.charge_bytes(new)?;
         if !grow() {
+            let used = self.used_bytes() as u64;
+            let limit = self.limit_bytes() as u64;
             self.release(new);
-            return Err(DecodeError::Limit(DecodeLimit::Bytes));
+            return Err(DecodeError::Limit(DecodeLimit::Bytes { used, limit }));
         }
         self.release(old);
         Ok(())
@@ -217,10 +308,10 @@ impl<'b> Debit<'b> {
             let count = vec
                 .len()
                 .checked_add(additional)
-                .ok_or(DecodeError::Limit(DecodeLimit::Bytes))?;
+                .ok_or_else(|| DecodeError::Limit(self.bytes_overflow()))?;
             let capacity = count.max(vec.capacity().saturating_mul(2));
-            let old = bytes_of::<T>(vec.capacity())?;
-            self.regrow(old, bytes_of::<T>(capacity)?, || {
+            let old = bytes_of::<T>(vec.capacity(), self)?;
+            self.regrow(old, bytes_of::<T>(capacity, self)?, || {
                 vec.try_reserve_exact(capacity - vec.len()).is_ok()
             })?;
         }
@@ -244,18 +335,75 @@ impl Drop for Debit<'_> {
     }
 }
 
-fn bytes_of<T>(count: usize) -> DecodeResult<usize> {
+fn bytes_of<T>(count: usize, debit: &Debit<'_>) -> DecodeResult<usize> {
     count
         .checked_mul(size_of::<T>())
-        .ok_or(DecodeError::Limit(DecodeLimit::Bytes))
+        .ok_or_else(|| DecodeError::Limit(debit.bytes_overflow()))
 }
 
-fn charge(remaining: &Cell<usize>, amount: usize, limit: DecodeLimit) -> DecodeResult<()> {
-    remaining.set(
-        remaining
-            .get()
-            .checked_sub(amount)
-            .ok_or(DecodeError::Limit(limit))?,
-    );
+fn charge(
+    remaining: &Cell<usize>,
+    limit: usize,
+    amount: usize,
+    make: impl FnOnce(u64, u64) -> DecodeLimit,
+) -> DecodeResult<()> {
+    let rem = remaining.get();
+    let Some(next) = rem.checked_sub(amount) else {
+        let used = (limit.saturating_sub(rem) as u64).saturating_add(amount as u64);
+        return Err(DecodeError::Limit(make(used, limit as u64)));
+    };
+    remaining.set(next);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scratch_drop_and_refund_bound_live_working_set_and_report_usage() {
+        let budget = DecodeBudget::new(DecodeLimits {
+            bytes: 128,
+            members: 4,
+            slots: 8,
+            depth: 3,
+            deadline: None,
+        });
+        let held = budget.debit();
+        held.charge_bytes(32).unwrap();
+        assert_eq!(budget.used_bytes(), 32);
+
+        // 100 sequential per-body scratch charges of 96 bytes each stay under the 128-byte cap.
+        for _ in 0..100 {
+            let scratch = held.scratch();
+            scratch.charge_bytes(96).unwrap();
+            assert_eq!(budget.used_bytes(), 128);
+        }
+        assert_eq!(budget.used_bytes(), 32);
+        assert_eq!(budget.peak_bytes(), 128);
+
+        // Explicit refund returns freed/deduplicated bytes without dropping the debit.
+        held.refund(16);
+        assert_eq!(held.held_bytes(), 16);
+        assert_eq!(budget.used_bytes(), 16);
+
+        // Exceeding bytes reports exact (used, limit) in Display.
+        let err = held.charge_bytes(120).unwrap_err();
+        assert_eq!(
+            err,
+            DecodeError::Limit(DecodeLimit::Bytes {
+                used: 136,
+                limit: 128,
+            })
+        );
+        assert!(err.to_string().contains("used=136, limit=128"), "{err}");
+
+        // Exceeding depth reports exact (used, limit).
+        let err = held.check_depth(4).unwrap_err();
+        assert_eq!(
+            err,
+            DecodeError::Limit(DecodeLimit::Depth { used: 4, limit: 3 })
+        );
+        assert!(err.to_string().contains("used=4, limit=3"), "{err}");
+    }
 }

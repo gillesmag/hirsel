@@ -1,5 +1,6 @@
-//! Immutable decoded inputs held by a dev worker for its last admitted recipe.
-//! Only the local compiler-cache path uses these with fixed local decode limits.
+//! Compact verified body summaries retained by a dev worker for its last admitted recipe.
+//! Decoded `Module` and `Annex` allocations are streamed per body under `budget.scratch()`
+//! and dropped immediately after WF/slot/engine checks.
 use super::*;
 use hirsel_core_ir::release_recipe::BodyRef;
 use hirsel_core_ir::static_data::StaticValue;
@@ -12,12 +13,30 @@ fn key(object: &ObjectRef) -> Key {
     (object.hash, object.len)
 }
 
+#[derive(Clone)]
+struct AnnexSummary {
+    has_entry_params: bool,
+    has_error_desc: bool,
+    export_decl: Option<hirsel_core_ir::normal::ExportDeclaration>,
+}
+
+#[derive(Clone)]
+struct CachedBody {
+    identity: Identity,
+    signature: ContentHash,
+    slots: Vec<SlotContract>,
+    constant_slots: Vec<hirsel_core_ids::DefPath>,
+    pack_export: bool,
+    function_count: usize,
+    engine_row: [u8; engine::ROW],
+    wf_ok: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct DevFrames {
     groups: BTreeMap<Key, Group>,
-    cores: BTreeMap<Key, Arc<Core>>,
-    annex_bytes: BTreeMap<Key, Arc<[u8]>>,
-    annexes: BTreeMap<(Key, Key), Arc<Annex>>,
+    bodies: BTreeMap<Key, CachedBody>,
+    annexes: BTreeMap<(Key, Key), AnnexSummary>,
     values: BTreeMap<Key, (ContentHash, ContentHash, StaticValue)>,
 }
 
@@ -51,74 +70,240 @@ impl<'a> Frames<'a> {
         Ok(group)
     }
 
-    pub(super) fn body(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn stream_body(
         &mut self,
+        root: ContentHash,
+        idx: usize,
         pair: &BodyRef,
+        recipe: &Recipe,
         budget: &Debit<'_>,
-        rows: &mut std::collections::HashSet<hirsel_core_layout::Row>,
-        row_memory: &Debit<'_>,
+        semantics: &impl BackendSemantics,
+        verify_core: &VerifyCore<'_>,
+        trusted: Option<&PreparedObjects>,
         prepared: Option<&PreparedObjects>,
+        seen_tags: &mut [u8; engine::ROW],
+        first_engine_err: &mut Option<AdmissionError>,
+        first_wf_err: &mut Option<AdmissionError>,
+        entry_candidate: &mut Option<(usize, DecodedBody, Arc<Annex>)>,
         mut load: impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
-    ) -> Result<Body, AdmissionError> {
+    ) -> Result<BodySummary, AdmissionError> {
         let core_key = key(&pair.body);
         let annex_key = key(&pair.annex);
-        let core = match self.previous.and_then(|prior| prior.cores.get(&core_key)) {
-            Some(core) => core.clone(),
-            None => {
-                let bytes = load(ObjectKind::Body, &pair.body, budget)?;
-                let mut decoded = normal::decode(&bytes, budget)?;
-                drop(bytes);
-                for row in &mut decoded.module.types {
-                    budget.check()?;
-                    if let Some(shared) = rows.get(row) {
-                        *row = std::sync::Arc::clone(shared);
-                    } else {
-                        charge_map::<hirsel_core_layout::Row, ()>(row_memory, 1)?;
-                        rows.insert(row.clone());
-                    }
+        let pair_key = (core_key, annex_key);
+
+        let check_requirement = |req: engine::Requirement,
+                                 identity: &Identity,
+                                 seen_tags: &mut [u8; engine::ROW],
+                                 first_engine_err: &mut Option<AdmissionError>|
+         -> Result<(), AdmissionError> {
+            budget.check()?;
+            if let engine::Requirement::Tag(_) = req {
+                if !engine::insert_tag(seen_tags, req) {
+                    return Ok(());
                 }
-                charge_rows::<(Core, usize, usize)>(budget, 1)?;
-                Arc::new(Core::new(decoded, budget)?)
             }
-        };
-        let decode_annex = |bytes: &[u8]| {
-            if prepared.is_some_and(|p| p.covers_pair(pair)) {
-                Annex::read_frame(bytes, core.decoded.module.functions.len(), budget)
-            } else {
-                Annex::decode(bytes, &core.decoded.module, budget)
+            if first_engine_err.is_none()
+                && let Err(err) = req.check(identity, recipe, semantics)
+            {
+                *first_engine_err = Some(err);
             }
+            Ok(())
         };
-        let annex = if let Some(prior) = self.previous {
-            let bytes = match self.next.annex_bytes.entry(annex_key) {
-                Entry::Occupied(slot) => slot.into_mut(),
-                Entry::Vacant(slot) => slot.insert(match prior.annex_bytes.get(&annex_key) {
-                    Some(bytes) => bytes.clone(),
-                    None => Arc::from(load(ObjectKind::Annex, &pair.annex, budget)?),
-                }),
-            };
-            let pair_key = (core_key, annex_key);
-            let annex = match prior.annexes.get(&pair_key) {
-                Some(annex) => annex.clone(),
-                None => Arc::new(decode_annex(bytes)?),
-            };
-            self.next.annexes.insert(pair_key, annex.clone());
-            self.next.cores.insert(core_key, core.clone());
-            annex
+
+        // Fast path for incremental dev rebuilds: reuse verified summary for unchanged
+        // non-entry bodies without decoding `Module` or `Annex`.
+        if let Some(prior) = self.previous
+            && let Some(cached) = prior.bodies.get(&core_key)
+            && let Some(annex_summary) = prior.annexes.get(&pair_key)
+            && cached.constant_slots.is_empty()
+            && !annex_summary.has_entry_params
+            && cached.wf_ok
+        {
+            engine::visit_installed(&cached.engine_row, |req| {
+                check_requirement(req, &cached.identity, seen_tags, first_engine_err)
+            })?;
+            self.next.bodies.insert(core_key, cached.clone());
+            self.next.annexes.insert(pair_key, annex_summary.clone());
+            return Ok(BodySummary {
+                identity: cached.identity.clone(),
+                signature: cached.signature,
+                slots: cached.slots.clone(),
+                constant_slots: cached.constant_slots.clone(),
+                pack_export: cached.pack_export,
+                function_count: cached.function_count,
+                has_entry_params: annex_summary.has_entry_params,
+                has_error_desc: annex_summary.has_error_desc,
+                export_decl: annex_summary.export_decl.clone(),
+                values: Vec::new(),
+            });
+        }
+
+        // Stream-verify this body under a per-body scratch debit. Everything except the
+        // compact summary (and the single Serve entry) is dropped and refunded on exit.
+        let body_scratch = budget.scratch();
+        let bytes = load(ObjectKind::Body, &pair.body, &body_scratch).map_err(|e| {
+            e.with_limit_context(Some(root), Some(ObjectKind::Body), Some(pair.body.hash))
+        })?;
+        let mut decoded = normal::decode(&bytes, &body_scratch).map_err(|e| {
+            AdmissionError::from(e).with_limit_context(
+                Some(root),
+                Some(ObjectKind::Body),
+                Some(pair.body.hash),
+            )
+        })?;
+        drop(bytes);
+
+        let identity = decoded.identity(FuncId(0), budget).map_err(|e| {
+            AdmissionError::from(e).with_limit_context(
+                Some(root),
+                Some(ObjectKind::Body),
+                Some(pair.body.hash),
+            )
+        })?;
+        let signature = decoded.signature(FuncId(0), budget).map_err(|e| {
+            AdmissionError::from(e).with_limit_context(
+                Some(root),
+                Some(ObjectKind::Body),
+                Some(pair.body.hash),
+            )
+        })?;
+        let slots = SlotContract::read_all(&mut decoded, budget).map_err(|e| {
+            AdmissionError::from(e).with_limit_context(
+                Some(root),
+                Some(ObjectKind::Body),
+                Some(pair.body.hash),
+            )
+        })?;
+        if !decoded.constant_slots.is_empty() {
+            budget
+                .allocation::<hirsel_core_ids::DefPath>(decoded.constant_slots.len())
+                .map_err(|e| {
+                    AdmissionError::from(e).with_limit_context(
+                        Some(root),
+                        Some(ObjectKind::Body),
+                        Some(pair.body.hash),
+                    )
+                })?;
+        }
+        let constant_slots = decoded.constant_slots.clone();
+        let pack_export = decoded.module.functions[0].pack_export;
+        let function_count = decoded.module.functions.len();
+
+        let annex_bytes = load(ObjectKind::Annex, &pair.annex, &body_scratch).map_err(|e| {
+            e.with_limit_context(Some(root), Some(ObjectKind::Annex), Some(pair.annex.hash))
+        })?;
+        let annex = if trusted.is_some_and(|p| p.covers_pair(pair)) {
+            Annex::read_frame(&annex_bytes, function_count, &body_scratch)
         } else {
-            let bytes = load(ObjectKind::Annex, &pair.annex, budget)?;
-            charge_rows::<(Annex, usize, usize)>(budget, 1)?;
-            Arc::new(decode_annex(&bytes)?)
-        };
-        Ok(Body {
-            core,
-            annex,
+            Annex::decode(&annex_bytes, &decoded.module, &body_scratch)
+        }
+        .map_err(|e| {
+            AdmissionError::from(e).with_limit_context(
+                Some(root),
+                Some(ObjectKind::Annex),
+                Some(pair.annex.hash),
+            )
+        })?;
+        drop(annex_bytes);
+
+        let has_entry_params = annex.1.is_some();
+        let has_error_desc = annex.2.is_some();
+        let export_decl = annex.3.clone();
+
+        let mut engine_row = [0u8; engine::ROW];
+        let collect_row = self.previous.is_some();
+        if let Some(row) = trusted.and_then(|library| library.engine_row(pair.body.hash)) {
+            if collect_row {
+                engine_row.copy_from_slice(row);
+            }
+            engine::visit_installed(row, |req| {
+                check_requirement(req, &identity, seen_tags, first_engine_err)
+            })
+            .map_err(|e| {
+                e.with_limit_context(Some(root), Some(ObjectKind::Body), Some(pair.body.hash))
+            })?;
+        } else {
+            engine::visit(&decoded.module, |req| {
+                if collect_row {
+                    req.insert(&mut engine_row);
+                }
+                check_requirement(req, &identity, seen_tags, first_engine_err)
+            })
+            .map_err(|e| {
+                e.with_limit_context(Some(root), Some(ObjectKind::Body), Some(pair.body.hash))
+            })?;
+        }
+
+        let mut wf_ok = true;
+        if constant_slots.is_empty() && !self.verified_core(&pair.body) {
+            let wf_scratch = budget.scratch();
+            match verify_core.check(pair, &decoded, prepared, &wf_scratch) {
+                Ok(()) => {}
+                Err(err @ AdmissionError::Limit(..)) => {
+                    return Err(err.with_limit_context(
+                        Some(root),
+                        Some(ObjectKind::Body),
+                        Some(pair.body.hash),
+                    ));
+                }
+                Err(err) => {
+                    wf_ok = false;
+                    first_wf_err.get_or_insert(err);
+                }
+            }
+            drop(wf_scratch);
+        }
+
+        if has_entry_params && entry_candidate.is_none() {
+            budget.absorb(body_scratch);
+            *entry_candidate = Some((idx, decoded, Arc::new(annex)));
+        } else {
+            drop((decoded, annex, body_scratch));
+        }
+
+        if self.previous.is_some() {
+            self.next.bodies.insert(
+                core_key,
+                CachedBody {
+                    identity: identity.clone(),
+                    signature,
+                    slots: slots.clone(),
+                    constant_slots: constant_slots.clone(),
+                    pack_export,
+                    function_count,
+                    engine_row,
+                    wf_ok,
+                },
+            );
+            self.next.annexes.insert(
+                pair_key,
+                AnnexSummary {
+                    has_entry_params,
+                    has_error_desc,
+                    export_decl: export_decl.clone(),
+                },
+            );
+        }
+
+        Ok(BodySummary {
+            identity,
+            signature,
+            slots,
+            constant_slots,
+            pack_export,
+            function_count,
+            has_entry_params,
+            has_error_desc,
+            export_decl,
             values: Vec::new(),
         })
     }
 
     pub(super) fn verified_core(&self, object: &ObjectRef) -> bool {
         self.previous
-            .is_some_and(|prior| prior.cores.contains_key(&key(object)))
+            .and_then(|prior| prior.bodies.get(&key(object)))
+            .is_some_and(|body| body.wf_ok)
     }
 
     pub(super) fn value(

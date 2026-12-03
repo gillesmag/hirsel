@@ -254,6 +254,35 @@ impl<'a, 'b> Read<'a, 'b> {
         result
     }
 
+    /// Decode a sub-item against an independent `Debit` (e.g. a per-row scratch
+    /// debit that can be refunded on deduplication or absorbed on retention).
+    pub(crate) fn with_budget<'d, T>(
+        &mut self,
+        budget: &'d Debit<'d>,
+        decode: impl FnOnce(&mut Read<'a, 'd>) -> DecodeResult<T>,
+    ) -> DecodeResult<T> {
+        let mut sub = Read {
+            budget,
+            depth: self.depth,
+            bytes: self.bytes,
+            pools: std::mem::take(&mut self.pools),
+            last_file: self.last_file.take(),
+            site_files: std::mem::take(&mut self.site_files),
+            instance_closures: std::mem::take(&mut self.instance_closures),
+            global_refs: self.global_refs,
+            local_refs: self.local_refs,
+        };
+        let result = decode(&mut sub);
+        self.bytes = sub.bytes;
+        self.pools = sub.pools;
+        self.last_file = sub.last_file;
+        self.site_files = sub.site_files;
+        self.instance_closures = sub.instance_closures;
+        self.global_refs = sub.global_refs;
+        self.local_refs = sub.local_refs;
+        result
+    }
+
     pub(crate) fn charge_members(&mut self, len: usize) -> DecodeResult<()> {
         self.budget.charge_members(len)
     }

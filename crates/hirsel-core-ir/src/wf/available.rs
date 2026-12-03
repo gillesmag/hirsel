@@ -179,20 +179,27 @@ mod tests {
             depth: 16,
             deadline: None,
         };
-        for (bytes, deadline, expected) in [
-            (0, None, DecodeLimit::Bytes),
-            (limits.bytes, Some(Instant::now()), DecodeLimit::Deadline),
-        ] {
-            let budget = DecodeBudget::new(DecodeLimits {
-                bytes,
-                deadline,
-                ..limits
-            });
-            assert_eq!(
-                check(&body, &budget.debit()),
-                Err(super::super::Error::Limit(expected))
-            );
-        }
+        let tight = DecodeBudget::new(DecodeLimits {
+            bytes: 0,
+            deadline: None,
+            ..limits
+        });
+        assert!(matches!(
+            check(&body, &tight.debit()),
+            Err(super::super::Error::Limit(DecodeLimit::Bytes {
+                limit: 0,
+                ..
+            }))
+        ));
+        let expired = DecodeBudget::new(DecodeLimits {
+            bytes: limits.bytes,
+            deadline: Some(Instant::now()),
+            ..limits
+        });
+        assert_eq!(
+            check(&body, &expired.debit()),
+            Err(super::super::Error::Limit(DecodeLimit::Deadline))
+        );
         let budget = DecodeBudget::new(limits);
         check(&body, &budget.debit()).unwrap();
         budget

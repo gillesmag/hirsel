@@ -90,7 +90,8 @@ fn installed_record_checks_the_selected_digest_and_body() {
     assert!(matches!(
         installed.prepared_objects(COMPILER, TARGET, digest, &budget.debit()),
         Err(AdmissionError::Limit(
-            crate::code_admission::Limit::DecodeBytes
+            crate::code_admission::Limit::DecodeBytes,
+            _
         ))
     ));
     fixture.recipe.bodies[0].body.hash.0[0] ^= 1;

@@ -41,7 +41,7 @@ pub(super) fn deadline(limits: &AdmissionLimits) -> Result<Instant, AdmissionErr
     limits
         .timeout
         .and_then(|timeout| Instant::now().checked_add(timeout))
-        .ok_or(AdmissionError::Limit(Limit::Deadline))
+        .ok_or_else(|| AdmissionError::limit(Limit::Deadline))
 }
 
 pub(super) fn budget(limits: &AdmissionLimits, deadline: Option<Instant>) -> DecodeBudget {

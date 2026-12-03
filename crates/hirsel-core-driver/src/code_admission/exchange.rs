@@ -1,6 +1,6 @@
 use super::{
-    AdmissionError, AdmissionLimits, Limit, ObjectKey, ObjectKind, check_hash, decode_rows,
-    listed_objects, open_object, read_recipe, read_verified,
+    AdmissionError, AdmissionLimits, Limit, LimitContext, ObjectKey, ObjectKind, check_hash,
+    decode_rows, listed_objects, open_object, read_recipe, read_verified,
 };
 use crate::code_store::CodeStore;
 use hirsel_core_ids::ContentHash;
@@ -94,15 +94,35 @@ impl<'a> Exchange<'a> {
         max_bytes: usize,
     ) -> Result<(ContentHash, Vec<u8>), AdmissionError> {
         let root = ContentHash(self.read_array()?);
-        let length = u64::from_le_bytes(self.read_array()?);
-        let length = usize::try_from(length)
+        let raw_length = u64::from_le_bytes(self.read_array()?);
+        let length = usize::try_from(raw_length)
             .ok()
             .filter(|&length| length <= max_bytes)
-            .ok_or(AdmissionError::Limit(super::Limit::RecipeBytes))?;
+            .ok_or_else(|| {
+                AdmissionError::limit_with(
+                    super::Limit::RecipeBytes,
+                    LimitContext {
+                        recipe: Some(root),
+                        object_kind: Some(ObjectKind::Recipe),
+                        hash: Some(root),
+                        used: Some(raw_length),
+                        limit: Some(max_bytes as u64),
+                    },
+                )
+            })?;
         let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(length)
-            .map_err(|_| AdmissionError::Limit(super::Limit::RecipeBytes))?;
+        bytes.try_reserve_exact(length).map_err(|_| {
+            AdmissionError::limit_with(
+                super::Limit::RecipeBytes,
+                LimitContext {
+                    recipe: Some(root),
+                    object_kind: Some(ObjectKind::Recipe),
+                    hash: Some(root),
+                    used: Some(raw_length),
+                    limit: Some(max_bytes as u64),
+                },
+            )
+        })?;
         let mut scratch = [0; 8192];
         while bytes.len() < length {
             let chunk = (length - bytes.len()).min(scratch.len());
@@ -160,7 +180,16 @@ impl<'a> Exchange<'a> {
         output: &mut impl Write,
     ) -> Result<(), AdmissionError> {
         if len > max_bytes - self.received {
-            return Err(AdmissionError::Limit(super::Limit::ObjectBytes));
+            return Err(AdmissionError::limit_with(
+                super::Limit::ObjectBytes,
+                LimitContext {
+                    object_kind: Some(key.kind),
+                    hash: Some(key.hash),
+                    used: Some(self.received.saturating_add(len)),
+                    limit: Some(max_bytes),
+                    ..LimitContext::default()
+                },
+            ));
         }
         let hash = key.kind.hash_stream(len, |hasher| {
             let mut remaining = len;
@@ -261,7 +290,7 @@ pub fn send_release_until(
     exchange.write_frame(&root.0)?;
     exchange.write_frame(&(bytes.len() as u64).to_le_bytes())?;
     exchange.write_frame(&bytes)?;
-    send_needed(&mut exchange, store, recipe, limits, &held)
+    send_needed(&mut exchange, store, root, recipe, limits, &held)
 }
 
 /// Send the objects the receiver requests after it has received the recipe in Begin.
@@ -273,9 +302,11 @@ pub fn send_release_objects(
 ) -> Result<(), AdmissionError> {
     let deadline = super::deadline(limits)?;
     let budget = super::budget(limits, Some(deadline));
+    let root = Recipe::hash(&recipe.encode());
     send_needed(
         &mut Exchange::on(stream, deadline),
         store,
+        root,
         recipe,
         limits,
         &budget.debit(),
@@ -285,11 +316,12 @@ pub fn send_release_objects(
 fn send_needed(
     exchange: &mut Exchange<'_>,
     store: &CodeStore,
+    root: ContentHash,
     mut recipe: Recipe,
     limits: &AdmissionLimits,
     held: &hirsel_core_ir::decode::Debit<'_>,
 ) -> Result<(), AdmissionError> {
-    let mut listing = listed_objects(&recipe, limits, held)?;
+    let mut listing = listed_objects(root, &recipe, limits, held)?;
     let count = exchange.length()?;
     if count == u64::MAX {
         let length = u32::from_le_bytes(exchange.read_array()?) as usize;
@@ -303,7 +335,15 @@ fn send_needed(
         return Err(AdmissionError::Refused(reason));
     }
     if count > listing.len() as u64 || count > limits.outstanding as u64 {
-        return Err(AdmissionError::Limit(Limit::Outstanding));
+        return Err(AdmissionError::limit_with(
+            Limit::Outstanding,
+            LimitContext {
+                recipe: Some(root),
+                used: Some(count),
+                limit: Some((limits.outstanding as u64).min(listing.len() as u64)),
+                ..LimitContext::default()
+            },
+        ));
     }
     for _ in 0..count {
         let key = exchange

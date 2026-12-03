@@ -4,29 +4,42 @@ use super::*;
 use hirsel_core_ir::FuncId;
 use hirsel_core_ir::release_recipe::{MemberBinding, Serve};
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn activation(
     recipe: &Recipe,
     export: &Export,
     root: MemberIndex,
     groups: &[Group],
     index: &GroupIndex,
-    bodies: &[Body],
+    bodies: &[BodySummary],
+    entry_candidate: Option<(usize, &DecodedBody)>,
+    load_body: &mut impl FnMut(usize, &Debit<'_>) -> Result<DecodedBody, AdmissionError>,
     budget: &Debit<'_>,
 ) -> Result<Option<(MemberIndex, MemberIndex)>, AdmissionError> {
     let Role::Serve(variant) = &export.role else {
         return Ok(None);
     };
     let toolchain = |pkg: &_| recipe.toolchain.binary_search(pkg).is_ok();
-    let body = |at: MemberIndex| {
+    let body_idx = |at: MemberIndex| {
         let hash = groups[at.group].members[at.member].body;
         index.members[at.group][at.member]
             .body
-            .map(|i| &bodies[i])
             .ok_or(AdmissionError::Missing(hash))
     };
-    let main = body(root)?;
+    let body = |at: MemberIndex| body_idx(at).map(|i| &bodies[i]);
+    let main_idx = body_idx(root)?;
+    let main = &bodies[main_idx];
+    let main_scratch = budget.scratch();
+    let owned_main;
+    let main_decoded = match entry_candidate.filter(|(idx, _)| *idx == main_idx) {
+        Some((_, decoded)) => decoded,
+        None => {
+            owned_main = load_body(main_idx, &main_scratch)?;
+            &owned_main
+        }
+    };
     let descriptors =
-        crate::placement::from_root(&main.decoded.module, FuncId(0), toolchain, budget)?;
+        crate::placement::from_root(&main_decoded.module, FuncId(0), toolchain, budget)?;
     let (binding, [registration, schema, factory]) = match (variant, descriptors) {
         (Serve::Program, None) => return Ok(None),
         (Serve::Place(_), None) => {
@@ -56,13 +69,12 @@ pub(super) fn activation(
             return Ok(index.members[at.group][at.member].address);
         }
         for (slot, binding) in body
-            .decoded
             .slots
             .iter()
             .zip(&groups[at.group].members[at.member].slots)
         {
             budget.check()?;
-            if !matches!(slot, Slot::External(f) if *f == func) {
+            if slot.func != Some(func) {
                 continue;
             }
             return match binding {
@@ -81,7 +93,7 @@ pub(super) fn activation(
         (&schema, &binding.schema),
         (&factory, &binding.factory),
     ] {
-        if main.decoded.identity(descriptor.source, budget)? != bound.identity
+        if main_decoded.identity(descriptor.source, budget)? != bound.identity
             || address(root, descriptor.source)? != bound.address
         {
             return Err(mismatch());
@@ -89,7 +101,7 @@ pub(super) fn activation(
         member(bound)?;
     }
     let (_, server) = member(&binding.factory)?;
-    if server.annex.3.is_none() {
+    if server.export_decl.is_none() {
         return Err(AdmissionError::Binding(
             "serving factory lacks its checked declaration",
         ));
@@ -108,11 +120,11 @@ pub(super) fn activation(
     }
     let pinned = |identity: &Identity| -> Result<MemberIndex, AdmissionError> {
         let mut found = None;
-        let serve = &main.decoded.module.functions[0];
+        let serve = &main_decoded.module.functions[0];
         for inst in &serve.body.as_ref().ok_or_else(mismatch)?.insts {
             budget.check()?;
             if let hirsel_core_ir::Inst::FunctionRef { function, .. } = *inst
-                && main.decoded.identity(function, budget)? == *identity
+                && main_decoded.identity(function, budget)? == *identity
             {
                 let addr = address(root, function)?;
                 let at = index.addresses.get(&addr).copied().ok_or_else(mismatch)?;
@@ -132,28 +144,44 @@ pub(super) fn activation(
     let factory_adapter = pinned(&crate::program_exports::adapter_identity(
         &binding.factory.identity,
     ))?;
-    let wrapper = body(factory_adapter)?;
-    let factory_called = wrapper.decoded.module.functions[0].body.as_ref().ok_or_else(mismatch)?
-        .calls.iter().try_fold(false, |found, call| -> Result<_, AdmissionError> {
+    let wrapper_idx = body_idx(factory_adapter)?;
+    if !bodies[wrapper_idx].pack_export {
+        return Err(mismatch());
+    }
+    let wrapper_scratch = budget.scratch();
+    let wrapper_decoded = load_body(wrapper_idx, &wrapper_scratch)?;
+    let factory_called = wrapper_decoded.module.functions[0]
+        .body
+        .as_ref()
+        .ok_or_else(mismatch)?
+        .calls
+        .iter()
+        .try_fold(false, |found, call| -> Result<_, AdmissionError> {
             budget.check()?;
-            Ok(found || matches!(call.callee, Callee::Direct(f) if address(factory_adapter, f)? == binding.factory.address))
+            Ok(found
+                || matches!(call.callee, Callee::Direct(f) if address(factory_adapter, f)? == binding.factory.address))
         })?;
-    if !wrapper.decoded.module.functions[0].pack_export || !factory_called {
+    drop((wrapper_decoded, wrapper_scratch));
+    if !factory_called {
         return Err(mismatch());
     }
     let (at, activation) = member(&binding.activation)?;
     let source = &binding.registration.identity;
-    if !activation.decoded.module.functions[0].pack_export {
+    if !activation.pack_export {
         return Err(mismatch());
     }
-    let module = &activation.decoded.module;
+    let act_idx = body_idx(at)?;
+    let act_scratch = budget.scratch();
+    let act_decoded = load_body(act_idx, &act_scratch)?;
+    let module = &act_decoded.module;
     let descriptor = crate::placement::activation_registration(module, toolchain, budget)?
         .ok_or_else(mismatch)?;
     if descriptor.name != registration.name
-        || activation.decoded.identity(descriptor.source, budget)? != *source
+        || act_decoded.identity(descriptor.source, budget)? != *source
         || address(at, descriptor.source)? != binding.registration.address
     {
         return Err(mismatch());
     }
+    drop((act_decoded, act_scratch));
     Ok(Some((at, factory_adapter)))
 }

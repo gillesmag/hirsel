@@ -1,12 +1,12 @@
 use super::{
-    AdmissionError, BackendSemantics, Body, Limit, ObjectKey, ObjectKind, SlotContract, charge_map,
-    charge_rows, require_object,
+    AdmissionError, BackendSemantics, BodySummary, Limit, LimitContext, ObjectKey, ObjectKind,
+    SlotContract, charge_map, charge_rows, require_object,
 };
 use crate::foreign_header::Abi;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::address::{Binding, Group, contained_address, foreign_address};
 use hirsel_core_ir::decode::Debit;
-use hirsel_core_ir::normal::Slot;
+use hirsel_core_ir::normal::{Annex, DecodedBody};
 use hirsel_core_ir::release_recipe::{Export, ForeignFunction, GrantKind, ObjectRef, Recipe, Role};
 use hirsel_core_ir::{Callee, Identity, Param, PlaceTy};
 use hirsel_core_layout::{Scalar, Ty};
@@ -158,14 +158,18 @@ impl<'a> ForeignIndex<'a> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn check_bindings(
     recipe: &Recipe,
     groups: &[Group],
-    bodies: &[Body],
+    bodies: &[BodySummary],
     semantics: &impl BackendSemantics,
     retained: &Debit<'_>,
     closure: &mut ExactClosure<ObjectKey>,
     prepared: Option<&super::PreparedObjects>,
+    entry_candidate: Option<(usize, &DecodedBody, &Annex)>,
+    first_engine_err: Option<AdmissionError>,
+    load_body: &mut impl FnMut(usize, &Debit<'_>) -> Result<DecodedBody, AdmissionError>,
 ) -> Result<CheckedGroups, AdmissionError> {
     let scratch = retained.scratch();
     let budget = &scratch;
@@ -198,6 +202,8 @@ pub(super) fn check_bindings(
         groups,
         &index,
         bodies,
+        entry_candidate.map(|(idx, decoded, _)| (idx, decoded)),
+        load_body,
         budget,
     )?;
     let mut adapters = BTreeMap::new();
@@ -210,7 +216,7 @@ pub(super) fn check_bindings(
             for (member, indexed) in entries.iter().enumerate() {
                 budget.check()?;
                 if let Some(body) = indexed.body.map(|body| &bodies[body])
-                    && body.decoded.module.functions[0].pack_export
+                    && body.pack_export
                 {
                     charge_rows::<(&Identity, MemberIndex)>(budget, 4)?;
                     adapters.insert(&body.identity, MemberIndex { group, member });
@@ -332,10 +338,11 @@ pub(super) fn check_bindings(
                 budget,
             )?;
             // PROG-10: the function slots, then one `Value` per constant slot.
-            if row.slots.len() != decoded.slots.len() + decoded.decoded.constant_slots.len() {
+            if row.slots.len() != decoded.slots.len() + decoded.constant_slots.len() {
                 binding.get_or_insert("group binding count differs from the body slots");
             }
 
+            let mut foreign_module: Option<(DecodedBody, Debit<'_>)> = None;
             for (slot_index, target) in row.slots.iter().enumerate() {
                 budget.check()?;
                 let slot = decoded.slots.get(slot_index);
@@ -369,9 +376,16 @@ pub(super) fn check_bindings(
                                     binding.get_or_insert(
                                         "slot identity differs from its bound foreign function",
                                     );
-                                } else if let Slot::External(id) = decoded.decoded.slots[slot_index]
-                                {
-                                    let module = &decoded.decoded.module;
+                                } else if let Some(id) = slot.func {
+                                    let (loaded, _) = match &mut foreign_module {
+                                        Some(loaded) => loaded,
+                                        None => {
+                                            let body_scratch = budget.scratch();
+                                            let loaded = load_body(body, &body_scratch)?;
+                                            foreign_module.insert((loaded, body_scratch))
+                                        }
+                                    };
+                                    let module = &loaded.module;
                                     let signature = &module.signatures
                                         [module.functions[id.index()].signature.index()];
                                     if !function.abi.matches_slot(signature, module) {
@@ -446,17 +460,17 @@ pub(super) fn check_bindings(
         let body = members[root.group][root.member]
             .body
             .expect("walked export");
-        check_export(recipe, export, &bodies[body])?;
+        check_export(recipe, export, body, &bodies[body], load_body, budget)?;
         if export.role == Role::Publish {
             if root.group == dispatch.group && root.member == dispatch.member {
                 return Err(AdmissionError::Unsupported(
                     "publication has no PACK-15 adapter",
                 ));
             }
-            let adapter = &bodies[members[dispatch.group][dispatch.member]
+            let adapter_idx = members[dispatch.group][dispatch.member]
                 .body
-                .expect("walked adapter")];
-            check_adapter(adapter, export, budget)?;
+                .expect("walked adapter");
+            check_adapter(adapter_idx, &bodies[adapter_idx], export, load_body, budget)?;
         }
     }
     if let Some(reason) = binding {
@@ -509,7 +523,7 @@ pub(super) fn check_bindings(
     let entry_body = members[entry.group][entry.member]
         .body
         .expect("walked entry body");
-    check_launch(recipe, entry_body, bodies, budget)?;
+    check_launch(recipe, entry_body, bodies, entry_candidate, budget)?;
     let backend = recipe.launch.backend;
     if !semantics.supports_target(backend, &recipe.launch.target) {
         return Err(AdmissionError::Unsupported("native backend target"));
@@ -517,16 +531,8 @@ pub(super) fn check_bindings(
     if let Some(reason) = unsupported {
         return Err(AdmissionError::Unsupported(reason));
     }
-    for (body, refs) in bodies.iter().zip(&recipe.bodies) {
-        let require = |requirement: super::engine::Requirement| {
-            budget.check()?;
-            requirement.check(&body.identity, recipe, semantics)
-        };
-        if let Some(row) = prepared.and_then(|library| library.engine_row(refs.body.hash)) {
-            super::engine::visit_installed(row, require)?;
-        } else {
-            super::engine::visit(&body.decoded.module, require)?;
-        }
+    if let Some(err) = first_engine_err {
+        return Err(err);
     }
     let mut secondary = Vec::new();
     if let Some((activation, factory)) = activation {
@@ -566,21 +572,23 @@ pub(super) fn check_bindings(
 }
 
 fn check_adapter(
-    adapter: &Body,
+    adapter_idx: usize,
+    adapter: &BodySummary,
     export: &Export,
+    load_body: &mut impl FnMut(usize, &Debit<'_>) -> Result<DecodedBody, AdmissionError>,
     budget: &Debit<'_>,
 ) -> Result<(), AdmissionError> {
-    let module = &adapter.decoded.module;
+    let body_scratch = budget.scratch();
+    let decoded = load_body(adapter_idx, &body_scratch)?;
+    let module = &decoded.module;
     let Some(body) = module.functions[0].body.as_ref() else {
         return Err(AdmissionError::Binding("missing Publish adapter body"));
     };
-    let member =
-        adapter.slots.iter().zip(&adapter.decoded.slots).find_map(
-            |(slot, decoded)| match *decoded {
-                Slot::External(function) if slot.identity == export.identity => Some(function),
-                _ => None,
-            },
-        );
+    let member = adapter.slots.iter().find_map(|slot| {
+        (slot.identity == export.identity)
+            .then_some(slot.func)
+            .flatten()
+    });
     for call in &body.calls {
         budget.check()?;
         if let Callee::Direct(function) = call.callee
@@ -594,8 +602,15 @@ fn check_adapter(
     ))
 }
 
-fn check_export(recipe: &Recipe, export: &Export, body: &Body) -> Result<(), AdmissionError> {
-    let declaration = body.annex.3.as_ref();
+fn check_export(
+    recipe: &Recipe,
+    export: &Export,
+    body_idx: usize,
+    body: &BodySummary,
+    load_body: &mut impl FnMut(usize, &Debit<'_>) -> Result<DecodedBody, AdmissionError>,
+    budget: &Debit<'_>,
+) -> Result<(), AdmissionError> {
+    let declaration = body.export_decl.as_ref();
     if body.identity != export.identity
         || Export::signature(body.signature, declaration) != export.signature
     {
@@ -617,7 +632,9 @@ fn check_export(recipe: &Recipe, export: &Export, body: &Body) -> Result<(), Adm
     };
     let allowed = match export.role {
         Role::Replay => {
-            let module = &body.decoded.module;
+            let body_scratch = budget.scratch();
+            let decoded = load_body(body_idx, &body_scratch)?;
+            let module = &decoded.module;
             let signature = &module.signatures[module.functions[0].signature.index()];
             let replay_result = signature.dest.is_some_and(|ty| {
                 let name = &module.types[ty.index()].name;
@@ -635,7 +652,7 @@ fn check_export(recipe: &Recipe, export: &Export, body: &Body) -> Result<(), Adm
         Role::Publish => declaration.capability_kinds == 0,
         Role::Serve(_) => unreachable!(),
     };
-    if !allowed || body.annex.1.is_some() {
+    if !allowed || body.has_entry_params {
         return Err(AdmissionError::Binding(
             "member does not fit its export role",
         ));
@@ -650,9 +667,15 @@ fn index(
 ) -> Result<GroupIndex, AdmissionError> {
     charge_rows::<Vec<Member>>(budget, groups.len())?;
     let count = groups.iter().try_fold(0_usize, |count, group| {
-        count
-            .checked_add(group.members.len())
-            .ok_or(AdmissionError::Limit(Limit::Members))
+        count.checked_add(group.members.len()).ok_or_else(|| {
+            AdmissionError::limit_with(
+                Limit::Members,
+                LimitContext {
+                    used: Some(u64::MAX),
+                    ..LimitContext::default()
+                },
+            )
+        })
     })?;
     charge_rows::<Member>(budget, count)?;
     charge_map::<ContentHash, MemberIndex>(budget, count)?;
@@ -663,8 +686,18 @@ fn index(
         let mut indexed = Vec::with_capacity(rows.members.len());
         for (member, row) in rows.members.iter().enumerate() {
             budget.check()?;
-            let ordinal =
-                u32::try_from(member).map_err(|_| AdmissionError::Limit(Limit::Members))?;
+            let ordinal = u32::try_from(member).map_err(|_| {
+                AdmissionError::limit_with(
+                    Limit::Members,
+                    LimitContext {
+                        object_kind: Some(ObjectKind::Group),
+                        hash: Some(group_hash),
+                        used: Some(member as u64),
+                        limit: Some(u32::MAX as u64),
+                        ..LimitContext::default()
+                    },
+                )
+            })?;
             let address = Group::member_address(group_hash, ordinal);
             if addresses
                 .insert(address, MemberIndex { group, member })
@@ -703,7 +736,7 @@ fn record_identity<'a>(
 
 fn check_member<'a>(
     slot: &'a SlotContract,
-    target: &Body,
+    target: &BodySummary,
     binding: &mut Option<&'static str>,
     conflict: &mut Option<&'a Identity>,
 ) {
@@ -717,24 +750,27 @@ fn check_member<'a>(
 fn check_launch(
     recipe: &Recipe,
     entry: usize,
-    bodies: &[Body],
+    bodies: &[BodySummary],
+    entry_candidate: Option<(usize, &DecodedBody, &Annex)>,
     budget: &Debit<'_>,
 ) -> Result<(), AdmissionError> {
     for (i, body) in bodies.iter().enumerate() {
         budget.check()?;
-        if body.annex.1.is_some() != (i == entry) {
+        if body.has_entry_params != (i == entry) {
             return Err(AdmissionError::Binding(
                 "startup parameters belong to the entry annex",
             ));
         }
-        if body.annex.2.is_some() && i != entry {
+        if body.has_error_desc && i != entry {
             return Err(AdmissionError::Binding(
                 "an error description belongs to the entry annex",
             ));
         }
     }
-    let body = &bodies[entry];
-    let module = &body.decoded.module;
+    let (_, entry_decoded, entry_annex) = entry_candidate
+        .filter(|(idx, _, _)| *idx == entry)
+        .expect("checked entry annex");
+    let module = &entry_decoded.module;
     let signature = &module.signatures[module.functions[0].signature.index()];
     if recipe.launch.grants.len() != signature.params.len()
         || recipe
@@ -748,7 +784,7 @@ fn check_launch(
             "launch grant ordinals differ from entry parameters",
         ));
     }
-    let parameters = body.annex.1.as_deref().expect("checked entry annex");
+    let parameters = entry_annex.1.as_deref().expect("checked entry annex");
     for ((parameter, abi), grant) in parameters
         .iter()
         .zip(&signature.params)
@@ -798,8 +834,7 @@ fn check_launch(
         ));
     }
     // PROG-3: an error other than `Exit` is written from this description.
-    let described = body
-        .annex
+    let described = entry_annex
         .2
         .as_deref()
         .map(crate::entry_show::ErrorShown::decode);
@@ -937,49 +972,4 @@ fn acyclic(
         }
     }
     Ok(removed == graph.len())
-}
-
-pub(super) fn verify_archives(
-    recipe: &Recipe,
-    budget: &Debit<'_>,
-    mut load: impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
-) -> Result<crate::foreign_archive::LinkArchives, AdmissionError> {
-    let mut link_archives = crate::foreign_archive::LinkArchives::default();
-    if recipe.has_foreign() {
-        charge_rows::<crate::foreign_archive::ArchiveOrigin<'_>>(
-            budget,
-            recipe.foreign_modules.len(),
-        )?;
-        for leaf in &recipe.foreign_modules {
-            let target = &recipe.launch.target;
-            if let Some(module) = leaf.wasm() {
-                let bytes = load(ObjectKind::ForeignArchive, &module, budget)?;
-                let artifact = crate::foreign_archive::contained::compile_bytes(
-                    leaf,
-                    module.hash.0,
-                    &module.hash.to_string(),
-                    &bytes,
-                    target,
-                    None,
-                )?;
-                link_archives.contain(module.hash, artifact);
-                continue;
-            }
-            let row = leaf
-                .targets()
-                .binary_search_by(|row| row.target.cmp(target))
-                .expect("the checked archive inventory selects a row for each leaf");
-            let archive = leaf.targets()[row].archive;
-            link_archives.admit(archive, leaf, target, None, budget, || {
-                load(ObjectKind::ForeignArchive, &archive, budget)
-            })?;
-        }
-        link_archives.definitions(&budget.scratch())?;
-        for archive in &recipe.foreign_archives {
-            if !link_archives.contains(archive.hash) {
-                load(ObjectKind::ForeignArchive, archive, budget)?;
-            }
-        }
-    }
-    Ok(link_archives)
 }

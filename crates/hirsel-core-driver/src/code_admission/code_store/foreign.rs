@@ -385,6 +385,6 @@ fn foreign_archive_contents_count_against_decoded_bytes() {
     // The ABI text alone is more than the budget holds.
     assert!(matches!(
         admit(ABI_BYTES - 1),
-        Err(AdmissionError::Limit(Limit::DecodeBytes))
+        Err(AdmissionError::Limit(Limit::DecodeBytes, _))
     ));
 }

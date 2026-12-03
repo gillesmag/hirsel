@@ -791,9 +791,11 @@ b0(v0: u64):
     ));
     let long_chain = load("long-chain", &text);
     wf::module(&long_chain).expect("acyclic chain is well-formed without a tight depth cap");
-    assert_eq!(
-        run_bounded("long-chain", long_chain, 8),
-        Err(wf::Error::Limit(DecodeLimit::Depth)),
+    assert!(
+        matches!(
+            run_bounded("long-chain", long_chain, 8),
+            Err(wf::Error::Limit(DecodeLimit::Depth { used: 9, limit: 8 }))
+        ),
         "acyclic chain past depth budget must be refused by the budget"
     );
 }

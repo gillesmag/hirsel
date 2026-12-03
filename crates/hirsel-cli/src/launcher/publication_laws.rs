@@ -463,14 +463,8 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
                     .bodies
                     .binary_search_by_key(&member.body, |row| row.body.hash)
                     .unwrap();
-                let (body, _) = release.bodies().nth(index).unwrap();
-                (body
-                    .identity(FuncId(0), &hirsel_core_ir::decode::Debit::unlimited())
-                    .unwrap()
-                    .definition
-                    .0
-                    .name
-                    == "sibling")
+                let identity = release.body_identity(index).unwrap();
+                (identity.definition.0.name == "sibling")
                     .then(|| Group::member_address(recipe.groups[g].hash, i as u32))
             })
         })

@@ -148,6 +148,14 @@ impl Requirement {
     }
 }
 
+pub(super) fn insert_tag(row: &mut [u8; ROW], req: Requirement) -> bool {
+    let n = usize::from(req.code());
+    let mask = 1 << (n % 8);
+    let was = row[n / 8] & mask != 0;
+    row[n / 8] |= mask;
+    !was
+}
+
 pub(super) fn visit_installed(
     row: &[u8],
     mut require: impl FnMut(Requirement) -> Result<(), AdmissionError>,

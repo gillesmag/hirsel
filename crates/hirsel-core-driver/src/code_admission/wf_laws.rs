@@ -616,7 +616,7 @@ fn f2 = n2 g2 extern
     tight.decoded_bytes = 64;
     assert!(matches!(
         good.admit_local(&tight),
-        Err(AdmissionError::Limit(Limit::DecodeBytes))
+        Err(AdmissionError::Limit(Limit::DecodeBytes, _))
     ));
 }
 

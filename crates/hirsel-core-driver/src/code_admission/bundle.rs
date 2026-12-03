@@ -15,7 +15,15 @@ pub(super) fn bundle_key(kind: ObjectKind, hash: ContentHash) -> Key {
 }
 
 pub fn frame_limit(limits: &AdmissionLimits) -> Result<usize, AdmissionError> {
-    let too_large = || AdmissionError::Limit(Limit::ObjectBytes);
+    let too_large = || {
+        AdmissionError::limit_with(
+            Limit::ObjectBytes,
+            LimitContext {
+                limit: Some(limits.object_bytes),
+                ..LimitContext::default()
+            },
+        )
+    };
     limits
         .closure_objects
         .checked_add(1)
@@ -30,7 +38,7 @@ fn framing(error: String) -> AdmissionError {
     if error.starts_with("Unsupported(") {
         AdmissionError::Unsupported("closure bundle framing")
     } else if error.starts_with("over the limit") {
-        AdmissionError::Limit(Limit::ObjectBytes)
+        AdmissionError::limit(Limit::ObjectBytes)
     } else {
         AdmissionError::Malformed("closure bundle framing")
     }
@@ -45,8 +53,16 @@ pub fn admit_bundle(
     semantics: &impl BackendSemantics,
 ) -> Result<VerifiedRelease, AdmissionError> {
     let budget = budget(limits, None);
-    admit_recipe_bundle(compiler, input, root, limits, semantics, &budget.debit())
-        .map(|(release, _)| release)
+    admit_recipe_bundle(
+        compiler,
+        input,
+        root,
+        limits,
+        semantics,
+        &budget.debit(),
+        true,
+    )
+    .map(|(release, _)| release)
 }
 
 fn admit_recipe_bundle<'a>(
@@ -56,6 +72,7 @@ fn admit_recipe_bundle<'a>(
     limits: &AdmissionLimits,
     semantics: &impl BackendSemantics,
     held: &Debit<'_>,
+    retain_source: bool,
 ) -> Result<(VerifiedRelease, BTreeMap<Key, &'a [u8]>), AdmissionError> {
     let (recipe_bytes, entries) = read_members(
         input,
@@ -72,6 +89,7 @@ fn admit_recipe_bundle<'a>(
         limits,
         semantics,
         held,
+        retain_source,
     )?;
     let mut entries = entries;
     entries.insert(bundle_key(ObjectKind::Recipe, root), recipe_bytes);
@@ -158,12 +176,32 @@ pub fn admit_publication(
                     .len()
                     .checked_add(len)
                     .filter(|&needed| needed <= limit)
-                    .ok_or(AdmissionError::Limit(Limit::ObjectBytes))?;
+                    .ok_or_else(|| {
+                        AdmissionError::limit_with(
+                            Limit::ObjectBytes,
+                            LimitContext {
+                                recipe: Some(ContentHash(root.digest)),
+                                used: Some(bytes.len().saturating_add(len) as u64),
+                                limit: Some(limit as u64),
+                                ..LimitContext::default()
+                            },
+                        )
+                    })?;
                 if needed > bytes.capacity() {
                     let capacity = needed.max(bytes.capacity().saturating_mul(2)).min(limit);
                     bytes
                         .try_reserve_exact(capacity - bytes.len())
-                        .map_err(|_| AdmissionError::Limit(Limit::ObjectBytes))?;
+                        .map_err(|_| {
+                            AdmissionError::limit_with(
+                                Limit::ObjectBytes,
+                                LimitContext {
+                                    recipe: Some(ContentHash(root.digest)),
+                                    used: Some(capacity as u64),
+                                    limit: Some(limit as u64),
+                                    ..LimitContext::default()
+                                },
+                            )
+                        })?;
                 }
                 bytes.extend_from_slice(chunk);
                 input.consume(len);
@@ -177,12 +215,21 @@ pub fn admit_publication(
                 limits,
                 &NativeSemantics,
                 &held,
+                false,
             )?;
             charge_rows::<(Key, Range<usize>)>(&held, admitted.len())?;
             let mut ranges = Vec::new();
-            ranges
-                .try_reserve_exact(admitted.len())
-                .map_err(|_| AdmissionError::Limit(Limit::DecodeBytes))?;
+            ranges.try_reserve_exact(admitted.len()).map_err(|_| {
+                AdmissionError::limit_with(
+                    Limit::DecodeBytes,
+                    LimitContext {
+                        recipe: Some(ContentHash(root.digest)),
+                        used: Some(held.used_bytes() as u64),
+                        limit: Some(held.limit_bytes() as u64),
+                        ..LimitContext::default()
+                    },
+                )
+            })?;
             for (key, row) in admitted {
                 // Both pointers address the same frozen input allocation.
                 let start = row.as_ptr() as usize - bytes.as_ptr() as usize;
@@ -204,14 +251,30 @@ pub(super) fn read_members<'a>(
 ) -> Result<(&'a [u8], BTreeMap<Key, &'a [u8]>), AdmissionError> {
     let limit = frame_limit(limits)?;
     if input.len() > limit {
-        return Err(AdmissionError::Limit(Limit::ObjectBytes));
+        return Err(AdmissionError::limit_with(
+            Limit::ObjectBytes,
+            LimitContext {
+                recipe: Some(ContentHash(root.digest)),
+                used: Some(input.len() as u64),
+                limit: Some(limit as u64),
+                ..LimitContext::default()
+            },
+        ));
     }
     let mut bundle = BundleReader::open(input, limit).map_err(framing)?;
     let root_key = bundle.key(|kind| kind == root.kind).map_err(framing)?;
     check_hash(ContentHash(root_key.digest), ContentHash(root.digest))?;
     let count = bundle.number().map_err(framing)?;
     if count == 0 || count - 1 > limits.closure_objects {
-        return Err(AdmissionError::Limit(Limit::ClosureObjects));
+        return Err(AdmissionError::limit_with(
+            Limit::ClosureObjects,
+            LimitContext {
+                recipe: Some(ContentHash(root.digest)),
+                used: Some(count.saturating_sub(1) as u64),
+                limit: Some(limits.closure_objects as u64),
+                ..LimitContext::default()
+            },
+        ));
     }
     charge_rows::<(Key, &[u8])>(held, count.saturating_mul(4))?;
     let mut entries = BTreeMap::new();
@@ -234,6 +297,7 @@ pub(super) fn read_members<'a>(
     Ok((root_bytes, entries))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn verify_recipe_members(
     compiler: CompilerIdentity,
     root: ContentHash,
@@ -242,14 +306,28 @@ pub(super) fn verify_recipe_members(
     limits: &AdmissionLimits,
     semantics: &impl BackendSemantics,
     held: &Debit,
+    retain_source: bool,
 ) -> Result<VerifiedRelease, AdmissionError> {
     if recipe_bytes.len() > limits.recipe_bytes {
-        return Err(AdmissionError::Limit(Limit::RecipeBytes));
+        return Err(AdmissionError::limit_with(
+            Limit::RecipeBytes,
+            LimitContext {
+                recipe: Some(root),
+                object_kind: Some(ObjectKind::Recipe),
+                hash: Some(root),
+                used: Some(recipe_bytes.len() as u64),
+                limit: Some(limits.recipe_bytes as u64),
+            },
+        ));
     }
     check_recipe_hash(recipe_bytes, root)?;
-    let recipe = Recipe::decode(recipe_bytes, held)?;
-    let prepared = HostInstallation::Current(compiler).resolve(&recipe, held)?;
-    let listing = listed_objects(&recipe, limits, held)?;
+    let recipe = Recipe::decode(recipe_bytes, held).map_err(|e| {
+        AdmissionError::from(e).with_limit_context(Some(root), Some(ObjectKind::Recipe), Some(root))
+    })?;
+    let prepared = HostInstallation::Current(compiler)
+        .resolve(&recipe, held)
+        .map_err(|e| e.with_limit_context(Some(root), None, None))?;
+    let listing = listed_objects(root, &recipe, limits, held)?;
     for key in entries.keys() {
         let kind = ObjectKind::from_code(key.kind)
             .ok_or(AdmissionError::Unsupported("recipe closure kind"))?;
@@ -263,6 +341,28 @@ pub(super) fn verify_recipe_members(
             return Err(AdmissionError::Missing(key.hash));
         }
     }
+    let source = if retain_source {
+        let map = entries
+            .iter()
+            .filter_map(|(k, v)| {
+                let kind = ObjectKind::from_code(k.kind)?;
+                if matches!(kind, ObjectKind::Body | ObjectKind::Annex) {
+                    Some((
+                        ObjectKey {
+                            kind,
+                            hash: ContentHash(k.digest),
+                        },
+                        std::sync::Arc::from(*v),
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        std::sync::Arc::new(BodySource::Bundle(map))
+    } else {
+        std::sync::Arc::new(BodySource::None)
+    };
     verify_release::<true>(
         root,
         copy(recipe_bytes)?,
@@ -272,6 +372,7 @@ pub(super) fn verify_recipe_members(
         semantics,
         VerifyCore::Admission,
         prepared.as_ref(),
+        source,
         |kind, object, _| {
             let bytes = entries[&bundle_key(kind, object.hash)];
             if bytes.len() as u64 != object.len {
@@ -285,9 +386,15 @@ pub(super) fn verify_recipe_members(
 
 fn copy(bytes: &[u8]) -> Result<Vec<u8>, AdmissionError> {
     let mut owned = Vec::new();
-    owned
-        .try_reserve_exact(bytes.len())
-        .map_err(|_| AdmissionError::Limit(Limit::ObjectBytes))?;
+    owned.try_reserve_exact(bytes.len()).map_err(|_| {
+        AdmissionError::limit_with(
+            Limit::ObjectBytes,
+            LimitContext {
+                used: Some(bytes.len() as u64),
+                ..LimitContext::default()
+            },
+        )
+    })?;
     owned.extend_from_slice(bytes);
     Ok(owned)
 }
@@ -307,14 +414,40 @@ pub fn export_bundle(
         .try_fold(52usize, |total, bytes| {
             total.checked_add(43)?.checked_add(bytes.len())
         })
-        .ok_or(AdmissionError::Limit(Limit::ObjectBytes))?;
-    if length > frame_limit(limits)? {
-        return Err(AdmissionError::Limit(Limit::ObjectBytes));
+        .ok_or_else(|| {
+            AdmissionError::limit_with(
+                Limit::ObjectBytes,
+                LimitContext {
+                    recipe: Some(root),
+                    limit: Some(limits.object_bytes),
+                    ..LimitContext::default()
+                },
+            )
+        })?;
+    let max_frame = frame_limit(limits)?;
+    if length > max_frame {
+        return Err(AdmissionError::limit_with(
+            Limit::ObjectBytes,
+            LimitContext {
+                recipe: Some(root),
+                used: Some(length as u64),
+                limit: Some(max_frame as u64),
+                ..LimitContext::default()
+            },
+        ));
     }
     let mut output = Vec::new();
-    output
-        .try_reserve_exact(length)
-        .map_err(|_| AdmissionError::Limit(Limit::ObjectBytes))?;
+    output.try_reserve_exact(length).map_err(|_| {
+        AdmissionError::limit_with(
+            Limit::ObjectBytes,
+            LimitContext {
+                recipe: Some(root),
+                used: Some(length as u64),
+                limit: Some(max_frame as u64),
+                ..LimitContext::default()
+            },
+        )
+    })?;
     write_bundle_prefix(&mut output, root_key, entries.len())?;
     for (key, bytes) in entries {
         write_member_prefix(&mut output, key, bytes.len())?;
@@ -333,9 +466,13 @@ fn publication_entries(
     let budget = budget(limits, None);
     let held = budget.debit();
     let bytes = read_recipe(store, root, limits.recipe_bytes, &held)?;
-    let recipe = Recipe::decode(&bytes, &held)?;
-    let prepared = HostInstallation::Current(compiler).resolve(&recipe, &held)?;
-    let listing = listed_objects(&recipe, limits, &held)?;
+    let recipe = Recipe::decode(&bytes, &held).map_err(|e| {
+        AdmissionError::from(e).with_limit_context(Some(root), Some(ObjectKind::Recipe), Some(root))
+    })?;
+    let prepared = HostInstallation::Current(compiler)
+        .resolve(&recipe, &held)
+        .map_err(|e| e.with_limit_context(Some(root), None, None))?;
+    let listing = listed_objects(root, &recipe, limits, &held)?;
     let root_key = bundle_key(ObjectKind::Recipe, root);
     let mut entries: BTreeMap<Key, Vec<u8>> = BTreeMap::new();
     let verified = verify_release::<true>(
@@ -347,6 +484,7 @@ fn publication_entries(
         semantics,
         VerifyCore::Admission,
         prepared.as_ref(),
+        std::sync::Arc::new(BodySource::None),
         |kind, object, budget| {
             let key = bundle_key(kind, object.hash);
             if let Some(bytes) = entries.get(&key) {
@@ -370,11 +508,21 @@ pub fn send_candidate(
     limits: &AdmissionLimits,
 ) -> Result<(), AdmissionError> {
     let budget = budget(limits, None);
-    let listing = listed_objects(publication.recipe(), limits, &budget.debit())?;
-    let key = bundle_key(ObjectKind::Recipe, publication.root());
-    let recipe = open_object(store, ObjectKind::Recipe, publication.root())?;
+    let root = publication.root();
+    let listing = listed_objects(root, publication.recipe(), limits, &budget.debit())?;
+    let key = bundle_key(ObjectKind::Recipe, root);
+    let recipe = open_object(store, ObjectKind::Recipe, root)?;
     if recipe.len() > limits.recipe_bytes as u64 {
-        return Err(AdmissionError::Limit(Limit::RecipeBytes));
+        return Err(AdmissionError::limit_with(
+            Limit::RecipeBytes,
+            LimitContext {
+                recipe: Some(root),
+                object_kind: Some(ObjectKind::Recipe),
+                hash: Some(root),
+                used: Some(recipe.len()),
+                limit: Some(limits.recipe_bytes as u64),
+            },
+        ));
     }
     let mut ordered: BTreeMap<_, _> = listing
         .into_iter()
@@ -385,7 +533,7 @@ pub fn send_candidate(
         (
             ObjectKey {
                 kind: ObjectKind::Recipe,
-                hash: publication.root(),
+                hash: root,
             },
             recipe.len(),
         ),
@@ -406,7 +554,17 @@ fn send_row(
     if len != object.len() {
         return Err(AdmissionError::Hash(ContentHash(key.digest)));
     }
-    let width = usize::try_from(len).map_err(|_| AdmissionError::Limit(Limit::ObjectBytes))?;
+    let width = usize::try_from(len).map_err(|_| {
+        AdmissionError::limit_with(
+            Limit::ObjectBytes,
+            LimitContext {
+                object_kind: ObjectKind::from_code(key.kind),
+                hash: Some(ContentHash(key.digest)),
+                used: Some(len),
+                ..LimitContext::default()
+            },
+        )
+    })?;
     write_member_prefix(out, key, width)?;
     if io::copy(&mut object.take(len), out)? != len {
         return Err(AdmissionError::Malformed("short compiler object"));

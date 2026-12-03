@@ -182,11 +182,6 @@
     "raise_revision": 8,
     "reason": "tape-debugger-ff-a-6301: capture and liveness modules"
   },
-  "crates/hirsel-core-ir/src/normal.rs": {
-    "lines": 1006,
-    "raise_revision": 7,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
-  },
   "crates/hirsel-core-ir/src/returnable.rs": {
     "lines": 2178,
     "raise_revision": 5,

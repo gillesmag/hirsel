@@ -1,4 +1,6 @@
-use super::{AdmissionError, Limit, ObjectKey, ObjectKind, PreparedObjects};
+use super::{
+    AdmissionError, BodySource, Limit, LimitContext, ObjectKey, ObjectKind, PreparedObjects,
+};
 use crate::code_store::{CodeStore, Object};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::decode::Debit;
@@ -136,13 +138,24 @@ impl AdmissionStore {
                 Err(error) => return Err(AdmissionError::Io(error)),
             }
         }
-        budget.charge_bytes(
-            objects
-                .len()
-                .checked_add(1)
-                .and_then(|n| n.checked_mul(size_of::<(ObjectKey, usize)>() * 4))
-                .ok_or(AdmissionError::Limit(Limit::DecodeBytes))?,
-        )?;
+        let pin_bytes = objects
+            .len()
+            .checked_add(1)
+            .and_then(|n| n.checked_mul(size_of::<(ObjectKey, usize)>() * 4))
+            .ok_or_else(|| {
+                AdmissionError::limit_with(
+                    Limit::DecodeBytes,
+                    LimitContext {
+                        recipe: Some(root),
+                        used: Some(u64::MAX),
+                        limit: Some(budget.limit_bytes() as u64),
+                        ..LimitContext::default()
+                    },
+                )
+            })?;
+        budget
+            .charge_bytes(pin_bytes)
+            .map_err(|e| AdmissionError::from(e).with_limit_context(Some(root), None, None))?;
         // Collection sees the same lease after the recipe and its staged
         // objects are published, until the host has published durable roots.
         let recipe = ObjectKey {
@@ -167,15 +180,29 @@ impl AdmissionStore {
             .values()
             .filter(|row| row.needed())
             .try_fold((0, 0_u64), |(count, bytes), row| {
-                Ok::<_, AdmissionError>((
-                    count + 1,
-                    bytes
-                        .checked_add(row.len)
-                        .ok_or(AdmissionError::Limit(Limit::StagingBytes))?,
-                ))
+                let next = bytes.checked_add(row.len).ok_or_else(|| {
+                    AdmissionError::limit_with(
+                        Limit::StagingBytes,
+                        LimitContext {
+                            recipe: Some(root),
+                            used: Some(u64::MAX),
+                            limit: Some(self.max_staging),
+                            ..LimitContext::default()
+                        },
+                    )
+                })?;
+                Ok::<_, AdmissionError>((count + 1, next))
             })?;
         if count > max_outstanding {
-            return Err(AdmissionError::Limit(Limit::Outstanding));
+            return Err(AdmissionError::limit_with(
+                Limit::Outstanding,
+                LimitContext {
+                    recipe: Some(root),
+                    used: Some(count as u64),
+                    limit: Some(max_outstanding as u64),
+                    ..LimitContext::default()
+                },
+            ));
         }
         if count != 0 {
             {
@@ -186,11 +213,20 @@ impl AdmissionStore {
                         "admission staging cleanup failed",
                     )));
                 }
-                collection.staged = collection
-                    .staged
-                    .checked_add(bytes)
-                    .filter(|&total| total <= self.max_staging)
-                    .ok_or(AdmissionError::Limit(Limit::StagingBytes))?;
+                let next = collection.staged.checked_add(bytes);
+                collection.staged =
+                    next.filter(|&total| total <= self.max_staging)
+                        .ok_or_else(|| {
+                            AdmissionError::limit_with(
+                                Limit::StagingBytes,
+                                LimitContext {
+                                    recipe: Some(root),
+                                    used: Some(next.unwrap_or(u64::MAX)),
+                                    limit: Some(self.max_staging),
+                                    ..LimitContext::default()
+                                },
+                            )
+                        })?;
                 reservation.bytes = bytes;
             }
             reservation.staging = Some(
@@ -199,7 +235,9 @@ impl AdmissionStore {
                     .tempdir_in(&self.staging)?,
             );
         }
-        budget.check()?;
+        budget
+            .check()
+            .map_err(|e| AdmissionError::from(e).with_limit_context(Some(root), None, None))?;
         Ok(reservation)
     }
 }
@@ -282,6 +320,20 @@ impl Drop for Reservation<'_> {
 }
 
 impl Reservation<'_> {
+    pub(super) fn body_source(&self) -> BodySource {
+        let staged = self
+            .objects
+            .iter()
+            .filter(|(_, row)| row.received)
+            .map(|(&key, _)| (key, self.staged_path(key).expect("received in staging")))
+            .collect();
+        BodySource::Reservation {
+            store: self.owner.store.clone(),
+            prepared: self.prepared.as_ref().map(|p| p.objects.clone()),
+            staged,
+        }
+    }
+
     pub(super) fn read(
         &self,
         kind: ObjectKind,

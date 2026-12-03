@@ -150,13 +150,13 @@ fn check(module: &Module, budget: &Debit<'_>, checks: Checks) -> Result<(), Erro
         if let Some(body) = &function.body {
             nodes = nodes
                 .checked_add(body.blocks.len())
-                .ok_or(Error::Limit(DecodeLimit::Bytes))?;
+                .ok_or_else(|| Error::Limit(scratch.bytes_overflow()))?;
         }
     }
     let external = nodes;
     let size = nodes
         .checked_add(1)
-        .ok_or(Error::Limit(DecodeLimit::Bytes))?;
+        .ok_or_else(|| Error::Limit(scratch.bytes_overflow()))?;
     let mut edges = Vec::<Vec<usize>>::new();
     scratch.reserve(&mut edges, size)?;
     edges.resize_with(size, Vec::new);
@@ -346,10 +346,10 @@ mod tests {
             deadline: None,
         });
         for checks in [Checks::ADMISSION, Checks::STRICT] {
-            assert_eq!(
+            assert!(matches!(
                 check(&module, &budget.debit(), checks),
-                Err(Error::Limit(DecodeLimit::Bytes))
-            );
+                Err(Error::Limit(DecodeLimit::Bytes { limit: 1, .. }))
+            ));
             check(&module, &Debit::unlimited(), checks).unwrap();
         }
     }

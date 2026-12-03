@@ -221,8 +221,18 @@ impl Installed {
             .find(|selection| selection.record == expected)
             .ok_or(AdmissionError::Binding("prepared library digest"))?;
         let mut file = std::fs::File::open(path(&self.root, expected))?;
-        let len = usize::try_from(file.metadata()?.len())
-            .map_err(|_| AdmissionError::Limit(crate::code_admission::Limit::DecodeBytes))?;
+        let raw_len = file.metadata()?.len();
+        let len = usize::try_from(raw_len).map_err(|_| {
+            AdmissionError::limit_with(
+                crate::code_admission::Limit::DecodeBytes,
+                crate::code_admission::LimitContext {
+                    hash: Some(expected),
+                    used: Some(raw_len),
+                    limit: Some(budget.limit_bytes() as u64),
+                    ..Default::default()
+                },
+            )
+        })?;
         if len < 64 || !len.is_multiple_of(4) {
             return Err(AdmissionError::Binding("prepared library length"));
         }

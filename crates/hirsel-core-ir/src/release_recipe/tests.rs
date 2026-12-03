@@ -256,8 +256,8 @@ fn release_recipe_canonical_frame() {
         depth: usize::MAX,
         deadline: None,
     });
-    assert_eq!(
+    assert!(matches!(
         Recipe::decode(&bytes, &budget.debit()),
-        Err(DecodeError::Limit(DecodeLimit::Bytes))
-    );
+        Err(DecodeError::Limit(DecodeLimit::Bytes { limit: 0, .. }))
+    ));
 }
