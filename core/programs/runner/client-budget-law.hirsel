@@ -37,22 +37,22 @@ fn budget_peer(take job: (BudgetEndpoint, Clock, bool, bool)) waits {
     event_client_send(mut w, mut out, c, Placed(Ready(0u32)))
     if room {
         let Subscribe(0u32, 0u32, _, _, _, _) = result.unwrap(
-            wire_client.receive(mut r, mut w, mut out, c, Never)) else {
+            event_client_receive(mut r, mut w, mut out, c, Never)) else {
             fail("missing room subscription")
         }
         event_client_send(mut w, mut out, c, SendCredit(1u64))
         let Send(0u32, None, payload) = result.unwrap(
-            wire_client.receive(mut r, mut w, mut out, c, Never)) else {
+            event_client_receive(mut r, mut w, mut out, c, Never)) else {
             fail("missing room message")
         }
         if payload != b"\x09" {
             fail("wrong room payload")
         }
     } else {
-        let Window(..) = result.unwrap(wire_client.receive(mut r, mut w, mut out, c, Never)) else {
+        let Window(..) = result.unwrap(event_client_receive(mut r, mut w, mut out, c, Never)) else {
             fail("missing call credit report")
         }
-        let Call(items, _) = result.unwrap(wire_client.receive(mut r, mut w, mut out, c,
+        let Call(items, _) = result.unwrap(event_client_receive(mut r, mut w, mut out, c,
             Never)) else {
             fail("missing client call")
         }
@@ -161,7 +161,12 @@ fn budget_network(take job: (Served[NetOp], Clock, Tasks, Net)) waits {
 /// Both one-short allowances refuse before a Hello and return every worker reservation.
 @test
 pub fn client_worker_budget(tasks: Tasks) -> Result[(), ()] waits {
-    let (c, take hand) = provide.clock(0u64, 1000u64)
+    let (take world, c) = std.sim.world.new(3881u64, 0u64, 1000u64)
+    let time = task.spawn(tasks, bytes 65536u64, take world, fn(
+        take seeded: std.sim.world.World) waits {
+        let mut running = take seeded
+        std.sim.world.run(mut running)
+    })
     let random = provide.random(3881u64)
     let (net, take port) = provide.net(bytes 65536u64)
     let server = task.spawn(tasks, bytes 4194304u64, (take port, c, tasks, net), budget_network)
@@ -251,6 +256,7 @@ pub fn client_worker_budget(tasks: Tasks) -> Result[(), ()] waits {
     }
     let _ = task.cancel_join(take owner)
     let _ = task.cancel_join(take server)
+    let _ = task.cancel_join(take time)
     Ok(())
 }
 
