@@ -82,7 +82,6 @@ hirsel-test-platform = { path = "../hirsel-test-platform" }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
 hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
-toml = { version = "0.8.23", default-features = false, features = ["parse"] }
 gimli = { version = "=0.33.0", default-features = false, features = ["read", "write", "std"] }
 hirsel-native-link = { path = "../hirsel-native-link", features = ["test-dwarf"] }
 hirsel-pkg = { path = "../hirsel-pkg", features = ["registry-test-clock"] }

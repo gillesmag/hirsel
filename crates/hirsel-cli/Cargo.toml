@@ -79,7 +79,6 @@ hirsel-test-platform = { path = "../hirsel-test-platform" }
 hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false, features = ["native-test-fixtures"] }
 hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
 hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
-toml = { version = "0.8.23", default-features = false, features = ["parse"] }
 hirsel-pkg = { path = "../hirsel-pkg", features = ["registry-test-clock"] }
 sha1-checked = { version = "=0.11.0-rc.0", default-features = false }
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }

@@ -124,21 +124,42 @@ pub(super) fn check(checkout: &Path, artifact: &Path, fixtures: &Path) -> Result
             }
         }
     }
-    let lock: toml::Value = fs::read_to_string(checkout.join("Cargo.lock"))?.parse()?;
-    let version = lock["package"]
-        .as_array()
-        .and_then(|packages| {
-            packages
-                .iter()
-                .find(|p| p["name"].as_str() == Some("wasmtime"))
-        })
-        .and_then(|package| package["version"].as_str())
-        .ok_or("missing Wasmtime lock version")?;
+    let lock_text = fs::read_to_string(checkout.join("Cargo.lock"))?;
+    let version =
+        cargo_lock_version(&lock_text, "wasmtime").ok_or("missing Wasmtime lock version")?;
     println!(
         "{}",
         json!({"engine":"Wasmtime","version":version,"fixtureCount":count,"invocations":count*keys.len()})
     );
     Ok(())
+}
+
+fn cargo_lock_version<'a>(lock: &'a str, package: &str) -> Option<&'a str> {
+    let mut in_package = false;
+    let mut name: Option<&str> = None;
+    let mut version: Option<&str> = None;
+    for line in lock.lines().map(str::trim) {
+        if line == "[[package]]" {
+            if name == Some(package) && version.is_some() {
+                return version;
+            }
+            in_package = true;
+            name = None;
+            version = None;
+        } else if line.starts_with('[') {
+            if name == Some(package) && version.is_some() {
+                return version;
+            }
+            in_package = false;
+        } else if in_package {
+            if let Some(val) = line.strip_prefix("name = ") {
+                name = val.strip_prefix('"').and_then(|s| s.strip_suffix('"'));
+            } else if let Some(val) = line.strip_prefix("version = ") {
+                version = val.strip_prefix('"').and_then(|s| s.strip_suffix('"'));
+            }
+        }
+    }
+    (name == Some(package)).then_some(version).flatten()
 }
 
 pub(super) fn eval(libraries: &Path, path: &str, expected: u64) -> Result<()> {

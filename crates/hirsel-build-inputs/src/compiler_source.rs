@@ -32,28 +32,250 @@ pub fn closure(root: &Path, crate_dir: &str) -> io::Result<Vec<String>> {
         if crates.contains(&dir) {
             continue;
         }
-        let text = fs::read_to_string(root.join(&dir).join("Cargo.toml"))?;
-        let manifest: toml::Table = text.parse().map_err(io::Error::other)?;
-        let mut tables = Vec::new();
-        for section in ["dependencies", "build-dependencies"] {
-            tables.extend(manifest.get(section).and_then(|t| t.as_table()));
-            if let Some(targets) = manifest.get("target").and_then(|t| t.as_table()) {
-                for target in targets.values() {
-                    tables.extend(target.get(section).and_then(|t| t.as_table()));
-                }
-            }
-        }
-        for table in tables {
-            for dependency in table.values() {
-                if let Some(path) = dependency.get("path").and_then(|p| p.as_str()) {
-                    pending.push(normal(&format!("{dir}/{path}")));
-                }
-            }
+        let manifest_path = root.join(&dir).join("Cargo.toml");
+        let text = fs::read_to_string(&manifest_path)?;
+        for path in manifest_path_deps(&text)
+            .map_err(|msg| io::Error::other(format!("{}: {msg}", manifest_path.display())))?
+        {
+            pending.push(normal(&format!("{dir}/{path}")));
         }
         crates.push(dir);
     }
     crates.sort();
     Ok(crates)
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Section {
+    Other,
+    /// `[dependencies]`, `[build-dependencies]`, `[target.<...>.dependencies]`,
+    /// or `[target.<...>.build-dependencies]`.
+    Deps,
+    /// `[dependencies.<pkg>]`, `[build-dependencies.<pkg>]`,
+    /// `[target.<...>.dependencies.<pkg>]`, or `[target.<...>.build-dependencies.<pkg>]`.
+    DepSubtable,
+}
+
+/// Extract `path` strings from Cargo normal and build dependency tables across
+/// all targets without pulling in a general TOML parser crate.
+fn manifest_path_deps(text: &str) -> Result<Vec<String>, String> {
+    let mut paths = Vec::new();
+    let mut section = Section::Other;
+    for raw_line in text.lines() {
+        let line = strip_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            section = parse_section_header(line)?;
+            continue;
+        }
+        match section {
+            Section::Other => {}
+            Section::DepSubtable => {
+                if let Some((key, value)) = split_assignment(line)
+                    && key == "path"
+                {
+                    paths.push(parse_toml_string(value.trim())?);
+                }
+            }
+            Section::Deps => {
+                if let Some((lhs, rhs)) = split_assignment(line) {
+                    let keys = parse_key_path(lhs)?;
+                    if keys.len() >= 2 && keys.last().map(String::as_str) == Some("path") {
+                        paths.push(parse_toml_string(rhs.trim())?);
+                    } else if let Some(inner) = rhs.trim().strip_prefix('{') {
+                        let inner = inner
+                            .strip_suffix('}')
+                            .ok_or_else(|| format!("unterminated inline table: {line}"))?;
+                        if let Some(path) = inline_table_path(inner)? {
+                            paths.push(path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(paths)
+}
+
+fn parse_section_header(line: &str) -> Result<Section, String> {
+    if line.starts_with("[[") {
+        // Array-of-tables headers (`[[bin]]`, `[[test]]`, `[[example]]`, ...) are never deps.
+        return Ok(Section::Other);
+    }
+    let header = line
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .ok_or_else(|| format!("malformed table header: {line}"))?;
+    let keys = parse_key_path(header)?;
+    let is_dep_kind = |k: &str| matches!(k, "dependencies" | "build-dependencies");
+    Ok(match keys.as_slice() {
+        [kind] if is_dep_kind(kind) => Section::Deps,
+        [kind, _] if is_dep_kind(kind) => Section::DepSubtable,
+        [target, _, kind] if target == "target" && is_dep_kind(kind) => Section::Deps,
+        [target, _, kind, _] if target == "target" && is_dep_kind(kind) => Section::DepSubtable,
+        _ => Section::Other,
+    })
+}
+
+/// Remove `# ...` comments outside quoted strings.
+fn strip_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'\\' if in_double => {
+                i += 1;
+            }
+            b'#' if !in_single && !in_double => return &line[..i],
+            _ => {}
+        }
+        i += 1;
+    }
+    line
+}
+
+/// Split `key = value` at the first `=` outside quotes.
+fn split_assignment(line: &str) -> Option<(&str, &str)> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'\\' if in_double => {
+                i += 1;
+            }
+            b'=' if !in_single && !in_double => {
+                return Some((line[..i].trim(), line[i + 1..].trim()));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Parse a dotted TOML key path such as `target.'cfg(unix)'.build-dependencies`.
+fn parse_key_path(input: &str) -> Result<Vec<String>, String> {
+    let mut keys = Vec::new();
+    let mut rest = input.trim();
+    while !rest.is_empty() {
+        let (key, next) = if rest.starts_with('"') || rest.starts_with('\'') {
+            parse_leading_string(rest)?
+        } else {
+            let end = rest.find('.').unwrap_or(rest.len());
+            (rest[..end].trim().to_owned(), &rest[end..])
+        };
+        if key.is_empty() {
+            return Err(format!("empty key segment in {input:?}"));
+        }
+        keys.push(key);
+        rest = next.trim();
+        if let Some(after_dot) = rest.strip_prefix('.') {
+            rest = after_dot.trim();
+            if rest.is_empty() {
+                return Err(format!("trailing dot in key path {input:?}"));
+            }
+        } else if !rest.is_empty() {
+            return Err(format!("unexpected trailing tokens in key path {input:?}"));
+        }
+    }
+    Ok(keys)
+}
+
+/// Extract `path = "..."` from the interior of a TOML inline table `{ ... }`.
+fn inline_table_path(inner: &str) -> Result<Option<String>, String> {
+    let mut start = 0;
+    let bytes = inner.as_bytes();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut bracket_depth: usize = 0;
+    let mut brace_depth: usize = 0;
+    while i <= bytes.len() {
+        let at_end = i == bytes.len();
+        let is_sep = !at_end
+            && !in_single
+            && !in_double
+            && bracket_depth == 0
+            && brace_depth == 0
+            && bytes[i] == b',';
+        if at_end || is_sep {
+            let entry = inner[start..i].trim();
+            if !entry.is_empty()
+                && let Some((key, value)) = split_assignment(entry)
+                && key == "path"
+            {
+                return Ok(Some(parse_toml_string(value.trim())?));
+            }
+            start = i + 1;
+        } else {
+            match bytes[i] {
+                b'\'' if !in_double => in_single = !in_single,
+                b'"' if !in_single => in_double = !in_double,
+                b'\\' if in_double => {
+                    i += 1;
+                }
+                b'[' if !in_single && !in_double => bracket_depth += 1,
+                b']' if !in_single && !in_double => bracket_depth = bracket_depth.saturating_sub(1),
+                b'{' if !in_single && !in_double => brace_depth += 1,
+                b'}' if !in_single && !in_double => brace_depth = brace_depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    Ok(None)
+}
+
+fn parse_toml_string(input: &str) -> Result<String, String> {
+    let (value, rest) = parse_leading_string(input)?;
+    if !rest.trim().is_empty() {
+        return Err(format!("trailing tokens after string: {input:?}"));
+    }
+    Ok(value)
+}
+
+fn parse_leading_string(input: &str) -> Result<(String, &str), String> {
+    if let Some(rest) = input.strip_prefix('\'') {
+        let end = rest
+            .find('\'')
+            .ok_or_else(|| format!("unterminated literal string: {input:?}"))?;
+        return Ok((rest[..end].to_owned(), &rest[end + 1..]));
+    }
+    let Some(rest) = input.strip_prefix('"') else {
+        return Err(format!("expected quoted string, found {input:?}"));
+    };
+    let mut out = String::new();
+    let mut chars = rest.char_indices();
+    while let Some((idx, ch)) = chars.next() {
+        match ch {
+            '"' => return Ok((out, &rest[idx + 1..])),
+            '\\' => {
+                let (_, esc) = chars
+                    .next()
+                    .ok_or_else(|| format!("unterminated escape in {input:?}"))?;
+                match esc {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    other => return Err(format!("unsupported escape \\{other} in {input:?}")),
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    Err(format!("unterminated basic string: {input:?}"))
 }
 
 /// `a/b/../c` as `a/c`.
@@ -190,5 +412,54 @@ mod tests {
             write(path, "x");
             assert_eq!(digest(), last, "{path} is in the digest");
         }
+    }
+
+    #[test]
+    fn manifest_path_deps_handles_tables_targets_comments_and_ignores_dev_and_bins() {
+        let manifest = r#"
+[package]
+name = "demo"
+# path = "../ignored-comment"
+
+[[bin]]
+name = "demo"
+path = "src/main.rs"
+
+[dependencies]
+inline = { version = "1", features = ["a", "b"], path = "../inline" } # comment
+dotted.path = '../dotted'
+registry = "1.0"
+
+[dependencies.sub]
+path = "../sub"
+default-features = false
+
+[build-dependencies]
+build_dep = { path = "../build-dep" }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+plat = { path = "../plat", features = ["x"] }
+
+[target."cfg(target_os = \"linux\")".build-dependencies.linux_build]
+path = "../linux-build"
+
+[dev-dependencies]
+dev_only = { path = "../dev-only" }
+
+[target.'cfg(unix)'.dev-dependencies]
+target_dev = { path = "../target-dev" }
+"#;
+        let parsed = super::manifest_path_deps(manifest).unwrap();
+        assert_eq!(
+            parsed,
+            vec![
+                "../inline",
+                "../dotted",
+                "../sub",
+                "../build-dep",
+                "../plat",
+                "../linux-build",
+            ]
+        );
     }
 }
