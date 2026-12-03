@@ -29,9 +29,9 @@ pkg_v1.Package(
     ],
     dependencies: [
         ("s3", Published(package: "hirsel.ai/s3", major: 1,
-        root: "sha256:4d56ab6b0314f041cb9911078f6f592d4abc9fe9dbfa0286ce38fd9a95d44e40",
+        root: "sha256:d28143523c578e613d1db7f6815b1108861d7dec119a9806fd61cb231569487e",
         locator: Git(url: "https://github.com/hirsel-lang/s3",
-        rev: "29683731bcc925a28f55e36542bc3dbcfaf2645a", reference: None, dir: None),
+        rev: "3bb11c00c7bffabc5771460741bb9e8ab2154ae5", reference: None, dir: None),
         authority: [Net, Clock, Random, Tasks, Secret, Cred])),
         ("quic", Published(package: "hirsel.ai/quic", major: 1,
             root: "sha256:f1b60d02e9a3874f15867df797332a12624b96b4da204a1ce30ee51bddce1939",
@@ -43,10 +43,10 @@ pkg_v1.Package(
         ("certs", Published(
             package: "hirsel.ai/certs",
             major: 1,
-            root: "sha256:248c1f35d4f7c84c86834c8ee647646537d9b584d4c79381b0c59097eb44f503",
+            root: "sha256:21340dad587582284ac1d5d93f4874c18f6d586052ddd9702a2190a345972526",
             locator: Git(
                 url: "https://github.com/hirsel-lang/certs",
-                rev: "af4acd8d5539da88dfcba4d8dab293bd014a3ea1",
+                rev: "e7e28d94ef58e40df50b375c98d38311d2c14402",
                 reference: None,
                 dir: Some("certs"),
             ),
@@ -58,7 +58,7 @@ pkg_v1.Package(
             root: "sha256:ddc3f0a139584b3178fd575b876a50cfa969a21ede3d56f0ceb7c0405b14179d",
             locator: Git(
                 url: "https://github.com/hirsel-lang/certs",
-                rev: "af4acd8d5539da88dfcba4d8dab293bd014a3ea1",
+                rev: "e7e28d94ef58e40df50b375c98d38311d2c14402",
                 reference: None,
                 dir: Some("dns_cloudflare"),
             ),
@@ -70,7 +70,7 @@ pkg_v1.Package(
             root: "sha256:aeab5cd6cce18c6a9b13bf605135696e6bb6da39c0227ca71ba9ddbc7bfdc644",
             locator: Git(
                 url: "https://github.com/hirsel-lang/certs",
-                rev: "af4acd8d5539da88dfcba4d8dab293bd014a3ea1",
+                rev: "e7e28d94ef58e40df50b375c98d38311d2c14402",
                 reference: None,
                 dir: Some("dns_route53"),
             ),

@@ -11,7 +11,7 @@ and if either value is longer it fetches once more with the reported lengths.
 `from_secret` builds the record of a static key from a `Secret` grant, with
 `expires_ns` equal to `u64` max.
 
-Each call to `credentials` fetches anew. A key that opens an `s3.sigv4.Signer` of `hirsel.ai/s3`
+Each call to `credentials` fetches anew. A key used for request signing by `hirsel.ai/s3`
 needs the `kdf` use in its grant.
 
 For an object client with expiring credentials, `refresh_source(grant, settings)`
