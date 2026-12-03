@@ -579,3 +579,102 @@ fn secret_status_accepts_manifest_context_state_and_json() {
     assert!(run(&["secret", "set", "api", "--manifest", "deploy"]).is_err());
     assert!(run(&["secret", "set", "api", "--json"]).is_err());
 }
+
+#[test]
+fn front_add_parses_names_address_ttl_proxied_provider_and_host_flags() {
+    use crate::{FrontOption, Invocation};
+
+    let run = |words: &[&str]| parse(words.iter().map(|s| (*s).to_owned()));
+    assert!(matches!(
+        run(&["front"]).unwrap(),
+        Action::Help(Some(spec)) if spec.name == "front"
+    ));
+    assert!(matches!(
+        run(&["front", "add", "--help"]).unwrap(),
+        Action::Help(Some(spec)) if spec.name == "front add"
+    ));
+    let Action::Invoke(Invocation::Front(req)) = run(&[
+        "front",
+        "add",
+        "app.example.org",
+        "api.example.org",
+        "--address",
+        "203.0.113.10,2001:db8::10",
+        "--ttl",
+        "300",
+        "--proxied",
+        "--provider",
+        "cloudflare",
+        "--settings",
+        "/etc/hirsel/host.hcfg",
+        "--state",
+        "/var/lib/hirsel",
+        "--json",
+    ])
+    .unwrap() else {
+        panic!("expected front invocation");
+    };
+    assert_eq!(req.command.name, "front add");
+    assert_eq!(req.positional.as_deref(), Some("app.example.org"));
+    assert_eq!(req.arguments, vec!["api.example.org"]);
+    assert_eq!(
+        req.options,
+        vec![
+            FrontOption::FrontAddress("203.0.113.10,2001:db8::10".into()),
+            FrontOption::FrontTtl("300".into()),
+            FrontOption::FrontProxied,
+            FrontOption::FrontProvider("cloudflare".into()),
+            FrontOption::SettingsFile("/etc/hirsel/host.hcfg".into()),
+            FrontOption::HostState("/var/lib/hirsel".into()),
+            FrontOption::Json,
+        ]
+    );
+    let Action::Invoke(Invocation::Front(manifest_req)) = run(&[
+        "front",
+        "add",
+        "--manifest",
+        "deploy/stack",
+        "--address",
+        "203.0.113.10",
+        "--context",
+        "prod",
+    ])
+    .unwrap() else {
+        panic!("expected front manifest invocation");
+    };
+    assert!(manifest_req.positional.is_none());
+    assert_eq!(
+        manifest_req.options,
+        vec![
+            FrontOption::FrontManifest("deploy/stack".into()),
+            FrontOption::FrontAddress("203.0.113.10".into()),
+            FrontOption::Context("prod".into()),
+        ]
+    );
+    assert!(
+        run(&[
+            "front",
+            "add",
+            "a.example.org",
+            "--address",
+            "1.1.1.1",
+            "--address",
+            "2.2.2.2"
+        ])
+        .is_err()
+    );
+    assert!(
+        run(&[
+            "front",
+            "add",
+            "a.example.org",
+            "--ttl",
+            "60",
+            "--ttl",
+            "120"
+        ])
+        .is_err()
+    );
+    assert!(run(&["front", "add", "a.example.org", "--proxied", "--proxied"]).is_err());
+    assert!(run(&["front", "unknown"]).is_err());
+}

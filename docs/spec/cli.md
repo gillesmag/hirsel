@@ -1994,3 +1994,28 @@ For rotation, encrypt for the next generation and use `rotate --encrypted`. Back
 `hirsel secret recover --state DIR` on the replacement host with the raw recovery
 key on standard input. Recovery verifies the public recipient before switching the
 machine seal. It preserves current application and certificate key generations.
+
+### Front DNS records
+
+`hirsel front add` idempotently upserts `A` and `AAAA` DNS records for one or more front
+names using the DNS provider credentials already configured in `host.certs.dns`
+(`host_v1.Host`), reusing host-sealed (`Sealed`), file (`File`), or environment
+(`Environment`) bindings without a separate secret store.
+
+```sh
+hirsel front add app.example.org --address 203.0.113.10,2001:db8::10 --ttl 60 --state DIR
+hirsel front add --manifest deploy/stack --address 203.0.113.10 --proxied --context prod --json
+```
+
+Pass one or more positional front `NAME` arguments (including wildcards such as
+`*.example.org`) or `--manifest PATH` (a directory containing `hirsel.hcfg` or a direct
+`.hcfg` file) to reconcile every DNS front name declared in `deploy.serve`. `--address`
+accepts a comma-separated IPv4 (`A`) and/or IPv6 (`AAAA`) address (at most one of each).
+Host settings are read from `--settings FILE`, otherwise `STATE/host.hcfg` (or
+`/etc/hirsel/host.hcfg` for the default host state). When `--provider NAME` is omitted,
+the longest matching zone suffix in `host.certs.dns` is selected (or the sole configured
+entry). Each record is created when absent, updated in place when the address, TTL, or
+proxy flag differs, and left untouched as `unchanged` when already matching. `--ttl N`
+defaults to `60` seconds (range `1..=86400`). `--proxied` enables Cloudflare proxy mode
+with automatic TTL (`1`) and is refused by Route 53. Invalid addresses, missing or
+ambiguous providers, unreadable credentials, and provider HTTP refusals exit non-zero.

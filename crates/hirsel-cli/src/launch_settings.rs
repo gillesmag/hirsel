@@ -133,31 +133,47 @@ pub(crate) fn edge_start(
     Ok((rights, words))
 }
 
-fn dns_right(
-    state: &std::path::Path,
+pub(crate) fn resolve_dns_credential(
+    state: Option<&std::path::Path>,
     provider: &hirsel_config_schema::host_v1::DnsProviderSpec,
-    number: u32,
     relative_to: Option<&std::path::Path>,
-) -> std::io::Result<hirsel_core_net::secret_rights::SecretRight> {
+) -> std::io::Result<hirsel_core_net::host_envelope::PrivateBytes> {
     use hirsel_config_schema::host_v1::{Binding, DnsProviderSpec};
-    use hirsel_core_net::secret_rights::{EDGE_DNS, SecretRight, label};
-    let (source, policy) = match provider {
-        DnsProviderSpec::Cloudflare { token, .. } => (token, "tls_send(api.cloudflare.com)"),
-        DnsProviderSpec::Route53 { secret_key, .. } => (secret_key, "kdf"),
+    let source = match provider {
+        DnsProviderSpec::Cloudflare { token, .. } => token,
+        DnsProviderSpec::Route53 { secret_key, .. } => secret_key,
     };
     let mut material: hirsel_core_net::host_envelope::PrivateBytes = match source {
         Binding::Environment(name) => std::env::var_os(name)
             .map(|v| v.into_encoded_bytes().into())
-            .ok_or(std::io::ErrorKind::NotFound.into()),
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("DNS credential environment variable {name} is not set"),
+                )
+            }),
         Binding::File(path) => {
             let path = std::path::Path::new(path);
             let path = relative_to.map_or_else(|| path.to_owned(), |base| base.join(path));
-            std::fs::read(path).map(Into::into)
+            std::fs::read(&path)
+                .map(Into::into)
+                .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
         }
         Binding::Sealed(name) if hirsel_core_net::SecretSource::valid_sealed_name(name) => {
+            let state = state.ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!(
+                        "sealed DNS credential {name:?} requires --state DIR or a local --context"
+                    ),
+                )
+            })?;
             crate::sealed_store::Vault::at(state).resolve(name)
         }
-        Binding::Sealed(_) => Err(std::io::ErrorKind::InvalidInput.into()),
+        Binding::Sealed(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid sealed DNS credential name",
+        )),
     }?;
     while matches!(material.last(), Some(b'\r' | b'\n')) {
         material.pop();
@@ -165,6 +181,22 @@ fn dns_right(
     if material.is_empty() {
         return Err(std::io::Error::other("empty DNS credential"));
     }
+    Ok(material)
+}
+
+fn dns_right(
+    state: &std::path::Path,
+    provider: &hirsel_config_schema::host_v1::DnsProviderSpec,
+    number: u32,
+    relative_to: Option<&std::path::Path>,
+) -> std::io::Result<hirsel_core_net::secret_rights::SecretRight> {
+    use hirsel_config_schema::host_v1::DnsProviderSpec;
+    use hirsel_core_net::secret_rights::{EDGE_DNS, SecretRight, label};
+    let policy = match provider {
+        DnsProviderSpec::Cloudflare { .. } => "tls_send(api.cloudflare.com)",
+        DnsProviderSpec::Route53 { .. } => "kdf",
+    };
+    let material = resolve_dns_credential(Some(state), provider, relative_to)?;
     Ok(SecretRight {
         label: label(EDGE_DNS, number),
         policy: policy.into(),
@@ -276,7 +308,7 @@ fn check_edge(edge: &Edge) -> Result<(), String> {
     Ok(())
 }
 
-fn check_certs(certs: &CertSettings) -> Result<(), String> {
+pub(crate) fn check_certs(certs: &CertSettings) -> Result<(), String> {
     if certs.directory.as_deref().is_some_and(|url| {
         url.strip_prefix("https://")
             .is_none_or(|rest| rest.split('/').next().is_none_or(str::is_empty))

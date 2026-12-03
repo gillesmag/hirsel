@@ -194,6 +194,11 @@ flags! {
     Recipient ["--recipient"] "HEX" => "Pinned X25519 public sealing key of the target host.";
     SecretGeneration ["--generation"] "N" => "The generation the recipient must be ready to install.";
     SecretManifest ["--manifest"] "PATH" => "Check sealed secret bindings declared in this manifest file or directory.";
+    FrontAddress ["--address"] "A[,AAAA]" => "Comma-separated IPv4 (A) and/or IPv6 (AAAA) target addresses for the front.";
+    FrontTtl ["--ttl"] "N" => "DNS record TTL in seconds (default 60, or 1 with --proxied on Cloudflare).";
+    FrontProxied ["--proxied"] => "Enable provider proxy mode (Cloudflare only; refused by other providers).";
+    FrontProvider ["--provider"] "NAME" => "Select a named DNS provider entry from host.certs.dns.";
+    FrontManifest ["--manifest"] "PATH" => "Read front names from this manifest file or directory instead of positional NAME arguments.";
     Encrypted ["--encrypted"] => "Read a ciphertext envelope produced for this host and generation.";
     FleetState ["--state"] "DIR" => "Controller state directory: store, identity/key.der and cert.der (link identity), identity/assign.der and assign.pub (the Fleet's Ed25519 assignment key) and the operator socket fleet.sock.";
     Joined ["--joined"] => "Start the installed host using its signed Fleet enrollment.";

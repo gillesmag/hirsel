@@ -96,6 +96,7 @@ pub enum Invocation {
     Login(Request<LoginOption>),
     HostPair(Request<HostPairOption>),
     Fleet(Request<FleetOption>),
+    Front(Request<FrontOption>),
     Secret(Request<SecretOption>),
     Launcher(Request<LauncherOption>),
     Deploy(Request<DeployOption>),

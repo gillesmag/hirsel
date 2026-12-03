@@ -366,6 +366,32 @@ impl Declaration {
             .collect()
     }
 
+    pub(crate) fn front_names(&self) -> Vec<String> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut names = Vec::new();
+        for row in self.desired.rows.values() {
+            if row["role"] == "Template" {
+                continue;
+            }
+            let package = h::Package::from_value(&row["package"]).expect("checked package");
+            for serve in package.deploy.and_then(|d| d.serve).into_iter().flatten() {
+                let served = match serve {
+                    h::Serve::Http(n) | h::Serve::Stream(n) | h::Serve::Turn(n, _) => n,
+                };
+                for name in served {
+                    if name.parse::<std::net::IpAddr>().is_ok() {
+                        continue;
+                    }
+                    let canonical = name.trim_end_matches('.').to_ascii_lowercase();
+                    if seen.insert(canonical.clone()) {
+                        names.push(canonical);
+                    }
+                }
+            }
+        }
+        names
+    }
+
     pub(crate) fn sealed_bindings(&self, state: &Path) -> Result<Vec<SealedBinding>, Error> {
         let state = std::path::absolute(state)?;
         let mut required: std::collections::BTreeMap<

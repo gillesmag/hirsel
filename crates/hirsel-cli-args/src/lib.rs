@@ -306,6 +306,10 @@ commands! {
         Secret(SecretOption), None: HELP;
     "secret encrypt", "secret encrypt NAME --generation N --recipient HEX", "Encrypt standard input to a pinned host public key.";
         Secret(SecretOption), One: HELP, SecretGeneration as Once, Recipient as Once;
+    "front", "front <add>", "Reconcile DNS A and AAAA records for front names using the host's configured DNS provider.";
+        Simple(NoOption), Namespace: HELP;
+    "front add", "front add (NAME... | --manifest PATH) --address A[,AAAA] [--ttl N] [--proxied] [--provider NAME] [--settings FILE] [--context NAME | --state DIR] [--json]", "Idempotently upsert A and AAAA DNS records for front names using the host's configured DNS provider.";
+        Front(FrontOption), Many: HELP, FrontAddress as Once, FrontTtl as Once, FrontProxied as Once, FrontProvider as Once, FrontManifest as Once, SettingsFile as Once, HostState as Once, Context as Once, Json as Once;
     "up", "up [--join TOKEN | --role runner]", "Install a serving host or a dedicated remote test runner.";
         Up(UpOption), None: Join as Once, HostRole as Once, HELP;
     "host test-runner", "host test-runner", "Run the installed dedicated HTTPS test service.";

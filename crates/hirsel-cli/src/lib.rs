@@ -37,6 +37,7 @@ mod coverage;
 mod data_check;
 mod definition_path;
 pub mod describe;
+mod front_cli;
 mod host;
 pub mod incident;
 mod inspect;
@@ -79,5 +80,7 @@ use hirsel_test_platform::openat2_required;
 
 /// Enter the serving worker on the order stream installed by its launcher.
 pub use launcher::pack_host::run_worker as serve_packed_places;
+#[cfg(test)]
+mod front_laws;
 #[cfg(test)]
 mod sealed_laws;

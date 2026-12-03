@@ -278,6 +278,7 @@ pub(super) fn run(
             conclude(Outcome::Exit(0))
         }
         Invocation::Host(request) => match operator_cli::host(compiler, request)? {},
+        Invocation::Front(request) => conclude(Outcome::Exit(crate::front_cli::run(request)?)),
         Invocation::Secret(request) => conclude(Outcome::Exit(crate::secret_cli::run(request)?)),
         Invocation::Fleet(request) => conclude(launch::fleet_cli::controller(request)?),
         Invocation::Observe(request) => {

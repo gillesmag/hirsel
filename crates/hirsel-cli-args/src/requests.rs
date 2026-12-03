@@ -616,3 +616,16 @@ pub enum SecretOption {
     SecretGeneration(String),
     Encrypted,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FrontOption {
+    FrontAddress(String),
+    FrontTtl(String),
+    FrontProxied,
+    FrontProvider(String),
+    FrontManifest(String),
+    SettingsFile(String),
+    HostState(String),
+    Context(String),
+    Json,
+}
