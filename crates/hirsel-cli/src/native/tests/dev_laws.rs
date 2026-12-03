@@ -43,6 +43,9 @@ impl Fixture {
     /// A loopback UDP bind grant selects the dedicated executor for those generations.
     fn dedicated() -> Self {
         Self {
+            // The source driver links the standalone fault fixture against the host libc,
+            // where the install law can interpose the reply write and Store lock.
+            compiler: place_starter::input("HIRSEL_DEV_TEST_DRIVER"),
             dev_args: &[
                 "--grant",
                 "Net=Listen 127.0.0.1/32 0-65535;UdpBind 127.0.0.1/32 32000-32000",
@@ -67,9 +70,7 @@ impl Fixture {
                 .arg(&testdata)
                 .arg(law.dir.path()),
         );
-        let seed = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(std::env::var_os("HIRSEL_DEV_TEST_CACHE").unwrap());
+        let seed = place_starter::input("HIRSEL_DEV_TEST_CACHE");
         let copy = match hirsel_core_driver::host::HOST_TARGET.os() {
             hirsel_core_layout::Os::Linux => {
                 "cp -R --reflink=auto \"$1\"/. \"$2\" && chmod -R u+w \"$2\""

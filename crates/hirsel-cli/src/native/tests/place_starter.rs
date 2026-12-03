@@ -49,9 +49,13 @@ fn installed(law: &PackageLaw) -> std::path::PathBuf {
 }
 
 pub(super) fn install_path() -> std::path::PathBuf {
+    input("HIRSEL_PLACE_TEST_INSTALL")
+}
+
+pub(super) fn input(name: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap())
+        .join(std::env::var_os(name).unwrap())
         .canonicalize()
         .unwrap()
 }
