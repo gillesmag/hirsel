@@ -607,16 +607,17 @@ pub fn hand_front_edge_client(control: FrontControl, take arrival: EdgeArrival) 
     }
 }
 
-fn start_handed_edge(mut group: FrontGroup, take arrival: EdgeArrival) -> bool waits {
+fn start_handed_edge(mut group: FrontGroup, take arrival: EdgeArrival, out: Option[Sender[
+    FrontIn]]) -> bool waits {
     let EdgeArrival(transport: take transport, reader: take reader, writer: take writer, peer,
         accepted, lease: take lease) = take arrival
     match take transport {
         EdgePlainHttp1(take stop, take prior) => start_front_client(mut group, EdgeClient(
-            take reader, take writer, peer, take stop, None, Some(take lease), take prior),
-            accepted),
+            take reader, take writer, peer, take stop, None, Some(take lease), take prior, true),
+            accepted, out),
         EdgeTlsHttp1(take stop, take alt_svc) => start_front_client(mut group, EdgeClient(
             take reader, take writer, peer, take stop, Some(take alt_svc), Some(take lease),
-            list.new()), accepted),
+            list.new(), true), accepted, out),
         EdgeTlsHttp2(take stop, take alt_svc) => start_front_h2_client(mut group, take reader,
             take writer, peer, take stop, Some(take alt_svc), Some(take lease), true),
     }

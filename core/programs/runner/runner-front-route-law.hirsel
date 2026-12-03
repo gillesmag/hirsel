@@ -1270,58 +1270,85 @@ fn front_dynamic_gzip_preserves_identity(n: Net, c: Clock, tasks: Tasks) -> Resu
 }
 
 @test
-fn front_upgrade_keeps_the_client_and_read_ahead(n: Net, c: Clock) -> Result[(), u64] waits {
-    let (take held, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 1u16))
-    let mut listener = take held
-    let downstream = result.unwrap(host.connect(n, addr, Never))
-    let (take client, peer) = result.unwrap(host.accept(mut listener, Never))
-    let (take source, _) = net.split(take client)
-    let (_, take sink) = net.split(take downstream)
-    let mut writer = take sink
+fn front_upgrade_keeps_the_client_and_read_ahead(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    u64] waits {
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
+    let SwapLawFront(input: take source, output: take sink, group: take group, ..) =
+        swap_law_front_config(take listener, tasks, c, 1u64, None, std.http.defaults())
+    let mut input = take source
+    let mut output = take sink
     let mut table: List[(String, String)] = list.new()
     list.push(mut table, ("GET", "/other"))
     list.push(mut table, ("GET", "/wire/{room_id}"))
-    let index = result.unwrap(std.router.published_index(table))
+    swap_law_send(mut output, Routes(take table))
+    let downstream = result.unwrap(host.connect(n, addr, Never))
+    let peer = result.unwrap(net.local_addr(downstream))
+    let (_, take client_sink) = net.split(take downstream)
+    let mut writer = take client_sink
     let head =
         b"GET /wire/one?q=1 HTTP/1.1\r\nHost: host.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\n\r\n"
     let mut buffered: Bytes = clone(head)
     list.append(mut buffered, b"early")
-    let (take envelope, take owned) = result.unwrap(open_front_client(take source, take buffered,
-        peer, index, std.http.defaults(), c, host.mono_ns(c), None, None, None))
-    let Open(session: 19u64, peer: remote, method: take method, uri: take uri, route_key: Some(
-        1u64), trace, caller: None, ..) = announce_front(take envelope, 19u64) else {
+    result.unwrap(host.send_pair(mut writer, buffered, b"", Never))
+    let Open(session, peer: remote, method: take method, uri: take uri, route_key: Some(1u64),
+        trace, caller: None, ..) = swap_law_receive(mut input) else {
+        let _ = task.cancel_join(take group)
         return Error(1u64)
     }
     let expected = result.unwrap(std.telemetry.context(0x4bf92f3577b34da6u64, 0xa3ce929d0e0e4736u64,
         0x00f067aa0ba902b7u64, 1u8))
     if trace != Some(expected) || front_address(remote) != Some(peer) || method != b"GET" || uri !=
         b"/wire/one?q=1" {
+        let _ = task.cancel_join(take group)
         return Error(2u64)
     }
-    let mut session = take owned
-    let Part(take forwarded) = front_client_read(mut session, 4096u64, Never) else {
-        return Error(3u64)
+    swap_law_send(mut output, Credit(session, list.len(head)))
+    let mut forwarded: Bytes = list.with_capacity(list.len(head))
+    while list.len(forwarded) < list.len(head) {
+        let Chunk(_, take part) = swap_law_receive(mut input) else {
+            let _ = task.cancel_join(take group)
+            return Error(3u64)
+        }
+        list.append(mut forwarded, part)
     }
     if forwarded != head {
+        let _ = task.cancel_join(take group)
         return Error(4u64)
     }
-    let ack = acknowledge_front_decision(19u64, Switched)
-    let Some(Upgraded(19u64)) = decode_front_output(option.unwrap(take ack)) else {
+    let ack = acknowledge_front_decision(session, Switched)
+    let Some(Upgraded(ack_id)) = decode_front_output(option.unwrap(take ack)) else {
+        let _ = task.cancel_join(take group)
         return Error(5u64)
     }
-    let Some((take original, take tail)) = take_front_upgrade(take session) else {
-        return Error(6u64)
+    if ack_id != session {
+        let _ = task.cancel_join(take group)
+        return Error(5u64)
+    }
+    swap_law_send(mut output, Upgraded(session))
+    swap_law_send(mut output, Credit(session, 5u64))
+    let mut tail: Bytes = list.with_capacity(5u64)
+    while list.len(tail) < 5u64 {
+        let Chunk(_, take part) = swap_law_receive(mut input) else {
+            let _ = task.cancel_join(take group)
+            return Error(6u64)
+        }
+        list.append(mut tail, part)
     }
     if tail != b"early" {
+        let _ = task.cancel_join(take group)
         return Error(7u64)
     }
-    let mut input = take original
-    let mut arriving: Bytes = list.with_capacity(8u64)
     if result.unwrap(host.send_pair(mut writer, b"x", b"", Never)) != 1u64 {
+        let _ = task.cancel_join(take group)
         return Error(8u64)
     }
-    if result.unwrap(host.recv_bounded(mut input, mut arriving, 1u64, Never)) != 1u64 || arriving !=
-        b"x" {
+    swap_law_send(mut output, Credit(session, 1u64))
+    let Chunk(_, take arriving) = swap_law_receive(mut input) else {
+        let _ = task.cancel_join(take group)
+        return Error(9u64)
+    }
+    let _ = task.cancel_join(take group)
+    if arriving != b"x" {
         return Error(9u64)
     }
     Ok(())

@@ -537,6 +537,8 @@ fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bo
                 h2_shared_read(mut group, h2_conn_id_from_key(key), piece, n == 0u64)
                 true
             },
+            Ok((key, n)) if h1_is_shared_key(key) => h1_on_shared_piece(mut group,
+                h1_conn_id_from_key(key), piece, n == 0u64, out),
             Ok((session, n)) => match out {
                 Some(place) if n == 0u64 => front_row_end(mut group, session, place),
                 Some(place) => front_shared_row_piece(mut group, session, piece, place),
@@ -622,30 +624,27 @@ fn front_shared_row_piece(mut group: FrontGroup, session: u64, piece: Bytes, out
         std.wsock.RECEIVE_LOAN_BYTES
     }
     if let Some(mut shared) = group.shared {
-        let _ = std.net.shared_credit(mut shared, session, transport_credit)
+        let _ = std.net.shared_credit(mut shared, row.shared_key, transport_credit)
     }
     true
 }
 
-fn front_handed(mut group: FrontGroup, session: u64, take half: ReadHalf, take tail: Bytes,
-    out: Sender[FrontIn]) -> bool waits {
-    let Some(take held) = map.remove(mut group.rows, session) else {
-        return true
+fn front_relayed_row_piece(mut group: FrontGroup, session: u64, piece: Bytes, out: Sender[
+    FrontIn]) -> bool waits {
+    if !front_row_bytes(mut group, session, piece, out) {
+        return false
     }
-    let mut row = take held
-    row.shared = match group.shared {
-        Some(mut shared) => match std.net.shared_add_credit(mut shared, take half, session, 0u64) {
-            Ok(()) => true,
-            Error(_) => false,
-        },
-        None => false,
+    let transport_credit = {
+        let Some(row) = map.get(group.rows, session) else {
+            return true
+        }
+        if row.state != Live && row.told {
+            0u64
+        } else {
+            std.wsock.RECEIVE_LOAN_BYTES
+        }
     }
-    let added = row.shared
-    map.insert(mut group.rows, session, take row)
-    if !added {
-        return front_row_end(mut group, session, out)
-    }
-    front_shared_row_piece(mut group, session, tail, out)
+    front_read_order(mut group, session, FrameCredit(transport_credit), out)
 }
 
 // Framed(session, frame maximum, close wait): the Place wrote the 101 and from
@@ -665,8 +664,11 @@ fn front_framed(mut group: FrontGroup, session: u64, maximum: u64, close_ms: u64
     map.insert(mut group.rows, session, FrontRow(connection: id,
         decoder: std.websocket.decoder(Server, maximum), maximum, close_ms, granted: NO_CREDIT,
         spent: NO_CREDIT, credit: 0u64, backlog: deque.new(), uncovered: 0u64, scratch: false,
-        shared: false, assembling: false, serial: 0u64, state: Live, told: false, cause: None,
-        probe: None, stated: false, hello: false))
+        shared: false, shared_key: 0u64, assembling: false, serial: 0u64, state: Live, told: false,
+        cause: None, probe: None, stated: false, hello: false))
+    if map.contains(group.h1_readers, id) {
+        return h1_on_direct_frame(mut group, id, session, out)
+    }
     front_read_order(mut group, session, FrameClient, out)
 }
 
@@ -876,6 +878,7 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
     }
     earliest = order.min(earliest, front_local_write_deadlines(mut group, now))
     earliest = order.min(earliest, h2_deadlines(mut group))
+    earliest = order.min(earliest, h1_deadlines(mut group, Some(channel.sender(out))))
     Some(earliest)
 }
 
@@ -883,8 +886,8 @@ fn new_front_group(tasks: Tasks, clock: Clock, take cfg: std.http.Config, limits
     take index: std.router.RouteIndex, take routing: Option[FrontRouting], take shared: Option[
     SharedReceive], take events: Sender[FrontEvent]) -> Result[FrontGroup, NetError] {
     let h2_pool = h2_front_pool_new(cfg.sockets_max)?
-    Ok(FrontGroup(connections: map.new(), sessions: map.new(), rows: map.new(),
-        local_inputs: map.new(), local_writes: map.new(), shared: take shared,
+    Ok(FrontGroup(connections: map.new(), h1_readers: map.new(), sessions: map.new(),
+        rows: map.new(), local_inputs: map.new(), local_writes: map.new(), shared: take shared,
         piece: list.with_capacity(std.wsock.RECEIVE_LOAN_BYTES), scratch_left: limits.scratch,
         spans: list.new(), batch: list.new(), closing: deque.new(), slow: deque.new(),
         last_connection: 0u64, last_session: 0u64, cfg: take cfg, limits, index: arc.new(

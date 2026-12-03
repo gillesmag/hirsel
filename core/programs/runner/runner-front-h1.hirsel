@@ -1,0 +1,1069 @@
+// Module runner (Front H1 shared reader): credit-controlled HTTP/1 head, body,
+// raw-upgrade and framed handoff reading driven by the FrontGroup's shared receive set.
+// Every H1 connection registers its ReadHalf with `std.net.shared_add_credit` and
+// updates its byte allowance with `std.net.shared_credit`, pausing at 0 without closing
+// while sibling connections on the same group continue progressing.
+const FRONT_H1_READ_BIT: u64 = 0x2000000000000000u64
+
+const H1_NEVER_NS: u64 = 18446744073709551615u64
+
+fn h1_shared_key(id: u64) -> u64 noalloc {
+    id | FRONT_H1_READ_BIT
+}
+
+fn h1_is_shared_key(key: u64) -> bool noalloc {
+    (key & FRONT_H1_READ_BIT) != 0u64 && !h2_is_shared_key(key)
+}
+
+fn h1_conn_id_from_key(key: u64) -> u64 noalloc {
+    key & (FRONT_H1_READ_BIT - 1u64)
+}
+
+type H1Exchange {
+    policy: Option[EdgeRequestPolicy],
+    head_left: u64,
+    target_at: u64,
+    body: std.http.Decoder,
+    body_done: bool,
+    can_upgrade: bool,
+    close_after: bool,
+    gzip: bool,
+}
+
+type H1Phase =
+    H1Head(std.http1.Cursor, std.http1.Head, u64)
+    | H1Resolving(u64, FrontHead, H1Exchange, Task[()])
+    | H1Direct(u64, H1Exchange, u64, u64)
+    | H1Relayed(u64, LegId, Sender[FrontEvent], Option[u64], H1Exchange, u64, u64, Sender[u16],
+        bool, bool)
+    | H1Upgraded(u64, Option[(u64, LegId, Sender[FrontEvent])], u64)
+    | H1Framed(u64, Option[(u64, LegId, Sender[FrontEvent])])
+    | H1Ending
+
+type FrontH1Conn {
+    peer: Addr,
+    accepted: u64,
+    legs: u64,
+    stop: Option[EdgeStop],
+    binding: Option[EdgeBinding],
+    buffered: Bytes,
+    phase: H1Phase,
+}
+
+type H1ResolveJob: send {
+    conn_id: u64,
+    serial: u64,
+    key: Bytes,
+    routing: Option[FrontRouting],
+    clock: Clock,
+    until: Until,
+    owner: Sender[FrontEvent],
+}
+
+fn h1_resolve_place_task(take job: H1ResolveJob) waits {
+    let H1ResolveJob(conn_id, serial, key: take key, routing: take routing, clock: _, until,
+        owner: take owner) = take job
+    let (origin, take answer) = resolve_front_place(routing, take key, None, until)
+    let _ = channel.send(owner, H1PlaceFound(conn_id, serial, origin, take answer))
+}
+
+fn h1_set_credit(mut group: FrontGroup, id: u64, credit: u64) {
+    if let Some(mut shared) = group.shared {
+        let _ = std.net.shared_credit(mut shared, h1_shared_key(id), credit)
+    }
+}
+
+fn h1_send_write(group: FrontGroup, id: u64, take order_in: ClientWriteOrder) -> bool {
+    match map.get(group.connections, id) {
+        Some(client) => match send_write_order(client.writes, take order_in) {
+            Ok(()) => true,
+            Error(_) => false,
+        },
+        None => false,
+    }
+}
+
+fn h1_finish(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]]) -> bool waits {
+    match out {
+        Some(place) => finish_front_client(mut group, id, place),
+        None => {
+            let _ = stop_front_client(mut group, id)
+            true
+        },
+    }
+}
+
+fn h1_refuse(mut group: FrontGroup, id: u64, take owned: FrontH1Conn, status: u16,
+    new_request: bool, out: Option[Sender[FrontIn]]) -> bool waits {
+    let mut conn = take owned
+    h1_set_credit(mut group, id, 0u64)
+    conn.phase = H1Ending
+    map.insert(mut group.h1_readers, id, take conn)
+    if !h1_send_write(group, id, RefuseHead(status, new_request)) {
+        return h1_finish(mut group, id, out)
+    }
+    true
+}
+
+fn h1_answer_close(mut group: FrontGroup, id: u64, take owned: FrontH1Conn, take reply: Bytes,
+    out: Option[Sender[FrontIn]]) -> bool waits {
+    let mut conn = take owned
+    h1_set_credit(mut group, id, 0u64)
+    conn.phase = H1Ending
+    map.insert(mut group.h1_readers, id, take conn)
+    if !h1_send_write(group, id, AnswerClose(take reply)) {
+        return h1_finish(mut group, id, out)
+    }
+    true
+}
+
+fn h1_body_deadline(policy: Option[EdgeRequestPolicy]) -> u64 noalloc {
+    match policy {
+        Some(p) => match p.body_until {
+            At(_, end) => end,
+            Never => H1_NEVER_NS,
+        },
+        None => H1_NEVER_NS,
+    }
+}
+
+fn h1_head_deadline(cfg: std.http.Config, stop: Option[EdgeStop], accepted: u64) -> u64 {
+    clamp_edge_deadline(stop, clock.deadline_after_ms(accepted, cfg.first_head_ms))
+}
+
+fn h1_head_allowance(buffered: Bytes, cfg: std.http.Config) -> u64 noalloc {
+    let visible = order.min(list.len(buffered), cfg.head_max)
+    order.min(cfg.head_max - visible, order.min(8192u64, cfg.pipeline_max + 1u64))
+}
+
+fn h1_body_want_credit(ex: H1Exchange, buffered: Bytes, credit: u64) -> u64 noalloc {
+    if ex.head_left != 0u64 {
+        return 0u64
+    }
+    if !ex.body_done {
+        return credit
+    }
+    if credit > 0u64 && !ex.can_upgrade && list.len(buffered) == 0u64 {
+        return order.min(credit, std.wsock.RECEIVE_LOAN_BYTES)
+    }
+    0u64
+}
+
+fn h1_strip_place_prefix(take opening: FrontHead, buffered: Bytes, take ex_in: H1Exchange,
+    prefix: u64) -> (FrontHead, Bytes, H1Exchange) {
+    let FrontHead(peer: take peer, method: take method, uri: take uri, route_key, accepted, trace,
+        credential: take credential, ..) = take opening
+    let mut ex = take ex_in
+    let rest: Bytes = clone(list.slice(uri, prefix, list.len(uri)))
+    let from = ex.target_at
+    let total = list.len(buffered)
+    let mut data: Bytes = list.with_capacity(total - prefix)
+    list.append(mut data, list.slice(buffered, 0u64, from))
+    list.append(mut data, list.slice(buffered, from + prefix, total))
+    ex.head_left -= prefix
+    (FrontHead(peer: take peer, method: take method, uri: take rest, route_key, accepted, trace,
+        caller: None, credential: take credential), take data, take ex)
+}
+
+fn h1_start_client(mut group: FrontGroup, id: u64, take reader: ReadHalf, peer: Addr, accepted: u64,
+    take stop: Option[EdgeStop], take binding: Option[EdgeBinding], take prior: Bytes, out: Option[
+    Sender[FrontIn]]) -> bool waits {
+    let added = match group.shared {
+        Some(mut shared) => match std.net.shared_add_credit(mut shared, take reader,
+            h1_shared_key(id), 0u64) {
+            Ok(()) => true,
+            Error(_) => false,
+        },
+        None => false,
+    }
+    if !added {
+        return h1_finish(mut group, id, out)
+    }
+    let deadline = h1_head_deadline(group.cfg, stop, accepted)
+    let conn = FrontH1Conn(peer, accepted, legs: 0u64, stop: take stop, binding: take binding,
+        buffered: take prior, phase: H1Head(std.http1.cursor(), std.http1.head(), deadline))
+    h1_step_head(mut group, id, take conn, out)
+}
+
+fn h1_begin_direct(mut group: FrontGroup, id: u64, take opening: FrontHead, out: Sender[FrontIn]) ->
+    Option[u64] waits {
+    let Some(take held) = map.remove(mut group.connections, id) else {
+        return None
+    }
+    let mut client = take held
+    if !none(client.session) || group.last_session >= FRONT_H1_READ_BIT - 1u64 {
+        map.insert(mut group.connections, id, take client)
+        return None
+    }
+    client.away = None
+    group.last_session += 1u64
+    let session = group.last_session
+    client.session = Some(session)
+    map.insert(mut group.connections, id, take client)
+    map.insert(mut group.sessions, session, id)
+    if !send_front_input(out, announce_front(take opening, session)) {
+        return None
+    }
+    Some(session)
+}
+
+fn h1_step_head(mut group: FrontGroup, id: u64, take owned: FrontH1Conn, out: Option[Sender[
+    FrontIn]]) -> bool waits {
+    let mut conn = take owned
+    let H1Head(cursor0, head0, deadline) = replace(mut conn.phase, H1Ending) else {
+        map.insert(mut group.h1_readers, id, take conn)
+        return true
+    }
+    let mut cursor = cursor0
+    let mut head = head0
+    let visible = order.min(list.len(conn.buffered), group.cfg.head_max)
+    let parsed = {
+        let slice = list.slice(conn.buffered, 0u64, visible)
+        std.http1.resume(slice, mut head, mut cursor)
+    }
+    match parsed {
+        Complete => {},
+        Bad => return h1_refuse(mut group, id, take conn, 400u16, true, out),
+        TooLarge => return h1_refuse(mut group, id, take conn, 431u16, true, out),
+        Partial => {
+            if visible == group.cfg.head_max {
+                return h1_refuse(mut group, id, take conn, 431u16, true, out)
+            }
+            let allowance = h1_head_allowance(conn.buffered, group.cfg)
+            conn.phase = H1Head(cursor, head, deadline)
+            map.insert(mut group.h1_readers, id, take conn)
+            h1_set_credit(mut group, id, allowance)
+            return true
+        },
+    }
+    h1_set_credit(mut group, id, 0u64)
+    if head.count > group.cfg.fields_max {
+        return h1_refuse(mut group, id, take conn, 431u16, true, out)
+    }
+    let mut source_peer = conn.peer
+    let mut maximum = group.cfg.body_max
+    let mut policy: Option[EdgeRequestPolicy] = None
+    let binding_result: Result[Option[EdgeRequestPolicy], u16] = {
+        if let Some(b) = view conn.binding {
+            match edge_request_policy(b, conn.buffered, head, conn.peer, group.clock,
+                group.routing) {
+                Ok(take p) => Ok(Some(take p)),
+                Error(status) => Error(status),
+            }
+        } else {
+            Ok(None)
+        }
+    }
+    match take binding_result {
+        Ok(Some(take accepted_policy)) => {
+            source_peer = accepted_policy.peer
+            if let Some(n) = accepted_policy.body_max {
+                maximum = n
+            }
+            if !edge_request_headers(mut conn.buffered, mut head, accepted_policy) {
+                return h1_refuse(mut group, id, take conn, 400u16, true, out)
+            }
+            policy = Some(take accepted_policy)
+        },
+        Ok(None) => {},
+        Error(status) => return h1_refuse(mut group, id, take conn, status, true, out),
+    }
+    let req = match std.http.front_request(conn.buffered, head, group.index, maximum,
+        group.cfg.head_max) {
+        Ok(take r) => take r,
+        Error(status) => return h1_refuse(mut group, id, take conn, status, true, out),
+    }
+    let std.http.FrontRequest(method: take method, target: take uri, route_key, body: take body,
+        can_upgrade, close: close_after) = take req
+    let mut decoder = take body
+    let body_done = match std.http.decode(mut decoder, b"") {
+        Done => true,
+        _ => false,
+    }
+    let trace = front_traceparent(conn.buffered, head)
+    let gzip = head.version == 1u8 && front_accepts_gzip(conn.buffered, head)
+    let encoding: Option[bool] = if method == b"HEAD" || method == b"CONNECT" {
+        None
+    } else {
+        Some(gzip)
+    }
+    let response: Option[EdgeResponsePolicy] = match policy {
+        Some(p) => Some(clone(p.response)),
+        None => None,
+    }
+    if !h1_send_write(group, id, StartHttp1(encoding, take response)) {
+        map.insert(mut group.h1_readers, id, take conn)
+        return h1_finish(mut group, id, out)
+    }
+    let opening = FrontHead(peer: host_front_peer(source_peer), method: take method, uri: take uri,
+        route_key, accepted: conn.accepted, trace, caller: None, credential: list.new())
+    let target = edge_front_target(policy, opening.uri)
+    let body_deadline = h1_body_deadline(policy)
+    let ex = H1Exchange(policy: take policy, head_left: head.end, target_at: head.target.start,
+        body: take decoder, body_done, can_upgrade, close_after, gzip)
+    match take target {
+        OwnTarget => match out {
+            Some(place) => {
+                let Some(session) = h1_begin_direct(mut group, id, take opening, place) else {
+                    map.insert(mut group.h1_readers, id, take conn)
+                    return false
+                }
+                conn.phase = H1Direct(session, take ex, 0u64, body_deadline)
+                map.insert(mut group.h1_readers, id, take conn)
+                true
+            },
+            None => h1_answer_close(mut group, id, take conn, place_refusal(false), out),
+        },
+        PlaceTarget(take key, prefix) => {
+            conn.legs += 1u64
+            let serial = conn.legs
+            let buffered = replace(mut conn.buffered, list.new())
+            let (take stripped, take data, take stripped_ex) = h1_strip_place_prefix(take opening,
+                buffered, take ex, prefix)
+            conn.buffered = take data
+            let until = At(group.clock, clamp_edge_deadline(conn.stop,
+                std.clock.deadline_after_ms(host.mono_ns(group.clock), group.cfg.handler_ms)))
+            let job = H1ResolveJob(conn_id: id, serial, key: take key,
+                routing: share_front_routing(group.routing), clock: group.clock, until,
+                owner: channel.sender(group.events))
+            match task.try_spawn(group.tasks, bytes 65536u64, take job, h1_resolve_place_task) {
+                Ok(take resolver) => {
+                    conn.phase = H1Resolving(serial, take stripped, take stripped_ex, take resolver)
+                    map.insert(mut group.h1_readers, id, take conn)
+                    true
+                },
+                Error(_) => h1_answer_close(mut group, id, take conn, place_refusal(true), out),
+            }
+        },
+        ChallengeTarget(take token) => {
+            let reply = challenge_answer(resolve_challenge(group.routing, take token))
+            h1_answer_close(mut group, id, take conn, take reply, out)
+        },
+        NoPlaceTarget => h1_answer_close(mut group, id, take conn, place_refusal(false), out),
+    }
+}
+
+fn h1_on_place_found(mut group: FrontGroup, id: u64, serial: u64, origin: u64,
+    take answer: PlaceAnswer, out: Option[Sender[FrontIn]]) -> bool waits {
+    let Some(take held) = map.remove(mut group.h1_readers, id) else {
+        return true
+    }
+    let mut conn = take held
+    let H1Resolving(expected, take opening, take ex, take resolver) = replace(mut conn.phase,
+        H1Ending) else {
+        map.insert(mut group.h1_readers, id, take conn)
+        return true
+    }
+    let _ = task.join(take resolver)
+    if expected != serial {
+        map.insert(mut group.h1_readers, id, take conn)
+        return true
+    }
+    let port = match take answer {
+        PlaceLive(take live, _) => take live,
+        PlaceStopped => return h1_answer_close(mut group, id, take conn, place_refusal(true), out),
+        PlaceUnknown => return h1_answer_close(mut group, id, take conn, place_refusal(false), out),
+    }
+    let leg_id: LegId = (origin, id, serial)
+    let (leg_writes, frames): (Sender[ClientWriteOrder], Receiver[ClientWriteOrder]) = channel.new(
+        3u64)
+    let (report, refused): (Sender[u16], Receiver[u16]) = channel.new(1u64)
+    if !begin_front_relay(mut group, id, leg_id, channel.sender(port)) {
+        map.insert(mut group.h1_readers, id, take conn)
+        return h1_finish(mut group, id, out)
+    }
+    if !h1_send_write(group, id, ServeLeg(LegWriter(id: leg_id, conn_id: id, serial,
+        owner: channel.sender(group.events), frames: take frames, port: channel.sender(port),
+        refused: take refused))) {
+        map.insert(mut group.h1_readers, id, take conn)
+        return h1_finish(mut group, id, out)
+    }
+    let leg = RouteLeg(id: leg_id, opening: take opening,
+        orders: H1Read(id, serial, channel.sender(group.events)), writes: take leg_writes)
+    if let Error(_) = channel.try_send(port, RelayOpen(take leg)) {
+        let _ = channel.try_send(report, 503u16)
+        conn.phase = H1Ending
+        map.insert(mut group.h1_readers, id, take conn)
+        return true
+    }
+    let body_deadline = h1_body_deadline(ex.policy)
+    conn.phase = H1Relayed(serial, leg_id, take port, None, take ex, 0u64, body_deadline,
+        take report, false, false)
+    map.insert(mut group.h1_readers, id, take conn)
+    true
+}
+
+// Drain buffered head/body bytes against `credit_in`, delivering Parts either directly
+// to this group's Place or to a remote group's `port`. Returns:
+//   Ok(remaining_credit) on healthy progress (credit may still be > 0 if awaiting more bytes),
+//   Error(status) with status > 0 on HTTP body decode error, or status == 0 on fatal end.
+fn h1_drain_exchange(mut group: FrontGroup, session: u64, mut buffered: Bytes, mut ex: H1Exchange,
+    credit_in: u64, remote: Option[Sender[FrontEvent]], out: Option[Sender[FrontIn]]) -> Result[u64,
+    u16] waits {
+    let mut credit = credit_in
+    while credit > 0u64 {
+        if ex.head_left != 0u64 {
+            let count = order.min(ex.head_left, credit)
+            let part: Bytes = clone(list.slice(buffered, 0u64, count))
+            list.drop_prefix(mut buffered, count)
+            ex.head_left -= count
+            credit -= count
+            let sent = match remote {
+                Some(port) => match channel.try_send(port, ReadPart(session, take part)) {
+                    Ok(()) => true,
+                    Error(_) => false,
+                },
+                None => match out {
+                    Some(place) => forward_front_part(mut group, session, take part, place),
+                    None => false,
+                },
+            }
+            if !sent {
+                return Error(0u16)
+            }
+            continue
+        }
+        if ex.body_done {
+            break
+        }
+        let limit = order.min(credit, list.len(buffered))
+        if limit == 0u64 {
+            break
+        }
+        let progress = std.http.decode(mut ex.body, list.slice(buffered, 0u64, limit))
+        match progress {
+            Failed(problem) => return Error(problem.status),
+            Done => {
+                ex.body_done = true
+            },
+            _ => {},
+        }
+        let used = ex.body.used
+        if used != 0u64 {
+            let part: Bytes = clone(list.slice(buffered, 0u64, used))
+            list.drop_prefix(mut buffered, used)
+            credit -= used
+            let sent = match remote {
+                Some(port) => match channel.try_send(port, ReadPart(session, take part)) {
+                    Ok(()) => true,
+                    Error(_) => false,
+                },
+                None => match out {
+                    Some(place) => forward_front_part(mut group, session, take part, place),
+                    None => false,
+                },
+            }
+            if !sent {
+                return Error(0u16)
+            }
+            continue
+        }
+        break
+    }
+    Ok(credit)
+}
+
+fn h1_drain_upgraded(mut group: FrontGroup, session: u64, mut buffered: Bytes, credit_in: u64,
+    remote: Option[Sender[FrontEvent]], out: Option[Sender[FrontIn]]) -> Option[u64] waits {
+    let mut credit = credit_in
+    while credit > 0u64 && list.len(buffered) > 0u64 {
+        let count = order.min(credit, list.len(buffered))
+        let part: Bytes = clone(list.slice(buffered, 0u64, count))
+        list.drop_prefix(mut buffered, count)
+        credit -= count
+        let sent = match remote {
+            Some(port) => match channel.try_send(port, ReadPart(session, take part)) {
+                Ok(()) => true,
+                Error(_) => false,
+            },
+            None => match out {
+                Some(place) => forward_front_part(mut group, session, take part, place),
+                None => false,
+            },
+        }
+        if !sent {
+            return None
+        }
+    }
+    Some(credit)
+}
+
+fn h1_can_reuse(mut ex: H1Exchange) -> bool noalloc {
+    if ex.close_after || ex.head_left != 0u64 {
+        return false
+    }
+    if !ex.body_done {
+        return match std.http.decode(mut ex.body, b"") {
+            Done => true,
+            _ => false,
+        }
+    }
+    true
+}
+
+fn h1_start_next_head(mut group: FrontGroup, id: u64, take owned: FrontH1Conn, out: Option[Sender[
+    FrontIn]]) -> bool waits {
+    let mut conn = take owned
+    if edge_draining(conn.stop) {
+        map.insert(mut group.h1_readers, id, take conn)
+        return h1_finish(mut group, id, out)
+    }
+    conn.accepted = host.mono_ns(group.clock)
+    let deadline = h1_head_deadline(group.cfg, conn.stop, conn.accepted)
+    conn.phase = H1Head(std.http1.cursor(), std.http1.head(), deadline)
+    h1_step_head(mut group, id, take conn, out)
+}
+
+fn h1_on_direct_credit(mut group: FrontGroup, id: u64, session: u64, grant: u64, out: Sender[
+    FrontIn]) -> bool waits {
+    let Some(take held) = map.remove(mut group.h1_readers, id) else {
+        return true
+    }
+    let mut conn = take held
+    match replace(mut conn.phase, H1Ending) {
+        H1Direct(s, take ex0, credit, body_deadline) if s == session => {
+            let mut ex = take ex0
+            let next_credit = int.saturating_add(credit, grant)
+            match h1_drain_exchange(mut group, session, mut conn.buffered, mut ex, next_credit,
+                None, Some(channel.sender(out))) {
+                Ok(left) => {
+                    let want = h1_body_want_credit(ex, conn.buffered, left)
+                    conn.phase = H1Direct(s, take ex, left, body_deadline)
+                    map.insert(mut group.h1_readers, id, take conn)
+                    h1_set_credit(mut group, id, want)
+                    true
+                },
+                Error(0u16) => {
+                    map.insert(mut group.h1_readers, id, take conn)
+                    false
+                },
+                Error(status) => h1_refuse(mut group, id, take conn, status, false,
+                    Some(channel.sender(out))),
+            }
+        },
+        H1Upgraded(s, None, credit) if s == session => {
+            let next_credit = int.saturating_add(credit, grant)
+            match h1_drain_upgraded(mut group, session, mut conn.buffered, next_credit, None,
+                Some(channel.sender(out))) {
+                Some(left) => {
+                    let want = if list.len(conn.buffered) == 0u64 {
+                        left
+                    } else {
+                        0u64
+                    }
+                    conn.phase = H1Upgraded(s, None, left)
+                    map.insert(mut group.h1_readers, id, take conn)
+                    h1_set_credit(mut group, id, want)
+                    true
+                },
+                None => {
+                    map.insert(mut group.h1_readers, id, take conn)
+                    false
+                },
+            }
+        },
+        take other => {
+            conn.phase = take other
+            map.insert(mut group.h1_readers, id, take conn)
+            true
+        },
+    }
+}
+
+fn h1_on_direct_upgrade(mut group: FrontGroup, id: u64, session: u64, out: Sender[FrontIn]) ->
+    bool waits {
+    let Some(take held) = map.remove(mut group.h1_readers, id) else {
+        return true
+    }
+    let mut conn = take held
+    let H1Direct(s, take ex, credit, _) = replace(mut conn.phase, H1Ending) else {
+        map.insert(mut group.h1_readers, id, take conn)
+        return finish_front_client(mut group, id, out)
+    }
+    if s != session || !ex.can_upgrade || ex.head_left != 0u64 {
+        map.insert(mut group.h1_readers, id, take conn)
+        return finish_front_client(mut group, id, out)
+    }
+    match h1_drain_upgraded(mut group, session, mut conn.buffered, credit, None,
+        Some(channel.sender(out))) {
+        Some(left) => {
+            let want = if list.len(conn.buffered) == 0u64 {
+                left
+            } else {
+                0u64
+            }
+            conn.phase = H1Upgraded(session, None, left)
+            map.insert(mut group.h1_readers, id, take conn)
+            h1_set_credit(mut group, id, want)
+            true
+        },
+        None => {
+            map.insert(mut group.h1_readers, id, take conn)
+            false
+        },
+    }
+}
+
+fn h1_on_direct_frame(mut group: FrontGroup, id: u64, session: u64, out: Sender[FrontIn]) ->
+    bool waits {
+    let Some(take held) = map.remove(mut group.h1_readers, id) else {
+        return true
+    }
+    let mut conn = take held
+    let H1Direct(s, take ex, _, _) = replace(mut conn.phase, H1Ending) else {
+        map.insert(mut group.h1_readers, id, take conn)
+        return front_row_end(mut group, session, out)
+    }
+    if s != session || !ex.can_upgrade || ex.head_left != 0u64 {
+        map.insert(mut group.h1_readers, id, take conn)
+        return front_row_end(mut group, session, out)
+    }
+    let tail = replace(mut conn.buffered, list.new())
+    conn.phase = H1Framed(session, None)
+    map.insert(mut group.h1_readers, id, take conn)
+    let _ = map.update(mut group.rows, session, scoped fn(mut row: FrontRow) {
+        row.shared = true
+        row.shared_key = h1_shared_key(id)
+    })
+    front_shared_row_piece(mut group, session, tail, out)
+}
+
+fn h1_on_direct_reuse(mut group: FrontGroup, id: u64, session: u64, out: Sender[FrontIn]) ->
+    bool waits {
+    let Some(take held) = map.remove(mut group.h1_readers, id) else {
+        return true
+    }
+    let mut conn = take held
+    let H1Direct(s, take ex0, _, _) = replace(mut conn.phase, H1Ending) else {
+        map.insert(mut group.h1_readers, id, take conn)
+        return finish_front_client(mut group, id, out)
+    }
+    let mut ex = take ex0
+    if s != session || !h1_can_reuse(mut ex) {
+        map.insert(mut group.h1_readers, id, take conn)
+        return finish_front_client(mut group, id, out)
+    }
+    h1_set_credit(mut group, id, 0u64)
+    h1_start_next_head(mut group, id, take conn, Some(channel.sender(out)))
+}
+
+fn h1_on_order(mut group: FrontGroup, id: u64, serial: u64, take order_in: ClientReadOrder,
+    out: Option[Sender[FrontIn]]) -> bool waits {
+    let Some(take held) = map.remove(mut group.h1_readers, id) else {
+        return true
+    }
+    let mut conn = take held
+    match replace(mut conn.phase, H1Ending) {
+        H1Relayed(ser, leg_id, take port, session_opt, take ex0, credit, body_deadline,
+            take refused_tx, reuse_asked, leg_done) if ser == serial => {
+            let mut ex = take ex0
+            match take order_in {
+                Assigned(session) => {
+                    conn.phase = H1Relayed(ser, leg_id, take port, Some(session), take ex, credit,
+                        body_deadline, take refused_tx, reuse_asked, leg_done)
+                    map.insert(mut group.h1_readers, id, take conn)
+                    true
+                },
+                ReadCredit(grant) => {
+                    let Some(session) = session_opt else {
+                        map.insert(mut group.h1_readers, id, take conn)
+                        return h1_finish(mut group, id, out)
+                    }
+                    let next_credit = int.saturating_add(credit, grant)
+                    match h1_drain_exchange(mut group, session, mut conn.buffered, mut ex,
+                        next_credit, Some(channel.sender(port)), None) {
+                        Ok(left) => {
+                            let want = h1_body_want_credit(ex, conn.buffered, left)
+                            conn.phase = H1Relayed(ser, leg_id, take port, Some(session), take ex,
+                                left, body_deadline, take refused_tx, reuse_asked, leg_done)
+                            map.insert(mut group.h1_readers, id, take conn)
+                            h1_set_credit(mut group, id, want)
+                            true
+                        },
+                        Error(0u16) => {
+                            let _ = channel.try_send(port, RelayGone(leg_id))
+                            map.insert(mut group.h1_readers, id, take conn)
+                            h1_finish(mut group, id, out)
+                        },
+                        Error(status) => {
+                            h1_set_credit(mut group, id, 0u64)
+                            let _ = channel.try_send(refused_tx, status)
+                            let _ = channel.try_send(port, RelayGone(leg_id))
+                            conn.phase = H1Ending
+                            map.insert(mut group.h1_readers, id, take conn)
+                            true
+                        },
+                    }
+                },
+                UpgradeClient => {
+                    let Some(session) = session_opt else {
+                        let _ = channel.try_send(port, RelayGone(leg_id))
+                        map.insert(mut group.h1_readers, id, take conn)
+                        return h1_finish(mut group, id, out)
+                    }
+                    if !ex.can_upgrade || ex.head_left != 0u64 {
+                        let _ = channel.try_send(port, RelayGone(leg_id))
+                        map.insert(mut group.h1_readers, id, take conn)
+                        return h1_finish(mut group, id, out)
+                    }
+                    match h1_drain_upgraded(mut group, session, mut conn.buffered, credit,
+                        Some(channel.sender(port)), None) {
+                        Some(left) => {
+                            let want = if list.len(conn.buffered) == 0u64 {
+                                left
+                            } else {
+                                0u64
+                            }
+                            conn.phase = H1Upgraded(session, Some((ser, leg_id, take port)), left)
+                            map.insert(mut group.h1_readers, id, take conn)
+                            h1_set_credit(mut group, id, want)
+                            true
+                        },
+                        None => {
+                            let _ = channel.try_send(port, RelayGone(leg_id))
+                            map.insert(mut group.h1_readers, id, take conn)
+                            h1_finish(mut group, id, out)
+                        },
+                    }
+                },
+                FrameClient => {
+                    let Some(session) = session_opt else {
+                        let _ = channel.try_send(port, RelayGone(leg_id))
+                        map.insert(mut group.h1_readers, id, take conn)
+                        return h1_finish(mut group, id, out)
+                    }
+                    if !ex.can_upgrade || ex.head_left != 0u64 {
+                        let _ = channel.try_send(port, RelayGone(leg_id))
+                        map.insert(mut group.h1_readers, id, take conn)
+                        return h1_finish(mut group, id, out)
+                    }
+                    h1_set_credit(mut group, id, 0u64)
+                    let tail = replace(mut conn.buffered, list.new())
+                    let sent = channel.try_send(port, RelayedRowPiece(session, take tail))
+                    conn.phase = H1Framed(session, Some((ser, leg_id, take port)))
+                    map.insert(mut group.h1_readers, id, take conn)
+                    if let Error(_) = sent {
+                        return h1_finish(mut group, id, out)
+                    }
+                    true
+                },
+                ReuseClient => {
+                    h1_set_credit(mut group, id, 0u64)
+                    if !h1_can_reuse(mut ex) {
+                        let _ = channel.try_send(port, RelayGone(leg_id))
+                        map.insert(mut group.h1_readers, id, take conn)
+                        return h1_finish(mut group, id, out)
+                    }
+                    let _ = channel.try_send(port, RelayGone(leg_id))
+                    if leg_done {
+                        return h1_start_next_head(mut group, id, take conn, out)
+                    }
+                    conn.phase = H1Relayed(ser, leg_id, take port, session_opt, take ex, 0u64,
+                        H1_NEVER_NS, take refused_tx, true, false)
+                    map.insert(mut group.h1_readers, id, take conn)
+                    true
+                },
+                FrameCredit(_) => {
+                    conn.phase = H1Relayed(ser, leg_id, take port, session_opt, take ex, credit,
+                        body_deadline, take refused_tx, reuse_asked, leg_done)
+                    map.insert(mut group.h1_readers, id, take conn)
+                    true
+                },
+            }
+        },
+        H1Upgraded(session, Some((ser, leg_id, take port)), credit) if ser == serial => {
+            match take order_in {
+                ReadCredit(grant) => {
+                    let next_credit = int.saturating_add(credit, grant)
+                    match h1_drain_upgraded(mut group, session, mut conn.buffered, next_credit,
+                        Some(channel.sender(port)), None) {
+                        Some(left) => {
+                            let want = if list.len(conn.buffered) == 0u64 {
+                                left
+                            } else {
+                                0u64
+                            }
+                            conn.phase = H1Upgraded(session, Some((ser, leg_id, take port)), left)
+                            map.insert(mut group.h1_readers, id, take conn)
+                            h1_set_credit(mut group, id, want)
+                            true
+                        },
+                        None => {
+                            let _ = channel.try_send(port, RelayGone(leg_id))
+                            map.insert(mut group.h1_readers, id, take conn)
+                            h1_finish(mut group, id, out)
+                        },
+                    }
+                },
+                _ => {
+                    let _ = channel.try_send(port, RelayGone(leg_id))
+                    map.insert(mut group.h1_readers, id, take conn)
+                    h1_finish(mut group, id, out)
+                },
+            }
+        },
+        H1Framed(session, Some((ser, leg_id, take port))) if ser == serial => {
+            if let FrameCredit(credit) = take order_in {
+                conn.phase = H1Framed(session, Some((ser, leg_id, take port)))
+                map.insert(mut group.h1_readers, id, take conn)
+                h1_set_credit(mut group, id, credit)
+                return true
+            }
+            conn.phase = H1Framed(session, Some((ser, leg_id, take port)))
+            map.insert(mut group.h1_readers, id, take conn)
+            true
+        },
+        take other => {
+            conn.phase = take other
+            map.insert(mut group.h1_readers, id, take conn)
+            true
+        },
+    }
+}
+
+fn h1_on_leg_done(mut group: FrontGroup, id: u64, serial: u64, out: Option[Sender[FrontIn]]) ->
+    bool waits {
+    let Some(take held) = map.remove(mut group.h1_readers, id) else {
+        return true
+    }
+    let mut conn = take held
+    match replace(mut conn.phase, H1Ending) {
+        H1Relayed(ser, leg_id, take port, session_opt, take ex, credit, body_deadline,
+            take refused_tx, reuse_asked, _) if ser == serial => {
+            if reuse_asked {
+                return h1_start_next_head(mut group, id, take conn, out)
+            }
+            conn.phase = H1Relayed(ser, leg_id, take port, session_opt, take ex, credit,
+                body_deadline, take refused_tx, false, true)
+            map.insert(mut group.h1_readers, id, take conn)
+            true
+        },
+        take other => {
+            conn.phase = take other
+            map.insert(mut group.h1_readers, id, take conn)
+            true
+        },
+    }
+}
+
+fn h1_on_shared_piece(mut group: FrontGroup, id: u64, piece: Bytes, is_eof: bool, out: Option[
+    Sender[FrontIn]]) -> bool waits {
+    let Some(take held) = map.remove(mut group.h1_readers, id) else {
+        return true
+    }
+    let mut conn = take held
+    match replace(mut conn.phase, H1Ending) {
+        H1Framed(session, None) => {
+            conn.phase = H1Framed(session, None)
+            map.insert(mut group.h1_readers, id, take conn)
+            match out {
+                Some(place) if is_eof => front_row_end(mut group, session, place),
+                Some(place) => front_shared_row_piece(mut group, session, piece, place),
+                None => false,
+            }
+        },
+        H1Framed(session, Some((ser, leg_id, take port))) => {
+            h1_set_credit(mut group, id, 0u64)
+            let sent = if is_eof {
+                channel.try_send(port, RelayedRowEnd(session))
+            } else {
+                channel.try_send(port, RelayedRowPiece(session, clone(piece)))
+            }
+            conn.phase = H1Framed(session, Some((ser, leg_id, take port)))
+            map.insert(mut group.h1_readers, id, take conn)
+            if let Error(_) = sent {
+                return h1_finish(mut group, id, out)
+            }
+            true
+        },
+        H1Head(cursor, head, deadline) => {
+            if is_eof {
+                return h1_refuse(mut group, id, take conn, 400u16, true, out)
+            }
+            list.append(mut conn.buffered, piece)
+            conn.phase = H1Head(cursor, head, deadline)
+            h1_step_head(mut group, id, take conn, out)
+        },
+        H1Direct(session, take ex0, credit, body_deadline) => {
+            let mut ex = take ex0
+            if is_eof {
+                map.insert(mut group.h1_readers, id, take conn)
+                return h1_finish(mut group, id, out)
+            }
+            list.append(mut conn.buffered, piece)
+            match h1_drain_exchange(mut group, session, mut conn.buffered, mut ex, credit, None,
+                out) {
+                Ok(left) => {
+                    let want = h1_body_want_credit(ex, conn.buffered, left)
+                    conn.phase = H1Direct(session, take ex, left, body_deadline)
+                    map.insert(mut group.h1_readers, id, take conn)
+                    h1_set_credit(mut group, id, want)
+                    true
+                },
+                Error(0u16) => {
+                    map.insert(mut group.h1_readers, id, take conn)
+                    false
+                },
+                Error(status) => h1_refuse(mut group, id, take conn, status, false, out),
+            }
+        },
+        H1Relayed(ser, leg_id, take port, session_opt, take ex0, credit, body_deadline,
+            take refused_tx, reuse_asked, leg_done) => {
+            let mut ex = take ex0
+            if is_eof {
+                let _ = channel.try_send(port, RelayGone(leg_id))
+                map.insert(mut group.h1_readers, id, take conn)
+                return h1_finish(mut group, id, out)
+            }
+            list.append(mut conn.buffered, piece)
+            if reuse_asked {
+                h1_set_credit(mut group, id, 0u64)
+                conn.phase = H1Relayed(ser, leg_id, take port, session_opt, take ex, credit,
+                    body_deadline, take refused_tx, true, leg_done)
+                map.insert(mut group.h1_readers, id, take conn)
+                return true
+            }
+            let Some(session) = session_opt else {
+                h1_set_credit(mut group, id, 0u64)
+                conn.phase = H1Relayed(ser, leg_id, take port, None, take ex, credit, body_deadline,
+                    take refused_tx, false, leg_done)
+                map.insert(mut group.h1_readers, id, take conn)
+                return true
+            }
+            match h1_drain_exchange(mut group, session, mut conn.buffered, mut ex, credit,
+                Some(channel.sender(port)), None) {
+                Ok(left) => {
+                    let want = h1_body_want_credit(ex, conn.buffered, left)
+                    conn.phase = H1Relayed(ser, leg_id, take port, Some(session), take ex, left,
+                        body_deadline, take refused_tx, false, leg_done)
+                    map.insert(mut group.h1_readers, id, take conn)
+                    h1_set_credit(mut group, id, want)
+                    true
+                },
+                Error(0u16) => {
+                    let _ = channel.try_send(port, RelayGone(leg_id))
+                    map.insert(mut group.h1_readers, id, take conn)
+                    h1_finish(mut group, id, out)
+                },
+                Error(status) => {
+                    h1_set_credit(mut group, id, 0u64)
+                    let _ = channel.try_send(refused_tx, status)
+                    let _ = channel.try_send(port, RelayGone(leg_id))
+                    conn.phase = H1Ending
+                    map.insert(mut group.h1_readers, id, take conn)
+                    true
+                },
+            }
+        },
+        H1Upgraded(session, take remote, credit) => {
+            if is_eof {
+                if let Some((_, leg_id, port)) = take remote {
+                    let _ = channel.try_send(port, RelayGone(leg_id))
+                }
+                map.insert(mut group.h1_readers, id, take conn)
+                return h1_finish(mut group, id, out)
+            }
+            list.append(mut conn.buffered, piece)
+            let remote_port: Option[Sender[FrontEvent]] = match remote {
+                Some((_, _, port)) => Some(channel.sender(port)),
+                None => None,
+            }
+            match h1_drain_upgraded(mut group, session, mut conn.buffered, credit, take remote_port,
+                out) {
+                Some(left) => {
+                    let want = if list.len(conn.buffered) == 0u64 {
+                        left
+                    } else {
+                        0u64
+                    }
+                    conn.phase = H1Upgraded(session, take remote, left)
+                    map.insert(mut group.h1_readers, id, take conn)
+                    h1_set_credit(mut group, id, want)
+                    true
+                },
+                None => {
+                    let is_remote = !none(remote)
+                    if let Some((_, leg_id, port)) = take remote {
+                        let _ = channel.try_send(port, RelayGone(leg_id))
+                    }
+                    map.insert(mut group.h1_readers, id, take conn)
+                    if !is_remote {
+                        false
+                    } else {
+                        h1_finish(mut group, id, out)
+                    }
+                },
+            }
+        },
+        H1Ending => {
+            map.insert(mut group.h1_readers, id, take conn)
+            true
+        },
+        take other => {
+            conn.phase = take other
+            map.insert(mut group.h1_readers, id, take conn)
+            true
+        },
+    }
+}
+
+fn h1_deadlines(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> u64 waits {
+    if map.len(group.h1_readers) == 0u64 {
+        return H1_NEVER_NS
+    }
+    let now = host.mono_ns(group.clock)
+    let mut earliest = H1_NEVER_NS
+    let mut expired: List[u64] = list.new()
+    for (id, conn) in group.h1_readers {
+        let deadline = match conn.phase {
+            H1Head(_, _, at) => at,
+            H1Direct(_, ex, _, at) if !ex.body_done => at,
+            H1Relayed(_, _, _, _, ex, _, at, _, false, _) if !ex.body_done => at,
+            _ => H1_NEVER_NS,
+        }
+        if deadline <= now {
+            list.push(mut expired, id)
+        } else {
+            earliest = order.min(earliest, deadline)
+        }
+    }
+    for id in expired {
+        let Some(take held) = map.remove(mut group.h1_readers, id) else {
+            continue
+        }
+        let mut conn = take held
+        match replace(mut conn.phase, H1Ending) {
+            H1Head(..) => {
+                let _ = h1_refuse(mut group, id, take conn, 408u16, true, out)
+            },
+            H1Direct(..) => {
+                let _ = h1_refuse(mut group, id, take conn, 408u16, false, out)
+            },
+            H1Relayed(_, leg_id, take port, _, _, _, _, take refused_tx, _, _) => {
+                h1_set_credit(mut group, id, 0u64)
+                let _ = channel.try_send(refused_tx, 408u16)
+                let _ = channel.try_send(port, RelayGone(leg_id))
+                conn.phase = H1Ending
+                map.insert(mut group.h1_readers, id, take conn)
+            },
+            take other => {
+                conn.phase = take other
+                map.insert(mut group.h1_readers, id, take conn)
+            },
+        }
+    }
+    earliest
+}
+
+fn h1_remove_reader(mut group: FrontGroup, id: u64) waits {
+    let Some(take held) = map.remove(mut group.h1_readers, id) else {
+        return
+    }
+    if let Some(mut shared) = group.shared {
+        let _ = host.shared_remove(mut shared, h1_shared_key(id))
+    }
+    let FrontH1Conn(phase: take phase, ..) = take held
+    if let H1Resolving(_, _, _, take resolver) = take phase {
+        let _ = task.cancel_join(take resolver)
+    }
+}

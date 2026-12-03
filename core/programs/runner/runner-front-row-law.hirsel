@@ -599,3 +599,145 @@ fn front_framed_provided_net_releases_open_reader(c: Clock, tasks: Tasks) -> Res
     let _ = task.cancel_join(take serving_net)
     Ok(())
 }
+
+// Shared H1 reader law: exhausting read credit on one H1 connection pauses that
+// member at credit = 0 without closing it while a sibling connection on the same
+// FrontGroup progresses through pipelined/keep-alive requests, and refilling credit
+// resumes the paused member's remaining body bytes in exact stream order.
+@test
+fn front_h1_shared_credit_pauses_and_resumes_in_order(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    String] waits {
+    let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
+    let (take host_link, take place_link) = local_front_link()
+    let group = task.spawn(tasks, bytes 4194304u64, (take listener, take host_link, tasks, c), fn(
+        take job) waits {
+        let (take owner, take link, workers, clock) = take job
+        let _ = run_front_group(NetworkListener(take owner), take link, workers, clock,
+            std.http.defaults(), GroupLimits(generation: 1u64, frame: 8192u64,
+            reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 8192u64), None, None)
+    })
+    let (take source, take sink) = split_front_link(take place_link)
+    let mut law = FramedLaw(input: take source, output: take sink, address, group: take group,
+        frame: 8192u64)
+    let mut published: List[(String, String)] = list.new()
+    list.push(mut published, ("POST", "/upload"))
+    list.push(mut published, ("GET", "/ping"))
+    framed_law_send(mut law, Routes(take published))
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
+    // Client A sends a 2048-byte deterministic body.
+    let body_len = 2048u64
+    let mut body: Bytes = list.with_capacity(body_len)
+    for i in 0u64 .. body_len {
+        list.push(mut body, (int.truncate((i * 37u64 + 11u64) % 251u64) : u8))
+    }
+    let head_a = b"POST /upload HTTP/1.1\r\nHost: test\r\nContent-Length: 2048\r\n\r\n"
+    let client_a = host.connect(n, address, until) ?=> |_| "client A could not connect"
+    let (take a_read, take a_write) = net.split(take client_a)
+    let mut a_reader = take a_read
+    let mut a_writer = take a_write
+    if !edge_law_send_all(mut a_writer, head_a, until) || !edge_law_send_all(mut a_writer, body,
+        until) {
+        return Error("client A failed to send request")
+    }
+    let Some(Open(session: session_a, ..)) = row_law_receive_until(mut law, until) else {
+        return Error("client A did not open")
+    }
+    // Grant only head + first 64 bytes of body, then leave session A at credit = 0.
+    let first_chunk = 64u64
+    framed_law_send(mut law, Credit(session_a, list.len(head_a) + first_chunk))
+    let mut seen_a: Bytes = list.with_capacity(list.len(head_a) + body_len)
+    while list.len(seen_a) < list.len(head_a) + first_chunk {
+        let Some(Chunk(spans, take part)) = row_law_receive_until(mut law, until) else {
+            return Error("client A lost its initial granted bytes")
+        }
+        if list.len(spans) != 1u64 || spans[0u64].0 != session_a {
+            return Error("unexpected session during initial grant")
+        }
+        list.append(mut seen_a, part)
+    }
+    if list.len(seen_a) != list.len(head_a) + first_chunk {
+        return Error("client A exceeded its granted credit")
+    }
+    // While client A is paused at credit = 0 with 1984 unread bytes on its socket,
+    // client B completes two keep-alive requests on the same shared FrontGroup.
+    let client_b = host.connect(n, address, until) ?=> |_| "client B could not connect"
+    let (take b_read, take b_write) = net.split(take client_b)
+    let mut b_reader = take b_read
+    let mut b_writer = take b_write
+    let req_b = b"GET /ping HTTP/1.1\r\nHost: test\r\n\r\n"
+    let resp_ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+    for _ in 0u64 .. 2u64 {
+        if !edge_law_send_all(mut b_writer, req_b, until) {
+            return Error("sibling client B failed to send")
+        }
+        let Some(Open(session: session_b, ..)) = row_law_receive_until(mut law, until) else {
+            return Error("paused client A stalled sibling client B open")
+        }
+        framed_law_send(mut law, Credit(session_b, list.len(req_b)))
+        let mut got_b = 0u64
+        while got_b < list.len(req_b) {
+            let Some(Chunk(spans, take part)) = row_law_receive_until(mut law, until) else {
+                return Error("sibling client B lost request bytes")
+            }
+            if list.len(spans) != 1u64 || spans[0u64].0 != session_b {
+                return Error("paused client A leaked bytes while at credit = 0")
+            }
+            got_b += list.len(part)
+        }
+        let mut spans_b: List[(u64, u64)] = list.with_capacity(1u64)
+        list.push(mut spans_b, (session_b, list.len(resp_ok)))
+        framed_law_send(mut law, Frames(take spans_b, clone(resp_ok)))
+        let Some(Written(who_b, _)) = row_law_receive_until(mut law, until) else {
+            return Error("sibling client B missed write receipt")
+        }
+        if who_b != session_b {
+            return Error("sibling write receipt named wrong session")
+        }
+        let mut reply_b: Bytes = list.with_capacity(list.len(resp_ok))
+        if !read_exact(mut b_reader, mut reply_b, list.len(resp_ok), until) || reply_b != resp_ok {
+            return Error("sibling client B did not receive response")
+        }
+        framed_law_send(mut law, Reusable(session_b))
+    }
+    // Refill client A's credit in staggered steps and assert exact byte-for-byte order.
+    let grants = [128u64, 512u64, 1344u64]
+    for grant in grants {
+        let target = list.len(seen_a) + grant
+        framed_law_send(mut law, Credit(session_a, grant))
+        while list.len(seen_a) < target {
+            let Some(Chunk(spans, take part)) = row_law_receive_until(mut law, until) else {
+                return Error("resumed client A closed or stalled before delivering remaining body")
+            }
+            if list.len(spans) != 1u64 || spans[0u64].0 != session_a {
+                return Error("wrong session during resumed delivery")
+            }
+            list.append(mut seen_a, part)
+        }
+        if list.len(seen_a) != target {
+            return Error("resumed client A exceeded its refilled grant")
+        }
+    }
+    let mut expected_a: Bytes = clone(head_a)
+    list.append(mut expected_a, body)
+    if seen_a != expected_a {
+        return Error("resumed client A bytes were corrupted or reordered")
+    }
+    let mut spans_a: List[(u64, u64)] = list.with_capacity(1u64)
+    list.push(mut spans_a, (session_a, list.len(resp_ok)))
+    framed_law_send(mut law, Frames(take spans_a, clone(resp_ok)))
+    let Some(Written(who_a, _)) = row_law_receive_until(mut law, until) else {
+        return Error("client A missed write receipt")
+    }
+    let mut reply_a: Bytes = list.with_capacity(list.len(resp_ok))
+    if who_a != session_a || !read_exact(mut a_reader, mut reply_a, list.len(resp_ok), until) ||
+        reply_a != resp_ok {
+        return Error("client A did not receive 200 OK after ordered resume")
+    }
+    let _ = take a_reader
+    let _ = take a_writer
+    let _ = take b_reader
+    let _ = take b_writer
+    let FramedLaw(group: take running, ..) = take law
+    let _ = task.cancel_join(take running)
+    Ok(())
+}
