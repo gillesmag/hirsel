@@ -32,7 +32,12 @@ pub opaque resource type HoldGuard grant bytes 19392 {
         guard.cleanup.authority_kind, guard.token, deadline)
 }
 
-type HoldIssue = Held(u64) | Superseded(u64) | Refused(types.Failure) | Unknown(types.Failure)
+type HoldIssue =
+    Held(u64)
+    | Superseded(u64)
+    | HeadChanged
+    | Refused(types.Failure)
+    | Unknown(types.Failure)
 
 type AbandonResult = Abandoned | AbandonFailed(types.Failure)
 
@@ -42,11 +47,12 @@ fn hold_begin(take client: s3.Client, take lane: StreamLane, take buffers: TailB
     token: types.StoreKey, against: u64, cleanup_ms: u64) -> Result[HoldGuard, (s3.Client,
     StreamLane, TailBuffers, types.Failure)] {
     let scratch = manifest.disk_allocation(scoped fn() -> Result[AbandonScratch, types.Failure] {
-        Ok(AbandonScratch(prefix: string.from(lane.dir), io: s3.isolated_request(client, lane.dir,
-            "reg"), explicit_prefix: string.from(lane.dir), explicit_io: s3.isolated_request(client,
-            lane.dir, "reg"), sid: lane.sid, authority_kind: lane.authority_kind,
-            read: list.with_capacity(HOLD_REGISTER_ROOM), body: list.with_capacity(
-            HOLD_REGISTER_ROOM), rows: list.with_capacity(HOLD_REGISTER_ROWS)))
+        Ok(AbandonScratch(prefix: string.from(lane.dir),
+            io: s3.isolated_request(client, lane.dir, "reg"), explicit_prefix: string.from(
+            lane.dir), explicit_io: s3.isolated_request(client, lane.dir, "reg"), sid: lane.sid,
+            authority_kind: lane.authority_kind, read: list.with_capacity(HOLD_REGISTER_ROOM),
+            body: list.with_capacity(HOLD_REGISTER_ROOM),
+            rows: list.with_capacity(HOLD_REGISTER_ROWS)))
     })
     let cleanup = match take scratch {
         Ok(take reserved) => take reserved,
@@ -56,8 +62,8 @@ fn hold_begin(take client: s3.Client, take lane: StreamLane, take buffers: TailB
         cleanup: take cleanup, cleanup_ms) {
         Ok(take guard) => Ok(take guard),
         Error((available, (take back_client, take back_lane, take back_buffers, _, _, _, _))) =>
-            Error((take back_client, take back_lane, take back_buffers, Full(Allocation(
-            available)))),
+            Error(
+            (take back_client, take back_lane, take back_buffers, Full(Allocation(available)))),
     }
 }
 
@@ -71,16 +77,22 @@ fn hold_observed(guard: HoldGuard, take failure: types.Failure) -> HoldIssue {
     Unknown(take failure)
 }
 
-fn hold_issue(mut guard: HoldGuard, store: types.StoreKey, epoch: u64, deadline: u64) ->
-    HoldIssue waits {
+fn hold_issue(mut guard: HoldGuard, store: types.StoreKey, epoch: u64, witness: Bytes,
+    mut compare: Bytes, deadline: u64) -> HoldIssue waits {
     let token = guard.token
     let against = guard.against
     let row = format.RegRow(store, epoch, token, rev_hold: 0, abandoned: false)
     let place = s3.set_prefix(mut guard.client, string.new())
-    let issue = stream_reg_write(mut guard.lane, mut guard.client, Hold(row, against), deadline)
+    let key = stream_key(place, "head")
+    let issue = stream_reg_write_if(mut guard.lane, mut guard.client, Hold(row, against), deadline,
+        scoped fn(mut c: s3.Client) -> Result[bool, types.Failure] waits {
+        let _ = history.history_fetch(mut c, key, mut compare, deadline)?
+        Ok(compare == witness)
+    })
     let _ = s3.set_prefix(mut guard.client, take place)
     match take issue {
-        Ok(_) => hold_observed(guard, Undecided),
+        Ok(None) => HeadChanged,
+        Ok(Some(_)) => hold_observed(guard, Undecided),
         Error(Full(Register(room))) => Refused(Full(Register(room))),
         Error(take failure) => Unknown(take failure),
     }
@@ -133,8 +145,8 @@ fn abandon_register(mut client: s3.Client, mut io: s3.IsolatedRequest, mut raw: 
             break
         }
         list.clear(mut raw)
-        let (take received, take read) = s3.fetch_isolated(mut client, mut io, replace(mut raw,
-            list.new()), deadline)
+        let (take received, take read) = s3.fetch_isolated(mut client, mut io,
+            replace(mut raw, list.new()), deadline)
         raw = take read
         let meta = received ?=> |problem| Remote(problem)
         if meta.size != list.len(raw) || meta.etag.len == 0 {
@@ -289,19 +301,19 @@ fn claim_restart[T](take armed: Armed) -> (s3.Client, StreamLane, TailBuffers, C
 
 fn claim_acquire[T](mut machine: ClaimMachine[T], take client: s3.Client, take lane: StreamLane,
     take buffers: TailBuffers, token: types.StoreKey, store: types.StoreKey, epoch: u64, inc: u64,
-    cleanup_ms: u64, deadline: u64) -> Result[(), (s3.Client, StreamLane, TailBuffers, ClaimStep[
-    T])] waits {
+    cleanup_ms: u64, mut work: history.HistoryBuffers, deadline: u64) -> Result[(), (s3.Client,
+    StreamLane, TailBuffers, ClaimStep[T])] waits {
     let guard = match hold_begin(take client, take lane, take buffers, token, inc, cleanup_ms) {
         Ok(take armed) => take armed,
         Error((take back_client, take back_lane, take back_buffers, take why)) => {
             machine.phase = FailedPreH(clone(why), None)
-            return Error((take back_client, take back_lane, take back_buffers, ClaimFailed(
-                take why)))
+            return Error(
+                (take back_client, take back_lane, take back_buffers, ClaimFailed(take why)))
         },
     }
     machine.phase = Acquiring(take guard)
     let outcome = match machine.phase {
-        Acquiring(mut active) => claim_wait_for_hold(mut active, store, epoch, deadline),
+        Acquiring(mut active) => claim_wait_for_hold(mut active, store, epoch, mut work, deadline),
         _ => fail("claim lost the acquiring phase"),
     }
     let Acquiring(take settled) = replace(mut machine.phase, Init) else {
@@ -316,21 +328,26 @@ fn claim_acquire[T](mut machine: ClaimMachine[T], take client: s3.Client, take l
                 ReleaseSuperseded)
             machine.phase = NoHold(take transport, take register_lane, take tail)
         },
+        HeadChanged => {
+            let (take transport, take register_lane, take tail) = hold_release(take settled,
+                ReleaseRefused)
+            return Error((take transport, take register_lane, take tail, ClaimRestart))
+        },
         Refused(take why) => {
             let (take transport, take register_lane, take tail) = hold_release(take settled,
                 ReleaseRefused)
             machine.phase = FailedPreH(clone(why), None)
             return Error((take transport, take register_lane, take tail, ClaimFailed(take why)))
         },
-        Unknown(take why) => return Error(claim_pre_h_failure(mut machine, Guarded(take settled),
-            take why)),
+        Unknown(take why) => return Error(
+            claim_pre_h_failure(mut machine, Guarded(take settled), take why)),
     }
     Ok(())
 }
 
-fn claim_wait_for_hold(mut guard: HoldGuard, store: types.StoreKey, epoch: u64, deadline: u64) ->
-    HoldIssue waits {
-    let attempted = hold_issue(mut guard, store, epoch, deadline)
+fn claim_wait_for_hold(mut guard: HoldGuard, store: types.StoreKey, epoch: u64,
+    mut work: history.HistoryBuffers, deadline: u64) -> HoldIssue waits {
+    let attempted = hold_issue(mut guard, store, epoch, work.witness, mut work.compare, deadline)
     hold_resolve(mut guard, take attempted, deadline)
 }
 
@@ -369,7 +386,7 @@ pub fn stream_claim_live[T](take client: s3.Client, take side: ClaimStream, stor
         machine.phase = NoHold(take client, take lane, take buffers)
     } else if let Error((take transport, take register_lane, take scratch,
         take step)) = claim_acquire(mut machine, take client, take lane, take buffers, token, store,
-        epoch, inc, cleanup_ms, deadline) {
+        epoch, inc, cleanup_ms, mut work, deadline) {
         return (take transport, ClaimStream(lane: take register_lane, buffers: take scratch,
             granted), take step)
     }
@@ -387,8 +404,8 @@ fn claim_build_and_publish[T](mut machine: ClaimMachine[T], take replay: pager.J
     s3.Client, StreamLane, TailBuffers, ClaimStep[T]) waits {
     let next: ClaimPhase[T] = match replace(mut machine.phase, Init) {
         Held(take guard, rev_hold) => ReadyToBuild(Guarded(take guard), Some(rev_hold)),
-        NoHold(take client, take lane, take buffers) => ReadyToBuild(Unguarded(take client,
-            take lane, take buffers), None),
+        NoHold(take client, take lane, take buffers) => ReadyToBuild(
+            Unguarded(take client, take lane, take buffers), None),
         _ => fail("claim reached build without a decision on the hold"),
     }
     machine.phase = take next

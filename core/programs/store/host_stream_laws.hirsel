@@ -28,8 +28,8 @@ fn report_law_attach(mut service: StreamService, store: types.StoreKey, unsent: 
     let (take answer_client, take answer_inbox) = types.capacity(take answers)?
     let place = SlotPlace(store, epoch: 1, fenced: false, settled_from: 0,
         answers: take answer_client)
-    list.push(mut service.slots, ServiceSlot(inbox: Some(take data_inbox), place: Some(take place),
-        held: None, unsent))
+    list.push(mut service.slots,
+        ServiceSlot(inbox: Some(take data_inbox), place: Some(take place), held: None, unsent))
     Ok((take data_client, take answer_inbox))
 }
 
@@ -38,10 +38,10 @@ pub fn stream_reap_pending_settle(take client: s3.Client, c: Clock, tasks: Tasks
     let store = types.StoreKey(hi: 3134, lo: 3)
     let (take state, _) = report_law_service(take client, c, tasks)?
     let mut service = take state
-    let (take data_client, take answer_inbox) = report_law_attach(mut service, store, Some(
-        SlotSettle(1, 0, 1)))?
-    list.push(mut service.active_settles, ActiveSettle(id: 1, slot: 0, store, epoch: 1,
-        tokens: list.new()))
+    let (take data_client, take answer_inbox) = report_law_attach(mut service, store,
+        Some(SlotSettle(1, 0, 1)))?
+    list.push(mut service.active_settles,
+        ActiveSettle(id: 1, slot: 0, store, epoch: 1, tokens: list.new()))
     let _ = take data_client
     stream_reap_closed_slots(mut service)
     if !stream_slot_unused(service.slots[0u64]) || stream_has_active_settle(service, store, 1) {
@@ -53,11 +53,12 @@ pub fn stream_reap_pending_settle(take client: s3.Client, c: Clock, tasks: Tasks
 
 fn report_law_open(endpoint: s3.sim.Endpoint, c: Clock, tasks: Tasks, r: Random, prefix: String) ->
     Result[s3.Client, types.Failure] waits {
-    let key = result.unwrap(secret.seal(string.into_bytes(string.from(
-        "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")), "kdf"))
+    let key = result.unwrap(secret.seal(
+        string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")), "kdf"))
     let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take key, "")
-    let bucket = s3.Bucket(endpoint: string.from("http://s3.test:8080"), aws_region: string.from(
-        "us-east-1"), bucket: string.from("bucket"), prefix: string.from(prefix), style: Virtual)
+    let bucket = s3.Bucket(endpoint: string.from("http://s3.test:8080"),
+        aws_region: string.from("us-east-1"), bucket: string.from("bucket"),
+        prefix: string.from(prefix), style: Virtual)
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 2000)
     Ok(s3.start_simulated(endpoint, tasks, take bucket, take credentials, c, r, lanes,
@@ -85,13 +86,13 @@ fn bucket_stream_ignore_overwritten_settle_report(c: Clock, tasks: Tasks, r: Ran
     let token = types.StoreKey(hi: 3134, lo: 2)
     let mut tokens: List[types.StoreKey] = list.with_capacity(1)
     list.push(mut tokens, token)
-    list.push(mut service.active_settles, ActiveSettle(id: 1, slot: 0, store, epoch: 1,
-        tokens: take tokens))
+    list.push(mut service.active_settles,
+        ActiveSettle(id: 1, slot: 0, store, epoch: 1, tokens: take tokens))
     stream_answer(mut service, 0, SlotPollHead)
     let mut next_tokens: List[types.StoreKey] = list.with_capacity(1)
     list.push(mut next_tokens, token)
-    list.push(mut service.active_settles, ActiveSettle(id: 2, slot: 0, store, epoch: 1,
-        tokens: take next_tokens))
+    list.push(mut service.active_settles,
+        ActiveSettle(id: 2, slot: 0, store, epoch: 1, tokens: take next_tokens))
     result.unwrap(conn.try_send(report, ReportSettled(0, store, 1, 1, true, 1, 7, 0)))
     stream_service_reports(mut service)?
     let Some(place) = view service.slots[0u64].place else {
@@ -197,7 +198,9 @@ fn hold_law_start(take input: HoldLawChild) -> Result[(), types.Failure] waits {
             return Error(take why)
         },
     }
-    let Held(_) = hold_issue(mut guard, types.StoreKey(hi: 3134, lo: 9), 1, deadline) else {
+    let mut comparison: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let Held(_) = hold_issue(mut guard, types.StoreKey(hi: 3134, lo: 9), 1, b"place head",
+        mut comparison, deadline) else {
         fail("the cancellation fixture did not acquire its hold")
     }
     if point != ReadingHead {
@@ -256,7 +259,7 @@ fn bucket_stream_cancelled_full_lane_abandons_hold(c: Clock, tasks: Tasks, r: Ra
 fn hold_law_cancellation(real: Clock, tasks: Tasks, r: Random, point: HoldCancelPoint) -> Result[(),
     types.Failure] waits {
     let (method, key_held, request, then): (String, String, u64, s3.sim.Then) = match point {
-        ReadingHead => (string.from("GET"), string.from("p1/head"), 1u64, Apply),
+        ReadingHead => (string.from("GET"), string.from("p1/head"), 2u64, Apply),
         WaitingToIssue => (string.from("PUT"), string.from("p1/block"), 1u64, Apply),
         HIssued => (string.from("PUT"), string.from("p1/head"), 2u64, Drop),
     }
@@ -272,8 +275,8 @@ fn hold_law_cancellation(real: Clock, tasks: Tasks, r: Random, point: HoldCancel
     let mut observer = report_law_open(endpoint, c, tasks, r, "")?
     let (take key, _) = hold_law_install(mut observer, list.new())?
     let deadline = s3.deadline_after_ms(observer, 2000)
-    let (take written, _) = s3.store_if(mut observer, "p1/head", Absent, string.into_bytes(
-        string.from("place head")), deadline)
+    let (take written, _) = s3.store_if(mut observer, "p1/head", Absent,
+        string.into_bytes(string.from("place head")), deadline)
     let Ok(Applied(meta)) = written else {
         fail("the place-head fixture did not install")
     }
@@ -364,8 +367,8 @@ fn bucket_stream_hold_requires_evidence(real: Clock, tasks: Tasks, r: Random) ->
     let endpoint = sim.endpoint
     let mut observer = report_law_open(endpoint, c, tasks, r, "")?
     let mut rows: List[format.RegRow] = list.with_capacity(1)
-    list.push(mut rows, format.RegRow(store: HOLD_LAW_TOKEN, epoch: 1, token: types.StoreKey(
-        hi: 3134, lo: 9), rev_hold: 1, abandoned: false))
+    list.push(mut rows, format.RegRow(store: HOLD_LAW_TOKEN, epoch: 1,
+        token: types.StoreKey(hi: 3134, lo: 9), rev_hold: 1, abandoned: false))
     let (take key, _) = hold_law_install(mut observer, rows)?
     let mut lane = stream_lane(hold_law_sid(), 1, 1, types.StoreKey(hi: 3134, lo: 3))?
     lane.dir = hold_law_dir()
@@ -376,7 +379,9 @@ fn bucket_stream_hold_requires_evidence(real: Clock, tasks: Tasks, r: Random) ->
     if let Unknown(Undecided) = hold_reconcile(mut claimant, due) {} else {
         fail("a same-incarnation absence released a prospective hold")
     }
-    if let Refused(Full(Register(_))) = hold_issue(mut claimant, HOLD_LAW_TOKEN, 1, due) {} else {
+    let mut comparison: Bytes = list.new()
+    if let Refused(Full(Register(_))) = hold_issue(mut claimant, HOLD_LAW_TOKEN, 1, b"",
+        mut comparison, due) {} else {
         fail("a full register did not definitively refuse a new hold")
     }
     let (take returned, _, _) = hold_release(take claimant, ReleaseRefused)
@@ -424,8 +429,15 @@ fn bucket_stream_ambiguous_hold_is_abandoned(real: Clock, tasks: Tasks, r: Rando
     let _ = s3.set_prefix(mut initial, string.from("p1/"))
     let created: Result[ClaimMachine[()], (Capacity, ClaimPhase[()])] = ClaimMachine(phase: Init)
     let mut machine = result.unwrap(take created)
+    let mut work = history.history_buffers(history.HISTORY_HEAD_LIMIT)?
+    let (take installed, take witness) = s3.store_if(mut initial, "head", Absent,
+        string.into_bytes(string.from("place head")), deadline)
+    let Ok(Applied(_)) = installed else {
+        fail("the place-head fixture did not install")
+    }
+    work.witness = take witness
     let Error((take fresh, _, _, ClaimFailed(_))) = claim_acquire(mut machine, take initial,
-        take lane, stream_tail_buffers()?, HOLD_LAW_TOKEN, HOLD_LAW_TOKEN, 1, 1, 2000,
+        take lane, stream_tail_buffers()?, HOLD_LAW_TOKEN, HOLD_LAW_TOKEN, 1, 1, 2000, mut work,
         deadline) else {
         fail("the ambiguous Hold escaped into the claim path")
     }

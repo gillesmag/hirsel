@@ -833,6 +833,7 @@ pkg_v1.Package(
                 grant_change: Some(ReplaceNonDir([Clock, Tasks, Stdout])),
             )),
             ("store@1/store/bucket_stream_cancelled_settle_joins_worker", TestRun(root_limit: Some(268435456))),
+            ("store@1/store/fleet_stream_hold_fenced_by_clearance", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_claim_reuses_grant_after_conflict", TestRun(root_limit: Some(402653184))),
             ("store@1/store/test_la13_claim_adopts_journal_packs", TestRun(root_limit: Some(134217728))),
             ("store@1/store/test_direct_blob_bucket_idle_retirement", TestRun(root_limit: Some(134217728))),
