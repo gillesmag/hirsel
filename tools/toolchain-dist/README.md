@@ -120,7 +120,9 @@ build with the published profiles.
 
 The signing host builds a tagged prerelease with
 `tools/toolchain-dist/cut-linux-pre TAG --work DIR --key KEY`. It runs the
-same fail-fast and full Linux gates. Prerelease and canary builds cross-link
+release gates, every selected Linux test leaf and the workspace law board.
+A canary checks notices and both exact clean install-and-run results.
+Prerelease and canary builds cross-link
 both Linux compilers on Kiln with `dist-floor-x86_64` and `dist-floor-aarch64`.
 The signing host uses AArch64 binfmt for actions that run the target compiler.
 The host checks the glibc floor and smokes a clean container for each

@@ -6,6 +6,8 @@ use ring::signature::{ED25519, Ed25519KeyPair, KeyPair as _, UnparsedPublicKey};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::BTreeSet, fmt, marker::PhantomData};
 
+mod evidence;
+
 pub const ENVELOPE_LIMIT: usize = 128 * 1024;
 const RECORD: &[u8] = b"hirsel.release.record.v2\0";
 const POINTER: &[u8] = b"hirsel.release.pointer.v2\0";
@@ -313,6 +315,12 @@ pub struct Record {
     pub class: Class,
     pub published_at: u64,
     pub sums_sha256: Digest,
+    #[serde(
+        default,
+        deserialize_with = "evidence::read",
+        skip_serializing_if = "Option::is_none"
+    )]
+    evidence: Option<evidence::Evidence>,
     #[serde(deserialize_with = "objects")]
     pub hosts: Vec<Host>,
 }
@@ -322,6 +330,7 @@ impl Record {
     pub fn appends(&self, before: &Self) -> bool {
         !self.class.is_rolling()
             && self.schema == before.schema
+            && self.evidence == before.evidence
             && self.class == before.class
             && self.tag == before.tag
             && self.commit == before.commit
@@ -502,7 +511,7 @@ fn commit(s: &str) -> bool {
 impl Record {
     fn validate(&self) -> Result<()> {
         require(
-            self.schema == 2 && commit(&self.commit) && self.published_at > 0,
+            commit(&self.commit) && self.published_at > 0,
             "invalid release identity",
         )?;
         require(
@@ -549,7 +558,7 @@ impl Record {
                 )?;
             }
         }
-        Ok(())
+        self.validate_evidence()
     }
 }
 

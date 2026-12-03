@@ -13,6 +13,7 @@ import tempfile
 import compute_smoke
 import hcfg
 import product
+from release_record import tag_class
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -101,6 +102,9 @@ def main():
     if status := check_command([sys.executable, DIST / 'notices.py', '--check-crates'],
                                'crate notices', BUILD_INPUTS, args.failure, 2):
         return status
+
+    if tag_class(args.tag) == 'canary':
+        return 0
 
     print('release-gates: check Wasm32 modules and the SDK loader size', flush=True)
     try:

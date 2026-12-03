@@ -83,7 +83,7 @@ class FullTestsCliTest(unittest.TestCase):
                 out.write(json.dumps({{"tool": "law_board", "argv": sys.argv[1:]}}) + "\\n")
             """))
 
-    def write_fake_buck(self, statuses=None, build_failures=None, infra_targets=None):
+    def write_fake_buck(self, statuses=None, build_failures=None, infra_targets=None, cached=()):
         statuses = statuses or {}
         build_failures = set(build_failures or ())
         infra_targets = set(infra_targets or ())
@@ -143,6 +143,11 @@ class FullTestsCliTest(unittest.TestCase):
                     exit_code = exit_code or 32
                 elif status == 11:
                     exit_code = exit_code or 32
+                remote = dict(RemoteCommand=dict(cache_hit=target in {cached!r}))
+                report = dict(status=dict(Success={{}}), details=dict(command_kind=dict(command=remote)))
+                label = dict(name=target.split(":")[1])
+                execution = dict(suite=dict(target_label=dict(label=label)), command_report=report)
+                events.append(dict(Event=dict(data=dict(SpanEnd=dict(data=dict(TestRun=execution))))))
                 events.append({{
                     "Event": {{
                         "timestamp": [1796247514, 0],
@@ -234,6 +239,13 @@ class FullTestsCliTest(unittest.TestCase):
             "//:suite-08": "fail",
             "//:suite-16": "fail",
         })
+
+    def test_unsharded_report_refuses_an_omitted_leaf_even_on_buck_success(self):
+        self.write_fake_buck(statuses={"root//:suite-03": entry.OMITTED}, cached=("root//:suite-04",))
+        done = self.run_cli("--verdict-report", str(self.root / "selected-tests.json"))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("no passing execution for //:suite-03, //:suite-04", done.stderr)
+        self.assertEqual([call["tool"] for call in self.read_calls()], ["buck"])
 
     def test_infra_and_timeout_statuses_classify_distinctly(self):
         shard2 = entry.select_shard(self.targets, (2, 8))

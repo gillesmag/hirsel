@@ -401,7 +401,7 @@
     "trust": "keys-rolling",
     "selector": "canary",
     "record": "canary-release",
-    "pin": "331750884a30e7b893060157cb402ffb2490a3ff50e98359ffd7ea989f5e2976"
+    "pin": "7a9c7da10c1dcb18d6a2cc437b1090456b7c1793a72a12aa421ac6b85f6f3938"
   },
   {
     "name": "nightly class pointer at leap-day UTC instant",
@@ -430,7 +430,7 @@
     "trust": "keys-commit-only",
     "selector": "commit:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "record": "canary-release",
-    "pin": "331750884a30e7b893060157cb402ffb2490a3ff50e98359ffd7ea989f5e2976"
+    "pin": "7a9c7da10c1dcb18d6a2cc437b1090456b7c1793a72a12aa421ac6b85f6f3938"
   },
   {
     "name": "commit grant cannot sign stable pointer",
@@ -494,7 +494,7 @@
     "expect": "ok",
     "tag": "v2.3.5-pre",
     "trust": "keys-pre-only",
-    "pin": "8af1c3bbb7029ec76c75d851ab589c40c11ede8bbbab4f3c9085f7f5c58c96cb"
+    "pin": "7be37e8923ae29a32972dff44b244efa7c6b11615aeebbf22fd6d5bedb7c8da1"
   },
   {
     "name": "pre grant does not cover stable records",

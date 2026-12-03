@@ -14,6 +14,11 @@ HERE = Path(__file__).resolve().parent
 
 class CanaryTest(unittest.TestCase):
     def setUp(self):
+        if git := os.environ.get("HIRSEL_TEST_GIT"):
+            tree = Path(git).resolve()
+            self.enterContext(patch.dict(os.environ, PATH=str(tree / "bin") + os.pathsep + os.defpath,
+                                         GIT_EXEC_PATH=str(tree / "libexec/git-core"),
+                                         GIT_TEMPLATE_DIR=str(tree / "share/git-core/templates")))
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.home = Path(temporary.name)
@@ -102,7 +107,7 @@ class CanaryTest(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0)
 
         def tick():
-            return self.tick(in_checkout=builder, full_tests=lambda commit: None)
+            return self.tick(in_checkout=builder)
 
         self.assertEqual(tick(), 1)
         unrelated = self.commit("docs/usage.md", "unrelated")
@@ -153,37 +158,26 @@ class CanaryTest(unittest.TestCase):
         self.assertEqual(self.tick(in_checkout=builder), 1)
         self.assertEqual(checks, [failed, changed])
 
-    def test_full_test_failure_prevents_signing_and_publication(self):
+    def test_failed_install_run_prevents_signing_and_publication(self):
         self.git("tag", "v0.4.3-pre")
-        requested = self.git("rev-parse", "HEAD")
-        phases = []
+        hosts = []
+
+        def build_host(checkout, target, *args, **kwargs):
+            hosts.append(target)
+
+        def refuse(checkout, targets, *args, **kwargs):
+            self.assertEqual(hosts, ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"])
+            self.assertEqual(tuple(hosts), targets)
+            raise subprocess.CalledProcessError(1, ["smoke"])
 
         def cheap_gates(*command, **kwargs):
             self.assertEqual(command[:2], ("python3", "tools/toolchain-dist/release-gates"))
-            phases.append("release gates")
-
-        real_run = self.main.__globals__["run"]
-
-        def host_run(*command, **kwargs):
-            if command[0] != sys.executable:
-                return real_run(*command, **kwargs)
-            checkout = kwargs["cwd"]
-            self.assertNotEqual(checkout, self.main.__globals__["CHECKOUT"])
-            commit = subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip()
-            self.assertEqual(commit, requested)
-            phases.append(command[1])
-            if command[1] == "tools/toolchain-dist/full-tests":
-                raise subprocess.CalledProcessError(1, command)
-
-        def publish(*args):
-            self.fail("a red candidate reached publication")
 
         local_signature = self.home / "signed"
         self.assertEqual(self.tick("--publish", "--sign-into", str(local_signature),
-                                   in_checkout=cheap_gates,
-                                   run=host_run, publish=publish), 1)
-        self.assertEqual(phases, ["release gates", "tools/buck2/prepare.py", "tools/toolchain-dist/full-tests"])
-        self.assertEqual(self.attempt()["failed_check"], "full tests")
+                                   in_checkout=cheap_gates, build_host=build_host, qualify=refuse,
+                                   publish=lambda *args: self.fail("a red candidate reached publication")), 1)
+        self.assertEqual(self.attempt()["failed_check"], "installer smoke")
         self.assertNotIn("last_green", json.loads(self.state.read_text()))
         self.assertFalse(local_signature.exists())
 
@@ -205,10 +199,10 @@ class CanaryTest(unittest.TestCase):
         self.assertIn("HIRSEL_CANARY_PUBLISH=1",
                       (units / "hirsel-canary.service.d/publish.conf").read_text())
 
-    def test_commit_without_the_full_gate_cannot_replace_the_service_checkout(self):
+    def test_commit_without_install_run_evidence_cannot_replace_the_service_checkout(self):
         self.git("tag", "v0.4.3-pre")
         old = self.git("rev-parse", "HEAD")
-        current = self.commit("tools/toolchain-dist/full-tests", "qualification")
+        current = self.commit(self.main.__globals__["CLAIM_SCHEMA"], "qualification")
 
         def red(*args):
             raise self.main.__globals__["Red"]("stop after updating the checkout")
@@ -216,7 +210,7 @@ class CanaryTest(unittest.TestCase):
         self.assertEqual(self.tick(build=red), 1)
         self.assertEqual(self.tick("--commit", old, build=red), 1)
         attempt = json.loads(self.state.read_text())["last_manual_attempt"]
-        self.assertIn("full qualification gate", attempt["reason"])
+        self.assertIn("canary install-run evidence", attempt["reason"])
         checkout = self.main.__globals__["CHECKOUT"]
         self.assertEqual(subprocess.check_output(
             ["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip(), current)

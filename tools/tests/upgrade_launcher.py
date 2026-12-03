@@ -130,6 +130,9 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
         record = dict(schema=2, tag=tag, commit="0"*40, published_at=1700000000,
                       sums_sha256=sha256(sums).hexdigest(), hosts=[host],
                       **{"class": "pre" if "-" in version else "stable"})
+        if record["class"] == "pre":
+            record.update(schema=3, evidence=dict(release_gates="passed", selected_tests="passed",
+                                                   workspace_laws="passed"))
         records[version] = record
         digest, envelope = signed(b"record",record,delegate)
         (catalog / "tags" / f"{tag}.json").write_text(envelope)
@@ -259,7 +262,7 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
         command([worker,"prune","--quiesced","--prefix",prefix])
         output = subprocess.run(["hirsel","build",physical/"late-project"],cwd=projects[A],env=environment,
                                 capture_output=True,text=True,timeout=60)
-        expected = f'{physical}/late-project/hirsel.hcfg: Invalid("data syntax") at  (bytes 18..19)'
+        expected = f"{physical}/late-project/hirsel.hcfg:1:19: data syntax\n  InvalidLateSibling(\n"
         assert output.returncode == 2 and expected in output.stderr, output
         run("serve","--stop",cwd=projects[A])
         assert resident.wait(timeout=10) == 0

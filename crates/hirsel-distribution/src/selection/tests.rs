@@ -103,10 +103,9 @@ fn toolchain_selection_contract() {
         .try_into()
         .unwrap();
     let trust = Trust::update(&public, input("keys1"), 0).unwrap();
-    let mut payload = corpus["expected_record"].clone();
+    let mut payload = corpus["record_expectations"]["pre-release"].clone();
     let old_tag: Tag = old.parse().unwrap();
     payload["tag"] = old_tag.canonical().into();
-    payload["class"] = "pre".into();
     payload["hosts"][0]["name"] = old_tag.asset(HOST).into();
     let payload = serde_json::to_vec(&payload).unwrap();
     let digest = Digest::of(&payload);

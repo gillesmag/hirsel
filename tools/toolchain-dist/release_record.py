@@ -136,9 +136,17 @@ def candidate_published_at(tag):
 
 
 def payload(tag, commit, published_at, sums_sha256, host_entries):
-    record = dict(schema=2, tag=tag, commit=commit, published_at=published_at,
-                  sums_sha256=sums_sha256, hosts=host_entries)
-    record["class"] = tag_class(tag)
+    kind = tag_class(tag)
+    record = dict(schema=3 if kind in ("canary", "pre") else 2, tag=tag, commit=commit,
+                  published_at=published_at, sums_sha256=sums_sha256, hosts=host_entries)
+    record["class"] = kind
+    if kind == "canary":
+        archives = {entry["host"]: entry["sha256"] for entry in host_entries}
+        record["evidence"] = dict(notices="passed",
+                                  x86_64_install_run=archives["x86_64-unknown-linux-gnu"],
+                                  aarch64_install_run=archives["aarch64-unknown-linux-gnu"])
+    elif kind == "pre":
+        record["evidence"] = dict(release_gates="passed", selected_tests="passed", workspace_laws="passed")
     return record
 
 

@@ -10,8 +10,8 @@
 service drop-in. Start the service with `systemctl --user start hirsel-canary.service`.
 
 A tick uses the checkout's Kiln configuration to build both Linux hosts.
-It links ThinLTO without profiles. The full Linux tests and both clean
-installer smokes must pass before the signing host can publish.
+It links ThinLTO without profiles. Notice checks and both clean
+install-and-run smokes must pass before the signing host can publish.
 
 
 Settings are operator policy: the skip threshold, pointer lifetime, renewal age
@@ -42,13 +42,11 @@ UNIT_DIR = HERE.parents[1] / "deploy/toolchain-canary"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "buck2"))
 from linux_cut import TARGETS, build_host, qualify
-from release_record import encode, sha
 from release_version import package_minimum
 
 HOME = Path.home()
 SHARE = HOME / ".local/share/hirsel-canary"
 CHECKOUT = SHARE / "checkout"
-TEST_CHECKOUT = SHARE / "test-checkout"
 STATE = HOME / ".local/state/hirsel-canary"
 SENTINEL = HOME / ".local/share/hirsel-main-sentinel/state.json"
 UNITS = HOME / ".config/systemd/user"
@@ -56,7 +54,7 @@ REPOSITORY = Path(os.environ.get("HIRSEL_CANARY_REPOSITORY", "/workspace/code/hi
 KEY = HOME / ".config/hirsel/hirsel-release-rolling.der"
 CLOUDFLARE = HOME / ".config/hirsel/cloudflare.env"
 MAIN = "refs/hirsel-canary/main"
-FULL_TESTS = "tools/toolchain-dist/full-tests"
+CLAIM_SCHEMA = "crates/hirsel-distribution/src/statements/evidence.rs"
 HOST = "x86_64-unknown-linux-gnu"
 TAG_IDENTIFIER = r"[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*"
 TAGGED = re.compile(rf"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
@@ -239,15 +237,6 @@ def buck_phase(name, timings, report):
             raise
 
 
-def full_tests(commit):
-    # Host shards need their own checkout and daemon.
-    if not (TEST_CHECKOUT / ".git").exists():
-        run("git", "-C", CHECKOUT, "worktree", "add", "--detach", TEST_CHECKOUT, commit)
-    update_checkout(commit, TEST_CHECKOUT)
-    run(sys.executable, "tools/buck2/prepare.py", cwd=TEST_CHECKOUT)
-    run(sys.executable, FULL_TESTS, cwd=TEST_CHECKOUT)
-
-
 def build(tag, commit, work, timings):
     """Build and qualify both Linux hosts from the retained Kiln checkout."""
     work.mkdir(parents=True, exist_ok=True)
@@ -261,8 +250,6 @@ def build(tag, commit, work, timings):
             if failure := read_json(failure_path, {}):
                 raise InputRed(failure["check"], failure["inputs"]) from error
             raise
-    with phase("full tests", timings):
-        full_tests(commit)
     release = work / "release"
     release.mkdir()
     for target in TARGETS:
@@ -270,17 +257,7 @@ def build(tag, commit, work, timings):
             build_host(CHECKOUT, target, tag, work / target, release, invoke=in_checkout)
     with phase("installer smoke", timings):
         qualify(CHECKOUT, TARGETS, tag, commit, work, release, rolling=True)
-    return release, work / HOST
-
-
-def evidence(tag, commit, instant, release):
-    """The local evidence `sign-release canary` reads: the sealed directory and its receipt."""
-    sums = (release / "SHA256SUMS").read_bytes()
-    receipt = dict(v=1, tag=tag, commit=commit, published_at=instant,
-                   sums_sha256=hashlib.sha256(sums).hexdigest(),
-                   hosts={host: sha(release / f"hirsel-{tag}-{host}.tar.gz") for host in TARGETS})
-    write_json(release.parent / "qualified.json", receipt)
-    return release.parent
+    return work / HOST
 
 
 # Signing and publication -----------------------------------------------------
@@ -446,26 +423,25 @@ def tick(args):
             timings = {}
             try:
                 # The service starts from this checkout on the next invocation.
-                if args.commit and not git("ls-tree", commit, "--", FULL_TESTS):
-                    raise Red("commit does not contain the full qualification gate")
+                if args.commit and (not ancestor(commit, main) or not git("ls-tree", commit, "--", CLAIM_SCHEMA)):
+                    raise Red("commit must be on main and support canary install-run evidence")
                 update_checkout(commit, CHECKOUT)
                 tag = rolling_tag(commit, now)
                 attempt["tag"] = tag
                 log(f"{tag} from {commit}")
                 work = SHARE / "work/tick"
-                release, helpers = build(tag, commit, work, timings)
+                helpers = build(tag, commit, work, timings)
                 with phase("record evidence", timings):
                     shutil.copyfile(helpers / "hirsel-release", verifier)
                     verifier.chmod(0o755)
-                    source = evidence(tag, commit, now, release)
                 with phase("sign" if not publishing else "publish", timings):
                     if args.sign_into:
                         into = args.sign_into.resolve()
                         into.mkdir(parents=True, exist_ok=True)
-                        sign_record(source, verifier, into / "record.json")
+                        sign_record(work, verifier, into / "record.json")
                         sign_pointers(verifier, tag, into / "record.json", into, now)
                     if publishing:
-                        publish(tag, source, verifier, published)
+                        publish(tag, work, verifier, published)
                 attempt.update(result="green", reason=None)
                 status["last_green"] = dict(commit=commit, tag=tag, at=now, published=publishing)
             except (Red, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:

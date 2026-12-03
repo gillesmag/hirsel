@@ -30,7 +30,7 @@ def build(tag, commit, work):
     release = work / 'release'
     release.mkdir(parents=True)
     run(TOOLS / 'release-gates', '--tag', tag, '--work', work)
-    run(TOOLS / 'full-tests')
+    run(TOOLS / 'full-tests', '--verdict-report', work / 'selected-tests.json')
     for target in linux_cut.TARGETS:
         linux_cut.build_host(ROOT, target, tag, work / target, release, invoke=run)
     candidate = linux_cut.qualify(ROOT, linux_cut.TARGETS, tag, commit, work, release, rolling=False)

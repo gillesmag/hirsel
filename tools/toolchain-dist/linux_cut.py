@@ -73,12 +73,16 @@ def qualify(checkout, targets, tag, commit, work, release, *, rolling):
     subprocess.run([TOOLS / 'candidate', 'build', tag, commit, release, first, candidate,
                     *[arg for target in targets for arg in ('--host', target)]],
                    cwd=checkout, check=True)
+    sealed = (candidate / 'candidate.json').read_bytes()
+    archives = {entry['host']: entry['sha256'] for entry in json.loads(sealed)['hosts']}
     for target in targets:
-        qualify_host(checkout, target, tag, work, release, candidate)
+        qualify_host(checkout, target, tag, work, release, candidate, archives[target])
+    if rolling:
+        (work / 'qualified.json').write_bytes(sealed)
     return candidate
 
 
-def qualify_host(checkout, target, tag, work, release, candidate):
+def qualify_host(checkout, target, tag, work, release, candidate, archive_sha256):
     stage = work / target / 'candidate'
     shutil.copytree(candidate, stage)
     subprocess.run([TOOLS / 'candidate', 'stage', target, release,
@@ -90,6 +94,7 @@ def qualify_host(checkout, target, tag, work, release, candidate):
             exit 1
         fi
         dash /candidate/release/install.sh --no-modify-path
+        test -x "$HOME/.hirsel/toolchains/v$HIRSEL_VERSION/$SMOKE_TARGET/$SMOKE_ARCHIVE/hirsel"
         cd /tmp
         dash /smoke "$HIRSEL_VERSION"
     """
@@ -98,6 +103,7 @@ def qualify_host(checkout, target, tag, work, release, candidate):
                     f'--volume={stage}:/candidate:ro',
                     f'--volume={checkout / TOOLS / "smoke"}:/smoke:ro',
                     '--env=HIRSEL_CANDIDATE=/candidate', '--env=HIRSEL_DOWNLOAD_BASE=file:///candidate/release',
+                    f'--env=SMOKE_TARGET={target}', f'--env=SMOKE_ARCHIVE={archive_sha256}',
                     f'--env=HIRSEL_VERSION={tag.removeprefix("v")}',
                     SMOKE_IMAGE, 'dash', '-ec', script], check=True)
     shutil.rmtree(stage)

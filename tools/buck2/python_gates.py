@@ -343,12 +343,20 @@ def python_gates(out, reads, root):
                            script="tools/doc_constants.py", args=["--self-test"],
                            data=Raw('glob(["core/programs/store/*.hirsel", "core/programs/store/*.md"])'),
                            needs_llvm=False))
+    out.append("\n" + call("hirsel_script_test", name="test-release-canary",
+                            script="//tools/toolchain-dist:test_canary.py", needs_llvm=False,
+                            files_env={"HIRSEL_TEST_GIT": "//tools/buck2/native-toolchain:git"},
+                            data=["//tools/toolchain-dist:canary", "//tools/toolchain-dist:linux_cut.py",
+                                  "//tools/toolchain-dist:release_record.py", "//tools/toolchain-dist:release_version.py",
+                                  "//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py",
+                                  "deploy/toolchain-canary/hirsel-canary.service", "deploy/toolchain-canary/hirsel-canary.timer"]))
     out.append("\n" + call("hirsel_script_test", name="test-release-catalog",
                             script="//tools/toolchain-dist:test_catalog.py",
-                            data=["//tools/toolchain-dist:catalog", "//tools/toolchain-dist:product.py",
-                                  "//tools/toolchain-dist:hcfg.py",
+                            data=product + ["//tools/toolchain-dist:catalog", "//tools/toolchain-dist:sign-release",
+                                  "//tools/toolchain-dist:release_record.py", "//tools/toolchain-dist:fixtures/synthetic_releases.py",
+                                  "tools/native-toolchain/apple-targets.json",
                                   "crates/hirsel-distribution/src/statements/fixtures/corpus.json"],
-                            files_env={"HIRSEL_RELEASE_TOOL": "//:hirsel-distribution-bin-hirsel-release"},
+                            files_env={**exporter, "HIRSEL_RELEASE_TOOL": "//:hirsel-distribution-bin-hirsel-release"},
                             needs_llvm=False))
     out.append("\n" + call("hirsel_script_test", name="test-board-history", script="tools/tests/test_board_history.py",
                             args=["BoardHistoryTest"],

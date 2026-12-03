@@ -23,7 +23,8 @@ Base64 uses the standard alphabet, required padding, zero unused bits and no whi
 writers use lowercase. Readers accept either case. Every object in this format requires all listed
 fields and refuses unknown and duplicate fields, trailing non-whitespace, positional arrays in
 place of objects, wrong types, malformed encodings and unsupported schema versions. All integer
-fields are unsigned 64-bit JSON integers except the schema discriminator, which is the integer 2.
+fields are unsigned 64-bit JSON integers except the schema discriminator, which is 3 for
+canary and pre records and 2 for all other statements.
 Numbers representing instants count seconds since 1970-01-01T00:00:00Z.
 
 The signed message is the ASCII domain below, one zero byte, then the decoded payload bytes.
@@ -39,7 +40,7 @@ Verify the signature before interpreting payload fields.
 
 | Field | Value |
 | --- | --- |
-| `schema`, `tag`, `commit` | Version 2, canonical `v` plus exact SemVer, and the full 40-digit lowercase Git commit ID. |
+| `schema`, `tag`, `commit` | Class-specific schema version, canonical `v` plus exact SemVer, and the full 40-digit lowercase Git commit ID. |
 | `class`, `published_at` | The class the tag determines, and a positive publication instant. |
 | `sums_sha256` | SHA-256 of the complete published `SHA256SUMS` bytes. |
 | `hosts` | Nonempty array of host objects. Each host triple occurs once. |
@@ -52,6 +53,19 @@ The tag alone determines the class. A record whose `class` differs from its tag'
 | `pre` | Prerelease identifiers that do not start with `canary` or `nightly`. | The signing host uses Kiln and builds the exact Git tag. |
 | `canary` | `v<core>-canary.<instant>.g<commit7>` | The signing host, from a commit on main. |
 | `nightly` | `v<core>-nightly.<instant>.g<commit7>` | The Nightly workflow, from a commit on main. |
+
+Canary and pre records require an `evidence` object. Its members depend on the class.
+
+| Class | Required evidence |
+| --- | --- |
+| `canary` | `notices` is the string `"passed"`. `x86_64_install_run` and `aarch64_install_run` each contain the SHA-256 of the host archive that passed a clean exact install and program execution. |
+| `pre` | `release_gates`, `selected_tests` and `workspace_laws` each contain the string `"passed"`. The signer witnessed all three on the record's commit and configuration. |
+
+A canary contains exactly one `x86_64-unknown-linux-gnu` and one
+`aarch64-unknown-linux-gnu` host. Each binds its worker and launcher, and its archive
+digest must match its install-run witness. The evidence object is closed to additional
+claims. Stable and nightly records omit this object. A verifier refuses a schema
+version or evidence object that disagrees with the class.
 
 No two distinct release tags have the same `MAJOR.MINOR.PATCH`. `sign-release`
 and `catalog stage` enforce this rule against the trusted tag history. A package's
@@ -209,8 +223,14 @@ the compiler and uses the same ring Ed25519 verifier as `hirsel-core-net`.
 
 ## Qualification
 
-For a stable release, run `tools/toolchain-dist/sign-release` on the signing
-host after GitHub publishes and qualifies the tag and before promoting the catalog.
+A prerelease allows zero waivers. On the exact tagged checkout, the signing host runs
+the release gates, requires a passing execution for every selected Linux test leaf,
+and runs the workspace law board to completion. A missing, skipped or failed result
+blocks signing. The host then installs and smokes the sealed candidate on both Linux hosts.
+
+Stable also allows zero waivers. It requires full PGO, reproducibility of the published
+bytes, hosted provenance and independent validation. Run `tools/toolchain-dist/sign-release`
+on the signing host after GitHub publishes and qualifies the tag and before catalog promotion.
 Use the run ID from the tag's Release workflow and the path to the built `hirsel-release` binary.
 
 ```sh
@@ -227,9 +247,9 @@ production root never accepts it.
 
 The command requires the exact-tag qualification artifact from the workflow attempt and both
 successful host jobs. For a stable tag (no `-` suffix in its version) it also requires the
-attempt's successful `validate / repro` job, which rebuilds the tag in a fresh checkout from the
-published profiles and compares the bundle with the published x86_64 Linux archive member by
-member (`tools/toolchain-dist/check-repro`). Validation fetches the source tag and
+attempt's successful reproducibility job for each Linux host. Each job rebuilds the tag
+in a fresh checkout from the published profiles and compares the bundle with that
+host's published archive member by member (`tools/toolchain-dist/check-repro`). Validation fetches the source tag and
 verifies the downloaded archive against the published checksum before rebuilding.
 The host signs prereleases after local qualification. Hosted validation
 checks the archive against the published inventory. The stable signer refuses unless the payload it is about to sign equals the qualified
@@ -246,24 +266,16 @@ A rolling record is signed by the rolling key on the signing host. The class sta
 evidence the signer checked. Neither rolling class trains or applies PGO or BOLT profiles
 or builds twice to compare the bytes.
 
-A `canary` record has no builder independent of the signing host and no GitHub attestation.
-Before signing, the host has done all of the following, in this order, for one commit.
+The signing host attests a canary for one immutable commit of main. It checks the
+licence texts and notices for the shipped files, builds both Linux archives from
+that checkout and checks their embedded commit, version, runtime inventory and
+glibc floor. For each host it installs the exact sealed candidate in a clean
+container and runs a program with that installation. The signer compares the
+candidate that passed both smokes with the inventory it will sign. For publication
+it also compares the sizes and digests of the uploaded assets with that inventory.
 
-1. Fetched main from the repository and checked out exactly that commit. Ran the notices,
-   licence, installer and size checks for the rolling release version.
-2. Passed the Linux Buck2 Rust unit and integration tests and Hirsel std, core and program
-   laws, including the program workspace and the package and SDK gates.
-3. Built each host bundle with `tools/toolchain-dist/build`, which compiles and runs a
-   program on both native backends from a renamed prefix.
-4. Passed that tool's fresh-machine check on each bundle and its installer worker. It checks
-   the ELF dependencies and glibc floor, then runs the CLI and starts a host in an empty root
-   without a network.
-5. Packed the release inventory, installed it from that directory with the installer worker
-   in a clean container, and passed `tools/toolchain-dist/smoke`.
-6. Checked each archive's `hirsel-build.json` for the commit, an empty patch and the
-   record's tag as its `version`, and its runtime inventory against the registered targets.
-7. Uploaded the inventory, downloaded every asset again from its public URL, and compared
-   each size and SHA-256 with the values the record binds.
+Full law suites, compute size trends and platform matrices run asynchronously.
+Their results are published separately from the signed canary record.
 
 A `nightly` record is built by `.github/workflows/nightly.yml`, which builds both Linux hosts from
 one commit of main, runs the installer and smoke jobs of the Release workflow on each, attests
@@ -279,13 +291,13 @@ it signs; the run's artifacts stand in for a GitHub release.
 3. `gh attestation verify` accepts every asset for this repository, that workflow,
    `refs/heads/main` and the commit.
 4. Each archive's source identity and runtime inventory, as for a tagged release.
-5. The upload comparison in step 7 above.
+5. Read-back of every uploaded asset against its size and SHA-256.
 
 A failed qualification leaves the previous record selected. The host can still renew the
 pointer to that record.
 
-The trust directory retains the authorization and signed record for `v0.4.2-pre`. The active
-authorization retains the historical tag grant, so the catalog can verify that record directly.
+The trust directory retains the historical schema 2 record for `v0.4.2-pre`.
+Its signature predates the required prerelease evidence. Schema 3 readers refuse it.
 The shared fixture corpus
 under `crates/hirsel-distribution/src/statements/fixtures/` contains original envelope strings
 and an independent table of expected outcomes. Test Ed25519 seeds are SHA-256 of the UTF-8
@@ -375,14 +387,14 @@ checkout, then start a cut with `systemctl --user start hirsel-canary.service`. 
 leaves `hirsel-canary.timer` disabled. For a manual CLI run, use
 `tools/toolchain-dist/canary tick --publish`<!-- doc-ref: external -->.
 Omit `--publish`<!-- doc-ref: external --> to qualify without uploading.
-An explicit `--commit`<!-- doc-ref: external --> must contain the full qualification gate. The host lock admits
-one cut at a time.
+An explicit `--commit`<!-- doc-ref: external --> selects a commit of main that supports the canary
+evidence schema. The host lock admits one cut at a time.
 
 1. Skip the build when the host is short of memory or main is unchanged since the last green
    attempt. When a check records a source failure, skip subsequent heads until a commit
    touches an input to that check or the main sentinel records a newer green within main's
    history. Infrastructure failures remain retryable.
-2. Run the plan checks and the full qualification above for the current commit of main.
+2. Qualify the current commit of main under the canary contract above.
    For the canary version core, increment the patch of the highest stable or prerelease Git
    tag by SemVer precedence, including releases cut outside main. Use the higher of that
    core and `docs/spec/package-minimum-base` in the qualified commit.

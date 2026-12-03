@@ -7,6 +7,7 @@ from pathlib import Path
 import runpy
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 SOURCE = runpy.run_path(str(HERE / "catalog"))
@@ -65,6 +66,54 @@ class CatalogTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "concurrent write"):
                 catalog.apply({CHANNELS: (previous, channels)})
             self.assertEqual(store.get(CHANNELS).body, promoted)
+
+    def test_canary_signer_and_catalog_bind_the_two_smoked_archives(self):
+        from fixtures.synthetic_releases import write_release
+        from release_record import sha
+
+        corpus = json.loads((HERE.parents[1] / "crates/hirsel-distribution/src/statements/fixtures/corpus.json").read_bytes())
+        tool = Path(os.environ["HIRSEL_RELEASE_TOOL"]).resolve()
+        tag = "v1.2.3-canary.20231114221320.g0000000"
+        linux = ("aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu")
+        with TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            release = work / "release"
+            write_release(release, tag[1:], linux)
+            hosts = []
+            for target in linux:
+                archive = release / f"hirsel-{tag}-{target}.tar.gz"
+                assets = []
+                for role, prefix in (("worker", "hirsel-install"), ("launcher", "hirsel-launcher")):
+                    asset = release / f"{prefix}-{target}"
+                    asset.write_bytes(asset.name.encode())
+                    assets.append(dict(role=role, host=target, name=asset.name, sha256=sha(asset)))
+                hosts.append(dict(host=target, name=archive.name, size=archive.stat().st_size,
+                                  sha256=sha(archive), assets=assets, targets=[target]))
+            sums = release / "SHA256SUMS"
+            sums.write_text("".join(f"{sha(p)}  {p.name}\n" for p in sorted(release.iterdir()) if p != sums))
+            receipt = dict(schema=3, tag=tag, commit="0" * 40, published_at=1700000000,
+                           sums_sha256=sha(sums), hosts=hosts, evidence=dict(notices="passed",
+                           aarch64_install_run=hosts[0]["sha256"], x86_64_install_run=hosts[1]["sha256"]))
+            receipt["class"] = "canary"
+            store = Store({SOURCE["KEYS"]: corpus["inputs"]["keys-rolling"].encode()})
+            catalog = Catalog(store, tool, work, now=1700000000)
+            catalog.root = catalog.file("root.pub", base64.b64decode(corpus["root"]))
+            catalog.load_keys()
+            seed = hashlib.sha256(b"Hirsel v2 public fixture rolling").digest()
+            key = catalog.file("fixture.der", bytes.fromhex("302e020100300506032b657004220420") + seed)
+            key.chmod(0o600)
+            sign = runpy.run_path(str(HERE / "sign-release"))["canary_mode"]
+            out = work / "canary.json"
+            args = ["--evidence", str(work), "--tool", str(tool), "--key", str(key), "--output", str(out)]
+            with patch.dict(sign.__globals__, TRUST=work):
+                stale = dict(receipt, evidence=dict(receipt["evidence"], aarch64_install_run=hosts[1]["sha256"]))
+                catalog.file("qualified.json", SOURCE["encode"](stale))
+                with self.assertRaisesRegex(ValueError, "differs from the qualified candidate"):
+                    sign(args)
+                self.assertFalse(out.exists())
+                catalog.file("qualified.json", SOURCE["encode"](receipt))
+                sign(args)
+            self.assertEqual(catalog.record(tag, out.read_bytes()).fields, receipt)
 
     def test_signed_tag_attachment_preserves_the_original_record_and_hosts(self):
         fixtures = HERE.parents[1] / "crates/hirsel-distribution/src/statements/fixtures/corpus.json"

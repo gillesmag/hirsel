@@ -302,7 +302,7 @@ def canary_evidence(directory):
     host built, checked and smoked one commit, and the sealed `release` directory beside it."""
     data = decode((directory / "qualified.json").read_bytes())
     tag, commit = data["tag"], data["commit"]
-    check(data["v"] == 1 and re.fullmatch(TAG, tag) and tag_class(tag) == "canary"
+    check(data["schema"] == 3 and re.fullmatch(TAG, tag) and tag_class(tag) == "canary"
           and re.fullmatch(r"[0-9a-f]{40}", commit) and tag.endswith(".g" + commit[:7])
           and data["published_at"] == rolling_instant(tag), "canary receipt disagrees with its tag")
     release = directory / "release"
@@ -314,11 +314,15 @@ def canary_evidence(directory):
     for name, digest in sums.items():
         path = release / name
         check(not path.is_symlink() and path.is_file() and sha(path) == digest, f"{name} differs from SHA256SUMS")
-    entries, used = hosts(tag, commit, release, sums, data["hosts"])
+    receipts = {entry["host"]: entry["sha256"] for entry in data["hosts"]}
+    check(receipts.keys() == LINUX, "canary requires both Linux hosts")
+    entries, used = hosts(tag, commit, release, sums, receipts)
     # A rolling inventory is the host archives and their helpers; it has no fixtures.
-    check(used - {f"hirsel-fixtures-{tag}-{host}.tar.gz" for host in data["hosts"]} == sums.keys(),
+    check(used - {f"hirsel-fixtures-{tag}-{host}.tar.gz" for host in receipts} == sums.keys(),
           "unrecognized or absent canary assets")
-    return payload(tag, commit, rolling_instant(tag), data["sums_sha256"], entries)
+    expected = payload(tag, commit, rolling_instant(tag), data["sums_sha256"], entries)
+    check(data == expected, "canary evidence differs from the qualified candidate")
+    return data
 
 
 def canary_mode(argv):

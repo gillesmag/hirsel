@@ -100,7 +100,7 @@ def first_errors(text):
     return list(dict.fromkeys(found))[:20]
 
 
-def classify_verdicts(selected, returncode, output, build_report, event_records):
+def classify_verdicts(selected, returncode, output, build_report, event_records, *, require_execution):
     """Combine Buck2 build-report and event-log records into per-target verdicts."""
     canonical = [canonical_label(target) for target in selected]
     verdicts = {label: "unknown" for label in canonical}
@@ -120,7 +120,12 @@ def classify_verdicts(selected, returncode, output, build_report, event_records)
     for name, record in event_records or ():
         label = canonical_label(name)
         if label in verdicts:
-            by_target.setdefault(label, []).append(record.get("status") if isinstance(record, dict) else None)
+            status = record.get("status") if isinstance(record, dict) else None
+            if require_execution and status == PASS:
+                run = record.get("provenance", {})
+                if run.get("execution") != "fresh" or not run.get("command_succeeded"):
+                    status = None
+            by_target.setdefault(label, []).append(status)
 
     for label in canonical:
         if label in build_failed:
@@ -249,7 +254,8 @@ def main(argv=None):
                 done_output = (done.stdout or "") + f"\nfull-tests: event log decode failed: {error}\n"
             else:
                 done_output = done.stdout or ""
-            verdicts, errors = classify_verdicts(targets, done.returncode, done_output, build_report, event_records)
+            verdicts, errors = classify_verdicts(targets, done.returncode, done_output, build_report,
+                                                 event_records, require_execution=args.shard is None)
             write_json(args.verdict_report, {
                 "shard": shard_label,
                 "total_targets": len(all_targets),
@@ -261,6 +267,9 @@ def main(argv=None):
             })
         if done.returncode:
             raise SystemExit(done.returncode)
+        incomplete = [name for name, result in verdicts.items() if result != "pass"]
+        if args.shard is None and incomplete:
+            raise SystemExit("full-tests: no passing execution for " + ", ".join(incomplete))
     else:
         subprocess.run([*command, *targets], cwd=ROOT, check=True)
 

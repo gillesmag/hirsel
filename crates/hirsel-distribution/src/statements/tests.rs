@@ -112,3 +112,63 @@ fn signed_release_fixture_table() {
         }
     }
 }
+
+#[test]
+fn signer_and_reader_require_the_class_evidence() {
+    use serde_json::{Value, json};
+    use sha2::{Digest as _, Sha256};
+
+    let corpus: Corpus = serde_json::from_str(include_str!("fixtures/corpus.json")).unwrap();
+    let root = b64(&corpus.root).unwrap().try_into().unwrap();
+    for (class, label, grants) in [
+        ("canary", "rolling", "keys-rolling"),
+        ("pre", "record", "keys-pre-only"),
+    ] {
+        let trust = Trust::update(&root, corpus.inputs[grants].as_bytes(), 0).unwrap();
+        let seed = Sha256::digest(format!("Hirsel v2 public fixture {label}"));
+        let key = Ed25519KeyPair::from_seed_unchecked(&seed).unwrap();
+        let valid = &corpus.record_expectations[&format!("{class}-release")];
+        let tag = valid["tag"].as_str().unwrap().parse().unwrap();
+        let sign =
+            |value: &Value| sign_record(&trust, &key, &serde_json::to_vec(value).unwrap(), &tag);
+        let signed = sign(valid).unwrap();
+        trust.record(&signed, &tag, None).unwrap();
+
+        let refuse = |bad: Value| {
+            assert!(sign(&bad).is_err(), "signed {bad}");
+            let envelope = seal(RECORD, &key, &serde_json::to_vec(&bad).unwrap()).unwrap();
+            assert!(
+                trust.record(&envelope, &tag, None).is_err(),
+                "accepted {bad}"
+            );
+        };
+        let mut old = valid.clone();
+        old["schema"] = json!(2);
+        old.as_object_mut().unwrap().remove("evidence");
+        refuse(old);
+        for field in valid["evidence"].as_object().unwrap().keys() {
+            let mut missing = valid.clone();
+            missing["evidence"].as_object_mut().unwrap().remove(field);
+            refuse(missing);
+            let mut failed = valid.clone();
+            failed["evidence"][field] = json!("failed");
+            refuse(failed);
+        }
+        if class == "canary" {
+            let mut full = valid.clone();
+            full["evidence"]["selected_tests"] = json!("passed");
+            refuse(full);
+            for (index, witness) in ["x86_64_install_run", "aarch64_install_run"]
+                .iter()
+                .enumerate()
+            {
+                let mut missing = valid.clone();
+                missing["hosts"].as_array_mut().unwrap().remove(index);
+                refuse(missing);
+                let mut stale = valid.clone();
+                stale["evidence"][witness] = valid["hosts"][1 - index]["sha256"].clone();
+                refuse(stale);
+            }
+        }
+    }
+}
