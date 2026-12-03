@@ -100,6 +100,46 @@ impl Images for Modules {
     }
 }
 
+#[test]
+fn first_packed_describe_runs_in_a_new_workdir() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = super::private_dir(dir.path().join("state")).unwrap();
+    let helper = dir.path().join("pack-host");
+    fs::write(
+        &helper,
+        "#!/bin/sh\n[ \"$1\" = --describe ] && printf '%s' \"$PWD\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+    let launcher =
+        Launcher::new(&state, Leader, || Ok(Modules(images(dir.path(), &[""])))).unwrap();
+    let mut rig = Rig { dir, launcher };
+    rig.bind();
+    rig.launcher.supervise_pack_host(helper, rig.work());
+
+    let workdir = state.join("new/deep/place");
+    assert!(!workdir.exists());
+    let child = role(Role::Describe(attempt(1)));
+    let mut events = rig.ask(launch(0, &workdir, Mode::Describe(attempt(1))));
+    let complete = |events: &[Event]| {
+        ended(events, &child)
+            || events
+                .iter()
+                .any(|e| matches!(e, Event::Refused(c, _) if *c == child))
+    };
+    if !complete(&events) {
+        events.extend(rig.until(complete));
+    }
+    let cwd = workdir
+        .canonicalize()
+        .map(|dir| dir.into_os_string().into_encoded_bytes());
+    assert!(
+        cwd.is_ok_and(|cwd| events.contains(&Event::Answered(child.clone(), cwd)))
+            && events.iter().any(|e| matches!(e, Event::Ended(c, end) if *c == child && end.status == Status::Code(0))),
+        "{events:?}"
+    );
+}
+
 /// An assembly with a Place module starts no process: the pack host is ordered to start
 /// it, and its lifecycle stream, stop and end carry the identity of a process child. An
 /// assembly without a module still runs as a process. A child the pack host never

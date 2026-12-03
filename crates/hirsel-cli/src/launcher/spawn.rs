@@ -694,6 +694,7 @@ fn spawn_packed_describe(
     pack_host: Option<&Path>,
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
+    std::fs::create_dir_all(workdir)?;
     let program = match pack_host {
         Some(path) => path.to_path_buf(),
         None => crate::operator_cli::installed("pack_host")
