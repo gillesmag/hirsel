@@ -10,6 +10,7 @@ mod sys {
         pub fn read(fd: i32, buffer: *mut std::ffi::c_void, count: usize) -> isize;
         pub fn close(fd: i32) -> i32;
         pub fn ioctl(fd: i32, request: usize, ...) -> i32;
+        pub fn sched_getcpu() -> i32;
     }
     #[cfg(target_arch = "x86_64")]
     pub const PERF_EVENT_OPEN: i64 = 298;
@@ -27,7 +28,7 @@ impl InstructionCounter {
         let mut attr = [0u8; 136];
         attr[0..4].copy_from_slice(&0u32.to_ne_bytes()); // PERF_TYPE_HARDWARE
         attr[4..8].copy_from_slice(&136u32.to_ne_bytes());
-        attr[8..16].copy_from_slice(&1u64.to_ne_bytes()); // PERF_COUNT_HW_INSTRUCTIONS
+        attr[8..16].copy_from_slice(&instruction_event()?.to_ne_bytes());
         // read_format: TOTAL_TIME_ENABLED | TOTAL_TIME_RUNNING.
         attr[32..40].copy_from_slice(&3u64.to_ne_bytes());
         // pinned | exclude_kernel | exclude_hv.
@@ -126,4 +127,49 @@ impl Drop for InstructionCounter {
             sys::close(self.0);
         }
     }
+}
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn instruction_event() -> Result<u64, String> {
+    use std::{fs, path::Path};
+    const INSTRUCTIONS: u64 = 1; // PERF_COUNT_HW_INSTRUCTIONS
+    let pmus = Path::new("/sys/bus/event_source/devices");
+    let atom = pmus.join("cpu_atom");
+    let exists = atom
+        .try_exists()
+        .map_err(|error| format!("probe {}: {error}", atom.display()))?;
+    if !exists {
+        return Ok(INSTRUCTIONS);
+    }
+    // SAFETY: sched_getcpu takes no arguments and returns a CPU number or -1.
+    let cpu = unsafe { sys::sched_getcpu() };
+    let cpu = u32::try_from(cpu).map_err(|_| std::io::Error::last_os_error().to_string())?;
+    let read = |file: &Path| {
+        fs::read_to_string(file).map_err(|error| format!("read {}: {error}", file.display()))
+    };
+    for pmu in [pmus.join("cpu_core"), atom] {
+        let cpus = read(&pmu.join("cpus"))?;
+        if cpus.trim().split(',').any(|range| cpu_in_range(cpu, range)) {
+            let kind = read(&pmu.join("type"))?
+                .trim()
+                .parse::<u32>()
+                .map_err(|error| format!("invalid {} PMU type: {error}", pmu.display()))?;
+            // Linux's extended hardware events select a hybrid PMU in config[63:32].
+            return Ok(INSTRUCTIONS | (u64::from(kind) << 32));
+        }
+    }
+    Err(format!("no hybrid PMU owns CPU {cpu}"))
+}
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn cpu_in_range(cpu: u32, range: &str) -> bool {
+    let (first, last) = range.split_once('-').unwrap_or((range, range));
+    matches!((first.parse::<u32>(), last.parse::<u32>()), (Ok(first), Ok(last))
+        if (first..=last).contains(&cpu))
 }
