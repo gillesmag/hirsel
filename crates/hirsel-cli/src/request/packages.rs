@@ -288,31 +288,6 @@ pub(super) fn selected(
     Ok(selected.clone())
 }
 
-/// Check `request` over the explicit `--image` read from `path`, or else the
-/// installed std product. The package images [`images`] composes stack on
-/// the installed std product, as the toolchain's shipped images were checked.
-pub(super) fn base_image(
-    request: &mut hirsel_core_driver::CheckRequest,
-    explicit: Option<Arc<hirsel_core_driver::CoreImage>>,
-    path: Option<&Path>,
-    installed_std: Option<Arc<hirsel_core_driver::CoreImage>>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    if let Some(image) = explicit {
-        if !request.use_image(image)? {
-            return Err(format!(
-                "--image {} does not hold exactly this request's packages",
-                path.unwrap().display()
-            )
-            .into());
-        }
-    } else if let Some(image) = installed_std
-        && !request.use_image(image)?
-    {
-        return Err("installed std product does not match the bundled libraries".into());
-    }
-    Ok(())
-}
-
 /// The remote a `command` request may receive package images from: a build,
 /// run or test request's own. Every other request, as every platform host,
 /// reads no received image (PKG L50).
@@ -320,25 +295,55 @@ pub(super) fn image_remote<'a>(command: &str, remote: Option<&'a Remote>) -> Opt
     remote.filter(|_| matches!(command, "build" | "run" | "test"))
 }
 
-/// The request with its imaged packages read from their images (PKG §10),
-/// over the toolchain image; `None` when it selects none. The images the
-/// installed toolchain shipped are opened before the user's. `remote`, a
-/// build or test request's, may supply received images.
+/// Put `request` over its base image (an explicit `--image` or the installed
+/// std product) and compose its imaged packages on top (PKG §10). The images
+/// the installed toolchain shipped are opened before the user's. `remote`, a
+/// build, run or test request's, may supply received images.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn images(
     compiler: hirsel_core_ids::CompilerIdentity,
-    request: &hirsel_core_driver::CheckRequest,
-    owner: &hirsel_core_ids::PackageId,
+    request: &mut hirsel_core_driver::CheckRequest,
+    explicit: Option<Arc<hirsel_core_driver::CoreImage>>,
+    explicit_path: Option<&Path>,
+    installed_std: Option<Arc<hirsel_core_driver::CoreImage>>,
+    owner: Option<&hirsel_core_ids::PackageId>,
+    allow_package_images: bool,
     product: &Path,
     libraries: hirsel_core_driver::product::ProductLibraries,
     remote: Option<&Remote>,
     installed: Option<&hirsel_core_driver::installation::Installed>,
     meter: &mut hirsel_core_driver::Meter,
-) -> std::io::Result<Option<hirsel_core_driver::CheckRequest>> {
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(image) = explicit {
+        if owner.is_some() {
+            if !request.use_image(image)? {
+                return Err(format!(
+                    "--image {} does not hold exactly this request's packages",
+                    explicit_path.unwrap().display()
+                )
+                .into());
+            }
+        } else if !request.use_image(Arc::clone(&image))? {
+            // An explicit `--inputs` manifest may already omit the packages the
+            // `--image` supplies.
+            request.library = hirsel_core_driver::LibraryInput::Image(image);
+        }
+        return Ok(());
+    }
+    if let Some(image) = installed_std {
+        let matched = request.use_image(image)?;
+        if !matched && owner.is_some() {
+            return Err("installed std product does not match the bundled libraries".into());
+        }
+    }
+    if !allow_package_images {
+        return Ok(());
+    }
     let imaged = |package: &hirsel_core_resolve::PackageManifest| {
-        &package.package != owner && hirsel_core_driver::image::has_image(package)
+        owner != Some(&package.package) && hirsel_core_driver::image::has_image(package)
     };
     if !request.inputs.packages.iter().any(imaged) {
-        return Ok(None);
+        return Ok(());
     }
     let mut composed = hirsel_core_driver::Driver::prepare_package_product(
         compiler,
@@ -355,7 +360,7 @@ pub(super) fn images(
         checked: &shipped,
         produced: &request.store.join("images"),
     };
-    Ok(hirsel_core_driver::image::use_package_images(
+    if hirsel_core_driver::image::use_package_images(
         compiler,
         &mut composed,
         owner,
@@ -363,5 +368,10 @@ pub(super) fn images(
         remote,
         meter,
     )?
-    .map(|_| composed))
+    .is_some()
+    {
+        *request = composed;
+        meter.result.image_selection = Some("image used: package images".into());
+    }
+    Ok(())
 }

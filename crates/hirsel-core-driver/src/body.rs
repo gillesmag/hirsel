@@ -36,6 +36,13 @@ pub(crate) struct IrSource {
     pub store: Store,
     pub reader: Option<Arc<hirsel_core_ids::published::Reader>>,
 }
+impl DefinitionProduct {
+    pub(crate) fn rebind_ir_store(&mut self, store: &Store) {
+        if let Some(source) = &mut self.ir_source {
+            source.store = store.clone();
+        }
+    }
+}
 /// The hash a body record's module part would have, for a module no
 /// record carries: an instance's materialized body, serialized into
 /// `scratch`, which a caller reuses across modules. A stream into the

@@ -140,7 +140,7 @@ fn bounded_numeric_package_artifacts() {
         let used = crate::image::use_package_images(
             hirsel_compiler_id::IDENTITY,
             &mut r,
-            &member,
+            Some(&member),
             &crate::image::ImageStores {
                 checked: &[],
                 produced: &law.path("images"),

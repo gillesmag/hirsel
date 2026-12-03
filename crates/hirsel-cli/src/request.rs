@@ -536,7 +536,7 @@ fn run_compiler_request(
     }
     let mut manifest_runs = None;
     let mut refusal_cases = Vec::new();
-    let mut test_owner = None;
+    let mut package_owner = None;
     let mut request = if let Some(manifest) = manifest {
         CheckRequest {
             inputs: serde_json::from_slice::<CorpusManifest>(&std::fs::read(&manifest)?)?,
@@ -545,9 +545,7 @@ fn run_compiler_request(
                 _ => PathBuf::from("."),
             }),
             store,
-            library: image
-                .clone()
-                .map_or(LibraryInput::Sources, LibraryInput::Image),
+            library: LibraryInput::Sources,
             entry: None,
         }
     } else if inspect_library.is_some() {
@@ -561,7 +559,7 @@ fn run_compiler_request(
                 dir.as_deref().ok_or("missing package directory")?,
             )?,
         };
-        test_owner = Some(app.package.package.clone());
+        package_owner = Some(app.package.package.clone());
         manifest_runs = app.tests.take();
         refusal_cases = std::mem::take(&mut app.refusal_cases);
         app.program_grants(command, &mut grants)?;
@@ -622,27 +620,24 @@ fn run_compiler_request(
         driver.select_prepared_library(install, &target, &mut request)?;
     }
     let sources = hirsel_core_driver::SourceFiles::of(&request, diagnostic_paths);
-    if let Some(owner) = &test_owner {
-        packages::base_image(&mut request, image, image_path.as_deref(), installed_std)?;
-        if image_path.is_none()
-            && request.manifest.is_some()
-            && !(source_core || source_std)
-            && let Some(composed) = packages::images(
-                compiler,
-                &request,
-                owner,
-                &core_product
-                    .clone()
-                    .unwrap_or_else(|| request.store.join("products")),
-                ProductLibraries::for_request(source_tree, source_std),
-                packages::image_remote(command, remote.as_deref()),
-                installed.as_ref(),
-                &mut meter,
-            )?
-        {
-            request = composed;
-            meter.result.image_selection = Some("image used: package images".into());
-        }
+    if command != "image" && inspect_library.is_none() {
+        let product = core_product
+            .clone()
+            .unwrap_or_else(|| request.store.join("products"));
+        packages::images(
+            compiler,
+            &mut request,
+            image,
+            image_path.as_deref(),
+            installed_std,
+            package_owner.as_ref(),
+            !(source_core || source_std),
+            &product,
+            ProductLibraries::for_request(source_tree, source_std),
+            packages::image_remote(command, remote.as_deref()),
+            installed.as_ref(),
+            &mut meter,
+        )?;
     }
     let foreign_replay = replay_command
         && request
@@ -781,7 +776,7 @@ fn run_compiler_request(
         }
         meter.trace_build = recipe_command && hirsel_core_driver::meter::trace::enabled();
         let checked = request.and_then(|request| {
-            if sdk_describe && let Some(package) = &test_owner {
+            if sdk_describe && let Some(package) = &package_owner {
                 let (checked, entry) = driver.check_for_sdk(request, package, &mut meter)?;
                 if let Some(entry) = entry {
                     selected_entry = Some(entry);
@@ -911,12 +906,12 @@ fn run_compiler_request(
     if test_command && accepted {
         let libraries = || ProductLibraries::for_request(source_tree, source_std);
         let refusals =
-            test_command::refusal_rows(&mut driver, case_base, libraries, &test_owner, json)?;
+            test_command::refusal_rows(&mut driver, case_base, libraries, &package_owner, json)?;
         let request = test_command::Request {
             refusals,
             product,
             runs: test_runs.expect("test run configuration"),
-            owner: test_owner,
+            owner: package_owner,
             filter: test_filter,
             exact: test_exact,
             options: native_options.expect("native test options"),

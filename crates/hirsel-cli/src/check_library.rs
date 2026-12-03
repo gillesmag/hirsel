@@ -163,7 +163,7 @@ fn check_library(
         files = hirsel_core_driver::image::use_package_images(
             compiler,
             &mut check_request,
-            &head_id.compiler_id(),
+            Some(&head_id.compiler_id()),
             &hirsel_core_driver::image::ImageStores {
                 checked: &checked,
                 produced: &produced,

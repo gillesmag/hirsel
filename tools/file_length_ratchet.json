@@ -62,11 +62,6 @@
     "raise_revision": 2,
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
-  "crates/hirsel-core-driver/src/lib.rs": {
-    "lines": 1001,
-    "raise_revision": 10,
-    "reason": "test-reach-read-once-6372"
-  },
   "crates/hirsel-core-driver/src/native.rs": {
     "lines": 1581,
     "raise_revision": 16,

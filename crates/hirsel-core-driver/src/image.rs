@@ -734,11 +734,18 @@ impl Driver {
         require_complete: bool,
         source_stamp: ContentHash,
     ) -> io::Result<(Arc<CheckProduct>, Option<Arc<CoreImage>>)> {
-        let ImageInput { request, stamps } = input;
+        let ImageInput {
+            mut request,
+            stamps,
+        } = input;
         let stamps = stamps.into_iter().collect();
         let mut inputs = request.inputs.clone();
-        let store_path = request.store.clone();
-        let product = self.check(request, meter)?;
+        // Check in a scratch store so the published image holds only its own
+        // reachable pages and body records (no program index or layer markers).
+        let store_path = std::mem::take(&mut request.store);
+        let scratch = tempfile::tempdir()?;
+        request.store = scratch.path().to_owned();
+        let mut product = self.check(request, meter)?;
         let Some(library) = product.library.clone() else {
             return Ok((product, None));
         };
@@ -746,6 +753,7 @@ impl Driver {
             return Ok((product, None));
         }
         let store = Store::cas_artifact(&store_path)?;
+        let checked = Store::cas_artifact(scratch.path())?;
         let mut files = Vec::new();
         let mut sources = Map::default();
         for file in &product.files {
@@ -764,10 +772,20 @@ impl Driver {
                 row: store.put(&encode(file.as_ref())?)?,
             });
         }
-        // Image bodies are the program's own body records, already published.
+        // Adopt only this image's reachable body records from the scratch check store.
         let mut definitions = Map::default();
         for (path, body) in &product.definitions {
+            if body.record != ContentHash::default() {
+                store.adopt(&checked, body.record)?;
+            }
             definitions.insert(path.clone(), body.record);
+        }
+        if let Some(owned) = Arc::get_mut(&mut product) {
+            for body in owned.definitions.values_mut() {
+                if let Some(body) = Arc::get_mut(body) {
+                    body.rebind_ir_store(&store);
+                }
+            }
         }
         let values = product.constant_values.published();
         let mut anchors = Map::default();

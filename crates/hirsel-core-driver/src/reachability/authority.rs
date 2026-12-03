@@ -7,12 +7,11 @@ mod declared;
 pub(crate) use card::{
     Card, Cards, Verdict, carried, carried_names, held_capabilities, holds_function, names,
 };
-pub(crate) use declared::Summary;
 #[cfg(test)]
-pub(crate) use declared::persisted;
+pub(crate) use declared::{SUMMARY_HITS, persisted};
 use std::collections::VecDeque;
 
-#[derive(Clone, Default, Eq, PartialEq)]
+#[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Node {
     /// The definitions this one calls, by id, in definition order.
     pub(crate) children: Vec<u32>,
@@ -387,30 +386,38 @@ pub(crate) fn collect(
     inputs: &CorpusManifest,
     cards: Option<&mut Cards>,
     tests: impl Iterator<Item = SourceId>,
-    cache: Option<(&mut Option<Summary>, ContentHash)>,
+    cache: Option<(&crate::Store, ContentHash)>,
 ) -> io::Result<Facts> {
     if !inputs.packages.iter().any(|p| p.namespace.is_some()) {
         return Ok(Facts::new());
     }
     let test_sources = test_sources(product, tests)?;
     let cache = cache
-        .map(|(prior, shape)| {
-            let foreign: Vec<_> = inputs
+        .map(|(store, shape)| {
+            let packages: Vec<_> = inputs
                 .packages
                 .iter()
                 .map(|p| {
                     (
                         &p.package,
+                        p.namespace.is_some(),
+                        &p.dependencies,
                         p.sources.iter().map(|s| s.foreign).collect::<Vec<_>>(),
                     )
                 })
                 .collect();
             let image = product.image.as_ref().map(|image| image.identity);
             crate::native::key(
-                "hirsel.dev-authority-context.v2",
-                &(shape, &test_sources, foreign, image),
+                "hirsel.authority-summary.v1",
+                &(
+                    product.compiler.checker().0,
+                    shape,
+                    &test_sources,
+                    packages,
+                    image,
+                ),
             )
-            .map(|key| (prior, key))
+            .map(|key| (store, key))
         })
         .transpose()?;
     declared::collect(

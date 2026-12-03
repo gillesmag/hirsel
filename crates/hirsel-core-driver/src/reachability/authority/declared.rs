@@ -277,7 +277,18 @@ fn solve(
     graph
 }
 
-pub(crate) struct Summary {
+#[cfg(test)]
+pub(crate) static SUMMARY_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[derive(Serialize, Deserialize)]
+struct StoredSummary {
+    key: ContentHash,
+    facts: Facts,
+    exports: BTreeMap<PackageId, Exports>,
+    bodies: Vec<(DefPath, ContentHash, Node, Dependencies)>,
+}
+
+struct Summary {
     key: ContentHash,
     facts: Facts,
     exports: BTreeMap<PackageId, Exports>,
@@ -285,13 +296,63 @@ pub(crate) struct Summary {
 }
 
 impl Summary {
+    fn from_stored(stored: StoredSummary) -> Self {
+        let bodies = stored
+            .bodies
+            .into_iter()
+            .map(|(path, record, node, dependencies)| {
+                (
+                    path,
+                    (
+                        record,
+                        Arc::new(Declaration {
+                            node,
+                            dependencies: Arc::new(dependencies),
+                            unread: false,
+                        }),
+                    ),
+                )
+            })
+            .collect();
+        Self {
+            key: stored.key,
+            facts: stored.facts,
+            exports: stored.exports,
+            bodies,
+        }
+    }
+
+    fn to_stored(&self) -> StoredSummary {
+        let bodies = self
+            .bodies
+            .iter()
+            .map(|(path, (record, declaration))| {
+                (
+                    path.clone(),
+                    *record,
+                    declaration.node.clone(),
+                    (*declaration.dependencies).clone(),
+                )
+            })
+            .collect();
+        StoredSummary {
+            key: self.key,
+            facts: self.facts.clone(),
+            exports: self.exports.clone(),
+            bodies,
+        }
+    }
+
     /// Record every declaration `source` read under its body's current
-    /// record. False when a read body has no record to key it by or could
-    /// not be read.
+    /// record. False when any read body could not be read or a non-imaged
+    /// body has no record to key it by.
     fn absorb(&mut self, source: Source<'_>) -> bool {
         for (path, declaration) in source.declarations {
+            if declaration.unread {
+                return false;
+            }
             if let Some(body) = source.product.definitions.get(&path) {
-                if body.record == ContentHash::default() || declaration.unread {
+                if body.record == ContentHash::default() {
                     return false;
                 }
                 self.bodies.insert(path, (body.record, declaration));
@@ -300,11 +361,12 @@ impl Summary {
         true
     }
 
-    /// Whether a body changed declaration since the summary, with
-    /// unchanged bodies moved to their current records. None when a
-    /// remembered body is gone or has no record.
-    fn refresh(&mut self, source: &mut Source<'_>) -> Option<bool> {
+    /// Whether a body changed declaration since the summary, and whether any
+    /// body moved to a newer record while keeping its declaration. None when a
+    /// remembered body is gone, unread, or has no record.
+    fn refresh(&mut self, source: &mut Source<'_>) -> Option<(bool, bool)> {
         let mut changed = false;
+        let mut updated = false;
         for (path, (record, declaration)) in &mut self.bodies {
             let body = source.product.definitions.get(path)?;
             if *record == body.record {
@@ -314,11 +376,15 @@ impl Summary {
                 return None;
             }
             let current = source.body(path);
+            if current.unread {
+                return None;
+            }
             changed |= current != *declaration;
             *record = body.record;
             *declaration = current;
+            updated = true;
         }
-        Some(changed)
+        Some((changed, updated))
     }
 }
 
@@ -327,7 +393,7 @@ pub(super) fn collect(
     inputs: &CorpusManifest,
     cards: Option<&mut Cards>,
     test_sources: &BTreeSet<SourceId>,
-    cache: Option<(&mut Option<Summary>, ContentHash)>,
+    cache: Option<(&crate::Store, ContentHash)>,
     links: Links<'_>,
 ) -> io::Result<Facts> {
     let mut source = Source {
@@ -417,7 +483,7 @@ pub(super) fn collect(
         .filter(|_| cards.is_none())
         .map(|image| &image.authority);
     let cache = cache.filter(|_| cards.is_none() && product.accepted());
-    let Some((prior, key)) = cache else {
+    let Some((store, key)) = cache else {
         return Ok(collect_packages(
             &mut source,
             inputs,
@@ -426,21 +492,30 @@ pub(super) fn collect(
             imaged,
         ));
     };
+    let prior = store
+        .get_shared(key)?
+        .and_then(|bytes| crate::decode::<StoredSummary>(bytes.as_ref()))
+        .map(Summary::from_stored);
     let reuse = match prior {
         None => Err("authority/summary absent"),
         Some(summary) if summary.key != key => Err("authority/summary shape differs"),
         Some(summary) if summary.exports != exports => Err("authority/summary exports differ"),
-        Some(summary) => summary
+        Some(mut summary) => summary
             .refresh(&mut source)
-            .map(|changed| (summary, changed))
+            .map(|(changed, updated)| (summary, changed, updated))
             .ok_or("authority/summary body gone"),
     };
     if let Err(miss) = &reuse {
         crate::meter::trace::mark(*miss);
     }
-    if let Ok((summary, false)) = reuse {
+    if let Ok((summary, false, updated)) = reuse {
         crate::meter::trace::mark("authority/summary unchanged");
-        return Ok(summary.facts.clone());
+        #[cfg(test)]
+        SUMMARY_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if updated {
+            store.put_keyed_value(key, &summary.to_stored())?;
+        }
+        return Ok(summary.facts);
     }
     let facts = collect_packages(&mut source, inputs, None, &exports, imaged);
     crate::meter::trace::mark("authority/summary rebuilt");
@@ -450,12 +525,11 @@ pub(super) fn collect(
         exports,
         bodies: BTreeMap::new(),
     };
-    *prior = if summary.absorb(source) {
-        Some(summary)
+    if summary.absorb(source) {
+        store.put_keyed_value(key, &summary.to_stored())?;
     } else {
         crate::meter::trace::mark("authority/summary not kept: unrecorded body");
-        None
-    };
+    }
     Ok(facts)
 }
 

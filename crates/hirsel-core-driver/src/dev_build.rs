@@ -16,7 +16,6 @@ pub struct Session {
     pub(crate) signatures: hirsel_core_front::SignatureCache,
     pub(crate) rows: crate::reuse::FileRows,
     pub(crate) headers: crate::reuse::FileHeaders,
-    pub(crate) authority: Option<crate::reachability::authority::Summary>,
     pub(crate) declared: Option<(ContentHash, hirsel_core_front::Declared)>,
 }
 
@@ -33,7 +32,6 @@ impl Default for Session {
             bodies: None,
             rows: Default::default(),
             declared: None,
-            authority: None,
         }
     }
 }

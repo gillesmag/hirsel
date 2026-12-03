@@ -532,6 +532,72 @@ fn package_l57_an_installed_toolchain_reads_its_shipped_images() {
     assert_eq!(metrics["counters"]["body_keys"], 2);
 }
 
+/// L58. Non-test requests (`build --emit recipe`, `check`) compose shipped
+/// package images over the installed std product without re-lowering `store@1`,
+/// and produced core/std images hold only their own reachable records (no
+/// `program-index-v2` check byproducts).
+#[test]
+fn package_l58_non_test_requests_compose_shipped_package_images() {
+    let law = PackageLaw::new();
+    let compiler = installed_compiler(&law);
+    law.manifest(
+        "app",
+        "local/app",
+        "1.0.0",
+        r#"sources: [("main.hirsel", "main")],
+        dependencies: [("store", Toolchain(package: "store", major: 1, authority: []))],"#,
+    );
+    law.write(
+        "app/main.hirsel",
+        "fn schema(mut d: store.Declare) -> Result[(), store.Error] { Ok(()) }\n\
+         pub fn main() -> Result[(), Exit] { Ok(()) }\n",
+    );
+    let recipe = std::process::Command::new(&compiler)
+        .args([
+            "build",
+            "app",
+            "--emit",
+            "recipe",
+            "--code-store",
+            law.path("code-store").to_str().unwrap(),
+            "--metrics",
+            "recipe-metrics.json",
+            "--store",
+            law.path("compiler-store").to_str().unwrap(),
+        ])
+        .current_dir(law.dir.path())
+        .env("XDG_CACHE_HOME", law.path("cache"))
+        .output()
+        .unwrap();
+    assert!(
+        recipe.status.success(),
+        "{}",
+        String::from_utf8_lossy(&recipe.stderr)
+    );
+    let metrics: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(law.path("recipe-metrics.json")).unwrap()).unwrap();
+    assert_eq!(metrics["image_selection"], "image used: package images");
+    assert_eq!(metrics["counters"]["body_keys"], 2);
+
+    // Produced package images trim check byproducts: no program-index selection.
+    let lib = law.path("trimmed-core");
+    let (_, image) = crate::Driver::new(hirsel_compiler_id::IDENTITY)
+        .produce_image(
+            crate::CheckRequest::library_request(Some(&law.libraries), &lib).unwrap(),
+            &mut crate::Meter::new(false),
+        )
+        .unwrap();
+    let image = image.expect("produced core image");
+    let image_store = crate::store::Store::image(&image.store_root()).unwrap();
+    assert_eq!(
+        image_store
+            .selection(crate::check_index::SELECTION)
+            .unwrap(),
+        None,
+        "produced image store must not retain program-index check byproducts"
+    );
+}
+
 /// One `CheckLibrary` worker over a host's package image cache, as a
 /// platform host runs it: the installed compiler, its request on standard
 /// input, and the cache directory its images are opened from and written to.

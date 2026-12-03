@@ -966,8 +966,7 @@ impl Driver {
                 &resolution_inputs,
                 report_authority,
                 std::iter::empty(),
-                dev.as_mut()
-                    .map(|(build, _)| (&mut build.session.authority, authority_shape)),
+                (!produce).then_some((&store, authority_shape)),
             )?;
         }
         let result = Arc::new(result);

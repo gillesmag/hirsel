@@ -296,15 +296,8 @@ impl Installed {
             produced: &self.images(),
         };
         // No package of the request is its head: every toolchain package is imaged.
-        crate::image::use_package_images(
-            compiler,
-            &mut request,
-            &crate::package("std"),
-            &stores,
-            None,
-            meter,
-        )?
-        .map(|_| ())
-        .ok_or_else(|| io::Error::other("an installed toolchain package does not check"))
+        crate::image::use_package_images(compiler, &mut request, None, &stores, None, meter)?
+            .map(|_| ())
+            .ok_or_else(|| io::Error::other("an installed toolchain package does not check"))
     }
 }

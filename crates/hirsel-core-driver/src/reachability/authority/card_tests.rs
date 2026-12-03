@@ -115,3 +115,108 @@ fn persisted_declarations_solve_as_a_fresh_walk() {
     }
     assert!(controlled, "the corpus reaches an authority");
 }
+
+/// Persisted authority summaries reuse verified facts across separate Driver
+/// instances (separate processes) when a body edit preserves its authority
+/// declaration, and soundly invalidate when a body gains authority or a stored
+/// summary is damaged or forged.
+#[test]
+fn persisted_authority_summary_reuses_across_drivers_and_invalidates_soundly() {
+    use crate::reachability::authority::SUMMARY_HITS;
+    use crate::{CheckRequest, Driver, Meter, Store};
+    use hirsel_pkg::{
+        package_resolve::Resolution, package_store::PackageStore, package_workspace::Workspace,
+    };
+    use std::fs;
+    use std::sync::atomic::Ordering;
+
+    let tree = tempfile::tempdir().unwrap();
+    let root = tree.path();
+    let app = root.join("app");
+    let dep = root.join("dep");
+    let store_path = root.join("store");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(&dep).unwrap();
+    fs::write(
+        root.join("hirsel.hcfg"),
+        r#"pkg_v1.Workspace(members: ["app", "dep"])"#,
+    )
+    .unwrap();
+    fs::write(
+        dep.join("hirsel.hcfg"),
+        r#"pkg_v1.Package(name: "local/lib", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("lib.hirsel", "lib")], dependencies: [])"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("hirsel.hcfg"),
+        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [("lib", Path(package: "local/lib", major: 1, path: "../dep", authority: []))])"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("main.hirsel"),
+        "pub fn read(c: Clock) -> u64 { lib.value(c) }\n",
+    )
+    .unwrap();
+
+    let run = |lib_source: &str| {
+        fs::write(dep.join("lib.hirsel"), lib_source).unwrap();
+        let workspace = Workspace::discover(&app).unwrap().unwrap();
+        let member = workspace.selected().unwrap().clone();
+        let resolved = Resolution::resolve(
+            workspace,
+            PackageStore::new(Some(root.join("packages"))).unwrap(),
+            false,
+        )
+        .unwrap();
+        let pkg = resolved.package_dir(&member, false, || Ok(None)).unwrap();
+        let mut request = CheckRequest::from_app(pkg, None, &store_path).unwrap();
+        request.entry = None;
+        let result =
+            Driver::new(hirsel_compiler_id::IDENTITY).check(request, &mut Meter::new(false));
+        let _ = crate::store::commit_all();
+        result
+    };
+
+    // 1. Cold check populates the persistent authority summary in `store`.
+    let first = run("pub fn value(c: Clock) -> u64 { 1u64 }\n").unwrap();
+    assert!(first.accepted());
+
+    // 2. Body edit preserving authority declaration hits the persisted summary
+    //    from a fresh Driver instance (no in-process dev session).
+    let hits_before = SUMMARY_HITS.load(Ordering::Relaxed);
+    let second = run("pub fn value(c: Clock) -> u64 { let x = 2u64; x }\n").unwrap();
+    assert!(second.accepted());
+    assert_eq!(second.authority_facts(), first.authority_facts());
+    assert!(
+        SUMMARY_HITS.load(Ordering::Relaxed) > hits_before,
+        "fresh Driver must reuse the persisted authority summary when declarations are unchanged"
+    );
+
+    // 3. Body edit introducing ungranted Clock authority invalidates and refuses.
+    let refused = run("pub fn value(c: Clock) -> u64 { host.wall_ms(c) }\n")
+        .err()
+        .expect("body gaining ungranted Clock must be refused");
+    assert!(
+        refused.to_string().contains("Clock"),
+        "expected Clock refusal, got: {refused}"
+    );
+
+    // 4. Damaged or forged records in the store are never trusted as valid summaries.
+    let third = run("pub fn value(c: Clock) -> u64 { 3u64 }\n").unwrap();
+    assert!(third.accepted());
+    let store = Store::cas(&store_path).unwrap();
+    for key in store.record_keys().unwrap() {
+        let _ = store.damage(crate::store::kind::RECORD, key, |bytes| {
+            if let Some(last) = bytes.last_mut() {
+                *last ^= 0xff;
+            }
+        });
+    }
+    let refused_after_damage = run("pub fn value(c: Clock) -> u64 { host.mono_ns(c) }\n")
+        .err()
+        .expect("damaged summary must never suppress Clock refusal");
+    assert!(
+        refused_after_damage.to_string().contains("Clock"),
+        "expected Clock refusal after damage, got: {refused_after_damage}"
+    );
+}

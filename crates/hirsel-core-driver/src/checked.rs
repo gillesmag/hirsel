@@ -421,7 +421,7 @@ pub(super) fn finish_authority(
     resolution_inputs: &CorpusManifest,
     report_authority: bool,
     tests: impl Iterator<Item = hirsel_core_resolve::SourceId>,
-    cache: Option<(&mut Option<reachability::authority::Summary>, ContentHash)>,
+    cache: Option<(&crate::Store, ContentHash)>,
 ) -> io::Result<CheckProduct> {
     let mut cards = std::mem::take(&mut result.authority_cards);
     match reachability::authority::collect(

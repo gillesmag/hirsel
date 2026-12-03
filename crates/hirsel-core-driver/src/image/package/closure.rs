@@ -234,9 +234,9 @@ impl Images<'_> {
 }
 
 /// Give `request` the checked images of its imaged packages other than
-/// `member`, composed over its toolchain image (PKG §10). Each is opened by
-/// key from `stores`; a miss is produced there, children first. Only with
-/// `remote`, a build or test request's, does it read or produce an image
+/// `member` (when named), composed over its toolchain image (PKG §10). Each is
+/// opened by key from `stores`; a miss is produced there, children first. Only
+/// with `remote`, a build or test request's, does it read or produce an image
 /// resting on a received one: every other caller uses only images this host
 /// checked or its toolchain shipped. The reply is the number of source files
 /// checked to produce the images that missed. A refused package or a package
@@ -245,7 +245,7 @@ impl Images<'_> {
 pub fn use_package_images(
     compiler: hirsel_core_ids::CompilerIdentity,
     request: &mut CheckRequest,
-    member: &PackageId,
+    member: Option<&PackageId>,
     stores: &ImageStores<'_>,
     remote: Option<&crate::store::remote::Remote>,
     meter: &mut Meter,
@@ -259,7 +259,7 @@ pub fn use_package_images(
         .inputs
         .packages
         .iter()
-        .filter(|p| &p.package != member && has_image(p))
+        .filter(|p| member != Some(&p.package) && has_image(p))
         .map(|p| p.package.clone())
         .collect();
     if imaged.is_empty() || toolchain.composition.is_some() {
