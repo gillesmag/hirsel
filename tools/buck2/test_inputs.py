@@ -68,6 +68,7 @@ TEST_FILES_ENV = {
         "HIRSEL_PLACE_TEST_NODE": "//tools/buck2:sdk-node[bin/node]",
         "HIRSEL_PLACE_TEST_INSTALL": "//:place-test-install",
         "HIRSEL_PLACE_TEST_HOST": "//:toolchain-helpers[platform_main]",
+        "HIRSEL_PACK_HOST_TEST_HELPER": "//:hirsel-cli-bin-hirsel-pack-host",
     },
     "hirsel-pack-test-pack_export_abi": {
         "HIRSEL_PACK_TEST_TOOLCHAIN": "//:hirsel-toolchain-base",

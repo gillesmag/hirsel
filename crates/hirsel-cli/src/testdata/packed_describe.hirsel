@@ -1,0 +1,37 @@
+fn answer(take value: u64) -> Result[u64, Capacity] {
+    Ok(value + 1u64)
+}
+
+fn register(mut registry: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
+    runner.compute(mut registry, code.describe(answer), 65536u64, runner.DEFAULT_STEPS)
+}
+
+fn schema(mut _declaration: store.Declare) -> Result[(), store.Error] {
+    Ok(())
+}
+
+pub fn main(clock: Clock, seed: places.Seed, args: Args) -> Result[(), Exit] {
+    let Some(_) = runner.launch_factory(clock, code.describe(register), code.describe(schema),
+        code.describe(serve))? else {
+        return Ok(())
+    }
+    serve(clock, seed, args)
+}
+
+pub fn early(clock: Clock, seed: places.Seed, a: Args) -> Result[(), Exit] {
+    if args.len(a) == 0u64 {
+        return Error(Exit(status: 63u8))
+    }
+    let Some(_) = runner.launch_factory(clock, code.describe(register), code.describe(schema),
+        code.describe(serve))? else {
+        return Ok(())
+    }
+    serve(clock, seed, a)
+}
+
+fn serve(_clock: Clock, seed: places.Seed, _args: Args) -> Result[(), Exit] {
+    if places.seed_bytes(seed) != b"real seed" {
+        return Error(Exit(status: 64u8))
+    }
+    Error(Exit(status: 65u8))
+}

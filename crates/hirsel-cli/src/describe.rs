@@ -4,7 +4,7 @@ use std::{
     io::{self, Read},
     os::{fd::AsRawFd, unix::process::CommandExt},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
 
@@ -13,18 +13,28 @@ pub const PLACE_CAPACITY_ERR_LEN: u64 = 4 + 8 + 8;
 
 #[derive(Debug)]
 pub enum DescribeError {
-    PlaceTimedOut,
+    PlaceTimedOut { status: ExitStatus, stderr: Vec<u8> },
     PlaceError(Vec<u8>),
-    FailedExit(Option<i32>),
+    FailedExit { status: ExitStatus, stderr: Vec<u8> },
     ResponseTooLarge,
     Io(io::Error),
 }
 impl fmt::Display for DescribeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::PlaceTimedOut => f.write_str("PlaceTimedOut"),
             Self::PlaceError(_) => f.write_str("place registration failed"),
-            Self::FailedExit(status) => write!(f, "describe child failed: {status:?}"),
+            Self::PlaceTimedOut { status, stderr } | Self::FailedExit { status, stderr } => {
+                let reason = match self {
+                    Self::PlaceTimedOut { .. } => "PlaceTimedOut",
+                    _ => "describe child failed",
+                };
+                write!(f, "{reason} ({status})")?;
+                let stderr = String::from_utf8_lossy(stderr);
+                if !stderr.trim().is_empty() {
+                    write!(f, ": {}", stderr.trim_end())?;
+                }
+                Ok(())
+            }
             Self::ResponseTooLarge => f.write_str("describe response exceeds n_place"),
             Self::Io(error) => error.fmt(f),
         }
@@ -117,7 +127,7 @@ pub(crate) fn describe_packed_module(
         .arg(n_place.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
+        .stderr(Stdio::piped());
     run_bounded(command, n_place, timeout)
 }
 
@@ -199,6 +209,16 @@ fn child(
     run_bounded(command, n_place, timeout)
 }
 
+fn nonblocking(pipe: &impl AsRawFd) -> io::Result<i32> {
+    let fd = pipe.as_raw_fd();
+    // SAFETY: this borrowed pipe remains live while its flags change.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(fd)
+}
+
 fn run_bounded(
     mut command: Command,
     n_place: u64,
@@ -218,19 +238,47 @@ fn run_bounded(
         reaped: false,
     };
     let mut stdout = owner.child.stdout.take().expect("piped child stdout");
-    let fd = stdout.as_raw_fd();
-    // SAFETY: this owned pipe remains live through polling; only its flags change.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err(io::Error::last_os_error().into());
-    }
+    let fd = nonblocking(&stdout)?;
+    let mut stderr = owner.child.stderr.take();
+    let mut stderr_fd = stderr.as_ref().map(nonblocking).transpose()?.unwrap_or(-1);
+    let mut diagnostics = Vec::new();
     let mut output = Vec::new();
     let mut status = None;
     let mut eof = false;
     let mut scratch = [0; 8192];
     loop {
         if Instant::now() >= deadline {
-            return Err(DescribeError::PlaceTimedOut);
+            if !owner.reaped {
+                let _ = owner.child.kill();
+            }
+            let status = owner.child.wait()?;
+            owner.reaped = true;
+            return Err(DescribeError::PlaceTimedOut {
+                status,
+                stderr: diagnostics,
+            });
+        }
+        if stderr_fd >= 0 {
+            match stderr
+                .as_mut()
+                .expect("piped child stderr")
+                .read(&mut scratch)
+            {
+                Ok(0) => stderr_fd = -1,
+                Ok(count) => {
+                    let room = scratch.len() - diagnostics.len();
+                    diagnostics.extend_from_slice(&scratch[..count.min(room)]);
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                    ) =>
+                {
+                    ()
+                }
+                Err(error) => return Err(error.into()),
+            }
         }
         if !eof {
             match stdout.read(&mut scratch) {
@@ -254,24 +302,39 @@ fn run_bounded(
             status = owner.child.try_wait()?;
             owner.reaped = status.is_some();
         }
-        if eof && let Some(status) = status {
+        if eof
+            && stderr_fd < 0
+            && let Some(status) = status
+        {
             return match status.code() {
                 Some(0) => Ok(output),
-                Some(2) => Err(DescribeError::PlaceError(output)),
-                code => Err(DescribeError::FailedExit(code)),
+                Some(2) if stderr.is_none() || !output.is_empty() => {
+                    Err(DescribeError::PlaceError(output))
+                }
+                _ => Err(DescribeError::FailedExit {
+                    status,
+                    stderr: diagnostics,
+                }),
             };
         }
         let wait = deadline
             .saturating_duration_since(Instant::now())
             .min(Duration::from_millis(10))
             .as_millis() as i32;
-        let mut poll = libc::pollfd {
-            fd: if eof { -1 } else { fd },
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: poll borrows one initialized descriptor entry, at most 10 ms.
-        if unsafe { libc::poll(&mut poll, 1, wait) } < 0 {
+        let mut poll = [
+            libc::pollfd {
+                fd: if eof { -1 } else { fd },
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: stderr_fd,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        // SAFETY: poll borrows the two initialized descriptors for at most 10 ms.
+        if unsafe { libc::poll(poll.as_mut_ptr(), 2, wait) } < 0 {
             let error = io::Error::last_os_error();
             if error.kind() != io::ErrorKind::Interrupted {
                 return Err(error.into());
@@ -289,6 +352,33 @@ mod tests {
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         path
+    }
+
+    #[test]
+    fn packed_describe_reports_child_stderr_and_status() {
+        let root = tempfile::tempdir().unwrap();
+        let script = script(
+            root.path(),
+            "printf 'describe diagnostic\\n' >&2; if [ \"$1\" = fail ]; then exit 70; fi; exec sleep 10",
+        );
+        for mode in ["fail", "timeout"] {
+            let mut command = Command::new(&script);
+            command
+                .arg(mode)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let error = run_bounded(command, 4096, Duration::from_secs(1)).unwrap_err();
+            let message = error.to_string();
+            assert!(message.contains("describe diagnostic"), "{message}");
+            if mode == "fail" {
+                assert!(message.contains("exit status: 70"), "{message}");
+            } else {
+                assert!(
+                    message.contains("PlaceTimedOut") && message.contains("signal: 9"),
+                    "{message}"
+                );
+            }
+        }
     }
     #[test]
     fn place_run_bounded_kills_and_reaps_after_stdout_closes() {
@@ -310,7 +400,7 @@ mod tests {
                 None,
                 &exec,
             ),
-            Err(DescribeError::PlaceTimedOut)
+            Err(DescribeError::PlaceTimedOut { .. })
         ));
         assert!(start.elapsed() < Duration::from_secs(1));
         let pid = std::fs::read_to_string(&pid).unwrap();
@@ -353,3 +443,7 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "describe_packed_law.rs"]
+mod packed_law;

@@ -13,6 +13,15 @@ use std::process::Command;
 use std::time::Duration;
 
 #[test]
+fn packed_template_refuses_a_parent_directory_binding() {
+    let grants = ["Dir=../escape".to_owned()];
+    assert!(matches!(
+        check_open_place_grants(&grants, &grants, &["../escape".to_owned()]),
+        Err(Failure::Denied(why)) if why.contains("Dir=.")
+    ));
+}
+
+#[test]
 fn packed_open_place_serves_with_store_authority_only() {
     packed_open_place_serves("cranelift", false);
 }

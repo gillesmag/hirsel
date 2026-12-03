@@ -8,6 +8,8 @@ use hirsel_native_link::module_link;
 #[path = "place_image/runtime.rs"]
 mod runtime;
 pub use runtime::read_serve_services;
+#[path = "place_image/describe.rs"]
+mod describe;
 
 impl CheckProduct {
     pub fn has_placement(&self) -> bool {

@@ -143,10 +143,14 @@ impl Hub<'_> {
         )
         .ok_or_else(|| Failure::GateLost("describe was cancelled".into()))??;
         if !got.status.success() {
-            return Err(Failure::Invalid(format!(
-                "template describe ended with {}",
-                got.status
-            )));
+            let mut reason = format!("template describe ended with {}", got.status);
+            let stderr = String::from_utf8_lossy(&got.stderr);
+            if !stderr.trim().is_empty() {
+                reason.push_str(": ");
+                reason.push_str(stderr.trim_end());
+            }
+            bounded::truncate_diagnostic(&mut reason, diagnostics_bytes as usize);
+            return Err(Failure::Invalid(reason));
         }
         Ok((image_bytes, got.stdout))
     }

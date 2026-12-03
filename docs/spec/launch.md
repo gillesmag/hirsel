@@ -203,6 +203,12 @@ and reports `PlaceTimedOut`; no generated output is written. The deadline
 covers entry through `main`, registration, encoding and child exit. Capacity,
 duplicate registration and timeout errors leave the output destination alone.
 
+For a Packed Place, `pack_host --describe` checks the module against its recipe
+and evaluates the admitted Serve entry in Describe mode. The launch metadata
+names the module digest and serving factory revision. It gives the entry
+inert capability designations, the requested Place allowance, and no serving
+startup record.
+
 The native launcher consumes the private prefix before constructing user `Args`. Every native
 executable recognises the same private options, place or not: `--hirsel-describe`<!-- doc-ref: external -->,
 `--hirsel-preview`<!-- doc-ref: external -->, `--hirsel-n-place=<bytes>`<!-- doc-ref: external -->, `--hirsel-wake`<!-- doc-ref: external -->,
