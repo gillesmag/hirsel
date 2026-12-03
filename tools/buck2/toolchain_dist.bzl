@@ -607,3 +607,46 @@ _store_retain = rule(
 def hirsel_store_retain(hirsel, **kwargs):
     _store_retain(hirsel = _arm_cross_dep(hirsel), llvm_libraries = _arm_cross_dep("toolchains//:llvm-libraries"),
                   target = _arm_cross_value("aarch64-unknown-linux-gnu"), **kwargs)
+    _store_retain_darwin_program(
+        name = kwargs["name"] + "-darwin-program",
+        hirsel = hirsel,
+        sources = kwargs["sources"],
+        runtime = "//:hirsel-core-rt-archives[" + APPLE_TARGETS["macos"]["triple"] + "]",
+    )
+
+def _store_retain_darwin_program_impl(ctx):
+    libraries = ctx.actions.symlinked_dir("retain-sources", {
+        source.short_path.removeprefix("core/"): source
+        for source in ctx.attrs.sources
+    })
+    llvm = ctx.attrs._llvm[DefaultInfo].default_outputs[0]
+    output = ctx.actions.declare_output("store-retain-program.a")
+    ctx.actions.run(
+        cmd_args("/bin/sh", "-c", SCRATCH_SH +
+                 'programs="$1"; compiler="$2"; product="$3"; libs="$4"; llvm="$5"; parts="$6"; runtime="$7"; out="$8"; target="$9"; ' +
+                 'python3 "$programs" store-retain-adapter "$compiler" "$product" "$libs" "$llvm/bin/llvm-ar" "$scratch" "$scratch/store.a" "$target" && ' +
+                 'exec python3 "$parts" --llvm "$llvm" --archive "$runtime" --native-archive "$scratch/store.a" --stripped "$out"', "sh",
+                 ctx.attrs._programs, ctx.attrs.hirsel[DefaultInfo].default_outputs[0], ctx.attrs._product,
+                 libraries, llvm, ctx.attrs._parts, ctx.attrs.runtime[DefaultInfo].default_outputs[0],
+                 output.as_output(), APPLE_TARGETS["macos"]["triple"],
+                 hidden = [ctx.attrs._hcfg] + ctx.attrs._hcfg_lib + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
+        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+        category = "store_retain_darwin_program",
+    )
+    return [DefaultInfo(default_output = output)]
+
+_store_retain_darwin_program = rule(
+    impl = _store_retain_darwin_program_impl,
+    attrs = {
+        "hirsel": attrs.dep(),
+        "sources": attrs.list(attrs.source()),
+        "runtime": attrs.dep(),
+        "_hcfg": attrs.source(default = "root//tools/toolchain-dist:hcfg.py"),
+        "_hcfg_lib": attrs.list(attrs.source(), default = _HCFG_LIB),
+        "_product": attrs.source(default = "root//tools/toolchain-dist:product.hcfg"),
+        "_programs": attrs.source(default = "root//tools/toolchain-dist:toolchain_programs.py"),
+        "_llvm": attrs.dep(default = "toolchains//:clang"),
+        "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
+        "_parts": attrs.source(default = "//tools/buck2:runtime_parts.py"),
+    },
+)

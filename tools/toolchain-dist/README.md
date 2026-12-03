@@ -254,7 +254,9 @@ images, the toolchain packages and the helpers in `libexec/hirsel/`. The last tw
 come from `toolchain_programs.py`, which Buck2's bundle runs too. The Mac's system
 linker links every host tool (`hirsel` and `libexec/hirsel/store_retain`) against the SDK.
 The link kit's stubs hold only the names a Hirsel program may import, so they link the
-programs the compiler builds and never a host tool. Every Mach-O is
+programs the compiler builds and never a host tool. The Store retain Darwin import
+law links the compiled Store adapter and Core runtime against those stubs. The
+sync ban also scans the full Rust Store retain host archive. Every Mach-O is
 built with `MACOSX_DEPLOYMENT_TARGET` from `link_kit.DARWIN_FLOOR` and carries an
 ad-hoc signature. The bundle includes `notices/` and `hirsel-build.json` with the
 version, compiler, core package and notice digests. Its crate notices cover the compiler,

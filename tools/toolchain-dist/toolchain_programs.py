@@ -151,14 +151,11 @@ def link_darwin_host(archive, objects, output):
                     '-o', output], check=True)
 
 
-def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, output, target=None):
+def store_retain_adapter(compiler, product, libraries, llvm_ar, work, output, target):
+    """Compile the Hirsel Store adapter shared by the host link and archive laws."""
     product = hcfg.product(product, compiler)
     store_root = store_tool_root(product)
     helpers = product['helpers']
-    if target is None:
-        environment = json.loads(subprocess.check_output([compiler, 'env', '--json']))
-        target = environment['target']
-    work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work, prefix='store-retain-') as directory:
         directory = Path(directory)
         staged = directory / 'libraries'
@@ -177,12 +174,21 @@ def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, outp
                         '--source-core', '--source-std', '--libraries', staged,
                         '--set', f'build.root_limit={store_root}', '--store', directory / 'cas',
                         '-o', objects], stdout=subprocess.DEVNULL, check=True)
-        native = directory / 'store.a'
         # Relative, fixed member names keep the link independent of the scratch path.
         (objects / 'members.rsp').write_text(''.join(f'{p.name}\n' for p in sorted(objects.glob('*.o'))))
         archive_format = 'darwin' if target.endswith('-darwin') else 'gnu'
-        subprocess.run([llvm_ar.resolve(), 'rcsD', f'--format={archive_format}', native.resolve(),
+        subprocess.run([llvm_ar.resolve(), 'rcsD', f'--format={archive_format}', output.resolve(),
                         '@members.rsp'], cwd=objects, check=True)
+
+
+def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, output, target=None):
+    if target is None:
+        environment = json.loads(subprocess.check_output([compiler, 'env', '--json']))
+        target = environment['target']
+    work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work, prefix='store-retain-link-') as directory:
+        native = Path(directory) / 'store.a'
+        store_retain_adapter(compiler, product, libraries, llvm_ar, work, native, target)
         if target.endswith('-darwin'):
             link_darwin_host(archive, [native], output)
         else:
@@ -277,5 +283,7 @@ if __name__ == '__main__':
         helper(*map(Path, args[:4]), args[4], Path(args[5]), *(args[6:7]))
     elif command == 'store-retain':
         store_retain(*map(Path, args[:8]), *(args[8:9]))
+    elif command == 'store-retain-adapter':
+        store_retain_adapter(*map(Path, args[:6]), args[6])
     else:
         sys.exit(f'toolchain_programs.py: unknown command {command}')

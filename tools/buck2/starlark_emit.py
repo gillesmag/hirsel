@@ -103,7 +103,8 @@ def static_archive_rule(package: dict, packages: dict, attrs: dict, fixture_deps
     archive = f"lib{attrs['crate']}.a"
     if name != "hirsel-core-rt":
         return call("hirsel_core_runtime_archives", name=f"{name}-archives",
-                    library=f"//:{name}", archive_name=archive)
+                    library=f"//:{name}", archive_name=archive,
+                    darwin_program="//:store-retain-darwin-program" if name == "hirsel-store-retain" else None)
     # The embed slot uses the host allocator.
     deps = declared_deps(package, packages)
     rules = []

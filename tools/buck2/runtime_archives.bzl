@@ -84,13 +84,17 @@ def hirsel_pic_staticlib(name, library):
     )
     _pic_staticlib(name = name, library = ":" + configured, visibility = ["PUBLIC"])
 
-def hirsel_core_runtime_archives(name, library, archive_name, shipped = True, embed = False, host_bundle = False):
+def hirsel_core_runtime_archives(name, library, archive_name, shipped = True, embed = False, host_bundle = False, darwin_program = None):
     """The Core runtime, in its own archive namespace on every runtime target.
 
     Use the library's Cargo-resolved dependencies. A test fixture's archives
     (`shipped = False`) link only into tests, so the Darwin import law, which
     holds what a shipped program may import, does not cover them; the Darwin
     sync ban covers every archive.
+
+    For a host archive, `darwin_program` is the separately compiled program
+    side linked with the runtime. Only the host link uses the Mac SDK. The
+    sync ban covers both link inputs.
     """
     platforms = EMBED_RUNTIME_TARGETS if embed else RUNTIME_TARGETS
     archives = {}
@@ -112,13 +116,13 @@ def hirsel_core_runtime_archives(name, library, archive_name, shipped = True, em
     if darwin:
         darwin_archives = [":" + name + "[" + runtime_target_key(triple) + "]" for triple in darwin]
         _darwin_sync_ban(
-            name = name + "-darwin-sync-ban", archives = darwin_archives,
+            name = name + "-darwin-sync-ban", archives = darwin_archives + ([darwin_program] if darwin_program else []),
             request = [str(value) for value in test_request("darwin-sync-ban")],
             exec_compatible_with = [budget_constraint(test_budget_name("darwin-sync-ban"))],
         )
         if shipped:
             _darwin_import_law(
-                name = name + "-darwin-import-law", archives = darwin_archives,
+                name = name + "-darwin-import-law", archives = [darwin_program] if darwin_program else darwin_archives,
                 request = [str(value) for value in test_request("darwin-import-law")],
                 exec_compatible_with = [budget_constraint(test_budget_name("darwin-import-law"))],
             )

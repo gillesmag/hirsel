@@ -432,6 +432,7 @@ def distribution_gates(out, call, Raw, reads, slots):
                             args=["--present", *adapted_citations_present(reads)],
                             data=["tools/tests/distribution_notices.py", TOOLCHAIN_MANIFEST, "//tools/toolchain-dist:build",
                                   "//tools/toolchain-dist:darwin_host.py", "//tools/toolchain-dist:darwin_foreign.py",
+                                  "//tools/toolchain-dist:toolchain_programs.py",
                                   "//tools/toolchain-dist:compute_smoke.py",
                                   "//tools/buck2/native-toolchain:link-kit-source",
                                   "//tools/buck2:apple_records.py", "//tools/buck2:generated.py",
