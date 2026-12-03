@@ -14,8 +14,6 @@ use hirsel_pkg::package_store::{Entry, PackageStore, fetch_https};
 use hirsel_pkg::package_workspace::{Edge, Workspace, archive_path, identity, read_manifest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 mod consent;
@@ -29,7 +27,8 @@ mod report;
 use hirsel_pkg::registry_select;
 
 use options::{Options, Source};
-use paths::{find_member, lock_scope, relative_to, root_relative};
+pub(crate) use paths::stage;
+use paths::{find_member, lock_scope_for, relative_to, root_relative};
 use report::{ClosureRow, Report};
 
 type Failure = Box<dyn std::error::Error>;
@@ -167,32 +166,6 @@ pub(crate) fn acquire_any(
     Ok((archive, Some(locator), len, Vec::new(), None))
 }
 
-pub(crate) fn stage(
-    directory: &File,
-    name: &str,
-    contents: &[u8],
-) -> io::Result<tempfile::NamedTempFile> {
-    let parent = fd_path(directory)?;
-    let mut temp = tempfile::NamedTempFile::new_in(&parent)?;
-    match fs::symlink_metadata(parent.join(name)) {
-        Ok(metadata) if metadata.is_file() => {
-            temp.as_file().set_permissions(fs::Permissions::from_mode(
-                metadata.permissions().mode() & 0o777,
-            ))?;
-        }
-        Ok(_) => {
-            return Err(io::Error::other(format!(
-                "{name} is not a regular directory entry"
-            )));
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    temp.write_all(contents)?;
-    temp.as_file().sync_all()?;
-    Ok(temp)
-}
-
 fn publish(
     temp: tempfile::NamedTempFile,
     directory: &File,
@@ -210,8 +183,21 @@ fn publish(
 }
 
 pub(crate) fn current_scope(cwd: &Path, scope: &File, command: &str) -> Result<Workspace, Failure> {
-    let workspace = Workspace::discover_for(cwd, false)?
-        .ok_or_else(|| format!("the workspace changed while hirsel {command} ran"))?;
+    current_scope_for(cwd, scope, command, false)
+}
+
+pub(crate) fn current_scope_for(
+    cwd: &Path,
+    scope: &File,
+    command: &str,
+    tolerant: bool,
+) -> Result<Workspace, Failure> {
+    let workspace = if tolerant {
+        Workspace::discover_for_workspace_add(cwd)?
+    } else {
+        Workspace::discover_for(cwd, false)?
+    }
+    .ok_or_else(|| format!("the workspace changed while hirsel {command} ran"))?;
     if identity(&workspace.root)? != identity(scope)? {
         return Err(format!("the workspace changed while hirsel {command} ran").into());
     }
@@ -254,6 +240,7 @@ pub(crate) enum Checkpoint {
 }
 
 /// Derives `hirsel.lock` from the committed manifests and commits it.
+#[allow(clippy::too_many_arguments)]
 fn settle(
     cwd: &Path,
     scope: &File,
@@ -262,12 +249,17 @@ fn settle(
     libraries: BTreeMap<Root, Library>,
     report: &mut Report,
     planned_lock: Option<&[u8]>,
+    tolerant: bool,
 ) -> Result<(PackageStore, BTreeMap<Root, Library>), Failure> {
-    let actual = current_scope(cwd, scope, "add")?;
+    let actual = current_scope_for(cwd, scope, "add", tolerant)?;
     if let Some((target, published, path)) = published
         && actual.captured_manifest(target)? != Some(published)
     {
         return Err(format!("{} changed while hirsel add ran", path.display()).into());
+    }
+    if actual.incomplete {
+        report.pending.retain(|path| path != Path::new(LOCK));
+        return Ok((store, libraries));
     }
     let resolved =
         Resolution::resolve_cached(actual, store, false, libraries, &mut report.fetched)?;
@@ -298,6 +290,7 @@ fn settle(
 }
 
 /// Publishes each changed manifest in order, deriving the lock after each.
+#[allow(clippy::too_many_arguments)]
 fn commit(
     cwd: &Path,
     scope: &File,
@@ -310,7 +303,8 @@ fn commit(
     checkpoint: &mut dyn FnMut(Checkpoint),
 ) -> Result<(), Failure> {
     let workspace_path = trial.workspace.directory.clone();
-    let current = current_scope(cwd, scope, "add")?;
+    let tolerant = before.incomplete;
+    let current = current_scope_for(cwd, scope, "add", tolerant)?;
     if !before.same_manifests(&current) || Lock::capture(&current)?.as_ref() != previous_lock {
         return Err(
             "a manifest or hirsel.lock changed while hirsel add ran; nothing was written".into(),
@@ -332,7 +326,9 @@ fn commit(
     let (mut store, mut libraries) = (trial.store, trial.libraries);
     let changing: Vec<_> = writes.iter().filter(|write| write.changes()).collect();
     if changing.is_empty() {
-        settle(cwd, scope, None, store, libraries, report, final_lock)?;
+        settle(
+            cwd, scope, None, store, libraries, report, final_lock, tolerant,
+        )?;
         return Ok(());
     }
     for (index, write) in changing.iter().enumerate() {
@@ -364,6 +360,7 @@ fn commit(
             libraries,
             report,
             final_lock.filter(|_| last),
+            tolerant,
         )?;
         if !last && !report.pending.iter().any(|p| p == Path::new(LOCK)) {
             report.pending.push(LOCK.into());
@@ -411,8 +408,8 @@ pub(crate) fn execute(
 ) -> Result<(), Failure> {
     receipt.add_intent(cwd, &invocation);
     let options = Options::read(invocation)?;
-    let scope = lock_scope(cwd)?;
-    let workspace = current_scope(cwd, &scope, "add")?;
+    let scope = lock_scope_for(cwd, options.workspace)?;
+    let workspace = current_scope_for(cwd, &scope, "add", options.workspace)?;
     receipt.target(
         &workspace.directory,
         workspace.member.as_ref().map(ToString::to_string),
@@ -483,7 +480,7 @@ fn add(
     }
     let member = selected.as_ref().map(|id| &workspace.members[id]);
     let shared = if options.workspace {
-        let declared = Manifest::parse(&root_captured.bytes, &root_manifest)?;
+        let declared = Manifest::parse_tolerant(&root_captured.bytes, &root_manifest)?;
         Some(declared.workspace.ok_or_else(|| {
             format!(
                 "{}: no workspace record; hirsel add does not create a workspace boundary",
@@ -629,13 +626,17 @@ fn add(
             _ => false,
         };
         if let Some(entry) = entry {
+            let removed = matches!(
+                entry,
+                Dependency::Toolchain(old) if toolchain_major(&old.name) != Some(old.major)
+            );
             let existing = match entry {
                 Dependency::Toolchain(id)
                 | Dependency::Member(id, ..)
                 | Dependency::Published(id, ..) => id,
                 Dependency::Inherited => unreachable!("workspace rows cannot inherit"),
             };
-            if *existing != id {
+            if !removed && *existing != id {
                 return Err(edit::alias_taken(
                     &root_manifest,
                     "workspace.dependencies",
@@ -835,7 +836,7 @@ fn add(
         .map(|write| (write.directory, &write.proposed))
         .collect();
     let overlay = workspace
-        .with_manifests(cwd, &edits, needs_package)?
+        .with_manifests_for(cwd, &edits, needs_package, options.workspace)?
         .ok_or("the workspace changed while hirsel add ran")?;
     let named_root = root.filter(|_| matches!(options.source, Source::Registry(_)));
     let trial = registry
@@ -871,9 +872,15 @@ fn add(
         }
         checked = Some(audit);
     }
-    let lock = Lock::compare_captured(&trial, Mode::UPDATE, old_lock.as_ref())?;
-    let baseline = workspace
-        .with_manifests(cwd, &[], false)?
+    let lock = if trial.workspace.incomplete {
+        Lock::unchanged(old_lock.as_ref())
+    } else {
+        Lock::compare_captured(&trial, Mode::UPDATE, old_lock.as_ref())?
+    };
+    let baseline = (!workspace.incomplete)
+        .then(|| workspace.with_manifests(cwd, &[], false))
+        .transpose()?
+        .flatten()
         .and_then(|before| {
             Resolution::resolve_cached(
                 before,
@@ -895,7 +902,10 @@ fn add(
         baseline.as_ref(),
     )?;
     // A changed non-toolchain binding changes its ceiling, so the check always runs.
-    if checked.is_none() && (plan.checks_authority || (!unchanged && ceiling.is_some())) {
+    if !trial.workspace.incomplete
+        && checked.is_none()
+        && (plan.checks_authority || (!unchanged && ceiling.is_some()))
+    {
         checked = Some(
             crate::package_audit::check(compiler, &trial, None)
                 .map_err(|error| EditFailure::negative("PackageCheckFailed", &error.to_string()))?,

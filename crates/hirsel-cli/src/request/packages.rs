@@ -203,6 +203,9 @@ pub(super) fn run(
             .with_library_root(libraries);
         let resolution = Resolution::resolve(workspace, store, offline)?;
         Lock::compare(&resolution, mode)?.commit(&resolution.workspace)?;
+        if invocation.command.name == "fetch" {
+            resolution.fetch_workspace_dependencies(offline)?;
+        }
     }
     launch::conclude_with_remote(Outcome::Exit(0), remote.as_deref())
 }

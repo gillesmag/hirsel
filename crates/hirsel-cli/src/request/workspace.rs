@@ -98,18 +98,55 @@ pub(super) fn run(
         .into());
     };
     // A root that is also a package is its own first member.
-    let members: Vec<String> = package
+    let mut members: Vec<String> = package
+        .as_ref()
         .map(|_| ".".to_owned())
         .into_iter()
         .chain(workspace.members)
         .collect();
+    let test_mode = invocation.command.name == "test";
+    if test_mode && !has_ad_hoc_test_root_limit(&invocation) {
+        members.retain(|member| member_has_tests(&root, member, package.as_ref()));
+    }
+    if members.is_empty() {
+        return conclude(Outcome::Exit(0));
+    }
+    let threads = if test_mode {
+        1
+    } else {
+        hirsel_guard::jobs().min(members.len())
+    };
     let pool = hirsel_guard::Pool {
-        threads: hirsel_guard::jobs().min(members.len()),
+        threads,
         stack: MEMBER_STACK,
     };
+    let (retain, pressure, remembered_links) =
+        test_memory_budget(hirsel_guard::limit().unwrap_or(hirsel_guard::DEFAULT_LIMIT));
+    struct MemoryGuard(bool);
+    impl Drop for MemoryGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                hirsel_core_driver::working_sets::serve_under(u64::MAX);
+                hirsel_core_driver::working_sets::sets().forget();
+                hirsel_core_driver::working_sets::release_unused_pages();
+            }
+        }
+    }
+    let _memory_guard = MemoryGuard(test_mode);
+    if test_mode {
+        hirsel_core_driver::working_sets::serve_under(pressure);
+    }
     let turn = Turn::default();
     let codes = hirsel_core_driver::working_sets::share_workspace(|| {
         hirsel_guard::in_order_on(pool, members.iter().enumerate().collect(), |(k, member)| {
+            if test_mode {
+                let mut sets = hirsel_core_driver::working_sets::sets();
+                sets.begin(hirsel_core_driver::working_sets::Input::Package(
+                    PathBuf::from(format!("{root}/{member}")),
+                    None,
+                ));
+                sets.fit(retain);
+            }
             let (code, session, printed) = run_member(compiler, &invocation, &root, member);
             // A test session stays on the thread that built it.
             let _turn = turn.wait(k);
@@ -119,7 +156,8 @@ pub(super) fn run(
             stdout.flush()?;
             drop(stdout);
             std::io::stderr().lock().write_all(&printed.err)?;
-            Ok::<_, std::io::Error>(match session {
+            drop(printed);
+            let code = match session {
                 Some(session) => match session.conclude() {
                     Ok(code) => code,
                     Err(error)
@@ -134,6 +172,7 @@ pub(super) fn run(
                         stdout.flush()?;
                         drop(stdout);
                         std::io::stderr().lock().write_all(&retry_printed.err)?;
+                        drop(retry_printed);
                         match retry_session {
                             Some(session) => session
                                 .conclude()
@@ -144,7 +183,20 @@ pub(super) fn run(
                     Err(error) => report_request_error(error.as_ref()),
                 },
                 None => code,
-            })
+            };
+            if test_mode {
+                let mut sets = hirsel_core_driver::working_sets::sets();
+                if code == 101 {
+                    sets.forget();
+                } else {
+                    sets.settle();
+                }
+                hirsel_core_driver::working_sets::trim_links(remembered_links);
+                sets.fit(retain);
+                drop(sets);
+                hirsel_core_driver::working_sets::release_unused_pages();
+            }
+            Ok::<_, std::io::Error>(code)
         })
     })?;
     let failed: Vec<(&String, i32)> = members
@@ -161,6 +213,40 @@ pub(super) fn run(
         .collect();
     eprintln!("hirsel: members that failed: {}", failed.join(", "));
     conclude(Outcome::Exit(code))
+}
+
+fn has_ad_hoc_test_root_limit(invocation: &Request<Opt>) -> bool {
+    invocation.options.iter().any(|option| {
+        matches!(option, Opt::Setting(setting) if setting.split_once('=').is_some_and(|(key, _)| key == "tests.root_limit"))
+    })
+}
+
+fn member_has_tests(
+    root: &str,
+    member: &str,
+    root_package: Option<&hirsel_pkg::package_manifest::Package>,
+) -> bool {
+    if member == "." {
+        return root_package.is_none_or(|package| package.tests.is_some());
+    }
+    let directory = Path::new(root).join(member);
+    let Ok(dir) = std::fs::File::open(&directory) else {
+        return true;
+    };
+    let Ok(Some(file)) = hirsel_pkg::package_workspace::read_manifest(&dir, &directory) else {
+        return true;
+    };
+    match Manifest::parse(&file.bytes, &directory.join(MANIFEST)) {
+        Ok(Manifest {
+            package: Some(package),
+            ..
+        }) => package.tests.is_some(),
+        _ => true,
+    }
+}
+
+fn test_memory_budget(limit: u64) -> (u64, u64, u64) {
+    (limit / 4, limit / 2, limit.min(256 << 20))
 }
 
 /// `invocation` for `member` of the workspace at `root`, as `hirsel build
@@ -215,4 +301,48 @@ fn run_member(
     // A member that panicked exits as a panicking request does.
     let (code, session) = ran.unwrap_or((101, None));
     (code, session, printed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn member_has_tests_skips_testless_and_keeps_tested_or_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("iface")).unwrap();
+        std::fs::write(
+            root.join("iface/hirsel.hcfg"),
+            "pkg_v1.Package(name: \"local/iface\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("app")).unwrap();
+        std::fs::write(
+            root.join("app/hirsel.hcfg"),
+            "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [], tests: Some(Tests(sources: [(\"test.hirsel\", \"test\")], root_limit: Some(16777216), grants: [], runs: [])))\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("broken")).unwrap();
+        std::fs::write(root.join("broken/hirsel.hcfg"), "not valid hcfg\n").unwrap();
+
+        let root_str = root.to_str().unwrap();
+        assert!(!member_has_tests(root_str, "iface", None));
+        assert!(member_has_tests(root_str, "app", None));
+        assert!(member_has_tests(root_str, "broken", None));
+        assert!(member_has_tests(root_str, "missing", None));
+    }
+
+    #[test]
+    fn test_memory_budget_scales_with_limit() {
+        let limit = 4u64 << 30;
+        let (retain, pressure, links) = test_memory_budget(limit);
+        assert_eq!(retain, 1u64 << 30);
+        assert_eq!(pressure, 2u64 << 30);
+        assert_eq!(links, 256u64 << 20);
+        assert_eq!(
+            test_memory_budget(128 << 20),
+            (32 << 20, 64 << 20, 128 << 20)
+        );
+    }
 }

@@ -81,9 +81,11 @@ pub(super) struct Layout {
     selected: Option<Id>,
     members: BTreeMap<Id, MemberPlan>,
     selections: crate::package_manifest::Selections,
+    workspace_dependencies: BTreeMap<String, Dependency>,
 }
 
 impl Layout {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         dir: &Path,
         trace: Trace,
@@ -92,6 +94,7 @@ impl Layout {
         selected: &Option<Id>,
         members: BTreeMap<Id, MemberPlan>,
         selections: &crate::package_manifest::Selections,
+        workspace_dependencies: &BTreeMap<String, Dependency>,
     ) -> Self {
         Self {
             dir: dir.to_owned(),
@@ -101,6 +104,7 @@ impl Layout {
             selected: selected.clone(),
             members,
             selections: selections.clone(),
+            workspace_dependencies: workspace_dependencies.clone(),
         }
     }
 
@@ -188,6 +192,8 @@ impl WorkspaceCache {
                 member: layout.selected.clone(),
                 members,
                 selections: layout.selections.clone(),
+                workspace_dependencies: layout.workspace_dependencies.clone(),
+                incomplete: false,
                 root_refusal: None,
                 inputs,
                 manifests,

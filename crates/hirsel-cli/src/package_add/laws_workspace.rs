@@ -320,3 +320,83 @@ fn s8_add_workspace() {
     virtual_root_declares_only();
     partial_completion();
 }
+
+/// Adding workspace pins one at a time succeeds on a half-migrated workspace
+/// whose members still inherit or reference other removed toolchain packages,
+/// and settles `hirsel.lock` once the final pin completes the workspace.
+#[test]
+fn half_migrated_workspace_adds_pins_one_by_one() {
+    let law = PackageLaw::new();
+    law.fixture_json();
+    law.library(
+        "src/xml",
+        "fixture.test/xml",
+        "1.0.0",
+        "pub fn tag() -> u64 { 2u64 }\n",
+        "",
+    );
+    copy(&law, "vendor/jx.hpkg", "work/vendor/json.hpkg");
+    PackageLaw::pass(law.run(&["pack", "src/xml", "--output", "work/vendor/xml.hpkg"]));
+    law.write(
+        "work/hirsel.hcfg",
+        "pkg_v1.Workspace(\n    members: [\"apps/ui\", \"apps/api\"],\n    dependencies: Some([\n        (\"json\", Toolchain(package: \"json\", major: 1, authority: [])),\n        (\"xml\", Toolchain(package: \"xml\", major: 1, authority: [])),\n    ]),\n)\n",
+    );
+    law.library(
+        "work/apps/ui",
+        "local/ui",
+        "1.0.0",
+        "pub fn one() -> u64 { 1u64 }\n",
+        "dependencies: [(\"json\", Inherit)],",
+    );
+    law.library(
+        "work/apps/api",
+        "local/api",
+        "1.0.0",
+        "pub fn two() -> u64 { 2u64 }\n",
+        "dependencies: [(\"xml\", Inherit)],",
+    );
+
+    // Pin the first migrated package while `xml` is still an unmigrated removed toolchain row.
+    PackageLaw::pass(invoke(&law, "work", &["vendor/json.hpkg", "--workspace"]));
+    assert!(text(&law, "work/hirsel.hcfg").contains("fixture.test/json"));
+    assert!(!law.path("work/hirsel.lock").exists());
+
+    // Pin the second migrated package: the workspace is now complete and locks cleanly.
+    PackageLaw::pass(invoke(&law, "work", &["vendor/xml.hpkg", "--workspace"]));
+    assert!(text(&law, "work/hirsel.hcfg").contains("fixture.test/xml"));
+    assert!(law.path("work/hirsel.lock").exists());
+    PackageLaw::pass(law.run(&["lock", "work", "--locked"]));
+}
+
+/// `hirsel fetch . --locked` at a virtual workspace root populates a cold store
+/// for workspace-declared published bindings without mutating `hirsel.lock`,
+/// and refuses under `--frozen` when the store is cold.
+#[test]
+fn fetch_at_virtual_workspace_root_populates_cold_store() {
+    let law = PackageLaw::new();
+    law.fixture_json();
+    law.write("v/hirsel.hcfg", "pkg_v1.Workspace(members: [\"m\"])\n");
+    law.library(
+        "v/m",
+        "local/m",
+        "1.0.0",
+        "pub fn one() -> u64 { 1u64 }\n",
+        "",
+    );
+    copy(&law, "vendor/jx.hpkg", "v/vendor/pkg.hpkg");
+    PackageLaw::pass(law.run(&["lock", "v"]));
+    PackageLaw::pass(invoke(&law, "v", &["vendor/pkg.hpkg", "--workspace"]));
+    let lock = fs::read(law.path("v/hirsel.lock")).unwrap();
+
+    let (status, _, stderr) = law.with_store(&["fetch", "v", "--frozen"], "cold-frozen");
+    assert_eq!(status, Some(2), "{stderr}");
+    assert!(stderr.contains("not in the package store"), "{stderr}");
+
+    PackageLaw::pass(law.with_store(&["fetch", "v", "--locked"], "cold-locked"));
+    assert_eq!(fs::read(law.path("v/hirsel.lock")).unwrap(), lock);
+    assert_eq!(
+        fs::read(law.path(&package_entry("cold-locked", PACKAGE_X))).unwrap(),
+        law.encoded(PACKAGE_X)
+    );
+    PackageLaw::pass(law.with_store(&["fetch", "v", "--frozen"], "cold-locked"));
+}

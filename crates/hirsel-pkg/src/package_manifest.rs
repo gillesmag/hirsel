@@ -230,9 +230,20 @@ impl Manifest {
         Self::classify(bytes, path).1
     }
 
+    pub fn parse_tolerant(bytes: &[u8], path: &Path) -> Result<Self, String> {
+        Self::classify_tolerant(bytes, path).1
+    }
+
     pub fn classify(bytes: &[u8], path: &Path) -> (bool, Result<Self, String>) {
         match crate::installed::running_version() {
-            Ok(running) => Self::classify_as(bytes, path, running),
+            Ok(running) => Self::classify_with(bytes, path, running, false),
+            Err(error) => (false, Err(format!("{}: {error}", path.display()))),
+        }
+    }
+
+    pub fn classify_tolerant(bytes: &[u8], path: &Path) -> (bool, Result<Self, String>) {
+        match crate::installed::running_version() {
+            Ok(running) => Self::classify_with(bytes, path, running, true),
             Err(error) => (false, Err(format!("{}: {error}", path.display()))),
         }
     }
@@ -244,6 +255,15 @@ impl Manifest {
         bytes: &[u8],
         path: &Path,
         running: &HirselVersion,
+    ) -> (bool, Result<Self, String>) {
+        Self::classify_with(bytes, path, running, false)
+    }
+
+    fn classify_with(
+        bytes: &[u8],
+        path: &Path,
+        running: &HirselVersion,
+        tolerant: bool,
     ) -> (bool, Result<Self, String>) {
         if let Some([Some(minimum), name, version]) =
             hirsel_config_schema::pre_read_min_hirsel(bytes)
@@ -341,10 +361,14 @@ impl Manifest {
                                 root.dependencies.unwrap_or_default(),
                                 "workspace.dependencies",
                                 false,
+                                tolerant,
                             )?,
                         }),
                         selections: root.selections.map(selections).transpose()?,
-                        package: root.root_package.map(Self::package).transpose()?,
+                        package: root
+                            .root_package
+                            .map(|pkg| Self::package(pkg, tolerant))
+                            .transpose()?,
                     })
                 } else {
                     let mut pkg =
@@ -352,7 +376,7 @@ impl Manifest {
                     Ok(Self {
                         toolchain: pkg.toolchain.take(),
                         selections: pkg.selections.take().map(selections).transpose()?,
-                        package: Some(Self::package(pkg)?),
+                        package: Some(Self::package(pkg, tolerant)?),
                         workspace: None,
                     })
                 }
@@ -363,7 +387,7 @@ impl Manifest {
         )
     }
 
-    fn package(mut package: cfg::Package) -> Result<Package, String> {
+    fn package(mut package: cfg::Package, tolerant: bool) -> Result<Package, String> {
         // std@1 is dependency-free: the toolchain builds it from no manifest, so none names it,
         // and it binds no published package (section 5).
         if package.name == "std" {
@@ -394,7 +418,7 @@ impl Manifest {
             major: version.major,
         };
         let inherit_charge = package.charge == cfg::Charge::WorkspaceCharge;
-        let dependencies = dependencies(package.dependencies, "dependencies", true)?;
+        let dependencies = dependencies(package.dependencies, "dependencies", true, tolerant)?;
         let launch = ManifestLaunch::read(
             package.deploy,
             package.build,
@@ -934,6 +958,7 @@ fn dependencies(
     rows: Vec<(String, cfg::Dependency)>,
     container: &str,
     allow_inherited: bool,
+    tolerant: bool,
 ) -> Result<BTreeMap<String, Dependency>, String> {
     rows.into_iter().map(|(alias, binding)| {
         let field = format!("{container}.{alias}");
@@ -944,10 +969,12 @@ fn dependencies(
             cfg::Dependency::Inherit => return Err(format!("{field}: workspace dependencies cannot inherit")),
             cfg::Dependency::Toolchain {package, major, authority} => {
                 if !authority.is_empty() { return Err(format!("{field}.authority: a toolchain binding takes no authority")); }
-                let supplied = crate::package_content::toolchain_major(&alias).ok_or_else(|| format!("{field}: {alias:?} is not a toolchain package"))?;
                 if package != alias { return Err(format!("{field}: toolchain package {package} is bound only as {package}")); }
-                if major != supplied { return Err(format!("{field}: the toolchain has {alias}@{supplied}, not {alias}@{major}")); }
-                Dependency::Toolchain(Id {name: package, major})
+                match crate::package_content::toolchain_major(&alias) {
+                    Some(supplied) if major != supplied => return Err(format!("{field}: the toolchain has {alias}@{supplied}, not {alias}@{major}")),
+                    None if !tolerant => return Err(format!("{field}: {alias:?} is not a toolchain package")),
+                    _ => Dependency::Toolchain(Id {name: package, major}),
+                }
             }
             cfg::Dependency::Path {package, major, path, authority} => {
                 if !names::any(&package) { return Err(format!("{field}.package: {package:?} is not a scoped or local name")); }

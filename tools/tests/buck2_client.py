@@ -107,6 +107,30 @@ class BuckClient(unittest.TestCase):
             self.assertEqual(self.called.read_text().splitlines(), args)
             self.assertEqual((self.root / generated.STAMP).read_bytes(), before)
 
+    def test_toolchain_build_injects_git_head_commit_unless_overridden(self):
+        sha = 'a1b2c3d4' * 5
+        (self.root / '.git/refs/heads').mkdir(parents=True)
+        (self.root / '.git/HEAD').write_text('ref: refs/heads/main\n', encoding='utf-8')
+        (self.root / '.git/refs/heads/main').write_text(f'{sha}\n', encoding='utf-8')
+
+        result = self.run_client('build', '//:hirsel-toolchain')
+        self.assertEqual(result.returncode, 17, result.stderr)
+        self.assertEqual(
+            self.called.read_text().splitlines(),
+            ['build', '-c', f'hirsel.commit={sha}', '//:hirsel-toolchain'],
+        )
+
+        explicit = ['build', '-c', 'hirsel.commit=' + '0' * 40, '//:hirsel-toolchain']
+        result = self.run_client(*explicit)
+        self.assertEqual(result.returncode, 17, result.stderr)
+        self.assertEqual(self.called.read_text().splitlines(), explicit)
+
+        # Non-toolchain builds and tests keep the exact original arguments.
+        for args in (['build', '//:target'], ['test', '//:hirsel-toolchain']):
+            result = self.run_client(*args)
+            self.assertEqual(result.returncode, 17, result.stderr)
+            self.assertEqual(self.called.read_text().splitlines(), args)
+
     def test_maintenance_commands_skip_checks_even_when_an_argument_is_build(self):
         (self.root / generated.STAMP).unlink()
         for command in ('kill', 'status', 'log'):

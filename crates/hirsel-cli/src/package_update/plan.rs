@@ -153,8 +153,16 @@ impl Plan {
                 continue;
             }
             let at = before.directory.join(&path);
-            let old_config = Manifest::parse(&old.bytes, &at)?;
-            let new_config = Manifest::parse(&new.bytes, &at)?;
+            let old_config = if before.incomplete {
+                Manifest::parse_tolerant(&old.bytes, &at)?
+            } else {
+                Manifest::parse(&old.bytes, &at)?
+            };
+            let new_config = if trial.workspace.incomplete {
+                Manifest::parse_tolerant(&new.bytes, &at)?
+            } else {
+                Manifest::parse(&new.bytes, &at)?
+            };
             for (table, old, new) in [
                 (
                     "dependencies",

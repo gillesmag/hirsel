@@ -430,7 +430,12 @@ pub(super) fn check_source(
         }
     }
     if let Some(root) = workspace.captured_manifest(&workspace.root)? {
-        let manifest = Manifest::parse(&root.bytes, &workspace.directory.join(MANIFEST))?;
+        let path = workspace.directory.join(MANIFEST);
+        let manifest = if workspace.incomplete {
+            Manifest::parse_tolerant(&root.bytes, &path)?
+        } else {
+            Manifest::parse(&root.bytes, &path)?
+        };
         if let Some(shared) = manifest.workspace {
             for (alias, dependency) in &shared.dependencies {
                 if let Dependency::Published(id, root, Some(locator), _) = dependency

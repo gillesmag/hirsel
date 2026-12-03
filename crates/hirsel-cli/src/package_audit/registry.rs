@@ -20,6 +20,22 @@ pub(crate) fn check_add(
     use hirsel_pkg::package_manifest::Dependency;
     // Rows the add does not change keep the evidence they were bound with. `shared` is
     // the ceiling the add writes on a workspace row.
+    if trial.workspace.incomplete {
+        let (findings, checked) = unbound(
+            compiler,
+            registry,
+            id,
+            root,
+            origin,
+            shared.unwrap_or(0),
+            None,
+        )?;
+        let report = findings
+            .into_iter()
+            .map(|(id, f)| (id.to_string(), f))
+            .collect();
+        return Ok((report, checked));
+    }
     let mut findings = registry.graph_of(trial, id, origin)?;
     require_active(&findings)?;
     let mut checked = crate::package_audit::check(compiler, trial, None)?;

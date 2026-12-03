@@ -22,6 +22,7 @@ mod capture;
 pub use cache::WorkspaceCache;
 use cache::{Layout, MemberPlan, Trace};
 use capture::{CaptureBudget, capture_member};
+pub use capture::{WorkspaceRootRefusal, archive_path, cycles};
 
 pub struct Member {
     pub directory: PathBuf,
@@ -52,56 +53,12 @@ pub struct Workspace {
     pub member: Option<Id>,
     pub members: BTreeMap<Id, Member>,
     pub selections: crate::package_manifest::Selections,
+    pub workspace_dependencies: BTreeMap<String, Dependency>,
+    pub incomplete: bool,
     root_refusal: Option<WorkspaceRootRefusal>,
     inputs: BTreeSet<FileId>,
     manifests: Manifests,
 }
-
-#[derive(Clone, Debug, Serialize)]
-pub struct WorkspaceRootRefusal {
-    manifest: PathBuf,
-    members: Vec<String>,
-    omitted: usize,
-}
-
-impl WorkspaceRootRefusal {
-    fn new(manifest: PathBuf, members: &[String]) -> Self {
-        const SHOWN: usize = 12;
-        let mut ordered: Vec<_> = members.iter().collect();
-        ordered.sort_unstable();
-        Self {
-            manifest,
-            members: ordered.into_iter().take(SHOWN).cloned().collect(),
-            omitted: members.len().saturating_sub(SHOWN),
-        }
-    }
-}
-
-impl std::fmt::Display for WorkspaceRootRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{} is a workspace root, not a package; name a member directory",
-            self.manifest.display()
-        )?;
-        if self.members.is_empty() {
-            return write!(f, ". The manifest declares no members");
-        }
-        write!(f, ". Declared members: ")?;
-        for (i, member) in self.members.iter().enumerate() {
-            if i != 0 {
-                write!(f, ", ")?;
-            }
-            write!(f, "{member:?}")?;
-        }
-        if self.omitted != 0 {
-            write!(f, ", and {} more (see the manifest)", self.omitted)?;
-        }
-        Ok(())
-    }
-}
-
-impl std::error::Error for WorkspaceRootRefusal {}
 
 struct Discovered {
     dir: File,
@@ -201,6 +158,7 @@ fn discover(
     manifests: &mut Manifests,
     boundary: Option<FileId>,
     budget: &mut CaptureBudget,
+    tolerant: bool,
 ) -> Result<Option<(Discovered, Discovered)>, Box<dyn std::error::Error>> {
     let mut directory = open_directory(dir)?;
     trace.start(&directory)?;
@@ -209,7 +167,12 @@ fn discover(
     let first;
     loop {
         if let Some(captured) = capture_manifest(trace, manifests, &directory, &path, budget)? {
-            let (workspace, manifest) = Manifest::classify(&captured.bytes, &path.join(MANIFEST));
+            let at = path.join(MANIFEST);
+            let (workspace, manifest) = if tolerant {
+                Manifest::classify_tolerant(&captured.bytes, &at)
+            } else {
+                Manifest::classify(&captured.bytes, &at)
+            };
             if !workspace && member.is_some() {
                 manifest?;
             } else {
@@ -332,6 +295,21 @@ impl Workspace {
         Self::discover_with(dir, needs_package, false, BTreeMap::new(), None)
     }
 
+    pub fn discover_for_workspace_add(
+        dir: &Path,
+    ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+        Self::discover_with_budget(
+            dir,
+            false,
+            false,
+            BTreeMap::new(),
+            None,
+            None,
+            &mut CaptureBudget::default(),
+            true,
+        )
+    }
+
     pub fn discover_for_editor(
         dir: &Path,
         overlays: &BTreeMap<FileId, Captured>,
@@ -368,12 +346,21 @@ impl Workspace {
     }
 
     pub fn scope(dir: &Path) -> Result<File, Box<dyn std::error::Error>> {
+        Self::scope_with(dir, false)
+    }
+
+    pub fn scope_tolerant(dir: &Path) -> Result<File, Box<dyn std::error::Error>> {
+        Self::scope_with(dir, true)
+    }
+
+    fn scope_with(dir: &Path, tolerant: bool) -> Result<File, Box<dyn std::error::Error>> {
         let (root, _) = discover(
             &mut Trace::default(),
             dir,
             &mut BTreeMap::new(),
             None,
             &mut CaptureBudget::default(),
+            tolerant,
         )?
         .ok_or("no package manifest here; pass --workspace to declare it for the workspace")?;
         Ok(root.dir)
@@ -385,11 +372,30 @@ impl Workspace {
         edits: &[(&File, &Captured)],
         needs_package: bool,
     ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+        self.with_manifests_for(dir, edits, needs_package, false)
+    }
+
+    pub fn with_manifests_for(
+        &self,
+        dir: &Path,
+        edits: &[(&File, &Captured)],
+        needs_package: bool,
+        tolerant: bool,
+    ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         let mut manifests = self.manifests.clone();
         for (target, manifest) in edits {
             manifests.insert(identity(target)?, Some((*manifest).clone()));
         }
-        Self::discover_with(dir, needs_package, false, manifests, None)
+        Self::discover_with_budget(
+            dir,
+            needs_package,
+            false,
+            manifests,
+            None,
+            None,
+            &mut CaptureBudget::default(),
+            tolerant,
+        )
     }
 
     fn discover_with(
@@ -407,6 +413,7 @@ impl Workspace {
             cache,
             None,
             &mut CaptureBudget::default(),
+            false,
         )
     }
 
@@ -426,9 +433,11 @@ impl Workspace {
             None,
             boundary.map(identity).transpose()?,
             &mut CaptureBudget::bounded(max_files, max_bytes),
+            false,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn discover_with_budget(
         dir: &Path,
         needs_package: bool,
@@ -437,9 +446,18 @@ impl Workspace {
         cache: Option<&mut WorkspaceCache>,
         boundary: Option<FileId>,
         budget: &mut CaptureBudget,
+        tolerant: bool,
     ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+        let parse_manifest = |bytes: &[u8], path: &Path| {
+            if tolerant {
+                Manifest::parse_tolerant(bytes, path)
+            } else {
+                Manifest::parse(bytes, path)
+            }
+        };
         let mut trace = Trace::new(cache.is_some());
-        let Some((root, selected)) = discover(&mut trace, dir, &mut manifests, boundary, budget)?
+        let Some((root, selected)) =
+            discover(&mut trace, dir, &mut manifests, boundary, budget, tolerant)?
         else {
             return Ok(None);
         };
@@ -541,7 +559,7 @@ impl Workspace {
                                 .ok_or_else(|| {
                                     format!("{}: does not exist", manifest_path.display())
                                 })?;
-                        Manifest::parse(&captured.bytes, &manifest_path)?
+                        parse_manifest(&captured.bytes, &manifest_path)?
                     };
                     if manifest.toolchain.is_some() {
                         return Err(format!(
@@ -582,7 +600,7 @@ impl Workspace {
                         if let Some(captured) =
                             capture_manifest(&mut trace, &mut manifests, &ancestor, &at, budget)?
                         {
-                            if Manifest::parse(&captured.bytes, &at.join(MANIFEST))?
+                            if parse_manifest(&captured.bytes, &at.join(MANIFEST))?
                                 .workspace
                                 .is_some()
                             {
@@ -652,6 +670,9 @@ impl Workspace {
         }
         let mut edges_by_member = BTreeMap::new();
         let mut policies = BTreeMap::new();
+        let mut incomplete = false;
+        let is_removed_toolchain =
+            |id: &Id| crate::package_content::toolchain_major(&id.name) != Some(id.major);
         for (id, (_, relative, manifest, package)) in &drafts {
             if package.inherit_charge
                 && workspace
@@ -670,22 +691,31 @@ impl Workspace {
             let mut ceilings = BTreeMap::new();
             for (name, dependency) in &package.dependencies {
                 let (dependency, from) = match dependency {
-                    Dependency::Inherited => (
-                        workspace
-                            .as_ref()
-                            .and_then(|config| config.dependencies.get(name))
-                            .ok_or_else(|| {
-                                format!(
-                                    "{}: dependencies.{name}: the workspace declares no {name}",
-                                    manifest.display()
-                                )
-                            })?,
-                        Path::new(""),
-                    ),
+                    Dependency::Inherited => match workspace
+                        .as_ref()
+                        .and_then(|config| config.dependencies.get(name))
+                    {
+                        Some(dep) => (dep, Path::new("")),
+                        None if tolerant => {
+                            incomplete = true;
+                            continue;
+                        }
+                        None => {
+                            return Err(format!(
+                                "{}: dependencies.{name}: the workspace declares no {name}",
+                                manifest.display()
+                            )
+                            .into());
+                        }
+                    },
                     other => (other, relative.as_path()),
                 };
                 let (expected, edge) = match dependency {
                     Dependency::Inherited => unreachable!(),
+                    Dependency::Toolchain(id) if tolerant && is_removed_toolchain(id) => {
+                        incomplete = true;
+                        continue;
+                    }
                     Dependency::Toolchain(id) => (id, Edge::Toolchain),
                     Dependency::Member(id, path, ceiling) => {
                         ceilings.insert(name.clone(), *ceiling);
@@ -785,6 +815,28 @@ impl Workspace {
             }
             members.insert(id, member);
         }
+        let workspace_dependencies: BTreeMap<String, Dependency> = workspace
+            .map(|config| {
+                config
+                    .dependencies
+                    .into_iter()
+                    .map(|(name, mut dep)| {
+                        if let Dependency::Toolchain(id) = &dep
+                            && is_removed_toolchain(id)
+                        {
+                            incomplete = true;
+                        }
+                        if let Dependency::Published(_, _, Some(SourceLocation::Archive(path)), _) =
+                            &mut dep
+                            && let Some(normalized) = archive_path(Path::new(""), path)
+                        {
+                            *path = normalized;
+                        }
+                        (name, dep)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         if let Some(cache) = cache {
             cache.layout = Some(Layout::new(
                 dir,
@@ -794,6 +846,7 @@ impl Workspace {
                 &member,
                 plans,
                 &selections,
+                &workspace_dependencies,
             ));
         }
         Ok(Some(Self {
@@ -802,6 +855,8 @@ impl Workspace {
             member,
             members,
             selections,
+            workspace_dependencies,
+            incomplete,
             root_refusal,
             inputs,
             manifests,
@@ -876,72 +931,6 @@ impl Member {
         }
         Ok(())
     }
-}
-
-pub fn archive_path(from: &Path, path: &str) -> Option<String> {
-    if path.is_empty() || path.starts_with('/') {
-        return None;
-    }
-    let mut components: Vec<_> = from.iter().map(|c| c.to_str()).collect::<Option<_>>()?;
-    for component in path.split('/') {
-        match component {
-            "" | "." => {}
-            ".." => {
-                components.pop()?;
-            }
-            normal => components.push(normal),
-        }
-    }
-    (!components.is_empty()).then(|| components.join("/"))
-}
-
-pub fn cycles(edges: &BTreeMap<Id, BTreeMap<Id, Edge>>) -> Result<(), String> {
-    let mut finished = BTreeSet::new();
-    for start in edges.keys() {
-        if finished.contains(start) {
-            continue;
-        }
-        let member_edges = |id: &Id| {
-            edges[id]
-                .iter()
-                .filter_map(|(id, edge)| matches!(edge, Edge::Member).then_some(id))
-        };
-        let mut stack = vec![(start, member_edges(start))];
-        let mut visiting = BTreeMap::from([(start, 0)]);
-        while let Some((id, outgoing)) = stack.last_mut() {
-            let Some(next) = outgoing.next() else {
-                finished.insert(*id);
-                visiting.remove(id);
-                stack.pop();
-                continue;
-            };
-            if finished.contains(next) {
-                continue;
-            }
-            if let Some(&first) = visiting.get(next) {
-                let mut cycle: Vec<_> = stack[first..].iter().map(|(id, _)| *id).collect();
-                let smallest = cycle
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(_, id)| *id)
-                    .unwrap()
-                    .0;
-                cycle.rotate_left(smallest);
-                cycle.push(cycle[0]);
-                return Err(format!(
-                    "the members' path bindings form a cycle: {}",
-                    cycle
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join(" -> ")
-                ));
-            }
-            visiting.insert(next, stack.len());
-            stack.push((next, member_edges(next)));
-        }
-    }
-    Ok(())
 }
 
 /// Read the launch choices of the selected package without building it.

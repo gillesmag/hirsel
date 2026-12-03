@@ -86,7 +86,7 @@ pub(crate) fn commit<'a>(
     if let Some((bytes, _)) = lock.pending() {
         staged.push(Staged::new(scope, LOCK, before_lock, bytes.as_bytes())?);
     }
-    let current = current_scope(cwd, scope, command)?;
+    let current = crate::package_add::current_scope_for(cwd, scope, command, workspace.incomplete)?;
     if !workspace.same_manifests(&current) || Lock::capture(&current)?.as_ref() != before_lock {
         return Err(format!(
             "a manifest or hirsel.lock changed while hirsel {command} ran; nothing was written"

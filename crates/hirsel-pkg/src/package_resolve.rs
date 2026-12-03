@@ -912,6 +912,10 @@ impl Resolution {
         source(&self.declarations, &self.libraries, &self.toolchain, root)
     }
 
+    pub fn fetch_workspace_dependencies(&self, offline: bool) -> Result<(), Failure> {
+        pins::fetch_workspace_dependencies(self, offline)
+    }
+
     /// The selected member first, then each workspace member that reaches it.
     pub fn pack_checks<'a>(&'a self, selected: &'a Id) -> Vec<&'a Id> {
         let members = &self.workspace.members;

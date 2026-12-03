@@ -93,3 +93,89 @@ pub(super) fn source(
         "store".into()
     }
 }
+
+/// Populate the package store for published dependencies declared on the
+/// workspace root even when no member currently inherits them (e.g. `hirsel
+/// fetch . --locked` at a virtual workspace root). Does not touch `hirsel.lock`.
+pub(super) fn fetch_workspace_dependencies(
+    resolution: &super::Resolution,
+    offline: bool,
+) -> Result<(), super::Failure> {
+    use crate::package_manifest::{Dependency, SourceLocation};
+    use crate::package_store::{Entry, Frame};
+
+    let mut fetched = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    for dep in resolution.workspace.workspace_dependencies.values() {
+        let Dependency::Published(id, root, source, _) = dep else {
+            continue;
+        };
+        if resolution.workspace.members.contains_key(id)
+            || resolution.libraries.contains_key(root)
+            || crate::package_content::is_vendored(*root)
+            || !visited.insert(*root)
+        {
+            continue;
+        }
+        match resolution.store.read(*root)? {
+            Entry::Present(_) => continue,
+            Entry::Damaged => {
+                return Err(format!("{id} {root} is damaged in the package store").into());
+            }
+            Entry::Missing => {}
+        }
+        if offline {
+            if resolution.workspace.member.is_none() {
+                return Err(format!(
+                    "{id} {root} is not in the package store and cannot be fetched offline"
+                )
+                .into());
+            }
+            continue;
+        }
+        let Some(source) = source else {
+            if resolution.workspace.member.is_none() {
+                return Err(format!(
+                    "{id} {root} is not in the package store and declares no fetch source"
+                )
+                .into());
+            }
+            continue;
+        };
+        if let SourceLocation::Registry(origin) = source {
+            let mut pending = vec![(id.clone(), *root)];
+            while let Some((dep_id, dep_root)) = pending.pop() {
+                let frame = [Frame {
+                    id: &dep_id,
+                    root: dep_root,
+                    carrier: id,
+                    origin,
+                    floor: None,
+                }];
+                let libs = resolution.store.fetch_frames(&frame, &mut fetched)?;
+                for library in libs.values() {
+                    for (child_id, binding) in library.content.bindings.values() {
+                        let Some(child_root) = binding.root() else {
+                            continue;
+                        };
+                        if resolution.workspace.members.contains_key(child_id)
+                            || resolution.libraries.contains_key(&child_root)
+                            || crate::package_content::is_vendored(child_root)
+                            || !visited.insert(child_root)
+                        {
+                            continue;
+                        }
+                        if matches!(resolution.store.read(child_root)?, Entry::Missing) {
+                            pending.push((child_id.clone(), child_root));
+                        }
+                    }
+                }
+            }
+        } else {
+            resolution
+                .store
+                .fetch(&resolution.workspace.root, id, *root, source, &mut fetched)?;
+        }
+    }
+    Ok(())
+}

@@ -1,9 +1,121 @@
 //! Capture the files named by a member manifest under the workspace's budget.
 use super::{
-    ARCHIVE_LIMIT, BTreeMap, BTreeSet, Content, File, FileId, ForeignCode, Package, Path,
-    RefusalCase, Source, WalkError, walk,
+    ARCHIVE_LIMIT, BTreeMap, BTreeSet, Content, Edge, File, FileId, ForeignCode, Id, Package, Path,
+    PathBuf, RefusalCase, Serialize, Source, WalkError, walk,
 };
 use crate::package_content::{ArchiveRow, ForeignModule};
+
+#[derive(Clone, Debug, Serialize)]
+pub struct WorkspaceRootRefusal {
+    manifest: PathBuf,
+    members: Vec<String>,
+    omitted: usize,
+}
+
+impl WorkspaceRootRefusal {
+    pub(super) fn new(manifest: PathBuf, members: &[String]) -> Self {
+        const SHOWN: usize = 12;
+        let mut ordered: Vec<_> = members.iter().collect();
+        ordered.sort_unstable();
+        Self {
+            manifest,
+            members: ordered.into_iter().take(SHOWN).cloned().collect(),
+            omitted: members.len().saturating_sub(SHOWN),
+        }
+    }
+}
+
+impl std::fmt::Display for WorkspaceRootRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} is a workspace root, not a package; name a member directory",
+            self.manifest.display()
+        )?;
+        if self.members.is_empty() {
+            return write!(f, ". The manifest declares no members");
+        }
+        write!(f, ". Declared members: ")?;
+        for (i, member) in self.members.iter().enumerate() {
+            if i != 0 {
+                write!(f, ", ")?;
+            }
+            write!(f, "{member:?}")?;
+        }
+        if self.omitted != 0 {
+            write!(f, ", and {} more (see the manifest)", self.omitted)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for WorkspaceRootRefusal {}
+
+pub fn archive_path(from: &Path, path: &str) -> Option<String> {
+    if path.is_empty() || path.starts_with('/') {
+        return None;
+    }
+    let mut components: Vec<_> = from.iter().map(|c| c.to_str()).collect::<Option<_>>()?;
+    for component in path.split('/') {
+        match component {
+            "" | "." => {}
+            ".." => {
+                components.pop()?;
+            }
+            normal => components.push(normal),
+        }
+    }
+    (!components.is_empty()).then(|| components.join("/"))
+}
+
+pub fn cycles(edges: &BTreeMap<Id, BTreeMap<Id, Edge>>) -> Result<(), String> {
+    let mut finished = BTreeSet::new();
+    for start in edges.keys() {
+        if finished.contains(start) {
+            continue;
+        }
+        let member_edges = |id: &Id| {
+            edges[id]
+                .iter()
+                .filter_map(|(id, edge)| matches!(edge, Edge::Member).then_some(id))
+        };
+        let mut stack = vec![(start, member_edges(start))];
+        let mut visiting = BTreeMap::from([(start, 0)]);
+        while let Some((id, outgoing)) = stack.last_mut() {
+            let Some(next) = outgoing.next() else {
+                finished.insert(*id);
+                visiting.remove(id);
+                stack.pop();
+                continue;
+            };
+            if finished.contains(next) {
+                continue;
+            }
+            if let Some(&first) = visiting.get(next) {
+                let mut cycle: Vec<_> = stack[first..].iter().map(|(id, _)| *id).collect();
+                let smallest = cycle
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, id)| *id)
+                    .unwrap()
+                    .0;
+                cycle.rotate_left(smallest);
+                cycle.push(cycle[0]);
+                return Err(format!(
+                    "the members' path bindings form a cycle: {}",
+                    cycle
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(" -> ")
+                ));
+            }
+            visiting.insert(next, stack.len());
+            stack.push((next, member_edges(next)));
+        }
+    }
+    Ok(())
+}
 
 #[derive(Default)]
 pub(super) struct CaptureBudget(Option<(usize, usize)>);

@@ -513,15 +513,37 @@ def _toolchain_bundle_impl(ctx):
         env = _dist_environment(ctx, 1),
         category = "toolchain_bundle",
     )
+    output = bundle
+    if ctx.attrs.commit:
+        stamped = ctx.actions.declare_output("hirsel-toolchain-stamped", dir = True)
+        ctx.actions.run(
+            cmd_args(
+                "/bin/sh",
+                "-c",
+                'set -eu; mkdir -p "$2"; cp -RPp "$1/." "$2/"; chmod u+w "$2"; '
+                + 'python3 -c \'import hashlib, json, pathlib, sys; '
+                + 'root, commit = pathlib.Path(sys.argv[1]), sys.argv[2]; '
+                + 'digest = hashlib.sha256((root / "hirsel").read_bytes()).hexdigest(); '
+                + '(root / "hirsel-build.json").write_text(json.dumps({"version": "0.0.0-dev", "commit": commit, "hirsel_sha256": digest}) + "\\n")\' '
+                + '"$2" "$3"',
+                "sh",
+                bundle,
+                stamped.as_output(),
+                ctx.attrs.commit,
+            ),
+            category = "toolchain_stamp",
+        )
+        output = stamped
     return [
-        DefaultInfo(default_output = bundle),
-        RunInfo(args = cmd_args(bundle, format = "{}/hirsel")),
+        DefaultInfo(default_output = output),
+        RunInfo(args = cmd_args(output, format = "{}/hirsel")),
     ]
 
 _toolchain_bundle = rule(
     impl = _toolchain_bundle_impl,
     attrs = {
         "base": attrs.dep(),
+        "commit": attrs.string(default = ""),
         "helpers": attrs.dep(),
         "pack_host": attrs.dep(),
         "retain_helper": attrs.dep(),
@@ -532,8 +554,9 @@ _toolchain_bundle = rule(
 )
 
 def hirsel_toolchain_bundle(toolchain_packages, **kwargs):
+    commit = read_root_config("hirsel", "commit", "") if kwargs.get("name") == "hirsel-toolchain" else ""
     _toolchain_bundle(exec_compatible_with = _product_execution([]), run_sysroot = ARM_DIST_SYSROOT_DEP,
-                      toolchain_packages = _arm_cross_dep(toolchain_packages), **kwargs)
+                      toolchain_packages = _arm_cross_dep(toolchain_packages), commit = commit, **kwargs)
 
 def _store_retain_impl(ctx):
     runner = _runtime_without_debug(ctx, ctx.attrs.receiver, "store-retain-main.a")

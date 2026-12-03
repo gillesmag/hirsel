@@ -496,3 +496,55 @@ fn operator_login_takes_one_host_and_one_code() {
         "a"
     ]));
 }
+
+#[test]
+fn attached_short_flag_values() {
+    use crate::{CompilerOption, Invocation};
+    let run = |args: &[&str]| parse(args.iter().copied().map(str::to_owned));
+
+    let Action::Invoke(Invocation::Compiler(attached)) =
+        run(&["test", ".", "--workspace", "-j2"]).unwrap()
+    else {
+        panic!("expected test invocation");
+    };
+    let Action::Invoke(Invocation::Compiler(separate)) =
+        run(&["test", ".", "--workspace", "-j", "2"]).unwrap()
+    else {
+        panic!("expected test invocation");
+    };
+    assert_eq!(attached.options, separate.options);
+    assert_eq!(attached.typed, separate.typed);
+    assert_eq!(
+        attached.options,
+        vec![
+            CompilerOption::Workspace,
+            CompilerOption::TestJobs("2".into())
+        ]
+    );
+
+    let Action::Invoke(Invocation::Compiler(built)) = run(&["build", ".", "-oout/app"]).unwrap()
+    else {
+        panic!("expected build invocation");
+    };
+    assert_eq!(
+        built.options,
+        vec![CompilerOption::Output("out/app".into())]
+    );
+
+    let Action::Invoke(Invocation::Compiler(last_wins)) = run(&["test", "-j2", "-j4"]).unwrap()
+    else {
+        panic!("expected test invocation");
+    };
+    assert_eq!(
+        last_wins.options,
+        vec![
+            CompilerOption::TestJobs("2".into()),
+            CompilerOption::TestJobs("4".into()),
+        ]
+    );
+
+    assert!(run(&["lean", "extract", "-oa", "-ob"]).is_err());
+    assert!(run(&["test", "-h2"]).is_err());
+    assert!(run(&["test", "-x2"]).is_err());
+    assert!(run(&["test", "-é"]).is_err());
+}

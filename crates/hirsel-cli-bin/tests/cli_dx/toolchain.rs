@@ -230,3 +230,135 @@ fn toolchain_diagnostics_corpus() {
     );
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
+
+#[test]
+fn staged_toolchain_build_record_reports_commit() {
+    use serde_json::json;
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let compiler = root.join("hirsel");
+    fs::copy(hirsel_bin(), &compiler).unwrap();
+    write_registration(
+        &root.join("hirsel-core-toolchain.json"),
+        json!([]),
+        json!({}),
+    );
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let digest = hirsel_distribution::Digest::of(&fs::read(&compiler).unwrap());
+    fs::write(
+        root.join("hirsel-build.json"),
+        serde_json::to_vec(&json!({
+            "version": "0.0.0-dev",
+            "commit": commit,
+            "hirsel_sha256": digest,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let text = Command::new(&compiler).arg("version").output().unwrap();
+    assert!(text.status.success(), "{}", stderr(&text));
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(
+        stdout.contains(commit),
+        "missing commit in version output: {stdout}"
+    );
+    assert!(!stdout.contains("commit unknown"), "{stdout}");
+
+    let json_out = Command::new(&compiler)
+        .args(["version", "--json"])
+        .output()
+        .unwrap();
+    assert!(json_out.status.success(), "{}", stderr(&json_out));
+    let parsed: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert_eq!(parsed["result"]["commit"], commit);
+}
+
+#[test]
+fn workspace_test_skips_testless_members_and_accepts_attached_jobs() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(
+        root.join("hirsel.hcfg"),
+        "pkg_v1.Workspace(members: [\"iface\"])\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("iface")).unwrap();
+    fs::write(
+        root.join("iface/hirsel.hcfg"),
+        "pkg_v1.Package(name: \"local/iface\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("iface/main.hirsel"),
+        "pub fn one() -> u64 { 1u64 }\n",
+    )
+    .unwrap();
+
+    // A workspace with only test-less members exits 0 cleanly and accepts `-j2`.
+    let testless = Command::new(hirsel_bin())
+        .current_dir(&root)
+        .args(["test", ".", "--workspace", "-j2"])
+        .output()
+        .unwrap();
+    assert!(
+        testless.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&testless.stdout),
+        stderr(&testless)
+    );
+    assert!(
+        !String::from_utf8_lossy(&testless.stdout).contains("== iface"),
+        "{}",
+        String::from_utf8_lossy(&testless.stdout)
+    );
+
+    // With a tested member alongside `iface`, only `app` is dispatched (never `iface`).
+    fs::write(
+        root.join("hirsel.hcfg"),
+        "pkg_v1.Workspace(members: [\"iface\", \"app\"])\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("app")).unwrap();
+    fs::write(
+        root.join("app/hirsel.hcfg"),
+        "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [], tests: Some(Tests(sources: [(\"app_test.hirsel\", \"app_test\")], root_limit: Some(16777216), grants: [], runs: [])))\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app/main.hirsel"),
+        "pub fn main() -> Result[(), Exit] { Ok(()) }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app/app_test.hirsel"),
+        "@test\nfn ok() -> Result[(), ()] { Ok(()) }\n",
+    )
+    .unwrap();
+
+    let locked = Command::new(hirsel_bin())
+        .current_dir(&root)
+        .args(["lock", "."])
+        .output()
+        .unwrap();
+    assert!(locked.status.success(), "{}", stderr(&locked));
+
+    let tested = Command::new(hirsel_bin())
+        .current_dir(&root)
+        .args(["test", ".", "--workspace", "--backend", "eval", "-j2"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&tested.stdout);
+    let err = stderr(&tested);
+    assert!(stdout.contains("== app"), "stdout: {stdout}\nstderr: {err}");
+    assert!(
+        !stdout.contains("== iface"),
+        "stdout: {stdout}\nstderr: {err}"
+    );
+    assert!(!err.contains("root_limit"), "stderr: {err}");
+    assert!(!err.contains("unknown option"), "stderr: {err}");
+}

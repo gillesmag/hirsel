@@ -478,6 +478,13 @@ impl Lock {
         }
     }
 
+    pub fn unchanged(captured: Option<&Captured>) -> Self {
+        Self {
+            pending: None,
+            identity: captured.map(|lock| lock.identity),
+        }
+    }
+
     pub fn compare_captured(
         resolution: &Resolution,
         mode: Mode,

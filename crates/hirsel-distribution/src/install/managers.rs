@@ -212,14 +212,68 @@ fn checkout(executable: &Path) -> Option<Install> {
         } else {
             continue;
         };
-        return Some(external(
+        let mut install = external(
             Method::DevCheckout,
             None,
             format!("Hirsel is a {kind} source build in {}", display_path(root)),
             vec![command],
-        ));
+        );
+        install.commit = git_head_commit(root);
+        return Some(install);
     }
     None
+}
+
+fn git_head_commit(root: &Path) -> Option<String> {
+    let dot_git = root.join(".git");
+    let git_dir = if dot_git.is_file() {
+        let line = fs::read_to_string(&dot_git).ok()?;
+        let path = line.trim().strip_prefix("gitdir:")?.trim();
+        let path = Path::new(path);
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            root.join(path)
+        }
+    } else if dot_git.is_dir() {
+        dot_git
+    } else {
+        return None;
+    };
+    let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    let sha = if let Some(reference) = head.strip_prefix("ref:") {
+        let reference = reference.trim();
+        let common = fs::read_to_string(git_dir.join("commondir"))
+            .ok()
+            .map(|rel| {
+                let rel = Path::new(rel.trim());
+                if rel.is_absolute() {
+                    rel.to_path_buf()
+                } else {
+                    git_dir.join(rel)
+                }
+            })
+            .unwrap_or_else(|| git_dir.clone());
+        fs::read_to_string(git_dir.join(reference))
+            .or_else(|_| fs::read_to_string(common.join(reference)))
+            .ok()
+            .map(|text| text.trim().to_owned())
+            .or_else(|| {
+                let packed = fs::read_to_string(common.join("packed-refs")).ok()?;
+                packed.lines().find_map(|line| {
+                    let line = line.trim();
+                    if line.is_empty() || line.starts_with('#') || line.starts_with('^') {
+                        return None;
+                    }
+                    let (oid, name) = line.split_once(' ')?;
+                    (name.trim() == reference).then(|| oid.trim().to_owned())
+                })
+            })?
+    } else {
+        head.to_owned()
+    };
+    super::valid_hex(&sha, 40).then_some(sha)
 }
 
 fn pacman(executable: &Path, query: bool) -> Option<Install> {
@@ -300,4 +354,48 @@ fn name(value: &str) -> bool {
 
 fn name_is_operand(value: &str) -> bool {
     name(value) && !value.starts_with('-')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_head_commit_resolves_loose_packed_detached_and_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let sha_main = "11".repeat(20);
+        let sha_packed = "22".repeat(20);
+        let sha_detached = "33".repeat(20);
+        fs::create_dir_all(repo.join(".git/refs/heads")).unwrap();
+        fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(repo.join(".git/refs/heads/main"), format!("{sha_main}\n")).unwrap();
+        assert_eq!(git_head_commit(&repo).as_deref(), Some(sha_main.as_str()));
+
+        // Packed ref fallback.
+        fs::write(repo.join(".git/HEAD"), "ref: refs/heads/release\n").unwrap();
+        fs::write(
+            repo.join(".git/packed-refs"),
+            format!("# pack-refs with: peeled\n{sha_packed} refs/heads/release\n"),
+        )
+        .unwrap();
+        assert_eq!(git_head_commit(&repo).as_deref(), Some(sha_packed.as_str()));
+
+        // Detached HEAD.
+        fs::write(repo.join(".git/HEAD"), format!("{sha_detached}\n")).unwrap();
+        assert_eq!(
+            git_head_commit(&repo).as_deref(),
+            Some(sha_detached.as_str())
+        );
+
+        // Linked git worktree (`gitdir:` file + `commondir`).
+        let wt_git = repo.join(".git/worktrees/wt1");
+        fs::create_dir_all(&wt_git).unwrap();
+        fs::write(wt_git.join("commondir"), "../..\n").unwrap();
+        fs::write(wt_git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let wt = dir.path().join("wt1");
+        fs::create_dir_all(&wt).unwrap();
+        fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display())).unwrap();
+        assert_eq!(git_head_commit(&wt).as_deref(), Some(sha_main.as_str()));
+    }
 }

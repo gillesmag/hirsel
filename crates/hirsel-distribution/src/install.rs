@@ -110,7 +110,10 @@ impl Install {
         let build = identity.registered_root.and_then(build_record);
         let commit = build.as_ref().map(|record| record.commit.clone());
         if let Some(manager) = managers::classify(identity.executable, query_managers) {
-            return Self { commit, ..manager };
+            return Self {
+                commit: commit.or(manager.commit),
+                ..manager
+            };
         }
         let ownership = if identity.registered_root.is_some()
             && identity.registered_root == identity.executable.parent()

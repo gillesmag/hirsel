@@ -40,6 +40,7 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                 && request.positional.is_some()
                 && request.arguments.is_empty();
             if argument.starts_with('-') && !sql_comment {
+                let mut attached = None;
                 let option = self
                     .options
                     .iter()
@@ -52,6 +53,20 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                                 .split_once('=')
                                 .is_some_and(|(name, _)| option.flag.names.contains(&name))
                     })
+                    .or_else(|| {
+                        if argument.starts_with("--") || argument.len() <= 2 {
+                            return None;
+                        }
+                        let prefix = argument.get(..2)?;
+                        let rest = &argument[2..];
+                        self.options
+                            .iter()
+                            .find(|option| {
+                                matches!(option.kind, Kind::Value(..))
+                                    && option.flag.names.contains(&prefix)
+                            })
+                            .inspect(|_| attached = Some(rest.to_owned()))
+                    })
                     .ok_or_else(|| {
                         format!("unknown option `{argument}` for {name}; use help {name}")
                     })?;
@@ -59,14 +74,18 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                 let value = match &option.kind {
                     Kind::Switch(value) => value.clone(),
                     Kind::Value(metavar, parse) => {
-                        let value = arguments
-                            .next()
-                            .filter(|value| {
-                                !value.starts_with('-')
-                                    || value == "-"
-                                    || value.parse::<f64>().is_ok()
-                            })
-                            .ok_or_else(|| format!("{argument} requires {metavar}"))?;
+                        let value = if let Some(value) = attached {
+                            value
+                        } else {
+                            arguments
+                                .next()
+                                .filter(|value| {
+                                    !value.starts_with('-')
+                                        || value == "-"
+                                        || value.parse::<f64>().is_ok()
+                                })
+                                .ok_or_else(|| format!("{argument} requires {metavar}"))?
+                        };
                         words.push(value.clone());
                         parse(value)
                     }
