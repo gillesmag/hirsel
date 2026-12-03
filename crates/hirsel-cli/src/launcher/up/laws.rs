@@ -1,4 +1,5 @@
 use super::ready::{MainProcess, ready_loop};
+use super::reconcile::{apply_units, reconcile_units, unit_changes};
 use super::*;
 use crate::host::parse_proc_stat;
 use crate::launcher::session::Wire;
@@ -248,14 +249,20 @@ fn idempotent_managed_unit_upgrade_and_foreign_refusal() {
     let old_exe = Path::new("/opt/hirsel/v0.4.2/bin/hirsel");
     let new_exe = Path::new("/opt/hirsel/v0.4.3/bin/hirsel");
 
+    let apply = |desired: &[(String, String)]| {
+        let changes = unit_changes(dir.path(), desired)?;
+        apply_units(dir.path(), desired, &changes)?;
+        Ok::<_, Error>(changes)
+    };
+
     // 1. Fresh install writes all 4 units.
     let v1 = units(old_exe, Path::new(STATE), Ports::DEFAULT, false, None).unwrap();
-    let first = apply_units(dir.path(), &v1, OPTIONAL_MANAGED_UNITS).unwrap();
+    let first = apply(&v1).unwrap();
     assert_eq!(first.changed.len(), 4);
     assert!(first.removed.is_empty());
 
     // 2. Identical re-run makes zero modifications.
-    let repeat = apply_units(dir.path(), &v1, OPTIONAL_MANAGED_UNITS).unwrap();
+    let repeat = apply(&v1).unwrap();
     assert!(repeat.changed.is_empty());
     assert!(repeat.removed.is_empty());
 
@@ -268,7 +275,7 @@ fn idempotent_managed_unit_upgrade_and_foreign_refusal() {
         None,
     )
     .unwrap();
-    let upgraded = apply_units(dir.path(), &v2, OPTIONAL_MANAGED_UNITS).unwrap();
+    let upgraded = apply(&v2).unwrap();
     assert!(upgraded.changed.contains(&"hirsel.service".to_owned()));
     assert!(upgraded.changed.contains(&"hirsel-http.socket".to_owned()));
     assert!(upgraded.removed.contains(&"hirsel-https.socket".to_owned()));
@@ -282,7 +289,7 @@ fn idempotent_managed_unit_upgrade_and_foreign_refusal() {
     // 4. Pre-marker legacy Hirsel-managed units (without "# Managed by hirsel up") also upgrade cleanly.
     let legacy_svc = "[Unit]\nDescription=Hirsel host\n\n[Service]\nUser=hirsel\nExecStart=\"/old/bin/hirsel\" host run\n";
     fs::write(dir.path().join("hirsel.service"), legacy_svc).unwrap();
-    let from_legacy = apply_units(dir.path(), &v2, OPTIONAL_MANAGED_UNITS).unwrap();
+    let from_legacy = apply(&v2).unwrap();
     assert_eq!(from_legacy.changed, vec!["hirsel.service".to_owned()]);
     assert!(
         fs::read_to_string(dir.path().join("hirsel.service"))
@@ -302,7 +309,7 @@ fn idempotent_managed_unit_upgrade_and_foreign_refusal() {
         None,
     )
     .unwrap();
-    let err = apply_units(dir.path(), &v3, OPTIONAL_MANAGED_UNITS).unwrap_err();
+    let err = apply(&v3).unwrap_err();
     assert!(
         err.to_string().contains("contains a different unit"),
         "unexpected error: {err}"
@@ -464,4 +471,326 @@ fn host_ready_fast_fails_when_mainpid_exits_and_succeeds_when_catalog_and_fleet_
     server.join().unwrap();
     assert!(stop.load(Ordering::Relaxed));
     assert!(probed);
+}
+
+#[test]
+fn legacy_sockets_pass_live_port_preflight() {
+    let dir = tempfile::tempdir().unwrap();
+    let tcp = std::net::TcpListener::bind("[::]:0").unwrap();
+    let tls = std::net::TcpListener::bind("[::]:0").unwrap();
+    let quic = std::net::UdpSocket::bind("[::]:0").unwrap();
+    let ports = Ports {
+        http: tcp.local_addr().unwrap().port(),
+        https: Some(tls.local_addr().unwrap().port()),
+        quic: Some(quic.local_addr().unwrap().port()),
+    };
+    let desired = units(
+        Path::new("/opt/hirsel/bin/hirsel"),
+        Path::new(STATE),
+        ports,
+        false,
+        None,
+    )
+    .unwrap();
+    for (name, body) in &desired {
+        fs::write(
+            dir.path().join(name),
+            body.strip_prefix(MANAGED_HEADER).unwrap(),
+        )
+        .unwrap();
+    }
+    let properties = |unit: &str| {
+        let (kind, port) = match unit {
+            "hirsel-http.socket" => ("Stream", ports.http),
+            "hirsel-https.socket" => ("Stream", ports.https.unwrap()),
+            "hirsel-quic.socket" => ("Datagram", ports.quic.unwrap()),
+            _ => panic!("unexpected socket {unit}"),
+        };
+        Ok(format!(
+            "BindIPv6Only=both\nListen=[::]:{port} ({kind})\nActiveState=active\nFragmentPath={}\n",
+            dir.path().join(unit).display(),
+        ))
+    };
+    check_ports(dir.path(), ports, properties).unwrap();
+    assert!(
+        check_ports(dir.path(), ports, |_| Ok("ActiveState=inactive\n".into()))
+            .unwrap_err()
+            .to_string()
+            .contains("cannot reserve http port")
+    );
+    let other_fragment = dir.path().join("foreign.socket");
+    fs::write(&other_fragment, "").unwrap();
+    assert!(
+        check_ports(dir.path(), ports, |unit| {
+            Ok(properties(unit)?.replace(
+                &dir.path().join(unit).display().to_string(),
+                &other_fragment.display().to_string(),
+            ))
+        })
+        .unwrap_err()
+        .to_string()
+        .contains("cannot reserve http port")
+    );
+
+    let changes = unit_changes(dir.path(), &desired).unwrap();
+    apply_units(dir.path(), &desired, &changes).unwrap();
+    for (name, body) in &desired {
+        assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), *body);
+    }
+
+    fs::write(
+        dir.path().join("hirsel-http.socket"),
+        format!("[Socket]\nListenStream=[::]:{}\n", ports.http),
+    )
+    .unwrap();
+    assert!(check_ports(dir.path(), ports, properties).is_err());
+}
+
+#[test]
+fn interrupted_upgrade_restarts_changed_units_and_then_becomes_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = Path::new("/opt/hirsel/bin/hirsel");
+    let state = Path::new(STATE);
+    let old = units(
+        exe,
+        state,
+        Ports::parse("8080").unwrap(),
+        false,
+        Some("127.0.0.1:7443".parse().unwrap()),
+    )
+    .unwrap();
+    let old_changes = unit_changes(dir.path(), &old).unwrap();
+    apply_units(dir.path(), &old, &old_changes).unwrap();
+    let desired = units(
+        exe,
+        state,
+        Ports::parse("8081").unwrap(),
+        false,
+        Some("127.0.0.1:7444".parse().unwrap()),
+    )
+    .unwrap();
+    let reconcile = |systemctl: &mut dyn FnMut(&[&str]) -> Result<(), Error>| {
+        let changes = unit_changes(dir.path(), &desired)?;
+        reconcile_units(dir.path(), &desired, changes, systemctl)
+    };
+    let err = reconcile(&mut |args| {
+        assert_eq!(args, ["daemon-reload"]);
+        Err("interrupted before daemon-reload".into())
+    })
+    .unwrap_err();
+    assert_eq!(err.to_string(), "interrupted before daemon-reload");
+    for (name, body) in &desired {
+        assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), *body);
+    }
+
+    let err = reconcile(&mut |args| {
+        if args == ["daemon-reload"] {
+            return Ok(());
+        }
+        assert_eq!(args, ["stop", "hirsel.service", "hirsel-http.socket"]);
+        Err("interrupted after daemon-reload".into())
+    })
+    .unwrap_err();
+    assert_eq!(err.to_string(), "interrupted after daemon-reload");
+
+    let mut commands = Vec::new();
+    reconcile(&mut |args| {
+        commands.push(args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        commands,
+        [
+            vec!["daemon-reload"],
+            vec!["stop", "hirsel.service", "hirsel-http.socket"],
+            vec!["restart", FLEET_CONTROL_UNIT],
+            vec!["start", "hirsel.service"],
+            vec!["enable", FLEET_CONTROL_UNIT],
+            vec!["enable", "hirsel.service"],
+        ]
+    );
+
+    reconcile(&mut |args| {
+        assert!(!matches!(args[0], "restart" | "stop"), "{args:?}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn published_custom_join_state_is_transferred_before_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("host");
+    fs::create_dir_all(state.join("fleet")).unwrap();
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(state.join("fleet/enrollment"), "enrollment").unwrap();
+    fs::write(state.join("catalog"), "catalog").unwrap();
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("untouched"), "").unwrap();
+    std::os::unix::fs::symlink(&outside, state.join("link")).unwrap();
+
+    let (uid, gid) = (crate::operator::operator_uid() ^ 1, 21);
+    let mut transferred = Vec::new();
+    ensure_custom_state_dir(
+        &state,
+        true,
+        || Ok((uid, gid)),
+        |path, got_uid, got_gid| {
+            assert_eq!((got_uid, got_gid), (uid, gid));
+            transferred.push(path.strip_prefix(&state).unwrap().to_owned());
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(transferred.last(), Some(&PathBuf::new()));
+    transferred.sort();
+    assert_eq!(
+        transferred,
+        ["", "catalog", "fleet", "fleet/enrollment", "link"].map(PathBuf::from)
+    );
+}
+
+#[test]
+fn print_pin_waits_for_the_pairing_listener() {
+    let state = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let path = state.path().join(pairing::LOCAL_SOCKET);
+    drop(UnixListener::bind(&path).unwrap());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let server = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        fs::remove_file(&path).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let staged = path.with_extension("staged");
+        let listener = UnixListener::bind(&staged).unwrap();
+        fs::set_permissions(&staged, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::rename(staged, path).unwrap();
+        let (mut client, _) = listener.accept().unwrap();
+        client
+            .write_all(b"0123456789abcdef0123456789abcdef-12345678")
+            .unwrap();
+    });
+    let code = read_pairing_code(state.path(), Duration::from_secs(2)).unwrap();
+    assert_eq!(code, "0123456789abcdef0123456789abcdef-12345678");
+    server.join().unwrap();
+}
+
+#[test]
+fn joined_host_retries_enroll_after_a_read_timeout() {
+    use crate::operator::{Node, Seed};
+
+    let state = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    crate::launcher::admit::write_envelope(
+        state.path(),
+        &hirsel_core_driver::code_admission::limits::control_limits(),
+        Default::default(),
+    )
+    .unwrap();
+    let seed = Seed {
+        controller: vec![1; 32],
+        fleet_key: vec![2; 32],
+        bucket: None,
+    };
+    let ask = Ask::Enroll(7, seed.clone(), vec![3; 32], vec![4; 64]);
+    fs::create_dir(state.path().join("fleet")).unwrap();
+    fs::write(state.path().join("fleet/enrollment"), serde_json::to_vec(&serde_json::json!({
+        "invitation": vec![0; 32], "listen": "127.0.0.1:7443", "bucket": false, "request": ask.encode()
+    })).unwrap()).unwrap();
+    let path = state.path().join(hirsel_bundled::OPERATOR_SOCKET);
+    let listener = UnixListener::bind(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let server = std::thread::spawn(move || {
+        let read = |client: &mut UnixStream| {
+            let mut size = [0; 4];
+            client.read_exact(&mut size).unwrap();
+            let mut bytes = vec![0; u32::from_le_bytes(size) as usize];
+            client.read_exact(&mut bytes).unwrap();
+            assert_eq!(Ask::decode(&bytes).unwrap(), ask);
+        };
+        let (mut slow, _) = listener.accept().unwrap();
+        read(&mut slow);
+        // Keep the first exchange open without answering. The retry must send
+        // the same stored enrollment on a new connection.
+        let (mut retry, _) = listener.accept().unwrap();
+        read(&mut retry);
+        let reply = Answer::Node(Node {
+            enrolled: Some(7),
+            incarnation: 1,
+            max_places: 1,
+            places: 0,
+            reserved: 0,
+            reservations: vec![],
+            assignments: vec![],
+            seed: Some(seed),
+            link_identity_missing: false,
+        })
+        .encode();
+        retry
+            .write_all(&(reply.len() as u32).to_le_bytes())
+            .unwrap();
+        retry.write_all(&reply).unwrap();
+    });
+
+    ready_loop(state.path(), None, Duration::from_millis(20), |_| {
+        panic!("joined readiness waits for an enrolled Node");
+    })
+    .unwrap();
+    server.join().unwrap();
+}
+
+#[test]
+fn inactive_host_replaces_surviving_sockets_and_disables_removed_units() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = Path::new("/opt/hirsel/bin/hirsel");
+    let state = Path::new(STATE);
+    let old = units(
+        exe,
+        state,
+        Ports::parse("8080").unwrap(),
+        false,
+        Some("127.0.0.1:7443".parse().unwrap()),
+    )
+    .unwrap();
+    let old_changes = unit_changes(dir.path(), &old).unwrap();
+    apply_units(dir.path(), &old, &old_changes).unwrap();
+    let desired = units(exe, state, Ports::parse("8081").unwrap(), false, None).unwrap();
+    let changes = unit_changes(dir.path(), &desired).unwrap();
+    let fleet_unit = dir.path().join(FLEET_CONTROL_UNIT);
+    let mut commands = Vec::new();
+    reconcile_units(dir.path(), &desired, changes, |args| {
+        if args.ends_with(&[FLEET_CONTROL_UNIT]) {
+            assert!(fleet_unit.is_file(), "{args:?} requires the installed unit");
+        }
+        if args == ["daemon-reload"] {
+            assert!(!fleet_unit.exists());
+        }
+        commands.push(args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        commands,
+        [
+            vec!["stop", FLEET_CONTROL_UNIT],
+            vec!["disable", FLEET_CONTROL_UNIT],
+            vec!["daemon-reload"],
+            vec!["stop", "hirsel.service", "hirsel-http.socket"],
+            vec!["start", "hirsel.service"],
+            vec!["enable", "hirsel.service"],
+        ]
+    );
+}
+
+#[test]
+fn fleet_readiness_does_not_wait_for_a_stalled_probe() {
+    let child = Command::new("/bin/sleep").arg("3").spawn().unwrap();
+    assert!(!super::ready::wait_for_fleet_status(child, None).unwrap());
 }

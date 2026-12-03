@@ -14,11 +14,6 @@ pub(crate) const KEY_CONFIG: &str = "/var/lib/hirsel-credentials";
 pub(crate) const DEFAULT_UNITS: &str = "/etc/systemd/system";
 pub(crate) const FLEET_CONTROL_UNIT: &str = "hirsel-fleet-control.service";
 const MANAGED_HEADER: &str = "# Managed by hirsel up\n";
-const OPTIONAL_MANAGED_UNITS: &[&str] = &[
-    "hirsel-https.socket",
-    "hirsel-quic.socket",
-    FLEET_CONTROL_UNIT,
-];
 const PIN_WAIT: Duration = Duration::from_secs(5);
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -202,13 +197,6 @@ fn run(program: &str, args: &[&str]) -> Result<(), Error> {
     Ok(())
 }
 
-fn is_active(unit: &str) -> Result<bool, Error> {
-    Ok(Command::new("/usr/bin/systemctl")
-        .args(["is-active", "--quiet", unit])
-        .status()?
-        .success())
-}
-
 fn is_hirsel_managed_unit(name: &str, existing: &[u8]) -> bool {
     if existing.starts_with(MANAGED_HEADER.as_bytes()) {
         return true;
@@ -267,64 +255,6 @@ fn install_file(dir: &Path, name: &str, contents: &str) -> io::Result<bool> {
     }
     fs::File::open(dir)?.sync_all()?;
     Ok(true)
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-struct UnitChanges {
-    changed: Vec<String>,
-    removed: Vec<String>,
-}
-
-fn verify_units_installable(dir: &Path, desired: &[(String, String)]) -> Result<(), Error> {
-    for (name, body) in desired {
-        match fs::read(dir.join(name)) {
-            Ok(existing)
-                if existing != body.as_bytes() && !is_hirsel_managed_unit(name, &existing) =>
-            {
-                return Err(format!(
-                    "{name} contains a different unit; inspect it before installing"
-                )
-                .into());
-            }
-            Ok(_) => (),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(())
-}
-
-fn apply_units(
-    dir: &Path,
-    desired: &[(String, String)],
-    optional_managed: &[&str],
-) -> Result<UnitChanges, Error> {
-    verify_units_installable(dir, desired)?;
-    let mut changes = UnitChanges::default();
-    for (name, body) in desired {
-        if install_file(dir, name, body)? {
-            changes.changed.push(name.clone());
-        }
-    }
-    for &name in optional_managed {
-        if desired.iter().any(|(unit, _)| unit == name) {
-            continue;
-        }
-        let path = dir.join(name);
-        match fs::read(&path) {
-            Ok(existing) if is_hirsel_managed_unit(name, &existing) => {
-                fs::remove_file(&path)?;
-                changes.removed.push(name.to_owned());
-            }
-            Ok(_) => (),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e.into()),
-        }
-    }
-    if !changes.removed.is_empty() {
-        fs::File::open(dir)?.sync_all()?;
-    }
-    Ok(changes)
 }
 
 fn unit_exe(exe: &Path) -> Result<String, Error> {
@@ -510,16 +440,58 @@ WantedBy=multi-user.target
     Ok(result)
 }
 
-fn check_ports(units_dir: &Path, ports: Ports, desired: &[(String, String)]) -> Result<(), Error> {
+fn socket_properties(unit: &str) -> Result<String, Error> {
+    let output = Command::new("/usr/bin/systemctl")
+        .args([
+            "show",
+            "-p",
+            "ActiveState",
+            "-p",
+            "FragmentPath",
+            "-p",
+            "Listen",
+            "-p",
+            "BindIPv6Only",
+            unit,
+        ])
+        .output()?;
+    if !output.status.success() {
+        return Err(format!("systemctl show {unit} exited {}", output.status).into());
+    }
+    Ok(String::from_utf8(output.stdout)?)
+}
+
+fn active_listener(
+    properties: &str,
+    unit_path: &Path,
+    kind: &str,
+    port: u16,
+) -> Result<bool, Error> {
+    let value = |key| properties.lines().find_map(|line| line.strip_prefix(key));
+    if value("ActiveState=") != Some("active")
+        || value("BindIPv6Only=") != Some("both")
+        || value("Listen=") != Some(format!("[::]:{port} ({kind})").as_str())
+    {
+        return Ok(false);
+    }
+    let loaded = value("FragmentPath=").unwrap_or_default();
+    Ok(!loaded.is_empty() && Path::new(loaded).canonicalize()? == unit_path.canonicalize()?)
+}
+
+fn check_ports(
+    units_dir: &Path,
+    ports: Ports,
+    properties: impl Fn(&str) -> Result<String, Error>,
+) -> Result<(), Error> {
     for (name, kind, port) in ports.sockets() {
         let unit = format!("hirsel-{name}.socket");
-        let unchanged = desired
-            .iter()
-            .find(|(candidate, _)| candidate == &unit)
-            .is_some_and(|(_, body)| {
-                fs::read(units_dir.join(&unit)).ok().as_deref() == Some(body.as_bytes())
-            });
-        if unchanged && is_active(&unit)? {
+        let path = units_dir.join(&unit);
+        let managed = match fs::read(&path) {
+            Ok(existing) => is_hirsel_managed_unit(&unit, &existing),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.into()),
+        };
+        if managed && active_listener(&properties(&unit)?, &path, kind, port)? {
             continue;
         }
         let address = (std::net::Ipv6Addr::UNSPECIFIED, port);
@@ -537,20 +509,69 @@ fn check_ports(units_dir: &Path, ports: Ports, desired: &[(String, String)]) -> 
     Ok(())
 }
 
-fn ensure_custom_state_dir(state: &Path) -> Result<(), Error> {
-    if state_directory_rel(state).is_some() || state.try_exists()? {
-        return Ok(());
-    }
-    fs::create_dir_all(state)?;
-    fs::set_permissions(state, fs::Permissions::from_mode(0o700))?;
+fn hirsel_user() -> Result<(u32, u32), Error> {
     // SAFETY: getpwnam takes a NUL-terminated string and returns a static passwd pointer.
     let pw = unsafe { libc::getpwnam(c"hirsel".as_ptr()) };
     if pw.is_null() {
         return Err("system user hirsel was not created by systemd-sysusers".into());
     }
     // SAFETY: pw was checked non-null immediately above.
-    let (uid, gid) = unsafe { ((*pw).pw_uid, (*pw).pw_gid) };
-    std::os::unix::fs::chown(state, Some(uid), Some(gid))?;
+    Ok(unsafe { ((*pw).pw_uid, (*pw).pw_gid) })
+}
+
+fn transfer_joined_state(
+    path: &Path,
+    device: u64,
+    set_owner: &mut impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.dev() != device || (!meta.is_dir() && meta.nlink() > 1) {
+        return Err(io::Error::other(format!(
+            "joined state contains a mount or hard link at {}",
+            path.display()
+        )));
+    }
+    if meta.is_dir() {
+        for entry in fs::read_dir(path)? {
+            transfer_joined_state(&entry?.path(), device, set_owner)?;
+        }
+    }
+    // Keep the staging root private to the installer until all children have moved.
+    set_owner(path)
+}
+
+fn ensure_custom_state_dir(
+    state: &Path,
+    joined: bool,
+    service_user: impl FnOnce() -> Result<(u32, u32), Error>,
+    mut set_owner: impl FnMut(&Path, u32, u32) -> io::Result<()>,
+) -> Result<(), Error> {
+    if state_directory_rel(state).is_some() {
+        return Ok(());
+    }
+    match fs::symlink_metadata(state) {
+        Ok(meta) => {
+            if joined
+                && meta.is_dir()
+                && meta.uid() == crate::operator::operator_uid()
+                && meta.mode() & 0o077 == 0
+            {
+                let (uid, gid) = service_user()?;
+                if meta.uid() != uid || meta.gid() != gid {
+                    transfer_joined_state(state, meta.dev(), &mut |path| {
+                        set_owner(path, uid, gid)
+                    })?;
+                }
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let (uid, gid) = service_user()?;
+            fs::create_dir_all(state)?;
+            fs::set_permissions(state, fs::Permissions::from_mode(0o700))?;
+            set_owner(state, uid, gid)?;
+        }
+        Err(error) => return Err(error.into()),
+    }
     Ok(())
 }
 
@@ -615,10 +636,13 @@ fn is_valid_pairing_code(code: &str) -> bool {
 fn read_pairing_code(state: &Path, timeout: Duration) -> Result<String, Error> {
     let sock_path = state.join(crate::operator_cli::pairing::LOCAL_SOCKET);
     let deadline = Instant::now() + timeout;
-    let meta = loop {
-        match fs::symlink_metadata(&sock_path) {
-            Ok(meta) => break meta,
+    loop {
+        let meta = match fs::symlink_metadata(&sock_path) {
+            Ok(meta) => meta,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if wait_for_pairing(deadline) {
+                    continue;
+                }
                 return Err(format!(
                     "cannot print pairing code: {} not found; configure host.operator_listen before using --print-pin",
                     sock_path.display()
@@ -626,41 +650,65 @@ fn read_pairing_code(state: &Path, timeout: Duration) -> Result<String, Error> {
                 .into());
             }
             Err(e) => return Err(e.into()),
+        };
+        if !meta.file_type().is_socket() || meta.mode() & 0o777 != 0o600 {
+            return Err(
+                format!("{} must be a private mode-0600 socket", sock_path.display()).into(),
+            );
         }
-    };
-    if !meta.file_type().is_socket() || meta.mode() & 0o777 != 0o600 {
-        return Err(format!("{} must be a private mode-0600 socket", sock_path.display()).into());
-    }
-    let state_meta = fs::symlink_metadata(state)?;
-    if !state_meta.is_dir() || state_meta.uid() != meta.uid() || state_meta.mode() & 0o077 != 0 {
-        return Err(format!(
-            "{} must be a private directory owned by the service account",
-            state.display()
-        )
-        .into());
-    }
-    let _guard = EffectiveUserGuard::enter(meta.uid(), meta.gid())?;
-    loop {
-        let socket = UnixStream::connect(&sock_path)?;
+        let state_meta = fs::symlink_metadata(state)?;
+        if !state_meta.is_dir() || state_meta.uid() != meta.uid() || state_meta.mode() & 0o077 != 0
+        {
+            return Err(format!(
+                "{} must be a private directory owned by the service account",
+                state.display()
+            )
+            .into());
+        }
+        let guard = EffectiveUserGuard::enter(meta.uid(), meta.gid())?;
+        let socket = match UnixStream::connect(&sock_path) {
+            Ok(socket) => socket,
+            Err(e) => {
+                drop(guard);
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ) && wait_for_pairing(deadline)
+                {
+                    continue;
+                }
+                return Err(e.into());
+            }
+        };
         if hirsel_host_tools::peer_uid(&socket)? != meta.uid() {
             return Err("pairing socket listener is owned by another user".into());
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        socket.set_read_timeout(Some(remaining.max(Duration::from_millis(100))))?;
+        socket.set_read_timeout(Some(remaining.max(Duration::from_millis(1))))?;
         let mut code = String::new();
         socket.take(64).read_to_string(&mut code)?;
         if is_valid_pairing_code(&code) {
             return Ok(code);
         }
-        if code.is_empty() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(50));
+        drop(guard);
+        if code.is_empty() && wait_for_pairing(deadline) {
             continue;
         }
         return Err("host did not issue a valid pairing code".into());
     }
 }
 
+fn wait_for_pairing(deadline: Instant) -> bool {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return false;
+    }
+    std::thread::sleep(remaining.min(Duration::from_millis(50)));
+    Instant::now() < deadline
+}
+
 mod ready;
+mod reconcile;
 mod runner;
 
 pub(crate) use ready::ready;
@@ -705,12 +753,8 @@ pub(crate) fn install(options: &[hirsel_cli_args::UpOption]) -> Result<(), Error
         joined,
         config.fleet_listen,
     )?;
-    check_ports(dir, config.ports, &desired)?;
-    verify_units_installable(dir, &desired)?;
-    if let Some(token) = config.join.as_deref() {
-        super::joining::install(&config.state, token)?;
-    }
-    let changes = apply_units(dir, &desired, OPTIONAL_MANAGED_UNITS)?;
+    let changes = reconcile::unit_changes(dir, &desired)?;
+    check_ports(dir, config.ports, socket_properties)?;
     let mut add = Command::new("/usr/bin/systemd-sysusers")
         .arg("-")
         .stdin(Stdio::piped())
@@ -725,53 +769,15 @@ pub(crate) fn install(options: &[hirsel_cli_args::UpOption]) -> Result<(), Error
     if !status.success() {
         return Err(format!("systemd-sysusers exited {status}").into());
     }
-    ensure_custom_state_dir(&config.state)?;
-    run("/usr/bin/systemctl", &["daemon-reload"])?;
-    for removed in &changes.removed {
-        if is_active(removed).unwrap_or(false) {
-            let _ = run("/usr/bin/systemctl", &["stop", removed]);
-        }
-        let _ = run("/usr/bin/systemctl", &["disable", removed]);
+    if let Some(token) = config.join.as_deref() {
+        super::joining::install(&config.state, token)?;
     }
-    let service_active = is_active("hirsel.service")?;
-    let any_unit_change = !changes.changed.is_empty() || !changes.removed.is_empty();
-    let socket_changed = changes.changed.iter().any(|name| name.ends_with(".socket"));
-    if service_active && any_unit_change {
-        if socket_changed {
-            let mut stop_args = vec!["stop", "hirsel.service"];
-            for name in &changes.changed {
-                if name.ends_with(".socket") {
-                    stop_args.push(name);
-                }
-            }
-            run("/usr/bin/systemctl", &stop_args)?;
-            run("/usr/bin/systemctl", &["start", "hirsel.service"]).map_err(|error| {
-                format!("{error}; inspect journalctl -u hirsel.service and the hirsel socket units")
-            })?;
-        } else {
-            if changes
-                .changed
-                .iter()
-                .any(|name| name == FLEET_CONTROL_UNIT)
-                && is_active(FLEET_CONTROL_UNIT)?
-            {
-                run("/usr/bin/systemctl", &["restart", FLEET_CONTROL_UNIT])?;
-            }
-            run("/usr/bin/systemctl", &["restart", "hirsel.service"]).map_err(|error| {
-                format!("{error}; inspect journalctl -u hirsel.service and the hirsel socket units")
-            })?;
-        }
-    } else {
-        // Socket activation itself reserves the ports. A conflict fails this start
-        // and systemd retains the conflicting listener for its original owner.
-        run("/usr/bin/systemctl", &["start", "hirsel.service"]).map_err(|error| {
-            format!("{error}; inspect journalctl -u hirsel.service and the hirsel socket units")
-        })?;
-    }
-    if config.fleet_listen.is_some() {
-        run("/usr/bin/systemctl", &["enable", FLEET_CONTROL_UNIT])?;
-    }
-    run("/usr/bin/systemctl", &["enable", "hirsel.service"])?;
+    ensure_custom_state_dir(&config.state, joined, hirsel_user, |path, uid, gid| {
+        std::os::unix::fs::lchown(path, Some(uid), Some(gid))
+    })?;
+    reconcile::reconcile_units(dir, &desired, changes, |args| {
+        run("/usr/bin/systemctl", args)
+    })?;
     if config.print_pin {
         let code = read_pairing_code(&config.state, PIN_WAIT)?;
         println!("{code}");

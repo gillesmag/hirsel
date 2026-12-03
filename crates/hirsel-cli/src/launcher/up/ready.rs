@@ -2,9 +2,12 @@
 //! failing immediately if the service's `$MAINPID` exits early.
 use super::{Error, READY_POLL_INTERVAL, STATE, validate_abs_dir};
 use crate::host::{ProcessLiveness, inspect_process};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug)]
 pub(super) struct MainProcess {
@@ -69,15 +72,48 @@ impl MainProcess {
     }
 }
 
-fn probe_fleet_status(state: &Path, helper: &Path) -> Result<bool, Error> {
+fn probe_fleet_status(
+    state: &Path,
+    helper: &Path,
+    main_process: Option<&MainProcess>,
+) -> Result<bool, Error> {
     if !state.join("fleet.sock").exists() {
         return Ok(false);
     }
     let mut cmd = Command::new(helper);
-    cmd.current_dir(state).args(["status", "json"]);
+    cmd.current_dir(state)
+        .args(["status", "json"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     hirsel_launch::services(helper)?.designate(&mut cmd)?;
-    let answer = cmd.output()?;
-    Ok(answer.status.success())
+    wait_for_fleet_status(cmd.spawn()?, main_process)
+}
+
+pub(super) fn wait_for_fleet_status(
+    mut child: Child,
+    main_process: Option<&MainProcess>,
+) -> Result<bool, Error> {
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    let result = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status.success()),
+            Ok(None) => (),
+            Err(err) => break Err(err.into()),
+        }
+        if let Some(main) = main_process
+            && let Err(error) = main.check_alive()
+        {
+            break Err(error);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break Ok(false);
+        }
+        std::thread::sleep(remaining.min(READY_POLL_INTERVAL));
+    };
+    child.kill()?;
+    child.wait()?;
+    result
 }
 
 pub(super) fn ready_loop(
@@ -100,10 +136,20 @@ pub(super) fn ready_loop(
             main.check_alive()?;
         }
         if let Ok(mut conn) = operator::connect(state) {
-            let _ = conn.set_read_timeout(Some(Duration::from_secs(2)));
+            conn.set_read_timeout(Some(PROBE_TIMEOUT))?;
             if let Some(enrollment) = &enrollment {
                 match enrollment.apply(&mut conn) {
                     Ok(()) => return Ok(()),
+                    Err(err)
+                        if err.downcast_ref::<io::Error>().is_some_and(|err| {
+                            matches!(
+                                err.kind(),
+                                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                            )
+                        }) =>
+                    {
+                        ()
+                    }
                     Err(err) => {
                         if let Some(main) = main_process {
                             main.check_alive()?;
@@ -111,8 +157,7 @@ pub(super) fn ready_loop(
                         return Err(err);
                     }
                 }
-            }
-            if conn.send(&Ask::Identify).is_ok()
+            } else if conn.send(&Ask::Identify).is_ok()
                 && matches!(conn.recv(), Ok(Some(Answer::Catalog(..))))
                 && fleet_ready(state)?
             {
@@ -142,6 +187,6 @@ pub(crate) fn ready(options: &[hirsel_cli_args::HostReadyOption]) -> Result<(), 
             Some(path) => path,
             None => helper.insert(crate::operator_cli::installed("fleet_ask")?),
         };
-        probe_fleet_status(dir, path)
+        probe_fleet_status(dir, path, main_process.as_ref())
     })
 }
